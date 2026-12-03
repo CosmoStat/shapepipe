@@ -395,10 +395,14 @@ def compare_columns(a: dict[str, np.ndarray], b: dict[str, np.ndarray], key: str
             })
 
     changed.sort(key=lambda r: (r["frac_identical"], -r["max_abs_diff"]))
+    n_run = int(len(next(iter(a.values())))) if a else 0
+    n_base = int(len(next(iter(b.values())))) if b else 0
     return {
-        "n_run": int(len(next(iter(a.values())))) if a else 0,
-        "n_base": int(len(next(iter(b.values())))) if b else 0,
+        "n_run": n_run,
+        "n_base": n_base,
         "n_matched": int(n_matched),
+        "n_unmatched_run": n_run - int(n_matched),
+        "n_unmatched_base": n_base - int(n_matched),
         "cols_only_in_run": sorted(cols_a - cols_b),
         "cols_only_in_base": sorted(cols_b - cols_a),
         "n_numeric_identical": identical,
@@ -432,9 +436,12 @@ def star_metrics(stars_by_exp: dict[str, dict[str, np.ndarray]]) -> dict:
 
 
 def compare_stars(run_stars: dict, base_stars: dict) -> dict:
+    """Compare per-exposure star catalogues; an exposure on only one side is a difference."""
     shared_exps = sorted(set(run_stars) & set(base_stars))
+    only_run = sorted(set(run_stars) - set(base_stars))
+    only_base = sorted(set(base_stars) - set(run_stars))
     per_exp = {}
-    any_diff = False
+    any_diff = bool(only_run or only_base)
     for e in shared_exps:
         ra, rb = run_stars[e], base_stars[e]
         # Match by (CCD_NB, RA, DEC) ordering via row index when counts match, else report count diff
@@ -446,7 +453,13 @@ def compare_stars(run_stars: dict, base_stars: dict) -> dict:
         if col_diff["n_numeric_changed"] != 0 or n_a != n_b:
             any_diff = True
         per_exp[e] = col_diff
-    return {"shared_exposures": shared_exps, "any_diff": any_diff, "per_exposure": per_exp}
+    return {
+        "shared_exposures": shared_exps,
+        "exposures_only_in_run": only_run,
+        "exposures_only_in_base": only_base,
+        "any_diff": any_diff,
+        "per_exposure": per_exp,
+    }
 
 
 # --- figures ----------------------------------------------------------------
@@ -638,14 +651,24 @@ def inspect_and_report(
 ) -> tuple[dict, bool]:
     summary: dict = {"git": git_meta, "run": run_meta, "baseline": str(base_dir) if base_dir else None}
     any_diff = False
+    # Products the selected stage compares but that were not found, as "<product> (run|baseline)".
+    missing: list[str] = []
 
-    # 1. Prepare / exposure index
+    def require(found: bool, product: str, side: str) -> None:
+        if not found:
+            missing.append(f"{product} ({side})")
+
+    # 1. Prepare / exposure index (every stage)
     exps_by_tile = load_exposures(run_dir, tiles)
     all_exps = sorted({e for es in exps_by_tile.values() for e in es})
     summary["exposures_by_tile"] = exps_by_tile
+    require(bool(all_exps), "exposure index", "run")
+    base_all_exps: list[str] = []
     if base_dir:
         base_exps = load_exposures(base_dir, tiles)
-        if base_exps and base_exps != exps_by_tile:
+        base_all_exps = sorted({e for es in base_exps.values() for e in es})
+        require(bool(base_all_exps), "exposure index", "baseline")
+        if base_all_exps and base_exps != exps_by_tile:
             any_diff = True
             summary["exposures_diff"] = {"run": exps_by_tile, "base": base_exps}
 
@@ -654,16 +677,20 @@ def inspect_and_report(
         tile = tiles[0]
         run_sx, run_arr = load_sexcat(run_dir, tile, extra_work=work_dir)
         base_sx, base_arr = load_sexcat(base_dir, tile) if base_dir else ({}, {})
+        require(bool(run_sx), f"sexcat {tile}", "run")
+        if base_dir:
+            require(bool(base_sx), f"sexcat {tile}", "baseline")
         summary["detect"] = {
             "tile": tile,
             "n_objects": int(len(run_sx.get("NUMBER", []))),
             "n_flags_zero": int((run_sx["FLAGS"] == 0).sum()) if "FLAGS" in run_sx else 0,
             "array_columns": {k: list(v) for k, v in run_arr.items()},
         }
-        if base_sx:
+        if run_sx and base_sx:
             dcmp = compare_columns(run_sx, base_sx, key="NUMBER")
             summary["detect"]["comparison"] = dcmp
-            if dcmp["n_numeric_changed"] > 0 or dcmp["cols_only_in_run"] or dcmp["cols_only_in_base"] or run_arr != base_arr:
+            if (dcmp["n_numeric_changed"] > 0 or dcmp["cols_only_in_run"] or dcmp["cols_only_in_base"]
+                    or dcmp["n_unmatched_run"] or dcmp["n_unmatched_base"] or run_arr != base_arr):
                 any_diff = True
         if run_sx and stage == "detect":
             fig_path = out_dir / "verify_detect.png"
@@ -672,7 +699,11 @@ def inspect_and_report(
 
     # 3. PSF / stars
     run_stars = load_stars(run_dir, all_exps or None)
-    base_stars = load_stars(base_dir, sorted(run_stars.keys())) if (base_dir and run_stars) else {}
+    base_stars = load_stars(base_dir, base_all_exps or None) if base_dir else {}
+    if stage in ("psf", "vignets", "all"):
+        require(bool(run_stars), "star catalogue", "run")
+        if base_dir:
+            require(bool(base_stars), "star catalogue", "baseline")
     if run_stars:
         summary["stars"] = star_metrics(run_stars)
         if base_stars:
@@ -691,6 +722,9 @@ def inspect_and_report(
         tile = tiles[0]
         run_gal = load_final_cat(run_dir, tile)
         base_gal = load_final_cat(base_dir, tile) if base_dir else {}
+        require(bool(run_gal), f"final catalogue {tile}", "run")
+        if base_dir:
+            require(bool(base_gal), f"final catalogue {tile}", "baseline")
         if run_gal:
             sel_r = select_galaxies(run_gal)
             r11 = float(((run_gal["NGMIX_G1_1P"][sel_r] - run_gal["NGMIX_G1_1M"][sel_r]) / 0.02).mean())
@@ -717,19 +751,22 @@ def inspect_and_report(
                 gcmp["mean_dg2"] = float(dg2.mean()) if len(dg2) else 0.0
                 gcmp["rms_dg"] = float(np.sqrt((dg1**2 + dg2**2).mean() / 2.0)) if len(dg1) else 0.0
                 summary["galaxies_comparison"] = gcmp
-                if gcmp["n_numeric_changed"] > 0 or gcmp["cols_only_in_run"] or gcmp["cols_only_in_base"]:
+                if (gcmp["n_numeric_changed"] > 0 or gcmp["cols_only_in_run"] or gcmp["cols_only_in_base"]
+                        or gcmp["n_unmatched_run"] or gcmp["n_unmatched_base"]):
                     any_diff = True
             fig_path = out_dir / "verify_all.png"
             plot_all(run_stars, base_stars or None, run_gal, base_gal or None, fig_path)
             summary["figure"] = str(fig_path)
 
+    summary["missing"] = missing
     summary["verdict"] = (
-        "NO_BASELINE" if base_dir is None
+        "INCOMPLETE" if missing
+        else "NO_BASELINE" if base_dir is None
         else ("DIFFERENCES_DETECTED" if any_diff else "NO_DIFFERENCE")
     )
     (out_dir / "verify_summary.json").write_text(json.dumps(summary, indent=2))
     print_report(summary)
-    return summary, any_diff
+    return summary, any_diff or bool(missing)
 
 
 def print_report(s: dict) -> None:
@@ -741,6 +778,8 @@ def print_report(s: dict) -> None:
     if "seconds" in r:
         print(f"Runtime: {r['seconds']}s on {r['cores']} cores ({r['core_hours']} core-h)")
     print(f"Verdict: {s['verdict']}" + (f" (baseline: {s['baseline']})" if s["baseline"] else ""))
+    if s["missing"]:
+        print(f"Missing: {', '.join(s['missing'])}")
     print("-" * 72)
 
     if "detect" in s:
@@ -748,8 +787,9 @@ def print_report(s: dict) -> None:
         print(f"tile_detect ({d['tile']}): {d['n_objects']:,} objects ({d['n_flags_zero']:,} FLAGS==0)")
         if "comparison" in d:
             c = d["comparison"]
-            print(f"  vs baseline: matched={c['n_matched']:,}  identical_cols={c['n_numeric_identical']}  "
-                  f"changed_cols={c['n_numeric_changed']}")
+            print(f"  vs baseline: rows run={c['n_run']:,} base={c['n_base']:,} matched={c['n_matched']:,} "
+                  f"unmatched run={c['n_unmatched_run']:,} base={c['n_unmatched_base']:,}  "
+                  f"identical_cols={c['n_numeric_identical']}  changed_cols={c['n_numeric_changed']}")
             for row in c["changed_columns"][:8]:
                 print(f"    {row['column']:28s} frac_id={row['frac_identical']:.5f} max_diff={row['max_abs_diff']:.3e}")
 
@@ -767,7 +807,11 @@ def print_report(s: dict) -> None:
                          f"de1={bm['de1_mean'][0]:+.5f} de2={bm['de2_mean'][0]:+.5f}]")
             print(line)
         if "stars_comparison" in s:
-            for e, c in s["stars_comparison"]["per_exposure"].items():
+            sc = s["stars_comparison"]
+            if sc["exposures_only_in_run"] or sc["exposures_only_in_base"]:
+                print(f"  exposures only in run: {sc['exposures_only_in_run']}  "
+                      f"only in base: {sc['exposures_only_in_base']}")
+            for e, c in sc["per_exposure"].items():
                 print(f"  exp {e} columns: identical={c.get('n_numeric_identical', 0)} changed={c['n_numeric_changed']}")
                 for row in c["changed_columns"][:5]:
                     print(f"    {row['column']:28s} frac_id={row['frac_identical']:.5f} max_diff={row['max_abs_diff']:.3e}")
@@ -778,8 +822,9 @@ def print_report(s: dict) -> None:
               f"{gm['n_selected']:,} selected (R11={gm['R11']:.4f}, R22={gm['R22']:.4f}, med S/N={gm['snr_median']})")
         if "galaxies_comparison" in s:
             c = s["galaxies_comparison"]
-            print(f"  vs baseline: matched={c['n_matched']:,}  identical_cols={c['n_numeric_identical']}  "
-                  f"changed_cols={c['n_numeric_changed']}  "
+            print(f"  vs baseline: rows run={c['n_run']:,} base={c['n_base']:,} matched={c['n_matched']:,} "
+                  f"unmatched run={c['n_unmatched_run']:,} base={c['n_unmatched_base']:,}  "
+                  f"identical_cols={c['n_numeric_identical']}  changed_cols={c['n_numeric_changed']}  "
                   f"selected={gm['n_selected']:,} vs {c['selected_baseline']:,}")
             if c["cols_only_in_run"]:
                 print(f"  cols only in run : {', '.join(c['cols_only_in_run'])}")
@@ -812,7 +857,7 @@ def main() -> None:
     ap.add_argument("--profile", default=os.environ.get("SP_PROFILE", "nibi"), help="Snakemake profile")
     ap.add_argument("--keep-work", action="store_true", help="Keep scratch work directory after run")
     ap.add_argument("--compare-only", default=None, help="Skip running; compare existing run dir against --baseline")
-    ap.add_argument("--strict", action="store_true", help="Exit 1 if any difference vs baseline is detected")
+    ap.add_argument("--strict", action="store_true", help="Exit 1 if any difference vs baseline is detected or a compared product is missing")
     args = ap.parse_args()
 
     repo = Path(args.repo).resolve()

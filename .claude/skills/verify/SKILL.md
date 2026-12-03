@@ -39,8 +39,10 @@ Pick the earliest stage that exercises your change:
 | `vignets` | `psf` + `detect` + `tile_exp_forest` → `tile_merge_headers` → `tile_vignets` | PSF interpolation at galaxy positions, multi-epoch postage stamps | ~4–5 min |
 | `all` | Full `sp run` through `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `final_cat_merge` + `exp_maps` | Everything, including ngmix metacalibration and final catalogue | ~14–20 min (3.7–5.3 core-h) |
 
-Pass `--strict` on a pure refactor to exit non-zero on any numeric or schema
-difference from the baseline.
+Pass `--strict` on a pure refactor to exit non-zero on any numeric, schema,
+row or exposure difference from the baseline. If a product the stage compares
+is missing from the run or the baseline, the verdict is `INCOMPLETE` (listing
+what is missing on which side), and `--strict` exits non-zero.
 
 ## The fixture
 
@@ -62,14 +64,16 @@ Pixels are never committed to the repository.
   `/project/rrg-kyi/cdaley/unions/analyses/shapepipe-verify-skill/baseline_develop`.
   `verify.py` picks these up automatically when present; override with
   `--inputs`, `--masks`, `--container`, `--baseline` (or `SP_VERIFY_INPUTS`,
-  `SP_VERIFY_MASKS`, `SP_CONTAINER`, `SP_VERIFY_BASELINE`; pass `--no-baseline`
-  when creating a fresh baseline).
+  `SP_VERIFY_MASKS`, `SP_CONTAINER`, `SP_VERIFY_BASELINE`). Create a fresh
+  baseline with `--no-baseline --keep-work`: the tile SExtractor catalogue that
+  `detect` and `vignets` compare lives in the work directory, which is deleted
+  without `--keep-work`.
 - **Elsewhere:** stage tile `592.232` and its three exposures (`2514827p`,
   `2780860p`, `2780862p`) from CADC/VOSpace into `<root>/{tiles,exposures,catalogues}`
   (tile image + weight, external `.cat` + `.seg.fits.fz`, and each exposure's
   `.fits.fz`, `.flag.fits.fz`, `.weight.fits.fz`), then point `--inputs <root>`
-  at it and run once on an unmodified `develop` checkout to create your
-  `--baseline` directory.
+  at it and run once on an unmodified `develop` checkout with
+  `--no-baseline --keep-work` to create your `--baseline` directory.
 
 ## What to look at before committing
 
