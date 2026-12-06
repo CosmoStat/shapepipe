@@ -24,7 +24,10 @@ def _sp_env(tmp_path: Path):
     fake_bin.mkdir()
     _make_stub(fake_bin / "apptainer", "exit 0")
     log = tmp_path / "snakemake_calls.log"
-    _make_stub(fake_bin / "snakemake", f'printf "%s\\n" "$*" >> "{log}"\nexit 0')
+    _make_stub(
+        fake_bin / "snakemake",
+        f'printf "CFG=%s ARGS=%s\\n" "${{SP_RUN_CONFIG:-}}" "$*" >> "{log}"\nexit 0',
+    )
 
     run_dir = tmp_path / "run"
     state_dir = tmp_path / "state"
@@ -64,22 +67,30 @@ def test_sp_run_refuses_snapshot_refresh_when_locked(tmp_path):
     assert not log.exists()
 
 
-def test_sp_run_dry_run_does_not_refresh_snapshot(tmp_path):
-    """``sp run -n`` (and ``--dry-run`` / ``-np``) leaves an existing snapshot untouched."""
-    env, cfg, state_dir, _ = _sp_env(tmp_path)
+def test_sp_run_dry_run_previews_live_checkout_without_refreshing_snapshot(tmp_path):
+    """``sp run -n`` leaves an existing snapshot untouched and previews checkout + external config."""
+    env, cfg, state_dir, log = _sp_env(tmp_path)
     snapshot = state_dir / "code"
     (snapshot / "workflow").mkdir(parents=True)
-    (snapshot / "workflow" / "Snakefile").write_text("# live snapshot\n")
+    (snapshot / "workflow" / "Snakefile").write_text("# stale snapshot\n")
+    (snapshot / "run_config.yaml").write_text("run: stale\n")
     sentinel = snapshot / "sentinel.txt"
     sentinel.write_text("untouched\n")
 
     for flag in ("-n", "--dry-run", "-np"):
+        log.unlink(missing_ok=True)
         proc = subprocess.run(
             [str(SP_BIN), "run", "-c", str(cfg), flag],
             env=env, capture_output=True, text=True,
         )
         assert proc.returncode == 0, proc.stderr
         assert sentinel.read_text() == "untouched\n"
+        calls = log.read_text().splitlines()
+        assert len(calls) == 2
+        for line in calls:
+            assert f"CFG={cfg.resolve()}" in line
+            assert f"--snakefile {REPO_ROOT / 'workflow' / 'Snakefile'}" in line
+            assert str(snapshot) not in line
 
 
 def test_clean_exposure_preserves_prior_tombstone_manifests(tmp_path):

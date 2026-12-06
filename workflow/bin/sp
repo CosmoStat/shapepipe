@@ -146,10 +146,11 @@ STATE_DIR="${SP_STATE_DIR:-${RUN_DIR}-state}"
 #
 # @sc [label:hazard] launch-snapshot-refresh-boundary
 # sp run refuses to refresh the snapshot while .snakemake/locks is non-empty,
-# and dry runs (-n / --dry-run) skip snapshotting altogether so inspecting or
-# accidentally re-invoking a live campaign never overwrites the code its queued
-# and running jobs read. Snakemake rerun triggers determine which finished
-# products a relaunch invalidates (see workflow/CONTRACTS,
+# and dry runs (-n / --dry-run) skip snapshotting and preview from the live
+# checkout and external run config so inspecting a live campaign never
+# overwrites the code its queued and running jobs read, while still previewing
+# what a real launch would plan. Snakemake rerun triggers determine which
+# finished products a relaunch invalidates (see workflow/CONTRACTS,
 # unit-pre-changes-at-campaign-boundary). Other verbs reuse the existing copy,
 # so sp --unlock reaches the workflow that took the lock.
 SNAPSHOT="$STATE_DIR/code"
@@ -254,20 +255,29 @@ PY
 export SP_MISSING_THRESHOLD="${SP_MISSING_THRESHOLD:-0.0}"
 
 # Use the campaign snapshot when present; otherwise use the checkout.
+# Dry runs set USE_CHECKOUT=1 to preview the live checkout without refreshing.
 # Container tooling bypasses this helper because it is not campaign-specific.
-code_root() { [ -f "$SNAPSHOT/workflow/Snakefile" ] && echo "$SNAPSHOT" || echo "$REPO"; }
+USE_CHECKOUT=0
+code_root() {
+  if [ "$USE_CHECKOUT" = 0 ] && [ -f "$SNAPSHOT/workflow/Snakefile" ]; then
+    echo "$SNAPSHOT"
+  else
+    echo "$REPO"
+  fi
+}
 
 # Absolute --snakefile works from any cwd and pins executor job parses to the
 # same tree. Set the phase required by the Snakefile: run uses prepare/compute;
 # other commands default to passthrough (see the Snakefile's SP_PHASE gate).
 sm() {
   local root; root="$(code_root)"
-  # The run config the Snakefile reads: the snapshot's copy when this run has
-  # one, so every parse of the campaign -- head and jobs -- sees the same file.
-  # Scoped to this call (subshell): SP_RUN_CONFIG in the caller stays the
-  # external config, so a later snapshot refresh never copies the file onto itself.
+  # The run config the Snakefile reads: the snapshot's copy when running from
+  # the snapshot, so every parse of the campaign -- head and jobs -- sees the
+  # same file. Scoped to this call (subshell): SP_RUN_CONFIG in the caller stays
+  # the external config, so a later snapshot refresh never copies the file onto
+  # itself.
   (
-    if [ -n "${SP_RUN_CONFIG:-}" ] && [ -f "$root/run_config.yaml" ]; then
+    if [ "$root" = "$SNAPSHOT" ] && [ -n "${SP_RUN_CONFIG:-}" ] && [ -f "$root/run_config.yaml" ]; then
       export SP_RUN_CONFIG="$root/run_config.yaml"
     fi
     SP_PHASE="${SP_PHASE:-passthrough}" \
@@ -281,7 +291,9 @@ cmd="${1:-}"
 case "$cmd" in
   run)
     shift
-    if ! is_dry_run "$@"; then
+    if is_dry_run "$@"; then
+      USE_CHECKOUT=1
+    else
       if is_locked; then
         echo "sp: $STATE_DIR is locked (.snakemake/locks is non-empty); refusing to overwrite $SNAPSHOT" >&2
         echo "sp: wait for the running campaign to finish, or run 'sp --unlock' after confirming no jobs remain" >&2
