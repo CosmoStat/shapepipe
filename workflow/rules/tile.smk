@@ -102,7 +102,9 @@ def tile_local(tile):
     147 of 176 D-state samples are in NFS RPC. Staging WCS avoids those
     per-read round trips, with a measured ~1.8x gain for ngmix.
 
-    Copy WCS unconditionally to a temporary name, then rename it atomically.
+    Copy WCS unconditionally to a temporary name from mktemp, then rename it
+    atomically. The name can't derive from the shell PID: containers in
+    separate PID namespaces share PIDs, so concurrent chunks would collide.
     A symlink would still read NFS; cp -u could preserve a truncated file with
     a newer mtime. Concurrent group members can safely publish identical
     copies: an open reader keeps its inode. tile_merge_headers is upstream,
@@ -134,10 +136,11 @@ mkdir -p "$SP_VIGNET_OUT" "$SP_WCS_DIR" || {{
 # the WCS store -- see the docstring. Copy to a temp name and rename, because
 # `cp` is not atomic and the eight chunks share this destination.
 sp_wcs_src="$SP_RUN/output/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{tile_num}.sqlite"
-cp "$sp_wcs_src" "$SP_WCS_DIR/.log_exp_headers.$$" && \
-mv -f "$SP_WCS_DIR/.log_exp_headers.$$" \
+sp_wcs_tmp=$(mktemp "$SP_WCS_DIR/.log_exp_headers.XXXXXXXXXX") || exit 1
+cp "$sp_wcs_src" "$sp_wcs_tmp" && \
+mv -f "$sp_wcs_tmp" \
       "$SP_WCS_DIR/log_exp_headers{tile_num}.sqlite" || {{
-  rm -f "$SP_WCS_DIR/.log_exp_headers.$$"
+  rm -f "$sp_wcs_tmp"
   echo "tile_shape: could not stage the WCS store." >&2
   echo "  source: $sp_wcs_src" >&2
   echo "  dest:   $SP_WCS_DIR" >&2
@@ -734,8 +737,11 @@ rule tile_merge_cats:
 rule tile_make_cat:
     group: TILE_GROUP
     input:
+        # The store is node-local, and its manifest is the ordering edge:
+        # after a resume sweep, rebuild the store even when merge_cats is complete.
         # See tile_vignets for store lifetime, and config_tile_Mc.ini for
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
+        vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",

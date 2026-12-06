@@ -35,6 +35,9 @@ def psfex_interp_runner(
     get_shapes = config.getboolean(module_config_sec, "GET_SHAPES")
     star_thresh = config.getint(module_config_sec, "STAR_THRESH")
     chi2_thresh = config.getint(module_config_sec, "CHI2_THRESH")
+    stamp_phase = config.has_option(
+        module_config_sec, "STAMP_PHASE"
+    ) and config.getboolean(module_config_sec, "STAMP_PHASE")
     # Colour at which a colour-dependent PSF model is evaluated for objects
     # without their own (galaxies); needed only for such a model
     default_colour = (
@@ -60,6 +63,7 @@ def psfex_interp_runner(
             get_shapes,
             star_thresh,
             chi2_thresh,
+            stamp_phase,
             default_colour,
         )
 
@@ -112,6 +116,7 @@ def psfex_interp_runner(
             get_shapes,
             star_thresh,
             chi2_thresh,
+            stamp_phase,
             default_colour,
         )
 
@@ -135,6 +140,7 @@ def psfex_interp_runner(
             get_shapes,
             star_thresh,
             chi2_thresh,
+            stamp_phase,
             default_colour,
         )
 
