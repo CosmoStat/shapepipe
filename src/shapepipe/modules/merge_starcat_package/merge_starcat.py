@@ -576,7 +576,7 @@ class MergeStarCatPSFEX(object):
     )
     # Present in psfex_interp output, absent from pix2wcs-converted files;
     # zero-filled when missing rather than failing the merge.
-    _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"), ("ACCEPTED", "ACCEPTED"))
+    _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"))
 
     def _ccd_nb(self, path):
         """The CCD number this catalogue's rows carry, parsed from its name."""
@@ -614,7 +614,7 @@ class MergeStarCatPSFEX(object):
         )
 
         # --- pass 1: row counts and dtypes, from headers alone --------------
-        # Optional MAG/SNR/ACCEPTED columns can differ between inputs:
+        # Optional MAG/SNR columns can differ between inputs:
         # pix2wcs catalogues lack them. Take the dtype from any file carrying
         # the column; pass 2 zero-fills only files that lack it.
         names, dtypes, opt_dtypes, n_total = [], None, {}, 0
