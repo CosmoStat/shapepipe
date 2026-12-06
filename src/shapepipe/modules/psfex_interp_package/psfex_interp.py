@@ -577,11 +577,11 @@ class PSFExInterpolator(object):
 
         PSF_basis = np.array(PSF_model.data)[0][0]
         sampling = PSF_model.header["PSF_SAMP"]
-        try:
-            deg = PSF_model.header["POLDEG1"]
-        except KeyError:
-            # constant PSF model
-            PSFs = np.repeat(PSF_basis[:1], len(pos), axis=0)
+        deg = PSF_model.header.get("POLDEG1") or 0
+        if deg == 0:
+            # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
+            base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
+            PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
             return native_psf_stamps(PSFs, sampling, offsets)
 
         # scale coordinates

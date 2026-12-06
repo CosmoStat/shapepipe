@@ -430,3 +430,77 @@ def test_psfex_config_switch_preserves_run1_default_and_exposes_0p7(monkeypatch)
     assert parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
         config_dir / "default_0p7.psfex"
     )
+
+
+@pytest.mark.parametrize("poldeg", [None, 0], ids=["no_poldeg1", "poldeg1_0"])
+@pytest.mark.parametrize("basis_ndim", [2, 3], ids=["2d_basis", "3d_basis"])
+def test_interpsfex_constant_model_returns_per_position_stamps(
+    tmp_path, poldeg, basis_ndim
+):
+    """Constant PSFEx models (no POLDEG1 or POLDEG1=0, 2D or 3D basis) return
+    one native stamp per requested position."""
+    rng = np.random.default_rng(7)
+    stamp = rng.normal(size=(51, 51)).astype(np.float32)
+    if basis_ndim == 2:
+        data = stamp[None]
+        dim = "(51, 51)"
+    else:
+        data = stamp[None, None]
+        dim = "(51, 51, 1)"
+    table = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="PSF_MASK",
+                format=f"{stamp.size}E",
+                dim=dim,
+                array=data,
+            )
+        ]
+    )
+    if poldeg is not None:
+        table.header["POLDEG1"] = poldeg
+    table.header["PSF_SAMP"] = 1.0
+    table.header["ACCEPTED"] = 100
+    table.header["CHI2"] = 1.0
+    dotpsf = tmp_path / "const.psf"
+    fits.HDUList([fits.PrimaryHDU(), table]).writeto(dotpsf)
+
+    pos = np.array([[100.0, 200.0], [500.0, 600.0], [900.0, 1200.0]])
+    psfs = _interpolator(tmp_path).interpsfex(str(dotpsf), pos)
+
+    assert psfs.shape == (3, 51, 51)
+    for got in psfs:
+        npt.assert_array_equal(got, stamp)
+    # Per-position copies must not alias each other.
+    psfs[0, 0, 0] += 1.0
+    npt.assert_array_equal(psfs[1], stamp)
+
+
+def test_interpsfex_constant_model_oversampled_with_offsets(tmp_path):
+    """Constant PSFEx models apply oversampled native rendering and per-position
+    phase offsets."""
+    model = _model_grid(0.7, 73).astype(np.float32)
+    table = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="PSF_MASK",
+                format=f"{model.size}E",
+                dim="(73, 73)",
+                array=model[None],
+            )
+        ]
+    )
+    table.header["POLDEG1"] = 0
+    table.header["PSF_SAMP"] = 0.7
+    table.header["ACCEPTED"] = 100
+    table.header["CHI2"] = 1.0
+    dotpsf = tmp_path / "const_0p7.psf"
+    fits.HDUList([fits.PrimaryHDU(), table]).writeto(dotpsf)
+
+    pos = np.array([[100.0, 200.0], [500.0, 600.0]])
+    offsets = np.array([[0.0, 0.0], [0.3, -0.4]])
+    psfs = _interpolator(tmp_path).interpsfex(str(dotpsf), pos, offsets=offsets)
+
+    assert psfs.shape == (2, 51, 51)
+    shift = _hsm(psfs[1]).moments_centroid - _hsm(psfs[0]).moments_centroid
+    npt.assert_allclose([shift.x, shift.y], [0.3, -0.4], atol=1e-2)
