@@ -72,3 +72,4 @@ analyses:
       seam_realization: closure
       pixel_completeness: wait_for_all
       row_partitioning: own_position
+      primary_overlap_flag: fixed_tile_cell

@@ -21,6 +21,7 @@ from shapepipe.utilities.final_cat import read_final_cat
 
 import merge_star_cat
 from publication_sources import check_exposure_pixels, finished_sources
+from tile_universe import primary_mask
 
 # @sc [decision:survey_publication.row_partitioning]
 HATS_ORDER = 5
@@ -97,10 +98,11 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
                 columns=None, schema_from=None):
     """Build a pixel after all sources have succeeded or been abandoned.
 
-    @sc [decision:survey_publication.row_partitioning,decision:survey_publication.pixel_completeness,label:selection] pixel-rows-exact
+    @sc [decision:survey_publication.row_partitioning,decision:survey_publication.pixel_completeness,decision:survey_publication.primary_overlap_flag,label:selection] pixel-rows-exact
     Each listed successful source contributes every row whose own position is
-    in this pixel exactly once. tests/unit/test_publication_pixel.py compares
-    the reassembled pixels with the input rows, including overlaps.
+    in this pixel exactly once, and galaxy pixels carry boolean PRIMARY from
+    each tile's fixed primary cell. tests/unit/test_publication_pixel.py
+    compares the reassembled pixels with the input rows, including overlaps.
     """
     if pixel < 0 or pixel >= 12 * 4 ** HATS_ORDER:
         raise ValueError(f'Invalid order-5 pixel {pixel}')
@@ -120,6 +122,9 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
         if kind == 'stars':
             check_exposure_pixels(source_list, unit, np.unique(spatial >> 48))
         table = table.append_column('_healpix_29', pa.array(spatial, type=pa.int64()))
+        if kind == 'tiles':
+            primary = primary_mask(unit, table[ra].to_numpy(), table[dec].to_numpy())
+            table = table.append_column('PRIMARY', pa.array(primary, type=pa.bool_()))
         pieces.append(table.filter(pa.array((spatial >> 48) == pixel)))
     if pieces:
         result = pa.concat_tables(pieces).sort_by([('_healpix_29', 'ascending')])

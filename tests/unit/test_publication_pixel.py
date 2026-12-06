@@ -55,6 +55,8 @@ def test_pixel_rows_exact(patch):
         hp = tab['_healpix_29'].to_numpy()
         assert np.all(hp >> 48 == pixel)
         assert np.all(hp[:-1] <= hp[1:])
+        assert 'PRIMARY' in tab.schema.names
+        assert str(tab.schema.field('PRIMARY').type) == 'bool'
         seen.extend(zip(tab['VALUE'].to_pylist(), tab['XWIN_WORLD'].to_pylist(),
                         tab['YWIN_WORLD'].to_pylist()))
     assert sorted(seen) == sorted(expected)
@@ -63,6 +65,54 @@ def test_pixel_rows_exact(patch):
     assert pq.read_schema(root / 'hats/dataset/_common_metadata').names == tab.schema.names
     with pytest.raises(FileExistsError):
         builder.write_catalogue_metadata(root / 'hats', path, 'tiles', 'test')
+
+
+def test_primary_column_in_overlap_and_abandonment(tmp_path):
+    """Overlap rows stay in the pixel, exact one copy is PRIMARY, and
+    abandoning the owning tile never flips PRIMARY on the neighbour."""
+    products = tmp_path / 'products'
+    mask = tmp_path / 'external.hsp'
+    mask.write_bytes(b'external mask')
+    # Dateline seam pair at dec = 30 deg (y = 240): x_max = 623 (ra0 = 359.689),
+    # x = 0 (ra0 = 0.0). Midpoint is 359.8446 deg.
+    ra_west = 359.75   # owned by 623.240
+    ra_east = 359.92   # owned by 000.240 (wraps across 360)
+    dec = 30.0
+    pix = int(compute_spatial_index(np.array([ra_west]), np.array([dec]))[0] >> 48)
+    assert int(compute_spatial_index(np.array([ra_east]), np.array([dec]))[0] >> 48) == pix
+    tiles = ['623.240', '000.240']
+    for i, tile in enumerate(tiles):
+        d = products / 'tiles' / tile[:2] / tile
+        d.mkdir(parents=True)
+        (d / 'tile_make_cat.json').write_text('{}')
+        with h5py.File(d / f'final_cat-{tile}.hdf5', 'w') as f:
+            f['XWIN_WORLD'] = [ra_west, ra_east]
+            f['YWIN_WORLD'] = [dec, dec]
+            f['TILE_TAG'] = [i, i]
+    listing = tmp_path / 'pixel_tiles.csv'
+    listing.write_text('pixel,tile_id\n' + ''.join(f'{pix},{t}\n' for t in tiles))
+
+    path = builder.build_pixel(pix, 'tiles', listing, products, tmp_path,
+                               tmp_path / 'full', 'abc123', mask)
+    tab = pq.ParquetFile(path).read()
+    # All 4 overlap rows survive; each sky position has exact one PRIMARY copy.
+    rows = sorted(zip(tab['TILE_TAG'].to_pylist(), tab['XWIN_WORLD'].to_pylist(),
+                      tab['PRIMARY'].to_pylist()))
+    assert rows == [
+        (0, ra_west, True),
+        (0, ra_east, False),
+        (1, ra_west, False),
+        (1, ra_east, True),
+    ]
+
+    # Abandoning 000.240 leaves 623.240's copy at ra_east as PRIMARY=False.
+    (tmp_path / 'abandoned.txt').write_text('000.240\n')
+    path_ab = builder.build_pixel(pix, 'tiles', listing, products, tmp_path,
+                                  tmp_path / 'abandoned', 'abc123', mask)
+    tab_ab = pq.ParquetFile(path_ab).read()
+    rows_ab = sorted(zip(tab_ab['TILE_TAG'].to_pylist(), tab_ab['XWIN_WORLD'].to_pylist(),
+                         tab_ab['PRIMARY'].to_pylist()))
+    assert rows_ab == [(0, ra_west, True), (0, ra_east, False)]
 
 
 def test_missing_source_then_abandoned(patch):
@@ -149,7 +199,9 @@ def test_star_partition_and_unlisted_pixel(patch, monkeypatch):
     collected = []
     for p in pixels:
         path = builder.build_pixel(p, 'stars', listing, products, root, root / 'stars', 'abc', mask)
-        collected.extend(pq.ParquetFile(path).read()['SOURCE_ORDINAL'].to_pylist())
+        star_tab = pq.ParquetFile(path).read()
+        assert 'PRIMARY' not in star_tab.schema.names
+        collected.extend(star_tab['SOURCE_ORDINAL'].to_pylist())
     assert sorted(collected) == list(range(4))
     listing.write_text('pixel,exp_id\n' + ''.join(f'{p},123456\n' for p in pixels[:-1]))
     with pytest.raises(ValueError, match=f'123456.*{pixels[-1]}'):

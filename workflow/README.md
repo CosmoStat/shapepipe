@@ -85,6 +85,9 @@ After a rejection, pull and recompute the proposal; the script never runs git.
 
 `workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
 It refuses a pixel whose order-2 parent is not assigned to the supplied cluster in `claims.yaml`.
+Every galaxy row carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+All overlap rows remain in the catalogue; downstream consumers select `PRIMARY == True` instead of recomputing tile overlaps from whichever tiles happen to be present.
+Because `PRIMARY` is fixed by the tile grid rather than by processed neighbours, an unprocessed or abandoned tile's half of the overlap strip stays empty rather than being filled by its neighbour.
 Run it with `--help` for the explicit planning lists, product paths, masks, code SHA, and VOSpace root.
 Supply `--galaxy-schema-from` or `--star-schema-from` when all sources for that catalogue are abandoned and an empty pixel needs a schema.
 The root and CADC credentials must already be available; each pixel must have a single owner and publisher.

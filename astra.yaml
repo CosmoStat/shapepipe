@@ -2346,10 +2346,11 @@ analyses:
           each tile. [HARDCODED] make_cat keeps every row and adds TILE_ID and
           TILE_UNIQUE_ID (tile_id * 10**6 + NUMBER). The second is unique per
           tile row, so an overlap object gets a different ID in each tile. No
-          config key deduplicates or flags overlap rows. sp_validation removes
-          the duplicates by keeping each object only inside its own tile's
-          nominal box (classification_galaxy_overlap_ra_dec, from TILE_ID and
-          XWIN_WORLD/YWIN_WORLD).
+          config key deduplicates or flags overlap rows at per-tile assembly;
+          run-2 HATS publication marks each galaxy row with boolean PRIMARY
+          (survey_publication.primary_overlap_flag), while run-1 workflows
+          cut each tile to its nominal box in sp_validation
+          (classification_galaxy_overlap_ra_dec).
         default: no_dedup_in_pipeline
         options:
           no_dedup_in_pipeline:
@@ -2428,7 +2429,9 @@ analyses:
           npoint, ntaken, nexp and nflagged HEALSparse maps, one file per
           order-5 pixel.
         inputs: [tile_final_cat_published]
-        decisions: [tile_universe, seam_realization, pixel_completeness, row_partitioning]
+        decisions:
+          [tile_universe, seam_realization, pixel_completeness,
+           row_partitioning, primary_overlap_flag]
     decisions:
       tile_universe:
         label: Dateline-redundant and polar-cap tiles are not in the catalogue
@@ -2490,8 +2493,9 @@ analyses:
         rationale: >-
           A row's pixel is _healpix_29 >> 48, computed from its own
           XWIN_WORLD/YWIN_WORLD (galaxies) or star position, never from its
-          tile. Tile overlaps are kept (tile_overlap_handling), so an overlap
-          object appears once per tile, each copy in the pixel where it lies.
+          tile. Tile overlaps are kept (tile_overlap_handling) and marked with
+          PRIMARY (primary_overlap_flag), so an overlap object appears once per
+          tile, each copy in the pixel where it lies.
           Values: HATS_ORDER = 5.
         default: own_position
         options:
@@ -2503,3 +2507,47 @@ analyses:
             excluded_reason: >-
               13.6% of rows land outside their pixel; strict HATS validation
               passes but cone searches silently miss them.
+      primary_overlap_flag:
+        label: Published galaxy rows carry a rule-fixed boolean PRIMARY flag
+        rationale: >-
+          Every published galaxy row receives a boolean PRIMARY column that is
+          true iff the object lies inside its tile's fixed primary cell on the
+          run-2 tile grid: half-open [dec0 - 0.25, dec0 + 0.25) in declination
+          (dec0 = y/2 - 90) and the circularly wrapped RA midpoint interval
+          between grid neighbours x - 1 and x + 1, pairing x = 0 across
+          RA 0/360 with the row's last included tile
+          x_max = ceil(720 cos(dec0)) - 1. Because the cell depends only on
+          the tile ID and row coordinates, PRIMARY is invariant to which tiles
+          have been processed or abandoned, allowing downstream samples to be
+          built by pixel without invalidating earlier tiles. Wrapping across
+          RA 0/360 avoids the 0.72 deg^2 (25,064 calibrated galaxies) seam gap
+          that an unwrapped cut opens once tile_universe excludes the 16
+          straddling dateline tiles. Overlap rows remain in the catalogue with
+          PRIMARY = False. The one consequence is that where a listed tile is
+          never processed or is abandoned, its half of the RA overlap strip
+          stays empty rather than being borrowed from its neighbour (~0.0086
+          deg^2 and ~246 calibrated galaxies per abandoned interior tile;
+          1.00 deg^2 and 39,781 calibrated galaxies across the 297 boundary
+          tiles of run 1's 20,515-tile partial snapshot; 0 rows on completed
+          run 1).
+          Values: TILE_HALF_DEC_DEG = 0.25.
+        default: fixed_tile_cell
+        options:
+          fixed_tile_cell:
+            label: >-
+              Boolean PRIMARY column from the fixed CFIS tile cell with
+              RA 0/360 wrap
+          downstream_from_present_tiles:
+            label: Compute tile overlap downstream from whichever tiles are present
+            excluded: true
+            excluded_reason: >-
+              Adding neighbours changes existing tiles' boundaries (297 tiles
+              changed in run 1), preventing append-only builds, and an
+              unwrapped cut drops 0.72 deg^2 west of RA 0 once straddling
+              dateline tiles are excluded.
+          drop_non_primary_rows:
+            label: Drop non-primary overlap rows during publication
+            excluded: true
+            excluded_reason: >-
+              Keeping overlap rows with PRIMARY = False preserves cross-tile
+              consistency checks at ~6.4% row overhead.
