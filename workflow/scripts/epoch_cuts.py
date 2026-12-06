@@ -12,23 +12,38 @@ import json
 import re
 from pathlib import Path
 
-FIELDS = (
-    "considered",
-    "masked_fraction",
-    "central_veto",
-    "failed",
-    "objects_emptied",
-)
+# The defect veto each schema counts: schema 1 the fixed-radius central veto,
+# schema 2 the own-footprint touch (D0). Records of either schema stay valid,
+# so campaigns measured under the central veto can still be checked and cleaned.
+VETOES = {1: "central_veto", 2: "footprint_defect"}
+
+
+def fields(schema):
+    """The exact count fields of one schema."""
+    return ("considered", "masked_fraction", VETOES[schema], "failed",
+            "objects_emptied")
+
+
+FIELDS = fields(2)
+
+
+def schema_of(counts):
+    """The schema whose field set ``counts`` has exactly."""
+    for schema in VETOES:
+        if isinstance(counts, dict) and set(counts) == set(fields(schema)):
+            return schema
+    raise ValueError(
+        f"epoch cuts must contain exactly {FIELDS} (schema 1: {fields(1)})"
+    )
 
 
 def validate_counts(counts):
     """Validate an exact, non-negative integer count record."""
-    if not isinstance(counts, dict) or set(counts) != set(FIELDS):
-        raise ValueError(f"epoch cuts must contain exactly {FIELDS}")
+    veto = VETOES[schema_of(counts)]
     if any(type(v) is not int or v < 0 for v in counts.values()):
         raise ValueError("epoch cuts must be non-negative integers")
     if (
-        sum(counts[k] for k in ("masked_fraction", "central_veto", "failed"))
+        sum(counts[k] for k in ("masked_fraction", veto, "failed"))
         > counts["considered"]
     ):
         raise ValueError("epoch cuts exceed epochs considered")
@@ -82,12 +97,16 @@ def aggregate_chunks(chunks, n_chunks):
     chunks = {
         str(k): validate_counts(chunks[str(k)]) for k in range(1, n_chunks + 1)
     }
+    schemas = {schema_of(c) for c in chunks.values()}
+    if len(schemas) != 1:
+        raise ValueError("chunks mix central_veto and footprint_defect counts")
+    schema = schemas.pop()
     return {
-        "schema_version": 1,
+        "schema_version": schema,
         "n_chunks": n_chunks,
         "chunks": chunks,
         "totals": {
-            key: sum(c[key] for c in chunks.values()) for key in FIELDS
+            key: sum(c[key] for c in chunks.values()) for key in fields(schema)
         },
     }
 
