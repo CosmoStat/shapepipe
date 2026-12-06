@@ -656,10 +656,11 @@ or a <code class="docutils literal notranslate"><span class="pre">${</span></cod
 
 <dl class="py method">
 <dt class="sig sig-object py" id="shapepipe.pipeline.config.CustomParser.getexpandedboolean">
-<span class="sig-name descname"><span class="pre">getexpandedboolean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">section</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">option</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/pipeline/config.html#CustomParser.getexpandedboolean"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.pipeline.config.CustomParser.getexpandedboolean" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">getexpandedboolean</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">section</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">option</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">*</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">fallback</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">&lt;object</span> <span class="pre">object&gt;</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">**kwargs</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/pipeline/config.html#CustomParser.getexpandedboolean"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.pipeline.config.CustomParser.getexpandedboolean" title="Link to this definition">#</a></dt>
 <dd><p>Get Expanded Boolean.</p>
-<p>Expand enviroment variables in the value, then read it as a boolean
-the way <code class="docutils literal notranslate"><span class="pre">getboolean</span></code> does.</p>
+<p>Expand environment variables in the value, then read it as a boolean
+the way <code class="docutils literal notranslate"><span class="pre">getboolean</span></code> does. As with <code class="docutils literal notranslate"><span class="pre">getboolean</span></code>, <code class="docutils literal notranslate"><span class="pre">fallback</span></code> is
+returned unconverted when the option or section is absent.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
