@@ -126,10 +126,9 @@ decisions:
       Every stamp width is 51 px (about 9.5 arcsec): the tile VIGNET (cut
       by the tile SExtractor run), the multi-epoch vignetmaker stamps
       ngmix fits, the exposure SExtractor VIGNET PSFEx trains on, and the
-      PSFEx model stamp (73 model pixels at 0.7 sampling in
-      default_0p7.psfex, the same 51 native pixels). Only the first two are
-      coupled: ngmix lays the tile VIGNET's -1e30 neighbour markers over
-      each epoch stamp pixel for pixel, so they must be the same size. The stamp truncates the wings of large
+      PSFEx model stamp. Only the first two are coupled: ngmix lays the tile
+      VIGNET's -1e30 neighbour markers over each epoch stamp pixel for pixel,
+      so they must be the same size. The stamp truncates the wings of large
       galaxies. No rationale for 51 px is recorded.
       Values:
       default_noimaflags.param#VIGNET = 51;
