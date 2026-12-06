@@ -98,11 +98,13 @@ def test_zero_object_tile_modules_and_publication(
     viout = output("run_sp_tile_PiViVi", "vignetmaker_runner")
     vi = VignetMaker(str(cat), "SPHE", ["XWIN_WORLD", "YWIN_WORLD"],
                      str(viout), number, log)
-    vi.process_me([[str(tmp_path)]], ["image", "weight", "flag"], headers, 1)
+    vi.process_me([[str(tmp_path)]], ["image", "weight", "flag"], headers, 1,
+                  str(seg))
     bgout = viout
     vi = VignetMaker(str(cat), "SPHE", ["XWIN_WORLD", "YWIN_WORLD"],
                      str(bgout), number, log)
-    vi.process_me([[str(tmp_path)]], ["exp_background", "exp_background_rms"], headers, 1)
+    vi.process_me([[str(tmp_path)]], ["exp_background", "exp_background_rms"],
+                  headers, 1, str(seg))
     stores = [viout / f"{name}_vignet{number}.sqlite"
               for name in ["image", "weight", "flag"]]
     psfpath = psfout / f"galaxy_psf{number}.sqlite"

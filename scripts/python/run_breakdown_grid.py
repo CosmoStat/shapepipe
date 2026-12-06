@@ -147,7 +147,7 @@ def one_stamp(noise, gal_hlr, psf_fwhm, img_size, n_epochs, shear, psf_shear,
         n_epochs=n_epochs, gal_hlr=gal_hlr, psf_fwhm=psf_fwhm, img_size=img_size,
         psf_shear=psf_shear, wcs=wcs, return_centers=True,
     )
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals, psfs, weights, flags, jacobs,
     )
