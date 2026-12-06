@@ -125,8 +125,7 @@ sp_validation's image-simulation workflow calls it.
   ("Reproduction") is a worked example.
 - The PSF validation catalogues (`validation_psf-*`, merged into
   `full_starcat_<run>.hdf5`) hold only the 20% hold-out stars, with the model
-  fitted to the other 80% interpolated at them. Their `ACCEPTED` column carries
-  no information (#980).
+  fitted to the other 80% interpolated at them.
 
 ## Development workflow
 

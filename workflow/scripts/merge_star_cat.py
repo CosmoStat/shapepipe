@@ -24,7 +24,7 @@ archives x ~40 members into ~800k files. See ``persist_exp.py`` for archive
 layout and retention policy. The counting pass reads FITS headers only.
 
 @sc [label:schema] star-merge-optional-column-fill
-Check MAG/SNR/ACCEPTED availability per member: a campaign can mix ordinary
+Check MAG/SNR availability per member: a campaign can mix ordinary
 and pix2wcs-converted catalogues. Zero-fill only members lacking the column,
 so converted files remain readable without discarding ordinary files' values.
 
@@ -79,7 +79,7 @@ COLUMNS = ("X", "Y", "RA", "DEC",
 # @sc [label:schema] star-merge-optional-dtypes
 # Pin optional dtypes even when every member lacks these columns; otherwise
 # exposure datasets can have incompatible structured dtypes at concatenation.
-OPTIONAL = {"MAG": np.float32, "SNR": np.float32, "ACCEPTED": np.int32}
+OPTIONAL = {"MAG": np.float32, "SNR": np.float32}
 CCD_COLUMN = "CCD_NB"
 ALL_COLUMNS = COLUMNS + tuple(OPTIONAL) + (CCD_COLUMN,)
 
