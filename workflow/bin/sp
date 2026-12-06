@@ -145,13 +145,31 @@ STATE_DIR="${SP_STATE_DIR:-${RUN_DIR}-state}"
 # external run config too, so every job parse reads the launch configuration.
 #
 # @sc [label:hazard] launch-snapshot-refresh-boundary
-# Every sp run refreshes the same snapshot path wholesale. Relaunch only after
-# prior jobs using that state directory have stopped: queued or running jobs
-# can otherwise read the refreshed code. Snakemake rerun triggers determine
-# which finished products the relaunch invalidates (see workflow/CONTRACTS,
+# sp run refuses to refresh the snapshot while .snakemake/locks is non-empty,
+# and dry runs (-n / --dry-run) skip snapshotting altogether so inspecting or
+# accidentally re-invoking a live campaign never overwrites the code its queued
+# and running jobs read. Snakemake rerun triggers determine which finished
+# products a relaunch invalidates (see workflow/CONTRACTS,
 # unit-pre-changes-at-campaign-boundary). Other verbs reuse the existing copy,
 # so sp --unlock reaches the workflow that took the lock.
 SNAPSHOT="$STATE_DIR/code"
+is_dry_run() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --) return 1 ;;
+      -n|--dry-run|--dryrun) return 0 ;;
+      -*n*)
+        [[ "$arg" =~ ^-[a-zA-Z]+$ ]] && return 0 ;;
+    esac
+  done
+  return 1
+}
+
+is_locked() {
+  local lock_dir="$STATE_DIR/.snakemake/locks"
+  [ -d "$lock_dir" ] && [ -n "$(find "$lock_dir" -mindepth 1 -maxdepth 1 -print -quit 2>/dev/null)" ]
+}
 snapshot_code() {
   mkdir -p "$SNAPSHOT"
   if command -v rsync >/dev/null 2>&1; then
@@ -263,7 +281,14 @@ cmd="${1:-}"
 case "$cmd" in
   run)
     shift
-    snapshot_code
+    if ! is_dry_run "$@"; then
+      if is_locked; then
+        echo "sp: $STATE_DIR is locked (.snakemake/locks is non-empty); refusing to overwrite $SNAPSHOT" >&2
+        echo "sp: wait for the running campaign to finish, or run 'sp --unlock' after confirming no jobs remain" >&2
+        exit 1
+      fi
+      snapshot_code
+    fi
     # Continue after prepare failure so compute can apply SP_MISSING_THRESHOLD
     # to the whole tile list. Retain prepare's failure for the final exit code.
     prep_rc=0
