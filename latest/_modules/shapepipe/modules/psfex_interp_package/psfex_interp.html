@@ -1158,11 +1158,11 @@
 
         <span class="n">PSF_basis</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">PSF_model</span><span class="o">.</span><span class="n">data</span><span class="p">)[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
         <span class="n">sampling</span> <span class="o">=</span> <span class="n">PSF_model</span><span class="o">.</span><span class="n">header</span><span class="p">[</span><span class="s2">"PSF_SAMP"</span><span class="p">]</span>
-        <span class="k">try</span><span class="p">:</span>
-            <span class="n">deg</span> <span class="o">=</span> <span class="n">PSF_model</span><span class="o">.</span><span class="n">header</span><span class="p">[</span><span class="s2">"POLDEG1"</span><span class="p">]</span>
-        <span class="k">except</span> <span class="ne">KeyError</span><span class="p">:</span>
-            <span class="c1"># constant PSF model</span>
-            <span class="n">PSFs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span><span class="n">PSF_basis</span><span class="p">[:</span><span class="mi">1</span><span class="p">],</span> <span class="nb">len</span><span class="p">(</span><span class="n">pos</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+        <span class="n">deg</span> <span class="o">=</span> <span class="n">PSF_model</span><span class="o">.</span><span class="n">header</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"POLDEG1"</span><span class="p">)</span> <span class="ow">or</span> <span class="mi">0</span>
+        <span class="k">if</span> <span class="n">deg</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+            <span class="c1"># Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).</span>
+            <span class="n">base</span> <span class="o">=</span> <span class="n">PSF_basis</span> <span class="k">if</span> <span class="n">PSF_basis</span><span class="o">.</span><span class="n">ndim</span> <span class="o">==</span> <span class="mi">2</span> <span class="k">else</span> <span class="n">PSF_basis</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="n">PSFs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span><span class="n">base</span><span class="p">[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:],</span> <span class="nb">len</span><span class="p">(</span><span class="n">pos</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
             <span class="k">return</span> <span class="n">native_psf_stamps</span><span class="p">(</span><span class="n">PSFs</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">offsets</span><span class="p">)</span>
 
         <span class="c1"># scale coordinates</span>
@@ -1392,9 +1392,8 @@
 
             <span class="bp">self</span><span class="o">.</span><span class="n">_get_psfshapes</span><span class="p">(</span><span class="n">wcs_list</span><span class="p">)</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_get_starshapes</span><span class="p">(</span><span class="n">star_vign</span><span class="p">,</span> <span class="n">wcs_list</span><span class="p">)</span>
-            <span class="n">psfex_cat_dict</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_psfexcatdict</span><span class="p">(</span><span class="n">psfex_cat_path</span><span class="p">)</span>
 
-            <span class="bp">self</span><span class="o">.</span><span class="n">_write_output_validation</span><span class="p">(</span><span class="n">star_dict</span><span class="p">,</span> <span class="n">psfex_cat_dict</span><span class="p">)</span></div>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_write_output_validation</span><span class="p">(</span><span class="n">star_dict</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="PSFExInterpolator._get_starshapes">
@@ -1517,7 +1516,7 @@
 
 <div class="viewcode-block" id="PSFExInterpolator._write_output_validation">
 <a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_validation">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">_write_output_validation</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">star_dict</span><span class="p">,</span> <span class="n">psfex_cat_dict</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_write_output_validation</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">star_dict</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Write Output Validation.</span>
 
 <span class="sd">        Save computed PSFs and stars to fits file.</span>
@@ -1531,8 +1530,6 @@
 <span class="sd">        ----------</span>
 <span class="sd">        star_dict : dict</span>
 <span class="sd">            Dictionary containing star information</span>
-<span class="sd">        psfex_cat_dict : dict</span>
-<span class="sd">            Dictionary containing information from the PFSEx ``.cat`` file</span>
 
 <span class="sd">        """</span>
         <span class="n">output</span> <span class="o">=</span> <span class="n">file_io</span><span class="o">.</span><span class="n">FITSCatalogue</span><span class="p">(</span>
@@ -1544,15 +1541,8 @@
         <span class="n">data</span> <span class="o">=</span> <span class="p">{</span>
             <span class="o">**</span><span class="n">_hsm_columns</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">psf_shapes</span><span class="p">,</span> <span class="s2">"PSF"</span><span class="p">),</span>
             <span class="o">**</span><span class="n">_hsm_columns</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">star_shapes</span><span class="p">,</span> <span class="s2">"STAR"</span><span class="p">),</span>
+            <span class="o">**</span><span class="n">star_dict</span><span class="p">,</span>
         <span class="p">}</span>
-        <span class="n">data</span> <span class="o">=</span> <span class="p">{</span><span class="o">**</span><span class="n">data</span><span class="p">,</span> <span class="o">**</span><span class="n">star_dict</span><span class="p">}</span>
-
-        <span class="n">data</span><span class="p">[</span><span class="s2">"ACCEPTED"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">],</span> <span class="n">dtype</span><span class="o">=</span><span class="s2">"int16"</span><span class="p">)</span>
-        <span class="n">star_used</span> <span class="o">=</span> <span class="n">psfex_cat_dict</span><span class="o">.</span><span class="n">pop</span><span class="p">(</span><span class="s2">"SOURCE_NUMBER"</span><span class="p">)</span>
-
-        <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">])):</span>
-            <span class="k">if</span> <span class="n">idx</span> <span class="o">+</span> <span class="mi">1</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">star_used</span><span class="p">:</span>
-                <span class="n">data</span><span class="p">[</span><span class="s2">"ACCEPTED"</span><span class="p">][</span><span class="n">idx</span><span class="p">]</span> <span class="o">=</span> <span class="mi">0</span>
 
         <span class="n">output</span><span class="o">.</span><span class="n">save_as_fits</span><span class="p">(</span><span class="n">data</span><span class="p">,</span> <span class="n">sex_cat_path</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_galcat_path</span><span class="p">)</span></div>
 

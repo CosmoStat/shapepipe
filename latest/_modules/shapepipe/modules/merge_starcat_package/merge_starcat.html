@@ -1146,7 +1146,7 @@
     <span class="p">)</span>
     <span class="c1"># Present in psfex_interp output, absent from pix2wcs-converted files;</span>
     <span class="c1"># zero-filled when missing rather than failing the merge.</span>
-    <span class="n">_OPTIONAL</span> <span class="o">=</span> <span class="p">((</span><span class="s2">"MAG"</span><span class="p">,</span> <span class="s2">"MAG"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"SNR"</span><span class="p">,</span> <span class="s2">"SNR"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"ACCEPTED"</span><span class="p">,</span> <span class="s2">"ACCEPTED"</span><span class="p">))</span>
+    <span class="n">_OPTIONAL</span> <span class="o">=</span> <span class="p">((</span><span class="s2">"MAG"</span><span class="p">,</span> <span class="s2">"MAG"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"SNR"</span><span class="p">,</span> <span class="s2">"SNR"</span><span class="p">))</span>
 
 <div class="viewcode-block" id="MergeStarCatPSFEX._ccd_nb">
 <a class="viewcode-back" href="../../../../shapepipe.modules.merge_starcat_package.merge_starcat.html#shapepipe.modules.merge_starcat_package.merge_starcat.MergeStarCatPSFEX._ccd_nb">[docs]</a>
@@ -1189,7 +1189,7 @@
         <span class="p">)</span>
 
         <span class="c1"># --- pass 1: row counts and dtypes, from headers alone --------------</span>
-        <span class="c1"># Optional MAG/SNR/ACCEPTED columns can differ between inputs:</span>
+        <span class="c1"># Optional MAG/SNR columns can differ between inputs:</span>
         <span class="c1"># pix2wcs catalogues lack them. Take the dtype from any file carrying</span>
         <span class="c1"># the column; pass 2 zero-fills only files that lack it.</span>
         <span class="n">names</span><span class="p">,</span> <span class="n">dtypes</span><span class="p">,</span> <span class="n">opt_dtypes</span><span class="p">,</span> <span class="n">n_total</span> <span class="o">=</span> <span class="p">[],</span> <span class="kc">None</span><span class="p">,</span> <span class="p">{},</span> <span class="mi">0</span>

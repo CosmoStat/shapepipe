@@ -565,6 +565,7 @@
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#coverage">Coverage</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.parse_map_paths"><code class="docutils literal notranslate"><span class="pre">parse_map_paths()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query._covering_pixels"><code class="docutils literal notranslate"><span class="pre">_covering_pixels()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query._query_map_with_sentinel"><code class="docutils literal notranslate"><span class="pre">_query_map_with_sentinel()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.query_map_coverage"><code class="docutils literal notranslate"><span class="pre">query_map_coverage()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.query_map"><code class="docutils literal notranslate"><span class="pre">query_map()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.flag_positions"><code class="docutils literal notranslate"><span class="pre">flag_positions()</span></code></a></li>
@@ -665,6 +666,14 @@ neighbours and intersected with what the map actually holds.</p>
 <dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
 </dd>
 </dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.mask_query._query_map_with_sentinel">
+<span class="sig-name descname"><span class="pre">_query_map_with_sentinel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ra</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/mask_query.html#_query_map_with_sentinel"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.mask_query._query_map_with_sentinel" title="Link to this definition">#</a></dt>
+<dd><p>Query Map With Coverage And Sentinel.</p>
+<p>Read only the part of a healsparse map these positions need, returning the
+map values, the coverage boolean array, and the map’s sentinel value.</p>
 </dd></dl>
 
 <dl class="py function">
@@ -808,6 +817,7 @@ value flags</p></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#coverage">Coverage</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.parse_map_paths"><code class="docutils literal notranslate"><span class="pre">parse_map_paths()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query._covering_pixels"><code class="docutils literal notranslate"><span class="pre">_covering_pixels()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query._query_map_with_sentinel"><code class="docutils literal notranslate"><span class="pre">_query_map_with_sentinel()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.query_map_coverage"><code class="docutils literal notranslate"><span class="pre">query_map_coverage()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.query_map"><code class="docutils literal notranslate"><span class="pre">query_map()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.mask_query.flag_positions"><code class="docutils literal notranslate"><span class="pre">flag_positions()</span></code></a></li>

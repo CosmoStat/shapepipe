@@ -659,31 +659,13 @@
 
 
 
-<div class="viewcode-block" id="query_map_coverage">
-<a class="viewcode-back" href="../../../shapepipe.utilities.mask_query.html#shapepipe.utilities.mask_query.query_map_coverage">[docs]</a>
-<span class="k">def</span><span class="w"> </span><span class="nf">query_map_coverage</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""Query Map With Coverage.</span>
+<div class="viewcode-block" id="_query_map_with_sentinel">
+<a class="viewcode-back" href="../../../shapepipe.utilities.mask_query.html#shapepipe.utilities.mask_query._query_map_with_sentinel">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">_query_map_with_sentinel</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Query Map With Coverage And Sentinel.</span>
 
-<span class="sd">    Read only the part of a healsparse map these positions need, and return</span>
-<span class="sd">    both its value at each position and whether each position is inside the</span>
-<span class="sd">    map's coverage.</span>
-
-<span class="sd">    Parameters</span>
-<span class="sd">    ----------</span>
-<span class="sd">    path : str</span>
-<span class="sd">        Path to the healsparse map</span>
-<span class="sd">    ra : numpy.ndarray</span>
-<span class="sd">        Right ascension in degrees</span>
-<span class="sd">    dec : numpy.ndarray</span>
-<span class="sd">        Declination in degrees</span>
-
-<span class="sd">    Returns</span>
-<span class="sd">    -------</span>
-<span class="sd">    tuple</span>
-<span class="sd">        ``(values, in_coverage)`` — the map value at each position (the map's</span>
-<span class="sd">        sentinel outside coverage) and a boolean array, both of length</span>
-<span class="sd">        ``len(ra)``</span>
-
+<span class="sd">    Read only the part of a healsparse map these positions need, returning the</span>
+<span class="sd">    map values, the coverage boolean array, and the map's sentinel value.</span>
 <span class="sd">    """</span>
     <span class="kn">import</span><span class="w"> </span><span class="nn">healsparse</span>
     <span class="kn">import</span><span class="w"> </span><span class="nn">hpgeom</span>
@@ -712,12 +694,44 @@
             <span class="n">path</span><span class="p">,</span> <span class="n">pixels</span><span class="o">=</span><span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">covered</span><span class="p">[</span><span class="mi">0</span><span class="p">])]</span>
         <span class="p">)</span>
         <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">ra</span><span class="o">.</span><span class="n">size</span><span class="p">,</span> <span class="n">mask_map</span><span class="o">.</span><span class="n">sentinel</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">mask_map</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
-        <span class="k">return</span> <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span>
+        <span class="k">return</span> <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span><span class="p">,</span> <span class="n">mask_map</span><span class="o">.</span><span class="n">sentinel</span>
 
     <span class="n">mask_map</span> <span class="o">=</span> <span class="n">healsparse</span><span class="o">.</span><span class="n">HealSparseMap</span><span class="o">.</span><span class="n">read</span><span class="p">(</span>
         <span class="n">path</span><span class="p">,</span> <span class="n">pixels</span><span class="o">=</span><span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">pixel</span><span class="p">)</span> <span class="k">for</span> <span class="n">pixel</span> <span class="ow">in</span> <span class="n">pixels</span><span class="p">]</span>
     <span class="p">)</span>
     <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">mask_map</span><span class="o">.</span><span class="n">get_values_pos</span><span class="p">(</span><span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">,</span> <span class="n">lonlat</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
+
+    <span class="k">return</span> <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span><span class="p">,</span> <span class="n">mask_map</span><span class="o">.</span><span class="n">sentinel</span></div>
+
+
+
+<div class="viewcode-block" id="query_map_coverage">
+<a class="viewcode-back" href="../../../shapepipe.utilities.mask_query.html#shapepipe.utilities.mask_query.query_map_coverage">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">query_map_coverage</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Query Map With Coverage.</span>
+
+<span class="sd">    Read only the part of a healsparse map these positions need, and return</span>
+<span class="sd">    both its value at each position and whether each position is inside the</span>
+<span class="sd">    map's coverage.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    path : str</span>
+<span class="sd">        Path to the healsparse map</span>
+<span class="sd">    ra : numpy.ndarray</span>
+<span class="sd">        Right ascension in degrees</span>
+<span class="sd">    dec : numpy.ndarray</span>
+<span class="sd">        Declination in degrees</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    tuple</span>
+<span class="sd">        ``(values, in_coverage)`` — the map value at each position (the map's</span>
+<span class="sd">        sentinel outside coverage) and a boolean array, both of length</span>
+<span class="sd">        ``len(ra)``</span>
+
+<span class="sd">    """</span>
+    <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">_query_map_with_sentinel</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span></div>
 
@@ -802,14 +816,17 @@
         <span class="k">return</span> <span class="n">flag</span>
 
     <span class="k">for</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">paths</span><span class="p">:</span>
-        <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span> <span class="o">=</span> <span class="n">query_map_coverage</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">)</span>
+        <span class="n">values</span><span class="p">,</span> <span class="n">in_coverage</span><span class="p">,</span> <span class="nb">sentinel</span> <span class="o">=</span> <span class="n">_query_map_with_sentinel</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">)</span>
 
         <span class="k">if</span> <span class="n">values</span><span class="o">.</span><span class="n">dtype</span> <span class="o">==</span> <span class="nb">bool</span><span class="p">:</span>
-            <span class="n">contribution</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+            <span class="n">contribution</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">in_coverage</span><span class="p">,</span> <span class="n">values</span><span class="p">,</span> <span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span>
+                <span class="n">np</span><span class="o">.</span><span class="n">int64</span>
+            <span class="p">)</span>
         <span class="k">else</span><span class="p">:</span>
-            <span class="n">integer</span> <span class="o">=</span> <span class="n">values</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
-            <span class="c1"># Exclude negative sentinels from the OR; see the flag contract.</span>
-            <span class="n">integer</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">integer</span> <span class="o">&lt;</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">integer</span><span class="p">)</span>
+            <span class="c1"># Zero off-coverage positions and unset sparse pixels (sentinel),</span>
+            <span class="c1"># without discarding legitimate negative map values.</span>
+            <span class="n">off</span> <span class="o">=</span> <span class="p">(</span><span class="o">~</span><span class="n">in_coverage</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">values</span> <span class="o">==</span> <span class="nb">sentinel</span><span class="p">)</span>
+            <span class="n">integer</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">off</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">values</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">))</span>
             <span class="k">if</span> <span class="n">bits</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
                 <span class="n">integer</span> <span class="o">&amp;=</span> <span class="n">bits</span>
             <span class="n">contribution</span> <span class="o">=</span> <span class="n">integer</span>
