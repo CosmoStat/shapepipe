@@ -737,8 +737,11 @@ rule tile_merge_cats:
 rule tile_make_cat:
     group: TILE_GROUP
     input:
+        # The store is node-local, and its manifest is the ordering edge:
+        # after a resume sweep, rebuild the store even when merge_cats is complete.
         # See tile_vignets for store lifetime, and config_tile_Mc.ini for
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
+        vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
