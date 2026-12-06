@@ -576,6 +576,129 @@
 <span class="n">FILE_NOT_FOUND</span> <span class="o">=</span> <span class="s2">"File_not_found"</span>
 
 
+<div class="viewcode-block" id="_lanczos3">
+<a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">_lanczos3</span><span class="p">(</span><span class="n">x</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Lanczos-3 kernel, as PSFEx's ``INTERPF`` (``vignet.h``)."""</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mi">3</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">sinc</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sinc</span><span class="p">(</span><span class="n">x</span> <span class="o">/</span> <span class="mi">3</span><span class="p">),</span> <span class="mf">0.0</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="_resample_matrix">
+<a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">_resample_matrix</span><span class="p">(</span><span class="n">n_model</span><span class="p">,</span> <span class="n">n_native</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">offset</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Separable Lanczos-3 resampling matrix, native rows x model columns.</span>
+
+<span class="sd">    Native pixel ``j`` sits at model coordinate</span>
+<span class="sd">    ``n_model // 2 + (j - n_native // 2 - offset) / sampling``; each row holds</span>
+<span class="sd">    the Lanczos-3 weights of the model pixels around it, normalised to unit</span>
+<span class="sd">    sum as PSFEx's ``vignet_resample`` does.</span>
+<span class="sd">    """</span>
+    <span class="n">native</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n_native</span><span class="p">)</span> <span class="o">-</span> <span class="n">n_native</span> <span class="o">//</span> <span class="mi">2</span> <span class="o">-</span> <span class="n">offset</span>
+    <span class="n">model_pos</span> <span class="o">=</span> <span class="n">n_model</span> <span class="o">//</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">native</span> <span class="o">/</span> <span class="n">sampling</span>
+    <span class="n">weights</span> <span class="o">=</span> <span class="n">_lanczos3</span><span class="p">(</span><span class="n">model_pos</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="n">n_model</span><span class="p">)[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:])</span>
+    <span class="k">return</span> <span class="n">weights</span> <span class="o">/</span> <span class="n">weights</span><span class="o">.</span><span class="n">sum</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">,</span> <span class="n">keepdims</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="native_psf_stamps">
+<a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">native_psf_stamps</span><span class="p">(</span><span class="n">psfs</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">offsets</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Native-Pixel PSF Stamps.</span>
+
+<span class="sd">    Render PSFEx model stamps on the native pixel grid.</span>
+
+<span class="sd">    @sc [decision:star_selection_psf.psf_stamp_rendering]</span>
+<span class="sd">    A PSFEx model (``PSF_MASK`` combined over its basis) is a grid of the</span>
+<span class="sd">    effective (pixel-convolved) PSF, ``sampling`` native pixels apart,</span>
+<span class="sd">    centred on grid index ``n // 2``, with values in native-pixel units: the</span>
+<span class="sd">    grid sums to about ``1 / sampling**2``. PSFEx fits that grid by resampling</span>
+<span class="sd">    it onto each training star's vignet (``psf_refine``, ``vignet_resample``),</span>
+<span class="sd">    so the image of a star the model predicts is that resampling. This</span>
+<span class="sd">    function applies it with PSFEx's kernel and conventions: separable</span>
+<span class="sd">    Lanczos-3, weights normalised to unit sum per output pixel, the model</span>
+<span class="sd">    centre ``n_model // 2`` placed on the native stamp centre</span>
+<span class="sd">    ``n_native // 2`` shifted by ``offset``. A native stamp therefore carries</span>
+<span class="sd">    the model's flux in native pixels (about 1), and no pixel response is</span>
+<span class="sd">    applied: the model already is the effective PSF.</span>
+
+<span class="sd">    The native stamp is ``n_native x n_native`` with ``n_native`` the odd</span>
+<span class="sd">    integer ``int(n_model * sampling) | 1``: 51 for a 51-pixel model at unit</span>
+<span class="sd">    sampling and for a 101-pixel model at sampling 0.5.</span>
+
+<span class="sd">    At ``sampling == 1`` with no offsets the model grid already is the native</span>
+<span class="sd">    stamp and is returned unchanged.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    psfs : numpy.ndarray</span>
+<span class="sd">        Model-grid stamps, ``(N, n_model, n_model)``.</span>
+<span class="sd">    sampling : float</span>
+<span class="sd">        Model pixel size in native pixels (the ``.psf`` ``PSF_SAMP``).</span>
+<span class="sd">    offsets : numpy.ndarray, optional</span>
+<span class="sd">        ``(N, 2)`` sub-pixel ``(dx, dy)`` of each PSF centre from the native</span>
+<span class="sd">        stamp centre, in native pixels. ``None`` centres every stamp.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    numpy.ndarray</span>
+<span class="sd">        Native stamps, ``(N, n_native, n_native)``.</span>
+
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">sampling</span> <span class="o">==</span> <span class="mi">1</span> <span class="ow">and</span> <span class="n">offsets</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="n">psfs</span>
+
+    <span class="n">n_model</span> <span class="o">=</span> <span class="n">psfs</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">n_native</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">n_model</span> <span class="o">*</span> <span class="n">sampling</span><span class="p">)</span> <span class="o">|</span> <span class="mi">1</span>
+    <span class="k">if</span> <span class="n">offsets</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">offsets</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="nb">len</span><span class="p">(</span><span class="n">psfs</span><span class="p">),</span> <span class="mi">2</span><span class="p">))</span>
+
+    <span class="n">stamps</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">empty</span><span class="p">((</span><span class="nb">len</span><span class="p">(</span><span class="n">psfs</span><span class="p">),</span> <span class="n">n_native</span><span class="p">,</span> <span class="n">n_native</span><span class="p">))</span>
+    <span class="k">for</span> <span class="n">idx</span><span class="p">,</span> <span class="p">(</span><span class="n">psf</span><span class="p">,</span> <span class="p">(</span><span class="n">dx</span><span class="p">,</span> <span class="n">dy</span><span class="p">))</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">psfs</span><span class="p">,</span> <span class="n">offsets</span><span class="p">)):</span>
+        <span class="n">kx</span> <span class="o">=</span> <span class="n">_resample_matrix</span><span class="p">(</span><span class="n">n_model</span><span class="p">,</span> <span class="n">n_native</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">dx</span><span class="p">)</span>
+        <span class="n">ky</span> <span class="o">=</span> <span class="n">_resample_matrix</span><span class="p">(</span><span class="n">n_model</span><span class="p">,</span> <span class="n">n_native</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">dy</span><span class="p">)</span>
+        <span class="n">stamps</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span> <span class="o">=</span> <span class="n">ky</span> <span class="o">@</span> <span class="n">psf</span> <span class="o">@</span> <span class="n">kx</span><span class="o">.</span><span class="n">T</span>
+    <span class="k">return</span> <span class="n">stamps</span></div>
+
+
+
+<div class="viewcode-block" id="sextractor_vignet_offsets">
+<a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">sextractor_vignet_offsets</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">barycentre</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""SExtractor VIGNET Offsets.</span>
+
+<span class="sd">    Sub-pixel offset of each position from the centre of its SExtractor</span>
+<span class="sd">    ``VIGNET``.</span>
+
+<span class="sd">    SExtractor cuts ``VIGNET`` around the 0-indexed pixel</span>
+<span class="sd">    ``int(mx + 0.49999)``, where ``mx = X_IMAGE - 1`` is the isophotal</span>
+<span class="sd">    barycentre, and places that pixel at stamp index ``w // 2``. The</span>
+<span class="sd">    windowed centroid ``XWIN_IMAGE`` can round to a different pixel than</span>
+<span class="sd">    ``X_IMAGE``, so the offset is measured from the ``X_IMAGE`` pixel.</span>
+<span class="sd">    Measured on SExtractor 2.25 VIGNETs (shapepipe#989): this convention</span>
+<span class="sd">    places the HSM centroid of 268 bright stars within 0.03 px of</span>
+<span class="sd">    ``XWIN_IMAGE``, while rounding ``XWIN_IMAGE`` misplaces 28 of them by a</span>
+<span class="sd">    whole pixel.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    pos : numpy.ndarray</span>
+<span class="sd">        ``(N, 2)`` 1-indexed image positions the PSF is evaluated at</span>
+<span class="sd">        (``XWIN_IMAGE``, ``YWIN_IMAGE``).</span>
+<span class="sd">    barycentre : numpy.ndarray</span>
+<span class="sd">        ``(N, 2)`` 1-indexed ``X_IMAGE``, ``Y_IMAGE``.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    numpy.ndarray</span>
+<span class="sd">        ``(N, 2)`` ``(dx, dy)`` offsets in pixels.</span>
+
+<span class="sd">    """</span>
+    <span class="n">centre_pixel</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">floor</span><span class="p">(</span><span class="n">barycentre</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">+</span> <span class="mf">0.49999</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">pos</span> <span class="o">-</span> <span class="mi">1</span> <span class="o">-</span> <span class="n">centre_pixel</span></div>
+
+
+
 <div class="viewcode-block" id="local_wcs_list">
 <a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list">[docs]</a>
 <span class="k">def</span><span class="w"> </span><span class="nf">local_wcs_list</span><span class="p">(</span><span class="n">wcs</span><span class="p">,</span> <span class="n">positions</span><span class="p">):</span>
@@ -821,6 +944,10 @@
 <span class="sd">        Threshold of stars under which the PSF is not interpolated</span>
 <span class="sd">    thresh_chi2 : int</span>
 <span class="sd">        Threshold for chi squared</span>
+<span class="sd">    stamp_phase : bool</span>
+<span class="sd">        If ``True``, render each PSF at the sub-pixel phase of the stamp it is</span>
+<span class="sd">        compared with or fitted against, rather than centred; see</span>
+<span class="sd">        :meth:`_stamp_offsets` and :meth:`process_me`</span>
 
 <span class="sd">    """</span>
 
@@ -835,6 +962,7 @@
         <span class="n">get_shapes</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
         <span class="n">star_thresh</span><span class="o">=</span><span class="mi">20</span><span class="p">,</span>
         <span class="n">chi2_thresh</span><span class="o">=</span><span class="mi">2</span><span class="p">,</span>
+        <span class="n">stamp_phase</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
     <span class="p">):</span>
 
         <span class="c1"># Path to PSFEx output file</span>
@@ -860,6 +988,8 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_star_thresh</span> <span class="o">=</span> <span class="n">star_thresh</span>
 
         <span class="bp">self</span><span class="o">.</span><span class="n">_chi2_thresh</span> <span class="o">=</span> <span class="n">chi2_thresh</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_stamp_phase</span> <span class="o">=</span> <span class="n">stamp_phase</span>
 
         <span class="c1"># Logging</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span> <span class="o">=</span> <span class="n">w_log</span>
@@ -977,10 +1107,12 @@
 
 <div class="viewcode-block" id="PSFExInterpolator.interpsfex">
 <a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">interpsfex</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dotpsfpath</span><span class="p">,</span> <span class="n">pos</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">interpsfex</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">dotpsfpath</span><span class="p">,</span> <span class="n">pos</span><span class="p">,</span> <span class="n">offsets</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Interpolate PSFEx.</span>
 
-<span class="sd">        Use PSFEx generated model to perform spatial PSF interpolation.</span>
+<span class="sd">        Use PSFEx generated model to perform spatial PSF interpolation, and</span>
+<span class="sd">        return the PSFs as native-pixel stamps whatever the model's sampling</span>
+<span class="sd">        (``PSF_SAMP``); see :func:`native_psf_stamps`.</span>
 
 <span class="sd">        @sc [decision:star_selection_psf.psf_acceptance_thresholds,label:gate] psf-gate-path-specific-output</span>
 <span class="sd">        Validation logs a rejected gate and skips writing validation output;</span>
@@ -993,12 +1125,14 @@
 <span class="sd">            Path to ``.psf`` file (PSFEx output)</span>
 <span class="sd">        pos : numpy.ndarray</span>
 <span class="sd">            Positions where the PSF model should be evaluated</span>
+<span class="sd">        offsets : numpy.ndarray, optional</span>
+<span class="sd">            ``(N, 2)`` sub-pixel ``(dx, dy)`` of each PSF centre from its</span>
+<span class="sd">            stamp centre; ``None`` centres every stamp</span>
 
 <span class="sd">        Returns</span>
 <span class="sd">        -------</span>
 <span class="sd">        numpy.ndarray</span>
-<span class="sd">            Array of PSFs, each row is the PSF image at the corresponding position</span>
-<span class="sd">            requested</span>
+<span class="sd">            Array of native-pixel PSF stamps, one per requested position</span>
 
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="ow">not</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">exists</span><span class="p">(</span><span class="n">dotpsfpath</span><span class="p">):</span>
@@ -1023,11 +1157,13 @@
             <span class="k">return</span> <span class="n">BAD_CHI2</span>
 
         <span class="n">PSF_basis</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">(</span><span class="n">PSF_model</span><span class="o">.</span><span class="n">data</span><span class="p">)[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]</span>
+        <span class="n">sampling</span> <span class="o">=</span> <span class="n">PSF_model</span><span class="o">.</span><span class="n">header</span><span class="p">[</span><span class="s2">"PSF_SAMP"</span><span class="p">]</span>
         <span class="k">try</span><span class="p">:</span>
             <span class="n">deg</span> <span class="o">=</span> <span class="n">PSF_model</span><span class="o">.</span><span class="n">header</span><span class="p">[</span><span class="s2">"POLDEG1"</span><span class="p">]</span>
         <span class="k">except</span> <span class="ne">KeyError</span><span class="p">:</span>
             <span class="c1"># constant PSF model</span>
-            <span class="k">return</span> <span class="n">PSF_basis</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="p">:,</span> <span class="p">:]</span>
+            <span class="n">PSFs</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">repeat</span><span class="p">(</span><span class="n">PSF_basis</span><span class="p">[:</span><span class="mi">1</span><span class="p">],</span> <span class="nb">len</span><span class="p">(</span><span class="n">pos</span><span class="p">),</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)</span>
+            <span class="k">return</span> <span class="n">native_psf_stamps</span><span class="p">(</span><span class="n">PSFs</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">offsets</span><span class="p">)</span>
 
         <span class="c1"># scale coordinates</span>
         <span class="n">x_interp</span><span class="p">,</span> <span class="n">x_scale</span> <span class="o">=</span> <span class="p">(</span>
@@ -1074,7 +1210,7 @@
             <span class="p">]</span>
         <span class="p">)</span>
 
-        <span class="k">return</span> <span class="n">PSFs</span></div>
+        <span class="k">return</span> <span class="n">native_psf_stamps</span><span class="p">(</span><span class="n">PSFs</span><span class="p">,</span> <span class="n">sampling</span><span class="p">,</span> <span class="n">offsets</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="PSFExInterpolator._interpolate">
@@ -1089,7 +1225,37 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">interp_PSFs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">interpsfex</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_dotpsf_path</span><span class="p">,</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">gal_pos</span><span class="p">,</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_stamp_offsets</span><span class="p">()</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stamp_phase</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
         <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="PSFExInterpolator._stamp_offsets">
+<a class="viewcode-back" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_stamp_offsets</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Stamp Offsets.</span>
+
+<span class="sd">        Sub-pixel offsets of the catalogue positions from the centres of the</span>
+<span class="sd">        catalogue's SExtractor ``VIGNET`` stamps, which are what the PSF is</span>
+<span class="sd">        compared with on the single-exposure paths: validation measures star</span>
+<span class="sd">        ``VIGNET`` and PSF with HSM side by side, each with the local WCS at</span>
+<span class="sd">        the star's ``XWIN_IMAGE``. Rendered at that offset, the PSF stamp is</span>
+<span class="sd">        the model's image of the star as sampled in its ``VIGNET``, which is</span>
+<span class="sd">        also how PSFEx maps its model onto a training star. The positions must</span>
+<span class="sd">        be 1-indexed image coordinates (``XWIN_IMAGE``, ``YWIN_IMAGE``); see</span>
+<span class="sd">        :func:`sextractor_vignet_offsets`.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        numpy.ndarray</span>
+<span class="sd">            ``(N, 2)`` ``(dx, dy)`` offsets in pixels.</span>
+
+<span class="sd">        """</span>
+        <span class="n">galcat</span> <span class="o">=</span> <span class="n">file_io</span><span class="o">.</span><span class="n">FITSCatalogue</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_galcat_path</span><span class="p">,</span> <span class="n">SEx_catalogue</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">galcat</span><span class="o">.</span><span class="n">open</span><span class="p">()</span>
+        <span class="n">data</span> <span class="o">=</span> <span class="n">galcat</span><span class="o">.</span><span class="n">get_data</span><span class="p">()</span>
+        <span class="n">barycentre</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">column_stack</span><span class="p">((</span><span class="n">data</span><span class="p">[</span><span class="s2">"X_IMAGE"</span><span class="p">],</span> <span class="n">data</span><span class="p">[</span><span class="s2">"Y_IMAGE"</span><span class="p">]))</span>
+        <span class="n">galcat</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+        <span class="k">return</span> <span class="n">sextractor_vignet_offsets</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">gal_pos</span><span class="p">,</span> <span class="n">barycentre</span><span class="p">)</span></div>
 
 
 <div class="viewcode-block" id="PSFExInterpolator._get_psfshapes">
@@ -1398,6 +1564,25 @@
 
 <span class="sd">        Process multi-epoc PSF interpolation.</span>
 
+<span class="sd">        With ``stamp_phase``, each epoch's PSF is rendered at the sub-pixel</span>
+<span class="sd">        offset of the object from the centre of that epoch's galaxy stamp.</span>
+<span class="sd">        The vignetmaker cuts the stamp around ``numpy.round`` of the object's</span>
+<span class="sd">        0-indexed exposure position, projected from the same</span>
+<span class="sd">        ``POSITION_PARAMS`` through the same exposure WCS</span>
+<span class="sd">        (:func:`shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps`),</span>
+<span class="sd">        so the offset is ``gal_pos - round(gal_pos)``: the vignette's</span>
+<span class="sd">        ``OFFSET``, in ``(x, y)`` order. The PSF stamp is then the model's</span>
+<span class="sd">        image of a point source at the object's centroid, sampled on the</span>
+<span class="sd">        galaxy stamp's pixel grid. ngmix metacal turns both stamps into</span>
+<span class="sd">        ``InterpolatedImage`` profiles centred on their stamp centres and</span>
+<span class="sd">        divides one by the other, so for a point-like galaxy the</span>
+<span class="sd">        deconvolution is exact at every sampling and the deconvolved galaxy</span>
+<span class="sd">        sits at the stamp centre, a sub-pixel distance from the ngmix</span>
+<span class="sd">        centroid prior, which is placed at the ``OFFSET``</span>
+<span class="sd">        (``centroid_source="wcs"``). With centred PSFs the deconvolved galaxy</span>
+<span class="sd">        sits at the ``OFFSET``, and the aliased high frequencies of an</span>
+<span class="sd">        undersampled PSF do not match the galaxy's.</span>
+
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
 <span class="sd">        dot_psf_dirs : list</span>
@@ -1550,6 +1735,7 @@
                 <span class="bp">self</span><span class="o">.</span><span class="n">interp_PSFs</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">interpsfex</span><span class="p">(</span>
                     <span class="n">dot_psf_path</span><span class="p">,</span>
                     <span class="n">gal_pos</span><span class="p">,</span>
+                    <span class="n">gal_pos</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">round</span><span class="p">(</span><span class="n">gal_pos</span><span class="p">)</span> <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_stamp_phase</span> <span class="k">else</span> <span class="kc">None</span><span class="p">,</span>
                 <span class="p">)</span>
 
                 <span class="k">if</span> <span class="p">(</span>

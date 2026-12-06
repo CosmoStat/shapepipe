@@ -561,6 +561,10 @@
             </div>
             <nav aria-label="Page">
                 <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3"><code class="docutils literal notranslate"><span class="pre">_lanczos3()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix"><code class="docutils literal notranslate"><span class="pre">_resample_matrix()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list"><code class="docutils literal notranslate"><span class="pre">local_wcs_list()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments"><code class="docutils literal notranslate"><span class="pre">_fourth_moments()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row"><code class="docutils literal notranslate"><span class="pre">_hsm_row()</span></code></a></li>
@@ -571,6 +575,7 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_galaxy_positions"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_galaxy_positions()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.interpsfex()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._interpolate()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._stamp_offsets()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_psfshapes()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_validation"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process_validation()</span></code></a></li>
@@ -603,6 +608,95 @@
 <dd class="field-odd"><p>Morgan Schmitz, Axel Guinot, Martin Kilbinger, Sacha Guerrini</p>
 </dd>
 </dl>
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3">
+<span class="sig-name descname"><span class="pre">_lanczos3</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_lanczos3"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3" title="Link to this definition">#</a></dt>
+<dd><p>Lanczos-3 kernel, as PSFEx’s <code class="docutils literal notranslate"><span class="pre">INTERPF</span></code> (<code class="docutils literal notranslate"><span class="pre">vignet.h</span></code>).</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix">
+<span class="sig-name descname"><span class="pre">_resample_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">n_model</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">n_native</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sampling</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offset</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_resample_matrix"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix" title="Link to this definition">#</a></dt>
+<dd><p>Separable Lanczos-3 resampling matrix, native rows x model columns.</p>
+<p>Native pixel <code class="docutils literal notranslate"><span class="pre">j</span></code> sits at model coordinate
+<code class="docutils literal notranslate"><span class="pre">n_model</span> <span class="pre">//</span> <span class="pre">2</span> <span class="pre">+</span> <span class="pre">(j</span> <span class="pre">-</span> <span class="pre">n_native</span> <span class="pre">//</span> <span class="pre">2</span> <span class="pre">-</span> <span class="pre">offset)</span> <span class="pre">/</span> <span class="pre">sampling</span></code>; each row holds
+the Lanczos-3 weights of the model pixels around it, normalised to unit
+sum as PSFEx’s <code class="docutils literal notranslate"><span class="pre">vignet_resample</span></code> does.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps">
+<span class="sig-name descname"><span class="pre">native_psf_stamps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">psfs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sampling</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#native_psf_stamps"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps" title="Link to this definition">#</a></dt>
+<dd><p>Native-Pixel PSF Stamps.</p>
+<p>Render PSFEx model stamps on the native pixel grid.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_stamp_rendering]
+A PSFEx model (<code class="docutils literal notranslate"><span class="pre">PSF_MASK</span></code> combined over its basis) is a grid of the
+effective (pixel-convolved) PSF, <code class="docutils literal notranslate"><span class="pre">sampling</span></code> native pixels apart,
+centred on grid index <code class="docutils literal notranslate"><span class="pre">n</span> <span class="pre">//</span> <span class="pre">2</span></code>, with values in native-pixel units: the
+grid sums to about <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">/</span> <span class="pre">sampling**2</span></code>. PSFEx fits that grid by resampling
+it onto each training star’s vignet (<code class="docutils literal notranslate"><span class="pre">psf_refine</span></code>, <code class="docutils literal notranslate"><span class="pre">vignet_resample</span></code>),
+so the image of a star the model predicts is that resampling. This
+function applies it with PSFEx’s kernel and conventions: separable
+Lanczos-3, weights normalised to unit sum per output pixel, the model
+centre <code class="docutils literal notranslate"><span class="pre">n_model</span> <span class="pre">//</span> <span class="pre">2</span></code> placed on the native stamp centre
+<code class="docutils literal notranslate"><span class="pre">n_native</span> <span class="pre">//</span> <span class="pre">2</span></code> shifted by <code class="docutils literal notranslate"><span class="pre">offset</span></code>. A native stamp therefore carries
+the model’s flux in native pixels (about 1), and no pixel response is
+applied: the model already is the effective PSF.</p>
+<p>The native stamp is <code class="docutils literal notranslate"><span class="pre">n_native</span> <span class="pre">x</span> <span class="pre">n_native</span></code> with <code class="docutils literal notranslate"><span class="pre">n_native</span></code> the odd
+integer <code class="docutils literal notranslate"><span class="pre">int(n_model</span> <span class="pre">*</span> <span class="pre">sampling)</span> <span class="pre">|</span> <span class="pre">1</span></code>: 51 for a 51-pixel model at unit
+sampling and for a 101-pixel model at sampling 0.5.</p>
+<p>At <code class="docutils literal notranslate"><span class="pre">sampling</span> <span class="pre">==</span> <span class="pre">1</span></code> with no offsets the model grid already is the native
+stamp and is returned unchanged.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>psfs</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Model-grid stamps, <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">n_model,</span> <span class="pre">n_model)</span></code>.</p></li>
+<li><p><strong>sampling</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – Model pixel size in native pixels (the <code class="docutils literal notranslate"><span class="pre">.psf</span></code> <code class="docutils literal notranslate"><span class="pre">PSF_SAMP</span></code>).</p></li>
+<li><p><strong>offsets</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> sub-pixel <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> of each PSF centre from the native
+stamp centre, in native pixels. <code class="docutils literal notranslate"><span class="pre">None</span></code> centres every stamp.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Native stamps, <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">n_native,</span> <span class="pre">n_native)</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets">
+<span class="sig-name descname"><span class="pre">sextractor_vignet_offsets</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">pos</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">barycentre</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#sextractor_vignet_offsets"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets" title="Link to this definition">#</a></dt>
+<dd><p>SExtractor VIGNET Offsets.</p>
+<p>Sub-pixel offset of each position from the centre of its SExtractor
+<code class="docutils literal notranslate"><span class="pre">VIGNET</span></code>.</p>
+<p>SExtractor cuts <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code> around the 0-indexed pixel
+<code class="docutils literal notranslate"><span class="pre">int(mx</span> <span class="pre">+</span> <span class="pre">0.49999)</span></code>, where <code class="docutils literal notranslate"><span class="pre">mx</span> <span class="pre">=</span> <span class="pre">X_IMAGE</span> <span class="pre">-</span> <span class="pre">1</span></code> is the isophotal
+barycentre, and places that pixel at stamp index <code class="docutils literal notranslate"><span class="pre">w</span> <span class="pre">//</span> <span class="pre">2</span></code>. The
+windowed centroid <code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code> can round to a different pixel than
+<code class="docutils literal notranslate"><span class="pre">X_IMAGE</span></code>, so the offset is measured from the <code class="docutils literal notranslate"><span class="pre">X_IMAGE</span></code> pixel.
+Measured on SExtractor 2.25 VIGNETs (shapepipe#989): this convention
+places the HSM centroid of 268 bright stars within 0.03 px of
+<code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>, while rounding <code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code> misplaces 28 of them by a
+whole pixel.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>pos</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> 1-indexed image positions the PSF is evaluated at
+(<code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>, <code class="docutils literal notranslate"><span class="pre">YWIN_IMAGE</span></code>).</p></li>
+<li><p><strong>barycentre</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> 1-indexed <code class="docutils literal notranslate"><span class="pre">X_IMAGE</span></code>, <code class="docutils literal notranslate"><span class="pre">Y_IMAGE</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> offsets in pixels.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
 <dl class="py function">
 <dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list">
 <span class="sig-name descname"><span class="pre">local_wcs_list</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">wcs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">positions</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#local_wcs_list"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list" title="Link to this definition">#</a></dt>
@@ -730,7 +824,7 @@ row; a single row yields Python scalars.</p></li>
 
 <dl class="py class">
 <dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator">
-<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">PSFExInterpolator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dotpsf_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">galcat_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">output_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">img_number</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">w_log</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pos_params</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">get_shapes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">star_thresh</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">20</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">chi2_thresh</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">2</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator" title="Link to this definition">#</a></dt>
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">PSFExInterpolator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dotpsf_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">galcat_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">output_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">img_number</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">w_log</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pos_params</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">get_shapes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">star_thresh</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">20</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">chi2_thresh</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">2</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stamp_phase</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator" title="Link to this definition">#</a></dt>
 <dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
 <p>The PSFEx Interpolator Class.</p>
 <p>This class uses a PSFEx output file to compute the PSF at desired
@@ -749,6 +843,9 @@ they are read directly from the <code class="docutils literal notranslate"><span
 <li><p><strong>get_shapes</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code> will compute shapes for the PSF model</p></li>
 <li><p><strong>star_thresh</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Threshold of stars under which the PSF is not interpolated</p></li>
 <li><p><strong>thresh_chi2</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Threshold for chi squared</p></li>
+<li><p><strong>stamp_phase</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code>, render each PSF at the sub-pixel phase of the stamp it is
+compared with or fitted against, rather than centred; see
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets"><code class="xref py py-meth docutils literal notranslate"><span class="pre">_stamp_offsets()</span></code></a> and <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me"><code class="xref py py-meth docutils literal notranslate"><span class="pre">process_me()</span></code></a></p></li>
 </ul>
 </dd>
 </dl>
@@ -775,9 +872,11 @@ they are read directly from the <code class="docutils literal notranslate"><span
 
 <dl class="py method">
 <dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex">
-<span class="sig-name descname"><span class="pre">interpsfex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dotpsfpath</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pos</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.interpsfex"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex" title="Link to this definition">#</a></dt>
+<span class="sig-name descname"><span class="pre">interpsfex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dotpsfpath</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pos</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.interpsfex"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex" title="Link to this definition">#</a></dt>
 <dd><p>Interpolate PSFEx.</p>
-<p>Use PSFEx generated model to perform spatial PSF interpolation.</p>
+<p>Use PSFEx generated model to perform spatial PSF interpolation, and
+return the PSFs as native-pixel stamps whatever the model’s sampling
+(<code class="docutils literal notranslate"><span class="pre">PSF_SAMP</span></code>); see <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps" title="shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="xref py py-func docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a>.</p>
 <p>&#64;sc [decision:star_selection_psf.psf_acceptance_thresholds,label:gate] psf-gate-path-specific-output
 Validation logs a rejected gate and skips writing validation output;
 the multi-epoch science path logs the same sentinel and skips that CCD
@@ -787,11 +886,12 @@ so affected objects lose its epoch.</p>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>dotpsfpath</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to <code class="docutils literal notranslate"><span class="pre">.psf</span></code> file (PSFEx output)</p></li>
 <li><p><strong>pos</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Positions where the PSF model should be evaluated</p></li>
+<li><p><strong>offsets</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> sub-pixel <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> of each PSF centre from its
+stamp centre; <code class="docutils literal notranslate"><span class="pre">None</span></code> centres every stamp</p></li>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Array of PSFs, each row is the PSF image at the corresponding position
-requested</p>
+<dd class="field-even"><p>Array of native-pixel PSF stamps, one per requested position</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
@@ -805,6 +905,29 @@ requested</p>
 <dd><p>Interpolate.</p>
 <p>Run Sheldon and Rykoff’s PSFEx interpolator method at the desired
 positions.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets">
+<span class="sig-name descname"><span class="pre">_stamp_offsets</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._stamp_offsets"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets" title="Link to this definition">#</a></dt>
+<dd><p>Stamp Offsets.</p>
+<p>Sub-pixel offsets of the catalogue positions from the centres of the
+catalogue’s SExtractor <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code> stamps, which are what the PSF is
+compared with on the single-exposure paths: validation measures star
+<code class="docutils literal notranslate"><span class="pre">VIGNET</span></code> and PSF with HSM side by side, each with the local WCS at
+the star’s <code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>. Rendered at that offset, the PSF stamp is
+the model’s image of the star as sampled in its <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code>, which is
+also how PSFEx maps its model onto a training star. The positions must
+be 1-indexed image coordinates (<code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>, <code class="docutils literal notranslate"><span class="pre">YWIN_IMAGE</span></code>); see
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets" title="shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="xref py py-func docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> offsets in pixels.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
 </dd></dl>
 
 <dl class="py method">
@@ -930,6 +1053,24 @@ add or rename on both sides together (<code class="docutils literal notranslate"
 <span class="sig-name descname"><span class="pre">process_me</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dot_psf_dirs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dot_psf_pattern</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">f_wcs_path</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.process_me"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me" title="Link to this definition">#</a></dt>
 <dd><p>Process Multi-Epoch.</p>
 <p>Process multi-epoc PSF interpolation.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">stamp_phase</span></code>, each epoch’s PSF is rendered at the sub-pixel
+offset of the object from the centre of that epoch’s galaxy stamp.
+The vignetmaker cuts the stamp around <code class="docutils literal notranslate"><span class="pre">numpy.round</span></code> of the object’s
+0-indexed exposure position, projected from the same
+<code class="docutils literal notranslate"><span class="pre">POSITION_PARAMS</span></code> through the same exposure WCS
+(<a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps" title="shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps"><code class="xref py py-func docutils literal notranslate"><span class="pre">shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps()</span></code></a>),
+so the offset is <code class="docutils literal notranslate"><span class="pre">gal_pos</span> <span class="pre">-</span> <span class="pre">round(gal_pos)</span></code>: the vignette’s
+<code class="docutils literal notranslate"><span class="pre">OFFSET</span></code>, in <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code> order. The PSF stamp is then the model’s
+image of a point source at the object’s centroid, sampled on the
+galaxy stamp’s pixel grid. ngmix metacal turns both stamps into
+<code class="docutils literal notranslate"><span class="pre">InterpolatedImage</span></code> profiles centred on their stamp centres and
+divides one by the other, so for a point-like galaxy the
+deconvolution is exact at every sampling and the deconvolved galaxy
+sits at the stamp centre, a sub-pixel distance from the ngmix
+centroid prior, which is placed at the <code class="docutils literal notranslate"><span class="pre">OFFSET</span></code>
+(<code class="docutils literal notranslate"><span class="pre">centroid_source=&quot;wcs&quot;</span></code>). With centred PSFs the deconvolved galaxy
+sits at the <code class="docutils literal notranslate"><span class="pre">OFFSET</span></code>, and the aliased high frequencies of an
+undersampled PSF do not match the galaxy’s.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -1027,6 +1168,10 @@ must carry every column <code class="docutils literal notranslate"><span class="
   </div>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3"><code class="docutils literal notranslate"><span class="pre">_lanczos3()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix"><code class="docutils literal notranslate"><span class="pre">_resample_matrix()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list"><code class="docutils literal notranslate"><span class="pre">local_wcs_list()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments"><code class="docutils literal notranslate"><span class="pre">_fourth_moments()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row"><code class="docutils literal notranslate"><span class="pre">_hsm_row()</span></code></a></li>
@@ -1037,6 +1182,7 @@ must carry every column <code class="docutils literal notranslate"><span class="
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_galaxy_positions"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_galaxy_positions()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.interpsfex()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._interpolate()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._stamp_offsets()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_psfshapes()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_validation"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process_validation()</span></code></a></li>
