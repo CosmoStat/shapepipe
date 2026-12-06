@@ -752,10 +752,9 @@ success, <code class="docutils literal notranslate"><span class="pre">None</span
 <p>&#64;sc [label:schema] footprint-resume-ccd-ids
 Resume is keyed on individual CCD IDs, not exposure numbers, so missing
 CCDs in a partially written exposure and an expanded <code class="docutils literal notranslate"><span class="pre">--ccd_list</span></code>
-remain eligible. A row’s first column marks its CCD as done; the rest
-of the row is not validated, so an interrupted row write can make resume
-skip an incomplete CCD: remove any incomplete trailing row before
-resuming. If reading the IDs fails, return an empty set.</p>
+remain eligible. Only complete rows (one CCD ID followed by eight
+finite corner coordinates) count as done, so an interrupted write is
+never skipped on resume. If reading the file fails, return an empty set.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Returns<span class="colon">:</span></dt>
 <dd class="field-odd"><p>CCD IDs already written</p>
