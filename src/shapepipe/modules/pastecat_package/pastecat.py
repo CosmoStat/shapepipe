@@ -74,6 +74,7 @@ class PasteCat(object):
             open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
         )
 
+        data_prev = None
         for idx, input_file in enumerate(self._input_file_list):
 
             self._w_log.info(f"Pasting catalogue '{input_file}'")
@@ -97,10 +98,8 @@ class PasteCat(object):
                         data[self._check_col_name] == data_prev[self._check_col_name]
                     ).all():
                         raise Exception(
-                            f"Column check using key"
-                            + "'{self._check_col_name}'"
-                            + "failed for input catalogues "
-                            + f"#{idx - 1} and #{idx}"
+                            f"Column check using key '{self._check_col_name}' "
+                            + f"failed for input catalogues #{idx - 1} and #{idx}"
                         )
                 data_prev = data
 
