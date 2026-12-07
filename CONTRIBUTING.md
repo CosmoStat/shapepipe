@@ -157,56 +157,23 @@ In some cases it may be necessary to modify the unit tests, but this should be c
 
 ### Style guide
 
-All contributions should adhere to the following style guides currently implemented in ShapePipe.
+We use [`ruff`](https://docs.astral.sh/ruff/) for both formatting and linting (line length 88). The policy lives in [`pyproject.toml`](pyproject.toml): `src/shapepipe/` enforces pycodestyle (`E`/`W`), Pyflakes (`F`), import sorting (`I`), unraised exceptions (`PLW0133`), and [numpydoc](https://numpydoc.readthedocs.io/en/latest/format.html) docstrings (`D`), while tests, workflow helpers, and peripheral scripts waive `D`.
 
-1. All code should be compatible with the Python package versions declared in [`pyproject.toml`](https://github.com/CosmoStat/shapepipe/blob/develop/pyproject.toml) (pinned exactly in `uv.lock`).
-
-1. All code should adhere to [PEP8](https://www.python.org/dev/peps/pep-0008/) standards.
-
-1. Docstrings need to be provided for all new modules, methods and classes. These should adhere to [numpydoc](https://numpydoc.readthedocs.io/en/latest/format.html) standards.
-
-1. When in doubt look at the existing code for inspiration.
-
-Some particular style conventions to note are:
-
-- We prefer single quotes `''` to double quotes `""` for strings.
-
-```python
-good_string = 'my good string'
-bad_string = "my bad string"
+```bash
+ruff check            # report lint issues
+ruff check --fix      # auto-fix what it can
+ruff format           # format the tree
 ```
 
-- We prefer explicit floats to implicit floats.
+**Local hooks auto-fix the safe stuff, warn on the rest.** Activate once per clone with `pre-commit install` (configured in [`.pre-commit-config.yaml`](.pre-commit-config.yaml)):
 
-```python
-my_good_float = 1.0
-my_bad_float = 1.
-```
+- `ruff format` and `ruff check --fix` safe fixes (import sorting, unused imports) auto-apply on commit. Anything ruff won't safely fix (undefined names, unused variables, unraised exceptions, docstring gaps) is printed as a **warning** and never blocks the commit.
+- Bloat guards (`nbstripout` and a 2 MB file-size check) block commits to keep heavy notebook outputs and binaries out of git history.
 
-- Long lines (i.e. >79 characters) should be split using `()` as follows.
+**`develop` is the gate — and on a PR it fixes for you.** [`.github/workflows/lint.yml`](.github/workflows/lint.yml) runs `ruff check .` and `ruff format --check .` on every PR targeting `develop` and every push to `develop`:
 
-```python
-my_short_line = ...
-my_long_line = (
-   ...
-)
-def my_short_func(arg1, arg2):
-  ...
-def my_long_func(
-   first_arg=arg1,
-   second_arg=arg2,
-   third_arg=arg3,
-   ...
-):
-  ...
-```
+- **On a same-repo PR** → CI applies safe fixes + formatting and pushes the commit back to the PR branch, then re-checks. If only mechanical issues existed, the check turns green automatically; if judgement-call issues remain, the check stays red and comments with the residual list.
+- **On a fork PR** → CI comments on the PR with the violation list and updates it to green once resolved.
+- **On a direct push to `develop`** → CI opens or updates a `lint-debt` issue assigned to the committer and auto-closes it when CI goes green.
 
-- Strings should be formatting using [f-strings](https://realpython.com/python-f-strings/) and concatenated explicitly with a `+` at beginning of each line.
-
-```python
-my_short_str = f'This is a short string with param value {param_val}.'
-my_long_str = (
-   f'This is my long string with several parameters values {param_val1}, '
-   + f'{param_val2}, {param_val3}, etc.'
-)
-```
+All code should stay compatible with the Python package versions declared in [`pyproject.toml`](pyproject.toml) (pinned in `uv.lock`).

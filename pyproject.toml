@@ -114,17 +114,40 @@ script-files = [
 where = ["src"]
 
 [tool.ruff]
-# Ruff handles linting and formatting: pycodestyle (E/W), Pyflakes (F),
-# import sorting (I), and numpydoc-style docstrings (D).
-line-length = 79
+# Ruff handles both linting and formatting across the repository.
+line-length = 88
 target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
-select = ["E", "W", "F", "I", "D"]
+select = [
+    "E",        # pycodestyle errors
+    "W",        # pycodestyle warnings
+    "F",        # pyflakes
+    "I",        # isort
+    "D",        # pydocstyle (numpydoc in src/)
+    "PLW0133",  # useless-exception-statement (unraised exception)
+]
+ignore = [
+    "E712",  # comparison to True/False (numpy/astropy masks use == True/False)
+    "E501",  # line-too-long: the formatter owns line width (ruff's guidance)
+    "D105",  # boilerplate docstrings on magic methods (__str__, __enter__, ...)
+]
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
+
+# Region-aware relaxations: src/ stays strict (numpydoc enforced for Sphinx
+# API docs). Tests, workflow helpers, peripheral scripts, CLI shims, and docs
+# config still enforce E/W/F/I/PLW0133 and formatting without requiring
+# numpydoc docstrings on every test function or utility script.
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["D"]
+"workflow/**" = ["D"]
+"scripts/**" = ["D", "E402"]
+"bin/**" = ["D"]
+"docs/**" = ["D"]
+"conftest.py" = ["D"]
 
 [tool.pytest.ini_options]
 # One discovery root: everything lives under `tests/`. Tiers are
