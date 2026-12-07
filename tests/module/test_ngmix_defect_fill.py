@@ -1065,7 +1065,9 @@ def test_noisefill_keeps_light_under_non_neighbour_markers():
     assert len(stamp.gals) == len(_MARKER_EPOCH_NAMES)
     for i, name in enumerate(stamp.epoch_names):
         ccd = int(name.split("-")[1])
-        flip = lambda m: Ngmix.MegaCamFlip(m, ccd)
+
+        def flip(m):
+            return Ngmix.MegaCamFlip(m, ccd)
         npt.assert_array_equal(
             stamp.neighbours[i],
             flip(kinds["neighbour"] | kinds["departed"]),

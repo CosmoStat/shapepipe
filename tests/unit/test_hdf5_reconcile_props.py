@@ -354,8 +354,8 @@ def test_a_type_change_in_the_reader_refreshes_every_unit(tmp_path):
     todo = reconcile.plan(tmp_path / "cat.h5", GROUP, units, digest)
     assert (todo.add, todo.refresh) == (["u2"], [])
 
-    narrow = lambda unit, source: _read(unit, source).astype(
-        [(c, "<f4") for c in columns])
+    def narrow(unit, source):
+        return _read(unit, source).astype([(c, "<f4") for c in columns])
     reconcile.apply(tmp_path / "cat.h5", GROUP, todo, units, narrow, digest,
                     COUNT_ATTR)
     with h5py.File(tmp_path / "cat.h5", "r") as f:
@@ -379,9 +379,10 @@ def test_a_schema_only_change_refreshes_every_unit(tmp_path):
     output = tmp_path / "cat.h5"
 
     def build(columns):
-        read = lambda unit, source: np.ascontiguousarray(
-            _read(unit, source)[list(columns)]).astype(
-            [(c, "<f8") for c in columns])
+        def read(unit, source):
+            return np.ascontiguousarray(_read(unit, source)[list(columns)]).astype(
+                [(c, "<f8") for c in columns]
+            )
         digest = reconcile.schema_digest(columns)
         todo = reconcile.plan(output, GROUP, units, digest)
         if not todo.empty():

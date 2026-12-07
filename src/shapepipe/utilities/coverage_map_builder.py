@@ -1,4 +1,4 @@
-"""COVERAGE_MAP_BUILDER
+"""COVERAGE_MAP_BUILDER.
 
 Build HealSparse coverage maps from per-CCD corner coordinates.
 

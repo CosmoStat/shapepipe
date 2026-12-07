@@ -1,6 +1,8 @@
-# canfar_monitor.py
+"""CANFAR MONITOR.
 
-# Monitor job submitted with the canfar client
+Monitor jobs submitted with the canfar client.
+
+"""
 
 import os
 import sys

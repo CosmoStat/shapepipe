@@ -21,8 +21,11 @@ _ROW_RUNS = np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0]])
 
 
 def _short_row_runs(run, blocked, max_run):
-    """Pixels of ``run`` in row runs of at most ``max_run`` pixels whose
-    neighbours beyond both ends lie on the stamp and outside ``blocked``."""
+    """Return bounded row runs of ``run`` up to ``max_run`` pixels.
+
+    Only runs whose neighbours beyond both ends lie on the stamp and outside
+    ``blocked`` are kept.
+    """
     labels, n_runs = label(run, structure=_ROW_RUNS)
     if n_runs == 0:
         return np.zeros_like(run)
@@ -108,8 +111,7 @@ def fourfold(mask):
 
 
 def interpolate_defects(planes, excluded, target):
-    """Replace the ``target`` pixels of every plane by a Clough-Tocher
-    interpolant of the kept pixels around them.
+    """Replace ``target`` pixels by a Clough-Tocher interpolant of kept pixels.
 
     @sc [decision:shape_measurement.defect_fill] shared-interpolant
     The support is the pixels within ``SUPPORT_RADIUS`` (4 px) of the target

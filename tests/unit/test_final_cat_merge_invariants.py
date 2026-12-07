@@ -220,8 +220,8 @@ def test_one_column_type_per_campaign(tmp_path):
     was."""
     argv, output, _ = _campaign(tmp_path)
     assert subprocess.run(argv, capture_output=True).returncode == 0
-    tile = lambda t: (output.parent / "tiles" / t[:2] / t
-                      / f"final_cat-{t}.hdf5")
+    def tile(t):
+        return output.parent / "tiles" / t[:2] / t / f"final_cat-{t}.hdf5"
 
     _rewrite_tile(tile(TILES[0]))
     run = subprocess.run(argv, capture_output=True, text=True)

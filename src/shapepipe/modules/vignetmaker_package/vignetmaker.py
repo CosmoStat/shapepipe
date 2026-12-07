@@ -318,7 +318,7 @@ class VignetMaker(object):
         cat.open()
 
         all_id = np.copy(cat.get_data()["NUMBER"])
-        n_epoch = np.copy(cat.get_data()["N_EPOCH"])
+        _ = cat.get_data()["N_EPOCH"]
 
         list_ext_name = cat.get_ext_name()
         hdu_ind = [
@@ -329,7 +329,7 @@ class VignetMaker(object):
         for hdu_index in hdu_ind:
             try:
                 exp_names = cat.get_data(hdu_index)["EXP_NAME"]
-            except:
+            except Exception:
                 raise KeyError(
                     f"Problem with key 'EXP_NAME' in file {self._galcat_path}"
                     + f" HDU #{hdu_index}"

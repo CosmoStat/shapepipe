@@ -37,7 +37,7 @@ def _config_tag(path, decision="choice", content="THRESH 1\n"):
 
 
 def test_file_scope_tag_can_follow_a_required_config_header(tmp_path):
-    config = _write(
+    _write(
         tmp_path / "filter.conv",
         "CONV NORM\n# @sc [decision:choice,scope:file]\n1\n",
     )
@@ -51,7 +51,7 @@ def test_file_scope_tag_can_follow_a_required_config_header(tmp_path):
 
 
 def test_config_tags_govern_paragraph_and_section(tmp_path):
-    config = _write(
+    _write(
         tmp_path / "settings.ini",
         "# @sc [decision:choice]\n[SCIENCE]\nKEY = 1\n# comment\nOTHER = 2\n\n"
         "# @sc [decision:choice]\n[OUTPUT]\nSAVE = True\n",

@@ -58,7 +58,7 @@ def cut_stamps(array, col, row, stamp_size, fill):
 
 
 def seg_vignet_column(seg_vignets):
-    """The ``SEG_VIGNET`` LDAC column: one int32 seg stamp per object.
+    """Build the ``SEG_VIGNET`` LDAC column: one int32 seg stamp per object.
 
     Parameters
     ----------
@@ -86,7 +86,7 @@ DOUBLE_POSITIONS = ("X_IMAGE_DBL", "Y_IMAGE_DBL")
 
 
 def vignet_centre(pos):
-    """The 0-based pixel SExtractor centres VIGNET on, along one axis.
+    """Compute the 0-based pixel SExtractor centres VIGNET on, along one axis.
 
     SExtractor 2.25.0 (``src/analyse.c``, ``ix=(int)(obj->mx+0.49999)``,
     unchanged in Debian's 2.25.0+ds-3) truncates the 0-based barycentre plus
@@ -110,8 +110,7 @@ def vignet_centre(pos):
 
 
 def seg_vignet_param_file(dot_param, output_path):
-    """Write a SExtractor parameter file that also asks for the double
-    positions.
+    """Write a SExtractor parameter file requesting double-precision positions.
 
     SExtractor centres VIGNET from its double-precision barycentre
     (:func:`vignet_centre`), which the float32 ``X_IMAGE`` / ``Y_IMAGE``

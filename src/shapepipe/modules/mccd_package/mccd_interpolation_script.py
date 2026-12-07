@@ -448,7 +448,6 @@ class MCCDinterpolator(object):
                 + " PSF interpolation to multi-epoch data; run previous module"
                 + " (SExtractor) in multi-epoch mode"
             )
-        n_epoch = np.copy(cat.get_data()[key_ne])
 
         list_ext_name = cat.get_ext_name()
         hdu_ind = [

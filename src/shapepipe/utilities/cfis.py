@@ -438,10 +438,10 @@ def get_tile_number_from_coord(ra, dec, return_type=str):
     if xi == 720:
         xi = 0
 
-    if return_type == str:
+    if return_type is str:
         nix = f"{xi:03d}"
         niy = f"{yi:03d}"
-    elif return_type == int:
+    elif return_type is int:
         nix = xi
         niy = yi
     else:

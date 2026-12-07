@@ -1,6 +1,8 @@
-# canfar_log_monitor.py
+"""CANFAR LOG MONITOR.
 
-# Monitor CANFAR job logs and save non-empty outputs
+Monitor CANFAR job logs and save non-empty outputs.
+
+"""
 
 import os
 import sys
@@ -159,7 +161,7 @@ class LogMonitor:
         return filepath
 
     def monitor_loop(self):
-        """Main monitoring loop."""
+        """Run the main monitoring loop."""
         print(f"Starting CANFAR log monitor...")
         print(f"  Status filter: {self._params['status']}")
         print(f"  Polling interval: {self._params['interval']} seconds")
@@ -243,7 +245,7 @@ class LogMonitor:
             print(f"Jobs with logs saved: {jobs_with_logs}")
 
     def run(self, args=None):
-        """Main entry point."""
+        """Run the CLI entry point."""
         if args is None:
             args = sys.argv
 

@@ -63,7 +63,7 @@ class SETools(object):
             cat_file.open()
             try:
                 self._data = cat_file.get_data()
-            except:
+            except Exception:
                 raise IOError(f"Could not load catalogue data from {cat}")
             cat_file.close()
 

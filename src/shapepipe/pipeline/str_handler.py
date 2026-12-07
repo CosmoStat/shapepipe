@@ -228,14 +228,14 @@ class StrInterpreter(object):
                 "Only one comparison in [<, >, <=, >=, ==, !=] per line"
             )
 
-        for operator in ["<=", ">=", "<", ">", "==", "!="]:
-            terms = re.split(operator, string)
+        for op in ["<=", ">=", "<", ">", "==", "!="]:
+            terms = re.split(op, string)
             if len(terms) == 2:
                 self._make_compare = False
                 first = self.interpret(terms[0], self._make_compare)
                 second = self.interpret(terms[1], self._make_compare)
 
-                return self._comp_dict[operator](first, second)
+                return self._comp_dict[op](first, second)
 
     def _apply_func(self, string):
         """Parse Input String for Function Name and Apply Function.

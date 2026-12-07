@@ -614,6 +614,7 @@ class Tile_cat():
             self.get_data(cat_path)
 
     def get_data(self, cat_path):
+        """Load tile catalogue columns and chunked stamp views from disk."""
         tile_cat = file_io.FITSCatalogue(
             cat_path,
             SEx_catalogue=True,
@@ -796,7 +797,7 @@ class Postage_stamp():
         self.n_epoch_interp_iso += int((interpolated & footprint).any())
 
     def defect_diagnostics(self):
-        """The defect diagnostic columns, -1 for an absent distance."""
+        """Return defect diagnostic columns, with -1 for an absent distance."""
         return {
             "n_epoch_interp": self.n_epoch_interp,
             "imaflags_iso": self.imaflags_iso,
@@ -849,6 +850,7 @@ class Vignet():
         )
 
     def close(self):
+        """Close all open postage-stamp SQLite databases."""
         self.f_wcs_file.close()
         self.gal_vign_cat.close()
         if self.bkg_vign_cat is not None:
@@ -1286,6 +1288,7 @@ class Ngmix(object):
 
     @classmethod
     def check_key(self, expccd_name_tmp, vign_cat, vignet_path):
+        """Verify that an exposure-CCD key exists in the postage-stamp store."""
         if expccd_name_tmp not in vign_cat:
             raise KeyError(
                 f"Key '{expccd_name_tmp}' (exposure CCD ID from PSF postage stamp list)"
@@ -1934,8 +1937,8 @@ def background_subtract(gal,bkg):
     return gal_vign_sub_bkg
 
 def rescale_epoch_fluxes(gal, weight, header, bkg_rms=None):
-    """rescale epochs by relative zeropoints to be on the same flux scale
-        
+    """Rescale epochs by relative zeropoints to be on the same flux scale.
+
     Parameters
     ----------
     gal : numpy.ndarray
@@ -1966,7 +1969,8 @@ def rescale_epoch_fluxes(gal, weight, header, bkg_rms=None):
     return gal_scaled, weight_scaled, bkg_rms_scaled
 
 def get_galsim_jacobian(wcs, ra, dec):
-    """Get local wcs.
+    """Get local WCS Jacobian as a GalSim object.
+
     This produces a galsim jacobian at a point.  We call it local_wcs because we convert to a ngmix object to create the jacobian later.
     TO DO: can we do this within ngmix?
 
@@ -2020,6 +2024,7 @@ def stamp_pixel_scale(jacobs):
 
 def get_noise(gal, weight, guess, pixel_scale, thresh=1.2):
     """Get Noise.
+
     TO DO: modify guess, pixel scale
     Compute the sigma of the noise from an object postage stamp.
     Use a guess on the object size, ellipticity and flux to create a window
@@ -2245,7 +2250,7 @@ def defect_mask(weight, flag, bkg_rms=None):
 
 def interpolated_defects(defect, neighbour, blend_handling,
                          defect_fill=DEFECT_FILL):
-    """The defect pixels :func:`prepare_ngmix_weights` interpolates.
+    """Return defect pixels that :func:`prepare_ngmix_weights` interpolates.
 
     @sc [decision:shape_measurement.defect_fill] fill-option
     Under ``defect_fill="noise"`` no pixel is interpolated: every defect is
@@ -2336,7 +2341,7 @@ def centre_distance(shape):
 
 
 def defect_weighting_masks(interpolated, clean, defect_weighting):
-    """The pixels each DEFECT_WEIGHTING interpolates, re-weights and zeroes.
+    """Classify pixels each DEFECT_WEIGHTING interpolates, re-weights and zeroes.
 
     @sc [decision:shape_measurement.defect_weighting,label:physics] one-place-decides-defect-weights
     ``interpolated`` (:func:`interpolated_defects`) starts at weight 0, like

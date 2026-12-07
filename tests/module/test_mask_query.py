@@ -23,9 +23,9 @@ from astropy.io import fits
 
 healsparse = pytest.importorskip("healsparse")
 
-from shapepipe.modules.mask_query_package.mask_query import MaskQuery
-from shapepipe.pipeline import file_io
-from shapepipe.utilities import mask_query as mask_query_util
+from shapepipe.modules.mask_query_package.mask_query import MaskQuery  # noqa: E402
+from shapepipe.pipeline import file_io  # noqa: E402
+from shapepipe.utilities import mask_query as mask_query_util  # noqa: E402
 
 NSIDE_COVERAGE = 32
 NSIDE_SPARSE = 4096

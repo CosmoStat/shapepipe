@@ -33,7 +33,7 @@ def mccd_val_runner(
     # Recover the MCCD config file and its params
     config_file_path = config.getexpanded(module_config_sec, "CONFIG_PATH")
     mccd_mode = config.get(module_config_sec, "MODE")
-    verbose = config.getboolean(module_config_sec, "VERBOSE")
+    _ = config.getboolean(module_config_sec, "VERBOSE")
 
     # Parse MCCD config file
     mccd_parser = mccd.auxiliary_fun.MCCDParamsParser(config_file_path)

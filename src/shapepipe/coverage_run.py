@@ -1,4 +1,4 @@
-"""COVERAGE_RUN
+"""COVERAGE_RUN.
 
 Call coverage processing classes.
 
@@ -95,10 +95,6 @@ def run_plot_coverage(args=None):
 
 
 def main(argv=None):
-    """Main.
-
-    Main program.
-
-    """
+    """Run main coverage entry point."""
     # Scripts to call coverage classes are created by pyproject.toml
     return 0

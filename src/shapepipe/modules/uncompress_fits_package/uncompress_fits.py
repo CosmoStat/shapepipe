@@ -59,7 +59,7 @@ class Uncompress(object):
             try:
                 data = fits.getdata(self._input_file_list[idx], self._data_hdu)
                 header = fits.getheader(self._input_file_list[idx], self._data_hdu)
-            except:
+            except Exception:
                 hdu = fitsio.FITS(self._input_file_list[idx])[self._data_hdu]
                 data = hdu.read()
                 header_fitsio = hdu.read_header()

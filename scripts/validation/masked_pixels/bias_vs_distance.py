@@ -187,8 +187,8 @@ def plot(out_path, *in_paths):
     fig.suptitle("Shear bias from one defect: production treatment (solid) "
                  "vs noise fill (dashed); 6 seeds, worse of axes 1, 2",
                  color=INK2, fontsize=10, y=0.965)
-    handles = [Line2D([], [], color=c, lw=2, marker="o", ms=3.5, label=l)
-               for l, c in series.values()]
+    handles = [Line2D([], [], color=c, lw=2, marker="o", ms=3.5, label=lbl)
+               for lbl, c in series.values()]
     handles += [
         Line2D([], [], color=INK2, lw=2, marker="o", ms=3.5,
                label="production (narrow defects interpolated)"),

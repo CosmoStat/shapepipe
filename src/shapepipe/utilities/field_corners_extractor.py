@@ -1,4 +1,4 @@
-"""FIELD_CORNERS_EXTRACTOR
+"""FIELD_CORNERS_EXTRACTOR.
 
 Extract per-CCD sky-footprint corner coordinates from FITS headers.
 

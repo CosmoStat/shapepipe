@@ -486,7 +486,9 @@ def plot_psf(run_stars: dict, base_stars: dict | None, out_path: Path) -> None:
             v_de2 = d["HSM_G2_STAR"][ok] - d["HSM_G2_PSF"][ok]
             per_e[e] = {"dT": v_dT, "de1": v_de1, "de2": v_de2}
             mags.append(d["MAG"][ok])
-            dT.append(v_dT); de1.append(v_de1); de2.append(v_de2)
+            dT.append(v_dT)
+            de1.append(v_de1)
+            de2.append(v_de2)
         if not mags:
             return None, {}
         return {
@@ -582,7 +584,8 @@ def plot_all(
         rel = cat["NGMIX_T_NOSHEAR"][sel] / cat["NGMIX_T_PSF_RECONV_NOSHEAR"][sel]
         ax[1, 0].hist(np.log10(snr), bins=35, histtype="step", color=color, label=f"{label} ({int(sel.sum()):,})")
         ax[1, 1].hist(rel, bins=np.linspace(0.6, 5.0, 35), histtype="step", color=color, label=label)
-    ax[1, 0].set_xlabel("log10 S/N (selected galaxies)"); ax[1, 0].legend(frameon=False)
+    ax[1, 0].set_xlabel("log10 S/N (selected galaxies)")
+    ax[1, 0].legend(frameon=False)
     ax[1, 1].set_xlabel("T / T_PSF (selected galaxies)")
 
     if base_gal:
@@ -628,9 +631,11 @@ def plot_detect(run_sx: dict, base_sx: dict | None, out_path: Path) -> None:
         vals, cnts = np.unique(flags, return_counts=True)
         top = np.argsort(-cnts)[:8]
         ax[2].plot(vals[top], cnts[top], "o", color=color, label=label)
-    ax[0].set_xlabel("MAG_AUTO"); ax[0].legend(frameon=False)
+    ax[0].set_xlabel("MAG_AUTO")
+    ax[0].legend(frameon=False)
     ax[1].set_xlabel("FLUX_RADIUS [px]")
-    ax[2].set_xlabel("FLAGS"); ax[2].set_yscale("log")
+    ax[2].set_xlabel("FLAGS")
+    ax[2].set_yscale("log")
     fig.suptitle("ShapePipe verify — tile_detect catalogue")
     fig.tight_layout()
     fig.savefig(out_path, dpi=110)

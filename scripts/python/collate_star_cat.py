@@ -168,7 +168,7 @@ class Convert(object):
             ):
                 self.transform_exposures(output_dir, idx_exp, exp_run_dir)
         else:
-            res = Parallel(n_jobs=-1, backend="loky")(
+            Parallel(n_jobs=-1, backend="loky")(
                 delayed(self.transform_exposures)(
                     output_dir, idx_exp, exp_run_dir
                 )

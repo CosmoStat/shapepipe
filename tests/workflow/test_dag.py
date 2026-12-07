@@ -224,8 +224,9 @@ def test_module_logs_outlive_their_run_dirs(campaign, dag):
             line = lines[keep[0]]
             assert f"cd {source(job)}" in line
             assert '-path "*/logs/*"' in line and line.rstrip().endswith(">&2")
-            run = next(i for i, l in enumerate(lines)
-                       if l.startswith("shapepipe_run "))
+            run = next(
+                i for i, cmd_line in enumerate(lines) if cmd_line.startswith("shapepipe_run ")
+            )
             assert run < keep[0] < len(lines) - 1
             assert lines[-1] == "exit $rc"
 

@@ -1,4 +1,4 @@
-"""COVERAGE_PLOTTER
+"""COVERAGE_PLOTTER.
 
 Plot HealSparse coverage maps.
 

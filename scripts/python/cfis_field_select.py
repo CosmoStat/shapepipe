@@ -52,7 +52,7 @@ def get_images_used_in_tiles(images, band, image_type):
         try:
             hdu = fits.open(img.name)
             hist = hdu[0].header["HISTORY"]
-        except:
+        except Exception:
             raise cfis.CfisError(
                 "Error while reading tile FITS file {}".format(img.name)
             )
@@ -354,10 +354,10 @@ def check_options(options):
     """
 
     if (
-        int(options.number != None)
-        + int(options.coord != None)
-        + int(options.area != None)
-        + int(options.tile != None)
+        int(options.number is not None)
+        + int(options.coord is not None)
+        + int(options.area is not None)
+        + int(options.tile is not None)
         > 1
     ):
         raise cfis.CfisError(
@@ -382,8 +382,6 @@ def check_options(options):
         raise cfis.CfisError(
             "input_format needs to be one of 'fulll', 'ID_only'"
         )
-
-    see_help = "See option '-h' for help."
 
     return True
 
@@ -479,7 +477,7 @@ def run_mode(images, param):
             no_cuts=param.no_cuts,
             verbose=param.verbose,
         )
-        if img_found != None:
+        if img_found is not None:
             if not param.short:
                 img_found.print_header(file=param.fout)
             img_found.print(

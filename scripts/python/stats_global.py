@@ -342,7 +342,7 @@ def plot_histograms(hists, config=None, output_dir=".", verbose=False):
             bins = hists[key][1][:-1]
             freq = hists[key][0]
 
-            fig = plt.figure()
+            plt.figure()
             ax = plt.subplot(111)
             width = bins[1] - bins[0]
             ax.bar(bins, freq, width=width)

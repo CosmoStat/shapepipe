@@ -1,4 +1,4 @@
-"""HEADER_DOWNLOADER
+"""HEADER_DOWNLOADER.
 
 Download FITS headers from VOSpace for exposures listed in a CCD file.
 

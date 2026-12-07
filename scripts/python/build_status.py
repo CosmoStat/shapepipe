@@ -634,7 +634,6 @@ def render_trends(b64: str | None, render_ts: str, history: dict | None) -> str:
     with an uncertainty, plotted over time. Placed last, before the footer.
     The figure is drawn by ``plot_trends.py`` off ``history.json``; this panel
     only inlines it and states, from the history record, what span it covers."""
-    n_rows = len(history["rows"]) if history else 0
     dates = sorted({r["date"] for r in history["rows"]}) if history else []
     commits = {(r["date"], r["commit"]) for r in history["rows"]} if history else set()
     span = (

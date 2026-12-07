@@ -248,8 +248,6 @@ class MergeStarCatMCCD(object):
         star_noise_var, star_noise_size = [], []
         model_var, model_var_size = [], []
 
-        bad_catalogs = 0
-
         # Construction of the mask
         shap = np.array([self._stamp_size, self._stamp_size])
         stamp_size_half = int(self._stamp_size / 2)
@@ -580,7 +578,7 @@ class MergeStarCatPSFEX(object):
     _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"))
 
     def _ccd_nb(self, path):
-        """The CCD number this catalogue's rows carry, parsed from its name."""
+        """Return the CCD number this catalogue's rows carry, parsed from its name."""
         return re.split(r"\-([0-9]*)\-([0-9]+)\.", path)[-2]
 
     def process(self):

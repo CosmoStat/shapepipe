@@ -15,7 +15,7 @@ import pytest
 
 healsparse = pytest.importorskip("healsparse")
 
-from shapepipe.modules.make_cat_package import make_cat
+from shapepipe.modules.make_cat_package import make_cat  # noqa: E402
 
 
 class _NullLogger:

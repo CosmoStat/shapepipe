@@ -17,8 +17,8 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 
-from shapepipe.pipeline import *
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.pipeline import config, execute, file_io
 
 
 class ExecuteTestCase(TestCase):

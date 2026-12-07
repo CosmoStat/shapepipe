@@ -203,7 +203,7 @@ def make_galsimfit(obs, model, guess0, prior=None, ntry=5):
             if fres["flags"] == 0 and "T" not in fres:
                 fres["T"] = fres["pars"][4]
                 fres["T_err"] = np.sqrt(fres["pars_cov"][4, 4])
-        except:
+        except Exception:
             continue
 
         if fres["flags"] == 0:
@@ -612,7 +612,7 @@ for i in progress(ntrial, miniters=10):
             for stype in shear_types:
                 st = make_struct(res=resdict[stype], shear_type=stype)
                 stt.append(st)
-        except:
+        except Exception:
             continue
         d_.append(np.hstack(stt))
     if len(d_) != 2:

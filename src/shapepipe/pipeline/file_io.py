@@ -1430,7 +1430,7 @@ class FITSCatalogue(BaseCatalogue):
             )
 
         for col_data in columns.values():
-            if type(col_data) != np.ndarray:
+            if type(col_data) is not np.ndarray:
                 raise TypeError("col_data must be a numpy.ndarray")
 
         if not columns:

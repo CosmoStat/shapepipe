@@ -25,7 +25,8 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
     run = campaign.run_dir / "tiles" / tile[:2] / tile
     local = tmp_path / "node-local"
     local.mkdir()
-    selected = lambda jobs: [j for j in jobs if j.wildcards.tile == tile]
+    def selected(jobs):
+        return [j for j in jobs if j.wildcards.tile == tile]
     seen = []
     real_runner = modules.ngmix_runner
 

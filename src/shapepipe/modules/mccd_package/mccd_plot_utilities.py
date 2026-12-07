@@ -119,7 +119,7 @@ def megacam_flip_2(xbins, ybins, ccd_nb, nb_pixel):
     if ccd_nb < 18 or ccd_nb in [36, 37]:
         # swap x axis so origin is on top-right
         # xbins = nb_pixel[0] - xbins + 1
-        a = 1
+        pass
     else:
         # swap y axis so origin is on bottom-left
         ybins = nb_pixel[1] - ybins + 1
