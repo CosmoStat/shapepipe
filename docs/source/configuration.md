@@ -106,14 +106,18 @@ The following options can be added to the `[FILE]` section of the config file
       all matching inputs live inside a common subdirectory under `INPUT_DIR`.
   - When `False`, `FILE_PATTERN` is kept verbatim as given in the config file
     and input paths are constructed directly as
-    `<INPUT_DIR>/<FILE_PATTERN><number><ext>`.
-    - **Use `False`** when `FILE_PATTERN` already specifies the exact prefix
-      (and relative path, if any) of the intended files and you want to
-      prevent automatic rewriting—for instance, when `INPUT_DIR` or its
-      subdirectories also contain other files sharing the same substring
-      (such as `mygalaxy-00-1.fits` or `backup/galaxy-00-1.fits` alongside
-      `galaxy-00-0.fits`), where rewriting from the first recursive match
-      would replace `FILE_PATTERN` with the wrong prefix or subdirectory path.
+    `<INPUT_DIR>/<FILE_PATTERN><number><ext>`. Recursive globbing under
+    `INPUT_DIR` still runs to discover candidate numbers, so `False` only
+    disables rewriting `FILE_PATTERN` (do not put a `/` subdirectory path in
+    `FILE_PATTERN` when `False`, because temporary number-list files are
+    named after the raw pattern).
+    - **Use `False`** when `FILE_PATTERN` already specifies the exact filename
+      prefix of files directly under `INPUT_DIR` and you want to prevent
+      automatic rewriting—for instance, when paired with `NUMBER_LIST` or
+      multi-pattern number intersection alongside other files sharing the same
+      substring (such as `mygalaxy-00-1.fits` or `backup/galaxy-00-1.fits`), or
+      when the numbering substring also appears inside `FILE_PATTERN` and
+      rewriting would strip it.
 
 For example, if you provide the following options
 
@@ -139,7 +143,7 @@ prefix `galaxy`.
 Conversely, with the options
 
 ```ini
-[JOB]
+[FILE]
 INPUT_DIR = last:psfex_runner
 OUTPUT_DIR = /home/username/my_output_dir
 FILE_PATTERN = psf
