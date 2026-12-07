@@ -485,8 +485,9 @@ class MergeStarCatMCCD(object):
         self._w_log.info(f"MCCD: Number of stars: {star_e1.shape[0]:d}")
 
         # Prepare output FITS catalogue
+        out_path = f"{self._output_dir}/full_starcat-0000000.fits"
         output = file_io.FITSCatalogue(
-            f"{self._output_dir}/full_starcat-0000000.fits",
+            out_path,
             open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
             SEx_catalogue=True,
         )
@@ -867,8 +868,9 @@ class MergeStarCatSetools(object):
                 re.split(r"\-([0-9]*)\-([0-9]+)\.", name[0])[-2]))
 
         # Prepare output FITS catalogue
+        out_path = f"{self._output_dir}/full_starcat-0000000.fits"
         output = file_io.FITSCatalogue(
-            f"{self._output_dir}/full_starcat-0000000.fits",
+            out_path,
             open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
             SEx_catalogue=True,
         )

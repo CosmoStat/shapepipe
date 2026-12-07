@@ -56,6 +56,7 @@ def psfex_runner(
         output_dir,
         outcatalog_name,
         check_image_list,
+        file_number_string=file_number_string,
     )
 
     # Generate psfex command line

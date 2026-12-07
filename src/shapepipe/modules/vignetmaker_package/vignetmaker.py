@@ -150,7 +150,7 @@ class VignetMaker(object):
 
             elif self._pos_type == "SPHE":
                 # Spherical world coordinates: transform using image header WCS
-                pos = convert_pos(image_path)
+                pos = self.convert_pos(image_path)
 
             else:
                 raise ValueError(

@@ -598,7 +598,7 @@ class SETools(object):
         for key in self._new_cat.keys():
             self.new_cat[key] = {}
             for idx in self._new_cat[key]:
-                s = re.split("=", j)
+                s = re.split("=", idx)
                 if len(s) == 2:
                     if s[0] == "OUTPUT_FORMAT":
                         self.new_cat[key][s[0]] = s[1]

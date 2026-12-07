@@ -1193,7 +1193,9 @@ class FITSCatalogue(BaseCatalogue):
         if header is None:
             raise ValueError(f"Empty header in the hdu : {hdu_no}")
 
-        return interpreter(string=request, catalogue=header).result
+        from shapepipe.pipeline.str_handler import StrInterpreter
+
+        return StrInterpreter(string=request, catalogue=header).result
 
     def add_header_card(self, key, value=None, comment=None, hdu_no=None):
         """Add Header Card.

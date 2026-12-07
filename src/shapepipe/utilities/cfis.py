@@ -142,7 +142,7 @@ class image:
         """
         m = re.search(r"(\d{3}).{1}(\d{3})", self.name)
         if m is None:
-            raise ValueError(f"No ID match in file name {name}")
+            raise ValueError(f"No ID match in file name {self.name}")
         else:
             return f"{m[1]}.{m[2]}"
 
@@ -312,7 +312,7 @@ def my_string_split(string, num=-1, verbose=False, stop=False, sep=None):
             if num == -1 or num == 1:
                 my_sep = None
             else:
-                raise Valueerror(
+                raise ValueError(
                     "No separator (' ', '_', or '.') found in string"
                     + f" '{string}', cannot split"
                 )
@@ -923,8 +923,8 @@ def create_image_list(fname, ra, dec, exp_time=[], valid=[]):
     images = []
     for i in range(nf):
         if nr > 0 and nd > 0:
-            r = Angle(f"{ra[i]} {unitdef}")
-            d = Angle(f"{dec[i]} {unitdef}")
+            r = coords.Angle(f"{ra[i]} {unitdef}")
+            d = coords.Angle(f"{dec[i]} {unitdef}")
         else:
             r = None
             d = None
@@ -1011,7 +1011,7 @@ def get_image_list(
                     file_list.append(f'd{d["col1"]}p.fits.fz')
                     ra = re.split(r"\s*", d["col4"])[0]
                     dec = re.split(r"\s*", d["col4"])[1]
-                    ang = coords.Angle("{ra} hours")
+                    ang = coords.Angle(f"{ra} hours")
                     ra_list.append(ang.degree)
                     dec_list.append(dec)
                     exp_time = int(d["col5"])
@@ -1145,8 +1145,8 @@ def find_image_at_coord(
                 if img.ra is not None or img.dec is not None:
                     raise CfisError(
                         "Coordinates in image are already "
-                        + f"set to {img.ra}, {img.rec}, "
-                        + f"cannot update to {ra_c}, {ra_dec}"
+                        + f"set to {img.ra}, {img.dec}, "
+                        + f"cannot update to {ra_c}, {dec_c}"
                     )
                 img.ra = ra_c
                 img.dec = dec_c

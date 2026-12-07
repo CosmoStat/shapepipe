@@ -29,6 +29,8 @@ class PSFExCaller:
         Full path pf the output catalogue
     check_image_list: list
         List of check images
+    file_number_string: str, optional
+        File number suffix for check-image naming, default is ``""``
 
     """
 
@@ -40,6 +42,7 @@ class PSFExCaller:
         output_dir,
         outcatalog_name,
         check_image_list,
+        file_number_string="",
     ):
         self.psfex_executable_path = psfex_executable_path
         self.input_file_path = input_file_path
@@ -47,6 +50,7 @@ class PSFExCaller:
         self.output_dir = output_dir
         self.outcatalog_name = outcatalog_name
         self.check_image_list = check_image_list
+        self.file_number_string = file_number_string
 
     def generate_command(self):
         """Generate Command.
@@ -73,19 +77,24 @@ class PSFExCaller:
             check_name_list = ["none"]
         else:
             # Get pattern for filenaming from file in list
-            input_file_name = os.path.split(input_file_path)[-1]
+            input_file_name = os.path.split(self.input_file_path)[-1]
             input_file_noext = os.path.splitext(input_file_name)[0]
-            suffix = re.split(file_number_string, input_file_noext)[0]
+            if self.file_number_string:
+                suffix = re.split(
+                    re.escape(self.file_number_string), input_file_noext
+                )[0]
+            else:
+                suffix = f"{input_file_noext}_"
 
             check_type_list = []
             check_name_list = []
             for check_image in self.check_image_list:
                 check_type_list.append(check_image.upper())
                 check_name_list.append(
-                    f"{output_dir}"
+                    f"{self.output_dir}"
                     + f"/{suffix}"
                     + f"{check_image.lower()}"
-                    + f"{file_number_string}.fits"
+                    + f"{self.file_number_string}.fits"
                 )
 
         # Add checks to command line

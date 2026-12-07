@@ -136,6 +136,8 @@ class StrInterpreter(object):
 
         if catalogue is not None:
             if type(catalogue) is str:
+                from shapepipe.pipeline.file_io import FITSCatalogue
+
                 file = FITSCatalogue(catalogue, SEx_catalogue=True)
                 file.open()
                 self._cat = file.get_data()
