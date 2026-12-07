@@ -114,16 +114,16 @@ jobs:
           # Inline annotations on the diff (ruff's GitHub format → step log).
           uvx --no-config ruff@0.17.6 check . --output-format=github
           # Readable output for the PR comment / issue body, plus exit codes.
-          uvx --no-config ruff@0.17.6 check . --output-format=concise > check.txt  2>&1; check_rc=$?
-          uvx --no-config ruff@0.17.6 format --check .               > format.txt 2>&1; fmt_rc=$?
+          uvx --no-config ruff@0.17.6 check . --output-format=concise > "$RUNNER_TEMP/check.txt"  2>&1; check_rc=$?
+          uvx --no-config ruff@0.17.6 format --check .               > "$RUNNER_TEMP/format.txt" 2>&1; fmt_rc=$?
 
           {
             echo "### \`ruff check .\`"
-            if [ "$check_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat check.txt; echo '```'; fi
+            if [ "$check_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/check.txt"; echo '```'; fi
             echo
             echo "### \`ruff format --check .\`"
-            if [ "$fmt_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat format.txt; echo '```'; fi
-          } > report.md
+            if [ "$fmt_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/format.txt"; echo '```'; fi
+          } > "$RUNNER_TEMP/report.md"
 
           # A tooling error (rc >= 2) is not lint debt — block, but say nothing.
           if [ "$check_rc" -ge 2 ] || [ "$fmt_rc" -ge 2 ]; then
@@ -169,7 +169,7 @@ jobs:
 
           git config user.name  'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -A
+          git add -u
           git commit -m "ruff autofix (format + safe lint fixes)" \
                      -m "Pushed by the lint gate."
 
@@ -184,16 +184,16 @@ jobs:
 
           # Re-lint the FIXED tree — this is what the gate reports (no rerun comes).
           set +e
-          uvx --no-config ruff@0.17.6 check .          --output-format=concise > check2.txt  2>&1; check_rc=$?
-          uvx --no-config ruff@0.17.6 format --check .                         > format2.txt 2>&1; fmt_rc=$?
+          uvx --no-config ruff@0.17.6 check .          --output-format=concise > "$RUNNER_TEMP/check2.txt"  2>&1; check_rc=$?
+          uvx --no-config ruff@0.17.6 format --check .                         > "$RUNNER_TEMP/format2.txt" 2>&1; fmt_rc=$?
           set -e
           {
             echo "### Residual \`ruff check .\` (after autofix)"
-            if [ "$check_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat check2.txt; echo '```'; fi
+            if [ "$check_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/check2.txt"; echo '```'; fi
             echo
             echo "### Residual \`ruff format --check .\` (after autofix)"
-            if [ "$fmt_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat format2.txt; echo '```'; fi
-          } > residual.md
+            if [ "$fmt_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/format2.txt"; echo '```'; fi
+          } > "$RUNNER_TEMP/residual.md"
 
           if [ "$check_rc" -eq 0 ] && [ "$fmt_rc" -eq 0 ]; then
             echo "residual_passed=true"  >> "$GITHUB_OUTPUT"
@@ -214,11 +214,11 @@ jobs:
             echo "passed=${{ steps.autofix.outputs.residual_passed }}" >> "$GITHUB_OUTPUT"
             echo "autofixed=true" >> "$GITHUB_OUTPUT"
             echo "sha=${{ steps.autofix.outputs.sha }}" >> "$GITHUB_OUTPUT"
-            echo "report_file=residual.md" >> "$GITHUB_OUTPUT"
+            echo "report_file=${RUNNER_TEMP}/residual.md" >> "$GITHUB_OUTPUT"
           else
             echo "passed=${{ steps.ruff.outputs.passed }}" >> "$GITHUB_OUTPUT"
             echo "autofixed=false" >> "$GITHUB_OUTPUT"
-            echo "report_file=report.md" >> "$GITHUB_OUTPUT"
+            echo "report_file=${RUNNER_TEMP}/report.md" >> "$GITHUB_OUTPUT"
           fi
 
       # Feedback is a side effect — never let it red a clean run.
