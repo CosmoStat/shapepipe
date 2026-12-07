@@ -1,8 +1,4 @@
-<<<<<<< HEAD
-"""The star catalogue's columns are defined twice, and must not drift.
-=======
-"""The star catalogue's 21 columns are defined twice, and must not drift.
->>>>>>> origin/develop
+"""The star catalogue's 23 columns are defined twice, and must not drift.
 
 Two writers emit a full_starcat, for two consumers that have to agree about it:
 
