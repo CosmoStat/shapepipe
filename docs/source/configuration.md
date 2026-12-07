@@ -88,13 +88,37 @@ The following options can be added to the `[FILE]` section of the config file
   numbers; every entry must match an input file found on disk, otherwise the
   run fails at start-up. This is also how a single image is processed per
   job (formerly the `-e`/`--exclusive` command-line flag).
-- `CORRECT_FILE_PATTERN` : (`bool`, *optional*) Option to allow substring file
-  patterns. Default value is `True`.
+- `CORRECT_FILE_PATTERN` : (`bool`, *optional*) Whether ShapePipe should
+  automatically rewrite (*"to correct"*, not *"is already correct"*)
+  `FILE_PATTERN` from the first matching input file found on disk. Default
+  value is `True`.
+  - When `True`, ShapePipe searches recursively under `INPUT_DIR` for files
+    matching `FILE_PATTERN`, `FILE_EXT`, and `NUMBERING_SCHEME`, then strips
+    `INPUT_DIR`, the extension, and the matched numbering substring from the
+    first match to form the updated pattern. Because the search is recursive,
+    this rewrites the **relative file path under `INPUT_DIR`** (including any
+    subdirectory prefix), not only the file base name (for example, `galaxy`
+    matching `subdir/mygalaxy-00-0.fits` is rewritten to `subdir/mygalaxy`).
+    Every input file path is then constructed as
+    `<INPUT_DIR>/<corrected_pattern><number><ext>`.
+    - **Use `True`** when `FILE_PATTERN` is only a substring of the actual
+      filename prefix (e.g. `galaxy` matching `mygalaxy-00-0.fits`) or when
+      all matching inputs live inside a common subdirectory under `INPUT_DIR`.
+  - When `False`, `FILE_PATTERN` is kept verbatim as given in the config file
+    and input paths are constructed directly as
+    `<INPUT_DIR>/<FILE_PATTERN><number><ext>`.
+    - **Use `False`** when `FILE_PATTERN` already specifies the exact prefix
+      (and relative path, if any) of the intended files and you want to
+      prevent automatic rewriting—for instance, when `INPUT_DIR` or its
+      subdirectories also contain other files sharing the same substring
+      (such as `mygalaxy-00-1.fits` or `backup/galaxy-00-1.fits` alongside
+      `galaxy-00-0.fits`), where rewriting from the first recursive match
+      would replace `FILE_PATTERN` with the wrong prefix or subdirectory path.
 
 For example, if you provide the following options
 
 ```ini
-[JOB]
+[FILE]
 INPUT_DIR = /home/username/my_input_dir
 OUTPUT_DIR = /home/username/my_output_dir
 FILE_PATTERN = galaxy
@@ -104,10 +128,13 @@ NUMBERING_SCHEME = -00-0
 
 ShapePipe will look for files of the form `galaxy-00-0.fits`,
 `galaxy-00-1.fits`, etc. in the directory `/home/username/my_input_dir` and
-save outputs to `/home/username/my_output_dir`. Note that the `FILE_PATTERN`
-does not need to be complete, in other words files of the form
-`mygalaxy-00-0.fits` would equally be found if `CORRECT_FILE_PATTERN = True`
-were added to the options above.
+save outputs to `/home/username/my_output_dir`. Because
+`CORRECT_FILE_PATTERN` defaults to `True`, `FILE_PATTERN` does not need to be
+complete: files of the form `mygalaxy-00-0.fits` or
+`subdir/mygalaxy-00-0.fits` will also be found, and `FILE_PATTERN` will be
+rewritten to `mygalaxy` or `subdir/mygalaxy` respectively. Set
+`CORRECT_FILE_PATTERN = False` to disable this rewriting and keep the exact
+prefix `galaxy`.
 
 Conversely, with the options
 
