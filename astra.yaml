@@ -1116,23 +1116,16 @@ analyses:
             excluded: true
             excluded_reason: Loses the independent residual and rho-statistic input.
       psfex_candidate_vetting:
-        label: PSFEx built-in candidate cuts, unpinned
+        label: PSFEx candidate cuts pinned explicitly
         rationale: >-
-          default.psfex sets SAMPLE_AUTOSELECT N (compiled default Y) and
-          omits every other SAMPLE_* key, so [HARDCODED] PSFEx's compiled
-          defaults govern them and can change with its version. psfex -dd
-          (PSFEx 3.21.1, develop-runtime image) gives SAMPLE_FWHMRANGE
-          2.0,10.0, SAMPLE_VARIABILITY 0.2, SAMPLE_MINSN 20, SAMPLE_MAXELLIP
-          0.3, SAMPLE_FLAGMASK 0x00fe, SAMPLE_WFLAGMASK 0x0000 and
-          SAMPLE_IMAFLAGMASK 0x0. Per the PSFEx source (not re-read here),
-          MINSN, MAXELLIP, FLAGMASK, FWHMRANGE and VARIABILITY still cut
-          candidates with autoselect off; SETools cuts neither S/N nor
+          default.psfex and default_0p7.psfex set SAMPLE_AUTOSELECT N and pin
+          every other SAMPLE_* key explicitly to PSFEx 3.21.1's compiled-in
+          values so a PSFEx upgrade cannot move candidate selection silently.
+          With autoselect off, MINSN, MAXELLIP, FLAGMASK, FWHMRANGE and
+          VARIABILITY still cut candidates; SETools cuts neither S/N nor
           ellipticity, so MINSN and MAXELLIP can reject stars it kept.
-          BADPIXEL_FILTER N and PSF_RECENTER N, also compiled defaults, leave
-          flagged star vignets unfiltered and candidates unrecentred.
-          Compiled-in values admit no `= value` assertion, so the anchors
-          assert only that each SAMPLE_* key is absent; open issue #919 would
-          pin them in default.psfex.
+          BADPIXEL_FILTER N and PSF_RECENTER N leave flagged star vignets
+          unfiltered and candidates unrecentred.
           Values:
           default.psfex#SAMPLE_AUTOSELECT = N;
           default_0p7.psfex#SAMPLE_AUTOSELECT = N;
@@ -1140,21 +1133,21 @@ analyses:
           default_0p7.psfex#BADPIXEL_FILTER = N;
           default.psfex#PSF_RECENTER = N;
           default_0p7.psfex#PSF_RECENTER = N;
-          default.psfex#SAMPLE_FWHMRANGE = absent;
-          default_0p7.psfex#SAMPLE_FWHMRANGE = absent;
-          default.psfex#SAMPLE_VARIABILITY = absent;
-          default_0p7.psfex#SAMPLE_VARIABILITY = absent;
-          default.psfex#SAMPLE_MINSN = absent;
-          default_0p7.psfex#SAMPLE_MINSN = absent;
-          default.psfex#SAMPLE_MAXELLIP = absent;
-          default_0p7.psfex#SAMPLE_MAXELLIP = absent;
-          default.psfex#SAMPLE_FLAGMASK = absent;
-          default_0p7.psfex#SAMPLE_FLAGMASK = absent;
-          default.psfex#SAMPLE_WFLAGMASK = absent;
-          default_0p7.psfex#SAMPLE_WFLAGMASK = absent;
-          default.psfex#SAMPLE_IMAFLAGMASK = absent;
-          default_0p7.psfex#SAMPLE_IMAFLAGMASK = absent.
-        default: builtin_defaults
+          default.psfex#SAMPLE_FWHMRANGE = 2.0,10.0;
+          default_0p7.psfex#SAMPLE_FWHMRANGE = 2.0,10.0;
+          default.psfex#SAMPLE_VARIABILITY = 0.2;
+          default_0p7.psfex#SAMPLE_VARIABILITY = 0.2;
+          default.psfex#SAMPLE_MINSN = 20;
+          default_0p7.psfex#SAMPLE_MINSN = 20;
+          default.psfex#SAMPLE_MAXELLIP = 0.3;
+          default_0p7.psfex#SAMPLE_MAXELLIP = 0.3;
+          default.psfex#SAMPLE_FLAGMASK = 0x00fe;
+          default_0p7.psfex#SAMPLE_FLAGMASK = 0x00fe;
+          default.psfex#SAMPLE_WFLAGMASK = 0x0000;
+          default_0p7.psfex#SAMPLE_WFLAGMASK = 0x0000;
+          default.psfex#SAMPLE_IMAFLAGMASK = 0x0;
+          default_0p7.psfex#SAMPLE_IMAFLAGMASK = 0x0.
+        default: pinned_explicit
         options:
           builtin_defaults:
             label: PSFEx 3.21.1 built-in SAMPLE_* values, no bad-pixel filter

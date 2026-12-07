@@ -421,7 +421,7 @@ def main(argv=None) -> int:
     c.add_argument("--log", type=Path, required=True,
                    help="the rule's log: path — the verdict is written here every "
                         "run, success or failure")
-    c.add_argument("--run-dir", type=Path, default=None,
+    c.add_argument("--run-dir", default=None,
                    help="the unit's $SP_RUN (default: the env var)")
     c.add_argument("--unit", default=None,
                    help="override the unit ID (default: basename of $SP_RUN)")
@@ -431,11 +431,14 @@ def main(argv=None) -> int:
                    help="shapepipe_run's exit status, composed into the verdict")
     args = p.parse_args(argv)
 
-    run_dir = args.run_dir or Path(os.environ.get("SP_RUN", ""))
-    if not str(run_dir):
+    raw_run_dir = (
+        args.run_dir if args.run_dir is not None else os.environ.get("SP_RUN", "")
+    )
+    if not str(raw_run_dir).strip():
         print("[completeness] FATAL: $SP_RUN unset and --run-dir not given",
               file=sys.stderr)
         return 2
+    run_dir = Path(raw_run_dir)
     unit = args.unit or _unit_from_run_dir(run_dir)
 
     manifest, ok = build_manifest(args.stage, Path(run_dir), unit, args.stage_dir)

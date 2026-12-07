@@ -796,9 +796,8 @@ class PSFExInterpolator(object):
 
             self._get_psfshapes(wcs_list)
             self._get_starshapes(star_vign, wcs_list)
-            psfex_cat_dict = self._get_psfexcatdict(psfex_cat_path)
 
-            self._write_output_validation(star_dict, psfex_cat_dict)
+            self._write_output_validation(star_dict)
 
     def _get_starshapes(self, star_vign, wcs_list=None):
         """Get Star Shapes.
@@ -909,7 +908,7 @@ class PSFExInterpolator(object):
 
         return psfex_cat_dict
 
-    def _write_output_validation(self, star_dict, psfex_cat_dict):
+    def _write_output_validation(self, star_dict):
         """Write Output Validation.
 
         Save computed PSFs and stars to fits file.
@@ -930,8 +929,6 @@ class PSFExInterpolator(object):
         ----------
         star_dict : dict
             Dictionary containing star information
-        psfex_cat_dict : dict
-            Dictionary containing information from the PFSEx ``.cat`` file
 
         """
         output = file_io.FITSCatalogue(
@@ -943,8 +940,8 @@ class PSFExInterpolator(object):
         data = {
             **_hsm_columns(self.psf_shapes, "PSF"),
             **_hsm_columns(self.star_shapes, "STAR"),
+            **star_dict,
         }
-        data = {**data, **star_dict}
 
         # The runner's file number is -<exposure>-<CCD>.
         exp, ccd = self._img_number.lstrip("-").rsplit("-", 1)
@@ -954,13 +951,6 @@ class PSFExInterpolator(object):
         data["EXP_ID"] = np.full(n_rows, exp)
         data["CCD_NB"] = np.full(n_rows, int(ccd), dtype=np.int32)
         data["SOURCE_ORDINAL"] = np.arange(n_rows, dtype=np.int64)
-
-        data["ACCEPTED"] = np.ones_like(data["NUMBER"], dtype="int16")
-        star_used = psfex_cat_dict.pop("SOURCE_NUMBER")
-
-        for idx in range(len(data["NUMBER"])):
-            if idx + 1 not in star_used:
-                data["ACCEPTED"][idx] = 0
 
         output.save_as_fits(data, sex_cat_path=self._galcat_path)
 

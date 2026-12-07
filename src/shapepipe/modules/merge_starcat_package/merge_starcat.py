@@ -577,7 +577,7 @@ class MergeStarCatPSFEX(object):
     )
     # Present in psfex_interp output, absent from pix2wcs-converted files;
     # zero-filled when missing rather than failing the merge.
-    _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"), ("ACCEPTED", "ACCEPTED"))
+    _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"))
 
     def _ccd_nb(self, path):
         """The CCD number this catalogue's rows carry, parsed from its name."""
@@ -615,7 +615,7 @@ class MergeStarCatPSFEX(object):
         )
 
         # --- pass 1: row counts and dtypes, from headers alone --------------
-        # Optional MAG/SNR/ACCEPTED columns can differ between inputs:
+        # Optional MAG/SNR columns can differ between inputs:
         # pix2wcs catalogues lack them. Take the dtype from any file carrying
         # the column; pass 2 zero-fills only files that lack it.
         names, dtypes, opt_dtypes, n_total = [], None, {}, 0
@@ -817,7 +817,7 @@ class MergeStarCatSetools(object):
         elif typ == "chi":
             det = 0
         else:
-            raise ValueError(f"Invalid ellipticity type {type}")
+            raise ValueError(f"Invalid ellipticity type {typ}")
 
         # Denominator = Q_11 + Q_22 [ + 2 * det]
         den = m20 + m02 + 2 * det
@@ -825,7 +825,7 @@ class MergeStarCatSetools(object):
         # Ellipticity = (Q_11 - Q_22 + 2 i Q_12) / den
         ell = (m20 - m02 + 1j * 2 * m11) / den
 
-        if type == "chi":
+        if typ == "chi":
             # chi estimates 2*g, so to get g we have to divide by 2
             ell = ell / 2
 
@@ -838,7 +838,7 @@ class MergeStarCatSetools(object):
 
         """
         x, y, ra, dec = [], [], [], []
-        eps1, ep2, chi1, chi2, size = [], [], [], [], []
+        eps1, eps2, chi1, chi2, size = [], [], [], [], []
         flags, flags_ext = [], []
         mag, snr = [], []
         ccd_nb = []
@@ -858,11 +858,13 @@ class MergeStarCatSetools(object):
             ra.append(np.asarray(data_j["XWIN_WORLD"]))
             dec.append(np.asarray(data_j["YWIN_WORLD"]))
 
-            # These assignments retain only this file's ellipticities;
-            # the other columns accumulate rows from every input.
             m11, m20, m02 = self.get_moments(data_j)
-            eps1, eps2 = self.get_ellipticity(m11, m20, m02, "epsilon")
-            chi1, chi2 = self.get_ellipticity(m11, m20, m02, "chi")
+            e1, e2 = self.get_ellipticity(m11, m20, m02, "epsilon")
+            c1, c2 = self.get_ellipticity(m11, m20, m02, "chi")
+            eps1.append(np.asarray(e1))
+            eps2.append(np.asarray(e2))
+            chi1.append(np.asarray(c1))
+            chi2.append(np.asarray(c2))
 
             size.append(np.asarray(data_j["FLUX_RADIUS"]))
 
@@ -893,10 +895,10 @@ class MergeStarCatSetools(object):
             "Y": _stack(y),
             "RA": _stack(ra),
             "DEC": _stack(dec),
-            "EPS1": eps1,
-            "EPS2": eps2,
-            "CHI1": chi1,
-            "CHI2": chi2,
+            "EPS1": _stack(eps1),
+            "EPS2": _stack(eps2),
+            "CHI1": _stack(chi1),
+            "CHI2": _stack(chi2),
             "SIZE": _stack(size),
             "FLAGS": _stack(flags),
             "FLAGS_EXT": _stack(flags_ext),
