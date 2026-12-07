@@ -2,8 +2,8 @@
 
 import importlib
 import json
-from pathlib import Path
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -11,7 +11,9 @@ from shapepipe.modules.sextractor_package import match_catalogue as mc
 from tests.module.test_match_catalogue import _external, _grid, _sexcat
 
 
-@pytest.mark.parametrize("n_ext,n_pair", [(845, 774), (2400, 2296), (100, 100), (30, 0)])
+@pytest.mark.parametrize(
+    "n_ext,n_pair", [(845, 774), (2400, 2296), (100, 100), (30, 0)]
+)
 def test_match_record_reaches_published_manifest(tmp_path, monkeypatch, n_ext, n_pair):
     scripts = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
     monkeypatch.syspath_prepend(str(scripts))
@@ -49,8 +51,10 @@ def test_match_record_reaches_published_manifest(tmp_path, monkeypatch, n_ext, n
     start = rules.index("'  cp -f {output.manifest}")
     stop = rules.index("'", rules.index("'  mv -f", start) + 1)
     import ast
-    commands = "".join(ast.literal_eval(line.strip())
-                       for line in rules[start:stop + 1].splitlines())
+
+    commands = "".join(
+        ast.literal_eval(line.strip()) for line in rules[start : stop + 1].splitlines()
+    )
     commands = commands.replace("{output.manifest}", str(manifest))
     commands = commands.replace("{output.stats}", str(published))
     subprocess.run(["bash", "-ec", commands], check=True)

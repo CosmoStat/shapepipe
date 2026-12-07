@@ -80,9 +80,9 @@ class PSFExCaller:
             input_file_name = os.path.split(self.input_file_path)[-1]
             input_file_noext = os.path.splitext(input_file_name)[0]
             if self.file_number_string:
-                suffix = re.split(
-                    re.escape(self.file_number_string), input_file_noext
-                )[0]
+                suffix = re.split(re.escape(self.file_number_string), input_file_noext)[
+                    0
+                ]
             else:
                 suffix = f"{input_file_noext}_"
 
@@ -99,8 +99,8 @@ class PSFExCaller:
 
         # Add checks to command line
         command_line += (
-            f' -CHECKIMAGE_TYPE {",".join(check_type_list)}'
-            + f' -CHECKIMAGE_NAME {",".join(check_name_list)}'
+            f" -CHECKIMAGE_TYPE {','.join(check_type_list)}"
+            + f" -CHECKIMAGE_NAME {','.join(check_name_list)}"
         )
 
         self.command_line = command_line

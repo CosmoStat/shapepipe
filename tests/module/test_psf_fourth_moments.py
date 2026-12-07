@@ -44,17 +44,13 @@ def make_wcs(theta_deg, scale=0.187, g1=0.06, g2=-0.04):
     """A CD-matrix-like local WCS: scale, rotation ``theta_deg``, small shear."""
     th = np.deg2rad(theta_deg)
     c, s = np.cos(th), np.sin(th)
-    mat = galsim.Shear(g1=g1, g2=g2).getMatrix() * scale @ np.array(
-        [[c, -s], [s, c]]
-    )
+    mat = galsim.Shear(g1=g1, g2=g2).getMatrix() * scale @ np.array([[c, -s], [s, c]])
     return galsim.JacobianWCS(mat[0, 0], mat[0, 1], mat[1, 0], mat[1, 1])
 
 
 def render(profile, wcs):
     """Render a world-frame profile onto the pixel grid defined by ``wcs``."""
-    return profile.drawImage(
-        nx=_STAMP, ny=_STAMP, wcs=wcs, method="no_pixel"
-    ).array
+    return profile.drawImage(nx=_STAMP, ny=_STAMP, wcs=wcs, method="no_pixel").array
 
 
 def psf_row(profile, wcs):
@@ -78,9 +74,9 @@ def star_row(profile, wcs, mask=None):
 # Sum of two coaxial Gaussians of different ellipticity: not elliptically
 # symmetric, so its whitened spin-2 fourth moments are non-zero.
 def composite(beta_deg=0.0):
-    prof = galsim.Gaussian(sigma=0.4).shear(e1=0.5) + galsim.Gaussian(
-        sigma=1.0
-    ).shear(e1=0.1)
+    prof = galsim.Gaussian(sigma=0.4).shear(e1=0.5) + galsim.Gaussian(sigma=1.0).shear(
+        e1=0.1
+    )
     if beta_deg:
         prof = prof.rotate(beta_deg * galsim.degrees)
     return prof
@@ -133,10 +129,7 @@ _PIX_COMPONENTS = [(1.0, 3.0, 0.5), (1.0, 6.0, 0.1)]  # (flux, sigma, e1)
 def pixel_composite(beta_deg):
     """Coaxial two-Gaussian composite in pixel units, rotated by ``beta_deg``."""
     prof = galsim.Add(
-        [
-            galsim.Gaussian(flux=f, sigma=s).shear(e1=e1)
-            for f, s, e1 in _PIX_COMPONENTS
-        ]
+        [galsim.Gaussian(flux=f, sigma=s).shear(e1=e1) for f, s, e1 in _PIX_COMPONENTS]
     )
     return prof.rotate(beta_deg * galsim.degrees)
 

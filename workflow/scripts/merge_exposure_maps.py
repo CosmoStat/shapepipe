@@ -34,9 +34,11 @@ def add(acc, pixels, values):
     is an error, since a wrapped count reads as zero, i.e. uncovered."""
     total = acc.get_values_pix(pixels).astype(np.int64) + values
     if total.size and total.max() > np.iinfo(acc.dtype).max:
-        raise SystemExit(f"merge_exposure_maps: a pixel count exceeds "
-                         f"{np.iinfo(acc.dtype).max} ({acc.dtype}); widen "
-                         f"the map dtype")
+        raise SystemExit(
+            f"merge_exposure_maps: a pixel count exceeds "
+            f"{np.iinfo(acc.dtype).max} ({acc.dtype}); widen "
+            f"the map dtype"
+        )
     acc[pixels] = total.astype(acc.dtype)
 
 
@@ -53,8 +55,9 @@ def main() -> None:
     args = parser.parse_args()
 
     exposures = build_index.campaign_exposures(args.tile_list, args.index_db)
-    missing = [exp for exp in exposures
-               if not fragment_path(args.products_dir, exp).exists()]
+    missing = [
+        exp for exp in exposures if not fragment_path(args.products_dir, exp).exists()
+    ]
     if missing:
         commands = []
         for exp in missing:
@@ -66,11 +69,14 @@ def main() -> None:
                 f"--flag-mef <raw-dir>/{exp}p.flag.fits.fz "
                 f"--persist-manifest {manifests / 'exp_persist.json'} "
                 f"--fragment {path} "
-                f"--manifest {manifests / 'exp_maps.json'}")
+                f"--manifest {manifests / 'exp_maps.json'}"
+            )
         raise SystemExit(
             "merge_exposure_maps: missing fragments for exposures: "
-            + ", ".join(missing) + "\nBackfill with:\n"
-            + "\n".join(commands))
+            + ", ".join(missing)
+            + "\nBackfill with:\n"
+            + "\n".join(commands)
+        )
     npoint = hsp.HealSparseMap.make_empty(NSIDE_COVERAGE, NSIDE, np.uint8)
     ntaken = hsp.HealSparseMap.make_empty(NSIDE_COVERAGE, NSIDE, np.uint8)
     nexp = hsp.HealSparseMap.make_empty(NSIDE_COVERAGE, NSIDE, np.uint8)
@@ -88,7 +94,8 @@ def main() -> None:
                 f"--image-mef <raw-dir>/{exp}p.fits.fz "
                 f"--flag-mef <raw-dir>/{exp}p.flag.fits.fz "
                 f"--persist-manifest {persist} --fragment {path} "
-                f"--manifest {manifest}")
+                f"--manifest {manifest}"
+            )
         pixels = fragment.valid_pixels
         values = fragment.get_values_pix(pixels)
         for acc, bit in ((npoint, 1), (ntaken, 2), (nexp, 4)):
@@ -98,22 +105,28 @@ def main() -> None:
         flagged = counts > 0
         add(nflagged, pixels[flagged], counts[flagged])
         if i % 500 == 0:
-            print(f"[exposure_maps] {i + 1}/{len(exposures)} {exp}",
-                  flush=True)
+            print(f"[exposure_maps] {i + 1}/{len(exposures)} {exp}", flush=True)
 
     used = len(exposures)
     if not used:
-        raise SystemExit("merge_exposure_maps: no exposure of the campaign "
-                         "has a fragment")
-    for acc, out in ((npoint, args.npoint), (ntaken, args.ntaken),
-                     (nexp, args.nexp), (nflagged, args.nflagged)):
+        raise SystemExit(
+            "merge_exposure_maps: no exposure of the campaign has a fragment"
+        )
+    for acc, out in (
+        (npoint, args.npoint),
+        (ntaken, args.ntaken),
+        (nexp, args.nexp),
+        (nflagged, args.nflagged),
+    ):
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_name(f"{out.stem}.tmp.hsp")
         acc.write(str(tmp), clobber=True)
         tmp.replace(out)
-    print(f"[exposure_maps] {used} exposure(s) -> {args.npoint.name}, "
-          f"{args.ntaken.name}, {args.nexp.name}, "
-          f"{args.nflagged.name}")
+    print(
+        f"[exposure_maps] {used} exposure(s) -> {args.npoint.name}, "
+        f"{args.ntaken.name}, {args.nexp.name}, "
+        f"{args.nflagged.name}"
+    )
 
 
 if __name__ == "__main__":

@@ -113,10 +113,7 @@ class SExtractorTPVTestCase(TestCase):
             if not line.startswith("#") and line.strip()
         ]
         sex = np.array(
-            [
-                [float(r[1]), float(r[2]), float(r[3]), float(r[4])]
-                for r in rows
-            ]
+            [[float(r[1]), float(r[2]), float(r[3]), float(r[4])] for r in rows]
         )
         self.assertEqual(len(sex), len(self.src_xy))
 
@@ -130,9 +127,7 @@ class SExtractorTPVTestCase(TestCase):
             truth_world[:, 1],
         ):
             i = int(np.argmin((sex[:, 0] - tx) ** 2 + (sex[:, 1] - ty) ** 2))
-            dra_mas = (
-                (sex[i, 2] - tra) * 3_600_000.0 * np.cos(np.radians(tdec))
-            )
+            dra_mas = (sex[i, 2] - tra) * 3_600_000.0 * np.cos(np.radians(tdec))
             ddec_mas = (sex[i, 3] - tdec) * 3_600_000.0
             sep_mas = np.hypot(dra_mas, ddec_mas)
             # Pixel scale ~186 mas/pix; require <10 mas (~0.05 px).
@@ -152,9 +147,7 @@ class PSFExTPVTestCase(TestCase):
         self.tmpdir = tempfile.mkdtemp()
         nx = ny = 512
         self.header = _tpv_header(nx, ny)
-        xs, ys = np.meshgrid(
-            np.linspace(50, nx - 50, 6), np.linspace(50, ny - 50, 6)
-        )
+        xs, ys = np.meshgrid(np.linspace(50, nx - 50, 6), np.linspace(50, ny - 50, 6))
         self.src_xy = np.column_stack([xs.ravel(), ys.ravel()])
         rng = np.random.default_rng(7)
         img = rng.normal(100.0, 3.0, (ny, nx)).astype(np.float32)

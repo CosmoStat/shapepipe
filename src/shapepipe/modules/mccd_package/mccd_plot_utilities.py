@@ -153,10 +153,7 @@ def mean_shapes_plot(
     """
     # colorbar amplitude
     if wind is None:
-        vmax = (
-            max(np.nanmax(ccd_maps), np.abs(np.nanmin(ccd_maps)))
-            * colorbar_ampl
-        )
+        vmax = max(np.nanmax(ccd_maps), np.abs(np.nanmin(ccd_maps))) * colorbar_ampl
         vmin = -vmax * colorbar_ampl
     else:
         vmin, vmax = wind[0] * colorbar_ampl, wind[1] * colorbar_ampl
@@ -173,7 +170,7 @@ def mean_shapes_plot(
         )
         ax.set_xticks([])
         ax.set_yticks([])
-        ax.set_title(f"rmse={np.sqrt(np.nanmean(ccd_map ** 2)):.3e}", size=8)
+        ax.set_title(f"rmse={np.sqrt(np.nanmean(ccd_map**2)):.3e}", size=8)
     plt.suptitle(title, size=20)  # TODO: fix title
     fig.subplots_adjust(right=0.8)
     cbar_ax = fig.add_axes([0.85, 0.15, 0.05, 0.7])
@@ -249,8 +246,9 @@ def plot_meanshapes(
     loc2glob = mccd_utils.Loc2Glob()
 
     # MegaCam: each CCD is 2048x4612
-    grid = np.linspace(0, loc2glob.x_npix, nb_pixel[0] + 1), np.linspace(
-        0, loc2glob.y_npix, nb_pixel[1] + 1
+    grid = (
+        np.linspace(0, loc2glob.x_npix, nb_pixel[0] + 1),
+        np.linspace(0, loc2glob.y_npix, nb_pixel[1] + 1),
     )
 
     # Flag mask
@@ -332,27 +330,21 @@ def plot_meanshapes(
     ccd_maps = np.ones((40, 2, 4) + nb_pixel) * np.nan
 
     for ccd_nb, ccd_map in enumerate(ccd_maps):
-
         # handle different input catalogue types
         if psf_model_type == "mccd":
-
-            ccd_mask = ((all_CCDs.astype(int) == ccd_nb) * flagmask).astype(
-                bool
-            )
+            ccd_mask = ((all_CCDs.astype(int) == ccd_nb) * flagmask).astype(bool)
 
             # Calculate shift to go from global coordinates to local
             # coordinates
             x_shift, y_shift = loc2glob.shift_coord(ccd_nb)
 
         elif psf_model_type == "psfex":
-
             ccd_mask = ((all_CCDs == str(ccd_nb)) * flagmask).astype(bool)
 
             # No shift required for PSFEx
             x_shift, y_shift = 0, 0
 
         else:
-
             raise ValueError(f"Invalid psf model type {psf_model_type}")
 
         star_shapes = all_star_shapes[:, ccd_mask]
@@ -394,18 +386,14 @@ def plot_meanshapes(
             f"e_1 (stars), std={np.nanstd(ccd_maps[:, 0, 0]):.5e}\n"
             + f"vmax={np.nanmax(abs(ccd_maps[:, 0, 0])):.4e}"
         )
-        mean_shapes_plot(
-            ccd_maps[:, 0, 0], output_path + "e1s", title, wind=wind
-        )
+        mean_shapes_plot(ccd_maps[:, 0, 0], output_path + "e1s", title, wind=wind)
         mean_shapes_plot(ccd_maps[:, 0, 0], output_path + "e1s", title, wind=wind)
 
         title = (
             f"e_1 (model), std={np.nanstd(ccd_maps[:, 1, 0]):.5e}\n"
             + f"vmax={np.nanmax(abs(ccd_maps[:, 1, 0])):.4e}"
         )
-        mean_shapes_plot(
-            ccd_maps[:, 1, 0], output_path + "e1m", title, wind=wind
-        )
+        mean_shapes_plot(ccd_maps[:, 1, 0], output_path + "e1m", title, wind=wind)
         mean_shapes_plot(ccd_maps[:, 1, 0], output_path + "e1m", title, wind=wind)
 
         if auto_colorbar:
@@ -446,17 +434,13 @@ def plot_meanshapes(
             f"e_2 (stars), std={np.nanstd(ccd_maps[:, 0, 1]):.5e}\n"
             + f"vmax={np.nanmax(abs(ccd_maps[:, 0, 1])):.4e}"
         )
-        mean_shapes_plot(
-            ccd_maps[:, 0, 1], output_path + "e2s", title, wind=wind
-        )
+        mean_shapes_plot(ccd_maps[:, 0, 1], output_path + "e2s", title, wind=wind)
         mean_shapes_plot(ccd_maps[:, 0, 1], output_path + "e2s", title, wind=wind)
         title = (
             f"e_2 (model), std={np.nanstd(ccd_maps[:, 1, 1]):.5e}\n"
             + f"vmax={np.nanmax(abs(ccd_maps[:, 1, 1])):.4e}"
         )
-        mean_shapes_plot(
-            ccd_maps[:, 1, 1], output_path + "e2m", title, wind=wind
-        )
+        mean_shapes_plot(ccd_maps[:, 1, 1], output_path + "e2m", title, wind=wind)
         mean_shapes_plot(ccd_maps[:, 1, 1], output_path + "e2m", title, wind=wind)
 
         if auto_colorbar:
@@ -523,10 +507,7 @@ def plot_meanshapes(
             wind = [
                 0,
                 np.nanmax(
-                    np.abs(
-                        (ccd_maps[:, 0, 2] - ccd_maps[:, 1, 2])
-                        / ccd_maps[:, 0, 2]
-                    )
+                    np.abs((ccd_maps[:, 0, 2] - ccd_maps[:, 1, 2]) / ccd_maps[:, 0, 2])
                 ),
             ]
             colorbar_ampl = 1.0
@@ -665,9 +646,9 @@ def plot_meanshapes(
         plt.close()
 
         plt.figure(figsize=(12, 6), dpi=300)
-        data_hist = (
-            all_star_shapes[2, :] - all_psf_shapes[2, :]
-        ) / all_star_shapes[2, :]
+        data_hist = (all_star_shapes[2, :] - all_psf_shapes[2, :]) / all_star_shapes[
+            2, :
+        ]
         plt.hist(
             data_hist,
             bins=hist_bins,

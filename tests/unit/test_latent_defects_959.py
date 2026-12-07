@@ -15,7 +15,6 @@ from shapepipe.modules.merge_starcat_package.merge_starcat import (
 )
 from shapepipe.utilities.field_corners_extractor import FieldCornersExtractor
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -44,18 +43,42 @@ def test_setools_get_ellipticity_divides_chi_by_two_and_rejects_bad_type():
 
 def _write_setools_starcat(path, n_rows, x_offset):
     cols = [
-        fits.Column(name="XWIN_IMAGE", format="D", array=np.arange(n_rows, dtype=float) + x_offset),
-        fits.Column(name="YWIN_IMAGE", format="D", array=np.arange(n_rows, dtype=float) + 1.0),
-        fits.Column(name="XWIN_WORLD", format="D", array=np.linspace(10.0, 11.0, n_rows)),
-        fits.Column(name="YWIN_WORLD", format="D", array=np.linspace(20.0, 21.0, n_rows)),
-        fits.Column(name="X2WIN_IMAGE", format="D", array=np.full(n_rows, 2.0 + x_offset)),
+        fits.Column(
+            name="XWIN_IMAGE",
+            format="D",
+            array=np.arange(n_rows, dtype=float) + x_offset,
+        ),
+        fits.Column(
+            name="YWIN_IMAGE", format="D", array=np.arange(n_rows, dtype=float) + 1.0
+        ),
+        fits.Column(
+            name="XWIN_WORLD", format="D", array=np.linspace(10.0, 11.0, n_rows)
+        ),
+        fits.Column(
+            name="YWIN_WORLD", format="D", array=np.linspace(20.0, 21.0, n_rows)
+        ),
+        fits.Column(
+            name="X2WIN_IMAGE", format="D", array=np.full(n_rows, 2.0 + x_offset)
+        ),
         fits.Column(name="Y2WIN_IMAGE", format="D", array=np.full(n_rows, 1.0)),
-        fits.Column(name="XYWIN_IMAGE", format="D", array=np.full(n_rows, 0.1 * x_offset)),
-        fits.Column(name="FLUX_RADIUS", format="E", array=np.full(n_rows, 2.5, dtype=np.float32)),
-        fits.Column(name="FLAGS_WIN", format="I", array=np.zeros(n_rows, dtype=np.int16)),
-        fits.Column(name="IMAFLAGS_ISO", format="I", array=np.zeros(n_rows, dtype=np.int16)),
-        fits.Column(name="MAG_WIN", format="E", array=np.full(n_rows, 18.0, dtype=np.float32)),
-        fits.Column(name="SNR_WIN", format="E", array=np.full(n_rows, 50.0, dtype=np.float32)),
+        fits.Column(
+            name="XYWIN_IMAGE", format="D", array=np.full(n_rows, 0.1 * x_offset)
+        ),
+        fits.Column(
+            name="FLUX_RADIUS", format="E", array=np.full(n_rows, 2.5, dtype=np.float32)
+        ),
+        fits.Column(
+            name="FLAGS_WIN", format="I", array=np.zeros(n_rows, dtype=np.int16)
+        ),
+        fits.Column(
+            name="IMAFLAGS_ISO", format="I", array=np.zeros(n_rows, dtype=np.int16)
+        ),
+        fits.Column(
+            name="MAG_WIN", format="E", array=np.full(n_rows, 18.0, dtype=np.float32)
+        ),
+        fits.Column(
+            name="SNR_WIN", format="E", array=np.full(n_rows, 50.0, dtype=np.float32)
+        ),
     ]
     fits.HDUList(
         [fits.PrimaryHDU(), fits.ImageHDU(), fits.BinTableHDU.from_columns(cols)]
@@ -115,12 +138,18 @@ def test_create_final_cat_single_action_returns_1_when_id_missing(tmp_path):
         p = f.create_group("patches").create_group("P1")
         p.create_dataset("123.456", data=np.zeros(1))
 
-    assert mod.single_action(
-        {"single_op": "check", "merged_cat_path": str(cat_path), "ID": "123.456"}
-    ) == 0
-    assert mod.single_action(
-        {"single_op": "check", "merged_cat_path": str(cat_path), "ID": "999.999"}
-    ) == 1
+    assert (
+        mod.single_action(
+            {"single_op": "check", "merged_cat_path": str(cat_path), "ID": "123.456"}
+        )
+        == 0
+    )
+    assert (
+        mod.single_action(
+            {"single_op": "check", "merged_cat_path": str(cat_path), "ID": "999.999"}
+        )
+        == 1
+    )
 
 
 def test_field_corners_extractor_resume_ignores_incomplete_rows(tmp_path):

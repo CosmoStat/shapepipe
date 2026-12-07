@@ -21,14 +21,17 @@ from shapepipe.utilities.final_cat import is_hdf5, read_final_cat
 def _catalogue(rows=25, seed=3):
     """A catalogue with scalar, vector, integer and boolean columns."""
     rng = np.random.default_rng(seed)
-    cat = np.zeros(rows, dtype=[
-        ("NUMBER", "i4"),
-        ("XWIN_WORLD", "f8"),
-        ("MAG_AUTO", "f4"),
-        ("FLUX_APER", "f4", (3,)),
-        ("TILE_UNIQUE_ID", "i8"),
-        ("NGMIX_FLAGS", "bool"),
-    ])
+    cat = np.zeros(
+        rows,
+        dtype=[
+            ("NUMBER", "i4"),
+            ("XWIN_WORLD", "f8"),
+            ("MAG_AUTO", "f4"),
+            ("FLUX_APER", "f4", (3,)),
+            ("TILE_UNIQUE_ID", "i8"),
+            ("NGMIX_FLAGS", "bool"),
+        ],
+    )
     cat["NUMBER"] = np.arange(1, rows + 1)
     cat["XWIN_WORLD"] = rng.uniform(0, 360, rows)
     cat["MAG_AUTO"] = rng.uniform(18, 25, rows)
@@ -44,9 +47,9 @@ def both(tmp_path):
     h5 = tmp_path / "final_cat-210-282.hdf5"
     write_final_cat(str(h5), {n: cat[n] for n in cat.dtype.names})
     fts = tmp_path / "final_cat-210-282.fits"
-    fits.HDUList(
-        [fits.PrimaryHDU(), fits.BinTableHDU(cat, name="RESULTS")]
-    ).writeto(fts)
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(cat, name="RESULTS")]).writeto(
+        fts
+    )
     return cat, h5, fts
 
 

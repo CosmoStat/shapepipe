@@ -21,8 +21,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 
 
-def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7,
-                             n_epochs=2):
+def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7, n_epochs=2):
     """Run do_ngmix_metacal on a simulated stamp with a given PSF shape.
 
     Mirrors ``test_ngmix._do_ngmix_metacal_on_psf`` (the harness this file is
@@ -71,8 +70,9 @@ def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7,
 _g_complex = st.complex_numbers(
     min_magnitude=0.02, max_magnitude=0.18, allow_nan=False, allow_infinity=False
 )
-_psf_fwhm = st.floats(min_value=0.5, max_value=0.7, allow_nan=False,
-                      allow_infinity=False)
+_psf_fwhm = st.floats(
+    min_value=0.5, max_value=0.7, allow_nan=False, allow_infinity=False
+)
 
 
 @settings(deadline=None, max_examples=25)
@@ -95,9 +95,7 @@ def test_reconv_psf_rounder_and_larger_than_orig_over_random_psfs(g, psf_fwhm):
     the recovered ``|g_orig|`` is only O(1e-4) (shapepipe#749 prior-domination),
     so it is a secondary check.
     """
-    _, reconv, orig = _do_ngmix_metacal_on_psf(
-        (g.real, g.imag), psf_fwhm=psf_fwhm
-    )
+    _, reconv, orig = _do_ngmix_metacal_on_psf((g.real, g.imag), psf_fwhm=psf_fwhm)
 
     g_reconv = np.hypot(*reconv["g_psf"])
     g_orig = np.hypot(*orig["g_psf"])

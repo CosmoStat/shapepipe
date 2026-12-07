@@ -40,9 +40,7 @@ def _make_map(value, dtype=np.int16, sentinel=-1):
     smap = healsparse.HealSparseMap.make_empty(
         NSIDE_COVERAGE, NSIDE_SPARSE, dtype, sentinel=sentinel
     )
-    smap.update_values_pos(
-        RA[:3], DEC[:3], np.full(3, value, dtype=dtype), lonlat=True
-    )
+    smap.update_values_pos(RA[:3], DEC[:3], np.full(3, value, dtype=dtype), lonlat=True)
     return smap
 
 
@@ -89,9 +87,7 @@ def test_mask_ext_columns(tmp_path):
     npt.assert_array_equal(cat["MASK_g"], [32, 32, 32, -1])
     # Integer dtype preserved from the map.
     assert np.issubdtype(cat["MASK_u"].dtype, np.integer)
-    assert list(cat) == [
-        "NUMBER", "XWIN_WORLD", "YWIN_WORLD", "MASK_u", "MASK_g"
-    ]
+    assert list(cat) == ["NUMBER", "XWIN_WORLD", "YWIN_WORLD", "MASK_u", "MASK_g"]
 
 
 def test_boolean_halo_maps_preserve_bit_identity(tmp_path):

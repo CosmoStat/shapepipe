@@ -24,7 +24,6 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "workflow" / "scripts" / "ngmix_range.py"
 
@@ -175,9 +174,7 @@ def test_single_chunk_takes_everything():
 
 def test_one_object_per_chunk():
     """n_obj == n_chunks: one object each, however lopsided the weights."""
-    assert ngmix_range.row_ranges([0, 9, 1, 40], 4) == [
-        (1, 1), (2, 2), (3, 3), (4, 4)
-    ]
+    assert ngmix_range.row_ranges([0, 9, 1, 40], 4) == [(1, 1), (2, 2), (3, 3), (4, 4)]
 
 
 def test_fewer_objects_than_chunks_pads_with_empty_ranges():
@@ -188,7 +185,12 @@ def test_fewer_objects_than_chunks_pads_with_empty_ranges():
     the entire tile rather than nothing.
     """
     assert ngmix_range.row_ranges([2, 5, 1], 6) == [
-        (1, 1), (2, 2), (3, 3), (4, 3), (4, 3), (4, 3)
+        (1, 1),
+        (2, 2),
+        (3, 3),
+        (4, 3),
+        (4, 3),
+        (4, 3),
     ]
     assert_tiles(ngmix_range.row_ranges([2, 5, 1], 6), 3, 6)
 
@@ -261,9 +263,7 @@ def _brute_force_min_max(weights, n_chunks):
 
 @settings(deadline=None, max_examples=40)
 @given(
-    epochs=st.lists(
-        st.integers(min_value=0, max_value=12), min_size=4, max_size=14
-    ),
+    epochs=st.lists(st.integers(min_value=0, max_value=12), min_size=4, max_size=14),
     n_chunks=st.integers(min_value=2, max_value=4),
 )
 def test_slowest_chunk_is_minimal(epochs, n_chunks):
@@ -271,9 +271,8 @@ def test_slowest_chunk_is_minimal(epochs, n_chunks):
     if len(epochs) < n_chunks:
         return
     weights = [
-        ngmix_range.MILLI_EPOCH * e + ngmix_range.ALPHA_MILLI_EPOCHS
-        for e in epochs
+        ngmix_range.MILLI_EPOCH * e + ngmix_range.ALPHA_MILLI_EPOCHS for e in epochs
     ]
     ranges = ngmix_range.row_ranges(epochs, n_chunks)
-    loads = [sum(weights[lo - 1:hi]) for lo, hi in ranges]
+    loads = [sum(weights[lo - 1 : hi]) for lo, hi in ranges]
     assert max(loads) == _brute_force_min_max(weights, n_chunks)

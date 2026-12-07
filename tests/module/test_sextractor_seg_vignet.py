@@ -39,17 +39,20 @@ OBJECTS = [
 DBL = ["X_IMAGE_DBL", "Y_IMAGE_DBL"]
 
 
-@pytest.mark.parametrize("pos, centre", [
-    (32.5, 31),          # exact half, odd floor: down, not to even
-    (31.5, 30),          # exact half, even floor
-    (31.49999, 30),
-    (31.5000099, 30),    # fraction 0.5000099 < 0.50001: down
-    (31.5000101, 31),    # fraction 0.5000101 > 0.50001: up
-    (31.4999, 30),
-    (20.2, 19),
-    (20.8, 20),
-    (0.6, 0),            # mx = -0.4 truncates to 0
-])
+@pytest.mark.parametrize(
+    "pos, centre",
+    [
+        (32.5, 31),  # exact half, odd floor: down, not to even
+        (31.5, 30),  # exact half, even floor
+        (31.49999, 30),
+        (31.5000099, 30),  # fraction 0.5000099 < 0.50001: down
+        (31.5000101, 31),  # fraction 0.5000101 > 0.50001: up
+        (31.4999, 30),
+        (20.2, 19),
+        (20.8, 20),
+        (0.6, 0),  # mx = -0.4 truncates to 0
+    ],
+)
 def test_vignet_centre_is_sextractors_rule(pos, centre):
     assert ss.vignet_centre([pos]).tolist() == [centre]
 
@@ -58,7 +61,7 @@ def _cut(array, col, row, fill):
     """The STAMP stamp of ``array`` with 0-based (row, col) at its centre."""
     half = STAMP // 2
     padded = np.pad(array, half, constant_values=fill)
-    return padded[row:row + STAMP, col:col + STAMP]
+    return padded[row : row + STAMP, col : col + STAMP]
 
 
 def _scene(tmp_path, flat=False):
@@ -68,11 +71,14 @@ def _scene(tmp_path, flat=False):
     object's two candidate centres apart.
     """
     rng = np.random.default_rng(3)
-    image = (np.full((NY, NX), 100, np.float32) if flat
-             else rng.normal(100, 5, (NY, NX)).astype(np.float32))
+    image = (
+        np.full((NY, NX), 100, np.float32)
+        if flat
+        else rng.normal(100, 5, (NY, NX)).astype(np.float32)
+    )
     seg = np.zeros((NY, NX), np.int32)
     for number, _, _, col, row in OBJECTS:
-        seg[max(row - 2, 0):row + 3, max(col - 2, 0):col + 3] = number
+        seg[max(row - 2, 0) : row + 3, max(col - 2, 0) : col + 3] = number
     number = np.array([o[0] for o in OBJECTS])
     x = np.array([o[1] for o in OBJECTS])
     y = np.array([o[2] for o in OBJECTS])
@@ -81,26 +87,37 @@ def _scene(tmp_path, flat=False):
     seg_true = np.array([_cut(seg, o[3], o[4], 0) for o in OBJECTS])
     vignets[(seg_true != 0) & (seg_true != number[:, None, None])] = BIG
 
-    paths = {name: str(tmp_path / f"{name}-001-001.fits")
-             for name in ("segmentation", "sexcat")}
+    paths = {
+        name: str(tmp_path / f"{name}-001-001.fits")
+        for name in ("segmentation", "sexcat")
+    }
     fits.PrimaryHDU(seg).writeto(paths["segmentation"])
-    objects = fits.BinTableHDU.from_columns([
-        fits.Column(name="NUMBER", format="J", array=number),
-        fits.Column(name="X_IMAGE", format="E", array=x.astype(np.float32)),
-        fits.Column(name="Y_IMAGE", format="E", array=y.astype(np.float32)),
-        fits.Column(name="VIGNET", format=f"{STAMP * STAMP}E",
-                    array=vignets.reshape(len(number), -1),
-                    dim=f"({STAMP},{STAMP})"),
-        fits.Column(name="THETA_J2000", format="E",
-                    array=np.zeros(len(number))),
-        fits.Column(name="X_IMAGE_DBL", format="D", array=x),
-        fits.Column(name="Y_IMAGE_DBL", format="D", array=y),
-    ], name="LDAC_OBJECTS")
+    objects = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="NUMBER", format="J", array=number),
+            fits.Column(name="X_IMAGE", format="E", array=x.astype(np.float32)),
+            fits.Column(name="Y_IMAGE", format="E", array=y.astype(np.float32)),
+            fits.Column(
+                name="VIGNET",
+                format=f"{STAMP * STAMP}E",
+                array=vignets.reshape(len(number), -1),
+                dim=f"({STAMP},{STAMP})",
+            ),
+            fits.Column(name="THETA_J2000", format="E", array=np.zeros(len(number))),
+            fits.Column(name="X_IMAGE_DBL", format="D", array=x),
+            fits.Column(name="Y_IMAGE_DBL", format="D", array=y),
+        ],
+        name="LDAC_OBJECTS",
+    )
     imhead = fits.BinTableHDU.from_columns(
-        [fits.Column(name="Field Header Card", format="80A",
-                     array=np.array(["HISTORY x"]))], name="LDAC_IMHEAD")
-    fits.HDUList([fits.PrimaryHDU(), imhead, objects]).writeto(
-        paths["sexcat"])
+        [
+            fits.Column(
+                name="Field Header Card", format="80A", array=np.array(["HISTORY x"])
+            )
+        ],
+        name="LDAC_IMHEAD",
+    )
+    fits.HDUList([fits.PrimaryHDU(), imhead, objects]).writeto(paths["sexcat"])
     return paths, seg_true
 
 
@@ -121,8 +138,7 @@ def test_neither_rint_nor_float32_positions_give_the_centres():
     assert np.flatnonzero(rint_miss).tolist() == [2, 3]
     x32 = x.astype(np.float32).astype(np.float64)
     y32 = y.astype(np.float32).astype(np.float64)
-    f32_miss = ((ss.vignet_centre(x32) != col)
-                | (ss.vignet_centre(y32) != row))
+    f32_miss = (ss.vignet_centre(x32) != col) | (ss.vignet_centre(y32) != row)
     assert np.flatnonzero(f32_miss).tolist() == [5]
 
 
@@ -164,8 +180,11 @@ def test_seg_vignet_needs_the_double_positions(tmp_path):
     with fits.open(paths["sexcat"]) as hdul:
         objects = hdul["LDAC_OBJECTS"]
         cols = [c for c in objects.columns if c.name not in DBL]
-        hdus = [hdul[0].copy(), hdul[1].copy(),
-                fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")]
+        hdus = [
+            hdul[0].copy(),
+            hdul[1].copy(),
+            fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
+        ]
     fits.HDUList(hdus).writeto(paths["sexcat"], overwrite=True)
     with pytest.raises(ValueError, match="X_IMAGE_DBL"):
         _add(paths)
@@ -177,20 +196,31 @@ def test_param_file_adds_the_double_positions(tmp_path):
     dot_param = tmp_path / "default.param"
     dot_param.write_text("NUMBER  # running number\nX_IMAGE\nVIGNET(51,51)")
     out = ss.seg_vignet_param_file(str(dot_param), str(tmp_path / "out.param"))
-    lines = [line.split("#")[0].strip()
-             for line in open(out).read().splitlines()]
+    lines = [line.split("#")[0].strip() for line in open(out).read().splitlines()]
     assert [line for line in lines if line] == [
-        "NUMBER", "X_IMAGE", "VIGNET(51,51)"] + DBL
+        "NUMBER",
+        "X_IMAGE",
+        "VIGNET(51,51)",
+    ] + DBL
     assert dot_param.read_text().count("DBL") == 0
 
 
 def test_sextractor_caller_names_its_check_images(tmp_path):
     """The runner finds the SEGMENTATION check image by type."""
     caller = ss.SExtractorCaller(
-        [str(tmp_path / "image-001-001.fits"),
-         str(tmp_path / "weight-001-001.fits")],
-        str(tmp_path), "-001-001", "d.sex", "d.param", "d.conv",
-        True, False, False, False, False, False, False,
+        [str(tmp_path / "image-001-001.fits"), str(tmp_path / "weight-001-001.fits")],
+        str(tmp_path),
+        "-001-001",
+        "d.sex",
+        "d.param",
+        "d.conv",
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
         check_image=["BACKGROUND", "SEGMENTATION"],
     )
     assert caller.check_paths == {
@@ -229,7 +259,7 @@ def _crowd_seg():
     seg = np.zeros((30, 30), np.int32)
     for number, x, y, _ in CROWD:
         col, row = int(x) - 1, int(y) - 1
-        seg[row - 1:row + 2, col - 1:col + 2] = number
+        seg[row - 1 : row + 2, col - 1 : col + 2] = number
     return seg
 
 
@@ -241,19 +271,30 @@ def _write_crowd(sexcat_path, seg_path):
     y = np.array([o[2] for o in CROWD])
     n = len(number)
     size = CROWD_STAMP * CROWD_STAMP
-    objects = fits.BinTableHDU.from_columns([
-        fits.Column(name="NUMBER", format="J", array=number),
-        fits.Column(name="X_IMAGE", format="E", array=x.astype(np.float32)),
-        fits.Column(name="Y_IMAGE", format="E", array=y.astype(np.float32)),
-        fits.Column(name="VIGNET", format=f"{size}E",
-                    array=np.ones((n, size), np.float32),
-                    dim=f"({CROWD_STAMP},{CROWD_STAMP})"),
-        fits.Column(name="X_IMAGE_DBL", format="D", array=x),
-        fits.Column(name="Y_IMAGE_DBL", format="D", array=y),
-    ], name="LDAC_OBJECTS")
+    objects = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="NUMBER", format="J", array=number),
+            fits.Column(name="X_IMAGE", format="E", array=x.astype(np.float32)),
+            fits.Column(name="Y_IMAGE", format="E", array=y.astype(np.float32)),
+            fits.Column(
+                name="VIGNET",
+                format=f"{size}E",
+                array=np.ones((n, size), np.float32),
+                dim=f"({CROWD_STAMP},{CROWD_STAMP})",
+            ),
+            fits.Column(name="X_IMAGE_DBL", format="D", array=x),
+            fits.Column(name="Y_IMAGE_DBL", format="D", array=y),
+        ],
+        name="LDAC_OBJECTS",
+    )
     imhead = fits.BinTableHDU.from_columns(
-        [fits.Column(name="Field Header Card", format="80A",
-                     array=np.array(["HISTORY x"]))], name="LDAC_IMHEAD")
+        [
+            fits.Column(
+                name="Field Header Card", format="80A", array=np.array(["HISTORY x"])
+            )
+        ],
+        name="LDAC_IMHEAD",
+    )
     fits.HDUList([fits.PrimaryHDU(), imhead, objects]).writeto(sexcat_path)
     fits.PrimaryHDU(_crowd_seg()).writeto(seg_path)
 
@@ -261,8 +302,9 @@ def _write_crowd(sexcat_path, seg_path):
 def _write_crowd_external(path):
     rows = [(new, x, y) for _, x, y, new in CROWD if new is not None]
     rows.append(EXT_ONLY)
-    path.write_text(EXT_HEADER + "".join(
-        f"{n:10d} {x:11.4f} {y:11.4f}\n" for n, x, y in rows))
+    path.write_text(
+        EXT_HEADER + "".join(f"{n:10d} {x:11.4f} {y:11.4f}\n" for n, x, y in rows)
+    )
     return str(path)
 
 
@@ -298,24 +340,33 @@ def _run_runner(tmp_path, monkeypatch, match):
     config = CustomParser()
     config["SEXTRACTOR_RUNNER"] = {
         "EXEC_PATH": "source-extractor",
-        "DOT_SEX_FILE": "d.sex", "DOT_PARAM_FILE": str(dot_param),
-        "DOT_CONV_FILE": "d.conv", "WEIGHT_IMAGE": "True",
-        "FLAG_IMAGE": "False", "PSF_FILE": "False",
-        "DETECTION_IMAGE": "False", "DETECTION_WEIGHT": "False",
-        "ZP_FROM_HEADER": "False", "BKG_FROM_HEADER": "False",
+        "DOT_SEX_FILE": "d.sex",
+        "DOT_PARAM_FILE": str(dot_param),
+        "DOT_CONV_FILE": "d.conv",
+        "WEIGHT_IMAGE": "True",
+        "FLAG_IMAGE": "False",
+        "PSF_FILE": "False",
+        "DETECTION_IMAGE": "False",
+        "DETECTION_WEIGHT": "False",
+        "ZP_FROM_HEADER": "False",
+        "BKG_FROM_HEADER": "False",
         "CHECKIMAGE": "BACKGROUND, SEGMENTATION",
         "SEG_VIGNET": "${SP_SEG_VIGNET:-False}",
         "MATCH_CATALOGUE": "${SP_MATCH_CATALOGUE:-}",
-        "MATCH_RADIUS": "1.0", "MATCH_MIN_FRACTION": "0.98",
-        "MATCH_TOLERATED_UNPAIRED": "20", "MAKE_POST_PROCESS": "False",
+        "MATCH_RADIUS": "1.0",
+        "MATCH_MIN_FRACTION": "0.98",
+        "MATCH_TOLERATED_UNPAIRED": "20",
+        "MAKE_POST_PROCESS": "False",
     }
     monkeypatch.setenv("SP_SEG_VIGNET", "True")
     monkeypatch.setenv("SP_MATCH_CATALOGUE", ext if match else "")
     runner_module.sextractor_runner(
-        [str(tmp_path / f"image{num}.fits"),
-         str(tmp_path / f"weight{num}.fits")],
-        {"output": str(out), "tmp": str(tmp)}, num, config,
-        "SEXTRACTOR_RUNNER", logging.getLogger("test"),
+        [str(tmp_path / f"image{num}.fits"), str(tmp_path / f"weight{num}.fits")],
+        {"output": str(out), "tmp": str(tmp)},
+        num,
+        config,
+        "SEXTRACTOR_RUNNER",
+        logging.getLogger("test"),
     )
     with fits.open(out / f"sexcat{num}.fits") as hdul:
         return hdul["LDAC_OBJECTS"].data.copy()
@@ -341,10 +392,8 @@ def test_runner_seg_vignet_carries_the_final_number(tmp_path, monkeypatch):
     npt.assert_array_equal(seg[:, centre, centre], data["NUMBER"])
     dropped = CROWD[1][0]
     for i in range(len(paired)):
-        npt.assert_array_equal(seg[i] == new_number[i],
-                               old[i] == old_number[i])
-        npt.assert_array_equal(seg[i] == mc.UNMATCHED_LABEL,
-                               old[i] == dropped)
+        npt.assert_array_equal(seg[i] == new_number[i], old[i] == old_number[i])
+        npt.assert_array_equal(seg[i] == mc.UNMATCHED_LABEL, old[i] == dropped)
         npt.assert_array_equal(seg[i] == 0, old[i] == 0)
     # Rows 0 and 1 overlap the dropped detection, whose SExtractor label (2)
     # is row 0's new NUMBER.
@@ -353,7 +402,8 @@ def test_runner_seg_vignet_carries_the_final_number(tmp_path, monkeypatch):
 
 
 def test_runner_seg_vignet_without_a_join_keeps_sextractor_numbers(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
     """Image simulations (empty MATCH_CATALOGUE): every row stays, and the
     stamps are the check image's, labelled with SExtractor's NUMBER."""
@@ -362,8 +412,7 @@ def test_runner_seg_vignet_without_a_join_keeps_sextractor_numbers(
     npt.assert_array_equal(data["SEG_VIGNET"], _old_stamps())
 
 
-def test_uberseg_sees_the_same_neighbours_after_the_join(tmp_path,
-                                                         monkeypatch):
+def test_uberseg_sees_the_same_neighbours_after_the_join(tmp_path, monkeypatch):
     """UberSeg only asks own-versus-other, so the relabelled stamps give the
     neighbour mask and flag the SExtractor-labelled ones give."""
     from shapepipe.modules.ngmix_package.ngmix import (
@@ -377,10 +426,11 @@ def test_uberseg_sees_the_same_neighbours_after_the_join(tmp_path,
     for i, j in enumerate(paired):
         new_seg, number = data["SEG_VIGNET"][i], data["NUMBER"][i]
         npt.assert_array_equal(
-            uberseg_mask(new_seg, number),
-            uberseg_mask(old[i], CROWD[j][0]))
-        assert (seg_has_neighbour(new_seg, number)
-                == seg_has_neighbour(old[i], CROWD[j][0]))
+            uberseg_mask(new_seg, number), uberseg_mask(old[i], CROWD[j][0])
+        )
+        assert seg_has_neighbour(new_seg, number) == seg_has_neighbour(
+            old[i], CROWD[j][0]
+        )
     assert seg_has_neighbour(data["SEG_VIGNET"][0], data["NUMBER"][0])
     assert not seg_has_neighbour(data["SEG_VIGNET"][2], data["NUMBER"][2])
 
@@ -406,22 +456,26 @@ def _join_with_numbers(case, numbers):
     _write_crowd(case / "sexcat.fits", case / "seg.fits")
     rows = zip(numbers, [10.0, 10.0, 22.0], [10.0, 13.0, 22.0])
     ext = case / "ext.cat"
-    ext.write_text(EXT_HEADER + "".join(
-        f"{n:>10} {x:11.4f} {y:11.4f}\n" for n, x, y in rows))
+    ext.write_text(
+        EXT_HEADER + "".join(f"{n:>10} {x:11.4f} {y:11.4f}\n" for n, x, y in rows)
+    )
     mc.match_catalogue(str(case / "sexcat.fits"), str(ext))
     with fits.open(case / "sexcat.fits") as hdul:
         return hdul["LDAC_OBJECTS"].data["NUMBER"].tolist()
 
 
-@pytest.mark.parametrize("numbers", [
-    [5, 5, 6],                   # repeated
-    [0, 5, 6],                   # not positive
-    [-3, 5, 6],
-    ["5.5", 7, 6],               # not an integer
-    ["5.0", 7, 6],               # read as a float
-    [2**31, 5, 6],               # past int32
-    [2**32 - 1, 5, 6],           # would narrow to -1, UNMATCHED_LABEL
-])
+@pytest.mark.parametrize(
+    "numbers",
+    [
+        [5, 5, 6],  # repeated
+        [0, 5, 6],  # not positive
+        [-3, 5, 6],
+        ["5.5", 7, 6],  # not an integer
+        ["5.0", 7, 6],  # read as a float
+        [2**31, 5, 6],  # past int32
+        [2**32 - 1, 5, 6],  # would narrow to -1, UNMATCHED_LABEL
+    ],
+)
 def test_join_rejects_numbers_that_could_collide(tmp_path, numbers):
     """Unique catalogue NUMBERs that the int32 columns hold exactly are what
     keep a relabelled stamp's own footprint apart from every other one."""
@@ -433,7 +487,10 @@ def test_join_accepts_the_largest_int32_number(tmp_path):
     from shapepipe.modules.sextractor_package import match_catalogue as mc
 
     assert _join_with_numbers(tmp_path / "case", [1, mc.MAX_NUMBER, 6]) == [
-        1, mc.MAX_NUMBER, 6]
+        1,
+        mc.MAX_NUMBER,
+        6,
+    ]
 
 
 def test_seg_vignet_stays_out_of_the_final_catalogue(tmp_path):
@@ -442,10 +499,7 @@ def test_seg_vignet_stays_out_of_the_final_catalogue(tmp_path):
     from shapepipe.modules.make_cat_package import make_cat
 
     _write_crowd(tmp_path / "sexcat-001-001.fits", tmp_path / "seg.fits")
-    ss.add_seg_vignet(str(tmp_path / "sexcat-001-001.fits"),
-                      str(tmp_path / "seg.fits"))
-    names = list(
-        make_cat.read_sextractor_data(str(tmp_path / "sexcat-001-001.fits"))
-    )
+    ss.add_seg_vignet(str(tmp_path / "sexcat-001-001.fits"), str(tmp_path / "seg.fits"))
+    names = list(make_cat.read_sextractor_data(str(tmp_path / "sexcat-001-001.fits")))
     assert "VIGNET" not in names and "SEG_VIGNET" not in names
     assert "NUMBER" in names

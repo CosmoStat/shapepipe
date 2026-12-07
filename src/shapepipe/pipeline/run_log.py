@@ -6,8 +6,6 @@ This module defines methods for creating a run log.
 
 """
 
-import numpy as np
-
 from shapepipe.pipeline.shared import split_module_run
 
 
@@ -76,8 +74,7 @@ class RunLog(object):
 
         elif len(runs) > 1:
             raise RuntimeError(
-                "More than one run found matching search string "
-                + f"'{search_string}'"
+                "More than one run found matching search string " + f"'{search_string}'"
             )
 
         return runs[0].split(" ")[0]

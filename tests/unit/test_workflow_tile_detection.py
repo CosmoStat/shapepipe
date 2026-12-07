@@ -25,7 +25,9 @@ CONFIG_DIR = REPO_ROOT / "workflow" / "config" / "cfis"
 def _load(name):
     sys.path.insert(0, str(SCRIPTS))
     try:
-        spec = importlib.util.spec_from_file_location(f"_{name}", SCRIPTS / f"{name}.py")
+        spec = importlib.util.spec_from_file_location(
+            f"_{name}", SCRIPTS / f"{name}.py"
+        )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     finally:
@@ -83,20 +85,29 @@ def _stage_dir(tmp_path, runner, n):
     return tmp_path
 
 
-@pytest.mark.parametrize("stage, runner, expect", [
-    ("tile_detect", "sextractor_runner", 2),
-    ("tile_get_catalogue", "get_images_runner", 1),
-])
+@pytest.mark.parametrize(
+    "stage, runner, expect",
+    [
+        ("tile_detect", "sextractor_runner", 2),
+        ("tile_get_catalogue", "get_images_runner", 1),
+    ],
+)
 def test_stage_counts(tmp_path, stage, runner, expect):
-    ok, details = completeness.check_counts(
-        stage, _stage_dir(tmp_path, runner, expect))
+    ok, details = completeness.check_counts(stage, _stage_dir(tmp_path, runner, expect))
     assert ok and details == [(runner, expect, expect, False)]
 
 
-@pytest.mark.parametrize("mode, present", [
-    ("sextractor", False), ("unions_catalogue", True), (None, False),
-])
-def test_report_lists_the_fetch_stage_only_for_catalogue_runs(monkeypatch, mode, present):
+@pytest.mark.parametrize(
+    "mode, present",
+    [
+        ("sextractor", False),
+        ("unions_catalogue", True),
+        (None, False),
+    ],
+)
+def test_report_lists_the_fetch_stage_only_for_catalogue_runs(
+    monkeypatch, mode, present
+):
     if mode is None:
         monkeypatch.delenv("SP_TILE_DETECTION", raising=False)
     else:
@@ -110,7 +121,8 @@ def test_report_lists_the_fetch_stage_only_for_catalogue_runs(monkeypatch, mode,
 @pytest.mark.parametrize("machine", ["nibi", "candide"])
 @pytest.mark.parametrize("input_type", ["data", "image_sims"])
 def test_defaults_pair_the_catalogue_with_its_source(
-        machine, input_type, monkeypatch, tmp_path):
+    machine, input_type, monkeypatch, tmp_path
+):
     """Real data defaults to the catalogue, and every machine says where it is.
 
     tile_detection follows from the input type (the input_types: table), but
@@ -124,8 +136,7 @@ def test_defaults_pair_the_catalogue_with_its_source(
     monkeypatch.setenv("SP_PROFILE", machine)
     over = tmp_path / "run.yaml"
     over.write_text(f"input_type: {input_type}\n")
-    config = run_config.load(
-        str(REPO_ROOT / "workflow" / "config.yaml"), str(over))
+    config = run_config.load(str(REPO_ROOT / "workflow" / "config.yaml"), str(over))
     if input_type == "data":
         assert config["tile_detection"] == "unions_catalogue"
         assert run_config.catalogue_source(config)[0]
@@ -137,21 +148,26 @@ def test_defaults_pair_the_catalogue_with_its_source(
 def test_catalogue_run_without_a_source_fails_at_parse(catalogues):
     """An unset or placeholder `inputs.catalogues` is refused before any job runs."""
     run_config = _load("run_config")
-    config = {"tile_detection": "unions_catalogue",
-              "inputs": {} if catalogues is None else {"catalogues": catalogues}}
+    config = {
+        "tile_detection": "unions_catalogue",
+        "inputs": {} if catalogues is None else {"catalogues": catalogues},
+    }
     with pytest.raises(ValueError, match="inputs.catalogues"):
         run_config.catalogue_source(config)
     config["tile_detection"] = "sextractor"
     assert run_config.catalogue_source(config) == ("", "symlink")
 
 
-@pytest.mark.parametrize("source, retrieve", [
-    ("vos:cfis/tiles_DR6", "vos"), ("/data/tiles_DR6", "symlink"),
-])
+@pytest.mark.parametrize(
+    "source, retrieve",
+    [
+        ("vos:cfis/tiles_DR6", "vos"),
+        ("/data/tiles_DR6", "symlink"),
+    ],
+)
 def test_catalogue_retrieve_follows_the_prefix(source, retrieve):
     run_config = _load("run_config")
-    config = {"tile_detection": "unions_catalogue",
-              "inputs": {"catalogues": source}}
+    config = {"tile_detection": "unions_catalogue", "inputs": {"catalogues": source}}
     assert run_config.catalogue_source(config) == (source, retrieve)
 
 
@@ -168,13 +184,13 @@ def test_blend_handlings_mirror_the_ngmix_module():
     """
     import re
 
-    src = (REPO_ROOT / "src" / "shapepipe" / "modules" / "ngmix_package"
-           / "ngmix.py").read_text()
+    src = (
+        REPO_ROOT / "src" / "shapepipe" / "modules" / "ngmix_package" / "ngmix.py"
+    ).read_text()
     match = re.search(r"^BLEND_HANDLINGS = \(([^)]*)\)", src, re.M)
     assert match, "ngmix.py no longer defines BLEND_HANDLINGS"
     assert _load("run_config").BLEND_HANDLINGS == tuple(
-        part.strip().strip('"\'') for part in match.group(1).split(",")
-        if part.strip())
-    committed = _load("run_config").load(
-        str(REPO_ROOT / "workflow" / "config.yaml"))
+        part.strip().strip("\"'") for part in match.group(1).split(",") if part.strip()
+    )
+    committed = _load("run_config").load(str(REPO_ROOT / "workflow" / "config.yaml"))
     assert committed["blend_handling"] == "uberseg"

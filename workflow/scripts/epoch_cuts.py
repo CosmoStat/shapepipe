@@ -45,9 +45,7 @@ def parse_epoch_cuts(text):
         if "epoch cuts:" in line
     ]
     if len(lines) != 1:
-        raise ValueError(
-            f"expected one epoch cuts summary, found {len(lines)}"
-        )
+        raise ValueError(f"expected one epoch cuts summary, found {len(lines)}")
     counts = {}
     for token in lines[0].split():
         match = re.fullmatch(r"([a-z_]+)=(\d+)", token)
@@ -59,13 +57,10 @@ def parse_epoch_cuts(text):
 
 def read_chunk_logs(run_root):
     """Read ngmix worker logs only, not copies or ShapePipe's aggregate log."""
-    paths = sorted(
-        (Path(run_root) / "ngmix_runner" / "logs").glob("process-*.log")
-    )
+    paths = sorted((Path(run_root) / "ngmix_runner" / "logs").glob("process-*.log"))
     if len(paths) != 1:
         raise ValueError(
-            f"expected one ngmix worker log under {run_root}, "
-            f"found {len(paths)}"
+            f"expected one ngmix worker log under {run_root}, found {len(paths)}"
         )
     return parse_epoch_cuts(paths[0].read_text())
 
@@ -76,19 +71,13 @@ def aggregate_chunks(chunks, n_chunks):
         raise ValueError("n_chunks must be a positive integer")
     expected = {str(k) for k in range(1, n_chunks + 1)}
     if set(chunks) != expected:
-        raise ValueError(
-            f"expected chunks 1..{n_chunks}, found {sorted(chunks)}"
-        )
-    chunks = {
-        str(k): validate_counts(chunks[str(k)]) for k in range(1, n_chunks + 1)
-    }
+        raise ValueError(f"expected chunks 1..{n_chunks}, found {sorted(chunks)}")
+    chunks = {str(k): validate_counts(chunks[str(k)]) for k in range(1, n_chunks + 1)}
     return {
         "schema_version": 1,
         "n_chunks": n_chunks,
         "chunks": chunks,
-        "totals": {
-            key: sum(c[key] for c in chunks.values()) for key in FIELDS
-        },
+        "totals": {key: sum(c[key] for c in chunks.values()) for key in FIELDS},
     }
 
 
@@ -120,9 +109,7 @@ def require_durable_manifest(final_cat, tile, n_chunks=None):
         or manifest.get("unit") != tile
         or manifest.get("status") != "complete"
     ):
-        raise ValueError(
-            f"not a successful make-cat manifest for {tile}: {path}"
-        )
+        raise ValueError(f"not a successful make-cat manifest for {tile}: {path}")
     record = manifest.get("epoch_cuts") or {}
     expected = aggregate_chunks(
         record.get("chunks", {}),

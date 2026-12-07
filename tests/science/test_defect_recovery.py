@@ -62,13 +62,13 @@ def geometry(kind, distance):
     elif kind == "column":
         bad[:, near] = True
     elif kind == "bleed":
-        bad[:, near:near + 3] = True
+        bad[:, near : near + 3] = True
     elif kind == "finite_bleed":
-        bad[CENTRE - 5:CENTRE + 6, near:near + 3] = True
+        bad[CENTRE - 5 : CENTRE + 6, near : near + 3] = True
     elif kind == "cluster4":
-        bad[:, near:near + 4] = True
+        bad[:, near : near + 4] = True
     elif kind == "wide_bleed":
-        bad[:, near:near + 5] = True
+        bad[:, near : near + 5] = True
     elif kind == "edge":
         bad[:, near:] = True
     return bad
@@ -76,16 +76,25 @@ def geometry(kind, distance):
 
 INTERPOLATED = ("column", "bleed", "finite_bleed", "pixel")
 CASES = (
-    [(k, d, h, 0.7, ROUND) for k in INTERPOLATED
-     for d in (RI, RI + 2) for h in (0.3, 0.5)]
+    [
+        (k, d, h, 0.7, ROUND)
+        for k in INTERPOLATED
+        for d in (RI, RI + 2)
+        for h in (0.3, 0.5)
+    ]
     + [(k, RI, 0.5, 0.7, ELLIPTICAL) for k in INTERPOLATED]
-    + [(k, RI, 0.7, 0.9, psf) for k in ("bleed", "finite_bleed")
-       for psf in (ROUND, ELLIPTICAL)]
-    + [(k, RN, h, 0.7, ROUND) for k in ("wide_bleed", "edge")
-       for h in (0.3, 0.5)]
+    + [
+        (k, RI, 0.7, 0.9, psf)
+        for k in ("bleed", "finite_bleed")
+        for psf in (ROUND, ELLIPTICAL)
+    ]
+    + [(k, RN, h, 0.7, ROUND) for k in ("wide_bleed", "edge") for h in (0.3, 0.5)]
     + [("edge", RN, 0.5, 0.7, ELLIPTICAL)]
-    + [(k, RN, 0.7, 0.9, psf) for k in ("cluster4", "edge")
-       for psf in (ROUND, ELLIPTICAL)]
+    + [
+        (k, RN, 0.7, 0.9, psf)
+        for k in ("cluster4", "edge")
+        for psf in (ROUND, ELLIPTICAL)
+    ]
     + [("edge", N - CENTRE - 5, 0.5, 0.7, psf) for psf in (ROUND, ELLIPTICAL)]
 )
 
@@ -97,16 +106,17 @@ def case_id(case):
 
 
 def recover(bad, hlr, fwhm, psf_shear, tmp_path):
-    result = defect_response(bad, hlr=hlr, psf=fwhm, seeds=SEEDS,
-                             psf_shear=psf_shear)
+    result = defect_response(bad, hlr=hlr, psf=fwhm, seeds=SEEDS, psf_shear=psf_shear)
     (tmp_path / "recovery.json").write_text(json.dumps(result, indent=2))
     return np.abs(result["m"]).max(), np.abs(result["c"]).max(), result
 
 
-@pytest.mark.parametrize("kind,distance,hlr,fwhm,psf_shear", CASES,
-                         ids=[case_id(c) for c in CASES])
-def test_kept_defects_recover_shear_on_both_axes(kind, distance, hlr, fwhm,
-                                                 psf_shear, tmp_path):
+@pytest.mark.parametrize(
+    "kind,distance,hlr,fwhm,psf_shear", CASES, ids=[case_id(c) for c in CASES]
+)
+def test_kept_defects_recover_shear_on_both_axes(
+    kind, distance, hlr, fwhm, psf_shear, tmp_path
+):
     """Failure modes: a veto radius is below its calibrated value; the
     interpolated pixels' quarter-turn orbit keeps its weight (a one-sided
     hole in the likelihood); the fill mask is symmetrized; a wide hole is

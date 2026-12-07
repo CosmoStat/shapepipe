@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-
 RUNNER_PATHS = sorted(Path("src/shapepipe/modules").glob("*_runner.py"))
 RUNNER_ATTRIBUTES = [
     "version",
@@ -43,8 +42,7 @@ def test_runner_module_exposes_decorated_run_function(runner_path):
     except ModuleNotFoundError as err:
         if err.name == "fitsio":
             pytest.skip(
-                "fitsio ships in the image (the `fitsio` extra), not the "
-                "`test` extra"
+                "fitsio ships in the image (the `fitsio` extra), not the `test` extra"
             )
         raise
 

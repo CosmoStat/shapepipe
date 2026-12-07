@@ -103,13 +103,11 @@ class ReconcileMachine(RuleBasedStateMachine):
 
     @initialize()
     def setup(self):
-        self.dir = Path(
-            __import__("tempfile").mkdtemp(prefix="reconcile-props-")
-        )
+        self.dir = Path(__import__("tempfile").mkdtemp(prefix="reconcile-props-"))
         self.output = self.dir / "cat.h5"
         self.columns = COLUMN_SETS[0]
-        self.sources = {}          # unit -> source path
-        self.expected = {}         # unit -> array as last written
+        self.sources = {}  # unit -> source path
+        self.expected = {}  # unit -> array as last written
         self.clock = 1_000_000_000_000_000_000
         # Compaction is only claimed of the rebuild path (a plan that removes
         # or refreshes). An add-only plan copies the file and appends, so its
@@ -125,8 +123,7 @@ class ReconcileMachine(RuleBasedStateMachine):
         return self.clock
 
     def _step(self, changed):
-        before = (self.output.stat().st_mtime_ns
-                  if self.output.exists() else None)
+        before = self.output.stat().st_mtime_ns if self.output.exists() else None
         todo = _build(self.output, self.sources, self.columns)
         self.rebuilt = bool(todo.remove or todo.refresh)
         if not changed and before is not None:
@@ -134,8 +131,9 @@ class ReconcileMachine(RuleBasedStateMachine):
                 "a no-op reconcile rewrote the file; mtime is a rerun trigger"
             )
 
-    @rule(pick=st.integers(0, 2**16), rows=st.integers(1, 5),
-          seed=st.integers(0, 2**16))
+    @rule(
+        pick=st.integers(0, 2**16), rows=st.integers(1, 5), seed=st.integers(0, 2**16)
+    )
     @precondition(lambda self: len(self.sources) < len(UNITS))
     def add_unit(self, pick, rows, seed):
         free = sorted(set(UNITS) - set(self.sources))
@@ -147,8 +145,12 @@ class ReconcileMachine(RuleBasedStateMachine):
         self.expected[unit] = array
         self._step(changed=True)
 
-    @rule(pick=st.integers(0, 2**16), rows=st.integers(1, 5),
-          seed=st.integers(0, 2**16), resize=st.booleans())
+    @rule(
+        pick=st.integers(0, 2**16),
+        rows=st.integers(1, 5),
+        seed=st.integers(0, 2**16),
+        resize=st.booleans(),
+    )
     @precondition(lambda self: bool(self.sources))
     def modify_source(self, pick, rows, seed, resize):
         unit = sorted(self.sources)[pick % len(self.sources)]
@@ -193,10 +195,10 @@ class ReconcileMachine(RuleBasedStateMachine):
         assert self.output.exists()
         with h5py.File(self.output, "r") as f:
             assert set(f[GROUP]) == set(self.expected), (
-                "datasets and campaign units disagree")
+                "datasets and campaign units disagree"
+            )
             assert f.attrs[COUNT_ATTR] == len(self.expected)
-            assert (f.attrs["param_digest"]
-                    == reconcile.schema_digest(self.columns))
+            assert f.attrs["param_digest"] == reconcile.schema_digest(self.columns)
             dtypes = set()
             for unit, want in self.expected.items():
                 got = f[GROUP][unit][...]
@@ -204,10 +206,13 @@ class ReconcileMachine(RuleBasedStateMachine):
                 np.testing.assert_array_equal(got, want)
                 dtypes.add(got.dtype)
                 stamp = reconcile.stamp(self.sources[unit])
-                assert (int(f[GROUP][unit].attrs["src_bytes"]),
-                        int(f[GROUP][unit].attrs["src_mtime_ns"])) == stamp
+                assert (
+                    int(f[GROUP][unit].attrs["src_bytes"]),
+                    int(f[GROUP][unit].attrs["src_mtime_ns"]),
+                ) == stamp
             assert len(dtypes) == 1, (
-                "sources share a column list; datasets must share a dtype")
+                "sources share a column list; datasets must share a dtype"
+            )
 
     @invariant()
     def compact(self):
@@ -233,11 +238,11 @@ class ReconcileMachine(RuleBasedStateMachine):
             _build(fresh, self.sources, self.columns)
             if not fresh.exists():
                 return
-            assert (self.output.stat().st_size
-                    <= fresh.stat().st_size + COPY_SLACK), (
+            assert self.output.stat().st_size <= fresh.stat().st_size + COPY_SLACK, (
                 "a rebuilt file is carrying dead space: "
                 f"{self.output.stat().st_size} bytes against "
-                f"{fresh.stat().st_size} from scratch")
+                f"{fresh.stat().st_size} from scratch"
+            )
         finally:
             fresh.unlink(missing_ok=True)
 
@@ -267,8 +272,7 @@ def test_crash_between_tmp_and_replace_leaves_the_file_untouched():
         sources = {}
         for i, unit in enumerate(UNITS[:2]):
             path = work / f"{unit}.npy"
-            _write_source(path, _array(columns, 3, i),
-                          1_000_000_000_000_000_000 + i)
+            _write_source(path, _array(columns, 3, i), 1_000_000_000_000_000_000 + i)
             sources[unit] = path
         _build(output, sources, columns)
         before = output.read_bytes()
@@ -291,8 +295,7 @@ def test_crash_between_tmp_and_replace_leaves_the_file_untouched():
         Path.replace = boom
         try:
             with pytest.raises(OSError):
-                reconcile.apply(output, GROUP, todo, units, _read, digest,
-                                COUNT_ATTR)
+                reconcile.apply(output, GROUP, todo, units, _read, digest, COUNT_ATTR)
         finally:
             Path.replace = real_replace
 
@@ -326,8 +329,7 @@ def test_repeated_refresh_does_not_grow_the_file():
 
         sizes = []
         for k in range(12):
-            _write_source(sources["u0"], _array(columns, 4, 100 + k),
-                          10**18 + 100 + k)
+            _write_source(sources["u0"], _array(columns, 4, 100 + k), 10**18 + 100 + k)
             todo = _build(output, sources, columns)
             assert todo.refresh == ["u0"], todo.describe()
             sizes.append(output.stat().st_size)
@@ -356,13 +358,12 @@ def test_a_type_change_in_the_reader_refreshes_every_unit(tmp_path):
 
     def narrow(unit, source):
         return _read(unit, source).astype([(c, "<f4") for c in columns])
-    reconcile.apply(tmp_path / "cat.h5", GROUP, todo, units, narrow, digest,
-                    COUNT_ATTR)
+
+    reconcile.apply(tmp_path / "cat.h5", GROUP, todo, units, narrow, digest, COUNT_ATTR)
     with h5py.File(tmp_path / "cat.h5", "r") as f:
         assert {f[GROUP][u].dtype["RA"] for u in f[GROUP]} == {np.dtype("<f4")}
         for unit, path in sources.items():
-            np.testing.assert_array_equal(f[GROUP][unit][...],
-                                          narrow(unit, path))
+            np.testing.assert_array_equal(f[GROUP][unit][...], narrow(unit, path))
 
 
 def test_a_schema_only_change_refreshes_every_unit(tmp_path):
@@ -383,11 +384,11 @@ def test_a_schema_only_change_refreshes_every_unit(tmp_path):
             return np.ascontiguousarray(_read(unit, source)[list(columns)]).astype(
                 [(c, "<f8") for c in columns]
             )
+
         digest = reconcile.schema_digest(columns)
         todo = reconcile.plan(output, GROUP, units, digest)
         if not todo.empty():
-            reconcile.apply(output, GROUP, todo, units, read, digest,
-                            COUNT_ATTR)
+            reconcile.apply(output, GROUP, todo, units, read, digest, COUNT_ATTR)
         return todo
 
     build(COLUMN_SETS[0])
@@ -399,8 +400,7 @@ def test_a_schema_only_change_refreshes_every_unit(tmp_path):
         assert {f[GROUP][u].dtype.names for u in f[GROUP]} == {wide}
 
 
-def test_an_abandoned_tmp_does_not_count_against_free_space(tmp_path,
-                                                             monkeypatch):
+def test_an_abandoned_tmp_does_not_count_against_free_space(tmp_path, monkeypatch):
     """A killed rewrite leaves its tmp copy behind. The next run owns it (one
     writer per output), so the copy is deleted before free space is judged:
     2.5x the file free counting the orphan clears the 2.1x margin; 1.5x, as
@@ -419,8 +419,7 @@ def test_an_abandoned_tmp_does_not_count_against_free_space(tmp_path,
     usage = shutil.disk_usage(tmp_path)
 
     def disk_usage(_):
-        free = int(2.5 * size) - (orphan.stat().st_size
-                                  if orphan.exists() else 0)
+        free = int(2.5 * size) - (orphan.stat().st_size if orphan.exists() else 0)
         return type(usage)(10 * size, 10 * size - free, free)
 
     monkeypatch.setattr(reconcile.shutil, "disk_usage", disk_usage)
@@ -443,16 +442,26 @@ def test_each_provenance_record_replaces_the_last(tmp_path):
 
     def add(unit, provenance):
         sources[unit] = tmp_path / f"{unit}.npy"
-        _write_source(sources[unit], _array(columns, 3, len(sources)),
-                      10**18 + len(sources))
+        _write_source(
+            sources[unit], _array(columns, 3, len(sources)), 10**18 + len(sources)
+        )
         units = sorted(sources.items())
         todo = reconcile.plan(output, GROUP, units, digest)
         assert todo.add == [unit] and not (todo.refresh or todo.remove)
-        reconcile.apply(output, GROUP, todo, units, _read, digest,
-                        COUNT_ATTR, provenance)
+        reconcile.apply(
+            output, GROUP, todo, units, _read, digest, COUNT_ATTR, provenance
+        )
 
-    add("u0", {"head": "abc123", "branch": "old", "dirty": True,
-               "taken_at": "yesterday", "dirty_files": ["old.py"]})
+    add(
+        "u0",
+        {
+            "head": "abc123",
+            "branch": "old",
+            "dirty": True,
+            "taken_at": "yesterday",
+            "dirty_files": ["old.py"],
+        },
+    )
     add("u1", {"head": "unknown"})
     with h5py.File(output, "r") as f:
         code = {k: f.attrs[k] for k in f.attrs if k.startswith("code_")}
@@ -469,10 +478,10 @@ def test_every_dataset_is_compressed_and_round_trips(tmp_path):
     for i, unit in enumerate(UNITS[:2]):
         sources[unit] = tmp_path / f"{unit}.npy"
         _write_source(sources[unit], _array(columns, 500, i), 10**18 + i)
-    _build(output, sources, columns)                      # fresh
+    _build(output, sources, columns)  # fresh
     sources["u2"] = tmp_path / "u2.npy"
     _write_source(sources["u2"], _array(columns, 500, 2), 10**18 + 2)
-    _build(output, sources, columns)                      # add-only append
+    _build(output, sources, columns)  # add-only append
     _write_source(sources["u0"], _array(columns, 500, 9), 10**18 + 9)
     assert _build(output, sources, columns).refresh == ["u0"]  # rewrite
     with h5py.File(output, "r") as f:

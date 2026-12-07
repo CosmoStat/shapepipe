@@ -2,11 +2,11 @@
 
 from types import SimpleNamespace
 
-from astropy.io import fits
-from astropy.wcs import WCS
 import numpy as np
 import numpy.testing as npt
 import pytest
+from astropy.io import fits
+from astropy.wcs import WCS
 
 from shapepipe.modules.vignetmaker_package.vignetmaker import (
     VignetMaker,

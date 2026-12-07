@@ -6,13 +6,7 @@ Class to paste different (SExtractor) catalogues of objects.
 
 """
 
-import os
-import re
-
 import numpy as np
-from astropy import coordinates as coords
-from astropy import units as u
-from astropy.wcs import WCS
 
 from shapepipe.pipeline import file_io
 
@@ -76,7 +70,6 @@ class PasteCat(object):
 
         data_prev = None
         for idx, input_file in enumerate(self._input_file_list):
-
             self._w_log.info(f"Pasting catalogue '{input_file}'")
 
             # Read input data

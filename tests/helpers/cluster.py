@@ -25,7 +25,6 @@ import subprocess
 import time
 from pathlib import Path
 
-
 SP_SIMU_ROOT = Path("/home/hervas/n25/SP_simu_fab")
 STAR_GRID_ROOT = SP_SIMU_ROOT / "SP_1z2z_star_grid"
 
@@ -104,7 +103,9 @@ def submit_star_grid_chain(tiles, *, launcher=None, centroid_source="wcs"):
     cluster test can regenerate outputs on demand; the suite never calls it
     automatically.
     """
-    launcher = Path(launcher) if launcher else SP_SIMU_ROOT / "job_per_tile_newversion.job"
+    launcher = (
+        Path(launcher) if launcher else SP_SIMU_ROOT / "job_per_tile_newversion.job"
+    )
     if not launcher.exists():
         raise FileNotFoundError(f"launcher job script not found: {launcher}")
     os.environ["SP_CENTROID_SOURCE"] = centroid_source

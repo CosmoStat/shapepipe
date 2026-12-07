@@ -16,18 +16,29 @@ from shapepipe.modules.sextractor_package.sextractor_script import (
 
 def _command(inputs, **flags):
     options = dict(
-        use_weight=False, use_flag=False, use_psf=False,
-        use_detection_image=False, use_detection_weight=False,
-        use_zero_point=False, use_background=False,
+        use_weight=False,
+        use_flag=False,
+        use_psf=False,
+        use_detection_image=False,
+        use_detection_weight=False,
+        use_zero_point=False,
+        use_background=False,
     )
     options.update(flags)
     caller = SExtractorCaller(
-        inputs, "/out", "-000-000", "d.sex", "d.param", "d.conv",
-        check_image=[""], **options,
+        inputs,
+        "/out",
+        "-000-000",
+        "d.sex",
+        "d.param",
+        "d.conv",
+        check_image=[""],
+        **options,
     )
     argv = shlex.split(caller.make_command_line("source-extractor"))
-    options = {argv[i]: argv[i + 1] for i in range(2, len(argv) - 1)
-               if argv[i].startswith("-")}
+    options = {
+        argv[i]: argv[i + 1] for i in range(2, len(argv) - 1) if argv[i].startswith("-")
+    }
     return argv, options
 
 
@@ -41,8 +52,9 @@ def test_tile_single_image_with_weight():
 
 
 def test_exposure_single_image_with_weight_and_flag():
-    argv, opt = _command(["img.fits", "w.fits", "f.fits"],
-                         use_weight=True, use_flag=True)
+    argv, opt = _command(
+        ["img.fits", "w.fits", "f.fits"], use_weight=True, use_flag=True
+    )
     assert argv[1] == "img.fits"
     assert opt["-WEIGHT_IMAGE"] == "w.fits"
     assert opt["-FLAG_IMAGE"] == "f.fits"
@@ -60,8 +72,12 @@ def test_dual_image_with_detection_image(detection_weight):
     inputs = ["img.fits", "w.fits", "det.fits"]
     if detection_weight:
         inputs.append("det_w.fits")
-    argv, opt = _command(inputs, use_weight=True, use_detection_image=True,
-                         use_detection_weight=detection_weight)
+    argv, opt = _command(
+        inputs,
+        use_weight=True,
+        use_detection_image=True,
+        use_detection_weight=detection_weight,
+    )
     assert argv[1] == "det.fits,img.fits"
     det_w = "det_w.fits" if detection_weight else "w.fits"
     assert opt["-WEIGHT_IMAGE"] == f"{det_w},w.fits"
@@ -69,8 +85,19 @@ def test_dual_image_with_detection_image(detection_weight):
 
 def test_check_images_named_per_unit():
     caller = SExtractorCaller(
-        ["img.fits", "w.fits"], "/out", "-001-002", "d.sex", "d.param",
-        "d.conv", True, False, False, False, False, False, False,
+        ["img.fits", "w.fits"],
+        "/out",
+        "-001-002",
+        "d.sex",
+        "d.param",
+        "d.conv",
+        True,
+        False,
+        False,
+        False,
+        False,
+        False,
+        False,
         check_image=["BACKGROUND", "SEGMENTATION"],
     )
     argv = shlex.split(caller.make_command_line("source-extractor"))

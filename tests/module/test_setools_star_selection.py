@@ -7,8 +7,7 @@ import numpy as np
 from shapepipe.modules.setools_package.setools import SETools
 
 CONFIG = (
-    Path(__file__).resolve().parents[2]
-    / "workflow/config/cfis/star_selection.setools"
+    Path(__file__).resolve().parents[2] / "workflow/config/cfis/star_selection.setools"
 )
 
 
@@ -61,8 +60,8 @@ def test_star_selection_preselects_on_angular_fwhm(tmp_path):
         for line in (tmp_path / "stat/star_stat.txt").read_text().splitlines()
         if " = " in line
     )
-    assert float(stats["Mean star fwhm selected (arcsec)"]) == np.float64(
-        np.mean(fwhm_image[:n_star] * pixel_scale[:n_star])
-    ).round(6) or abs(
-        float(stats["Mean star fwhm selected (arcsec)"]) - 0.75
-    ) < 0.02
+    assert (
+        float(stats["Mean star fwhm selected (arcsec)"])
+        == np.float64(np.mean(fwhm_image[:n_star] * pixel_scale[:n_star])).round(6)
+        or abs(float(stats["Mean star fwhm selected (arcsec)"]) - 0.75) < 0.02
+    )

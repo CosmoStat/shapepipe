@@ -82,9 +82,7 @@ def test_sky_coords_moments_match_jacobian_rotation(e1, e2, sigma_pix):
     )
 
     # Pixel-frame measurement, then the old Jacobian rotation.
-    moms_pix = galsim.hsm.FindAdaptiveMom(
-        galsim.Image(stamp.array), strict=False
-    )
+    moms_pix = galsim.hsm.FindAdaptiveMom(galsim.Image(stamp.array), strict=False)
     g1_ref, g2_ref, sigma_ref = _transform_shape(
         [
             moms_pix.observed_shape.g1,
@@ -112,9 +110,8 @@ def test_sky_coords_sigma_is_scaled_to_world_units():
     Pins the deliberate unit change: SIGMA_*_HSM leaves the measurement in world
     (arcsec) units rather than pixels once use_sky_coords is on.
     """
-    stamp = (
-        galsim.Gaussian(sigma=3.0)
-        .drawImage(nx=51, ny=51, scale=1.0, method="no_pixel")
+    stamp = galsim.Gaussian(sigma=3.0).drawImage(
+        nx=51, ny=51, scale=1.0, method="no_pixel"
     )
     sigma_pix = galsim.hsm.FindAdaptiveMom(
         galsim.Image(stamp.array), strict=False

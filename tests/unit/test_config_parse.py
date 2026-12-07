@@ -7,16 +7,13 @@ from pathlib import Path
 
 import pytest
 
-
 CONFIG_FILES = sorted(Path("example").glob("**/*.ini"))
 
 WORKFLOW_CONFIG_FILES = sorted(Path("workflow/config/cfis").glob("*.ini"))
 
 # Every module runner ShapePipe ships, by its bare name (e.g. "mask_query_runner"),
 # as named by its file under src/shapepipe/modules/.
-RUNNER_NAMES = {
-    path.stem for path in Path("src/shapepipe/modules").glob("*_runner.py")
-}
+RUNNER_NAMES = {path.stem for path in Path("src/shapepipe/modules").glob("*_runner.py")}
 
 # A bare "<name>_runner" token anywhere in a config value: MODULE lists,
 # INPUT_MODULE (with or without a "last:" prefix), a runner name embedded in an
@@ -204,9 +201,7 @@ def _missing_required_keys(parser):
             problems.append(f"{module}: missing section [{section}]")
             continue
 
-        missing = sorted(
-            key for key in required if not parser.has_option(section, key)
-        )
+        missing = sorted(key for key in required if not parser.has_option(section, key))
         if missing:
             problems.append(f"[{section}] ({module}) missing key(s): {missing}")
 
@@ -273,8 +268,9 @@ def test_env_value_is_inserted_unexpanded(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "value", ["${SP_TEST_VAR-x}", "${SP_TEST_VAR:=x}", "${ SP_TEST_VAR }",
-              "/p/${SP_TEST_VAR"])
+    "value",
+    ["${SP_TEST_VAR-x}", "${SP_TEST_VAR:=x}", "${ SP_TEST_VAR }", "/p/${SP_TEST_VAR"],
+)
 def test_malformed_brace_is_rejected(monkeypatch, value):
     """A '${' that is not $VAR, ${VAR} or ${VAR:-x} fails, set or not."""
     monkeypatch.setenv("SP_TEST_VAR", "v")

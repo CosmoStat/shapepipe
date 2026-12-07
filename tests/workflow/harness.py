@@ -62,24 +62,33 @@ class Campaign:
         # Image resolution checks existence; DAG inspection never opens it.
         self.image.touch()
         self.state_dir.mkdir()
-        self.tile_list.write_text("\n".join([
-            *self.ready, self.unready, next(iter(self.ready)), "",
-        ]))
+        self.tile_list.write_text(
+            "\n".join(
+                [
+                    *self.ready,
+                    self.unready,
+                    next(iter(self.ready)),
+                    "",
+                ]
+            )
+        )
         for tile, exposures in {
-            **self.ready, self.outside: ("2243881",),
+            **self.ready,
+            self.outside: ("2243881",),
             self.ignored: ("2243882",),
         }.items():
             path = build_index.exp_list_path(self.run_dir, tile)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("".join(f"{exp}p\n" for exp in exposures))
         for tile in self.ready:
-            for stage in ("tile_get_images", "tile_uncompress",
-                          "tile_find_exposures"):
+            for stage in ("tile_get_images", "tile_uncompress", "tile_find_exposures"):
                 self._manifest(tile, stage)
         self._manifest(self.outside, "tile_vignets")
         # Seed out-of-scope history; the compute parse indexes ready tiles.
         build_index.build(
-            [self.outside, self.ignored], self.run_dir, self.index_db,
+            [self.outside, self.ignored],
+            self.run_dir,
+            self.index_db,
         )
         machine_defaults = {
             "tile_list": "$base_dir/tiles.txt",
@@ -104,15 +113,18 @@ class Campaign:
             "input_type": self.input_type,
             "psf_model": self.psf_model,
             "psf_dict": str(self.root / "psf_dict.pickle")
-            if self.psf_model == "fake" else "",
+            if self.psf_model == "fake"
+            else "",
             "clean": True,
             "clean_tiles": True,
             "clean_ignore_tiles": [self.ignored],
-            "machines": {"candide": {
-                "base_dir": str(self.root),
-                "data": machine_defaults,
-                "image_sims": machine_defaults,
-            }},
+            "machines": {
+                "candide": {
+                    "base_dir": str(self.root),
+                    "data": machine_defaults,
+                    "image_sims": machine_defaults,
+                }
+            },
         }
         self.write_config()
 
@@ -149,18 +161,15 @@ class Campaign:
 
     def tile_manifest(self, tile, stage):
         """Return an independently specified scratch manifest path."""
-        return (self.run_dir / "tiles" / tile[:2] / tile
-                / "manifests" / f"{stage}.json")
+        return self.run_dir / "tiles" / tile[:2] / tile / "manifests" / f"{stage}.json"
 
     def final_cat(self, tile):
         """Return the expected persistent catalogue for one tile."""
-        return (self.products_dir / "tiles" / tile[:2] / tile
-                / f"final_cat-{tile}.hdf5")
+        return self.products_dir / "tiles" / tile[:2] / tile / f"final_cat-{tile}.hdf5"
 
     def persist_manifest(self, exp, stage="exp_persist"):
         """Return one exposure's manifest on the persistent root."""
-        return (self.products_dir / "exp" / exp[:2] / exp
-                / "manifests" / f"{stage}.json")
+        return self.products_dir / "exp" / exp[:2] / exp / "manifests" / f"{stage}.json"
 
 
 @dataclass
@@ -257,24 +266,26 @@ def resolve(campaign, monkeypatch, launch_env=None):
                         apptainer_args=profile["apptainer-args"],
                     ),
                     workflow_settings=WorkflowSettings(
-                        runtime_source_cache_path=(
-                            campaign.root / "source-cache"
-                        ),
+                        runtime_source_cache_path=(campaign.root / "source-cache"),
                     ),
                 )
-                dag_api = workflow_api.dag(DAGSettings(
-                    targets={"all"},
-                    # Snakemake 9's graph renderer compares the CLI string.
-                    print_dag_as="dot",
-                    rerun_triggers=RerunTrigger.parse_choices_set(
-                        profile["rerun-triggers"],
-                    ),
-                ))
+                dag_api = workflow_api.dag(
+                    DAGSettings(
+                        targets={"all"},
+                        # Snakemake 9's graph renderer compares the CLI string.
+                        print_dag_as="dot",
+                        rerun_triggers=RerunTrigger.parse_choices_set(
+                            profile["rerun-triggers"],
+                        ),
+                    )
+                )
                 stream = io.StringIO()
                 with redirect_stdout(stream):
                     dag_api.printdag()
                 yield ResolvedDAG(
-                    workflow_api._workflow, campaign, stream.getvalue(),
+                    workflow_api._workflow,
+                    campaign,
+                    stream.getvalue(),
                 )
         finally:
             # Bare script imports carry module-level environment constants.

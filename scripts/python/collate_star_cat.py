@@ -23,20 +23,18 @@ Repointing this script at the persist tars (or replacing it with a rule) is a
 follow-up, and a bigger change than this strip.
 """
 
-import sys
+import gc
+import glob
 import os
 import re
-import glob
-from tqdm import tqdm
-from joblib import Parallel, delayed
-import gc
+import sys
 
 import numpy as np
 from astropy.io import fits
-
 from cs_util import args as cs_args
 from cs_util import logging
-
+from joblib import Parallel, delayed
+from tqdm import tqdm
 
 # Input layout: single-exposure run directories matching ``EXP_RUN_GLOB`` under
 # ``<input_base_dir>/output``, each holding the PSF interpolation output in
@@ -67,7 +65,6 @@ def output_filename(file_pattern, idx):
 
 
 class Convert(object):
-
     def __init__(self):
 
         self.params_default()
@@ -112,9 +109,7 @@ class Convert(object):
                 "input base dir; single-exposure runs are expected in"
                 + " <input_base_dir>/output; default is {}"
             ),
-            "mode": (
-                "run mode, allowed are 'merge', 'test'; default is" + " '{}'"
-            ),
+            "mode": ("run mode, allowed are 'merge', 'test'; default is" + " '{}'"),
         }
 
         # Output column names with types
@@ -154,10 +149,7 @@ class Convert(object):
         if self._params["mode"] == "test":
             exp_run_dirs = exp_run_dirs[:2]
             n_exp_runs = len(exp_run_dirs)
-            print(
-                f"test mode: only using {n_exp_runs} input single-exposure"
-                + f" runs"
-            )
+            print(f"test mode: only using {n_exp_runs} input single-exposure" + " runs")
 
         # Loop over exposure runs
         if not do_parallel:
@@ -169,9 +161,7 @@ class Convert(object):
                 self.transform_exposures(output_dir, idx_exp, exp_run_dir)
         else:
             Parallel(n_jobs=-1, backend="loky")(
-                delayed(self.transform_exposures)(
-                    output_dir, idx_exp, exp_run_dir
-                )
+                delayed(self.transform_exposures)(output_dir, idx_exp, exp_run_dir)
                 for idx_exp, exp_run_dir in tqdm(
                     enumerate(exp_run_dirs),
                     total=n_exp_runs,
@@ -186,9 +176,8 @@ class Convert(object):
         (input exp run dir) into one output catalogue.
 
         """
-        output_path = (
-            f"{output_dir}/"
-            + output_filename(self._params["file_pattern_psfint"], idx)
+        output_path = f"{output_dir}/" + output_filename(
+            self._params["file_pattern_psfint"], idx
         )
         if os.path.exists(output_path):
             print(f"Skipping transform_exposures, file {output_path} exists")
@@ -246,8 +235,7 @@ class Convert(object):
                                 psf_file["E2_STAR_HSM"],
                                 psf_file["SIGMA_STAR_HSM"],
                                 psf_file["FLAG_STAR_HSM"],
-                                np.ones_like(psf_file["RA"], dtype=int)
-                                * ccd_id,
+                                np.ones_like(psf_file["RA"], dtype=int) * ccd_id,
                             ]
                         ).T.tolist(),
                     )

@@ -36,16 +36,22 @@ def parse_args():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("-c", "--config", required=True, help="run config YAML file")
     p.add_argument(
-        "-o", "--output",
+        "-o",
+        "--output",
         help="output YAML path (default {base}/tile_coverage_grid_{num}.yaml)",
     )
     p.add_argument(
-        "-t", "--threshold", type=float,
+        "-t",
+        "--threshold",
+        type=float,
         help="minimum coverage fraction (default: min_tile_coverage from"
-             " config, or 0.5)",
+        " config, or 0.5)",
     )
     p.add_argument(
-        "-s", "--subsample", type=int, default=20,
+        "-s",
+        "--subsample",
+        type=int,
+        default=20,
         help="read every Nth pixel per axis (default: %(default)s)",
     )
     p.add_argument("-v", "--verbose", action="store_true", help="verbose output")
@@ -81,18 +87,14 @@ def get_weight_template(config):
 
     cp = configparser.ConfigParser(interpolation=None)
     if not cp.read(ini_path):
-        raise FileNotFoundError(
-            f"{ini_path} not found; run 'snakemake init_all' first"
-        )
+        raise FileNotFoundError(f"{ini_path} not found; run 'snakemake init_all' first")
     sec = cp["GET_IMAGES_RUNNER"]
     paths = [p.strip() for p in sec["INPUT_PATH"].split(",")]
     patterns = [p.strip() for p in sec["INPUT_FILE_PATTERN"].split(",")]
     exts = [e.strip() for e in sec["INPUT_FILE_EXT"].split(",")]
     numbering = sec["INPUT_NUMBERING"].split(",")[0].strip()
 
-    idx = next(
-        (i for i, p in enumerate(patterns) if "weight" in p.lower()), None
-    )
+    idx = next((i for i, p in enumerate(patterns) if "weight" in p.lower()), None)
     if idx is None:
         raise ValueError(f"no weight entry in INPUT_FILE_PATTERN of {ini_path}")
 
@@ -157,8 +159,9 @@ def main():
         yaml.dump(result, f, default_flow_style=False, sort_keys=False)
 
     n_keep = len(tile_ids) - len(exclude)
-    print(f"\n{len(exclude)} of {len(tile_ids)} tiles below threshold"
-          f" ({n_keep} remain)")
+    print(
+        f"\n{len(exclude)} of {len(tile_ids)} tiles below threshold ({n_keep} remain)"
+    )
     print(f"Written to {out_path}")
 
     return 0

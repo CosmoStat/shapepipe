@@ -90,24 +90,40 @@ def _rung(ratio, response_scale=1.0):
     old single-seed rung, walked down the size ladder. ``response_scale`` is the
     fault-injection hook (scales Rbar; 1.0 is the clean measurement).
     """
-    out = paired_m1(INJECTED_G1, gal_hlr=ratio * PSF_FWHM, psf_fwhm=PSF_FWHM,
-                    n_seeds=N_SEEDS, seed0=SEED_BASE + int(round(ratio * 1000)),
-                    response_scale=response_scale)
-    return dict(ratio=ratio, gal_hlr=ratio * PSF_FWHM, m=out["m"],
-                m_err=out["m_err"], R11=out["R11"], R11_err=out["R11_err"],
-                g1_recovered=out["g1_recovered"], n_pairs=out["n_pairs"],
-                degenerate=out["degenerate"], resolved=ratio >= RESOLVED_MIN)
+    out = paired_m1(
+        INJECTED_G1,
+        gal_hlr=ratio * PSF_FWHM,
+        psf_fwhm=PSF_FWHM,
+        n_seeds=N_SEEDS,
+        seed0=SEED_BASE + int(round(ratio * 1000)),
+        response_scale=response_scale,
+    )
+    return dict(
+        ratio=ratio,
+        gal_hlr=ratio * PSF_FWHM,
+        m=out["m"],
+        m_err=out["m_err"],
+        R11=out["R11"],
+        R11_err=out["R11_err"],
+        g1_recovered=out["g1_recovered"],
+        n_pairs=out["n_pairs"],
+        degenerate=out["degenerate"],
+        resolved=ratio >= RESOLVED_MIN,
+    )
 
 
 def _provenance():
     """Container/library provenance stamped into the JSON body."""
     import galsim
     import ngmix
+
     import shapepipe
 
-    return {"ngmix_version": ngmix.__version__,
-            "galsim_version": galsim.__version__,
-            "shapepipe_source": str(Path(shapepipe.__file__).resolve().parent)}
+    return {
+        "ngmix_version": ngmix.__version__,
+        "galsim_version": galsim.__version__,
+        "shapepipe_source": str(Path(shapepipe.__file__).resolve().parent),
+    }
 
 
 def _within_tol(r):
@@ -136,13 +152,19 @@ def rungs():
     ]
     emit_resolution_ladder_artifacts(
         _ARTIFACTS_DIR,
-        {"test": "resolution_ladder", "status": status,
-         "injected_g1": INJECTED_G1, "metacal_step": METACAL_STEP,
-         "psf_fwhm": PSF_FWHM, "n_seeds": N_SEEDS,
-         "resolved_ratio_threshold": RESOLVED_MIN,
-         "m_tol_resolved": M_TOL_RESOLVED,
-         "sigma_m_power_max": SIGMA_M_POWER_MAX,
-         "rungs": rung_payload, "provenance": _provenance()},
+        {
+            "test": "resolution_ladder",
+            "status": status,
+            "injected_g1": INJECTED_G1,
+            "metacal_step": METACAL_STEP,
+            "psf_fwhm": PSF_FWHM,
+            "n_seeds": N_SEEDS,
+            "resolved_ratio_threshold": RESOLVED_MIN,
+            "m_tol_resolved": M_TOL_RESOLVED,
+            "sigma_m_power_max": SIGMA_M_POWER_MAX,
+            "rungs": rung_payload,
+            "provenance": _provenance(),
+        },
     )
     return ladder
 
@@ -158,9 +180,9 @@ def test_estimator_has_power(rungs):
     false-green ``|m|`` assert can slip through.
     """
     weak = [
-        (r["ratio"], r["m_err"]) for r in rungs
-        if r["resolved"] and not r["degenerate"]
-        and r["m_err"] >= SIGMA_M_POWER_MAX
+        (r["ratio"], r["m_err"])
+        for r in rungs
+        if r["resolved"] and not r["degenerate"] and r["m_err"] >= SIGMA_M_POWER_MAX
     ]
     assert not weak, (
         f"resolved rungs with underpowered σ_m >= {SIGMA_M_POWER_MAX:.1e}: "

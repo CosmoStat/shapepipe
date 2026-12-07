@@ -8,7 +8,9 @@ from tests.workflow.harness import MODES, Campaign, load_profile, resolve
 def pytest_addoption(parser):
     """Expose the explicit campaign-boundary pin update switch."""
     parser.addoption(
-        "--update-params-pin", action="store_true", default=False,
+        "--update-params-pin",
+        action="store_true",
+        default=False,
         help="Update the reviewed params.pre/shell pin at a campaign boundary",
     )
 

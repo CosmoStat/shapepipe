@@ -71,7 +71,11 @@ def _recover_c_with_response(seed):
     )
     stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
-        gals, psfs, weights, flags, jacobs,
+        gals,
+        psfs,
+        weights,
+        flags,
+        jacobs,
     )
     res, _, _ = do_ngmix_metacal(stamp, prior, 1.0, rng, centroid_source="hsm")
 

@@ -6,7 +6,6 @@ This module contains a class to create postage stamps from images.
 
 """
 
-import re
 import os
 
 import numpy as np
@@ -281,9 +280,7 @@ class VignetMaker(object):
         try:
             img = img_file.get_data(0)
         except:
-            self._w_log.info(
-                f"Error while reading data from {img_path}"
-            )
+            self._w_log.info(f"Error while reading data from {img_path}")
             raise
         img_file.close()
 
@@ -321,9 +318,7 @@ class VignetMaker(object):
         _ = cat.get_data()["N_EPOCH"]
 
         list_ext_name = cat.get_ext_name()
-        hdu_ind = [
-            i for i in range(len(list_ext_name)) if "EPOCH" in list_ext_name[i]
-        ]
+        hdu_ind = [i for i in range(len(list_ext_name)) if "EPOCH" in list_ext_name[i]]
 
         final_list = []
         for hdu_index in hdu_ind:
@@ -338,8 +333,8 @@ class VignetMaker(object):
                 if len(all_id) == 0:
                     continue  # A valid zero-object tile has empty EPOCH HDUs.
                 raise IndexError(
-                    f"EXP_NAME list is empty in file {self._galcat_path}"     
-                    + f" HDU #{hdu_index}"                                      
+                    f"EXP_NAME list is empty in file {self._galcat_path}"
+                    + f" HDU #{hdu_index}"
                 )
             exp_name = exp_names[0]
             ccd_list = list(set(cat.get_data(hdu_index)["CCD_N"]))
@@ -350,7 +345,6 @@ class VignetMaker(object):
             array_int_pos = None
 
             for ccd in ccd_list:
-
                 if ccd == -1:
                     continue
 
@@ -363,9 +357,7 @@ class VignetMaker(object):
                         found = True
                         break
                 if not found:
-                    raise FileNotFoundError(
-                        f"Could not find image {image_name}"
-                    )
+                    raise FileNotFoundError(f"Could not find image {image_name}")
 
                 ind_obj = np.where(cat.get_data(hdu_index)["CCD_N"] == ccd)[0]
                 obj_id = all_id[ind_obj]
@@ -392,9 +384,7 @@ class VignetMaker(object):
                 if array_offset is None:
                     array_offset = np.copy(tmp_offset)
                 else:
-                    array_offset = np.concatenate(
-                        (array_offset, np.copy(tmp_offset))
-                    )
+                    array_offset = np.concatenate((array_offset, np.copy(tmp_offset)))
 
                 if array_int_pos is None:
                     array_int_pos = np.copy(tmp_int_pos)
@@ -437,12 +427,10 @@ class VignetMaker(object):
 
         output_dict = {}
         for id_tmp in all_id:
-
             output_dict[id_tmp] = {}
             counter = 0
 
             for j in range(len(final_list)):
-
                 where_res = np.where(final_list[j][0] == id_tmp)[0]
 
                 if len(where_res) != 0:
@@ -488,7 +476,6 @@ class VignetMaker(object):
         self._rad = rad
 
         for idx in range(len(image_pattern)):
-
             if len(image_dirs) != len(image_pattern):
                 index = 0
             else:

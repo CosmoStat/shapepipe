@@ -4,24 +4,21 @@ Monitor jobs submitted with the canfar client.
 
 """
 
-import os
 import sys
 
-from requests.exceptions import ReadTimeout
-from httpx import HTTPStatusError
-from pydantic import ValidationError
-from canfar.sessions import Session
-
 import pandas as pd
-
+from canfar.sessions import Session
 from cs_util import args as cs_args
 from cs_util import logging
+from httpx import HTTPStatusError
+from pydantic import ValidationError
+from requests.exceptions import ReadTimeout
 
 
 class Log(object):
     """Class Log.
 
-    Handles logging of jobs submitted with the canfar library. 
+    Handles logging of jobs submitted with the canfar library.
 
     """
 
@@ -108,7 +105,9 @@ class Log(object):
             print("=" * len(header))
 
             for _, row in df.iterrows():
-                print(f"{row['type']:<10} {row['status']:<10} {row['date']:<12} {row['time']:<10} {row['name']:<20} {row['id']:<10}")
+                print(
+                    f"{row['type']:<10} {row['status']:<10} {row['date']:<12} {row['time']:<10} {row['name']:<20} {row['id']:<10}"
+                )
 
             print("=" * len(header))
 
@@ -134,21 +133,21 @@ class Log(object):
         try:
             # Remove 'T' and 'Z' to make it a proper datetime string
             dt_series = (
-                df['startTime']
-                    .str.replace('T', ' ', regex=False)
-                    .str.replace('Z', '', regex=False)
-                )
+                df["startTime"]
+                .str.replace("T", " ", regex=False)
+                .str.replace("Z", "", regex=False)
+            )
             # Extract date and time separately
-            df['date'] = dt_series.str.split(' ').str[0]
-            df['time'] = dt_series.str.split(' ').str[1]
+            df["date"] = dt_series.str.split(" ").str[0]
+            df["time"] = dt_series.str.split(" ").str[1]
         except KeyError:
             if self._params["verbose"]:
                 print(
                     f"Column 'startTime' not found among {df.columns.tolist()},"
-                    + f" setting dummy columns for date and time."
+                    + " setting dummy columns for date and time."
                 )
-            df['date'] = '1975-12-06'
-            df['time'] = '12:04:00'
+            df["date"] = "1975-12-06"
+            df["time"] = "12:04:00"
         except Exception as e:
             estr = f": {e}" if self._params["verbose"] else ""
             raise RuntimeError(
@@ -156,11 +155,13 @@ class Log(object):
             ) from e
 
         # Select columns of interest
-        cols = ['type', 'status', 'date', 'time', 'name', 'id']
+        cols = ["type", "status", "date", "time", "name", "id"]
         for col in cols:
-            if not col in df:
-                raise IndexError(f"Column {col} not in job info, which contains {df.columns.tolist()}") 
-        df = df[['type', 'status', 'date', 'time', 'name', 'id']]
+            if col not in df:
+                raise IndexError(
+                    f"Column {col} not in job info, which contains {df.columns.tolist()}"
+                )
+        df = df[["type", "status", "date", "time", "name", "id"]]
 
         # Get input status or None if missing
         status_filter = self._params.get("status", None)
@@ -186,11 +187,11 @@ class Log(object):
             args = sys.argv
 
         obj = self
-   
+
         obj.set_params_from_command_line(args)
 
         session = self.get_session()
-        
+
         df_filtered = self.filter()
 
         self.print_info(df_filtered)
@@ -209,11 +210,7 @@ class Log(object):
             kind; ``None`` if kind in parametesr is "all".
 
         """
-        return (
-            self._params["kind"]
-            if self._params["kind"] != "all"
-            else None
-        )
+        return self._params["kind"] if self._params["kind"] != "all" else None
 
     def destroy(self, df, session):
         """Destroy.
@@ -254,7 +251,7 @@ class Log(object):
 
         elif bulk == 1:
             # Recommended
-            ids = df['id'].tolist()
+            ids = df["id"].tolist()
             try:
                 print("List destroy")
                 result = session.destroy(ids)
@@ -307,9 +304,7 @@ class Log(object):
             ) from e
         except ValidationError as e:
             estr = f": {e}" if self._params["verbose"] else ""
-            raise ValueError(
-                f"Validation error occurred; incorrect kind{estr}"
-            ) from e
+            raise ValueError(f"Validation error occurred; incorrect kind{estr}") from e
         except HTTPStatusError as e:
             estr = f": {e}" if self._params["verbose"] else ""
             raise ValueError(

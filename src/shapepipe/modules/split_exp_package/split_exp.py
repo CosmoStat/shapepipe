@@ -56,10 +56,7 @@ class SplitExposures(object):
         Process the splitting of single-exposure images.
 
         """
-        for exp_path, output_suffix in zip(
-            self._input_file_list, self._output_suffix
-        ):
-
+        for exp_path, output_suffix in zip(self._input_file_list, self._output_suffix):
             transf_int = "flag" in output_suffix
             save_header = "image" in output_suffix
 
@@ -105,7 +102,6 @@ class SplitExposures(object):
             )
 
         for idx in range(1, self._n_hdu + 1):
-
             h = hdu_list[idx].header
 
             # d = fits.getdata(exp_path, idx)
@@ -114,7 +110,7 @@ class SplitExposures(object):
             except TypeError as e:
                 msg = (
                     f"Error retrieving data of HDU #{idx} of image {exp_path}."
-                    + f" Check if image file is complete."
+                    + " Check if image file is complete."
                 )
                 print(msg, e)
                 raise
@@ -124,7 +120,7 @@ class SplitExposures(object):
 
             file_name = (
                 f"{self._output_dir}/{output_suffix}"
-                + f"{self._file_number_string}-{str(idx-1)}.fits"
+                + f"{self._file_number_string}-{str(idx - 1)}.fits"
             )
 
             new_file = file_io.FITSCatalogue(
@@ -141,7 +137,5 @@ class SplitExposures(object):
                 header_file[idx - 1] = {"WCS": w, "header": h.tostring()}
 
         if save_header:
-            file_name = (
-                f"{self._output_dir}/headers{self._file_number_string}.npy"
-            )
+            file_name = f"{self._output_dir}/headers{self._file_number_string}.npy"
             np.save(file_name, header_file)

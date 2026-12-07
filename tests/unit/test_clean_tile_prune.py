@@ -25,7 +25,6 @@ from pathlib import Path
 
 import pytest
 
-
 pytestmark = pytest.mark.unions
 
 
@@ -62,24 +61,29 @@ def store(tmp_path):
     descends into ``output/`` only because the Fe survivor lives there.
     """
     precious = {}
-    for name, rel in (("exposures", "exp/21/2114045/output"),
-                      ("project_tiles", "unions-wl/tiles")):
+    for name, rel in (
+        ("exposures", "exp/21/2114045/output"),
+        ("project_tiles", "unions-wl/tiles"),
+    ):
         d = tmp_path / name / rel
         d.mkdir(parents=True)
         (d / "DO_NOT_DELETE").write_text("survey data\n")
         precious[name] = d
 
     tile_dir = tmp_path / "run" / "tiles" / TILE[:2] / TILE
-    for rel in SURVIVORS[1:]:                       # the tombstone is written by the job
+    for rel in SURVIVORS[1:]:  # the tombstone is written by the job
         p = tile_dir / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("{}" if rel.endswith(".json") else "2114045p\n")
 
     # bulk that must go
-    for rel in ("output/run_sp_tile_Sx/sextractor_runner/output/sexcat.fits",
-                "output/run_sp_tile_Uz/uncompress_fits_runner/output/image.fits",
-                "logs/tile_detect.json", "manifests/tile_detect.json",
-                "tile_numbers.txt"):
+    for rel in (
+        "output/run_sp_tile_Sx/sextractor_runner/output/sexcat.fits",
+        "output/run_sp_tile_Uz/uncompress_fits_runner/output/image.fits",
+        "logs/tile_detect.json",
+        "manifests/tile_detect.json",
+        "tile_numbers.txt",
+    ):
         p = tile_dir / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("bulk")
@@ -93,9 +97,11 @@ def store(tmp_path):
     git = tile_dir / "output" / "run_sp_tile_Git" / "get_images_runner" / "output"
     git.mkdir(parents=True)
     (git / "CFIS_image-186-307.fits").symlink_to(
-        precious["project_tiles"] / "CFIS.186.307.r.fits")
+        precious["project_tiles"] / "CFIS.186.307.r.fits"
+    )
     (git / "CFIS_weight-186-307.fitsfz").symlink_to(
-        precious["project_tiles"] / "CFIS.186.307.r.weight.fits.fz")
+        precious["project_tiles"] / "CFIS.186.307.r.weight.fits.fz"
+    )
 
     return tile_dir, precious
 
@@ -118,14 +124,18 @@ def test_prune_keeps_exactly_the_survivors(store):
     tile_dir, _ = store
     clean_tile.prune(tile_dir, {tile_dir / r for r in SURVIVORS}, [])
     left = sorted(str(p.relative_to(tile_dir)) for p in tile_dir.rglob("*"))
-    assert left == sorted([
-        "manifests", "manifests/tile_vignets.json",
-        "manifests/tile_find_exposures.json",
-        "output", "output/run_sp_tile_Fe",
-        "output/run_sp_tile_Fe/find_exposures_runner",
-        "output/run_sp_tile_Fe/find_exposures_runner/output",
-        "output/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers-186-307.txt",
-    ])
+    assert left == sorted(
+        [
+            "manifests",
+            "manifests/tile_vignets.json",
+            "manifests/tile_find_exposures.json",
+            "output",
+            "output/run_sp_tile_Fe",
+            "output/run_sp_tile_Fe/find_exposures_runner",
+            "output/run_sp_tile_Fe/find_exposures_runner/output",
+            "output/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers-186-307.txt",
+        ]
+    )
 
 
 def test_prune_unlinks_a_dangling_link(store):
@@ -136,6 +146,7 @@ def test_prune_unlinks_a_dangling_link(store):
     """
     tile_dir, precious = store
     import shutil
+
     shutil.rmtree(precious["exposures"])
     clean_tile.prune(tile_dir, {tile_dir / r for r in SURVIVORS}, [])
     assert not (tile_dir / "exp_forest").exists()
@@ -160,11 +171,17 @@ def test_absorption_is_additive_over_an_existing_tombstone(tmp_path):
     manifests on disk.
     """
     tomb = tmp_path / "cleaned.json"
-    tomb.write_text(json.dumps({
-        "tile": TILE,
-        "manifests": {f"tile_ngmix_{k}": {"stage": "tile_ngmix"} for k in range(1, 9)},
-        "benchmarks": {"tile_ngmix_1.benchmark.tsv": {"s": "6852.09"}},
-    }))
+    tomb.write_text(
+        json.dumps(
+            {
+                "tile": TILE,
+                "manifests": {
+                    f"tile_ngmix_{k}": {"stage": "tile_ngmix"} for k in range(1, 9)
+                },
+                "benchmarks": {"tile_ngmix_1.benchmark.tsv": {"s": "6852.09"}},
+            }
+        )
+    )
     manifests, benchmarks = clean_tile.previous_record(tomb)
     assert len(manifests) == 8
     assert benchmarks["tile_ngmix_1.benchmark.tsv"]["s"] == "6852.09"

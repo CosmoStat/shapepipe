@@ -18,7 +18,6 @@ from tests.helpers.decisions import (
     value_errors,
 )
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -88,7 +87,7 @@ def test_prose_mentions_of_sc_are_not_tags(tmp_path):
         tmp_path / "mod.py",
         '"""An @sc citation points to a decision.\n\n'
         "A paragraph that explains the @sc syntax.\n\n"
-        "@sc [decision:choice]\n\n\"\"\"\n",
+        '@sc [decision:choice]\n\n"""\n',
     )
     tags, errors = scan_tags(tmp_path)
     assert errors == []
@@ -196,9 +195,7 @@ def test_key_movement_inside_tagged_paragraph_preserves_value(tmp_path):
 
     assert errors == []
     assert value_errors(tmp_path, record, tags) == []
-    config.write_text(
-        "# @sc [decision:choice]\nTHRESH 1\nOTHER 2\n", encoding="utf-8"
-    )
+    config.write_text("# @sc [decision:choice]\nTHRESH 1\nOTHER 2\n", encoding="utf-8")
     tags, errors = scan_tags(tmp_path)
     assert errors == []
     assert value_errors(tmp_path, record, tags) == []
@@ -222,7 +219,7 @@ def test_equal_values_at_multiple_sites_still_require_qualified_refs(tmp_path):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "exactly one tagged site" in problem
     assert "2" in problem
 
@@ -274,7 +271,7 @@ def test_absent_key_fails_without_a_same_decision_tag_in_the_file(tmp_path):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "same-decision tag" in problem
     assert "found 0" in problem
 
@@ -282,14 +279,13 @@ def test_absent_key_fails_without_a_same_decision_tag_in_the_file(tmp_path):
 def test_ini_absence_sees_a_key_inherited_from_default(tmp_path):
     _write(
         tmp_path / "settings.ini",
-        "[DEFAULT]\nTHRESH = 1\n"
-        "# @sc [decision:choice]\n[SCIENCE]\nOTHER = 2\n",
+        "[DEFAULT]\nTHRESH = 1\n# @sc [decision:choice]\n[SCIENCE]\nOTHER = 2\n",
     )
     record = _record("No fixed threshold. Values: SCIENCE.THRESH = absent.")
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "expected no active setting" in problem
     assert "DEFAULT" in problem
 
@@ -303,21 +299,20 @@ def test_duplicate_active_setting_outside_governed_paragraph_fails(tmp_path):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "duplicate active setting outside the governed paragraph" in problem
 
 
 def test_ini_duplicate_active_setting_outside_governed_paragraph_fails(tmp_path):
     _write(
         tmp_path / "settings.ini",
-        "[SCIENCE]\n# @sc [decision:choice]\nTHRESH = 1\n\n"
-        "OTHER = 2\nTHRESH = 1\n",
+        "[SCIENCE]\n# @sc [decision:choice]\nTHRESH = 1\n\nOTHER = 2\nTHRESH = 1\n",
     )
     record = _record("Threshold. Values: SCIENCE.THRESH = 1.")
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "duplicate active setting outside the governed paragraph" in problem
 
 
@@ -342,7 +337,7 @@ def test_ini_absence_detects_lowercase_pipeline_key(tmp_path):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "choice" in problem
     assert "MASK_PATHS" in problem
     assert "active setting" in problem
@@ -358,7 +353,7 @@ def test_ini_duplicate_matching_is_case_insensitive(tmp_path):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "choice" in problem
     assert "duplicate active setting outside the governed paragraph" in problem
 
@@ -374,12 +369,10 @@ def test_absent_assertion_fails_when_its_scope_is_removed(tmp_path):
     assert value_errors(tmp_path, record, tags) == []
 
     # The tag no longer governs the named section; it cannot assert absence.
-    config.write_text(
-        "# @sc [decision:choice]\n[OTHER]\nKEY = 2\n", encoding="utf-8"
-    )
+    config.write_text("# @sc [decision:choice]\n[OTHER]\nKEY = 2\n", encoding="utf-8")
     tags, errors = scan_tags(tmp_path)
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "SCIENCE.THRESH" in problem
     assert "found 0" in problem
 
@@ -418,7 +411,7 @@ def test_normalization_does_not_hide_drift(tmp_path, actual, expected):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "expected" in problem and "actual" in problem
 
 
@@ -446,9 +439,7 @@ def test_normalization_does_not_hide_drift(tmp_path, actual, expected):
 def test_python_nonliteral_or_ambiguous_values_fail_closed(
     tmp_path, contents, selector
 ):
-    _write(
-        tmp_path / "constants.py", f"# @sc [decision:choice]\n{contents}\n"
-    )
+    _write(tmp_path / "constants.py", f"# @sc [decision:choice]\n{contents}\n")
     record = _record(f"Static value. Values: {selector} = 1.")
     tags, errors = scan_tags(tmp_path)
 
@@ -470,16 +461,22 @@ def test_ini_multiline_value_keeps_continuation_lines(tmp_path):
 
 
 def test_config_boolean_semantics_and_setools_predicates(tmp_path):
-    ini = _write(tmp_path / "config.ini", "# @sc [decision:choice]\n[SCIENCE]\nENABLED = 1\n")
+    ini = _write(
+        tmp_path / "config.ini", "# @sc [decision:choice]\n[SCIENCE]\nENABLED = 1\n"
+    )
     record = _record("Toggle. Values: SCIENCE.ENABLED = True.")
     tags, errors = scan_tags(tmp_path)
     assert errors == []
     assert value_errors(tmp_path, record, tags) == []
 
-    ini.write_text("# @sc [decision:choice]\n[SCIENCE]\nENABLED = Y\n", encoding="utf-8")
+    ini.write_text(
+        "# @sc [decision:choice]\n[SCIENCE]\nENABLED = Y\n", encoding="utf-8"
+    )
     tags, _ = scan_tags(tmp_path)
     assert value_errors(tmp_path, record, tags)
-    ini.write_text("# @sc [decision:choice]\n[SCIENCE]\nENABLED = False\n", encoding="utf-8")
+    ini.write_text(
+        "# @sc [decision:choice]\n[SCIENCE]\nENABLED = False\n", encoding="utf-8"
+    )
     tags, _ = scan_tags(tmp_path)
     assert value_errors(tmp_path, record, tags)
 
@@ -487,7 +484,9 @@ def test_config_boolean_semantics_and_setools_predicates(tmp_path):
         tmp_path / "stars.setools",
         "# @sc [decision:choice]\n[MASK:stars]\nMAG_AUTO > 18.\nMAG_AUTO < 22.\n",
     )
-    cuts = _record('Star cut. Values: stars.setools#MASK:stars.MAG_AUTO = ["> 18.", "< 22."].')
+    cuts = _record(
+        'Star cut. Values: stars.setools#MASK:stars.MAG_AUTO = ["> 18.", "< 22."].'
+    )
     tags, errors = scan_tags(tmp_path)
     assert errors == []
     assert value_errors(tmp_path, cuts, tags) == []
@@ -502,7 +501,7 @@ def test_config_boolean_semantics_and_setools_predicates(tmp_path):
 def test_config_ref_ignores_unrelated_python_tagged_site(tmp_path):
     _write(
         tmp_path / "stars.setools",
-        '# @sc [decision:choice]\n[MASK:stars]\nFLAGS == 0\n',
+        "# @sc [decision:choice]\n[MASK:stars]\nFLAGS == 0\n",
     )
     _write(
         tmp_path / "other.py",
@@ -524,7 +523,7 @@ def test_relative_python_reassignment_reports_ambiguous_binding(tmp_path):
     record = _record("Stamp. Values: WIDTH = 51.")
     tags, errors = scan_tags(tmp_path)
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "choice" in problem
     assert "ambiguous binding" in problem
     assert "found 2" in problem
@@ -540,7 +539,7 @@ def test_reassigned_module_binding_reports_ambiguity_not_zero_sites(tmp_path):
     tags, errors = scan_tags(tmp_path)
 
     assert errors == []
-    problem, = value_errors(tmp_path, record, tags)
+    (problem,) = value_errors(tmp_path, record, tags)
     assert "ambiguous binding" in problem
     assert "found 2" in problem
     assert "found 0" not in problem
@@ -582,7 +581,8 @@ def test_decision_markers_keep_unknown_id_check(tmp_path):
 
     assert errors == []
     assert [(marker.decision, marker.line) for marker in markers] == [
-        ("choice", 2), ("missing", 3)
+        ("choice", 2),
+        ("missing", 3),
     ]
     assert decision_marker_errors(markers, _record()) == [
         "tests/test_markers.py:3: decision marker cites unknown decision 'missing'"
@@ -590,7 +590,10 @@ def test_decision_markers_keep_unknown_id_check(tmp_path):
 
 
 def test_cli_reports_decision_and_local_contract_for_a_location(tmp_path, capsys):
-    _write(tmp_path / "astra.yaml", 'decisions:\n  choice:\n    label: Choice\n    rationale: "First sentence. Values: THRESH = 1."\n')
+    _write(
+        tmp_path / "astra.yaml",
+        'decisions:\n  choice:\n    label: Choice\n    rationale: "First sentence. Values: THRESH = 1."\n',
+    )
     _write(
         tmp_path / "detect.sex",
         "# @sc [decision:choice,label:coupling] threshold-coupling\n"
@@ -671,8 +674,7 @@ def test_real_record_catches_gate_and_absence_drift(
     target.write_text(text.replace(pattern, replacement), encoding="utf-8")
     problems = value_errors(tmp_path, record)
     assert any(
-        decision in problem and ref_fragment in problem
-        for problem in problems
+        decision in problem and ref_fragment in problem for problem in problems
     ), problems
 
 
@@ -689,5 +691,8 @@ def test_preserved_utilities_import_rule(tmp_path):
 
 def test_decision_ids_cover_nested_analysis_paths():
     assert decision_ids(
-        {"decisions": {"outer": {}}, "analyses": {"child": {"decisions": {"inner": {}}}}}
+        {
+            "decisions": {"outer": {}},
+            "analyses": {"child": {"decisions": {"inner": {}}}},
+        }
     ) == {"outer", "child.inner"}

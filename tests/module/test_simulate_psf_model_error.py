@@ -15,8 +15,7 @@ import numpy as np
 
 from shapepipe.testing.simulate import make_data
 
-_KW = dict(shear=(0.02, 0.0), noise=1e-4, n_epochs=2, img_size=51,
-           pixel_scale=0.1857)
+_KW = dict(shear=(0.02, 0.0), noise=1e-4, n_epochs=2, img_size=51, pixel_scale=0.1857)
 
 
 def _run(seed=123, **extra):
@@ -36,8 +35,8 @@ def test_size_error_touches_only_the_psf_stamp():
     """A model size error changes the PSF stamp but leaves the galaxy intact."""
     g0, p0 = _run()
     g1, p1 = _run(psf_model_fwhm_ratio=1.05)
-    np.testing.assert_array_equal(g0, g1)          # galaxy uses the TRUE PSF
-    assert not np.allclose(p0, p1)                  # model stamp is perturbed
+    np.testing.assert_array_equal(g0, g1)  # galaxy uses the TRUE PSF
+    assert not np.allclose(p0, p1)  # model stamp is perturbed
 
 
 def test_ellipticity_error_touches_only_the_psf_stamp():

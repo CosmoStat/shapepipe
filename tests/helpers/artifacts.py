@@ -51,8 +51,9 @@ def _plot_star_response(png_path, R1, R2, summary):
             ax.hist(R, bins=80, range=(lo, hi), histtype="stepfilled", alpha=0.5)
             ax.axvline(0.0, color="k", lw=1, ls="--", label="target 0")
             ax.axvline(mean, color="C3", lw=2, label=f"mean {label} = {mean:.4f}")
-            ax.axvspan(mean - err, mean + err, color="C3", alpha=0.2,
-                       label=f"jk +/- {err:.4f}")
+            ax.axvspan(
+                mean - err, mean + err, color="C3", alpha=0.2, label=f"jk +/- {err:.4f}"
+            )
             ax.set_xlim(lo, hi)
             ax.set_xlabel(label)
             ax.set_title(f"mean {label} = {mean:.4f} +/- {err:.4f}")
@@ -70,8 +71,9 @@ def _plot_star_response(png_path, R1, R2, summary):
         return f"plot skipped: {exc!r}"
 
 
-def emit_star_response_artifacts(artifacts_dir, summary, R1=None, R2=None,
-                                 name="star_shear_response"):
+def emit_star_response_artifacts(
+    artifacts_dir, summary, R1=None, R2=None, name="star_shear_response"
+):
     """Write JSON + markdown status and (when data given) the figure.
 
     Parameters
@@ -98,9 +100,7 @@ def emit_star_response_artifacts(artifacts_dir, summary, R1=None, R2=None,
 
     # Status JSON is scalar-only: the per-object R1/R2 arrays are for the plot,
     # not the machine-readable summary a Pages step ingests.
-    status_payload = {
-        k: v for k, v in summary.items() if k not in ("R1", "R2")
-    }
+    status_payload = {k: v for k, v in summary.items() if k not in ("R1", "R2")}
     json_path = artifacts_dir / f"{name}.json"
     json_path.write_text(json.dumps(status_payload, indent=2, default=str) + "\n")
 
@@ -208,18 +208,22 @@ def _plot_resolution_ladder(png_path, summary):
         tol = summary["m_tol_resolved"]
 
         fig, axes = plt.subplots(1, 2, figsize=(11, 4))
-        axes[0].axhspan(-tol, tol, color="C0", alpha=0.15,
-                        label=f"|m| < {tol}")
+        axes[0].axhspan(-tol, tol, color="C0", alpha=0.15, label=f"|m| < {tol}")
         axes[0].axhline(0.0, color="k", lw=1, ls="--")
-        axes[0].errorbar(ratio, m, yerr=m_err, fmt="o-", capsize=3,
-                         label="m ± σ_m")
+        axes[0].errorbar(ratio, m, yerr=m_err, fmt="o-", capsize=3, label="m ± σ_m")
         axes[0].set_ylabel("multiplicative bias m")
-        axes[1].errorbar(ratio, R11, yerr=R11_err, fmt="o-", color="C1",
-                         capsize=3, label="R11")
+        axes[1].errorbar(
+            ratio, R11, yerr=R11_err, fmt="o-", color="C1", capsize=3, label="R11"
+        )
         axes[1].set_ylabel("metacal response R11")
         for ax in axes:
-            ax.axvspan(thr, ratio.max() * 1.05, color="C2", alpha=0.08,
-                       label=f"resolved (ratio >= {thr})")
+            ax.axvspan(
+                thr,
+                ratio.max() * 1.05,
+                color="C2",
+                alpha=0.08,
+                label=f"resolved (ratio >= {thr})",
+            )
             ax.set_xlabel("gal_hlr / psf_fwhm")
             ax.legend(fontsize=8)
         n_seeds = summary.get("n_seeds", summary.get("seed"))
@@ -235,8 +239,7 @@ def _plot_resolution_ladder(png_path, summary):
         return f"plot skipped: {exc!r}"
 
 
-def emit_resolution_ladder_artifacts(artifacts_dir, summary,
-                                     name="resolution_ladder"):
+def emit_resolution_ladder_artifacts(artifacts_dir, summary, name="resolution_ladder"):
     """Write the resolution-ladder status (JSON + markdown + best-effort PNG).
 
     Sibling of :func:`emit_star_response_artifacts`: scalar-only JSON body, a

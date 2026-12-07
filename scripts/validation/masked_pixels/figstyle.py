@@ -1,4 +1,5 @@
 """Shared look of the masked-pixel figures (image stretch, weight classes)."""
+
 import numpy as np
 from matplotlib.colors import ListedColormap
 from matplotlib.patches import Patch
@@ -16,9 +17,14 @@ def stretch(a, soft=3.0):
 
 
 def show_image(ax, img, vmax=120.0, soft=3.0):
-    ax.imshow(stretch(img, soft), origin="lower", cmap="gray_r",
-              vmin=stretch(-3 * soft / 3.0, soft), vmax=stretch(vmax, soft),
-              interpolation="nearest")
+    ax.imshow(
+        stretch(img, soft),
+        origin="lower",
+        cmap="gray_r",
+        vmin=stretch(-3 * soft / 3.0, soft),
+        vmax=stretch(vmax, soft),
+        interpolation="nearest",
+    )
 
 
 # Weight panel: 0 weighted, 1 zero weight, 2 zero weight on a rotated copy
@@ -41,15 +47,23 @@ def weight_classes(w, interpolated, zeroed=None):
 def show_weight(ax, w, interpolated=None, zeroed=None):
     if interpolated is None:
         interpolated = np.zeros(w.shape, bool)
-    ax.imshow(weight_classes(w, interpolated, zeroed), origin="lower",
-              cmap=WEIGHT_CMAP, vmin=-0.5, vmax=2.5, interpolation="nearest")
+    ax.imshow(
+        weight_classes(w, interpolated, zeroed),
+        origin="lower",
+        cmap=WEIGHT_CMAP,
+        vmin=-0.5,
+        vmax=2.5,
+        interpolation="nearest",
+    )
 
 
 WEIGHT_LEGEND = [
     Patch(color=PAPER, ec=INK2, lw=0.5, label="weighted"),
     Patch(color=DARK, label="zero weight"),
-    Patch(color=VIOLET, label="zero weight, light kept: rotated copy of an "
-          "interpolated pixel"),
+    Patch(
+        color=VIOLET,
+        label="zero weight, light kept: rotated copy of an interpolated pixel",
+    ),
 ]
 
 
@@ -64,13 +78,13 @@ def outline(ax, mask, color, lw=1.0):
             if not mask[r, c]:
                 continue
             if not pad[r, c + 1]:
-                segs.append(((c - .5, c + .5), (r - .5, r - .5)))
+                segs.append(((c - 0.5, c + 0.5), (r - 0.5, r - 0.5)))
             if not pad[r + 2, c + 1]:
-                segs.append(((c - .5, c + .5), (r + .5, r + .5)))
+                segs.append(((c - 0.5, c + 0.5), (r + 0.5, r + 0.5)))
             if not pad[r + 1, c]:
-                segs.append(((c - .5, c - .5), (r - .5, r + .5)))
+                segs.append(((c - 0.5, c - 0.5), (r - 0.5, r + 0.5)))
             if not pad[r + 1, c + 2]:
-                segs.append(((c + .5, c + .5), (r - .5, r + .5)))
+                segs.append(((c + 0.5, c + 0.5), (r - 0.5, r + 0.5)))
     for xs, ys in segs:
         ax.plot(xs, ys, color=color, lw=lw, solid_capstyle="butt")
 

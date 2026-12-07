@@ -138,18 +138,13 @@ def main(argv=None):
         run, products, chunks = resolve_config(args.config)
         if run.resolve() != args.run_dir.resolve():
             parser.error("--run-dir disagrees with the run config")
-        if (
-            args.products_dir
-            and args.products_dir.resolve() != products.resolve()
-        ):
+        if args.products_dir and args.products_dir.resolve() != products.resolve():
             parser.error("--products-dir disagrees with the run config")
         if args.n_chunks is not None and args.n_chunks != chunks:
             parser.error("--n-chunks disagrees with the run config")
         args.products_dir, args.n_chunks = products, chunks
     if args.products_dir is None or args.n_chunks is None or args.n_chunks < 1:
-        parser.error(
-            "provide --config, or both --products-dir and positive --n-chunks"
-        )
+        parser.error("provide --config, or both --products-dir and positive --n-chunks")
     run = args.run_dir.resolve()
     products = args.products_dir.resolve()
     if products == run or run in products.parents:
@@ -179,9 +174,7 @@ def main(argv=None):
                     totals[key] = totals.get(key, 0) + value
         except (OSError, ValueError, SystemExit) as exc:
             counts["refused"] += 1
-            print(
-                f"[backfill] {tile_dir.name}: REFUSED {exc}", file=sys.stderr
-            )
+            print(f"[backfill] {tile_dir.name}: REFUSED {exc}", file=sys.stderr)
     action = "DRY RUN" if args.dry_run else "DONE"
     print(
         f"[backfill] {action}: {counts['ready']} ready, "

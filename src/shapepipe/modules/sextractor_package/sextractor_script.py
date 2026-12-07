@@ -51,9 +51,7 @@ def cut_stamps(array, col, row, stamp_size, fill):
         yc0, yc1 = max(0, y0), min(ny, y0 + stamp_size)
         if xc0 >= xc1 or yc0 >= yc1:
             continue
-        stamps[i, yc0 - y0:yc1 - y0, xc0 - x0:xc1 - x0] = (
-            array[yc0:yc1, xc0:xc1]
-        )
+        stamps[i, yc0 - y0 : yc1 - y0, xc0 - x0 : xc1 - x0] = array[yc0:yc1, xc0:xc1]
     return stamps
 
 
@@ -180,20 +178,22 @@ def add_seg_vignet(cat_path, seg_path, w_log=None):
     row = vignet_centre(data["Y_IMAGE_DBL"])
     size = data["VIGNET"].shape[1]
     seg_vignets = cut_stamps(fits.getdata(seg_path), col, row, size, 0)
-    kept = [c for c in objects.columns.columns
-            if c.name not in DOUBLE_POSITIONS]
+    kept = [c for c in objects.columns.columns if c.name not in DOUBLE_POSITIONS]
     new = fits.BinTableHDU.from_columns(
         kept + [seg_vignet_column(seg_vignets)],
         header=objects.header,
         name="LDAC_OBJECTS",
     )
-    fits.HDUList(
-        [new if h is objects else h for h in hdus]
-    ).writeto(cat_path, overwrite=True)
+    fits.HDUList([new if h is objects else h for h in hdus]).writeto(
+        cat_path, overwrite=True
+    )
     if w_log:
         centre = size // 2
-        own = (np.mean(seg_vignets[:, centre, centre] == data["NUMBER"])
-               if len(col) else np.nan)
+        own = (
+            np.mean(seg_vignets[:, centre, centre] == data["NUMBER"])
+            if len(col)
+            else np.nan
+        )
         w_log.info(
             f"SEG_VIGNET cut from {seg_path} for {len(col)} objects;"
             + f" centre label = NUMBER for {own:.4f}"
@@ -225,9 +225,7 @@ def get_header_value(image_path, key):
     try:
         val = float(val)
     except Exception:
-        raise ValueError(
-            f"The key {key} does not return a float value. Got {val}"
-        )
+        raise ValueError(f"The key {key} does not return a float value. Got {val}")
 
     return val
 
@@ -279,16 +277,17 @@ def ccd_candidate_mask(w, ra, dec, ccd_size, margin_frac=0.5):
     ra_r, dec_r = np.radians(ra), np.radians(dec)
 
     def _sep(ra_a, dec_a):
-        return np.arccos(np.clip(
-            np.sin(dec0) * np.sin(dec_a)
-            + np.cos(dec0) * np.cos(dec_a) * np.cos(ra_a - ra0),
-            -1.0,
-            1.0,
-        ))
+        return np.arccos(
+            np.clip(
+                np.sin(dec0) * np.sin(dec_a)
+                + np.cos(dec0) * np.cos(dec_a) * np.cos(ra_a - ra0),
+                -1.0,
+                1.0,
+            )
+        )
 
     radius = max(
-        _sep(np.radians(c_ra[idx]), np.radians(c_dec[idx]))
-        for idx in range(4)
+        _sep(np.radians(c_ra[idx]), np.radians(c_dec[idx])) for idx in range(4)
     )
 
     return _sep(ra_r, dec_r) < radius * (1.0 + margin_frac)
@@ -417,24 +416,27 @@ def make_post_process(cat_path, f_wcs_path, pos_params, ccd_size, w_log=None):
             ind[np.where(near)[0][ind_near]] = True
             pos_tmp[ind] = idx_j
             n_epoch[ind] += 1
-        epochs.append(fits.BinTableHDU.from_columns(
-            [
-                column("NUMBER", obj_id),
-                column("EXP_NAME", np.full(len(obj_id), exp)),
-                column("CCD_N", pos_tmp),
-            ],
-            name=f"EPOCH_{idx}",
-        ))
+        epochs.append(
+            fits.BinTableHDU.from_columns(
+                [
+                    column("NUMBER", obj_id),
+                    column("EXP_NAME", np.full(len(obj_id), exp)),
+                    column("CCD_N", pos_tmp),
+                ],
+                name=f"EPOCH_{idx}",
+            )
+        )
 
     # One write of the whole catalogue: LDAC_OBJECTS with N_EPOCH appended
     # (laid out as FITSCatalogue.add_col lays it out), then the EPOCH HDUs.
     new = fits.BinTableHDU.from_columns(
         objects.data.columns + fits.ColDefs([column("N_EPOCH", n_epoch)]),
-        header=objects.header, name="LDAC_OBJECTS",
+        header=objects.header,
+        name="LDAC_OBJECTS",
     )
-    fits.HDUList(
-        [new if h is objects else h for h in hdus] + epochs
-    ).writeto(cat_path, overwrite=True)
+    fits.HDUList([new if h is objects else h for h in hdus] + epochs).writeto(
+        cat_path, overwrite=True
+    )
 
 
 class SExtractorCaller:
@@ -613,15 +615,11 @@ class SExtractorCaller:
             extra += 1
 
         if use_flag:
-            self._cmd_line_extra += (
-                " -FLAG_IMAGE " + f"{self._all_input_path[extra]}"
-            )
+            self._cmd_line_extra += " -FLAG_IMAGE " + f"{self._all_input_path[extra]}"
             extra += 1
 
         if use_psf:
-            self._cmd_line_extra += (
-                " -PSF_NAME " + f"{self._all_input_path[extra]}"
-            )
+            self._cmd_line_extra += " -PSF_NAME " + f"{self._all_input_path[extra]}"
             extra += 1
 
         # Check for separate files for detection and measurement
@@ -629,8 +627,7 @@ class SExtractorCaller:
         # First, consistency checks
         if use_detect_weight and not use_detect_img:
             raise ValueError(
-                "DETECTION_WEIGHT cannot be True "
-                + "if DETECTION_IMAGE is False"
+                "DETECTION_WEIGHT cannot be True " + "if DETECTION_IMAGE is False"
             )
         if use_detect_weight and not use_weight:
             raise ValueError(
@@ -640,9 +637,7 @@ class SExtractorCaller:
         # A separate detection image switches SExtractor to dual-image mode;
         # without one, the measurement image alone (single-image mode).
         if use_detect_img:
-            self._image_arg = (
-                f"{self._all_input_path[extra]},{self._meas_img_path}"
-            )
+            self._image_arg = f"{self._all_input_path[extra]},{self._meas_img_path}"
             extra += 1
         else:
             self._image_arg = self._meas_img_path
@@ -665,7 +660,7 @@ class SExtractorCaller:
         if extra != len(self._all_input_path):
             raise ValueError(
                 "Incoherence between input file number and keys "
-                + f"related to extra files: 1 regular + {extra-1} extra "
+                + f"related to extra files: 1 regular + {extra - 1} extra "
                 + "files not compatible with total file list "
                 + f"length of {len(self._all_input_path)}"
             )
@@ -704,9 +699,7 @@ class SExtractorCaller:
         """
         if use_bkg and not isinstance(bkg_key, type(None)):
             bkg_value = get_header_value(self._meas_img_path, bkg_key)
-            self._cmd_line_extra += (
-                f" -BACK_TYPE MANUAL -BACK_VALUE {bkg_value}"
-            )
+            self._cmd_line_extra += f" -BACK_TYPE MANUAL -BACK_VALUE {bkg_value}"
 
     def get_check_image(self, check_image):
         """Get Check Image.
@@ -739,8 +732,8 @@ class SExtractorCaller:
             self.check_paths = dict(zip(check_type, check_name))
 
         self._cmd_line_extra += (
-            f' -CHECKIMAGE_TYPE {",".join(check_type)} '
-            + f'-CHECKIMAGE_NAME {",".join(check_name)}'
+            f" -CHECKIMAGE_TYPE {','.join(check_type)} "
+            + f"-CHECKIMAGE_NAME {','.join(check_name)}"
         )
 
     def make_command_line(self, exec_path):

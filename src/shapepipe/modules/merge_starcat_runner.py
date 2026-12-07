@@ -61,7 +61,9 @@ def merge_starcat_runner(
         MSC = merge_starcat.MergeStarCatSetools
 
     # Create instance of merge class
-    merge_inst = MSC(input_file_list, output_dir, w_log, hdu_table=hdu, input_cat_type=input_cat_type)
+    merge_inst = MSC(
+        input_file_list, output_dir, w_log, hdu_table=hdu, input_cat_type=input_cat_type
+    )
 
     # Run processing
     merge_inst.process()

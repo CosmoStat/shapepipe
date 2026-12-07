@@ -148,7 +148,11 @@ def fit_metacal(gal, psf_im, bkg_rms, seed):
     if bkg_rms is not None:
         stamp.bkg_rms = [bkg_rms]
     res, _, _ = do_ngmix_metacal(
-        stamp, get_prior(PIX_SCALE, rng), GAL_FLUX, rng, centroid_source="hsm",
+        stamp,
+        get_prior(PIX_SCALE, rng),
+        GAL_FLUX,
+        rng,
+        centroid_source="hsm",
     )
     return res["noshear"]
 
@@ -236,9 +240,7 @@ def paired_scatter_ratio(ens_a, ens_b):
     between numerator and denominator.
     """
     both = ens_a["ok"] & ens_b["ok"]
-    return (
-        ens_a["resid"][both].std(ddof=1) / ens_b["resid"][both].std(ddof=1)
-    )
+    return ens_a["resid"][both].std(ddof=1) / ens_b["resid"][both].std(ddof=1)
 
 
 def test_direct_flat_ivar_unbiased(direct_flat_ivar):
@@ -357,17 +359,29 @@ def _psf_orig_via_metacal(psf_noise, psf_shear=PSF_SHEAR, seed=7):
         rng = np.random.RandomState(seed)
         prior = get_prior(PIX_SCALE, rng)
         gals, psfs, _, weights, flags, jacobs = make_data(
-            rng=np.random.RandomState(123), shear=(0.0, 0.0), noise=1e-5,
-            n_epochs=2, img_size=51, psf_shear=psf_shear,
+            rng=np.random.RandomState(123),
+            shear=(0.0, 0.0),
+            noise=1e-5,
+            n_epochs=2,
+            img_size=51,
+            psf_shear=psf_shear,
         )
         hsm = galsim.hsm.FindAdaptiveMom(galsim.Image(psfs[0], scale=PIX_SCALE))
         g_truth = np.array([hsm.observed_shape.g1, hsm.observed_shape.g2])
         stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
         (stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs) = (
-            gals, psfs, weights, flags, jacobs,
+            gals,
+            psfs,
+            weights,
+            flags,
+            jacobs,
         )
         resdict, _psf_reconv, psf_orig = do_ngmix_metacal(
-            stamp, prior, 1.0, rng, centroid_source="hsm",
+            stamp,
+            prior,
+            1.0,
+            rng,
+            centroid_source="hsm",
         )
         return g_truth, psf_orig, resdict
     finally:
@@ -383,14 +397,23 @@ def test_make_ngmix_observation_psf_obs_is_weighted():
     from shapepipe.testing.simulate import make_data
 
     gals, psfs, _, weights, flags, jacobs = make_data(
-        rng=np.random.RandomState(123), shear=(0.0, 0.0), noise=1e-5,
-        n_epochs=1, img_size=51, psf_shear=PSF_SHEAR,
+        rng=np.random.RandomState(123),
+        shear=(0.0, 0.0),
+        noise=1e-5,
+        n_epochs=1,
+        img_size=51,
+        psf_shear=PSF_SHEAR,
     )
     obs = make_ngmix_observation(
-        gals[0], weights[0], flags[0], psfs[0], jacobs[0],
-        np.random.RandomState(0), centroid_source="hsm",
+        gals[0],
+        weights[0],
+        flags[0],
+        psfs[0],
+        jacobs[0],
+        np.random.RandomState(0),
+        centroid_source="hsm",
     )
-    npt.assert_allclose(obs.psf.weight, 1.0 / PSF_NOISE ** 2)
+    npt.assert_allclose(obs.psf.weight, 1.0 / PSF_NOISE**2)
     assert (obs.psf.weight > 1.0).all(), "PSF obs fell back to unit weight"
 
 
@@ -428,6 +451,9 @@ def test_psf_weight_leaves_metacal_shear_invariant():
     _, _, res_u = _psf_orig_via_metacal(1.0)
     for mtype in ("noshear", "1p", "1m", "2p", "2m"):
         npt.assert_allclose(
-            res_w[mtype]["g"], res_u[mtype]["g"], rtol=0, atol=1e-6,
+            res_w[mtype]["g"],
+            res_u[mtype]["g"],
+            rtol=0,
+            atol=1e-6,
             err_msg=f"PSF-obs weight moved the metacal {mtype} shear",
         )

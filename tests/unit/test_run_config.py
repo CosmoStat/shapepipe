@@ -22,7 +22,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_YAML = REPO_ROOT / "workflow" / "config.yaml"
 
 _spec = importlib.util.spec_from_file_location(
-    "_run_config", REPO_ROOT / "workflow" / "scripts" / "run_config.py")
+    "_run_config", REPO_ROOT / "workflow" / "scripts" / "run_config.py"
+)
 run_config = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(run_config)
 
@@ -38,13 +39,10 @@ BASE = {
             "base_dir": "/base",
             "data": {
                 "tile_list": "$base_dir/$run/tiles.txt",
-                "inputs": {"tiles": "$base_dir/tiles",
-                           "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "/scratch/$run",
-                            "index_db": "/idx/$run.sqlite"},
+                "inputs": {"tiles": "$base_dir/tiles", "exposures": "$base_dir/exp"},
+                "outputs": {"run_dir": "/scratch/$run", "index_db": "/idx/$run.sqlite"},
             },
-            "image_sims": {"psf_model": "mccd",
-                           "inputs": {"tiles": "/sims/$run"}},
+            "image_sims": {"psf_model": "mccd", "inputs": {"tiles": "/sims/$run"}},
         },
     },
 }
@@ -72,18 +70,26 @@ def test_machine_entry_beats_input_type_table(tmp_path, monkeypatch):
 
 
 def test_run_config_beats_both_tables(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch, {
-        "input_type": "image_sims", "psf_model": "psfex",
-        "tile_detection": "unions_catalogue"})
+    config = _resolve(
+        tmp_path,
+        monkeypatch,
+        {
+            "input_type": "image_sims",
+            "psf_model": "psfex",
+            "tile_detection": "unions_catalogue",
+        },
+    )
     assert config["psf_model"] == "psfex"
     assert config["tile_detection"] == "unions_catalogue"
 
 
 def test_dicts_merge_per_subkey_and_expand(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch, {
-        "run": "r2", "inputs": {"exposures": "$base_dir/own_exp"}})
-    assert config["inputs"] == {"tiles": "/base/tiles",
-                                "exposures": "/base/own_exp"}
+    config = _resolve(
+        tmp_path,
+        monkeypatch,
+        {"run": "r2", "inputs": {"exposures": "$base_dir/own_exp"}},
+    )
+    assert config["inputs"] == {"tiles": "/base/tiles", "exposures": "/base/own_exp"}
     assert config["tile_list"] == "/base/r2/tiles.txt"
     assert run_config.unresolved(config) == []
 
@@ -95,8 +101,7 @@ def test_input_type_table_values_expand(tmp_path, monkeypatch):
 
 
 def test_unexpanded_variable_is_unresolved(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch,
-                      {"outputs": {"run_dir": "$nowhere/x"}})
+    config = _resolve(tmp_path, monkeypatch, {"outputs": {"run_dir": "$nowhere/x"}})
     assert run_config.unresolved(config) == ["outputs.run_dir"]
 
 
@@ -140,8 +145,7 @@ def test_shipped_config_leaves_run_to_the_run_config(tmp_path, monkeypatch):
 
     no_run = tmp_path / "no_run.yaml"
     no_run.write_text(yaml.safe_dump(LITERAL))
-    assert "run" in run_config.unresolved(
-        run_config.load(CONFIG_YAML, no_run))
+    assert "run" in run_config.unresolved(run_config.load(CONFIG_YAML, no_run))
 
     with_run = tmp_path / "with_run.yaml"
     with_run.write_text(yaml.safe_dump({"run": "smk-test"}))
@@ -151,14 +155,28 @@ def test_shipped_config_leaves_run_to_the_run_config(tmp_path, monkeypatch):
 
 
 def _machine_config(base_dir, **over):
-    return {"run": "smk-g6", "machine": "m", "input_type": "data",
-            "machines": {"m": {"base_dir": base_dir, "data": {
-                "tile_list": "$base_dir/tiles.txt",
-                "inputs": {"tiles": "$base_dir/tiles",
-                           "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "$base_dir/run",
-                            "index_db": "$base_dir/index.sqlite"}}}},
-            **over}
+    return {
+        "run": "smk-g6",
+        "machine": "m",
+        "input_type": "data",
+        "machines": {
+            "m": {
+                "base_dir": base_dir,
+                "data": {
+                    "tile_list": "$base_dir/tiles.txt",
+                    "inputs": {
+                        "tiles": "$base_dir/tiles",
+                        "exposures": "$base_dir/exp",
+                    },
+                    "outputs": {
+                        "run_dir": "$base_dir/run",
+                        "index_db": "$base_dir/index.sqlite",
+                    },
+                },
+            }
+        },
+        **over,
+    }
 
 
 def test_base_dir_holding_run_expands_fully():
@@ -169,9 +187,15 @@ def test_base_dir_holding_run_expands_fully():
 
 def test_run_config_shorthands_nest_and_run_is_written_back():
     """Top-level scalars are variables, ${name} delimits, nesting resolves."""
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", shear="1p2z", grid="grid_2", run="${shear}_${grid}",
-        outputs={"run_dir": "/o/$run/scratch"}))
+    cfg = run_config.apply_defaults(
+        _machine_config(
+            "/b",
+            shear="1p2z",
+            grid="grid_2",
+            run="${shear}_${grid}",
+            outputs={"run_dir": "/o/$run/scratch"},
+        )
+    )
     assert cfg["run"] == "1p2z_grid_2"
     assert cfg["outputs"]["run_dir"] == "/o/1p2z_grid_2/scratch"
     assert run_config.unresolved(cfg) == []
@@ -183,8 +207,16 @@ def test_run_holding_an_unknown_variable_is_reported():
 
 
 def test_optional_path_with_an_unknown_variable_is_reported():
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", outputs={"products_dir": "/p/$nope/products"},
-        inputs={"masks": "/m/$nope"}, container="/c/$nope.sif"))
+    cfg = run_config.apply_defaults(
+        _machine_config(
+            "/b",
+            outputs={"products_dir": "/p/$nope/products"},
+            inputs={"masks": "/m/$nope"},
+            container="/c/$nope.sif",
+        )
+    )
     assert set(run_config.unresolved(cfg)) == {
-        "outputs.products_dir", "inputs.masks", "container"}
+        "outputs.products_dir",
+        "inputs.masks",
+        "container",
+    }

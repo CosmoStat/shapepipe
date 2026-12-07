@@ -12,10 +12,22 @@ from snakemake.exceptions import WorkflowError
 from tests.workflow.harness import Campaign
 
 BASE_RULES = {
-    "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
-    "exp_get_images", "exp_split", "exp_psf", "clean_exposure",
-    "tile_exp_forest", "tile_merge_headers", "tile_detect", "tile_vignets",
-    "tile_ngmix", "tile_merge_cats", "tile_make_cat", "clean_tile",
+    "all",
+    "tile_get_images",
+    "tile_uncompress",
+    "tile_find_exposures",
+    "exp_get_images",
+    "exp_split",
+    "exp_psf",
+    "clean_exposure",
+    "tile_exp_forest",
+    "tile_merge_headers",
+    "tile_detect",
+    "tile_vignets",
+    "tile_ngmix",
+    "tile_merge_cats",
+    "tile_make_cat",
+    "clean_tile",
     "final_cat_merge",
 }
 TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
@@ -43,8 +55,16 @@ def test_tile_detect_joins_the_catalogue_iff_unions(campaign, dag):
         inputs = {str(f) for f in job.input}
         fetch = str(campaign.tile_manifest(tile, "tile_get_catalogue"))
         if campaign.tile_detection == "unions_catalogue":
-            gic = (campaign.run_dir / "tiles" / tile[:2] / tile / "output"
-                   / "run_sp_tile_Gic" / "get_images_runner" / "output")
+            gic = (
+                campaign.run_dir
+                / "tiles"
+                / tile[:2]
+                / tile
+                / "output"
+                / "run_sp_tile_Gic"
+                / "get_images_runner"
+                / "output"
+            )
             cat = gic / f"CFIS_cat-{tile.replace('.', '-')}.cat"
             assert fetch in inputs
             assert f"export SP_MATCH_CATALOGUE='{cat}'" in job.params.pre
@@ -61,14 +81,20 @@ def test_clean_exposure_waits_on_persist_iff_psf(campaign, dag):
         exp = job.wildcards.exp
         expected = [
             campaign.tile_manifest(tile, "tile_vignets")
-            for tile, exposures in campaign.ready.items() if exp in exposures
+            for tile, exposures in campaign.ready.items()
+            if exp in exposures
         ]
         if campaign.psf_model != "fake":
             expected.append(campaign.persist_manifest(exp))
-            expected.append(campaign.persist_manifest(exp).parent.parent
-                            / "maps" / f"maps-{exp}.hsp")
+            expected.append(
+                campaign.persist_manifest(exp).parent.parent
+                / "maps"
+                / f"maps-{exp}.hsp"
+            )
         assert Counter(map(str, job.input)) == Counter(map(str, expected)), (
-            "clean-exposure-waits-on-persist-iff-psf", exp, list(job.input)
+            "clean-exposure-waits-on-persist-iff-psf",
+            exp,
+            list(job.input),
         )
 
 
@@ -84,12 +110,8 @@ def test_final_cat_merge_reads_every_ready_tile(campaign, dag):
 def test_products_use_products_dir_and_run_name(campaign, dag):
     """Neither scratch nor a directory basename can name durable products."""
     expected = {
-        "tile_make_cat": {
-            campaign.final_cat(tile) for tile in campaign.ready
-        },
-        "final_cat_merge": {
-            campaign.products_dir / f"final_cat_{campaign.name}.hdf5"
-        },
+        "tile_make_cat": {campaign.final_cat(tile) for tile in campaign.ready},
+        "final_cat_merge": {campaign.products_dir / f"final_cat_{campaign.name}.hdf5"},
         "star_cat_merge": set(),
         "exp_persist": set(),
     }
@@ -101,22 +123,24 @@ def test_products_use_products_dir_and_run_name(campaign, dag):
             campaign.persist_manifest(exp) for exp in campaign.exposures
         }
     output_names = {
-        "tile_make_cat": "final_cat", "final_cat_merge": "merged",
-        "star_cat_merge": "star_cat", "exp_persist": "manifest",
+        "tile_make_cat": "final_cat",
+        "final_cat_merge": "merged",
+        "star_cat_merge": "star_cat",
+        "exp_persist": "manifest",
     }
     for rule, paths in expected.items():
         actual = {
-            Path(getattr(job.output, output_names[rule]))
-            for job in dag.jobs_for(rule)
+            Path(getattr(job.output, output_names[rule])) for job in dag.jobs_for(rule)
         }
         assert actual == paths, (rule, actual, paths)
-        assert all(
-            path.is_relative_to(campaign.products_dir) for path in actual
-        )
+        assert all(path.is_relative_to(campaign.products_dir) for path in actual)
     for job in dag.jobs_for("exp_persist"):
         assert Path(job.params.dest) == (
-            campaign.products_dir / "exp" / job.wildcards.exp[:2]
-            / job.wildcards.exp / "psf"
+            campaign.products_dir
+            / "exp"
+            / job.wildcards.exp[:2]
+            / job.wildcards.exp
+            / "psf"
         )
     for rule in ("final_cat_merge", "star_cat_merge"):
         for job in dag.jobs_for(rule):
@@ -133,8 +157,10 @@ def test_exposure_maps_are_campaign_targets(campaign, dag):
         assert not jobs
         return
     assert len(jobs) == 1
-    expected = {campaign.products_dir / f"{name}_{campaign.name}.hsp"
-                for name in ("npoint", "ntaken", "nexp", "nflagged")}
+    expected = {
+        campaign.products_dir / f"{name}_{campaign.name}.hsp"
+        for name in ("npoint", "ntaken", "nexp", "nflagged")
+    }
     assert set(map(Path, jobs[0].output)) == expected
     assert expected <= set(map(Path, dag.namespace["exposure_maps_targets"]()))
     for name in ("npoint", "ntaken", "nexp", "nflagged"):
@@ -145,7 +171,8 @@ def test_exposure_maps_are_campaign_targets(campaign, dag):
 @pytest.mark.parametrize("tombstone", [False, True])
 @pytest.mark.parametrize("map_manifest", [False, True])
 def test_resume_missing_fragment_after_reclamation(
-        tmp_path, resolve_dag, tombstone, map_manifest, stale_psf_manifest):
+    tmp_path, resolve_dag, tombstone, map_manifest, stale_psf_manifest
+):
     """A completed catalogue and persist record cannot hide a missing map."""
     campaign = Campaign(tmp_path / "resume", "data", "psfex")
     raw = campaign.root / "inputs" / campaign.name / "exposures"
@@ -153,18 +180,18 @@ def test_resume_missing_fragment_after_reclamation(
     for exp in campaign.exposures:
         persist = campaign.persist_manifest(exp)
         persist.parent.mkdir(parents=True)
-        persist.write_text('{}')
+        persist.write_text("{}")
         if map_manifest:
-            campaign.persist_manifest(exp, "exp_maps").write_text('{}')
+            campaign.persist_manifest(exp, "exp_maps").write_text("{}")
         store = campaign.run_dir / "exp" / exp[:2] / exp
         store.mkdir(parents=True)
         (store / "output").symlink_to(tmp_path / "reclaimed-node-local")
         if stale_psf_manifest:
             manifests = store / "manifests"
             manifests.mkdir()
-            (manifests / "exp_psf.json").write_text('{}')
+            (manifests / "exp_psf.json").write_text("{}")
         if tombstone:
-            (store / "cleaned.json").write_text('{}')
+            (store / "cleaned.json").write_text("{}")
         for suffix in (".fits.fz", ".flag.fits.fz"):
             (raw / f"{exp}p{suffix}").touch()
     for tile in campaign.ready:
@@ -174,8 +201,9 @@ def test_resume_missing_fragment_after_reclamation(
         campaign._manifest(tile, "tile_vignets")
     # Raw files being available must not opt a reclaimed campaign into
     # automatic rasterization. Recovery is an explicit operator action.
-    with pytest.raises((WorkflowError, ValueError),
-                       match="missing reclaimed fragment") as error:
+    with pytest.raises(
+        (WorkflowError, ValueError), match="missing reclaimed fragment"
+    ) as error:
         with resolve_dag(campaign):
             pass
     message = str(error.value)
@@ -187,19 +215,20 @@ def test_resume_missing_fragment_after_reclamation(
 def test_tile_store_is_unique_per_campaign(campaign, tmp_path, resolve_dag):
     """Concurrent campaigns over the same tiles get distinct node-local stores;
     within a campaign, every tile_shape member of a tile names the same one."""
-    other = Campaign(tmp_path / "another-campaign", campaign.input_type,
-                     campaign.psf_model)
+    other = Campaign(
+        tmp_path / "another-campaign", campaign.input_type, campaign.psf_model
+    )
     stores = []
     for each in (campaign, other):
         by_tile = {}
         with resolve_dag(each) as dag:
             for rule in TILE_SHAPE_STORE_RULES:
                 for job in dag.jobs_for(rule):
-                    match = re.search(r'^export SP_LOCAL="([^"]+)"$',
-                                      job.params.pre, re.MULTILINE)
+                    match = re.search(
+                        r'^export SP_LOCAL="([^"]+)"$', job.params.pre, re.MULTILINE
+                    )
                     assert match, (rule, job.wildcards_dict)
-                    by_tile.setdefault(job.wildcards.tile, set()).add(
-                        match.group(1))
+                    by_tile.setdefault(job.wildcards.tile, set()).add(match.group(1))
         assert by_tile.keys() == set(each.ready)
         assert all(len(paths) == 1 for paths in by_tile.values()), by_tile
         stores.append({tile: paths.pop() for tile, paths in by_tile.items()})
@@ -211,21 +240,31 @@ def test_module_logs_outlive_their_run_dirs(campaign, dag):
     """tile_vignets (node-local) and every ngmix chunk (temp()) copy their
     module logs into the tile's logs/modules/ on the shared root, after
     shapepipe_run and before the rule exits, whatever its rc."""
-    sources = {"tile_vignets": lambda job: '"$NGMIX_VIGNET_DIR"',
-               "tile_ngmix": lambda job: f'"{job.output.chunkdir}"'}
+    sources = {
+        "tile_vignets": lambda job: '"$NGMIX_VIGNET_DIR"',
+        "tile_ngmix": lambda job: f'"{job.output.chunkdir}"',
+    }
     for rule, source in sources.items():
         for job in dag.jobs_for(rule):
-            name = ("run_sp_tile_PiViVi" if rule == "tile_vignets" else
-                    f"run_sp_tile_ngmix_Ng{job.wildcards.chunk}u")
+            name = (
+                "run_sp_tile_PiViVi"
+                if rule == "tile_vignets"
+                else f"run_sp_tile_ngmix_Ng{job.wildcards.chunk}u"
+            )
             lines = job.shellcmd.splitlines()
-            keep = [i for i, line in enumerate(lines)
-                    if f'"$SP_RUN/logs/modules/{name}"' in line]
+            keep = [
+                i
+                for i, line in enumerate(lines)
+                if f'"$SP_RUN/logs/modules/{name}"' in line
+            ]
             assert len(keep) == 1, (rule, job.wildcards_dict)
             line = lines[keep[0]]
             assert f"cd {source(job)}" in line
             assert '-path "*/logs/*"' in line and line.rstrip().endswith(">&2")
             run = next(
-                i for i, cmd_line in enumerate(lines) if cmd_line.startswith("shapepipe_run ")
+                i
+                for i, cmd_line in enumerate(lines)
+                if cmd_line.startswith("shapepipe_run ")
             )
             assert run < keep[0] < len(lines) - 1
             assert lines[-1] == "exit $rc"
@@ -234,10 +273,13 @@ def test_module_logs_outlive_their_run_dirs(campaign, dag):
 def test_missing_run_fails_during_parse(campaign, resolve_dag):
     """Explicit paths cannot bypass the required campaign name diagnostic."""
     campaign.omit_run()
-    with pytest.raises(WorkflowError, match=(
-        r"for machine='candide', input_type="
-        r".*: run\. Set them in your run config \(SP_RUN_CONFIG\)\."
-    )):
+    with pytest.raises(
+        WorkflowError,
+        match=(
+            r"for machine='candide', input_type="
+            r".*: run\. Set them in your run config \(SP_RUN_CONFIG\)\."
+        ),
+    ):
         with resolve_dag(campaign):
             pytest.fail("a campaign without run: must fail at parse time")
 
@@ -260,8 +302,10 @@ SEG_EXPORTS = {"tile_detect": {"SP_SEG_VIGNET": "True"}}
 BLEND_EXPORTS = {"tile_ngmix": {"SP_BLEND_HANDLING": "uberseg"}}
 # The option each stage's committed ini reads the export through, and the
 # value it must resolve to with and without it.
-BLEND_OPTIONS = {"tile_detect": ("SEG_VIGNET", "False", "True"),
-                 "tile_ngmix": ("BLEND_HANDLING", "noisefill", "uberseg")}
+BLEND_OPTIONS = {
+    "tile_detect": ("SEG_VIGNET", "False", "True"),
+    "tile_ngmix": ("BLEND_HANDLING", "noisefill", "uberseg"),
+}
 
 
 def _jobs(dag, campaign):
@@ -273,13 +317,19 @@ def _jobs(dag, campaign):
     def normalize(value):
         if not isinstance(value, str):
             return value
-        return (value.replace(run_hash, "<RUN_DIR_SHA1>")
-                .replace(str(campaign.root), "<ROOT>"))
+        return value.replace(run_hash, "<RUN_DIR_SHA1>").replace(
+            str(campaign.root), "<ROOT>"
+        )
 
     return {
         (job.rule.name, tuple(sorted(job.wildcards_dict.items()))): tuple(
-            normalize(v) for v in (getattr(job.params, "pre", None),
-                                   job.shellcmd, job.resources.get("mem_mb")))
+            normalize(v)
+            for v in (
+                getattr(job.params, "pre", None),
+                job.shellcmd,
+                job.resources.get("mem_mb"),
+            )
+        )
         for job in dag.jobs
     }
 
@@ -309,7 +359,8 @@ def _committed_value(shell, config_dir, option, env, monkeypatch):
 
 @pytest.mark.parametrize("detection", ["sextractor", "unions_catalogue"])
 def test_blend_handling_reaches_ngmix_only_under_uberseg(
-        tmp_path, resolve_dag, monkeypatch, detection):
+    tmp_path, resolve_dag, monkeypatch, detection
+):
     """A campaign without the knob plans exactly the uberseg campaign. Both
     handlings export SP_SEG_VIGNET to tile_detect, which turns its ini's
     SEG_VIGNET on, and carry the seg stamps' memory in tile_detect and
@@ -339,8 +390,7 @@ def test_blend_handling_reaches_ngmix_only_under_uberseg(
         def without_exports(text):
             if text is None:
                 return None
-            return "\n".join(line for line in text.split("\n")
-                             if line not in lines)
+            return "\n".join(line for line in text.split("\n") if line not in lines)
 
         # The rendered shell carries the prologue, so it moves with it and
         # nowhere else.
@@ -352,21 +402,26 @@ def test_blend_handling_reaches_ngmix_only_under_uberseg(
         assert without_exports(pre) == nf_pre, key
         if exports:
             option, default, value = BLEND_OPTIONS[rule]
-            assert _committed_value(shell, config_dir, option, {},
-                                    monkeypatch) == default
-            assert _committed_value(shell, config_dir, option, exports,
-                                    monkeypatch) == value
+            assert (
+                _committed_value(shell, config_dir, option, {}, monkeypatch) == default
+            )
+            assert (
+                _committed_value(shell, config_dir, option, exports, monkeypatch)
+                == value
+            )
         assert mem == nf_mem, key
         if rule in SEG_MEM_MB:
             assert mem == SEG_MEM_MB[rule], key
         seg_exports = SEG_EXPORTS.get(rule, {})
         if seg_exports:
-            assert {f"export {name}='{value}'"
-                    for name, value in seg_exports.items()} <= set(
-                        nf_pre.split("\n")), key
+            assert {
+                f"export {name}='{value}'" for name, value in seg_exports.items()
+            } <= set(nf_pre.split("\n")), key
             option, default, value = BLEND_OPTIONS[rule]
-            assert _committed_value(shell, config_dir, option, seg_exports,
-                                    monkeypatch) == value
+            assert (
+                _committed_value(shell, config_dir, option, seg_exports, monkeypatch)
+                == value
+            )
 
 
 def test_unknown_blend_handling_fails_during_parse(tmp_path, resolve_dag):
@@ -381,13 +436,11 @@ def test_unknown_blend_handling_fails_during_parse(tmp_path, resolve_dag):
 INHERITED_BLEND_ENV = {
     f"{prefix}{name}": value
     for prefix in ("", "APPTAINERENV_", "SINGULARITYENV_")
-    for name, value in (("SP_SEG_VIGNET", "True"),
-                        ("SP_BLEND_HANDLING", "uberseg"))
+    for name, value in (("SP_SEG_VIGNET", "True"), ("SP_BLEND_HANDLING", "uberseg"))
 }
 
 
-def test_noisefill_ignores_blend_variables_in_the_launch_shell(
-        tmp_path, resolve_dag):
+def test_noisefill_ignores_blend_variables_in_the_launch_shell(tmp_path, resolve_dag):
     """A noisefill campaign launched from a shell that still exports the
     uberseg variables plans exactly the campaign launched from a clean one,
     and the parse leaves none of them in the environment jobs inherit (the

@@ -55,8 +55,9 @@ import build_index
 import hdf5_reconcile
 
 # <repo>/scripts/python/create_final_cat.py, from <repo>/workflow/scripts/this.
-CFC_PATH = (Path(__file__).resolve().parents[2]
-            / "scripts" / "python" / "create_final_cat.py")
+CFC_PATH = (
+    Path(__file__).resolve().parents[2] / "scripts" / "python" / "create_final_cat.py"
+)
 
 
 def spval_group(campaign: str) -> str:
@@ -73,8 +74,10 @@ def spval_group(campaign: str) -> str:
 def load_create_final_cat():
     """The hdf5 layout's definition, loaded by path (see the module docstring)."""
     if not CFC_PATH.exists():
-        sys.exit(f"merge_final_cat: {CFC_PATH} is not there — the launch code "
-                 f"snapshot must carry scripts/python/ (see bin/sp).")
+        sys.exit(
+            f"merge_final_cat: {CFC_PATH} is not there — the launch code "
+            f"snapshot must carry scripts/python/ (see bin/sp)."
+        )
     spec = importlib.util.spec_from_file_location("create_final_cat", CFC_PATH)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
@@ -89,36 +92,59 @@ def catalogues(products_dir: Path, tile_list: Path, index_db: Path) -> list:
     """
     out, missing = [], []
     for tile in sorted(build_index.campaign_tiles(tile_list, index_db)):
-        path = (products_dir / "tiles" / tile[:2] / tile
-                / f"final_cat-{tile}.hdf5")
+        path = products_dir / "tiles" / tile[:2] / tile / f"final_cat-{tile}.hdf5"
         if path.exists():
             out.append((tile, path))
         else:
             missing.append(tile)
     if missing:
-        sys.exit(f"merge_final_cat: {len(missing)} campaign tile(s) have no "
-                 f"final catalogue: {' '.join(missing[:5])}"
-                 f"{' ...' if len(missing) > 5 else ''}")
+        sys.exit(
+            f"merge_final_cat: {len(missing)} campaign tile(s) have no "
+            f"final catalogue: {' '.join(missing[:5])}"
+            f"{' ...' if len(missing) > 5 else ''}"
+        )
     return out
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--products-dir", required=True, type=Path,
-                   help="the persistent root; per-tile catalogues are found "
-                        "beneath it")
-    p.add_argument("--tile-list", required=True, type=Path,
-                   help="the campaign's tile list (config tile_list)")
-    p.add_argument("--index-db", required=True, type=Path,
-                   help="the campaign's run index (config outputs.index_db)")
+    p.add_argument(
+        "--products-dir",
+        required=True,
+        type=Path,
+        help="the persistent root; per-tile catalogues are found beneath it",
+    )
+    p.add_argument(
+        "--tile-list",
+        required=True,
+        type=Path,
+        help="the campaign's tile list (config tile_list)",
+    )
+    p.add_argument(
+        "--index-db",
+        required=True,
+        type=Path,
+        help="the campaign's run index (config outputs.index_db)",
+    )
     p.add_argument("--output", required=True, type=Path)
-    p.add_argument("--campaign", required=True,
-                   help="names the campaign's group in the output file")
-    p.add_argument("--param-file", required=True, type=Path,
-                   help="the input type's final_cat.param — the column list")
-    p.add_argument("--snapshot-json", type=Path, default=None,
-                   help="sp run's code snapshot (bin/sp's "
-                        "$STATE_DIR/code/snapshot.json); absent outside sp run")
+    p.add_argument(
+        "--campaign",
+        required=True,
+        help="names the campaign's group in the output file",
+    )
+    p.add_argument(
+        "--param-file",
+        required=True,
+        type=Path,
+        help="the input type's final_cat.param — the column list",
+    )
+    p.add_argument(
+        "--snapshot-json",
+        type=Path,
+        default=None,
+        help="sp run's code snapshot (bin/sp's "
+        "$STATE_DIR/code/snapshot.json); absent outside sp run",
+    )
     args = p.parse_args()
 
     cfc = load_create_final_cat()
@@ -133,8 +159,10 @@ def main() -> None:
     if not tiles:
         # An empty hdf5 would satisfy every downstream existence check and
         # produce an empty shear catalogue.
-        sys.exit(f"merge_final_cat: no tile in {args.tile_list} is indexed in "
-                 f"{args.index_db}, so there is nothing to merge")
+        sys.exit(
+            f"merge_final_cat: no tile in {args.tile_list} is indexed in "
+            f"{args.index_db}, so there is nothing to merge"
+        )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     group_path = spval_group(args.campaign)
@@ -147,15 +175,23 @@ def main() -> None:
 
     todo = hdf5_reconcile.plan(args.output, group_path, tiles, digest)
     if todo.empty():
-        print(f"[merge_final_cat] unchanged: {args.output} "
-              f"({len(tiles)} tile(s))")
+        print(f"[merge_final_cat] unchanged: {args.output} ({len(tiles)} tile(s))")
         return
-    hdf5_reconcile.apply(args.output, group_path, todo, tiles, read_tile,
-                         digest, "n_tiles",
-                         hdf5_reconcile.code_provenance(args.snapshot_json))
-    print(f"[merge_final_cat] {todo.describe()} -> {args.output} "
-          f"({len(tiles)} tile(s), {len(param_list)} column(s), "
-          f"group {group_path})")
+    hdf5_reconcile.apply(
+        args.output,
+        group_path,
+        todo,
+        tiles,
+        read_tile,
+        digest,
+        "n_tiles",
+        hdf5_reconcile.code_provenance(args.snapshot_json),
+    )
+    print(
+        f"[merge_final_cat] {todo.describe()} -> {args.output} "
+        f"({len(tiles)} tile(s), {len(param_list)} column(s), "
+        f"group {group_path})"
+    )
 
 
 if __name__ == "__main__":

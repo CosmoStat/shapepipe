@@ -30,18 +30,28 @@ def test_wcs_staging_survives_shared_container_pid(psfex_dag, tmp_path):
         "#!/bin/bash\nset -euo pipefail\n"
         '/bin/cp "$@"\n'
         'touch "$BARRIER/$BASHPID"\n'
-        'for i in $(seq 1 500); do\n'
+        "for i in $(seq 1 500); do\n"
         '  [ "$(find "$BARRIER" -type f | wc -l)" -ge 2 ] && exit 0\n'
-        '  sleep 0.01\n'
-        'done\nexit 1\n'
+        "  sleep 0.01\n"
+        "done\nexit 1\n"
     )
     cp.chmod(0o755)
-    env = dict(os.environ, SP_RUN=str(run), BARRIER=str(barrier),
-               PATH=f"{tools}:{os.environ['PATH']}")
-    children = [subprocess.Popen(
-        ["bash", "-euc", prologue], env=env, stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE, text=True,
-    ) for _ in range(2)]
+    env = dict(
+        os.environ,
+        SP_RUN=str(run),
+        BARRIER=str(barrier),
+        PATH=f"{tools}:{os.environ['PATH']}",
+    )
+    children = [
+        subprocess.Popen(
+            ["bash", "-euc", prologue],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(2)
+    ]
     outputs = [child.communicate(timeout=30) for child in children]
     assert [child.returncode for child in children] == [0, 0], outputs
     staged = list(store.glob("*/wcs/log_exp_headers-*.sqlite"))

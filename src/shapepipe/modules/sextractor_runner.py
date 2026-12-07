@@ -8,7 +8,6 @@ Module runner for ``sextractor``.
 
 import contextlib
 import os
-import re
 import shutil
 import tempfile
 
@@ -171,9 +170,7 @@ def sextractor_runner(
                 ss_inst.path_output_file,
                 match_path,
                 radius=config.getfloat(module_config_sec, "MATCH_RADIUS"),
-                min_fraction=config.getfloat(
-                    module_config_sec, "MATCH_MIN_FRACTION"
-                ),
+                min_fraction=config.getfloat(module_config_sec, "MATCH_MIN_FRACTION"),
                 tolerated_unpaired=config.getint(
                     module_config_sec, "MATCH_TOLERATED_UNPAIRED"
                 ),
@@ -193,8 +190,7 @@ def sextractor_runner(
             )
 
         if work_dir != run_dirs["output"]:
-            for path in [*ss_inst.check_paths.values(),
-                         ss_inst.path_output_file]:
+            for path in [*ss_inst.check_paths.values(), ss_inst.path_output_file]:
                 shutil.move(
                     path,
                     os.path.join(run_dirs["output"], os.path.basename(path)),

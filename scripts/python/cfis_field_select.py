@@ -10,24 +10,17 @@ Handling and selecting CFIS fields and pointings.
 :Date: 19/01/2018
 """
 
-
 # Compability with python2.x for x>6
 from __future__ import print_function
 
-import sys
+import copy
 import os
 import re
-import copy
-import glob
+import sys
+from optparse import OptionParser
 
-import numpy as np
-import pylab as plt
-
-from optparse import OptionParser, IndentedHelpFormatter, OptionGroup
-
+from astropy.coordinates import Angle
 from astropy.io import fits
-from astropy import units
-from astropy.coordinates import Angle, SkyCoord
 
 from shapepipe.utilities import cfis
 
@@ -48,7 +41,6 @@ def get_images_used_in_tiles(images, band, image_type):
 
     exp_list = []
     for img in images:
-
         try:
             hdu = fits.open(img.name)
             hist = hdu[0].header["HISTORY"]
@@ -64,9 +56,7 @@ def get_images_used_in_tiles(images, band, image_type):
             m = re.search(pattern, temp[3])
             if not m:
                 raise cfis.CfisError(
-                    "re match '{}' failed for filename '{}'".format(
-                        pattern, temp[3]
-                    )
+                    "re match '{}' failed for filename '{}'".format(pattern, temp[3])
                 )
 
             exp_name = m.group(1)
@@ -77,9 +67,7 @@ def get_images_used_in_tiles(images, band, image_type):
     return exp_list_uniq
 
 
-def get_coord_at_image(
-    number, band, image_type, images, no_cuts=False, verbose=False
-):
+def get_coord_at_image(number, band, image_type, images, no_cuts=False, verbose=False):
     """Return coordinate of image with given number.
 
     Parameters
@@ -111,9 +99,7 @@ def get_coord_at_image(
 
         if verbose == True:
             print(
-                "Looking for coordinates for tile with numbers ({},{})".format(
-                    nix, niy
-                )
+                "Looking for coordinates for tile with numbers ({},{})".format(nix, niy)
             )
 
         ra, dec = cfis.get_tile_coord_from_nixy(nix, niy)
@@ -129,9 +115,7 @@ def get_coord_at_image(
                     img_found = img
 
     else:
-        raise cfis.CfisError(
-            "Image type '{}' not implemented yet".format(image_type)
-        )
+        raise cfis.CfisError("Image type '{}' not implemented yet".format(image_type))
 
     return img_found
 
@@ -365,23 +349,17 @@ def check_options(options):
         )
 
     if options.image_type != "exposure" and options.no_cuts == True:
-        raise cfis.CfisError(
-            "option '--no_cuts' only possible for image_type=exposure"
-        )
+        raise cfis.CfisError("option '--no_cuts' only possible for image_type=exposure")
 
     if options.input in [
         "{}.txt".format(options.outbase),
         "{}.pdf",
         format(options.outbase),
     ]:
-        raise cfis.CfisError(
-            "Output base same as input, latter will be overwritten!"
-        )
+        raise cfis.CfisError("Output base same as input, latter will be overwritten!")
 
     if options.input_format not in ["full", "ID_only"]:
-        raise cfis.CfisError(
-            "input_format needs to be one of 'fulll', 'ID_only'"
-        )
+        raise cfis.CfisError("input_format needs to be one of 'fulll', 'ID_only'")
 
     return True
 
@@ -411,7 +389,7 @@ def update_param(p_def, options):
 
     # Add remaining keys from options to param
     for key in vars(options):
-        if not key in vars(param):
+        if key not in vars(param):
             setattr(param, key, getattr(options, key))
 
     # Do extra stuff if necessary
@@ -443,7 +421,6 @@ def run_mode(images, param):
     ex = 1
 
     if param.coord:
-
         # Image number search: Return name of image(s) covering input coordinate
         images_found = cfis.find_image_at_coord(
             images,
@@ -467,7 +444,6 @@ def run_mode(images, param):
             ex = 0
 
     elif param.number:
-
         # Coordinate search: Return coordinate covered by image with input number/file name
         img_found = get_coord_at_image(
             param.number,
@@ -492,7 +468,6 @@ def run_mode(images, param):
                 print("No image found, try with --no_cuts", file=sys.stderr)
 
     elif param.area:
-
         # Area search: Return images within input area
         angles = cfis.get_Angle_arr(param.area, num=4, verbose=param.verbose)
         images_found = cfis.find_images_in_area(
@@ -534,11 +509,8 @@ def run_mode(images, param):
             ex = 0
 
     elif param.tile:
-
         # Search exposures used in input tile(s)
-        images_found = get_images_used_in_tiles(
-            images, param.band, param.image_type
-        )
+        images_found = get_images_used_in_tiles(images, param.band, param.image_type)
         if len(images_found) > 0:
             for img in images_found:
                 print(img, file=param.fout)
@@ -546,8 +518,7 @@ def run_mode(images, param):
 
     else:
         raise cfis.CfisError(
-            "One of '--coord', '--number', "
-            "'--area', '--tile' needs to be specified"
+            "One of '--coord', '--number', '--area', '--tile' needs to be specified"
         )
 
     return ex
@@ -601,9 +572,7 @@ def main(argv=None):
             )
         if len(images) == 0:
             raise cfis.CfisError(
-                "No corresponding image files found in input '{}'".format(
-                    param.input
-                )
+                "No corresponding image files found in input '{}'".format(param.input)
             )
 
     # Run

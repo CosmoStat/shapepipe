@@ -73,8 +73,7 @@ def interpolable_defects(defect, removed=None, max_run=MAX_INTERPOLATED_RUN):
     """
     defect = np.asarray(defect, dtype=bool)
     removed = (
-        np.zeros_like(defect) if removed is None
-        else np.asarray(removed, dtype=bool)
+        np.zeros_like(defect) if removed is None else np.asarray(removed, dtype=bool)
     )
     run, blocked = defect & ~removed, defect | removed
     return (
@@ -104,9 +103,7 @@ def fourfold(mask):
     """
     mask = np.asarray(mask, dtype=bool)
     if mask.ndim != 2 or mask.shape[0] != mask.shape[1]:
-        raise ValueError(
-            f"A quarter-turn orbit needs a square stamp, not {mask.shape}"
-        )
+        raise ValueError(f"A quarter-turn orbit needs a square stamp, not {mask.shape}")
     return mask | np.rot90(mask) | np.rot90(mask, 2) | np.rot90(mask, 3)
 
 
@@ -144,17 +141,23 @@ def interpolate_defects(planes, excluded, target):
     if not target.any():
         return out
     out[:, target] = np.nan
-    support = binary_dilation(
-        target, structure=np.ones((3, 3), dtype=bool),
-        iterations=SUPPORT_RADIUS,
-    ) & ~excluded
+    support = (
+        binary_dilation(
+            target,
+            structure=np.ones((3, 3), dtype=bool),
+            iterations=SUPPORT_RADIUS,
+        )
+        & ~excluded
+    )
     points = np.argwhere(support).astype(float)
     if len(points) < 3:
         return out
     query = np.argwhere(target)
     try:
         interpolant = CloughTocher2DInterpolator(
-            points, planes[:, support].T, fill_value=np.nan,
+            points,
+            planes[:, support].T,
+            fill_value=np.nan,
         )
     except QhullError:
         return out

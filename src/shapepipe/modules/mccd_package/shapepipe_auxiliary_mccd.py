@@ -172,7 +172,7 @@ def mccd_preprocessing_pipeline(
 
                 except Exception:
                     msg = (
-                        f"Warning! Problem detected in catalog_id "
+                        "Warning! Problem detected in catalog_id "
                         + f"{catalog_id} ,ccd {ccd_list[j]:d}"
                     )
                     print_fun(msg)
@@ -181,9 +181,7 @@ def mccd_preprocessing_pipeline(
             # If the list is not empty
             # Concatenate, as fits can't handle list of numpy arrays and
             # turn into reg format
-            mccd_stars = mccd.utils.reg_format(
-                np.concatenate(mccd_star_list, axis=2)
-            )
+            mccd_stars = mccd.utils.reg_format(np.concatenate(mccd_star_list, axis=2))
             mccd_poss = np.concatenate(mccd_pos_list, axis=0)
             mccd_ccds = np.concatenate(mccd_ccd_list, axis=0)
 
@@ -222,11 +220,7 @@ def mccd_preprocessing_pipeline(
             }
 
             saving_path = (
-                output_path
-                + save_name
-                + separator
-                + catalog_id
-                + save_extension
+                output_path + save_name + separator + catalog_id + save_extension
             )
             mccd.mccd_utils.save_to_fits(train_dic, saving_path)
 
@@ -345,7 +339,6 @@ def mccd_validation_pipeline(
 
     # Check if there is the fitted model
     if os.path.isfile(mccd_model_path):
-
         val_dict = mccd.auxiliary_fun.mccd_validation(
             mccd_model_path=mccd_model_path,
             testcat=testcat[1],
@@ -366,7 +359,7 @@ def mccd_validation_pipeline(
 
     else:
         w_log.info(
-            f"Fitted model corresponding to catalog"
+            "Fitted model corresponding to catalog"
             + f" {file_number_string} was not found."
         )
 
@@ -407,9 +400,7 @@ def mccd_interpolation_pipeline(
     y_pos = galcat[2].data[pos_params[1]]
     interp_pos = np.array([x_pos, y_pos]).T
     # CCD image WCS, stored as a card list in the FITS_LDAC LDAC_IMHEAD HDU
-    wcs_header = fits.Header.fromstring(
-        "\n".join(galcat[1].data[0][0]), sep="\n"
-    )
+    wcs_header = fits.Header.fromstring("\n".join(galcat[1].data[0][0]), sep="\n")
     # Close catalog
     galcat.close()
 
@@ -420,9 +411,7 @@ def mccd_interpolation_pipeline(
         if get_shapes:
             # Local WCS at each object position lets HSM measure adaptive
             # moments directly in world coordinates (use_sky_coords=True).
-            wcs_list = local_wcs_list(
-                galsim.AstropyWCS(header=wcs_header), interp_pos
-            )
+            wcs_list = local_wcs_list(galsim.AstropyWCS(header=wcs_header), interp_pos)
             PSF_moms = [
                 galsim.hsm.FindAdaptiveMom(
                     galsim.Image(psf, wcs=wcs),

@@ -49,13 +49,12 @@ import tarfile
 from fnmatch import fnmatch
 from pathlib import Path
 
-import numpy as np
-from astropy.io import fits
-
 # Same directory; the rule invokes this file by path, so it is sys.path[0].
 import build_index
 import hdf5_reconcile
+import numpy as np
 import persist_exp
+from astropy.io import fits
 
 # Use persist_exp's mandatory validation product and its pattern; see
 # persist_exp.py for the packing requirement.
@@ -70,12 +69,26 @@ GROUP = "exposures"
 HDU = 2
 
 # Required columns in consumer order; optional columns follow below.
-COLUMNS = ("X", "Y", "RA", "DEC",
-           "HSM_G1_PSF", "HSM_G2_PSF", "HSM_T_PSF",
-           "HSM_M4_1_PSF", "HSM_M4_2_PSF", "HSM_RHO4_PSF",
-           "HSM_G1_STAR", "HSM_G2_STAR", "HSM_T_STAR",
-           "HSM_M4_1_STAR", "HSM_M4_2_STAR", "HSM_RHO4_STAR",
-           "HSM_FLAG_PSF", "HSM_FLAG_STAR")
+COLUMNS = (
+    "X",
+    "Y",
+    "RA",
+    "DEC",
+    "HSM_G1_PSF",
+    "HSM_G2_PSF",
+    "HSM_T_PSF",
+    "HSM_M4_1_PSF",
+    "HSM_M4_2_PSF",
+    "HSM_RHO4_PSF",
+    "HSM_G1_STAR",
+    "HSM_G2_STAR",
+    "HSM_T_STAR",
+    "HSM_M4_1_STAR",
+    "HSM_M4_2_STAR",
+    "HSM_RHO4_STAR",
+    "HSM_FLAG_PSF",
+    "HSM_FLAG_STAR",
+)
 # @sc [label:schema] star-merge-optional-dtypes
 # Pin optional dtypes even when every member lacks these columns; otherwise
 # exposure datasets can have incompatible structured dtypes at concatenation.
@@ -93,8 +106,10 @@ def ccd_number(member_name: str) -> int:
     """
     ccd = member_name.rsplit(".", 1)[0].rsplit("-", 1)[-1]
     if not ccd.isdigit():
-        sys.exit(f"merge_star_cat: cannot read a CCD number out of member "
-                 f"name {member_name!r}")
+        sys.exit(
+            f"merge_star_cat: cannot read a CCD number out of member "
+            f"name {member_name!r}"
+        )
     return int(ccd)
 
 
@@ -105,8 +120,9 @@ def is_member(entry: dict) -> bool:
     manifests with no product field and keep lists expressed as raw globs.
     This check diagnoses labels; ``tars`` uses filenames for merge membership.
     """
-    return (entry.get("product") == MEMBER_PRODUCT
-            or fnmatch(entry["name"], MEMBER_PATTERN))
+    return entry.get("product") == MEMBER_PRODUCT or fnmatch(
+        entry["name"], MEMBER_PATTERN
+    )
 
 
 def manifests(products_dir: Path, tile_list: Path, index_db: Path) -> list:
@@ -117,8 +133,7 @@ def manifests(products_dir: Path, tile_list: Path, index_db: Path) -> list:
     """
     out = []
     for exp in build_index.campaign_exposures(tile_list, index_db):
-        path = (products_dir / "exp" / exp[:2] / exp / "manifests"
-                / "exp_persist.json")
+        path = products_dir / "exp" / exp[:2] / exp / "manifests" / "exp_persist.json"
         if path.exists():
             out.append((exp, path))
     return out
@@ -138,15 +153,18 @@ def tars(manifest_paths: list) -> tuple:
         if not any(fnmatch(f["name"], MEMBER_PATTERN) for f in man["files"]):
             if any(is_member(f) for f in man["files"]):
                 # Report a product label inconsistent with the member name.
-                print(f"[merge_star_cat] {exp}: manifest labels a "
-                      f"{MEMBER_PRODUCT} member whose name does not match "
-                      f"{MEMBER_PATTERN}; not merging it")
+                print(
+                    f"[merge_star_cat] {exp}: manifest labels a "
+                    f"{MEMBER_PRODUCT} member whose name does not match "
+                    f"{MEMBER_PATTERN}; not merging it"
+                )
             empty.append(exp)
             continue
         tar_path = Path(man["tar"])
         if not tar_path.exists():
-            sys.exit(f"merge_star_cat: {man_path} names a tar that is not "
-                     f"there: {tar_path}")
+            sys.exit(
+                f"merge_star_cat: {man_path} names a tar that is not there: {tar_path}"
+            )
         chosen.append((exp, tar_path))
     return chosen, empty
 
@@ -167,21 +185,23 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
     try:
         tf = tarfile.open(tar_path)
     except tarfile.TarError as exc:
-        sys.exit(f"merge_star_cat: cannot read {tar_path}: {exc}. That tar is "
-                 f"this exposure's only copy of its PSF products — do not "
-                 f"delete it; re-pack the exposure if its scratch store is "
-                 f"still there, and treat the exposure as lost if it is not.")
+        sys.exit(
+            f"merge_star_cat: cannot read {tar_path}: {exc}. That tar is "
+            f"this exposure's only copy of its PSF products — do not "
+            f"delete it; re-pack the exposure if its scratch store is "
+            f"still there, and treat the exposure as lost if it is not."
+        )
     with tf:
-        names = sorted(n for n in tf.getnames()
-                       if fnmatch(n, MEMBER_PATTERN))
+        names = sorted(n for n in tf.getnames() if fnmatch(n, MEMBER_PATTERN))
         if not names:
             sys.exit(f"merge_star_cat: {tar_path} holds no {MEMBER_PATTERN}")
 
         # --- pass 1: row counts and dtypes, from headers alone --------------
         counts, dtypes, n_total = [], None, 0
         for name in names:
-            with fits.open(tf.extractfile(name), memmap=False,
-                           ignore_missing_simple=True) as hdul:
+            with fits.open(
+                tf.extractfile(name), memmap=False, ignore_missing_simple=True
+            ) as hdul:
                 hdu = hdul[HDU]
                 counts.append(hdu.header["NAXIS2"])
                 # Unscaled columns only; see star-merge-unscaled-required-columns.
@@ -198,8 +218,9 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
         # --- pass 2: fill ---------------------------------------------------
         at = 0
         for name, n_rows in zip(names, counts):
-            with fits.open(tf.extractfile(name), memmap=False,
-                           ignore_missing_simple=True) as hdul:
+            with fits.open(
+                tf.extractfile(name), memmap=False, ignore_missing_simple=True
+            ) as hdul:
                 rows = hdul[HDU].data
                 have = set(rows.dtype.names or ())
                 sl = slice(at, at + n_rows)
@@ -212,26 +233,44 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
             at += n_rows
 
     if at != n_total:
-        raise ValueError(f"merge_star_cat: {tar_path}: pass 1 counted "
-                         f"{n_total} rows, pass 2 filled {at}")
+        raise ValueError(
+            f"merge_star_cat: {tar_path}: pass 1 counted "
+            f"{n_total} rows, pass 2 filled {at}"
+        )
     return data
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--products-dir", required=True, type=Path,
-                   help="the persistent root; exp_persist manifests and tars "
-                        "are found beneath it")
-    p.add_argument("--tile-list", required=True, type=Path,
-                   help="the campaign's tile list (config tile_list)")
-    p.add_argument("--index-db", required=True, type=Path,
-                   help="the campaign's run index (config outputs.index_db)")
+    p.add_argument(
+        "--products-dir",
+        required=True,
+        type=Path,
+        help="the persistent root; exp_persist manifests and tars are found beneath it",
+    )
+    p.add_argument(
+        "--tile-list",
+        required=True,
+        type=Path,
+        help="the campaign's tile list (config tile_list)",
+    )
+    p.add_argument(
+        "--index-db",
+        required=True,
+        type=Path,
+        help="the campaign's run index (config outputs.index_db)",
+    )
     p.add_argument("--output", required=True, type=Path)
-    p.add_argument("--campaign", required=True,
-                   help="named in the log; the group name is fixed")
-    p.add_argument("--snapshot-json", type=Path, default=None,
-                   help="sp run's code snapshot (bin/sp's "
-                        "$STATE_DIR/code/snapshot.json); absent outside sp run")
+    p.add_argument(
+        "--campaign", required=True, help="named in the log; the group name is fixed"
+    )
+    p.add_argument(
+        "--snapshot-json",
+        type=Path,
+        default=None,
+        help="sp run's code snapshot (bin/sp's "
+        "$STATE_DIR/code/snapshot.json); absent outside sp run",
+    )
     args = p.parse_args()
 
     manifest_paths = manifests(args.products_dir, args.tile_list, args.index_db)
@@ -239,29 +278,41 @@ def main() -> None:
     if not chosen:
         # Not a no-op: an empty star catalogue would pass every downstream
         # existence check and produce meaningless rho statistics.
-        sys.exit(f"merge_star_cat: no {MEMBER_PRODUCT} member in any of "
-                 f"{len(manifest_paths)} exp_persist manifest(s) for this "
-                 f"campaign. persist_exp packs {MEMBER_PRODUCT} for every "
-                 f"exposure, so this means the manifests are not what we think "
-                 f"they are.")
+        sys.exit(
+            f"merge_star_cat: no {MEMBER_PRODUCT} member in any of "
+            f"{len(manifest_paths)} exp_persist manifest(s) for this "
+            f"campaign. persist_exp packs {MEMBER_PRODUCT} for every "
+            f"exposure, so this means the manifests are not what we think "
+            f"they are."
+        )
     if empty:
-        print(f"[merge_star_cat] {len(empty)} exposure(s) persisted no "
-              f"{MEMBER_PRODUCT}: {', '.join(sorted(empty)[:5])}"
-              f"{' ...' if len(empty) > 5 else ''}")
+        print(
+            f"[merge_star_cat] {len(empty)} exposure(s) persisted no "
+            f"{MEMBER_PRODUCT}: {', '.join(sorted(empty)[:5])}"
+            f"{' ...' if len(empty) > 5 else ''}"
+        )
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
     digest = hdf5_reconcile.schema_digest(ALL_COLUMNS)
     todo = hdf5_reconcile.plan(args.output, GROUP, chosen, digest)
     if todo.empty():
-        print(f"[merge_star_cat] unchanged: {args.output} "
-              f"({len(chosen)} exposure(s))")
+        print(f"[merge_star_cat] unchanged: {args.output} ({len(chosen)} exposure(s))")
         return
-    hdf5_reconcile.apply(args.output, GROUP, todo, chosen, read_exposure,
-                         digest, "n_exposures",
-                         hdf5_reconcile.code_provenance(args.snapshot_json))
-    print(f"[merge_star_cat] {todo.describe()} -> {args.output} "
-          f"({len(chosen)} exposure(s), {len(ALL_COLUMNS)} column(s), "
-          f"campaign {args.campaign})")
+    hdf5_reconcile.apply(
+        args.output,
+        GROUP,
+        todo,
+        chosen,
+        read_exposure,
+        digest,
+        "n_exposures",
+        hdf5_reconcile.code_provenance(args.snapshot_json),
+    )
+    print(
+        f"[merge_star_cat] {todo.describe()} -> {args.output} "
+        f"({len(chosen)} exposure(s), {len(ALL_COLUMNS)} column(s), "
+        f"campaign {args.campaign})"
+    )
 
 
 if __name__ == "__main__":

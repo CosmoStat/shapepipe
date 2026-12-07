@@ -111,19 +111,24 @@ def test_post_process_scans_all_ccds_despite_tile_id_key(tmp_path):
 
     # One object at the centre of CCD 0, one at the centre of CCD 2.
     positions = np.array(
-        [
-            _make_ccd_wcs(ccd)[0].all_pix2world([[50.0, 50.0]], 0)[0]
-            for ccd in (0, 2)
-        ]
+        [_make_ccd_wcs(ccd)[0].all_pix2world([[50.0, 50.0]], 0)[0] for ccd in (0, 2)]
     )
     cat_path = tmp_path / "sexcat.fits"
     _write_sex_ldac(cat_path, exp_names, positions)
     from shapepipe.modules.sextractor_package.match_catalogue import (
-        MATCH_HEADER, read_match_record,
+        MATCH_HEADER,
+        read_match_record,
     )
-    record = dict(n_sextractor=2, n_external=3, n_paired=2, n_dropped=0,
-                  n_external_only=1, external_paired_fraction=2 / 3,
-                  external_warning_budget=50.06)
+
+    record = dict(
+        n_sextractor=2,
+        n_external=3,
+        n_paired=2,
+        n_dropped=0,
+        n_external_only=1,
+        external_paired_fraction=2 / 3,
+        external_warning_budget=50.06,
+    )
     with fits.open(cat_path, mode="update") as hdus:
         for name, key in MATCH_HEADER.items():
             hdus["LDAC_OBJECTS"].header[key] = record[name]
@@ -139,8 +144,7 @@ def test_post_process_scans_all_ccds_despite_tile_id_key(tmp_path):
     with fits.open(cat_path) as hdu_list:
         n_epoch = hdu_list["LDAC_OBJECTS"].data["N_EPOCH"]
         ccd_n = {
-            idx: hdu_list[f"EPOCH_{idx}"].data["CCD_N"]
-            for idx in range(len(exp_names))
+            idx: hdu_list[f"EPOCH_{idx}"].data["CCD_N"] for idx in range(len(exp_names))
         }
 
     # Both objects appear in both exposures, on their true CCDs.
@@ -162,10 +166,7 @@ def test_duplicate_history_cards_create_one_epoch_hdu(tmp_path):
     assert sqlite_path.is_file()
 
     positions = np.array(
-        [
-            _make_ccd_wcs(ccd)[0].all_pix2world([[50.0, 50.0]], 0)[0]
-            for ccd in (0, 2)
-        ]
+        [_make_ccd_wcs(ccd)[0].all_pix2world([[50.0, 50.0]], 0)[0] for ccd in (0, 2)]
     )
     cat_path = tmp_path / "sexcat.fits"
     _write_sex_ldac(cat_path, [exp_name, exp_name], positions)
@@ -178,9 +179,7 @@ def test_duplicate_history_cards_create_one_epoch_hdu(tmp_path):
     )
 
     with fits.open(cat_path) as hdu_list:
-        epoch_names = [
-            hdu.name for hdu in hdu_list if hdu.name.startswith("EPOCH_")
-        ]
+        epoch_names = [hdu.name for hdu in hdu_list if hdu.name.startswith("EPOCH_")]
         n_epoch = hdu_list["LDAC_OBJECTS"].data["N_EPOCH"]
 
     assert epoch_names == ["EPOCH_0"]
@@ -224,10 +223,7 @@ def test_post_process_writes_the_file_catalogue_appends_would(tmp_path):
 
     # Objects on CCDs 0 and 2 and one on no CCD.
     positions = np.array(
-        [
-            _make_ccd_wcs(ccd)[0].all_pix2world([[50.0, 50.0]], 0)[0]
-            for ccd in (0, 2)
-        ]
+        [_make_ccd_wcs(ccd)[0].all_pix2world([[50.0, 50.0]], 0)[0] for ccd in (0, 2)]
         + [[170.0, 10.0]]
     )
     cat_path = tmp_path / "sexcat.fits"
@@ -253,8 +249,11 @@ def test_post_process_writes_the_file_catalogue_appends_would(tmp_path):
     for idx, exp in enumerate(exp_names):
         epoch = np.array(
             list(zip(number, [exp] * 3, ccd_n)),
-            dtype=[("NUMBER", number.dtype), ("EXP_NAME", "<U6"),
-                   ("CCD_N", ccd_n.dtype)],
+            dtype=[
+                ("NUMBER", number.dtype),
+                ("EXP_NAME", "<U6"),
+                ("CCD_N", ccd_n.dtype),
+            ],
         )
         ref.save_as_fits(data=epoch, ext_name=f"EPOCH_{idx}")
         ref.open()

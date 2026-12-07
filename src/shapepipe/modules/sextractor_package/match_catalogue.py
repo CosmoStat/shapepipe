@@ -34,9 +34,13 @@ MAX_NUMBER = np.iinfo(np.int32).max
 
 # Carried through tile_detect into the published tile_make_cat.json manifest.
 MATCH_HEADER = dict(
-    n_sextractor="MCHNSEX", n_external="MCHNEXT", n_paired="MCHNPAIR",
-    n_dropped="MCHNDROP", n_external_only="MCHNONLY",
-    external_paired_fraction="MCHFRAC", external_warning_budget="MCHBUDG",
+    n_sextractor="MCHNSEX",
+    n_external="MCHNEXT",
+    n_paired="MCHNPAIR",
+    n_dropped="MCHNDROP",
+    n_external_only="MCHNONLY",
+    external_paired_fraction="MCHFRAC",
+    external_warning_budget="MCHBUDG",
 )
 
 
@@ -103,9 +107,11 @@ def relabel(seg_vignets, old_number, new_number):
 
     """
     old_number = np.asarray(old_number, np.int64)
-    table = np.full(int(max(old_number.max(initial=0),
-                            seg_vignets.max(initial=0))) + 1,
-                    UNMATCHED_LABEL, np.int32)
+    table = np.full(
+        int(max(old_number.max(initial=0), seg_vignets.max(initial=0))) + 1,
+        UNMATCHED_LABEL,
+        np.int32,
+    )
     table[0] = 0
     table[old_number] = new_number
     if seg_vignets.min(initial=0) < 0:
@@ -113,8 +119,14 @@ def relabel(seg_vignets, old_number, new_number):
     return table[seg_vignets]
 
 
-def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
-                    tolerated_unpaired=20, w_log=None):
+def match_catalogue(
+    cat_path,
+    ext_cat_path,
+    radius=1.0,
+    min_fraction=0.98,
+    tolerated_unpaired=20,
+    w_log=None,
+):
     """Take membership and ``NUMBER`` from an external catalogue.
 
     Each SExtractor row is paired with its mutual nearest neighbour in the
@@ -157,6 +169,7 @@ def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
         fraction; default 20
     w_log : logging.Logger, optional
         Pipeline logger
+
     Returns
     -------
     dict
@@ -175,12 +188,18 @@ def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
 
     @sc [decision:detection.tile_detection]
     """
-    ext = asc.read(ext_cat_path, format="sextractor",
-                   include_names=["NUMBER", "X_IMAGE", "Y_IMAGE"])
+    ext = asc.read(
+        ext_cat_path,
+        format="sextractor",
+        include_names=["NUMBER", "X_IMAGE", "Y_IMAGE"],
+    )
     ext_number = np.asarray(ext["NUMBER"])
-    if (not np.issubdtype(ext_number.dtype, np.integer)
-            or (ext_number <= 0).any() or (ext_number > MAX_NUMBER).any()
-            or len(np.unique(ext_number)) < len(ext)):
+    if (
+        not np.issubdtype(ext_number.dtype, np.integer)
+        or (ext_number <= 0).any()
+        or (ext_number > MAX_NUMBER).any()
+        or len(np.unique(ext_number)) < len(ext)
+    ):
         raise ValueError(
             f"{ext_cat_path} has a NUMBER that is not an integer in"
             + f" [1, {MAX_NUMBER}] or that repeats; the join needs unique"
@@ -193,19 +212,24 @@ def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
     data = objects.data
 
     i_sex, i_ext, dist = mutual_nearest(
-        data["X_IMAGE"], data["Y_IMAGE"], ext["X_IMAGE"], ext["Y_IMAGE"],
+        data["X_IMAGE"],
+        data["Y_IMAGE"],
+        ext["X_IMAGE"],
+        ext["Y_IMAGE"],
         radius,
     )
     counts = dict(
-        n_sextractor=len(data), n_external=len(ext), n_paired=len(i_sex),
+        n_sextractor=len(data),
+        n_external=len(ext),
+        n_paired=len(i_sex),
         n_dropped=len(data) - len(i_sex),
         n_external_only=len(ext) - len(i_sex),
     )
     summary = ", ".join(f"{k}={v}" for k, v in counts.items())
+
     def too_many_unpaired(n_total):
         unpaired = n_total - len(i_sex)
-        return (unpaired > tolerated_unpaired
-                and unpaired > (1 - min_fraction) * n_total)
+        return unpaired > tolerated_unpaired and unpaired > (1 - min_fraction) * n_total
 
     fraction = len(i_sex) / max(len(data), 1)
     if too_many_unpaired(len(data)):
@@ -219,8 +243,7 @@ def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
         )
     fraction_ext = len(i_sex) / max(len(ext), 1)
     budget = max(20, 0.02 * len(ext) + (50 if len(i_sex) else 0))
-    counts.update(external_paired_fraction=fraction_ext,
-                  external_warning_budget=budget)
+    counts.update(external_paired_fraction=fraction_ext, external_warning_budget=budget)
     if counts["n_external_only"] > budget:
         (w_log or logging.getLogger(__name__)).warning(
             f"Only {fraction_ext:.4f} of the objects of {ext_cat_path} pair"
@@ -239,20 +262,26 @@ def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
         if col.name == "NUMBER":
             array = new_number[i_sex].astype(array.dtype)
         elif col.name == "SEG_VIGNET":
-            array = relabel(np.asarray(data[col.name]), old_number,
-                            new_number)[i_sex]
-        columns.append(fits.Column(
-            name=col.name, format=col.format, unit=col.unit, dim=col.dim,
-            array=array,
-        ))
+            array = relabel(np.asarray(data[col.name]), old_number, new_number)[i_sex]
+        columns.append(
+            fits.Column(
+                name=col.name,
+                format=col.format,
+                unit=col.unit,
+                dim=col.dim,
+                array=array,
+            )
+        )
     new = fits.BinTableHDU.from_columns(
-        columns, header=objects.header, name="LDAC_OBJECTS",
+        columns,
+        header=objects.header,
+        name="LDAC_OBJECTS",
     )
     for name, key in MATCH_HEADER.items():
         new.header[key] = counts[name]
-    fits.HDUList(
-        [new if h is objects else h for h in hdus]
-    ).writeto(cat_path, overwrite=True)
+    fits.HDUList([new if h is objects else h for h in hdus]).writeto(
+        cat_path, overwrite=True
+    )
 
     if w_log:
         sep = np.quantile(dist, [0.5, 0.99]) if len(dist) else [np.nan] * 2

@@ -42,16 +42,27 @@ def _run(kind="inside", seg_kind="valid", megacam_flip=True):
     vignet, tile, psf, gal = _fake_inputs(epochs)
     tile.seg = None if seg_kind == "missing" else seg[None]
     return prepare_postage_stamps(
-        vignet, 1, 0, tile, bkg_sub=False, psf_obj=psf, gal_obj=gal,
+        vignet,
+        1,
+        0,
+        tile,
+        bkg_sub=False,
+        psf_obj=psf,
+        gal_obj=gal,
     )
 
 
 @pytest.mark.decision("shape_measurement.defect_flagging")
 @pytest.mark.parametrize("flip", [True, False])
-@pytest.mark.parametrize("kind, expected", [
-    ("inside", (1028, 2)), ("outside", (0, 0)),
-    ("clean", (0, 0)), ("zero_weight", (0, 2)),
-])
+@pytest.mark.parametrize(
+    "kind, expected",
+    [
+        ("inside", (1028, 2)),
+        ("outside", (0, 0)),
+        ("clean", (0, 0)),
+        ("zero_weight", (0, 2)),
+    ],
+)
 def test_footprint_flags_only_count_kept_epochs(kind, expected, flip):
     """Keep bit identities across epochs, ignore outside/vetoed defects.
 
@@ -61,8 +72,7 @@ def test_footprint_flags_only_count_kept_epochs(kind, expected, flip):
     stamp = _run(kind, megacam_flip=flip)
     assert len(stamp.flags) == 3
     diagnostics = stamp.defect_diagnostics()
-    assert (diagnostics["imaflags_iso"],
-            diagnostics["n_epoch_interp_iso"]) == expected
+    assert (diagnostics["imaflags_iso"], diagnostics["n_epoch_interp_iso"]) == expected
     assert diagnostics["n_epoch_interp"] == (0 if kind == "clean" else 2)
 
 
@@ -90,6 +100,7 @@ def test_non_integral_or_unsafe_flags_raise(value):
 def test_footprint_columns_survive_ngmix_fits(tmp_path):
     """Every shear extension keeps integer diagnostics, including -1."""
     from astropy.io import fits
+
     from tests.module.test_ngmix import _fake_metacal_result
 
     inst = object.__new__(Ngmix)
@@ -98,7 +109,7 @@ def test_footprint_columns_survive_ngmix_fits(tmp_path):
     inst._file_number_string = "-001-001"
     rows = []
     for i, (bits, count) in enumerate(((1028, 2), (-1, -1)), start=1):
-        row = _fake_metacal_result(.18, .02, .09, .001)
+        row = _fake_metacal_result(0.18, 0.02, 0.09, 0.001)
         row.update(obj_id=i, imaflags_iso=bits, n_epoch_interp_iso=count)
         rows.append(row)
     inst.save_results(inst.compile_results(rows))

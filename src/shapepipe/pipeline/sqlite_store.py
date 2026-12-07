@@ -101,9 +101,7 @@ class ImmutableSqliteDict(Mapping):
             yield key
 
     def __len__(self):
-        return self._conn.execute(
-            f"SELECT COUNT(*) FROM {self._table}"
-        ).fetchone()[0]
+        return self._conn.execute(f"SELECT COUNT(*) FROM {self._table}").fetchone()[0]
 
     def items(self):
         """Iterate over ``(key, value)`` pairs with a single query."""

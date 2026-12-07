@@ -85,8 +85,9 @@ def row_ranges(epochs, n_chunks: int) -> list[tuple[int, int]]:
     n_obj = len(epochs)
     if n_obj < n_chunks:
         empty_hi = max(1, n_obj)
-        return ([(k, k) for k in range(1, n_obj + 1)]
-                + [(empty_hi + 1, empty_hi)] * (n_chunks - n_obj))
+        return [(k, k) for k in range(1, n_obj + 1)] + [(empty_hi + 1, empty_hi)] * (
+            n_chunks - n_obj
+        )
 
     weights = [MILLI_EPOCH * int(e) + ALPHA_MILLI_EPOCHS for e in epochs]
     cap = _min_feasible_capacity(weights, n_chunks)
@@ -99,8 +100,7 @@ def row_ranges(epochs, n_chunks: int) -> list[tuple[int, int]]:
         # (n_obj - i) no longer outnumber the chunks still to open — the second
         # clause is what guarantees exactly n_chunks non-empty ranges when a
         # heavy head would otherwise leave the tail with nothing to hold.
-        if start < i and (load + w > cap
-                          or n_obj - i < n_chunks - len(ranges)):
+        if start < i and (load + w > cap or n_obj - i < n_chunks - len(ranges)):
             ranges.append((start + 1, i))
             start, load = i, 0
         load += w
@@ -168,8 +168,11 @@ def object_epochs(run_dir: Path):
     import numpy as np
     from astropy.io import fits
 
-    cats = sorted((run_dir / "output" / "run_sp_tile_Sx").glob(
-        "sextractor_runner/output/sexcat*.fits"))
+    cats = sorted(
+        (run_dir / "output" / "run_sp_tile_Sx").glob(
+            "sextractor_runner/output/sexcat*.fits"
+        )
+    )
     if not cats:
         raise SystemExit(f"[ngmix_range] FATAL: no sexcat under {run_dir}")
     with fits.open(cats[0], memmap=True) as hdul:
@@ -183,9 +186,7 @@ def object_epochs(run_dir: Path):
                 "tile's objects would be double-measured or dropped."
             )
         if "LDAC_OBJECTS" not in hdul:
-            raise SystemExit(
-                f"[ngmix_range] FATAL: no LDAC_OBJECTS in {cats[0]}"
-            )
+            raise SystemExit(f"[ngmix_range] FATAL: no LDAC_OBJECTS in {cats[0]}")
         n_obj = int(hdul["LDAC_OBJECTS"].header["NAXIS2"])
         counts = np.zeros(n_obj, dtype=np.int64)
         number = None
@@ -234,9 +235,7 @@ def chunk_range(doc: dict, chunk: int) -> tuple[int, int]:
     """
     n_chunks = doc["n_chunks"]
     if not 1 <= chunk <= n_chunks:
-        raise SystemExit(
-            f"[ngmix_range] FATAL: --chunk {chunk} outside 1..{n_chunks}"
-        )
+        raise SystemExit(f"[ngmix_range] FATAL: --chunk {chunk} outside 1..{n_chunks}")
     row = doc["chunks"][chunk - 1]
     if row["chunk"] != chunk:
         raise SystemExit(
@@ -266,19 +265,25 @@ def read_ranges(path: Path) -> dict:
 def main() -> None:
     """Write the whole partition, or emit one chunk's range as bash exports."""
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--write", type=Path, metavar="JSON",
-                   help="compute the whole partition and write it here")
-    p.add_argument("--read", type=Path, metavar="JSON",
-                   help="look one chunk's range up in a file --write made")
+    p.add_argument(
+        "--write",
+        type=Path,
+        metavar="JSON",
+        help="compute the whole partition and write it here",
+    )
+    p.add_argument(
+        "--read",
+        type=Path,
+        metavar="JSON",
+        help="look one chunk's range up in a file --write made",
+    )
     p.add_argument("--run-dir", type=Path, help="--write: the tile's run root")
     p.add_argument("--n-chunks", type=int, help="--write: chunks to split into")
     p.add_argument("--chunk", type=int, help="--read: 1-based chunk index")
     a = p.parse_args()
 
     if bool(a.write) == bool(a.read):
-        raise SystemExit(
-            "[ngmix_range] FATAL: pass exactly one of --write / --read"
-        )
+        raise SystemExit("[ngmix_range] FATAL: pass exactly one of --write / --read")
 
     if a.write:
         if a.run_dir is None or a.n_chunks is None:

@@ -59,19 +59,37 @@ NGMIX_KEYS = [
     "n_epoch_failed",
     "mcal_types_fail",
     "neighbour_flag",
-    "n_epoch_interp", "min_dist_interp", "min_dist_noisefill",
-    "imaflags_iso", "n_epoch_interp_iso",
+    "n_epoch_interp",
+    "min_dist_interp",
+    "min_dist_noisefill",
+    "imaflags_iso",
+    "n_epoch_interp_iso",
     "nfev_fit",
-    "g1", "g1_err", "g2", "g2_err",
-    "T", "T_err",
-    "flux", "flux_err", "s2n", "mag", "mag_err",
-    "flags", "mcal_flags",
-    "g1_psf_orig", "g2_psf_orig",
-    "g1_err_psf_orig", "g2_err_psf_orig",
-    "T_psf_orig", "T_err_psf_orig",
-    "g1_psf_reconv", "g2_psf_reconv",
-    "g1_err_psf_reconv", "g2_err_psf_reconv",
-    "T_psf_reconv", "T_err_psf_reconv",
+    "g1",
+    "g1_err",
+    "g2",
+    "g2_err",
+    "T",
+    "T_err",
+    "flux",
+    "flux_err",
+    "s2n",
+    "mag",
+    "mag_err",
+    "flags",
+    "mcal_flags",
+    "g1_psf_orig",
+    "g2_psf_orig",
+    "g1_err_psf_orig",
+    "g2_err_psf_orig",
+    "T_psf_orig",
+    "T_err_psf_orig",
+    "g1_psf_reconv",
+    "g2_psf_reconv",
+    "g1_err_psf_reconv",
+    "g2_err_psf_reconv",
+    "T_psf_reconv",
+    "T_err_psf_reconv",
 ]
 
 SHEAR_EXTS = ["1M", "1P", "2M", "2P", "NOSHEAR"]
@@ -91,23 +109,39 @@ def _ngmix_row(obj_id):
         "n_epoch_failed": 1,
         "mcal_types_fail": 0,
         "neighbour_flag": 1,
-        "imaflags_iso": 1028, "n_epoch_interp_iso": 1,
-        "n_epoch_interp": 2, "min_dist_interp": 7.5,
+        "imaflags_iso": 1028,
+        "n_epoch_interp_iso": 1,
+        "n_epoch_interp": 2,
+        "min_dist_interp": 7.5,
         "min_dist_noisefill": 14.25,
         "nfev_fit": 7,
-        "g1": 0.10, "g1_err": 0.011, "g2": -0.20, "g2_err": 0.022,
-        "T": 0.30, "T_err": 0.033,
-        "flux": 100.0, "flux_err": 1.0, "s2n": 55.0,
-        "mag": 21.0, "mag_err": 0.05,
-        "flags": 0, "mcal_flags": 0,
+        "g1": 0.10,
+        "g1_err": 0.011,
+        "g2": -0.20,
+        "g2_err": 0.022,
+        "T": 0.30,
+        "T_err": 0.033,
+        "flux": 100.0,
+        "flux_err": 1.0,
+        "s2n": 55.0,
+        "mag": 21.0,
+        "mag_err": 0.05,
+        "flags": 0,
+        "mcal_flags": 0,
         # original image PSF — its own ellipticity and size
-        "g1_psf_orig": 0.0041, "g2_psf_orig": -0.0031,
-        "g1_err_psf_orig": 2e-5, "g2_err_psf_orig": 3e-5,
-        "T_psf_orig": 0.071, "T_err_psf_orig": 8e-4,
+        "g1_psf_orig": 0.0041,
+        "g2_psf_orig": -0.0031,
+        "g1_err_psf_orig": 2e-5,
+        "g2_err_psf_orig": 3e-5,
+        "T_psf_orig": 0.071,
+        "T_err_psf_orig": 8e-4,
         # metacal reconvolution kernel — round and enlarged, distinct values
-        "g1_psf_reconv": 0.0012, "g2_psf_reconv": 0.0022,
-        "g1_err_psf_reconv": 1e-5, "g2_err_psf_reconv": 1e-5,
-        "T_psf_reconv": 0.092, "T_err_psf_reconv": 1e-3,
+        "g1_psf_reconv": 0.0012,
+        "g2_psf_reconv": 0.0022,
+        "g1_err_psf_reconv": 1e-5,
+        "g2_err_psf_reconv": 1e-5,
+        "T_psf_reconv": 0.092,
+        "T_err_psf_reconv": 1e-3,
     }
 
 
@@ -124,11 +158,21 @@ def _write_ngmix_cat(path, obj_ids):
         cols = [
             fits.Column(
                 name=key,
-                format="K" if key in ("id", "n_epoch_model", "n_epoch_failed",
-                                       "mcal_types_fail",
-                                       "imaflags_iso", "n_epoch_interp_iso",
-                                       "n_epoch_interp", "nfev_fit", "flags",
-                                       "mcal_flags") else "D",
+                format="K"
+                if key
+                in (
+                    "id",
+                    "n_epoch_model",
+                    "n_epoch_failed",
+                    "mcal_types_fail",
+                    "imaflags_iso",
+                    "n_epoch_interp_iso",
+                    "n_epoch_interp",
+                    "nfev_fit",
+                    "flags",
+                    "mcal_flags",
+                )
+                else "D",
                 array=np.array([row[key] for row in rows]),
             )
             for key in NGMIX_KEYS
@@ -169,25 +213,37 @@ def test_save_ngmix_data_uses_new_grammar_and_no_old_names(tmp_path):
     # Every per-shear family is present under the new grammar.
     for shear in SHEAR_EXTS:
         for col in (
-            f"NGMIX_G1_{shear}", f"NGMIX_G2_{shear}",
-            f"NGMIX_G1_ERR_{shear}", f"NGMIX_G2_ERR_{shear}",
-            f"NGMIX_T_{shear}", f"NGMIX_T_ERR_{shear}",
+            f"NGMIX_G1_{shear}",
+            f"NGMIX_G2_{shear}",
+            f"NGMIX_G1_ERR_{shear}",
+            f"NGMIX_G2_ERR_{shear}",
+            f"NGMIX_T_{shear}",
+            f"NGMIX_T_ERR_{shear}",
             f"NGMIX_SNR_{shear}",
-            f"NGMIX_FLUX_{shear}", f"NGMIX_FLUX_ERR_{shear}",
-            f"NGMIX_MAG_{shear}", f"NGMIX_MAG_ERR_{shear}",
+            f"NGMIX_FLUX_{shear}",
+            f"NGMIX_FLUX_ERR_{shear}",
+            f"NGMIX_MAG_{shear}",
+            f"NGMIX_MAG_ERR_{shear}",
             f"NGMIX_FLAGS_{shear}",
-            f"NGMIX_G1_PSF_ORIG_{shear}", f"NGMIX_G2_PSF_ORIG_{shear}",
+            f"NGMIX_G1_PSF_ORIG_{shear}",
+            f"NGMIX_G2_PSF_ORIG_{shear}",
             f"NGMIX_T_PSF_ORIG_{shear}",
-            f"NGMIX_G1_PSF_RECONV_{shear}", f"NGMIX_G2_PSF_RECONV_{shear}",
+            f"NGMIX_G1_PSF_RECONV_{shear}",
+            f"NGMIX_G2_PSF_RECONV_{shear}",
             f"NGMIX_T_PSF_RECONV_{shear}",
         ):
             assert col in out, f"missing {col}"
 
     # Object-level metadata columns carry no OBJECT/SHEAR token.
     for col in (
-        "NGMIX_MCAL_FLAGS", "NGMIX_N_EPOCH", "NGMIX_MCAL_TYPES_FAIL",
-        "NGMIX_NEIGHBOUR_FLAG", "NGMIX_N_EPOCH_FAILED", "NGMIX_N_EPOCH_INTERP",
-        "NGMIX_MIN_DIST_INTERP", "NGMIX_MIN_DIST_NOISEFILL",
+        "NGMIX_MCAL_FLAGS",
+        "NGMIX_N_EPOCH",
+        "NGMIX_MCAL_TYPES_FAIL",
+        "NGMIX_NEIGHBOUR_FLAG",
+        "NGMIX_N_EPOCH_FAILED",
+        "NGMIX_N_EPOCH_INTERP",
+        "NGMIX_MIN_DIST_INTERP",
+        "NGMIX_MIN_DIST_NOISEFILL",
     ):
         assert col in out, f"missing {col}"
 
@@ -329,9 +385,12 @@ def _metacal_result(obj_id):
         "nfev": row["nfev_fit"],
         "g": [row["g1"], row["g2"]],
         "g_cov": np.diag([row["g1_err"] ** 2, row["g2_err"] ** 2]),
-        "T": row["T"], "T_err": row["T_err"],
-        "flux": row["flux"], "flux_err": row["flux_err"],
-        "s2n": row["s2n"], "flags": 0,
+        "T": row["T"],
+        "T_err": row["T_err"],
+        "flux": row["flux"],
+        "flux_err": row["flux_err"],
+        "s2n": row["s2n"],
+        "flags": 0,
     }
     res = {
         "obj_id": obj_id,
@@ -380,7 +439,8 @@ def test_save_ngmix_data_matches_module_serialised_catalogue(tmp_path):
 
     # Both PSF families survive the round trip, distinct, on every object.
     npt.assert_allclose(
-        out["NGMIX_G1_PSF_ORIG_NOSHEAR"], [_ngmix_row(o)["g1_psf_orig"] for o in obj_ids]
+        out["NGMIX_G1_PSF_ORIG_NOSHEAR"],
+        [_ngmix_row(o)["g1_psf_orig"] for o in obj_ids],
     )
     npt.assert_allclose(
         out["NGMIX_G1_PSF_RECONV_NOSHEAR"],
@@ -725,33 +785,43 @@ def test_make_cat_runner_writes_one_hdf5_dataset_per_column(tmp_path):
     ngmix_path = tmp_path / "ngmix-350-100.fits"
     _write_ngmix_cat(ngmix_path, obj_ids)
     mask = healsparse.HealSparseMap.make_empty(32, 4096, np.int16, sentinel=-1)
-    mask.update_values_pos(
-        ra[:2], dec[:2], np.full(2, 64, dtype=np.int16), lonlat=True
-    )
+    mask.update_values_pos(ra[:2], dec[:2], np.full(2, 64, dtype=np.int16), lonlat=True)
     mask_path = tmp_path / "mask_r.hsp"
     mask.write(str(mask_path))
 
     config = CustomParser()
-    config.read_dict({"MAKE_CAT_RUNNER": {
-        "SHAPE_MEASUREMENT_TYPE": "ngmix",
-        "SAVE_PSF_DATA": "True",
-        "N_EPOCH_SLOTS": "3",
-        "MASK_EXT_PATHS": f"r:{mask_path}",
-    }})
+    config.read_dict(
+        {
+            "MAKE_CAT_RUNNER": {
+                "SHAPE_MEASUREMENT_TYPE": "ngmix",
+                "SAVE_PSF_DATA": "True",
+                "N_EPOCH_SLOTS": "3",
+                "MASK_EXT_PATHS": f"r:{mask_path}",
+            }
+        }
+    )
     out_dir = tmp_path / "output"
     out_dir.mkdir()
     assert make_cat_runner(
         [str(tile_sexcat_path), str(galaxy_psf_path), str(ngmix_path)],
-        {"output": str(out_dir)}, "-350-100", config,
-        "MAKE_CAT_RUNNER", _NullLogger(),
+        {"output": str(out_dir)},
+        "-350-100",
+        config,
+        "MAKE_CAT_RUNNER",
+        _NullLogger(),
     ) == (None, None)
     assert [p.name for p in out_dir.iterdir()] == ["final_cat-350-100.hdf5"]
 
     with h5py.File(out_dir / "final_cat-350-100.hdf5", "r") as cat:
         names = list(cat)
         assert names[:7] == [
-            "NUMBER", "N_EPOCH", "XWIN_WORLD", "YWIN_WORLD",
-            "FLUX_APER", "TILE_ID", "TILE_UNIQUE_ID",
+            "NUMBER",
+            "N_EPOCH",
+            "XWIN_WORLD",
+            "YWIN_WORLD",
+            "FLUX_APER",
+            "TILE_ID",
+            "TILE_UNIQUE_ID",
         ]
         assert (
             names.index("N_EPOCH")
@@ -780,7 +850,10 @@ def test_make_cat_runner_writes_one_hdf5_dataset_per_column(tmp_path):
 @pytest.mark.parametrize("component", [0, 1], ids=["g1", "g2"])
 @pytest.mark.parametrize("nonfinite", [np.nan, np.inf, -np.inf])
 def test_galaxy_cut_rejects_each_nonfinite_shear_component(
-    tmp_path, shear, component, nonfinite,
+    tmp_path,
+    shear,
+    component,
+    nonfinite,
 ):
     """A non-finite component in any metacal type cannot pass the galaxy cut."""
     result = _metacal_result(1)
@@ -871,9 +944,9 @@ def _slot_numbers(out, family):
     """The slot numbers ``n`` present in ``out`` for ``<family>_n`` columns."""
     prefix = f"{family}_"
     return sorted(
-        int(col[len(prefix):])
+        int(col[len(prefix) :])
         for col in out
-        if col.startswith(prefix) and col[len(prefix):].isdigit()
+        if col.startswith(prefix) and col[len(prefix) :].isdigit()
     )
 
 
@@ -932,9 +1005,7 @@ def test_save_psf_data_more_epochs_than_slots_raises(tmp_path):
     _write_galaxy_psf_cat(galaxy_psf_path, per_obj)
 
     with pytest.raises(ValueError) as excinfo:
-        _run_save_psf(
-            galaxy_psf_path, [101, 404], n_overlap=[1, 3], n_epoch_slots=2
-        )
+        _run_save_psf(galaxy_psf_path, [101, 404], n_overlap=[1, 3], n_epoch_slots=2)
     msg = str(excinfo.value)
     assert "404" in msg
     assert "N_EPOCH=3" in msg
@@ -999,9 +1070,7 @@ def test_save_psf_data_fixed_slots_keep_epoch_alignment(tmp_path):
     _write_galaxy_psf_cat(galaxy_psf_path, per_obj)
 
     n_slots = 6
-    out = _run_save_psf(
-        galaxy_psf_path, [505], n_overlap=[3], n_epoch_slots=n_slots
-    )
+    out = _run_save_psf(galaxy_psf_path, [505], n_overlap=[3], n_epoch_slots=n_slots)
 
     for n, (key, g1, g2, t, flag) in enumerate(epochs, start=1):
         exp_id, ccd = (int(part) for part in key.split("-"))
@@ -1055,19 +1124,26 @@ def _write_sexcat(path, number):
         fits.Column(name="NUMBER", format="J", array=np.asarray(number)),
         fits.Column(name="XWIN_WORLD", format="D", array=np.zeros(n_obj)),
         fits.Column(
-            name="VIGNET", format="4E", dim="(2,2)",
+            name="VIGNET",
+            format="4E",
+            dim="(2,2)",
             array=np.zeros((n_obj, 2, 2), dtype=np.float32),
         ),
     ]
-    fits.HDUList([
-        fits.PrimaryHDU(),
-        fits.BinTableHDU.from_columns(
-            [fits.Column(name="Field Header Card", format="80A",
-                         array=np.array([""]))],
-            name="LDAC_IMHEAD",
-        ),
-        fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
-    ]).writeto(path, overwrite=True)
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.BinTableHDU.from_columns(
+                [
+                    fits.Column(
+                        name="Field Header Card", format="80A", array=np.array([""])
+                    )
+                ],
+                name="LDAC_IMHEAD",
+            ),
+            fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
+        ]
+    ).writeto(path, overwrite=True)
 
 
 def test_read_sextractor_data_adds_tile_unique_id(tmp_path):

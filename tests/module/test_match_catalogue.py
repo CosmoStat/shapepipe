@@ -16,8 +16,9 @@ HEADER = """\
 
 
 def _external(path, number, x, y):
-    rows = "".join(f"{n:10d} {xi:11.4f} {yi:11.4f}  24.0000\n"
-                   for n, xi, yi in zip(number, x, y))
+    rows = "".join(
+        f"{n:10d} {xi:11.4f} {yi:11.4f}  24.0000\n" for n, xi, yi in zip(number, x, y)
+    )
     path.write_text(HEADER + rows)
     return str(path)
 
@@ -30,18 +31,33 @@ def _sexcat(path, x, y, seg_vignets=None):
         fits.Column(name="NUMBER", format="J", array=number),
         fits.Column(name="X_IMAGE", format="E", array=np.asarray(x)),
         fits.Column(name="Y_IMAGE", format="E", array=np.asarray(y)),
-        fits.Column(name="XWIN_IMAGE", format="D",
-                    array=np.asarray(x) + 0.01),
-        fits.Column(name="VIGNET", format="9E", dim="(3,3)",
-                    array=np.arange(n * 9, dtype=np.float32).reshape(n, 9)),
+        fits.Column(name="XWIN_IMAGE", format="D", array=np.asarray(x) + 0.01),
+        fits.Column(
+            name="VIGNET",
+            format="9E",
+            dim="(3,3)",
+            array=np.arange(n * 9, dtype=np.float32).reshape(n, 9),
+        ),
     ]
     if seg_vignets is not None:
-        cols.append(fits.Column(name="SEG_VIGNET", format="9J", dim="(3,3)",
-                                array=seg_vignets.reshape(n, 9)))
+        cols.append(
+            fits.Column(
+                name="SEG_VIGNET",
+                format="9J",
+                dim="(3,3)",
+                array=seg_vignets.reshape(n, 9),
+            )
+        )
     imhead = fits.BinTableHDU.from_columns(
-        [fits.Column(name="Field Header Card", format="80A",
-                     array=np.array(["SIMPLE  =                    T"]))],
-        name="LDAC_IMHEAD")
+        [
+            fits.Column(
+                name="Field Header Card",
+                format="80A",
+                array=np.array(["SIMPLE  =                    T"]),
+            )
+        ],
+        name="LDAC_IMHEAD",
+    )
     objects = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
     fits.HDUList([fits.PrimaryHDU(), imhead, objects]).writeto(path)
     return str(path)
@@ -49,8 +65,7 @@ def _sexcat(path, x, y, seg_vignets=None):
 
 def _objects(path):
     with fits.open(path) as hdul:
-        assert [h.name for h in hdul] == ["PRIMARY", "LDAC_IMHEAD",
-                                          "LDAC_OBJECTS"]
+        assert [h.name for h in hdul] == ["PRIMARY", "LDAC_IMHEAD", "LDAC_OBJECTS"]
         return hdul["LDAC_OBJECTS"].data.copy()
 
 
@@ -64,30 +79,38 @@ def test_rows_take_the_external_number_one_to_one(tmp_path):
     order = [3, 0, 4, 1, 2]
     numbers = [1001, 1002, 1003, 1004, 1005]
     # Shuffled, offset by 1e-4 px, plus one object SExtractor did not detect.
-    ext = _external(tmp_path / "ext.cat", numbers + [1006],
-                    list(X[order] + 1e-4) + [300.0],
-                    list(Y[order] - 1e-4) + [300.0])
+    ext = _external(
+        tmp_path / "ext.cat",
+        numbers + [1006],
+        list(X[order] + 1e-4) + [300.0],
+        list(Y[order] - 1e-4) + [300.0],
+    )
     counts = mc.match_catalogue(cat, ext, min_fraction=0.8)
     data = _objects(cat)
     expected = np.empty(5, int)
     expected[order] = numbers
     assert list(data["NUMBER"]) == list(expected)
-    assert counts == dict(n_sextractor=5, n_external=6, n_paired=5,
-                          n_dropped=0, n_external_only=1,
-                          external_paired_fraction=5 / 6,
-                          external_warning_budget=50.12)
+    assert counts == dict(
+        n_sextractor=5,
+        n_external=6,
+        n_paired=5,
+        n_dropped=0,
+        n_external_only=1,
+        external_paired_fraction=5 / 6,
+        external_warning_budget=50.12,
+    )
     assert mc.read_match_record(cat) == counts
     # Every measurement is SExtractor's, row for row.
     np.testing.assert_array_equal(data["XWIN_IMAGE"], X + 0.01)
-    np.testing.assert_array_equal(data["VIGNET"][2].ravel(),
-                                  np.arange(18, 27))
+    np.testing.assert_array_equal(data["VIGNET"][2].ravel(), np.arange(18, 27))
 
 
 def test_unpaired_rows_leave_the_catalogue(tmp_path):
     """A detection with no object within the radius is dropped."""
     cat = _sexcat(tmp_path / "sexcat.fits", X, Y)
-    ext = _external(tmp_path / "ext.cat", [7, 8, 9, 10],
-                    X[[0, 1, 2, 4]], Y[[0, 1, 2, 4]] + 0.9)
+    ext = _external(
+        tmp_path / "ext.cat", [7, 8, 9, 10], X[[0, 1, 2, 4]], Y[[0, 1, 2, 4]] + 0.9
+    )
     counts = mc.match_catalogue(cat, ext, radius=1.0, min_fraction=0.5)
     data = _objects(cat)
     assert list(data["NUMBER"]) == [7, 8, 9, 10]
@@ -112,8 +135,12 @@ def test_pairs_lie_within_the_radius(tmp_path):
     x = np.append(X, 300.0)
     y = np.append(Y, 300.0)
     cat = _sexcat(tmp_path / "sexcat.fits", x, y)
-    ext = _external(tmp_path / "ext.cat", [1, 2, 3, 4, 5, 6],
-                    np.append(X, 302.0), np.append(Y, 300.0))
+    ext = _external(
+        tmp_path / "ext.cat",
+        [1, 2, 3, 4, 5, 6],
+        np.append(X, 302.0),
+        np.append(Y, 300.0),
+    )
     counts = mc.match_catalogue(cat, ext, radius=1.0, min_fraction=0.8)
     assert list(_objects(cat)["NUMBER"]) == [1, 2, 3, 4, 5]
     assert counts["n_dropped"] == 1 and counts["n_external_only"] == 1
@@ -122,8 +149,7 @@ def test_pairs_lie_within_the_radius(tmp_path):
 def test_external_record_is_independent_of_sextractor_guard(tmp_path):
     cat = _sexcat(tmp_path / "sexcat.fits", X[:4], Y[:4])
     ext = _external(tmp_path / "ext.cat", [1, 2, 3, 4, 5], X, Y)
-    counts = mc.match_catalogue(cat, ext, min_fraction=0.99,
-                                tolerated_unpaired=0)
+    counts = mc.match_catalogue(cat, ext, min_fraction=0.99, tolerated_unpaired=0)
     assert counts["n_paired"] == 4 and counts["n_external_only"] == 1
     assert counts["external_warning_budget"] == 50.1
     assert mc.read_match_record(cat) == counts
@@ -157,40 +183,44 @@ def test_small_tile_with_few_unpaired_children_passes(tmp_path):
     assert counts["n_paired"] == 100 and counts["n_external_only"] == 5
 
 
-@pytest.mark.parametrize("n_ext,n_sex,n_paired", [
-    (1968, 1922, 1919),  # 576.248
-    (2490, 2431, 2431),  # 577.246
-    (1680, 1625, 1625),  # 603.227
-    (2861, 2760, 2760),  # 618.220
-    (845, 774, 774),     # 058.220, real b619 counts; warns
-    (2400, 2296, 2296),  # 207.238-like: 0.9567; synthetic counts
-])
+@pytest.mark.parametrize(
+    "n_ext,n_sex,n_paired",
+    [
+        (1968, 1922, 1919),  # 576.248
+        (2490, 2431, 2431),  # 577.246
+        (1680, 1625, 1625),  # 603.227
+        (2861, 2760, 2760),  # 618.220
+        (845, 774, 774),  # 058.220, real b619 counts; warns
+        (2400, 2296, 2296),  # 207.238-like: 0.9567; synthetic counts
+    ],
+)
 @pytest.mark.decision("detection.tile_detection")
-def test_production_sparse_tiles_keep_only_the_pairs(
-        tmp_path, n_ext, n_sex, n_paired):
+def test_production_sparse_tiles_keep_only_the_pairs(tmp_path, n_ext, n_sex, n_paired):
     """Small DR6 footprints contain local halo/deblending losses, not bad WCS.
 
     Counts are production fixtures, not reads of the real catalogues.
     Acceptance must not manufacture shapes for the external-only objects.
     """
     x, y = _grid(n_ext + n_sex - n_paired)
-    sex_indices = np.r_[np.arange(n_paired),
-                        np.arange(n_ext, n_ext + n_sex - n_paired)]
+    sex_indices = np.r_[np.arange(n_paired), np.arange(n_ext, n_ext + n_sex - n_paired)]
     cat = _sexcat(tmp_path / "sexcat.fits", x[sex_indices], y[sex_indices])
-    ext = _external(tmp_path / "ext.cat", np.arange(10001, 10001 + n_ext),
-                    x[:n_ext], y[:n_ext])
+    ext = _external(
+        tmp_path / "ext.cat", np.arange(10001, 10001 + n_ext), x[:n_ext], y[:n_ext]
+    )
     counts = mc.match_catalogue(cat, ext)
-    assert counts == dict(n_external=n_ext, n_sextractor=n_sex,
-                          n_paired=n_paired, n_dropped=n_sex - n_paired,
-                          n_external_only=n_ext - n_paired,
-                          external_paired_fraction=n_paired / n_ext,
-                          external_warning_budget=0.02 * n_ext + 50)
+    assert counts == dict(
+        n_external=n_ext,
+        n_sextractor=n_sex,
+        n_paired=n_paired,
+        n_dropped=n_sex - n_paired,
+        n_external_only=n_ext - n_paired,
+        external_paired_fraction=n_paired / n_ext,
+        external_warning_budget=0.02 * n_ext + 50,
+    )
     assert mc.read_match_record(cat) == counts
     data = _objects(cat)
-    np.testing.assert_array_equal(data["NUMBER"],
-                                  np.arange(10001, 10001 + n_paired))
-    np.testing.assert_array_equal(data["XWIN_IMAGE"],
-                                  x[:n_paired] + 0.01)
+    np.testing.assert_array_equal(data["NUMBER"], np.arange(10001, 10001 + n_paired))
+    np.testing.assert_array_equal(data["XWIN_IMAGE"], x[:n_paired] + 0.01)
 
 
 @pytest.mark.parametrize("n", [1680, 2861, 40000])
@@ -221,17 +251,22 @@ def test_other_pixels_stop_the_run(tmp_path):
     x, y = _grid(2000)
     n_sex, n_ext = 2000, 1900
     cat = _sexcat(tmp_path / "sexcat.fits", x[:n_sex], y[:n_sex])
-    ext = _external(tmp_path / "ext.cat", np.arange(1, n_ext + 1),
-                    x[:n_ext], y[:n_ext])
+    ext = _external(tmp_path / "ext.cat", np.arange(1, n_ext + 1), x[:n_ext], y[:n_ext])
     with pytest.raises(ValueError, match="DR6"):
         mc.match_catalogue(cat, ext)
 
 
-@pytest.mark.parametrize("n_ext,missing,warns", [
-    (2000, 89, False), (2000, 91, True),
-    (40000, 849, False), (40000, 851, True),
-    (845, 71, True), (2400, 104, True),
-])
+@pytest.mark.parametrize(
+    "n_ext,missing,warns",
+    [
+        (2000, 89, False),
+        (2000, 91, True),
+        (40000, 849, False),
+        (40000, 851, True),
+        (845, 71, True),
+        (2400, 104, True),
+    ],
+)
 @pytest.mark.decision("detection.tile_detection")
 def test_external_loss_budget_boundary(tmp_path, caplog, n_ext, missing, warns):
     """The external-loss budget controls a warning, never rows."""
@@ -278,22 +313,25 @@ def test_matching_reproduces_catalogue_bytes(tmp_path):
 def test_seg_vignet_is_relabelled(tmp_path):
     """SEG_VIGNET labels follow NUMBER; a dropped row's footprint is -1."""
     x, y = X[:3], Y[:3]
-    seg = np.array([
-        [[0, 1, 1], [0, 1, 2], [0, 0, 3]],
-        [[2, 2, 0], [1, 2, 0], [0, 0, 0]],
-        [[3, 3, 3], [0, 3, 3], [2, 0, 0]],
-    ], dtype=np.int32)
+    seg = np.array(
+        [
+            [[0, 1, 1], [0, 1, 2], [0, 0, 3]],
+            [[2, 2, 0], [1, 2, 0], [0, 0, 0]],
+            [[3, 3, 3], [0, 3, 3], [2, 0, 0]],
+        ],
+        dtype=np.int32,
+    )
     cat = _sexcat(tmp_path / "sexcat.fits", x, y, seg)
     # Row 2 (NUMBER 2) has no partner; rows 1 and 3 become 40 and 70.
-    ext = _external(tmp_path / "ext.cat", [70, 40], [x[2], x[0]],
-                    [y[2], y[0]])
+    ext = _external(tmp_path / "ext.cat", [70, 40], [x[2], x[0]], [y[2], y[0]])
     mc.match_catalogue(cat, ext, min_fraction=0.5)
     data = _objects(cat)
     assert list(data["NUMBER"]) == [40, 70]
     lut = {0: 0, 1: 40, 2: mc.UNMATCHED_LABEL, 3: 70}
     expected = np.vectorize(lut.get)(seg[[0, 2]])
     np.testing.assert_array_equal(
-        np.asarray(data["SEG_VIGNET"]).reshape(2, 3, 3), expected)
+        np.asarray(data["SEG_VIGNET"]).reshape(2, 3, 3), expected
+    )
     # Each object's own centre label is its new NUMBER, as UberSeg needs.
     centre = np.asarray(data["SEG_VIGNET"]).reshape(2, 3, 3)[:, 1, 1]
     assert list(centre) == [40, 70]
@@ -307,8 +345,9 @@ def test_relabel_rejects_unknown_negative_labels():
 def test_match_catalogue_key_expands_to_empty_when_unset(monkeypatch):
     """config_tile_Sx.ini's ${SP_MATCH_CATALOGUE:-} means "no join" unset."""
     parser = CustomParser()
-    parser.read_string("[S]\nMATCH = ${SP_MATCH_CATALOGUE:-}\n"
-                       "BARE = $SP_MATCH_CATALOGUE\n")
+    parser.read_string(
+        "[S]\nMATCH = ${SP_MATCH_CATALOGUE:-}\nBARE = $SP_MATCH_CATALOGUE\n"
+    )
     monkeypatch.delenv("SP_MATCH_CATALOGUE", raising=False)
     assert parser.getexpanded("S", "MATCH") == ""
     with pytest.raises(ValueError):

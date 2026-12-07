@@ -73,9 +73,7 @@ def get_exp_output_files(
 
     """
     if not os.path.exists(exp_numbers_file):
-        raise FileNotFoundError(
-            f"Exposure numbers file not found: {exp_numbers_file}"
-        )
+        raise FileNotFoundError(f"Exposure numbers file not found: {exp_numbers_file}")
 
     with open(exp_numbers_file) as fh:
         exp_ids = [line.strip() for line in fh if line.strip()]
@@ -173,9 +171,7 @@ def get_exp_output_dirs(
 
     """
     if not os.path.exists(exp_numbers_file):
-        raise FileNotFoundError(
-            f"Exposure numbers file not found: {exp_numbers_file}"
-        )
+        raise FileNotFoundError(f"Exposure numbers file not found: {exp_numbers_file}")
 
     with open(exp_numbers_file) as fh:
         exp_ids = [line.strip() for line in fh if line.strip()]

@@ -41,6 +41,7 @@ Regenerate + deploy
 See ``main()``'s ``--help`` and the module-level ``USAGE`` string. Deploy to GH
 Pages is intentionally **out of scope** here — Cail owns the deploy step.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -79,10 +80,10 @@ Deploy (Cail owns this step; not run by this script):
 """
 
 # Theme colours, mirrored from the page CSS so verdict badges stay on-palette.
-TEAL = "#3F8278"      # PASS
-OCHRE = "#C49333"     # MARGINAL
+TEAL = "#3F8278"  # PASS
+OCHRE = "#C49333"  # MARGINAL
 CINNABAR = "#BC4538"  # FAIL
-COBALT = "#3D5BA0"    # neutral accent (trends, testdata rail)
+COBALT = "#3D5BA0"  # neutral accent (trends, testdata rail)
 
 # Tier-1 pass-criterion tolerance. This is the *test* constant (M_TOL asserted by
 # test_mbias.py) — not present in the results JSON — kept here as a single-source
@@ -111,7 +112,7 @@ def sci(x: float, sig: int = 3) -> str:
     if x == 0:
         return "0"
     sup = str.maketrans("-0123456789", "−⁰¹²³⁴⁵⁶⁷⁸⁹")
-    s = f"{x:.{sig - 1}e}"               # e.g. "-1.78e-03"
+    s = f"{x:.{sig - 1}e}"  # e.g. "-1.78e-03"
     mant, exp = s.split("e")
     exp_i = int(exp)
     sign = "−" if mant.startswith("-") else ""
@@ -156,8 +157,14 @@ def strip_chip(anchor: str, name: str, label: str, colour: str) -> str:
     )
 
 
-def figure_block(b64: str | None, alt: str, caption: str, data_prov: str, render_ts: str,
-                 fig_tool: str = "build_status.py") -> str:
+def figure_block(
+    b64: str | None,
+    alt: str,
+    caption: str,
+    data_prov: str,
+    render_ts: str,
+    fig_tool: str = "build_status.py",
+) -> str:
     """A ``<figure>`` with an inlined PNG, or a pending placeholder.
 
     ``fig_tool`` names the script that drew the PNG (default ``build_status.py``);
@@ -167,7 +174,7 @@ def figure_block(b64: str | None, alt: str, caption: str, data_prov: str, render
     if b64 is None:
         body = (
             '<div class="plot" style="display:flex;align-items:center;'
-            'justify-content:center;min-height:120px;color:var(--ink-muted);'
+            "justify-content:center;min-height:120px;color:var(--ink-muted);"
             f'font-family:var(--mono);font-size:13px">figure pending &mdash; {html.escape(alt)}</div>'
         )
     else:
@@ -191,10 +198,21 @@ def verdict_row(label: str, colour: str, vlabel: str, vval: str, vn: str) -> str
     )
 
 
-def panel(anchor: str, mark: str, srcbtns: str, level: str, title: str,
-          spec: str, figure: str, verdict: str = "", note: str = "",
-          badge_label: str = "", badge_colour: str = "", summary_val: str = "",
-          force_open: bool = False) -> str:
+def panel(
+    anchor: str,
+    mark: str,
+    srcbtns: str,
+    level: str,
+    title: str,
+    spec: str,
+    figure: str,
+    verdict: str = "",
+    note: str = "",
+    badge_label: str = "",
+    badge_colour: str = "",
+    summary_val: str = "",
+    force_open: bool = False,
+) -> str:
     """The one template every subsection is built from, as a collapse-when-green
     ``<details>``. The ``<summary>`` carries the title, level chip, verdict badge
     and one-line value so a collapsed row still shows the number. Open state:
@@ -375,8 +393,10 @@ REPO_BLOB = "https://github.com/CosmoStat/shapepipe/blob/ngmix_v2.0"
 
 
 def _src(href: str, text: str) -> str:
-    return (f'\n      <a class="srcbtn" href="{href}" target="_blank" rel="noopener">'
-            f'<span class="gl">&lt;/&gt;</span>{text}</a>')
+    return (
+        f'\n      <a class="srcbtn" href="{href}" target="_blank" rel="noopener">'
+        f'<span class="gl">&lt;/&gt;</span>{text}</a>'
+    )
 
 
 # --------------------------------------------------------------------------- #
@@ -396,12 +416,14 @@ def render_mbias(d: dict, b64: str | None, render_ts: str) -> tuple[str, str]:
         f"galsim {prov.get('galsim_version', '?')} &middot; centroid {centroid}"
     )
     fig = figure_block(
-        b64, "m-bias recovered vs injected",
+        b64,
+        "m-bias recovered vs injected",
         "Recovered vs injected shear against the <b>1:1 ideal</b>: the measured point "
         "<span style='color:#3D5BA0'><b>after the R correction</b></span> lands on the line; "
         "<span style='color:#C49333'><b>before it</b></span>, the response deficit shows. "
         f"The recovered <code>R11</code> is <code>{r11:.3f}</code>.",
-        "run_mbias.py", render_ts,
+        "run_mbias.py",
+        render_ts,
     )
     spec = (
         '<div class="spec"><span class="mark">&sect; the test</span>'
@@ -413,10 +435,17 @@ def render_mbias(d: dict, b64: str | None, render_ts: str) -> tuple[str, str]:
     )
     verdict = verdict_row(label, colour, "multiplicative bias m", sci(m), vn)
     sec = panel(
-        "t1-mbias", "&sect; Tier 1 &mdash; m-bias",
+        "t1-mbias",
+        "&sect; Tier 1 &mdash; m-bias",
         _src(f"{REPO_BLOB}/tests/science/test_mbias.py", "test_mbias.py"),
-        "in-memory", "Multiplicative bias on injected shear.", spec, fig, verdict,
-        badge_label=label, badge_colour=colour, summary_val=f"m = {sci(m)}",
+        "in-memory",
+        "Multiplicative bias on injected shear.",
+        spec,
+        fig,
+        verdict,
+        badge_label=label,
+        badge_colour=colour,
+        summary_val=f"m = {sci(m)}",
     )
     return sec, strip_chip("t1-mbias", "m-bias", label, colour)
 
@@ -426,13 +455,16 @@ def render_breakdown(d: dict, b64: str | None, render_ts: str) -> str:
     the resolution x noise grid. An inspection shape, no verdict badge (the
     m-bias CI dot already carries the scalar); force-open like the Tier-2 panels."""
     fig = figure_block(
-        b64, "m, R11 and |c1| vs resolution ratio in three S/N bands",
+        b64,
+        "m, R11 and |c1| vs resolution ratio in three S/N bands",
         "Multiplicative bias <code>m</code>, metacal response <code>R11</code> and "
         "additive bias <code>|c1|</code> as a function of the resolution ratio "
         "<code>r = gal&nbsp;hlr / psf&nbsp;fwhm</code>, in three "
         "<span style='color:#3F8278'><b>signal-to-noise bands</b></span>. The shaded "
         f"sliver on the top panel marks the <code>|m| &lt; {sci(M_TOL)}</code> tolerance.",
-        "run_breakdown_grid.py", render_ts, fig_tool="plot_breakdown_grid.py",
+        "run_breakdown_grid.py",
+        render_ts,
+        fig_tool="plot_breakdown_grid.py",
     )
     spec = (
         '<div class="spec"><span class="mark">&sect; the method</span>'
@@ -451,10 +483,17 @@ def render_breakdown(d: dict, b64: str | None, render_ts: str) -> str:
         "down.</p></div>"
     )
     return panel(
-        "t1-breakdown", "&sect; Tier 1 &mdash; resolution &times; noise breakdown grid",
-        _src(f"{REPO_BLOB}/scripts/python/run_breakdown_grid.py", "run_breakdown_grid.py"),
-        "in-memory", "Where measurement breaks down.", spec, fig,
-        summary_val="inspection panel &mdash; no verdict", force_open=True,
+        "t1-breakdown",
+        "&sect; Tier 1 &mdash; resolution &times; noise breakdown grid",
+        _src(
+            f"{REPO_BLOB}/scripts/python/run_breakdown_grid.py", "run_breakdown_grid.py"
+        ),
+        "in-memory",
+        "Where measurement breaks down.",
+        spec,
+        fig,
+        summary_val="inspection panel &mdash; no verdict",
+        force_open=True,
     )
 
 
@@ -469,9 +508,9 @@ def render_testdata(td: dict) -> str:
   <div class="testdata">
     <div class="testdata-head">&sect; test data &mdash; held fixed across all Tier-2 panels, only ngmix re-run</div>
     <div class="testdata-body">
-      <b>{html.escape(td['name'])}</b><br>
-      {html.escape(td['simulation'])} &middot; {html.escape(td['psf'])}<br>
-      {html.escape(td['stage_reused'])}
+      <b>{html.escape(td["name"])}</b><br>
+      {html.escape(td["simulation"])} &middot; {html.escape(td["psf"])}<br>
+      {html.escape(td["stage_reused"])}
     </div>
   </div>"""
 
@@ -480,8 +519,8 @@ def render_grid(arms: dict, b64: str | None, render_ts: str) -> tuple[str, str]:
     """Tier-2 star-grid metacal response A/B. ONE figure (the forest of mean
     responses on the +/-tol band), ONE verdict (the vetted gauss-wcs arm). The
     fitgauss comparison arm is a demoted muted note, not a badge."""
-    base = arms["wcs"]              # fitgauss-wcs comparison arm
-    gauss = arms["gauss_wcs"]       # gauss-wcs vetted arm (the verdict)
+    base = arms["wcs"]  # fitgauss-wcs comparison arm
+    gauss = arms["gauss_wcs"]  # gauss-wcs vetted arm (the verdict)
     tol = base["tolerance_R"]
     g_r1, g_r2 = gauss["R1"], gauss["R2"]
     b_r1 = base["R1"]
@@ -500,8 +539,11 @@ def render_grid(arms: dict, b64: str | None, render_ts: str) -> tuple[str, str]:
         "outside it. Centroid source (wcs vs hsm) moves the point far less than the kernel-sizing choice."
     )
     fig = figure_block(
-        b64, "forest plot of mean star response by reconvolution-PSF arm",
-        cap, "run_star_response_grid.py", render_ts,
+        b64,
+        "forest plot of mean star response by reconvolution-PSF arm",
+        cap,
+        "run_star_response_grid.py",
+        render_ts,
     )
 
     note = (
@@ -528,17 +570,29 @@ def render_grid(arms: dict, b64: str | None, render_ts: str) -> tuple[str, str]:
         f"<code>&plusmn;{tol:g}</code> of <code>0</code> (jackknife error).</p></div>"
     )
     verdict = verdict_row(
-        label, colour, "gauss-wcs &langle;R1&rangle; / &langle;R2&rangle;",
+        label,
+        colour,
+        "gauss-wcs &langle;R1&rangle; / &langle;R2&rangle;",
         f"{signed(g_r1['mean'])} / {signed(g_r2['mean'])}",
         f"vetted arm &mdash; inside &plusmn;{tol:g} band &middot; "
         f"cat {g_r1['frac_catastrophic']:.0%} &middot; {gauss['n_obj']:,} stars",
     )
     sec = panel(
-        "t2-grid", "&sect; Tier 2 &mdash; star-grid metacal response (A/B)",
-        _src(f"{REPO_BLOB}/tests/cluster/test_star_shear_response.py", "test_star_shear_response.py")
+        "t2-grid",
+        "&sect; Tier 2 &mdash; star-grid metacal response (A/B)",
+        _src(
+            f"{REPO_BLOB}/tests/cluster/test_star_shear_response.py",
+            "test_star_shear_response.py",
+        )
         + _src(f"{REPO_BLOB}/tests/helpers/star_response.py", "star_response.py"),
-        "SKiLLS", "Star metacal shear response on the SKiLLS grid.", spec, fig, verdict, note,
-        badge_label=label, badge_colour=colour,
+        "SKiLLS",
+        "Star metacal shear response on the SKiLLS grid.",
+        spec,
+        fig,
+        verdict,
+        note,
+        badge_label=label,
+        badge_colour=colour,
         summary_val=f"&langle;R1&rangle; {signed(g_r1['mean'])} / &langle;R2&rangle; {signed(g_r2['mean'])}",
         force_open=True,
     )
@@ -558,8 +612,12 @@ def render_magprofile(d: dict, b64: str | None, render_ts: str) -> tuple[str, st
         "<code>&asymp;2</code> as stars approach the point-source limit."
     )
     fig = figure_block(
-        b64, "star shear-response R1 vs magnitude (bright-end point-source break)",
-        cap, "run_star_response_magprofile.py", render_ts, fig_tool="plot_mag_profile.py",
+        b64,
+        "star shear-response R1 vs magnitude (bright-end point-source break)",
+        cap,
+        "run_star_response_magprofile.py",
+        render_ts,
+        fig_tool="plot_mag_profile.py",
     )
     spec = (
         '<div class="spec"><span class="mark">&sect; the panel</span>'
@@ -569,9 +627,15 @@ def render_magprofile(d: dict, b64: str | None, render_ts: str) -> tuple[str, st
         "the point-source floor of the star-grid A/B, resolved against magnitude. Inspection panel, no verdict.</p></div>"
     )
     sec = panel(
-        "t2-magprofile", "&sect; Tier 2 &mdash; star response vs magnitude", "",
-        "SKiLLS", "Star shear response as a function of magnitude.", spec, fig,
-        summary_val="inspection panel &mdash; no verdict", force_open=True,
+        "t2-magprofile",
+        "&sect; Tier 2 &mdash; star response vs magnitude",
+        "",
+        "SKiLLS",
+        "Star shear response as a function of magnitude.",
+        spec,
+        fig,
+        summary_val="inspection panel &mdash; no verdict",
+        force_open=True,
     )
     return sec, ""
 
@@ -590,13 +654,16 @@ def render_galaxy_question(d: dict, b64: str | None, render_ts: str) -> tuple[st
     ok = abs(r1 - r2) < tol and max(r1, r2) < 1.0
     colour, label = (TEAL, "PASS") if ok else (CINNABAR, "FAIL")
     fig = figure_block(
-        b64, "mean metacal response vs S/N, stars vs resolved galaxies",
+        b64,
+        "mean metacal response vs S/N, stars vs resolved galaxies",
         "Mean metacal response <code>&langle;R&rangle;</code> vs S/N on the SKiLLS sims. "
         "<span style='color:#BC4538'><b>Point-source stars</b></span> (<code>res&lt;0.06</code>) "
         "climb past <code>&langle;R&rangle;=1</code> toward high S/N and split <code>R1&thinsp;&gg;&thinsp;R2</code>; "
         "<span style='color:#3F8278'><b>resolved galaxies</b></span> (<code>res&gt;0.4</code>) "
         "saturate near <code>&langle;R&rangle;&asymp;0.85</code> with <code>R1&thinsp;&asymp;&thinsp;R2</code> paired.",
-        "run_galaxy_question.py", render_ts, fig_tool="plot_galaxy_question.py",
+        "run_galaxy_question.py",
+        render_ts,
+        fig_tool="plot_galaxy_question.py",
     )
     spec = (
         '<div class="spec"><span class="mark">&sect; the test</span>'
@@ -611,15 +678,24 @@ def render_galaxy_question(d: dict, b64: str | None, render_ts: str) -> tuple[st
         "<code>&langle;R&rangle; &lt; 1</code> (below the point-source singularity).</p></div>"
     )
     verdict = verdict_row(
-        label, colour, "resolved-galaxy response symmetric &amp; sub-unity",
+        label,
+        colour,
+        "resolved-galaxy response symmetric &amp; sub-unity",
         f"&langle;R1&rangle; {signed(r1)} / &langle;R2&rangle; {signed(r2)}",
         f"highest-S/N resolved bin (res&gt;0.4, S/N&gt;{top['lo']:.0f}, {top['n']:,} objects) &middot; "
         f"bright stars split {signed(star_bright['R1_mean'])} / {signed(star_bright['R2_mean'])}",
     )
     sec = panel(
-        "t2-galaxy", "&sect; Tier 2 &mdash; galaxy question (S/N vs response)", "",
-        "SKiLLS", "Does the bright-star response climb reach the shear sample?", spec, fig, verdict,
-        badge_label=label, badge_colour=colour,
+        "t2-galaxy",
+        "&sect; Tier 2 &mdash; galaxy question (S/N vs response)",
+        "",
+        "SKiLLS",
+        "Does the bright-star response climb reach the shear sample?",
+        spec,
+        fig,
+        verdict,
+        badge_label=label,
+        badge_colour=colour,
         summary_val=f"&langle;R1&rangle; {signed(r1)} / &langle;R2&rangle; {signed(r2)}",
         force_open=True,
     )
@@ -638,7 +714,8 @@ def render_trends(b64: str | None, render_ts: str, history: dict | None) -> str:
     commits = {(r["date"], r["commit"]) for r in history["rows"]} if history else set()
     span = (
         f"{len(commits)} builds across {dates[0]}&ndash;{dates[-1]}"
-        if dates else "no history yet"
+        if dates
+        else "no history yet"
     )
     cap = (
         "Board scalar metrics tracked from one ShapePipe commit to the next: "
@@ -651,8 +728,12 @@ def render_trends(b64: str | None, render_ts: str, history: dict | None) -> str:
         "series is a preview image-sim reference tile, not a board verdict."
     )
     fig = figure_block(
-        b64, "board scalar metrics over time, with tolerance bands",
-        cap, "history.json", render_ts, fig_tool="plot_trends.py",
+        b64,
+        "board scalar metrics over time, with tolerance bands",
+        cap,
+        "history.json",
+        render_ts,
+        fig_tool="plot_trends.py",
     )
     spec = (
         '<div class="spec"><span class="mark">&sect; what this is</span>'
@@ -665,8 +746,13 @@ def render_trends(b64: str | None, render_ts: str, history: dict | None) -> str:
         f"<p><b>Covering.</b> {span}.</p></div>"
     )
     return panel(
-        "trends", "&sect; Trends &mdash; board metrics over time", "",
-        "record", "Trends", spec, fig,
+        "trends",
+        "&sect; Trends &mdash; board metrics over time",
+        "",
+        "record",
+        "Trends",
+        spec,
+        fig,
         summary_val="board scalar metrics tracked commit-to-commit",
     )
 
@@ -684,12 +770,18 @@ def status_scalars(results: Path, now: _dt.datetime) -> dict:
     if mbias is not None:
         m = mbias["multiplicative_bias_m"]
         payload["level1a_mbias"] = {
-            "m": m, "R11": mbias["metacal_response_R11"], "tol": M_TOL,
+            "m": m,
+            "R11": mbias["metacal_response_R11"],
+            "tol": M_TOL,
             "verdict": "PASS" if abs(m) < M_TOL else "FAIL",
             "centroid_source": mbias.get("config", {}).get("centroid_source", "?"),
         }
-    arm_dirs = {"wcs": "star_response_grid_wcs", "hsm": "star_response_grid_hsm",
-                "gauss_wcs": "star_response_grid_gauss_wcs", "gauss_hsm": "star_response_grid_gauss_hsm"}
+    arm_dirs = {
+        "wcs": "star_response_grid_wcs",
+        "hsm": "star_response_grid_hsm",
+        "gauss_wcs": "star_response_grid_gauss_wcs",
+        "gauss_hsm": "star_response_grid_gauss_hsm",
+    }
     grid = {}
     for arm, d in arm_dirs.items():
         s = load(results, d, "star_response.json")
@@ -697,8 +789,11 @@ def status_scalars(results: Path, now: _dt.datetime) -> dict:
             continue
         tol = s["tolerance_R"]
         grid[arm] = {
-            "R1_mean": s["R1"]["mean"], "R2_mean": s["R2"]["mean"], "tol": tol,
-            "n_obj": s["n_obj"], "n_tiles_ok": s["n_tiles_ok"],
+            "R1_mean": s["R1"]["mean"],
+            "R2_mean": s["R2"]["mean"],
+            "tol": tol,
+            "n_obj": s["n_obj"],
+            "n_tiles_ok": s["n_tiles_ok"],
             "frac_catastrophic": s["R1"]["frac_catastrophic"],
             "verdict": "PASS" if abs(s["R1"]["mean"]) <= tol else "MARGINAL",
         }
@@ -710,8 +805,12 @@ def status_scalars(results: Path, now: _dt.datetime) -> dict:
 # --------------------------------------------------------------------------- #
 # Page assembly
 # --------------------------------------------------------------------------- #
-def build_page(results: Path, figures: Path | None, now: _dt.datetime,
-               history_path: Path | None = None) -> str:
+def build_page(
+    results: Path,
+    figures: Path | None,
+    now: _dt.datetime,
+    history_path: Path | None = None,
+) -> str:
     render_ts = now.strftime("%Y-%m-%d %H:%M")
     stamp_date = now.strftime("%Y &middot; %m &middot; %d")
 
@@ -720,7 +819,11 @@ def build_page(results: Path, figures: Path | None, now: _dt.datetime,
         for slot, fname in FIGURE_SLOTS.items():
             figs[slot] = b64_png(figures / fname)
 
-    history = json.loads(history_path.read_text()) if history_path and history_path.is_file() else None
+    history = (
+        json.loads(history_path.read_text())
+        if history_path and history_path.is_file()
+        else None
+    )
 
     strip: list[str] = []
     tier1: list[str] = []
@@ -870,28 +973,37 @@ def main(argv: list[str] | None = None) -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument(
-        "--results", type=Path,
+        "--results",
+        type=Path,
         default=Path("results/baseline"),
         help="directory holding the per-arm result subdirs (default: results/baseline)",
     )
     ap.add_argument(
-        "--figures", type=Path, default=None,
+        "--figures",
+        type=Path,
+        default=None,
         help="optional directory of PNGs to inline (see FIGURE_SLOTS); "
-             "missing figures render as 'figure pending'",
+        "missing figures render as 'figure pending'",
     )
     ap.add_argument(
-        "--out", type=Path, default=Path("status.html"),
+        "--out",
+        type=Path,
+        default=Path("status.html"),
         help="output HTML path (default: status.html)",
     )
     ap.add_argument(
-        "--json", type=Path, default=None,
+        "--json",
+        type=Path,
+        default=None,
         help="machine-readable status.json output path (default: <out-dir>/status.json). "
-             "Written on every build so the JSON never drifts stale behind the HTML.",
+        "Written on every build so the JSON never drifts stale behind the HTML.",
     )
     ap.add_argument(
-        "--history", type=Path, default=None,
+        "--history",
+        type=Path,
+        default=None,
         help="history.json to inline into the Trends panel (build_history.py writes it). "
-             "Absent → the Trends panel renders with a 'figure pending' placeholder.",
+        "Absent → the Trends panel renders with a 'figure pending' placeholder.",
     )
     args = ap.parse_args(argv)
 
@@ -906,7 +1018,9 @@ def main(argv: list[str] | None = None) -> int:
     # Emit status.json from the same scalars, alongside the HTML — one build,
     # both surfaces. (Previously the JSON came from a separate step and drifted.)
     json_path = args.json or args.out.with_name("status.json")
-    json_path.write_text(json.dumps(status_scalars(args.results, now), indent=1, ensure_ascii=False))
+    json_path.write_text(
+        json.dumps(status_scalars(args.results, now), indent=1, ensure_ascii=False)
+    )
     print(f"wrote {json_path} from {args.results}")
     return 0
 

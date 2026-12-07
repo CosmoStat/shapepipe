@@ -61,9 +61,7 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
         return centre, max(float(sigma_mad(data)), floor)
 
     step = bandwidth / 10.0
-    grid = np.arange(
-        data.min() - 3.0 * bandwidth, data.max() + 3.0 * bandwidth, step
-    )
+    grid = np.arange(data.min() - 3.0 * bandwidth, data.max() + 3.0 * bandwidth, step)
     density = np.zeros_like(grid)
     # Chunk over the data to bound memory for large samples.
     for chunk in np.array_split(data, max(1, len(data) // 1000)):
@@ -74,7 +72,7 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
     peak = int(np.argmax(density))
     centre = grid[peak]
     if 0 < peak < len(grid) - 1:
-        left, top, right = density[peak - 1:peak + 2]
+        left, top, right = density[peak - 1 : peak + 2]
         curvature = left - 2.0 * top + right
         if curvature < 0:
             centre += 0.5 * step * (left - right) / curvature
@@ -84,11 +82,7 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
     while lo > 0 and density[lo] > half and density[lo - 1] <= density[lo]:
         lo -= 1
     hi = peak
-    while (
-        hi < len(grid) - 1
-        and density[hi] > half
-        and density[hi + 1] <= density[hi]
-    ):
+    while hi < len(grid) - 1 and density[hi] > half and density[hi + 1] <= density[hi]:
         hi += 1
     x_lo = (
         np.interp(half, density[[lo, lo + 1]], grid[[lo, lo + 1]])
@@ -101,7 +95,7 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
         else grid[hi]
     )
     sigma_peak = (x_hi - x_lo) / FWHM_PER_SIGMA
-    width = np.sqrt(max(sigma_peak ** 2 - bandwidth ** 2, floor ** 2))
+    width = np.sqrt(max(sigma_peak**2 - bandwidth**2, floor**2))
     return float(centre), float(width)
 
 
@@ -224,9 +218,7 @@ class StrInterpreter(object):
         comp = "<|>|<=|>=|==|!="
 
         if len(re.split(comp, string)) != 2:
-            raise Exception(
-                "Only one comparison in [<, >, <=, >=, ==, !=] per line"
-            )
+            raise Exception("Only one comparison in [<, >, <=, >=, ==, !=] per line")
 
         for op in ["<=", ">=", "<", ">", "==", "!="]:
             terms = re.split(op, string)
@@ -445,9 +437,7 @@ class StrInterpreter(object):
             param = [args[0], args[1]]
             n_cells = args[2]
         else:
-            raise ValueError(
-                "Inputs should be param_1, param_2 [optional], n_cells"
-            )
+            raise ValueError("Inputs should be param_1, param_2 [optional], n_cells")
 
         if n_param == 2:
             if len(param[0]) != len(param[1]):
@@ -465,19 +455,10 @@ class StrInterpreter(object):
         param_min = []
         param_max = []
         for idx in param:
-            step = (np.max(idx) - np.min(idx)) / pow(
-                n_cells, 1.0 / float(n_param)
-            )
-            param_min.append(
-                [val for val in np.arange(np.min(idx), np.max(idx), step)]
-            )
+            step = (np.max(idx) - np.min(idx)) / pow(n_cells, 1.0 / float(n_param))
+            param_min.append([val for val in np.arange(np.min(idx), np.max(idx), step)])
             param_max.append(
-                [
-                    val
-                    for val in np.arange(
-                        np.min(idx) + step, np.max(idx) + step, step
-                    )
-                ]
+                [val for val in np.arange(np.min(idx) + step, np.max(idx) + step, step)]
             )
 
         if n_param == 1:

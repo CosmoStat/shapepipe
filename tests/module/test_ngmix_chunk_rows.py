@@ -39,9 +39,7 @@ ngmix_range = _load_ngmix_range()
     st.data(),
 )
 def test_chunks_cover_every_row_once(n_obj, n_chunks, data):
-    epochs = data.draw(
-        st.lists(st.integers(0, 20), min_size=n_obj, max_size=n_obj)
-    )
+    epochs = data.draw(st.lists(st.integers(0, 20), min_size=n_obj, max_size=n_obj))
     # Gapped, unsorted NUMBER: distinct values drawn from a wide range.
     number = np.array(
         data.draw(
@@ -97,9 +95,7 @@ def test_object_epochs_accepts_gapped_unsorted_number(tmp_path):
     number = np.array([40, 7, 1000, 3])
     ccd_n = [np.array([0, -1, 5, 2]), np.array([1, 1, -1, -1])]
     _write_sexcat(tmp_path, number, [number, number], ccd_n)
-    np.testing.assert_array_equal(
-        ngmix_range.object_epochs(tmp_path), [2, 1, 1, 1]
-    )
+    np.testing.assert_array_equal(ngmix_range.object_epochs(tmp_path), [2, 1, 1, 1])
 
 
 def test_object_epochs_refuses_misaligned_epoch_rows(tmp_path):

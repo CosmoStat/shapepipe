@@ -48,10 +48,10 @@ from hypothesis import strategies as st
 
 from shapepipe.modules.make_cat_package.make_cat import SaveCatalogue
 
-
 # ---------------------------------------------------------------------------
 # Harness (mirrors tests/module/test_make_cat.py)
 # ---------------------------------------------------------------------------
+
 
 class _NullLogger:
     def info(self, *_args, **_kwargs):
@@ -64,26 +64,55 @@ SHEAR_EXTS = ["1M", "1P", "2M", "2P", "NOSHEAR"]
 # shear-type extension. Integer-typed keys carry FITS format "K", the rest
 # "D"; everything else mirrors test_make_cat._ngmix_row.
 INT_KEYS = {
-    "id", "n_epoch_model", "n_epoch_failed", "mcal_types_fail",
+    "id",
+    "n_epoch_model",
+    "n_epoch_failed",
+    "mcal_types_fail",
     "neighbour_flag",
-    "n_epoch_interp", "nfev_fit", "flags", "mcal_flags",
-    "imaflags_iso", "n_epoch_interp_iso",
+    "n_epoch_interp",
+    "nfev_fit",
+    "flags",
+    "mcal_flags",
+    "imaflags_iso",
+    "n_epoch_interp_iso",
 }
 NGMIX_KEYS = [
-    "id", "n_epoch_model", "n_epoch_failed", "mcal_types_fail",
+    "id",
+    "n_epoch_model",
+    "n_epoch_failed",
+    "mcal_types_fail",
     "neighbour_flag",
-    "n_epoch_interp", "min_dist_interp", "min_dist_noisefill", "nfev_fit",
-    "imaflags_iso", "n_epoch_interp_iso",
-    "g1", "g1_err", "g2", "g2_err",
-    "T", "T_err",
-    "flux", "flux_err", "s2n", "mag", "mag_err",
-    "flags", "mcal_flags",
-    "g1_psf_orig", "g2_psf_orig",
-    "g1_err_psf_orig", "g2_err_psf_orig",
-    "T_psf_orig", "T_err_psf_orig",
-    "g1_psf_reconv", "g2_psf_reconv",
-    "g1_err_psf_reconv", "g2_err_psf_reconv",
-    "T_psf_reconv", "T_err_psf_reconv",
+    "n_epoch_interp",
+    "min_dist_interp",
+    "min_dist_noisefill",
+    "nfev_fit",
+    "imaflags_iso",
+    "n_epoch_interp_iso",
+    "g1",
+    "g1_err",
+    "g2",
+    "g2_err",
+    "T",
+    "T_err",
+    "flux",
+    "flux_err",
+    "s2n",
+    "mag",
+    "mag_err",
+    "flags",
+    "mcal_flags",
+    "g1_psf_orig",
+    "g2_psf_orig",
+    "g1_err_psf_orig",
+    "g2_err_psf_orig",
+    "T_psf_orig",
+    "T_err_psf_orig",
+    "g1_psf_reconv",
+    "g2_psf_reconv",
+    "g1_err_psf_reconv",
+    "g2_err_psf_reconv",
+    "T_psf_reconv",
+    "T_err_psf_reconv",
 ]
 
 # The six orig-PSF source keys and the six reconv-PSF source keys, paired by
@@ -114,21 +143,41 @@ def _base_row(obj_id):
     """One object's per-key values; PSF keys overwritten by the caller."""
     return {
         "id": obj_id,
-        "n_epoch_model": 3, "n_epoch_failed": 1, "mcal_types_fail": 0, "neighbour_flag": 1,
-        "imaflags_iso": 1028, "n_epoch_interp_iso": 1,
-        "n_epoch_interp": 2, "min_dist_interp": 7.5,
-        "min_dist_noisefill": 14.25, "nfev_fit": 7,
-        "g1": 0.10, "g1_err": 0.011, "g2": -0.20, "g2_err": 0.022,
-        "T": 0.30, "T_err": 0.033,
-        "flux": 100.0, "flux_err": 1.0, "s2n": 55.0,
-        "mag": 21.0, "mag_err": 0.05,
-        "flags": 0, "mcal_flags": 0,
-        "g1_psf_orig": 0.0041, "g2_psf_orig": -0.0031,
-        "g1_err_psf_orig": 2e-5, "g2_err_psf_orig": 3e-5,
-        "T_psf_orig": 0.071, "T_err_psf_orig": 8e-4,
-        "g1_psf_reconv": 0.0012, "g2_psf_reconv": 0.0022,
-        "g1_err_psf_reconv": 1e-5, "g2_err_psf_reconv": 1e-5,
-        "T_psf_reconv": 0.092, "T_err_psf_reconv": 1e-3,
+        "n_epoch_model": 3,
+        "n_epoch_failed": 1,
+        "mcal_types_fail": 0,
+        "neighbour_flag": 1,
+        "imaflags_iso": 1028,
+        "n_epoch_interp_iso": 1,
+        "n_epoch_interp": 2,
+        "min_dist_interp": 7.5,
+        "min_dist_noisefill": 14.25,
+        "nfev_fit": 7,
+        "g1": 0.10,
+        "g1_err": 0.011,
+        "g2": -0.20,
+        "g2_err": 0.022,
+        "T": 0.30,
+        "T_err": 0.033,
+        "flux": 100.0,
+        "flux_err": 1.0,
+        "s2n": 55.0,
+        "mag": 21.0,
+        "mag_err": 0.05,
+        "flags": 0,
+        "mcal_flags": 0,
+        "g1_psf_orig": 0.0041,
+        "g2_psf_orig": -0.0031,
+        "g1_err_psf_orig": 2e-5,
+        "g2_err_psf_orig": 3e-5,
+        "T_psf_orig": 0.071,
+        "T_err_psf_orig": 8e-4,
+        "g1_psf_reconv": 0.0012,
+        "g2_psf_reconv": 0.0022,
+        "g1_err_psf_reconv": 1e-5,
+        "g2_err_psf_reconv": 1e-5,
+        "T_psf_reconv": 0.092,
+        "T_err_psf_reconv": 1e-3,
     }
 
 
@@ -219,6 +268,7 @@ def _produced_columns(obj_ids):
     """The set of column names the writer emits for these obj_ids."""
     rows = [_base_row(oid) for oid in obj_ids]
     import tempfile
+
     with tempfile.NamedTemporaryFile(suffix=".fits", delete=False) as fh:
         path = fh.name
     _write_ngmix_cat(path, rows)
@@ -234,20 +284,25 @@ def _produced_columns(obj_ids):
 # Distinct, finite object NUMBERs.
 obj_ids_strategy = st.lists(
     st.integers(min_value=1, max_value=10_000),
-    min_size=1, max_size=5, unique=True,
+    min_size=1,
+    max_size=5,
+    unique=True,
 )
 
 # A finite, well-separated value: ellipticity-/size-scale magnitudes the writer
 # copies verbatim. Bounded away from zero and from each other (see below).
 _finite = st.floats(
-    min_value=-1.0, max_value=1.0,
-    allow_nan=False, allow_infinity=False,
+    min_value=-1.0,
+    max_value=1.0,
+    allow_nan=False,
+    allow_infinity=False,
 ).filter(lambda x: abs(x) > 1e-6)
 
 
 # ---------------------------------------------------------------------------
 # (a) Un-aliasing for ALL inputs
 # ---------------------------------------------------------------------------
+
 
 @settings(deadline=None, max_examples=25)
 @given(
@@ -272,8 +327,12 @@ def test_psf_orig_reconv_unaliased_for_all_distinct_sources(
     # two families also never collide because orig_seed != reconv_seed is
     # enforced below and the multiplier set is shared.
     mult = {
-        "g1": 1.0, "g2": 1.3, "g1_err": 1.7, "g2_err": 2.1,
-        "T": 2.6, "T_err": 3.1,
+        "g1": 1.0,
+        "g2": 1.3,
+        "g1_err": 1.7,
+        "g2_err": 2.1,
+        "T": 2.6,
+        "T_err": 3.1,
     }
     # Guard against orig_seed and reconv_seed mapping any key to equal values
     # (would make a cross undetectable for that key). assume() would discard;
@@ -332,6 +391,7 @@ def test_psf_orig_reconv_unaliased_for_all_distinct_sources(
 # (b) Every emitted column name matches the grammar
 # ---------------------------------------------------------------------------
 
+
 @settings(deadline=None, max_examples=25)
 @given(obj_ids=obj_ids_strategy)
 def test_emitted_column_names_match_grammar(obj_ids, tmp_path_factory):
@@ -360,6 +420,7 @@ def test_emitted_column_names_match_grammar(obj_ids, tmp_path_factory):
 # ---------------------------------------------------------------------------
 # (c) Param-file tokens are all producible by the writer
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize(
     "param_path", PARAM_PATHS, ids=lambda p: f"{p.parent.name}/{p.name}"
@@ -395,8 +456,7 @@ def test_param_file_ngmix_tokens_are_producible(param_path, obj_ids):
 
     missing = (param_tokens - NON_WRITER_PARAM_TOKENS) - produced
     assert not missing, (
-        f"param file names NGMIX columns the writer cannot produce: "
-        f"{sorted(missing)}"
+        f"param file names NGMIX columns the writer cannot produce: {sorted(missing)}"
     )
 
     # Non-vacuous: the writer DOES cover real grammar tokens from the param

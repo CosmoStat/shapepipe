@@ -64,9 +64,7 @@ def mask_query_runner(
     else:
         bits = None
 
-    output_path = (
-        f'{run_dirs["output"]}/{prefix}sexcat_ext{file_number_string}.fits'
-    )
+    output_path = f"{run_dirs['output']}/{prefix}sexcat_ext{file_number_string}.fits"
 
     mq_inst = MaskQuery(
         sexcat_path,

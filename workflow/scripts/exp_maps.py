@@ -43,8 +43,11 @@ def valid_ccds(manifest: Path, exp: str) -> list:
     """Return CCD numbers with a PSF model from exp_persist members."""
     prefix = PSF_PATTERN.split("*")[0] + f"{exp}-"
     names = [f["name"] for f in json.loads(manifest.read_text())["files"]]
-    return sorted(int(n[len(prefix):].removesuffix(".fits")) for n in names
-                  if fnmatch(n, PSF_PATTERN) and n.startswith(prefix))
+    return sorted(
+        int(n[len(prefix) :].removesuffix(".fits"))
+        for n in names
+        if fnmatch(n, PSF_PATTERN) and n.startswith(prefix)
+    )
 
 
 def ccd_wcs(header):
@@ -62,8 +65,11 @@ def ccd_wcs(header):
 def outer_corners(wcs, bounds):
     """RA/Dec of DATASEC outer corners, half a pixel beyond its centres."""
     x0, x1, y0, y1 = bounds
-    return wcs.all_pix2world([x0 - 0.5, x1 + 0.5, x1 + 0.5, x0 - 0.5],
-                             [y0 - 0.5, y0 - 0.5, y1 + 0.5, y1 + 0.5], 1)
+    return wcs.all_pix2world(
+        [x0 - 0.5, x1 + 0.5, x1 + 0.5, x0 - 0.5],
+        [y0 - 0.5, y0 - 0.5, y1 + 0.5, y1 + 0.5],
+        1,
+    )
 
 
 def coverage_pixels(wcs, bounds) -> np.ndarray:
@@ -88,7 +94,8 @@ def straighten(hull, min_turn=MIN_TURN):
         before = hull - np.roll(hull, 1, axis=0)
         after = np.roll(hull, -1, axis=0) - hull
         turn = np.abs(before[:, 0] * after[:, 1] - before[:, 1] * after[:, 0]) / (
-            np.linalg.norm(before, axis=1) * np.linalg.norm(after, axis=1))
+            np.linalg.norm(before, axis=1) * np.linalg.norm(after, axis=1)
+        )
         i = int(np.argmin(turn))
         if turn[i] >= min_turn:
             break
@@ -112,8 +119,10 @@ def pointing_pixels(corners):
     centre /= np.linalg.norm(centre)
     tangent = WCS(naxis=2)
     tangent.wcs.ctype = ["RA---TAN", "DEC--TAN"]
-    tangent.wcs.crval = [np.rad2deg(np.arctan2(centre[1], centre[0])) % 360,
-                         np.rad2deg(np.arcsin(centre[2]))]
+    tangent.wcs.crval = [
+        np.rad2deg(np.arctan2(centre[1], centre[0])) % 360,
+        np.rad2deg(np.arcsin(centre[2])),
+    ]
     xy = np.column_stack(tangent.all_world2pix(ra, dec, 0))
     hull = straighten(xy[ConvexHull(xy).vertices])
     ra, dec = tangent.all_pix2world(hull[:, 0], hull[:, 1], 0)
@@ -123,10 +132,9 @@ def pointing_pixels(corners):
 def flagged_counts(wcs, flags: np.ndarray, bounds):
     """Sky pixels holding flagged DATASEC pixel centres, and their counts."""
     x0, x1, y0, y1 = bounds
-    rows, cols = np.nonzero(flags[y0 - 1:y1, x0 - 1:x1])
+    rows, cols = np.nonzero(flags[y0 - 1 : y1, x0 - 1 : x1])
     ra, dec = wcs.all_pix2world(cols + x0, rows + y0, 1)
-    return np.unique(hpg.angle_to_pixel(NSIDE, ra, dec, nest=True),
-                     return_counts=True)
+    return np.unique(hpg.angle_to_pixel(NSIDE, ra, dec, nest=True), return_counts=True)
 
 
 def rasterize(ccds, validated):
@@ -138,8 +146,7 @@ def rasterize(ccds, validated):
     @sc [decision:masking.defect_map_from_flags]
     Flags count only inside validated CCD DATASEC coverage, not overscan.
     """
-    fragment = hsp.HealSparseMap.make_empty(
-        NSIDE_COVERAGE, NSIDE, FRAGMENT_DTYPE)
+    fragment = hsp.HealSparseMap.make_empty(NSIDE_COVERAGE, NSIDE, FRAGMENT_DTYPE)
     records, corners = {}, []
     present = set()
     for ccd, header, flags in ccds:
@@ -157,14 +164,14 @@ def rasterize(ccds, validated):
             keep = np.isin(pixels, covered, assume_unique=True)
             values = fragment.get_values_pix(pixels[keep])
             flagged = np.minimum((values >> FLAG_SHIFT) + counts[keep], 255)
-            values = ((values & COVER_MASK)
-                      | (flagged.astype(np.uint16) << FLAG_SHIFT))
+            values = (values & COVER_MASK) | (flagged.astype(np.uint16) << FLAG_SHIFT)
             fragment[pixels[keep]] = values
             record["flagged_pixels"] = int(counts.sum())
         records[ccd] = record
     if set(validated) - present:
         raise ValueError(
-            f"Validated CCDs absent from source: {set(validated) - present}")
+            f"Validated CCDs absent from source: {set(validated) - present}"
+        )
     if not present:
         raise ValueError("No CCD images found")
     pixels = pointing_pixels(corners)
@@ -181,20 +188,25 @@ def source_ccds(args):
         images = sorted(split.glob(f"image-{args.exp}-*.fits"))
         for image in images:
             ccd = int(image.stem.rsplit("-", 1)[1])
-            yield ccd, fits.getheader(image), fits.getdata(
-                split / f"flag-{args.exp}-{ccd}.fits")
+            yield (
+                ccd,
+                fits.getheader(image),
+                fits.getdata(split / f"flag-{args.exp}-{ccd}.fits"),
+            )
     else:
         with ExitStack() as stack:
             images = stack.enter_context(fits.open(args.image_mef))
             flags = stack.enter_context(fits.open(args.flag_mef))
             if len(images) != len(flags):
-                raise ValueError(
-                    "Image and flag MEFs have different HDU counts")
+                raise ValueError("Image and flag MEFs have different HDU counts")
             for ccd in range(len(images) - 1):
                 # Match split_exp's flag conversion, including delivered
                 # floating-point arrays and int16 overflow semantics.
-                yield (ccd, images[ccd + 1].header,
-                       flags[ccd + 1].data.astype(np.int16))
+                yield (
+                    ccd,
+                    images[ccd + 1].header,
+                    flags[ccd + 1].data.astype(np.int16),
+                )
                 # Release decompressed flag arrays between CCDs.
                 del flags[ccd + 1].data
 
@@ -221,22 +233,32 @@ def main() -> None:
     args = parser.parse_args()
     if (args.image_mef is not None) != (args.flag_mef is not None):
         parser.error("--image-mef and --flag-mef must be supplied together")
-    fragment, ccds = rasterize(source_ccds(args),
-                               valid_ccds(args.persist_manifest, args.exp))
+    fragment, ccds = rasterize(
+        source_ccds(args), valid_ccds(args.persist_manifest, args.exp)
+    )
     args.fragment.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.fragment.with_name(f"{args.fragment.stem}.tmp.hsp")
     fragment.write(str(tmp), clobber=True)
     write_stable(tmp, args.fragment)
-    body = {"stage": "exp_maps", "level": "exp", "unit": args.exp,
-            "status": "complete", "fragment": str(args.fragment),
-            "format": "packed-cover-nflagged-v1", "nside": NSIDE, "ccds": ccds}
+    body = {
+        "stage": "exp_maps",
+        "level": "exp",
+        "unit": args.exp,
+        "status": "complete",
+        "fragment": str(args.fragment),
+        "format": "packed-cover-nflagged-v1",
+        "nside": NSIDE,
+        "ccds": ccds,
+    }
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.manifest.with_name(args.manifest.name + ".tmp")
     tmp.write_text(json.dumps(body, indent=1, sort_keys=True) + "\n")
     write_stable(tmp, args.manifest)
-    print(f"[exp_maps] {args.exp}: {len(ccds)} CCD(s), "
-          f"{sum(c['validated'] for c in ccds.values())} validated, "
-          f"{fragment.valid_pixels.size} sky pixel(s)")
+    print(
+        f"[exp_maps] {args.exp}: {len(ccds)} CCD(s), "
+        f"{sum(c['validated'] for c in ccds.values())} validated, "
+        f"{fragment.valid_pixels.size} sky pixel(s)"
+    )
 
 
 if __name__ == "__main__":

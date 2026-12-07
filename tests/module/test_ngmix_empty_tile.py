@@ -3,9 +3,9 @@
 import subprocess
 import sys
 
-from astropy.io import fits
 import numpy as np
 import pytest
+from astropy.io import fits
 from sqlitedict import SqliteDict
 
 from shapepipe.modules.ngmix_runner import ngmix_runner
@@ -77,7 +77,10 @@ ID_OBJ_MAX = -1
 """)
     run = subprocess.run(
         [sys.executable, "-m", "shapepipe.shapepipe_run", "-c", str(config)],
-        cwd=tmp_path, capture_output=True, text=True, timeout=120,
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=120,
     )
     assert run.returncode == 0, run.stdout + run.stderr
     product_dir = outputs / "run_empty" / "ngmix_runner" / "output"
@@ -85,7 +88,11 @@ ID_OBJ_MAX = -1
     assert [path.name for path in products] == ["ngmix-001-001.fits"]
     with fits.open(products[0]) as hdul:
         assert {hdu.name for hdu in hdul[1:]} == {
-            "NOSHEAR", "1P", "1M", "2P", "2M",
+            "NOSHEAR",
+            "1P",
+            "1M",
+            "2P",
+            "2M",
         }
         assert all(len(hdu.data) == 0 for hdu in hdul[1:])
     log = "\n".join(path.read_text() for path in outputs.rglob("process*.log"))
@@ -123,10 +130,20 @@ def test_empty_preflight_stops_at_first_populated_entry(tmp_path, monkeypatch, s
     monkeypatch.setattr(runner, "Ngmix", start_fitting)
     with pytest.raises(ReachesFitting):
         runner.ngmix_runner(
-            ["sexcat.fits", paths["image"], "background.sqlite",
-             paths["galaxy_psf"], "weight.sqlite", "flag.sqlite", "headers.sqlite"],
-            {"output": str(tmp_path)}, "-001-001", _runner_config(),
-            "NGMIX_RUNNER", _RecordingLogger(),
+            [
+                "sexcat.fits",
+                paths["image"],
+                "background.sqlite",
+                paths["galaxy_psf"],
+                "weight.sqlite",
+                "flag.sqlite",
+                "headers.sqlite",
+            ],
+            {"output": str(tmp_path)},
+            "-001-001",
+            _runner_config(),
+            "NGMIX_RUNNER",
+            _RecordingLogger(),
         )
 
 
@@ -149,10 +166,7 @@ class _RecordingLogger:
 def _runner_config():
     config = CustomParser()
     config.read_string(
-        "[NGMIX_RUNNER]\n"
-        "MAG_ZP = 30\n"
-        "ID_OBJ_MIN = -1\n"
-        "ID_OBJ_MAX = -1\n"
+        "[NGMIX_RUNNER]\nMAG_ZP = 30\nID_OBJ_MIN = -1\nID_OBJ_MAX = -1\n"
     )
     return config
 
@@ -185,7 +199,7 @@ def test_psf_all_empty_guard_never_opens_galaxy_store(tmp_path):
 
     input_file_list = [
         "tile_sexcat-001-001.fits",  # never opened: guard fires before Tile_cat
-        str(image_path),             # galaxy store: corrupted, must stay unopened
+        str(image_path),  # galaxy store: corrupted, must stay unopened
         "exp_background-001-001.sqlite",
         str(psf_path),
         "weight-001-001.sqlite",
@@ -204,10 +218,13 @@ def test_psf_all_empty_guard_never_opens_galaxy_store(tmp_path):
     assert result == (None, None)
     with fits.open(outputs / "ngmix-001-001.fits") as hdul:
         assert {hdu.name for hdu in hdul[1:]} == {
-            "NOSHEAR", "1P", "1M", "2P", "2M",
+            "NOSHEAR",
+            "1P",
+            "1M",
+            "2P",
+            "2M",
         }
         assert all(len(hdu.data) == 0 for hdu in hdul[1:])
     assert any(
-        "all 3 objects failed the metacal fit (0 fitted)" in msg
-        for msg in log.messages
+        "all 3 objects failed the metacal fit (0 fitted)" in msg for msg in log.messages
     )

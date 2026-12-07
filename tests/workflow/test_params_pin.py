@@ -26,8 +26,9 @@ def test_unit_pre_changes_at_campaign_boundary(psfex_dag, pytestconfig):
     assert actual == json.loads(PIN.read_text()), BOUNDARY_MESSAGE
 
 
-def test_noisefill_plan_changes_at_campaign_boundary(tmp_path, resolve_dag,
-                                                     pytestconfig):
+def test_noisefill_plan_changes_at_campaign_boundary(
+    tmp_path, resolve_dag, pytestconfig
+):
     """The same pin for a campaign that sets blend_handling: noisefill."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.config["blend_handling"] = "noisefill"
@@ -35,8 +36,7 @@ def test_noisefill_plan_changes_at_campaign_boundary(tmp_path, resolve_dag,
     with resolve_dag(campaign) as dag:
         actual = params_pin(dag)
     if pytestconfig.getoption("--update-params-pin"):
-        NOISEFILL_PIN.write_text(
-            json.dumps(actual, indent=2, sort_keys=True) + "\n")
+        NOISEFILL_PIN.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n")
     assert NOISEFILL_PIN.is_file(), BOUNDARY_MESSAGE
     assert actual == json.loads(NOISEFILL_PIN.read_text()), BOUNDARY_MESSAGE
 

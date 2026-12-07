@@ -25,8 +25,7 @@ TEMPLATE = WORKFLOW / "config" / "cfis" / "config_tile_Ng_template.ini"
 # (run-config key, the options tuple, a non-default option)
 OPTIONS = [
     ("defect_fill", {"interpolate", "noise"}, "noise"),
-    ("defect_weighting", {"des_y6", "fourfold_zero", "hole", "full"},
-     "des_y6"),
+    ("defect_weighting", {"des_y6", "fourfold_zero", "hole", "full"}, "des_y6"),
 ]
 
 
@@ -52,11 +51,13 @@ def test_the_snakefile_reads_the_options_from_the_module_it_runs(key, _, __):
     assert f'_ngmix_options("{tuple_name}")' in snakefile
     assert re.search(rf'\("{key}", {default}, {tuple_name}\)', snakefile)
     tree = ast.parse(
-        (REPO_ROOT / "src" / "shapepipe" / "modules" / "ngmix_package"
-         / "ngmix.py").read_text()
+        (
+            REPO_ROOT / "src" / "shapepipe" / "modules" / "ngmix_package" / "ngmix.py"
+        ).read_text()
     )
     parsed = next(
-        ast.literal_eval(node.value) for node in tree.body
+        ast.literal_eval(node.value)
+        for node in tree.body
         if isinstance(node, ast.Assign)
         and [getattr(t, "id", None) for t in node.targets] == [tuple_name]
     )
@@ -69,9 +70,8 @@ def test_tile_ngmix_exports_it_and_tile_vignets_carries_it(key, _, __):
     param, so a change reruns the whole group, never the chunks alone."""
     default, _tuple, env = _names(key)
     rules = (WORKFLOW / "rules" / "tile.smk").read_text()
-    ngmix_rule = rules[rules.index("rule tile_ngmix:"):]
-    vignets = rules[rules.index("rule tile_vignets:"):
-                    rules.index("rule tile_ngmix:")]
+    ngmix_rule = rules[rules.index("rule tile_ngmix:") :]
+    vignets = rules[rules.index("rule tile_vignets:") : rules.index("rule tile_ngmix:")]
     assert re.search(rf'"{env}":\s*{default}\b', ngmix_rule)
     assert re.search(rf"{key}\s*=\s*{default}\b", vignets)
 

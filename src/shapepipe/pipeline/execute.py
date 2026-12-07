@@ -40,7 +40,9 @@ def execute(command_line):
     process = sp.Popen(command, stdout=sp.PIPE, stderr=sp.PIPE)
     stdout, stderr = process.communicate()
 
-    return stdout.decode("utf-8", errors="replace"), stderr.decode("utf-8", errors="replace")
+    return stdout.decode("utf-8", errors="replace"), stderr.decode(
+        "utf-8", errors="replace"
+    )
 
 
 def check_executable(exe_name):
@@ -82,6 +84,5 @@ def check_executable(exe_name):
 
     if not res:
         raise OSError(
-            f"{exe_name} does not appear to be a valid executable on this "
-            + "system."
+            f"{exe_name} does not appear to be a valid executable on this " + "system."
         )

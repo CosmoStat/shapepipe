@@ -9,14 +9,16 @@ Config file is loaded first (if provided), then overridden by command-line argum
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
-import os
 
 try:
     import yaml
 except ImportError:
-    print("ERROR: PyYAML not installed. Install with: pip install pyyaml", file=sys.stderr)
+    print(
+        "ERROR: PyYAML not installed. Install with: pip install pyyaml", file=sys.stderr
+    )
     sys.exit(1)
 
 
@@ -29,7 +31,9 @@ class InitRun:
             "subdir": "",
             "base_dir": ".",
             "config_dir": "",
-            "params_src": str(Path.home() / "sp_validation" / "notebooks" / "params.py"),
+            "params_src": str(
+                Path.home() / "sp_validation" / "notebooks" / "params.py"
+            ),
             "tiles_src": "",
             "tile_ids_list": None,
             "sample": "",
@@ -86,11 +90,11 @@ class InitRun:
         for key, val in params.items():
             if val is not None and val != "":
                 # Convert to string and strip trailing slashes
-                clean_val = str(val).rstrip('/')
+                clean_val = str(val).rstrip("/")
                 result = result.replace(f"{{{key}}}", clean_val)
         # Clean up any double slashes that may result
-        while '//' in result:
-            result = result.replace('//', '/')
+        while "//" in result:
+            result = result.replace("//", "/")
         return result
 
     def construct_default_subdir(self, params):
@@ -111,19 +115,36 @@ class InitRun:
             if not params["tiles_src"]:
                 # Try to use num-specific tile file first
                 if params.get("num"):
-                    num_tile_file = self.sp_root / "auxdir" / "CFIS" / "im_sims_202606" / f"tile_numbers_{params['num']}.txt"
+                    num_tile_file = (
+                        self.sp_root
+                        / "auxdir"
+                        / "CFIS"
+                        / "im_sims_202606"
+                        / f"tile_numbers_{params['num']}.txt"
+                    )
                     if num_tile_file.exists():
                         params["tiles_src"] = str(num_tile_file)
                     else:
                         params["tiles_src"] = str(
-                            self.sp_root / "auxdir" / "CFIS" / "im_sims_202606" / "numbers.txt"
+                            self.sp_root
+                            / "auxdir"
+                            / "CFIS"
+                            / "im_sims_202606"
+                            / "numbers.txt"
                         )
                 else:
                     params["tiles_src"] = str(
-                        self.sp_root / "auxdir" / "CFIS" / "im_sims_202606" / "numbers.txt"
+                        self.sp_root
+                        / "auxdir"
+                        / "CFIS"
+                        / "im_sims_202606"
+                        / "numbers.txt"
                     )
         else:
-            print(f"ERROR: Invalid type '{params['type']}'. Must be 'data' or 'image_sims'", file=sys.stderr)
+            print(
+                f"ERROR: Invalid type '{params['type']}'. Must be 'data' or 'image_sims'",
+                file=sys.stderr,
+            )
             sys.exit(3)
 
         # Use config_dir from config, or fall back to type-specific default
@@ -142,7 +163,9 @@ class InitRun:
                 if link_path.is_symlink() and not self.quiet:
                     print(f"{link_name} symlink already exists, skipping")
                 elif not self.quiet:
-                    print(f"WARNING: {link_name} exists as a regular file, not creating symlink")
+                    print(
+                        f"WARNING: {link_name} exists as a regular file, not creating symlink"
+                    )
                 return False
 
         link_path.symlink_to(target)
@@ -175,8 +198,12 @@ class InitRun:
 
         content = params_src.read_text()
         # Remove IMAFLAGS_ISO
-        content = content.replace("'IMAFLAGS_ISO', ", "").replace(", 'IMAFLAGS_ISO'", "")
-        content = content.replace('"IMAFLAGS_ISO", ', "").replace(', "IMAFLAGS_ISO"', "")
+        content = content.replace("'IMAFLAGS_ISO', ", "").replace(
+            ", 'IMAFLAGS_ISO'", ""
+        )
+        content = content.replace('"IMAFLAGS_ISO", ', "").replace(
+            ', "IMAFLAGS_ISO"', ""
+        )
 
         if params["type"] == "image_sims":
             # Adapt for image_sims
@@ -193,7 +220,9 @@ class InitRun:
             content = "\n".join(adapted)
             if not self.quiet:
                 print("Copied and adapted: params.py <- " + params["params_src"])
-                print(f"  name = '{params['subdir']}', star_cat_path = None, output_format = '.hdf5'")
+                print(
+                    f"  name = '{params['subdir']}', star_cat_path = None, output_format = '.hdf5'"
+                )
         else:
             if not self.quiet:
                 print(f"Copied: params.py <- {params['params_src']}")
@@ -219,7 +248,10 @@ class InitRun:
 
         # Validate that we have a subdir
         if not params["subdir"]:
-            print("ERROR: subdir must be provided (-s) or derivable from sims_type and num in config", file=sys.stderr)
+            print(
+                "ERROR: subdir must be provided (-s) or derivable from sims_type and num in config",
+                file=sys.stderr,
+            )
             sys.exit(4)
 
         # Set type-specific defaults (including num-based tile_IDs for image_sims)
@@ -227,7 +259,9 @@ class InitRun:
 
         # Expand placeholders in tiles_src (e.g. {num})
         if params.get("tiles_src"):
-            params["tiles_src"] = self.substitute_placeholders(params["tiles_src"], params)
+            params["tiles_src"] = self.substitute_placeholders(
+                params["tiles_src"], params
+            )
 
         # Use pwd if base_dir still empty
         if not params["base_dir"]:
@@ -247,10 +281,14 @@ class InitRun:
         if params["type"] == "image_sims":
             # input_tiles and input_exp symlinks (with placeholder substitution)
             if params.get("input_tiles"):
-                input_tiles_path = self.substitute_placeholders(params["input_tiles"], params)
+                input_tiles_path = self.substitute_placeholders(
+                    params["input_tiles"], params
+                )
                 self.create_symlink("input_tiles", input_tiles_path, params["force"])
             if params.get("input_exp"):
-                input_exp_path = self.substitute_placeholders(params["input_exp"], params)
+                input_exp_path = self.substitute_placeholders(
+                    params["input_exp"], params
+                )
                 self.create_symlink("input_exp", input_exp_path, params["force"])
 
         # Image sims specific: mask config symlink
@@ -293,7 +331,9 @@ class InitRun:
         else:
             if not self.quiet:
                 print("Creating tile_numbers.txt symlink...")
-            self.create_symlink("tile_numbers.txt", params["tiles_src"], params["force"])
+            self.create_symlink(
+                "tile_numbers.txt", params["tiles_src"], params["force"]
+            )
             n_tiles = sum(1 for _ in open("tile_numbers.txt"))
             if not self.quiet:
                 print(f"  {n_tiles} tiles")
@@ -333,10 +373,14 @@ class InitRun:
                     )
                     print(f"  ├── config_mask.yaml  ->  {mask_src}")
                 if params.get("input_tiles"):
-                    input_tiles_path = self.substitute_placeholders(params["input_tiles"], params)
+                    input_tiles_path = self.substitute_placeholders(
+                        params["input_tiles"], params
+                    )
                     print(f"  ├── input_tiles  ->  {input_tiles_path}")
                 if params.get("input_exp"):
-                    input_exp_path = self.substitute_placeholders(params["input_exp"], params)
+                    input_exp_path = self.substitute_placeholders(
+                        params["input_exp"], params
+                    )
                     print(f"  ├── input_exp  ->  {input_exp_path}")
 
             print(f"  └── params.py  <-  {params['params_src']}")
@@ -363,66 +407,58 @@ Examples:
     )
 
     parser.add_argument(
-        "-c", "--config",
-        help="Config file (YAML); entries can be overridden by following flags"
+        "-c",
+        "--config",
+        help="Config file (YAML); entries can be overridden by following flags",
     )
     parser.add_argument(
-        "-t", "--type",
-        choices=["data", "image_sims"],
-        help="Input type"
+        "-t", "--type", choices=["data", "image_sims"], help="Input type"
     )
+    parser.add_argument("-d", "--dir", dest="base_dir", help="Base run directory")
     parser.add_argument(
-        "-d", "--dir",
-        dest="base_dir",
-        help="Base run directory"
-    )
-    parser.add_argument(
-        "-C", "--config-dir",
+        "-C",
+        "--config-dir",
         dest="config_dir",
-        help="Config directory (overrides type-specific default)"
+        help="Config directory (overrides type-specific default)",
     )
     parser.add_argument(
-        "-s", "--subdir",
-        help="Subdirectory for simulations (auto-generated from sims_type+num if not provided)"
+        "-s",
+        "--subdir",
+        help="Subdirectory for simulations (auto-generated from sims_type+num if not provided)",
     )
+    parser.add_argument("-T", "--tiles", dest="tiles_src", help="Tile numbers file")
     parser.add_argument(
-        "-T", "--tiles",
-        dest="tiles_src",
-        help="Tile numbers file"
-    )
-    parser.add_argument(
-        "-i", "--input-sims",
+        "-i",
+        "--input-sims",
         dest="input_sims_base_dir",
-        help="Input simulations base directory (image_sims only)"
+        help="Input simulations base directory (image_sims only)",
     )
     parser.add_argument(
         "--input-tiles",
         dest="input_tiles",
-        help="Input tiles directory path (supports {subdir} and {input_sims_base_dir} placeholders)"
+        help="Input tiles directory path (supports {subdir} and {input_sims_base_dir} placeholders)",
     )
     parser.add_argument(
         "--input-exp",
         dest="input_exp",
-        help="Input exposures directory path (supports {subdir} and {input_sims_base_dir} placeholders)"
+        help="Input exposures directory path (supports {subdir} and {input_sims_base_dir} placeholders)",
     )
     parser.add_argument(
-        "-S", "--sample",
-        help="Sample version for mask config (e.g., 6)"
+        "-S", "--sample", help="Sample version for mask config (e.g., 6)"
     )
     parser.add_argument(
-        "-P", "--params",
-        dest="params_src",
-        help="Source params.py to copy"
+        "-P", "--params", dest="params_src", help="Source params.py to copy"
     )
     parser.add_argument(
         "--force",
         action="store_true",
-        help="Recreate existing symlinks and parameter files"
+        help="Recreate existing symlinks and parameter files",
     )
     parser.add_argument(
-        "-q", "--quiet",
+        "-q",
+        "--quiet",
         action="store_true",
-        help="Suppress all output except final 'Done' message"
+        help="Suppress all output except final 'Done' message",
     )
 
     args = parser.parse_args()

@@ -96,10 +96,7 @@ def _check_columns(path, wanted, present):
 def _to_structured(arrays):
     """Assemble column arrays, one row per object, into a structured array."""
     dtype = np.dtype(
-        [
-            (col, a.dtype.newbyteorder("="), a.shape[1:])
-            for col, a in arrays.items()
-        ]
+        [(col, a.dtype.newbyteorder("="), a.shape[1:]) for col, a in arrays.items()]
     )
     lengths = {len(a) for a in arrays.values()}
     if len(lengths) > 1:

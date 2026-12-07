@@ -49,7 +49,6 @@ def mccd_val_runner(
     teststar_path = input_file_list[1]
 
     if mccd_mode == "VALIDATION":
-
         aux_mccd.mccd_validation_pipeline(
             teststar_path=teststar_path,
             mccd_model_path=mccd_model_path,

@@ -33,7 +33,7 @@ Module-specific config file entries
 
 """
 
-__all__ = ['my_new_module.py']
+__all__ = ["my_new_module.py"]
 ```
 
 You should provide a description of what your module does, what the config file
@@ -118,7 +118,7 @@ The arguments passed to the module runner are the following:
    passed using the following structure:
 
 ```python
- parameter_value = config.get(module_config_sec, 'PARAMETER')
+parameter_value = config.get(module_config_sec, "PARAMETER")
 ```
 
 5. `module_config_sec` : The name of the configuration file section for the
@@ -127,5 +127,5 @@ The arguments passed to the module runner are the following:
    messages in the module output logs using the following structure:
 
 ```python
-w_log.info('MESSAGE')
+w_log.info("MESSAGE")
 ```

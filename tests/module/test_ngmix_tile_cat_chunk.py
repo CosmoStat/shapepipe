@@ -40,18 +40,19 @@ def catalogue(tmp_path):
     vign[1, 2, 2] = np.nan
     seg = rng.integers(0, 5, size=(N_OBJ, STAMP, STAMP)).astype(np.int32)
     dim = f"({STAMP}, {STAMP})"
-    cat = _ldac(tmp_path / "sexcat.fits", [
-        fits.Column(name="NUMBER", format="J", array=number),
-        fits.Column(name="XWIN_WORLD", format="D", array=rng.uniform(size=N_OBJ)),
-        fits.Column(name="YWIN_WORLD", format="D", array=rng.uniform(size=N_OBJ)),
-        fits.Column(name="FLUX_AUTO", format="E", array=rng.uniform(size=N_OBJ)),
-        fits.Column(
-            name="VIGNET", format=f"{STAMP * STAMP}E", dim=dim, array=vign
-        ),
-        fits.Column(
-            name="SEG_VIGNET", format=f"{STAMP * STAMP}J", dim=dim, array=seg
-        ),
-    ])
+    cat = _ldac(
+        tmp_path / "sexcat.fits",
+        [
+            fits.Column(name="NUMBER", format="J", array=number),
+            fits.Column(name="XWIN_WORLD", format="D", array=rng.uniform(size=N_OBJ)),
+            fits.Column(name="YWIN_WORLD", format="D", array=rng.uniform(size=N_OBJ)),
+            fits.Column(name="FLUX_AUTO", format="E", array=rng.uniform(size=N_OBJ)),
+            fits.Column(name="VIGNET", format=f"{STAMP * STAMP}E", dim=dim, array=vign),
+            fits.Column(
+                name="SEG_VIGNET", format=f"{STAMP * STAMP}J", dim=dim, array=seg
+            ),
+        ],
+    )
     return cat
 
 
@@ -79,8 +80,7 @@ def test_chunk_holds_exactly_its_rows(catalogue, row_min, row_max):
     np.testing.assert_array_equal(tile.dec, full["YWIN_WORLD"])
     np.testing.assert_array_equal(tile.flux, full["FLUX_AUTO"])
 
-    for stamps, column in ((tile.vign, full["VIGNET"]),
-                           (tile.seg, full["SEG_VIGNET"])):
+    for stamps, column in ((tile.vign, full["VIGNET"]), (tile.seg, full["SEG_VIGNET"])):
         # Same stamps, bit for bit, at the same tile-catalogue rows.
         for i_tile in rows:
             assert stamps[i_tile].dtype == column[i_tile].dtype

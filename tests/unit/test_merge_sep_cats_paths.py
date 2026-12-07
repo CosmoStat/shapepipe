@@ -4,7 +4,6 @@ import pytest
 
 from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import chunk_path
 
-
 REL = "./output/run_sp_tile_ngmix_Ng1u/ngmix_runner/output/ngmix-210-282.fits"
 ABS = (
     "/scratch/run/tiles/21/210.282/output/run_sp_tile_ngmix_Ng1u"

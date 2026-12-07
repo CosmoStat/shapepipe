@@ -27,8 +27,7 @@ from tests.module.test_sextractor_seg_vignet import (
 )
 
 NUM = "-001-001"
-FILES = [f"sexcat{NUM}.fits", f"background{NUM}.fits",
-         f"segmentation{NUM}.fits"]
+FILES = [f"sexcat{NUM}.fits", f"background{NUM}.fits", f"segmentation{NUM}.fits"]
 
 
 def _run(root, monkeypatch, work_dir=None, ext=None):
@@ -43,8 +42,9 @@ def _run(root, monkeypatch, work_dir=None, ext=None):
     def fake_execute(command_line):
         calls.append(command_line)
         cat = re.search(r"-CATALOG_NAME (\S+)", command_line).group(1)
-        background, seg = re.search(
-            r"-CHECKIMAGE_NAME (\S+)", command_line).group(1).split(",")
+        background, seg = (
+            re.search(r"-CHECKIMAGE_NAME (\S+)", command_line).group(1).split(",")
+        )
         _write_crowd(cat, seg)
         fits.PrimaryHDU(np.zeros((30, 30), np.float32)).writeto(background)
         return "", "All done"
@@ -56,15 +56,23 @@ def _run(root, monkeypatch, work_dir=None, ext=None):
         ext = _write_crowd_external(root / f"CFIS_cat{NUM}.cat")
     section = {
         "EXEC_PATH": "source-extractor",
-        "DOT_SEX_FILE": "d.sex", "DOT_PARAM_FILE": str(dot_param),
-        "DOT_CONV_FILE": "d.conv", "WEIGHT_IMAGE": "True",
-        "FLAG_IMAGE": "False", "PSF_FILE": "False",
-        "DETECTION_IMAGE": "False", "DETECTION_WEIGHT": "False",
-        "ZP_FROM_HEADER": "False", "BKG_FROM_HEADER": "False",
+        "DOT_SEX_FILE": "d.sex",
+        "DOT_PARAM_FILE": str(dot_param),
+        "DOT_CONV_FILE": "d.conv",
+        "WEIGHT_IMAGE": "True",
+        "FLAG_IMAGE": "False",
+        "PSF_FILE": "False",
+        "DETECTION_IMAGE": "False",
+        "DETECTION_WEIGHT": "False",
+        "ZP_FROM_HEADER": "False",
+        "BKG_FROM_HEADER": "False",
         "CHECKIMAGE": "BACKGROUND, SEGMENTATION",
-        "SEG_VIGNET": "True", "MATCH_CATALOGUE": str(ext),
-        "MATCH_RADIUS": "1.0", "MATCH_MIN_FRACTION": "0.98",
-        "MATCH_TOLERATED_UNPAIRED": "20", "MAKE_POST_PROCESS": "False",
+        "SEG_VIGNET": "True",
+        "MATCH_CATALOGUE": str(ext),
+        "MATCH_RADIUS": "1.0",
+        "MATCH_MIN_FRACTION": "0.98",
+        "MATCH_TOLERATED_UNPAIRED": "20",
+        "MAKE_POST_PROCESS": "False",
     }
     if work_dir is not None:
         section["WORK_DIR"] = str(work_dir)
@@ -72,8 +80,11 @@ def _run(root, monkeypatch, work_dir=None, ext=None):
     config["SEXTRACTOR_RUNNER"] = section
     runner_module.sextractor_runner(
         [str(root / f"image{NUM}.fits"), str(root / f"weight{NUM}.fits")],
-        {"output": str(out), "tmp": str(tmp)}, NUM, config,
-        "SEXTRACTOR_RUNNER", logging.getLogger("test"),
+        {"output": str(out), "tmp": str(tmp)},
+        NUM,
+        config,
+        "SEXTRACTOR_RUNNER",
+        logging.getLogger("test"),
     )
     return calls[0]
 
@@ -92,17 +103,22 @@ def test_work_dir_publishes_the_in_place_bytes(tmp_path, monkeypatch):
     staged = tmp_path / "staged" / "output"
     assert sorted(p.name for p in staged.iterdir()) == sorted(FILES)
     for name in FILES:
-        assert ((staged / name).read_bytes()
-                == (tmp_path / "in_place" / "output" / name).read_bytes())
+        assert (staged / name).read_bytes() == (
+            tmp_path / "in_place" / "output" / name
+        ).read_bytes()
 
 
 def test_failed_run_publishes_nothing(tmp_path, monkeypatch):
     """A join that refuses the catalogue leaves neither a partial sexcat in
     the output directory nor the work files on the node."""
     ext = tmp_path / "dup.cat"
-    ext.write_text(EXT_HEADER + "".join(
-        f"{n:10d} {x:11.4f} {y:11.4f}\n"
-        for n, x, y in [(5, 10.0, 10.0), (5, 10.0, 13.0), (6, 22.0, 22.0)]))
+    ext.write_text(
+        EXT_HEADER
+        + "".join(
+            f"{n:10d} {x:11.4f} {y:11.4f}\n"
+            for n, x, y in [(5, 10.0, 10.0), (5, 10.0, 13.0), (6, 22.0, 22.0)]
+        )
+    )
     work = tmp_path / "local"
     work.mkdir()
     with pytest.raises(ValueError, match="NUMBER"):

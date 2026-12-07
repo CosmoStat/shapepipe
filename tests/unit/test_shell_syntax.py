@@ -5,7 +5,6 @@ from pathlib import Path
 
 import pytest
 
-
 SHELL_SCRIPTS = sorted(Path("scripts/sh").glob("*"))
 
 

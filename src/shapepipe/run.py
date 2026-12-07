@@ -7,15 +7,13 @@ This module sets up a given run of the shape measurement pipeline.
 """
 
 import os
-import sys
 from datetime import datetime
-from importlib.metadata import requires
 
 from joblib import cpu_count
 from modopt.interface.errors import catch_error
 from modopt.interface.log import close_log, set_up_log
 
-from shapepipe.info import line, shapepipe_logo, __installs__
+from shapepipe.info import __installs__, line, shapepipe_logo
 from shapepipe.pipeline.args import create_arg_parser
 from shapepipe.pipeline.config import create_config_parser
 from shapepipe.pipeline.dependency_handler import DependencyHandler
@@ -127,9 +125,7 @@ class ShapePipe:
             plur = " was"
         else:
             plur = "s were"
-        final_error_count = (
-            f"A total of {self.error_count} error{plur} recorded."
-        )
+        final_error_count = f"A total of {self.error_count} error{plur} recorded."
         end_text = "Finishing ShapePipe Run"
 
         self.log.info(final_error_count)
@@ -166,7 +162,6 @@ class ShapePipe:
         module_runners = self.filehd.module_runners
 
         for module in module_runners.keys():
-
             if self.config.has_option(module.upper(), property.upper()):
                 prop_list += self.config.getlist(
                     module.upper(),
@@ -210,7 +205,6 @@ class ShapePipe:
             print(dep_text)
 
         for dep in dh.check_dependencies():
-
             self.log.info(dep)
 
             if self.verbose:
@@ -225,7 +219,6 @@ class ShapePipe:
             print(exe_text)
 
         for exe in dh.check_executables():
-
             self.log.info(exe)
 
             if self.verbose:
@@ -248,10 +241,7 @@ class ShapePipe:
             print(ver_text)
 
         for module in set(self.modules):
-
-            module_txt = (
-                f" - {module} {self.filehd.module_runners[module].version}"
-            )
+            module_txt = f" - {module} {self.filehd.module_runners[module].version}"
 
             self.log.info(module_txt)
             if self.verbose:
@@ -288,10 +278,7 @@ class ShapePipe:
         self.run_method = {}
 
         for module in self.modules:
-
-            self.run_method[module] = self.filehd.module_runners[
-                module
-            ].run_method
+            self.run_method[module] = self.filehd.module_runners[module].run_method
 
     def _prep_run(self):
         """Prepare Run.
@@ -345,7 +332,6 @@ def run_smp(pipe):
     """
     # Loop through modules to be run
     for module in pipe.modules:
-
         # Create a job handler for the current module
         jh = JobHandler(
             module,
@@ -401,7 +387,6 @@ def run_mpi(pipe, comm):
 
     # Loop through modules to be run
     for module in modules:
-
         # Run set up on master
         if master:
             # Create a job handler for the current module
@@ -446,7 +431,6 @@ def run_mpi(pipe, comm):
         job_type = comm.bcast(job_type, root=0)
 
         if job_type == "parallel":
-
             # Broadcast objects to all nodes
             run_dirs = comm.bcast(run_dirs, root=0)
 
@@ -500,7 +484,6 @@ def run(*args):
 
     """
     try:
-
         if import_mpi:
             comm = MPI.COMM_WORLD
             master = comm.rank == 0

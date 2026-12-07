@@ -25,7 +25,6 @@ import os
 import numpy as np
 from astropy.io import fits
 
-
 DEFAULT_BASE_DIR = "/home/hervas/n25/SP_simu_fab/SP_1z2z_star_grid/outputs/"
 METACAL_STEP = 0.02
 MAG_LO, MAG_HI = 20.0, 26.0
@@ -44,18 +43,20 @@ def find_ngmix_files(base_dir=DEFAULT_BASE_DIR):
     """
     found = []
     for output_dir in sorted(glob.glob(os.path.join(base_dir, "output_*"))):
-        run_dirs = sorted(glob.glob(
-            os.path.join(output_dir, "run_sp_tile_ngmix_Ng1u_*")
-        ))
+        run_dirs = sorted(
+            glob.glob(os.path.join(output_dir, "run_sp_tile_ngmix_Ng1u_*"))
+        )
         if not run_dirs:
             continue
-        ngmix_files = sorted(glob.glob(
-            os.path.join(run_dirs[-1], "ngmix_runner/output/ngmix-*.fits")
-        ))
+        ngmix_files = sorted(
+            glob.glob(os.path.join(run_dirs[-1], "ngmix_runner/output/ngmix-*.fits"))
+        )
         if not ngmix_files:
             continue
         ngmix_file = ngmix_files[-1]
-        tile_id = os.path.basename(ngmix_file).replace("ngmix-", "").replace(".fits", "")
+        tile_id = (
+            os.path.basename(ngmix_file).replace("ngmix-", "").replace(".fits", "")
+        )
         found.append((tile_id, ngmix_file))
     return found
 
@@ -109,9 +110,7 @@ def compute_star_response(base_dir=DEFAULT_BASE_DIR, n_jackknife=N_JACKKNIFE):
 
     n_obj = len(R1_all)
     if n_obj < n_jackknife:
-        raise ValueError(
-            f"only {n_obj} objects; need >= {n_jackknife} for jackknife"
-        )
+        raise ValueError(f"only {n_obj} objects; need >= {n_jackknife} for jackknife")
 
     return {
         "R1": R1_all,

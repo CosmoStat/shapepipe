@@ -4,24 +4,22 @@
 # In[14]:
 
 
-import numpy as np
 import galsim
-
 import ngmix
+import numpy as np
 
 from shapepipe.modules.ngmix_package.ngmix import (
     get_noise,
 )
 
-#print("Use shapepipe version of metacal")
-#from shapepipe.modules.ngmix_package.ngmix import do_ngmix_metacal
+# print("Use shapepipe version of metacal")
+# from shapepipe.modules.ngmix_package.ngmix import do_ngmix_metacal
 
 print("Use this version of metacal")
 
 from modopt.math.stats import sigma_mad
 from ngmix import Observation, ObsList
 from numpy.random import uniform as urand
-
 
 # ### Simu
 
@@ -56,8 +54,7 @@ def make_data(rng, shear, noise=1e-5, n_epochs=1, share_shift=False):
     gal_hlr = 0.3
 
     if share_shift:
-        dy, dx = rng.uniform(low=-scale/2, high=scale/2, size=2)
-
+        dy, dx = rng.uniform(low=-scale / 2, high=scale / 2, size=2)
 
     gals = []
     psfs = []
@@ -67,9 +64,10 @@ def make_data(rng, shear, noise=1e-5, n_epochs=1, share_shift=False):
     jacob_lists = []
     for epoch in range(n_epochs):
         if not share_shift:
-            dy, dx = rng.uniform(low=-scale/2, high=scale/2, size=2)
+            dy, dx = rng.uniform(low=-scale / 2, high=scale / 2, size=2)
         psf = galsim.Moffat(
-            beta=2.5, fwhm=psf_fwhm,
+            beta=2.5,
+            fwhm=psf_fwhm,
         )
 
         obj0 = galsim.Exponential(
@@ -92,9 +90,8 @@ def make_data(rng, shear, noise=1e-5, n_epochs=1, share_shift=False):
         psf_im += rng.normal(scale=psf_noise, size=psf_im.shape)
         im += rng.normal(scale=noise, size=im.shape)
 
-
-        wt = im*0 + 1.0/noise**2
-        flag = im*0
+        wt = im * 0 + 1.0 / noise**2
+        flag = im * 0
 
         weights.append(wt)
         psfs.append(psf_im)
@@ -150,9 +147,7 @@ def get_prior(pixel_scale, rng=None):
     F_prior = ngmix.priors.FlatPrior(Fminval, Fmaxval, rng=rng)
 
     # Joint prior, combine all individual priors
-    prior = ngmix.joint_prior.PriorSimpleSep(
-        cen_prior, g_prior, T_prior, F_prior
-    )
+    prior = ngmix.joint_prior.PriorSimpleSep(cen_prior, g_prior, T_prior, F_prior)
 
     return prior
 
@@ -223,7 +218,15 @@ def make_galsimfit(obs, model, guess0, prior=None, ntry=5):
 
 
 def do_ngmix_metacal(
-    gals, psfs, psfs_sigma, weights, flags, jacob_list, prior, pixel_scale, sig_noise=None,
+    gals,
+    psfs,
+    psfs_sigma,
+    weights,
+    flags,
+    jacob_list,
+    prior,
+    pixel_scale,
+    sig_noise=None,
 ):
     """Do Ngmix Metacal.
 
@@ -273,7 +276,6 @@ def do_ngmix_metacal(
     gal_guess_flag = True
     wsum = 0
     for n_e in range(n_epoch):
-
         psf_jacob = ngmix.Jacobian(
             row=(psfs[0].shape[0] - 1) / 2,
             col=(psfs[0].shape[1] - 1) / 2,
@@ -300,9 +302,11 @@ def do_ngmix_metacal(
             _hsm = galsim.hsm.FindAdaptiveMom(_gim, strict=False)
             if _hsm.error_message != "":
                 raise galsim.hsm.GalSimHSMError(_hsm.error_message)
-            _cen = _hsm.moments_centroid - _gim.center   # pixels (centroid_unit="img")
+            _cen = _hsm.moments_centroid - _gim.center  # pixels (centroid_unit="img")
             _size = 2 * (_hsm.moments_sigma * pixel_scale) ** 2  # T in arcsec^2
-            gal_guess_tmp = np.array([_cen.x, _cen.y, 0.0, 0.0, _size, _hsm.moments_amp])
+            gal_guess_tmp = np.array(
+                [_cen.x, _cen.y, 0.0, 0.0, _size, _hsm.moments_amp]
+            )
         except Exception:
             gal_guess_flag = False
             gal_guess_tmp = np.array([0.0, 0.0, 0.0, 0.0, 1, 100])
@@ -399,10 +403,7 @@ def do_ngmix_metacal(
     ntry = 5
 
     for key in sorted(obs_dict_mcal):
-
-        fres = make_galsimfit(
-            obs_dict_mcal[key], gal_model, gal_pars, prior=prior
-        )
+        fres = make_galsimfit(obs_dict_mcal[key], gal_model, gal_pars, prior=prior)
         # print(fres["pars"][0:2])
         # fres = make_fit(
         #     obs_dict_mcal[key], gal_model, gal_pars, prior=prior
@@ -420,7 +421,6 @@ def do_ngmix_metacal(
         gpsf_sum = np.zeros(2)
         npsf = 0
         for obs in obs_dict_mcal[key]:
-
             if hasattr(obs, "psf_nopix"):
                 try:
                     psf_res = make_galsimfit(
@@ -477,16 +477,16 @@ def progress(total, miniters=1):
     last_print_n = 0
     last_printed_len = 0
     sl = str(len(str(total)))
-    mf = '%'+sl+'d/%'+sl+'d %3d%%'
+    mf = "%" + sl + "d/%" + sl + "d %3d%%"
     for i in range(total):
         yield i
 
-        num = i+1
+        num = i + 1
         if i == 0 or num == total or num - last_print_n >= miniters:
-            meter = mf % (num, total, 100*float(num) / total)
-            nspace = max(last_printed_len-len(meter), 0)
+            meter = mf % (num, total, 100 * float(num) / total)
+            nspace = max(last_printed_len - len(meter), 0)
 
-            print('\r'+meter+' '*nspace, flush=True, end='')
+            print("\r" + meter + " " * nspace, flush=True, end="")
             last_printed_len = len(meter)
             if i > 0:
                 last_print_n = num
@@ -515,31 +515,31 @@ def make_struct(res, shear_type):
     1-element array with fields
     """
     dt = [
-        ('flags', 'i4'),
-        ('shear_type', 'U7'),
-        ('s2n', 'f8'),
-        ('g', 'f8', 2),
-        ('T', 'f8'),
-        ('Tpsf', 'f8'),
+        ("flags", "i4"),
+        ("shear_type", "U7"),
+        ("s2n", "f8"),
+        ("g", "f8", 2),
+        ("T", "f8"),
+        ("Tpsf", "f8"),
     ]
     data = np.zeros(1, dtype=dt)
-    data['shear_type'] = shear_type
-    data['flags'] = res['flags']
-    if res['flags'] == 0:
-        s2n = res["flux"]/res["flux_err"]
-        data['s2n'] = s2n
+    data["shear_type"] = shear_type
+    data["flags"] = res["flags"]
+    if res["flags"] == 0:
+        s2n = res["flux"] / res["flux_err"]
+        data["s2n"] = s2n
         # for moments we are actually measureing e, the elliptity
-        data['g'] = res['g']
-        data['T'] = res['T']
+        data["g"] = res["g"]
+        data["T"] = res["T"]
     else:
-        data['s2n'] = np.nan
-        data['g'] = np.nan
-        data['T'] = np.nan
-        data['Tpsf'] = np.nan
+        data["s2n"] = np.nan
+        data["g"] = np.nan
+        data["T"] = np.nan
+        data["Tpsf"] = np.nan
 
         # we only have one epoch and band, so we can get the psf T from the
         # observation rather than averaging over epochs/bands
-        data['Tpsf'] = res["Tpsf"]
+        data["Tpsf"] = res["Tpsf"]
 
     return data
 
@@ -563,16 +563,20 @@ def select(data, shear_type):
     array of indices
     """
 
-    w, = np.where(
-        (data['flags'] == 0) & (data['shear_type'] == shear_type)
-    )
+    (w,) = np.where((data["flags"] == 0) & (data["shear_type"] == shear_type))
     return w
 
 
 # In[22]:
 
 
-gals, psfs, psfs_sigmas, weights, flags, jacob_lists = make_data(rng=np.random.RandomState(10), noise=1.e-10, shear=(0.02, 0.0), n_epochs=3, share_shift=False)
+gals, psfs, psfs_sigmas, weights, flags, jacob_lists = make_data(
+    rng=np.random.RandomState(10),
+    noise=1.0e-10,
+    shear=(0.02, 0.0),
+    n_epochs=3,
+    share_shift=False,
+)
 
 
 # In[23]:
@@ -585,7 +589,17 @@ prior = get_prior(pixel_scale, rng=np.random.default_rng(42))
 # In[24]:
 
 
-res = do_ngmix_metacal(gals, psfs, psfs_sigmas, weights, flags, jacob_lists, prior=prior, pixel_scale=pixel_scale, sig_noise=1e-10)
+res = do_ngmix_metacal(
+    gals,
+    psfs,
+    psfs_sigmas,
+    weights,
+    flags,
+    jacob_lists,
+    prior=prior,
+    pixel_scale=pixel_scale,
+    sig_noise=1e-10,
+)
 
 
 # In[25]:
@@ -601,13 +615,27 @@ seeds = rng.randint(0, 2**30, size=ntrial)
 dlist_p_ = []
 dlist_m_ = []
 for i in progress(ntrial, miniters=10):
-
     d_ = []
     for shear_true in [(0.02, 0.00), (-0.02, 0.00)]:
-
-        gals, psfs, psfs_sigmas, weights, flags, jacob_lists = make_data(rng=np.random.RandomState(seeds[i]), noise=sig_noise, shear=shear_true, n_epochs=3, share_shift=False)
+        gals, psfs, psfs_sigmas, weights, flags, jacob_lists = make_data(
+            rng=np.random.RandomState(seeds[i]),
+            noise=sig_noise,
+            shear=shear_true,
+            n_epochs=3,
+            share_shift=False,
+        )
         try:
-            resdict = do_ngmix_metacal(gals, psfs, psfs_sigmas, weights, flags, jacob_lists, prior=prior, pixel_scale=pixel_scale, sig_noise=sig_noise)
+            resdict = do_ngmix_metacal(
+                gals,
+                psfs,
+                psfs_sigmas,
+                weights,
+                flags,
+                jacob_lists,
+                prior=prior,
+                pixel_scale=pixel_scale,
+                sig_noise=sig_noise,
+            )
             stt = []
             for stype in shear_types:
                 st = make_struct(res=resdict[stype], shear_type=stype)
@@ -626,63 +654,66 @@ data_p = np.hstack(dlist_p_)
 data_m = np.hstack(dlist_m_)
 
 # P shear
-w = select(data=data_p, shear_type='noshear')
-w_1p = select(data=data_p, shear_type='1p')
-w_1m = select(data=data_p, shear_type='1m')
+w = select(data=data_p, shear_type="noshear")
+w_1p = select(data=data_p, shear_type="1p")
+w_1m = select(data=data_p, shear_type="1m")
 
-g_p = data_p['g'][w]
-g1_1p_p = data_p['g'][w_1p, 0]
-g1_1m_p = data_p['g'][w_1m, 0]
-R11_p = np.atleast_2d((g1_1p_p - g1_1m_p)/0.02).T
+g_p = data_p["g"][w]
+g1_1p_p = data_p["g"][w_1p, 0]
+g1_1m_p = data_p["g"][w_1m, 0]
+R11_p = np.atleast_2d((g1_1p_p - g1_1m_p) / 0.02).T
 
 # M shear
-w = select(data=data_m, shear_type='noshear')
-w_1p = select(data=data_m, shear_type='1p')
-w_1m = select(data=data_m, shear_type='1m')
+w = select(data=data_m, shear_type="noshear")
+w_1p = select(data=data_m, shear_type="1p")
+w_1m = select(data=data_m, shear_type="1m")
 
-g_m = data_m['g'][w]
-g1_1p_m = data_m['g'][w_1p, 0]
-g1_1m_m = data_m['g'][w_1m, 0]
-R11_m = np.atleast_2d((g1_1p_m - g1_1m_m)/0.02).T
+g_m = data_m["g"][w]
+g1_1p_m = data_m["g"][w_1p, 0]
+g1_1m_m = data_m["g"][w_1m, 0]
+R11_m = np.atleast_2d((g1_1p_m - g1_1m_m) / 0.02).T
 
 shear_ = (g_p - g_m) / (R11_p + R11_m)
 shear = np.mean(shear_, axis=0)
-shear_err = np.std(shear_, axis=0)/np.sqrt(len(shear_))
+shear_err = np.std(shear_, axis=0) / np.sqrt(len(shear_))
 
-m = shear[0]/0.02-1
-merr = shear_err[0]/0.02
+m = shear[0] / 0.02 - 1
+merr = shear_err[0] / 0.02
 
-s2n = data_p['s2n'][w].mean()
+s2n = data_p["s2n"][w].mean()
 
-print('S/N: %g' % s2n)
-print('R11: %g %g' % (np.mean(R11_p), np.mean(R11_m)))
-print('m[1e-3, 3sigmas]: %g +/- %g (99.7%% conf)' % (m/1e-3, merr*3/1e-3))
-print('c[1e-5, 3sigmas]: %g +/- %g (99.7%% conf)' % (shear[1]/1e-5, shear_err[1]*3/1e-5))
+print("S/N: %g" % s2n)
+print("R11: %g %g" % (np.mean(R11_p), np.mean(R11_m)))
+print("m[1e-3, 3sigmas]: %g +/- %g (99.7%% conf)" % (m / 1e-3, merr * 3 / 1e-3))
+print(
+    "c[1e-5, 3sigmas]: %g +/- %g (99.7%% conf)"
+    % (shear[1] / 1e-5, shear_err[1] * 3 / 1e-5)
+)
 
 
 # # Below is from Axel
 
 # ## Before the fix
-# 
+#
 # S/N: 342.343
-# 
+#
 # R11: 0.926435 0.926423
-# 
+#
 # m[1e-3, 3sigmas]: -27.8983 +/- 6.50568 (99.7% conf)
-# 
+#
 # c[1e-5, 3sigmas]: 0.0068871 +/- 0.18067 (99.7% conf)
 
 # ## After the fix
-# 
+#
 # 50/50 100%
-# 
+#
 # S/N: 1006.71
-# 
+#
 # R11: 0.922675 0.922739
-# 
+#
 # m[1e-3, 3sigmas]: 0.308435 +/- 0.597766 (99.7% conf)
-# 
+#
 # c[1e-5, 3sigmas]: 0.0981643 +/- 0.435279 (99.7% conf)
-# 
+#
 
-# 
+#
