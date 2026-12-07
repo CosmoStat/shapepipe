@@ -551,7 +551,10 @@ def flag(value, default=False):
 # Request cleanup tombstones only when clean is enabled in the compute phase.
 # Enabling it also requests cleanup for eligible exposures from earlier runs.
 CLEAN = flag(config.get("clean", False)) and PHASE == "compute"
-WEIGHTMASK_STREAKS = flag(config.get("weightmask_streaks", False))
+_wm_streaks_cfg = config.get("weightmask_streaks")
+WEIGHTMASK_STREAKS = (
+    None if _wm_streaks_cfg is None else flag(_wm_streaks_cfg)
+)
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
@@ -821,9 +824,13 @@ def prod_exp_maps(exp):
 def exp_maps_reclaimed(exp):
     """Recognize reclamation even when stale scratch manifests survive."""
     split = Path(exp_dir(exp)) / 'output/run_sp_exp_Sp/split_exp_runner/output'
+    missing = not split.is_dir()
+    if EXPOSURE_MASKING == 'weightmask':
+        wm = Path(exp_dir(exp)) / 'output/run_sp_exp_Wm/weightmask_runner/output'
+        missing = missing or not wm.is_dir()
     return (exp_store_reclaimed(exp)
             or (Path(prod_exp_manifest(exp, 'exp_persist')).exists()
-                and not split.is_dir()))
+                and missing))
 
 
 def exp_maps_live_pattern():
@@ -849,6 +856,18 @@ def exp_maps_edge(exp):
     """Require live production or an immutable reclaimed fragment; never omit."""
     fragment = prod_exp_maps(exp)
     if exp_maps_reclaimed(exp) and not Path(fragment).exists():
+        if EXPOSURE_MASKING == 'weightmask':
+            raise ValueError(
+                f'Exposure {exp}: missing reclaimed fragment {fragment}. '
+                'exposure_masking=weightmask flags cannot be backfilled '
+                'from raw survey .flag.fits.fz; regenerate the exposure '
+                'store or supply weightmask flag outputs with:\n'
+                f'python {SCRIPTS}/exp_maps.py --exp {exp} '
+                f'--exp-dir {exp_dir(exp)} '
+                '--flag-dir <weightmask-output-dir> '
+                f'--persist-manifest {prod_exp_manifest(exp, "exp_persist")} '
+                f'--fragment {fragment} '
+                f'--manifest {prod_exp_manifest(exp, "exp_maps")}')
         name = exp_name(exp)
         raw = INPUTS['exposures']
         raise ValueError(
@@ -1203,6 +1222,7 @@ rule prepare_all_tiles:
 # success and error hooks invoke it; `sp report` also runs it independently.
 def _report(status):
     shell(f"SP_TILE_DETECTION='{TILE_DETECTION}' "
+          f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
           f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
           f"--index {INDEX_DB} --status {status} || true")
 

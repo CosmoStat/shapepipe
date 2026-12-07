@@ -80,7 +80,10 @@ if EXPOSURE_MASKING == "weightmask":
     def _weightmask_env():
         return {
             "SP_WEIGHTMASK_CONFIG": WEIGHTMASK_CONFIG,
-            "SP_WEIGHTMASK_STREAKS": "True" if WEIGHTMASK_STREAKS else "False",
+            "SP_WEIGHTMASK_STREAKS": (
+                "" if WEIGHTMASK_STREAKS is None
+                else ("True" if WEIGHTMASK_STREAKS else "False")
+            ),
             "SP_WEIGHTMASK_PRESERVE_SURVEY": (
                 "True" if WEIGHTMASK_PRESERVE_SURVEY else "False"
             ),
@@ -196,6 +199,12 @@ rule exp_persist:
 # @sc [decision:masking.defect_map_from_flags]
 # @sc [decision:masking.nexp_map_valid_psf_ccds]
 # @sc [decision:masking.pointing_square]
+_EXP_MAPS_FLAG_ARG = (
+    " --flag-dir '{params.exp_dir}/output/run_sp_exp_Wm/weightmask_runner/output'"
+    if EXPOSURE_MASKING == "weightmask" else ""
+)
+
+
 rule exp_maps:
     input:
         persist = lambda wc: prod_exp_manifest(wc.exp, "exp_persist")
@@ -204,10 +213,6 @@ rule exp_maps:
         fragment = f"{PROD_EXP_DIR}/maps/maps-{{exp}}.hsp"
     params:
         exp_dir     = lambda wc: exp_dir(wc.exp),
-        flag_dir_arg = lambda wc: (
-            f" --flag-dir '{exp_dir(wc.exp)}/output/run_sp_exp_Wm/weightmask_runner/output'"
-            if EXPOSURE_MASKING == "weightmask" else ""
-        ),
         script_hash = EXP_MAPS_HASH
     wildcard_constraints:
         exp = exp_maps_live_pattern()
@@ -220,7 +225,7 @@ rule exp_maps:
     shell:
         "set -euo pipefail\n"
         f"python {SCRIPTS}/exp_maps.py"
-        " --exp-dir '{params.exp_dir}'{params.flag_dir_arg} --exp {wildcards.exp}"
+        f" --exp-dir '{{params.exp_dir}}'{_EXP_MAPS_FLAG_ARG} --exp {{wildcards.exp}}"
         " --persist-manifest '{input.persist}'"
         " --fragment '{output.fragment}' --manifest {output.manifest}"
 

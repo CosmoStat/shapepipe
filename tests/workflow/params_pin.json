@@ -26,11 +26,12 @@
     "tile_vignets": "7b0aa5009434a318f848688c3143d3f370b1e64f39193e3aa63d3816d95ce867"
   },
   "schema": 1,
-  "sha256": "9543c61935c690c508dc8a6d74cdc835125ba00fd8f2237ebb47fc224d4e15d2",
+  "sha256": "7575d7cd364d60e73f1e0d2919b0c93770acc94de21c8fccb4c80fd2929cef4c",
   "unit_pre": {
     "exp_get_images": "dac6685a207dae3ea81d296ce53e9ba75d4636cf1f81e6399f2dda452680c992",
     "exp_psf": "87fc8ea1153a709ab7ba56542cfacc041f5f8b7f6cf2f38a9bc9d8004d1cecb4",
     "exp_split": "922a62360969a7d8775172debdb77469ab8552d8031fc559d92d63fc30443122",
+    "exp_weightmask": "33077dd8f9dbe782d0c01933e9f2254f015a520b496acc3e4b7d5d489eb5acb5",
     "tile_detect": "cdd19095ce9e33847284825ed013aa0a35011e9877a3d89d6b8dc0349c6b7707",
     "tile_find_exposures": "89f0816fcfb513154aa81783cc361add768b0101b4cce19426bdf4b43db0cf71",
     "tile_get_catalogue": "2030933b663be3d229d328ee6266eda5a63c98589cafa1151a203e88c8dc733a",

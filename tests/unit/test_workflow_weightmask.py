@@ -53,10 +53,7 @@ def test_config_exp_wm_expands_defaults_and_overrides(monkeypatch):
     parser.read(CONFIG_DIR / "config_exp_Wm.ini")
     assert parser["DEFAULT"]["RUN_NAME"].strip() == "run_sp_exp_Wm"
     assert parser.getexpanded("WEIGHTMASK_RUNNER", "WEIGHTMASK_CONFIG") == ""
-    assert (
-        parser.getexpandedboolean("WEIGHTMASK_RUNNER", "STREAK_MASKING")
-        is False
-    )
+    assert parser.getexpanded("WEIGHTMASK_RUNNER", "STREAK_MASKING") == ""
     assert (
         parser.getexpandedboolean("WEIGHTMASK_RUNNER", "PRESERVE_SURVEY_MASK")
         is True
@@ -74,6 +71,11 @@ def test_config_exp_wm_expands_defaults_and_overrides(monkeypatch):
     assert (
         parser.getexpandedboolean("WEIGHTMASK_RUNNER", "STREAK_MASKING")
         is True
+    )
+    monkeypatch.setenv("SP_WEIGHTMASK_STREAKS", "False")
+    assert (
+        parser.getexpandedboolean("WEIGHTMASK_RUNNER", "STREAK_MASKING")
+        is False
     )
     assert (
         parser.getexpandedboolean("WEIGHTMASK_RUNNER", "PRESERVE_SURVEY_MASK")
@@ -235,3 +237,19 @@ def test_exp_maps_source_ccds_honors_flag_dir(tmp_path):
     )
     _, _, flg_wm = next(exp_maps.source_ccds(args_wm))
     assert int(flg_wm[0, 0]) == 2
+
+
+def test_run_report_includes_exp_weightmask_only_when_opted_in(monkeypatch):
+    """run_report.EXP_STAGES adds exp_weightmask iff opted in."""
+    monkeypatch.delenv("SP_EXPOSURE_MASKING", raising=False)
+    mod_default = _load_script("run_report")
+    assert mod_default.EXP_STAGES == ["exp_get_images", "exp_split", "exp_psf"]
+
+    monkeypatch.setenv("SP_EXPOSURE_MASKING", "weightmask")
+    mod_wm = _load_script("run_report")
+    assert mod_wm.EXP_STAGES == [
+        "exp_get_images",
+        "exp_split",
+        "exp_weightmask",
+        "exp_psf",
+    ]
