@@ -200,14 +200,47 @@ if PSF_MODEL == "psfex" and not (CONFIG_DIR / PSFEX_CONFIG).is_file():
         f"Invalid psfex_config={PSFEX_CONFIG!r}: "
         f"{CONFIG_DIR / PSFEX_CONFIG} does not exist.")
 
-# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING and SP_PSFEX_CONFIG
-# with the modules' own defaults, and only the owning rules export them. Drop
-# any copy the launching shell carries, bare or as the
-# APPTAINERENV_/SINGULARITYENV_ forms that survive --cleanenv, so a job
-# inherits none: the slurm executor submits with --export=ALL from this
+# Per-exposure weight map and defect mask source: `survey` (Run 1 default,
+# delivered survey weight/flag images) or `weightmask` (Run 2 opt-in,
+# astroai/weightmask per-CCD masking and inverse-variance weights).
+# @sc [decision:masking.pixel_mask_source]
+EXPOSURE_MASKINGS = ("survey", "weightmask")
+EXPOSURE_MASKING = config.get("exposure_masking") or "survey"
+if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
+    raise WorkflowError(
+        f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "
+        f"{list(EXPOSURE_MASKINGS)}.")
+if EXPOSURE_MASKING == "weightmask" and not (CONFIG_DIR / "config_exp_Wm.ini").is_file():
+    raise WorkflowError(
+        f"exposure_masking='weightmask' requires {CONFIG_DIR / 'config_exp_Wm.ini'}, "
+        f"which is not provided for input_type={INPUT_TYPE!r}.")
+WEIGHTMASK_CONFIG = config.get("weightmask_config") or ""
+if WEIGHTMASK_CONFIG and not Path(WEIGHTMASK_CONFIG).is_file():
+    raise WorkflowError(
+        f"Invalid weightmask_config={WEIGHTMASK_CONFIG!r}: file does not exist.")
+WEIGHTMASK_FLAT_DIR = config.get("weightmask_flat_dir") or ""
+if WEIGHTMASK_FLAT_DIR and not Path(WEIGHTMASK_FLAT_DIR).is_dir():
+    raise WorkflowError(
+        f"Invalid weightmask_flat_dir={WEIGHTMASK_FLAT_DIR!r}: directory does not exist.")
+
+# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG
+# and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the modules' own defaults, and only
+# the owning rules export them. Drop any copy the launching shell carries, bare
+# or as the APPTAINERENV_/SINGULARITYENV_ forms that survive --cleanenv, so a
+# job inherits none: the slurm executor submits with --export=ALL from this
 # process's environment, and each job re-parses this file before its shell runs.
 for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
-    for _name in ("SP_SEG_VIGNET", "SP_BLEND_HANDLING", "SP_PSFEX_CONFIG"):
+    for _name in (
+        "SP_SEG_VIGNET",
+        "SP_BLEND_HANDLING",
+        "SP_PSFEX_CONFIG",
+        "SP_EXP_MASK_SUBDIR",
+        "SP_EXP_MASK_RUNNER",
+        "SP_WEIGHTMASK_CONFIG",
+        "SP_WEIGHTMASK_STREAKS",
+        "SP_WEIGHTMASK_PRESERVE_SURVEY",
+        "SP_WEIGHTMASK_FLAT_DIR",
+    ):
         os.environ.pop(_prefix + _name, None)
 
 # SP_PHASE is set by bin/sp and NOWHERE else: `prepare`/`compute` on the two
@@ -518,6 +551,10 @@ def flag(value, default=False):
 # Request cleanup tombstones only when clean is enabled in the compute phase.
 # Enabling it also requests cleanup for eligible exposures from earlier runs.
 CLEAN = flag(config.get("clean", False)) and PHASE == "compute"
+WEIGHTMASK_STREAKS = flag(config.get("weightmask_streaks", False))
+WEIGHTMASK_PRESERVE_SURVEY = flag(
+    config.get("weightmask_preserve_survey_mask", True), default=True
+)
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not

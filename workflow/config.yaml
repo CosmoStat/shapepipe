@@ -230,6 +230,17 @@ ngmix_chunks: 8
 # Set default_0p7.psfex for Run 2 (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
 # psfex_config: default_0p7.psfex
 
+# Per-exposure weight map and defect mask source: `survey` (Run 1 default,
+# delivered survey weight/flag images) or `weightmask` (Run 2 opt-in,
+# astroai/weightmask per-CCD histogram saturation, bleed trails, L.A.Cosmic
+# CRs, and rescaled inverse-variance weights; preserves delivered survey bad
+# pixels when no master flatfield directory is set).
+# exposure_masking: weightmask
+# weightmask_config: /path/to/weightmask_overrides.yml
+# weightmask_streaks: false
+# weightmask_preserve_survey_mask: true
+# weightmask_flat_dir: /path/to/flats
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore

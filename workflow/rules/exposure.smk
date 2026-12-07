@@ -71,6 +71,53 @@ rule exp_split:
     shell:
         sp_shell("exp_split", "config_exp_Sp.ini")
 
+# Optional per-exposure weightmap & defect-mask generation via astroai/weightmask.
+# Runs only when `exposure_masking: weightmask` is opted in; Run-1 default
+# (`exposure_masking: survey`) skips this stage and reads split_exp directly.
+# @sc [decision:masking.pixel_mask_source]
+if EXPOSURE_MASKING == "weightmask":
+
+    def _weightmask_env():
+        return {
+            "SP_WEIGHTMASK_CONFIG": WEIGHTMASK_CONFIG,
+            "SP_WEIGHTMASK_STREAKS": "True" if WEIGHTMASK_STREAKS else "False",
+            "SP_WEIGHTMASK_PRESERVE_SURVEY": (
+                "True" if WEIGHTMASK_PRESERVE_SURVEY else "False"
+            ),
+            "SP_WEIGHTMASK_FLAT_DIR": WEIGHTMASK_FLAT_DIR,
+        }
+
+    rule exp_weightmask:
+        input:
+            rules.exp_split.output.manifest
+        output:
+            manifest = f"{EXP_DIR}/manifests/exp_weightmask.json"
+        log:
+            f"{EXP_DIR}/logs/exp_weightmask.json"
+        params:
+            pre = lambda wc: unit_pre("exp_weightmask", wc.exp,
+                                      env=_weightmask_env()),
+            script_hash = SCRIPT_HASH,
+            wm_config_hash = (path_hash(WEIGHTMASK_CONFIG)
+                              if WEIGHTMASK_CONFIG else "")
+        threads: 8
+        retries: 2
+        resources:
+            mem_mb = lambda wc, attempt: 16000 * attempt,
+            runtime = 60
+        shell:
+            sp_shell("exp_weightmask", "config_exp_Wm.ini")
+
+
+def _exp_psf_env():
+    env = {}
+    if PSF_MODEL == "psfex" and PSFEX_CONFIG != "default.psfex":
+        env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
+    if EXPOSURE_MASKING == "weightmask":
+        env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
+    return env or None
+
+
 # PSFEx: SExtractor -> mask_query -> setools -> PSFEx -> psfex_interp, per CCD.
 # For the fake PSF, this stage runs SExtractor only. Failure policy lives in
 # completeness.py's COMPLETENESS table.
@@ -81,7 +128,9 @@ rule exp_split:
 # MCCD campaigns are refused by Snakefile::refuse_unpersistable_psf.
 rule exp_psf:
     input:
-        rules.exp_split.output.manifest
+        (rules.exp_weightmask.output.manifest
+         if EXPOSURE_MASKING == "weightmask"
+         else rules.exp_split.output.manifest)
     output:
         manifest = f"{EXP_DIR}/manifests/exp_psf.json"
     log:
@@ -89,9 +138,7 @@ rule exp_psf:
     params:
         pre = lambda wc: unit_pre(
             "exp_psf", wc.exp,
-            env=({"SP_PSFEX_CONFIG": PSFEX_CONFIG}
-                 if PSF_MODEL == "psfex" and PSFEX_CONFIG != "default.psfex"
-                 else None)),
+            env=_exp_psf_env()),
         script_hash = SCRIPT_HASH
     threads: 2 if PSF_MODEL == "mccd" else 8
     retries: 2
@@ -157,6 +204,10 @@ rule exp_maps:
         fragment = f"{PROD_EXP_DIR}/maps/maps-{{exp}}.hsp"
     params:
         exp_dir     = lambda wc: exp_dir(wc.exp),
+        flag_dir_arg = lambda wc: (
+            f" --flag-dir '{exp_dir(wc.exp)}/output/run_sp_exp_Wm/weightmask_runner/output'"
+            if EXPOSURE_MASKING == "weightmask" else ""
+        ),
         script_hash = EXP_MAPS_HASH
     wildcard_constraints:
         exp = exp_maps_live_pattern()
@@ -169,7 +220,7 @@ rule exp_maps:
     shell:
         "set -euo pipefail\n"
         f"python {SCRIPTS}/exp_maps.py"
-        " --exp-dir '{params.exp_dir}' --exp {wildcards.exp}"
+        " --exp-dir '{params.exp_dir}'{params.flag_dir_arg} --exp {wildcards.exp}"
         " --persist-manifest '{input.persist}'"
         " --fragment '{output.fragment}' --manifest {output.manifest}"
 

@@ -458,6 +458,8 @@ rule tile_vignets:
     params:
         pre = lambda wc: unit_pre("tile_vignets", wc.tile,
                                   forest=forest_dir(wc.tile),
+                                  env=({"SP_EXP_MASK_RUNNER": "weightmask_runner"}
+                                       if EXPOSURE_MASKING == "weightmask" else None),
                                   pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
                                            TILE_NGMIX_RANGES]),
         script_hash = SCRIPT_HASH,
