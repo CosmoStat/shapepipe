@@ -671,11 +671,48 @@ matching the numbering scheme or a file name. Restricts the run to these
 numbers; every entry must match an input file found on disk, otherwise the
 run fails at start-up. This is also how a single image is processed per
 job (formerly the <code class="docutils literal notranslate"><span class="pre">-e</span></code>/<code class="docutils literal notranslate"><span class="pre">--exclusive</span></code> command-line flag).</p></li>
-<li><p><code class="docutils literal notranslate"><span class="pre">CORRECT_FILE_PATTERN</span></code> : (<code class="docutils literal notranslate"><span class="pre">bool</span></code>, <em>optional</em>) Option to allow substring file
-patterns. Default value is <code class="docutils literal notranslate"><span class="pre">True</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">CORRECT_FILE_PATTERN</span></code> : (<code class="docutils literal notranslate"><span class="pre">bool</span></code>, <em>optional</em>) Whether ShapePipe should
+automatically rewrite (<em>“to correct”</em>, not <em>“is already correct”</em>)
+<code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> from the first matching input file found on disk. Default
+value is <code class="docutils literal notranslate"><span class="pre">True</span></code>.</p>
+<ul>
+<li><p>When <code class="docutils literal notranslate"><span class="pre">True</span></code>, ShapePipe searches recursively under <code class="docutils literal notranslate"><span class="pre">INPUT_DIR</span></code> for files
+matching <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code>, <code class="docutils literal notranslate"><span class="pre">FILE_EXT</span></code>, and <code class="docutils literal notranslate"><span class="pre">NUMBERING_SCHEME</span></code>, then strips
+<code class="docutils literal notranslate"><span class="pre">INPUT_DIR</span></code>, the extension, and the matched numbering substring from the
+first match to form the updated pattern. Because the search is recursive,
+this rewrites the <strong>relative file path under <code class="docutils literal notranslate"><span class="pre">INPUT_DIR</span></code></strong> (including any
+subdirectory prefix), not only the file base name (for example, <code class="docutils literal notranslate"><span class="pre">galaxy</span></code>
+matching <code class="docutils literal notranslate"><span class="pre">subdir/mygalaxy-00-0.fits</span></code> is rewritten to <code class="docutils literal notranslate"><span class="pre">subdir/mygalaxy</span></code>).
+Every input file path is then constructed as
+<code class="docutils literal notranslate"><span class="pre">&lt;INPUT_DIR&gt;/&lt;corrected_pattern&gt;&lt;number&gt;&lt;ext&gt;</span></code>.</p>
+<ul>
+<li><p><strong>Use <code class="docutils literal notranslate"><span class="pre">True</span></code></strong> when <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> is only a substring of the actual
+filename prefix (e.g. <code class="docutils literal notranslate"><span class="pre">galaxy</span></code> matching <code class="docutils literal notranslate"><span class="pre">mygalaxy-00-0.fits</span></code>) or when
+all matching inputs live inside a common subdirectory under <code class="docutils literal notranslate"><span class="pre">INPUT_DIR</span></code>.</p></li>
+</ul>
+</li>
+<li><p>When <code class="docutils literal notranslate"><span class="pre">False</span></code>, <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> is kept verbatim as given in the config file
+and input paths are constructed directly as
+<code class="docutils literal notranslate"><span class="pre">&lt;INPUT_DIR&gt;/&lt;FILE_PATTERN&gt;&lt;number&gt;&lt;ext&gt;</span></code>. Recursive globbing under
+<code class="docutils literal notranslate"><span class="pre">INPUT_DIR</span></code> still runs to discover candidate numbers, so <code class="docutils literal notranslate"><span class="pre">False</span></code> only
+disables rewriting <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> (do not put a <code class="docutils literal notranslate"><span class="pre">/</span></code> subdirectory path in
+<code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> when <code class="docutils literal notranslate"><span class="pre">False</span></code>, because temporary number-list files are
+named after the raw pattern).</p>
+<ul>
+<li><p><strong>Use <code class="docutils literal notranslate"><span class="pre">False</span></code></strong> when <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> already specifies the exact filename
+prefix of files directly under <code class="docutils literal notranslate"><span class="pre">INPUT_DIR</span></code> and you want to prevent
+automatic rewriting—for instance, when paired with <code class="docutils literal notranslate"><span class="pre">NUMBER_LIST</span></code> or
+multi-pattern number intersection alongside other files sharing the same
+substring (such as <code class="docutils literal notranslate"><span class="pre">mygalaxy-00-1.fits</span></code> or <code class="docutils literal notranslate"><span class="pre">backup/galaxy-00-1.fits</span></code>), or
+when the numbering substring also appears inside <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> and
+rewriting would strip it.</p></li>
+</ul>
+</li>
+</ul>
+</li>
 </ul>
 <p>For example, if you provide the following options</p>
-<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[JOB]</span>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[FILE]</span>
 <span class="na">INPUT_DIR</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">/home/username/my_input_dir</span>
 <span class="na">OUTPUT_DIR</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">/home/username/my_output_dir</span>
 <span class="na">FILE_PATTERN</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">galaxy</span>
@@ -685,12 +722,15 @@ patterns. Default value is <code class="docutils literal notranslate"><span clas
 </div>
 <p>ShapePipe will look for files of the form <code class="docutils literal notranslate"><span class="pre">galaxy-00-0.fits</span></code>,
 <code class="docutils literal notranslate"><span class="pre">galaxy-00-1.fits</span></code>, etc. in the directory <code class="docutils literal notranslate"><span class="pre">/home/username/my_input_dir</span></code> and
-save outputs to <code class="docutils literal notranslate"><span class="pre">/home/username/my_output_dir</span></code>. Note that the <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code>
-does not need to be complete, in other words files of the form
-<code class="docutils literal notranslate"><span class="pre">mygalaxy-00-0.fits</span></code> would equally be found if <code class="docutils literal notranslate"><span class="pre">CORRECT_FILE_PATTERN</span> <span class="pre">=</span> <span class="pre">True</span></code>
-were added to the options above.</p>
+save outputs to <code class="docutils literal notranslate"><span class="pre">/home/username/my_output_dir</span></code>. Because
+<code class="docutils literal notranslate"><span class="pre">CORRECT_FILE_PATTERN</span></code> defaults to <code class="docutils literal notranslate"><span class="pre">True</span></code>, <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> does not need to be
+complete: files of the form <code class="docutils literal notranslate"><span class="pre">mygalaxy-00-0.fits</span></code> or
+<code class="docutils literal notranslate"><span class="pre">subdir/mygalaxy-00-0.fits</span></code> will also be found, and <code class="docutils literal notranslate"><span class="pre">FILE_PATTERN</span></code> will be
+rewritten to <code class="docutils literal notranslate"><span class="pre">mygalaxy</span></code> or <code class="docutils literal notranslate"><span class="pre">subdir/mygalaxy</span></code> respectively. Set
+<code class="docutils literal notranslate"><span class="pre">CORRECT_FILE_PATTERN</span> <span class="pre">=</span> <span class="pre">False</span></code> to disable this rewriting and keep the exact
+prefix <code class="docutils literal notranslate"><span class="pre">galaxy</span></code>.</p>
 <p>Conversely, with the options</p>
-<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[JOB]</span>
+<div class="highlight-ini notranslate"><div class="highlight"><pre><span></span><span class="k">[FILE]</span>
 <span class="na">INPUT_DIR</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">last:psfex_runner</span>
 <span class="na">OUTPUT_DIR</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">/home/username/my_output_dir</span>
 <span class="na">FILE_PATTERN</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s">psf</span>
