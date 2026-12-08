@@ -9,20 +9,19 @@ This module contains unit tests for the shapepipe.pipeline module.
 import configparser
 from unittest import TestCase
 
-from astropy.io import fits
-from astropy import units
-from hypothesis import given
-from hypothesis import strategies as st
 import numpy as np
 import numpy.testing as npt
 import pytest
+from astropy import units
+from astropy.io import fits
+from hypothesis import given
+from hypothesis import strategies as st
 
-from shapepipe.pipeline import *
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.pipeline import config, execute, file_io
 
 
 class ExecuteTestCase(TestCase):
-
     def setUp(self):
 
         self.command_line = "echo 1"
@@ -48,10 +47,7 @@ class ExecuteTestCase(TestCase):
 @given(
     st.lists(
         st.text(
-            alphabet=(
-                st.characters(min_codepoint=65, max_codepoint=90)
-                | st.just("_")
-            ),
+            alphabet=(st.characters(min_codepoint=65, max_codepoint=90) | st.just("_")),
             min_size=1,
         ),
         min_size=1,

@@ -8,7 +8,6 @@ Module runner for ``vignetmaker``.
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.vignetmaker_package import vignetmaker as vm
-
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
 
 
@@ -33,7 +32,6 @@ def vignetmaker_runner(
 
     # Check whether mask is to be created
     if config.getboolean(module_config_sec, "MASKING"):
-
         # Get the mask value
         mask_value = config.getfloat(module_config_sec, "MASK_VALUE")
 
@@ -50,7 +48,6 @@ def vignetmaker_runner(
         )
 
     else:
-
         # Get stamp size
         stamp_size = config.getint(module_config_sec, "STAMP_SIZE") - 1
 
@@ -58,7 +55,7 @@ def vignetmaker_runner(
         if stamp_size % 2 != 0:
             raise ValueError(
                 f"Found even value {stamp_size} for postage stame size (STAMP"
-                + f"_SIZE entry in config file), must be odd"
+                + "_SIZE entry in config file), must be odd"
             )
 
         # Set radius
@@ -105,9 +102,7 @@ def vignetmaker_runner(
             # Multi-epoch exposures
 
             # Locate the runner output dirs through the per-exposure work tree.
-            exp_base_dir = config.getexpanded(
-                module_config_sec, "ME_IMAGE_EXP_DIR"
-            )
+            exp_base_dir = config.getexpanded(module_config_sec, "ME_IMAGE_EXP_DIR")
             if len(input_file_list) < 3:
                 raise ValueError(
                     "ME_IMAGE_EXP_DIR requires the exposure-numbers"
@@ -116,9 +111,7 @@ def vignetmaker_runner(
                     + f" [{module_config_sec}] config section."
                 )
             exp_numbers_file = input_file_list[2]
-            exp_runner_names = config.getlist(
-                module_config_sec, "ME_IMAGE_EXP_RUNNERS"
-            )
+            exp_runner_names = config.getlist(module_config_sec, "ME_IMAGE_EXP_RUNNERS")
             image_dirs = []
             for runner_name in exp_runner_names:
                 dirs = get_exp_output_dirs(
@@ -146,7 +139,6 @@ def vignetmaker_runner(
             vm_inst.process_me(image_dirs, image_pattern, f_wcs_path, radius)
 
         else:
-
             raise ValueError(f"Invalid MODE='{mode}'")
 
     return None, None

@@ -3,19 +3,19 @@
 from types import SimpleNamespace
 
 import galsim
-from astropy.io import fits
 import numpy as np
 import numpy.testing as npt
 import pytest
+from astropy.io import fits
 from hypothesis import assume, given, settings
 from hypothesis import strategies as st
 
-from shapepipe.pipeline import file_io
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     PSFExInterpolator,
     native_psf_stamps,
     sextractor_vignet_offsets,
 )
+from shapepipe.pipeline import file_io
 
 
 def _write_galaxy_catalogue(path, **columns):
@@ -158,9 +158,7 @@ def test_get_psfshapes_stores_g_type_shear(psfex_interpolator, e):
     assert mag_e > mag_stored + 1e-4
 
 
-def test_write_output_uses_hsm_grammar_and_routes_size_to_T(
-    tmp_path, monkeypatch
-):
+def test_write_output_uses_hsm_grammar_and_routes_size_to_T(tmp_path, monkeypatch):
     """``_write_output`` writes the HSM grammar names and stores T, not sigma.
 
     Captures the dict handed to ``save_as_fits`` and asserts the frozen
@@ -234,9 +232,7 @@ def _model_grid(sampling, n_model):
     native pixel), so the grid sums to about ``1 / sampling**2``.
     """
     return (
-        _EPSF.drawImage(
-            nx=n_model, ny=n_model, scale=sampling, method="no_pixel"
-        ).array
+        _EPSF.drawImage(nx=n_model, ny=n_model, scale=sampling, method="no_pixel").array
         / sampling**2
     )
 
@@ -299,9 +295,7 @@ def test_unit_sampling_centred_returns_raw_grid(tmp_path):
 
     xs = (pos[:, 0] - 1000.0) / 2000.0
     ys = (pos[:, 1] - 2000.0) / 4000.0
-    coeffs = np.column_stack(
-        [np.ones_like(xs), xs, xs**2, ys, xs * ys, ys**2]
-    )
+    coeffs = np.column_stack([np.ones_like(xs), xs, xs**2, ys, xs * ys, ys**2])
     raw = np.array(
         [np.sum([c * b for c, b in zip(row, basis)], axis=0) for row in coeffs]
     )
@@ -313,9 +307,7 @@ def test_unit_sampling_centred_returns_raw_grid(tmp_path):
 @pytest.mark.decision("star_selection_psf.psf_stamp_rendering")
 @pytest.mark.parametrize("sampling, n_model", [(0.5, 101), (0.7, 73), (1.0, 51)])
 @pytest.mark.parametrize("offset", [(0.0, 0.0), (0.3, -0.45)])
-def test_native_stamp_matches_analytic_rendering(
-    tmp_path, sampling, n_model, offset
-):
+def test_native_stamp_matches_analytic_rendering(tmp_path, sampling, n_model, offset):
     """The native stamp of a model matches the effective PSF drawn natively.
 
     The model grid goes through a ``.psf`` file and ``interpsfex``; its
@@ -340,9 +332,7 @@ def test_native_stamp_matches_analytic_rendering(
     npt.assert_allclose(stamp.sum(), truth.sum(), rtol=1e-3)
     tol = 5e-5 if (offset == (0.0, 0.0) and sampling in (0.5, 1.0)) else 5e-3
     got, want = _hsm(stamp), _hsm(truth)
-    npt.assert_allclose(
-        got.moments_sigma, want.moments_sigma, rtol=tol
-    )
+    npt.assert_allclose(got.moments_sigma, want.moments_sigma, rtol=tol)
     npt.assert_allclose(
         [got.observed_shape.g1, got.observed_shape.g2],
         [want.observed_shape.g1, want.observed_shape.g2],
@@ -383,20 +373,17 @@ def test_sextractor_vignet_offsets_round_the_barycentre():
     """
     pos = np.array([[10.52, 20.0]])
     barycentre = np.array([[10.49, 20.2]])
-    npt.assert_allclose(
-        sextractor_vignet_offsets(pos, barycentre), [[0.52, 0.0]]
-    )
+    npt.assert_allclose(sextractor_vignet_offsets(pos, barycentre), [[0.52, 0.0]])
 
 
 def test_psfex_config_switch_preserves_run1_default_and_exposes_0p7(monkeypatch):
     """Default config reproduces Run 1 (default.psfex, centred validation);
     SP_PSFEX_CONFIG selects default_0p7.psfex for Run 2."""
     from pathlib import Path
+
     from shapepipe.pipeline.config import CustomParser
 
-    config_dir = (
-        Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
-    )
+    config_dir = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
     assert (config_dir / "default.psfex").is_file()
     assert (config_dir / "default_0p7.psfex").is_file()
 

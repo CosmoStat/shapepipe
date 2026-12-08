@@ -79,23 +79,22 @@ COMPLETENESS = {
     # The nibi symlink configs produce one file per INPUT_FILE_PATTERN entry:
     # image+weight for tiles, image+weight+flag for exposures. Tile counts were
     # verified on a nibi run (100 files across 50 tiles).
-    "tile_get_images":     {"get_images_runner":      dict(expect=2)},
-    "tile_uncompress":     {"uncompress_fits_runner": dict(expect=1)},
-    "tile_find_exposures": {"find_exposures_runner":  dict(expect=1)},
-
+    "tile_get_images": {"get_images_runner": dict(expect=2)},
+    "tile_uncompress": {"uncompress_fits_runner": dict(expect=1)},
+    "tile_find_exposures": {"find_exposures_runner": dict(expect=1)},
     # --- exposure chain ---
     "exp_get_images": {"get_images_runner": dict(expect=3)},
-    "exp_split":      {"split_exp_runner":  dict(expect=121)},
+    "exp_split": {"split_exp_runner": dict(expect=121)},
     # SExtractor writes three files per CCD (sexcat, background, background_rms),
     # measured at 120 per exposure on nibi. mask_query writes one sexcat_ext
     # per CCD by querying the healsparse map at the detections.
     "exp_psf": {
         "psfex": {
-            "sextractor_runner":   dict(expect=120),
-            "mask_query_runner":   dict(expect=40),
-            "setools_runner":      dict(expect=80, subpath="rand_split"),
-            "psfex_runner":         dict(expect=80),
-            "psfex_interp_runner":  dict(expect=40, warn=True),
+            "sextractor_runner": dict(expect=120),
+            "mask_query_runner": dict(expect=40),
+            "setools_runner": dict(expect=80, subpath="rand_split"),
+            "psfex_runner": dict(expect=80),
+            "psfex_interp_runner": dict(expect=40, warn=True),
         },
         # MCCD shares the chain up to setools with PSFEx, then fits one
         # focal-plane model per exposure. Preprocessing is a serial runner that
@@ -104,34 +103,32 @@ COMPLETENESS = {
         # tiles interpolate) and its validation catalogue; merge_starcat and
         # mccd_plots add per-exposure diagnostics. Every runner here is :warn.
         "mccd": {
-            "sextractor_runner":          dict(expect=120, warn=True),
-            "mask_query_runner":          dict(expect=40, warn=True),
-            "setools_runner":             dict(expect=80, warn=True,
-                                                subpath="rand_split"),
+            "sextractor_runner": dict(expect=120, warn=True),
+            "mask_query_runner": dict(expect=40, warn=True),
+            "setools_runner": dict(expect=80, warn=True, subpath="rand_split"),
             # mccd_preprocessing merges the exposure's per-CCD star catalogues
             # into one train and one test catalogue, not one output per CCD.
-            "mccd_preprocessing_runner":  dict(expect=2, warn=True),
+            "mccd_preprocessing_runner": dict(expect=2, warn=True),
             # Fit/validation is exposure-wide: one model and one validation
             # catalogue.
-            "mccd_fit_val_runner":        dict(expect=2, warn=True),
-            "merge_starcat_runner":       dict(expect=1, warn=True),
+            "mccd_fit_val_runner": dict(expect=2, warn=True),
+            "merge_starcat_runner": dict(expect=1, warn=True),
             # config_exp_mccd enables the ten meanshape and six histogram plots.
-            "mccd_plots_runner":          dict(expect=16, warn=True),
+            "mccd_plots_runner": dict(expect=16, warn=True),
         },
         # Image simulations with the true PSF (psf_model: fake): no PSF fit on
         # the exposures, only the SExtractor pass whose background/background_rms
         # checkimages the tile vignets read (config_exp_fake.ini in
         # config/cfis_image_sims). Same 40 CCDs x (sexcat, background, rms).
         "fake": {
-            "sextractor_runner":   dict(expect=120),
+            "sextractor_runner": dict(expect=120),
         },
     },
-
     # --- tile post ---
     "tile_merge_headers": {"merge_headers_runner": dict(expect=1)},
     # The fetched UNIONS catalogue.
-    "tile_get_catalogue": {"get_images_runner":     dict(expect=1)},
-    "tile_detect":        {"sextractor_runner":     dict(expect=2)},
+    "tile_get_catalogue": {"get_images_runner": dict(expect=1)},
+    "tile_detect": {"sextractor_runner": dict(expect=2)},
     "tile_vignets": {
         "psfex": {
             "psfex_interp_runner": dict(expect=1),
@@ -153,9 +150,9 @@ COMPLETENESS = {
     },
     # One check runs inside run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u per chunk,
     # so expect=1 is the correct per-chunk count.
-    "tile_ngmix":     {"ngmix_runner":          dict(expect=1)},
+    "tile_ngmix": {"ngmix_runner": dict(expect=1)},
     "tile_merge_cats": {"merge_sep_cats_runner": dict(expect=1)},
-    "tile_make_cat":  {"make_cat_runner":       dict(expect=1)},
+    "tile_make_cat": {"make_cat_runner": dict(expect=1)},
 }
 
 
@@ -219,19 +216,19 @@ def check_counts(stage, run_dir):
 # Entries correspond to workflow rules. Mask queries run inside exp_psf and
 # tile_make_cat, so there is no separate mask stage.
 STAGE_DIR = {
-    "tile_get_images":     ("tile", "run_sp_tile_Git"),
-    "tile_uncompress":     ("tile", "run_sp_tile_Uz"),
+    "tile_get_images": ("tile", "run_sp_tile_Git"),
+    "tile_uncompress": ("tile", "run_sp_tile_Uz"),
     "tile_find_exposures": ("tile", "run_sp_tile_Fe"),
-    "exp_get_images":      ("exp",  "run_sp_exp_Gie"),
-    "exp_split":           ("exp",  "run_sp_exp_Sp"),
-    "exp_psf":             ("exp",  "run_sp_exp_SxSePsf"),
-    "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
-    "tile_get_catalogue":  ("tile", "run_sp_tile_Gic"),
-    "tile_detect":         ("tile", "run_sp_tile_Sx"),
-    "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
-    "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
-    "tile_merge_cats":     ("tile", "run_sp_tile_Ms"),
-    "tile_make_cat":       ("tile", "run_sp_tile_Mc"),
+    "exp_get_images": ("exp", "run_sp_exp_Gie"),
+    "exp_split": ("exp", "run_sp_exp_Sp"),
+    "exp_psf": ("exp", "run_sp_exp_SxSePsf"),
+    "tile_merge_headers": ("tile", "run_sp_tile_Mh_exp"),
+    "tile_get_catalogue": ("tile", "run_sp_tile_Gic"),
+    "tile_detect": ("tile", "run_sp_tile_Sx"),
+    "tile_vignets": ("tile", "run_sp_tile_PiViVi"),
+    "tile_ngmix": ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
+    "tile_merge_cats": ("tile", "run_sp_tile_Ms"),
+    "tile_make_cat": ("tile", "run_sp_tile_Mc"),
 }
 
 
@@ -243,19 +240,20 @@ STAGE_DIR = {
 _ERROR_RE = re.compile(
     r"traceback|exception|\berror\b|\bfailed\b|no such file|not found|"
     r"killed|out of memory|oom|segmentation fault|bad chi2",
-    re.IGNORECASE)
+    re.IGNORECASE,
+)
 _TS_RE = re.compile(r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}\s*")
 _NOISE_RE = re.compile(r"A total of 0 errors were recorded")
 
-MAX_LOG_FILES = 40      # logs are per-CCD; a handful is enough to characterise
-MAX_TAIL_LINES = 120    # per file
-MAX_REASONS = 3         # per runner
+MAX_LOG_FILES = 40  # logs are per-CCD; a handful is enough to characterise
+MAX_TAIL_LINES = 120  # per file
+MAX_REASONS = 3  # per runner
 
 
 def _normalise(line: str) -> str:
     """Collapse a log line to its shape, so 40 per-CCD copies dedupe to one."""
     line = _TS_RE.sub("", line.strip())
-    line = re.sub(r"/\S+", "<path>", line)      # paths differ per CCD
+    line = re.sub(r"/\S+", "<path>", line)  # paths differ per CCD
     line = re.sub(r"\d+", "N", line)
     return line[:200]
 
@@ -297,6 +295,7 @@ def scrape_reasons(stage_dir, runner):
 
 # --- manifest -------------------------------------------------------------
 
+
 def build_manifest(stage, run_dir, unit, stage_subdir=None):
     """Count, classify and (on shortfall) scrape. Returns (manifest, ok).
 
@@ -323,8 +322,15 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
         manifest["n_products"] = len(produced)
         if not ok:
             manifest["failures"].append(
-                {"runner": None, "found": 0, "expect": 1, "warn": False,
-                 "status": "failed", "reasons": [f"zero output under {stage_dir}"]})
+                {
+                    "runner": None,
+                    "found": 0,
+                    "expect": 1,
+                    "warn": False,
+                    "status": "failed",
+                    "reasons": [f"zero output under {stage_dir}"],
+                }
+            )
         return manifest, ok
 
     ok, details = check_counts(stage, stage_dir)
@@ -335,20 +341,29 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
             short = True
         status = "complete" if not below else "warn" if warn else "failed"
         manifest["runners"][runner] = {
-            "found": n, "expect": expect, "warn": warn, "status": status,
+            "found": n,
+            "expect": expect,
+            "warn": warn,
+            "status": status,
         }
         if below:
-            manifest["failures"].append({
-                "runner": runner, "found": n, "expect": expect,
-                "warn": warn, "status": status,
-                "reasons": scrape_reasons(stage_dir, runner),
-            })
+            manifest["failures"].append(
+                {
+                    "runner": runner,
+                    "found": n,
+                    "expect": expect,
+                    "warn": warn,
+                    "status": status,
+                    "reasons": scrape_reasons(stage_dir, runner),
+                }
+            )
     # Capture the join before detection scratch is reclaimed, and carry it
     # into the existing published make-cat manifest beside final_cat.
     if ok and stage == "tile_detect":
         from shapepipe.modules.sextractor_package.match_catalogue import (
             read_match_record,
         )
+
         cats = sorted(stage_dir.glob("sextractor_runner/output/sexcat*.fits"))
         if len(cats) == 1:
             record = read_match_record(cats[0])
@@ -366,15 +381,22 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
     if ok and stage in ("tile_ngmix", "tile_make_cat"):
         try:
             manifest["epoch_cuts"] = (
-                read_chunk_logs(stage_dir) if stage == "tile_ngmix" else
-                gather_manifests(run_dir, int(os.environ["NGMIX_N_CHUNKS"]))
+                read_chunk_logs(stage_dir)
+                if stage == "tile_ngmix"
+                else gather_manifests(run_dir, int(os.environ["NGMIX_N_CHUNKS"]))
             )
         except (OSError, ValueError, KeyError) as exc:
             ok = False
-            manifest["failures"].append({
-                "runner": "epoch_cuts", "found": 0, "expect": 1,
-                "warn": False, "status": "failed", "reasons": [str(exc)],
-            })
+            manifest["failures"].append(
+                {
+                    "runner": "epoch_cuts",
+                    "found": 0,
+                    "expect": 1,
+                    "warn": False,
+                    "status": "failed",
+                    "reasons": [str(exc)],
+                }
+            )
     manifest["status"] = "failed" if not ok else ("warn" if short else "complete")
     return manifest, ok
 
@@ -418,25 +440,42 @@ def main(argv=None) -> int:
     c = sub.add_parser("check", help="count products, write the manifest")
     c.add_argument("stage")
     c.add_argument("manifest", type=Path)
-    c.add_argument("--log", type=Path, required=True,
-                   help="the rule's log: path — the verdict is written here every "
-                        "run, success or failure")
-    c.add_argument("--run-dir", default=None,
-                   help="the unit's $SP_RUN (default: the env var)")
-    c.add_argument("--unit", default=None,
-                   help="override the unit ID (default: basename of $SP_RUN)")
-    c.add_argument("--stage-dir", default=None,
-                   help="override the run_sp_* subdir (default: the stage table)")
-    c.add_argument("--job-rc", type=int, default=0,
-                   help="shapepipe_run's exit status, composed into the verdict")
+    c.add_argument(
+        "--log",
+        type=Path,
+        required=True,
+        help="the rule's log: path — the verdict is written here every "
+        "run, success or failure",
+    )
+    c.add_argument(
+        "--run-dir", default=None, help="the unit's $SP_RUN (default: the env var)"
+    )
+    c.add_argument(
+        "--unit",
+        default=None,
+        help="override the unit ID (default: basename of $SP_RUN)",
+    )
+    c.add_argument(
+        "--stage-dir",
+        default=None,
+        help="override the run_sp_* subdir (default: the stage table)",
+    )
+    c.add_argument(
+        "--job-rc",
+        type=int,
+        default=0,
+        help="shapepipe_run's exit status, composed into the verdict",
+    )
     args = p.parse_args(argv)
 
     raw_run_dir = (
         args.run_dir if args.run_dir is not None else os.environ.get("SP_RUN", "")
     )
     if not str(raw_run_dir).strip():
-        print("[completeness] FATAL: $SP_RUN unset and --run-dir not given",
-              file=sys.stderr)
+        print(
+            "[completeness] FATAL: $SP_RUN unset and --run-dir not given",
+            file=sys.stderr,
+        )
         return 2
     run_dir = Path(raw_run_dir)
     unit = args.unit or _unit_from_run_dir(run_dir)
@@ -449,12 +488,16 @@ def main(argv=None) -> int:
         ok = False
         manifest["status"] = "failed"
         manifest["job_rc"] = args.job_rc
-        manifest["failures"].append({
-            "runner": "shapepipe_run", "found": 0, "expect": 1,
-            "warn": False, "status": "failed",
-            "reasons": [f"shapepipe_run exited {args.job_rc} "
-                        f"(counts met expect)"],
-        })
+        manifest["failures"].append(
+            {
+                "runner": "shapepipe_run",
+                "found": 0,
+                "expect": 1,
+                "warn": False,
+                "status": "failed",
+                "reasons": [f"shapepipe_run exited {args.job_rc} (counts met expect)"],
+            }
+        )
 
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
 
@@ -465,10 +508,15 @@ def main(argv=None) -> int:
 
     for runner, r in manifest["runners"].items():
         tag = {"complete": "OK", "warn": "warn", "failed": "<-- BELOW expect"}
-        print(f"[completeness]   {runner}: {r['found']}/{r['expect']} "
-              f"{tag[r['status']]}", file=sys.stderr)
-    print(f"[completeness] {args.stage} {unit}: {manifest['status']} "
-          f"-> {args.log}" + (f" + {args.manifest}" if ok else ""), file=sys.stderr)
+        print(
+            f"[completeness]   {runner}: {r['found']}/{r['expect']} {tag[r['status']]}",
+            file=sys.stderr,
+        )
+    print(
+        f"[completeness] {args.stage} {unit}: {manifest['status']} "
+        f"-> {args.log}" + (f" + {args.manifest}" if ok else ""),
+        file=sys.stderr,
+    )
     for f in manifest["failures"]:
         for reason in f["reasons"]:
             print(f"[completeness]   {f['runner']}: {reason}", file=sys.stderr)

@@ -11,17 +11,15 @@ Output global stats from a ShapePipe run.
 :Package: ShapePipe
 """
 
-import re
-import os
-import sys
 import copy
-import io
 import glob
-
-import numpy as np
-import matplotlib.pylab as plt
-
+import os
+import re
+import sys
 from optparse import OptionParser
+
+import matplotlib.pylab as plt
+import numpy as np
 
 import shapepipe.utilities.cfis as cfis
 
@@ -155,7 +153,7 @@ def update_param(p_def, options):
 
     # Add remaining keys from options to param
     for key in vars(options):
-        if not key in vars(param):
+        if key not in vars(param):
             setattr(param, key, getattr(options, key))
 
     # Do extra stuff if necessary
@@ -232,7 +230,7 @@ def gather_values(paths, verbose=False):
             m = re.search("#", line)
             if m:
                 continue
-            m = re.search("(.*) = (\S*)", line)
+            m = re.search(r"(.*) = (\S*)", line)
             if m:
                 key = m[1]
                 val = float(m[2])
@@ -242,9 +240,7 @@ def gather_values(paths, verbose=False):
                     values[key].append(val)
                 else:
                     if verbose:
-                        print(
-                            "NaN found in file '{}', key '{}'".format(path, key)
-                        )
+                        print("NaN found in file '{}', key '{}'".format(path, key))
 
     if verbose:
         print("{} keys created".format(len(values)))
@@ -282,7 +278,6 @@ def compute_histograms(values, config=None, verbose=False):
     hists = {}
     i = 0
     for key in values:
-
         si = str(i)
 
         if config and config.has_option(si, "nbins"):
@@ -326,7 +321,6 @@ def plot_histograms(hists, config=None, output_dir=".", verbose=False):
 
     i = 0
     for key in hists:
-
         si = str(i)
 
         if (
@@ -338,11 +332,10 @@ def plot_histograms(hists, config=None, output_dir=".", verbose=False):
                 print("Skipping histogram #{} {}".format(i, key))
 
         else:
-
             bins = hists[key][1][:-1]
             freq = hists[key][0]
 
-            fig = plt.figure()
+            plt.figure()
             ax = plt.subplot(111)
             width = bins[1] - bins[0]
             ax.bar(bins, freq, width=width)
@@ -396,15 +389,15 @@ def plot_histograms(hists, config=None, output_dir=".", verbose=False):
             if verbose:
                 print("Creating files '{}.*'".format(file_base))
 
-            plt.savefig(
-                "{}/{}.png".format(output_dir, file_base), bbox_inches="tight"
+            plt.savefig("{}/{}.png".format(output_dir, file_base), bbox_inches="tight")
+            (
+                np.savetxt(
+                    "{}/{}.txt".format(output_dir, file_base),
+                    np.transpose([bins, freq]),
+                    fmt="%10g",
+                    header="[{}] [{}]".format(xlabel, ylabel),
+                ),
             )
-            np.savetxt(
-                "{}/{}.txt".format(output_dir, file_base),
-                np.transpose([bins, freq]),
-                fmt="%10g",
-                header="[{}] [{}]".format(xlabel, ylabel),
-            ),
 
         i = i + 1
 
@@ -434,9 +427,7 @@ def get_config(config_path, verbose=False):
         print("Reading configuration file '{}'".format(config_path))
 
     if not os.path.exists(config_path):
-        raise OSError(
-            "Configuration file '{}' does not exist".format(config_path)
-        )
+        raise OSError("Configuration file '{}' does not exist".format(config_path))
 
     conf = CustomParser()
     conf.read(config_path)
@@ -477,9 +468,7 @@ def main(argv=None):
     hists = compute_histograms(values, config=config, verbose=param.verbose)
 
     if os.path.isfile(param.output_dir):
-        raise OSError(
-            "Output path '{}' is a regular file" "".format(param.output_dir)
-        )
+        raise OSError("Output path '{}' is a regular file".format(param.output_dir))
     if not os.path.isdir(param.output_dir):
         os.mkdir(param.output_dir)
 

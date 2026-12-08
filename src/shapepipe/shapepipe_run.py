@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""SHAPEPIPE RUN SCRIPT
+"""SHAPEPIPE RUN SCRIPT.
 
 This script runs the shape measurement pipeline.
 
@@ -14,7 +14,7 @@ from shapepipe.run import run
 
 
 def main(args=None):
-
+    """Run the ShapePipe CLI entry point."""
     return run(args)
 
 

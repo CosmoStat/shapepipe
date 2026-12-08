@@ -95,13 +95,9 @@ def _covering_pixels(coverage, ra, dec):
     import hpgeom
 
     nside_coverage = coverage.nside_coverage
-    touched = np.unique(
-        hpgeom.angle_to_pixel(nside_coverage, ra, dec, nest=True)
-    )
+    touched = np.unique(hpgeom.angle_to_pixel(nside_coverage, ra, dec, nest=True))
     padded = np.unique(
-        np.concatenate(
-            [touched, hpgeom.neighbors(nside_coverage, touched).ravel()]
-        )
+        np.concatenate([touched, hpgeom.neighbors(nside_coverage, touched).ravel()])
     )
     # neighbors() returns -1 for a non-existent neighbour.
     padded = padded[padded >= 0]
@@ -138,9 +134,7 @@ def _query_map_with_sentinel(path, ra, dec):
         covered = np.flatnonzero(coverage.coverage_mask)
         if covered.size == 0:
             raise ValueError(f"healsparse map {path} has empty coverage")
-        mask_map = healsparse.HealSparseMap.read(
-            path, pixels=[int(covered[0])]
-        )
+        mask_map = healsparse.HealSparseMap.read(path, pixels=[int(covered[0])])
         values = np.full(ra.size, mask_map.sentinel, dtype=mask_map.dtype)
         return values, in_coverage, mask_map.sentinel
 
@@ -258,9 +252,7 @@ def flag_positions(paths, ra, dec, bits=None, w_log=None):
         values, in_coverage, sentinel = _query_map_with_sentinel(path, ra, dec)
 
         if values.dtype == bool:
-            contribution = np.where(in_coverage, values, False).astype(
-                np.int64
-            )
+            contribution = np.where(in_coverage, values, False).astype(np.int64)
         else:
             # Zero off-coverage positions and unset sparse pixels (sentinel),
             # without discarding legitimate negative map values.

@@ -31,7 +31,6 @@ import pytest
 from tests.helpers.artifacts import emit_star_response_artifacts
 from tests.helpers.star_response import DEFAULT_BASE_DIR, compute_star_response
 
-
 pytestmark = [pytest.mark.slow, pytest.mark.candide]
 
 # The star grid uses the WCS centroid source: a star's HSM adaptive moments
@@ -68,9 +67,7 @@ def star_response(artifacts_dir):
         tiles = os.environ.get("SHAPEPIPE_STAR_GRID_TILES", "").split()
         if not tiles:
             pytest.skip("set SHAPEPIPE_STAR_GRID_TILES to regenerate")
-        wait_for_jobs(
-            submit_star_grid_chain(tiles, centroid_source=CENTROID_SOURCE)
-        )
+        wait_for_jobs(submit_star_grid_chain(tiles, centroid_source=CENTROID_SOURCE))
 
     summary = compute_star_response(base_dir)
     status = (

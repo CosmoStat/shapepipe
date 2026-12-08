@@ -48,7 +48,6 @@ def submit_mpi_jobs(
     result = []
 
     for process in jobs:
-
         w_log_name = worker_log(module_runner.__name__, process[0])
 
         wh = WorkerHandler(verbose=verbose)

@@ -26,8 +26,14 @@ TABLES = ("input_types", "machines")
 # `run` is required in its own right, not only through `$run` in the paths:
 # it names the campaign's merged catalogues, so a run config whose paths
 # never mention `$run` must still set it.
-REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
-            "outputs.run_dir", "outputs.index_db")
+REQUIRED = (
+    "run",
+    "tile_list",
+    "inputs.tiles",
+    "inputs.exposures",
+    "outputs.run_dir",
+    "outputs.index_db",
+)
 # ngmix's BLEND_HANDLING values, which `blend_handling` takes. A copy, because
 # the Snakefile validates it outside the container; tests/unit holds it equal
 # to ngmix_package.ngmix.BLEND_HANDLINGS.
@@ -62,8 +68,7 @@ def _expand(value, variables):
     """
     if isinstance(value, str):
         return _VAR_RE.sub(
-            lambda m: str(variables.get(m.group(1) or m.group(2))
-                          or m.group(0)),
+            lambda m: str(variables.get(m.group(1) or m.group(2)) or m.group(0)),
             value,
         )
     if isinstance(value, dict):
@@ -88,18 +93,21 @@ def apply_defaults(config):
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     entry = (config.get("machines") or {}).get(machine) or {}
-    defaults = merge((config.get("input_types") or {}).get(input_type) or {},
-                     entry.get(input_type) or {})
+    defaults = merge(
+        (config.get("input_types") or {}).get(input_type) or {},
+        entry.get(input_type) or {},
+    )
     # Resolve top-level scalar shorthands against each other before expanding
     # paths: re.sub does not rescan substitutions in one pass. Stop at a
     # fixpoint or ten passes; unresolved() catches remaining $ references,
     # including cycles.
-    variables = {k: v for k, v in config.items()
-                 if isinstance(v, (str, int, float))}
+    variables = {k: v for k, v in config.items() if isinstance(v, (str, int, float))}
     variables["base_dir"] = entry.get("base_dir")
     for _ in range(10):
-        resolved = {k: (_expand(v, variables) if isinstance(v, str) else v)
-                    for k, v in variables.items()}
+        resolved = {
+            k: (_expand(v, variables) if isinstance(v, str) else v)
+            for k, v in variables.items()
+        }
         if resolved == variables:
             break
         variables = resolved
@@ -124,8 +132,11 @@ def get(config, dotted):
 def _dollar_keys(value, prefix):
     """Dotted keys under `value` whose string still holds a `$`."""
     if isinstance(value, dict):
-        return [k for key, sub in value.items()
-                for k in _dollar_keys(sub, f"{prefix}.{key}")]
+        return [
+            k
+            for key, sub in value.items()
+            for k in _dollar_keys(sub, f"{prefix}.{key}")
+        ]
     return [prefix] if isinstance(value, str) and "$" in value else []
 
 
@@ -134,11 +145,14 @@ def unresolved(config):
     $variable, then every other resolved value (recursively through
     inputs/outputs; the tables themselves excluded) that still holds one
     (e.g. `$run` with no `run:` set, or a misspelt name)."""
-    missing = [k for k in REQUIRED
-               if get(config, k) in (None, "", PLACEHOLDER)
-               or "$" in str(get(config, k))]
-    dollar = [k for key in config if key not in TABLES
-              for k in _dollar_keys(config[key], key)]
+    missing = [
+        k
+        for k in REQUIRED
+        if get(config, k) in (None, "", PLACEHOLDER) or "$" in str(get(config, k))
+    ]
+    dollar = [
+        k for key in config if key not in TABLES for k in _dollar_keys(config[key], key)
+    ]
     return missing + [k for k in dollar if k not in missing]
 
 
@@ -155,7 +169,8 @@ def catalogue_source(config):
     if config.get("tile_detection") == "unions_catalogue" and not source:
         raise ValueError(
             "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
-            "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
+            "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files)."
+        )
     return source, "vos" if source.startswith("vos:") else "symlink"
 
 

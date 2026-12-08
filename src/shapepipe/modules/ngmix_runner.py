@@ -36,7 +36,15 @@ from shapepipe.modules.ngmix_package.ngmix import (
         "flag",
         "log_exp_headers",
     ],
-    file_ext=[".fits", ".sqlite", ".sqlite", ".sqlite", ".sqlite", ".sqlite", ".sqlite"],
+    file_ext=[
+        ".fits",
+        ".sqlite",
+        ".sqlite",
+        ".sqlite",
+        ".sqlite",
+        ".sqlite",
+        ".sqlite",
+    ],
     depends=["numpy", "ngmix", "galsim", "sqlitedict", "astropy"],
 )
 def ngmix_runner(
@@ -151,8 +159,7 @@ def ngmix_runner(
     defect_fill = DEFECT_FILL
     if config.has_option(module_config_sec, "DEFECT_FILL"):
         defect_fill = (
-            config.getexpanded(module_config_sec, "DEFECT_FILL").strip()
-            or DEFECT_FILL
+            config.getexpanded(module_config_sec, "DEFECT_FILL").strip() or DEFECT_FILL
         )
     w_log.info(f"DEFECT_FILL = {defect_fill}")
 

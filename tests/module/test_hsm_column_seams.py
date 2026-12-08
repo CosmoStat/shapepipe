@@ -47,12 +47,8 @@ def test_merge_starcat_reads_exactly_what_psfex_validation_writes():
     ``_OPTIONAL`` is zero-filled), so the table is the read set.
     """
     written = _written("PSF") | _written("STAR")
-    read = {
-        col for _, col in MergeStarCatPSFEX._COLUMNS if col.startswith("HSM_")
-    }
-    assert not any(
-        col.startswith("HSM_") for _, col in MergeStarCatPSFEX._OPTIONAL
-    )
+    read = {col for _, col in MergeStarCatPSFEX._COLUMNS if col.startswith("HSM_")}
+    assert not any(col.startswith("HSM_") for _, col in MergeStarCatPSFEX._OPTIONAL)
     assert written == read, {
         "written_not_read": sorted(written - read),
         "read_not_written": sorted(read - written),

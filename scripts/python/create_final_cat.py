@@ -19,14 +19,14 @@ create_final_cat.py -p ~/shapepipe/workflow/config/cfis/final_cat.param -i . -P 
 
 """
 
-import sys
+import glob
 import os
 import re
+import sys
+
+import h5py
 import numpy as np
 import tqdm
-import glob
-import h5py
-
 from cs_util import args as cs_args
 from cs_util import logging
 
@@ -46,19 +46,21 @@ def params_from_run_config(params, defaults):
     sys.path.insert(0, os.path.join(repo, "workflow", "scripts"))
     import run_config as _rc
 
-    cfg = _rc.load(os.path.join(repo, "workflow", "config.yaml"),
-                   params["run_config"])
+    cfg = _rc.load(os.path.join(repo, "workflow", "config.yaml"), params["run_config"])
     if cfg.get("input_type") != "image_sims":
         raise ValueError(
             f"run config {params['run_config']} has input_type="
             f"{cfg.get('input_type', 'data')!r}; -c derives paths for "
-            "image_sims only")
+            "image_sims only"
+        )
 
     outputs = cfg.get("outputs") or {}
     products = outputs.get("products_dir") or outputs.get("run_dir")
     if not products:
-        raise ValueError(f"run config {params['run_config']} sets neither "
-                         "outputs.products_dir nor outputs.run_dir")
+        raise ValueError(
+            f"run config {params['run_config']} sets neither "
+            "outputs.products_dir nor outputs.run_dir"
+        )
 
     # The group and file are named for `run:`, as the workflow's
     # final_cat_merge names them. -P is also the directory the -I walk
@@ -70,14 +72,16 @@ def params_from_run_config(params, defaults):
         raise ValueError(
             f"run config {params['run_config']}: products_dir {products} is "
             f"not <root>/{patch}/product, so -c cannot locate the tiles; "
-            "pass -i and -P explicitly")
+            "pass -i and -P explicitly"
+        )
     derived = {
         "image_sims": True,
         "input_root_dir": os.path.dirname(patch_dir),
         "patch": patch,
         "merged_cat_path": os.path.join(products, f"final_cat_{patch}.hdf5"),
-        "param_path": os.path.join(repo, "workflow", "config",
-                                   "cfis_image_sims", "final_cat.param"),
+        "param_path": os.path.join(
+            repo, "workflow", "config", "cfis_image_sims", "final_cat.param"
+        ),
     }
     for key, value in derived.items():
         if params.get(key) == defaults.get(key):
@@ -89,45 +93,41 @@ def params_from_run_config(params, defaults):
     return params
 
 
-def set_params_from_command_line(args):                               
-    """Set Params From Command Line.                                        
-                                                                                
-    """                                                                     
-    _params, _short_options, _types, _help_strings = (
-        params_default()
-    )
-    
-    # Read command line options                                             
-    options = cs_args.parse_options(                                        
-        _params,                                                       
-        _short_options,                                                
-        _types,                                                        
-        _help_strings,                                                 
-    )                                                                       
+def set_params_from_command_line(args):
+    """Set Params From Command Line."""
+    _params, _short_options, _types, _help_strings = params_default()
 
-    # Update parameter values from options                                  
-    for key in options:                                               
-        _params[key] = options[key]                           
-                                                                                
-    del options                                                             
+    # Read command line options
+    options = cs_args.parse_options(
+        _params,
+        _short_options,
+        _types,
+        _help_strings,
+    )
+
+    # Update parameter values from options
+    for key in options:
+        _params[key] = options[key]
+
+    del options
 
     # See params_from_run_config for default-value replacement semantics.
     if _params.get("run_config"):
         _defaults, _, _, _ = params_default()
         _params = params_from_run_config(_params, _defaults)
-                                                                                
-    # Save calling command                                                  
+
+    # Save calling command
     logging.log_command(args)
 
     return _params
 
 
-def params_default():                                                   
-    """Params Default.                                                      
-                                                                                
-    Set default parameter values.                                           
-                                                                                
-    """                                                                     
+def params_default():
+    """Params Default.
+
+    Set default parameter values.
+
+    """
     _params = {
         "input_root_dir": ".",
         "merged_cat_path": "final_cat.hdf5",
@@ -164,13 +164,13 @@ def params_default():
         "patch": "patch number (data) or grid subdir (image_sims), default={}",
         "list_only": "print list of patches and IDs only, default={}",
         "output_summary": "output file for number of tiles (with -c, written"
-                          " only if given), default={}",
+        " only if given), default={}",
         "ID": "ID for single-ID operation, default={}",
         "single_op": "single ID operation, allowed are 'check', 'add', 'remove'; default={}",
         "image_sims": "image simulations mode (different dir layout and run prefix), default={}",
         "run_config": "workflow run config (e.g. sp_1p2z_grid_1.yaml); fills"
-                      " in the paths below that were not given explicitly,"
-                      " default={}",
+        " in the paths below that were not given explicitly,"
+        " default={}",
     }
 
     return _params, _short_options, _types, _help_strings
@@ -227,7 +227,7 @@ def read_param_file(path, verbose=False):
 
 
 def check_params(params):
- 
+
     if bool(params["ID"] is None) != bool(params["single_op"] is None):
         print("Both or none of the options 'ID' and 'single_op' need to be specified")
         return False
@@ -265,7 +265,6 @@ def remove_ID(merged_cat_path, ID, verbose=False):
         raise KeyError(f"ID {ID} not found in file {merged_cat_path}")
 
     with h5py.File(merged_cat_path, "a") as hdf5_file:
-
         patch_group = get_patch_group(hdf5_file, patch_found, verbose=verbose)
         del patch_group[ID]
         if verbose:
@@ -315,7 +314,6 @@ def print_list(params):
         return
 
     with h5py.File(params["merged_cat_path"], "r") as hdf5_file:
-
         if "patches" not in hdf5_file:
             print("Warning: no 'patches' group in output file (0 tiles added?)")
         else:
@@ -386,9 +384,7 @@ def read_data(cat_file, params):
     silently narrower, with that slot's exposure identity gone. Enforced by
     tests/unit/test_final_cat_merge_invariants.py.
     """
-    data = read_final_cat(
-        cat_file, params["param_list"], hdu=params.get("hdu_num", 1)
-    )
+    data = read_final_cat(cat_file, params["param_list"], hdu=params.get("hdu_num", 1))
 
     # If columns not given on input: read all column names
     if params["param_list"] is None:
@@ -421,10 +417,9 @@ def copy_data(param_list, extracted_data, dtype):
     # Loop over parameters
     for col in columns:
         structured_data[col] = extracted_data[col]
-    
-    #if isinstance(extracted_data[col][0], (np.ndarray, tuple, list)):
-    if False:
 
+    # if isinstance(extracted_data[col][0], (np.ndarray, tuple, list)):
+    if False:
         # If multi-entry loop over entries
         print(col)
         num_elements = len(extracted_data[col][0])
@@ -456,8 +451,11 @@ def collect_tile_ids_image_sims(patch_path):
     # Use the first existing tiles root: direct, product/, then products/.
     # See workflow/scripts/clean_tile.py for persistent catalogue ownership.
     result = []
-    for sub in ("tiles", os.path.join("product", "tiles"),
-                os.path.join("products", "tiles")):
+    for sub in (
+        "tiles",
+        os.path.join("product", "tiles"),
+        os.path.join("products", "tiles"),
+    ):
         tiles_root = os.path.join(patch_path, sub)
         if os.path.isdir(tiles_root):
             break
@@ -498,8 +496,7 @@ def find_final_cat(id, id_path, run_prefix):
     newest_dir = max(all_matches, key=os.path.getmtime)
     id_dash = re.sub(r"\.", "-", id)
     for suffix in FINAL_CAT_SUFFIXES:
-        in_run = (f"{newest_dir}/make_cat_runner/output/"
-                  f"final_cat-{id_dash}{suffix}")
+        in_run = f"{newest_dir}/make_cat_runner/output/final_cat-{id_dash}{suffix}"
         if os.path.exists(in_run):
             return in_run
     return None
@@ -526,10 +523,8 @@ def process(params):
     if params["verbose"]:
         print(f"Initializing file {params['merged_cat_path']}")
     with h5py.File(params["merged_cat_path"], "a") as hdf5_file:
-
         # Iterate over patches
         for patch in os.listdir(params["input_root_dir"]):
-
             # Skip non-matching entries
             if not patch_pattern.fullmatch(patch):
                 continue
@@ -557,7 +552,6 @@ def process(params):
                 ]
 
             for id, id_path in tqdm.tqdm(tile_items, total=len(tile_items)):
-
                 # Skip if the patch/ID data already exists
                 if id in patch_group:
                     if params["verbose"]:
@@ -627,7 +621,6 @@ def single_action(params):
         res = 0
 
     else:
-
         # No action performed
         res = None
 
@@ -635,7 +628,7 @@ def single_action(params):
 
 
 def main(argv=None):
-    
+
     if argv is None:
         argv = sys.argv[0:]
     params = set_params_from_command_line(argv)
@@ -659,5 +652,5 @@ def main(argv=None):
     return 0
 
 
-if __name__ == "__main__":                                                      
+if __name__ == "__main__":
     sys.exit(main(sys.argv))

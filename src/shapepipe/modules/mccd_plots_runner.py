@@ -14,7 +14,6 @@ from shapepipe.modules.module_decorator import module_runner
 
 try:
     import matplotlib as mpl
-    import matplotlib.pyplot as plt
 
     # Define the backend for matplotlib
     mpl.use("agg")

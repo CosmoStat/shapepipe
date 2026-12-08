@@ -28,10 +28,10 @@ a single point. The harness (``make_data`` -> ``make_ngmix_observation`` ->
 
 import copy
 
-from hypothesis import given, settings
-from hypothesis import strategies as st
 import numpy as np
 import numpy.testing as npt
+from hypothesis import given, settings
+from hypothesis import strategies as st
 from ngmix.observation import ObsList
 
 from shapepipe.modules.ngmix_package.ngmix import (
@@ -48,9 +48,12 @@ PIXEL_SCALE = 0.1857
 def _jacobian_snapshot(jacobian):
     """The six floats fully defining an ngmix Jacobian (affine + origin)."""
     return (
-        jacobian.dvdrow, jacobian.dvdcol,
-        jacobian.dudrow, jacobian.dudcol,
-        jacobian.row0, jacobian.col0,
+        jacobian.dvdrow,
+        jacobian.dvdcol,
+        jacobian.dudrow,
+        jacobian.dudcol,
+        jacobian.row0,
+        jacobian.col0,
     )
 
 
@@ -77,8 +80,13 @@ def _build_gal_obs_list(psf_shear, noise, n_epochs, img_size, data_seed, obs_see
     for n_e in range(n_epochs):
         gal_obs_list.append(
             make_ngmix_observation(
-                gals[n_e], weights[n_e], flags[n_e], psfs[n_e], jacobs[n_e],
-                rng, centroid_source="hsm",
+                gals[n_e],
+                weights[n_e],
+                flags[n_e],
+                psfs[n_e],
+                jacobs[n_e],
+                rng,
+                centroid_source="hsm",
             )
         )
     return gal_obs_list
@@ -159,9 +167,7 @@ def test_average_original_psf_leaves_gal_obs_psf_pristine_property(
     for obs, snapshot in zip(gal_obs_list, pre):
         psf = obs.psf
         # No fitted gmix leaked into the observation metacal consumes.
-        assert not psf.has_gmix(), (
-            "original-PSF pre-fit leaked a gmix into gal_obs.psf"
-        )
+        assert not psf.has_gmix(), "original-PSF pre-fit leaked a gmix into gal_obs.psf"
         # No fit result leaked into its metadata.
         assert "result" not in psf.meta, (
             "original-PSF pre-fit leaked a fit result into gal_obs.psf.meta"
@@ -171,11 +177,13 @@ def test_average_original_psf_leaves_gal_obs_psf_pristine_property(
         )
         # The image, weight, and jacobian metacal reads are bit-for-bit intact.
         npt.assert_array_equal(
-            psf.image, snapshot["image"],
+            psf.image,
+            snapshot["image"],
             err_msg="original-PSF pre-fit mutated gal_obs.psf.image",
         )
         npt.assert_array_equal(
-            psf.weight, snapshot["weight"],
+            psf.weight,
+            snapshot["weight"],
             err_msg="original-PSF pre-fit mutated gal_obs.psf.weight",
         )
         assert _jacobian_snapshot(psf.jacobian) == snapshot["jacobian"], (

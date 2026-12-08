@@ -32,7 +32,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     _average_psf_fits,
 )
 
-
 # --------------------------------------------------------------------------- #
 # Strategies for one valid per-epoch PSF-fit result.
 # --------------------------------------------------------------------------- #
@@ -64,8 +63,12 @@ def _good_epoch(draw):
     """A surviving (flags == 0) epoch paired with its positive weight."""
     return (
         _result(
-            draw(_g_component), draw(_g_component), draw(_positive_T),
-            draw(_positive_err), draw(_positive_err), draw(_positive_err),
+            draw(_g_component),
+            draw(_g_component),
+            draw(_positive_T),
+            draw(_positive_err),
+            draw(_positive_err),
+            draw(_positive_err),
         ),
         draw(_weight),
     )
@@ -74,6 +77,7 @@ def _good_epoch(draw):
 # --------------------------------------------------------------------------- #
 # (a) weighted average lies within [min, max] of the per-epoch values.
 # --------------------------------------------------------------------------- #
+
 
 @settings(deadline=None, max_examples=50)
 @given(st.lists(_good_epoch(), min_size=1, max_size=8))
@@ -124,6 +128,7 @@ def test_average_matches_explicit_weighted_mean(epochs):
 # (b) epochs with flags != 0 are excluded from the average.
 # --------------------------------------------------------------------------- #
 
+
 @settings(deadline=None, max_examples=50)
 @given(
     st.lists(_good_epoch(), min_size=1, max_size=6),
@@ -144,9 +149,7 @@ def test_flagged_epochs_are_excluded(good_epochs, flagged_specs):
     """
     flagged = [
         (
-            _result(
-                np.nan, np.nan, 1e6, np.nan, np.nan, np.nan, flags=flags
-            ),
+            _result(np.nan, np.nan, 1e6, np.nan, np.nan, np.nan, flags=flags),
             weight,
         )
         for weight, flags in flagged_specs
@@ -155,10 +158,7 @@ def test_flagged_epochs_are_excluded(good_epochs, flagged_specs):
     # exclusion can't be a happy accident of ordering. itertools.zip_longest
     # threads them together; the leftover tail of the longer list follows.
     mixed = [
-        e
-        for pair in zip_longest(good_epochs, flagged)
-        for e in pair
-        if e is not None
+        e for pair in zip_longest(good_epochs, flagged) for e in pair if e is not None
     ]
 
     out = _average_psf_fits(mixed)
@@ -174,6 +174,7 @@ def test_flagged_epochs_are_excluded(good_epochs, flagged_specs):
 # --------------------------------------------------------------------------- #
 # (c) a single surviving epoch returns that epoch's value.
 # --------------------------------------------------------------------------- #
+
 
 @settings(deadline=None, max_examples=50)
 @given(
@@ -207,7 +208,8 @@ def test_single_survivor_returns_its_own_value(survivor, flagged_specs):
 @given(
     st.lists(
         st.tuples(_weight, st.integers(min_value=1, max_value=255)),
-        min_size=1, max_size=5,
+        min_size=1,
+        max_size=5,
     )
 )
 @settings(deadline=None, max_examples=25)
@@ -269,22 +271,55 @@ _SENTINELS = {
 # Per-key write format and a measured value distinct from every sentinel, so a
 # matched row is unmistakably "overwritten" and an absent row unmistakably not.
 _NGMIX_KEYS = [
-    "id", "n_epoch_model", "n_epoch_failed", "mcal_types_fail",
+    "id",
+    "n_epoch_model",
+    "n_epoch_failed",
+    "mcal_types_fail",
     "neighbour_flag",
-    "n_epoch_interp", "min_dist_interp", "min_dist_noisefill", "nfev_fit",
-    "imaflags_iso", "n_epoch_interp_iso",
-    "g1", "g1_err", "g2", "g2_err", "T", "T_err",
-    "flux", "flux_err", "s2n", "mag", "mag_err", "flags", "mcal_flags",
-    "g1_psf_orig", "g2_psf_orig", "g1_err_psf_orig", "g2_err_psf_orig",
-    "T_psf_orig", "T_err_psf_orig",
-    "g1_psf_reconv", "g2_psf_reconv", "g1_err_psf_reconv", "g2_err_psf_reconv",
-    "T_psf_reconv", "T_err_psf_reconv",
+    "n_epoch_interp",
+    "min_dist_interp",
+    "min_dist_noisefill",
+    "nfev_fit",
+    "imaflags_iso",
+    "n_epoch_interp_iso",
+    "g1",
+    "g1_err",
+    "g2",
+    "g2_err",
+    "T",
+    "T_err",
+    "flux",
+    "flux_err",
+    "s2n",
+    "mag",
+    "mag_err",
+    "flags",
+    "mcal_flags",
+    "g1_psf_orig",
+    "g2_psf_orig",
+    "g1_err_psf_orig",
+    "g2_err_psf_orig",
+    "T_psf_orig",
+    "T_err_psf_orig",
+    "g1_psf_reconv",
+    "g2_psf_reconv",
+    "g1_err_psf_reconv",
+    "g2_err_psf_reconv",
+    "T_psf_reconv",
+    "T_err_psf_reconv",
 ]
 _INT_KEYS = {
-    "id", "n_epoch_model", "n_epoch_failed", "mcal_types_fail",
+    "id",
+    "n_epoch_model",
+    "n_epoch_failed",
+    "mcal_types_fail",
     "neighbour_flag",
-    "n_epoch_interp", "nfev_fit", "flags", "mcal_flags",
-    "imaflags_iso", "n_epoch_interp_iso"
+    "n_epoch_interp",
+    "nfev_fit",
+    "flags",
+    "mcal_flags",
+    "imaflags_iso",
+    "n_epoch_interp_iso",
 }
 _SHEAR_EXTS = ["1M", "1P", "2M", "2P", "NOSHEAR"]
 
@@ -371,7 +406,8 @@ def test_absent_obj_id_keeps_sentinel_fill(all_ids, data):
     for col, sentinel in _SENTINELS.items():
         arr = np.asarray(out[col])
         npt.assert_allclose(
-            arr[absent_idx], sentinel,
+            arr[absent_idx],
+            sentinel,
             err_msg=f"{col}: absent rows lost their sentinel {sentinel}",
         )
         # The fit rows were overwritten — measured value 5 (int cols) or 0.5,

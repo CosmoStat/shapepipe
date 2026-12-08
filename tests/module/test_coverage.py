@@ -104,6 +104,7 @@ def _compressed_header_text(w):
 # _expnum_from_path
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize(
     "path, expected",
     [
@@ -134,6 +135,7 @@ def test_expnum_from_path_roundtrips(expnum):
 # HeaderDownloader.get_exposures
 # ---------------------------------------------------------------------------
 
+
 def test_get_exposures_reduces_to_unique_exposures(tmp_path):
     """A ``<exp>-<ccd>`` CCD list collapses to its unique exposure numbers."""
     ccd_list = tmp_path / "ccds.txt"
@@ -163,14 +165,13 @@ def test_get_exposures_csv_matches_txt(tmp_path):
 
     dl = HeaderDownloader()
 
-    npt.assert_array_equal(
-        dl.get_exposures(str(txt)), dl.get_exposures(str(csv))
-    )
+    npt.assert_array_equal(dl.get_exposures(str(txt)), dl.get_exposures(str(csv)))
 
 
 # ---------------------------------------------------------------------------
 # HeaderDownloader.get_fits_header — atomic rename
 # ---------------------------------------------------------------------------
+
 
 def test_get_fits_header_writes_atomically(tmp_path):
     """A successful download copies to ``.part`` then renames to the dest."""
@@ -217,13 +218,14 @@ def test_get_fits_header_failed_copy_leaves_no_dest(tmp_path):
 # image-shape resolution (fpack ZNAXIS vs plain NAXIS)
 # ---------------------------------------------------------------------------
 
+
 def test_image_shape_prefers_znaxis_for_compressed_header(tmp_path):
     """A compressed HDU reports ZNAXIS dims, not the binary-table NAXIS."""
     w = _tan_wcs(100.0, 20.0, nx=2080, ny=4612)
     path = tmp_path / "1234567.txt"
     path.write_text(_compressed_header_text(w))
 
-    (parsed_w, shape), = _parse_header_to_wcs(str(path))
+    ((parsed_w, shape),) = _parse_header_to_wcs(str(path))
 
     # WCS pixel_shape would wrongly report the compressed byte width (8).
     assert parsed_w.pixel_shape == (8, 4612)
@@ -237,7 +239,7 @@ def test_image_shape_falls_back_to_naxis(tmp_path):
     path = tmp_path / "1234567.txt"
     path.write_text(_header_text([w]))
 
-    (_, shape), = _parse_header_to_wcs(str(path))
+    ((_, shape),) = _parse_header_to_wcs(str(path))
 
     assert shape == (2080, 4612)
 
@@ -259,7 +261,7 @@ def test_compressed_header_corners_are_full_width(tmp_path):
     path = tmp_path / "1234567.txt"
     path.write_text(_compressed_header_text(w))
 
-    (parsed_w, shape), = _parse_header_to_wcs(str(path))
+    ((parsed_w, shape),) = _parse_header_to_wcs(str(path))
     ra, dec = _ccd_corners(parsed_w, shape)
 
     # RA extent must reflect ~2080 px * 1e-5 deg/px * cos(dec), not 8 px.
@@ -270,6 +272,7 @@ def test_compressed_header_corners_are_full_width(tmp_path):
 # ---------------------------------------------------------------------------
 # per-CCD corner geometry
 # ---------------------------------------------------------------------------
+
 
 def test_ccd_corners_returns_four_corners_around_centre():
     """The 4 corners bracket the CCD centre and cover its full pixel extent."""
@@ -304,15 +307,14 @@ def test_parse_header_to_wcs_returns_one_wcs_per_extension(tmp_path):
 # FieldCornersExtractor.process_single_header — per-CCD rows and filtering
 # ---------------------------------------------------------------------------
 
+
 def test_process_single_header_emits_one_row_per_ccd(tmp_path):
     """Without a CCD list, every HDU yields a ``<expnum>-<idx>`` row."""
     ccd_wcs = [_tan_wcs(10.0), _tan_wcs(20.0), _tan_wcs(30.0)]
     path = tmp_path / "1234567.txt"
     path.write_text(_header_text(ccd_wcs))
 
-    rows = FieldCornersExtractor.process_single_header(
-        (str(path), False, None)
-    )
+    rows = FieldCornersExtractor.process_single_header((str(path), False, None))
 
     assert [r[0] for r in rows] == [
         "1234567-0",
@@ -362,9 +364,12 @@ def test_run_extract_writes_per_ccd_rows(tmp_path):
     extractor = FieldCornersExtractor()
     extractor.run(
         args=[
-            "-i", str(header_dir),
-            "-l", str(ccd_list),
-            "-o", str(out),
+            "-i",
+            str(header_dir),
+            "-l",
+            str(ccd_list),
+            "-o",
+            str(out),
         ]
     )
 
@@ -380,6 +385,7 @@ def test_run_extract_writes_per_ccd_rows(tmp_path):
 # FieldCornersExtractor resume path (per-CCD done-set)
 # ---------------------------------------------------------------------------
 
+
 def _write_headers(header_dir, expnums, n_ccd=3):
     """Write one plain multi-HDU header per exposure into ``header_dir``."""
     header_dir.mkdir(exist_ok=True)
@@ -392,8 +398,7 @@ def test_get_done_ccds_reads_present_ids(tmp_path):
     """The done-set is the exact set of CCD IDs already in the output."""
     out = tmp_path / "corners.txt"
     out.write_text(
-        "1234567-0 10 10 10 10 20 20 20 20\n"
-        "1234567-2 10 10 10 10 20 20 20 20\n"
+        "1234567-0 10 10 10 10 20 20 20 20\n1234567-2 10 10 10 10 20 20 20 20\n"
     )
 
     extractor = FieldCornersExtractor()
@@ -416,16 +421,18 @@ def test_resume_adds_new_exposure_without_duplicating(tmp_path):
         for ccd_id, ra, dec in pre:
             f.write(f"{ccd_id} " + " ".join(f"{v:.5f}" for v in ra + dec) + "\n")
 
-    FieldCornersExtractor().run(
-        args=["-i", str(header_dir), "-o", str(out), "-r"]
-    )
+    FieldCornersExtractor().run(args=["-i", str(header_dir), "-o", str(out), "-r"])
 
     ids = [line.split()[0] for line in out.read_text().splitlines()]
     # No duplicate exposure-1 rows; exposure 2's three CCDs added.
     assert ids.count("1000001-0") == 1
     assert sorted(ids) == [
-        "1000001-0", "1000001-1", "1000001-2",
-        "1000002-0", "1000002-1", "1000002-2",
+        "1000001-0",
+        "1000001-1",
+        "1000001-2",
+        "1000002-0",
+        "1000002-1",
+        "1000002-2",
     ]
 
 
@@ -443,9 +450,7 @@ def test_resume_completes_partial_exposure(tmp_path):
     with open(out, "w") as f:
         f.write(f"{ccd_id} " + " ".join(f"{v:.5f}" for v in ra + dec) + "\n")
 
-    FieldCornersExtractor().run(
-        args=["-i", str(header_dir), "-o", str(out), "-r"]
-    )
+    FieldCornersExtractor().run(args=["-i", str(header_dir), "-o", str(out), "-r"])
 
     ids = [line.split()[0] for line in out.read_text().splitlines()]
     # The missing CCDs are filled in; the present one is not duplicated.
@@ -456,6 +461,7 @@ def test_resume_completes_partial_exposure(tmp_path):
 # ---------------------------------------------------------------------------
 # CoverageMapBuilder.check_params (nside validation)
 # ---------------------------------------------------------------------------
+
 
 def test_check_params_accepts_power_of_two_nside(tmp_path):
     """Powers of two for both nside values pass validation."""
@@ -470,12 +476,8 @@ def test_check_params_accepts_power_of_two_nside(tmp_path):
     builder.check_params()
 
 
-@pytest.mark.parametrize(
-    "nside_coverage, nside", [(33, 2048), (32, 100), (32, 3000)]
-)
-def test_check_params_rejects_non_power_of_two_nside(
-    tmp_path, nside_coverage, nside
-):
+@pytest.mark.parametrize("nside_coverage, nside", [(33, 2048), (32, 100), (32, 3000)])
+def test_check_params_rejects_non_power_of_two_nside(tmp_path, nside_coverage, nside):
     """A non-power-of-two nside raises ``ValueError``."""
     infile = tmp_path / "corners.txt"
     infile.write_text("100-0 0.0 1.0 1.0 0.0 0.0 0.0 1.0 1.0\n")
@@ -501,6 +503,7 @@ def test_check_params_missing_input_file_raises(tmp_path):
 # ---------------------------------------------------------------------------
 # CoverageMapBuilder — parsing, nexp contract, RA-wrap and pole guards
 # ---------------------------------------------------------------------------
+
 
 def _read_map(path):
     import healsparse as hsp
@@ -613,6 +616,7 @@ def test_build_map_pole_guard_skips_polygon(tmp_path, capsys):
 # ---------------------------------------------------------------------------
 # console-runner argv handling (regression guard for the -h entry points)
 # ---------------------------------------------------------------------------
+
 
 def test_run_help_flag_exits_cleanly(monkeypatch):
     """``run()`` with no args reads ``sys.argv[1:]`` so ``-h`` exits 0.

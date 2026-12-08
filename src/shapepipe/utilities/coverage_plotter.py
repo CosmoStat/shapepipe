@@ -1,4 +1,4 @@
-"""COVERAGE_PLOTTER
+"""COVERAGE_PLOTTER.
 
 Plot HealSparse coverage maps.
 
@@ -9,13 +9,12 @@ Author: Mike Hudson, Martin Kilbinger <martin.kilbinger@cea.fr>
 import sys
 from os.path import exists
 
-import numpy as np
 import healsparse as hsp
 import matplotlib
-import matplotlib.pyplot as plt
 
 try:
     from cs_util.plots import FootprintPlotter
+
     HAS_FOOTPRINT_PLOTTER = True
 except ImportError:
     HAS_FOOTPRINT_PLOTTER = False
@@ -36,7 +35,6 @@ class CoveragePlotter(object):
 
     def params_default(self):
         """Set default parameters and command line options."""
-
         self._params = {
             "input_file": None,
             "output_file": "coverage_plot.png",
@@ -232,8 +230,7 @@ class CoveragePlotter(object):
 
         # Create FootprintPlotter instance
         plotter = FootprintPlotter(
-            nside_coverage=hsp_map.nside_coverage,
-            nside_map=hsp_map.nside_sparse
+            nside_coverage=hsp_map.nside_coverage, nside_map=hsp_map.nside_sparse
         )
 
         # Plot based on region or manual extent
@@ -246,7 +243,7 @@ class CoveragePlotter(object):
                 outpath=output_file,
                 title=title,
                 colorbar=colorbar,
-                colorbar_label=colorbar_label
+                colorbar_label=colorbar_label,
             )
         else:
             # Use manual RA/Dec limits
@@ -266,7 +263,7 @@ class CoveragePlotter(object):
                 outpath=output_file,
                 title=title,
                 colorbar=colorbar,
-                colorbar_label=colorbar_label
+                colorbar_label=colorbar_label,
             )
 
     def run(self, args=None):
@@ -325,7 +322,9 @@ class CoveragePlotter(object):
             if region:
                 print(f"Creating plot for region: {region}")
             else:
-                print(f"Creating plot with extent: RA=[{ralo}, {rahi}], Dec=[{declo}, {dechi}]")
+                print(
+                    f"Creating plot with extent: RA=[{ralo}, {rahi}], Dec=[{declo}, {dechi}]"
+                )
 
         # Create plot
         self.plot_coverage_map(

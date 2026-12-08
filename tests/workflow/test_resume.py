@@ -26,14 +26,29 @@ def seed_outputs(campaign, resolve_dag):
                 os.utime(path, (1, 1))
 
 
-@pytest.mark.parametrize("state", [
-    "merged", "merged_reclaimed", "chunks_done", "partial", "missing_chunkdir",
-])
-@pytest.mark.parametrize("invalidate_detect", [False, True], ids=[
-    "swept_only", "swept_and_upstream_invalidated",
-])
+@pytest.mark.parametrize(
+    "state",
+    [
+        "merged",
+        "merged_reclaimed",
+        "chunks_done",
+        "partial",
+        "missing_chunkdir",
+    ],
+)
+@pytest.mark.parametrize(
+    "invalidate_detect",
+    [False, True],
+    ids=[
+        "swept_only",
+        "swept_and_upstream_invalidated",
+    ],
+)
 def test_resume_after_vignets_swept(
-    campaign, resolve_dag, state, invalidate_detect,
+    campaign,
+    resolve_dag,
+    state,
+    invalidate_detect,
 ):
     """Sweep alone and sweep plus upstream invalidation both preserve ordering.
 
@@ -67,8 +82,7 @@ def test_resume_after_vignets_swept(
         assert counts["tile_make_cat"] == 1
         writer = next(j for j in pending if j.rule.name == "tile_vignets")
         readers = [
-            job for job in pending
-            if job.rule.name in {"tile_make_cat", "tile_ngmix"}
+            job for job in pending if job.rule.name in {"tile_make_cat", "tile_ngmix"}
         ]
         assert len(readers) == dag.namespace["NGMIX_CHUNKS"] + 1
         for job in readers:

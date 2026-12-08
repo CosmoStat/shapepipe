@@ -1,8 +1,8 @@
 #!/usr/bin/env python
 
+import os
 import re
 import sys
-import os
 
 
 # TODO: move to cs_util
@@ -13,11 +13,8 @@ def matching_subdirs(base_dir, pattern, tail=False):
     for entry in os.listdir(base_dir):
         full_path = os.path.join(base_dir, entry)
         if os.path.isdir(full_path):
-            found = False
-
             # Look for pattern at start or end
             if pattern in entry:
-
                 # Get full path or last part ("tail")
                 if not tail:
                     path = full_path

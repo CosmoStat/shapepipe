@@ -50,6 +50,7 @@ class ContainerError(Exception):
     SystemExit. ``main`` below turns it back into a one-line CLI error.
     """
 
+
 # The published image. CI pushes one tag per branch, sanitized; jobs run the
 # same image CI tested.
 CONTAINER_URI = "docker://ghcr.io/cosmostat/shapepipe:develop"
@@ -65,8 +66,12 @@ CONFIG_KEY = "container"
 # job see the same environment (the PYTHONPATH pin above all: a divergence there
 # means the one-off imports a different src/ than the workflow does).
 # SP_PROFILE names it (profiles/<name>/, default nibi), as it does for bin/sp.
-PROFILE_FILE = (Path(__file__).resolve().parents[2] / "profiles"
-                / os.environ.get("SP_PROFILE", "nibi") / "config.yaml")
+PROFILE_FILE = (
+    Path(__file__).resolve().parents[2]
+    / "profiles"
+    / os.environ.get("SP_PROFILE", "nibi")
+    / "config.yaml"
+)
 
 # ~/.cache/shapepipe by default; SP_CACHE_DIR moves the whole cache (e.g. onto
 # a filesystem with room), XDG_CACHE_HOME moves it with everything else.
@@ -285,8 +290,10 @@ def cmd_sandbox(args):
         image, kind = resolve_image()
         if kind == "sandbox":
             # Rebuilding from the sandbox itself would just re-copy the drift.
-            image = str(local_sif()) if local_sif().exists() else (
-                configured_default() or CONTAINER_URI
+            image = (
+                str(local_sif())
+                if local_sif().exists()
+                else (configured_default() or CONTAINER_URI)
             )
         source = image or CONTAINER_URI
     sandbox.parent.mkdir(parents=True, exist_ok=True)

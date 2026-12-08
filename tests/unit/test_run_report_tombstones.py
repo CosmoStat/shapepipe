@@ -25,7 +25,6 @@ from pathlib import Path
 
 import pytest
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "workflow" / "scripts" / "run_report.py"
 
@@ -48,10 +47,18 @@ NGMIX_CHUNKS = 8
 def _manifest(stage, status="complete", found=1, expect=1):
     """One completeness verdict, in the shape completeness.py writes."""
     return {
-        "stage": stage, "level": "tile", "unit": TILE, "status": status,
-        "runners": {f"{stage}_runner": {
-            "found": found, "expect": expect,
-            "status": status, "warn": status == "warn"}},
+        "stage": stage,
+        "level": "tile",
+        "unit": TILE,
+        "status": status,
+        "runners": {
+            f"{stage}_runner": {
+                "found": found,
+                "expect": expect,
+                "status": status,
+                "warn": status == "warn",
+            }
+        },
         "failures": [],
     }
 
@@ -64,7 +71,8 @@ def _records(ngmix_status=None):
     out = {s: _manifest(s) for s in run_report.TILE_STAGES if s != "tile_ngmix"}
     for k in range(1, NGMIX_CHUNKS + 1):
         out[f"tile_ngmix_{k}"] = _manifest(
-            "tile_ngmix", (ngmix_status or {}).get(k, "complete"))
+            "tile_ngmix", (ngmix_status or {}).get(k, "complete")
+        )
     return out
 
 
@@ -78,10 +86,10 @@ def _cleaned_store(root, records, survivors=("tile_vignets", "tile_find_exposure
     tile_dir = root / "tiles" / TILE[:2] / TILE
     (tile_dir / "manifests").mkdir(parents=True)
     for stem in survivors:
-        (tile_dir / "manifests" / f"{stem}.json").write_text(
-            json.dumps(records[stem]))
-    (tile_dir / "cleaned.json").write_text(json.dumps({
-        "tile": TILE, "manifests": records, "benchmarks": {}}))
+        (tile_dir / "manifests" / f"{stem}.json").write_text(json.dumps(records[stem]))
+    (tile_dir / "cleaned.json").write_text(
+        json.dumps({"tile": TILE, "manifests": records, "benchmarks": {}})
+    )
     return tile_dir
 
 
@@ -99,8 +107,7 @@ def _stage_status(run_dir, cleaned_survivors=None):
     """``{stage: status}`` as the report would tally it, from a store on disk."""
     manifests = run_report.load_manifests(run_dir, "tiles")
     if cleaned_survivors is not None:
-        run_report.absorb_tombstones(run_dir, "tiles", manifests,
-                                     cleaned_survivors)
+        run_report.absorb_tombstones(run_dir, "tiles", manifests, cleaned_survivors)
     return {s: m.get("status") for s, m in manifests[TILE].items()}
 
 
@@ -146,8 +153,9 @@ def test_reclaimed_tile_reports_every_stage(tmp_path):
     cleaned = tmp_path / "cleaned"
     _cleaned_store(cleaned, _records())
     manifests = run_report.load_manifests(cleaned, "tiles")
-    got = run_report.absorb_tombstones(cleaned, "tiles", manifests,
-                                       run_report.SURVIVING_TILE_STAGES)
+    got = run_report.absorb_tombstones(
+        cleaned, "tiles", manifests, run_report.SURVIVING_TILE_STAGES
+    )
     assert got == {TILE}
     assert sorted(manifests[TILE]) == sorted(run_report.TILE_STAGES)
 
@@ -161,11 +169,13 @@ def test_rebuilt_chain_keeps_the_guard(tmp_path):
     cleaned = tmp_path / "cleaned"
     tile_dir = _cleaned_store(cleaned, _records())
     (tile_dir / "manifests" / "tile_detect.json").write_text(
-        json.dumps(_manifest("tile_detect", "failed")))
+        json.dumps(_manifest("tile_detect", "failed"))
+    )
 
     manifests = run_report.load_manifests(cleaned, "tiles")
-    got = run_report.absorb_tombstones(cleaned, "tiles", manifests,
-                                       run_report.SURVIVING_TILE_STAGES)
+    got = run_report.absorb_tombstones(
+        cleaned, "tiles", manifests, run_report.SURVIVING_TILE_STAGES
+    )
     assert got == set()
     assert manifests[TILE]["tile_detect"]["status"] == "failed"
     assert "tile_ngmix" not in manifests[TILE]

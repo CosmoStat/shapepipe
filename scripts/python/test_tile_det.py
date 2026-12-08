@@ -32,61 +32,60 @@ import os
 import subprocess
 import sys
 
-from cs_util import args as cs_args
-from cs_util import logging as cs_logging
-
 import matplotlib.pyplot as plt
 import numpy as np
 from astropy.io import fits
-
+from cs_util import args as cs_args
+from cs_util import logging as cs_logging
 
 # ---------------------------------------------------------------------------
 # Default parameters (cs_util.args style)
 # ---------------------------------------------------------------------------
 
+
 def params_default():
     """Return default parameter dicts for cs_util.args.parse_options."""
 
     _params = {
-        "exclusive":  None,
-        "base_dir":   os.path.expanduser("~/v2.0"),
-        "psf":        "psfex",
-        "config":     "test_tile_det.cfg",
+        "exclusive": None,
+        "base_dir": os.path.expanduser("~/v2.0"),
+        "psf": "psfex",
+        "config": "test_tile_det.cfg",
         "output_dir": "test_tile_det_output",
-        "force":      False,
-        "dry_run":    False,
-        "no_run":     False,
+        "force": False,
+        "dry_run": False,
+        "no_run": False,
         "no_compare": False,
     }
 
     _short_options = {
-        "exclusive":  "-e",
-        "base_dir":   "-d",
-        "psf":        "-p",
-        "config":     "-c",
+        "exclusive": "-e",
+        "base_dir": "-d",
+        "psf": "-p",
+        "config": "-c",
         "output_dir": "-o",
-        "force":      "-f",
-        "dry_run":    "-n",
-        "no_run":     "-R",
+        "force": "-f",
+        "dry_run": "-n",
+        "no_run": "-R",
         "no_compare": "-C",
     }
 
     _types = {
-        "force":      "bool",
-        "dry_run":    "bool",
-        "no_run":     "bool",
+        "force": "bool",
+        "dry_run": "bool",
+        "no_run": "bool",
         "no_compare": "bool",
     }
 
     _help_strings = {
-        "exclusive":  "tile ID(s), space-separated, e.g. '301.279 301.001'; default={}",
-        "base_dir":   "v2.0 base directory (contains tiles/); default={}",
-        "psf":        "PSF model, psfex|mccd; default={}",
-        "config":     "comparison config file; default={}",
+        "exclusive": "tile ID(s), space-separated, e.g. '301.279 301.001'; default={}",
+        "base_dir": "v2.0 base directory (contains tiles/); default={}",
+        "psf": "PSF model, psfex|mccd; default={}",
+        "config": "comparison config file; default={}",
         "output_dir": "output directory for plots and summary; default={}",
-        "force":      "force re-run even if output already exists; default={}",
-        "dry_run":    "print commands without executing; default={}",
-        "no_run":     "skip the ShapePipe job stage; default={}",
+        "force": "force re-run even if output already exists; default={}",
+        "dry_run": "print commands without executing; default={}",
+        "no_run": "skip the ShapePipe job stage; default={}",
         "no_compare": "skip the catalogue comparison/plotting stage; default={}",
     }
 
@@ -107,6 +106,7 @@ def check_params(params):
 # ---------------------------------------------------------------------------
 # Stage 1 — run ShapePipe jobs
 # ---------------------------------------------------------------------------
+
 
 def run_job(cmd, dry_run=False):
     """Print and optionally execute *cmd*. Returns the return code."""
@@ -130,8 +130,8 @@ def run_tile_jobs(tile_id, base_dir, psf, force, dry_run, cfg):
     common = f"{script} -e {tile_id} -d {base_dir} -p {psf} {force_flag}".strip()
 
     prereq_jobs = cfg.getint("jobs", "prereq_jobs")
-    det_job     = cfg.getint("jobs", "det_job")
-    det_modes   = cfg.get("jobs", "det_modes").split()
+    det_job = cfg.getint("jobs", "det_job")
+    det_modes = cfg.get("jobs", "det_modes").split()
 
     print(f"\n--- Tile {tile_id}: prerequisite jobs (bit-coded {prereq_jobs}) ---")
     rc = run_job(f"{common} -j {prereq_jobs}", dry_run)
@@ -157,6 +157,7 @@ def run_tile_jobs(tile_id, base_dir, psf, force, dry_run, cfg):
 # Stage 2 — catalogue I/O helpers
 # ---------------------------------------------------------------------------
 
+
 def find_sexcat(tile_dir, mode):
     """Return the most recent sexcat FITS-LDAC file for *mode* ('sx' or 'uc').
 
@@ -164,19 +165,26 @@ def find_sexcat(tile_dir, mode):
     """
     if mode == "sx":
         pattern = os.path.join(
-            tile_dir, "output", "run_sp_tile_Sx*",
-            "sextractor_runner", "output", "sexcat-*.fits",
+            tile_dir,
+            "output",
+            "run_sp_tile_Sx*",
+            "sextractor_runner",
+            "output",
+            "sexcat-*.fits",
         )
     else:
         pattern = os.path.join(
-            tile_dir, "output", "run_sp_tile_Uc*",
-            "read_ext_sexcat_runner", "output", "sexcat-*.fits",
+            tile_dir,
+            "output",
+            "run_sp_tile_Uc*",
+            "read_ext_sexcat_runner",
+            "output",
+            "sexcat-*.fits",
         )
     matches = sorted(glob.glob(pattern))
     if not matches:
         raise FileNotFoundError(
-            f"No sexcat for mode '{mode}' in {tile_dir}\n"
-            f"  (searched: {pattern})"
+            f"No sexcat for mode '{mode}' in {tile_dir}\n  (searched: {pattern})"
         )
     return matches[-1]
 
@@ -202,8 +210,7 @@ def apply_flag_filter(data, flag_col, condition):
         return data
     if flag_col not in data.names:
         print(
-            f"  WARNING: flag column '{flag_col}' not found; "
-            "skipping flag filter",
+            f"  WARNING: flag column '{flag_col}' not found; skipping flag filter",
             file=sys.stderr,
         )
         return data
@@ -257,20 +264,21 @@ def compare_quantity(
     -------
     filename of the generated PNG.
     """
-    label     = cfg.get(qty, "label")
-    col_sx    = cfg.get(qty, "col_sx")
-    col_uc    = cfg.get(qty, "col_uc")
+    label = cfg.get(qty, "label")
+    col_sx = cfg.get(qty, "col_sx")
+    col_uc = cfg.get(qty, "col_uc")
     range_min = cfg.getfloat(qty, "range_min")
     range_max = cfg.getfloat(qty, "range_max")
     bin_width = cfg.getfloat(qty, "bin_width")
 
-    filters   = cfg.get("comparison", "filters").split()
-    bins      = np.arange(range_min, range_max + bin_width, bin_width)
-    n_tiles   = len(tile_dirs)
+    filters = cfg.get("comparison", "filters").split()
+    bins = np.arange(range_min, range_max + bin_width, bin_width)
+    n_tiles = len(tile_dirs)
     n_filters = len(filters)
 
     fig, axes = plt.subplots(
-        n_tiles, n_filters,
+        n_tiles,
+        n_filters,
         figsize=(3.5 * n_filters, 3.2 * n_tiles),
         squeeze=False,
     )
@@ -283,7 +291,7 @@ def compare_quantity(
 
             for mode, mode_col, flag_col, mode_label, color in [
                 ("sx", col_sx, flag_col_sx, "SExtractor", "steelblue"),
-                ("uc", col_uc, flag_col_uc, "UNIONS",     "tomato"),
+                ("uc", col_uc, flag_col_uc, "UNIONS", "tomato"),
             ]:
                 try:
                     path = find_sexcat(tile_dir, mode)
@@ -298,12 +306,13 @@ def compare_quantity(
                         continue
 
                     values = np.asarray(data[mode_col], dtype=float)
-                    values = values[
-                        (values > range_min) & (values < range_max)
-                    ]
+                    values = values[(values > range_min) & (values < range_max)]
                     ax.hist(
-                        values, bins=bins,
-                        histtype="step", color=color, linewidth=1.5,
+                        values,
+                        bins=bins,
+                        histtype="step",
+                        color=color,
+                        linewidth=1.5,
                         label=f"{mode_label}  N={len(values):,}",
                     )
                     if verbose:
@@ -343,7 +352,7 @@ def compare_tiles(tile_dirs, cfg, output_dir, verbose=False):
     """
     os.makedirs(output_dir, exist_ok=True)
 
-    quantities  = cfg.get("comparison", "quantities").split()
+    quantities = cfg.get("comparison", "quantities").split()
     flag_col_sx = cfg.get("flags", "col_sx")
     flag_col_uc = cfg.get("flags", "col_uc")
 
@@ -352,8 +361,13 @@ def compare_tiles(tile_dirs, cfg, output_dir, verbose=False):
         label = cfg.get(qty, "label")
         print(f"\n  Quantity: {label}")
         fname = compare_quantity(
-            tile_dirs, qty, cfg, output_dir,
-            flag_col_sx, flag_col_uc, verbose=verbose,
+            tile_dirs,
+            qty,
+            cfg,
+            output_dir,
+            flag_col_sx,
+            flag_col_uc,
+            verbose=verbose,
         )
         all_plots.append((qty, label, fname))
 
@@ -363,6 +377,7 @@ def compare_tiles(tile_dirs, cfg, output_dir, verbose=False):
 # ---------------------------------------------------------------------------
 # Stage 2 — LaTeX / PDF summary
 # ---------------------------------------------------------------------------
+
 
 def _tex_escape(s):
     """Escape special LaTeX characters in plain-text strings."""
@@ -380,9 +395,7 @@ def generate_summary(tile_ids, all_plots, output_dir):
     """
     tex_path = os.path.join(output_dir, "summary.tex")
 
-    tile_list = ", ".join(
-        f"\\texttt{{{_tex_escape(tid)}}}" for tid in tile_ids
-    )
+    tile_list = ", ".join(f"\\texttt{{{_tex_escape(tid)}}}" for tid in tile_ids)
 
     lines = [
         r"\documentclass[a4paper,11pt]{article}",
@@ -426,7 +439,8 @@ def generate_summary(tile_ids, all_plots, output_dir):
                 [
                     "pdflatex",
                     "-interaction=nonstopmode",
-                    "-output-directory", output_dir,
+                    "-output-directory",
+                    output_dir,
                     tex_path,
                 ],
                 capture_output=True,
@@ -438,8 +452,7 @@ def generate_summary(tile_ids, all_plots, output_dir):
             print(f"  Compiled {pdf_path}")
         else:
             print(
-                f"  WARNING: pdflatex returned {result.returncode}; "
-                "check summary.log",
+                f"  WARNING: pdflatex returned {result.returncode}; check summary.log",
                 file=sys.stderr,
             )
     except FileNotFoundError:
@@ -453,11 +466,15 @@ def generate_summary(tile_ids, all_plots, output_dir):
 # Main
 # ---------------------------------------------------------------------------
 
+
 def main(argv=None):
     _params, _short_options, _types, _help_strings = params_default()
 
     options = cs_args.parse_options(
-        _params, _short_options, _types, _help_strings,
+        _params,
+        _short_options,
+        _types,
+        _help_strings,
     )
     for key in options:
         _params[key] = options[key]
@@ -467,13 +484,10 @@ def main(argv=None):
     if not check_params(_params):
         return 1
 
-    tile_ids  = _params["exclusive"].split()
-    base_dir  = os.path.abspath(_params["base_dir"])
+    tile_ids = _params["exclusive"].split()
+    base_dir = os.path.abspath(_params["base_dir"])
     tiles_dir = os.path.join(base_dir, "tiles")
-    tile_dirs = [
-        os.path.join(tiles_dir, tid.split(".")[0], tid)
-        for tid in tile_ids
-    ]
+    tile_dirs = [os.path.join(tiles_dir, tid.split(".")[0], tid) for tid in tile_ids]
     output_dir = os.path.abspath(_params["output_dir"])
 
     # Load config (needed by both stages)

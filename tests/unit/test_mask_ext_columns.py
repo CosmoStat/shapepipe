@@ -15,7 +15,6 @@ from pathlib import Path
 
 from shapepipe.modules.make_cat_package import make_cat
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = REPO_ROOT / "workflow" / "config" / "cfis"
 

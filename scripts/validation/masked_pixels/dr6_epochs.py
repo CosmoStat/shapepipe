@@ -26,6 +26,7 @@ Run from the shapepipe checkout root inside the shapepipe container:
   PYTHONPATH=src python scripts/validation/masked_pixels/dr6_epochs.py \
       cut EXP WEIGHT FLAG SEXCAT NUMBER OUT.npz
 """
+
 import re
 import sys
 
@@ -52,9 +53,17 @@ BOX = 128
 def read_tile(sexcat):
     with fitsio.FITS(sexcat) as f:
         hdu = [h for h in f if h.get_extname() == "LDAC_OBJECTS"][0]
-        return hdu.read(columns=["NUMBER", "XWIN_WORLD", "YWIN_WORLD",
-                                 "MAG_AUTO", "FLUX_RADIUS", "VIGNET",
-                                 "SEG_VIGNET"])
+        return hdu.read(
+            columns=[
+                "NUMBER",
+                "XWIN_WORLD",
+                "YWIN_WORLD",
+                "MAG_AUTO",
+                "FLUX_RADIUS",
+                "VIGNET",
+                "SEG_VIGNET",
+            ]
+        )
 
 
 def tile_name(sexcat):
@@ -68,8 +77,12 @@ def ccd_positions(hdus, ra, dec):
     for ext in range(1, len(hdus)):
         h = hdus[ext].header
         x, y = WCS(h).all_world2pix(ra, dec, 1)
-        inside = ((x - 1 >= RAD) & (x - 1 < h["NAXIS1"] - RAD)
-                  & (y - 1 >= RAD) & (y - 1 < h["NAXIS2"] - RAD))
+        inside = (
+            (x - 1 >= RAD)
+            & (x - 1 < h["NAXIS1"] - RAD)
+            & (y - 1 >= RAD)
+            & (y - 1 < h["NAXIS2"] - RAD)
+        )
         rows = np.flatnonzero(inside)
         out.append((ext, rows, np.column_stack([y[rows] - 1, x[rows] - 1])))
     return out
@@ -109,31 +122,38 @@ def cut(hdus, ext, pos, tile, i):
     img, wgt, flg = (h[ext].data for h in hdus)
     ccd = ext - 1
     stamps = {}
-    for key, a, dtype in (("gal", img, float), ("weight", wgt, float),
-                          ("flag", flg, np.int32)):
+    for key, a, dtype in (
+        ("gal", img, float),
+        ("weight", wgt, float),
+        ("flag", flg, np.int32),
+    ):
         s, int_pos, offset = get_stamps(a, pos[None, :], RAD)
         stamps[key] = s[0].astype(dtype)
     r0, c0 = int_pos[0]
-    box = (slice(max(r0 - BOX, 0), r0 + BOX + 1),
-           slice(max(c0 - BOX, 0), c0 + BOX + 1))
+    box = (slice(max(r0 - BOX, 0), r0 + BOX + 1), slice(max(c0 - BOX, 0), c0 + BOX + 1))
     good = (wgt[box] > 0) & (flg[box] == 0)
     _, bkg, rms = sigma_clipped_stats(img[box][good], sigma=3.0)
     stamps["gal"] = stamps["gal"] - bkg
     seg, neighbour, off_tile = tile_overlay(tile, i, ccd)
     stamps["weight"][off_tile] = 0
     stamps.update(
-        bkg_rms=np.full((N, N), rms), seg=seg, neighbour=neighbour,
+        bkg_rms=np.full((N, N), rms),
+        seg=seg,
+        neighbour=neighbour,
         off_tile=off_tile,
-        object_number=int(tile["NUMBER"][i]), ccd=ccd,
-        offset=offset[0], int_pos=int_pos[0],
+        object_number=int(tile["NUMBER"][i]),
+        ccd=ccd,
+        offset=offset[0],
+        int_pos=int_pos[0],
     )
     return stamps
 
 
 def scan(hdus, tile):
     """Print one line per epoch with any defect pixel."""
-    for ext, rows, pos in ccd_positions(hdus[0], tile["XWIN_WORLD"],
-                                        tile["YWIN_WORLD"]):
+    for ext, rows, pos in ccd_positions(
+        hdus[0], tile["XWIN_WORLD"], tile["YWIN_WORLD"]
+    ):
         if not len(rows):
             continue
         wgt = get_stamps(hdus[1][ext].data, pos, RAD)[0]
@@ -149,10 +169,13 @@ def scan(hdus, tile):
                 f"{k}@{d:.1f}:{h}x{wd}:{n}:{'/'.join(map(str, v))}"
                 for k, d, h, wd, n, v in components(defect, f, off_tile)
             )
-            print(f"{tile['NUMBER'][i]} {tile['MAG_AUTO'][i]:.2f} "
-                  f"{tile['FLUX_RADIUS'][i]:.2f} {ext - 1} "
-                  f"{int(defect.sum())} {int(off_tile.sum())} {d_nb:.1f} "
-                  f"{parts or '-'}", flush=True)
+            print(
+                f"{tile['NUMBER'][i]} {tile['MAG_AUTO'][i]:.2f} "
+                f"{tile['FLUX_RADIUS'][i]:.2f} {ext - 1} "
+                f"{int(defect.sum())} {int(off_tile.sum())} {d_nb:.1f} "
+                f"{parts or '-'}",
+                flush=True,
+            )
 
 
 def main():
@@ -160,23 +183,28 @@ def main():
     tile = read_tile(sexcat)
     hdus = [fits.open(p) for p in (exp, wgt, flg)]
     if mode == "scan":
-        print("NUMBER MAG_AUTO FLUX_RADIUS CCD N_DEFECT N_OFF_TILE "
-              "D_NEIGHBOUR COMPONENTS(kind@dist:hxw:size:flags)")
+        print(
+            "NUMBER MAG_AUTO FLUX_RADIUS CCD N_DEFECT N_OFF_TILE "
+            "D_NEIGHBOUR COMPONENTS(kind@dist:hxw:size:flags)"
+        )
         scan(hdus, tile)
         return
     number, out = int(sys.argv[6]), sys.argv[7]
     i = int(np.flatnonzero(tile["NUMBER"] == number)[0])
     ext, rows, pos = next(
-        (e, r, p) for e, r, p in ccd_positions(
-            hdus[0], tile["XWIN_WORLD"][[i]], tile["YWIN_WORLD"][[i]])
+        (e, r, p)
+        for e, r, p in ccd_positions(
+            hdus[0], tile["XWIN_WORLD"][[i]], tile["YWIN_WORLD"][[i]]
+        )
         if len(r)
     )
     ep = cut(hdus, ext, pos[0], tile, i)
     expname = exp.split("/")[-1].split(".")[0]
     ep["label"] = f"tile {tile_name(sexcat)}, object {number}"
     ep["source"] = f"exposure {expname}, CCD {ep['ccd']}"
-    ep.update(ra=tile["XWIN_WORLD"][i], dec=tile["YWIN_WORLD"][i],
-              mag=tile["MAG_AUTO"][i])
+    ep.update(
+        ra=tile["XWIN_WORLD"][i], dec=tile["YWIN_WORLD"][i], mag=tile["MAG_AUTO"][i]
+    )
     np.savez(out, **ep)
     print(ep["label"], ep["source"])
 

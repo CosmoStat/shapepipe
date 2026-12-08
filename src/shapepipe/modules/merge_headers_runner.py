@@ -42,10 +42,7 @@ def merge_headers_runner(
     # In serial mode several tiles' exp_numbers files can arrive in a
     # single call; merge each tile into its own per-tile sqlite file.
     for exp_numbers_file in (item[0] for item in input_file_list):
-        w_log.info(
-            f"Collecting headers from {exp_base_dir} "
-            f"using {exp_numbers_file}"
-        )
+        w_log.info(f"Collecting headers from {exp_base_dir} using {exp_numbers_file}")
         headers_file_list = get_exp_output_files(
             exp_base_dir,
             exp_numbers_file,

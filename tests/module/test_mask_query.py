@@ -23,9 +23,9 @@ from astropy.io import fits
 
 healsparse = pytest.importorskip("healsparse")
 
-from shapepipe.modules.mask_query_package.mask_query import MaskQuery
-from shapepipe.pipeline import file_io
-from shapepipe.utilities import mask_query as mask_query_util
+from shapepipe.modules.mask_query_package.mask_query import MaskQuery  # noqa: E402
+from shapepipe.pipeline import file_io  # noqa: E402
+from shapepipe.utilities import mask_query as mask_query_util  # noqa: E402
 
 NSIDE_COVERAGE = 32
 NSIDE_SPARSE = 4096
@@ -71,9 +71,7 @@ def _write_map(path, value, dtype=np.int16, n_covered=2):
 
 def _write_bool_map(path, n_covered=2):
     """Build a boolean map, ``True`` at the first ``n_covered``."""
-    smap = healsparse.HealSparseMap.make_empty(
-        NSIDE_COVERAGE, NSIDE_SPARSE, np.bool_
-    )
+    smap = healsparse.HealSparseMap.make_empty(NSIDE_COVERAGE, NSIDE_SPARSE, np.bool_)
     smap.update_values_pos(
         RA[:n_covered],
         DEC[:n_covered],
@@ -94,11 +92,7 @@ def _write_sexcat(path, n=None):
     """
     n = len(RA) if n is None else n
     imhead = fits.BinTableHDU.from_columns(
-        [
-            fits.Column(
-                name="Field Header Card", format="1A", array=np.array(["x"])
-            )
-        ],
+        [fits.Column(name="Field Header Card", format="1A", array=np.array(["x"]))],
         name="LDAC_IMHEAD",
     )
     objects = fits.BinTableHDU.from_columns(
@@ -106,9 +100,7 @@ def _write_sexcat(path, n=None):
             fits.Column(name="NUMBER", format="J", array=np.arange(n)),
             fits.Column(name="XWIN_WORLD", format="D", array=RA[:n]),
             fits.Column(name="YWIN_WORLD", format="D", array=DEC[:n]),
-            fits.Column(
-                name="IMAFLAGS_ISO", format="J", array=np.zeros(n, dtype="i4")
-            ),
+            fits.Column(name="IMAFLAGS_ISO", format="J", array=np.zeros(n, dtype="i4")),
         ],
         name="LDAC_OBJECTS",
     )
@@ -130,9 +122,10 @@ def _read(path):
 
 def test_parse_map_paths():
     """Comma-separated paths parse, whitespace-tolerant, empties dropped."""
-    assert mask_query_util.parse_map_paths(
-        " /a/star.hsp, /b/maximask.hsp ,, "
-    ) == ["/a/star.hsp", "/b/maximask.hsp"]
+    assert mask_query_util.parse_map_paths(" /a/star.hsp, /b/maximask.hsp ,, ") == [
+        "/a/star.hsp",
+        "/b/maximask.hsp",
+    ]
 
 
 def test_flag_positions_integer_map(tmp_path):
@@ -231,9 +224,7 @@ def test_partial_read_matches_full(tmp_path):
         )
         full = healsparse.HealSparseMap.read(path)
         expected = np.asarray(full.get_values_pos(RA, DEC, lonlat=True))
-        npt.assert_array_equal(
-            mask_query_util.query_map(path, RA, DEC), expected
-        )
+        npt.assert_array_equal(mask_query_util.query_map(path, RA, DEC), expected)
 
 
 def test_coverage_reported_for_both_map_kinds(tmp_path):
@@ -291,9 +282,7 @@ def test_mask_query_empty_ccd(tmp_path):
     out_path = tmp_path / "sexcat_ext-000-2.fits"
     log = _NullLogger()
 
-    n_flagged = MaskQuery(
-        in_path, str(out_path), [map_path], w_log=log
-    ).process()
+    n_flagged = MaskQuery(in_path, str(out_path), [map_path], w_log=log).process()
 
     assert n_flagged == 0
     assert out_path.exists()

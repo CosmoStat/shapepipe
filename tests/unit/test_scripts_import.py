@@ -13,8 +13,8 @@ import importlib.util
 from pathlib import Path
 
 import pytest
-import shapepipe
 
+import shapepipe
 
 REPO_ROOT = Path(shapepipe.__file__).resolve().parents[2]
 
@@ -37,8 +37,6 @@ def test_validation_script_imports_cleanly(relpath):
     # the list keeps reflecting reality instead of silently skipping.
     assert path.exists(), f"{relpath} not found at {path}; prune the list"
 
-    spec = importlib.util.spec_from_file_location(
-        f"_smoke_{path.stem}", path
-    )
+    spec = importlib.util.spec_from_file_location(f"_smoke_{path.stem}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)

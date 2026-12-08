@@ -6,8 +6,8 @@ ShapePipe processing and ngmix fitting code.
 Author: Axel Guinot
 """
 
-import numpy as np
 import galsim
+import numpy as np
 
 
 def make_data(
@@ -124,7 +124,13 @@ def make_data(
         dx, dy, dpx, dpy = draw_shift()
 
     gals, psfs, psfs_sigmas, weights, flags, jacob_lists, centers = (
-        [], [], [], [], [], [], []
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
+        [],
     )
 
     for epoch in range(n_epochs):
@@ -162,12 +168,12 @@ def make_data(
 
         gals.append(im)
         psfs.append(psf_im)
-        weights.append(im * 0 + 1.0 / noise ** 2)
+        weights.append(im * 0 + 1.0 / noise**2)
         flags.append(im * 0)
         jacob_lists.append(wcs.jacobian())
-        centers.append(galsim.PositionD(
-            (img_size + 1) / 2 + dpx, (img_size + 1) / 2 + dpy
-        ))
+        centers.append(
+            galsim.PositionD((img_size + 1) / 2 + dpx, (img_size + 1) / 2 + dpy)
+        )
 
     if return_centers:
         return gals, psfs, psfs_sigmas, weights, flags, jacob_lists, centers
@@ -218,12 +224,12 @@ def make_data_pujol(
     n_shears = len(shear_list)
 
     # output accumulators
-    all_gals        = [[] for _ in range(n_shears)]
-    all_psfs        = [[] for _ in range(n_shears)]
+    all_gals = [[] for _ in range(n_shears)]
+    all_psfs = [[] for _ in range(n_shears)]
     all_psfs_sigmas = [[] for _ in range(n_shears)]
-    all_weights     = [[] for _ in range(n_shears)]
-    all_flags       = [[] for _ in range(n_shears)]
-    all_jacobs      = [[] for _ in range(n_shears)]
+    all_weights = [[] for _ in range(n_shears)]
+    all_flags = [[] for _ in range(n_shears)]
+    all_jacobs = [[] for _ in range(n_shears)]
 
     if share_shift:
         dy, dx = rng.uniform(low=-scale / 2, high=scale / 2, size=2)
@@ -233,17 +239,17 @@ def make_data_pujol(
             dy, dx = rng.uniform(low=-scale / 2, high=scale / 2, size=2)
 
         # One noise draw shared by all shear variants this epoch
-        noise_img     = rng.normal(scale=noise,            size=(img_size, img_size))
-        psf_noise_img = rng.normal(scale=psf_noise_sigma,  size=(img_size, img_size))
+        noise_img = rng.normal(scale=noise, size=(img_size, img_size))
+        psf_noise_img = rng.normal(scale=psf_noise_sigma, size=(img_size, img_size))
 
-        psf    = galsim.Moffat(beta=2.5, fwhm=psf_fwhm)
+        psf = galsim.Moffat(beta=2.5, fwhm=psf_fwhm)
         psf_im_ = psf.drawImage(nx=img_size, ny=img_size, wcs=wcs)
         psf_sigma = galsim.hsm.FindAdaptiveMom(psf_im_).moments_sigma
         psf_im = psf_im_.array.astype(np.float64) + psf_noise_img
 
-        jacob  = wcs.jacobian()
-        weight = np.full((img_size, img_size), 1.0 / noise ** 2)
-        flag   = np.zeros((img_size, img_size))
+        jacob = wcs.jacobian()
+        weight = np.full((img_size, img_size), 1.0 / noise**2)
+        flag = np.zeros((img_size, img_size))
 
         for j, shear in enumerate(shear_list):
             obj = galsim.Convolve(
@@ -252,8 +258,10 @@ def make_data_pujol(
                     g1=shear[0], g2=shear[1]
                 ),
             ).shift(dx, dy)
-            im = obj.drawImage(nx=img_size, ny=img_size, wcs=wcs).array.astype(np.float64)
-            im += noise_img   # same noise for every shear variant
+            im = obj.drawImage(nx=img_size, ny=img_size, wcs=wcs).array.astype(
+                np.float64
+            )
+            im += noise_img  # same noise for every shear variant
 
             all_gals[j].append(im)
             all_psfs[j].append(psf_im)
@@ -263,7 +271,13 @@ def make_data_pujol(
             all_jacobs[j].append(jacob)
 
     return [
-        (all_gals[j], all_psfs[j], all_psfs_sigmas[j],
-         all_weights[j], all_flags[j], all_jacobs[j])
+        (
+            all_gals[j],
+            all_psfs[j],
+            all_psfs_sigmas[j],
+            all_weights[j],
+            all_flags[j],
+            all_jacobs[j],
+        )
         for j in range(n_shears)
     ]

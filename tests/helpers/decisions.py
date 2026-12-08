@@ -99,8 +99,16 @@ _TAG_LINE = re.compile(r"^\s*@sc(?:\s+\[([^\]]*)\])?(?:\s+(\S+))?\s*$")
 _META_KEY = re.compile(r"[A-Za-z_][\w.-]*:[^,\s]+\Z")
 _ID = re.compile(r"[A-Za-z_][\w.-]*\Z")
 _CONFIG_SUFFIXES = {
-    ".ini", ".sex", ".param", ".conv", ".psfex", ".setools",
-    ".ww", ".conf", ".yaml", ".yml",
+    ".ini",
+    ".sex",
+    ".param",
+    ".conv",
+    ".psfex",
+    ".setools",
+    ".ww",
+    ".conf",
+    ".yaml",
+    ".yml",
 }
 _SKIP = {".git", ".venv", "venv", "__pycache__", "node_modules", ".felt"}
 
@@ -141,7 +149,7 @@ def _comment_body(line):
 def _comment_prose(lines, index, end=None):
     stop = len(lines) if end is None else end
     prose = []
-    for line in lines[index + 1:stop]:
+    for line in lines[index + 1 : stop]:
         if not line.strip():
             break
         body = _comment_body(line)
@@ -164,17 +172,26 @@ def _ast_symbol(node, parents):
 
 def _python_docstring_tags(path, source, tree):
     lines = source.splitlines()
-    parents = {child: parent for parent in ast.walk(tree)
-               for child in ast.iter_child_nodes(parent)}
+    parents = {
+        child: parent
+        for parent in ast.walk(tree)
+        for child in ast.iter_child_nodes(parent)
+    }
     owners = [(tree, "")]
-    owners.extend((node, _ast_symbol(node, parents)) for node in ast.walk(tree)
-                  if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)))
+    owners.extend(
+        (node, _ast_symbol(node, parents))
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
+    )
     tags, errors, consumed = [], [], set()
     for owner, symbol in owners:
         body = getattr(owner, "body", [])
-        if not body or not isinstance(body[0], ast.Expr) or not isinstance(
-            body[0].value, ast.Constant
-        ) or not isinstance(body[0].value.value, str):
+        if (
+            not body
+            or not isinstance(body[0], ast.Expr)
+            or not isinstance(body[0].value, ast.Constant)
+            or not isinstance(body[0].value.value, str)
+        ):
             continue
         doc_node = body[0].value
         for offset, doc_line in enumerate(doc_node.value.splitlines()):
@@ -187,19 +204,31 @@ def _python_docstring_tags(path, source, tree):
                 errors.append(f"{path}:{line_no}: {error}")
                 continue
             prose = []
-            for part in doc_node.value.splitlines()[offset + 1:]:
+            for part in doc_node.value.splitlines()[offset + 1 :]:
                 if not part.strip() or part.strip().startswith("@sc"):
                     break
                 prose.append(part.strip())
             prose_text = " ".join(prose)
             if ident is not None and not prose_text:
                 errors.append(f"{path}:{line_no}: local contract {ident} has no prose")
-            site = Site(path, getattr(owner, "lineno", 1),
-                        getattr(owner, "end_lineno", len(lines)),
-                        "python_declaration", symbol=symbol)
-            tags.append(Tag(path, line_no, tuple(meta.get("decision", ())), ident,
-                            {k: v for k, v in meta.items() if k != "decision"},
-                            prose_text, site))
+            site = Site(
+                path,
+                getattr(owner, "lineno", 1),
+                getattr(owner, "end_lineno", len(lines)),
+                "python_declaration",
+                symbol=symbol,
+            )
+            tags.append(
+                Tag(
+                    path,
+                    line_no,
+                    tuple(meta.get("decision", ())),
+                    ident,
+                    {k: v for k, v in meta.items() if k != "decision"},
+                    prose_text,
+                    site,
+                )
+            )
     return tags, errors, consumed
 
 
@@ -235,7 +264,7 @@ def _comment_site(path, lines, index, meta, tree=None, *, snakemake=False):
         node = next((n for n in tree.body if getattr(n, "lineno", 0) > line_no), None)
         if node is None:
             return None
-        for between in lines[index + 1:node.lineno - 1]:
+        for between in lines[index + 1 : node.lineno - 1]:
             if not between.strip() or not between.lstrip().startswith("#"):
                 return None
         names = []
@@ -243,8 +272,13 @@ def _comment_site(path, lines, index, meta, tree=None, *, snakemake=False):
             names.extend(_target_names(target))
         if hasattr(node, "target"):
             names.extend(_target_names(node.target))
-        return Site(path, node.lineno, getattr(node, "end_lineno", node.lineno),
-                    "python_statement", symbol=names[0] if names else "")
+        return Site(
+            path,
+            node.lineno,
+            getattr(node, "end_lineno", node.lineno),
+            "python_statement",
+            symbol=names[0] if names else "",
+        )
 
     # Config paragraphs end at blank lines; comments before/inside a run are
     # skipped, but a blank before the first setting leaves an empty site.
@@ -271,7 +305,14 @@ def _comment_site(path, lines, index, meta, tree=None, *, snakemake=False):
                             break
                         k -= 1
                     break
-            return Site(path, start, end, "config", section=header.group(1).strip(), scope="section")
+            return Site(
+                path,
+                start,
+                end,
+                "config",
+                section=header.group(1).strip(),
+                scope="section",
+            )
         end = len(lines)
         for j in range(n + 1, len(lines)):
             if not lines[j].strip():
@@ -290,8 +331,7 @@ def _comment_site(path, lines, index, meta, tree=None, *, snakemake=False):
                     section = header.group(1).strip()
             if suffix == ".ini" and not section:
                 section = "DEFAULT"
-        return Site(path, start, end, "config", section=section,
-                    scope="paragraph")
+        return Site(path, start, end, "config", section=section, scope="paragraph")
     return None
 
 
@@ -332,7 +372,9 @@ def _parse_source_tags(relative, source):
                 if token.type == tokenize.COMMENT
             }
         except tokenize.TokenError as error:
-            return tags, errors + [f"{relative}: cannot tokenize Python comments: {error}"]
+            return tags, errors + [
+                f"{relative}: cannot tokenize Python comments: {error}"
+            ]
     if suffix == ".py" or is_snakemake or suffix in _CONFIG_SUFFIXES:
         if suffix == ".py":
             tag_comments = [
@@ -351,23 +393,36 @@ def _parse_source_tags(relative, source):
             if suffix == ".py" and line_no in consumed:
                 continue
             if suffix == ".py" and column != 0:
-                errors.append(f"{relative}:{line_no}: Python statement tags must be module-level comments")
+                errors.append(
+                    f"{relative}:{line_no}: Python statement tags must be module-level comments"
+                )
                 continue
             meta, ident, error = _tag_line(body)
             if error:
                 errors.append(f"{relative}:{line_no}: {error}")
                 continue
-            site = _comment_site(relative, lines, index, meta, tree,
-                                 snakemake=is_snakemake)
+            site = _comment_site(
+                relative, lines, index, meta, tree, snakemake=is_snakemake
+            )
             if site is None:
                 errors.append(f"{relative}:{line_no}: @sc tag governs no site")
                 continue
             prose = _comment_prose(lines, index)
             if ident is not None and not prose:
-                errors.append(f"{relative}:{line_no}: local contract {ident} has no prose")
-            tags.append(Tag(relative, line_no, tuple(meta.get("decision", ())), ident,
-                            {k: v for k, v in meta.items() if k != "decision"},
-                            prose, site))
+                errors.append(
+                    f"{relative}:{line_no}: local contract {ident} has no prose"
+                )
+            tags.append(
+                Tag(
+                    relative,
+                    line_no,
+                    tuple(meta.get("decision", ())),
+                    ident,
+                    {k: v for k, v in meta.items() if k != "decision"},
+                    prose,
+                    site,
+                )
+            )
     return tags, errors
 
 
@@ -381,8 +436,11 @@ def scan_tags(root):
     root = Path(root)
     tags, errors = [], []
     for path in sorted(root.rglob("*")):
-        if (not path.is_file() or path.is_symlink()
-                or any(part in _SKIP for part in path.parts)):
+        if (
+            not path.is_file()
+            or path.is_symlink()
+            or any(part in _SKIP for part in path.parts)
+        ):
             continue
         if not _taggable(path):
             continue
@@ -424,8 +482,12 @@ def tag_errors(tags, record):
         for decision in tag.decisions:
             cited.add(decision)
             if decision not in known:
-                errors.append(f"{tag.path}:{tag.line}: @sc cites unknown decision {decision!r}")
-    errors.extend(f"{decision}: decision has no tagged site" for decision in sorted(known - cited))
+                errors.append(
+                    f"{tag.path}:{tag.line}: @sc cites unknown decision {decision!r}"
+                )
+    errors.extend(
+        f"{decision}: decision has no tagged site" for decision in sorted(known - cited)
+    )
     return errors
 
 
@@ -609,8 +671,10 @@ def _dict_entry(node, key):
             raise ValueError("dict selectors need literal string keys, no **")
         items = [(k.value, v) for k, v in zip(node.keys, node.values)]
     elif (
-        isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-        and node.func.id == "dict" and not node.args
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "dict"
+        and not node.args
         and all(k.arg is not None for k in node.keywords)
     ):
         items = [(k.arg, k.value) for k in node.keywords]
@@ -632,14 +696,11 @@ def _selected_python_node(tree, selector):
         declarations = _bindings(scope).get(part, [])
         if len(declarations) != 1:
             raise ValueError(
-                f"{symbol!r} needs one binding; found {len(declarations)} "
-                f"for {part!r}"
+                f"{symbol!r} needs one binding; found {len(declarations)} for {part!r}"
             )
         node = declarations[0]
         if index == len(parts) - 1 and part in _mutations(scope):
-            raise ValueError(
-                f"{symbol!r} is item- or attribute-assigned after binding"
-            )
+            raise ValueError(f"{symbol!r} is item- or attribute-assigned after binding")
         if index < len(parts) - 1:
             if not isinstance(
                 node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
@@ -663,12 +724,23 @@ _NUMBER = re.compile(r"[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\Z")
 # and PSFEx add Y/N; Python literals are already bool, and the record spells
 # them True/False. Elsewhere words stay text.
 _INI_BOOLEANS = {
-    "yes": True, "true": True, "on": True,
-    "no": False, "false": False, "off": False,
+    "yes": True,
+    "true": True,
+    "on": True,
+    "no": False,
+    "false": False,
+    "off": False,
 }
 _ASTROMATIC_BOOLEANS = {**_INI_BOOLEANS, "y": True, "n": False}
 _PYTHON_BOOLEANS = {"true": True, "false": False}
-_YAML_BOOLEANS = {"true": True, "false": False, "yes": True, "no": False, "on": True, "off": False}
+_YAML_BOOLEANS = {
+    "true": True,
+    "false": False,
+    "yes": True,
+    "no": False,
+    "on": True,
+    "off": False,
+}
 _NO_BOOLEANS = {}
 
 
@@ -744,20 +816,12 @@ def universe_errors(record, universe):
     pinned = _decisions(universe)
     errors = []
     for location in sorted(pinned.keys() - record_decisions.keys()):
-        errors.append(
-            f"{location}: universe decision is absent from astra.yaml"
-        )
+        errors.append(f"{location}: universe decision is absent from astra.yaml")
     for location in sorted(record_decisions.keys() - pinned.keys()):
-        errors.append(
-            f"{location}: astra.yaml decision is not pinned in the universe"
-        )
+        errors.append(f"{location}: astra.yaml decision is not pinned in the universe")
     for location in sorted(record_decisions.keys() & pinned.keys()):
         definition = record_decisions[location]
-        options = (
-            definition.get("options", {})
-            if isinstance(definition, dict)
-            else {}
-        )
+        options = definition.get("options", {}) if isinstance(definition, dict) else {}
         if not isinstance(options, dict) or pinned[location] not in options:
             errors.append(
                 f"{location}: pinned option {pinned[location]!r} is not in "
@@ -846,7 +910,7 @@ def _config_values_in_site(root, site, selector):
         key = parts[-1]
         line_matches = any(
             re.match(rf"^\s*{re.escape(key)}\s*:", line)
-            for line in text.splitlines()[site.start - 1:site.end]
+            for line in text.splitlines()[site.start - 1 : site.end]
         )
         return node if line_matches else None
 
@@ -865,7 +929,9 @@ def _config_values_in_site(root, site, selector):
         if number < site.start or number > site.end or not stripped:
             continue
         if suffix in {".ini", ".setools"}:
-            wanted_section = section or (site.section if site.scope == "section" else "")
+            wanted_section = section or (
+                site.section if site.scope == "section" else ""
+            )
             if wanted_section and current_section != wanted_section:
                 continue
         if suffix == ".ini":
@@ -874,7 +940,7 @@ def _config_values_in_site(root, site, selector):
                 continue
             value = match.group(2).strip()
             base_indent = len(raw) - len(raw.lstrip())
-            for continuation in lines[number:site.end]:
+            for continuation in lines[number : site.end]:
                 if not continuation.strip():
                     break
                 if continuation.lstrip().startswith(("#", ";")):
@@ -893,10 +959,14 @@ def _config_values_in_site(root, site, selector):
             if value.startswith("=") and not predicate:
                 value = value[1:].strip()
         elif suffix == ".param":
-            match = re.match(rf"^{re.escape(key)}(?:\s*\(([^)]*)\)|\s+(.*))?$", stripped)
+            match = re.match(
+                rf"^{re.escape(key)}(?:\s*\(([^)]*)\)|\s+(.*))?$", stripped
+            )
             if not match:
                 continue
-            value = match.group(1) if match.group(1) is not None else (match.group(2) or "")
+            value = (
+                match.group(1) if match.group(1) is not None else (match.group(2) or "")
+            )
             predicate = False
         else:
             match = re.match(rf"^{re.escape(key)}(?=$|\s|=|\()(.*)$", stripped)
@@ -1007,21 +1077,20 @@ def _config_absent_actual(root, path, selector):
             raise ValueError(f"cannot parse INI file: {error}") from error
         if section and not _section_exists(text, suffix, section):
             return None
-        sections = [section] if section else [parser.default_section, *parser.sections()]
-        active_sections = [
-            name for name in sections if parser.has_option(name, key)
-        ]
+        sections = (
+            [section] if section else [parser.default_section, *parser.sections()]
+        )
+        active_sections = [name for name in sections if parser.has_option(name, key)]
         if section and section != parser.default_section:
             explicit = parser._sections.get(section, {})
             if key not in explicit and parser.has_option(parser.default_section, key):
                 return f"active setting inherited from [{parser.default_section}]"
         return (
             f"active setting in section(s) {active_sections!r}"
-            if active_sections else _NO_SETTING
+            if active_sections
+            else _NO_SETTING
         )
-    if suffix == ".setools" and section and not _section_exists(
-        text, suffix, section
-    ):
+    if suffix == ".setools" and section and not _section_exists(text, suffix, section):
         return None
     active = _active_config_lines(root, path, selector)
     return f"active setting on line(s) {active!r}" if active else _NO_SETTING
@@ -1059,7 +1128,8 @@ def _check_absent_entry(root, decision, ref, kind, qualifier, selector, tags):
 
     if len(matching_paths) != 1:
         actual = (
-            "<unreadable>" if not matching_paths
+            "<unreadable>"
+            if not matching_paths
             else f"<ambiguous: {len(matching_paths)} tagged files>"
         )
         return (
@@ -1068,7 +1138,7 @@ def _check_absent_entry(root, decision, ref, kind, qualifier, selector, tags):
             f"named section; found {len(matching_paths)})"
         )
 
-    path, = matching_paths
+    (path,) = matching_paths
     try:
         actual = _config_absent_actual(root, path, selector)
     except (ValueError, OSError, configparser.Error, yaml.YAMLError) as error:
@@ -1078,7 +1148,8 @@ def _check_absent_entry(root, decision, ref, kind, qualifier, selector, tags):
         )
     if actual is None:
         section, _ = _split_config_key(
-            selector, Path(path).suffix.lower(),
+            selector,
+            Path(path).suffix.lower(),
             Site(path, 1, 1, "config", scope="file"),
         )
         return (
@@ -1098,12 +1169,10 @@ def _python_value_in_site(root, site, selector):
     except ValueError:
         return None
     direct = bool(
-        site.symbol
-        and (symbol == site.symbol or symbol.startswith(site.symbol + "."))
+        site.symbol and (symbol == site.symbol or symbol.startswith(site.symbol + "."))
     )
     full_selector = (
-        selector if direct else f"{site.symbol}.{selector}"
-        if site.symbol else selector
+        selector if direct else f"{site.symbol}.{selector}" if site.symbol else selector
     )
     try:
         node = _selected_python_node(tree, full_selector)
@@ -1143,7 +1212,8 @@ def _value_comparison(expected, actual, suffix, selector):
     if suffix == ".ini":
         got = _ini_bool(want, got)
     if (suffix, selector.rsplit(".", 1)[-1]) in {
-        (".param", "VIGNET"), (".psfex", "PSF_SIZE")
+        (".param", "VIGNET"),
+        (".psfex", "PSF_SIZE"),
     }:
         want, got = _square_stamp(want), _square_stamp(got)
     return want == got
@@ -1156,15 +1226,17 @@ def _check_value_entry(root, decision, reference, tags):
         if kind == "bare":
             if not selector or re.search(r"\s", selector):
                 raise ValueError("invalid unqualified ref")
-        elif not qualifier or Path(qualifier).is_absolute() or ".." in Path(qualifier).parts:
+        elif (
+            not qualifier
+            or Path(qualifier).is_absolute()
+            or ".." in Path(qualifier).parts
+        ):
             raise ValueError("path qualifier must be a relative path suffix")
     except ValueError as error:
         return f"{decision}: ref {reference!r}: expected <valid ref>, actual <unreadable>: {error}"
 
     if expected == ABSENT:
-        return _check_absent_entry(
-            root, decision, ref, kind, qualifier, selector, tags
-        )
+        return _check_absent_entry(root, decision, ref, kind, qualifier, selector, tags)
 
     candidates = []
     for site in _sites_for(tags, decision):
@@ -1176,18 +1248,28 @@ def _check_value_entry(root, decision, reference, tags):
             continue
         try:
             actual = _site_actual(root, site, expected_kind, selector)
-        except (ValueError, OSError, SyntaxError, configparser.Error, yaml.YAMLError) as error:
+        except (
+            ValueError,
+            OSError,
+            SyntaxError,
+            configparser.Error,
+            yaml.YAMLError,
+        ) as error:
             return f"{decision}: ref {ref!r}: expected {expected!r}, actual <unreadable>: {error}"
         if actual is not None:
             if expected_kind == "config":
                 try:
-                    active_lines = _active_config_lines(
-                        root, site.path, selector, site
-                    )
-                except (ValueError, OSError, configparser.Error, yaml.YAMLError) as error:
+                    active_lines = _active_config_lines(root, site.path, selector, site)
+                except (
+                    ValueError,
+                    OSError,
+                    configparser.Error,
+                    yaml.YAMLError,
+                ) as error:
                     return f"{decision}: ref {ref!r}: expected {expected!r}, actual <unreadable>: {error}"
                 outside = [
-                    number for number in active_lines
+                    number
+                    for number in active_lines
                     if not site.start <= number <= site.end
                 ]
                 if outside:
@@ -1199,7 +1281,11 @@ def _check_value_entry(root, decision, reference, tags):
             candidates.append((site, actual))
 
     if len(candidates) != 1:
-        actual = "<unreadable>" if not candidates else f"<ambiguous: {len(candidates)} tagged sites>"
+        actual = (
+            "<unreadable>"
+            if not candidates
+            else f"<ambiguous: {len(candidates)} tagged sites>"
+        )
         return f"{decision}: ref {ref!r}: expected {expected!r}, actual {actual} (ref must resolve to exactly one tagged site; found {len(candidates)})"
 
     site, actual = candidates[0]
@@ -1212,7 +1298,13 @@ def _check_value_entry(root, decision, reference, tags):
         if _value_comparison(expected, actual, suffix, selector):
             return None
         return f"{decision}: ref {ref!r}: expected {expected!r}, actual {actual!r}"
-    except (ValueError, OSError, SyntaxError, configparser.Error, yaml.YAMLError) as error:
+    except (
+        ValueError,
+        OSError,
+        SyntaxError,
+        configparser.Error,
+        yaml.YAMLError,
+    ) as error:
         return f"{decision}: ref {ref!r}: expected {expected!r}, actual {actual!r}: {error}"
 
 
@@ -1224,7 +1316,9 @@ def value_errors(root, record, tags=None):
         tags, _ = scan_tags(root)
     errors = []
     for decision, definition in _iter_decision_defs(record):
-        rationale = definition.get("rationale") if isinstance(definition, dict) else None
+        rationale = (
+            definition.get("rationale") if isinstance(definition, dict) else None
+        )
         if not isinstance(rationale, str):
             continue
         entries, problem = _parse_values(rationale)
@@ -1246,8 +1340,10 @@ def value_errors(root, record, tags=None):
 def _is_decision_marker_call(node):
     function = node.func
     return (
-        isinstance(function, ast.Attribute) and function.attr == "decision"
-        and isinstance(function.value, ast.Attribute) and function.value.attr == "mark"
+        isinstance(function, ast.Attribute)
+        and function.attr == "decision"
+        and isinstance(function.value, ast.Attribute)
+        and function.value.attr == "mark"
         and isinstance(function.value.value, ast.Name)
         and function.value.value.id == "pytest"
     )
@@ -1269,8 +1365,11 @@ def decision_markers(root):
             errors.append(f"{relative}: cannot parse decision markers: {error}")
             continue
         calls = sorted(
-            (node for node in ast.walk(tree) if isinstance(node, ast.Call)
-             and _is_decision_marker_call(node)),
+            (
+                node
+                for node in ast.walk(tree)
+                if isinstance(node, ast.Call) and _is_decision_marker_call(node)
+            ),
             key=lambda node: (node.lineno, node.col_offset),
         )
         for call in calls:
@@ -1280,17 +1379,26 @@ def decision_markers(root):
             if call.keywords:
                 errors.append(f"{where}: decision markers accept positional ids only")
             for argument in call.args:
-                if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
-                    markers.append(DecisionMarker(argument.value, relative, call.lineno))
+                if isinstance(argument, ast.Constant) and isinstance(
+                    argument.value, str
+                ):
+                    markers.append(
+                        DecisionMarker(argument.value, relative, call.lineno)
+                    )
                 else:
-                    errors.append(f"{where}: decision marker ids must be literal strings")
+                    errors.append(
+                        f"{where}: decision marker ids must be literal strings"
+                    )
     return markers, errors
 
 
 def decision_marker_errors(markers, record):
     known = decision_ids(record)
-    return [f"{marker.path}:{marker.line}: decision marker cites unknown decision {marker.decision!r}"
-            for marker in markers if marker.decision not in known]
+    return [
+        f"{marker.path}:{marker.line}: decision marker cites unknown decision {marker.decision!r}"
+        for marker in markers
+        if marker.decision not in known
+    ]
 
 
 def _rationale_sentence(definition):
@@ -1371,7 +1479,7 @@ def imported_names(path, module):
         elif isinstance(node, ast.ImportFrom):
             base = node.module or ""
             if node.level:
-                parent = package[:len(package) - (node.level - 1)]
+                parent = package[: len(package) - (node.level - 1)]
                 base = ".".join([*parent, *([base] if base else [])])
             yield node.lineno, base
             for alias in node.names:
@@ -1403,7 +1511,11 @@ def import_violations(src_root, rules):
 def _decision_description(record, decision):
     for ident, definition in _iter_decision_defs(record):
         if ident == decision:
-            label = definition.get("label", decision) if isinstance(definition, dict) else decision
+            label = (
+                definition.get("label", decision)
+                if isinstance(definition, dict)
+                else decision
+            )
             return label, _rationale_sentence(definition), _value_sentence(definition)
     return decision, "", ""
 
@@ -1432,7 +1544,9 @@ def _print_location(root, record, tags, location):
         site = tag.site
         if site is None or site.path != relative:
             continue
-        if line is not None and not (site.start <= line <= site.end or tag.line == line):
+        if line is not None and not (
+            site.start <= line <= site.end or tag.line == line
+        ):
             continue
         matches.append(tag)
     by_decision = sorted({decision for tag in matches for decision in tag.decisions})
@@ -1466,7 +1580,12 @@ def _print_decision_sites(record, tags, decision):
     for site in sorted(sites, key=lambda item: (item.path, item.start)):
         print(f"  {site.path}:{site.start}-{site.end} ({site.kind})")
         for tag in tags:
-            if decision in tag.decisions and tag.site and tag.site.identity == site.identity and tag.ident:
+            if (
+                decision in tag.decisions
+                and tag.site
+                and tag.site.identity == site.identity
+                and tag.ident
+            ):
                 print(f"    Local contract {tag.ident}: {tag.prose}")
 
 
@@ -1475,8 +1594,12 @@ _HUNK = re.compile(r"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 
 def _git(root, *args):
     return subprocess.run(
-        ["git", *args], cwd=root, check=True, capture_output=True,
-        text=True, errors="replace",
+        ["git", *args],
+        cwd=root,
+        check=True,
+        capture_output=True,
+        text=True,
+        errors="replace",
     ).stdout
 
 
@@ -1498,7 +1621,7 @@ def _changed_ranges(patch):
             header = False
             numbers = _HUNK.match(line).groups()
             for side in (0, 1):
-                start, count = numbers[2 * side:2 * side + 2]
+                start, count = numbers[2 * side : 2 * side + 2]
                 count = 1 if count is None else int(count)
                 if paths[side] and count:
                     yield side, paths[side], int(start), int(start) + count - 1
@@ -1523,8 +1646,17 @@ def diff_report(root, base):
 
     revisions = (_git(root, "merge-base", base, "HEAD").strip(), "HEAD")
     patch = _git(
-        root, "-c", "core.quotePath=false", "diff", "-U0", "-M", "--no-prefix",
-        "--no-color", "--no-ext-diff", "--no-textconv", *revisions,
+        root,
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "-U0",
+        "-M",
+        "--no-prefix",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        *revisions,
     )
     parsed, touched = {}, {}
     for side, path, first, last in _changed_ranges(patch):
@@ -1538,7 +1670,8 @@ def diff_report(root, base):
             if site and site.start <= last and first <= site.end:
                 for decision in tag.decisions:
                     touched.setdefault(decision, set()).add(
-                        (path, site.start, site.end, side))
+                        (path, site.start, site.end, side)
+                    )
     lines = ["## Scientific decisions touched", ""]
     if not touched:
         lines.append("No tagged decision site overlaps this diff.")
@@ -1550,15 +1683,22 @@ def diff_report(root, base):
         # no HEAD-side hit: a deleted site, not an edited one's old position.
         at_head = {path for path, *_, side in sites if side}
         amended = before.get(decision) != after.get(decision)
-        entries.append((amended, decision, [
-            f"  - `{path}:{start}-{end}`" + ("" if side else " (base)")
-            for path, start, end, side in sorted(sites)
-            if side or path not in at_head
-        ]))
+        entries.append(
+            (
+                amended,
+                decision,
+                [
+                    f"  - `{path}:{start}-{end}`" + ("" if side else " (base)")
+                    for path, start, end, side in sorted(sites)
+                    if side or path not in at_head
+                ],
+            )
+        )
     # Unchanged records first: those are the ones asking for a look.
     for amended, decision, site_lines in sorted(entries):
         verdict = (
-            "record amended" if amended
+            "record amended"
+            if amended
             else "record unchanged; check the rationale still holds"
         )
         lines += [f"- `{decision}` — {verdict}", *site_lines]
@@ -1569,8 +1709,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("location", nargs="?", help="path[:line] to inspect")
     parser.add_argument("--decision", help="list all sites for one decision")
-    parser.add_argument("--diff", metavar="BASE",
-                        help="report decisions touched by BASE...HEAD")
+    parser.add_argument(
+        "--diff", metavar="BASE", help="report decisions touched by BASE...HEAD"
+    )
     parser.add_argument("--root", default=Path(__file__).resolve().parents[2])
     args = parser.parse_args(argv)
     root = Path(args.root)

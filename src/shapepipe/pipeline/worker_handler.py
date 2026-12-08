@@ -10,7 +10,7 @@ import platform
 from os import getpid
 from threading import active_count
 
-from modopt.interface.errors import catch_error, warn
+from modopt.interface.errors import catch_error
 from modopt.interface.log import close_log, set_up_log
 
 from shapepipe.pipeline.timeout import with_timeout
@@ -139,18 +139,15 @@ class WorkerHandler(object):
         process_size = len(str(self.worker_dict["process"]))
 
         if self._verbose:
-
             job_name = self.worker_dict["job_name"]
             pid = self.worker_dict["pid"]
 
             print(f" - {job_name} PID: {pid} ", end="")
 
-            if process_size < self._config.getint(
-                "WORKER", "PROCESS_PRINT_LIMIT"
-            ):
+            if process_size < self._config.getint("WORKER", "PROCESS_PRINT_LIMIT"):
                 print(
-                    f'processing {self.worker_dict["file_number_string"]} '
-                    + f'{self.worker_dict["process"]}'
+                    f"processing {self.worker_dict['file_number_string']} "
+                    + f"{self.worker_dict['process']}"
                 )
             else:
                 print()
@@ -158,14 +155,14 @@ class WorkerHandler(object):
         self.w_log = set_up_log(self._w_log_name, verbose=False)
         self.worker_dict["log"] = self.w_log.name
         self.w_log.info("Worker process running with:")
-        self.w_log.info(f' - Job Name: {self.worker_dict["job_name"]}')
-        self.w_log.info(f' - PID: {self.worker_dict["pid"]}')
-        self.w_log.info(f' - Threads: {self.worker_dict["threads"]}')
-        self.w_log.info(f' - Node: {self.worker_dict["node"]}')
-        self.w_log.info(f' - System: {self.worker_dict["system"]}')
-        self.w_log.info(f' - Machine: {self.worker_dict["machine"]}')
-        self.w_log.info(f' - Timeout Limit: {self.worker_dict["timeout"]}')
-        self.w_log.info(f' - Process: {self.worker_dict["process"]}')
+        self.w_log.info(f" - Job Name: {self.worker_dict['job_name']}")
+        self.w_log.info(f" - PID: {self.worker_dict['pid']}")
+        self.w_log.info(f" - Threads: {self.worker_dict['threads']}")
+        self.w_log.info(f" - Node: {self.worker_dict['node']}")
+        self.w_log.info(f" - System: {self.worker_dict['system']}")
+        self.w_log.info(f" - Machine: {self.worker_dict['machine']}")
+        self.w_log.info(f" - Timeout Limit: {self.worker_dict['timeout']}")
+        self.w_log.info(f" - Process: {self.worker_dict['process']}")
 
     def _run_worker(self):
         """Run Worker.
@@ -203,7 +200,7 @@ class WorkerHandler(object):
             For non-existent module runner
 
         """
-        self.w_log.info(f' - Running module: {self.worker_dict["module"]}')
+        self.w_log.info(f" - Running module: {self.worker_dict['module']}")
 
         file_number_string = self.worker_dict["file_number_string"]
         input_file_list = self.worker_dict["process"]
@@ -223,12 +220,8 @@ class WorkerHandler(object):
         This method logs the stdout and stderr output of the job.
 
         """
-        self.w_log.info(
-            f"Process produced the following output: {self._stdout}"
-        )
+        self.w_log.info(f"Process produced the following output: {self._stdout}")
 
         if self._stderr:
-            self.w_log.info(
-                f"Process produced the following error(s): {self._stderr}"
-            )
+            self.w_log.info(f"Process produced the following error(s): {self._stderr}")
             self.worker_dict["stderr"] = True

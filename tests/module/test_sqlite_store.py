@@ -64,9 +64,7 @@ def test_read_sqlitedict_matches_sqlitedict_on_wcs_store(wcs_store):
     assert isinstance(got, dict)
     assert next(iter(got)) == "TILE_ID"
     _assert_same_items(list(got.items()), expected)
-    assert got["2104590"][1]["WCS"].wcs.compare(
-        dict(expected)["2104590"][1]["WCS"].wcs
-    )
+    assert got["2104590"][1]["WCS"].wcs.compare(dict(expected)["2104590"][1]["WCS"].wcs)
 
 
 def test_immutable_mapping_matches_sqlitedict(object_store):

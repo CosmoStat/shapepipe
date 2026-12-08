@@ -59,8 +59,11 @@ def main() -> None:
     p.add_argument("--exp-dir", required=True, type=Path)
     p.add_argument("--exp", required=True)
     p.add_argument("--tombstone", required=True, type=Path)
-    p.add_argument("--consumers", default="",
-                   help="comma-separated tile ids this exposure was cleaned against")
+    p.add_argument(
+        "--consumers",
+        default="",
+        help="comma-separated tile ids this exposure was cleaned against",
+    )
     args = p.parse_args()
 
     consumers = [t for t in args.consumers.split(",") if t]
@@ -84,14 +87,20 @@ def main() -> None:
     # Tombstone first, complete — then delete (see the module docstring).
     args.tombstone.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.tombstone.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({
-        "exp": args.exp,
-        "cleaned_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "consumers": consumers,
-        "removed": [str(t) for t in targets],
-        "manifests": manifests,
-    }, indent=2) + "\n")
-    tmp.replace(args.tombstone)   # atomic: no half-written tombstone, ever
+    tmp.write_text(
+        json.dumps(
+            {
+                "exp": args.exp,
+                "cleaned_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "consumers": consumers,
+                "removed": [str(t) for t in targets],
+                "manifests": manifests,
+            },
+            indent=2,
+        )
+        + "\n"
+    )
+    tmp.replace(args.tombstone)  # atomic: no half-written tombstone, ever
 
     removed = []
     for target in targets:
@@ -101,8 +110,10 @@ def main() -> None:
         else:
             shutil.rmtree(target)
         removed.append(str(target))
-    print(f"[clean_exposure] {args.exp}: removed {len(removed)} tree(s) after "
-          f"{len(consumers)} consuming tile(s)")
+    print(
+        f"[clean_exposure] {args.exp}: removed {len(removed)} tree(s) after "
+        f"{len(consumers)} consuming tile(s)"
+    )
 
 
 if __name__ == "__main__":

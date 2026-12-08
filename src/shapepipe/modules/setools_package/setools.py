@@ -7,13 +7,11 @@ catalogues.
 
 """
 
-import operator
-import os
 import re
-import string
 
 import matplotlib
-matplotlib.use('Agg')
+
+matplotlib.use("Agg")
 
 import matplotlib.pylab as plt
 import numpy as np
@@ -63,7 +61,7 @@ class SETools(object):
             cat_file.open()
             try:
                 self._data = cat_file.get_data()
-            except:
+            except Exception:
                 raise IOError(f"Could not load catalogue data from {cat}")
             cat_file.close()
 
@@ -237,9 +235,7 @@ class SETools(object):
                     try:
                         rand_split_name = re.split(":", sec)[1]
                     except Exception:
-                        rand_split_name = (
-                            f"rand_split_{len(self._rand_split) + 1}"
-                        )
+                        rand_split_name = f"rand_split_{len(self._rand_split) + 1}"
                     self._rand_split[rand_split_name] = []
                 else:
                     raise ValueError(
@@ -575,8 +571,7 @@ class SETools(object):
                     self.plot[key][ss[0]][ss[1]] = s[1]
                 else:
                     raise ValueError(
-                        "Plot keyword not in correct format (key or key_i)"
-                        + f": {idx}"
+                        "Plot keyword not in correct format (key or key_i)" + f": {idx}"
                     )
 
     def _make_new_cat(self):
@@ -598,7 +593,7 @@ class SETools(object):
         for key in self._new_cat.keys():
             self.new_cat[key] = {}
             for idx in self._new_cat[key]:
-                s = re.split("=", j)
+                s = re.split("=", idx)
                 if len(s) == 2:
                     if s[0] == "OUTPUT_FORMAT":
                         self.new_cat[key][s[0]] = s[1]
@@ -646,9 +641,7 @@ class SETools(object):
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
                 if len(s) != 2:
-                    raise ValueError(
-                        f"Not a valid format : {self._rand_split[key][0]}"
-                    )
+                    raise ValueError(f"Not a valid format : {self._rand_split[key][0]}")
                 if s[0] == "RATIO":
                     try:
                         ratio = float(s[1])
@@ -667,9 +660,7 @@ class SETools(object):
             cat_size = len(np.where(mask)[0])
             n_keep = int(np.ceil(cat_size * ratio))
             # See the split-seeded-by-file-number contract above.
-            seed = int(
-                re.sub(r"\D", "", self._file_number_string) or 0
-            ) % (2 ** 32)
+            seed = int(re.sub(r"\D", "", self._file_number_string) or 0) % (2**32)
             perm = np.random.RandomState(seed).permutation(cat_size)
             mask_ratio = perm[:n_keep]
             mask_left = np.sort(perm[n_keep:])
@@ -773,7 +764,7 @@ class SEPlot(object):
             self._check_key_for_plot(["Y"])
             self._make_hist()
         else:
-            raise ValueError(f'Type : {self._plot["TYPE"]["0"]} not available')
+            raise ValueError(f"Type : {self._plot['TYPE']['0']} not available")
 
     def _check_key_for_plot(self, key_list):
         """Check Key for Plot.
@@ -795,7 +786,7 @@ class SEPlot(object):
             if key not in self._plot.keys():
                 raise ValueError(
                     f"Key '{key}' not provided for plot of type "
-                    + f'\'{self._plot["TYPE"]["0"]}\''
+                    + f"'{self._plot['TYPE']['0']}'"
                 )
 
     def _make_plot(self):
@@ -937,7 +928,7 @@ class SEPlot(object):
                 except Exception:
                     raise ValueError(
                         f"Plot {lim} keyword/value not in correct format "
-                        + f'({lim}=lower,upper): {self._plot[lim]["0"]}'
+                        + f"({lim}=lower,upper): {self._plot[lim]['0']}"
                     )
 
                 set_lim(float(val[0]), float(val[1]))
@@ -1184,9 +1175,7 @@ class SEPlot(object):
                     bins = int(self._plot["BIN"][key])
                 except Exception:
                     if len(self._plot["BIN"]) == 1:
-                        bins = int(
-                            self._plot["BIN"][self._plot["BIN"].keys()[0]]
-                        )
+                        bins = int(self._plot["BIN"][self._plot["BIN"].keys()[0]])
             else:
                 bins = 50
             if "ALPHA" in self._plot.keys():

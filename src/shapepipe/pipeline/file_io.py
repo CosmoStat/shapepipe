@@ -9,8 +9,8 @@ This file contains methods for file I/O handling.
 import os
 
 import numpy as np
-from astropy.io import fits
 from astropy import units
+from astropy.io import fits
 from astropy.table import Table
 
 
@@ -274,8 +274,7 @@ class BaseCatalogue(object):
 
         def __str__(self):
             return (
-                f"File IO *** ERROR ***: catalogue: {self._filepath} "
-                + "is not open"
+                f"File IO *** ERROR ***: catalogue: {self._filepath} " + "is not open"
             )
 
     class DataNotFound(Exception):
@@ -519,7 +518,6 @@ class FITSCatalogue(BaseCatalogue):
 
         """
         if self._file_exists(self.fullpath):
-
             # Open catalogue file
             self._cat_data = fits.open(
                 self.fullpath,
@@ -1193,7 +1191,9 @@ class FITSCatalogue(BaseCatalogue):
         if header is None:
             raise ValueError(f"Empty header in the hdu : {hdu_no}")
 
-        return interpreter(string=request, catalogue=header).result
+        from shapepipe.pipeline.str_handler import StrInterpreter
+
+        return StrInterpreter(string=request, catalogue=header).result
 
     def add_header_card(self, key, value=None, comment=None, hdu_no=None):
         """Add Header Card.
@@ -1309,13 +1309,9 @@ class FITSCatalogue(BaseCatalogue):
             if hdu_no is None:
                 hdu_no = self.hdu_no
             hdr_col_types = [
-                tt
-                for tt in self._cat_data[hdu_no].header.keys()
-                if "TTYPE" in tt
+                tt for tt in self._cat_data[hdu_no].header.keys() if "TTYPE" in tt
             ]
-            return [
-                self._cat_data[hdu_no].header.comments[c] for c in hdr_col_types
-            ]
+            return [self._cat_data[hdu_no].header.comments[c] for c in hdr_col_types]
             return [self._cat_data[hdu_no].header.comments[c] for c in hdr_col_types]
         else:
             raise BaseCatalogue.catalogueNotOpen(self.fullpath)
@@ -1428,7 +1424,7 @@ class FITSCatalogue(BaseCatalogue):
             )
 
         for col_data in columns.values():
-            if type(col_data) != np.ndarray:
+            if type(col_data) is not np.ndarray:
                 raise TypeError("col_data must be a numpy.ndarray")
 
         if not columns:
@@ -1949,9 +1945,7 @@ def get_unit_from_fits_header(header, key):
     # Extract coordinate unit string from header
     tcunit_idx = f"TCUNI{idx}"
     if tcunit_idx not in header:
-        raise IndexError(
-            f"No coordinate unit found for column '{key}'" " in FITS header"
-        )
+        raise IndexError(f"No coordinate unit found for column '{key}' in FITS header")
     unit_str = header[tcunit_idx]
 
     # Transform to Unit object

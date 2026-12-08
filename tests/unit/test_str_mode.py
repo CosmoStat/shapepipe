@@ -18,8 +18,7 @@ from shapepipe.pipeline.str_handler import StrInterpreter, stellar_locus
 pytestmark = pytest.mark.decision("star_selection_psf.star_selection_box")
 
 SETOOLS = (
-    Path(__file__).resolve().parents[2]
-    / "workflow/config/cfis/star_selection.setools"
+    Path(__file__).resolve().parents[2] / "workflow/config/cfis/star_selection.setools"
 )
 LOCUS = 2.85  # px, stellar FWHM
 LOCUS_SIGMA = 0.07  # px, median locus width on 2114045p
@@ -32,14 +31,10 @@ def mode(values):
 
 
 def width(values):
-    return StrInterpreter._locus_width(
-        None, np.asarray(values, dtype=np.float32)
-    )
+    return StrInterpreter._locus_width(None, np.asarray(values, dtype=np.float32))
 
 
-def preselection(
-    seed, sigma=LOCUS_SIGMA, n_stars=70, n_galaxies=120, gap=0.4
-):
+def preselection(seed, sigma=LOCUS_SIGMA, n_stars=70, n_galaxies=120, gap=0.4):
     """A stellar Gaussian, a broad galaxy tail ``gap`` above it, artefacts."""
     rng = np.random.default_rng(seed)
     stars = rng.normal(LOCUS, sigma, n_stars)
@@ -65,7 +60,9 @@ def selected(values, preselect):
     keep = np.ones(len(values), dtype=bool)
     for line in star_box():
         keep &= StrInterpreter(
-            line, catalogue, make_compare=True,
+            line,
+            catalogue,
+            make_compare=True,
             mask_dict={"preselect": preselect},
         ).result
     return keep

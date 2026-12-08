@@ -7,7 +7,6 @@ This module computes the PSFs from a PSFEx model at several galaxy positions.
 """
 
 import os
-import re
 
 import numpy as np
 import scipy.linalg as alg
@@ -169,8 +168,7 @@ def local_wcs_list(wcs, positions):
     if not isinstance(wcs, galsim.BaseWCS):
         wcs = galsim.AstropyWCS(wcs=wcs)
     return [
-        wcs.local(image_pos=galsim.PositionD(float(x), float(y)))
-        for x, y in positions
+        wcs.local(image_pos=galsim.PositionD(float(x), float(y))) for x, y in positions
     ]
 
 
@@ -397,9 +395,7 @@ class PSFExInterpolator(object):
 
         # Path to PSFEx output file
         self._dotpsf_path = dotpsf_path
-        if not isinstance(dotpsf_path, type(None)) and not os.path.isfile(
-            dotpsf_path
-        ):
+        if not isinstance(dotpsf_path, type(None)) and not os.path.isfile(dotpsf_path):
             raise ValueError(f"Cound not find file {dotpsf_path}.")
 
         # Path to catalogue containing galaxy positions
@@ -461,16 +457,11 @@ class PSFExInterpolator(object):
             self._w_log.info(
                 f"Bad chi2 for the psf model in the file {self._dotpsf_path}."
             )
-        elif (
-            isinstance(self.interp_PSFs, str)
-            and self.interp_PSFs == FILE_NOT_FOUND
-        ):
+        elif isinstance(self.interp_PSFs, str) and self.interp_PSFs == FILE_NOT_FOUND:
             self._w_log.info(f"Psf model file {self._dotpsf_path} not found.")
         else:
             if self._compute_shape:
-                self._get_psfshapes(
-                    local_wcs_list(self._galcat_wcs(), self.gal_pos)
-                )
+                self._get_psfshapes(local_wcs_list(self._galcat_wcs(), self.gal_pos))
 
             self._write_output()
 
@@ -593,9 +584,7 @@ class PSFExInterpolator(object):
             PSF_model.header["POLZERO2"],
             PSF_model.header["POLSCAL2"],
         )
-        xs, ys = (pos[:, 0] - x_interp) / x_scale, (
-            pos[:, 1] - y_interp
-        ) / y_scale
+        xs, ys = (pos[:, 0] - x_interp) / x_scale, (pos[:, 1] - y_interp) / y_scale
 
         # compute polynomial coefficients
         coeffs = np.array([[x**idx for idx in range(deg + 1)] for x in xs])
@@ -603,10 +592,7 @@ class PSFExInterpolator(object):
             [
                 np.concatenate(
                     [
-                        [
-                            (x**idx_j) * (y**idx_i)
-                            for idx_j in range(deg - idx_i + 1)
-                        ]
+                        [(x**idx_j) * (y**idx_i) for idx_j in range(deg - idx_i + 1)]
                         for idx_i in range(1, deg + 1)
                     ]
                 )
@@ -619,10 +605,7 @@ class PSFExInterpolator(object):
         PSFs = np.array(
             [
                 np.sum(
-                    [
-                        coeff * atom
-                        for coeff, atom in zip(coeffs_posi, PSF_basis)
-                    ],
+                    [coeff * atom for coeff, atom in zip(coeffs_posi, PSF_basis)],
                     axis=0,
                 )
                 for coeffs_posi in coeffs
@@ -767,10 +750,7 @@ class PSFExInterpolator(object):
             self._w_log.info(
                 f"Bad chi2 for the psf model in the file {self._dotpsf_path}."
             )
-        elif (
-            isinstance(self.interp_PSFs, str)
-            and self.interp_PSFs == FILE_NOT_FOUND
-        ):
+        elif isinstance(self.interp_PSFs, str) and self.interp_PSFs == FILE_NOT_FOUND:
             self._w_log.info(f"Psf model file {self._dotpsf_path} not found.")
         else:
             star_cat = file_io.FITSCatalogue(
@@ -840,9 +820,7 @@ class PSFExInterpolator(object):
             ]
         else:
             star_moms = [
-                hsm.FindAdaptiveMom(
-                    Image(star), badpix=Image(mask), strict=False
-                )
+                hsm.FindAdaptiveMom(Image(star), badpix=Image(mask), strict=False)
                 for star, mask in zip(star_vign, masks)
             ]
             wcs_list = [None] * len(star_vign)
@@ -850,9 +828,7 @@ class PSFExInterpolator(object):
         self.star_shapes = np.array(
             [
                 _hsm_row(np.where(mask == 1, 0.0, star), moms, wcs)
-                for star, mask, moms, wcs in zip(
-                    star_vign, masks, star_moms, wcs_list
-                )
+                for star, mask, moms, wcs in zip(star_vign, masks, star_moms, wcs_list)
             ]
         )
 
@@ -870,9 +846,7 @@ class PSFExInterpolator(object):
 
         """
         with fits.open(self._galcat_path, memmap=False) as hdu_list:
-            header = fits.Header.fromstring(
-                "\n".join(hdu_list[1].data[0][0]), sep="\n"
-            )
+            header = fits.Header.fromstring("\n".join(hdu_list[1].data[0][0]), sep="\n")
         return galsim.AstropyWCS(header=header)
 
     def _get_psfexcatdict(self, psfex_cat_path):
@@ -895,15 +869,9 @@ class PSFExInterpolator(object):
         psfex_cat.open()
 
         psfex_cat_dict = {}
-        psfex_cat_dict["SOURCE_NUMBER"] = np.copy(
-            psfex_cat.get_data()["SOURCE_NUMBER"]
-        )
-        psfex_cat_dict["DELTAX_IMAGE"] = np.copy(
-            psfex_cat.get_data()["DELTAX_IMAGE"]
-        )
-        psfex_cat_dict["DELTAY_IMAGE"] = np.copy(
-            psfex_cat.get_data()["DELTAY_IMAGE"]
-        )
+        psfex_cat_dict["SOURCE_NUMBER"] = np.copy(psfex_cat.get_data()["SOURCE_NUMBER"])
+        psfex_cat_dict["DELTAX_IMAGE"] = np.copy(psfex_cat.get_data()["DELTAX_IMAGE"])
+        psfex_cat_dict["DELTAY_IMAGE"] = np.copy(psfex_cat.get_data()["DELTAY_IMAGE"])
         psfex_cat_dict["CHI2_PSF"] = np.copy(psfex_cat.get_data()["CHI2_PSF"])
 
         return psfex_cat_dict
@@ -1025,13 +993,10 @@ class PSFExInterpolator(object):
                 + " PSF interpolation to multi-epoch data; run previous module"
                 + " (SExtractor) in multi-epoch mode"
             )
-        n_epoch = np.copy(cat.get_data()[key_ne])
 
         list_ext_name = cat.get_ext_name()
         hdu_ind = [
-            idx
-            for idx in range(len(list_ext_name))
-            if "EPOCH" in list_ext_name[idx]
+            idx for idx in range(len(list_ext_name)) if "EPOCH" in list_ext_name[idx]
         ]
 
         final_list = []
@@ -1062,7 +1027,7 @@ class PSFExInterpolator(object):
                 continue
 
             exp_name = exp_names[0]
-            #exp_name = cat.get_data(hdu_index)["EXP_NAME"][0]
+            # exp_name = cat.get_data(hdu_index)["EXP_NAME"][0]
             ccd_list = list(set(cat.get_data(hdu_index)["CCD_N"]))
             array_psf = None
             array_id = None
@@ -1185,9 +1150,7 @@ class PSFExInterpolator(object):
                     f"Exposure {exp_name}: {n_psf} PSFs from"
                     + f" {n_ccd_valid}/{n_ccd_total} CCDs"
                 )
-                final_list.append(
-                    [array_id, array_psf, array_shape, array_exp_name]
-                )
+                final_list.append([array_id, array_psf, array_shape, array_exp_name])
             else:
                 self._w_log.info(
                     f"All CCDs skipped for exposure {exp_name} "
@@ -1206,9 +1169,9 @@ class PSFExInterpolator(object):
                 where_res = np.where(final_list[j][0] == id_tmp)[0]
                 if len(where_res) != 0:
                     output_dict[id_tmp][final_list[j][3][where_res[0]]] = {}
-                    output_dict[id_tmp][final_list[j][3][where_res[0]]][
-                        "VIGNET"
-                    ] = final_list[j][1][where_res[0]]
+                    output_dict[id_tmp][final_list[j][3][where_res[0]]]["VIGNET"] = (
+                        final_list[j][1][where_res[0]]
+                    )
                     if self._compute_shape:
                         output_dict[id_tmp][final_list[j][3][where_res[0]]][
                             "SHAPES"
@@ -1233,9 +1196,7 @@ class PSFExInterpolator(object):
             Dictionnary of outputs to save
 
         """
-        output_file = SqliteDict(
-            self._output_path + self._img_number + ".sqlite"
-        )
+        output_file = SqliteDict(self._output_path + self._img_number + ".sqlite")
         for idx in output_dict.keys():
             output_file[str(idx)] = output_dict[idx]
         output_file.commit()

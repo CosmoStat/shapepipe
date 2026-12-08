@@ -25,6 +25,7 @@ ShapePipe sif -- seaborn is not installed there::
             --history <proto>/history.json \\
             --output <proto>/trends.png
 """
+
 from __future__ import annotations
 
 import argparse
@@ -32,9 +33,9 @@ import json
 from pathlib import Path
 
 import matplotlib
+
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.lines import Line2D
 
 # Board palette (mirrored from the status-page CSS). One hue per series within a
 # panel; families reuse the palette across panels.
@@ -51,29 +52,50 @@ RULE = "#C5B89E"
 # row simply do not appear (page rule), which is how the m-bias panel renders
 # empty and the star panels collapse to their jackknifed build.
 FAMILIES = [
-    ("m-bias (in-memory tripwire)", "value",
-     [("m", "mbias_m", CINNABAR)]),
-    ("Breakdown $m_1$ by S/N band", "IVW mean $m_1$",
-     [("high", "breakdown_m1_high", TEAL),
-      ("moderate", "breakdown_m1_moderate", COBALT),
-      ("low", "breakdown_m1_low", CINNABAR)]),
-    ("Breakdown $m_2$ by S/N band", "IVW mean $m_2$",
-     [("high", "breakdown_m2_high", TEAL),
-      ("moderate", "breakdown_m2_moderate", COBALT),
-      ("low", "breakdown_m2_low", CINNABAR)]),
-    (r"Star $\langle R_1\rangle$ by arm", r"$\langle R_1\rangle$",
-     [("wcs", "star_R1_mean_wcs", CINNABAR),
-      ("hsm", "star_R1_mean_hsm", OCHRE),
-      ("gauss_wcs", "star_R1_mean_gauss_wcs", TEAL),
-      ("gauss_hsm", "star_R1_mean_gauss_hsm", COBALT)]),
-    (r"Star $\langle R_2\rangle$ by arm", r"$\langle R_2\rangle$",
-     [("wcs", "star_R2_mean_wcs", CINNABAR),
-      ("hsm", "star_R2_mean_hsm", OCHRE),
-      ("gauss_wcs", "star_R2_mean_gauss_wcs", TEAL),
-      ("gauss_hsm", "star_R2_mean_gauss_hsm", COBALT)]),
-    ("imsims reference $m_1$, $m_2$", "reference $m$",
-     [("$m_1$", "imsims_ref_m1", CINNABAR),
-      ("$m_2$", "imsims_ref_m2", COBALT)]),
+    ("m-bias (in-memory tripwire)", "value", [("m", "mbias_m", CINNABAR)]),
+    (
+        "Breakdown $m_1$ by S/N band",
+        "IVW mean $m_1$",
+        [
+            ("high", "breakdown_m1_high", TEAL),
+            ("moderate", "breakdown_m1_moderate", COBALT),
+            ("low", "breakdown_m1_low", CINNABAR),
+        ],
+    ),
+    (
+        "Breakdown $m_2$ by S/N band",
+        "IVW mean $m_2$",
+        [
+            ("high", "breakdown_m2_high", TEAL),
+            ("moderate", "breakdown_m2_moderate", COBALT),
+            ("low", "breakdown_m2_low", CINNABAR),
+        ],
+    ),
+    (
+        r"Star $\langle R_1\rangle$ by arm",
+        r"$\langle R_1\rangle$",
+        [
+            ("wcs", "star_R1_mean_wcs", CINNABAR),
+            ("hsm", "star_R1_mean_hsm", OCHRE),
+            ("gauss_wcs", "star_R1_mean_gauss_wcs", TEAL),
+            ("gauss_hsm", "star_R1_mean_gauss_hsm", COBALT),
+        ],
+    ),
+    (
+        r"Star $\langle R_2\rangle$ by arm",
+        r"$\langle R_2\rangle$",
+        [
+            ("wcs", "star_R2_mean_wcs", CINNABAR),
+            ("hsm", "star_R2_mean_hsm", OCHRE),
+            ("gauss_wcs", "star_R2_mean_gauss_wcs", TEAL),
+            ("gauss_hsm", "star_R2_mean_gauss_hsm", COBALT),
+        ],
+    ),
+    (
+        "imsims reference $m_1$, $m_2$",
+        "reference $m$",
+        [("$m_1$", "imsims_ref_m1", CINNABAR), ("$m_2$", "imsims_ref_m2", COBALT)],
+    ),
 ]
 
 
@@ -99,9 +121,11 @@ def build_x_axis(rows: list[dict]) -> tuple[dict, list[str]]:
         key = (r["date"], r["commit"])
         if key not in seen:
             seen.append(key)
-    order = sorted(seen, key=lambda k: (k[0], BUILD_ORDER.get(k[1], len(BUILD_ORDER)), k[1]))
+    order = sorted(
+        seen, key=lambda k: (k[0], BUILD_ORDER.get(k[1], len(BUILD_ORDER)), k[1])
+    )
     pos = {k: i for i, k in enumerate(order)}
-    labels = [f"{d[5:]}\n{c[:12]}" for d, c in order]   # MM-DD + short commit
+    labels = [f"{d[5:]}\n{c[:12]}" for d, c in order]  # MM-DD + short commit
     return pos, labels
 
 
@@ -110,21 +134,35 @@ def render_only(rows: list[dict]) -> list[dict]:
     return [r for r in rows if r["err"] is not None]
 
 
-def draw_panel(ax, title: str, ylabel: str, series, by_metric, xpos,
-               n_x: int, is_preview: bool) -> int:
+def draw_panel(
+    ax, title: str, ylabel: str, series, by_metric, xpos, n_x: int, is_preview: bool
+) -> int:
     """Draw one metric family. Returns the number of points plotted so the
     caller can flag an empty (err-null-only) family."""
     n_pts = 0
     tol = None
     for label, metric, colour in series:
-        rows = sorted(by_metric.get(metric, []), key=lambda r: xpos[(r["date"], r["commit"])])
+        rows = sorted(
+            by_metric.get(metric, []), key=lambda r: xpos[(r["date"], r["commit"])]
+        )
         if not rows:
             continue
         x = [xpos[(r["date"], r["commit"])] for r in rows]
         y = [r["value"] for r in rows]
         e = [r["err"] for r in rows]
-        ax.errorbar(x, y, yerr=e, color=colour, marker="o", ms=6, lw=1.6,
-                    capsize=3, elinewidth=1.3, label=label, zorder=3)
+        ax.errorbar(
+            x,
+            y,
+            yerr=e,
+            color=colour,
+            marker="o",
+            ms=6,
+            lw=1.6,
+            capsize=3,
+            elinewidth=1.3,
+            label=label,
+            zorder=3,
+        )
         n_pts += len(rows)
         tol = tol or next((r["tol"] for r in rows if r["tol"] is not None), None)
 
@@ -132,8 +170,9 @@ def draw_panel(ax, title: str, ylabel: str, series, by_metric, xpos,
     ax.set_ylabel(ylabel, fontsize=10, color=INK)
     ax.axhline(0, color=MUTED, lw=0.8, zorder=0)
     if tol is not None:
-        ax.axhspan(-tol, tol, color=RULE, alpha=0.35, zorder=0,
-                   label=fr"$\pm${tol:g} tol.")
+        ax.axhspan(
+            -tol, tol, color=RULE, alpha=0.35, zorder=0, label=rf"$\pm${tol:g} tol."
+        )
     ax.set_xlim(-0.5, n_x - 0.5)
     ax.margins(y=0.25)
     ax.tick_params(labelsize=8, colors=INK)
@@ -141,18 +180,37 @@ def draw_panel(ax, title: str, ylabel: str, series, by_metric, xpos,
         ax.spines[spine].set_visible(False)
 
     if n_pts == 0:
-        ax.text(0.5, 0.5, "err = null\n(not rendered)", transform=ax.transAxes,
-                ha="center", va="center", color=MUTED, fontsize=10, style="italic")
+        ax.text(
+            0.5,
+            0.5,
+            "err = null\n(not rendered)",
+            transform=ax.transAxes,
+            ha="center",
+            va="center",
+            color=MUTED,
+            fontsize=10,
+            style="italic",
+        )
     else:
         ax.legend(frameon=False, fontsize=7.5, loc="best", ncol=2)
 
     if is_preview and n_pts:
         # Chip: preview panels carry a preliminary flag so a reader never reads
         # them as a vetted board metric.
-        ax.text(0.015, 0.965, "SKiLLS . preliminary", transform=ax.transAxes,
-                ha="left", va="top", fontsize=8, color="#8a6a1f", family="monospace",
-                bbox=dict(boxstyle="round,pad=0.3", fc=(0.77, 0.58, 0.20, 0.16),
-                          ec=OCHRE, lw=0.8))
+        ax.text(
+            0.015,
+            0.965,
+            "SKiLLS . preliminary",
+            transform=ax.transAxes,
+            ha="left",
+            va="top",
+            fontsize=8,
+            color="#8a6a1f",
+            family="monospace",
+            bbox=dict(
+                boxstyle="round,pad=0.3", fc=(0.77, 0.58, 0.20, 0.16), ec=OCHRE, lw=0.8
+            ),
+        )
     return n_pts
 
 
@@ -177,15 +235,15 @@ def main(argv: list[str] | None = None) -> int:
     n = len(FAMILIES)
     ncol = 2
     nrow = (n + ncol - 1) // ncol
-    fig, axes = plt.subplots(nrow, ncol, figsize=(12.5, 3.1 * nrow),
-                             facecolor="white")
+    fig, axes = plt.subplots(nrow, ncol, figsize=(12.5, 3.1 * nrow), facecolor="white")
     axes = axes.ravel()
 
     empty: list[str] = []
     for ax, (title, ylabel, series) in zip(axes, FAMILIES):
         is_preview = series[0][1].startswith("imsims")
-        n_pts = draw_panel(ax, title, ylabel, series, by_metric, xpos,
-                           len(xlabels), is_preview)
+        n_pts = draw_panel(
+            ax, title, ylabel, series, by_metric, xpos, len(xlabels), is_preview
+        )
         if n_pts == 0:
             empty.append(title)
         ax.set_xticks(range(len(xlabels)))
@@ -193,7 +251,7 @@ def main(argv: list[str] | None = None) -> int:
     for ax in axes[n:]:
         ax.set_visible(False)
 
-    suptitle = ("ShapePipe status board -- metric trends across builds")
+    suptitle = "ShapePipe status board -- metric trends across builds"
     fig.suptitle(suptitle, fontsize=15, color=INK, x=0.5, y=0.995, ha="center")
 
     n_render = len(rows)
@@ -206,8 +264,16 @@ def main(argv: list[str] | None = None) -> int:
         f"drop out. The imsims panel ({n_preview} preview points) is flagged "
         f"SKiLLS . preliminary."
     )
-    fig.text(0.5, 0.005, caption, ha="center", va="bottom", fontsize=8.5,
-             color=MUTED, wrap=True)
+    fig.text(
+        0.5,
+        0.005,
+        caption,
+        ha="center",
+        va="bottom",
+        fontsize=8.5,
+        color=MUTED,
+        wrap=True,
+    )
 
     fig.tight_layout(rect=(0, 0.045, 1, 0.975))
     fig.savefig(a.output, dpi=140, facecolor="white", bbox_inches="tight")

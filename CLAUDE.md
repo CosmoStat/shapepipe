@@ -138,12 +138,16 @@ sp_validation's image-simulation workflow calls it.
   `main` / `master` are release branches.
 - **Tests** run with `pytest`. CI runs them *inside the image*, so the suite
   exercises exactly what ships — run them the same way, in the container.
-- **CI** (`.github/workflows/deploy-image.yml`): every PR and push builds the
-  image and runs the test suite + the example pipeline + binary smokes; pushes to
-  any branch additionally publish the images. See `cd.yml` for versioned API-doc
-  builds and deployment.
-- **Style**: PEP 8; numpydoc docstrings on public modules, classes, and methods.
-  Match the surrounding code.
+- **CI** (`.github/workflows/deploy-image.yml`, `.github/workflows/lint.yml`):
+  every PR and push builds the image and runs the test suite + the example
+  pipeline + binary smokes; pushes to any branch additionally publish the
+  images. `lint.yml` gates `develop` on `ruff check .` and
+  `ruff format --check .` (auto-pushing safe fixes + formatting on same-repo
+  PRs). See `cd.yml` for versioned API-doc builds and deployment.
+- **Style**: `ruff` owns linting and formatting (line length 88; policy in
+  `pyproject.toml`, local warn-only hooks in `.pre-commit-config.yaml`).
+  `src/shapepipe/` enforces numpydoc docstrings (`D`) alongside
+  `E/W/F/I/PLW0133`.
 
 ## Project knowledge
 

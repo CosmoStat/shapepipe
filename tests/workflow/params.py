@@ -21,9 +21,11 @@ def params_pin(dag):
     def normalize(value):
         if value is None:
             return None
-        return (value.replace(run_hash, "<RUN_DIR_SHA1>")
-                .replace(str(campaign.root), "<CAMPAIGN_ROOT>")
-                .replace(str(REPO), "<REPO>"))
+        return (
+            value.replace(run_hash, "<RUN_DIR_SHA1>")
+            .replace(str(campaign.root), "<CAMPAIGN_ROOT>")
+            .replace(str(REPO), "<REPO>")
+        )
 
     def digest(value):
         text = json.dumps(value, sort_keys=True, separators=(",", ":"))
@@ -41,11 +43,14 @@ def params_pin(dag):
         assert jobs or (not rule.shellcmd and not rule.params), rule.name
         rules[rule.name] = {
             "shell_template": normalize(rule.shellcmd),
-            "jobs": [{
-                "wildcards": dict(sorted(job.wildcards_dict.items())),
-                "pre": normalize(getattr(job.params, "pre", None)),
-                "shell": normalize(job.shellcmd),
-            } for job in jobs],
+            "jobs": [
+                {
+                    "wildcards": dict(sorted(job.wildcards_dict.items())),
+                    "pre": normalize(getattr(job.params, "pre", None)),
+                    "shell": normalize(job.shellcmd),
+                }
+                for job in jobs
+            ],
         }
     payload = {"unit_pre": unit_pre, "rules": rules}
     (campaign.root / "params_rendered.json").write_text(

@@ -155,13 +155,18 @@ def survivor_paths(tile_dir: Path, tile: str) -> dict:
     """
     idra, iddec = tile.split(".")
     return {
-        "clean_exposure eligibility (clean_targets / rule clean_exposure input)":
-            tile_dir / "manifests" / "tile_vignets.json",
-        "prepare_all_tiles target (rule prepare_all_tiles input)":
-            tile_dir / "manifests" / "tile_find_exposures.json",
-        "index build input (build_index.exp_list_path)":
-            tile_dir / "output" / "run_sp_tile_Fe" / "find_exposures_runner"
-            / "output" / f"exp_numbers-{idra}-{iddec}.txt",
+        "clean_exposure eligibility (clean_targets / rule clean_exposure input)": tile_dir
+        / "manifests"
+        / "tile_vignets.json",
+        "prepare_all_tiles target (rule prepare_all_tiles input)": tile_dir
+        / "manifests"
+        / "tile_find_exposures.json",
+        "index build input (build_index.exp_list_path)": tile_dir
+        / "output"
+        / "run_sp_tile_Fe"
+        / "find_exposures_runner"
+        / "output"
+        / f"exp_numbers-{idra}-{iddec}.txt",
     }
 
 
@@ -175,12 +180,16 @@ def require_survivors(survivors: dict, tile: str) -> None:
     """
     missing = {k: p for k, p in survivors.items() if not p.exists()}
     if missing:
-        lines = [f"[clean_tile] {tile}: refusing to reclaim — "
-                 f"{len(missing)} survivor(s) not on disk:"]
+        lines = [
+            f"[clean_tile] {tile}: refusing to reclaim — "
+            f"{len(missing)} survivor(s) not on disk:"
+        ]
         lines += [f"    {p}\n        owned by: {k}" for k, p in missing.items()]
-        lines.append("  Nothing was deleted. Either this tile's store is not in "
-                     "the state a finished tile should be in, or one of these "
-                     "paths has moved and clean_tile.py has not followed it.")
+        lines.append(
+            "  Nothing was deleted. Either this tile's store is not in "
+            "the state a finished tile should be in, or one of these "
+            "paths has moved and clean_tile.py has not followed it."
+        )
         raise SystemExit("\n".join(lines))
 
 
@@ -198,9 +207,8 @@ def previous_record(tombstone: Path) -> tuple:
     try:
         old = json.loads(tombstone.read_text())
     except (OSError, json.JSONDecodeError):
-        return {}, {}          # unreadable: start over rather than refuse
-    return (dict(old.get("manifests") or {}),
-            dict(old.get("benchmarks") or {}))
+        return {}, {}  # unreadable: start over rather than refuse
+    return (dict(old.get("manifests") or {}), dict(old.get("benchmarks") or {}))
 
 
 def absorb_manifests(mdir: Path) -> dict:
@@ -229,8 +237,7 @@ def absorb_benchmarks(mdir: Path) -> dict:
     if mdir.is_dir():
         for f in sorted(mdir.glob("*.benchmark.tsv")):
             try:
-                rows = list(csv.DictReader(f.read_text().splitlines(),
-                                           delimiter="\t"))
+                rows = list(csv.DictReader(f.read_text().splitlines(), delimiter="\t"))
             except OSError as exc:
                 out[f.name] = {"unreadable": str(exc)}
                 continue
@@ -275,7 +282,7 @@ def prune(root: Path, keep: set, removed: list, *, dry_run=False) -> int:
         elif entry.is_symlink():
             entry.unlink()
         elif entry.is_dir():
-            shutil.rmtree(entry)          # unlinks nested symlinks, never follows
+            shutil.rmtree(entry)  # unlinks nested symlinks, never follows
         else:
             entry.unlink()
         removed.append(str(entry))
@@ -298,19 +305,28 @@ def reclaim(tile_dir: Path, tile: str, tombstone: Path, final_cat: Path) -> None
     # Tombstone first, complete — then delete (see the module docstring).
     tombstone.parent.mkdir(parents=True, exist_ok=True)
     tmp = tombstone.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps({
-        "tile": tile,
-        "cleaned_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "kept": sorted(str(p) for p in survivors.values()),
-        "manifests": manifests,
-        "benchmarks": benchmarks,
-    }, indent=2, sort_keys=True) + "\n")
-    tmp.replace(tombstone)   # atomic: no half-written tombstone, ever
+    tmp.write_text(
+        json.dumps(
+            {
+                "tile": tile,
+                "cleaned_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "kept": sorted(str(p) for p in survivors.values()),
+                "manifests": manifests,
+                "benchmarks": benchmarks,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+        + "\n"
+    )
+    tmp.replace(tombstone)  # atomic: no half-written tombstone, ever
 
     removed: list = []
     prune(tile_dir, set(survivors.values()) | {tombstone}, removed)
-    print(f"[clean_tile] {tile}: removed {len(removed)} path(s); kept "
-          f"{len(survivors)} survivor(s) + the tombstone")
+    print(
+        f"[clean_tile] {tile}: removed {len(removed)} path(s); kept "
+        f"{len(survivors)} survivor(s) + the tombstone"
+    )
 
 
 def main() -> None:

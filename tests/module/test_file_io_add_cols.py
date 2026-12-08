@@ -98,12 +98,10 @@ def test_add_cols_matches_successive_add_col(tmp_path, sex_catalogue):
             assert h_new.columns.formats == h_ref.columns.formats
             assert h_new.columns.dims == h_ref.columns.dims
             for name in h_ref.columns.names:
-                npt.assert_array_equal(
-                    h_new.data[name], h_ref.data[name], err_msg=name
-                )
+                npt.assert_array_equal(h_new.data[name], h_ref.data[name], err_msg=name)
 
         table = new[2 if sex_catalogue else 1]
-        assert table.columns.names[-len(columns):] == list(columns)
+        assert table.columns.names[-len(columns) :] == list(columns)
         assert table.data["PSF_SLOTS"].shape == (N_OBJ, 12)
         npt.assert_array_equal(table.data["FLAGS_I16"], columns["FLAGS_I16"])
 
@@ -182,7 +180,10 @@ def test_add_cols_new_cat_ext_name_hdu_no(tmp_path):
     assert outputs["batched"] == outputs["one_by_one"]
     with fits.open(tmp_path / "batched.fits") as hdul:
         assert [h.name for h in hdul] == [
-            "PRIMARY", "LDAC_IMHEAD", "OBJECTS_PLUS", "EPOCH_0",
+            "PRIMARY",
+            "LDAC_IMHEAD",
+            "OBJECTS_PLUS",
+            "EPOCH_0",
         ]
         assert hdul[2].columns.names == ["NUMBER", "X", *columns]
         npt.assert_array_equal(hdul[3].data["CCD_N"], [3])

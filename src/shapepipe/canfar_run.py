@@ -1,10 +1,13 @@
-# canfar_run.py
+"""CANFAR RUN.
 
-# Scripts of high-level functions that call canfar classes. The python
-# executables are created by pyproject.toml.
+High-level entry points calling CANFAR monitoring classes.
+
+"""
 
 import sys
-from shapepipe.canfar import canfar_monitor, canfar_log_monitor
+
+from shapepipe.canfar import canfar_log_monitor, canfar_monitor
+
 
 def run_log(args=None):
     """Run Log.

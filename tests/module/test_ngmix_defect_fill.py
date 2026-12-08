@@ -28,8 +28,8 @@ from astropy.wcs import WCS
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from sqlitedict import SqliteDict
-from shapepipe.modules.ngmix_package import ngmix as ngmix_module
 
+from shapepipe.modules.ngmix_package import ngmix as ngmix_module
 from shapepipe.modules.ngmix_package.defect_interpolation import (
     fourfold,
     interpolable_defects,
@@ -50,8 +50,8 @@ from shapepipe.modules.ngmix_package.ngmix import (
 )
 from shapepipe.modules.sextractor_package.sextractor_script import cut_stamps
 
-
 # --- prepare_ngmix_weights: the filled set is the defect set ---------------
+
 
 @st.composite
 def defect_stamps(draw):
@@ -117,13 +117,16 @@ def test_filled_set_is_the_defect_set(stamp, blend_handling, seed):
     )
 
     gal_out, w_out, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(seed), bkg_rms=bkg_rms,
-        blend_handling=blend_handling, **kwargs,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(seed),
+        bkg_rms=bkg_rms,
+        blend_handling=blend_handling,
+        **kwargs,
     )
 
-    defect = (
-        (weight == 0) | (flag != 0) | ~(np.isfinite(bkg_rms) & (bkg_rms > 0))
-    )
+    defect = (weight == 0) | (flag != 0) | ~(np.isfinite(bkg_rms) & (bkg_rms > 0))
     if defect.all():
         return  # fully masked: no clean pixel left to set the noise level
     filled = gal_out != gal
@@ -154,8 +157,14 @@ def test_uberseg_defect_in_neighbour_region_is_filled():
     flag[1, 1] = 1  # inside the neighbour footprint
     gal[1, 1] = 1.0e6
     gal_out, w_out, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(0), bkg_rms=np.ones((n, n)),
-        blend_handling="uberseg", seg=_uberseg_seg(n), object_number=1,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(0),
+        bkg_rms=np.ones((n, n)),
+        blend_handling="uberseg",
+        seg=_uberseg_seg(n),
+        object_number=1,
     )
     assert w_out[1, 1] == 0.0 and gal_out[1, 1] != gal[1, 1]
     # A neighbour-side pixel that is not a defect: zero weight, raw value.
@@ -195,11 +204,20 @@ def test_committed_blend_handling_fills_defects():
         else {}
     )
     gal_out, w_out, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(0), bkg_rms=np.ones((n, n)),
-        blend_handling=blend_handling, **kwargs,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(0),
+        bkg_rms=np.ones((n, n)),
+        blend_handling=blend_handling,
+        **kwargs,
     )
     ref_out, ref_w, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(0), bkg_rms=np.ones((n, n)),
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(0),
+        bkg_rms=np.ones((n, n)),
     )
     assert np.all(w_out[defect] == 0.0)
     assert np.all(gal_out[defect] != gal[defect]), "defects are left raw"
@@ -239,19 +257,22 @@ def _fake_inputs(epochs):
         gal_vign_cat={"1": gal_obj},
         bkg_vign_cat=None,
         bkg_rms_vign_cat=(
-            {"1": per_epoch(
-                lambda k: epochs[k][2] if len(epochs[k]) == 3
-                else np.ones((N_STAMP, N_STAMP))
-            )}
+            {
+                "1": per_epoch(
+                    lambda k: (
+                        epochs[k][2]
+                        if len(epochs[k]) == 3
+                        else np.ones((N_STAMP, N_STAMP))
+                    )
+                )
+            }
             if with_rms
             else None
         ),
         flag_vign_cat={"1": per_epoch(lambda k: epochs[k][0])},
         weight_vign_cat={"1": per_epoch(lambda k: epochs[k][1])},
         f_wcs_file={
-            k.split("-")[0]: {
-                int(k.split("-")[1]): {"WCS": wcs, "header": header}
-            }
+            k.split("-")[0]: {int(k.split("-")[1]): {"WCS": wcs, "header": header}}
             for k in epochs
         },
     )
@@ -299,8 +320,14 @@ def _epochs():
 def _surviving(epochs, **kwargs):
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(epochs)
     stamp = prepare_postage_stamps(
-        vignet, 1, 0, tile_cat, bkg_sub=False,
-        psf_obj=psf_obj, gal_obj=gal_obj, **kwargs,
+        vignet,
+        1,
+        0,
+        tile_cat,
+        bkg_sub=False,
+        psf_obj=psf_obj,
+        gal_obj=gal_obj,
+        **kwargs,
     )
     names = {id(v[0]): name for name, v in epochs.items()}
     return sorted(names[id(flag)] for flag in stamp.flags)
@@ -317,14 +344,14 @@ def test_epoch_cut_counts_the_defect_set():
     """
     epochs = _epochs()
     fractions = [
-        defect_mask(weight, flag, *rms).mean()
-        for flag, weight, *rms in epochs.values()
+        defect_mask(weight, flag, *rms).mean() for flag, weight, *rms in epochs.values()
     ]
     assert fractions[1] <= EPOCH_MASKED_FRACTION_CUT < min(fractions[2:])
     assert _surviving(epochs) == ["2100001-10", "2100002-11"]
 
 
 # --- prepare_postage_stamps: the central-defect veto -----------------------
+
 
 def _veto_epochs():
     """A clean epoch and five with one defect each, all far below the
@@ -343,8 +370,8 @@ def _veto_epochs():
     column_at[:, centre + ri] = 1
     column_inside[:, centre + ri - 1] = 1
     pixel[centre, centre + 9] = 1
-    wide_at[:, centre + ri:centre + ri + 5] = 1
-    wide_far[:, centre + rn:centre + rn + 5] = 1
+    wide_at[:, centre + ri : centre + ri + 5] = 1
+    wide_far[:, centre + rn : centre + rn + 5] = 1
     return {
         "2100001-10": (clean, ones),
         "2100002-11": (column_at, ones),
@@ -367,7 +394,10 @@ def test_the_veto_radius_follows_the_fill():
     (veto-radius-follows-the-fill).
     """
     assert _surviving(_veto_epochs()) == [
-        "2100001-10", "2100002-11", "2100004-13", "2100006-15"
+        "2100001-10",
+        "2100002-11",
+        "2100004-13",
+        "2100006-15",
     ]
 
 
@@ -381,11 +411,13 @@ def test_under_noise_fill_every_defect_is_vetoed_at_the_noise_radius():
     (veto-radius-follows-the-fill, fill-option).
     """
     assert _surviving(_veto_epochs(), defect_fill="noise") == [
-        "2100001-10", "2100006-15"
+        "2100001-10",
+        "2100006-15",
     ]
 
 
 # --- prepare_postage_stamps: per-epoch OFFSET ------------------------------
+
 
 def test_each_surviving_epoch_carries_its_own_offset():
     """``stamp.offsets`` holds each surviving epoch's vignette OFFSET, in the
@@ -402,8 +434,13 @@ def test_each_surviving_epoch_carries_its_own_offset():
     for i, name in enumerate(epochs):
         gal_obj[name]["OFFSET"] = np.array([0.1 * i, -0.1 * i])
     stamp = prepare_postage_stamps(
-        vignet, 1, 0, tile_cat, bkg_sub=False,
-        psf_obj=psf_obj, gal_obj=gal_obj,
+        vignet,
+        1,
+        0,
+        tile_cat,
+        bkg_sub=False,
+        psf_obj=psf_obj,
+        gal_obj=gal_obj,
     )
     names = {id(flag): name for name, (flag, _) in epochs.items()}
     assert len(stamp.offsets) == len(stamp.flags) == 3
@@ -412,6 +449,7 @@ def test_each_surviving_epoch_carries_its_own_offset():
 
 
 # --- Ngmix.process: the per-tile epoch-cut tally ---------------------------
+
 
 class _RecordingLogger:
     def __init__(self):
@@ -445,10 +483,12 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
     wide18[:, -18:] = 1
     near[centre, centre + 3] = 1
     objects = {
-        1: {"2100001-10": (clean, ones), "2100002-11": (wide18, ones),
-            "2100003-12": (near, ones)},
-        2: {"2100004-13": (wide18.copy(), ones),
-            "2100005-14": (near.copy(), ones)},
+        1: {
+            "2100001-10": (clean, ones),
+            "2100002-11": (wide18, ones),
+            "2100003-12": (near, ones),
+        },
+        2: {"2100004-13": (wide18.copy(), ones), "2100005-14": (near.copy(), ones)},
         3: {"2100006-15": (clean.copy(), ones)},
     }
     stores = {}
@@ -460,36 +500,36 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
     vignet = SimpleNamespace(
         bkg_vign_cat=None,
         bkg_rms_vign_cat=None,
-        psf_vign_cat={
-            "4": "empty", **{str(i): s[1] for i, s in stores.items()}
-        },
-        gal_vign_cat={
-            "4": "empty", **{str(i): s[2] for i, s in stores.items()}
-        },
-        flag_vign_cat={
-            str(i): s[0].flag_vign_cat["1"] for i, s in stores.items()
-        },
-        weight_vign_cat={
-            str(i): s[0].weight_vign_cat["1"] for i, s in stores.items()
-        },
-        f_wcs_file={
-            k: v for s in stores.values() for k, v in s[0].f_wcs_file.items()
-        },
+        psf_vign_cat={"4": "empty", **{str(i): s[1] for i, s in stores.items()}},
+        gal_vign_cat={"4": "empty", **{str(i): s[2] for i, s in stores.items()}},
+        flag_vign_cat={str(i): s[0].flag_vign_cat["1"] for i, s in stores.items()},
+        weight_vign_cat={str(i): s[0].weight_vign_cat["1"] for i, s in stores.items()},
+        f_wcs_file={k: v for s in stores.values() for k, v in s[0].f_wcs_file.items()},
         close=lambda: None,
     )
     tile_cat = SimpleNamespace(
-        obj_id=np.array([1, 2, 3, 4]), ra=np.full(4, RA), dec=np.full(4, DEC),
-        vign=None, seg=None, flux=None,
+        obj_id=np.array([1, 2, 3, 4]),
+        ra=np.full(4, RA),
+        dec=np.full(4, DEC),
+        vign=None,
+        seg=None,
+        flux=None,
     )
 
-    paths = [tmp_path / f"{name}.sqlite" for name in
-             ("gal", "psf", "weight", "flag", "headers")]
+    paths = [
+        tmp_path / f"{name}.sqlite"
+        for name in ("gal", "psf", "weight", "flag", "headers")
+    ]
     for path in paths:
         SqliteDict(str(path)).close()
     log = _RecordingLogger()
     ngmix = Ngmix(
         ["tile_cat.fits"] + [str(p) for p in paths[:4]],
-        str(tmp_path), "-001-001", 30.0, str(paths[4]), log,
+        str(tmp_path),
+        "-001-001",
+        30.0,
+        str(paths[4]),
+        log,
         bkg_sub=False,
     )
     ngmix._vignet_cat.close()
@@ -507,16 +547,18 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
 
     lines = [m for m in log.messages if m.startswith("epoch cuts:")]
     assert len(lines) == 1, log.messages
-    tally = dict(
-        (k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", lines[0])
-    )
+    tally = dict((k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", lines[0]))
     assert tally == dict(
-        considered=5, masked_fraction=2, central_veto=2, failed=0,
+        considered=5,
+        masked_fraction=2,
+        central_veto=2,
+        failed=0,
         objects_emptied=1,
     ), lines[0]
 
 
 # --- make_ngmix_observation: the HSM centroid reads the filled image -------
+
 
 def test_hsm_centroid_ignores_raw_defect_values():
     """With ``centroid_source="hsm"``, the Jacobian origin lands on the
@@ -533,39 +575,40 @@ def test_hsm_centroid_ignores_raw_defect_values():
     d_row, d_col = 1.3, -0.7
     rows, cols = np.mgrid[:n, :n]
     gal = np.exp(
-        -((rows - centre - d_row) ** 2 + (cols - centre - d_col) ** 2)
-        / (2 * 2.0 ** 2)
+        -((rows - centre - d_row) ** 2 + (cols - centre - d_col) ** 2) / (2 * 2.0**2)
     )
     flag = np.zeros((n, n), dtype=np.int32)
     flag[:, n // 2 + 6] = 1
     gal[flag != 0] = 10.0
     psf = np.exp(-((rows - centre) ** 2 + (cols - centre) ** 2) / 2.0)
     obs = make_ngmix_observation(
-        gal, np.ones((n, n)), flag, psf / psf.sum(),
-        galsim.PixelScale(0.1857).jacobian(), np.random.RandomState(0),
-        bkg_rms=np.full((n, n), 1e-3), centroid_source="hsm",
+        gal,
+        np.ones((n, n)),
+        flag,
+        psf / psf.sum(),
+        galsim.PixelScale(0.1857).jacobian(),
+        np.random.RandomState(0),
+        bkg_rms=np.full((n, n), 1e-3),
+        centroid_source="hsm",
     )
     row, col = obs.jacobian.get_cen()
-    npt.assert_allclose(
-        [row - centre, col - centre], [d_row, d_col], atol=0.05
-    )
+    npt.assert_allclose([row - centre, col - centre], [d_row, d_col], atol=0.05)
 
 
 # --- Interpolated defects ---------------------------------------------------
+
 
 def _hot_stamp():
     """A bright object with hot defects: a column and a finite 3-px bleed
     (interpolated), an edge band and a 5x5 blob (noise-filled)."""
     centre = N_STAMP // 2
     rows, cols = np.mgrid[:N_STAMP, :N_STAMP]
-    gal = 1e3 * np.exp(
-        -((rows - centre) ** 2 + (cols - centre) ** 2) / (2 * 3.0 ** 2)
-    )
+    gal = 1e3 * np.exp(-((rows - centre) ** 2 + (cols - centre) ** 2) / (2 * 3.0**2))
     flag = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
     flag[:, centre + 8] = 1
-    flag[centre - 5:centre + 6, centre - 11:centre - 8] = 1
+    flag[centre - 5 : centre + 6, centre - 11 : centre - 8] = 1
     flag[:, :4] = 1
-    flag[centre + 9:centre + 14, centre + 12:centre + 17] = 1
+    flag[centre + 9 : centre + 14, centre + 12 : centre + 17] = 1
     gal[flag != 0] = 5e4
     return gal, np.ones((N_STAMP, N_STAMP)), flag
 
@@ -616,14 +659,20 @@ def test_interpolated_fill_and_its_weights(blend_handling, defect_weighting):
         else {}
     )
     gal_out, w_out, noise_out = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(4),
-        bkg_rms=np.ones((N_STAMP, N_STAMP)), blend_handling=blend_handling,
-        defect_weighting=defect_weighting, **kwargs,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(4),
+        bkg_rms=np.ones((N_STAMP, N_STAMP)),
+        blend_handling=blend_handling,
+        defect_weighting=defect_weighting,
+        **kwargs,
     )
 
     neighbour = (
         uberseg_mask(kwargs["seg"], 1, dilate_neighbour=1)
-        if kwargs else np.zeros_like(defect)
+        if kwargs
+        else np.zeros_like(defect)
     )
     fill, zero = _expected_masks(target, defect, defect_weighting)
     if defect_weighting == "des_y6":
@@ -656,9 +705,13 @@ def test_noise_fill_interpolates_nothing(defect_weighting):
 
     def run(**kwargs):
         return prepare_ngmix_weights(
-            gal, weight, flag, np.random.RandomState(4),
+            gal,
+            weight,
+            flag,
+            np.random.RandomState(4),
             bkg_rms=np.ones((N_STAMP, N_STAMP)),
-            defect_weighting=defect_weighting, **kwargs,
+            defect_weighting=defect_weighting,
+            **kwargs,
         )
 
     gal_out, w_out, noise_out = run(defect_fill="noise")
@@ -694,8 +747,12 @@ def test_des_y6_copy_in_a_corner_of_the_clean_region_keeps_its_light(band):
     flag[n - 1, n - 1 - band] = 1
     gal = np.random.RandomState(1).normal(size=(n, n))
     gal_out, w_out, _ = prepare_ngmix_weights(
-        gal, np.ones((n, n)), flag, np.random.RandomState(4),
-        bkg_rms=np.ones((n, n)), defect_weighting="des_y6",
+        gal,
+        np.ones((n, n)),
+        flag,
+        np.random.RandomState(4),
+        bkg_rms=np.ones((n, n)),
+        defect_weighting="des_y6",
     )
     corner = (band, n - 1)
     assert np.rot90(flag != 0)[corner] and flag[corner] == 0
@@ -720,21 +777,27 @@ def test_fixnoise_turns_the_noise_image_k1_then_k3():
 
     n = 33
     rows, cols = np.indices((n, n)) - (n - 1) / 2
-    psf_image = np.exp(-(rows ** 2 + cols ** 2) / (2 * 2.0 ** 2))
+    psf_image = np.exp(-(rows**2 + cols**2) / (2 * 2.0**2))
     psf_image /= psf_image.sum()
-    galaxy = 100 * np.exp(-(rows ** 2 + cols ** 2) / (2 * 3.0 ** 2))
+    galaxy = 100 * np.exp(-(rows**2 + cols**2) / (2 * 3.0**2))
     jacobian = DiagonalJacobian(row=(n - 1) / 2, col=(n - 1) / 2, scale=0.2)
     noise = np.random.RandomState(3).normal(size=(n, n))
     noise[:, 20] += 5.0
 
     def metacal(image, noise_image=None):
         obs = Observation(
-            image, weight=np.ones((n, n)), jacobian=jacobian,
-            psf=Observation(psf_image, jacobian=jacobian), noise=noise_image,
+            image,
+            weight=np.ones((n, n)),
+            jacobian=jacobian,
+            psf=Observation(psf_image, jacobian=jacobian),
+            noise=noise_image,
         )
         return get_all_metacal(
-            obs, psf="gauss", types=["noshear", "1p"],
-            fixnoise=noise_image is not None, use_noise_image=True,
+            obs,
+            psf="gauss",
+            types=["noshear", "1p"],
+            fixnoise=noise_image is not None,
+            use_noise_image=True,
             rng=np.random.RandomState(0),
         )
 
@@ -759,24 +822,37 @@ def test_defect_diagnostics_summarise_the_kept_epochs():
     """
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(_veto_epochs())
     stamp = prepare_postage_stamps(
-        vignet, 1, 0, tile_cat, bkg_sub=False,
-        psf_obj=psf_obj, gal_obj=gal_obj,
+        vignet,
+        1,
+        0,
+        tile_cat,
+        bkg_sub=False,
+        psf_obj=psf_obj,
+        gal_obj=gal_obj,
     )
     assert stamp.defect_diagnostics() == {
         "n_epoch_interp": 2,
-        "imaflags_iso": -1, "n_epoch_interp_iso": -1,
+        "imaflags_iso": -1,
+        "n_epoch_interp_iso": -1,
         "min_dist_interp": float(EPOCH_INTERPOLATED_DEFECT_RADIUS),
         "min_dist_noisefill": float(EPOCH_CENTRAL_DEFECT_RADIUS),
     }
     clean = {"2100001-10": _veto_epochs()["2100001-10"]}
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(clean)
     stamp = prepare_postage_stamps(
-        vignet, 1, 0, tile_cat, bkg_sub=False,
-        psf_obj=psf_obj, gal_obj=gal_obj,
+        vignet,
+        1,
+        0,
+        tile_cat,
+        bkg_sub=False,
+        psf_obj=psf_obj,
+        gal_obj=gal_obj,
     )
     assert stamp.defect_diagnostics() == {
-        "imaflags_iso": -1, "n_epoch_interp_iso": -1,
-        "n_epoch_interp": 0, "min_dist_interp": -1.0,
+        "imaflags_iso": -1,
+        "n_epoch_interp_iso": -1,
+        "n_epoch_interp": 0,
+        "min_dist_interp": -1.0,
         "min_dist_noisefill": -1.0,
     }
 
@@ -796,13 +872,12 @@ _CENTRE = N_STAMP // 2
 _MARKER_EPOCH_NAMES = ["2100001-10", "2100002-20", "2100003-11"]
 
 
-def _tile_with_neighbour(columns_from=_CENTRE + 3, rows=(_CENTRE - 2,
-                                                         _CENTRE + 3)):
+def _tile_with_neighbour(columns_from=_CENTRE + 3, rows=(_CENTRE - 2, _CENTRE + 3)):
     """Tile VIGNET with a -1e30 neighbour footprint whose nearest pixel is
     3 px from the stamp centre. The footprint is off-centre, so the MegaCam
     flip moves it."""
     tile = np.random.default_rng(5).normal(0.0, 1.0, (N_STAMP, N_STAMP))
-    tile[rows[0]:rows[1], columns_from:columns_from + 6] = _MARKER
+    tile[rows[0] : rows[1], columns_from : columns_from + 6] = _MARKER
     return tile
 
 
@@ -815,8 +890,14 @@ def _marker_stamp(tile, epochs=None, **kwargs):
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(epochs)
     tile_cat.vign = tile[np.newaxis]
     stamp = prepare_postage_stamps(
-        vignet, 1, 0, tile_cat, bkg_sub=False,
-        psf_obj=psf_obj, gal_obj=gal_obj, **kwargs,
+        vignet,
+        1,
+        0,
+        tile_cat,
+        bkg_sub=False,
+        psf_obj=psf_obj,
+        gal_obj=gal_obj,
+        **kwargs,
     )
     return stamp, epochs, gal_obj
 
@@ -839,7 +920,7 @@ def test_neighbour_markers_near_the_centre_keep_every_epoch():
     # Large, but short of the stamp border: no row or column is entirely
     # marked, so it is a neighbour, not off-tile.
     large = _tile_with_neighbour()
-    large[1:-1, _CENTRE + 3:-1] = _MARKER
+    large[1:-1, _CENTRE + 3 : -1] = _MARKER
     assert (large == _MARKER).mean() > EPOCH_MASKED_FRACTION_CUT
     for tile in (small, large):
         stamp, _, _ = _marker_stamp(tile)
@@ -885,18 +966,20 @@ def test_a_flagged_column_near_the_centre_is_still_vetoed():
     }
     stamp, _, _ = _marker_stamp(_tile_with_neighbour(), epochs)
     names = {id(v[0]): name for name, v in epochs.items()}
-    assert sorted(names[id(f)] for f in stamp.flags) == [
-        "2100001-10", "2100003-11"
-    ]
+    assert sorted(names[id(f)] for f in stamp.flags) == ["2100001-10", "2100003-11"]
     assert stamp.epoch_cuts["central_veto"] == 1
     assert stamp.epoch_cuts["masked_fraction"] == 0
 
 
 def _stamp_epoch_weights(stamp, i, seed, **kwargs):
     return prepare_ngmix_weights(
-        1.0e3 + stamp.gals[i], stamp.weights[i], stamp.flags[i],
-        np.random.RandomState(seed), bkg_rms=stamp.bkg_rms[i],
-        neighbour=stamp.neighbours[i], **kwargs,
+        1.0e3 + stamp.gals[i],
+        stamp.weights[i],
+        stamp.flags[i],
+        np.random.RandomState(seed),
+        bkg_rms=stamp.bkg_rms[i],
+        neighbour=stamp.neighbours[i],
+        **kwargs,
     )
 
 
@@ -914,7 +997,10 @@ def test_noisefill_fills_exactly_the_marked_pixels():
     for i in range(len(stamp.gals)):
         gal = 1.0e3 + stamp.gals[i]
         gal_out, w_out, _ = _stamp_epoch_weights(
-            stamp, i, seed=i, blend_handling="noisefill",
+            stamp,
+            i,
+            seed=i,
+            blend_handling="noisefill",
         )
         neighbour = stamp.neighbours[i]
         assert neighbour.any()
@@ -935,12 +1021,16 @@ def test_uberseg_leaves_the_marked_pixels_raw():
     tile = _tile_with_neighbour()
     stamp, _, _ = _marker_stamp(tile)
     seg = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
-    seg[_CENTRE - 1:_CENTRE + 2, _CENTRE - 1:_CENTRE + 2] = 1
+    seg[_CENTRE - 1 : _CENTRE + 2, _CENTRE - 1 : _CENTRE + 2] = 1
     assert len(stamp.gals) == len(_MARKER_EPOCH_NAMES)
     for i in range(len(stamp.gals)):
         gal = 1.0e3 + stamp.gals[i]
         gal_out, w_out, _ = _stamp_epoch_weights(
-            stamp, i, seed=i, blend_handling="uberseg", seg=seg,
+            stamp,
+            i,
+            seed=i,
+            blend_handling="uberseg",
+            seg=seg,
             object_number=1,
         )
         npt.assert_array_equal(gal_out, gal)
@@ -969,13 +1059,18 @@ def test_do_ngmix_metacal_threads_each_epochs_neighbour_mask(monkeypatch):
         raise _Stop
 
     monkeypatch.setattr(
-        ngmix_module, "make_ngmix_observation", fake_observation,
+        ngmix_module,
+        "make_ngmix_observation",
+        fake_observation,
     )
     monkeypatch.setattr(ngmix_module, "make_runners", stop)
     monkeypatch.setattr(ngmix_module, "ObsList", list)
     with pytest.raises(_Stop):
         ngmix_module.do_ngmix_metacal(
-            stamp, None, 1.0, np.random.RandomState(0),
+            stamp,
+            None,
+            1.0,
+            np.random.RandomState(0),
         )
     assert len(seen) == len(stamp.gals)
     for got, want in zip(seen, stamp.neighbours):
@@ -1006,12 +1101,14 @@ def _seg_marked_tile():
     seg = np.zeros_like(tile, dtype=np.int32)
     yy, xx = np.mgrid[:N_STAMP, :N_STAMP]
     seg[(yy - c) ** 2 + (xx - c) ** 2 <= 9] = _OBJ
-    kinds = {name: np.zeros_like(tile, dtype=bool) for name in
-             ("neighbour", "departed", "own_fragment", "sky")}
-    kinds["neighbour"][c - 2:c + 3, c + 3:c + 9] = True
-    kinds["departed"][c - 12:c - 9, c - 12:c - 9] = True
-    kinds["own_fragment"][c + 6:c + 9, c - 8:c - 5] = True
-    kinds["sky"][c - 10:c - 8, c + 10] = True
+    kinds = {
+        name: np.zeros_like(tile, dtype=bool)
+        for name in ("neighbour", "departed", "own_fragment", "sky")
+    }
+    kinds["neighbour"][c - 2 : c + 3, c + 3 : c + 9] = True
+    kinds["departed"][c - 12 : c - 9, c - 12 : c - 9] = True
+    kinds["own_fragment"][c + 6 : c + 9, c - 8 : c - 5] = True
+    kinds["sky"][c - 10 : c - 8, c + 10] = True
     seg[kinds["neighbour"]] = 7
     seg[kinds["departed"]] = -1
     seg[kinds["own_fragment"]] = _OBJ
@@ -1049,8 +1146,14 @@ def _seg_marker_stamp(tile, seg, blend_handling="noisefill"):
     tile_cat.vign = tile[np.newaxis]
     tile_cat.seg = seg[np.newaxis]
     return prepare_postage_stamps(
-        vignet, _OBJ, 0, tile_cat, bkg_sub=False,
-        psf_obj=psf_obj, gal_obj=gal_obj, blend_handling=blend_handling,
+        vignet,
+        _OBJ,
+        0,
+        tile_cat,
+        bkg_sub=False,
+        psf_obj=psf_obj,
+        gal_obj=gal_obj,
+        blend_handling=blend_handling,
     )
 
 
@@ -1065,7 +1168,10 @@ def test_noisefill_keeps_light_under_non_neighbour_markers():
     assert len(stamp.gals) == len(_MARKER_EPOCH_NAMES)
     for i, name in enumerate(stamp.epoch_names):
         ccd = int(name.split("-")[1])
-        flip = lambda m: Ngmix.MegaCamFlip(m, ccd)
+
+        def flip(m):
+            return Ngmix.MegaCamFlip(m, ccd)
+
         npt.assert_array_equal(
             stamp.neighbours[i],
             flip(kinds["neighbour"] | kinds["departed"]),
@@ -1090,18 +1196,26 @@ def test_uberseg_is_unchanged_by_seg_defined_neighbours(monkeypatch):
         out = []
         for i in range(len(stamp.gals)):
             obs = make_ngmix_observation(
-                1.0e3 + stamp.gals[i], stamp.weights[i], stamp.flags[i],
-                stamp.psfs[i], stamp.jacobs[i], np.random.RandomState(i),
-                bkg_rms=stamp.bkg_rms[i], offset=stamp.offsets[i],
-                blend_handling=blend_handling, seg=stamp.segs[i],
-                object_number=_OBJ, neighbour=stamp.neighbours[i],
+                1.0e3 + stamp.gals[i],
+                stamp.weights[i],
+                stamp.flags[i],
+                stamp.psfs[i],
+                stamp.jacobs[i],
+                np.random.RandomState(i),
+                bkg_rms=stamp.bkg_rms[i],
+                offset=stamp.offsets[i],
+                blend_handling=blend_handling,
+                seg=stamp.segs[i],
+                object_number=_OBJ,
+                neighbour=stamp.neighbours[i],
             )
             out.append((obs.image, obs.weight, obs.noise))
         return stamp.epoch_names, out
 
     new = {b: observations(b) for b in ("uberseg", "noisefill")}
     monkeypatch.setattr(
-        ngmix_module, "split_tile_markers",
+        ngmix_module,
+        "split_tile_markers",
         lambda t, shape, seg=None, object_number=None: marker_split(t, shape),
     )
     old = {b: observations(b) for b in ("uberseg", "noisefill")}
@@ -1139,14 +1253,13 @@ def test_object_three_px_from_the_tile_edge_is_dropped():
     (off-tile-pixels-are-defects).
     """
     tile = np.random.default_rng(5).normal(0.0, 1.0, (N_STAMP, N_STAMP))
-    tile[:, :_CENTRE - 2] = _MARKER
+    tile[:, : _CENTRE - 2] = _MARKER
     stamp, _, _ = _marker_stamp(tile)
     assert len(stamp.gals) == 0
     assert stamp.epoch_cuts["considered"] == len(_MARKER_EPOCH_NAMES)
-    assert (
-        stamp.epoch_cuts["masked_fraction"] + stamp.epoch_cuts["central_veto"]
-        == len(_MARKER_EPOCH_NAMES)
-    )
+    assert stamp.epoch_cuts["masked_fraction"] + stamp.epoch_cuts[
+        "central_veto"
+    ] == len(_MARKER_EPOCH_NAMES)
 
 
 def test_the_central_veto_sees_off_tile_pixels(monkeypatch):
@@ -1164,8 +1277,8 @@ def test_the_central_veto_sees_off_tile_pixels(monkeypatch):
     sky = np.random.default_rng(5).normal(0.0, 1.0, (N_STAMP, N_STAMP))
     far, near = sky.copy(), sky.copy()
     rn = int(EPOCH_CENTRAL_DEFECT_RADIUS)
-    far[:, :_CENTRE - rn + 1] = _MARKER
-    near[:, :_CENTRE - 8] = _MARKER
+    far[:, : _CENTRE - rn + 1] = _MARKER
+    near[:, : _CENTRE - 8] = _MARKER
     assert (near == _MARKER).mean() > EPOCH_MASKED_FRACTION_CUT
     kept, _, _ = _marker_stamp(far)
     assert len(kept.gals) == len(_MARKER_EPOCH_NAMES)
@@ -1190,17 +1303,13 @@ def test_corner_off_tile_region_and_border_neighbour_are_classified():
     stamp, epochs, _ = _marker_stamp(tile)
     names = {id(v[0]): name for name, v in epochs.items()}
     assert len(stamp.gals) == len(_MARKER_EPOCH_NAMES)
-    for flag, weight, neighbour in zip(
-        stamp.flags, stamp.weights, stamp.neighbours
-    ):
+    for flag, weight, neighbour in zip(stamp.flags, stamp.weights, stamp.neighbours):
         name = names[id(flag)]
         off_tile = _off_tile_expected(tile, name)
         assert off_tile.sum() == 2 * N_STAMP * 2 - 4
         npt.assert_array_equal(weight == 0, off_tile)
         npt.assert_array_equal(flag, 0)
-        npt.assert_array_equal(
-            neighbour, _expected_neighbours(tile, name) & ~off_tile
-        )
+        npt.assert_array_equal(neighbour, _expected_neighbours(tile, name) & ~off_tile)
         assert neighbour.sum() == 11 * 6
 
 
@@ -1217,14 +1326,16 @@ def test_off_tile_pixels_are_zero_weighted_and_filled(blend_handling):
     tile[20:24, 35:40] = _MARKER
     stamp, _, _ = _marker_stamp(tile)
     seg = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
-    seg[_CENTRE - 1:_CENTRE + 2, _CENTRE - 1:_CENTRE + 2] = 1
-    kwargs = (
-        dict(seg=seg, object_number=1) if blend_handling == "uberseg" else {}
-    )
+    seg[_CENTRE - 1 : _CENTRE + 2, _CENTRE - 1 : _CENTRE + 2] = 1
+    kwargs = dict(seg=seg, object_number=1) if blend_handling == "uberseg" else {}
     for i in range(len(stamp.gals)):
         gal = 1.0e3 + stamp.gals[i]
         gal_out, w_out, _ = _stamp_epoch_weights(
-            stamp, i, seed=i, blend_handling=blend_handling, **kwargs,
+            stamp,
+            i,
+            seed=i,
+            blend_handling=blend_handling,
+            **kwargs,
         )
         off_tile = stamp.weights[i] == 0
         assert off_tile.sum() == 5 * N_STAMP
@@ -1280,9 +1391,7 @@ def test_dr6_marked_stamps_split_into_off_image_and_neighbours():
         npt.assert_array_equal(neighbour, (vign == _MARKER) & ~off)
         n_edge += off.any()
     assert n_edge >= 5
-    assert sum(
-        split_tile_markers(v, v.shape)[0].sum() for v in vignets
-    ) > 1000
+    assert sum(split_tile_markers(v, v.shape)[0].sum() for v in vignets) > 1000
 
 
 def test_a_neighbour_completing_rows_beside_the_tile_edge_stays_a_neighbour():
@@ -1309,15 +1418,14 @@ def test_a_neighbour_completing_rows_beside_the_tile_edge_stays_a_neighbour():
     stamp, epochs, _ = _marker_stamp(tile)
     names = {id(v[0]): name for name, v in epochs.items()}
     assert len(stamp.flags) == len(_MARKER_EPOCH_NAMES)
-    for flag, weight, neighbour in zip(
-        stamp.flags, stamp.weights, stamp.neighbours
-    ):
+    for flag, weight, neighbour in zip(stamp.flags, stamp.weights, stamp.neighbours):
         ccd = int(names[id(flag)].split("-")[1])
         npt.assert_array_equal(weight == 0, Ngmix.MegaCamFlip(off, ccd))
         npt.assert_array_equal(neighbour, Ngmix.MegaCamFlip(footprint, ccd))
 
 
 # --- Interpolation beside a removed neighbour -------------------------------
+
 
 def _defect_beside_neighbour():
     """A single flagged pixel 6 px right of the centre, with a bright marked
@@ -1328,10 +1436,10 @@ def _defect_beside_neighbour():
     flag = np.zeros((n, n), dtype=np.int32)
     flag[c, c + 6] = 1
     neighbour = np.zeros((n, n), dtype=bool)
-    neighbour[c - 2:c + 3, c + 7:c + 10] = True
+    neighbour[c - 2 : c + 3, c + 7 : c + 10] = True
     gal[neighbour] += 1.0e4
     seg = np.zeros((n, n), dtype=np.int32)
-    seg[c - 1:c + 2, c - 1:c + 2] = 1
+    seg[c - 1 : c + 2, c - 1 : c + 2] = 1
     return gal, flag, neighbour, seg, (c, c + 6)
 
 
@@ -1351,16 +1459,25 @@ def test_noisefill_interpolation_does_not_read_removed_neighbour_light():
     target[pix] = True
 
     out, _, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(0),
-        blend_handling="noisefill", neighbour=neighbour,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(0),
+        blend_handling="noisefill",
+        neighbour=neighbour,
     )
     expected = interpolate_defects(gal[None], (flag != 0) | neighbour, target)
     assert out[pix] == pytest.approx(expected[0][pix])
     assert abs(out[pix]) < 100.0
 
     out, _, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(0),
-        blend_handling="uberseg", seg=seg, object_number=1,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(0),
+        blend_handling="uberseg",
+        seg=seg,
+        object_number=1,
         neighbour=neighbour,
     )
     expected = interpolate_defects(gal[None], flag != 0, target)
@@ -1387,14 +1504,16 @@ def test_a_column_beside_a_noisefill_neighbour_is_vetoed_as_noise_filled():
     epochs = {"2100001-20": (column, np.ones((N_STAMP, N_STAMP)))}
     sky = np.random.default_rng(5).normal(0.0, 1.0, (N_STAMP, N_STAMP))
     tile = sky.copy()
-    tile[_CENTRE - 3:_CENTRE + 4, _CENTRE + 9:_CENTRE + 14] = _MARKER
+    tile[_CENTRE - 3 : _CENTRE + 4, _CENTRE + 9 : _CENTRE + 14] = _MARKER
     for tile_vign, blend_handling, kept in (
         (sky, "noisefill", 1),
         (tile, "noisefill", 0),
         (tile, "uberseg", 1),
     ):
         stamp, _, _ = _marker_stamp(
-            tile_vign, epochs, blend_handling=blend_handling,
+            tile_vign,
+            epochs,
+            blend_handling=blend_handling,
         )
         assert len(stamp.gals) == kept
         assert stamp.epoch_cuts["central_veto"] == 1 - kept
@@ -1406,9 +1525,11 @@ def test_a_column_beside_a_noisefill_neighbour_is_vetoed_as_noise_filled():
     defect = column != 0
     interpolated = defect & ~(neighbour[:, _CENTRE + 9][:, None])
     _, weights, _ = prepare_ngmix_weights(
-        sky, np.ones_like(sky), column, np.random.RandomState(0),
-        bkg_rms=np.ones_like(sky), neighbour=neighbour,
+        sky,
+        np.ones_like(sky),
+        column,
+        np.random.RandomState(0),
+        bkg_rms=np.ones_like(sky),
+        neighbour=neighbour,
     )
-    npt.assert_array_equal(
-        weights == 0.0, defect | neighbour | fourfold(interpolated)
-    )
+    npt.assert_array_equal(weights == 0.0, defect | neighbour | fourfold(interpolated))

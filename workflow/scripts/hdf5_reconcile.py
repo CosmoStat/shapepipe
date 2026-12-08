@@ -39,7 +39,6 @@ from pathlib import Path
 
 import h5py
 
-
 # Every unit's dataset is written lzf-compressed: about half the bytes of an
 # uncompressed catalogue, at no measurable write cost. lzf ships with h5py, so
 # any h5py reader decodes it transparently; plain libhdf5 tools (h5dump, C
@@ -65,8 +64,7 @@ def code_provenance(snapshot_json) -> dict:
     if not snapshot_json or not Path(snapshot_json).exists():
         return {"head": "unknown"}
     data = json.loads(Path(snapshot_json).read_text())
-    out = {k: data[k] for k in ("head", "branch", "dirty", "taken_at")
-           if k in data}
+    out = {k: data[k] for k in ("head", "branch", "dirty", "taken_at") if k in data}
     if data.get("dirty") and data.get("dirty_files"):
         out["dirty_files"] = data["dirty_files"]
     return out
@@ -88,8 +86,10 @@ def column_types(dtype) -> dict:
     """``{column: (kind, itemsize, shape)}``: a dataset's schema, as compared
     across units. Byte order is left out: a source may store either, and
     neither changes a value."""
-    return {n: (dtype[n].base.kind, dtype[n].base.itemsize, dtype[n].shape)
-            for n in dtype.names}
+    return {
+        n: (dtype[n].base.kind, dtype[n].base.itemsize, dtype[n].shape)
+        for n in dtype.names
+    }
 
 
 def type_conflict(a_unit, a_dtype, b_unit, b_dtype) -> str:
@@ -98,8 +98,10 @@ def type_conflict(a_unit, a_dtype, b_unit, b_dtype) -> str:
     for col in a:
         if a[col] != b.get(col):
             got = b_dtype[col].base.name if col in b else "absent"
-            return (f"column {col} is {a_dtype[col].base.name} in {a_unit} "
-                    f"but {got} in {b_unit}")
+            return (
+                f"column {col} is {a_dtype[col].base.name} in {a_unit} "
+                f"but {got} in {b_unit}"
+            )
     return f"{b_unit} carries columns {a_unit} does not"
 
 
@@ -122,8 +124,10 @@ class Plan:
         return not (self.add or self.refresh or self.remove)
 
     def describe(self):
-        return (f"{len(self.add)} added, {len(self.refresh)} refreshed, "
-                f"{len(self.remove)} removed")
+        return (
+            f"{len(self.add)} added, {len(self.refresh)} refreshed, "
+            f"{len(self.remove)} removed"
+        )
 
 
 def plan(output: Path, group_path: str, units: list, digest: str) -> Plan:
@@ -144,8 +148,10 @@ def plan(output: Path, group_path: str, units: list, digest: str) -> Plan:
                 refresh.append(unit)
             else:
                 attrs = have[unit].attrs
-                if (int(attrs.get("src_bytes", -1)),
-                        int(attrs.get("src_mtime_ns", -1))) != stamp(source):
+                if (
+                    int(attrs.get("src_bytes", -1)),
+                    int(attrs.get("src_mtime_ns", -1)),
+                ) != stamp(source):
                     refresh.append(unit)
     return Plan(add, refresh, sorted(present - want))
 
@@ -172,7 +178,8 @@ def check_free_space(output: Path) -> None:
             f"this merge needs about {size * FREE_SPACE_MARGIN / 1e9:.1f} GB — "
             f"it rewrites {output.name} ({size / 1e9:.1f} GB) through a tmp "
             f"copy beside it. Free space or move products_dir; the existing "
-            f"catalogue is untouched.")
+            f"catalogue is untouched."
+        )
 
 
 def check_sole_group(output: Path, group_path: str) -> None:
@@ -195,11 +202,20 @@ def check_sole_group(output: Path, group_path: str) -> None:
             f"hdf5_reconcile: {output} already holds {parent}/"
             f"{', '.join(others)} beside {group_path}. One file is one "
             f"campaign: reconciling would freeze the other group and count "
-            f"only this one. Point `run:` back, or write to a new path.")
+            f"only this one. Point `run:` back, or write to a new path."
+        )
 
 
-def apply(output: Path, group_path: str, todo: Plan, units: list, read,
-          digest: str, count_attr: str, provenance: dict | None = None) -> None:
+def apply(
+    output: Path,
+    group_path: str,
+    todo: Plan,
+    units: list,
+    read,
+    digest: str,
+    count_attr: str,
+    provenance: dict | None = None,
+) -> None:
     """Carry the plan out; re-read every unit if the column types changed.
 
     See ``_apply``. When a unit read under the plan has other column types
@@ -207,18 +223,23 @@ def apply(output: Path, group_path: str, todo: Plan, units: list, read,
     kept unit, so the file keeps one type per column (module docstring).
     """
     try:
-        _apply(output, group_path, todo, units, read, digest, count_attr,
-               provenance)
+        _apply(output, group_path, todo, units, read, digest, count_attr, provenance)
     except _Retyped as exc:
-        every = Plan(todo.add, [u for u, _ in units if u not in todo.add],
-                     todo.remove)
+        every = Plan(todo.add, [u for u, _ in units if u not in todo.add], todo.remove)
         print(f"[hdf5_reconcile] {exc}; re-reading all {len(units)} unit(s)")
-        _apply(output, group_path, every, units, read, digest, count_attr,
-               provenance)
+        _apply(output, group_path, every, units, read, digest, count_attr, provenance)
 
 
-def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
-           digest: str, count_attr: str, provenance: dict | None) -> None:
+def _apply(
+    output: Path,
+    group_path: str,
+    todo: Plan,
+    units: list,
+    read,
+    digest: str,
+    count_attr: str,
+    provenance: dict | None,
+) -> None:
     """Carry the plan out on a tmp file, then move it into place.
 
     ``read(unit, source)`` returns the structured array for one unit; it is
@@ -258,8 +279,7 @@ def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
         if output.exists() and not rewrite:
             shutil.copy2(output, tmp)
         with h5py.File(tmp, "a") as f:
-            group = (f[group_path] if group_path in f
-                     else f.create_group(group_path))
+            group = f[group_path] if group_path in f else f.create_group(group_path)
             if rewrite and output.exists():
                 with h5py.File(output, "r") as src:
                     for unit in keep:
@@ -282,16 +302,18 @@ def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
                     conflict = type_conflict(*ref, unit, data.dtype)
                     if keep:
                         raise _Retyped(conflict)
-                    sys.exit(f"hdf5_reconcile: {conflict}. One catalogue "
-                             f"holds one type per column; remake the units "
-                             f"whose sources are stale. {output} is "
-                             f"untouched.")
-                dset = group.create_dataset(unit, data=data, dtype=data.dtype,
-                                            compression=COMPRESSION)
+                    sys.exit(
+                        f"hdf5_reconcile: {conflict}. One catalogue "
+                        f"holds one type per column; remake the units "
+                        f"whose sources are stale. {output} is "
+                        f"untouched."
+                    )
+                dset = group.create_dataset(
+                    unit, data=data, dtype=data.dtype, compression=COMPRESSION
+                )
                 # The dataset's own record of what it was read from; this is
                 # what lets a later invocation leave it alone.
-                dset.attrs["src_bytes"], dset.attrs["src_mtime_ns"] = \
-                    stamp(source)
+                dset.attrs["src_bytes"], dset.attrs["src_mtime_ns"] = stamp(source)
             f.attrs[count_attr] = len(group)
             f.attrs["param_digest"] = digest
             if provenance:
@@ -301,14 +323,15 @@ def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
                 for attr in [a for a in f.attrs if a.startswith("code_")]:
                     del f.attrs[attr]
                 f.attrs["code_head"] = provenance.get("head", "unknown")
-                for key, attr in (("branch", "code_branch"),
-                                  ("dirty", "code_dirty"),
-                                  ("taken_at", "code_snapshot_at")):
+                for key, attr in (
+                    ("branch", "code_branch"),
+                    ("dirty", "code_dirty"),
+                    ("taken_at", "code_snapshot_at"),
+                ):
                     if key in provenance:
                         f.attrs[attr] = provenance[key]
                 if provenance.get("dirty_files"):
-                    f.attrs["code_dirty_files"] = \
-                        "\n".join(provenance["dirty_files"])
-        tmp.replace(output)              # atomic: same filesystem
+                    f.attrs["code_dirty_files"] = "\n".join(provenance["dirty_files"])
+        tmp.replace(output)  # atomic: same filesystem
     finally:
         tmp.unlink(missing_ok=True)

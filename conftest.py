@@ -20,9 +20,7 @@ import re
 import socket
 
 import pytest
-
 from hypothesis import settings
-
 
 settings.register_profile("ci", derandomize=True, max_examples=50)
 settings.register_profile("dev", max_examples=200)

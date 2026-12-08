@@ -74,13 +74,25 @@ def exp_list_path(run_dir: Path, tile_id: str) -> Path:
     never a glob (no ``ls`` at scale).
     """
     idra, iddec = tile_id.split(".")
-    return (run_dir / "tiles" / tile_id[:2] / tile_id / "output" /
-            "run_sp_tile_Fe" / "find_exposures_runner" / "output" /
-            f"exp_numbers-{idra}-{iddec}.txt")
+    return (
+        run_dir
+        / "tiles"
+        / tile_id[:2]
+        / tile_id
+        / "output"
+        / "run_sp_tile_Fe"
+        / "find_exposures_runner"
+        / "output"
+        / f"exp_numbers-{idra}-{iddec}.txt"
+    )
 
 
-def build(tile_ids: list[str], run_dir: Path, db_path: Path,
-          missing_threshold: float | None = 0.0) -> dict:
+def build(
+    tile_ids: list[str],
+    run_dir: Path,
+    db_path: Path,
+    missing_threshold: float | None = 0.0,
+) -> dict:
     """Build the index over ``tile_ids``; return a summary dict.
 
     For each tile, check its ``exp_numbers-<IDra>-<IDdec>.txt`` at the tile's
@@ -106,7 +118,8 @@ def build(tile_ids: list[str], run_dir: Path, db_path: Path,
         raise SystemExit(
             f"Missing exposure lists for {len(missing)}/{len(tile_ids)} tile(s) "
             f"(fraction {frac:.3f} > threshold {missing_threshold}): {missing}. "
-            f"Re-run prepare_tiles for them, or raise --missing-threshold.")
+            f"Re-run prepare_tiles for them, or raise --missing-threshold."
+        )
 
     db_path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(db_path, timeout=60)
@@ -134,25 +147,32 @@ def build(tile_ids: list[str], run_dir: Path, db_path: Path,
             continue
         ra_dir = tile_id.split(".")[0]
         exp_pairs = read_exposure_list(exp_list_path(run_dir, tile_id))
-        con.execute("INSERT OR REPLACE INTO tiles VALUES (?,?,?)",
-                    (tile_id, ra_dir, len(exp_pairs)))
+        con.execute(
+            "INSERT OR REPLACE INTO tiles VALUES (?,?,?)",
+            (tile_id, ra_dir, len(exp_pairs)),
+        )
         # Replace the edge set so changed lists cannot retain stale consumers.
         con.execute("DELETE FROM tile_exposures WHERE tile_id = ?", (tile_id,))
-        con.executemany("INSERT INTO tile_exposures VALUES (?,?)",
-                        [(tile_id, exp_id) for exp_id, _ in exp_pairs])
+        con.executemany(
+            "INSERT INTO tile_exposures VALUES (?,?)",
+            [(tile_id, exp_id) for exp_id, _ in exp_pairs],
+        )
         all_exposures.update(exp_pairs)
 
     # Exposures accumulate: OR IGNORE, never REPLACE (the name never changes,
     # and orphans left by a shrunken tile are harmless).
-    con.executemany("INSERT OR IGNORE INTO exposures VALUES (?,?)",
-                    sorted(all_exposures))
+    con.executemany(
+        "INSERT OR IGNORE INTO exposures VALUES (?,?)", sorted(all_exposures)
+    )
     con.commit()
     con.close()
 
     (db_path.parent / "missing.json").write_text(json.dumps(missing, indent=2))
-    return {"n_tiles": len(tile_ids) - len(missing),
-            "n_exposures": len(all_exposures),
-            "n_missing": len(missing)}
+    return {
+        "n_tiles": len(tile_ids) - len(missing),
+        "n_exposures": len(all_exposures),
+        "n_missing": len(missing),
+    }
 
 
 # --- reading it back, for the campaign-level merges -------------------------
@@ -176,8 +196,7 @@ def ready_tiles(db_path: Path) -> set[str]:
     since every job's parse of the Snakefile calls this.
     """
     con = sqlite3.connect(db_path, timeout=60)
-    ready = {r[0] for r in con.execute(
-        "SELECT tile_id FROM tiles WHERE n_exp > 0")}
+    ready = {r[0] for r in con.execute("SELECT tile_id FROM tiles WHERE n_exp > 0")}
     con.close()
     return ready
 
@@ -216,23 +235,37 @@ def campaign_exposures(tile_list: Path, db_path: Path) -> list[str]:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--tile-list", required=True, type=Path,
-                   help="file of tile IDs, one per line")
-    p.add_argument("--run-dir", required=True, type=Path,
-                   help="$SP_RUN: root of the tiles/ work-dir forest")
-    p.add_argument("--db", required=True, type=Path,
-                   help="output run_index.sqlite path")
-    p.add_argument("--missing-threshold", type=float, default=0.0,
-                   help="fatal if the missing-tile fraction exceeds this "
-                        "(default 0.0: any missing tile is fatal)")
+    p.add_argument(
+        "--tile-list", required=True, type=Path, help="file of tile IDs, one per line"
+    )
+    p.add_argument(
+        "--run-dir",
+        required=True,
+        type=Path,
+        help="$SP_RUN: root of the tiles/ work-dir forest",
+    )
+    p.add_argument(
+        "--db", required=True, type=Path, help="output run_index.sqlite path"
+    )
+    p.add_argument(
+        "--missing-threshold",
+        type=float,
+        default=0.0,
+        help="fatal if the missing-tile fraction exceeds this "
+        "(default 0.0: any missing tile is fatal)",
+    )
     args = p.parse_args()
 
-    tile_ids = [ln.strip() for ln in args.tile_list.read_text().splitlines()
-                if ln.strip()]
+    tile_ids = [
+        ln.strip() for ln in args.tile_list.read_text().splitlines() if ln.strip()
+    ]
     summary = build(tile_ids, args.run_dir, args.db, args.missing_threshold)
-    print(f"run_index: {summary['n_tiles']} tiles, "
-          f"{summary['n_exposures']} exposures, "
-          f"{summary['n_missing']} missing -> {args.db}", file=sys.stderr)
+    print(
+        f"run_index: {summary['n_tiles']} tiles, "
+        f"{summary['n_exposures']} exposures, "
+        f"{summary['n_missing']} missing -> {args.db}",
+        file=sys.stderr,
+    )
 
 
 if __name__ == "__main__":

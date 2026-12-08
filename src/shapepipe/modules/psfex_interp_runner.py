@@ -8,7 +8,6 @@ Module runner for ``psfex_interp``.
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.psfex_interp_package import psfex_interp
-
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
 
 
@@ -41,7 +40,6 @@ def psfex_interp_runner(
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":
-
         # Set input paths
         psfcat_path, galcat_path = input_file_list
 
@@ -64,12 +62,9 @@ def psfex_interp_runner(
 
     # Run in MULTI-EPOCH mode
     elif mode == "MULTI-EPOCH":
-
         # Fetch multi-epoch parameters. The psfex_runner output dirs are
         # located through the per-exposure work tree.
-        exp_base_dir = config.getexpanded(
-            module_config_sec, "ME_DOT_PSF_EXP_DIR"
-        )
+        exp_base_dir = config.getexpanded(module_config_sec, "ME_DOT_PSF_EXP_DIR")
         if len(input_file_list) < 3:
             raise ValueError(
                 "ME_DOT_PSF_EXP_DIR requires the exposure-numbers file"
@@ -116,7 +111,6 @@ def psfex_interp_runner(
 
     # Run in VALIDATION mode
     elif mode == "VALIDATION":
-
         # Set input paths
         psfcat_path, galcat_path, psfex_cat_path = input_file_list
 

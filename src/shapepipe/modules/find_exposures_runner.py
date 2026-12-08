@@ -30,7 +30,7 @@ def find_exposures_runner(
     input_file_name = input_file_list[0]
 
     # Create output ascii file name
-    output_path = f'{run_dirs["output"]}/exp_numbers{file_number_string}.txt'
+    output_path = f"{run_dirs['output']}/exp_numbers{file_number_string}.txt"
 
     # Give column number for exposure name in fits header
     colnum = config.getint(module_config_sec, "COLNUM")

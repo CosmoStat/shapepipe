@@ -11,9 +11,6 @@ import re
 
 import h5py
 import numpy as np
-from astropy import coordinates as coords
-from astropy import units as u
-from astropy.wcs import WCS
 from sqlitedict import SqliteDict
 
 from shapepipe.modules.ngmix_package.ngmix import (
@@ -241,7 +238,7 @@ class SaveCatalogue:
             ``N_EPOCH``; default ``True``
 
         Returns
-        --------
+        -------
         str
             error message if failure; `None` if success
 
@@ -281,10 +278,7 @@ class SaveCatalogue:
         """
         self._output_dict = {
             **self._output_dict,
-            **{
-                f"{key_string}{key_end}": np.copy(value)
-                for key_end in self._key_ends
-            },
+            **{f"{key_string}{key_end}": np.copy(value) for key_end in self._key_ends},
         }
 
     def _add2dict(self, key, value, index=None):
@@ -387,8 +381,7 @@ class SaveCatalogue:
             "NGMIX_MIN_DIST_NOISEFILL": "min_dist_noisefill",
         }
         ngmix_defects = {
-            out: ngmix_cat_file.get_data()[col]
-            for out, col in defect_columns.items()
+            out: ngmix_cat_file.get_data()[col] for out, col in defect_columns.items()
         }
         # Needed in both moments and non-moments modes (used unconditionally
         # below), so read them outside the branch.
@@ -475,54 +468,35 @@ class SaveCatalogue:
         for idx, id_tmp in enumerate(self._obj_id):
             ind = np.where(id_tmp == ngmix_id)[0]
             if len(ind) > 0:
-
                 for key in self._key_ends:
-
                     ncf_data = ngmix_cat_file.get_data(key)
 
                     # Galaxy shape, size and photometry.
+                    self._add2dict(f"{prefix}_G1_{key}", ncf_data["g1"][ind[0]], idx)
+                    self._add2dict(f"{prefix}_G2_{key}", ncf_data["g2"][ind[0]], idx)
                     self._add2dict(
-                        f"{prefix}_G1_{key}", ncf_data["g1"][ind[0]], idx
+                        f"{prefix}_G1_ERR_{key}", ncf_data["g1_err"][ind[0]], idx
                     )
                     self._add2dict(
-                        f"{prefix}_G2_{key}", ncf_data["g2"][ind[0]], idx
+                        f"{prefix}_G2_ERR_{key}", ncf_data["g2_err"][ind[0]], idx
+                    )
+                    self._add2dict(f"{prefix}_T_{key}", ncf_data["T"][ind[0]], idx)
+                    self._add2dict(
+                        f"{prefix}_T_ERR_{key}", ncf_data["T_err"][ind[0]], idx
+                    )
+                    self._add2dict(f"{prefix}_SNR_{key}", ncf_data["s2n"][ind[0]], idx)
+                    self._add2dict(
+                        f"{prefix}_FLUX_{key}", ncf_data["flux"][ind[0]], idx
                     )
                     self._add2dict(
-                        f"{prefix}_G1_ERR_{key}",
-                        ncf_data["g1_err"][ind[0]], idx
+                        f"{prefix}_FLUX_ERR_{key}", ncf_data["flux_err"][ind[0]], idx
+                    )
+                    self._add2dict(f"{prefix}_MAG_{key}", ncf_data["mag"][ind[0]], idx)
+                    self._add2dict(
+                        f"{prefix}_MAG_ERR_{key}", ncf_data["mag_err"][ind[0]], idx
                     )
                     self._add2dict(
-                        f"{prefix}_G2_ERR_{key}",
-                        ncf_data["g2_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_T_{key}", ncf_data["T"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_T_ERR_{key}",
-                        ncf_data["T_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_SNR_{key}", ncf_data["s2n"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_FLUX_{key}",
-                        ncf_data["flux"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_FLUX_ERR_{key}",
-                        ncf_data["flux_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_MAG_{key}", ncf_data["mag"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_MAG_ERR_{key}",
-                        ncf_data["mag_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_FLAGS_{key}",
-                        ncf_data["flags"][ind[0]], idx
+                        f"{prefix}_FLAGS_{key}", ncf_data["flags"][ind[0]], idx
                     )
 
                     # Original image PSF (average_original_psf) and metacal
@@ -536,27 +510,33 @@ class SaveCatalogue:
                     ):
                         self._add2dict(
                             f"{prefix}_G1_{obj}_{key}",
-                            ncf_data[f"g1_psf_{family}"][ind[0]], idx
+                            ncf_data[f"g1_psf_{family}"][ind[0]],
+                            idx,
                         )
                         self._add2dict(
                             f"{prefix}_G2_{obj}_{key}",
-                            ncf_data[f"g2_psf_{family}"][ind[0]], idx
+                            ncf_data[f"g2_psf_{family}"][ind[0]],
+                            idx,
                         )
                         self._add2dict(
                             f"{prefix}_G1_ERR_{obj}_{key}",
-                            ncf_data[f"g1_err_psf_{family}"][ind[0]], idx
+                            ncf_data[f"g1_err_psf_{family}"][ind[0]],
+                            idx,
                         )
                         self._add2dict(
                             f"{prefix}_G2_ERR_{obj}_{key}",
-                            ncf_data[f"g2_err_psf_{family}"][ind[0]], idx
+                            ncf_data[f"g2_err_psf_{family}"][ind[0]],
+                            idx,
                         )
                         self._add2dict(
                             f"{prefix}_T_{obj}_{key}",
-                            ncf_data[f"T_psf_{family}"][ind[0]], idx
+                            ncf_data[f"T_psf_{family}"][ind[0]],
+                            idx,
                         )
                         self._add2dict(
                             f"{prefix}_T_ERR_{obj}_{key}",
-                            ncf_data[f"T_err_psf_{family}"][ind[0]], idx
+                            ncf_data[f"T_err_psf_{family}"][ind[0]],
+                            idx,
                         )
 
                 self._add2dict(
@@ -588,9 +568,7 @@ class SaveCatalogue:
 
         return None
 
-    def _save_psf_data(
-        self, galaxy_psf_path, n_epoch_slots=None, epoch_slots=True
-    ):
+    def _save_psf_data(self, galaxy_psf_path, n_epoch_slots=None, epoch_slots=True):
         """Save PSF data.
 
         Save the PSF catalogue into the final one: the per-object epoch
@@ -667,7 +645,6 @@ class SaveCatalogue:
         }
 
         for idx, id_tmp in enumerate(self._obj_id):
-
             try:
                 obj_epochs = galaxy_psf_cat[str(id_tmp)]
             except KeyError:
@@ -693,14 +670,13 @@ class SaveCatalogue:
                 )
 
             for epoch, (key, gpc_data) in enumerate(obj_epochs.items()):
-
                 shapes = gpc_data["SHAPES"]
 
                 # `key` is "<exp>-<ccd>"; reading it in the enumeration that
                 # assigns `epoch` aligns EXP_ID_n/CCD_n with HSM_*_PSF_n by
                 # construction. Recorded before the HSM_FLAG_PSF check so a
                 # failed PSF-shape fit still keeps its epoch identity.
-                exp_name, ccd_n = re.split('-', key)
+                exp_name, ccd_n = re.split("-", key)
                 self._add2dict(f"EXP_ID_{epoch + 1}", int(exp_name), idx)
                 self._add2dict(f"CCD_{epoch + 1}", int(ccd_n), idx)
 
@@ -711,9 +687,7 @@ class SaveCatalogue:
                     # A SHAPES dict without the fourth-moment keys (MCCD, or
                     # a producer predating them) leaves those slots at their
                     # out-of-range fill while FLAG still reports the fit.
-                    self._add2dict(
-                        f"{name}_{epoch + 1}", shapes.get(name, fill), idx
-                    )
+                    self._add2dict(f"{name}_{epoch + 1}", shapes.get(name, fill), idx)
 
         galaxy_psf_cat.close()
 

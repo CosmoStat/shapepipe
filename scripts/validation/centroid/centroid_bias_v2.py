@@ -22,10 +22,10 @@ from shapepipe.modules.ngmix_package.ngmix import (
 )
 from shapepipe.testing.simulate import make_data
 
-
 # ---------------------------------------------------------------------------
 # Analysis utilities
 # ---------------------------------------------------------------------------
+
 
 def progress(total, miniters=1):
     """Minimal progress printer."""
@@ -38,8 +38,9 @@ def progress(total, miniters=1):
         num = i + 1
         if i == 0 or num == total or num - last_print_n >= miniters:
             meter = fmt % (num, total, 100 * num // total)
-            print("\r" + meter + " " * max(last_len - len(meter), 0),
-                  end="", flush=True)
+            print(
+                "\r" + meter + " " * max(last_len - len(meter), 0), end="", flush=True
+            )
             last_len = len(meter)
             last_print_n = num
     print(flush=True)
@@ -48,8 +49,11 @@ def progress(total, miniters=1):
 def make_struct(res, shear_type):
     """Pack a metacal result into a structured array row."""
     dt = [
-        ("flags", "i4"), ("shear_type", "U7"),
-        ("s2n", "f8"), ("g", "f8", 2), ("T", "f8"),
+        ("flags", "i4"),
+        ("shear_type", "U7"),
+        ("s2n", "f8"),
+        ("g", "f8", 2),
+        ("T", "f8"),
     ]
     data = np.zeros(1, dtype=dt)
     data["shear_type"] = shear_type
@@ -65,14 +69,13 @@ def make_struct(res, shear_type):
 
 def select(data, shear_type):
     """Return indices where flags==0 and shear_type matches."""
-    return np.where(
-        (data["flags"] == 0) & (data["shear_type"] == shear_type)
-    )[0]
+    return np.where((data["flags"] == 0) & (data["shear_type"] == shear_type))[0]
 
 
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
+
 
 def main(ntrial=50, seed=42, sig_noise=1e-10, n_epochs=3, pixel_scale=0.1857):
 
@@ -82,7 +85,7 @@ def main(ntrial=50, seed=42, sig_noise=1e-10, n_epochs=3, pixel_scale=0.1857):
     prior = get_prior(pixel_scale, rng)
     shear_types = ["noshear", "1p", "1m"]
 
-    seeds = rng.randint(0, 2 ** 30, size=ntrial)
+    seeds = rng.randint(0, 2**30, size=ntrial)
 
     dlist_p, dlist_m = [], []
 
@@ -106,7 +109,11 @@ def main(ntrial=50, seed=42, sig_noise=1e-10, n_epochs=3, pixel_scale=0.1857):
 
             try:
                 resdict = do_ngmix_metacal(
-                    stamp, prior, 1.0, rng, centroid_source="hsm",
+                    stamp,
+                    prior,
+                    1.0,
+                    rng,
+                    centroid_source="hsm",
                 ).resdict
                 stt = [make_struct(resdict[st], st) for st in shear_types]
             except Exception:
@@ -125,11 +132,13 @@ def main(ntrial=50, seed=42, sig_noise=1e-10, n_epochs=3, pixel_scale=0.1857):
 
     w_p = select(data_p, "noshear")
     R11_p = np.atleast_2d(
-        (data_p["g"][select(data_p, "1p"), 0] - data_p["g"][select(data_p, "1m"), 0]) / dg
+        (data_p["g"][select(data_p, "1p"), 0] - data_p["g"][select(data_p, "1m"), 0])
+        / dg
     ).T
     w_m = select(data_m, "noshear")
     R11_m = np.atleast_2d(
-        (data_m["g"][select(data_m, "1p"), 0] - data_m["g"][select(data_m, "1m"), 0]) / dg
+        (data_m["g"][select(data_m, "1p"), 0] - data_m["g"][select(data_m, "1m"), 0])
+        / dg
     ).T
 
     shear_ = (data_p["g"][w_p] - data_m["g"][w_m]) / (R11_p + R11_m)
@@ -143,7 +152,10 @@ def main(ntrial=50, seed=42, sig_noise=1e-10, n_epochs=3, pixel_scale=0.1857):
     print("S/N: %g" % s2n)
     print("R11: %g %g" % (np.mean(R11_p), np.mean(R11_m)))
     print("m[1e-3, 3sigmas]: %g +/- %g (99.7%% conf)" % (m / 1e-3, merr * 3 / 1e-3))
-    print("c[1e-5, 3sigmas]: %g +/- %g (99.7%% conf)" % (shear[1] / 1e-5, shear_err[1] * 3 / 1e-5))
+    print(
+        "c[1e-5, 3sigmas]: %g +/- %g (99.7%% conf)"
+        % (shear[1] / 1e-5, shear_err[1] * 3 / 1e-5)
+    )
 
 
 if __name__ == "__main__":

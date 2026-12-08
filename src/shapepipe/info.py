@@ -73,9 +73,7 @@ def shapepipe_logo(colour=False):
     Version: {}
 
 -------------------------------------------------------------------------------
-    """.format(
-        shape, __version__
-    )
+    """.format(shape, __version__)
 
     return logo
 

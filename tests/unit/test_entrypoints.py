@@ -7,7 +7,6 @@ from pathlib import Path
 
 import pytest
 
-
 with Path("pyproject.toml").open("rb") as pyproject:
     ENTRYPOINTS = sorted(
         tomllib.load(pyproject)["project"]["scripts"].items(),
@@ -29,10 +28,7 @@ def test_console_entrypoint_help_runs(entrypoint):
         else [
             sys.executable,
             "-c",
-            (
-                f"from {module_name} import {function_name}; "
-                f"{function_name}()"
-            ),
+            (f"from {module_name} import {function_name}; {function_name}()"),
             "-h",
         ]
     )

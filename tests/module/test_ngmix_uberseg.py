@@ -50,8 +50,8 @@ def two_object_seg(npix=41, sep=12, r_central=3, r_neighbour=3):
     c = npix // 2
     centre = (c, c)
     neigh = (c, c + sep)
-    seg[(yy - centre[0]) ** 2 + (xx - centre[1]) ** 2 <= r_central ** 2] = 1
-    seg[(yy - neigh[0]) ** 2 + (xx - neigh[1]) ** 2 <= r_neighbour ** 2] = 2
+    seg[(yy - centre[0]) ** 2 + (xx - centre[1]) ** 2 <= r_central**2] = 1
+    seg[(yy - neigh[0]) ** 2 + (xx - neigh[1]) ** 2 <= r_neighbour**2] = 2
     return seg, centre, neigh
 
 
@@ -108,6 +108,7 @@ def test_uberseg_no_neighbour_is_passthrough():
 
 # --- central_seg_label: centre-pixel identification (#776 decision 3) -------
 
+
 def test_central_seg_label_is_the_centre_pixel():
     """The central label is read from the centre pixel, not assumed to be 1."""
     seg, centre, _ = two_object_seg()
@@ -119,7 +120,7 @@ def test_central_seg_label_is_the_centre_pixel():
     c = npix // 2
     yy, xx = np.indices((npix, npix))
     shifted = np.zeros_like(seg)
-    shifted[(yy - c) ** 2 + (xx - c) ** 2 <= 3 ** 2] = 2
+    shifted[(yy - c) ** 2 + (xx - c) ** 2 <= 3**2] = 2
     assert central_seg_label(shifted) == 2
 
 
@@ -131,6 +132,7 @@ def test_central_seg_label_sky_centre_raises():
 
 
 # --- seg_has_neighbour: the per-object blend flag (#776 decision 4) ---------
+
 
 def test_seg_has_neighbour():
     """True iff a non-central, non-zero label is present."""
@@ -151,6 +153,7 @@ def test_seg_has_neighbour():
 
 
 # --- uberseg dilation: additive neighbour-mask enlargement (#776 dec. 2) ----
+
 
 def test_uberseg_dilation_grows_neighbour_mask():
     """dilate_neighbour>0 masks a strict superset of the base (dilate=0) mask,
@@ -210,6 +213,7 @@ def _brute_force_uberseg(seg):
 
 # --- prepare_ngmix_weights: uberseg zeroes neighbour weights only ---------
 
+
 def _gal_flag_weight(npix=41, seed=7):
     rng = np.random.default_rng(seed)
     gal = rng.normal(0.0, 3.0, (npix, npix)) + 50.0
@@ -228,11 +232,19 @@ def test_noisefill_ignores_seg_and_dilate_kwargs():
     seg, _, _ = two_object_seg(npix=gal.shape[0], sep=12)
 
     base = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(321),
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(321),
     )
     with_kwargs = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(321),
-        seg=seg, object_number=1, dilate_neighbour=3,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(321),
+        seg=seg,
+        object_number=1,
+        dilate_neighbour=3,
     )
     for a, b in zip(with_kwargs, base):
         npt.assert_array_equal(a, b)
@@ -253,8 +265,13 @@ def test_uberseg_fills_defects_and_leaves_neighbour_pixels_raw():
     seg, centre, neigh = two_object_seg(npix=npix, sep=12)
 
     gal_out, w_out, _ = prepare_ngmix_weights(
-        gal, weight, flag, np.random.RandomState(5),
-        blend_handling="uberseg", seg=seg, object_number=1,
+        gal,
+        weight,
+        flag,
+        np.random.RandomState(5),
+        blend_handling="uberseg",
+        seg=seg,
+        object_number=1,
     )
 
     # Flagged pixels: zero weight, raw value replaced.
@@ -273,7 +290,10 @@ def test_uberseg_requires_seg_and_object_number():
     gal, flag, weight = _gal_flag_weight()
     with pytest.raises(ValueError, match="requires a segmentation map"):
         prepare_ngmix_weights(
-            gal, weight, flag, np.random.RandomState(0),
+            gal,
+            weight,
+            flag,
+            np.random.RandomState(0),
             blend_handling="uberseg",
         )
 
@@ -282,12 +302,16 @@ def test_unknown_blend_handling_raises():
     gal, flag, weight = _gal_flag_weight()
     with pytest.raises(ValueError, match="Unknown blend_handling"):
         prepare_ngmix_weights(
-            gal, weight, flag, np.random.RandomState(0),
+            gal,
+            weight,
+            flag,
+            np.random.RandomState(0),
             blend_handling="bogus",
         )
 
 
 # --- _check_central_seg_label: obj_id authoritative, centre pixel diagnostic -
+
 
 def _make_ngmix(tmp_path):
     """Minimal Ngmix instance (empty sqlite vignets) with a recording logger."""
@@ -298,7 +322,11 @@ def _make_ngmix(tmp_path):
     log = _RecordingLogger()
     ngmix = Ngmix(
         ["tile_cat.fits"] + [str(p) for p in paths[:5]],
-        str(tmp_path), "-001-001", 30.0, str(paths[5]), log,
+        str(tmp_path),
+        "-001-001",
+        30.0,
+        str(paths[5]),
+        log,
     )
     return ngmix, log
 
@@ -334,6 +362,7 @@ def test_check_central_seg_label_missing_number_raises(tmp_path):
 
 # --- the seg stamps ride the tile catalogue as SEG_VIGNET -------------------
 
+
 def _write_tile_cat(path, seg_vignets=None):
     """A three-object LDAC tile catalogue, with SEG_VIGNET when given."""
     n_obj, size = 3, 5
@@ -341,22 +370,33 @@ def _write_tile_cat(path, seg_vignets=None):
         fits.Column(name="NUMBER", format="J", array=np.array([4, 5, 9])),
         fits.Column(name="XWIN_WORLD", format="D", array=np.zeros(n_obj)),
         fits.Column(name="YWIN_WORLD", format="D", array=np.zeros(n_obj)),
-        fits.Column(name="VIGNET", format=f"{size * size}E",
-                    array=np.ones((n_obj, size * size), np.float32),
-                    dim=f"({size},{size})"),
+        fits.Column(
+            name="VIGNET",
+            format=f"{size * size}E",
+            array=np.ones((n_obj, size * size), np.float32),
+            dim=f"({size},{size})",
+        ),
     ]
     if seg_vignets is not None:
-        cols.append(fits.Column(name="SEG_VIGNET", format=f"{size * size}J",
-                                array=seg_vignets.reshape(n_obj, -1),
-                                dim=f"({size},{size})"))
+        cols.append(
+            fits.Column(
+                name="SEG_VIGNET",
+                format=f"{size * size}J",
+                array=seg_vignets.reshape(n_obj, -1),
+                dim=f"({size},{size})",
+            )
+        )
     imhead = fits.BinTableHDU.from_columns(
         [fits.Column(name="Field Header Card", format="1A", array=["x"])],
         name="LDAC_IMHEAD",
     )
-    fits.HDUList([
-        fits.PrimaryHDU(), imhead,
-        fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
-    ]).writeto(path)
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            imhead,
+            fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
+        ]
+    ).writeto(path)
     return path
 
 
@@ -381,15 +421,20 @@ def test_uberseg_without_seg_vignet_fails_loudly(tmp_path):
         SqliteDict(str(path)).close()
     ngmix = Ngmix(
         [str(cat)] + [str(p) for p in paths[:5]],
-        str(tmp_path), "-001-001", 30.0, str(paths[5]),
-        _RecordingLogger(), blend_handling="uberseg",
+        str(tmp_path),
+        "-001-001",
+        30.0,
+        str(paths[5]),
+        _RecordingLogger(),
+        blend_handling="uberseg",
     )
     with pytest.raises(ValueError, match="SEG_VIGNET"):
         ngmix.process()
 
 
 def test_runner_reads_blend_handling_from_the_environment(
-    tmp_path, monkeypatch,
+    tmp_path,
+    monkeypatch,
 ):
     """The committed ini's ``${SP_BLEND_HANDLING:-noisefill}`` reaches Ngmix
     as noisefill when the variable is unset and as its value when set."""
@@ -402,10 +447,12 @@ def test_runner_reads_blend_handling_from_the_environment(
         SqliteDict(path).close()
     config = CustomParser()
     config.add_section("NGMIX_RUNNER")
-    for key, value in {"MAG_ZP": "30.0", "ID_OBJ_MIN": "-1",
-                       "ID_OBJ_MAX": "-1",
-                       "BLEND_HANDLING": "${SP_BLEND_HANDLING:-noisefill}",
-                       }.items():
+    for key, value in {
+        "MAG_ZP": "30.0",
+        "ID_OBJ_MIN": "-1",
+        "ID_OBJ_MAX": "-1",
+        "BLEND_HANDLING": "${SP_BLEND_HANDLING:-noisefill}",
+    }.items():
         config.set("NGMIX_RUNNER", key, value)
 
     seen = []
@@ -418,14 +465,21 @@ def test_runner_reads_blend_handling_from_the_environment(
         raise _Stop
 
     monkeypatch.setattr(runner_module, "Ngmix", fake_ngmix)
-    runner = getattr(runner_module.ngmix_runner, "__wrapped__",
-                     runner_module.ngmix_runner)
+    runner = getattr(
+        runner_module.ngmix_runner, "__wrapped__", runner_module.ngmix_runner
+    )
     for env in (None, "uberseg"):
         if env is None:
             monkeypatch.delenv("SP_BLEND_HANDLING", raising=False)
         else:
             monkeypatch.setenv("SP_BLEND_HANDLING", env)
         with pytest.raises(_Stop):
-            runner(paths, {"output": str(tmp_path)}, "-001-001", config,
-                   "NGMIX_RUNNER", _RecordingLogger())
+            runner(
+                paths,
+                {"output": str(tmp_path)},
+                "-001-001",
+                config,
+                "NGMIX_RUNNER",
+                _RecordingLogger(),
+            )
     assert seen == ["noisefill", "uberseg"]

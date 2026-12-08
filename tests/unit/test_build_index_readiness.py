@@ -23,7 +23,8 @@ def _load():
     sys.path.insert(0, str(SCRIPTS))
     try:
         spec = importlib.util.spec_from_file_location(
-            "_build_index", SCRIPTS / "build_index.py")
+            "_build_index", SCRIPTS / "build_index.py"
+        )
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
     finally:
@@ -56,8 +57,9 @@ def test_a_missing_tile_is_not_ready_but_keeps_its_edges(tmp_path):
     assert bi.campaign_tiles(tiles, db) == [OTHER]
     assert bi.campaign_exposures(tiles, db) == ["2605806"]
     with sqlite3.connect(db) as con:
-        edges = con.execute("SELECT exp_id FROM tile_exposures "
-                            "WHERE tile_id = ?", (TILE,)).fetchall()
+        edges = con.execute(
+            "SELECT exp_id FROM tile_exposures WHERE tile_id = ?", (TILE,)
+        ).fetchall()
     assert edges == [("2605805",)], "the cleanup consumer edge was dropped"
 
     _list(run, TILE, ["2605805p"])

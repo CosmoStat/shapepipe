@@ -16,8 +16,6 @@ import numpy as np
 import pylab as plt
 from astropy.io import ascii
 
-from shapepipe.utilities.file_system import mkdir
-
 unitdef = "degree"
 
 # Maybe define class for these constants?
@@ -142,13 +140,11 @@ class image:
         """
         m = re.search(r"(\d{3}).{1}(\d{3})", self.name)
         if m is None:
-            raise ValueError(f"No ID match in file name {name}")
+            raise ValueError(f"No ID match in file name {self.name}")
         else:
             return f"{m[1]}.{m[2]}"
 
-    def print(
-        self, file=sys.stdout, base_name=False, name_only=True, ID_only=False
-    ):
+    def print(self, file=sys.stdout, base_name=False, name_only=True, ID_only=False):
         """Print.
 
         Print image information as ascii Table column.
@@ -243,7 +239,6 @@ def log_command(argv, name=None, close_no_return=True):
         f = open(name, "w")
 
     for a in argv:
-
         # Quote argument if special characters
         if "]" in a or "]" in a:
             a = f'"{a}"'
@@ -312,24 +307,21 @@ def my_string_split(string, num=-1, verbose=False, stop=False, sep=None):
             if num == -1 or num == 1:
                 my_sep = None
             else:
-                raise Valueerror(
+                raise ValueError(
                     "No separator (' ', '_', or '.') found in string"
                     + f" '{string}', cannot split"
                 )
     else:
         if not string.find(sep):
             raise ValueError(
-                f"No separator '{sep}' found in string '{string}', "
-                + "cannot split"
+                f"No separator '{sep}' found in string '{string}', " + "cannot split"
             )
         my_sep = sep
 
     res = string.split(my_sep)
 
     if num != -1 and num != len(res) and stop:
-        raise CfisError(
-            f"String '{len(res)}' has length {num}, required is {num}"
-        )
+        raise CfisError(f"String '{len(res)}' has length {num}, required is {num}")
 
     return res
 
@@ -438,10 +430,10 @@ def get_tile_number_from_coord(ra, dec, return_type=str):
     if xi == 720:
         xi = 0
 
-    if return_type == str:
+    if return_type is str:
         nix = f"{xi:03d}"
         niy = f"{yi:03d}"
-    elif return_type == int:
+    elif return_type is int:
         nix = xi
         niy = yi
     else:
@@ -565,9 +557,7 @@ def get_tile_number(tile_name):
     """
     m = re.search(r"(?<!\d)(\d{3})[\.-](\d{3})(?!\d)", tile_name)
     if m is None:
-        raise CfisError(
-            f"Image name '{tile_name}' does not match tile name syntax"
-        )
+        raise CfisError(f"Image name '{tile_name}' does not match tile name syntax")
 
     nix = m.groups()[0]
     niy = m.groups()[1]
@@ -660,12 +650,8 @@ def get_tile_unique_id(tile_id, number):
     """
     number = np.asarray(number, dtype=np.int64)
     if not 0 <= tile_id < TILE_UNIQUE_ID_BASE:
-        raise CfisError(
-            f"tile_id {tile_id} outside [0, {TILE_UNIQUE_ID_BASE})"
-        )
-    if number.size and (
-        number.min() < 0 or number.max() >= TILE_UNIQUE_ID_BASE
-    ):
+        raise CfisError(f"tile_id {tile_id} outside [0, {TILE_UNIQUE_ID_BASE})")
+    if number.size and (number.min() < 0 or number.max() >= TILE_UNIQUE_ID_BASE):
         raise CfisError(
             f"Object number outside [0, {TILE_UNIQUE_ID_BASE}) in tile "
             f"{tile_id}: range [{number.min()}, {number.max()}]"
@@ -832,9 +818,7 @@ def get_Angle_arr(str_coord, num=-1, wrap=True, verbose=False):
         array of sky coordinates (pairs ra, dec)
 
     """
-    angles_mixed = my_string_split(
-        str_coord, num=num, verbose=verbose, stop=True
-    )
+    angles_mixed = my_string_split(str_coord, num=num, verbose=verbose, stop=True)
     n = len(angles_mixed)
     n = int(n / 2)
 
@@ -916,15 +900,13 @@ def create_image_list(fname, ra, dec, exp_time=[], valid=[]):
     if nf == 0:
         raise CfisError("No entries in file name list")
     if (nf != nr or nf != nd) and nr != 0 and nd != 0:
-        raise CfisError(
-            f"Lists fname, ra, dec have not same length ({nf}, {nr}, {nd})"
-        )
+        raise CfisError(f"Lists fname, ra, dec have not same length ({nf}, {nr}, {nd})")
 
     images = []
     for i in range(nf):
         if nr > 0 and nd > 0:
-            r = Angle(f"{ra[i]} {unitdef}")
-            d = Angle(f"{dec[i]} {unitdef}")
+            r = coords.Angle(f"{ra[i]} {unitdef}")
+            d = coords.Angle(f"{dec[i]} {unitdef}")
         else:
             r = None
             d = None
@@ -942,9 +924,7 @@ def create_image_list(fname, ra, dec, exp_time=[], valid=[]):
     return images
 
 
-def get_image_list(
-    inp, band, image_type, col=None, input_format="full", verbose=False
-):
+def get_image_list(inp, band, image_type, col=None, input_format="full", verbose=False):
     """Get Image List.
 
     Return list of images.
@@ -978,9 +958,7 @@ def get_image_list(
 
     if os.path.isdir(inp):
         if col is not None:
-            raise CfisError(
-                "Column name (-c option) only valid if input is file"
-            )
+            raise CfisError("Column name (-c option) only valid if input is file")
 
         # Read file names from directory listing
         inp_type = "dir"
@@ -1008,10 +986,10 @@ def get_image_list(
                 #  /logs/MCLOG-CFIS.r.qso-elx.log
                 # Default file separator is '|'
                 for d in dat:
-                    file_list.append(f'd{d["col1"]}p.fits.fz')
+                    file_list.append(f"d{d['col1']}p.fits.fz")
                     ra = re.split(r"\s*", d["col4"])[0]
                     dec = re.split(r"\s*", d["col4"])[1]
-                    ang = coords.Angle("{ra} hours")
+                    ang = coords.Angle(f"{ra} hours")
                     ra_list.append(ang.degree)
                     dec_list.append(dec)
                     exp_time = int(d["col5"])
@@ -1021,7 +999,7 @@ def get_image_list(
             else:
                 raise CfisError(
                     f"Wrong file format, #columns={len(dat.keys())},"
-                    + f" has to be 3 or 12"
+                    + " has to be 3 or 12"
                 )
         else:
             raise CfisError(f"Image type '{image_type}' not supported")
@@ -1036,12 +1014,9 @@ def get_image_list(
     if input_format == "ID_only":
         pattern = get_file_pattern(r"\d{3}.\d{3}", band, image_type, ext=False)
     else:
-        pattern = get_file_pattern(
-            rf"CFIS.\d{{3}}.\d{{3}}\.{band}", band, image_type
-        )
+        pattern = get_file_pattern(rf"CFIS.\d{{3}}.\d{{3}}\.{band}", band, image_type)
 
     for img in image_list:
-
         # Get link source name if symbolic link
         try:
             link_src = os.readlink(img.name)
@@ -1133,9 +1108,7 @@ def find_image_at_coord(
 
     if image_type in ("tile", "weight", "weight.fz"):
         nix, niy = get_tile_number_from_coord(ra, dec, return_type=int)
-        tile_name = get_tile_name(
-            nix, niy, band, image_type, input_format=input_format
-        )
+        tile_name = get_tile_name(nix, niy, band, image_type, input_format=input_format)
 
         img_found = []
         for img in images:
@@ -1145,8 +1118,8 @@ def find_image_at_coord(
                 if img.ra is not None or img.dec is not None:
                     raise CfisError(
                         "Coordinates in image are already "
-                        + f"set to {img.ra}, {img.rec}, "
-                        + f"cannot update to {ra_c}, {ra_dec}"
+                        + f"set to {img.ra}, {img.dec}, "
+                        + f"cannot update to {ra_c}, {dec_c}"
                     )
                 img.ra = ra_c
                 img.dec = dec_c
@@ -1190,9 +1163,7 @@ def find_image_at_coord(
     return img_found
 
 
-def find_images_in_area(
-    images, angles, band, image_type, no_cuts=False, verbose=False
-):
+def find_images_in_area(images, angles, band, image_type, no_cuts=False, verbose=False):
     """Fine Images In Area.
 
     Return image list within coordinate area (rectangle)
@@ -1387,9 +1358,7 @@ def plot_area(
         dy = abs(angles[0].dec - angles[1].dec)
         dx = getattr(dx, unitdef)
         dy = getattr(dy, unitdef)
-        radius = max(dx, dy) / 2 + (size["exposure"] + size["tile"]) * np.sqrt(
-            2
-        )
+        radius = max(dx, dy) / 2 + (size["exposure"] + size["tile"]) * np.sqrt(2)
         circle = plt.Circle(
             (ra_c.deg, dec_c.deg),
             radius,

@@ -13,8 +13,8 @@ import numpy as np
 from cs_util import size as cs_size
 from sqlitedict import SqliteDict
 
-from shapepipe.pipeline import file_io
 from shapepipe.modules.psfex_interp_package.psfex_interp import local_wcs_list
+from shapepipe.pipeline import file_io
 
 try:
     import galsim.hsm as hsm
@@ -147,7 +147,7 @@ class MCCDinterpolator(object):
             if not len(pos_params) == 2:
                 raise ValueError(
                     f"{len(pos_params)} position parameters were passed on;"
-                    + f" there should be exactly two."
+                    + " there should be exactly two."
                 )
             self._pos_params = pos_params
         else:
@@ -303,9 +303,7 @@ class MCCDinterpolator(object):
             ]
         else:
             star_moms = [
-                hsm.FindAdaptiveMom(
-                    Image(star), badpix=Image(mask), strict=False
-                )
+                hsm.FindAdaptiveMom(Image(star), badpix=Image(mask), strict=False)
                 for star, mask in zip(star_vign, masks)
             ]
 
@@ -341,15 +339,9 @@ class MCCDinterpolator(object):
         psfex_cat.open()
 
         psfex_cat_dict = {}
-        psfex_cat_dict["SOURCE_NUMBER"] = np.copy(
-            psfex_cat.get_data()["SOURCE_NUMBER"]
-        )
-        psfex_cat_dict["DELTAX_IMAGE"] = np.copy(
-            psfex_cat.get_data()["DELTAX_IMAGE"]
-        )
-        psfex_cat_dict["DELTAY_IMAGE"] = np.copy(
-            psfex_cat.get_data()["DELTAY_IMAGE"]
-        )
+        psfex_cat_dict["SOURCE_NUMBER"] = np.copy(psfex_cat.get_data()["SOURCE_NUMBER"])
+        psfex_cat_dict["DELTAX_IMAGE"] = np.copy(psfex_cat.get_data()["DELTAX_IMAGE"])
+        psfex_cat_dict["DELTAY_IMAGE"] = np.copy(psfex_cat.get_data()["DELTAY_IMAGE"])
         psfex_cat_dict["CHI2_PSF"] = np.copy(psfex_cat.get_data()["CHI2_PSF"])
 
         return psfex_cat_dict
@@ -448,12 +440,9 @@ class MCCDinterpolator(object):
                 + " PSF interpolation to multi-epoch data; run previous module"
                 + " (SExtractor) in multi-epoch mode"
             )
-        n_epoch = np.copy(cat.get_data()[key_ne])
 
         list_ext_name = cat.get_ext_name()
-        hdu_ind = [
-            i for i in range(len(list_ext_name)) if "EPOCH" in list_ext_name[i]
-        ]
+        hdu_ind = [i for i in range(len(list_ext_name)) if "EPOCH" in list_ext_name[i]]
 
         final_list = []
         for hdu_index in hdu_ind:
@@ -478,9 +467,7 @@ class MCCDinterpolator(object):
                         found = True
                         break
                 if not found:
-                    self._w_log.info(
-                        f"No .npy file found for exposure {exp_name}"
-                    )
+                    self._w_log.info(f"No .npy file found for exposure {exp_name}")
                     continue
 
                 ind_obj = np.where(cat.get_data(hdu_index)["CCD_N"] == ccd)[0]
@@ -510,17 +497,15 @@ class MCCDinterpolator(object):
                     self._w_log.info(
                         f"Not enough stars find in the ccd {ccd} of the"
                         + f" exposure {exp_name}. Object inside this "
-                        + f"ccd will lose an epoch."
+                        + "ccd will lose an epoch."
                     )
                     continue
 
-                if isinstance(self.interp_PSFs, str) and (
-                    self.interp_PSFs == BAD_CHI2
-                ):
+                if isinstance(self.interp_PSFs, str) and (self.interp_PSFs == BAD_CHI2):
                     self._w_log.info(
                         f"Bad chi2 for the psf model in the ccd {ccd} of the"
                         + f" exposure {exp_name}. Object inside this ccd"
-                        + f" will lose an epoch."
+                        + " will lose an epoch."
                     )
 
                     continue
@@ -530,16 +515,14 @@ class MCCDinterpolator(object):
                 ):
                     self._w_log.info(
                         f"Psf model file {self._dotpsf_path} not found."
-                        + f" Object inside this ccd will lose an epoch."
+                        + " Object inside this ccd will lose an epoch."
                     )
                     continue
 
                 if array_psf is None:
                     array_psf = np.copy(self.interp_PSFs)
                 else:
-                    array_psf = np.concatenate(
-                        (array_psf, np.copy(self.interp_PSFs))
-                    )
+                    array_psf = np.concatenate((array_psf, np.copy(self.interp_PSFs)))
 
                 if array_id is None:
                     array_id = np.copy(obj_id)
@@ -567,13 +550,9 @@ class MCCDinterpolator(object):
                 if array_exp_name is None:
                     array_exp_name = exp_name_tmp
                 else:
-                    array_exp_name = np.concatenate(
-                        (array_exp_name, exp_name_tmp)
-                    )
+                    array_exp_name = np.concatenate((array_exp_name, exp_name_tmp))
 
-            final_list.append(
-                [array_id, array_psf, array_shape, array_exp_name]
-            )
+            final_list.append([array_id, array_psf, array_shape, array_exp_name])
 
         self._f_wcs_file.close()
         cat.close()
@@ -586,23 +565,17 @@ class MCCDinterpolator(object):
                 where_res = np.where(final_list[j][0] == id_tmp)[0]
                 if len(where_res) != 0:
                     output_dict[id_tmp][final_list[j][3][where_res[0]]] = {}
-                    output_dict[id_tmp][final_list[j][3][where_res[0]]][
-                        "VIGNET"
-                    ] = final_list[j][1][where_res[0]]
+                    output_dict[id_tmp][final_list[j][3][where_res[0]]]["VIGNET"] = (
+                        final_list[j][1][where_res[0]]
+                    )
                     if self._compute_shape:
                         shape_dict = {}
-                        shape_dict["HSM_G1_PSF"] = final_list[j][2][
-                            where_res[0]
-                        ][0]
-                        shape_dict["HSM_G2_PSF"] = final_list[j][2][
-                            where_res[0]
-                        ][1]
+                        shape_dict["HSM_G1_PSF"] = final_list[j][2][where_res[0]][0]
+                        shape_dict["HSM_G2_PSF"] = final_list[j][2][where_res[0]][1]
                         shape_dict["HSM_T_PSF"] = cs_size.sigma_to_T(
                             final_list[j][2][where_res[0]][2]
                         )
-                        shape_dict["HSM_FLAG_PSF"] = final_list[j][2][
-                            where_res[0]
-                        ][3]
+                        shape_dict["HSM_FLAG_PSF"] = final_list[j][2][where_res[0]][3]
                         output_dict[id_tmp][final_list[j][3][where_res[0]]][
                             "SHAPES"
                         ] = shape_dict
@@ -625,9 +598,7 @@ class MCCDinterpolator(object):
         """
         # np.save(self._output_path+self._img_number, output_dict)
 
-        output_file = SqliteDict(
-            self._output_path + self._img_number + ".sqlite"
-        )
+        output_file = SqliteDict(self._output_path + self._img_number + ".sqlite")
         for i in output_dict.keys():
             output_file[str(i)] = output_dict[i]
         output_file.commit()

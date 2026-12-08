@@ -91,8 +91,6 @@ def test_get_exposure_list_strips_configured_prefix(tmp_path):
         tmp_path / "tile.fits",
         history_lines=["input image simu_image-000-000.fits"],
     )
-    find_exp = _make_find_exposures(
-        tmp_path, colnum=2, prefix="simu_image-"
-    )
+    find_exp = _make_find_exposures(tmp_path, colnum=2, prefix="simu_image-")
 
     assert find_exp.get_exposure_list() == ["000-000"]

@@ -1,0 +1,378 @@
+name: Lint
+
+# Lint gate for `develop` — warn locally, fix-and-account here.
+#
+# The model (matching CosmoStat/sp_validation):
+#   * Locally, ruff auto-applies safe fixes and only WARNS on the rest (see
+#     .pre-commit-config.yaml) — you commit freely.
+#   * Getting into `develop` is gated. This job runs the FULL ruff policy
+#     (`ruff check .` + `ruff format --check .`, region-aware per pyproject.toml).
+#     What happens next depends on the event:
+#
+#     - On a same-repo PR (head branch lives in THIS repo, not a fork) → the gate
+#       doesn't just report; it FIXES. If the first pass isn't clean it runs
+#       `ruff check --fix-only` + `ruff format`, commits the diff as the
+#       github-actions bot, and pushes it back to the PR branch. Then it re-runs
+#       ruff on the fixed tree IN THE SAME RUN and gates on THAT: if formatting +
+#       safe fixes cleaned everything → job GREEN, comment says autofix was
+#       pushed; if anything survives (unsafe/judgement lint — undefined names,
+#       unused vars, unraised exceptions) → job RED, comment lists ONLY the
+#       residual (the mechanical stuff is already fixed). Contributors mostly
+#       never touch ruff by hand.
+#
+#     - On a fork PR → GitHub hands `pull_request` runs from forks a read-only
+#       token, so the gate can neither push nor comment. It runs the checks,
+#       surfaces every violation as an inline annotation on the diff, and fails
+#       RED so the check blocks the merge.
+#
+#     - On a direct push to develop → there's no PR to comment on, so on failure
+#       it opens (or updates) ONE lint-debt issue for the committer, @-mentioning
+#       and assigning them. Auto-closes when their next push is clean. (No autofix
+#       here — pushing a bot commit onto develop would be its own event.)
+#
+#   * If ruff itself can't run (network, bad version), the job goes red but says
+#     nothing — that's infra, not the committer's lint debt.
+#
+# Triggers: pushes to `develop` and PRs targeting `develop` only — other
+# branches stay quiet (too noisy otherwise). `workflow_dispatch` is for manual
+# testing of the gate itself.
+#
+# PRs run under `pull_request`: the workflow definition comes from the PR's own
+# tree, and the token is write-scoped only for same-repo PRs (whose authors
+# already have push access). The checkout is the PR head commit (not the merge
+# commit), so an autofix commit lands directly on the PR branch. Two hardening
+# measures keep the run static: ruff parses files and never imports/executes
+# them, and `uvx --no-config` makes uv ignore any `uv.toml`/`[tool.uv]` in the
+# tree, so ruff is always fetched from the default index. The checkout drops its
+# git credentials; the autofix push authenticates explicitly with the workflow
+# token. A GITHUB_TOKEN push does NOT trigger a new workflow run — so no
+# recursion, but also no fresh CI on the bot commit, which is exactly why we
+# re-lint and gate in THIS run rather than waiting for a rerun.
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+  workflow_dispatch:
+
+# One lint run per branch / PR; newer pushes cancel older in-flight runs.
+concurrency:
+  group: lint-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write        # push ruff autofix commit back to a same-repo PR branch
+  issues: write          # develop-push lint-debt issue
+  pull-requests: write   # PR lint comment
+
+jobs:
+  lint:
+    name: Ruff (check + format)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout (PR head on pull_request, else the pushed ref)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+
+      # Is this a PR whose head branch lives in THIS repo (not a fork)? Only then
+      # can we push an autofix commit back to it with the workflow token.
+      - name: Decide whether autofix can push
+        id: mode
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ] && \
+             [ "${{ github.event.pull_request.head.repo.full_name }}" = "${{ github.repository }}" ]; then
+            echo "autofix=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "autofix=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Run the checks WITHOUT failing the step — we post feedback before turning
+      # the job red. `ruff@<pin>` matches the pre-commit version; `--no-config`
+      # neutralizes any uv config in the (untrusted) PR tree.
+      # ruff exit codes: 0 = clean, 1 = violations, >=2 = ruff/uvx error.
+      - name: Run ruff
+        id: ruff
+        shell: bash
+        run: |
+          set +e
+          # Inline annotations on the diff (ruff's GitHub format → step log).
+          uvx --no-config ruff@0.17.6 check . --output-format=github
+          # Readable output for the PR comment / issue body, plus exit codes.
+          uvx --no-config ruff@0.17.6 check . --output-format=concise > "$RUNNER_TEMP/check.txt"  2>&1; check_rc=$?
+          uvx --no-config ruff@0.17.6 format --check .               > "$RUNNER_TEMP/format.txt" 2>&1; fmt_rc=$?
+
+          {
+            echo "### \`ruff check .\`"
+            if [ "$check_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/check.txt"; echo '```'; fi
+            echo
+            echo "### \`ruff format --check .\`"
+            if [ "$fmt_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/format.txt"; echo '```'; fi
+          } > "$RUNNER_TEMP/report.md"
+
+          # A tooling error (rc >= 2) is not lint debt — block, but say nothing.
+          if [ "$check_rc" -ge 2 ] || [ "$fmt_rc" -ge 2 ]; then
+            echo "tool_error=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "tool_error=false" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$check_rc" -eq 0 ] && [ "$fmt_rc" -eq 0 ]; then
+            echo "passed=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "passed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # ── Autofix (same-repo PRs only) ──────────────────────────────────────────
+      # The first pass found something on a branch we can push to: apply ruff's
+      # own fixes (safe lint fixes + formatting), commit the diff as the bot, and
+      # push it back. Only ruff runs over the PR tree (static, never executes it),
+      # and only ruff's own diff is pushed. Then re-lint the FIXED tree in
+      # this same run: a GITHUB_TOKEN push doesn't trigger a new workflow, so the
+      # residual pass/fail we compute here is what the gate reports.
+      - name: Ruff autofix + push (same-repo PR)
+        id: autofix
+        if: >-
+          steps.mode.outputs.autofix == 'true' &&
+          steps.ruff.outputs.tool_error == 'false' &&
+          steps.ruff.outputs.passed == 'false'
+        shell: bash
+        run: |
+          # `check --fix-only` exits 1 when unfixable violations remain even
+          # after applying every safe fix, so don't let that abort the step.
+          uvx --no-config ruff@0.17.6 check --fix-only . || true
+          uvx --no-config ruff@0.17.6 format . || true
+
+          set -e
+          if git diff --quiet; then
+            # ruff couldn't fix anything (all issues are unsafe/judgement calls):
+            # nothing to push. The gate falls back to the first-pass result and
+            # the original report already lists these — no autofix comment.
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          git config user.name  'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -u
+          git commit -m "ruff autofix (format + safe lint fixes)" \
+                     -m "Pushed by the lint gate."
+
+          # Push back to the PR HEAD branch. The checkout kept
+          # persist-credentials: false, so authenticate the push explicitly with
+          # the workflow token via the remote URL.
+          BRANCH='${{ github.event.pull_request.head.ref }}'
+          REPO='${{ github.event.pull_request.head.repo.full_name }}'
+          git push "https://x-access-token:${{ github.token }}@github.com/${REPO}.git" "HEAD:${BRANCH}"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+          # Re-lint the FIXED tree — this is what the gate reports (no rerun comes).
+          set +e
+          uvx --no-config ruff@0.17.6 check .          --output-format=concise > "$RUNNER_TEMP/check2.txt"  2>&1; check_rc=$?
+          uvx --no-config ruff@0.17.6 format --check .                         > "$RUNNER_TEMP/format2.txt" 2>&1; fmt_rc=$?
+          set -e
+          {
+            echo "### Residual \`ruff check .\` (after autofix)"
+            if [ "$check_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/check2.txt"; echo '```'; fi
+            echo
+            echo "### Residual \`ruff format --check .\` (after autofix)"
+            if [ "$fmt_rc" -eq 0 ]; then echo; echo "✅ clean"; else echo; echo '```'; cat "$RUNNER_TEMP/format2.txt"; echo '```'; fi
+          } > "$RUNNER_TEMP/residual.md"
+
+          if [ "$check_rc" -eq 0 ] && [ "$fmt_rc" -eq 0 ]; then
+            echo "residual_passed=true"  >> "$GITHUB_OUTPUT"
+          else
+            echo "residual_passed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Resolve the outcome the gate reports. For a same-repo PR that got an
+      # autofix push, the residual pass/fail on the FIXED tree supersedes the
+      # first pass (that's what's now on the branch); otherwise the first pass
+      # stands. `pushed`/`residual` are surfaced so the comment can say so.
+      - name: Resolve gate outcome
+        id: gate
+        if: steps.ruff.outputs.tool_error == 'false'
+        shell: bash
+        run: |
+          if [ "${{ steps.autofix.outputs.pushed }}" = "true" ]; then
+            echo "passed=${{ steps.autofix.outputs.residual_passed }}" >> "$GITHUB_OUTPUT"
+            echo "autofixed=true" >> "$GITHUB_OUTPUT"
+            echo "sha=${{ steps.autofix.outputs.sha }}" >> "$GITHUB_OUTPUT"
+            echo "report_file=${RUNNER_TEMP}/residual.md" >> "$GITHUB_OUTPUT"
+          else
+            echo "passed=${{ steps.ruff.outputs.passed }}" >> "$GITHUB_OUTPUT"
+            echo "autofixed=false" >> "$GITHUB_OUTPUT"
+            echo "report_file=${RUNNER_TEMP}/report.md" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Feedback is a side effect — never let it red a clean run. Fork PRs carry
+      # a read-only token, so they get annotations and the red status only.
+      - name: Tell the author (PR comment) or record it (develop-push issue)
+        if: >-
+          steps.ruff.outputs.tool_error == 'false' &&
+          (github.event_name != 'pull_request' || steps.mode.outputs.autofix == 'true')
+        continue-on-error: true
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
+        env:
+          PASSED: ${{ steps.gate.outputs.passed }}
+          AUTOFIXED: ${{ steps.gate.outputs.autofixed }}
+          AUTOFIX_SHA: ${{ steps.gate.outputs.sha }}
+          REPORT_FILE: ${{ steps.gate.outputs.report_file }}
+        with:
+          script: |
+            const fs = require('fs');
+            const passed = process.env.PASSED === 'true';
+            const autofixed = process.env.AUTOFIXED === 'true';
+            const autofixSha = (process.env.AUTOFIX_SHA || '').slice(0, 7);
+            const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const report = passed ? '' : fs.readFileSync(process.env.REPORT_FILE, 'utf8');
+
+            // ---- PR: speak on the PR itself (comment, auto-updating) ----------
+            if (context.eventName === 'pull_request') {
+              const pr = context.payload.pull_request;
+              const author = pr.user.login;
+              const MARKER = '<!-- ruff-lint-gate -->';
+              const comments = await github.paginate(github.rest.issues.listComments, {
+                owner, repo, issue_number: pr.number, per_page: 100,
+              });
+              const mine = comments.find(c => c.body && c.body.includes(MARKER));
+
+              if (passed) {
+                // Clean now. If we got here by pushing an autofix, say so (the
+                // push is why the branch changed under the author). Otherwise
+                // only update an existing comment to green — don't post on a PR
+                // that was never dirty.
+                const body = autofixed
+                  ? `🤖 **autofix pushed \`${autofixSha}\`, ruff is clean** — formatting and safe lint fixes were applied for you; nothing else to do. ${MARKER}`
+                  : `✅ **ruff is clean** — nothing to fix here. ${MARKER}`;
+                if (mine) {
+                  await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+                } else if (autofixed) {
+                  await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+                }
+                core.info('PR clean.');
+                return;
+              }
+
+              const intro = autofixed
+                ? [
+                    `### 🔴 ruff — residual issues after autofix`,
+                    ``,
+                    `@${author} — I pushed \`${autofixSha}\` with the formatting and safe lint fixes, but these need a human and still block the merge into \`develop\`:`,
+                  ]
+                : [
+                    `### 🔴 ruff found lint / format issues`,
+                    ``,
+                    `@${author} — these block the merge into \`develop\`. Full list below (also surfaced as annotations in the CI run):`,
+                  ];
+              const body = [
+                ...intro,
+                ``,
+                report,
+                ``,
+                `---`,
+                `[CI run](${runUrl}) · _Updates on every push and turns green when ruff passes — nothing else to do._`,
+                MARKER,
+              ].join('\n');
+
+              if (mine) {
+                await github.rest.issues.updateComment({ owner, repo, comment_id: mine.id, body });
+                core.info(`Updated PR comment ${mine.id}.`);
+              } else {
+                await github.rest.issues.createComment({ owner, repo, issue_number: pr.number, body });
+                core.info('Posted PR comment.');
+              }
+              return;
+            }
+
+            // ---- Direct push to develop: per-committer issue (no PR exists) ---
+            const login = context.actor;
+            const where = `push to \`${context.ref.replace('refs/heads/', '')}\` (\`${context.sha.slice(0, 7)}\`)`;
+            const title = `Lint debt: @${login}`;
+            const LABEL = 'lint-debt';
+
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: LABEL });
+            } catch {
+              try {
+                await github.rest.issues.createLabel({
+                  owner, repo, name: LABEL, color: 'd93f0b',
+                  description: 'Auto-filed lint failures from the develop gate',
+                });
+              } catch (e) { core.info(`label create skipped: ${e.message}`); }
+            }
+
+            const open = await github.paginate(github.rest.issues.listForRepo, {
+              owner, repo, state: 'open', labels: LABEL, per_page: 100,
+            });
+            const existing = open.find(i => i.title === title && !i.pull_request);
+
+            if (passed) {
+              if (existing) {
+                await github.rest.issues.createComment({
+                  owner, repo, issue_number: existing.number,
+                  body: `✅ Lint is clean as of ${where}. Closing — thanks!`,
+                });
+                await github.rest.issues.update({ owner, repo, issue_number: existing.number, state: 'closed' });
+                core.info(`Closed #${existing.number} (clean).`);
+              } else {
+                core.info('Clean, no open lint-debt issue to close.');
+              }
+              return;
+            }
+
+            const body = [
+              `@${login} — ruff flagged lint issues in **${where}** (pushed straight to \`develop\`).`,
+              ``,
+              `This doesn't block local work (pre-commit only warns), but \`develop\` stays red until it's clean. Fix and push again — **this issue auto-closes when CI goes green.**`,
+              ``,
+              report,
+              ``,
+              `---`,
+              `[CI run](${runUrl}) · _Auto-filed by the lint gate; updated in place, closed when clean._`,
+              `<!-- lint-debt-for: ${login} -->`,
+            ].join('\n');
+
+            let number;
+            if (existing) {
+              await github.rest.issues.update({ owner, repo, issue_number: existing.number, body });
+              await github.rest.issues.createComment({
+                owner, repo, issue_number: existing.number,
+                body: `🔴 Still failing as of ${where}. [run](${runUrl})`,
+              });
+              number = existing.number;
+              core.info(`Updated #${number}.`);
+            } else {
+              const created = await github.rest.issues.create({ owner, repo, title, body, labels: [LABEL] });
+              number = created.data.number;
+              core.info(`Opened #${number}.`);
+            }
+
+            try {
+              await github.rest.issues.addAssignees({ owner, repo, issue_number: number, assignees: [login] });
+            } catch (e) {
+              core.info(`assign skipped (${login} not assignable): ${e.message}`);
+            }
+
+      # Red → blocks the merge. `always()` so a hiccup in the feedback step above
+      # can't suppress the red on genuine lint debt; a tooling error also reds.
+      # A tooling error means `gate` was skipped (its outputs are empty), so test
+      # it first; otherwise the resolved gate outcome (post-autofix on same-repo
+      # PRs, first-pass elsewhere) decides.
+      - name: Fail the job if the gate didn't pass
+        if: always() && (steps.ruff.outputs.tool_error == 'true' || steps.gate.outputs.passed == 'false')
+        run: |
+          if [ "${{ steps.ruff.outputs.tool_error }}" = "true" ]; then
+            echo "::error::ruff could not run (network / version) — gate inconclusive, blocking."
+          else
+            echo "::error::ruff found lint/format issues — see the annotations, PR comment or lint-debt issue."
+          fi
+          exit 1

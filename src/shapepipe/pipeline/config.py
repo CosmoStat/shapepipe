@@ -10,7 +10,6 @@ import os
 import re
 from configparser import ConfigParser, NoOptionError, NoSectionError
 
-
 # ``$VAR``, ``${VAR}`` or ``${VAR:-default}``.
 _VAR_RE = re.compile(r"\$(?:\{(\w+)(?::-([^}]*))?\}|(\w+))")
 
@@ -264,7 +263,7 @@ class SetUpParser(object):
 
         elif not os.path.isdir(self.config.getexpanded("FILE", "OUTPUT_DIR")):
             raise OSError(
-                f'Directory {self.config.getexpanded("FILE", "OUTPUT_DIR")} '
+                f"Directory {self.config.getexpanded('FILE', 'OUTPUT_DIR')} "
                 + "not found."
             )
 

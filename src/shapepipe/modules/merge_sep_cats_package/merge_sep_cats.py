@@ -9,9 +9,6 @@ Class to merge separate catalogues.
 import os
 import warnings
 
-import numpy as np
-from astropy.io import fits
-
 from shapepipe.pipeline import file_io
 
 
@@ -115,7 +112,6 @@ class MergeSep(object):
 
         # Loop over input files = outputs from different modules
         for idx, input_file in enumerate(self._input_file_list):
-
             # Get all input directories
             input_path_n = []
             input_path_n.append(input_file)
@@ -170,7 +166,7 @@ class MergeSep(object):
                     for hdu_ind, ext_name in enumerate(list_ext_name):
                         if ext_name == "PRIMARY":
                             continue
-                        if not ext_name in data:
+                        if ext_name not in data:
                             raise IndexError(
                                 f"Extension {ext_name} not found in file "
                                 + f"{cat_path}"

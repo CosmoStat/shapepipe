@@ -122,9 +122,7 @@ class MaskQuery(object):
             SEx_catalogue=True,
             open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
         )
-        ori_cat.add_col(
-            "MASK_EXT", flag, new_cat=True, new_cat_inst=new_cat
-        )
+        ori_cat.add_col("MASK_EXT", flag, new_cat=True, new_cat_inst=new_cat)
         ori_cat.close()
 
         return int(np.count_nonzero(flag))

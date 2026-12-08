@@ -46,9 +46,17 @@ from pathlib import Path
 
 # Stage order per level — the report's column order, and the definition of
 # "expected" (a declared unit with no manifest for one of these is not run).
-TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
-               "tile_merge_headers", "tile_detect", "tile_vignets",
-               "tile_ngmix", "tile_merge_cats", "tile_make_cat"]
+TILE_STAGES = [
+    "tile_get_images",
+    "tile_uncompress",
+    "tile_find_exposures",
+    "tile_merge_headers",
+    "tile_detect",
+    "tile_vignets",
+    "tile_ngmix",
+    "tile_merge_cats",
+    "tile_make_cat",
+]
 # The catalogue fetch exists only when the run joins the UNIONS catalogue
 # (config.yaml's tile_detection); the callers pass the mode in the environment
 # so a SExtractor run does not report the stage as not run.
@@ -108,8 +116,9 @@ def load_manifests(run_dir: Path, sub: str) -> dict:
     ours, which is what keeps a stray JSON deeper in the tree inert.
     """
     out: dict = defaultdict(dict)
-    paths = sorted((run_dir / sub).glob("*/*/manifests/*.json")) \
-        + sorted((run_dir / sub).glob("*/*/logs/*.json"))
+    paths = sorted((run_dir / sub).glob("*/*/manifests/*.json")) + sorted(
+        (run_dir / sub).glob("*/*/logs/*.json")
+    )
     for path in paths:
         try:
             m = json.loads(path.read_text())
@@ -123,8 +132,9 @@ def load_manifests(run_dir: Path, sub: str) -> dict:
     return out
 
 
-def absorb_tombstones(run_dir: Path, sub: str, manifests: dict,
-                      survivors: frozenset = frozenset()) -> set:
+def absorb_tombstones(
+    run_dir: Path, sub: str, manifests: dict, survivors: frozenset = frozenset()
+) -> set:
     """Fill in reclaimed units from their ``cleaned.json``; return their ids.
 
     @sc [label:provenance] report-tombstone-generation-boundary
@@ -162,8 +172,11 @@ def absorb_tombstones(run_dir: Path, sub: str, manifests: dict,
 
 def shortfalls(m: dict) -> dict:
     """``{runner: (found, expect)}`` for every runner under expect."""
-    return {r: (d["found"], d["expect"])
-            for r, d in m.get("runners", {}).items() if d["found"] < d["expect"]}
+    return {
+        r: (d["found"], d["expect"])
+        for r, d in m.get("runners", {}).items()
+        if d["found"] < d["expect"]
+    }
 
 
 def reasons(m: dict) -> list:
@@ -225,20 +238,25 @@ def unit_rows(units, stages, manifests) -> list:
     rows = []
     for u in units:
         got = manifests.get(u, {})
-        bad = [s for s in stages
-               if got.get(s) is None or got[s].get("status") != "complete"]
+        bad = [
+            s
+            for s in stages
+            if got.get(s) is None or got[s].get("status") != "complete"
+        ]
         if not bad:
             continue
         stage = bad[0]
         m = got.get(stage)
-        rows.append({
-            "unit": u,
-            "stage": stage,
-            "status": "not_run" if m is None else m.get("status", "failed"),
-            "shortfalls": shortfalls(m) if m else {},
-            "reasons": reasons(m) if m else [],
-            "n_bad_stages": len(bad),
-        })
+        rows.append(
+            {
+                "unit": u,
+                "stage": stage,
+                "status": "not_run" if m is None else m.get("status", "failed"),
+                "shortfalls": shortfalls(m) if m else {},
+                "reasons": reasons(m) if m else [],
+                "n_bad_stages": len(bad),
+            }
+        )
     return rows
 
 
@@ -258,14 +276,21 @@ def print_table(title, rows, limit=25):
 
 def print_stage_table(title, per_stage, n_units):
     print(f"\n{title}  ({n_units} units declared)")
-    print(f"  {'stage':<20} {'ok':>6} {'warn':>6} {'fail':>6} {'not run':>8} "
-          f"{'cleaned':>8}  attrition")
+    print(
+        f"  {'stage':<20} {'ok':>6} {'warn':>6} {'fail':>6} {'not run':>8} "
+        f"{'cleaned':>8}  attrition"
+    )
     for stage, t in per_stage.items():
-        att = [f"{r} {a['found']}/{a['expect']}"
-               for r, a in t["products"].items() if a["found"] < a["expect"]]
-        print(f"  {stage:<20} {len(t['complete']):>6} {len(t['warn']):>6} "
-              f"{len(t['failed']):>6} {len(t['not_run']):>8} "
-              f"{len(t.get('cleaned', [])):>8}  {', '.join(att)[:60]}")
+        att = [
+            f"{r} {a['found']}/{a['expect']}"
+            for r, a in t["products"].items()
+            if a["found"] < a["expect"]
+        ]
+        print(
+            f"  {stage:<20} {len(t['complete']):>6} {len(t['warn']):>6} "
+            f"{len(t['failed']):>6} {len(t['not_run']):>8} "
+            f"{len(t.get('cleaned', [])):>8}  {', '.join(att)[:60]}"
+        )
 
 
 def main() -> None:
@@ -274,8 +299,12 @@ def main() -> None:
     p.add_argument("--index", required=True, type=Path)
     p.add_argument("--status", default="manual")
     p.add_argument("--out", type=Path, default=None)
-    p.add_argument("--limit", type=int, default=25,
-                   help="rows per stdout table (the JSON report is complete)")
+    p.add_argument(
+        "--limit",
+        type=int,
+        default=25,
+        help="rows per stdout table (the JSON report is complete)",
+    )
     args = p.parse_args()
 
     tiles, exps, tile_exp = [], [], defaultdict(list)
@@ -283,19 +312,24 @@ def main() -> None:
         con = sqlite3.connect(args.index, timeout=60)
         tiles = [r[0] for r in con.execute("SELECT tile_id FROM tiles ORDER BY 1")]
         exps = [r[0] for r in con.execute("SELECT exp_id FROM exposures ORDER BY 1")]
-        for tile_id, exp_id in con.execute("SELECT tile_id, exp_id FROM tile_exposures"):
+        for tile_id, exp_id in con.execute(
+            "SELECT tile_id, exp_id FROM tile_exposures"
+        ):
             tile_exp[tile_id].append(exp_id)
         con.close()
     else:
-        print(f"[run_report] no index at {args.index} — reporting manifests only",
-              file=sys.stderr)
+        print(
+            f"[run_report] no index at {args.index} — reporting manifests only",
+            file=sys.stderr,
+        )
 
     tile_m = load_manifests(args.run_dir, "tiles")
     exp_m = load_manifests(args.run_dir, "exp")
     # See absorb_tombstones for the survivor-aware generation boundary.
     cleaned_exp = absorb_tombstones(args.run_dir, "exp", exp_m)
-    cleaned_tiles = absorb_tombstones(args.run_dir, "tiles", tile_m,
-                                      SURVIVING_TILE_STAGES)
+    cleaned_tiles = absorb_tombstones(
+        args.run_dir, "tiles", tile_m, SURVIVING_TILE_STAGES
+    )
     tiles = tiles or sorted(tile_m)
     exps = exps or sorted(exp_m)
 
@@ -304,7 +338,8 @@ def main() -> None:
 
     report = {
         "status": args.status,
-        "n_tiles": len(tiles), "n_exposures": len(exps),
+        "n_tiles": len(tiles),
+        "n_exposures": len(exps),
         "missing_tiles": missing,
         "tile_stages": tally_level(tiles, TILE_STAGES, tile_m, cleaned_tiles),
         "exp_stages": tally_level(exps, EXP_STAGES, exp_m, cleaned_exp),
@@ -338,10 +373,12 @@ def main() -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
-    print(f"[run_report] status={args.status}  {done}/{len(tiles)} final cats"
-          + (f"  ({len(missing)} tiles missing exposure lists)" if missing else "")
-          + (f"  ({len(cleaned_exp)} exposures reclaimed)" if cleaned_exp else "")
-          + (f"  ({len(cleaned_tiles)} tiles reclaimed)" if cleaned_tiles else ""))
+    print(
+        f"[run_report] status={args.status}  {done}/{len(tiles)} final cats"
+        + (f"  ({len(missing)} tiles missing exposure lists)" if missing else "")
+        + (f"  ({len(cleaned_exp)} exposures reclaimed)" if cleaned_exp else "")
+        + (f"  ({len(cleaned_tiles)} tiles reclaimed)" if cleaned_tiles else "")
+    )
     print_stage_table("EXPOSURES", report["exp_stages"], len(exps))
     print_stage_table("TILES", report["tile_stages"], len(tiles))
     print_table("exposures not complete", report["exposures"], args.limit)
@@ -349,9 +386,11 @@ def main() -> None:
     nb = report["tiles_blocked_by_exposures"]
     if nb:
         print(f"\ntiles waiting on incomplete exposures  ({len(nb)})")
-        for t, e in list(nb.items())[:args.limit]:
-            print(f"  {t:<14} {', '.join(e[:6])}"
-                  + (f" (+{len(e) - 6})" if len(e) > 6 else ""))
+        for t, e in list(nb.items())[: args.limit]:
+            print(
+                f"  {t:<14} {', '.join(e[:6])}"
+                + (f" (+{len(e) - 6})" if len(e) > 6 else "")
+            )
     print(f"\n[run_report] -> {out}")
 
 

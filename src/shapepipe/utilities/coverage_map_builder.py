@@ -1,4 +1,4 @@
-"""COVERAGE_MAP_BUILDER
+"""COVERAGE_MAP_BUILDER.
 
 Build HealSparse coverage maps from per-CCD corner coordinates.
 
@@ -14,10 +14,9 @@ Author: Mike Hudson, Martin Kilbinger <martin.kilbinger@cea.fr>
 import sys
 from os.path import exists
 
-import numpy as np
 import healsparse as hsp
 import hpgeom as hpg
-
+import numpy as np
 from cs_util import args as cs_args
 from cs_util import logging
 
@@ -52,7 +51,6 @@ def unwrap_ra(ra):
     return ra
 
 
-
 class CoverageMapBuilder(object):
     """Coverage Map Builder Class.
 
@@ -65,7 +63,6 @@ class CoverageMapBuilder(object):
 
     def params_default(self):
         """Set default parameters and command line options."""
-
         self._params = {
             "input_file": "exp_ra_dec.txt",
             "output_file": "coverage.hsp",
@@ -317,14 +314,12 @@ class CoverageMapBuilder(object):
         # Apply median filter if requested
         if apply_median_filter:
             if verbose:
-                print(
-                    f"Applying median filter ({n_median_iterations} iterations)"
-                )
+                print(f"Applying median filter ({n_median_iterations} iterations)")
 
             for i in range(n_median_iterations):
                 m = self.median_filter(m)
                 if verbose:
-                    print(f"  Iteration {i+1}/{n_median_iterations} complete")
+                    print(f"  Iteration {i + 1}/{n_median_iterations} complete")
 
         # Write main coverage map
         if verbose:
@@ -336,9 +331,7 @@ class CoverageMapBuilder(object):
         # Create and write boolean map if requested
         if create_boolean:
             if verbose:
-                print(
-                    f"Creating boolean map (threshold={boolean_threshold})"
-                )
+                print(f"Creating boolean map (threshold={boolean_threshold})")
 
             c = hsp.HealSparseMap.make_empty(nside_coverage, nside, bool)
             c[m.valid_pixels] = m[m.valid_pixels] >= boolean_threshold
@@ -352,10 +345,11 @@ class CoverageMapBuilder(object):
         # Create plot if requested
         if create_plot:
             if verbose:
-                print(f"Creating plot of coverage map")
+                print("Creating plot of coverage map")
 
             try:
                 from shapepipe.utilities.coverage_plotter import CoveragePlotter
+
                 plotter = CoveragePlotter()
                 plotter.plot_coverage_map(
                     m,

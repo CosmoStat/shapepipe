@@ -9,16 +9,14 @@ shapepipe.modules.get_images_package.get_images
 
 from unittest import TestCase
 
+import numpy.testing as npt
 from hypothesis import given
 from hypothesis import strategies as st
-import numpy as np
-import numpy.testing as npt
 
 from shapepipe.modules.get_images_package import get_images
 
 
 class GetImagesTestCase(TestCase):
-
     def setUp(self):
 
         self.number_tile = "123.456"

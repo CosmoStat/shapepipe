@@ -248,8 +248,6 @@ class MergeStarCatMCCD(object):
         star_noise_var, star_noise_size = [], []
         model_var, model_var_size = [], []
 
-        bad_catalogs = 0
-
         # Construction of the mask
         shap = np.array([self._stamp_size, self._stamp_size])
         stamp_size_half = int(self._stamp_size / 2)
@@ -273,7 +271,7 @@ class MergeStarCatMCCD(object):
                 starcat_j = fits.open(name[0], memmap=False, ignore_missing_simple=True)
             except ValueError:
                 print(f"Error for file {name[0]}, check FITS file integrity")
-                #raise
+                # raise
                 continue
 
             stars = np.copy(starcat_j[self._hdu_table].data["VIGNET_LIST"])
@@ -385,28 +383,28 @@ class MergeStarCatMCCD(object):
         # Regular pixel RMSE
         tot_pixel_rmse = MSC.rmse_calc(pixel_mse, size_mse)
         self._w_log.info(
-            f"MCCD_merge_starcat: Regular Total pixel RMSE ="
+            "MCCD_merge_starcat: Regular Total pixel RMSE ="
             + f" {tot_pixel_rmse:.5e}\n"
         )
 
         # Regular Total pixel mean
         tot_pixel_mean = MSC.mean_calc(pixel_sum, size_mse)
         self._w_log.info(
-            f"MCCD_merge_starcat: Regular Total pixel mean ="
+            "MCCD_merge_starcat: Regular Total pixel mean ="
             + f" {tot_pixel_mean:.5e}\n"
         )
 
         # Regular Total MASKED pixel RMSE
         tot_masked_pixel_rmse = MSC.rmse_calc(masked_pixel_mse, masked_size)
         self._w_log.info(
-            f"MCCD_merge_starcat: Regular Total MASKED pixel RMSE ="
+            "MCCD_merge_starcat: Regular Total MASKED pixel RMSE ="
             + f" {tot_masked_pixel_rmse:.5e}\n"
         )
 
         # Regular Total MASKED pixel mean
         tot_masked_pixel_mean = MSC.mean_calc(masked_pixel_sum, masked_size)
         self._w_log.info(
-            f"MCCD_merge_starcat: Regular Total MASKED pixel mean ="
+            "MCCD_merge_starcat: Regular Total MASKED pixel mean ="
             + f" {tot_masked_pixel_mean:.5e}\n"
         )
 
@@ -485,8 +483,9 @@ class MergeStarCatMCCD(object):
         self._w_log.info(f"MCCD: Number of stars: {star_e1.shape[0]:d}")
 
         # Prepare output FITS catalogue
+        out_path = f"{self._output_dir}/full_starcat-0000000.fits"
         output = file_io.FITSCatalogue(
-            f"{self._output_dir}/full_starcat-0000000.fits",
+            out_path,
             open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
             SEx_catalogue=True,
         )
@@ -514,13 +513,12 @@ class MergeStarCatMCCD(object):
         if self._input_cat_type:
             with fits.open(out_path, mode="update") as hdu_list:
                 header = hdu_list[1].header
-    
+
                 # Add a new key-value pair
-                header['CATTYPE'] = (self._input_cat_type, "Input catalogue type")
-    
+                header["CATTYPE"] = (self._input_cat_type, "Input catalogue type")
+
                 # Save changes to the FITS file
                 hdu_list.flush()
-
 
 
 class MergeStarCatPSFEX(object):
@@ -563,23 +561,31 @@ class MergeStarCatPSFEX(object):
     # state every column three times: to size it, to allocate it and to fill
     # it. Size columns already hold T = 2 sigma^2.
     _COLUMNS = (
-        ("X", "X"), ("Y", "Y"), ("RA", "RA"), ("DEC", "DEC"),
-        ("HSM_G1_PSF", "HSM_G1_PSF"), ("HSM_G2_PSF", "HSM_G2_PSF"),
+        ("X", "X"),
+        ("Y", "Y"),
+        ("RA", "RA"),
+        ("DEC", "DEC"),
+        ("HSM_G1_PSF", "HSM_G1_PSF"),
+        ("HSM_G2_PSF", "HSM_G2_PSF"),
         ("HSM_T_PSF", "HSM_T_PSF"),
-        ("HSM_M4_1_PSF", "HSM_M4_1_PSF"), ("HSM_M4_2_PSF", "HSM_M4_2_PSF"),
+        ("HSM_M4_1_PSF", "HSM_M4_1_PSF"),
+        ("HSM_M4_2_PSF", "HSM_M4_2_PSF"),
         ("HSM_RHO4_PSF", "HSM_RHO4_PSF"),
-        ("HSM_G1_STAR", "HSM_G1_STAR"), ("HSM_G2_STAR", "HSM_G2_STAR"),
+        ("HSM_G1_STAR", "HSM_G1_STAR"),
+        ("HSM_G2_STAR", "HSM_G2_STAR"),
         ("HSM_T_STAR", "HSM_T_STAR"),
-        ("HSM_M4_1_STAR", "HSM_M4_1_STAR"), ("HSM_M4_2_STAR", "HSM_M4_2_STAR"),
+        ("HSM_M4_1_STAR", "HSM_M4_1_STAR"),
+        ("HSM_M4_2_STAR", "HSM_M4_2_STAR"),
         ("HSM_RHO4_STAR", "HSM_RHO4_STAR"),
-        ("HSM_FLAG_PSF", "HSM_FLAG_PSF"), ("HSM_FLAG_STAR", "HSM_FLAG_STAR"),
+        ("HSM_FLAG_PSF", "HSM_FLAG_PSF"),
+        ("HSM_FLAG_STAR", "HSM_FLAG_STAR"),
     )
     # Present in psfex_interp output, absent from pix2wcs-converted files;
     # zero-filled when missing rather than failing the merge.
     _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"))
 
     def _ccd_nb(self, path):
-        """The CCD number this catalogue's rows carry, parsed from its name."""
+        """Return the CCD number this catalogue's rows carry, parsed from its name."""
         return re.split(r"\-([0-9]*)\-([0-9]+)\.", path)[-2]
 
     def process(self):
@@ -609,9 +615,7 @@ class MergeStarCatPSFEX(object):
         ``self._input_file_list`` must support repeated iteration. The final
         row-count check rejects a mismatch rather than writing unfilled rows.
         """
-        self._w_log.info(
-            f"Merging {len(self._input_file_list)} star catalogues"
-        )
+        self._w_log.info(f"Merging {len(self._input_file_list)} star catalogues")
 
         # --- pass 1: row counts and dtypes, from headers alone --------------
         # Optional MAG/SNR columns can differ between inputs:
@@ -620,8 +624,9 @@ class MergeStarCatPSFEX(object):
         names, dtypes, opt_dtypes, n_total = [], None, {}, 0
         for name in self._input_file_list:
             try:
-                with fits.open(name[0], memmap=False,
-                               ignore_missing_simple=True) as starcat_j:
+                with fits.open(
+                    name[0], memmap=False, ignore_missing_simple=True
+                ) as starcat_j:
                     hdu = starcat_j[self._hdu_table]
                     n_rows = hdu.header["NAXIS2"]
                     # ColDefs.dtype describes the table without reading it.
@@ -636,7 +641,7 @@ class MergeStarCatPSFEX(object):
                             opt_dtypes[col] = cols[col]
             except OSError:
                 print(f"Error while opening file '{name[0]}'")
-                #raise
+                # raise
                 continue
             names.append(name[0])
             n_total += n_rows
@@ -645,8 +650,7 @@ class MergeStarCatPSFEX(object):
             raise ValueError("merge_starcat: no readable input catalogue")
 
         # --- allocate once, at the exact final length -----------------------
-        data = {out: np.empty(n_total, dtype=dtypes[col])
-                for out, col in self._COLUMNS}
+        data = {out: np.empty(n_total, dtype=dtypes[col]) for out, col in self._COLUMNS}
         for out, col in self._OPTIONAL:
             # Columns absent from every file use X's dtype and are zero-filled
             # in pass 2.
@@ -660,8 +664,7 @@ class MergeStarCatPSFEX(object):
         at = 0
         for name in self._input_file_list:
             try:
-                starcat_j = fits.open(name[0], memmap=False,
-                                      ignore_missing_simple=True)
+                starcat_j = fits.open(name[0], memmap=False, ignore_missing_simple=True)
             except OSError:
                 continue
             data_j = starcat_j[self._hdu_table].data
@@ -686,7 +689,8 @@ class MergeStarCatPSFEX(object):
             # with uninitialised memory, so say so rather than write it.
             raise ValueError(
                 f"merge_starcat: pass 1 counted {n_total} rows, pass 2 filled "
-                f"{at} — is the input list iterable more than once?")
+                f"{at} — is the input list iterable more than once?"
+            )
 
         # Prepare a plain FITS catalogue without copying a SExtractor HDU.
         out_path = f"{self._output_dir}/full_starcat-0000000.fits"
@@ -706,10 +710,10 @@ class MergeStarCatPSFEX(object):
         if self._input_cat_type:
             with fits.open(out_path, mode="update") as hdu_list:
                 header = hdu_list[1].header
-    
+
                 # Add a new key-value pair
-                header['CATTYPE'] = (self._input_cat_type, "Input catalogue type")
-    
+                header["CATTYPE"] = (self._input_cat_type, "Input catalogue type")
+
                 # Save changes to the FITS file
                 hdu_list.flush()
 
@@ -828,9 +832,7 @@ class MergeStarCatSetools(object):
         mag, snr = [], []
         ccd_nb = []
 
-        self._w_log.info(
-            f"Merging {len(self._input_file_list)} star catalogues"
-        )
+        self._w_log.info(f"Merging {len(self._input_file_list)} star catalogues")
 
         for name in self._input_file_list:
             starcat_j = fits.open(name[0], memmap=False)
@@ -862,13 +864,17 @@ class MergeStarCatSetools(object):
             snr.append(np.asarray(data_j["SNR_WIN"]))
 
             # CCD number
-            ccd_nb.append(np.full(
-                len(data_j["XWIN_IMAGE"]),
-                re.split(r"\-([0-9]*)\-([0-9]+)\.", name[0])[-2]))
+            ccd_nb.append(
+                np.full(
+                    len(data_j["XWIN_IMAGE"]),
+                    re.split(r"\-([0-9]*)\-([0-9]+)\.", name[0])[-2],
+                )
+            )
 
         # Prepare output FITS catalogue
+        out_path = f"{self._output_dir}/full_starcat-0000000.fits"
         output = file_io.FITSCatalogue(
-            f"{self._output_dir}/full_starcat-0000000.fits",
+            out_path,
             open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
             SEx_catalogue=True,
         )

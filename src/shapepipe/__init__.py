@@ -9,7 +9,8 @@ ShapePipe is a galaxy shape measurement pipeline.
 __all__ = ["modules", "pipeline", "utilities"]
 
 from importlib.metadata import metadata, version
-from . import *
+
+from . import modules, pipeline, utilities
 
 __version__ = version("shapepipe")
 __about__ = metadata("shapepipe").get("Summary")

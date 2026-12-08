@@ -32,7 +32,6 @@ from pathlib import Path
 
 import pytest
 
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO_ROOT / "workflow" / "scripts"
 SCRIPT = SCRIPTS / "merge_star_cat.py"
@@ -59,12 +58,13 @@ def _load_workflow_merge():
 @pytest.fixture(scope="module")
 def writers():
     """The two column lists, each in the order its writer emits them."""
-    h5py = pytest.importorskip("h5py")           # noqa: F841 - workflow dep
+    h5py = pytest.importorskip("h5py")  # noqa: F841 - workflow dep
     pytest.importorskip("astropy")
     workflow = _load_workflow_merge()
     from shapepipe.modules.merge_starcat_package.merge_starcat import (
         MergeStarCatPSFEX,
     )
+
     # The class carries (output name, source column) pairs plus its optional
     # set and appends CCD_NB last; the script carries output names throughout.
     module_columns = (

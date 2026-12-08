@@ -87,9 +87,7 @@ class SplitExpWCSRoundTripTestCase(TestCase):
 
         with fits.open(self.exp_path) as src:
             for idx in range(self.n_hdu):
-                src_world = WCS(src[idx + 1].header).wcs_pix2world(
-                    self.test_pixels, 1
-                )
+                src_world = WCS(src[idx + 1].header).wcs_pix2world(self.test_pixels, 1)
                 out_path = os.path.join(
                     self.tmpdir, f"image{self.file_number_string}-{idx}.fits"
                 )

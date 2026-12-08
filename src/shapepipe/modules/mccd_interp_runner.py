@@ -8,14 +8,13 @@ This file is the pipeline runner for the MCCD_interpolation package.
 
 import os
 
-from shapepipe.pipeline.exp_utils import get_exp_output_dirs
-from shapepipe.pipeline.run_log import get_last_dir
-
 from shapepipe.modules.mccd_package import (
     mccd_interpolation_script as mccd_interp,
 )
 from shapepipe.modules.mccd_package import shapepipe_auxiliary_mccd as aux_mccd
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.pipeline.exp_utils import get_exp_output_dirs
+from shapepipe.pipeline.run_log import get_last_dir
 
 
 @module_runner(
@@ -89,9 +88,7 @@ def mccd_interp_runner(
 
     elif mode == "MULTI-EPOCH":
         if config.has_option(module_config_sec, "ME_DOT_PSF_EXP_DIR"):
-            exp_base_dir = config.getexpanded(
-                module_config_sec, "ME_DOT_PSF_EXP_DIR"
-            )
+            exp_base_dir = config.getexpanded(module_config_sec, "ME_DOT_PSF_EXP_DIR")
             if len(input_file_list) < 3:
                 raise ValueError(
                     "ME_DOT_PSF_EXP_DIR requires the exposure-numbers file"
@@ -107,15 +104,11 @@ def mccd_interp_runner(
             psf_model_dir = get_exp_output_dirs(
                 exp_base_dir, exp_numbers_file, model_runner, w_log
             )
-            psf_model_pattern = config.get(
-                module_config_sec, "ME_DOT_PSF_PATTERN"
-            )
+            psf_model_pattern = config.get(module_config_sec, "ME_DOT_PSF_PATTERN")
         else:
             module = config.getexpanded(module_config_sec, "PSF_MODEL_DIR")
             psf_model_dir = get_last_dir(run_dirs["run_log"], module)
-            psf_model_pattern = config.get(
-                module_config_sec, "PSF_MODEL_PATTERN"
-            )
+            psf_model_pattern = config.get(module_config_sec, "PSF_MODEL_PATTERN")
         galcat_path = input_file_list[0]
         # The WCS log is supplied as a positional input (via FILE_PATTERN)
         # in MULTI-EPOCH mode, not by the decorator default.

@@ -64,9 +64,7 @@ def make_cat_runner(
     w_log.info("Save SExtractor data")
     final_cat = make_cat.read_sextractor_data(tile_sexcat_path)
 
-    sc_inst = make_cat.SaveCatalogue(
-        final_cat, len(final_cat["NUMBER"]), w_log
-    )
+    sc_inst = make_cat.SaveCatalogue(final_cat, len(final_cat["NUMBER"]), w_log)
     w_log.info("Save shape measurement data")
     for shape_type in shape_type_list:
         w_log.info(f"Save {shape_type.lower()} data")

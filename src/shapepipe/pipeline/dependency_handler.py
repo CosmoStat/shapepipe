@@ -160,9 +160,7 @@ class DependencyHandler(object):
             List of indices
 
         """
-        return [
-            index for index, element in enumerate(array) if element == value
-        ]
+        return [index for index, element in enumerate(array) if element == value]
 
     @classmethod
     def _slice_col_val(cls, array, col, value):
@@ -237,7 +235,7 @@ class DependencyHandler(object):
             )
             if module_name is not None:
                 msg += (
-                    f" Check the 'executes' option in the module runner "
+                    " Check the 'executes' option in the module runner "
                     + f"{module_name}.py."
                 )
             raise IOError(msg)
@@ -296,7 +294,6 @@ class DependencyHandler(object):
 
         """
         for package_name in self._dependency_set:
-
             subset = self._slice_col_val(self._depend_arr, 0, package_name)
 
             if any(self._equal in element for element in subset):
@@ -306,9 +303,7 @@ class DependencyHandler(object):
                 subset = self._slice_col_val(
                     subset,
                     2,
-                    str(
-                        max([self._convert_to_float(ver) for ver in subset[2]])
-                    ),
+                    str(max([self._convert_to_float(ver) for ver in subset[2]])),
                 )
 
             subset = [element[0] for element in self._slice_2d(subset, [0])]
@@ -329,13 +324,10 @@ class DependencyHandler(object):
         dependency_status_list = []
 
         for dependency in self._dependency_set:
-
             try:
                 package = importlib.import_module(dependency)
             except Exception:
-                raise ImportError(
-                    f"Could not import pipeline dependency {dependency}"
-                )
+                raise ImportError(f"Could not import pipeline dependency {dependency}")
 
             if hasattr(package, "__version__"):
                 version = package.__version__
@@ -349,9 +341,7 @@ class DependencyHandler(object):
             else:
                 path = "N/A"
 
-            dependency_status_list.append(
-                f" - {package.__name__} {version} {path}"
-            )
+            dependency_status_list.append(f" - {package.__name__} {version} {path}")
 
         return dependency_status_list
 
@@ -369,7 +359,6 @@ class DependencyHandler(object):
         executable_status_list = []
 
         for executable in self.executable_list:
-
             self._check_executable(executable, self._exe_to_module.get(executable))
 
             exe_path, err = subprocess.Popen(
@@ -379,7 +368,7 @@ class DependencyHandler(object):
                 stderr=subprocess.PIPE,
             ).communicate()
 
-            string = f' - {executable} {exe_path.rstrip().decode("utf-8")}'
+            string = f" - {executable} {exe_path.rstrip().decode('utf-8')}"
 
             executable_status_list.append(string)
 

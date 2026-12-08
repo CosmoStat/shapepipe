@@ -4,6 +4,7 @@ import importlib
 import pkgutil
 
 import pytest
+
 import shapepipe
 
 
@@ -26,7 +27,6 @@ def test_submodule_imports(module_name):
     except ModuleNotFoundError as err:
         if err.name == "fitsio":
             pytest.skip(
-                "fitsio ships in the image (the `fitsio` extra), not the "
-                "`test` extra"
+                "fitsio ships in the image (the `fitsio` extra), not the `test` extra"
             )
         raise

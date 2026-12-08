@@ -23,9 +23,7 @@ def load(name):
     """Import a workflow script with its sibling imports available."""
     sys.path.insert(0, str(SCRIPTS))
     try:
-        spec = importlib.util.spec_from_file_location(
-            name, SCRIPTS / f"{name}.py"
-        )
+        spec = importlib.util.spec_from_file_location(name, SCRIPTS / f"{name}.py")
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module
@@ -70,9 +68,7 @@ def verdict(stage, **extra):
 def test_parse_timestamp_and_unrelated_lines():
     """Only the summary supplies counts."""
     assert (
-        epoch.parse_epoch_cuts(
-            "ngmix loop finished\n" + summary() + "all done\n"
-        )
+        epoch.parse_epoch_cuts("ngmix loop finished\n" + summary() + "all done\n")
         == COUNTS
     )
 
@@ -159,21 +155,15 @@ def test_chunk_check_reads_worker_not_duplicate_shape_pipe_log(tmp_path):
     write(stage / "ngmix_runner/output/ngmix.fits", "fits fixture")
     write(stage / "ngmix_runner/logs/process-259-283.log", summary())
     write(stage / "logs/log_sp.log", summary())
-    record, ok = completeness.build_manifest(
-        "tile_ngmix", root, TILE, stage.name
-    )
+    record, ok = completeness.build_manifest("tile_ngmix", root, TILE, stage.name)
     assert ok and record["epoch_cuts"] == COUNTS
     write(stage / "ngmix_runner/logs/process-other.log", summary())
-    record, ok = completeness.build_manifest(
-        "tile_ngmix", root, TILE, stage.name
-    )
+    record, ok = completeness.build_manifest("tile_ngmix", root, TILE, stage.name)
     assert not ok and record["status"] == "failed"
     assert "epoch_cuts" not in record
 
 
-def test_make_cat_gathers_structured_records_and_preserves_mtime(
-    tmp_path, monkeypatch
-):
+def test_make_cat_gathers_structured_records_and_preserves_mtime(tmp_path, monkeypatch):
     """Make-cat needs no logs, and identical manifests keep their mtime."""
     root = tmp_path / TILE
     stage = root / "output" / "run_sp_tile_Mc"
@@ -186,9 +176,7 @@ def test_make_cat_gathers_structured_records_and_preserves_mtime(
     monkeypatch.setenv("NGMIX_N_CHUNKS", "2")
     record, ok = completeness.build_manifest("tile_make_cat", root, TILE)
     assert ok
-    assert record["epoch_cuts"]["totals"] == {
-        k: 2 * v for k, v in COUNTS.items()
-    }
+    assert record["epoch_cuts"]["totals"] == {k: 2 * v for k, v in COUNTS.items()}
     path = tmp_path / "persistent.json"
     text = json.dumps(record, sort_keys=True)
     completeness.write_if_changed(path, text)
@@ -197,9 +185,7 @@ def test_make_cat_gathers_structured_records_and_preserves_mtime(
     assert path.stat().st_mtime_ns == before
     write(
         root / "manifests/tile_ngmix_2.json",
-        json.dumps(
-            dict(verdict("tile_ngmix", epoch_cuts=COUNTS), status="failed")
-        ),
+        json.dumps(dict(verdict("tile_ngmix", epoch_cuts=COUNTS), status="failed")),
     )
     record, ok = completeness.build_manifest("tile_make_cat", root, TILE)
     assert not ok and "epoch_cuts" not in record
@@ -228,8 +214,7 @@ def campaign(tmp_path):
         )
         name = f"run_sp_tile_ngmix_Ng{k}u"
         write(
-            tile
-            / f"logs/modules/{name}/ngmix_runner/logs/process-259-283.log",
+            tile / f"logs/modules/{name}/ngmix_runner/logs/process-259-283.log",
             summary(),
         )
         # Original and ShapePipe log copies must not count twice.
@@ -240,9 +225,7 @@ def campaign(tmp_path):
         write(tile / f"logs/modules/{name}/logs/log_sp.log", summary())
     write(tile / "output/bulk/data", "x" * 1024)
     precious = write(tmp_path / "outside/precious", "x" * 5000)
-    (tile / "output/bulk/link").symlink_to(
-        precious.parent, target_is_directory=True
-    )
+    (tile / "output/bulk/link").symlink_to(precious.parent, target_is_directory=True)
     (tile / "output/bulk/dangling").symlink_to(tmp_path / "absent")
     return run, products, tile, final_cat, precious
 
@@ -284,9 +267,7 @@ def test_dry_run_is_read_only_and_uses_cleaner_keep_rules(
     assert tree_bytes(run.parent) == before
     assert not (cat.parent / "tile_make_cat.json").exists()
     # Same traversal as actual cleaning; no symlink target or keep-file bytes.
-    keep = set(clean.survivor_paths(tile, TILE).values()) | {
-        tile / "cleaned.json"
-    }
+    keep = set(clean.survivor_paths(tile, TILE).values()) | {tile / "cleaned.json"}
     expected = sum(
         len(data)
         for path, (data, _) in before.items()
@@ -298,9 +279,7 @@ def test_dry_run_is_read_only_and_uses_cleaner_keep_rules(
     assert precious.stat().st_size == 5000
 
 
-def test_backfill_publishes_before_calling_shared_cleaner(
-    campaign, monkeypatch
-):
+def test_backfill_publishes_before_calling_shared_cleaner(campaign, monkeypatch):
     """The real backfill calls only the shared cleaner, after publication."""
     run, products, tile, cat, _ = campaign
     called = []
@@ -324,9 +303,7 @@ def test_backfill_publishes_before_calling_shared_cleaner(
         == 0
     )
     assert len(called) == 1
-    assert called[0][2]["epoch_cuts"]["totals"] == {
-        k: 2 * v for k, v in COUNTS.items()
-    }
+    assert called[0][2]["epoch_cuts"]["totals"] == {k: 2 * v for k, v in COUNTS.items()}
     path = cat.parent / "tile_make_cat.json"
     before = path.stat().st_mtime_ns
     # Retry reads the durable structured record, no longer requiring logs.
@@ -348,16 +325,12 @@ def test_missing_catalogue_is_skipped_without_reading_logs(
         "read_chunk_logs",
         lambda *a: pytest.fail("unfinished tile must not read logs"),
     )
-    status, size, record = backfill.process_tile(
-        tile, products / "absent", 2, True
-    )
+    status, size, record = backfill.process_tile(tile, products / "absent", 2, True)
     assert (status, size, record) == ("skipped", 0, None)
     assert "SKIP no persisted final_cat" in capsys.readouterr().out
 
 
-def test_missing_summary_refuses_without_publishing_or_cleaning(
-    campaign, monkeypatch
-):
+def test_missing_summary_refuses_without_publishing_or_cleaning(campaign, monkeypatch):
     """A partial calibration record leaves all scratch data intact."""
     run, products, tile, cat, _ = campaign
     write(
@@ -394,9 +367,7 @@ def test_cleaner_refuses_without_durable_counts(campaign):
     _, _, tile, cat, _ = campaign
     with pytest.raises(FileNotFoundError):
         clean.reclaim(tile, TILE, tile / "cleaned.json", cat)
-    write(
-        cat.parent / "tile_make_cat.json", json.dumps(verdict("tile_make_cat"))
-    )
+    write(cat.parent / "tile_make_cat.json", json.dumps(verdict("tile_make_cat")))
     with pytest.raises(ValueError):
         clean.reclaim(tile, TILE, tile / "cleaned.json", cat)
     assert not (tile / "cleaned.json").exists()

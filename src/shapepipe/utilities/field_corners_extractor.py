@@ -1,4 +1,4 @@
-"""FIELD_CORNERS_EXTRACTOR
+"""FIELD_CORNERS_EXTRACTOR.
 
 Extract per-CCD sky-footprint corner coordinates from FITS headers.
 
@@ -10,22 +10,20 @@ Author: Mike Hudson, Martin Kilbinger <martin.kilbinger@cea.fr>
 
 """
 
-import sys
-import os
 import glob
 import re
-from os.path import exists
+import sys
 from multiprocessing import Pool, cpu_count
+from os.path import exists
 
 import numpy as np
 from astropy import wcs
 from astropy.io.fits import Header
-
 from cs_util import args as cs_args
 from cs_util import logging
 
 # Filename suffix convention for header files: <6+ digit exposure number>.txt
-_EXPNUM_RE = re.compile(r'(\d+)\.txt$')
+_EXPNUM_RE = re.compile(r"(\d+)\.txt$")
 
 
 def _expnum_from_path(path):
@@ -67,9 +65,7 @@ def _image_shape(header):
         keys = ("NAXIS1", "NAXIS2")
 
     if keys[0] not in header or keys[1] not in header:
-        raise ValueError(
-            f"Header is missing image dimensions ({keys[0]}/{keys[1]})"
-        )
+        raise ValueError(f"Header is missing image dimensions ({keys[0]}/{keys[1]})")
 
     return int(header[keys[0]]), int(header[keys[1]])
 
@@ -138,7 +134,6 @@ class FieldCornersExtractor(object):
 
     def params_default(self):
         """Set default parameters and command line options."""
-
         self._params = {
             "input_dir": "header",
             "output_file": "exp_ra_dec.txt",
@@ -400,22 +395,20 @@ class FieldCornersExtractor(object):
         else:
             # Parallel processing
             print(f"Using {n_processes} parallel processes")
-            results = self._process_parallel(
-                todo, n_processes, verbose, valid_ccds
-            )
+            results = self._process_parallel(todo, n_processes, verbose, valid_ccds)
 
         # Flatten per-exposure CCD lists (dropping failed exposures), then drop
         # CCDs already present in the output.
         rows = [
             row
-            for res in results if res is not None
+            for res in results
+            if res is not None
             for row in res
             if row[0] not in done_ccds
         ]
 
         # Sort by exposure number, then CCD index
-        rows.sort(key=lambda r: (int(r[0].split("-")[0]),
-                                 int(r[0].split("-")[1])))
+        rows.sort(key=lambda r: (int(r[0].split("-")[0]), int(r[0].split("-")[1])))
 
         # Write each complete row in one operation: "<ccd_id> ra1..4 dec1..4"
         if resume and exists(output_file):

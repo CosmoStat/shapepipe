@@ -78,7 +78,9 @@ class FakePsf:
             with open(self._psf_dict_path, "rb") as f:
                 psf_dict = pickle.load(f)
         except Exception as e:
-            self._w_log.error(f"Error loading PSF dictionary {self._psf_dict_path}: {e}")
+            self._w_log.error(
+                f"Error loading PSF dictionary {self._psf_dict_path}: {e}"
+            )
             raise
 
         try:
@@ -99,14 +101,11 @@ class FakePsf:
             ccd_n = sex[exp_ind].data.field("CCD_N")
             exp_name = sex[exp_ind].data.field("EXP_NAME")
             string_array[:, exp_ind - 3] = [
-                f"{int(exp)}-{int(ccd)}"
-                for exp, ccd in zip(exp_name, ccd_n)
+                f"{int(exp)}-{int(ccd)}" for exp, ccd in zip(exp_name, ccd_n)
             ]
 
         # Mask invalid entries (exp or ccd == -99 produces strings with "--")
-        mask = np.array(
-            [["--" in item for item in row] for row in string_array]
-        )
+        mask = np.array([["--" in item for item in row] for row in string_array])
         masked = np.ma.masked_array(string_array, mask)
 
         # Build per-galaxy PSF dictionaries

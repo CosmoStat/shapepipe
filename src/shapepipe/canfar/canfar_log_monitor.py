@@ -1,16 +1,16 @@
-# canfar_log_monitor.py
+"""CANFAR LOG MONITOR.
 
-# Monitor CANFAR job logs and save non-empty outputs
+Monitor CANFAR job logs and save non-empty outputs.
 
-import os
+"""
+
+import subprocess
 import sys
 import time
-import subprocess
 from datetime import datetime
 from pathlib import Path
 
 from canfar.sessions import Session
-
 from cs_util import args as cs_args
 from cs_util import logging
 
@@ -124,11 +124,15 @@ class LogMonitor:
         if not log_content:
             return True
 
-        lines = log_content.strip().split('\n')
+        lines = log_content.strip().split("\n")
 
         # If only 3 or fewer lines, and they're mostly empty, consider it empty
         if len(lines) <= 3:
-            non_empty_lines = [line for line in lines if line.strip() and "Logs for session" not in line]
+            non_empty_lines = [
+                line
+                for line in lines
+                if line.strip() and "Logs for session" not in line
+            ]
             return len(non_empty_lines) == 0
 
         return False
@@ -144,7 +148,7 @@ class LogMonitor:
 
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-        with open(filepath, 'w') as f:
+        with open(filepath, "w") as f:
             f.write(f"# Captured at {timestamp}\n")
             f.write(f"# Job ID: {job_id}\n")
             f.write(f"# Job Name: {job_name}\n\n")
@@ -152,15 +156,15 @@ class LogMonitor:
 
             # Add status line if job is completed
             if job_status == "Completed":
-            # Ensure there's a newline before the status line
-                if not log_content.endswith('\n'):
-                    f.write('\n')
-                    f.write('status=Completed\n')
+                # Ensure there's a newline before the status line
+                if not log_content.endswith("\n"):
+                    f.write("\n")
+                    f.write("status=Completed\n")
         return filepath
 
     def monitor_loop(self):
-        """Main monitoring loop."""
-        print(f"Starting CANFAR log monitor...")
+        """Run the main monitoring loop."""
+        print("Starting CANFAR log monitor...")
         print(f"  Status filter: {self._params['status']}")
         print(f"  Polling interval: {self._params['interval']} seconds")
         print(f"  Output directory: {self._params['output_dir']}")
@@ -184,7 +188,11 @@ class LogMonitor:
                     print(f"  Found {len(job_ids)} job(s)")
 
                     for job_id, job_name, job_status in job_ids:
-                        print(f"  Checking {job_id} ({job_name}, {job_status})...", end=" ", flush=True)
+                        print(
+                            f"  Checking {job_id} ({job_name}, {job_status})...",
+                            end=" ",
+                            flush=True,
+                        )
 
                         # Fetch logs
                         log_content = self.fetch_logs(job_id)
@@ -198,20 +206,29 @@ class LogMonitor:
                             print("empty")
                             # Track that we've seen this job
                             if job_id not in self._tracked_jobs:
-                                self._tracked_jobs[job_id] = {"name": job_name, "has_logs": False, "num_lines": 0}
+                                self._tracked_jobs[job_id] = {
+                                    "name": job_name,
+                                    "has_logs": False,
+                                    "num_lines": 0,
+                                }
                         else:
                             # Count number of lines in current log
-                            current_num_lines = len(log_content.strip().split('\n'))
+                            current_num_lines = len(log_content.strip().split("\n"))
 
                             # Get previous number of lines
                             if job_id in self._tracked_jobs:
-                                previous_num_lines = self._tracked_jobs[job_id].get("num_lines", 0)
+                                previous_num_lines = self._tracked_jobs[job_id].get(
+                                    "num_lines", 0
+                                )
                             else:
                                 previous_num_lines = 0
 
                             # Only save if there's new content
                             if current_num_lines > previous_num_lines:
-                                print(f"has content! ({current_num_lines} lines, +{current_num_lines - previous_num_lines})", end=" ")
+                                print(
+                                    f"has content! ({current_num_lines} lines, +{current_num_lines - previous_num_lines})",
+                                    end=" ",
+                                )
 
                                 # Save the logs
                                 filepath = self.save_log(job_id, job_name, log_content)
@@ -221,7 +238,7 @@ class LogMonitor:
                                 self._tracked_jobs[job_id] = {
                                     "name": job_name,
                                     "has_logs": True,
-                                    "num_lines": current_num_lines
+                                    "num_lines": current_num_lines,
                                 }
                             else:
                                 print(f"no new content ({current_num_lines} lines)")
@@ -230,20 +247,22 @@ class LogMonitor:
                                     self._tracked_jobs[job_id] = {
                                         "name": job_name,
                                         "has_logs": True,
-                                        "num_lines": current_num_lines
+                                        "num_lines": current_num_lines,
                                     }
 
                 print()
-                time.sleep(self._params['interval'])
+                time.sleep(self._params["interval"])
 
         except KeyboardInterrupt:
             print("\n\nMonitoring stopped by user")
             print(f"Total jobs tracked: {len(self._tracked_jobs)}")
-            jobs_with_logs = sum(1 for j in self._tracked_jobs.values() if j["has_logs"])
+            jobs_with_logs = sum(
+                1 for j in self._tracked_jobs.values() if j["has_logs"]
+            )
             print(f"Jobs with logs saved: {jobs_with_logs}")
 
     def run(self, args=None):
-        """Main entry point."""
+        """Run the CLI entry point."""
         if args is None:
             args = sys.argv
 

@@ -21,6 +21,7 @@ Fast + local: unmarked (neither ``slow`` nor ``candide``), part of the inner
 loop. No artifact — the m-bias / star-response surfaces own the published
 status; this is a pure tripwire.
 """
+
 import numpy as np
 import pytest
 

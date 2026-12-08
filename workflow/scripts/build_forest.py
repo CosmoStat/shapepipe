@@ -30,14 +30,18 @@ def main() -> None:
     args = p.parse_args()
 
     con = sqlite3.connect(args.index, timeout=60)
-    exps = [r[0] for r in con.execute(
-        "SELECT exp_id FROM tile_exposures WHERE tile_id=?", (args.tile,))]
+    exps = [
+        r[0]
+        for r in con.execute(
+            "SELECT exp_id FROM tile_exposures WHERE tile_id=?", (args.tile,)
+        )
+    ]
     con.close()
 
     args.forest.mkdir(parents=True, exist_ok=True)
     for e in exps:
         src = args.run_dir / "exp" / e[:2] / e / "output"
-        dst = args.forest / e[:2] / e / "output"   # sharded: the module glob's shape
+        dst = args.forest / e[:2] / e / "output"  # sharded: the module glob's shape
         dst.parent.mkdir(parents=True, exist_ok=True)
         # Unlink existing links; remove real directories as trees because
         # unlink() cannot delete them.

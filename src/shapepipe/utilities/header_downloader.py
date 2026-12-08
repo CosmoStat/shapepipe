@@ -1,4 +1,4 @@
-"""HEADER_DOWNLOADER
+"""HEADER_DOWNLOADER.
 
 Download FITS headers from VOSpace for exposures listed in a CCD file.
 
@@ -6,13 +6,12 @@ Author: Mike Hudson, Martin Kilbinger <martin.kilbinger@cea.fr>
 
 """
 
-import sys
 import os
+import sys
 from os.path import exists
 
 import numpy as np
 import vos
-
 from cs_util import args as cs_args
 from cs_util import logging
 
@@ -29,7 +28,6 @@ class HeaderDownloader(object):
 
     def params_default(self):
         """Set default parameters and command line options."""
-
         self._params = {
             "input_file": None,
             "output_dir": "header",
@@ -154,9 +152,7 @@ class HeaderDownloader(object):
         else:
             # Text format; atleast_1d so a single-line file (0-d array) is
             # still iterable.
-            f = np.atleast_1d(
-                np.loadtxt(ccd_list_file, dtype="str", encoding="ascii")
-            )
+            f = np.atleast_1d(np.loadtxt(ccd_list_file, dtype="str", encoding="ascii"))
             r = np.char.split(f, sep="-")
 
             for i, r1 in enumerate(r):

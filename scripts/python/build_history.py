@@ -39,6 +39,7 @@ Runs inside the ShapePipe sif (numpy + stdlib, no seaborn) via ``srun``::
             --backfill-status-json <proto>/hist_0706_status.json \\
             --imsims-anchors
 """
+
 from __future__ import annotations
 
 import argparse
@@ -78,7 +79,9 @@ def load(results: Path, arm: str, fname: str) -> dict | None:
     return json.loads(p.read_text()) if p.is_file() else None
 
 
-def row(date: str, commit: str, metric: str, value, err, tol, preview: bool = False) -> dict:
+def row(
+    date: str, commit: str, metric: str, value, err, tol, preview: bool = False
+) -> dict:
     """One history row. ``value``/``err``/``tol`` coerced to plain floats (or
     ``None``); ``preview`` only set when true, to keep the schema minimal."""
     r = {
@@ -127,11 +130,15 @@ def rows_breakdown(d: dict, date: str, commit: str) -> list[dict]:
             # Resolved, non-degenerate, and carrying a real value+err. The
             # degenerate guard (m null) is a legitimate missing field -- filtered
             # here, so the value/err reads below are always safe.
-            sel = [c for c in cells
-                   if c["s2n_band"] == band
-                   and c["res_ratio"] >= RES_RATIO_MIN
-                   and not c[f"{side}_degenerate"]
-                   and c[side] is not None and c[f"{side}_err"] is not None]
+            sel = [
+                c
+                for c in cells
+                if c["s2n_band"] == band
+                and c["res_ratio"] >= RES_RATIO_MIN
+                and not c[f"{side}_degenerate"]
+                and c[side] is not None
+                and c[f"{side}_err"] is not None
+            ]
             if not sel:
                 continue
             vals = np.array([c[side] for c in sel], dtype=float)
@@ -146,15 +153,30 @@ def rows_breakdown(d: dict, date: str, commit: str) -> list[dict]:
     # Fiducial alpha: band=moderate, nearest res_ratio to 1.0 among cells that
     # are non-degenerate on m1 and carry alpha+alpha_err. Skip (do not invent) if
     # none qualify.
-    fid_pool = [c for c in cells
-                if c["s2n_band"] == "moderate"
-                and not c["m1_degenerate"]
-                and c["alpha"] is not None and c["alpha_err"] is not None]
+    fid_pool = [
+        c
+        for c in cells
+        if c["s2n_band"] == "moderate"
+        and not c["m1_degenerate"]
+        and c["alpha"] is not None
+        and c["alpha_err"] is not None
+    ]
     if fid_pool:
         fid = min(fid_pool, key=lambda c: abs(c["res_ratio"] - 1.0))
-        out.append(row(date, commit, "breakdown_alpha_fid", fid["alpha"], fid["alpha_err"], None))
-        print(f"  [breakdown_alpha_fid] fiducial cell = index {fid['cell_index']} "
-              f"(band=moderate, res_ratio={fid['res_ratio']:.4f}, nearest 1.0)")
+        out.append(
+            row(
+                date,
+                commit,
+                "breakdown_alpha_fid",
+                fid["alpha"],
+                fid["alpha_err"],
+                None,
+            )
+        )
+        print(
+            f"  [breakdown_alpha_fid] fiducial cell = index {fid['cell_index']} "
+            f"(band=moderate, res_ratio={fid['res_ratio']:.4f}, nearest 1.0)"
+        )
     else:
         print("  [breakdown_alpha_fid] no qualifying fiducial cell -- metric skipped")
 
@@ -170,8 +192,16 @@ def rows_star(results: Path, date: str, commit: str) -> list[dict]:
             continue
         tol = d["tolerance_R"]
         for comp in ("R1", "R2"):
-            out.append(row(date, commit, f"star_{comp}_mean_{arm}",
-                           d[comp]["mean"], d[comp]["jk_err"], tol))
+            out.append(
+                row(
+                    date,
+                    commit,
+                    f"star_{comp}_mean_{arm}",
+                    d[comp]["mean"],
+                    d[comp]["jk_err"],
+                    tol,
+                )
+            )
     return out
 
 
@@ -260,20 +290,35 @@ def print_summary(rows: list[dict]) -> None:
         p = "yes" if r.get("preview") else ""
         print(f"  {r['metric']:<28} {v:>12} {e:>12} {t:>8}  {p}")
     n_err = sum(r["err"] is not None for r in rows)
-    print(f"\n  {n_err}/{len(rows)} rows carry an error; {len(rows) - n_err} have err=null.")
+    print(
+        f"\n  {n_err}/{len(rows)} rows carry an error; {len(rows) - n_err} have err=null."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("--results", type=Path, required=True,
-                    help="board results dir (per-arm subdirs of result JSONs)")
+    ap.add_argument(
+        "--results",
+        type=Path,
+        required=True,
+        help="board results dir (per-arm subdirs of result JSONs)",
+    )
     ap.add_argument("--out", type=Path, required=True, help="history.json path")
-    ap.add_argument("--commit", default=None, help="git_describe label for the current build")
+    ap.add_argument(
+        "--commit", default=None, help="git_describe label for the current build"
+    )
     ap.add_argument("--date", default=None, help="YYYY-MM-DD of the current build")
-    ap.add_argument("--backfill-status-json", type=Path, default=None,
-                    help="historical status.json blob to fold in as err=null rows")
-    ap.add_argument("--imsims-anchors", action="store_true",
-                    help="fold in the 3x2 imsims preview anchors")
+    ap.add_argument(
+        "--backfill-status-json",
+        type=Path,
+        default=None,
+        help="historical status.json blob to fold in as err=null rows",
+    )
+    ap.add_argument(
+        "--imsims-anchors",
+        action="store_true",
+        help="fold in the 3x2 imsims preview anchors",
+    )
     a = ap.parse_args(argv)
 
     new: list[dict] = []
@@ -288,7 +333,9 @@ def main(argv: list[str] | None = None) -> int:
     if a.backfill_status_json is not None:
         blob = json.loads(a.backfill_status_json.read_text())
         backfill = build_backfill_status(blob)
-        print(f"backfill status blob [2026-07-06 . status-2026-07-06]: {len(backfill)} rows (err=null)")
+        print(
+            f"backfill status blob [2026-07-06 . status-2026-07-06]: {len(backfill)} rows (err=null)"
+        )
         new += backfill
 
     if a.imsims_anchors:
@@ -296,7 +343,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"imsims preview anchors: {len(imsims)} rows (preview=true)")
         new += imsims
 
-    assert new, "nothing to do: give --commit/--date, --backfill-status-json, or --imsims-anchors"
+    assert new, (
+        "nothing to do: give --commit/--date, --backfill-status-json, or --imsims-anchors"
+    )
 
     existing = load_history(a.out)
     merged = upsert(existing, new)
@@ -306,7 +355,9 @@ def main(argv: list[str] | None = None) -> int:
     a.out.write_text(json.dumps({"schema": 1, "rows": merged}, indent=1))
 
     print_summary(new)
-    print(f"\nwrote {a.out}: {len(existing)} existing + {len(new)} upserted -> {len(merged)} total rows")
+    print(
+        f"\nwrote {a.out}: {len(existing)} existing + {len(new)} upserted -> {len(merged)} total rows"
+    )
     return 0
 
 

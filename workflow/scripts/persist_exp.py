@@ -65,38 +65,52 @@ ALWAYS = "psf_validation"
 
 PRODUCTS = {
     "star_selection": (
-        "star_selection-*.fits", 24_500_000,
+        "star_selection-*.fits",
+        24_500_000,
         "setools' PRE-SPLIT selection. The only file that answers which stars "
         "the selection cuts rejected and why; the split samples have already "
-        "lost the rejects."),
+        "lost the rejects.",
+    ),
     "star_train": (
-        "star_split_ratio_80-*.fits", 19_900_000,
+        "star_split_ratio_80-*.fits",
+        19_900_000,
         "the 80% TRAINING sample, the stars PSFEx actually fitted. Rows "
-        "duplicate star_selection."),
+        "duplicate star_selection.",
+    ),
     "star_test": (
-        "star_split_ratio_20-*.fits", 7_100_000,
+        "star_split_ratio_20-*.fits",
+        7_100_000,
         "the 20% VALIDATION sample — the positions psf_validation's rows "
-        "correspond to. Rows duplicate star_selection."),
+        "correspond to. Rows duplicate star_selection.",
+    ),
     "star_stats": (
-        "star_stat-*.txt", None,
+        "star_stat-*.txt",
+        None,
         "setools' per-CCD STAT block: star counts, FWHM mode and cuts. The "
-        "selection's summary without its catalogue."),
+        "selection's summary without its catalogue.",
+    ),
     "psf_model": (
-        "*.psf", 2_800_000,
+        "*.psf",
+        2_800_000,
         "the PSFEx model itself. Keeping it means the PSF can be "
         "re-interpolated at ANY position later without rebuilding the exposure "
-        "chain — the single most capability-adding entry here."),
+        "chain — the single most capability-adding entry here.",
+    ),
     "psfex_cat": (
-        "psfex_cat-*.cat", None,
+        "psfex_cat-*.cat",
+        None,
         "PSFEx's own output catalogue (FITS_LDAC): the per-star FLAGS_PSF and "
         "CHI2_PSF, i.e. WHICH stars outlier rejection clipped. Not recoverable "
         "from anything else — the .psf header keeps only the LOADED/ACCEPTED "
-        "counts."),
+        "counts.",
+    ),
     "psf_validation": (
-        "validation_psf-*.fits", 2_000_000,
+        "validation_psf-*.fits",
+        2_000_000,
         "the psfex_interp validation catalogue, one per CCD: the input to the "
         "rho/tau statistics, and to the star_cat_merge rule that stacks them "
-        "into the campaign's full_starcat."),
+        "into the campaign's full_starcat.",
+    ),
 }
 
 # PSFEx residual/check images and its XML diagnostics are deliberately absent:
@@ -136,8 +150,10 @@ def product_of(entry: str) -> str:
 def render_products() -> str:
     """The catalogue as a table, for --list-products and for config.yaml."""
     width = max(len(n) for n in PRODUCTS)
-    lines = [f"{'product'.ljust(width)}  {'glob'.ljust(26)}  size/exposure",
-             f"{'-' * width}  {'-' * 26}  -------------"]
+    lines = [
+        f"{'product'.ljust(width)}  {'glob'.ljust(26)}  size/exposure",
+        f"{'-' * width}  {'-' * 26}  -------------",
+    ]
     for name, (glob, size, why) in PRODUCTS.items():
         size_s = "unmeasured" if size is None else f"{size / 1e6:.1f} MB"
         lines.append(f"{name.ljust(width)}  {glob.ljust(26)}  {size_s}")
@@ -171,8 +187,14 @@ def collect(exp_dir: Path, patterns: list) -> tuple:
         # One glob per module output dir, recursive beneath it (see the module
         # docstring on setools' subdirectories). sorted() over the union keeps
         # the manifest byte-stable across filesystem readdir order.
-        hits = sorted({p for mod in sorted(root.glob("*/output"))
-                       for p in mod.rglob(pat) if p.is_file()})
+        hits = sorted(
+            {
+                p
+                for mod in sorted(root.glob("*/output"))
+                for p in mod.rglob(pat)
+                if p.is_file()
+            }
+        )
         if hits:
             found[entry] = hits
         else:
@@ -182,28 +204,38 @@ def collect(exp_dir: Path, patterns: list) -> tuple:
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--exp-dir", type=Path,
-                   help="the exposure's scratch store")
+    p.add_argument("--exp-dir", type=Path, help="the exposure's scratch store")
     p.add_argument("--exp")
-    p.add_argument("--dest", type=Path,
-                   help="<products_dir>/exp/<shard>/<exp>/psf; the tar is "
-                        "<dest>/<exp>.tar")
+    p.add_argument(
+        "--dest",
+        type=Path,
+        help="<products_dir>/exp/<shard>/<exp>/psf; the tar is <dest>/<exp>.tar",
+    )
     p.add_argument("--manifest", type=Path)
-    p.add_argument("--pattern", action="append", default=[],
-                   help=f"repeatable; a product name (see --list-products) or "
-                        f"a raw file-name glob. {ALWAYS} is packed whether or "
-                        f"not it is named — star_cat_merge needs it")
-    p.add_argument("--list-products", action="store_true",
-                   help="print the product catalogue and exit")
+    p.add_argument(
+        "--pattern",
+        action="append",
+        default=[],
+        help=f"repeatable; a product name (see --list-products) or "
+        f"a raw file-name glob. {ALWAYS} is packed whether or "
+        f"not it is named — star_cat_merge needs it",
+    )
+    p.add_argument(
+        "--list-products",
+        action="store_true",
+        help="print the product catalogue and exit",
+    )
     args = p.parse_args()
 
     # --list-products needs no exposure; require run arguments only below.
     if args.list_products:
         print(render_products())
         return
-    missing = [f"--{n.replace('_', '-')}" for n in
-               ("exp_dir", "exp", "dest", "manifest")
-               if getattr(args, n) is None]
+    missing = [
+        f"--{n.replace('_', '-')}"
+        for n in ("exp_dir", "exp", "dest", "manifest")
+        if getattr(args, n) is None
+    ]
     if missing:
         p.error(f"the following arguments are required: {', '.join(missing)}")
 
@@ -212,7 +244,7 @@ def main() -> None:
     # persist_exp: is harmless rather than a repeated pattern.
     entries = [ALWAYS] + [e for e in args.pattern if e != ALWAYS]
 
-    for entry in entries:                    # loud, and before any work
+    for entry in entries:  # loud, and before any work
         try:
             resolve(entry)
         except KeyError as exc:
@@ -223,14 +255,18 @@ def main() -> None:
     # without the merge's inputs would authorize cleanup and lose those stars.
     # See the module retention contract.
     if ALWAYS not in found:
-        sys.exit(f"persist_exp: {args.exp}: nothing matched {ALWAYS} "
-                 f"({resolve(ALWAYS)}) under {args.exp_dir}/output/{RUN_NAME}. "
-                 f"That is the star catalogue's input and it is not optional — "
-                 f"refusing to write a manifest that would let clean_exposure "
-                 f"reclaim this store.")
+        sys.exit(
+            f"persist_exp: {args.exp}: nothing matched {ALWAYS} "
+            f"({resolve(ALWAYS)}) under {args.exp_dir}/output/{RUN_NAME}. "
+            f"That is the star catalogue's input and it is not optional — "
+            f"refusing to write a manifest that would let clean_exposure "
+            f"reclaim this store."
+        )
     if not found:
-        sys.exit(f"persist_exp: {args.exp}: no file matched any of "
-                 f"{entries} under {args.exp_dir}/output/{RUN_NAME}")
+        sys.exit(
+            f"persist_exp: {args.exp}: no file matched any of "
+            f"{entries} under {args.exp_dir}/output/{RUN_NAME}"
+        )
 
     args.dest.mkdir(parents=True, exist_ok=True)
     tar_path = args.dest / f"{args.exp}.tar"
@@ -241,14 +277,22 @@ def main() -> None:
         for src in hits:
             if src.name in seen:
                 if seen[src.name][0] == src:
-                    continue          # same file, a second matching pattern
-                sys.exit(f"persist_exp: {args.exp}: two source files are both "
-                         f"named {src.name} ({seen[src.name][0]} and {src}); tar "
-                         f"members are flat, so this would silently overwrite")
+                    continue  # same file, a second matching pattern
+                sys.exit(
+                    f"persist_exp: {args.exp}: two source files are both "
+                    f"named {src.name} ({seen[src.name][0]} and {src}); tar "
+                    f"members are flat, so this would silently overwrite"
+                )
             seen[src.name] = (src, pat)
-            files.append({"name": src.name, "product": pat,
-                          "pattern": resolve(pat),
-                          "src": str(src), "bytes": src.stat().st_size})
+            files.append(
+                {
+                    "name": src.name,
+                    "product": pat,
+                    "pattern": resolve(pat),
+                    "src": str(src),
+                    "bytes": src.stat().st_size,
+                }
+            )
 
     # Carry unmatched members forward (see the module retention contract).
     carried, prior_products = [], {}
@@ -256,26 +300,36 @@ def main() -> None:
         prior = args.manifest
         if prior.exists():
             try:
-                prior_products = {f["name"]: f.get("product", "?")
-                                  for f in json.loads(prior.read_text())["files"]}
+                prior_products = {
+                    f["name"]: f.get("product", "?")
+                    for f in json.loads(prior.read_text())["files"]
+                }
             except (OSError, ValueError, KeyError):
-                pass                      # a damaged manifest loses only labels
+                pass  # a damaged manifest loses only labels
         try:
             old_read = tarfile.open(tar_path)
         except tarfile.TarError as exc:
-            sys.exit(f"persist_exp: {args.exp}: cannot read the existing "
-                     f"{tar_path}: {exc}. Refusing to write a new one — the "
-                     f"old tar is left exactly as it is, and it may still hold "
-                     f"products nothing else has. Move it aside deliberately "
-                     f"if you have decided it is lost.")
+            sys.exit(
+                f"persist_exp: {args.exp}: cannot read the existing "
+                f"{tar_path}: {exc}. Refusing to write a new one — the "
+                f"old tar is left exactly as it is, and it may still hold "
+                f"products nothing else has. Move it aside deliberately "
+                f"if you have decided it is lost."
+            )
         with old_read as tf:
             for ti in tf.getmembers():
                 if ti.name in seen or not ti.isfile():
-                    continue              # a live source supersedes it
+                    continue  # a live source supersedes it
                 carried.append(ti.name)
-                files.append({"name": ti.name,
-                              "product": prior_products.get(ti.name, "?"),
-                              "pattern": None, "src": None, "bytes": ti.size})
+                files.append(
+                    {
+                        "name": ti.name,
+                        "product": prior_products.get(ti.name, "?"),
+                        "pattern": None,
+                        "src": None,
+                        "bytes": ti.size,
+                    }
+                )
 
     files.sort(key=lambda f: f["name"])
 
@@ -298,12 +352,11 @@ def main() -> None:
         # produces an identical archive.
         with tarfile.open(tmp, "w", format=tarfile.PAX_FORMAT) as tf:
             # Already proven readable above, where the members were listed.
-            old_tar = (tarfile.open(tar_path) if carried else None)
+            old_tar = tarfile.open(tar_path) if carried else None
             try:
                 for f in files:
                     if f["name"] in seen:
-                        tf.add(seen[f["name"]][0], arcname=f["name"],
-                               filter=anonymous)
+                        tf.add(seen[f["name"]][0], arcname=f["name"], filter=anonymous)
                     else:
                         ti = anonymous(old_tar.getmember(f["name"]))
                         tf.addfile(ti, old_tar.extractfile(f["name"]))
@@ -311,9 +364,9 @@ def main() -> None:
                 if old_tar is not None:
                     old_tar.close()
         if tar_path.exists() and filecmp.cmp(tmp, tar_path, shallow=False):
-            tmp.unlink()                  # unchanged: leave the mtime alone
+            tmp.unlink()  # unchanged: leave the mtime alone
         else:
-            tmp.replace(tar_path)         # atomic: no half-written archive
+            tmp.replace(tar_path)  # atomic: no half-written archive
     finally:
         tmp.unlink(missing_ok=True)
 
@@ -323,10 +376,13 @@ def main() -> None:
     with tarfile.open(tar_path) as tf:
         for f in files:
             f["sha256"] = hashlib.file_digest(
-                tf.extractfile(f["name"]), "sha256").hexdigest()
+                tf.extractfile(f["name"]), "sha256"
+            ).hexdigest()
 
     body = {
-        "stage": "exp_persist", "level": "exp", "unit": args.exp,
+        "stage": "exp_persist",
+        "level": "exp",
+        "unit": args.exp,
         "status": "complete",
         "tar": str(tar_path),
         "products": entries,
@@ -342,18 +398,23 @@ def main() -> None:
     try:
         tmp.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
         if args.manifest.exists() and filecmp.cmp(tmp, args.manifest, shallow=False):
-            tmp.unlink()                  # unchanged: leave the mtime alone
+            tmp.unlink()  # unchanged: leave the mtime alone
         else:
             tmp.replace(args.manifest)
     finally:
         tmp.unlink(missing_ok=True)
 
-    warn = (f" ({len(empty)} retention product(s) matched nothing: {empty})"
-            if empty else "")
+    warn = (
+        f" ({len(empty)} retention product(s) matched nothing: {empty})"
+        if empty
+        else ""
+    )
     if carried:
         warn += f" ({len(carried)} member(s) carried from the existing tar)"
-    print(f"[persist_exp] {args.exp}: {len(files)} file(s), "
-          f"{body['bytes'] / 1e6:.1f} MB -> {tar_path}{warn}")
+    print(
+        f"[persist_exp] {args.exp}: {len(files)} file(s), "
+        f"{body['bytes'] / 1e6:.1f} MB -> {tar_path}{warn}"
+    )
 
 
 if __name__ == "__main__":

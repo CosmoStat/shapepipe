@@ -20,8 +20,8 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 
-
 # --- interpolable_defects ---------------------------------------------------
+
 
 def _oracle(defect, removed, max_run=MAX_INTERPOLATED_RUN):
     """Brute force: walk each kept defect pixel's row and column run."""
@@ -32,17 +32,23 @@ def _oracle(defect, removed, max_run=MAX_INTERPOLATED_RUN):
     for i, j in zip(*np.nonzero(defect)):
         for di, dj in ((0, 1), (1, 0)):
             lo, hi = (i, j), (i, j)
-            while (0 <= lo[0] - di and 0 <= lo[1] - dj
-                   and defect[lo[0] - di, lo[1] - dj]):
+            while (
+                0 <= lo[0] - di and 0 <= lo[1] - dj and defect[lo[0] - di, lo[1] - dj]
+            ):
                 lo = (lo[0] - di, lo[1] - dj)
-            while (hi[0] + di < n0 and hi[1] + dj < n1
-                   and defect[hi[0] + di, hi[1] + dj]):
+            while (
+                hi[0] + di < n0 and hi[1] + dj < n1 and defect[hi[0] + di, hi[1] + dj]
+            ):
                 hi = (hi[0] + di, hi[1] + dj)
             length = hi[0] - lo[0] + hi[1] - lo[1] + 1
-            bounded = (lo[0] - di >= 0 and lo[1] - dj >= 0
-                       and hi[0] + di < n0 and hi[1] + dj < n1
-                       and not blocked[lo[0] - di, lo[1] - dj]
-                       and not blocked[hi[0] + di, hi[1] + dj])
+            bounded = (
+                lo[0] - di >= 0
+                and lo[1] - dj >= 0
+                and hi[0] + di < n0
+                and hi[1] + dj < n1
+                and not blocked[lo[0] - di, lo[1] - dj]
+                and not blocked[hi[0] + di, hi[1] + dj]
+            )
             if bounded and length <= max_run:
                 out[i, j] = True
     return out
@@ -56,7 +62,10 @@ def _oracle(defect, removed, max_run=MAX_INTERPOLATED_RUN):
 )
 @settings(max_examples=60, deadline=None)
 def test_interpolable_defects_are_the_short_bounded_runs(
-    n, density, removed_density, seed,
+    n,
+    density,
+    removed_density,
+    seed,
 ):
     """A defect pixel is interpolated exactly when its row or column run is
     at most MAX_INTERPOLATED_RUN long and the pixels beyond both ends are on
@@ -89,7 +98,10 @@ def test_interpolable_defects_are_the_short_bounded_runs(
 )
 @settings(max_examples=60, deadline=None)
 def test_the_interpolant_reaches_every_interpolable_pixel(
-    n, density, removed_density, seed,
+    n,
+    density,
+    removed_density,
+    seed,
 ):
     """Each selected pixel lies between two support pixels, so the
     interpolant is finite there; prepare_ngmix_weights relies on this to
@@ -107,13 +119,22 @@ def test_the_interpolant_reaches_every_interpolable_pixel(
     assert np.all(np.isfinite(out[:, target]))
 
 
-@pytest.mark.parametrize("kind,expected", [
-    ("column", True), ("bleed3", True), ("finite_bleed3", True),
-    ("pixel", True), ("bleed4", False), ("blob5", False),
-    ("edge_band", False), ("corner", False),
-])
+@pytest.mark.parametrize(
+    "kind,expected",
+    [
+        ("column", True),
+        ("bleed3", True),
+        ("finite_bleed3", True),
+        ("pixel", True),
+        ("bleed4", False),
+        ("blob5", False),
+        ("edge_band", False),
+        ("corner", False),
+    ],
+)
 def test_calibrated_widths_are_interpolated_and_wider_holes_are_not(
-    kind, expected,
+    kind,
+    expected,
 ):
     """Columns, 3-px bleeds and single pixels are interpolated; 4-px bleeds,
     blobs, edge bands and corners are not."""
@@ -121,11 +142,11 @@ def test_calibrated_widths_are_interpolated_and_wider_holes_are_not(
     defect = np.zeros((n, n), dtype=bool)
     region = {
         "column": np.s_[:, c + 8],
-        "bleed3": np.s_[:, c + 8:c + 11],
-        "finite_bleed3": np.s_[c - 5:c + 6, c + 8:c + 11],
+        "bleed3": np.s_[:, c + 8 : c + 11],
+        "finite_bleed3": np.s_[c - 5 : c + 6, c + 8 : c + 11],
         "pixel": np.s_[c, c + 8],
-        "bleed4": np.s_[:, c + 8:c + 12],
-        "blob5": np.s_[c - 2:c + 3, c + 8:c + 13],
+        "bleed4": np.s_[:, c + 8 : c + 12],
+        "blob5": np.s_[c - 2 : c + 3, c + 8 : c + 13],
         "edge_band": np.s_[:, -3:],
         "corner": np.s_[:2, :2],
     }[kind]
@@ -135,6 +156,7 @@ def test_calibrated_widths_are_interpolated_and_wider_holes_are_not(
 
 
 # --- fourfold ---------------------------------------------------------------
+
 
 @given(n=st.integers(2, 20), seed=st.integers(0, 2**31 - 1))
 @settings(max_examples=30, deadline=None)
@@ -158,6 +180,7 @@ def test_fourfold_rejects_rectangular_stamps():
 
 
 # --- interpolate_defects ----------------------------------------------------
+
 
 def _mask(n=31):
     """A column, a finite 3-px bleed and a single pixel, all bounded."""
@@ -220,9 +243,7 @@ def test_every_plane_sees_the_same_operator():
     defect = _mask(n)
     target = interpolable_defects(defect)
     both = interpolate_defects(np.array([image, noise]), defect, target)
-    mixed = interpolate_defects(
-        np.array([2.0 * image - 3.0 * noise]), defect, target
-    )
+    mixed = interpolate_defects(np.array([2.0 * image - 3.0 * noise]), defect, target)
     npt.assert_allclose(mixed[0], 2.0 * both[0] - 3.0 * both[1], atol=1e-5)
     alone = interpolate_defects(noise[None], defect, target)
     npt.assert_allclose(alone[0], both[1], atol=1e-5)

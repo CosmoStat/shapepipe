@@ -48,9 +48,11 @@ PRODUCT_TEMPLATES = ("PROD_TILE_DIR", "PROD_EXP_DIR")
 
 def _code_lines(path):
     """Source lines with comment-only lines dropped."""
-    return [(n, line) for n, line in
-            enumerate(path.read_text().splitlines(), 1)
-            if not line.lstrip().startswith("#")]
+    return [
+        (n, line)
+        for n, line in enumerate(path.read_text().splitlines(), 1)
+        if not line.lstrip().startswith("#")
+    ]
 
 
 def _snakefile_def(name):
@@ -70,8 +72,12 @@ def _snakefile_assignment(name):
 @pytest.fixture(scope="module")
 def helpers():
     """The Snakefile's product-path helpers, bound to sentinel roots."""
-    ns = {"Path": Path, "PRODUCTS_DIR": Path(PRODUCTS),
-          "RUN_DIR": Path(SCRATCH), "CAMPAIGN": CAMPAIGN}
+    ns = {
+        "Path": Path,
+        "PRODUCTS_DIR": Path(PRODUCTS),
+        "RUN_DIR": Path(SCRATCH),
+        "CAMPAIGN": CAMPAIGN,
+    }
     for name in PRODUCT_HELPERS:
         exec(_snakefile_def(name), ns)
     for name in PRODUCT_TEMPLATES:
@@ -81,9 +87,12 @@ def helpers():
 
 def test_campaign_is_bound_once_from_run():
     """``CAMPAIGN`` has exactly one binding, and it reads ``config["run"]``."""
-    bindings = [(p.name, n, line.strip()) for p in SNAKEMAKE_SOURCES
-                for n, line in _code_lines(p)
-                if re.match(r"\s*CAMPAIGN\s*=", line)]
+    bindings = [
+        (p.name, n, line.strip())
+        for p in SNAKEMAKE_SOURCES
+        for n, line in _code_lines(p)
+        if re.match(r"\s*CAMPAIGN\s*=", line)
+    ]
     assert [b[2] for b in bindings] == ['CAMPAIGN = config["run"]'], bindings
 
 
@@ -94,10 +103,14 @@ def test_no_second_campaign_source():
         r"""\[\s*['"]campaign['"]\s*\]"""
         r"""|\.get\(\s*['"]campaign['"]"""
         r"|\b(?:PRODUCTS_DIR|RUN_DIR|products_dir)\b[\w)\]]*"
-        r"(?:\.parent)*\.(?:name|stem)\b")
-    hits = [f"{p.relative_to(REPO_ROOT)}:{n}: {line.strip()}"
-            for p in ALL_SOURCES for n, line in _code_lines(p)
-            if forbidden.search(line)]
+        r"(?:\.parent)*\.(?:name|stem)\b"
+    )
+    hits = [
+        f"{p.relative_to(REPO_ROOT)}:{n}: {line.strip()}"
+        for p in ALL_SOURCES
+        for n, line in _code_lines(p)
+        if forbidden.search(line)
+    ]
     assert not hits, "second campaign-name source:\n" + "\n".join(hits)
 
 
@@ -114,8 +127,9 @@ def test_merge_rules_pass_campaign_from_campaign():
                 flags.append((p.name, n, arg))
     assert params, "no rule passes a campaign param; update this test"
     assert all(v == "CAMPAIGN" for *_, v in params), params
-    assert flags and all(a.strip("'\"") == "{params.campaign}"
-                         for *_, a in flags), flags
+    assert flags and all(a.strip("'\"") == "{params.campaign}" for *_, a in flags), (
+        flags
+    )
 
 
 @pytest.mark.parametrize("name", sorted(PRODUCT_HELPERS))
