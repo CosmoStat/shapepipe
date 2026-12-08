@@ -33,8 +33,9 @@ decisions:
       Stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 in a MAG_AUTO window whose FWHM_IMAGE
       lies within 3 locus widths of the stellar-locus peak of a looser, size-limited preselection
       (FWHM_WORLD 0.3-1.5 arcsec, angular bounds from each exposure's WCS). mode() is the
-      peak of a Gaussian kernel density estimate of the preselection FWHM, and locus_width()
-      is that peak's full width at half maximum as a Gaussian sigma, with the kernel removed
+      lowest distinct peak of a Gaussian kernel density estimate of the preselection FWHM (one
+      reaching 0.2 of the highest peak, with the density between them falling below 0.8 of its
+      height; else the highest peak), and locus_width() is that peak's full width at half maximum as a Gaussian sigma, with the kernel removed
       in quadrature. The box scales with the locus because the locus width varies from 0.06
       to 0.26 px per CCD with seeing and focal-plane position, so a fixed box cuts broad corner
       loci (2114045p CCD 35 keeps 39 of 63 bright locus stars at +-0.2 px, 63 at 3 sigma)
@@ -50,9 +51,18 @@ decisions:
       slightly on 0.69 arcsec CCDs. Measured widths make the box edges noisier than a fixed
       half-width (bootstrap 0.03-0.05 px, against 0.01 px), still below the locus width. Below
       20 objects the centre is the median and the width the normalised MAD; with none both
-      are -1, which selects nothing. Where galaxies capture the peak (2254826p CCD 35), no
-      box recovers the stars; the logged locus width flags it (0.32 px, against 0.06-0.26
-      px elsewhere). PSFEx's own selection is off; see psfex_candidate_vetting for what PSFEx
+      are -1, which selects nothing. The locus is the lowest distinct peak, not the highest,
+      because stars are the smallest sources: in sub-0.45 arcsec seeing on high-latitude CCDs
+      with 5-15 stars in the window, compact galaxies (0.6-0.9 arcsec) form the taller peak,
+      and the highest peak trained PSFEx on galaxies (2025-02-27 exposures 3141442-48: 82 of
+      280 CCDs, reserve-star rms(de) 0.04-0.16 against 0.006-0.012 on their star-trained
+      CCDs). The dip condition keeps noise bumps on the low side of a broad, sparse locus from
+      taking the box (30 stars of 0.25 px spread: mean centre -0.07 px off without it, 0.00
+      with it). Scored against the Gaia stellar locus (centre within 0.25 px) on the 2640 CCDs
+      of the 66 testbed exposures, the box lands on stars in 266 of the 280 CCDs of 3141442-48
+      (highest peak: 194; lowest peak with no dip condition: 269) and in 2358 of the other 2360
+      (highest peak: 2357), where it moves one box (3141441p CCD 0, galaxy-trained before). Where the window holds no stellar peak
+      the box still lands on galaxies (3141447p CCD 29). PSFEx's own selection is off; see psfex_candidate_vetting for what PSFEx
       may still apply. Values: MASK:star_selection.FLAGS = "== 0"; MASK:preselect.FLAGS =
       "== 0"; MASK:star_selection.IMAFLAGS_ISO = "== 0"; MASK:preselect.IMAFLAGS_ISO = "==
       0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22."]; MASK:star_selection.FWHM_IMAGE
@@ -60,7 +70,7 @@ decisions:
       - 3 * locus_width(FWHM_IMAGE{preselect})"]; MASK:preselect.MAG_AUTO = ["> 0", "< 21"];
       MASK:preselect.FWHM_WORLD = ["> 0.3 / 3600", "< 1.5 / 3600"]; PLOT:fwhm_field.SCATTER
       = "FWHM_WORLD{star_selection}*3600"; LOCUS_BANDWIDTH = 0.1; LOCUS_WIDTH_FLOOR = 0.02;
-      LOCUS_MIN_SIZE = 20; default.psfex#SAMPLE_AUTOSELECT = N;
+      LOCUS_MIN_SIZE = 20; LOCUS_PEAK_FRACTION = 0.2; LOCUS_DIP_FRACTION = 0.8; default.psfex#SAMPLE_AUTOSELECT = N;
       default_0p7.psfex#SAMPLE_AUTOSELECT = N.
     options:
       locus_scaled_box:

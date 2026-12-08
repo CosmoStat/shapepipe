@@ -23,15 +23,25 @@ LOCUS_WIDTH_FLOOR = 0.02
 # Below this many values the locus is the median and normalised MAD.
 # @sc [decision:star_selection_psf.star_selection_box]
 LOCUS_MIN_SIZE = 20
+# Smallest KDE peak height, as a fraction of the highest, that can be the locus.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_PEAK_FRACTION = 0.2
+# A lower peak is a population of its own only if the density between it and
+# the highest peak falls below this fraction of its height.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_DIP_FRACTION = 0.8
 FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 
 def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
-    """Locate the stellar locus as the main peak of a 1D distribution.
+    """Locate the stellar locus as the smallest-valued population of a 1D sample.
 
-    The centre is the peak of the Gaussian kernel density estimate, refined
-    by a parabola through the maximum and its neighbours on a grid of
-    spacing ``bandwidth / 10``. The width is the peak's full width at half
+    The centre is the lowest local maximum of the Gaussian kernel density
+    estimate that is at least ``LOCUS_PEAK_FRACTION`` of the highest and
+    separated from it by a dip below ``LOCUS_DIP_FRACTION`` of its own
+    height; with no such peak it is the highest. It is refined by a parabola
+    through the peak and its neighbours on a grid of spacing
+    ``bandwidth / 10``. The width is the peak's full width at half
     maximum, converted to a Gaussian standard deviation and with the kernel
     removed in quadrature, so it measures the locus and not the kernel.
     Each half-maximum walk stops early at a density minimum, so a
@@ -71,7 +81,22 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
             -0.5 * ((grid[:, None] - chunk[None, :]) / bandwidth) ** 2
         ).sum(axis=1)
 
+    # Stars are the smallest sources, so the locus is the lowest distinct
+    # population: on a star-poor CCD in sharp seeing, compact galaxies form a
+    # taller peak above it. A lower peak joined to the highest by a shallow
+    # dip is a bump on the same locus and does not count.
+    # The grid extends 3 bandwidths past the data, so every peak is interior.
     peak = int(np.argmax(density))
+    inner = density[1:-1]
+    peaks = np.flatnonzero(
+        (inner > density[:-2])
+        & (inner >= density[2:])
+        & (inner >= LOCUS_PEAK_FRACTION * density[peak])
+    ) + 1
+    for candidate in peaks[peaks < peak]:
+        if density[candidate:peak].min() < LOCUS_DIP_FRACTION * density[candidate]:
+            peak = int(candidate)
+            break
     centre = grid[peak]
     if 0 < peak < len(grid) - 1:
         left, top, right = density[peak - 1:peak + 2]
@@ -348,8 +373,9 @@ class StrInterpreter(object):
     def _mode(self, input):
         """Get Mode.
 
-        Compute the mode of a continuous distribution as the peak of its
-        Gaussian kernel density estimate; see :func:`stellar_locus`.
+        Compute the stellar-locus peak of a continuous distribution: the
+        lowest significant peak of its Gaussian kernel density estimate; see
+        :func:`stellar_locus`.
 
         @sc [decision:star_selection_psf.star_selection_box]
 

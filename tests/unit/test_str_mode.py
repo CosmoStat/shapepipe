@@ -125,6 +125,29 @@ def test_a_galaxy_bump_beside_a_broad_locus_does_not_merge_into_it():
     assert np.median(widths) < 0.25
 
 
+@pytest.mark.parametrize("seed", SEEDS)
+def test_a_taller_compact_galaxy_peak_does_not_take_the_locus(seed):
+    """Sharp seeing on a star-poor CCD (exposure 3141447p, 0.42 arcsec).
+
+    12 stars at 2.2 px sit below 40 compact galaxies peaked at 3.4 px, whose
+    density peak is the taller; the box must stay on the stars.
+    """
+    rng = np.random.default_rng(seed)
+    stars = rng.normal(2.2, 0.06, 12)
+    galaxies = rng.normal(3.4, 0.25, 40)
+    tail = 3.4 + rng.gamma(2.0, 1.0, 30)
+    values = np.concatenate([stars, galaxies, tail])
+    assert abs(mode(values[values < FWHM_MAX]) - 2.2) < 0.06
+
+
+def test_noise_bumps_on_a_broad_sparse_locus_do_not_bias_it():
+    """30 stars with a 0.25 px spread: KDE bumps on the locus's low side are
+    the same population, so the mean centre stays on the locus."""
+    rng = np.random.default_rng(1)
+    centres = [stellar_locus(rng.normal(4.0, 0.25, 30))[0] for _ in range(300)]
+    assert abs(np.mean(centres) - 4.0) < 0.02
+
+
 @pytest.mark.parametrize("seed", SEEDS[:5])
 def test_setools_box_is_three_locus_widths_about_the_mode(seed):
     """The committed config selects mode +- 3 * locus_width."""
