@@ -36,13 +36,13 @@ outputs:
     type: data
     format: hdf5
     description: >-
-      Every exposure's psfex_interp validation catalogue (held-out and training stars, star
+      Every exposure's psfex_interp validation catalogue (the 20% held-out stars only, star
       and PSF-model moments per CCD), stacked by star_cat_merge. Run 1's is run1-snap3/full_starcat_latest.hdf5
       (1.7 GB, 11,194,784 stars), released as v2.0.0 catalogs/stars/ and catalogs/psf/.
     inputs:
     - star_selection_psf.psf_model
     recipe:
-      command: python ../../workflow/scripts/merge_star_cats.py --out {output}
+      command: python ../../workflow/scripts/merge_star_cat.py --out {output}
 decisions:
   star_galaxy_classification:
     label: Star/galaxy separation deferred out of the pipeline

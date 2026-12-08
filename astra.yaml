@@ -186,20 +186,20 @@ outputs:
     - postage_stamp_size
     - photometric_zeropoint
     recipe:
-      command: python workflow/scripts/merge_final_cats.py --tiles {inputs.tile_list} --out
+      command: python workflow/scripts/merge_final_cat.py --tiles {inputs.tile_list} --out
         {output}
   star_catalogue:
     label: Merged PSF star catalogue
     type: data
     format: hdf5
     description: >-
-      Every exposure's psfex_interp validation catalogue (held-out and training stars, star
+      Every exposure's psfex_interp validation catalogue (the 20% held-out stars only, star
       and PSF-model moments per CCD), stacked across campaigns into run1-snap3/full_starcat_latest.hdf5
       (1.7 GB, 11,194,784 stars).
     inputs:
     - catalogue_assembly.star_catalogue
     recipe:
-      command: python workflow/scripts/merge_star_cats.py --out {output}
+      command: python workflow/scripts/merge_star_cat.py --out {output}
   coverage_maps:
     label: Survey coverage and defect maps
     type: data

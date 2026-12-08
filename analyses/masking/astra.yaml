@@ -39,7 +39,7 @@ outputs:
     - nexp_map_valid_psf_ccds
     - defect_map_from_flags
     recipe:
-      command: python ../../workflow/scripts/make_exposure_maps.py --out {output}
+      command: python ../../workflow/scripts/exp_maps.py --out {output}
 decisions:
   pointing_square:
     label: Filled main-array pointing coverage, excluding ears
