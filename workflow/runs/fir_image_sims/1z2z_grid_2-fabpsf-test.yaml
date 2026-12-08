@@ -1,0 +1,15 @@
+# One-tile test of rung grid_2-fabpsf, branch 1z2z (lineage/grid_2-fabpsf/test):
+# the rung's images and PSF dictionary, one tile, intermediates kept so the
+# fake_psf stamps can be compared with the dictionary.
+machine: fir
+input_type: image_sims
+run: 1z2z_grid_2-fabpsf
+tile_list: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-fabpsf/test/tiles.txt
+psf_dict: /scratch/cdaley/imsim/sims/psf_dict_grid_2-fabpsf.pickle
+outputs:
+  run_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-fabpsf/test/runs/$run
+  products_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-fabpsf/test/products/$run
+  index_db: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-fabpsf/test/products/$run/index/run_index.sqlite
+ngmix_chunks: 16
+clean: false
+clean_tiles: false
