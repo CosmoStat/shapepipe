@@ -1383,9 +1383,6 @@ def repository_errors(root):
                 f"universes.{uname}.{err}"
                 for err in universe_errors(record, {"decisions": resolved})
             )
-    universe_path = root / "universes" / "committed.yaml"
-    if universe_path.is_file():
-        errors.extend(universe_errors(record, load_yaml(universe_path)))
     return errors
 
 

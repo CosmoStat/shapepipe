@@ -51,8 +51,10 @@ decisions:
       to be the catalogue's release: on the DR5 image of a tile only ~95% of detections pair.
       Unpaired detections still stop the run beyond both 2% and 20 objects, preserving the
       check for other pixels. External-only losses never reject a tile: warn and record; no
-      cut is applied in the pipeline, and whether the catalogue consumer cuts on external_paired_fraction
-      (or catalogue_match in tile_make_cat.json) remains undecided (CosmoStat/sp_validation#444).
+      cut is applied in the pipeline. The catalogue consumer keeps external_paired_fraction
+      diagnostic-only, with no additional tile cut: the mask_v2.0 selection (N_EPOCH >= 2)
+      retains no galaxies on the sampled tiles below 98% pairing (CosmoStat/sp_validation#446;
+      docs/catalogue-match-selection.md in sp_validation).
       Hard rejection and an additive unpaired allowance both reject sparse edge tiles whose
       losses are external-only (058.220: 71 external-only of 845 against an allowance of 66.9);
       zero-weight or spatial exemptions would hide the losses the published counts expose.
@@ -231,8 +233,8 @@ decisions:
       The reported apertures and flux-fraction measurements must match the simulated catalogue
       they are compared with. Values: default_tile.sex#PHOT_AUTOPARAMS = 2.5,3.5; default_exp.sex#PHOT_AUTOPARAMS
       = 2.5,3.5; default_tile.sex#PHOT_APERTURES = 5; default_exp.sex#PHOT_APERTURES = 5;
-      default_tile.sex#PHOT_FLUXFRAC = 0.5; default_exp.sex#PHOT_FLUXFRAC = 0.5; PHOTFLUX_KEY
-      = FLUX_AUTO.
+      default_tile.sex#PHOT_FLUXFRAC = 0.5; default_exp.sex#PHOT_FLUXFRAC = 0.5;
+      default.psfex#PHOTFLUX_KEY = FLUX_AUTO; default_0p7.psfex#PHOTFLUX_KEY = FLUX_AUTO.
     options:
       kron_25_35:
         label: Kron 2.5/3.5, aperture 5 px, FLUXFRAC 0.5
