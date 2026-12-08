@@ -699,6 +699,9 @@ class Postage_stamp():
         )
         # The exposure-CCD name of each kept epoch, for the log.
         self.epoch_names = []
+        # Each kept epoch's CCD pixel position of the object (1-based FITS
+        # convention), for the single-epoch refit catalogue.
+        self.xy = []
         # ``(epoch name, exception)`` for each kept epoch whose observation
         # raised while being built; :func:`do_ngmix_metacal` drops the epoch
         # and records it here (failed-epoch-dropped).
@@ -1385,6 +1388,9 @@ class Ngmix(object):
         )
 
         final_res = []
+        # Directory for the per-epoch refit catalogue; unset, no refits.
+        single_epoch_dir = os.environ.get("SP_SINGLE_EPOCH_DIR")
+        single_epoch_rows = []
 
         count = 0
         n_empty_cat = 0
@@ -1533,6 +1539,16 @@ class Ngmix(object):
                 res[f"T_err_psf_{family}"] = psf["T_psf_err"]
             final_res.append(res)
             n_fitted += 1
+            if single_epoch_dir:
+                single_epoch_rows.extend(single_epoch_fits(
+                    stamp, obj_id, flux_guess,
+                    centroid_source=self._centroid_source,
+                    blend_handling=self._blend_handling,
+                    dilate_neighbour=self._dilate_neighbour,
+                    metacal_psf=self._metacal_psf,
+                    defect_weighting=self._defect_weighting,
+                    defect_fill=self._defect_fill,
+                ))
             count_batch += 1
 
             if self._save_batch > 0 and count_batch == self._save_batch:
@@ -1582,6 +1598,13 @@ class Ngmix(object):
 
         # Log mean ellipticity statistics
         self.log_mean_ellipticity()
+
+        if single_epoch_dir:
+            write_single_epoch(
+                f"{single_epoch_dir}/ngmix_1ep{self._file_number_string}"
+                + f"_{self._id_obj_min}.fits",
+                single_epoch_rows,
+            )
 
 def prepare_postage_stamps(
     vignet,
@@ -1772,6 +1795,9 @@ def prepare_postage_stamps(
         if tile_seg is not None:
             stamp.segs.append(tile_seg)
         stamp.jacobs.append(jacob)
+        stamp.xy.append(np.ravel(epoch_wcs.all_world2pix(
+            tile_cat.ra[i_tile], tile_cat.dec[i_tile], 1
+        )))
         # Coadd-centroid offset the stamp extractor used, propagated on the
         # galaxy vignette. Consumed only by the "wcs" centroid source (see
         # make_ngmix_observation), which raises if it is missing; the "hsm"
@@ -2876,6 +2902,92 @@ def make_runners(prior, flux_guess, rng):
         ngmix.runners.Runner(fitter=fitter, guesser=guesser, ntry=5),
         ngmix.runners.PSFRunner(fitter=psf_fitter, guesser=psf_guesser, ntry=2),
     )
+
+
+MCAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
+
+
+def single_epoch_fits(stamp, obj_id, flux_guess, **kwargs):
+    """Refit each of an object's epochs alone with the same metacal fit.
+
+    Every epoch is passed to :func:`do_ngmix_metacal` as a one-epoch
+    stamp, with its own RNG seeded from the object's position seed and the
+    epoch's index, so the refits are reproducible and independent of the
+    multi-epoch fit's noise realisation.
+
+    Returns
+    -------
+    list of dict
+        One row per epoch: identifiers, CCD position, per-type shapes,
+        covariance, size, S/N, flux and flags, and the epoch's PSF fits.
+        A failed refit keeps its row with ``flags_noshear = -1``.
+    """
+    seed0 = position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd)
+    rows = []
+    for n_e in range(len(stamp.gals)):
+        exp_name, ccd_n = re.split("-", stamp.epoch_names[n_e])
+        one = Postage_stamp(bkg_sub=stamp.bkg_sub)
+        for key in (
+            "gals", "psfs", "weights", "flags", "neighbours", "bkg_rms",
+            "segs", "jacobs", "offsets", "ra", "dec", "epoch_names",
+        ):
+            values = getattr(stamp, key)
+            if n_e < len(values):
+                getattr(one, key).append(values[n_e])
+        one.ccd = int(ccd_n)
+        rng = np.random.RandomState((seed0 + 7919 * (n_e + 1)) % 2 ** 32)
+        prior = get_prior(stamp_pixel_scale(one.jacobs), rng)
+        row = {
+            "id": obj_id, "exp": int(exp_name), "ccd": int(ccd_n),
+            "i_epoch": n_e, "n_epoch": len(stamp.gals),
+            "x": stamp.xy[n_e][0], "y": stamp.xy[n_e][1],
+        }
+        try:
+            res, psf_res, psf_orig_res = do_ngmix_metacal(
+                one, prior, flux_guess, rng, object_number=obj_id, **kwargs
+            )
+        except Exception:
+            res, psf_res, psf_orig_res = {}, None, None
+        for name in MCAL_TYPES:
+            fit = res.get(name, {})
+            g = np.asarray(fit.get("g", (np.nan, np.nan)))
+            g_cov = np.asarray(fit.get("g_cov", np.full((2, 2), np.nan)))
+            row[f"g1_{name}"] = g[0]
+            row[f"g2_{name}"] = g[1]
+            row[f"g1g1_cov_{name}"] = g_cov[0, 0]
+            row[f"g2g2_cov_{name}"] = g_cov[1, 1]
+            row[f"g1g2_cov_{name}"] = g_cov[0, 1]
+            row[f"T_{name}"] = fit.get("T", np.nan)
+            row[f"s2n_{name}"] = fit.get("s2n", fit.get("s2n_r", np.nan))
+            row[f"flux_{name}"] = fit.get("flux", np.nan)
+            row[f"flags_{name}"] = get_type_flags(fit) if fit else -1
+        for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
+            psf = psf or {
+                "g_psf": (np.nan, np.nan), "T_psf": np.nan,
+            }
+            row[f"g1_psf_{family}"] = psf["g_psf"][0]
+            row[f"g2_psf_{family}"] = psf["g_psf"][1]
+            row[f"T_psf_{family}"] = psf["T_psf"]
+        rows.append(row)
+    return rows
+
+
+def write_single_epoch(path, rows):
+    """Write the single-epoch refit rows as one FITS table."""
+    if not rows:
+        return
+    cols = [
+        fits.Column(
+            name=key,
+            format="K" if np.issubdtype(np.asarray(rows[0][key]).dtype,
+                                        np.integer) else "D",
+            array=np.array([row[key] for row in rows]),
+        )
+        for key in rows[0]
+    ]
+    tmp = path + ".tmp"
+    fits.BinTableHDU.from_columns(cols).writeto(tmp, overwrite=True)
+    os.replace(tmp, path)
 
 
 def do_ngmix_metacal(
