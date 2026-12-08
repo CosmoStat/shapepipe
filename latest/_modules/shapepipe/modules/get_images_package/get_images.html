@@ -553,10 +553,9 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">glob</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 <span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
-<span class="kn">import</span><span class="w"> </span><span class="nn">sys</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">subprocess</span>
 
 <span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.modules.module_decorator</span><span class="w"> </span><span class="kn">import</span> <span class="n">module_runner</span>
-<span class="kn">from</span><span class="w"> </span><span class="nn">cs_util.canfar</span><span class="w"> </span><span class="kn">import</span> <span class="n">vosHandler</span>
 
 
 <span class="c1"># pragma: no cover</span>
@@ -884,36 +883,33 @@
 
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_retrieve_method</span> <span class="o">==</span> <span class="s2">"vos"</span><span class="p">:</span>
-            <span class="n">sys</span><span class="o">.</span><span class="n">argv</span> <span class="o">=</span> <span class="p">[]</span>
-            <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="s2">"vcp"</span><span class="p">)</span>
+            <span class="c1"># vcp runs in its own process: in-process it exits through</span>
+            <span class="c1"># sys.exit on failure and attaches a stderr handler to the root</span>
+            <span class="c1"># logger, which echoes the worker log to the terminal.</span>
+            <span class="n">command</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"vcp"</span><span class="p">]</span>
             <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_retrieve_options</span><span class="p">:</span>
-                <span class="k">for</span> <span class="n">opt</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_retrieve_options</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">" "</span><span class="p">):</span>
-                    <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">opt</span><span class="p">)</span>
-            <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">in_path</span><span class="p">)</span>
-            <span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">out_path_orig</span><span class="p">)</span>
-
-            <span class="n">log_cmd</span> <span class="o">=</span> <span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">sys</span><span class="o">.</span><span class="n">argv</span><span class="p">)</span>
-            <span class="n">vcp</span> <span class="o">=</span> <span class="n">vosHandler</span><span class="p">(</span><span class="s2">"vcp"</span><span class="p">)</span>
-            <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="n">log_cmd</span><span class="p">)</span>
+                <span class="n">command</span> <span class="o">+=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_retrieve_options</span><span class="o">.</span><span class="n">split</span><span class="p">()</span>
+            <span class="n">command</span> <span class="o">+=</span> <span class="p">[</span><span class="n">in_path</span><span class="p">,</span> <span class="n">out_path_orig</span><span class="p">]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="s2">" "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">command</span><span class="p">))</span>
 
             <span class="c1"># Download file from VOSpace</span>
-            <span class="n">attempt</span> <span class="o">=</span> <span class="mi">0</span>
-            <span class="k">while</span> <span class="n">attempt</span> <span class="o">&lt;</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span><span class="p">:</span>
-                <span class="k">try</span><span class="p">:</span>
-                    <span class="n">vcp</span><span class="p">()</span>
+            <span class="k">for</span> <span class="n">attempt</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span> <span class="o">+</span> <span class="mi">1</span><span class="p">):</span>
+                <span class="n">result</span> <span class="o">=</span> <span class="n">subprocess</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">command</span><span class="p">,</span> <span class="n">capture_output</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">text</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+                <span class="k">if</span> <span class="n">result</span><span class="o">.</span><span class="n">returncode</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
                     <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-                        <span class="s2">"Success of command vcp after "</span>
-                        <span class="o">+</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">attempt</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span><span class="si">}</span><span class="s2"> attempts"</span>
+                        <span class="sa">f</span><span class="s2">"vcp succeeded on attempt </span><span class="si">{</span><span class="n">attempt</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span><span class="si">}</span><span class="s2">"</span>
                     <span class="p">)</span>
                     <span class="k">break</span>
-                <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
-                    <span class="n">attempt</span> <span class="o">+=</span> <span class="mi">1</span>
-                    <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
-                        <span class="s2">"Error with command vcp, attempt "</span>
-                        <span class="o">+</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">attempt</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span><span class="si">}</span><span class="s2">"</span>
-                    <span class="p">)</span>
-
-            <span class="n">sys</span><span class="o">.</span><span class="n">argv</span> <span class="o">=</span> <span class="kc">None</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"vcp failed on attempt </span><span class="si">{</span><span class="n">attempt</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span><span class="si">}</span><span class="s2"> "</span>
+                    <span class="o">+</span> <span class="sa">f</span><span class="s2">"(exit code </span><span class="si">{</span><span class="n">result</span><span class="o">.</span><span class="n">returncode</span><span class="si">}</span><span class="s2">): "</span>
+                    <span class="o">+</span> <span class="n">result</span><span class="o">.</span><span class="n">stderr</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                <span class="p">)</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">RuntimeError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"vcp failed </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_n_try</span><span class="si">}</span><span class="s2"> times for </span><span class="si">{</span><span class="n">in_path</span><span class="si">}</span><span class="s2">: "</span>
+                    <span class="o">+</span> <span class="n">result</span><span class="o">.</span><span class="n">stderr</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+                <span class="p">)</span>
 
             <span class="c1"># Create symbolic link to downloaded file with</span>
             <span class="c1"># link name in ShapePipe numbering format</span>

@@ -629,7 +629,7 @@ sum as PSFEx’s <code class="docutils literal notranslate"><span class="pre">vi
 <span class="sig-name descname"><span class="pre">native_psf_stamps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">psfs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sampling</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#native_psf_stamps"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps" title="Link to this definition">#</a></dt>
 <dd><p>Native-Pixel PSF Stamps.</p>
 <p>Render PSFEx model stamps on the native pixel grid.</p>
-<p>&#64;sc [decision:star_selection_psf.psf_stamp_rendering]
+<p>&#64;sc [decision:star_selection_psf.psf_rendering]
 A PSFEx model (<code class="docutils literal notranslate"><span class="pre">PSF_MASK</span></code> combined over its basis) is a grid of the
 effective (pixel-convolved) PSF, <code class="docutils literal notranslate"><span class="pre">sampling</span></code> native pixels apart,
 centred on grid index <code class="docutils literal notranslate"><span class="pre">n</span> <span class="pre">//</span> <span class="pre">2</span></code>, with values in native-pixel units: the
@@ -877,6 +877,7 @@ compared with or fitted against, rather than centred; see
 <p>Use PSFEx generated model to perform spatial PSF interpolation, and
 return the PSFs as native-pixel stamps whatever the model’s sampling
 (<code class="docutils literal notranslate"><span class="pre">PSF_SAMP</span></code>); see <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps" title="shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="xref py py-func docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a>.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_rendering]</p>
 <p>&#64;sc [decision:star_selection_psf.psf_acceptance_thresholds,label:gate] psf-gate-path-specific-output
 Validation logs a rejected gate and skips writing validation output;
 the multi-epoch science path logs the same sentinel and skips that CCD

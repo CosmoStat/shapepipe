@@ -608,7 +608,7 @@
 
 <span class="sd">    Render PSFEx model stamps on the native pixel grid.</span>
 
-<span class="sd">    @sc [decision:star_selection_psf.psf_stamp_rendering]</span>
+<span class="sd">    @sc [decision:star_selection_psf.psf_rendering]</span>
 <span class="sd">    A PSFEx model (``PSF_MASK`` combined over its basis) is a grid of the</span>
 <span class="sd">    effective (pixel-convolved) PSF, ``sampling`` native pixels apart,</span>
 <span class="sd">    centred on grid index ``n // 2``, with values in native-pixel units: the</span>
@@ -1113,6 +1113,8 @@
 <span class="sd">        Use PSFEx generated model to perform spatial PSF interpolation, and</span>
 <span class="sd">        return the PSFs as native-pixel stamps whatever the model's sampling</span>
 <span class="sd">        (``PSF_SAMP``); see :func:`native_psf_stamps`.</span>
+
+<span class="sd">        @sc [decision:star_selection_psf.psf_rendering]</span>
 
 <span class="sd">        @sc [decision:star_selection_psf.psf_acceptance_thresholds,label:gate] psf-gate-path-specific-output</span>
 <span class="sd">        Validation logs a rejected gate and skips writing validation output;</span>
