@@ -1644,7 +1644,8 @@ def prepare_postage_stamps(
         The surviving epochs' stamps.
     """
     # define per-object lists of individual exposures to go into ngmix
-    stamp = Postage_stamp(bkg_sub=bkg_sub)
+    # Fabian's simulated camera has no upside-down CCDs: MegaCam flip off, as in October.
+    stamp = Postage_stamp(bkg_sub=bkg_sub, megacam_flip=False)
     # Read each store's per-object dict ONCE: every sqlitedict access
     # unpickles the object's whole all-epoch dict, so keeping these out of
     # the epoch loop below saves O(n_epoch) full unpickles per store.
