@@ -1,7 +1,8 @@
 # Shear branch 1m2z of fabgen_1: Fabian Hervas-Peters' generator (MultiBand_ImSim
 # galaxy_pos-unions ab1220f0) on reconstructed October inputs, 100 tiles of run 2's
 # sky (lineage/fabgen/README.md). ShapePipe at the v2 commit with the MegaCam flip off.
-# Launch with lineage/fabgen/jobs/fabgen.sbatch sp, which states the node-local run_dir.
+# Launch with lineage/fabgen/jobs/fabgen.sbatch sp, which states the outputs: the node-local
+# run_dir and the products under lineage/fabgen/products.
 machine: fir
 input_type: image_sims
 run: 1m2z_fabgen_1
@@ -11,9 +12,6 @@ inputs:
   tiles: $sim/images/SP_tiles
   exposures: $sim/images/SP_exp
 psf_dict: /scratch/cdaley/imsim/sims/psf_dict_fabgen_1.pickle
-outputs:
-  products_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/fabgen/products/v2/$run
-  index_db: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/fabgen/products/v2/$run/index/run_index.sqlite
 ngmix_chunks: 16
 clean: true
 clean_tiles: true
