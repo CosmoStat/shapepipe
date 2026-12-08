@@ -60,7 +60,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="07 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="08 Dec, 2026"/>
   
     
     <script src="_static/searchtools.js"></script>
@@ -575,6 +575,7 @@
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._set_execution_options"><code class="docutils literal notranslate"><span class="pre">SetUpParser._set_execution_options()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._set_file_options"><code class="docutils literal notranslate"><span class="pre">SetUpParser._set_file_options()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._set_worker_options"><code class="docutils literal notranslate"><span class="pre">SetUpParser._set_worker_options()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._check_module_sections"><code class="docutils literal notranslate"><span class="pre">SetUpParser._check_module_sections()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser.get_parser"><code class="docutils literal notranslate"><span class="pre">SetUpParser.get_parser()</span></code></a></li>
 </ul>
 </li>
@@ -778,6 +779,23 @@ pipeline related parameters.</p>
 </dd></dl>
 
 <dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.pipeline.config.SetUpParser._check_module_sections">
+<span class="sig-name descname"><span class="pre">_check_module_sections</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/pipeline/config.html#SetUpParser._check_module_sections"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.pipeline.config.SetUpParser._check_module_sections" title="Link to this definition">#</a></dt>
+<dd><p>Check Module Sections.</p>
+<p>Check that every section other than the pipeline sections configures
+a module run. A module listed once in <code class="docutils literal notranslate"><span class="pre">MODULE</span></code> reads
+<code class="docutils literal notranslate"><span class="pre">[&lt;MODULE&gt;]</span></code>; a module listed n times reads <code class="docutils literal notranslate"><span class="pre">[&lt;MODULE&gt;_RUN_1]</span></code> to
+<code class="docutils literal notranslate"><span class="pre">[&lt;MODULE&gt;_RUN_&lt;n&gt;]</span></code>. Sections of shipped runners absent from
+<code class="docutils literal notranslate"><span class="pre">MODULE</span></code> are allowed, so a config can hold settings for runners it
+switches in and out.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#ValueError" title="(in Python v3.15)"><strong>ValueError</strong></a> – For a section that no module run reads</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
 <dt class="sig sig-object py" id="shapepipe.pipeline.config.SetUpParser.get_parser">
 <span class="sig-name descname"><span class="pre">get_parser</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/pipeline/config.html#SetUpParser.get_parser"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.pipeline.config.SetUpParser.get_parser" title="Link to this definition">#</a></dt>
 <dd><p>Get Parser.</p>
@@ -875,6 +893,7 @@ pipeline related parameters.</p>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._set_execution_options"><code class="docutils literal notranslate"><span class="pre">SetUpParser._set_execution_options()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._set_file_options"><code class="docutils literal notranslate"><span class="pre">SetUpParser._set_file_options()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._set_worker_options"><code class="docutils literal notranslate"><span class="pre">SetUpParser._set_worker_options()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser._check_module_sections"><code class="docutils literal notranslate"><span class="pre">SetUpParser._check_module_sections()</span></code></a></li>
 <li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.pipeline.config.SetUpParser.get_parser"><code class="docutils literal notranslate"><span class="pre">SetUpParser.get_parser()</span></code></a></li>
 </ul>
 </li>
@@ -912,7 +931,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 07 Dec, 2026.
+  Last updated on 08 Dec, 2026.
   <br/>
 </p>
   </div>

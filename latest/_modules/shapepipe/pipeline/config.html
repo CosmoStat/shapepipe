@@ -57,7 +57,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="07 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="08 Dec, 2026"/>
   
     
     <script src="../../../_static/searchtools.js"></script>
@@ -554,6 +554,15 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">configparser</span><span class="w"> </span><span class="kn">import</span> <span class="n">ConfigParser</span><span class="p">,</span> <span class="n">NoOptionError</span><span class="p">,</span> <span class="n">NoSectionError</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.modules</span><span class="w"> </span><span class="kn">import</span> <span class="n">__module_list__</span>
+
+<span class="c1"># Sections read by the pipeline itself; every other section configures a</span>
+<span class="c1"># module run.</span>
+<span class="n">PIPELINE_SECTIONS</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"EXECUTION"</span><span class="p">,</span> <span class="s2">"FILE"</span><span class="p">,</span> <span class="s2">"JOB"</span><span class="p">,</span> <span class="s2">"WORKER"</span><span class="p">}</span>
+
+<span class="c1"># Section name of every module runner ShapePipe ships, e.g. "SEXTRACTOR_RUNNER".</span>
+<span class="n">RUNNER_SECTIONS</span> <span class="o">=</span> <span class="p">{</span><span class="n">name</span><span class="o">.</span><span class="n">removesuffix</span><span class="p">(</span><span class="s2">".py"</span><span class="p">)</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">__module_list__</span><span class="p">}</span>
+
 
 <span class="c1"># ``$VAR``, ``${VAR}`` or ``${VAR:-default}``.</span>
 <span class="n">_VAR_RE</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">"\$(?:\{(\w+)(?::-([^}]*))?\}|(\w+))"</span><span class="p">)</span>
@@ -856,6 +865,59 @@
             <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">set</span><span class="p">(</span><span class="s2">"WORKER"</span><span class="p">,</span> <span class="s2">"PROCESS_PRINT_LIMIT"</span><span class="p">,</span> <span class="s2">"200"</span><span class="p">)</span></div>
 
 
+<div class="viewcode-block" id="SetUpParser._check_module_sections">
+<a class="viewcode-back" href="../../../shapepipe.pipeline.config.html#shapepipe.pipeline.config.SetUpParser._check_module_sections">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_check_module_sections</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Check Module Sections.</span>
+
+<span class="sd">        Check that every section other than the pipeline sections configures</span>
+<span class="sd">        a module run. A module listed once in ``MODULE`` reads</span>
+<span class="sd">        ``[&lt;MODULE&gt;]``; a module listed n times reads ``[&lt;MODULE&gt;_RUN_1]`` to</span>
+<span class="sd">        ``[&lt;MODULE&gt;_RUN_&lt;n&gt;]``. Sections of shipped runners absent from</span>
+<span class="sd">        ``MODULE`` are allowed, so a config can hold settings for runners it</span>
+<span class="sd">        switches in and out.</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            For a section that no module run reads</span>
+
+<span class="sd">        """</span>
+        <span class="n">modules</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="n">module</span><span class="o">.</span><span class="n">upper</span><span class="p">()</span>
+            <span class="k">for</span> <span class="n">module</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">getlist</span><span class="p">(</span><span class="s2">"EXECUTION"</span><span class="p">,</span> <span class="s2">"MODULE"</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">module</span>
+        <span class="p">]</span>
+        <span class="n">module_sections</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="n">module</span><span class="p">:</span> <span class="p">(</span>
+                <span class="p">[</span><span class="n">module</span><span class="p">]</span>
+                <span class="k">if</span> <span class="n">modules</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="n">module</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span>
+                <span class="k">else</span> <span class="p">[</span>
+                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">module</span><span class="si">}</span><span class="s2">_RUN_</span><span class="si">{</span><span class="n">call</span><span class="si">}</span><span class="s2">"</span>
+                    <span class="k">for</span> <span class="n">call</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">1</span><span class="p">,</span> <span class="n">modules</span><span class="o">.</span><span class="n">count</span><span class="p">(</span><span class="n">module</span><span class="p">)</span> <span class="o">+</span> <span class="mi">1</span><span class="p">)</span>
+                <span class="p">]</span>
+            <span class="p">)</span>
+            <span class="k">for</span> <span class="n">module</span> <span class="ow">in</span> <span class="n">modules</span>
+        <span class="p">}</span>
+        <span class="n">run_sections</span> <span class="o">=</span> <span class="nb">set</span><span class="p">()</span><span class="o">.</span><span class="n">union</span><span class="p">(</span><span class="o">*</span><span class="n">module_sections</span><span class="o">.</span><span class="n">values</span><span class="p">())</span>
+
+        <span class="k">for</span> <span class="n">section</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">sections</span><span class="p">():</span>
+            <span class="k">if</span> <span class="n">section</span> <span class="ow">in</span> <span class="n">PIPELINE_SECTIONS</span> <span class="ow">or</span> <span class="n">section</span> <span class="ow">in</span> <span class="n">run_sections</span><span class="p">:</span>
+                <span class="k">continue</span>
+            <span class="n">runner</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">sub</span><span class="p">(</span><span class="sa">r</span><span class="s2">"_RUN_\d+$"</span><span class="p">,</span> <span class="s2">""</span><span class="p">,</span> <span class="n">section</span><span class="p">)</span>
+            <span class="k">if</span> <span class="n">runner</span> <span class="ow">in</span> <span class="n">module_sections</span><span class="p">:</span>
+                <span class="n">expected</span> <span class="o">=</span> <span class="s2">", "</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"[</span><span class="si">{</span><span class="n">s</span><span class="si">}</span><span class="s2">]"</span> <span class="k">for</span> <span class="n">s</span> <span class="ow">in</span> <span class="n">module_sections</span><span class="p">[</span><span class="n">runner</span><span class="p">])</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Config section [</span><span class="si">{</span><span class="n">section</span><span class="si">}</span><span class="s2">] is read by no run of "</span>
+                    <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">runner</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span><span class="si">}</span><span class="s2"> in MODULE; expected </span><span class="si">{</span><span class="n">expected</span><span class="si">}</span><span class="s2">."</span>
+                <span class="p">)</span>
+            <span class="k">if</span> <span class="n">runner</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">RUNNER_SECTIONS</span><span class="p">:</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Unknown config section [</span><span class="si">{</span><span class="n">section</span><span class="si">}</span><span class="s2">]: neither a pipeline "</span>
+                    <span class="sa">f</span><span class="s2">"section </span><span class="si">{</span><span class="nb">sorted</span><span class="p">(</span><span class="n">PIPELINE_SECTIONS</span><span class="p">)</span><span class="si">}</span><span class="s2"> nor a module runner."</span>
+                <span class="p">)</span></div>
+
+
 <div class="viewcode-block" id="SetUpParser.get_parser">
 <a class="viewcode-back" href="../../../shapepipe.pipeline.config.html#shapepipe.pipeline.config.SetUpParser.get_parser">[docs]</a>
     <span class="k">def</span><span class="w"> </span><span class="nf">get_parser</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
@@ -872,6 +934,7 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">read</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">file_name</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_set_defaults</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_set_execution_options</span><span class="p">()</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_check_module_sections</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_set_file_options</span><span class="p">()</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_set_worker_options</span><span class="p">()</span>
 
@@ -950,7 +1013,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 07 Dec, 2026.
+  Last updated on 08 Dec, 2026.
   <br/>
 </p>
   </div>
