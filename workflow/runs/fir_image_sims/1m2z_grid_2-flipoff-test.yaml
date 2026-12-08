@@ -1,0 +1,19 @@
+# One-tile test (253.246) of shear branch 1m2z of rung grid_2-flipoff: run 2's exposures and
+# tiles as drawn, with ngmix's MegaCam overlay flip off, so the coadd VIGNET/SEG overlay is rotated 180 degrees against the epoch stamp on the real camera's upside-down CCDs 0-17, 36, 37.
+# Settings otherwise as 1m2z_grid_2.yaml; runs and products under the lineage campaign.
+machine: fir
+input_type: image_sims
+run: 1m2z_grid_2-flipoff
+tile_list: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-flipoff/test/tiles.txt
+inputs:
+  tiles: /scratch/cdaley/imsim/sims/1m2z_grid_2/images/SP_tiles
+  exposures: /scratch/cdaley/imsim/sims/1m2z_grid_2/images/SP_exp
+psf_dict: /scratch/cdaley/imsim/sims/psf_dict_grid_2.pickle
+megacam_flip: false
+outputs:
+  run_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-flipoff/test/runs/$run
+  products_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-flipoff/test/products/$run
+  index_db: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-flipoff/test/products/$run/index/run_index.sqlite
+ngmix_chunks: 16
+clean: true
+clean_tiles: true

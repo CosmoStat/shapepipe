@@ -1,0 +1,19 @@
+# Shear branch 1z2z of rung grid_2-ccdbounds (100 tiles): run 2's exposures and
+# tiles as drawn, with the data's epoch-membership CCD bounds on the simulations' trimmed 2048x4612 CCDs.
+# Settings otherwise as 1z2z_grid_2.yaml; runs and products under the lineage campaign.
+machine: fir
+input_type: image_sims
+run: 1z2z_grid_2-ccdbounds
+tile_list: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-ccdbounds/sims/1z2z_grid_2-ccdbounds/tiles.txt
+inputs:
+  tiles: /scratch/cdaley/imsim/sims/1z2z_grid_2/images/SP_tiles
+  exposures: /scratch/cdaley/imsim/sims/1z2z_grid_2/images/SP_exp
+psf_dict: /scratch/cdaley/imsim/sims/psf_dict_grid_2.pickle
+ccd_size: 33,2080,1,4612
+outputs:
+  run_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-ccdbounds/runs/$run
+  products_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-ccdbounds/products/$run
+  index_db: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-ccdbounds/products/$run/index/run_index.sqlite
+ngmix_chunks: 16
+clean: true
+clean_tiles: true
