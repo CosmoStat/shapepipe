@@ -1,5 +1,7 @@
 # Shear branch 1p2z of rung grid_2-ccdbounds (100 tiles): run 2's exposures and
-# tiles as drawn, with the data's epoch-membership CCD bounds on the simulations' trimmed 2048x4612 CCDs.
+# tiles as drawn, with the data's lower epoch-membership CCD bounds (x > 33, y > 1) on the
+# simulations' trimmed 2048x4612 CCDs; the upper bounds stay the simulations' (the data's
+# x < 2080, y < 4612 put stamp centres off these CCDs, which the stamp extractor rejects).
 # Settings otherwise as 1p2z_grid_2.yaml; runs and products under the lineage campaign.
 machine: fir
 input_type: image_sims
@@ -9,7 +11,7 @@ inputs:
   tiles: /scratch/cdaley/imsim/sims/1p2z_grid_2/images/SP_tiles
   exposures: /scratch/cdaley/imsim/sims/1p2z_grid_2/images/SP_exp
 psf_dict: /scratch/cdaley/imsim/sims/psf_dict_grid_2.pickle
-ccd_size: 33,2080,1,4612
+ccd_size: 33,2047,1,4611
 outputs:
   run_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-ccdbounds/runs/$run
   products_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-ccdbounds/products/$run
