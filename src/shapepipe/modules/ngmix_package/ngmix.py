@@ -7,6 +7,7 @@ This module contains a class for ngmix shape measurement.
 """
 
 import os
+import pickle
 import re
 from collections import Counter
 from typing import NamedTuple
@@ -1391,6 +1392,28 @@ class Ngmix(object):
         # Directory for the per-epoch refit catalogue; unset, no refits.
         single_epoch_dir = os.environ.get("SP_SINGLE_EPOCH_DIR")
         single_epoch_rows = []
+        # Directory for pickled postage stamps of fitted objects, so the fit
+        # can be rerun offline (epoch ablations, perturbations); unset, none.
+        # SP_STAMP_DUMP_SELECT (an .npz of tile = int(xxx * 1000 + yyy) and
+        # number) restricts the dump to those objects.
+        stamp_dump_dir = os.environ.get("SP_STAMP_DUMP_DIR")
+        dump_numbers = None
+        if stamp_dump_dir and os.environ.get("SP_STAMP_DUMP_SELECT"):
+            select = np.load(os.environ["SP_STAMP_DUMP_SELECT"])
+            tile_a, tile_b = re.split(
+                r"[.-]", self._file_number_string
+            )[-2:]
+            dump_numbers = set(select["number"][
+                select["tile"] == int(tile_a) * 1000 + int(tile_b)
+            ].tolist())
+        stamp_dump = (
+            open(
+                f"{stamp_dump_dir}/stamps{self._file_number_string}"
+                + f"_{self._id_obj_min}.pkl",
+                "wb",
+            )
+            if stamp_dump_dir else None
+        )
 
         count = 0
         n_empty_cat = 0
@@ -1539,6 +1562,26 @@ class Ngmix(object):
                 res[f"T_err_psf_{family}"] = psf["T_psf_err"]
             final_res.append(res)
             n_fitted += 1
+            if stamp_dump and (
+                dump_numbers is None or int(obj_id) in dump_numbers
+            ):
+                pickle.dump({
+                    "obj_id": obj_id,
+                    "seed": position_seed(
+                        stamp.ra[0], stamp.dec[0], stamp.ccd
+                    ),
+                    "flux_guess": flux_guess,
+                    "stamp": stamp,
+                    "kwargs": dict(
+                        centroid_source=self._centroid_source,
+                        blend_handling=self._blend_handling,
+                        object_number=obj_id,
+                        dilate_neighbour=self._dilate_neighbour,
+                        metacal_psf=self._metacal_psf,
+                        defect_weighting=self._defect_weighting,
+                        defect_fill=self._defect_fill,
+                    ),
+                }, stamp_dump, protocol=pickle.HIGHEST_PROTOCOL)
             if single_epoch_dir:
                 single_epoch_rows.extend(single_epoch_fits(
                     stamp, obj_id, flux_guess,
@@ -1599,6 +1642,8 @@ class Ngmix(object):
         # Log mean ellipticity statistics
         self.log_mean_ellipticity()
 
+        if stamp_dump:
+            stamp_dump.close()
         if single_epoch_dir:
             write_single_epoch(
                 f"{single_epoch_dir}/ngmix_1ep{self._file_number_string}"
