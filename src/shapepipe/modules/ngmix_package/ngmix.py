@@ -893,6 +893,7 @@ class Ngmix(object):
         metacal_psf="fitgauss",
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
+        megacam_flip=True,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -967,6 +968,7 @@ class Ngmix(object):
         self._metacal_psf = metacal_psf
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
+        self._megacam_flip = megacam_flip
 
         self._w_log = w_log
 
@@ -1434,6 +1436,7 @@ class Ngmix(object):
                 gal_obj,
                 blend_handling=self._blend_handling,
                 defect_fill=self._defect_fill,
+                megacam_flip=self._megacam_flip,
             )
             epoch_cuts.update(stamp.epoch_cuts)
 
@@ -1593,6 +1596,7 @@ def prepare_postage_stamps(
     gal_obj=None,
     blend_handling="noisefill",
     defect_fill=DEFECT_FILL,
+    megacam_flip=True,
 ):
     """Gather one object's epoch stamps, dropping epochs its defects spoil.
 
@@ -1637,6 +1641,10 @@ def prepare_postage_stamps(
         One of ``DEFECT_FILLS``, which with ``blend_handling`` decides the
         interpolated defects and so their veto radius; the default is
         ``DEFECT_FILL``.
+    megacam_flip : bool, optional
+        Rotate the coadd-frame VIGNET and SEG overlays by 180 degrees on the
+        MegaCam CCDs that are upside down (see :meth:`Ngmix.MegaCamFlip`) so
+        they register with the epoch stamps; the default is ``True``.
 
     Returns
     -------
@@ -1644,7 +1652,7 @@ def prepare_postage_stamps(
         The surviving epochs' stamps.
     """
     # define per-object lists of individual exposures to go into ngmix
-    stamp = Postage_stamp(bkg_sub=bkg_sub)
+    stamp = Postage_stamp(bkg_sub=bkg_sub, megacam_flip=megacam_flip)
     # Read each store's per-object dict ONCE: every sqlitedict access
     # unpickles the object's whole all-epoch dict, so keeping these out of
     # the epoch loop below saves O(n_epoch) full unpickles per store.

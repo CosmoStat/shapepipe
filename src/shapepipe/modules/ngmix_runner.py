@@ -207,6 +207,14 @@ def ngmix_runner(
     else:
         metacal_psf = "fitgauss"
 
+    # MEGACAM_FLIP (optional, environment-expanded): rotate the coadd-frame
+    # VIGNET/SEG overlays by 180 degrees on MegaCam's upside-down CCDs to
+    # register them with the epoch stamps. True unless set to False.
+    megacam_flip = not (
+        config.has_option(module_config_sec, "MEGACAM_FLIP")
+        and config.getexpanded(module_config_sec, "MEGACAM_FLIP") == "False"
+    )
+
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -225,6 +233,7 @@ def ngmix_runner(
         metacal_psf=metacal_psf,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
+        megacam_flip=megacam_flip,
     )
 
     # Process ngmix shape measurement and metacalibration

@@ -1,0 +1,17 @@
+# Shear branch 1m2z of rung grid_2-mirror: run 2's simulation on 100 tiles with
+# every CCD mirrored (opposite parity; MultiBand_ImSim lineage-mirror,
+# unions/config_grid2_mirror.yaml), and ngmix's MegaCam overlay flip off, as
+# October's processing. Settings otherwise as 1m2z_grid_2.yaml, with this
+# rung's PSF dictionary; runs and products under the lineage campaign.
+machine: fir
+input_type: image_sims
+run: 1m2z_grid_2-mirror
+psf_dict: /scratch/cdaley/imsim/sims/psf_dict_grid_2-mirror.pickle
+megacam_flip: false
+outputs:
+  run_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-mirror/runs/$run
+  products_dir: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-mirror/products/$run
+  index_db: /project/rrg-kyi/cdaley/unions/analyses/image-sims/lineage/grid_2-mirror/products/$run/index/run_index.sqlite
+ngmix_chunks: 16
+clean: true
+clean_tiles: true

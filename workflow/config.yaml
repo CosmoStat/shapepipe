@@ -30,6 +30,11 @@ input_type: data
 # comparison needs its own `run:`.
 blend_handling: uberseg
 
+# Whether ngmix rotates the coadd-frame VIGNET/SEG overlays by 180 degrees on
+# MegaCam's upside-down CCDs (0-17, 36, 37) to register them with the epoch
+# stamps (MEGACAM_FLIP in config_tile_Ng_template.ini). Unset: true.
+# megacam_flip: false
+
 # Default settings per input_type, can be overridden by a user-defined run config file.
 # - tile_detection: both run SExtractor on the tile. `unions_catalogue` (data)
 #   also fetches the UNIONS per-tile catalogue and joins the detections to it,
