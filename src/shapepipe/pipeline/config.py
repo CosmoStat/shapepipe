@@ -280,6 +280,9 @@ class SetUpParser(object):
         if not self.config.has_option("FILE", "CORRECT_FILE_PATTERN"):
             self.config.set("FILE", "CORRECT_FILE_PATTERN", "True")
 
+        if not self.config.has_option("FILE", "KEEP_INPUT_LIST"):
+            self.config.set("FILE", "KEEP_INPUT_LIST", "False")
+
     def _set_worker_options(self):
         """Set Worker Options.
 

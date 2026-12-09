@@ -118,6 +118,10 @@ The following options can be added to the `[FILE]` section of the config file
       substring (such as `mygalaxy-00-1.fits` or `backup/galaxy-00-1.fits`), or
       when the numbering substring also appears inside `FILE_PATTERN` and
       rewriting would strip it.
+- `KEEP_INPUT_LIST` : (`bool`, *optional*) Whether to keep each module run's
+  `process_list_<module_run>.npy` file in `<run_dir>/tmp/` after the module
+  finishes, preserving the resolved input file paths for inspection. Supports
+  environment-variable expansion. Default value is `False`.
 
 For example, if you provide the following options
 

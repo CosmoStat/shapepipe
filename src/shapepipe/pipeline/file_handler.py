@@ -56,6 +56,11 @@ class FileHandler(object):
             "FILE",
             "CORRECT_FILE_PATTERN",
         )
+        self._keep_input_list = config.getexpandedboolean(
+            "FILE",
+            "KEEP_INPUT_LIST",
+            fallback=False,
+        )
         self._run_log_file = self.setpath(
             self._output_dir,
             config.get("FILE", "RUN_LOG_NAME"),
@@ -1141,6 +1146,7 @@ class FileHandler(object):
         ext_list,
         num_scheme,
         run_method,
+        run_name=None,
     ):
         """Save Process List.
 
@@ -1156,6 +1162,10 @@ class FileHandler(object):
             List of file extensions
         num_scheme : str
             Numbering scheme
+        run_method : str
+            Run method
+        run_name : str, optional
+            Module run name used to name the saved file
 
         """
         np_mmap_list = [
@@ -1163,7 +1173,10 @@ class FileHandler(object):
             for pattern, ext in zip(pattern_list, ext_list)
         ]
         match_mmap = self.setpath(self._tmp_dir, "matching_num_patterns.npy")
-        self.process_mmap = self.setpath(self._tmp_dir, "process_list.npy")
+        process_name = (
+            f"process_list_{run_name}.npy" if run_name else "process_list.npy"
+        )
+        self.process_mmap = self.setpath(self._tmp_dir, process_name)
 
         re_pattern = self._get_re(num_scheme)
 
@@ -1196,10 +1209,11 @@ class FileHandler(object):
     def remove_process_mmap(self):
         """Remove Process MMAP.
 
-        Remove process list memory map.
+        Remove process list memory map unless ``KEEP_INPUT_LIST`` is enabled.
 
         """
-        self._remove_mmaps([self.process_mmap])
+        if not self._keep_input_list:
+            self._remove_mmaps([self.process_mmap])
 
     def _get_module_input_files(self, module, run_name):
         """Get Module Input Files.
@@ -1224,6 +1238,7 @@ class FileHandler(object):
             ext_list,
             num_scheme,
             run_method,
+            run_name=run_name,
         )
 
     def set_up_module(self, module):
