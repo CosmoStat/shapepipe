@@ -74,6 +74,18 @@ def parse_ccd_index(file_number_string: str) -> int:
     return int(match.group(1))
 
 
+# ShapePipe's departures from weightmask's packaged defaults, each kept unless
+# the YAML sets it. Streak masking is off: it doubles the run time and flags
+# bright-star diffraction spikes on CFIS. L.A.Cosmic's object limit is
+# astroscrappy's 5, without the boost by masked fraction: the packaged 15
+# lets compact cosmic rays through into the PSF-star sample, and 5 still
+# leaves the cores of faint Gaia stars unmasked in 0.42 arcsec seeing.
+SHAPEPIPE_DEFAULTS = {
+    "streak_masking": {"enable": False},
+    "cosmic_ray": {"objlim": 5.0, "dynamic_objlim": False},
+}
+
+
 def load_weightmask_config(
     config_path: str | Path | None = None,
     streak_masking: bool | None = None,
@@ -83,12 +95,11 @@ def load_weightmask_config(
     Parameters
     ----------
     config_path : str or pathlib.Path, optional
-        Optional YAML file containing overrides merged over ``weightmask``'s
-        packaged defaults.
+        Optional YAML file containing overrides merged over
+        ``SHAPEPIPE_DEFAULTS`` and ``weightmask``'s packaged defaults.
     streak_masking : bool, optional
         If provided, overrides ``streak_masking.enable`` after loading
-        ``config_path``. When ``None`` and ``config_path`` does not specify
-        ``streak_masking.enable``, streak masking defaults to ``False``.
+        ``config_path``.
 
     Returns
     -------
@@ -109,12 +120,10 @@ def load_weightmask_config(
                 )
             overrides = clean_config_dict(raw)
 
-    streak_cfg = dict(overrides.get("streak_masking") or {})
+    for section, defaults in SHAPEPIPE_DEFAULTS.items():
+        overrides[section] = defaults | dict(overrides.get(section) or {})
     if streak_masking is not None:
-        streak_cfg["enable"] = bool(streak_masking)
-    elif "enable" not in streak_cfg:
-        streak_cfg["enable"] = False
-    overrides["streak_masking"] = streak_cfg
+        overrides["streak_masking"]["enable"] = bool(streak_masking)
 
     return resolve_config(overrides)
 
