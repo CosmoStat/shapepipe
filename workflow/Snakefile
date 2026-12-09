@@ -200,6 +200,16 @@ if PSF_MODEL == "psfex" and not (CONFIG_DIR / PSFEX_CONFIG).is_file():
         f"Invalid psfex_config={PSFEX_CONFIG!r}: "
         f"{CONFIG_DIR / PSFEX_CONFIG} does not exist.")
 
+# Galaxy-path PSF stamps (config_tile_PiViVi_psfex.ini STAMP_PHASE): centred
+# (false, the default) or rendered at each epoch stamp's sub-pixel phase.
+# When true, tile_vignets runs a copy of the ini with that one line flipped
+# (tile.smk STAMP_PHASE_INI); unset, its params and shell are unchanged.
+STAMP_PHASE = config.get("stamp_phase", False)
+if not isinstance(STAMP_PHASE, bool):
+    raise WorkflowError(f"stamp_phase must be true or false, got {STAMP_PHASE!r}.")
+if STAMP_PHASE and PSF_MODEL != "psfex":
+    raise WorkflowError("stamp_phase: true is implemented for psf_model psfex only.")
+
 # The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING and SP_PSFEX_CONFIG
 # with the modules' own defaults, and only the owning rules export them. Drop
 # any copy the launching shell carries, bare or as the
@@ -1101,7 +1111,8 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     return "\n".join(lines)
 
 
-def sp_shell(stage, config_name, *, check_args="", post=""):
+def sp_shell(stage, config_name, *, check_args="", post="",
+             config_dir="$SP_CONFIG"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
     check_args supplies extra completeness flags; tile_vignets uses it to check
@@ -1118,7 +1129,7 @@ def sp_shell(stage, config_name, *, check_args="", post=""):
     return (
         "{params.pre}\n"
         "rc=0\n"
-        f"shapepipe_run -c \"$SP_CONFIG/{config_name}\" -b {{threads}} || rc=$?\n"
+        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {{threads}} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
         f"{check_args}"
         " --log {log} --job-rc \"$rc\" || rc=1\n"

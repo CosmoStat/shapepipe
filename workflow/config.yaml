@@ -230,6 +230,11 @@ ngmix_chunks: 8
 # Set default_0p7.psfex for Run 2 (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
 # psfex_config: default_0p7.psfex
 
+# Galaxy-path PSF stamps (tile_vignets, config_tile_PiViVi_psfex.ini
+# STAMP_PHASE): false (unset) centres them; true renders each at its epoch
+# stamp's sub-pixel phase via a node-local ini copy (tile.smk STAMP_PHASE_INI).
+# stamp_phase: true
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
