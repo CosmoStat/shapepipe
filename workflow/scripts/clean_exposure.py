@@ -22,7 +22,8 @@ Successful log verdicts duplicate manifests; see ``completeness.py``.
 Current ``manifests/*.json`` records are absorbed under ``manifests`` in the
 tombstone, keyed by file stem, including ``<stage>.failed.json`` if present.
 ``run_report.py`` reads these records to report the unit as ``cleaned`` with
-its counts and shortfalls. This script does not merge an existing tombstone.
+its counts and shortfalls. Any readable prior tombstone is used as the base so
+re-cleaning an already reclaimed exposure preserves its archived stage records.
 
 @sc [label:custody] clean-exposure-record-before-delete
 Publish the complete tombstone atomically before deleting any tree. A crash
@@ -42,6 +43,17 @@ import time
 from pathlib import Path
 
 
+def previous_manifests(tombstone: Path) -> dict:
+    """Return archived stage manifests from an existing tombstone, if readable."""
+    if not tombstone.exists():
+        return {}
+    try:
+        old = json.loads(tombstone.read_text())
+    except (OSError, json.JSONDecodeError):
+        return {}
+    return dict(old.get("manifests") or {})
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--exp-dir", required=True, type=Path)
@@ -53,9 +65,9 @@ def main() -> None:
 
     consumers = [t for t in args.consumers.split(",") if t]
 
-    # Absorb the manifests before they go: the tombstone becomes the exposure's
-    # surviving record.
-    manifests = {}
+    # Merge into any prior tombstone before absorbing live manifests so
+    # re-cleaning an already reclaimed exposure preserves its stage records.
+    manifests = previous_manifests(args.tombstone)
     mdir = args.exp_dir / "manifests"
     if mdir.is_dir():
         for f in sorted(mdir.glob("*.json")):

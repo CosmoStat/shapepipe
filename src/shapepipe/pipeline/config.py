@@ -10,6 +10,15 @@ import os
 import re
 from configparser import ConfigParser, NoOptionError, NoSectionError
 
+from shapepipe.modules import __module_list__
+
+# Sections read by the pipeline itself; every other section configures a
+# module run.
+PIPELINE_SECTIONS = {"EXECUTION", "FILE", "JOB", "WORKER"}
+
+# Section name of every module runner ShapePipe ships, e.g. "SEXTRACTOR_RUNNER".
+RUNNER_SECTIONS = {name.removesuffix(".py").upper() for name in __module_list__}
+
 
 # ``$VAR``, ``${VAR}`` or ``${VAR:-default}``.
 _VAR_RE = re.compile(r"\$(?:\{(\w+)(?::-([^}]*))?\}|(\w+))")
@@ -283,6 +292,56 @@ class SetUpParser(object):
         if not self.config.has_option("WORKER", "PROCESS_PRINT_LIMIT"):
             self.config.set("WORKER", "PROCESS_PRINT_LIMIT", "200")
 
+    def _check_module_sections(self):
+        """Check Module Sections.
+
+        Check that every section other than the pipeline sections configures
+        a module run. A module listed once in ``MODULE`` reads
+        ``[<MODULE>]``; a module listed n times reads ``[<MODULE>_RUN_1]`` to
+        ``[<MODULE>_RUN_<n>]``. Sections of shipped runners absent from
+        ``MODULE`` are allowed, so a config can hold settings for runners it
+        switches in and out.
+
+        Raises
+        ------
+        ValueError
+            For a section that no module run reads
+
+        """
+        modules = [
+            module.upper()
+            for module in self.config.getlist("EXECUTION", "MODULE")
+            if module
+        ]
+        module_sections = {
+            module: (
+                [module]
+                if modules.count(module) == 1
+                else [
+                    f"{module}_RUN_{call}"
+                    for call in range(1, modules.count(module) + 1)
+                ]
+            )
+            for module in modules
+        }
+        run_sections = set().union(*module_sections.values())
+
+        for section in self.config.sections():
+            if section in PIPELINE_SECTIONS or section in run_sections:
+                continue
+            runner = re.sub(r"_RUN_\d+$", "", section)
+            if runner in module_sections:
+                expected = ", ".join(f"[{s}]" for s in module_sections[runner])
+                raise ValueError(
+                    f"Config section [{section}] is read by no run of "
+                    f"{runner.lower()} in MODULE; expected {expected}."
+                )
+            if runner not in RUNNER_SECTIONS:
+                raise ValueError(
+                    f"Unknown config section [{section}]: neither a pipeline "
+                    f"section {sorted(PIPELINE_SECTIONS)} nor a module runner."
+                )
+
     def get_parser(self):
         """Get Parser.
 
@@ -297,6 +356,7 @@ class SetUpParser(object):
         self.config.read(self.file_name)
         self._set_defaults()
         self._set_execution_options()
+        self._check_module_sections()
         self._set_file_options()
         self._set_worker_options()
 

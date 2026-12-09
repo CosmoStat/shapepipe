@@ -56,7 +56,7 @@ def native_psf_stamps(psfs, sampling, offsets=None):
 
     Render PSFEx model stamps on the native pixel grid.
 
-    @sc [decision:star_selection_psf.psf_stamp_rendering]
+    @sc [decision:star_selection_psf.psf_rendering]
     A PSFEx model (``PSF_MASK`` combined over its basis) is a grid of the
     effective (pixel-convolved) PSF, ``sampling`` native pixels apart,
     centred on grid index ``n // 2``, with values in native-pixel units: the
@@ -578,6 +578,8 @@ class PSFExInterpolator(object):
         return the PSFs as native-pixel stamps whatever the model's sampling
         (``PSF_SAMP``); see :func:`native_psf_stamps`.
 
+        @sc [decision:star_selection_psf.psf_rendering]
+
         @sc [decision:star_selection_psf.psf_acceptance_thresholds,label:gate] psf-gate-path-specific-output
         Validation logs a rejected gate and skips writing validation output;
         the multi-epoch science path logs the same sentinel and skips that CCD
@@ -842,9 +844,8 @@ class PSFExInterpolator(object):
 
             self._get_psfshapes(wcs_list)
             self._get_starshapes(star_vign, wcs_list)
-            psfex_cat_dict = self._get_psfexcatdict(psfex_cat_path)
 
-            self._write_output_validation(star_dict, psfex_cat_dict)
+            self._write_output_validation(star_dict)
 
     def _get_starshapes(self, star_vign, wcs_list=None):
         """Get Star Shapes.
@@ -955,7 +956,7 @@ class PSFExInterpolator(object):
 
         return psfex_cat_dict
 
-    def _write_output_validation(self, star_dict, psfex_cat_dict):
+    def _write_output_validation(self, star_dict):
         """Write Output Validation.
 
         Save computed PSFs and stars to fits file.
@@ -969,8 +970,6 @@ class PSFExInterpolator(object):
         ----------
         star_dict : dict
             Dictionary containing star information
-        psfex_cat_dict : dict
-            Dictionary containing information from the PFSEx ``.cat`` file
 
         """
         output = file_io.FITSCatalogue(
@@ -982,15 +981,8 @@ class PSFExInterpolator(object):
         data = {
             **_hsm_columns(self.psf_shapes, "PSF"),
             **_hsm_columns(self.star_shapes, "STAR"),
+            **star_dict,
         }
-        data = {**data, **star_dict}
-
-        data["ACCEPTED"] = np.ones_like(data["NUMBER"], dtype="int16")
-        star_used = psfex_cat_dict.pop("SOURCE_NUMBER")
-
-        for idx in range(len(data["NUMBER"])):
-            if idx + 1 not in star_used:
-                data["ACCEPTED"][idx] = 0
 
         output.save_as_fits(data, sex_cat_path=self._galcat_path)
 

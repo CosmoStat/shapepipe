@@ -283,7 +283,7 @@ def _hsm(stamp):
     return galsim.hsm.FindAdaptiveMom(galsim.Image(stamp, scale=1.0))
 
 
-@pytest.mark.decision("star_selection_psf.psf_stamp_rendering")
+@pytest.mark.decision("star_selection_psf.psf_rendering")
 def test_unit_sampling_centred_returns_raw_grid(tmp_path):
     """At PSF_SAMP = 1 with centred stamps, interpsfex returns the raw grid.
 
@@ -310,7 +310,7 @@ def test_unit_sampling_centred_returns_raw_grid(tmp_path):
     assert native_psf_stamps(raw, 1.0) is raw
 
 
-@pytest.mark.decision("star_selection_psf.psf_stamp_rendering")
+@pytest.mark.decision("star_selection_psf.psf_rendering")
 @pytest.mark.parametrize("sampling, n_model", [(0.5, 101), (0.7, 73), (1.0, 51)])
 @pytest.mark.parametrize("offset", [(0.0, 0.0), (0.3, -0.45)])
 def test_native_stamp_matches_analytic_rendering(
@@ -355,7 +355,7 @@ def test_native_stamp_matches_analytic_rendering(
     )
 
 
-@pytest.mark.decision("star_selection_psf.psf_stamp_rendering")
+@pytest.mark.decision("star_selection_psf.psf_rendering")
 @pytest.mark.parametrize("sampling, n_model", [(0.5, 101), (0.7, 73), (1.0, 51)])
 def test_phase_moves_centroid_by_offset(sampling, n_model):
     """A phase offset moves the stamp centroid by that offset.
@@ -504,3 +504,31 @@ def test_interpsfex_constant_model_oversampled_with_offsets(tmp_path):
     assert psfs.shape == (2, 51, 51)
     shift = _hsm(psfs[1]).moments_centroid - _hsm(psfs[0]).moments_centroid
     npt.assert_allclose([shift.x, shift.y], [0.3, -0.4], atol=1e-2)
+
+
+def test_write_output_validation_omits_accepted_column(tmp_path):
+    """Validation output writes HSM + star columns without the meaningless ACCEPTED column."""
+    interp = _interpolator(tmp_path)
+    n_stars = 3
+    interp.psf_shapes = np.zeros((n_stars, 7), dtype=float)
+    interp.star_shapes = np.zeros((n_stars, 7), dtype=float)
+    star_dict = {
+        "NUMBER": np.arange(1, n_stars + 1, dtype=np.int32),
+        "X": np.array([10.0, 20.0, 30.0]),
+        "Y": np.array([15.0, 25.0, 35.0]),
+        "RA": np.array([150.0, 150.1, 150.2]),
+        "DEC": np.array([2.0, 2.1, 2.2]),
+        "MAG": np.array([18.0, 19.0, 20.0]),
+        "SNR": np.array([100.0, 80.0, 60.0]),
+    }
+
+    interp._write_output_validation(star_dict)
+
+    out_path = tmp_path / "validation_psf001.fits"
+    with fits.open(out_path) as hdul:
+        col_names = hdul[2].columns.names
+    assert "ACCEPTED" not in col_names
+    assert "HSM_G1_PSF" in col_names
+    assert "HSM_G1_STAR" in col_names
+    assert "MAG" in col_names
+    assert "SNR" in col_names
