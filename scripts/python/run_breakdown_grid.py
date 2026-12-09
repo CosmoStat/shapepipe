@@ -85,15 +85,19 @@ NOISE = {"high": 0.08, "moderate": 1.6, "low": 5.0}
 # Default seeds per band: moderate/low need many more to beat their shear noise
 # down even after pairing. CLI-overridable.
 N_SEEDS_DEFAULT = {"high": 100, "moderate": 400, "low": 1600}
-# The six signed arms: (shear, psf_shear). g1/g2 probe multiplicative response;
-# psf probes additive leakage. Arms of one seed share a noise realisation.
-# Galaxy shear is fixed at +/-0.02 here; --gamma changes estimator
-# normalisation only, not the injected arms.
-ARMS = {
-    "g1p": ((0.02, 0.0), (0.0, 0.0)), "g1m": ((-0.02, 0.0), (0.0, 0.0)),
-    "g2p": ((0.0, 0.02), (0.0, 0.0)), "g2m": ((0.0, -0.02), (0.0, 0.0)),
-    "psfp": ((0.0, 0.0), (PSF_SHEAR, 0.0)), "psfm": ((0.0, 0.0), (-PSF_SHEAR, 0.0)),
-}
+# The six signed arms: (shear, psf_shear). g1/g2 probe multiplicative response
+# at +/-gamma; psf probes additive leakage. Arms of one seed share a noise
+# realisation.
+def make_arms(gamma):
+    """Build the six signed injection arms for galaxy shear ``+/-gamma``."""
+    return {
+        "g1p": ((gamma, 0.0), (0.0, 0.0)), "g1m": ((-gamma, 0.0), (0.0, 0.0)),
+        "g2p": ((0.0, gamma), (0.0, 0.0)), "g2m": ((0.0, -gamma), (0.0, 0.0)),
+        "psfp": ((0.0, 0.0), (PSF_SHEAR, 0.0)), "psfm": ((0.0, 0.0), (-PSF_SHEAR, 0.0)),
+    }
+
+
+ARMS = make_arms(0.02)
 # The per-(seed,arm) scalars persisted to the .npz for refit-free re-analysis.
 RECORD_KEYS = ["g1", "g2", "R11", "R12", "R21", "R22", "s2n", "T", "T_psf_orig",
                "flags", "finite", "sigma_mad_est", "noise_true"]
@@ -220,16 +224,18 @@ def harvest_cell(args):
     # Seeds independent per cell, never recycled across cells.
     seeds = [10_000_000 + cell_index * 100_000 + s for s in range(n_seeds)]
 
+    arms = make_arms(gamma)
+
     # Per-arm columns of per-seed records (aligned by seed index).
-    cols = {arm: {k: [] for k in RECORD_KEYS} for arm in ARMS}
+    cols = {arm: {k: [] for k in RECORD_KEYS} for arm in arms}
     for seed in seeds:
-        for arm, (shear, psf_shear) in ARMS.items():
+        for arm, (shear, psf_shear) in arms.items():
             rec = one_stamp(noise, gal_hlr, psf_fwhm, img_size, n_epochs,
                             shear, psf_shear, seed, true_noise,
                             wcs=wcs, centroid_source=centroid_source)
             for k in RECORD_KEYS:
                 cols[arm][k].append(rec[k])
-    arr = {arm: {k: np.asarray(v) for k, v in cols[arm].items()} for arm in ARMS}
+    arr = {arm: {k: np.asarray(v) for k, v in cols[arm].items()} for arm in arms}
 
     def ok(arm):
         """Boolean mask: this arm's fit succeeded (flags==0 and finite g)."""
