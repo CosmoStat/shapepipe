@@ -392,7 +392,7 @@ class PSFExInterpolator(object):
         get_shapes=True,
         star_thresh=20,
         chi2_thresh=2,
-        stamp_phase=False,
+        stamp_phase=True,
     ):
 
         # Path to PSFEx output file

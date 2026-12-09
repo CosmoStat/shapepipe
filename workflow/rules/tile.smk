@@ -436,15 +436,6 @@ rule tile_detect:
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini")
 
-# `stamp_phase: true` (Snakefile STAMP_PHASE): tile_vignets runs a node-local
-# copy of the PiViVi ini with its one `STAMP_PHASE = False` line set True, so
-# galaxy-path PSF stamps are rendered at each epoch stamp's sub-pixel phase.
-# The copy fails the job unless exactly that line flipped.
-STAMP_PHASE_INI = r'''_ini="config_tile_PiViVi_psfex.ini"
-sed 's/^STAMP_PHASE = False$/STAMP_PHASE = True/' "$SP_CONFIG/$_ini" > "$SP_LOCAL/$_ini"
-[ "$(grep -c '^STAMP_PHASE = True$' "$SP_LOCAL/$_ini")" = 1 ] || {
-  echo "tile_vignets: stamp_phase could not set STAMP_PHASE in $_ini" >&2; exit 1; }'''
-
 # PSF interpolation and galaxy postage stamps: the last exposure-product reader.
 # The vignette store is node-local (see tile_local()).
 rule tile_vignets:
@@ -465,11 +456,13 @@ rule tile_vignets:
     log:
         f"{TILE_DIR}/logs/tile_vignets.json"
     params:
-        pre = lambda wc: unit_pre("tile_vignets", wc.tile,
-                                  forest=forest_dir(wc.tile),
-                                  pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
-                                           TILE_NGMIX_RANGES]
-                                          + ([STAMP_PHASE_INI] if STAMP_PHASE else [])),
+        pre = lambda wc: unit_pre(
+            "tile_vignets", wc.tile,
+            forest=forest_dir(wc.tile),
+            env=({"SP_STAMP_PHASE": "False"}
+                 if PSF_MODEL == "psfex" and not STAMP_PHASE else None),
+            pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
+                     TILE_NGMIX_RANGES]),
         script_hash = SCRIPT_HASH,
         # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
         # it carries the splitter's fingerprint too. Same hash, same constant —
@@ -501,7 +494,6 @@ rule tile_vignets:
         # The completeness check is pointed at the node-local run root; see
         # sp_shell's check_args for what the two flags do.
         sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini",
-                 config_dir="$SP_LOCAL" if STAMP_PHASE else "$SP_CONFIG",
                  check_args=' --run-dir "$SP_LOCAL" --unit {wildcards.tile}',
                  post=keep_module_logs("$NGMIX_VIGNET_DIR", "run_sp_tile_PiViVi"))
 
