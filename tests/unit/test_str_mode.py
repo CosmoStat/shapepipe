@@ -1,14 +1,11 @@
-"""The PSF-star box follows the stellar locus, in position and in width.
+"""The stellar locus of a one-dimensional size sample: its centre and width.
 
-``star_selection.setools`` keeps objects whose FWHM lies within
-``3 * locus_width`` of ``mode`` of the preselection. ``mode`` must land on the
-stellar locus and not move when a few objects enter or leave the preselection
-at its edges; ``locus_width`` must track the width of the locus and not the
-galaxies beside it.
+``stellar_locus`` (SETools' ``mode`` and ``locus_width``) places the locus
+from which ``locus_nsigma`` measures distance. The centre must land on the
+stellar locus, not on a taller peak of compact galaxies, and not move when a
+few objects enter or leave the sample at its edges; the width must track the
+locus and not the galaxies beside it.
 """
-
-import re
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -17,10 +14,6 @@ from shapepipe.pipeline.str_handler import StrInterpreter, stellar_locus
 
 pytestmark = pytest.mark.decision("star_selection_psf.star_selection_box")
 
-SETOOLS = (
-    Path(__file__).resolve().parents[2]
-    / "workflow/config/cfis/star_selection.setools"
-)
 LOCUS = 2.85  # px, stellar FWHM
 LOCUS_SIGMA = 0.07  # px, median locus width on 2114045p
 FWHM_MIN, FWHM_MAX = 0.3 / 0.187, 1.5 / 0.187  # the preselection bounds
@@ -47,28 +40,6 @@ def preselection(
     small = rng.uniform(FWHM_MIN, LOCUS - 0.4, 6)
     values = np.concatenate([stars, galaxies, small])
     return values[(values > FWHM_MIN) & (values < FWHM_MAX)]
-
-
-def star_box():
-    """The FWHM_IMAGE lines of [MASK:star_selection], as SETools reads them."""
-    text = SETOOLS.read_text().split("[MASK:star_selection]")[1]
-    section = text.split("\n[")[0]
-    return [
-        line.replace(" ", "")
-        for line in section.splitlines()
-        if re.match(r"FWHM_IMAGE\s*[<>]", line)
-    ]
-
-
-def selected(values, preselect):
-    catalogue = {"FWHM_IMAGE": np.asarray(values, dtype=np.float32)}
-    keep = np.ones(len(values), dtype=bool)
-    for line in star_box():
-        keep &= StrInterpreter(
-            line, catalogue, make_compare=True,
-            mask_dict={"preselect": preselect},
-        ).result
-    return keep
 
 
 @pytest.mark.parametrize("seed", SEEDS)
@@ -148,22 +119,6 @@ def test_noise_bumps_on_a_broad_sparse_locus_do_not_bias_it():
     assert abs(np.mean(centres) - 4.0) < 0.02
 
 
-@pytest.mark.parametrize("seed", SEEDS[:5])
-def test_setools_box_is_three_locus_widths_about_the_mode(seed):
-    """The committed config selects mode +- 3 * locus_width."""
-    for sigma in (0.05, 0.15):
-        values = preselection(seed, sigma)
-        values = np.concatenate([values, np.linspace(1.0, 9.0, 400)])
-        preselect = (values > FWHM_MIN) & (values < FWHM_MAX)
-        centre, sig = stellar_locus(values[preselect].astype(np.float32))
-        keep = selected(values, preselect)
-        kept = values[keep].astype(np.float32)
-        assert kept.min() >= centre - 3 * sig - 1e-4
-        assert kept.max() <= centre + 3 * sig + 1e-4
-        assert kept.min() < centre - 2.5 * sig
-        assert kept.max() > centre + 2.5 * sig
-
-
 def test_small_samples_fall_back_to_the_median_and_mad():
     values = np.array([2.7, 2.8, 2.9, 5.0])
     assert mode(values) == pytest.approx(np.median(values))
@@ -172,11 +127,9 @@ def test_small_samples_fall_back_to_the_median_and_mad():
     )
 
 
-def test_empty_sample_returns_minus_one_and_selects_nothing():
+def test_empty_sample_returns_minus_one():
     assert mode(np.array([], dtype=np.float32)) == -1
     assert width(np.array([], dtype=np.float32)) == -1
-    values = np.array([2.8, 2.9])
-    assert not selected(values, np.zeros(2, dtype=bool)).any()
 
 
 def test_identical_values_get_the_width_floor():

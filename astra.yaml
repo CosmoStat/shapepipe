@@ -322,10 +322,12 @@ universes:
       fourfold_zero. The ten commits make the same choice on every decision here. They differ
       only in the N_EPOCH definition of the 237 smk-g17 tiles (rewritten afterwards to the
       PSF-validated count), the tile pairing guard (no tile lost) and older coverage-map fragments
-      (rebuilt). The baseline differs from develop (universes.committed) in two decisions:
+      (rebuilt). The baseline differs from develop (universes.committed) in three decisions:
       run 1 predates the per-detection defect columns (shape_measurement.defect_flagging,
-      #973), and it left PSFEx's SAMPLE_* cuts at their compiled-in values, which develop
-      pins to the same numbers (star_selection_psf.psfex_candidate_vetting, #919). Develop
+      #973), it left PSFEx's SAMPLE_* cuts at their compiled-in values, which develop
+      pins to the same numbers (star_selection_psf.psfex_candidate_vetting, #919), and it
+      selected PSF stars with an FWHM box on the highest size peak where develop uses the
+      noise-aware size locus (star_selection_psf.star_selection_box, #1031). Develop
       also renders PSFs through a native-pixel resampler that is the identity at run 1's
       settings (#1012), offers a 0.7-sampled PSFEx config that run 1 did not use, and writes
       per-branch metacal shape errors (#1003), a column change outside the record.
@@ -392,3 +394,4 @@ universes:
     decisions:
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
+      star_selection_psf.star_selection_box: noise_aware_size_locus
