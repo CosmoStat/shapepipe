@@ -1,4 +1,4 @@
-"""Resolved-DAG checks for opt-in exposure_masking=weightmask wiring."""
+"""Resolved-DAG checks for exposure_masking=weightmask (default) and survey."""
 
 import hashlib
 import os
@@ -34,12 +34,12 @@ def _jobs(dag, campaign):
     }
 
 
-def test_survey_default_matches_explicit_survey_and_omits_weightmask(
+def test_weightmask_default_matches_explicit_weightmask_on_data(
     tmp_path, resolve_dag
 ):
-    """Unset exposure_masking plans the exact same DAG as explicit survey."""
+    """Unset exposure_masking on data plans the same DAG as weightmask."""
     surfaces = {}
-    for mode in (None, "survey"):
+    for mode in (None, "weightmask"):
         campaign = Campaign(tmp_path / str(mode), "data", "psfex")
         if mode is not None:
             campaign.config["exposure_masking"] = mode
@@ -47,13 +47,28 @@ def test_survey_default_matches_explicit_survey_and_omits_weightmask(
         with resolve_dag(campaign) as dag:
             surfaces[mode] = (dag.rule_names, _jobs(dag, campaign))
 
-    assert surfaces[None] == surfaces["survey"]
-    rules, jobs = surfaces[None]
-    assert "exp_weightmask" not in rules
-    for (_, _), (pre, shell, _) in jobs.items():
-        assert "SP_EXP_MASK_" not in (pre or "")
-        assert "SP_WEIGHTMASK_" not in (pre or "")
-        assert "--flag-dir" not in (shell or "")
+    assert surfaces[None] == surfaces["weightmask"]
+    rules, _ = surfaces[None]
+    assert "exp_weightmask" in rules
+
+
+def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
+    tmp_path, resolve_dag
+):
+    """Explicit exposure_masking=survey and image_sims omit weightmask."""
+    survey = Campaign(tmp_path / "survey", "data", "psfex")
+    survey.config["exposure_masking"] = "survey"
+    survey.write_config()
+    with resolve_dag(survey) as dag:
+        assert "exp_weightmask" not in dag.rule_names
+        for (_, _), (pre, shell, _) in _jobs(dag, survey).items():
+            assert "SP_EXP_MASK_" not in (pre or "")
+            assert "SP_WEIGHTMASK_" not in (pre or "")
+            assert "--flag-dir" not in (shell or "")
+
+    sims = Campaign(tmp_path / "sims-default", "image_sims", "fake")
+    with resolve_dag(sims) as dag:
+        assert "exp_weightmask" not in dag.rule_names
 
 
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
@@ -189,7 +204,11 @@ INHERITED_WM_ENV = {
 def test_survey_strips_inherited_weightmask_env_vars(tmp_path, resolve_dag):
     """Inherited SP_EXP_MASK_* / SP_WEIGHTMASK_* vars are stripped on parse."""
     clean = Campaign(tmp_path / "clean", "data", "psfex")
+    clean.config["exposure_masking"] = "survey"
+    clean.write_config()
     dirty = Campaign(tmp_path / "dirty", "data", "psfex")
+    dirty.config["exposure_masking"] = "survey"
+    dirty.write_config()
     with resolve_dag(clean) as dag:
         clean_jobs = _jobs(dag, clean)
 

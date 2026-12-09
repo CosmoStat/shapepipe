@@ -71,9 +71,9 @@ rule exp_split:
     shell:
         sp_shell("exp_split", "config_exp_Sp.ini")
 
-# Optional per-exposure weightmap & defect-mask generation via astroai/weightmask.
-# Runs only when `exposure_masking: weightmask` is opted in; Run-1 default
-# (`exposure_masking: survey`) skips this stage and reads split_exp directly.
+# Per-exposure weightmap & defect-mask generation via astroai/weightmask
+# (default for real data). Setting `exposure_masking: survey` skips this stage
+# and reads split_exp directly.
 # @sc [decision:masking.pixel_mask_source]
 if EXPOSURE_MASKING == "weightmask":
 

@@ -1,11 +1,12 @@
-"""Workflow wiring tests for the opt-in exposure_masking=weightmask path.
+"""Workflow wiring tests for exposure_masking (weightmask default and survey).
 
 Verifies that:
-- Run-1 defaults (`exposure_masking: survey`) expand every exposure and tile
-  config identically to `split_exp_runner`.
-- Opting into `weightmask` switches `SEXTRACTOR_RUNNER.INPUT_DIR`,
-  `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and `exp_maps.py --flag-dir`
-  without breaking any committed config or completeness invariant.
+- Setting `exposure_masking: survey` expands every exposure and tile config
+  identically to `split_exp_runner`.
+- `exposure_masking: weightmask` (data default) switches
+  `SEXTRACTOR_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
+  `exp_maps.py --flag-dir` without breaking any committed config or
+  completeness invariant.
 """
 
 from __future__ import annotations

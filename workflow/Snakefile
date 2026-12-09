@@ -200,12 +200,15 @@ if PSF_MODEL == "psfex" and not (CONFIG_DIR / PSFEX_CONFIG).is_file():
         f"Invalid psfex_config={PSFEX_CONFIG!r}: "
         f"{CONFIG_DIR / PSFEX_CONFIG} does not exist.")
 
-# Per-exposure weight map and defect mask source: `survey` (Run 1 default,
-# delivered survey weight/flag images) or `weightmask` (Run 2 opt-in,
-# astroai/weightmask per-CCD masking and inverse-variance weights).
+# Per-exposure weight map and defect mask source: `weightmask` (default for
+# real data; astroai/weightmask per-CCD masking and inverse-variance weights)
+# or `survey` (delivered survey weight/flag images; default for image_sims).
 # @sc [decision:masking.pixel_mask_source]
 EXPOSURE_MASKINGS = ("survey", "weightmask")
-EXPOSURE_MASKING = config.get("exposure_masking") or "survey"
+_default_exposure_masking = (
+    "weightmask" if (CONFIG_DIR / "config_exp_Wm.ini").is_file() else "survey"
+)
+EXPOSURE_MASKING = config.get("exposure_masking") or _default_exposure_masking
 if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
     raise WorkflowError(
         f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "

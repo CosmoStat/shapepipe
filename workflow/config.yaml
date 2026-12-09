@@ -43,10 +43,13 @@ input_types:
     tile_detection: unions_catalogue
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: psfex
+    # @sc [decision:masking.pixel_mask_source]
+    exposure_masking: weightmask
   image_sims:
     tile_detection: sextractor
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fake
+    exposure_masking: survey
     # Epoch-membership CCD bounds (config_tile_Sx.ini CCD_SIZE, 0-based,
     # strict): the simulated CCDs are 2048x4612 with no overscan, so a stamp
     # centre rounds onto the image only for 0 < x < 2047, 0 < y < 4611. Data
@@ -230,12 +233,12 @@ ngmix_chunks: 8
 # Set default_0p7.psfex for Run 2 (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
 # psfex_config: default_0p7.psfex
 
-# Per-exposure weight map and defect mask source: `survey` (Run 1 default,
-# delivered survey weight/flag images) or `weightmask` (Run 2 opt-in,
-# astroai/weightmask per-CCD histogram saturation, bleed trails, L.A.Cosmic
-# CRs, and rescaled inverse-variance weights; preserves delivered survey bad
-# pixels when no master flatfield directory is set).
-# exposure_masking: weightmask
+# Per-exposure weight map and defect mask source: `weightmask` (default for
+# real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
+# L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
+# delivered survey static bad pixels less compact value-8 CR islands) or
+# `survey` (delivered survey weight/flag images; default for image_sims).
+# exposure_masking: survey
 # weightmask_config: /path/to/weightmask_overrides.yml
 # weightmask_streaks: false
 # weightmask_preserve_survey_mask: true

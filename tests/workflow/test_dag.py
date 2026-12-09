@@ -21,12 +21,15 @@ BASE_RULES = {
 TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
 CATALOGUE_RULES = {"tile_get_catalogue"}
+WEIGHTMASK_RULES = {"exp_weightmask"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
     """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
-    the UNIONS-catalogue detection adds its fetch rule and nothing else."""
+    data defaults to weightmask and UNIONS-catalogue detection adds its fetch."""
     expected = BASE_RULES.copy()
+    if campaign.input_type == "data":
+        expected |= WEIGHTMASK_RULES
     if campaign.psf_model != "fake":
         expected |= PSF_RULES
     if campaign.tile_detection == "unions_catalogue":
@@ -148,6 +151,8 @@ def test_resume_missing_fragment_after_reclamation(
         tmp_path, resolve_dag, tombstone, map_manifest, stale_psf_manifest):
     """A completed catalogue and persist record cannot hide a missing map."""
     campaign = Campaign(tmp_path / "resume", "data", "psfex")
+    campaign.config["exposure_masking"] = "survey"
+    campaign.write_config()
     raw = campaign.root / "inputs" / campaign.name / "exposures"
     raw.mkdir(parents=True)
     for exp in campaign.exposures:
