@@ -300,10 +300,9 @@ class FieldCornersExtractor(object):
         @sc [label:schema] footprint-resume-ccd-ids
         Resume is keyed on individual CCD IDs, not exposure numbers, so missing
         CCDs in a partially written exposure and an expanded ``--ccd_list``
-        remain eligible. A row's first column marks its CCD as done; the rest
-        of the row is not validated, so an interrupted row write can make resume
-        skip an incomplete CCD: remove any incomplete trailing row before
-        resuming. If reading the IDs fails, return an empty set.
+        remain eligible. Only complete rows (one CCD ID followed by eight
+        finite corner coordinates) count as done, so an interrupted write is
+        never skipped on resume. If reading the file fails, return an empty set.
 
         Returns
         -------
@@ -316,12 +315,21 @@ class FieldCornersExtractor(object):
         if not exists(output_file):
             return set()
 
+        done = set()
         try:
-            ids = np.atleast_1d(
-                np.loadtxt(output_file, usecols=(0), dtype=str)
-            )
-            return set(ids.tolist())
-        except Exception as e:
+            with open(output_file, "r") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) != 9:
+                        continue
+                    try:
+                        vals = [float(v) for v in parts[1:]]
+                    except ValueError:
+                        continue
+                    if all(np.isfinite(vals)):
+                        done.add(parts[0])
+            return done
+        except OSError as e:
             if self._params["verbose"]:
                 print(f"Could not read existing output file: {e}")
             return set()
@@ -409,14 +417,21 @@ class FieldCornersExtractor(object):
         rows.sort(key=lambda r: (int(r[0].split("-")[0]),
                                  int(r[0].split("-")[1])))
 
-        # Write results to file: "<ccd_id> ra1 ra2 ra3 ra4 dec1 dec2 dec3 dec4"
+        # Write each complete row in one operation: "<ccd_id> ra1..4 dec1..4"
+        if resume and exists(output_file):
+            with open(output_file, "r") as f:
+                complete_lines = [
+                    line if line.endswith("\n") else line + "\n"
+                    for line in f
+                    if len(line.split()) == 9 and line.split()[0] in done_ccds
+                ]
+            with open(output_file, "w", buffering=1) as f:
+                f.writelines(complete_lines)
         mode = "a" if resume else "w"
         with open(output_file, mode, buffering=1) as f:
             for ccd_id, ra, dec in rows:
-                f.write(f"{ccd_id} ")
-                np.savetxt(f, ra, fmt="%9.5f", newline=" ")
-                np.savetxt(f, dec, fmt="%9.5f", newline=" ")
-                f.write("\n")
+                coords = " ".join(f"{v:9.5f}" for v in (*ra, *dec))
+                f.write(f"{ccd_id} {coords}\n")
 
         n_exp_success = sum(1 for res in results if res is not None)
         n_failed = len(todo) - n_exp_success

@@ -1,4 +1,4 @@
-"""The star catalogue's columns are defined twice, and must not drift.
+"""The star catalogue's 23 columns are defined twice, and must not drift.
 
 Two writers emit a full_starcat, for two consumers that have to agree about it:
 
@@ -81,11 +81,13 @@ def test_column_names_and_order_agree(writers):
     assert workflow_columns == module_columns
 
 
-def test_twenty_four_columns(writers):
-    """The count is itself the documented contract (README)."""
+def test_twenty_three_columns(writers):
+    """The count is itself the documented contract, with no bogus ACCEPTED column."""
     module_columns, workflow_columns = writers
-    assert len(module_columns) == 24
-    assert len(workflow_columns) == 24
+    assert len(module_columns) == 23
+    assert len(workflow_columns) == 23
+    assert "ACCEPTED" not in module_columns
+    assert "ACCEPTED" not in workflow_columns
 
 
 def test_key_columns_are_last(writers):

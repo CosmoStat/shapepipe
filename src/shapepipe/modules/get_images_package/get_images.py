@@ -9,10 +9,9 @@ This module copies all images required for processing.
 import glob
 import os
 import re
-import sys
+import subprocess
 
 from shapepipe.modules.module_decorator import module_runner
-from cs_util.canfar import vosHandler
 
 
 # pragma: no cover
@@ -321,36 +320,33 @@ class GetImages(object):
 
         """
         if self._retrieve_method == "vos":
-            sys.argv = []
-            sys.argv.append("vcp")
+            # vcp runs in its own process: in-process it exits through
+            # sys.exit on failure and attaches a stderr handler to the root
+            # logger, which echoes the worker log to the terminal.
+            command = ["vcp"]
             if self._retrieve_options:
-                for opt in self._retrieve_options.split(" "):
-                    sys.argv.append(opt)
-            sys.argv.append(in_path)
-            sys.argv.append(out_path_orig)
-
-            log_cmd = " ".join(sys.argv)
-            vcp = vosHandler("vcp")
-            self._w_log.info(log_cmd)
+                command += self._retrieve_options.split()
+            command += [in_path, out_path_orig]
+            self._w_log.info(" ".join(command))
 
             # Download file from VOSpace
-            attempt = 0
-            while attempt < self._n_try:
-                try:
-                    vcp()
+            for attempt in range(1, self._n_try + 1):
+                result = subprocess.run(command, capture_output=True, text=True)
+                if result.returncode == 0:
                     self._w_log.info(
-                        "Success of command vcp after "
-                        + f"{attempt}/{self._n_try} attempts"
+                        f"vcp succeeded on attempt {attempt}/{self._n_try}"
                     )
                     break
-                except Exception:
-                    attempt += 1
-                    self._w_log.info(
-                        "Error with command vcp, attempt "
-                        + f"{attempt}/{self._n_try}"
-                    )
-
-            sys.argv = None
+                self._w_log.info(
+                    f"vcp failed on attempt {attempt}/{self._n_try} "
+                    + f"(exit code {result.returncode}): "
+                    + result.stderr.strip()
+                )
+            else:
+                raise RuntimeError(
+                    f"vcp failed {self._n_try} times for {in_path}: "
+                    + result.stderr.strip()
+                )
 
             # Create symbolic link to downloaded file with
             # link name in ShapePipe numbering format
