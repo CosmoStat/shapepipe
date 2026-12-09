@@ -388,17 +388,20 @@ def test_sextractor_vignet_offsets_round_the_barycentre():
     )
 
 
-def test_psfex_config_switch_preserves_run1_default_and_exposes_0p7(monkeypatch):
-    """Default config reproduces Run 1 (default.psfex, centred validation);
-    SP_PSFEX_CONFIG selects default_0p7.psfex for Run 2."""
+def test_psfex_config_switch_defaults_to_0p7_phase_and_allows_run1(monkeypatch):
+    """Default config uses default_0p7.psfex and sub-pixel phase rendering on
+    both validation and galaxy paths; SP_PSFEX_CONFIG and SP_STAMP_PHASE allow
+    Run-1 reproduction."""
     from pathlib import Path
     from shapepipe.pipeline.config import CustomParser
 
     config_dir = (
         Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
     )
+    imsim_dir = config_dir.parent / "cfis_image_sims"
     assert (config_dir / "default.psfex").is_file()
     assert (config_dir / "default_0p7.psfex").is_file()
+    assert (imsim_dir / "default_0p7.psfex").is_file()
 
     def _psfex_kv(path):
         out = {}
@@ -417,19 +420,28 @@ def test_psfex_config_switch_preserves_run1_default_and_exposes_0p7(monkeypatch)
     assert float(kv_run2["PSF_SAMPLING"]) == 0.7
     assert kv_run2["PSF_SIZE"] == "73,73"
 
-    parser = CustomParser()
-    parser.read(config_dir / "config_exp_psfex.ini")
     monkeypatch.setenv("SP_CONFIG", str(config_dir))
     monkeypatch.delenv("SP_PSFEX_CONFIG", raising=False)
-    assert parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
-        config_dir / "default.psfex"
-    )
-    assert parser.getboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
+    monkeypatch.delenv("SP_STAMP_PHASE", raising=False)
 
-    monkeypatch.setenv("SP_PSFEX_CONFIG", "default_0p7.psfex")
-    assert parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
+    exp_parser = CustomParser()
+    exp_parser.read(config_dir / "config_exp_psfex.ini")
+    assert exp_parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
         config_dir / "default_0p7.psfex"
     )
+    assert exp_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is True
+
+    tile_parser = CustomParser()
+    tile_parser.read(config_dir / "config_tile_PiViVi_psfex.ini")
+    assert tile_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is True
+
+    monkeypatch.setenv("SP_PSFEX_CONFIG", "default.psfex")
+    monkeypatch.setenv("SP_STAMP_PHASE", "False")
+    assert exp_parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
+        config_dir / "default.psfex"
+    )
+    assert exp_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
+    assert tile_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
 
 
 @pytest.mark.parametrize("poldeg", [None, 0], ids=["no_poldeg1", "poldeg1_0"])

@@ -456,10 +456,13 @@ rule tile_vignets:
     log:
         f"{TILE_DIR}/logs/tile_vignets.json"
     params:
-        pre = lambda wc: unit_pre("tile_vignets", wc.tile,
-                                  forest=forest_dir(wc.tile),
-                                  pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
-                                           TILE_NGMIX_RANGES]),
+        pre = lambda wc: unit_pre(
+            "tile_vignets", wc.tile,
+            forest=forest_dir(wc.tile),
+            env=({"SP_STAMP_PHASE": "False"}
+                 if PSF_MODEL == "psfex" and not STAMP_PHASE else None),
+            pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
+                     TILE_NGMIX_RANGES]),
         script_hash = SCRIPT_HASH,
         # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
         # it carries the splitter's fingerprint too. Same hash, same constant —
