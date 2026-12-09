@@ -346,3 +346,31 @@ def test_flag_positions_no_maps(tmp_path):
     """The utility with no paths returns an all-zero flag and reads nothing."""
     flag = mask_query_util.flag_positions([], RA, DEC)
     npt.assert_array_equal(flag, [0, 0, 0, 0])
+
+
+def test_flag_positions_uses_sentinel_and_coverage_not_sign(tmp_path):
+    """Off-coverage and sentinel pixels zero out; valid negative values survive,
+    and positive sentinels do not flag."""
+    neg_map = healsparse.HealSparseMap.make_empty(
+        NSIDE_COVERAGE, NSIDE_SPARSE, np.int16, sentinel=-1
+    )
+    neg_map.update_values_pos(
+        RA[:2], DEC[:2], np.array([-4, -2], dtype=np.int16), lonlat=True
+    )
+    neg_path = str(tmp_path / "neg_values.hsp")
+    neg_map.write(neg_path)
+    npt.assert_array_equal(
+        mask_query_util.flag_positions([neg_path], RA, DEC), [-4, -2, 0, 0]
+    )
+
+    pos_sentinel_map = healsparse.HealSparseMap.make_empty(
+        NSIDE_COVERAGE, NSIDE_SPARSE, np.uint16, sentinel=65535
+    )
+    pos_sentinel_map.update_values_pos(
+        RA[:2], DEC[:2], np.array([4, 8], dtype=np.uint16), lonlat=True
+    )
+    pos_path = str(tmp_path / "pos_sentinel.hsp")
+    pos_sentinel_map.write(pos_path)
+    npt.assert_array_equal(
+        mask_query_util.flag_positions([pos_path], RA, DEC), [4, 8, 0, 0]
+    )

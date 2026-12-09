@@ -7,12 +7,16 @@ shapepipe.modules.get_images_package.get_images
 
 """
 
+import logging
+import os
+import subprocess
 from unittest import TestCase
 
 from hypothesis import given
 from hypothesis import strategies as st
 import numpy as np
 import numpy.testing as npt
+import pytest
 
 from shapepipe.modules.get_images_package import get_images
 
@@ -60,3 +64,71 @@ def test_in2out_pattern_normalizes_filename_separators(number):
 
     assert "." not in transformed
     assert "_" not in transformed
+
+
+class _FakeVcp:
+    """Stand-in for ``subprocess.run`` returning the given exit codes in turn."""
+
+    def __init__(self, returncodes):
+        self.returncodes = list(returncodes)
+        self.commands = []
+
+    def __call__(self, command, **kwargs):
+        self.commands.append(command)
+        return subprocess.CompletedProcess(
+            command, self.returncodes.pop(0), "", "ERROR:: node not found\n"
+        )
+
+
+def _vos_getter(n_try):
+    return get_images.GetImages(
+        "vos",
+        "--certfile=proxy.pem  -L",
+        [],
+        None,
+        [],
+        [],
+        [],
+        logging.getLogger("test_get_images"),
+        n_try=n_try,
+    )
+
+
+def test_vos_retries_then_links(tmp_path, monkeypatch):
+
+    fake = _FakeVcp([1, 0])
+    monkeypatch.setattr(get_images.subprocess, "run", fake)
+    out_orig = tmp_path / "image.fits"
+    out_renamed = tmp_path / "image-001.fits"
+
+    _vos_getter(n_try=3).retrieve_one(
+        "vos:cfis/image.fits", str(out_orig), str(out_renamed)
+    )
+
+    assert fake.commands == 2 * [
+        [
+            "vcp",
+            "--certfile=proxy.pem",
+            "-L",
+            "vos:cfis/image.fits",
+            str(out_orig),
+        ]
+    ]
+    assert os.readlink(out_renamed) == str(out_orig)
+
+
+def test_vos_failure_raises_without_linking(tmp_path, monkeypatch):
+
+    fake = _FakeVcp([1, 1, 1])
+    monkeypatch.setattr(get_images.subprocess, "run", fake)
+    out_renamed = tmp_path / "image-001.fits"
+
+    with pytest.raises(RuntimeError, match="vcp failed 3 times.*node not found"):
+        _vos_getter(n_try=3).retrieve_one(
+            "vos:cfis/image.fits",
+            str(tmp_path / "image.fits"),
+            str(out_renamed),
+        )
+
+    assert len(fake.commands) == 3
+    assert not os.path.lexists(out_renamed)

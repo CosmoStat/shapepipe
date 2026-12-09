@@ -606,8 +606,9 @@ def single_action(params):
     Returns
     -------
     int
-        0 after check or remove; ``None`` when no single-ID action is performed.
-        The check branch returns 0 even if the ID is absent.
+        0 when ``check`` finds the ID or ``remove`` completes, 1 when
+        ``check`` does not find the ID, or ``None`` when no single-ID action
+        is performed.
 
     """
     if params["single_op"] == "check":
@@ -617,8 +618,8 @@ def single_action(params):
         if found == "":
             # ID not found
             res = 1
-        # This assignment also runs when the ID is absent.
-        res = 0
+        else:
+            res = 0
 
     elif params["single_op"] == "remove":
         # Remove ID

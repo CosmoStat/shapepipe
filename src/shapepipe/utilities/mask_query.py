@@ -109,29 +109,11 @@ def _covering_pixels(coverage, ra, dec):
     return padded[coverage.coverage_mask[padded]]
 
 
-def query_map_coverage(path, ra, dec):
-    """Query Map With Coverage.
+def _query_map_with_sentinel(path, ra, dec):
+    """Query Map With Coverage And Sentinel.
 
-    Read only the part of a healsparse map these positions need, and return
-    both its value at each position and whether each position is inside the
-    map's coverage.
-
-    Parameters
-    ----------
-    path : str
-        Path to the healsparse map
-    ra : numpy.ndarray
-        Right ascension in degrees
-    dec : numpy.ndarray
-        Declination in degrees
-
-    Returns
-    -------
-    tuple
-        ``(values, in_coverage)`` — the map value at each position (the map's
-        sentinel outside coverage) and a boolean array, both of length
-        ``len(ra)``
-
+    Read only the part of a healsparse map these positions need, returning the
+    map values, the coverage boolean array, and the map's sentinel value.
     """
     import healsparse
     import hpgeom
@@ -160,12 +142,41 @@ def query_map_coverage(path, ra, dec):
             path, pixels=[int(covered[0])]
         )
         values = np.full(ra.size, mask_map.sentinel, dtype=mask_map.dtype)
-        return values, in_coverage
+        return values, in_coverage, mask_map.sentinel
 
     mask_map = healsparse.HealSparseMap.read(
         path, pixels=[int(pixel) for pixel in pixels]
     )
     values = np.asarray(mask_map.get_values_pos(ra, dec, lonlat=True))
+
+    return values, in_coverage, mask_map.sentinel
+
+
+def query_map_coverage(path, ra, dec):
+    """Query Map With Coverage.
+
+    Read only the part of a healsparse map these positions need, and return
+    both its value at each position and whether each position is inside the
+    map's coverage.
+
+    Parameters
+    ----------
+    path : str
+        Path to the healsparse map
+    ra : numpy.ndarray
+        Right ascension in degrees
+    dec : numpy.ndarray
+        Declination in degrees
+
+    Returns
+    -------
+    tuple
+        ``(values, in_coverage)`` — the map value at each position (the map's
+        sentinel outside coverage) and a boolean array, both of length
+        ``len(ra)``
+
+    """
+    values, in_coverage, _ = _query_map_with_sentinel(path, ra, dec)
 
     return values, in_coverage
 
@@ -244,14 +255,17 @@ def flag_positions(paths, ra, dec, bits=None, w_log=None):
         return flag
 
     for path in paths:
-        values, in_coverage = query_map_coverage(path, ra, dec)
+        values, in_coverage, sentinel = _query_map_with_sentinel(path, ra, dec)
 
         if values.dtype == bool:
-            contribution = values.astype(np.int64)
+            contribution = np.where(in_coverage, values, False).astype(
+                np.int64
+            )
         else:
-            integer = values.astype(np.int64)
-            # Exclude negative sentinels from the OR; see the flag contract.
-            integer = np.where(integer < 0, 0, integer)
+            # Zero off-coverage positions and unset sparse pixels (sentinel),
+            # without discarding legitimate negative map values.
+            off = (~in_coverage) | (values == sentinel)
+            integer = np.where(off, 0, values.astype(np.int64))
             if bits is not None:
                 integer &= bits
             contribution = integer

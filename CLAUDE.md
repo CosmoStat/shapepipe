@@ -109,13 +109,33 @@ layer (`scripts/sh/run_job_sp_canfar_v2.0.bash`, `job_sp_canfar_v2.0.bash`,
 `job_list_help.bash`, `functions.sh`) stays — it is version-free, and
 sp_validation's image-simulation workflow calls it.
 
+**Workflow traps.**
+- A stage's product count is checked against its `expect` in
+  `workflow/scripts/completeness.py`; change both together. That script also
+  carries per-stage captures: `tile_detect`'s catalogue-match record is read
+  only when exactly one `sexcat*.fits` exists, and is skipped without error
+  otherwise.
+- Bash reads `workflow/bin/sp` while it runs. While jobs run from a checkout,
+  write a new version beside it and `mv` it into place; never edit it in place.
+- `tile_ngmix` chunk directories are Snakemake `temp()` outputs; their logs are
+  copied to `<tile>/logs/modules/<run name>/`. Production reclaims each
+  finished tile's scratch store (`clean_tile.py`) and each exposure's split
+  products (`clean_exposure.py`), so stamp-level checks on a real tile need a
+  private rebuild; `scripts/validation/masked_pixels/tile_defect_flags.md`
+  ("Reproduction") is a worked example.
+- The PSF validation catalogues (`validation_psf-*`, merged into
+  `full_starcat_<run>.hdf5`) hold only the 20% hold-out stars, with the model
+  fitted to the other 80% interpolated at them.
+
 ## Development workflow
+
+**This codebase is yours.** Redesign what you touch into the shape it would have had if the change had been assumed from the start; don't staple onto a design that no longer fits. Push small, checked changes straight to `develop` and watch them in production. Better to break `develop`, notice quickly and fix it than never to have made the change. Open a PR when a human needs to think the change through: a new interface, a change in a scientific quantity, anything a collaborator runs by hand. Leave what you write clear enough that a person can run it by hand.
 
 **We are in rapid iteration.** Changes that require re-running the pipeline are fine; a PR that changes science defaults (detection parameters, cuts, module options) does not need a completed rerun to be accepted — state what we expect the rerun to show, and do the rerun when it comes up.
 
 
-- **`develop` is the integration branch** — open PRs against it. `main` /
-  `master` are release branches.
+- **`develop` is the integration branch**: direct pushes and PRs both land there.
+  `main` / `master` are release branches.
 - **Tests** run with `pytest`. CI runs them *inside the image*, so the suite
   exercises exactly what ships — run them the same way, in the container.
 - **CI** (`.github/workflows/deploy-image.yml`): every PR and push builds the
@@ -137,23 +157,40 @@ where the change lives — and *scientific* decisions in `astra.yaml`, below.
 
 ## Scientific decisions live in `astra.yaml`
 
-`astra.yaml` at the repo root is the pipeline's decision record: every
-consequential scientific choice embedded in the code and committed configs,
-with its rationale, alternatives and selected default. `universes/committed.yaml`
-pins the option the committed configuration selects for every decision.
-`@sc [decision:<id>]` tags live at implementing code/config sites; optional
-`Values:` sentences assert committed values within those tagged sites. The
-rationale stays in ASTRA, while local `@sc` contracts hold site-specific
-constraints. `tests/unit/test_decisions.py` checks tag syntax, bidirectional
-decision/site coverage, values, and test `decision` markers. To inspect tags at
-an implementation site, run `python -m tests.helpers.decisions <path>[:<line>]`;
-`--decision <id>` lists its sites, and `--diff origin/develop` the decisions
-your branch touches and whether their record changed (CI posts this list on
-every PR). The format is ASTRA.
+`astra.yaml` at the repo root is the pipeline's ASTRA 0.1 decision record:
+every consequential scientific choice embedded in the code and committed
+configs, with its rationale, alternatives and evidence. Its `universes:` map
+pins `baseline_run1` (run 1, the pipeline behind `run1-snap3` and v2.0.0) and
+`committed` (current `develop`, derived from `baseline_run1`). Committed files
+(`auxdir/CFIS/tiles_202604/tiles_r.txt`, `workflow/config.yaml`) are root
+`inputs:`, external survey products (DR6 tiles, exposures, tile catalogues,
+masks, runtime image) are root fetch `outputs:`, and six sub-analyses in
+`analyses/<stage>/astra.yaml` run in data order from `masking` through
+`catalogue_assembly`, ending at `final_cat`, `star_catalogue` and
+`coverage_maps`. `@sc [decision:<id>]` tags live at implementing code/config
+sites; optional `Values:` sentences assert committed values within those tagged
+sites. The rationale stays in ASTRA, while local `@sc` contracts hold
+site-specific constraints. `tests/unit/test_decisions.py` checks tag syntax,
+bidirectional decision/site coverage, values, and test `decision` markers. To
+inspect tags at an implementation site, run
+`python -m tests.helpers.decisions <path>[:<line>]`; `--decision <id>` lists
+its sites, and `--diff origin/develop` the decisions your branch touches and
+whether their record changed (CI posts this list on every PR).
 
-`uvx astra-tools@0.2.17 guide` is the briefing and
-`uvx astra-tools@0.2.17 spec` the field reference. The file's header states
-its conventions, including `[HARDCODED]` and `[LINT]`.
+In Python, a tag goes in the docstring of the module, class or function it
+governs, or in a comment directly above a module-level statement; a `# @sc`
+comment inside a function body has no site and fails the test. In configs, the
+tag comment must not break the file's format (a SExtractor `.conv` needs
+`CONV` on line 1), so run the real tool after tagging.
+
+**Snakemake runs production.** The Snakemake workflow in `workflow/` keeps
+running production while `lc` (Lightcone's command line, which runs the recipes
+`astra.yaml` declares) reproduces its outputs stage by stage. Snakemake is
+retired only once `lc` has been shown to do everything it does.
+
+`uvx --prerelease allow astra-tools@0.3.0rc5 guide` is the briefing and
+`uvx --prerelease allow astra-tools@0.3.0rc5 spec` the field reference. The
+file's header states its conventions, including `[HARDCODED]` and `[LINT]`.
 
 Membership test: a different defensible choice would change which objects enter
 the shear catalogue, or the numbers attached to them. Detection thresholds,
@@ -163,12 +200,16 @@ allocation, failure reporting, provenance) is out; it lives in the PR and in the
 PRD, CosmoStat/shapepipe#848.
 
 **A scientific change is not finished until the record is.** When a change moves
-what the pipeline measures, amend `astra.yaml` in the same PR (add the decision,
-or edit its rationale, options, Values and site tags), pin the selected option
-in `universes/committed.yaml`, and say so in the PR description.
+what the pipeline measures, amend `astra.yaml` (or the stage's
+`analyses/<stage>/astra.yaml`) in the same PR (add the decision, or edit its
+rationale, options, Values and site tags), pin the selected option in the
+`committed` universe of `astra.yaml`, and say so in the PR description.
 `tests/unit/test_decisions.py` runs in CI; a scientific change that breaks its
-site/value checks or leaves the record stale is unfinished. Before committing:
+site/value checks or leaves the record stale is unfinished. Other module tests
+(e.g. `tests/module/test_ngmix_defect_fill.py`) also read `astra.yaml`, so run
+the full suite (`pytest --ignore=tests/science`) inside the container after
+restructuring the ASTRA spec, not only `test_decisions.py`. Before committing:
 
 ```bash
-uvx astra-tools@0.2.17 validate
+uvx --prerelease allow astra-tools@0.3.0rc5 validate --verify-evidence
 ```
