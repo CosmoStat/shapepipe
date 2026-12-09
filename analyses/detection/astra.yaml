@@ -36,7 +36,7 @@ decisions:
     label: Object list and NUMBER of the tile galaxy sample
     rationale: >-
       Both options run ShapePipe's tile SExtractor, so data and image simulations share one
-      detection and measurement path: windowed positions, VIGNET neighbour markers and every
+      detection and measurement path: windowed positions, segmentation labels and every
       SExtractor column. In real data each detection is then paired with its mutual nearest
       neighbour within 1 px in Gwyn's UNIONS per-tile catalogue and takes its NUMBER, so shape,
       photometry and photo-z catalogues share one object list and one ID (TILE_UNIQUE_ID);

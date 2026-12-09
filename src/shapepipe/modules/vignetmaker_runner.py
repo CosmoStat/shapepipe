@@ -142,8 +142,10 @@ def vignetmaker_runner(
                 )
             f_wcs_path = input_file_list[1]
 
-            # Process inputs
-            vm_inst.process_me(image_dirs, image_pattern, f_wcs_path, radius)
+            # Fourth input: the tile segmentation check image, registered
+            # onto every image epoch (register_categories).
+            vm_inst.process_me(image_dirs, image_pattern, f_wcs_path, radius,
+                               input_file_list[3])
 
         else:
 

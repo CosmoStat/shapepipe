@@ -116,7 +116,7 @@ def _metacal_noshear_g(seed):
         n_epochs=2,
         img_size=51,
     )
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals,
         psfs,
@@ -240,7 +240,7 @@ def _metacal_noshear_g_with_psf(seed, **kwargs):
         n_epochs=2,
         img_size=51,
     )
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals,
         psfs,
@@ -1040,7 +1040,7 @@ def _do_ngmix_metacal_on_psf(psf_shear, seed=7, n_epochs=2):
         img_size=51,
         psf_shear=psf_shear,
     )
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals,
         psfs,
@@ -1343,7 +1343,7 @@ def test_failed_epoch_is_dropped_not_the_object():
     flags[1][5, 5] = 1
     gals[1][4:7, 4:7] = np.nan
     gals[1][5, 5] = 0.0
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals, psfs, weights, flags, jacobs,
     )

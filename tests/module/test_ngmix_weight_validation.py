@@ -139,7 +139,7 @@ def fit_direct(gal, psf_im, bkg_rms, seed):
 def fit_metacal(gal, psf_im, bkg_rms, seed):
     """End-to-end module path: Postage_stamp -> do_ngmix_metacal noshear."""
     rng = np.random.RandomState(seed)
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals = [gal]
     stamp.psfs = [psf_im]
     stamp.weights = [np.ones_like(gal)]
@@ -362,7 +362,7 @@ def _psf_orig_via_metacal(psf_noise, psf_shear=PSF_SHEAR, seed=7):
         )
         hsm = galsim.hsm.FindAdaptiveMom(galsim.Image(psfs[0], scale=PIX_SCALE))
         g_truth = np.array([hsm.observed_shape.g1, hsm.observed_shape.g2])
-        stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+        stamp = Postage_stamp(bkg_sub=False)
         (stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs) = (
             gals, psfs, weights, flags, jacobs,
         )
