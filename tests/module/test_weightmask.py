@@ -80,6 +80,9 @@ def _make_cfis_like_ccd(shape=(256, 256), seed=42):
     survey_flag[:, :8] = 1
     survey_flag[:, bad_col] = 1
     survey_flag[cy - 10 : cy + 11, cx - 1] = 8
+    # Delivered cosmic-ray value on a star core, as in sharp seeing (#1030)
+    sy, sx = star_coords[0]
+    survey_flag[sy - 1 : sy + 2, sx - 1 : sx + 2] = 8
     survey_weight = np.where(survey_flag == 0, 1, 0).astype(np.int16)
 
     return sci, hdr, survey_weight, survey_flag, star_coords, bad_col
@@ -137,7 +140,8 @@ def test_processor_catches_saturation_strips_detected_and_preserves_survey(
     assert np.count_nonzero(f_out & QUALITY_BITS["DETECTED"]) == 0
     assert np.count_nonzero(f_out & ~DEFECT_BITS) == 0
 
-    # Clean unsaturated stars remain unflagged with positive weight
+    # Clean unsaturated stars remain unflagged with positive weight, including
+    # the one whose core the delivered flag marks as a cosmic ray
     for sy, sx in star_coords:
         assert f_out[sy, sx] == 0
         assert w_out[sy, sx] > 0.0
@@ -165,6 +169,26 @@ def test_processor_catches_saturation_strips_detected_and_preserves_survey(
     clean_sky = (w_out > 0) & (np.abs(sci - 950.0) < 100.0)
     med_w = float(np.median(w_out[clean_sky]))
     assert 0.0008 < med_w < 0.0032
+
+
+@pytest.mark.decision("masking.pixel_mask_source")
+def test_survey_mask_leaves_out_compact_cosmic_ray_islands(tmp_path):
+    """Compact value-8 islands drop out; edges, bleeds and other bits stay."""
+    flag = np.zeros((80, 40), dtype=np.int16)
+    flag[10, 10:12] = 8  # cosmic-ray candidate (or star core)
+    flag[20, 20] = 11  # value 8 with bad-pixel bits
+    flag[:, 30] = 8  # long edge column carrying plain value 8
+    flag[40, 5] = 1
+    weight = np.where(flag == 0, 1, 0).astype(np.int16)
+    hdr = fits.Header()
+    bad = build_survey_badpix_mask(
+        _write_fits(tmp_path / "flag.fits", flag, hdr),
+        _write_fits(tmp_path / "weight.fits", weight, hdr),
+        shape=flag.shape,
+    )
+    assert not bad[10, 10:12].any()
+    assert bad[20, 20] and bad[40, 5] and bad[:, 30].all()
+    assert np.count_nonzero(bad) == 1 + 1 + 80
 
 
 def test_preserve_survey_mask_false_drops_survey_bad_column(tmp_path):

@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import yaml
 from astropy.io import fits
+from scipy.ndimage import label
 from weightmask import QUALITY_BITS
 from weightmask import __version__ as WM_VERSION
 from weightmask.bad import compute_flat_bad_mask_cached
@@ -31,6 +32,15 @@ from shapepipe.pipeline import file_io
 # INVALID_VARIANCE=32, NO_DATA=64), excluding DETECTED=8 so stars and galaxies
 # are never flagged as defects in SExtractor IMAFLAGS_ISO or ngmix.
 DEFECT_BITS = int(DEFAULT_ZERO_WEIGHT_BITS)
+
+# Cosmic-ray candidate value of the delivered CFIS flag maps (WeightWatcher).
+# In sharp seeing it covers the cores of most faint stars, so compact islands
+# of it are left out of the preserved survey mask and weightmask's own
+# cosmic-ray detection, which spares stars, replaces them. Islands larger than
+# SURVEY_CR_MAX_AREA pixels (8-connected) are CCD edges and bleed trails, and
+# stay masked; star cores flagged with it span at most ~30 pixels.
+SURVEY_CR_FLAG = 8
+SURVEY_CR_MAX_AREA = 50
 
 _CCD_SUFFIX_RE = re.compile(r"-(\d+)$")
 
@@ -194,8 +204,11 @@ def build_survey_badpix_mask(
     When running without master flatfields, CFIS delivered survey flags and
     zero-weight pixels carry Elixir's static bad pixels, bad columns, and hot
     pixels. Passing their union into ``weightmask`` as ``badpix_mask`` keeps
-    all delivered survey defects while letting ``weightmask`` add histogram
-    saturation, bleed trails, and cosmic-ray masking on top.
+    those defects while letting ``weightmask`` add histogram saturation,
+    bleed trails, and cosmic-ray masking on top. Compact islands of the
+    delivered cosmic-ray value ``SURVEY_CR_FLAG``, and the zero weight they
+    alone set, are left out: ``weightmask`` re-detects the cosmic rays among
+    them without masking star cores.
 
     Parameters
     ----------
@@ -217,6 +230,7 @@ def build_survey_badpix_mask(
         return None
 
     bad = None
+    compact_cr = False
     if flag_path is not None:
         flag_arr = fits.getdata(flag_path)
         if shape is not None and flag_arr.shape != shape:
@@ -224,7 +238,11 @@ def build_survey_badpix_mask(
                 f"Survey flag shape {flag_arr.shape} does not match "
                 f"science shape {shape}."
             )
-        bad = flag_arr != 0
+        cr = (flag_arr & SURVEY_CR_FLAG) != 0
+        islands, _ = label(cr, structure=np.ones((3, 3)))
+        area = np.bincount(islands.ravel())[islands]
+        compact_cr = cr & (area <= SURVEY_CR_MAX_AREA)
+        bad = ((flag_arr & ~SURVEY_CR_FLAG) != 0) | (cr & ~compact_cr)
     if weight_path is not None:
         weight_arr = fits.getdata(weight_path)
         if shape is not None and weight_arr.shape != shape:
@@ -232,7 +250,7 @@ def build_survey_badpix_mask(
                 f"Survey weight shape {weight_arr.shape} does not match "
                 f"science shape {shape}."
             )
-        zero_w = (~np.isfinite(weight_arr)) | (weight_arr <= 0)
+        zero_w = ((~np.isfinite(weight_arr)) | (weight_arr <= 0)) & ~compact_cr
         bad = zero_w if bad is None else (bad | zero_w)
     return bad
 
@@ -266,7 +284,9 @@ class WeightMaskProcessor:
         Override ``streak_masking.enable``. Default is ``False``.
     preserve_survey_mask : bool, optional
         If ``True`` (default), pass delivered survey defects
-        ``(flag != 0) | (weight <= 0)`` into ``weightmask`` as ``badpix_mask``.
+        ``(flag != 0) | (weight <= 0)``, less compact cosmic-ray islands (see
+        :func:`build_survey_badpix_mask`), into ``weightmask`` as
+        ``badpix_mask``.
     flat_dir : str, optional
         Optional directory containing master flat MEF files matching header
         ``FLAT``. When unset, ``weightmask`` assumes unit flat ``F = 1``.
