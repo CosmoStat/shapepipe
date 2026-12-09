@@ -57,7 +57,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="08 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="09 Dec, 2026"/>
   
     
     <script src="../../../_static/searchtools.js"></script>
@@ -601,6 +601,11 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">_correct_pattern</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">getboolean</span><span class="p">(</span>
             <span class="s2">"FILE"</span><span class="p">,</span>
             <span class="s2">"CORRECT_FILE_PATTERN"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_keep_input_list</span> <span class="o">=</span> <span class="n">config</span><span class="o">.</span><span class="n">getexpandedboolean</span><span class="p">(</span>
+            <span class="s2">"FILE"</span><span class="p">,</span>
+            <span class="s2">"KEEP_INPUT_LIST"</span><span class="p">,</span>
+            <span class="n">fallback</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
         <span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_run_log_file</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">setpath</span><span class="p">(</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_output_dir</span><span class="p">,</span>
@@ -1776,6 +1781,7 @@
         <span class="n">ext_list</span><span class="p">,</span>
         <span class="n">num_scheme</span><span class="p">,</span>
         <span class="n">run_method</span><span class="p">,</span>
+        <span class="n">run_name</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
     <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Save Process List.</span>
 
@@ -1791,6 +1797,10 @@
 <span class="sd">            List of file extensions</span>
 <span class="sd">        num_scheme : str</span>
 <span class="sd">            Numbering scheme</span>
+<span class="sd">        run_method : str</span>
+<span class="sd">            Run method</span>
+<span class="sd">        run_name : str, optional</span>
+<span class="sd">            Module run name used to name the saved file</span>
 
 <span class="sd">        """</span>
         <span class="n">np_mmap_list</span> <span class="o">=</span> <span class="p">[</span>
@@ -1798,7 +1808,10 @@
             <span class="k">for</span> <span class="n">pattern</span><span class="p">,</span> <span class="n">ext</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">pattern_list</span><span class="p">,</span> <span class="n">ext_list</span><span class="p">)</span>
         <span class="p">]</span>
         <span class="n">match_mmap</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">setpath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_tmp_dir</span><span class="p">,</span> <span class="s2">"matching_num_patterns.npy"</span><span class="p">)</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">process_mmap</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">setpath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_tmp_dir</span><span class="p">,</span> <span class="s2">"process_list.npy"</span><span class="p">)</span>
+        <span class="n">process_name</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"process_list_</span><span class="si">{</span><span class="n">run_name</span><span class="si">}</span><span class="s2">.npy"</span> <span class="k">if</span> <span class="n">run_name</span> <span class="k">else</span> <span class="s2">"process_list.npy"</span>
+        <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">process_mmap</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">setpath</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_tmp_dir</span><span class="p">,</span> <span class="n">process_name</span><span class="p">)</span>
 
         <span class="n">re_pattern</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_re</span><span class="p">(</span><span class="n">num_scheme</span><span class="p">)</span>
 
@@ -1834,10 +1847,11 @@
     <span class="k">def</span><span class="w"> </span><span class="nf">remove_process_mmap</span><span class="p">(</span><span class="bp">self</span><span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Remove Process MMAP.</span>
 
-<span class="sd">        Remove process list memory map.</span>
+<span class="sd">        Remove process list memory map unless ``KEEP_INPUT_LIST`` is enabled.</span>
 
 <span class="sd">        """</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">_remove_mmaps</span><span class="p">([</span><span class="bp">self</span><span class="o">.</span><span class="n">process_mmap</span><span class="p">])</span></div>
+        <span class="k">if</span> <span class="ow">not</span> <span class="bp">self</span><span class="o">.</span><span class="n">_keep_input_list</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_remove_mmaps</span><span class="p">([</span><span class="bp">self</span><span class="o">.</span><span class="n">process_mmap</span><span class="p">])</span></div>
 
 
 <div class="viewcode-block" id="FileHandler._get_module_input_files">
@@ -1865,6 +1879,7 @@
             <span class="n">ext_list</span><span class="p">,</span>
             <span class="n">num_scheme</span><span class="p">,</span>
             <span class="n">run_method</span><span class="p">,</span>
+            <span class="n">run_name</span><span class="o">=</span><span class="n">run_name</span><span class="p">,</span>
         <span class="p">)</span></div>
 
 
@@ -1988,7 +2003,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 08 Dec, 2026.
+  Last updated on 09 Dec, 2026.
   <br/>
 </p>
   </div>
