@@ -363,6 +363,7 @@ universes:
       star_selection_psf.psf_model_complexity: pixel_basis_deg2_per_ccd
       star_selection_psf.psf_sampling: native
       star_selection_psf.psf_chromaticity: achromatic
+      star_selection_psf.psf_colour_purification: disabled
       star_selection_psf.psf_rendering: centred
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2
       shape_measurement.ngmix_seed_mode: position_seed
@@ -391,4 +392,5 @@ universes:
     derived_from: baseline_run1
     decisions:
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
+      star_selection_psf.psf_colour_purification: purify_and_colour
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
