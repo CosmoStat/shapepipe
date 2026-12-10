@@ -43,10 +43,13 @@ import pytest
 from shapepipe.modules.ngmix_package.ngmix import (
     PSF_NOISE,
     Postage_stamp,
+    defect_mask,
     do_ngmix_metacal,
     get_prior,
     make_ngmix_observation,
     make_runners,
+    prepare_ngmix_weights,
+    prepare_postage_stamps,
 )
 
 PIX_SCALE = 0.1857  # arcsec, CFIS convention
@@ -431,3 +434,162 @@ def test_psf_weight_leaves_metacal_shear_invariant():
             res_w[mtype]["g"], res_u[mtype]["g"], rtol=0, atol=1e-6,
             err_msg=f"PSF-obs weight moved the metacal {mtype} shear",
         )
+
+
+# ---------------------------------------------------------------------------
+# Direct exposure-weight inverse variance (WEIGHT_SOURCE = "exposure_weight")
+# ---------------------------------------------------------------------------
+
+
+def test_exposure_weight_matches_equivalent_bkg_rms_and_ignores_invalid_rms():
+    """exposure_weight uses weight directly and 1/sqrt(weight) for fixnoise."""
+    n = 21
+    rng_data = np.random.RandomState(42)
+    gal = rng_data.normal(0.0, 2.5, (n, n))
+    rms = np.linspace(1.5, 4.0, n)[None, :] * np.ones((n, 1))
+    weight = 1.0 / rms ** 2
+    flag = np.zeros((n, n), dtype=np.int32)
+    # Mark a few defects: zero weight, negative weight, NaN weight, and flag.
+    weight[2, 2] = 0.0
+    weight[3, 5] = -1.0
+    weight[4, 7] = np.nan
+    flag[10, 12] = 1
+    weight[10, 12] = 0.0
+    gal[2, 2] = gal[3, 5] = gal[4, 7] = gal[10, 12] = 1e6
+
+    # Equivalent bkg_rms representation on the same defects.
+    rms_ref = np.where(np.isfinite(weight) & (weight > 0), rms, 0.0)
+    w_ref_bin = np.where(np.isfinite(weight) & (weight > 0), 1.0, 0.0)
+
+    gal_ew, w_ew, noise_ew = prepare_ngmix_weights(
+        gal, weight, flag, np.random.RandomState(9),
+        bkg_rms=np.full((n, n), np.nan),  # must be ignored
+        weight_source="exposure_weight",
+    )
+    gal_rms, w_rms, noise_rms = prepare_ngmix_weights(
+        gal, w_ref_bin, flag, np.random.RandomState(9),
+        bkg_rms=rms_ref,
+        weight_source="bkg_rms",
+    )
+    npt.assert_allclose(w_ew, w_rms, rtol=1e-12, atol=1e-12)
+    npt.assert_allclose(gal_ew, gal_rms, rtol=1e-12, atol=1e-12)
+    npt.assert_allclose(noise_ew, noise_rms, rtol=1e-12, atol=1e-12)
+
+    # Defect mask under exposure_weight catches <=0/non-finite weight and
+    # ignores invalid bkg_rms.
+    dm = defect_mask(
+        weight, flag, bkg_rms=np.full((n, n), np.nan),
+        weight_source="exposure_weight",
+    )
+    expected_dm = (~np.isfinite(weight)) | (weight <= 0) | (flag != 0)
+    npt.assert_array_equal(dm, expected_dm)
+
+    with pytest.raises(ValueError, match="WEIGHT_SOURCE"):
+        prepare_ngmix_weights(
+            gal, weight, flag, np.random.RandomState(0), weight_source="bogus"
+        )
+    with pytest.raises(ValueError, match="WEIGHT_SOURCE"):
+        defect_mask(weight, flag, weight_source="bogus")
+
+
+def test_exposure_weight_direct_chi2_and_metacal_ramp_gain():
+    """GalSim noise-injection check for weight_source='exposure_weight'.
+
+    With weight = 1 / rms_ramp**2 and bkg_rms=None, direct fits must recover
+    chi2per ~ 1 (absolute ivar normalisation) and metacal fits must beat
+    binary weights under the x8 noise ramp (proving matching per-pixel
+    fixnoise sigma 1/sqrt(weight)).
+    """
+    rms_map = rms_ramp()
+    ivar_map = 1.0 / rms_map ** 2
+
+    def fit_direct_ew(gal, psf_im, _unused, seed):
+        rng = np.random.RandomState(seed)
+        obs = make_ngmix_observation(
+            gal, ivar_map, np.zeros_like(gal), psf_im, WCS.jacobian(), rng,
+            bkg_rms=None, centroid_source="hsm",
+            weight_source="exposure_weight",
+        )
+        prior = get_prior(PIX_SCALE, rng)
+        runner, psf_runner = make_runners(prior, GAL_FLUX, rng)
+        boot = ngmix.bootstrap.Bootstrapper(
+            runner=runner, psf_runner=psf_runner, ignore_failed_psf=True
+        )
+        obs_list = ngmix.observation.ObsList()
+        obs_list.append(obs)
+        return boot.go(obs_list)
+
+    def fit_metacal_ew(gal, psf_im, _unused, seed):
+        rng = np.random.RandomState(seed)
+        stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+        stamp.gals = [gal]
+        stamp.psfs = [psf_im]
+        stamp.weights = [ivar_map]
+        stamp.flags = [np.zeros_like(gal)]
+        stamp.jacobs = [WCS.jacobian()]
+        res, _, _ = do_ngmix_metacal(
+            stamp, get_prior(PIX_SCALE, rng), GAL_FLUX, rng,
+            centroid_source="hsm", weight_source="exposure_weight",
+        )
+        return res["noshear"]
+
+    ens_direct = run_ensemble(fit_direct_ew, rms_map, use_ivar=False)
+    assert_unbiased(ens_direct)
+    mean_chi2 = ens_direct["chi2per"].mean()
+    assert abs(mean_chi2 - 1.0) < CHI2_TOL, (
+        f"exposure_weight direct mean chi2per {mean_chi2:.3f} != 1"
+    )
+
+    ens_mcal_ew = run_ensemble(fit_metacal_ew, rms_map, use_ivar=False)
+    ens_mcal_bin = run_ensemble(fit_metacal, rms_map, use_ivar=False)
+    assert_unbiased(ens_mcal_ew)
+    ratio = paired_scatter_ratio(ens_mcal_ew, ens_mcal_bin)
+    assert ratio < 0.9, (
+        f"metacal exposure_weight/binary scatter ratio {ratio:.3f} >= 0.9"
+    )
+
+
+def test_prepare_postage_stamps_exposure_weight_skips_bkg_rms_and_rescales():
+    """prepare_postage_stamps rescales weight by 1/Fscale^2 and ignores bkg_rms."""
+    from types import SimpleNamespace
+    from astropy.io import fits
+    from astropy.wcs import WCS as AstropyWCS
+
+    n = 51
+    ra, dec = 150.0, 2.0
+    wcs = AstropyWCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crval = [ra, dec]
+    wcs.wcs.crpix = [n / 2, n / 2]
+    wcs.wcs.cdelt = [-0.187 / 3600, 0.187 / 3600]
+    fscale = 2.0
+    header = fits.Header({"FSCALE": fscale}).tostring()
+
+    rng = np.random.default_rng(7)
+    gal = rng.normal(0.0, 1.0, (n, n))
+    weight = np.full((n, n), 0.25)
+    flag = np.zeros((n, n), dtype=np.int32)
+
+    class _BoomDict:
+        def __getitem__(self, _k):
+            raise AssertionError("bkg_rms_vign_cat should not be read")
+
+    vignet = SimpleNamespace(
+        gal_vign_cat={"1": {"2100001-20": {"VIGNET": gal, "OFFSET": np.zeros(2)}}},
+        bkg_vign_cat=None,
+        bkg_rms_vign_cat=_BoomDict(),
+        psf_vign_cat={"1": {"2100001-20": {"VIGNET": np.ones((n, n))}}},
+        weight_vign_cat={"1": {"2100001-20": {"VIGNET": weight}}},
+        flag_vign_cat={"1": {"2100001-20": {"VIGNET": flag}}},
+        f_wcs_file={"2100001": {20: {"WCS": wcs, "header": header}}},
+    )
+    tile_cat = SimpleNamespace(
+        vign=None, seg=None, ra=np.array([ra]), dec=np.array([dec])
+    )
+    stamp = prepare_postage_stamps(
+        vignet, 1, 0, tile_cat, bkg_sub=False,
+        weight_source="exposure_weight",
+    )
+    assert len(stamp.weights) == 1
+    npt.assert_allclose(stamp.weights[0], weight / fscale ** 2)
+    assert stamp.bkg_rms == [None]

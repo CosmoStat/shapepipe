@@ -319,3 +319,21 @@ def test_weightmask_runner_invocation(tmp_path):
     assert ret == (None, None)
     assert (out_dir / "weight-1000001-2.fits").is_file()
     assert (out_dir / "flag-1000001-2.fits").is_file()
+
+
+def test_build_survey_badpix_mask_accepts_uint8_flag_image(tmp_path):
+    """Unsigned uint8 flag maps must not overflow on ~SURVEY_CR_FLAG (NumPy 2)."""
+    flg = np.zeros((32, 32), dtype=np.uint8)
+    flg[5:8, 5:8] = 8  # compact CR island (9 px <= 50) -> dropped
+    flg[0, :] = 1  # static bad row -> preserved
+    flg[20:22, :] = 8  # large value-8 band (64 px > 50) -> preserved
+    flg_p = _write_fits(tmp_path / "flag_u8.fits", flg, fits.Header())
+    wgt = np.ones((32, 32), dtype=np.float32)
+    wgt[flg != 0] = 0.0
+    wgt_p = _write_fits(tmp_path / "weight_f32.fits", wgt, fits.Header())
+
+    bad = build_survey_badpix_mask(flag_path=flg_p, weight_path=wgt_p)
+    assert bad is not None
+    assert not bad[5:8, 5:8].any()
+    assert bad[0, :].all()
+    assert bad[20:22, :].all()

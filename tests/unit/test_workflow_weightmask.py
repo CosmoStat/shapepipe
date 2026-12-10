@@ -254,3 +254,91 @@ def test_run_report_includes_exp_weightmask_only_when_opted_in(monkeypatch):
         "exp_weightmask",
         "exp_psf",
     ]
+
+
+def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(
+    tmp_path, monkeypatch
+):
+    """config_tile_Ng_template.ini expands SP_NGMIX_WEIGHT_SOURCE and
+    ngmix_runner skips opening BKG_RMS_VIGNET_PATH under exposure_weight."""
+    from types import SimpleNamespace
+    from sqlitedict import SqliteDict
+    import shapepipe.modules.ngmix_runner as ngmix_runner_mod
+
+    monkeypatch.delenv("SP_NGMIX_WEIGHT_SOURCE", raising=False)
+    parser = CustomParser()
+    parser.read(CONFIG_DIR / "config_tile_Ng_template.ini")
+    assert parser.getexpanded("NGMIX_RUNNER", "WEIGHT_SOURCE") == ""
+
+    monkeypatch.setenv("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight")
+    assert (
+        parser.getexpanded("NGMIX_RUNNER", "WEIGHT_SOURCE")
+        == "exposure_weight"
+    )
+
+    # Invoke ngmix_runner with a non-existent BKG_RMS_VIGNET_PATH:
+    # exposure_weight must not fail or pass it; bkg_rms must raise.
+    cfg = CustomParser()
+    cfg.read_string(
+        f"""
+[NGMIX_RUNNER]
+MAG_ZP = 30.0
+ID_OBJ_MIN = 1
+ID_OBJ_MAX = 1
+WEIGHT_SOURCE = exposure_weight
+BKG_RMS_VIGNET_PATH = {tmp_path}/does_not_exist{{file_number_string}}.sqlite
+"""
+    )
+    inputs = []
+    for name in (
+        "sexcat.fits",
+        "image.sqlite",
+        "bkg.sqlite",
+        "psf.sqlite",
+        "weight.sqlite",
+        "flag.sqlite",
+        "wcs.sqlite",
+    ):
+        p = tmp_path / name
+        if name.endswith(".sqlite"):
+            with SqliteDict(str(p)) as db:
+                db["1"] = {"2100001-0": {"VIGNET": np.ones((5, 5))}}
+                db.commit()
+        else:
+            p.write_bytes(b"")
+        inputs.append(str(p))
+
+    captured = {}
+
+    class _DummyNgmix:
+        def __init__(self, input_file_list, *args, **kwargs):
+            captured["input_file_list"] = list(input_file_list)
+            captured["weight_source"] = kwargs["weight_source"]
+
+        def process(self):
+            captured["processed"] = True
+
+    monkeypatch.setattr(ngmix_runner_mod, "Ngmix", _DummyNgmix)
+    log = SimpleNamespace(info=lambda *a, **k: None, warning=lambda *a, **k: None)
+    ngmix_runner_mod.ngmix_runner(
+        inputs,
+        {"output": str(tmp_path)},
+        "-001-001",
+        cfg,
+        "NGMIX_RUNNER",
+        log,
+    )
+    assert captured["processed"] is True
+    assert captured["weight_source"] == "exposure_weight"
+    assert len(captured["input_file_list"]) == 6  # no bkg_rms appended
+
+    cfg.set("NGMIX_RUNNER", "WEIGHT_SOURCE", "bkg_rms")
+    with pytest.raises(FileNotFoundError, match="does_not_exist"):
+        ngmix_runner_mod.ngmix_runner(
+            inputs,
+            {"output": str(tmp_path)},
+            "-001-001",
+            cfg,
+            "NGMIX_RUNNER",
+            log,
+        )

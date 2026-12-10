@@ -64,11 +64,14 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
         for (_, _), (pre, shell, _) in _jobs(dag, survey).items():
             assert "SP_EXP_MASK_" not in (pre or "")
             assert "SP_WEIGHTMASK_" not in (pre or "")
+            assert "SP_NGMIX_WEIGHT_SOURCE" not in (pre or "")
             assert "--flag-dir" not in (shell or "")
 
     sims = Campaign(tmp_path / "sims-default", "image_sims", "fake")
     with resolve_dag(sims) as dag:
         assert "exp_weightmask" not in dag.rule_names
+        for (_, _), (pre, _, _) in _jobs(dag, sims).items():
+            assert "SP_NGMIX_WEIGHT_SOURCE" not in (pre or "")
 
 
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
@@ -120,6 +123,13 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
         for job in dag.jobs_for("tile_vignets"):
             assert (
                 "export SP_EXP_MASK_RUNNER='weightmask_runner'"
+                in job.params.pre.splitlines()
+            )
+            assert job.params.weight_source == "exposure_weight"
+
+        for job in dag.jobs_for("tile_ngmix"):
+            assert (
+                "export SP_NGMIX_WEIGHT_SOURCE='exposure_weight'"
                 in job.params.pre.splitlines()
             )
 
@@ -186,6 +196,43 @@ def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
         with resolve_dag(missing_flat):
             pass
 
+    bad_ws = Campaign(tmp_path / "bad-ws", "data", "psfex")
+    bad_ws.config["ngmix_weight_source"] = "bogus"
+    bad_ws.write_config()
+    with pytest.raises(
+        WorkflowError, match=r"Invalid ngmix_weight_source='bogus'"
+    ):
+        with resolve_dag(bad_ws):
+            pass
+
+
+def test_ngmix_weight_source_explicit_overrides(tmp_path, resolve_dag):
+    """ngmix_weight_source overrides the mode default on both data and sims."""
+    wm_bkg = Campaign(tmp_path / "wm-bkg", "data", "psfex")
+    wm_bkg.config["exposure_masking"] = "weightmask"
+    wm_bkg.config["ngmix_weight_source"] = "bkg_rms"
+    wm_bkg.write_config()
+    with resolve_dag(wm_bkg) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert (
+                "export SP_NGMIX_WEIGHT_SOURCE='bkg_rms'"
+                in job.params.pre.splitlines()
+            )
+        for job in dag.jobs_for("tile_vignets"):
+            assert job.params.weight_source == "bkg_rms"
+
+    sims_ew = Campaign(tmp_path / "sims-ew", "image_sims", "fake")
+    sims_ew.config["ngmix_weight_source"] = "exposure_weight"
+    sims_ew.write_config()
+    with resolve_dag(sims_ew) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert (
+                "export SP_NGMIX_WEIGHT_SOURCE='exposure_weight'"
+                in job.params.pre.splitlines()
+            )
+        for job in dag.jobs_for("tile_vignets"):
+            assert job.params.weight_source == "exposure_weight"
+
 
 INHERITED_WM_ENV = {
     f"{prefix}{name}": value
@@ -197,6 +244,7 @@ INHERITED_WM_ENV = {
         ("SP_WEIGHTMASK_STREAKS", "True"),
         ("SP_WEIGHTMASK_PRESERVE_SURVEY", "False"),
         ("SP_WEIGHTMASK_FLAT_DIR", "/tmp/flats"),
+        ("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight"),
     )
 }
 

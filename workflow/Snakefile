@@ -243,6 +243,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_WEIGHTMASK_STREAKS",
         "SP_WEIGHTMASK_PRESERVE_SURVEY",
         "SP_WEIGHTMASK_FLAT_DIR",
+        "SP_NGMIX_WEIGHT_SOURCE",
     ):
         os.environ.pop(_prefix + _name, None)
 
@@ -310,9 +311,18 @@ def _ngmix_options(name):
 
 DEFECT_FILLS = _ngmix_options("DEFECT_FILLS")
 DEFECT_WEIGHTINGS = _ngmix_options("DEFECT_WEIGHTINGS")
+NGMIX_WEIGHT_SOURCES = _ngmix_options("WEIGHT_SOURCES")
+# Per-pixel inverse-variance weight source for ngmix: defaults to
+# "exposure_weight" under exposure_masking=weightmask (calibrated weightmask
+# ivar) and stays unset under survey (taking ngmix's bkg_rms default).
+# @sc [decision:shape_measurement.galaxy_pixel_weights]
+NGMIX_WEIGHT_SOURCE = config.get("ngmix_weight_source") or (
+    "exposure_weight" if EXPOSURE_MASKING == "weightmask" else ""
+)
 for _key, _value, _allowed in (
         ("defect_fill", DEFECT_FILL, DEFECT_FILLS),
-        ("defect_weighting", DEFECT_WEIGHTING, DEFECT_WEIGHTINGS)):
+        ("defect_weighting", DEFECT_WEIGHTING, DEFECT_WEIGHTINGS),
+        ("ngmix_weight_source", NGMIX_WEIGHT_SOURCE, NGMIX_WEIGHT_SOURCES)):
     if _value and _value not in _allowed:
         raise WorkflowError(
             f"Invalid {_key}={_value!r}; expected one of {list(_allowed)}.")
