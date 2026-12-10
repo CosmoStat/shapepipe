@@ -14,6 +14,8 @@ from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
     DEFECT_WEIGHTING,
+    WEIGHT_SOURCE,
+    WEIGHT_SOURCES,
     Ngmix,
     write_empty_tile_output,
 )
@@ -76,9 +78,31 @@ def ngmix_runner(
     # Path to merged single-exposure single-HDU headers
     f_wcs_path = input_file_list[wcs_idx]
 
+    # WEIGHT_SOURCE (optional, environment-expanded): per-pixel inverse-
+    # variance weight source, one of WEIGHT_SOURCES ("bkg_rms" reads
+    # BKG_RMS_VIGNET_PATH for 1/RMS^2; "exposure_weight" reads weight_vignet
+    # directly with matching fixnoise sigma 1/sqrt(weight)). Absent or empty
+    # takes WEIGHT_SOURCE ("bkg_rms").
+    weight_source = WEIGHT_SOURCE
+    if config.has_option(module_config_sec, "WEIGHT_SOURCE"):
+        weight_source = (
+            config.getexpanded(module_config_sec, "WEIGHT_SOURCE").strip()
+            or WEIGHT_SOURCE
+        )
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
+    w_log.info(f"WEIGHT_SOURCE = {weight_source}")
+
     # Optional background-rms vignet -> ngmix inverse-variance weight map (#779);
-    # all-or-nothing. Appended as the final positional input after the wcs slice.
-    if config.has_option(module_config_sec, "BKG_RMS_VIGNET_PATH"):
+    # all-or-nothing under weight_source="bkg_rms". Appended as the final
+    # positional input after the wcs slice. Under "exposure_weight", ngmix
+    # reads weight_vignet directly and does not open the background-RMS store.
+    if weight_source == "bkg_rms" and config.has_option(
+        module_config_sec, "BKG_RMS_VIGNET_PATH"
+    ):
         bkg_rms_vignet_path = config.getexpanded(
             module_config_sec,
             "BKG_RMS_VIGNET_PATH",
@@ -227,6 +251,7 @@ def ngmix_runner(
         metacal_psf=metacal_psf,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
+        weight_source=weight_source,
     )
 
     # Process ngmix shape measurement and metacalibration

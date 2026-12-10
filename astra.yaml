@@ -390,5 +390,7 @@ universes:
     description: The committed configuration on develop.
     derived_from: baseline_run1
     decisions:
+      masking.pixel_mask_source: weightmask
+      shape_measurement.galaxy_pixel_weights: exposure_weight
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
       star_selection_psf.psfex_candidate_vetting: pinned_explicit

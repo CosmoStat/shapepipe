@@ -42,6 +42,7 @@ dependencies = [
     "termcolor",
     "tqdm>=4.68.1",
     "vos>=3.6",
+    "weightmask>=0.3.0",
     "ngmix>=2.4",
 ]
 

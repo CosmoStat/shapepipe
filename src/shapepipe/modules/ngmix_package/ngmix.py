@@ -47,6 +47,18 @@ DEFECT_FILLS = ("interpolate", "noise")
 # @sc [decision:shape_measurement.defect_fill]
 DEFECT_FILL = "interpolate"
 
+# Where ngmix reads per-pixel inverse-variance weights from, selectable with
+# the WEIGHT_SOURCE option (see :func:`prepare_ngmix_weights`):
+#   "bkg_rms"         — 1 / bkg_rms**2 from BKG_RMS_VIGNET_PATH (or scalar
+#                       1 / sigma_mad**2 when bkg_rms is None);
+#   "exposure_weight" — the exposure weight stamp directly (already
+#                       flux-rescaled as weight / Fscale**2 by
+#                       :func:`rescale_epoch_fluxes`), with matching
+#                       fixnoise sigma 1 / sqrt(weight).
+WEIGHT_SOURCES = ("bkg_rms", "exposure_weight")
+# @sc [decision:shape_measurement.galaxy_pixel_weights]
+WEIGHT_SOURCE = "bkg_rms"
+
 # The epoch cuts (see :func:`prepare_postage_stamps`). Calibration outputs,
 # not options: an epoch is dropped when more than EPOCH_MASKED_FRACTION_CUT
 # of its stamp is in :func:`defect_mask`, or when a noise-filled
@@ -914,6 +926,10 @@ class Ngmix(object):
     defect_fill : str, optional
         What defect pixels hold before metacal, one of ``DEFECT_FILLS``
         (see :func:`interpolated_defects`); the default is ``DEFECT_FILL``.
+    weight_source : str, optional
+        Where ngmix reads per-pixel inverse-variance weights from, one of
+        ``WEIGHT_SOURCES`` (see :func:`prepare_ngmix_weights`); the default is
+        ``WEIGHT_SOURCE``.
 
     Notes
     -----
@@ -925,10 +941,12 @@ class Ngmix(object):
     IndexError
         If the length of the input file list is incorrect
     ValueError
-        If ``blend_handling``, ``defect_weighting`` or ``defect_fill`` is
-        unknown.
+        If ``blend_handling``, ``defect_weighting``, ``defect_fill`` or
+        ``weight_source`` is unknown.
 
     """
+
+    _weight_source = WEIGHT_SOURCE
 
     def __init__(
         self,
@@ -948,6 +966,7 @@ class Ngmix(object):
         metacal_psf="fitgauss",
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
+        weight_source=WEIGHT_SOURCE,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -977,6 +996,12 @@ class Ngmix(object):
             raise ValueError(
                 f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
                 + f" {DEFECT_FILLS}"
+            )
+
+        if weight_source not in WEIGHT_SOURCES:
+            raise ValueError(
+                f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+                + f" {WEIGHT_SOURCES}"
             )
 
         self._tile_cat_path = input_file_list[0]
@@ -1022,6 +1047,7 @@ class Ngmix(object):
         self._metacal_psf = metacal_psf
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
+        self._weight_source = weight_source
 
         self._w_log = w_log
 
@@ -1495,6 +1521,7 @@ class Ngmix(object):
                 gal_obj,
                 blend_handling=self._blend_handling,
                 defect_fill=self._defect_fill,
+                weight_source=self._weight_source,
             )
             epoch_cuts.update(stamp.epoch_cuts)
 
@@ -1544,6 +1571,7 @@ class Ngmix(object):
                     metacal_psf=self._metacal_psf,
                     defect_weighting=self._defect_weighting,
                     defect_fill=self._defect_fill,
+                    weight_source=self._weight_source,
                 )
             except Exception as ee:
                 self._w_log.info(
@@ -1654,6 +1682,7 @@ def prepare_postage_stamps(
     gal_obj=None,
     blend_handling="noisefill",
     defect_fill=DEFECT_FILL,
+    weight_source=WEIGHT_SOURCE,
 ):
     """Gather one object's epoch stamps, dropping epochs its defects spoil.
 
@@ -1698,12 +1727,21 @@ def prepare_postage_stamps(
         One of ``DEFECT_FILLS``, which with ``blend_handling`` decides the
         interpolated defects and so their veto radius; the default is
         ``DEFECT_FILL``.
+    weight_source : str, optional
+        One of ``WEIGHT_SOURCES``, passed to :func:`defect_mask`. Under
+        ``"exposure_weight"`` the background-RMS vignet store is not read;
+        the default is ``WEIGHT_SOURCE``.
 
     Returns
     -------
     Postage_stamp
         The surviving epochs' stamps.
     """
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
     # define per-object lists of individual exposures to go into ngmix
     stamp = Postage_stamp(bkg_sub=bkg_sub)
     # Read each store's per-object dict ONCE: every sqlitedict access
@@ -1722,7 +1760,7 @@ def prepare_postage_stamps(
     weight_obj = vignet.weight_vign_cat[str(obj_id)]
     bkg_rms_obj = (
         vignet.bkg_rms_vign_cat[str(obj_id)]
-        if vignet.bkg_rms_vign_cat is not None
+        if weight_source == "bkg_rms" and vignet.bkg_rms_vign_cat is not None
         else None
     )
     wcs_cache = {}
@@ -1782,7 +1820,9 @@ def prepare_postage_stamps(
             if bkg_rms_obj is not None
             else None
         )
-        defect = defect_mask(weight_vign, flag_vign, bkg_rms_vign)
+        defect = defect_mask(
+            weight_vign, flag_vign, bkg_rms_vign, weight_source=weight_source
+        )
         stamp.epoch_cuts["considered"] += 1
         if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
             stamp.epoch_cuts["masked_fraction"] += 1
@@ -2211,16 +2251,18 @@ def uberseg_mask(seg, object_number, dilate_neighbour=0):
     return masked
 
 
-def defect_mask(weight, flag, bkg_rms=None):
+def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
     """Defect pixels of one epoch stamp.
 
     @sc [decision:shape_measurement.defect_fill,label:physics] defect-set-unsymmetrized
     A defect is a pixel with zero exposure weight (off-tile pixels
-    included), a nonzero exposure flag, or, when a background RMS map is
-    given, a non-finite or non-positive RMS. This one set is zero-weighted
-    and filled by :func:`prepare_ngmix_weights` and counted by the epoch
-    cuts. It is not ORed with its rotations: a four-fold fill quadruples the
-    filled area near the object and with it m (astra option
+    included), a nonzero exposure flag, or, under ``weight_source="bkg_rms"``
+    when a background RMS map is given, a non-finite or non-positive RMS.
+    Under ``weight_source="exposure_weight"`` any non-finite or non-positive
+    exposure weight is a defect and ``bkg_rms`` is ignored. This one set is
+    zero-weighted and filled by :func:`prepare_ngmix_weights` and counted by
+    the epoch cuts. It is not ORed with its rotations: a four-fold fill
+    quadruples the filled area near the object and with it m (astra option
     ``defect_fill.symmetrized_4fold_noise``).
 
     Parameters
@@ -2230,13 +2272,23 @@ def defect_mask(weight, flag, bkg_rms=None):
     flag : numpy.ndarray
         Exposure flag stamp.
     bkg_rms : numpy.ndarray, optional
-        Background RMS stamp.
+        Background RMS stamp. Ignored when ``weight_source="exposure_weight"``.
+    weight_source : {"bkg_rms", "exposure_weight"}, optional
+        Per-pixel inverse-variance weight source; the default is
+        ``WEIGHT_SOURCE``.
 
     Returns
     -------
     numpy.ndarray of bool
         ``True`` on defect pixels.
     """
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
+    if weight_source == "exposure_weight":
+        return (~np.isfinite(weight)) | (weight <= 0) | (flag != 0)
     defect = (weight == 0) | (flag != 0)
     if bkg_rms is not None:
         defect |= ~(np.isfinite(bkg_rms) & (bkg_rms > 0))
@@ -2405,7 +2457,7 @@ def prepare_ngmix_weights(
     gal, weight, flag, rng, bkg_rms=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
 ):
     """Build one epoch's image, weight map and noise image for ngmix.
 
@@ -2498,6 +2550,13 @@ def prepare_ngmix_weights(
     defect_fill : str, optional
         One of ``DEFECT_FILLS``; the default is ``DEFECT_FILL``. Under
         ``"noise"`` every defect is noise-filled and none interpolated.
+    weight_source : {"bkg_rms", "exposure_weight"}, optional
+        Where clean pixels take their inverse-variance weights and matching
+        ``fixnoise`` noise scale from. ``"bkg_rms"`` (default) uses
+        ``1 / bkg_rms**2`` (or scalar ``1 / sigma_mad(gal)**2`` when
+        ``bkg_rms`` is ``None``). ``"exposure_weight"`` uses ``weight``
+        directly (with ``sig_noise = 1 / sqrt(weight)`` on valid pixels and
+        the clean-pixel median on defects) and ignores ``bkg_rms``.
 
     Returns
     -------
@@ -2514,8 +2573,9 @@ def prepare_ngmix_weights(
     Raises
     ------
     ValueError
-        If ``blend_handling``, ``defect_weighting`` or ``defect_fill`` is
-        unknown, or ``"uberseg"`` lacks ``seg`` or ``object_number``.
+        If ``blend_handling``, ``defect_weighting``, ``defect_fill`` or
+        ``weight_source`` is unknown, or ``"uberseg"`` lacks ``seg`` or
+        ``object_number``.
     RuntimeError
         If the interpolant does not reach a pixel :func:`interpolated_defects`
         selected (degenerate support, or non-finite image values in it).
@@ -2531,6 +2591,11 @@ def prepare_ngmix_weights(
             f"Unknown defect_weighting '{defect_weighting}'; expected one of"
             + f" {DEFECT_WEIGHTINGS}"
         )
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
     if blend_handling == "uberseg" and (seg is None or object_number is None):
         raise ValueError(
             "blend_handling='uberseg' requires a segmentation map and the"
@@ -2539,7 +2604,7 @@ def prepare_ngmix_weights(
             + " CosmoStat/shapepipe#776)."
         )
 
-    defect = defect_mask(weight, flag, bkg_rms)
+    defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
     no_pixel = np.zeros_like(defect)
     # Neighbour pixels whose light noisefill replaces (noisefill-fills-markers)
     # or whose weight uberseg zeroes (uberseg-ignores-markers).
@@ -2552,7 +2617,19 @@ def prepare_ngmix_weights(
     clean = ~(defect | removed_neighbour)
     weighted = clean & ~neighbour_side
 
-    if bkg_rms is None:
+    if weight_source == "exposure_weight":
+        weight_map = np.zeros_like(gal, dtype=float)
+        weight_map[weighted] = weight[weighted]
+        valid_w = np.isfinite(weight) & (weight > 0)
+        if clean.any():
+            safe_w = np.where(valid_w, weight, 1.0).astype(float)
+            inv_sqrt_w = 1.0 / np.sqrt(safe_w)
+            sig_noise = np.where(
+                valid_w, inv_sqrt_w, np.median(inv_sqrt_w[clean])
+            )
+        else:
+            sig_noise = sigma_mad(gal)
+    elif bkg_rms is None:
         sig_noise = sigma_mad(gal)
         # Guard the degenerate constant stamp (sigma_mad == 0): 0 * inf
         # would otherwise put NaN in a fully-masked weight map.
@@ -2620,7 +2697,7 @@ def make_ngmix_observation(
     bkg_rms=None, centroid_source="wcs", offset=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
 ):
     """Build an ngmix Observation for a single galaxy epoch.
 
@@ -2682,6 +2759,9 @@ def make_ngmix_observation(
         :func:`prepare_ngmix_weights`.
     defect_fill : str, optional
         Defect fill passed through to :func:`prepare_ngmix_weights`.
+    weight_source : str, optional
+        Per-pixel inverse-variance weight source passed through to
+        :func:`prepare_ngmix_weights`.
 
     Returns
     -------
@@ -2713,6 +2793,7 @@ def make_ngmix_observation(
         dilate_neighbour=dilate_neighbour, neighbour=neighbour,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
+        weight_source=weight_source,
     )
 
     if centroid_source == "hsm":
@@ -2944,7 +3025,7 @@ def do_ngmix_metacal(
     stamp, prior, flux_guess, rng, centroid_source="wcs",
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
     metacal_psf="fitgauss", defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
 ):
     """Do Ngmix Metacal.
 
@@ -3005,6 +3086,9 @@ def do_ngmix_metacal(
     defect_fill : str, optional
         Defect fill (one of ``DEFECT_FILLS``) passed through to
         :func:`make_ngmix_observation`.
+    weight_source : str, optional
+        Per-pixel inverse-variance weight source (one of ``WEIGHT_SOURCES``)
+        passed through to :func:`make_ngmix_observation`.
 
     Returns
     -------
@@ -3052,6 +3136,7 @@ def do_ngmix_metacal(
                 ),
                 defect_weighting=defect_weighting,
                 defect_fill=defect_fill,
+                weight_source=weight_source,
             )
         except Exception as err:
             stamp.epoch_failures.append((
