@@ -28,50 +28,65 @@ outputs:
       command: shapepipe_run -c ../../workflow/config/cfis/config_exp_psfex.ini --out {output}
 decisions:
   star_selection_box:
-    label: Stellar-locus selection, magnitude window and FWHM window scaled to the locus
+    label: Noise-aware stellar locus in windowed size, placed on the lowest distinct size peak
     rationale: >-
-      Stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 in a MAG_AUTO window whose FWHM_IMAGE
-      lies within 3 locus widths of the stellar-locus peak of a looser, size-limited preselection
-      (FWHM_WORLD 0.3-1.5 arcsec, angular bounds from each exposure's WCS). mode() is the
-      peak of a Gaussian kernel density estimate of the preselection FWHM, and locus_width()
-      is that peak's full width at half maximum as a Gaussian sigma, with the kernel removed
-      in quadrature. The box scales with the locus because the locus width varies from 0.06
-      to 0.26 px per CCD with seeing and focal-plane position, so a fixed box cuts broad corner
-      loci (2114045p CCD 35 keeps 39 of 63 bright locus stars at +-0.2 px, 63 at 3 sigma)
-      and is loose on sharp ones. k = 3 is where widening stops adding mostly stars: against
-      the size-independent MU_MAX - MAG_AUTO star sequence (18-20.5 mag, 79 CCDs), objects
-      added between 2.5 and 3 sigma are 59% (0.53 arcsec seeing) and 71% (0.69 arcsec) stars,
-      and between 3 and 3.5 sigma 28% and 65%. At k = 3, 98.9% and 89.1% of locus stars are
-      kept with 2.7% and 5.6% non-stars, against 95.6%, 80.9%, 1.7% and 3.0% for the fixed
-      +-0.2 px box. The [HARDCODED] 0.1 px kernel bandwidth is close to the median locus width
-      (0.08 px at 0.53 arcsec, 0.10 px at 0.69 arcsec) and is not tied to each CCD's width:
-      a wider kernel on a broad locus pulls the peak and the width into the galaxies, and
-      a tied bandwidth moved box edges by up to 4.5 px when the preselection bounds shifted
-      slightly on 0.69 arcsec CCDs. Measured widths make the box edges noisier than a fixed
-      half-width (bootstrap 0.03-0.05 px, against 0.01 px), still below the locus width. Below
-      20 objects the centre is the median and the width the normalised MAD; with none both
-      are -1, which selects nothing. Where galaxies capture the peak (2254826p CCD 35), no
-      box recovers the stars; the logged locus width flags it (0.32 px, against 0.06-0.26
-      px elsewhere). PSFEx's own selection is off; see psfex_candidate_vetting for what PSFEx
-      may still apply. Values: MASK:star_selection.FLAGS = "== 0"; MASK:preselect.FLAGS =
-      "== 0"; MASK:star_selection.IMAFLAGS_ISO = "== 0"; MASK:preselect.IMAFLAGS_ISO = "==
-      0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22."]; MASK:star_selection.FWHM_IMAGE
-      = ["<= mode(FWHM_IMAGE{preselect}) + 3 * locus_width(FWHM_IMAGE{preselect})", ">= mode(FWHM_IMAGE{preselect})
-      - 3 * locus_width(FWHM_IMAGE{preselect})"]; MASK:preselect.MAG_AUTO = ["> 0", "< 21"];
-      MASK:preselect.FWHM_WORLD = ["> 0.3 / 3600", "< 1.5 / 3600"]; PLOT:fwhm_field.SCATTER
-      = "FWHM_WORLD{star_selection}*3600"; LOCUS_BANDWIDTH = 0.1; LOCUS_WIDTH_FLOOR = 0.02;
-      LOCUS_MIN_SIZE = 20; default.psfex#SAMPLE_AUTOSELECT = N;
-      default_0p7.psfex#SAMPLE_AUTOSELECT = N.
+      Stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 at 18 < MAG_AUTO < 22.5 whose windowed
+      size T = X2WIN_IMAGE + Y2WIN_IMAGE lies within 4 sigma of the stellar locus (locus_nsigma, from
+      Calum Murray). The locus is a line in T against magnitude, with relative slope -0.012 per magnitude
+      about magnitude 19; sigma is the locus's intrinsic relative width (0.022) and the object's
+      measurement noise (2.8 / SNR_WIN) in quadrature, so the cut is tight on bright stars and widens
+      as the measurement does. The constants are medians of per-exposure fits to the windowed sizes of
+      Gaia-confirmed single stars over 140 r-band exposures at 0.5-1.1 arcsec seeing (5-95% ranges
+      0.014-0.028, 2.1-3.5, -0.016 to -0.008). Refitting PSFEx on these 140 exposures, against the FWHM
+      box it replaces (FWHM within 3 locus widths of the FWHM peak, magnitude 18-22), the locus selects
+      about 94 stars per CCD against 69 and lowers rho_1 at 1-5 arcmin on held-out Gaia stars by
+      6 +- 3%; 4 sigma is better than 3 sigma by 0.21 +- 0.06e-6 in rho_1, and 5 sigma no better than 4.
+      Removing Gaia non-single stars as well brings the gain to 18 +- 3%; that removal needs a Gaia
+      catalogue in the pipeline and is not part of this selection. size_locus places the locus on each
+      CCD from the objects at 18-20.5: their T divided by the trend, as the FWHM of the Gaussian with
+      that second moment, through stellar_locus, the lowest peak of a 0.1 px Gaussian kernel density
+      estimate that reaches 0.2 of the highest and is separated from it by a dip below 0.8 of its own
+      height (else the highest peak). The locus is the lowest distinct peak, not the highest, because
+      stars are the smallest sources: in sub-0.45 arcsec seeing on high-latitude CCDs, and in
+      galaxy-cluster fields and on the wide-locus corner CCDs 8 and 35, compact galaxies form the taller
+      peak. The dip condition keeps noise bumps on the low side of a broad, sparse locus from taking it
+      (30 stars of 0.25 px spread: mean centre -0.07 px off without it, 0.00 with it). Scored against
+      Gaia stars (centre more than 10% from their median size), with the delivered masks: on the 280
+      CCDs of exposures 3141442-48 (0.42-0.45 arcsec), the FWHM box on the highest peak is off on 85,
+      on the lowest distinct peak 13, and the size locus 1 on either peak; on 9 galaxy-trained
+      ordinary-seeing CCDs from the survey census the FWHM box on the highest peak is off on 9, the size
+      locus on the highest peak 2 and on the lowest distinct peak 0; on the other 2,360 CCDs of the 66
+      PSFEx-testbed exposures no selector is off on more than one. Through the full exposure chain on the 66 testbed exposures with the weightmask cosmic-ray mask, the size locus validates 2640 of 2640 CCDs (FWHM box on the lowest distinct peak 2639; run 1 with its masks 2405), with a median of 79 PSF stars per CCD (62; run 1 55); reserve stars at MAG_AUTO < 21 have the same median RMS(e_star - e_PSF) per CCD (0.0062 against 0.0061), and 8 CCDs above 0.02 against 10; over reserve stars with SNR > 120 the per-CCD median is 0.0059 for both, so the larger RMS over all reserve stars (0.0139 against 0.0089) comes from the fainter stars the locus admits. The windowed size of Gaia stars follows the -1.2%/mag trend to magnitude 21 and falls up to 2.4% below it at 21.5-22.5, well inside the noise-widened band there; FWHM_IMAGE^2 instead rises 13% by 22.4, so the locus does not inherit FWHM_IMAGE's faint-star widening. The faint limit puts 53% of the selected stars below SNR_WIN 120 (FWHM box 36%) and 24% below 60 (3%). It selects 96.5% of the clean Gaia stars at 18-20 (FWHM box 96.8%), but 85% (94%) on corner CCD 35, where the locus is 7% wide against the fixed 2.2% intrinsic width. The centre is not seeded
+      with Gaia stars: with the weightmask cosmic-ray mask, seeds include saturated stars whose masked
+      cores give windowed sizes ten times the locus, and the seeded centre is off on 36 of the 280
+      CCDs and 20 of the other 2,360. PSFEx's own selection is off; see psfex_candidate_vetting for what
+      PSFEx may still apply. Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
+      = "== 0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
+      MASK:star_selection.locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN) = "< 4";
+      PLOT:fwhm_field.SCATTER = "FWHM_WORLD{star_selection}*3600";
+      LOCUS_BANDWIDTH = 0.1; LOCUS_WIDTH_FLOOR = 0.02; LOCUS_MIN_SIZE = 20; LOCUS_PEAK_FRACTION = 0.2;
+      LOCUS_DIP_FRACTION = 0.8; LOCUS_T_WIDTH = 0.022; LOCUS_T_NOISE = 2.8; LOCUS_T_SLOPE = -0.012;
+      LOCUS_T_MAG_PIVOT = 19.0; LOCUS_T_MAG_MIN = 18.0; LOCUS_T_MAG_MAX = 20.5;
+      default.psfex#SAMPLE_AUTOSELECT = N; default_0p7.psfex#SAMPLE_AUTOSELECT = N.
     options:
+      noise_aware_size_locus:
+        label: Windowed size within 4 sigma of a noise-aware locus on the lowest distinct peak, mag 18-22.5
       locus_scaled_box:
-        label: Box +-3 locus widths about the locus peak, mag 18-22
+        label: FWHM box +-3 locus widths about the FWHM peak, mag 18-22
+        description: >-
+          Run 1 centred it on the highest kernel-density peak. It trains PSFEx on compact galaxies where
+          they outnumber the stars, and its width does not follow the measurement noise, which grows
+          with magnitude.
       mode_centred_box:
         label: Fixed box +-0.2 px (0.04 arcsec) about the FWHM mode, mag 18-22
         insights:
         - guinot22_star_box
-      size_mag_locus_fit:
-        label: Fitted size-magnitude stellar locus
-        description: Not implemented.
+      gaia_seeded_size_locus:
+        label: The size locus centred on Gaia stars with significant proper motion or parallax
+        excluded: >-
+          Under the weightmask cosmic-ray mask, saturated Gaia stars lose their cores and pull the
+          centre off the locus (36 of 280 CCDs on 3141442-48); on the histogram it selects the same
+          stars to 0.2%.
       psfex_autoselect:
         label: PSFEx SAMPLE_AUTOSELECT vetting on top
         insights:
