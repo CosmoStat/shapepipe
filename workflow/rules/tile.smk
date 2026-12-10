@@ -471,7 +471,9 @@ rule tile_vignets:
         # tile_vignets, never the chunks alone (see the mid-campaign deletion
         # note on tile_ngmix's range_hash).
         defect_fill = DEFECT_FILL,
-        defect_weighting = DEFECT_WEIGHTING
+        defect_weighting = DEFECT_WEIGHTING,
+        metacal_noise = METACAL_NOISE,
+        metacal_psf = METACAL_PSF
     # 8, not 16, for the same reason tile_ngmix is 1: `-b {threads}` is SMP
     # batch size over input FILE SETS, and a tile is one set -- this run's own
     # log says "Batch size: 16 / Total number of processes: 1". 16 was the
@@ -528,6 +530,8 @@ rule tile_ngmix:
             env={"SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_DEFECT_FILL": DEFECT_FILL,
                  "SP_DEFECT_WEIGHTING": DEFECT_WEIGHTING,
+                 "SP_METACAL_NOISE": METACAL_NOISE,
+                 "SP_METACAL_PSF": METACAL_PSF,
                  **blend_env("tile_ngmix")},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall

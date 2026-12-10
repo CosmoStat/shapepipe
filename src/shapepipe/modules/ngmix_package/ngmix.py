@@ -68,6 +68,24 @@ EPOCH_INTERPOLATED_DEFECT_RADIUS = 7
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_TYPES = ('noshear', '1p', '1m', '2p', '2m')
 
+# Metacalibration noise-correction scheme, selectable with METACAL_NOISE:
+# "fixnoise" uses ngmix's rotated-noise addition (2x noise variance);
+# "fusion" uses Erin Sheldon's minimal-power FusionFilter (esheldon/metacal);
+# "fusion_full" runs the fusion machinery with full rotated noise (diagnostic).
+METACAL_NOISES = ("fixnoise", "fusion", "fusion_full")
+METACAL_NOISE = "fixnoise"
+
+# Metacalibration reconvolution PSF target, selectable with METACAL_PSF.
+METACAL_PSFS = (
+    "fitgauss",
+    "azgauss",
+    "gauss",
+    "dilate",
+    "symmetrize4",
+    "symmetrize8",
+)
+METACAL_PSF = "fitgauss"
+
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
 # 1e-5 is the value Axel Guinot's #749 reproduction used. The fit is driven
@@ -945,7 +963,8 @@ class Ngmix(object):
         centroid_source="wcs",
         blend_handling="noisefill",
         dilate_neighbour=1,
-        metacal_psf="fitgauss",
+        metacal_psf=METACAL_PSF,
+        metacal_noise=METACAL_NOISE,
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
     ):
@@ -977,6 +996,18 @@ class Ngmix(object):
             raise ValueError(
                 f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
                 + f" {DEFECT_FILLS}"
+            )
+
+        if metacal_noise not in METACAL_NOISES:
+            raise ValueError(
+                f"Unknown METACAL_NOISE '{metacal_noise}'; expected one of"
+                + f" {METACAL_NOISES}"
+            )
+
+        if metacal_psf not in METACAL_PSFS:
+            raise ValueError(
+                f"Unknown METACAL_PSF '{metacal_psf}'; expected one of"
+                + f" {METACAL_PSFS}"
             )
 
         self._tile_cat_path = input_file_list[0]
@@ -1020,6 +1051,7 @@ class Ngmix(object):
         self._blend_handling = blend_handling
         self._dilate_neighbour = dilate_neighbour
         self._metacal_psf = metacal_psf
+        self._metacal_noise = metacal_noise
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
 
@@ -1542,6 +1574,7 @@ class Ngmix(object):
                     object_number=obj_id,
                     dilate_neighbour=self._dilate_neighbour,
                     metacal_psf=self._metacal_psf,
+                    metacal_noise=self._metacal_noise,
                     defect_weighting=self._defect_weighting,
                     defect_fill=self._defect_fill,
                 )
@@ -2405,7 +2438,7 @@ def prepare_ngmix_weights(
     gal, weight, flag, rng, bkg_rms=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, noise_rot_k=1,
 ):
     """Build one epoch's image, weight map and noise image for ngmix.
 
@@ -2594,10 +2627,10 @@ def prepare_ngmix_weights(
         fill, restore, zero = defect_weighting_masks(
             interpolated, clean, defect_weighting
         )
-        # One operator for the image and the noise image, the latter in
-        # fixnoise's quarter-turned frame (noise-image-in-the-fixnoise-frame).
+        # One operator for the image and the noise image, the latter in the
+        # quarter-turned correction frame (noise-image-in-the-fixnoise-frame).
         filled = interpolate_defects(
-            [gal, np.rot90(noise_img)], ~clean | fill, fill
+            [gal, np.rot90(noise_img, k=noise_rot_k)], ~clean | fill, fill
         )
         if not np.all(np.isfinite(filled[:, fill])):
             raise RuntimeError(
@@ -2605,7 +2638,7 @@ def prepare_ngmix_weights(
                 + " defect_weighting_masks selected."
             )
         gal_filled[fill] = filled[0, fill]
-        noise_img = np.rot90(filled[1], -1)
+        noise_img = np.rot90(filled[1], k=-noise_rot_k)
         restore = restore & ~neighbour_side
         weight_map[restore] = np.broadcast_to(
             1.0 / np.asarray(sig_noise) ** 2, gal.shape
@@ -2620,7 +2653,7 @@ def make_ngmix_observation(
     bkg_rms=None, centroid_source="wcs", offset=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, metacal_noise=METACAL_NOISE,
 ):
     """Build an ngmix Observation for a single galaxy epoch.
 
@@ -2707,12 +2740,19 @@ def make_ngmix_observation(
     psf_wt = np.full_like(psf, 1.0 / PSF_NOISE ** 2, dtype=float)
     psf_obs = Observation(psf, weight=psf_wt, jacobian=psf_jacob)
 
+    noise_rot_k = 1
+    if metacal_noise in ("fusion", "fusion_full"):
+        jac = wcs.jacobian()
+        if jac.dudx * jac.dvdy - jac.dudy * jac.dvdx > 0:
+            noise_rot_k = -1
+
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
         blend_handling=blend_handling, seg=seg, object_number=object_number,
         dilate_neighbour=dilate_neighbour, neighbour=neighbour,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
+        noise_rot_k=noise_rot_k,
     )
 
     if centroid_source == "hsm":
@@ -2940,11 +2980,72 @@ def make_runners(prior, flux_guess, rng):
     )
 
 
+def _resolve_fusion_target_psf(obs, metacal_psf, rng):
+    """Build the reconvolution target PSF once per epoch for ``metacal``."""
+    import metacal
+    from ngmix.metacal.fitgauss_target_psf import get_fitgauss_target_psf
+
+    psf_flux = float(np.sum(obs.psf.image))
+    if metacal_psf == "fitgauss":
+        return get_fitgauss_target_psf(
+            psfobs=obs.psf.copy(), rng=rng, flux=psf_flux,
+        )
+
+    wcs = obs.jacobian.get_galsim_wcs()
+    pimg = galsim.Image(np.asarray(obs.psf.image, dtype=float), wcs=wcs)
+    psf_int = galsim.InterpolatedImage(pimg, x_interpolant="lanczos15")
+    if metacal_psf == "azgauss":
+        return metacal.AZGauss()(psf_int, flux=psf_flux)
+    if metacal_psf == "symmetrize4":
+        return metacal.Symmetrize(nrot=4, rng=rng)(psf_int, flux=psf_flux)
+    if metacal_psf == "symmetrize8":
+        return metacal.Symmetrize(nrot=8, rng=rng)(psf_int, flux=psf_flux)
+    raise ValueError(
+        f"metacal_psf={metacal_psf!r} is not supported with fusion noise; "
+        "use 'azgauss', 'fitgauss', 'symmetrize4', or 'symmetrize8'"
+    )
+
+
+def _run_fusion_metacal(
+    gal_obs_list, runner, psf_runner, rng, metacal_psf, full=False,
+):
+    """Run esheldon/metacal FusionFilter per epoch and fit with ngmix."""
+    import metacal
+
+    noise_filter = metacal.FusionFilter(full=full)
+    noise_kernel = metacal.DeltaImpulse()
+    obsdict = {t: ObsList() for t in METACAL_TYPES}
+
+    for obs in gal_obs_list:
+        tpsf = _resolve_fusion_target_psf(obs, metacal_psf, rng)
+        todict = metacal.metacal_obs(
+            obs=obs,
+            noise_filter=noise_filter,
+            noise_kernel=noise_kernel,
+            target_psf=tpsf,
+            rng=rng,
+            types=METACAL_TYPES,
+        )
+        for t in METACAL_TYPES:
+            obsdict[t].append(todict[t])
+
+    resdict = {
+        t: ngmix.bootstrap.bootstrap(
+            obs=tobs,
+            runner=runner,
+            psf_runner=psf_runner,
+            ignore_failed_psf=True,
+        )
+        for t, tobs in obsdict.items()
+    }
+    return resdict, obsdict
+
+
 def do_ngmix_metacal(
     stamp, prior, flux_guess, rng, centroid_source="wcs",
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
-    metacal_psf="fitgauss", defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+    defect_fill=DEFECT_FILL, metacal_noise=METACAL_NOISE,
 ):
     """Do Ngmix Metacal.
 
@@ -3052,6 +3153,7 @@ def do_ngmix_metacal(
                 ),
                 defect_weighting=defect_weighting,
                 defect_fill=defect_fill,
+                metacal_noise=metacal_noise,
             )
         except Exception as err:
             stamp.epoch_failures.append((
@@ -3078,22 +3180,36 @@ def do_ngmix_metacal(
     _, prefit_psf_runner = make_runners(prior, flux_guess, prefit_rng)
     psf_orig_res = average_original_psf(gal_obs_list, prefit_psf_runner)
 
-    metacal_pars = {
-        'types': ['noshear', '1p', '1m', '2p', '2m'],
-        'step': 0.01,
-        'psf': metacal_psf,
-        'fixnoise': True,
-        'use_noise_image': True,
-    }
-
-    boot = ngmix.metacal.MetacalBootstrapper(
-        runner=runner,
-        psf_runner=psf_runner,
-        ignore_failed_psf=True,
-        rng=rng,
-        **metacal_pars,
-    )
-    resdict, obsdict = boot.go(gal_obs_list)
+    if metacal_noise == "fixnoise":
+        metacal_pars = {
+            'types': list(METACAL_TYPES),
+            'step': 0.01,
+            'psf': metacal_psf,
+            'fixnoise': True,
+            'use_noise_image': True,
+        }
+        boot = ngmix.metacal.MetacalBootstrapper(
+            runner=runner,
+            psf_runner=psf_runner,
+            ignore_failed_psf=True,
+            rng=rng,
+            **metacal_pars,
+        )
+        resdict, obsdict = boot.go(gal_obs_list)
+    elif metacal_noise in ("fusion", "fusion_full"):
+        resdict, obsdict = _run_fusion_metacal(
+            gal_obs_list=gal_obs_list,
+            runner=runner,
+            psf_runner=psf_runner,
+            rng=rng,
+            metacal_psf=metacal_psf,
+            full=(metacal_noise == "fusion_full"),
+        )
+    else:
+        raise ValueError(
+            f"Unknown metacal_noise {metacal_noise!r}; expected one of "
+            f"{METACAL_NOISES}"
+        )
     psf_res = average_multiepoch_psf(obsdict)
     del obsdict
 

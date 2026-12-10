@@ -14,6 +14,8 @@ from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
     DEFECT_WEIGHTING,
+    METACAL_NOISE,
+    METACAL_PSF,
     Ngmix,
     write_empty_tile_output,
 )
@@ -200,14 +202,24 @@ def ngmix_runner(
         )
         return None, None
 
-    # Metacal reconvolution-kernel scheme (metacal_pars['psf']): "fitgauss"
-    # (default; fit a Gaussian to the PSF and round it), "gauss" (fixed round
-    # Gaussian sized from the PSF), "dilate" (dilate the original PSF), or
-    # "azgauss" (ngmix >= 2.4.1; noise-robust variant of "gauss").
+    # Metacal reconvolution-kernel scheme (optional, environment-expanded).
+    metacal_psf = METACAL_PSF
     if config.has_option(module_config_sec, "METACAL_PSF"):
-        metacal_psf = config.get(module_config_sec, "METACAL_PSF")
-    else:
-        metacal_psf = "fitgauss"
+        metacal_psf = (
+            config.getexpanded(module_config_sec, "METACAL_PSF").strip()
+            or METACAL_PSF
+        )
+    w_log.info(f"METACAL_PSF = {metacal_psf}")
+
+    # Metacal noise-correction scheme (optional, environment-expanded):
+    # "fixnoise" (default), "fusion", or "fusion_full".
+    metacal_noise = METACAL_NOISE
+    if config.has_option(module_config_sec, "METACAL_NOISE"):
+        metacal_noise = (
+            config.getexpanded(module_config_sec, "METACAL_NOISE").strip()
+            or METACAL_NOISE
+        )
+    w_log.info(f"METACAL_NOISE = {metacal_noise}")
 
     # Initialise class instance
     ngmix_inst = Ngmix(
@@ -225,6 +237,7 @@ def ngmix_runner(
         blend_handling=blend_handling,
         dilate_neighbour=dilate_neighbour,
         metacal_psf=metacal_psf,
+        metacal_noise=metacal_noise,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
     )
