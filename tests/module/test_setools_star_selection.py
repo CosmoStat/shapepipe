@@ -17,15 +17,8 @@ class _NullLogger:
         pass
 
 
-def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
-    """0.75" stars are selected; more numerous 2" galaxies are not.
-
-    The locus is the lowest distinct size peak, so the galaxies' taller peak
-    does not take it, and the STAT block reports the locus size used.
-    """
-    rng = np.random.default_rng(1)
-    n_star, n_gal = 30, 40
-    fwhm_arcsec = np.r_[np.full(n_star, 0.75), np.full(n_gal, 2.0)]
+def _catalogue(fwhm_arcsec, rng):
+    """SExtractor-like catalogue of Gaussian sources with these FWHMs."""
     pixel_scale = rng.uniform(0.185, 0.188, fwhm_arcsec.size)
     fwhm_image = fwhm_arcsec / pixel_scale * rng.normal(1, 0.01, fwhm_arcsec.size)
     # Windowed size T = 2 sigma^2 of a Gaussian with that FWHM.
@@ -42,6 +35,7 @@ def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
             ("SNR_WIN", "f8"),
             ("FLAGS", "i4"),
             ("IMAFLAGS_ISO", "i4"),
+            ("MASK_EXT", "i4"),
             ("X_IMAGE", "f8"),
             ("Y_IMAGE", "f8"),
         ],
@@ -53,16 +47,33 @@ def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
     catalogue["SNR_WIN"] = 10 ** (-0.4 * (catalogue["MAG_AUTO"] - 24.5))
     catalogue["X_IMAGE"] = rng.uniform(0, 2048, fwhm_image.size)
     catalogue["Y_IMAGE"] = rng.uniform(0, 4612, fwhm_image.size)
+    return catalogue, size
 
+
+def _run(catalogue, tmp_path):
     tools = SETools(catalogue, str(tmp_path), "-test", str(CONFIG), cat_file=False)
     try:
         tools.process(_NullLogger())
     finally:
         tools._config_file.close()
+    return tools.mask["star_selection"]
 
-    np.testing.assert_array_equal(
-        tools.mask["star_selection"], np.arange(fwhm_image.size) < n_star
+
+def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
+    """0.75" stars are selected; more numerous 2" galaxies are not.
+
+    The locus is the lowest distinct size peak, so the galaxies' taller peak
+    does not take it, and the STAT block reports the locus size used.
+    """
+    n_star, n_gal = 30, 40
+    catalogue, size = _catalogue(
+        np.r_[np.full(n_star, 0.75), np.full(n_gal, 2.0)],
+        np.random.default_rng(1),
     )
+
+    selected = _run(catalogue, tmp_path)
+
+    np.testing.assert_array_equal(selected, np.arange(catalogue.size) < n_star)
     stats = dict(
         line.split(" = ")
         for line in (tmp_path / "stat/star_stat.txt").read_text().splitlines()
@@ -71,3 +82,36 @@ def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
     assert int(stats["Nb stars"]) == n_star
     locus = float(stats["Locus windowed size at mag 19 (pix^2)"])
     assert abs(locus / np.median(size[:n_star]) - 1) < 0.05
+
+
+def _crowded_ccd(ext_fwhm, mask_ext):
+    """30 stars at 0.75" and 60 compact extended sources at ``ext_fwhm``.
+
+    The extended sources outnumber the stars, as M33's HII regions and
+    clusters do on its CCDs; ``mask_ext`` is their MASK_EXT value.
+    """
+    n_star, n_ext = 30, 60
+    catalogue, _ = _catalogue(
+        np.r_[np.full(n_star, 0.75), np.full(n_ext, ext_fwhm)],
+        np.random.default_rng(2),
+    )
+    catalogue["MASK_EXT"][n_star:] = mask_ext
+    return catalogue, np.arange(catalogue.size) < n_star
+
+
+def test_distinct_extended_sources_do_not_take_the_locus(tmp_path):
+    """Extended sources forming their own larger peak stay out, unmasked."""
+    catalogue, is_star = _crowded_ccd(ext_fwhm=1.05, mask_ext=0)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)
+
+
+def test_extended_sources_on_the_locus_pass_without_the_manual_mask(tmp_path):
+    """Extended sources barely larger than the stars sit inside the band."""
+    catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=0)
+    assert _run(catalogue, tmp_path).all()
+
+
+def test_manual_mask_removes_extended_sources_from_the_sample(tmp_path):
+    """MASK_EXT != 0 keeps them out of the PSF star sample."""
+    catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=1)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)

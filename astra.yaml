@@ -400,6 +400,7 @@ universes:
     description: The committed configuration on develop.
     derived_from: baseline_run1
     decisions:
+      masking.psf_star_mask_veto: manual_mask_veto
       preparation.categorical_registration: native_grid_nearest
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
       shape_measurement.footprint_defect_veto: d0

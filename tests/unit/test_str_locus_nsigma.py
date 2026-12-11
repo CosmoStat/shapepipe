@@ -74,7 +74,7 @@ def star_selection():
         for line in section.splitlines()
         if line.strip()
         and not line.startswith("#")
-        and not line.startswith(("FLAGS", "IMAFLAGS_ISO"))
+        and not line.startswith(("FLAGS", "IMAFLAGS_ISO", "MASK_EXT"))
     ]
 
 
