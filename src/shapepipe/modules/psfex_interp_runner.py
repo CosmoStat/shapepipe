@@ -35,9 +35,9 @@ def psfex_interp_runner(
     get_shapes = config.getboolean(module_config_sec, "GET_SHAPES")
     star_thresh = config.getint(module_config_sec, "STAR_THRESH")
     chi2_thresh = config.getint(module_config_sec, "CHI2_THRESH")
-    stamp_phase = config.has_option(
-        module_config_sec, "STAMP_PHASE"
-    ) and config.getboolean(module_config_sec, "STAMP_PHASE")
+    stamp_phase = config.getexpandedboolean(
+        module_config_sec, "STAMP_PHASE", fallback=True
+    )
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":

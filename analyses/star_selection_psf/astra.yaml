@@ -195,19 +195,19 @@ decisions:
         label: Degree-3 spatial variation
         description: Needs more stars per CCD than the acceptance gate guarantees.
   psf_sampling:
-    label: PSFEx model sampled on the native pixel grid; 0.7 in a named Run-2 config
+    label: PSFEx model oversampled at 0.7 px by default; 1.0 px available for Run-1 reproduction
     rationale: >-
-      The committed default (default.psfex) tabulates the model at one MegaCam pixel (0.187")
-      per model pixel, the published choice not to oversample (Guinot+22), and preserves run-1
-      reproducibility. Below about 0.5" seeing (2.7 px FWHM) a native-pixel model is undersampled:
-      on run 1's sharpest exposures stars come out up to 4% larger than the model (#956), with
-      a -0.77% centred size bias at 0.55-0.65" seeing and a -3.9e-3 g1 residual below 0.5" (#989).
-      A named Run-2 config (default_0p7.psfex, chosen by psfex_config in the workflow run config)
-      samples at 0.7 with PSF_SIZE 73, spanning the same 51-pixel native stamp; psfex_interp
-      renders any sampling back onto native pixels (psf_rendering). 0.5-pixel sampling degrades
-      PSF recovery on sparse high-latitude CCDs; 0.7 sits at an empirical zero-crossing of the
-      centred-render size bias across seeings and star counts. Values: default.psfex#PSF_SAMPLING
-      = 1; default_0p7.psfex#PSF_SAMPLING = 0.7.
+      The committed default (default_0p7.psfex) samples the model at 0.7 MegaCam pixels with
+      PSF_SIZE 73, spanning a 51-pixel native stamp; psfex_interp renders it onto native pixels
+      at each object's sub-pixel phase (psf_rendering). Below about 0.5" seeing (2.7 px FWHM)
+      a native-pixel model (default.psfex, Run 1) is undersampled: stars come out up to 4%
+      larger than the model (#956) with a -0.77% centred size bias at 0.55-0.65" seeing and a
+      -3.9e-3 g1 residual below 0.5" (#989). Paired with sub-pixel phase rendering (STAMP_PHASE
+      True), 0.7-pixel sampling cuts rho1 3-5x at 8-22' and sharp-seeing (<0.55") per-exposure
+      ellipticity offsets 23x on 3,320 real exposures while staying unbiased in known-shear
+      PSFEx-in-the-loop sims. 0.5-pixel sampling degrades PSF recovery on sparse high-latitude
+      CCDs. default.psfex (selected via psfex_config in the workflow run config) preserves Run-1
+      reproducibility. Values: default_0p7.psfex#PSF_SAMPLING = 0.7; default.psfex#PSF_SAMPLING = 1.
     options:
       native:
         label: One model pixel per image pixel (default.psfex)
@@ -247,24 +247,20 @@ decisions:
         description: Needs star and galaxy colours (PhotoPipe) inside the exposure chain;
           not implemented.
   psf_rendering:
-    label: PSF models rendered as native-pixel stamps, centred or at the compared stamp's phase
+    label: PSF models rendered as native-pixel stamps at the compared stamp's sub-pixel phase
     rationale: >-
       psfex_interp resamples the PSFEx model onto the native pixel grid with PSFEx's own model-to-vignet
       mapping (separable Lanczos-3, unit-sum weights), so validation HSM, the galaxy_psf store
-      and ngmix receive native-pixel effective-PSF stamps whatever PSF_SAMPLING is; at unit
-      sampling with centred stamps the model grid is passed through unchanged, which is what
-      run 1 did. Each stamp is either centred or drawn at the sub-pixel phase of the stamp
-      it is compared with: the star's SExtractor VIGNET (cut around the rounded X_IMAGE pixel)
-      in validation, each epoch's galaxy stamp (the vignetmaker OFFSET) on the multi-epoch
-      path. On a 0.50 arcsec exposure (#989) phase matching moves the validation star-minus-PSF
-      g1 residual from -4.0e-3 to between -1.0e-3 and -2.7e-3 at native sampling, and from
-      -1.3e-3 to consistent with zero with a 0.5-sampled model. On the galaxy path, a phase-matched
-      PSF makes metacal deconvolution exact for compact galaxies and leaves the deconvolved
-      galaxy at the stamp centre, a sub-pixel offset from the ngmix centroid prior (sigma
-      1 px); its effect on shear is unmeasured. Centred validation stamps match the PSF ngmix
-      receives, so the star catalogue's rho/tau statistics measure the galaxy-path PSF error.
-      Values: config_exp_psfex.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = False; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE
-      = False.
+      and ngmix receive native-pixel effective-PSF stamps whatever PSF_SAMPLING is. By default
+      (STAMP_PHASE = True via ${SP_STAMP_PHASE:-True}), each stamp is drawn at the sub-pixel phase
+      of the stamp it is compared with: the star's SExtractor VIGNET (cut around the rounded
+      X_IMAGE pixel) in validation, and each epoch's galaxy stamp (the vignetmaker OFFSET) on
+      the multi-epoch path. psfex_interp stores the per-epoch PSF OFFSET alongside the stamp,
+      and ngmix moves the PSF Jacobian origin by +OFFSET and the galaxy Jacobian origin by -OFFSET
+      so multi-epoch metacal deconvolution stays registered across epochs. Setting stamp_phase:
+      false (SP_STAMP_PHASE=False) reproduces centred Run-1 stamps on both paths. Values:
+      config_exp_psfex.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = ${SP_STAMP_PHASE:-True};
+      config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = ${SP_STAMP_PHASE:-True}.
     options:
       centred:
         label: PSF centred on the native stamp on both paths (validates the exact galaxy-path

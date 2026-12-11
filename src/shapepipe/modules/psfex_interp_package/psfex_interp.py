@@ -392,7 +392,7 @@ class PSFExInterpolator(object):
         get_shapes=True,
         star_thresh=20,
         chi2_thresh=2,
-        stamp_phase=False,
+        stamp_phase=True,
     ):
 
         # Path to PSFEx output file
@@ -1086,6 +1086,7 @@ class PSFExInterpolator(object):
             array_id = None
             array_shape = None
             array_exp_name = None
+            array_off = None
             n_ccd_valid = 0
             n_ccd_total = sum(1 for c in ccd_list if c != -1)
             for ccd in ccd_list:
@@ -1126,10 +1127,17 @@ class PSFExInterpolator(object):
                     )
                 ).T
 
+                # Sub-pixel phase (x, y) of each object on this CCD. With
+                # ``stamp_phase`` the PSF is rendered there, and the phase is
+                # stored with the stamp so the shape measurement can register
+                # the galaxy against it (see ngmix.make_ngmix_observation).
+                stamp_off = (
+                    gal_pos - np.round(gal_pos) if self._stamp_phase else None
+                )
                 self.interp_PSFs = self.interpsfex(
                     dot_psf_path,
                     gal_pos,
-                    gal_pos - np.round(gal_pos) if self._stamp_phase else None,
+                    stamp_off,
                 )
 
                 if (
@@ -1169,6 +1177,14 @@ class PSFExInterpolator(object):
                 else:
                     array_id = np.concatenate((array_id, np.copy(obj_id)))
 
+                if stamp_off is not None:
+                    # [row, col] = [dy, dx], the vignetmaker OFFSET convention
+                    off_rc = stamp_off[:, ::-1]
+                    if array_off is None:
+                        array_off = np.copy(off_rc)
+                    else:
+                        array_off = np.concatenate((array_off, off_rc))
+
                 if self._compute_shape:
                     self._get_psfshapes(
                         local_wcs_list(
@@ -1204,7 +1220,8 @@ class PSFExInterpolator(object):
                     + f" {n_ccd_valid}/{n_ccd_total} CCDs"
                 )
                 final_list.append(
-                    [array_id, array_psf, array_shape, array_exp_name]
+                    [array_id, array_psf, array_shape, array_exp_name,
+                     array_off]
                 )
             else:
                 self._w_log.info(
@@ -1227,6 +1244,14 @@ class PSFExInterpolator(object):
                     output_dict[id_tmp][final_list[j][3][where_res[0]]][
                         "VIGNET"
                     ] = final_list[j][1][where_res[0]]
+                    if final_list[j][4] is not None:
+                        # Sub-pixel [row, col] position of the PSF in its
+                        # stamp, relative to the stamp centre. Present only
+                        # for phase-rendered stamps; its presence is what
+                        # tells ngmix to register the galaxy against it.
+                        output_dict[id_tmp][final_list[j][3][where_res[0]]][
+                            "OFFSET"
+                        ] = final_list[j][4][where_res[0]]
                     if self._compute_shape:
                         output_dict[id_tmp][final_list[j][3][where_res[0]]][
                             "SHAPES"
