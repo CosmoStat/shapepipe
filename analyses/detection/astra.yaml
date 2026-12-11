@@ -217,7 +217,7 @@ decisions:
       PSF-star masks require FLAGS == 0, so the level can remove bright stars from the PSF
       sample. Changing the card or pinning a fixed level requires checking the resulting bright-star
       selection. Values: default_exp.sex#SATUR_KEY = SATURATE; default_tile.sex#SATUR_KEY
-      = SATURATE; MASK:star_selection.FLAGS = "== 0"; MASK:preselect.FLAGS = "== 0"; MASK:flag.FLAGS
+      = SATURATE; MASK:star_selection.FLAGS = "== 0"; MASK:flag.FLAGS
       = "== 0"; default_tile.sex#SATUR_LEVEL = absent; default_exp.sex#SATUR_LEVEL = absent.
     options:
       header_saturate:

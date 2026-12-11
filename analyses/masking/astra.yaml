@@ -129,8 +129,8 @@ decisions:
       commented out, so the module passes catalogues through without MASK_EXT. The intended
       map is the UNIONS star-body product (bit 2); halo bits 0 and 1 are left out because
       halos say nothing about whether a star is a good PSF sample. Values: MASK:star_selection.IMAFLAGS_ISO
-      = "== 0"; MASK:preselect.IMAFLAGS_ISO = "== 0"; MASK:flag.IMAFLAGS_ISO = "== 0"; MASK:star_selection.MASK_EXT
-      = absent; MASK:preselect.MASK_EXT = absent; MASK:flag.MASK_EXT = absent.
+      = "== 0"; MASK:flag.IMAFLAGS_ISO = "== 0"; MASK:star_selection.MASK_EXT
+      = absent; MASK:flag.MASK_EXT = absent.
     options:
       instrument_flags_only:
         label: IMAFLAGS_ISO == 0; no sky map queried
