@@ -47,23 +47,13 @@ DEFECT_FILLS = ("interpolate", "noise")
 # @sc [decision:shape_measurement.defect_fill]
 DEFECT_FILL = "interpolate"
 
-# The epoch cuts (see :func:`prepare_postage_stamps`). Calibration outputs,
-# not options: an epoch is dropped when more than EPOCH_MASKED_FRACTION_CUT
-# of its stamp is in :func:`defect_mask`, or when a noise-filled
-# (interpolated) defect pixel lies closer than EPOCH_CENTRAL_DEFECT_RADIUS
-# (EPOCH_INTERPOLATED_DEFECT_RADIUS) pixels to the stamp centre (see
-# :func:`central_defect_vetoes`). The central veto is the bias control: defects
-# outside it bias nothing measured up to 58% of the stamp. The noise-fill
-# radius is set by the largest galaxy tested (0.7" through a 0.9" PSF), the
-# interpolated radius by 3-px bleeds on the same galaxy. The 10% fraction
-# cut matches DES Y3/Y6 and guards against real-data effects the simulations
-# do not model, at the cost of about 5% of epochs on a real tile.
+# The epoch cuts (see :func:`prepare_postage_stamps`) reject stamps with
+# more than 10% defects or a defect on the object's own ISO footprint (D0).
+# Both interpolated and noise-filled defects count; neighbours do not.
+# The fraction cut matches DES Y3/Y6 and guards against real-data effects
+# the simulations do not model.
 # @sc [decision:shape_measurement.epoch_masked_fraction_cut]
 EPOCH_MASKED_FRACTION_CUT = 0.10
-# @sc [decision:shape_measurement.central_defect_veto]
-EPOCH_CENTRAL_DEFECT_RADIUS = 13
-# @sc [decision:shape_measurement.central_defect_veto]
-EPOCH_INTERPOLATED_DEFECT_RADIUS = 7
 
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_TYPES = ('noshear', '1p', '1m', '2p', '2m')
@@ -583,7 +573,7 @@ class Tile_cat():
     catalog measured on a tile
 
     The per-object columns (``obj_id``, ``ra``, ``dec``, ``flux``) are held
-    for every row. The stamp columns (``vign``, ``seg``) are held only for
+    for every row. The stamp column ``seg`` is held only for
     the chunk's rows (``self.rows``) as :class:`ChunkStamps`, still indexed
     by tile-catalogue row: the catalogues are memory-mapped, so a chunk reads
     only its own stamps.
@@ -592,9 +582,9 @@ class Tile_cat():
     ----------
     cat_path : str
         Path to the tile SExtractor catalogue. Its optional ``SEG_VIGNET``
-        column, one integer coadd segmentation stamp per object on the grid
-        of its ``VIGNET``, becomes ``self.seg``, which defines the neighbours
-        under both blend handlings; without it ``self.seg`` is ``None``.
+        column becomes ``self.seg`` for the catalogue-level neighbour flag
+        and centre-label diagnostic. Epoch masks come from the registered
+        categories in the image vignette store.
     row_min, row_max : int, optional
         First and last catalogue row of the chunk (1-based, inclusive; see
         :func:`chunk_rows`). The default, ``-1``, is unbounded, so the whole
@@ -630,16 +620,8 @@ class Tile_cat():
 
         # Optional columns — may be absent in external (non-SExtractor) catalogs
         self.flux = np.copy(data['FLUX_AUTO']) if 'FLUX_AUTO' in cols else None
-        self.vign = (
-            ChunkStamps(data['VIGNET'], self.rows)
-            if 'VIGNET' in cols
-            else None
-        )
-
-        # Coadd-frame segmentation stamp (integer labels, the catalogue's
-        # NUMBER), one per object on the grid of its VIGNET, overlaid
-        # unchanged on every epoch; it defines the neighbours (shapepipe#776,
-        # split_tile_markers, uberseg_mask).
+        # Tile-grid labels supply the catalogue-level neighbour flag.
+        # Per-epoch registered labels are read from the image vignette store.
         self.seg = (
             ChunkStamps(data['SEG_VIGNET'], self.rows)
             if 'SEG_VIGNET' in cols
@@ -656,33 +638,20 @@ class Postage_stamp():
     Parameters
     ----------
     bkg_sub: bool
-
-    megacam_flip: bool
-    We probably want to put weight and flag options here too
+        Subtract per-epoch backgrounds.
 
     """
-    def __init__(
-        self,
-        bkg_sub=True,
-        megacam_flip=True
-
-    ):
+    def __init__(self, bkg_sub=True):
         self.gals = []
         self.psfs = []
         self.weights = []
         self.flags = []
-        # Neighbour masks, one per epoch: the pixels marked -1e30 in the tile
-        # VIGNET on other detections' footprints (off-tile markers get zero
-        # weight instead; see split_tile_markers), MegaCam-flipped to the
-        # epoch. noisefill zero-weights and noise-fills them, and the epoch
-        # cuts do not count them (see prepare_ngmix_weights).
+        # Exposure-grid neighbour masks from full-tile foreign nonzero
+        # segmentation footprints. Epoch cuts do not count neighbours.
         self.neighbours = []
         self.bkg_rms = []
-        # Segmentation stamps, one per epoch, used only by the "uberseg" blend
-        # handling; empty under the default "noisefill". All epochs carry the
-        # SAME coadd-frame seg stamp (shapepipe#776: one coadd seg per object,
-        # no per-epoch reprojection), each MegaCam-flipped to match its galaxy
-        # stamp so the overlay stays registered.
+        # Exposure-grid segmentation stamps, sampled upstream from the full
+        # tile segmentation. UberSeg partitions these native-grid labels.
         self.segs = []
         self.jacobs = []
         # Per-epoch sub-pixel [row, col] coadd-centroid offset propagated from
@@ -697,7 +666,7 @@ class Postage_stamp():
         # position seed (see :func:`position_seed`).
         self.ccd = None
         self.epoch_cuts = Counter(
-            considered=0, masked_fraction=0, central_veto=0
+            considered=0, masked_fraction=0, footprint_defect=0
         )
         # The exposure-CCD name of each kept epoch, for the log.
         self.epoch_names = []
@@ -713,7 +682,6 @@ class Postage_stamp():
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
-        self.megacam_flip = megacam_flip
 
     def record_defects(self, defect, interpolated):
         """Add one kept epoch to the defect diagnostics.
@@ -724,8 +692,9 @@ class Postage_stamp():
         ``min_dist_interp`` (``min_dist_noisefill``) is the smallest distance
         in pixels from the stamp centre to an interpolated (noise-filled)
         defect pixel (:func:`centre_distance`). A distance is -1 when no
-        kept epoch has such a pixel. They read only masks, so splitting a
-        catalogue on them selects on nothing shear-responsive.
+        kept epoch has such a pixel. These detector-mask diagnostics are
+        conditional on the footprint-based epoch selection; downstream cuts
+        on them also need selection calibration.
 
         Parameters
         ----------
@@ -752,9 +721,9 @@ class Postage_stamp():
         @sc [decision:shape_measurement.defect_flagging,label:schema] footprint-defect-flags
         ``imaflags_iso`` is the bitwise OR of all instrument bits in the
         exposure flag stamp on ``seg == obj_id``, OR'ed across epochs kept
-        after the masked-fraction cut and central veto. ``seg`` is the coadd
-        SEG_VIGNET, already MegaCam-flipped to the epoch frame; it is not an
-        exposure detection or a reprojected isophote. ``n_epoch_interp_iso``
+        after the masked-fraction and footprint cuts. ``seg`` is the tile
+        segmentation sampled on the native exposure grid, not an exposure
+        detection. ``n_epoch_interp_iso``
         counts kept epochs with any interpolated defect on that footprint.
         Zero-weight/off-tile pixels with flag 0 contribute no instrument bit
         (SExtractor semantics), but count if interpolated. Neither quantity
@@ -763,6 +732,9 @@ class Postage_stamp():
         any stamp edge makes both quantities -1 (unknown/incomplete), not
         clean; this sentinel persists across epochs. Never-fit rows in the
         final catalogue carry 0, as do the other count diagnostics.
+        Under D0, complete kept footprints have zero defect hits; clipped
+        footprints retain the unknown sentinel. Stamp-wide diagnostics still
+        describe off-footprint defects for stricter downstream cuts.
         These diagnostics do not change the fit or impose a catalogue cut.
 
         Parameters
@@ -773,7 +745,7 @@ class Postage_stamp():
             Non-finite, fractional, negative or int64-overflow values on
             the footprint raise ValueError rather than silently losing bits.
         interpolated : numpy.ndarray of bool
-            Interpolated defects, as used by the fill and central veto.
+            Interpolated defects, as used by the fill.
         seg : numpy.ndarray or None
             Coadd segmentation stamp in the epoch's orientation.
         obj_id : int
@@ -896,11 +868,9 @@ class Ngmix(object):
         :func:`make_ngmix_observation`.
     blend_handling : {"noisefill", "uberseg"}, optional
         Neighbour treatment. ``"noisefill"`` (default) zero-weights and
-        noise-fills the pixels marked -1e30 in the tile VIGNET on other
-        detections' footprints; ``"uberseg"`` ignores those markers and
-        zeroes the weight of neighbour-side pixels from the coadd
-        segmentation stamps, the tile catalogue's ``SEG_VIGNET`` column (see
-        :class:`Tile_cat`), which it requires. Defect pixels are filled
+        noise-fills foreign nonzero segmentation footprints on the exposure
+        grid. ``"uberseg"`` zeroes neighbour-side weights using the nearest
+        segment partition of those registered labels. Defect pixels are filled
         under both (see :func:`prepare_ngmix_weights`).
     dilate_neighbour : int, optional
         Neighbour-mask dilation iterations for ``"uberseg"`` (see
@@ -1050,7 +1020,6 @@ class Ngmix(object):
         numpy.ndarray
             The flipped postage stamp
 
-        @sc [decision:shape_measurement.megacam_ccd_flip]
         """
         if ccd_nb < 18 or ccd_nb in [36, 37]:
             # swap x axis so origin is on top-right
@@ -1297,17 +1266,15 @@ class Ngmix(object):
         """Cross-check the seg stamp's centre pixel against the object's NUMBER.
 
         The authoritative central label is ``obj_id`` (the SExtractor NUMBER);
-        this is a diagnostic on the coadd-vs-epoch overlay registration, not a
-        gate. Two outcomes:
+        this checks the tile catalogue's label integrity. Two outcomes:
 
         * The seg stamp does not contain ``obj_id`` anywhere — the object's own
           footprint fell outside the cutout (bad centroid / dropped detection),
           so uberseg has no central object to keep. Raise; the per-object
           ``try/except`` in :meth:`process` drops it, loud in the log.
-        * The centre-pixel label is nonzero and ``!= obj_id`` — a few-pixel
-          registration offset put a neighbour on the centre pixel. Harmless for
-          the mask (which keys off ``obj_id``), but a signal worth surfacing:
-          log a warning and proceed.
+        * The centre-pixel label is nonzero and ``!= obj_id`` — the tile
+          barycentre lies on a neighbour. Log this diagnostic and proceed;
+          native-grid masks use the target's NUMBER, not the centre label.
 
         Parameters
         ----------
@@ -1328,9 +1295,8 @@ class Ngmix(object):
         if centre_label != 0 and centre_label != obj_id:
             self._w_log.info(
                 f"uberseg: object NUMBER={obj_id} but seg centre pixel carries"
-                + f" label {centre_label}; a coadd-vs-epoch registration offset"
-                + " is placing a neighbour on the centre. Proceeding with the"
-                + " NUMBER (authoritative)."
+                + f" label {centre_label}; the tile barycentre lies on a"
+                + " neighbour. Proceeding with the authoritative NUMBER."
             )
 
     def log_mean_ellipticity(self):
@@ -1433,12 +1399,10 @@ class Ngmix(object):
                 + f" SEG_VIGNET column, which {self._tile_cat_path} lacks;"
                 + " write it at tile detection (SEG_VIGNET = True)."
             )
-        if tile_cat.seg is None and getattr(tile_cat, "vign", None) is not None:
+        if tile_cat.seg is None:
             self._w_log.warning(
-                f"{self._tile_cat_path} has no SEG_VIGNET column: every"
-                + " interior -1e30 marker is taken as a neighbour,"
-                + " including the object's own CLEAN-merged fragments"
-                + " (neighbours-are-other-footprints)."
+                f"{self._tile_cat_path} has no SEG_VIGNET column:"
+                + " catalogue-level neighbour_flag is unknown (written 0)."
             )
 
         check_wcs_centroid_offset(
@@ -1457,7 +1421,7 @@ class Ngmix(object):
         id_last = -1
         count_batch = 0
         epoch_cuts = Counter(
-            considered=0, masked_fraction=0, central_veto=0, failed=0
+            considered=0, masked_fraction=0, footprint_defect=0, failed=0
         )
         n_emptied = 0
         saved_batch_cumul = 0
@@ -1525,11 +1489,8 @@ class Ngmix(object):
                 # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
                 # that produced the tile catalogue, so obj_id is authoritative
                 # and is used for both the uberseg mask and the neighbour flag.
-                # The centre pixel is only a diagnostic: a few-pixel coadd-vs-
-                # epoch overlay offset can put a NEIGHBOUR's label there, which
-                # would invert the mask — so we never trust it to define the
-                # central object. Cross-check it and warn on a mismatch (a
-                # registration signal), but proceed with obj_id (shapepipe#776).
+                # NUMBER defines the target even if its tile-stamp centre
+                # falls on sky or a neighbour. The central label is diagnostic.
                 if self._blend_handling == "uberseg":
                     self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
                 res, psf_res, psf_orig_res = do_ngmix_metacal(
@@ -1627,7 +1588,7 @@ class Ngmix(object):
             "epoch cuts:"
             + f" considered={epoch_cuts['considered']}"
             + f" masked_fraction={epoch_cuts['masked_fraction']}"
-            + f" central_veto={epoch_cuts['central_veto']}"
+            + f" footprint_defect={epoch_cuts['footprint_defect']}"
             + f" failed={epoch_cuts['failed']}"
             + f" objects_emptied={n_emptied}"
         )
@@ -1657,20 +1618,23 @@ def prepare_postage_stamps(
 ):
     """Gather one object's epoch stamps, dropping epochs its defects spoil.
 
-    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut] epoch-cut-on-defect-mask
+    @sc [decision:preparation.categorical_registration]
+    Categorical inputs are already on each epoch's native extraction grid.
+
+    @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut] epoch-cut-on-defect-mask
     An epoch is dropped when more than ``EPOCH_MASKED_FRACTION_CUT`` of its
     stamp lies in :func:`defect_mask`, the set :func:`prepare_ngmix_weights`
-    zero-weights and fills, or when :func:`central_defect_vetoes` finds a
-    defect near the object. The quarter-turn copies of interpolated pixels
-    that ``DEFECT_WEIGHTING`` zero-weights or interpolates are not counted.
+    zero-weights and fills, or when :func:`footprint_defect_vetoes` finds a
+    defect on the object's ISO footprint or an unavailable footprint.
+    The quarter-turn copies of interpolated pixels that ``DEFECT_WEIGHTING``
+    zero-weights or interpolates are not counted.
 
-    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-markers-are-not-defects
-    The tile VIGNET's -1e30 markers on other objects' segmentation
-    footprints (:func:`split_tile_markers`) are the epoch's neighbour mask
-    (``stamp.neighbours``), not defects: every epoch shares the tile VIGNET,
-    so counting them would drop every epoch of a blended object.
+    @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-footprints-are-not-defects
+    Foreign nonzero segmentation footprints, sampled upstream on each
+    exposure grid, are the epoch's neighbour mask (``stamp.neighbours``),
+    not defects. Counting neighbours would reject blended objects.
 
-    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.defect_fill] off-tile-pixels-are-defects
+    @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.defect_fill] off-tile-pixels-are-defects
     Beyond the tile's edge the epoch holds the object's own light, cut off by
     the tile, so those pixels get zero exposure weight and join the defect
     set under every ``blend_handling``. On a 51-px stamp an object within
@@ -1691,13 +1655,12 @@ def prepare_postage_stamps(
     psf_obj, gal_obj : dict, optional
         The object's PSF and galaxy vignet dicts, if already read.
     blend_handling : {"noisefill", "uberseg"}, optional
-        The neighbour treatment :func:`prepare_ngmix_weights` will apply,
-        which decides which defects it can interpolate and so their veto
-        radius; the default is ``"noisefill"``.
+        The neighbour treatment :func:`prepare_ngmix_weights` will apply;
+        the default is ``"noisefill"``.
     defect_fill : str, optional
         One of ``DEFECT_FILLS``, which with ``blend_handling`` decides the
-        interpolated defects and so their veto radius; the default is
-        ``DEFECT_FILL``.
+        interpolated defects; the default is ``DEFECT_FILL``.
+        The footprint cut is independent of the fill.
 
     Returns
     -------
@@ -1751,31 +1714,13 @@ def prepare_postage_stamps(
         if not sigma_mad(gal_vign_sub_bkg) > 0:
             continue
 
-        tile_vign = (
-            np.copy(tile_cat.vign[i_tile])
-            if tile_cat.vign is not None
-            else None
-        )
-        if stamp.megacam_flip and tile_vign is not None:
-            tile_vign = Ngmix.MegaCamFlip(tile_vign, int(ccd_n))
-
-        # Coadd-frame segmentation stamp for this object, MegaCam-flipped to
-        # match the (flipped) galaxy stamp so the overlay stays registered.
-        # The SAME coadd seg rides every epoch (shapepipe#776: no reprojection).
-        tile_seg = (
-            np.copy(tile_cat.seg[i_tile])
-            if getattr(tile_cat, "seg", None) is not None
-            else None
-        )
-        if stamp.megacam_flip and tile_seg is not None:
-            tile_seg = Ngmix.MegaCamFlip(tile_seg, int(ccd_n))
-
+        # Segmentation, neighbour and off-tile maps on this epoch's own pixel
+        # grid (vignetmaker's register_categories).
+        epoch = gal_obj[expccd_name]
+        tile_seg = epoch["SEG_VIGNET"]
+        neighbour = epoch["NEIGHBOUR"]
+        off_tile = epoch["OFF_TILE"]
         flag_vign = flag_obj[expccd_name]['VIGNET']
-        # Off-tile pixels are defects (off-tile-pixels-are-defects); the
-        # other -1e30 markers are neighbours (neighbour-markers-are-not-defects).
-        neighbour, off_tile = split_tile_markers(
-            tile_vign, np.shape(gal_vign), tile_seg, obj_id
-        )
         weight_vign = np.where(off_tile, 0, weight_obj[expccd_name]['VIGNET'])
         bkg_rms_vign = (
             bkg_rms_obj[expccd_name]['VIGNET']
@@ -1787,12 +1732,12 @@ def prepare_postage_stamps(
         if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
             stamp.epoch_cuts["masked_fraction"] += 1
             continue
+        if footprint_defect_vetoes(defect, tile_seg, obj_id):
+            stamp.epoch_cuts["footprint_defect"] += 1
+            continue
         interpolated = interpolated_defects(
             defect, neighbour, blend_handling, defect_fill
         )
-        if central_defect_vetoes(defect, interpolated):
-            stamp.epoch_cuts["central_veto"] += 1
-            continue
         stamp.record_defects(defect, interpolated)
         stamp.record_footprint_defects(flag_vign, interpolated, tile_seg, obj_id)
 
@@ -1831,8 +1776,7 @@ def prepare_postage_stamps(
         stamp.neighbours.append(neighbour)
         stamp.bkg_rms.append(bkg_rms_vign_scaled)
         stamp.epoch_names.append(expccd_name)
-        if tile_seg is not None:
-            stamp.segs.append(tile_seg)
+        stamp.segs.append(tile_seg)
         stamp.jacobs.append(jacob)
         # Coadd-centroid offset the stamp extractor used, propagated on the
         # galaxy vignette. Consumed only by the "wcs" centroid source (see
@@ -1849,67 +1793,6 @@ def prepare_postage_stamps(
             stamp.ccd = int(ccd_n)
 
     return stamp
-
-def split_tile_markers(tile_vign, shape, seg=None, object_number=None):
-    """Split the tile VIGNET's -1e30 markers into neighbour and off-tile.
-
-    @sc [decision:shape_measurement.blend_handling,decision:shape_measurement.defect_fill] off-tile-is-marked-border-rows-and-columns
-    SExtractor writes -1e30 into the tile VIGNET on stamp pixels beyond the
-    tile's edge and, under MASK_TYPE CORRECT, on every above-threshold pixel
-    that is not the object's own pre-CLEAN footprint. A stamp clipped by the
-    tile's rectangle loses whole rows and whole columns from its border, so
-    the off-tile pixels are the union of the runs of entirely -1e30 rows and
-    columns that start at a stamp border.
-
-    @sc [decision:shape_measurement.blend_handling] neighbours-are-other-footprints
-    The other markers also fall on pixels no other object owns: detections
-    smaller than DETECT_MINAREA (noise peaks, catalogued nowhere) and
-    fragments CLEAN merged into the object itself, which the segmentation
-    map labels as the object. With ``seg``, the neighbour pixels are the
-    markers on another label's footprint (any label but 0 and
-    ``object_number``; the catalogue join's -1 marks a detection that left
-    the catalogue). The markers left over are nothing: -1e30 is a flag in the
-    tile VIGNET only, and the epoch stamps hold real light there, the
-    object's own or sky. Without ``seg``, every interior marker is a
-    neighbour.
-
-    Parameters
-    ----------
-    tile_vign : numpy.ndarray or None
-        Tile VIGNET stamp, oriented like the epoch; ``None`` marks nothing.
-    shape : tuple of int
-        Stamp shape, used when ``tile_vign`` is ``None``.
-    seg : numpy.ndarray, optional
-        The object's SEG_VIGNET stamp, oriented like ``tile_vign``.
-    object_number : int, optional
-        The object's label in ``seg``; required with ``seg``.
-
-    Returns
-    -------
-    numpy.ndarray of bool
-        Neighbour pixels.
-    numpy.ndarray of bool
-        Off-tile pixels.
-    """
-    if tile_vign is None:
-        return np.zeros(shape, dtype=bool), np.zeros(shape, dtype=bool)
-    marker = tile_vign == -1e30
-
-    def border_runs(full):
-        # Lines in the unbroken run of marked lines from either border.
-        lead = np.logical_and.accumulate(full)
-        trail = np.logical_and.accumulate(full[::-1])[::-1]
-        return lead | trail
-
-    off_tile = (
-        border_runs(marker.all(axis=1))[:, None]
-        | border_runs(marker.all(axis=0))[None, :]
-    )
-    neighbour = marker & ~off_tile
-    if seg is not None:
-        neighbour &= (seg != 0) & (seg != object_number)
-    return neighbour, off_tile
-
 
 def background_subtract(gal,bkg):
     """background subtraction.
@@ -2071,8 +1954,7 @@ def central_seg_label(seg):
     (``obj_id``), which is plumbed straight through: segmentation labels ARE
     the NUMBERs of the same SE run, so ``obj_id`` names the central footprint
     directly (shapepipe#776). This helper reads the centre pixel only as a
-    registration cross-check — a few-pixel coadd-vs-epoch overlay offset can
-    put a NEIGHBOUR's label on the centre pixel, which is exactly why the
+    label diagnostic: a neighbour can occupy the centre pixel, so the
     centre pixel must NOT define the central object (trusting it there would
     invert the uberseg mask). See :meth:`Ngmix._check_central_seg_label`.
 
@@ -2084,7 +1966,7 @@ def central_seg_label(seg):
     Returns
     -------
     int
-        Label at the centre pixel — the central object's segmentation id.
+        Segmentation label at the centre pixel.
 
     Raises
     ------
@@ -2166,14 +2048,13 @@ def uberseg_mask(seg, object_number, dilate_neighbour=0):
     object_number : int
         Segmentation label of the central object — its SExtractor ``NUMBER``
         (``obj_id``), authoritative because seg labels are the NUMBERs of the
-        same SE run. Not the centre-pixel label, which a few-pixel coadd-vs-
-        epoch offset can steal for a neighbour and so invert this mask.
+        same detection run, including any catalogue join. A neighbour can
+        occupy the centre pixel, so its label cannot define the target.
     dilate_neighbour : int, optional
         Enlarge the mask by this many binary-dilation iterations of the
         neighbour footprints (4-connected, ~one pixel per iteration) on top of
-        the Voronoi partition, to absorb the few-pixel coadd-vs-epoch
-        registration offset the coadd-seg overlay accepts (shapepipe#776,
-        decision on seg source). ``0`` (the default) is the pure Sheldon
+        the Voronoi partition on the registered exposure-grid labels.
+        ``0`` (the default) is the pure Sheldon
         UberSeg mask. The dilation only ever adds pixels, so over-masking a
         boundary pixel costs a little central-object S/N but never leaks
         neighbour flux into the fit.
@@ -2253,9 +2134,9 @@ def interpolated_defects(defect, neighbour, blend_handling,
     :func:`interpolable_defects` are. There, under ``"noisefill"`` the
     neighbour pixels' light is replaced, so they neither support the
     interpolant nor are interpolated (``removed=neighbour``); under
-    ``"uberseg"`` their light stays and supports it. The epoch cuts
-    (:func:`central_defect_vetoes`) and the defect diagnostics read the
-    same set, so each pixel is vetoed at the radius of the fill it gets.
+    ``"uberseg"`` their light stays and supports it. The image preparation
+    and the defect diagnostics use this same interpolation set.
+    The footprint cut reads the entire defect set, independent of fill.
 
     Parameters
     ----------
@@ -2291,42 +2172,34 @@ def interpolated_defects(defect, neighbour, blend_handling,
     return interpolable_defects(defect, removed)
 
 
-def central_defect_vetoes(defect, interpolated):
-    """Whether a defect near the stamp centre drops the epoch.
+def footprint_defect_vetoes(defect, seg, object_number):
+    """Whether a defect touches the object's own ISO footprint (D0).
 
-    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.defect_fill] veto-radius-follows-the-fill
-    The epoch is dropped when an interpolated defect pixel lies closer than
-    ``EPOCH_INTERPOLATED_DEFECT_RADIUS`` to the stamp centre, or a
-    noise-filled one closer than ``EPOCH_CENTRAL_DEFECT_RADIUS``: the
-    smallest radii at which the defects kept recover shear within
-    |m| < 1% and |c| < 5e-4. ``interpolated`` is the set
-    :func:`prepare_ngmix_weights` interpolates, so each pixel is vetoed at
-    the radius of the fill it gets; under ``DEFECT_FILL = "noise"`` that set
-    is empty and every defect is vetoed at ``EPOCH_CENTRAL_DEFECT_RADIUS``.
-    The veto reads only masks, so it selects
-    on nothing that responds to shear. Calibration: astra decision
-    ``shape_measurement.central_defect_veto``; guarded by
-    ``tests/science/test_defect_recovery.py``.
+    @sc [decision:shape_measurement.footprint_defect_veto] defect-touches-footprint
+    Reject any overlap of the raw defect mask with ``seg == object_number``,
+    counting both interpolated and noise-filled defects, without dilation.
+    ``seg`` is the tile segmentation registered on the epoch's own pixel
+    grid, so the footprint and the defects share pixels. A footprint
+    touching the stamp border is tested within the stamp. An epoch where the
+    footprint is absent from the stamp is rejected: its overlap cannot be
+    established.
 
     Parameters
     ----------
     defect : numpy.ndarray of bool
         Defect mask of one epoch stamp (:func:`defect_mask`).
-    interpolated : numpy.ndarray of bool
-        The defect pixels that are interpolated
-        (:func:`interpolated_defects`); the rest are noise-filled.
+    seg : numpy.ndarray
+        Registered segmentation stamp of the same epoch.
+    object_number : int
+        Object's catalogue ``NUMBER``.
 
     Returns
     -------
     bool
         ``True`` if the epoch should be dropped.
     """
-    radius = np.where(
-        interpolated,
-        EPOCH_INTERPOLATED_DEFECT_RADIUS,
-        EPOCH_CENTRAL_DEFECT_RADIUS,
-    )
-    return bool(np.any(defect & (centre_distance(defect.shape) < radius)))
+    footprint = seg == object_number
+    return bool(not footprint.any() or (defect & footprint).any())
 
 
 def centre_distance(shape):
@@ -2412,7 +2285,7 @@ def prepare_ngmix_weights(
     Every stamp pixel falls in one of four classes. A clean pixel keeps its
     light and its weight. A pixel whose light is replaced by noise keeps
     neither: a defect that is not interpolated, or under ``"noisefill"`` a
-    marked neighbour pixel. An interpolated pixel takes the interpolant, at
+    foreign-footprint pixel. An interpolated pixel takes the interpolant, at
     the weight ``defect_weighting`` gives it. A pixel whose light stays at
     zero weight is a hole in the likelihood only: under ``"fourfold_zero"``
     the quarter-turn copies of the interpolated defects, under ``"uberseg"``
@@ -2427,13 +2300,13 @@ def prepare_ngmix_weights(
     background RMS. Metacal shears the whole image whatever the weights, so
     no raw defect value may reach it.
 
-    @sc [decision:shape_measurement.blend_handling] noisefill-fills-markers
-    Under ``"noisefill"`` the ``neighbour`` pixels (the tile VIGNET's -1e30
-    neighbour markers) get weight 0 and noise. Their light is gone, so they
+    @sc [decision:shape_measurement.blend_handling] noisefill-fills-footprints
+    Under ``"noisefill"`` the ``neighbour`` pixels (registered foreign nonzero
+    segmentation footprints) get weight 0 and noise. Their light is gone, so they
     neither support the interpolant nor receive it.
 
-    @sc [decision:shape_measurement.blend_handling] uberseg-ignores-markers
-    Under ``"uberseg"`` the markers are ignored: the pixels of
+    @sc [decision:shape_measurement.blend_handling] uberseg-weights-footprints
+    Under ``"uberseg"`` the foreign footprints seed the partition: the pixels of
     :func:`uberseg_mask` get weight 0 and keep their light, which is real
     sky that metacal shears with the target and which supports the
     interpolant.
@@ -2535,14 +2408,13 @@ def prepare_ngmix_weights(
         raise ValueError(
             "blend_handling='uberseg' requires a segmentation map and the"
             + " central object_number; none reached prepare_ngmix_weights."
-            + " The tile catalogue's SEG_VIGNET column carries the map (see"
-            + " CosmoStat/shapepipe#776)."
+            + " The image vignette store must carry registered SEG_VIGNET."
         )
 
     defect = defect_mask(weight, flag, bkg_rms)
     no_pixel = np.zeros_like(defect)
-    # Neighbour pixels whose light noisefill replaces (noisefill-fills-markers)
-    # or whose weight uberseg zeroes (uberseg-ignores-markers).
+    # Neighbour pixels whose light noisefill replaces (noisefill-fills-footprints)
+    # or whose weight uberseg zeroes (uberseg-weights-footprints).
     removed_neighbour, neighbour_side = no_pixel, no_pixel
     if blend_handling == "noisefill" and neighbour is not None:
         removed_neighbour = np.asarray(neighbour, dtype=bool)

@@ -25,7 +25,7 @@ def build_stamp(sim, transform=None):
         gals, psfs, weights, flags = (
             [transform(a) for a in gals], [transform(a) for a in psfs],
             [transform(a) for a in weights], [transform(a) for a in flags])
-    s = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    s = Postage_stamp(bkg_sub=False)
     s.gals, s.psfs, s.weights, s.flags, s.jacobs = gals, psfs, weights, flags, jacobs
     return s
 
