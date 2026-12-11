@@ -1192,6 +1192,8 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
         lines.append(f"export PSF_DICT='{PSF_DICT}'")
     if MASK_USERS:
         lines.append(f"export SP_INPUT_MASKS='{INPUTS['masks']}'")
+    if INPUTS.get("star_colours"):
+        lines.append(f"export SP_STAR_COLOURS='{INPUTS['star_colours']}'")
     if forest:
         lines.append(f"export SP_EXP='{forest}'")
     for k, v in (env or {}).items():
