@@ -265,7 +265,7 @@ def test_runner_disabled_noop_and_enabled_in_place(tmp_path):
         "N_QUAD": "120.0",
     }
     psfex_fp_eb_runner(
-        [[[np.str_(p)] for p in psf_paths]],
+        [np.array([[str(p)] for p in psf_paths])],
         {"output": str(tmp_path)},
         "-1000001",
         cfg_on,
