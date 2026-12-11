@@ -94,8 +94,9 @@ COMPLETENESS = {
             "sextractor_runner":   dict(expect=120),
             "mask_query_runner":   dict(expect=40),
             "setools_runner":      dict(expect=80, subpath="rand_split"),
-            "psfex_runner":         dict(expect=80),
-            "psfex_interp_runner":  dict(expect=40, warn=True),
+            "psfex_runner":        dict(expect=80),
+            "psfex_reg_runner":    dict(expect=1),
+            "psfex_interp_runner": dict(expect=40, warn=True),
         },
         # MCCD shares the chain up to setools with PSFEx, then fits one
         # focal-plane model per exposure. Preprocessing is a serial runner that

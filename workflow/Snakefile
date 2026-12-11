@@ -200,14 +200,28 @@ if PSF_MODEL == "psfex" and not (CONFIG_DIR / PSFEX_CONFIG).is_file():
         f"Invalid psfex_config={PSFEX_CONFIG!r}: "
         f"{CONFIG_DIR / PSFEX_CONFIG} does not exist.")
 
-# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING and SP_PSFEX_CONFIG
-# with the modules' own defaults, and only the owning rules export them. Drop
-# any copy the launching shell carries, bare or as the
+# PSFEx quadratic regularization (0 = disabled, preserves Run 1 exactly).
+PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
+PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
+PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
+PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
+
+# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG,
+# and SP_PSFEX_REG_* with the modules' own defaults, and only the owning rules
+# export them. Drop any copy the launching shell carries, bare or as the
 # APPTAINERENV_/SINGULARITYENV_ forms that survive --cleanenv, so a job
 # inherits none: the slurm executor submits with --export=ALL from this
 # process's environment, and each job re-parses this file before its shell runs.
 for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
-    for _name in ("SP_SEG_VIGNET", "SP_BLEND_HANDLING", "SP_PSFEX_CONFIG"):
+    for _name in (
+        "SP_SEG_VIGNET",
+        "SP_BLEND_HANDLING",
+        "SP_PSFEX_CONFIG",
+        "SP_PSFEX_REG_LAMBDA",
+        "SP_PSFEX_REG_PRIOR",
+        "SP_PSFEX_REG_FP_DEGREE",
+        "SP_PSFEX_REG_STATIC_TEMPLATE",
+    ):
         os.environ.pop(_prefix + _name, None)
 
 # SP_PHASE is set by bin/sp and NOWHERE else: `prepare`/`compute` on the two

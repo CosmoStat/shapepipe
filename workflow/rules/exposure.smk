@@ -79,6 +79,23 @@ rule exp_split:
 # ~2500 stars uses one thread (8.3 GB), with only 1.75x speedup on 8 BLAS threads.
 # The per-CCD stages run 2 wide without reserving 8 cores for the serial fit.
 # MCCD campaigns are refused by Snakefile::refuse_unpersistable_psf.
+def _exp_psf_env():
+    if PSF_MODEL != "psfex":
+        return None
+    env = {}
+    if PSFEX_CONFIG != "default.psfex":
+        env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
+    if PSFEX_REG_LAMBDA not in ("0", "0.0"):
+        env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
+        if PSFEX_REG_PRIOR != "zero":
+            env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
+        if PSFEX_REG_FP_DEGREE != "1":
+            env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
+        if PSFEX_REG_STATIC_TEMPLATE:
+            env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
+    return env or None
+
+
 rule exp_psf:
     input:
         rules.exp_split.output.manifest
@@ -87,11 +104,7 @@ rule exp_psf:
     log:
         f"{EXP_DIR}/logs/exp_psf.json"
     params:
-        pre = lambda wc: unit_pre(
-            "exp_psf", wc.exp,
-            env=({"SP_PSFEX_CONFIG": PSFEX_CONFIG}
-                 if PSF_MODEL == "psfex" and PSFEX_CONFIG != "default.psfex"
-                 else None)),
+        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env()),
         script_hash = SCRIPT_HASH
     threads: 2 if PSF_MODEL == "mccd" else 8
     retries: 2
