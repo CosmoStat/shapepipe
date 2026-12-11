@@ -1,10 +1,10 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.13.*' and sys_platform == 'linux'",
     "python_full_version < '3.13' and sys_platform == 'linux'",
@@ -277,6 +277,24 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/58/34/f4b8f0aa81eb8e87586928d43c61d8302fb2edb439b2fb1c05b8bbcd8888/astropy_iers_data-0.2026.12.7.0.34.41.tar.gz", hash = "sha256:bf34936dc5ef262c8c897548eb1f3f0d0ef97ccab487bae4ee643e9c77623251", size = 2012657, upload-time = "2026-12-07T00:35:42.443Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/73/b9/dcd9c404ed0bec0d2116871090487bad72c930cdc27d8f9581a557f3e4e5/astropy_iers_data-0.2026.12.7.0.34.41-py3-none-any.whl", hash = "sha256:d62c8c16777a81da28b21774d03f89a89a678b2c99eefd49fabe36b33d7ac8c3", size = 2010659, upload-time = "2026-12-07T00:35:40.544Z" },
+]
+
+[[package]]
+name = "astroscrappy"
+version = "1.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "astropy" },
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/4e/79/47728f40cdb7b75238a673db83825fedb4cd7db7f44106110c25df6e5420/astroscrappy-1.3.0.tar.gz", hash = "sha256:b868079d3e9a2a83f02e2a22a4074fdf2bf115ce3d3038575e6170235c3bf2ca", size = 562575, upload-time = "2025-10-31T15:24:12.725Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/27/e2/7a3e17e7a183021dc0e435dc416cb4fecac1187144ee81dced59171be3f4/astroscrappy-1.3.0-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:af21f6310fa85d89e0d45222f0e5e0a246c0b9a10cd8489fe9ae3e1edc1619a7", size = 2004840, upload-time = "2025-10-31T15:23:51.868Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/6f/d5fadb46454813e8246876fe0fa8ce2f623c106b3ba5588fe4a547d66970/astroscrappy-1.3.0-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:56e201bea182e44e50f4bf2447ca5617b7931f74f34919aed8b2035eb6a7ea17", size = 2049710, upload-time = "2025-10-31T15:23:53.086Z" },
+    { url = "https://files.pythonhosted.org/packages/48/23/203f9741bdf69271b59811d000a34549b20390e88426a1784ca15607a561/astroscrappy-1.3.0-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:2065f67a011b55056c62470a09e44e7a65dde7b55534dee5a624f40c5a3b97de", size = 1933918, upload-time = "2025-10-31T15:23:59.025Z" },
+    { url = "https://files.pythonhosted.org/packages/86/20/6a7d058b33b97ec0d9e217446a6ff4703f9386dab14be648a64f341deb41/astroscrappy-1.3.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:323923bf272c14e39bdb630e22e4ccf7da59379aecbd481225d2c205c35a2efb", size = 1980609, upload-time = "2025-10-31T15:24:00.423Z" },
+    { url = "https://files.pythonhosted.org/packages/29/37/19b70c6e64c1ffc4984f460da240f0836170cf715affa325944af501ce99/astroscrappy-1.3.0-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:488cf3590403448a0f0b05c7c03c14343a0ecf0a74c76ee3a7254d3aa0048208", size = 1928964, upload-time = "2025-10-31T15:24:07.995Z" },
+    { url = "https://files.pythonhosted.org/packages/42/d4/0f6ce8f24114f33461155e920a682261ea34761b9d748c791eac498f4365/astroscrappy-1.3.0-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:b512f6696509cd39939cfc40117f4fc3ce62492a3ca4ce6ee7bd080d02de4818", size = 1967319, upload-time = "2025-10-31T15:24:09.471Z" },
 ]
 
 [[package]]
@@ -932,8 +950,8 @@ version = "0.23.1"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.13.*' and sys_platform == 'linux'",
 ]
@@ -3925,6 +3943,23 @@ wheels = [
 ]
 
 [[package]]
+name = "sep"
+version = "1.4.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a5/34/14537815638e3878209ad14aa51099a5ec73aca7ef517ad49b2b85072241/sep-1.4.1.tar.gz", hash = "sha256:a0c8324ab66ee716080472cb212e4303e6c3e33b0d43763075b20d4cab793b25", size = 569714, upload-time = "2025-02-18T15:01:17.517Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/d3/4f/793fa734af51d7233a67030a56b055e78e00994f786bc6c471cf2c1e4794/sep-1.4.1-cp312-cp312-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:7fc395f7469f2530d2d6175b98cb77b550f7e9effa88f7b9ec9c50650f52a9e9", size = 1380337, upload-time = "2025-02-18T15:00:30.406Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/da/736680727905e0fc099edfeb11d93d8774b5509db3549e036142ec36ece1/sep-1.4.1-cp312-cp312-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:1e1950885d990813fa1a3538841cfeff8531720873102e70c5999bf89a886bc7", size = 1437920, upload-time = "2025-02-18T15:00:32.863Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/1a/b5ce363e9bd5e11fab7f21dcd7aadb9130c1afdf1c2cf230473e28d55220/sep-1.4.1-cp312-cp312-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:93574ada43a6249b32cc78bd6d34e4cb55dac8e82e5febc74112819cd1d7ead5", size = 1356409, upload-time = "2025-02-18T15:00:34.522Z" },
+    { url = "https://files.pythonhosted.org/packages/05/89/66922ada991c21cdb0560e0b9741007d84888a98ec1607727f1ae45e94a1/sep-1.4.1-cp313-cp313-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:2c602100d04196d3a16f71ec17245f5c35b84c0f230eca007306decf4aacbece", size = 1377250, upload-time = "2025-02-18T15:00:45.233Z" },
+    { url = "https://files.pythonhosted.org/packages/4e/d6/27c3593c1dcb2da13844a9d49aa2a4932886454999c738ee7c819c2f938b/sep-1.4.1-cp313-cp313-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:b9f70e1fee306d0803823c04f6dfbbb373603897b2551390b919dea36e75988c", size = 1436504, upload-time = "2025-02-18T15:00:46.974Z" },
+    { url = "https://files.pythonhosted.org/packages/d8/3b/f1c309700ae9c7f20db4ac242dd9126127e93f1af211914a3888f02272e5/sep-1.4.1-cp313-cp313-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:83e7ae07a2f38d9c3f07aa8aa088ef6449bc85c615c312008850390df17ac629", size = 1351597, upload-time = "2025-02-18T15:00:49.454Z" },
+]
+
+[[package]]
 name = "setuptools"
 version = "84.2.1"
 source = { registry = "https://pypi.org/simple" }
@@ -3964,6 +3999,7 @@ dependencies = [
     { name = "termcolor" },
     { name = "tqdm" },
     { name = "vos" },
+    { name = "weightmask" },
 ]
 
 [package.optional-dependencies]
@@ -4063,6 +4099,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.1" },
     { name = "twine", marker = "extra == 'release'" },
     { name = "vos", specifier = ">=3.6" },
+    { name = "weightmask", specifier = ">=0.3.0" },
 ]
 provides-extras = ["doc", "jupyter", "lint", "plot", "release", "test", "fitsio", "dev"]
 
@@ -4165,8 +4202,8 @@ version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
-    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version >= '3.15' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.14.*' and platform_python_implementation == 'PyPy' and sys_platform == 'linux'",
     "python_full_version == '3.13.*' and sys_platform == 'linux'",
 ]
@@ -4346,7 +4383,7 @@ name = "terminado"
 version = "0.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess" },
+    { name = "ptyprocess", marker = "os_name != 'nt'" },
     { name = "tornado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8a/11/965c6fd8e5cc254f1fe142d547387da17a8ebfd75a3455f637c663fb38a0/terminado-0.18.1.tar.gz", hash = "sha256:de09f2c4b85de4765f7714688fff57d3e75bad1f909b589fde880460c753fd2e", size = 32701, upload-time = "2024-03-12T14:34:39.026Z" }
@@ -4621,6 +4658,25 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d8/cb/a5abcc2891249f393827c650c6296660ce40374ac22d99ab9aea41f9d2a2/websocket_client-1.9.2.tar.gz", hash = "sha256:0fcb57545848be86992e128218fd96dd87a6769ffdb1a968dff79632b85604d0", size = 84110, upload-time = "2026-08-31T14:08:40.964Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d5/d2/cc4dc1271e464942db7ee278baae2daa99ee77cb2af744025c04da585a3e/websocket_client-1.9.2-py3-none-any.whl", hash = "sha256:e1a673830a9c7bfa47b1cd3d5e4178f4c9651d80a4eab02c9c23a1c3ec6250ce", size = 95786, upload-time = "2026-08-31T14:08:39.899Z" },
+]
+
+[[package]]
+name = "weightmask"
+version = "0.3.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "astropy" },
+    { name = "astroscrappy" },
+    { name = "fitsio" },
+    { name = "numpy" },
+    { name = "pyyaml" },
+    { name = "scikit-image" },
+    { name = "scipy" },
+    { name = "sep" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/2b/ca/65758f1772f56d770f7dac935f1c35cea99caed383d397f42603c0f957eb/weightmask-0.3.0.tar.gz", hash = "sha256:4d13786a8c2e55feda0b6db8171b4f15a398bff39a7afcc5233048a345daa8ff", size = 120464, upload-time = "2026-10-15T19:17:16.587Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/e6/34/413838de65d3ebbeb7e3a7b2dd04e3e8a82b8c9819fa85adfabfceeb4a5b/weightmask-0.3.0-py3-none-any.whl", hash = "sha256:4212aa8bdb85d858d9aba0210500f02cbc9b9b838c3faad331a39e3e2f436790", size = 107599, upload-time = "2026-10-15T19:17:14.928Z" },
 ]
 
 [[package]]

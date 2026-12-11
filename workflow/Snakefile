@@ -236,15 +236,52 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
-# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG
-# and SP_STAMP_PHASE with the modules' own defaults, and only the owning rules
-# export them. Drop any copy the launching shell carries, bare or as the
-# APPTAINERENV_/SINGULARITYENV_ forms that survive --cleanenv, so a job
-# inherits none: the slurm executor submits with --export=ALL from this
+# Per-exposure weight map and defect mask source: `weightmask` (default for
+# real data; astroai/weightmask per-CCD masking and inverse-variance weights)
+# or `survey` (delivered survey weight/flag images; default for image_sims).
+# @sc [decision:masking.pixel_mask_source]
+EXPOSURE_MASKINGS = ("survey", "weightmask")
+_default_exposure_masking = (
+    "weightmask" if (CONFIG_DIR / "config_exp_Wm.ini").is_file() else "survey"
+)
+EXPOSURE_MASKING = config.get("exposure_masking") or _default_exposure_masking
+if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
+    raise WorkflowError(
+        f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "
+        f"{list(EXPOSURE_MASKINGS)}.")
+if EXPOSURE_MASKING == "weightmask" and not (CONFIG_DIR / "config_exp_Wm.ini").is_file():
+    raise WorkflowError(
+        f"exposure_masking='weightmask' requires {CONFIG_DIR / 'config_exp_Wm.ini'}, "
+        f"which is not provided for input_type={INPUT_TYPE!r}.")
+WEIGHTMASK_CONFIG = config.get("weightmask_config") or ""
+if WEIGHTMASK_CONFIG and not Path(WEIGHTMASK_CONFIG).is_file():
+    raise WorkflowError(
+        f"Invalid weightmask_config={WEIGHTMASK_CONFIG!r}: file does not exist.")
+WEIGHTMASK_FLAT_DIR = config.get("weightmask_flat_dir") or ""
+if WEIGHTMASK_FLAT_DIR and not Path(WEIGHTMASK_FLAT_DIR).is_dir():
+    raise WorkflowError(
+        f"Invalid weightmask_flat_dir={WEIGHTMASK_FLAT_DIR!r}: directory does not exist.")
+
+# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG,
+# SP_STAMP_PHASE and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the modules' own defaults, and only
+# the owning rules export them. Drop any copy the launching shell carries, bare
+# or as the APPTAINERENV_/SINGULARITYENV_ forms that survive --cleanenv, so a
+# job inherits none: the slurm executor submits with --export=ALL from this
 # process's environment, and each job re-parses this file before its shell runs.
 for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
-    for _name in ("SP_SEG_VIGNET", "SP_BLEND_HANDLING", "SP_PSFEX_CONFIG",
-                  "SP_STAMP_PHASE"):
+    for _name in (
+        "SP_SEG_VIGNET",
+        "SP_BLEND_HANDLING",
+        "SP_PSFEX_CONFIG",
+        "SP_STAMP_PHASE",
+        "SP_EXP_MASK_SUBDIR",
+        "SP_EXP_MASK_RUNNER",
+        "SP_WEIGHTMASK_CONFIG",
+        "SP_WEIGHTMASK_STREAKS",
+        "SP_WEIGHTMASK_PRESERVE_SURVEY",
+        "SP_WEIGHTMASK_FLAT_DIR",
+        "SP_NGMIX_WEIGHT_SOURCE",
+    ):
         os.environ.pop(_prefix + _name, None)
 
 # SP_PHASE is set by bin/sp and NOWHERE else: `prepare`/`compute` on the two
@@ -314,9 +351,18 @@ def _ngmix_options(name):
 
 DEFECT_FILLS = _ngmix_options("DEFECT_FILLS")
 DEFECT_WEIGHTINGS = _ngmix_options("DEFECT_WEIGHTINGS")
+NGMIX_WEIGHT_SOURCES = _ngmix_options("WEIGHT_SOURCES")
+# Per-pixel inverse-variance weight source for ngmix: defaults to
+# "exposure_weight" under exposure_masking=weightmask (calibrated weightmask
+# ivar) and stays unset under survey (taking ngmix's bkg_rms default).
+# @sc [decision:shape_measurement.galaxy_pixel_weights]
+NGMIX_WEIGHT_SOURCE = config.get("ngmix_weight_source") or (
+    "exposure_weight" if EXPOSURE_MASKING == "weightmask" else ""
+)
 for _key, _value, _allowed in (
         ("defect_fill", DEFECT_FILL, DEFECT_FILLS),
-        ("defect_weighting", DEFECT_WEIGHTING, DEFECT_WEIGHTINGS)):
+        ("defect_weighting", DEFECT_WEIGHTING, DEFECT_WEIGHTINGS),
+        ("ngmix_weight_source", NGMIX_WEIGHT_SOURCE, NGMIX_WEIGHT_SOURCES)):
     if _value and _value not in _allowed:
         raise WorkflowError(
             f"Invalid {_key}={_value!r}; expected one of {list(_allowed)}.")
@@ -558,6 +604,13 @@ def flag(value, default=False):
 # Request cleanup tombstones only when clean is enabled in the compute phase.
 # Enabling it also requests cleanup for eligible exposures from earlier runs.
 CLEAN = flag(config.get("clean", False)) and PHASE == "compute"
+_wm_streaks_cfg = config.get("weightmask_streaks")
+WEIGHTMASK_STREAKS = (
+    None if _wm_streaks_cfg is None else flag(_wm_streaks_cfg)
+)
+WEIGHTMASK_PRESERVE_SURVEY = flag(
+    config.get("weightmask_preserve_survey_mask", True), default=True
+)
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not
@@ -824,9 +877,13 @@ def prod_exp_maps(exp):
 def exp_maps_reclaimed(exp):
     """Recognize reclamation even when stale scratch manifests survive."""
     split = Path(exp_dir(exp)) / 'output/run_sp_exp_Sp/split_exp_runner/output'
+    missing = not split.is_dir()
+    if EXPOSURE_MASKING == 'weightmask':
+        wm = Path(exp_dir(exp)) / 'output/run_sp_exp_Wm/weightmask_runner/output'
+        missing = missing or not wm.is_dir()
     return (exp_store_reclaimed(exp)
             or (Path(prod_exp_manifest(exp, 'exp_persist')).exists()
-                and not split.is_dir()))
+                and missing))
 
 
 def exp_maps_live_pattern():
@@ -852,6 +909,18 @@ def exp_maps_edge(exp):
     """Require live production or an immutable reclaimed fragment; never omit."""
     fragment = prod_exp_maps(exp)
     if exp_maps_reclaimed(exp) and not Path(fragment).exists():
+        if EXPOSURE_MASKING == 'weightmask':
+            raise ValueError(
+                f'Exposure {exp}: missing reclaimed fragment {fragment}. '
+                'exposure_masking=weightmask flags cannot be backfilled '
+                'from raw survey .flag.fits.fz; regenerate the exposure '
+                'store or supply weightmask flag outputs with:\n'
+                f'python {SCRIPTS}/exp_maps.py --exp {exp} '
+                f'--exp-dir {exp_dir(exp)} '
+                '--flag-dir <weightmask-output-dir> '
+                f'--persist-manifest {prod_exp_manifest(exp, "exp_persist")} '
+                f'--fragment {fragment} '
+                f'--manifest {prod_exp_manifest(exp, "exp_maps")}')
         name = exp_name(exp)
         raw = INPUTS['exposures']
         raise ValueError(
@@ -1206,6 +1275,7 @@ rule prepare_all_tiles:
 # success and error hooks invoke it; `sp report` also runs it independently.
 def _report(status):
     shell(f"SP_TILE_DETECTION='{TILE_DETECTION}' "
+          f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
           f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
           f"--index {INDEX_DB} --status {status} || true")
 

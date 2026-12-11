@@ -434,6 +434,15 @@ rule tile_detect:
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini")
 
+def _tile_vignets_env():
+    env = {}
+    if PSF_MODEL == "psfex" and not STAMP_PHASE:
+        env["SP_STAMP_PHASE"] = "False"
+    if EXPOSURE_MASKING == "weightmask":
+        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    return env or None
+
+
 # PSF interpolation and galaxy postage stamps: the last exposure-product reader.
 # The vignette store is node-local (see tile_local()).
 rule tile_vignets:
@@ -457,8 +466,7 @@ rule tile_vignets:
         pre = lambda wc: unit_pre(
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
-            env=({"SP_STAMP_PHASE": "False"}
-                 if PSF_MODEL == "psfex" and not STAMP_PHASE else None),
+            env=_tile_vignets_env(),
             pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
                      TILE_NGMIX_RANGES]),
         script_hash = SCRIPT_HASH,
@@ -472,7 +480,8 @@ rule tile_vignets:
         # tile_vignets, never the chunks alone (see the mid-campaign deletion
         # note on tile_ngmix's range_hash).
         defect_fill = DEFECT_FILL,
-        defect_weighting = DEFECT_WEIGHTING
+        defect_weighting = DEFECT_WEIGHTING,
+        weight_source = NGMIX_WEIGHT_SOURCE
     # 8, not 16, for the same reason tile_ngmix is 1: `-b {threads}` is SMP
     # batch size over input FILE SETS, and a tile is one set -- this run's own
     # log says "Batch size: 16 / Total number of processes: 1". 16 was the
@@ -529,6 +538,8 @@ rule tile_ngmix:
             env={"SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_DEFECT_FILL": DEFECT_FILL,
                  "SP_DEFECT_WEIGHTING": DEFECT_WEIGHTING,
+                 **({"SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE}
+                    if NGMIX_WEIGHT_SOURCE else {}),
                  **blend_env("tile_ngmix")},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall

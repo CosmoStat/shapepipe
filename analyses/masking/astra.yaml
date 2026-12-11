@@ -96,13 +96,22 @@ decisions:
           Widens one-pixel defects to the 1.6" sky pixel and loses how much of each sky pixel
           is flagged; recoverable from the count as nflagged > 0.
   pixel_mask_source:
-    label: Of the external masks, only the instrument flag image reaches pixels
+    label: Per-exposure pixel masks come from weightmask (data default) or delivered instrument flags
     rationale: >-
-      On exposures SExtractor reads the split flag image, producing IMAFLAGS_ISO, which the
-      PSF star selection requires to be zero. The multi-epoch vignet run cuts flag stamps
-      from the same image; ngmix gives flagged pixels weight 0 and drops epochs more than
-      10% flagged (shape_measurement.defect_fill, shape_measurement.epoch_masked_fraction_cut).
-      Tiles have no flag image, and ShapePipe's tile SExtractor run requests no IMAFLAGS_ISO
+      On real data, exp_weightmask runs astroai/weightmask per CCD after exp_split,
+      producing a rescaled inverse-variance weight map and a defect bitmask (BAD, SAT,
+      CR, STREAK, INVALID_VARIANCE, NO_DATA, with DETECTED stripped so stars and galaxies
+      are never flagged). Delivered survey static bad pixels are preserved via
+      PRESERVE_SURVEY_MASK while compact (<=50 px) delivered value-8 cosmic-ray islands
+      are dropped and replaced by weightmask's L.A.Cosmic (objlim=5, dynamic_objlim=False),
+      and streak masking stays off by default. SExtractor reads this flag and weight image
+      (producing IMAFLAGS_ISO, which PSF star selection requires to be zero), and the
+      multi-epoch vignet run cuts flag and weight stamps from the same stage; ngmix gives
+      flagged or zero-weight pixels weight 0 and drops epochs more than 10% flagged
+      (shape_measurement.defect_fill, shape_measurement.epoch_masked_fraction_cut).
+      Setting exposure_masking: survey (also the default for image_sims) skips
+      exp_weightmask and reads delivered split_exp flags directly. Tiles have no flag
+      image, and ShapePipe's tile SExtractor run requests no IMAFLAGS_ISO
       (detection.detection_source_mode). Neighbour pixels are masked separately, from full-tile
       segmentation labels sampled on each native exposure grid: noisefill fills foreign nonzero
       footprints, and UberSeg partitions the registered labels (shape_measurement.blend_handling).
@@ -110,8 +119,23 @@ decisions:
       changes no stamp. Values: config_exp_psfex.ini#SEXTRACTOR_RUNNER.FLAG_IMAGE = True;
       VIGNETMAKER_RUNNER.ME_IMAGE_PATTERN = flag, image, weight, background, background_rms.
     options:
+      weightmask:
+        label: Per-CCD weightmask (histogram saturation, bleed trails, L.A.Cosmic CRs, rescaled inverse-variance weights)
+        description: >-
+          Default for real data via exposure_masking: weightmask (config_exp_Wm.ini,
+          weightmask_runner). Runs astroai/weightmask per CCD after exp_split,
+          preserving delivered survey static bad pixels while dropping compact (<=50 px)
+          value-8 CR islands in favour of weightmask's L.A.Cosmic (objlim=5,
+          dynamic_objlim=False), stripping DETECTED, and keeping streak masking off
+          by default. Resolves unflagged clipped saturated cores and bleed trails (#943)
+          and sharp-seeing faint-star CR starvation (#1030), feeding both exp_psf and
+          tile_vignets.
       instrument_flags_only:
         label: Instrument flags gate pixels; sky masks stay at catalogue level
+        description: >-
+          Selected via exposure_masking: survey (Run 1 baseline and image_sims default).
+          Reads delivered split_exp weight and flag images directly without running
+          exp_weightmask.
       rasterised_sky_masks:
         label: Rasterise healsparse masks into the pixel flags
         insights:
