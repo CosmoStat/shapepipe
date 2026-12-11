@@ -14,13 +14,13 @@ from shapepipe.modules.psfex_fp_eb_package.psfex_fp_eb import (
 
 
 def _flatten_paths(input_file_list):
-    """Flatten ShapePipe's nested serial input file list into path strings."""
+    """Recursively flatten ShapePipe's nested serial input file list into path strings."""
     out = []
     for item in input_file_list:
         if isinstance(item, (list, tuple)):
-            out.extend(item)
+            out.extend(_flatten_paths(item))
         else:
-            out.append(item)
+            out.append(str(item))
     return out
 
 
