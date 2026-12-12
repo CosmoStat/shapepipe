@@ -153,20 +153,23 @@ LOCUS_T_MAG_MIN = 18.0
 LOCUS_T_MAG_MAX = 20.5
 
 
-def size_locus(size, mag):
+def size_locus(size, mag, veto=None):
     """Windowed size of the stellar locus at ``LOCUS_T_MAG_PIVOT``.
 
     Each object's size is divided by the locus trend
     ``1 + LOCUS_T_SLOPE * (mag - LOCUS_T_MAG_PIVOT)``, converted to the FWHM
     of the Gaussian with that second-moment size (``T = 2 sigma**2``), and
     the locus is :func:`stellar_locus` of these FWHMs over the objects with
-    ``LOCUS_T_MAG_MIN < mag < LOCUS_T_MAG_MAX``: the lowest distinct peak,
-    so compact galaxies outnumbering the stars do not take it.
+    ``LOCUS_T_MAG_MIN < mag < LOCUS_T_MAG_MAX`` and no ``veto``: the lowest
+    distinct peak, so compact galaxies outnumbering the stars do not take it.
 
     Parameters
     ----------
     size, mag : numpy.ndarray
         Windowed size and magnitude of every object.
+    veto : numpy.ndarray, optional
+        Nonzero for objects that may not place the locus (flagged or
+        masked); by default every object may.
 
     Returns
     -------
@@ -179,29 +182,37 @@ def size_locus(size, mag):
     mag = np.asarray(mag, dtype=float)
     trend = 1.0 + LOCUS_T_SLOPE * (mag - LOCUS_T_MAG_PIVOT)
     bright = (size > 0) & (mag > LOCUS_T_MAG_MIN) & (mag < LOCUS_T_MAG_MAX)
+    if veto is not None:
+        bright &= np.asarray(veto) == 0
     if not bright.any():
         return np.nan
     fwhm = FWHM_PER_SIGMA * np.sqrt(size[bright] / trend[bright] / 2.0)
     return 2.0 * (stellar_locus(fwhm)[0] / FWHM_PER_SIGMA) ** 2
 
 
-def locus_nsigma(size, mag, snr):
+def locus_nsigma(size, mag, snr, veto=None):
     """Distance of each object from the stellar locus, in sigma.
 
     The locus is a line in size against magnitude, through
-    :func:`size_locus` at ``LOCUS_T_MAG_PIVOT`` with the relative slope
+    :func:`size_locus` of the objects without ``veto`` at
+    ``LOCUS_T_MAG_PIVOT``, with the relative slope
     ``LOCUS_T_SLOPE``. An object's distance is its relative size offset
     from that line in units of
     ``sqrt(LOCUS_T_WIDTH**2 + (LOCUS_T_NOISE / snr)**2)``, the locus's own
     width and the object's measurement noise, so the selection widens with
-    magnitude as the measurement does. In SETools:
-    ``locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN) < 4``. The
+    magnitude as the measurement does. Every object gets a distance, vetoed
+    or not. In SETools:
+    ``locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4``,
+    so the locus is placed on the unflagged objects the selection keeps. The
     constants were measured for that size.
 
     Parameters
     ----------
     size, mag, snr : numpy.ndarray
         Windowed size, magnitude and signal-to-noise of every object.
+    veto : numpy.ndarray, optional
+        Nonzero for objects that may not place the locus; see
+        :func:`size_locus`.
 
     Returns
     -------
@@ -214,7 +225,7 @@ def locus_nsigma(size, mag, snr):
     mag = np.asarray(mag, dtype=float)
     snr = np.asarray(snr, dtype=float)
     out = np.full(len(size), np.inf)
-    centre = size_locus(size, mag)
+    centre = size_locus(size, mag, veto)
     usable = (size > 0) & np.isfinite(centre)
     trend = 1.0 + LOCUS_T_SLOPE * (mag[usable] - LOCUS_T_MAG_PIVOT)
     sigma = np.sqrt(

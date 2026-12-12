@@ -6,7 +6,8 @@
 ## contamination without an external-mask veto.
 ##
 ## To veto external masks, enable the desired maps in mask_query's MASK_PATHS
-## and add MASK_EXT == 0 beside each IMAFLAGS_ISO line below. MASK_PATHS ships
+## and add MASK_EXT == 0 beside each IMAFLAGS_ISO line below, and +MASK_EXT to
+## the locus veto. MASK_PATHS ships
 ## commented out, so mask_query is a pass-through and writes no MASK_EXT.
 ## SETools has no bitwise operators; select mask bits in MASK_PATHS.
 
@@ -24,12 +25,13 @@ NO_SAVE
 [MASK:star_selection]
 # Star selection: windowed size within 4 sigma of the stellar locus, where
 # sigma is the locus width and the object's own measurement noise in
-# quadrature (locus_nsigma in str_handler.py). No operators other than +
-# inside the parentheses.
+# quadrature (locus_nsigma in str_handler.py). The fourth argument is the
+# veto: only objects the selection could keep (no flag) place the locus. No
+# operators other than + inside the parentheses.
 
 MAG_AUTO > 18.
 MAG_AUTO < 22.5
-locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN) < 4
+locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4
 # @sc [decision:detection.saturation_level]
 FLAGS == 0
 # @sc [decision:masking.pixel_mask_source]
@@ -113,4 +115,4 @@ YLABEL = "Y (pix)"
 "Nb stars" = len(FWHM_IMAGE{star_selection})
 "Mean star fwhm selected (arcsec)" = mean(FWHM_WORLD{star_selection})*3600
 "Standard deviation fwhm star selected (arcsec)" = std(FWHM_WORLD{star_selection})*3600
-"Locus windowed size at mag 19 (pix^2)" = size_locus(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO)
+"Locus windowed size at mag 19 (pix^2)" = size_locus(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,FLAGS+IMAFLAGS_ISO)
