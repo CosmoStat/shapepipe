@@ -15,10 +15,11 @@ for uniform stars), the regularized basis solves:
 
     (G + Lambda) L_reg = G L_raw + Lambda L_prior
 
-with ``Lambda = diag(0, 0, 0, lam, lam, lam)``. Setting ``lam`` in effective
-training-star units adapts automatically to both star count and spatial
-sampling gaps (e.g. bright-star mask holes near CCD corners) while re-centering
-the constant and linear terms on the accepted stars.
+with ``Lambda = diag(0, lambda_lin, lambda_lin, lambda_quad, lambda_quad, lambda_quad)``.
+Setting ``lambda_lin`` and ``lambda_quad`` in effective training-star units
+adapts automatically to both star count and spatial sampling gaps (e.g.
+bright-star mask holes near CCD corners) while re-centering the piston on
+the accepted stars.
 """
 
 import json
@@ -364,7 +365,11 @@ def regularize_exposure_psfs(
     if prior_mode not in ("zero", "focal_plane", "fp_global", "static"):
         raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
 
-    exp_ids = {e for p in psf_paths if (e := _exp_ccd_from_path(p)[0]) is not None}
+    exp_ids = {
+        e
+        for p in (*psf_paths, *cat_paths)
+        if (e := _exp_ccd_from_path(p)[0]) is not None
+    }
     if len(exp_ids) > 1:
         raise ValueError(
             f"regularize_exposure_psfs expects one exposure, got {sorted(exp_ids)}"
