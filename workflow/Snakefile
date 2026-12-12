@@ -337,6 +337,8 @@ NGMIX_CHUNKS = workflow._scatter["ngmix"]
 # rather than in every tile's ngmix job.
 DEFECT_FILL = config.get("defect_fill") or ""
 DEFECT_WEIGHTING = config.get("defect_weighting") or ""
+METACAL_NOISE = config.get("metacal_noise") or ""
+METACAL_PSF = config.get("metacal_psf") or ""
 _NGMIX_PY = (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
              / "ngmix_package" / "ngmix.py")
 _ngmix_tree = ast.parse(_NGMIX_PY.read_text())
@@ -352,6 +354,8 @@ def _ngmix_options(name):
 DEFECT_FILLS = _ngmix_options("DEFECT_FILLS")
 DEFECT_WEIGHTINGS = _ngmix_options("DEFECT_WEIGHTINGS")
 NGMIX_WEIGHT_SOURCES = _ngmix_options("WEIGHT_SOURCES")
+METACAL_NOISES = _ngmix_options("METACAL_NOISES")
+METACAL_PSFS = _ngmix_options("METACAL_PSFS")
 # Per-pixel inverse-variance weight source for ngmix: defaults to
 # "exposure_weight" under exposure_masking=weightmask (calibrated weightmask
 # ivar) and stays unset under survey (taking ngmix's bkg_rms default).
@@ -362,7 +366,9 @@ NGMIX_WEIGHT_SOURCE = config.get("ngmix_weight_source") or (
 for _key, _value, _allowed in (
         ("defect_fill", DEFECT_FILL, DEFECT_FILLS),
         ("defect_weighting", DEFECT_WEIGHTING, DEFECT_WEIGHTINGS),
-        ("ngmix_weight_source", NGMIX_WEIGHT_SOURCE, NGMIX_WEIGHT_SOURCES)):
+        ("ngmix_weight_source", NGMIX_WEIGHT_SOURCE, NGMIX_WEIGHT_SOURCES),
+        ("metacal_noise", METACAL_NOISE, METACAL_NOISES),
+        ("metacal_psf", METACAL_PSF, METACAL_PSFS)):
     if _value and _value not in _allowed:
         raise WorkflowError(
             f"Invalid {_key}={_value!r}; expected one of {list(_allowed)}.")
