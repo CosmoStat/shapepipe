@@ -24,6 +24,7 @@ outputs:
     - psf_chromaticity
     - psf_rendering
     - psf_acceptance_thresholds
+    - psf_reserve_gate
     recipe:
       command: shapepipe_run -c ../../workflow/config/cfis/config_exp_psfex.ini --out {output}
 decisions:
@@ -289,6 +290,45 @@ decisions:
       des_25:
         label: DES Y3 threshold (25 stars)
         excluded: CFIS CCDs are smaller than DECam's; the floor is survey-specific.
+  psf_reserve_gate:
+    label: Per-CCD PSF-model gate on the reserve stars' residuals
+    rationale: >-
+      The validation pass measures each CCD's reserve stars (the 20% split PSFEx does not
+      fit) against the model and rejects the model when the median |g_star - g_psf| exceeds
+      0.04 or the median |T_star - T_psf| / T_star exceeds 0.08. The statistics and the verdict
+      go into the .psf header (RSV_N, RSV_DG, RSV_DT, RSV_OK); the multi-epoch pass reads
+      the verdict and drops the CCD's epoch from every object on it, and a rejected CCD gets
+      no validation output, so the star catalogue and the validated-PSF maps agree with the
+      science path. It catches models trained on compact galaxies or cosmic-ray-damaged stars,
+      which pass the star-count and chi2 gates. On the run-1 star catalogue (664,961 validated
+      CCDs) it rejects 559 of the 560 CCDs a Gaia test independently finds galaxy-trained
+      and 152 (0.023%) of the rest, mostly sharp-seeing corner CCDs whose size residual
+      alone exceeds 0.08. Clean CCDs reach 0.023 in |dg| and 0.055 in |dT/T| at the 99.9th
+      percentile; galaxy-trained ones span 0.053-0.16 and 0.086-0.35 (5th-95th percentiles).
+      The size criterion
+      adds 9 of the 10 galaxy-trained CCDs whose |dg| median stays below 0.04. On the develop-era
+      testbed (psf_sampling_0p7, 2,406 CCDs) it rejects all 37 galaxy-trained CCDs and 3
+      others, all on the same night. Medians resist a few odd stars; validated CCDs carry
+      at least 6 reserve stars at the 0.1st percentile, so no star-count floor is added to
+      the 22-star training gate, and a model no reserve star can measure fails. The v2.0.1
+      catalogue cut (broken-psf-survey) applied the same |dg| threshold after the fact. Values:
+      config_exp_psfex.ini#PSFEX_INTERP_RUNNER.RESERVE_MAX_DG = 0.04; config_exp_psfex.ini#PSFEX_INTERP_RUNNER.RESERVE_MAX_DT
+      = 0.08.
+    options:
+      none:
+        label: No reserve-star gate; broken models are cut from the catalogue afterwards
+      median_residuals:
+        label: Reject a CCD whose reserve stars' median |dg| > 0.04 or median |dT/T| > 0.08
+      ellipticity_only:
+        label: Median |dg| > 0.04 alone
+        excluded: >-
+          Misses 9 of the 10 Gaia-confirmed galaxy-trained run-1 CCDs that the size residual
+          catches.
+      exposure_level:
+        label: Reject whole exposures on their reserve-star RMS residual
+        excluded: >-
+          Galaxy-trained CCDs share exposures with good ones (37 of the 329 validated CCDs
+          of 2025-02-27); an exposure cut discards the good CCDs with them.
 prior_insights:
   des_psf_blacklist_local:
     claim: >-
