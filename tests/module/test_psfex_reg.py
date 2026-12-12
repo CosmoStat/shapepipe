@@ -271,3 +271,57 @@ def test_regularize_exposure_fp_global_with_linear_and_quad_penalties(tmp_path):
         assert hdul[1].header["PSFREG_1"] == 20.0
         assert hdul[1].header["PSFREG_P"] == "fp_global"
         assert hdul[1].header["PSFREG_D"] == 6
+
+
+def test_psfex_reg_runner_serial_nested_input_file_list(tmp_path):
+    """Regression test: ShapePipe serial runners receive input_file_list as
+    40 x 2 per-CCD pairs [[psf_0, cat_0], ...] (or numpy object arrays), not
+    [[psf_0..39], [cat_0..39]]. Verify the runner actually regularizes every .psf."""
+    import configparser
+    import logging
+    from shapepipe.modules.psfex_reg_runner import psfex_reg_runner
+
+    rng = np.random.default_rng(2027)
+    pairs = []
+    for ccd in range(12):
+        psf_p = tmp_path / f"star_split_ratio_80-3141866-{ccd}.psf"
+        cat_p = tmp_path / f"psfex_cat-3141866-{ccd}.cat"
+        basis = rng.normal(scale=0.01, size=(6, 15, 15))
+        basis[0] += 0.1
+        _write_synthetic_psf(psf_p, basis, n_acc=40, sampling=0.7)
+        _write_synthetic_psfex_cat(
+            cat_p, rng.uniform(50, 2000, size=40), rng.uniform(50, 4550, size=40)
+        )
+        pairs.append([str(psf_p), str(cat_p)])
+
+    class _Cfg(configparser.ConfigParser):
+        def getexpanded(self, sec, opt):
+            return self.get(sec, opt)
+
+    cfg = _Cfg()
+    cfg["PSFEX_REG_RUNNER"] = {
+        "LAMBDA_QUAD": "120",
+        "LAMBDA_LIN": "20",
+        "PRIOR_MODE": "fp_global",
+        "FP_DEGREE": "6",
+        "STAR_THRESH": "20",
+        "CHI2_THRESH": "10",
+    }
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    # Pass as nested numpy array matching ShapePipe's JobHandler serial dispatch
+    nested_arr = np.array(pairs, dtype=object)
+    psfex_reg_runner(
+        nested_arr,
+        {"output": str(out_dir)},
+        "-3141866",
+        cfg,
+        "PSFEX_REG_RUNNER",
+        logging.getLogger("test_psfex_reg"),
+    )
+    for psf_p, _ in pairs:
+        with fits.open(psf_p) as hdul:
+            assert hdul[1].header["PSFREG_L"] == 120.0
+            assert hdul[1].header["PSFREG_1"] == 20.0
+            assert hdul[1].header["PSFREG_P"] == "fp_global"
+            assert hdul[1].header["PSFREG_D"] == 6
