@@ -177,7 +177,14 @@ def fit_focal_plane_quad_prior(ccd_L_glob, ccd_G_glob, fp_degree=1, ridge=1e-6):
 
 
 def fit_global_focal_plane_prior(
-    ccd_L_glob, ccd_n_acc, fp_degree=6, ridge=1e-3, grid_n=5, min_fit_ccds=6
+    ccd_L_glob,
+    ccd_n_acc,
+    ccd_chi2=None,
+    fp_degree=6,
+    ridge=1e-3,
+    grid_n=5,
+    min_fit_ccds=6,
+    fit_max_chi2=2.5,
 ):
     """Fit a continuous degree-``fp_degree`` 2D focal-plane polynomial across all
     valid CCDs of an exposure using Frisch-Waugh-Lovell per-CCD piston centering,
@@ -191,6 +198,13 @@ def fit_global_focal_plane_prior(
     ny, nx = next(iter(ccd_L_glob.values())).shape[1:]
     if len(ccds) < min_fit_ccds:
         return {c: np.zeros((6, ny, nx), dtype=np.float64) for c in ccds}
+
+    if ccd_chi2 is not None:
+        fit_ccds = [c for c in ccds if ccd_chi2[c] <= fit_max_chi2]
+        if len(fit_ccds) < min_fit_ccds:
+            fit_ccds = ccds
+    else:
+        fit_ccds = ccds
 
     ug, vg = np.meshgrid(
         np.linspace(-0.84, 0.84, grid_n),
@@ -215,6 +229,8 @@ def fit_global_focal_plane_prior(
         vy = (cy + LY * vg_f) / sy
         Xc = np.column_stack([(ux**p) * (vy**q) for (p, q) in terms])
         ccd_X[c] = Xc
+        if c not in fit_ccds:
+            continue
         st = np.tensordot(psi_g, ccd_L_glob[c], axes=(1, 0))
         Yc = st.reshape(len(ug_f), -1)
         fp_X_list.append(Xc - Xc.mean(axis=0, keepdims=True))
@@ -389,6 +405,7 @@ def regularize_exposure_psfs(
             "L_glob": L_glob,
             "G_glob": gram_local_to_global(G_loc, ccd),
             "n_acc": n_acc,
+            "chi2": chi2,
         }
 
     if not loaded:
@@ -413,6 +430,7 @@ def regularize_exposure_psfs(
         priors = fit_global_focal_plane_prior(
             {c: v["L_glob"] for c, v in loaded.items()},
             {c: v["n_acc"] for c, v in loaded.items()},
+            ccd_chi2={c: v["chi2"] for c, v in loaded.items()},
             fp_degree=fp_degree,
         )
     elif prior_mode == "static":

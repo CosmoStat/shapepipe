@@ -4,11 +4,25 @@ Serial per-exposure module runner for Gram-matrix Ridge / focal-plane
 regularization of PSFEx degree-2 models.
 """
 
+from collections.abc import Iterable
 import math
 import os
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.psfex_reg_package.psfex_reg import regularize_exposure_psfs
+
+
+def _flatten_paths(items):
+    """Recursively flatten ShapePipe's nested serial input_file_list / ndarrays."""
+    out = []
+    for item in items:
+        if isinstance(item, (str, bytes, os.PathLike)):
+            out.append(str(item))
+        elif isinstance(item, Iterable):
+            out.extend(_flatten_paths(item))
+        else:
+            out.append(str(item))
+    return out
 
 
 @module_runner(
@@ -71,8 +85,14 @@ def psfex_reg_runner(
         else 10.0
     )
 
-    psf_paths = list(input_file_list[0])
-    cat_paths = list(input_file_list[1])
+    all_paths = _flatten_paths(input_file_list)
+    psf_paths = [p for p in all_paths if p.endswith(".psf")]
+    cat_paths = [p for p in all_paths if p.endswith(".cat")]
+    if (lambda_quad > 0.0 or lambda_lin > 0.0) and (not psf_paths or not cat_paths):
+        raise RuntimeError(
+            f"psfex_reg_runner expected both .psf and .cat inputs, got "
+            f"{len(psf_paths)} .psf and {len(cat_paths)} .cat from {len(all_paths)} paths"
+        )
     summary_path = os.path.join(run_dirs["output"], "psfex_reg_summary.json")
 
     summary = regularize_exposure_psfs(
