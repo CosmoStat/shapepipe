@@ -115,3 +115,10 @@ def test_manual_mask_removes_extended_sources_from_the_sample(tmp_path):
     """MASK_EXT != 0 keeps them out of the PSF star sample."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=1)
     np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)
+
+
+def test_masked_sources_do_not_place_the_locus(tmp_path):
+    """Masked sources smaller than the stars would be the lowest distinct peak;
+    the veto leaves the locus on the stars."""
+    catalogue, is_star = _crowded_ccd(ext_fwhm=0.62, mask_ext=1)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)

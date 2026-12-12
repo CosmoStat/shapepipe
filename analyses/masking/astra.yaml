@@ -161,10 +161,9 @@ decisions:
       coefficients. The manual mask removes 1,024 of the 1,025 oversized candidates within
       1 deg of M33 and every radius where the model is biased. It costs 0.5% of PSF stars
       survey-wide (CosmoStat/shapepipe#993). Halo bits 0 and 1 stay out because a star inside
-      another star's halo is not thereby a bad PSF sample. The veto acts on the sample, not on
-      locus placement: the locus is the lowest distinct size peak over every object at 18-20.5
-      (star_selection_psf.star_selection_box), masked or not, so contaminants larger than
-      the stars do not take it. Values: MASK:star_selection.IMAFLAGS_ISO
+      another star's halo is not thereby a bad PSF sample. The veto acts on the sample and on
+      locus placement: MASK_EXT is part of locus_nsigma's veto argument, so masked objects do
+      not place the locus (star_selection_psf.star_selection_box). Values: MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:flag.IMAFLAGS_ISO = "== 0"; MASK:star_selection.MASK_EXT
       = "== 0"; MASK:flag.MASK_EXT = "== 0"; config_exp_psfex.ini#MASK_QUERY_RUNNER.MASK_PATHS
       = $SP_INPUT_MASKS/mask_ugriz_nside131072_n8.hsp; config_exp_mccd.ini#MASK_QUERY_RUNNER.MASK_PATHS

@@ -39,6 +39,9 @@ def catalogue(mag, size):
             ("Y2WIN_IMAGE", "f8"),
             ("MAG_AUTO", "f8"),
             ("SNR_WIN", "f8"),
+            ("FLAGS", "i4"),
+            ("IMAFLAGS_ISO", "i4"),
+            ("MASK_EXT", "i4"),
         ],
     )
     cat["X2WIN_IMAGE"] = cat["Y2WIN_IMAGE"] = size / 2
@@ -139,6 +142,47 @@ def test_compact_galaxies_outnumbering_the_stars_do_not_take_the_locus(
     assert size_locus(size, mag) > 1.3 * t_star
 
 
+@pytest.mark.parametrize("seed", SEEDS)
+def test_flagged_objects_do_not_place_the_locus(seed):
+    """Cosmic rays the mask flags, smaller than the stars and three times as
+    many at 18-20.5, are the lowest distinct peak: without the veto they take
+    the locus and most stars fall outside it."""
+    rng = np.random.default_rng(seed)
+    cat, star = ccd(seed)
+    n_cr = 3 * int((star & (cat["MAG_AUTO"] < 20.5)).sum())
+    cr = catalogue(
+        rng.uniform(18.0, 20.5, n_cr), T_STAR * rng.normal(0.6, 0.02, n_cr)
+    )
+    cr["IMAFLAGS_ISO"] = 8
+    cat = np.concatenate([cat, cr])
+    star = np.concatenate([star, np.zeros(n_cr, dtype=bool)])
+    size = cat["X2WIN_IMAGE"] + cat["Y2WIN_IMAGE"]
+    veto = cat["FLAGS"] + cat["IMAFLAGS_ISO"]
+
+    assert size_locus(size, cat["MAG_AUTO"]) < 0.7 * T_STAR
+    assert size_locus(size, cat["MAG_AUTO"], veto) == pytest.approx(
+        T_STAR, rel=0.03
+    )
+    star &= cat["MAG_AUTO"] > 18
+    keep = select(cat)
+    assert keep[star].mean() > 0.95
+    assert not keep[cat["IMAFLAGS_ISO"] > 0].any()
+    unvetoed = locus_nsigma(size, cat["MAG_AUTO"], cat["SNR_WIN"]) < 4
+    assert unvetoed[star].mean() < 0.5
+    # A veto summed over three columns, as with a sky-mask column added.
+    def line(veto):
+        return StrInterpreter(
+            f"locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,{veto})<4",
+            cat,
+            make_compare=True,
+            mask_dict={},
+        ).result
+
+    np.testing.assert_array_equal(
+        line("FLAGS+IMAFLAGS_ISO+FLAGS"), line("FLAGS+IMAFLAGS_ISO")
+    )
+
+
 def test_undefined_without_objects_in_the_centre_range():
     cat, _ = ccd(0)
     cat["MAG_AUTO"] = 23.0
@@ -153,5 +197,5 @@ def test_config_selects_four_sigma_to_22p5():
     assert star_selection() == [
         "MAG_AUTO > 18.",
         "MAG_AUTO < 22.5",
-        "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN) < 4",
+        "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4",
     ]
