@@ -60,9 +60,11 @@ decisions:
       with Gaia stars: with the weightmask cosmic-ray mask, seeds include saturated stars whose masked
       cores give windowed sizes ten times the locus, and the seeded centre is off on 36 of the 280
       CCDs and 20 of the other 2,360. PSFEx's own selection is off; see psfex_candidate_vetting for what
-      PSFEx may still apply. Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
+      PSFEx may still apply. Only unflagged objects place the locus (the veto, the fourth argument of locus_nsigma):
+      the selection cannot keep the others, and flagged cosmic rays, smaller than the stars, could
+      otherwise form the lowest distinct peak. Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
-      MASK:star_selection.locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN) = "< 4";
+      MASK:star_selection.locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) = "< 4";
       PLOT:fwhm_field.SCATTER = "FWHM_WORLD{star_selection}*3600";
       LOCUS_BANDWIDTH = 0.1; LOCUS_WIDTH_FLOOR = 0.02; LOCUS_MIN_SIZE = 20; LOCUS_PEAK_FRACTION = 0.2;
       LOCUS_DIP_FRACTION = 0.8; LOCUS_T_WIDTH = 0.022; LOCUS_T_NOISE = 2.8; LOCUS_T_SLOPE = -0.012;
