@@ -176,20 +176,92 @@ def fit_focal_plane_quad_prior(ccd_L_glob, ccd_G_glob, fp_degree=1, ridge=1e-6):
     return {c: pred[i].reshape(3, ny, nx) for i, c in enumerate(ccds)}
 
 
-def gram_ridge_regularize(L_glob, G_glob, Q_prior, lambda_quad):
-    """Apply exact Gram-matrix Ridge regularization to the quadratic subspace.
+def fit_global_focal_plane_prior(
+    ccd_L_glob, ccd_n_acc, fp_degree=6, ridge=1e-3, grid_n=5, min_fit_ccds=6
+):
+    """Fit a continuous degree-``fp_degree`` 2D focal-plane polynomial across all
+    valid CCDs of an exposure using Frisch-Waugh-Lovell per-CCD piston centering,
+    and project it back into each CCD's orthonormal Legendre basis ``L_prior[1:6]``.
+
+    Centering both design and stamps within each CCD eliminates arbitrary per-CCD
+    constant focus-height pistons exactly, producing coupled linear and quadratic
+    intra-CCD priors from one smooth global focal-plane PSF surface.
+    """
+    ccds = sorted(ccd_L_glob.keys())
+    ny, nx = next(iter(ccd_L_glob.values())).shape[1:]
+    if len(ccds) < min_fit_ccds:
+        return {c: np.zeros((6, ny, nx), dtype=np.float64) for c in ccds}
+
+    ug, vg = np.meshgrid(
+        np.linspace(-0.84, 0.84, grid_n),
+        np.linspace(-0.84, 0.84, grid_n),
+    )
+    ug_f, vg_f = ug.ravel(), vg.ravel()
+    psi_g = ortho_design(ug_f, vg_f)
+    pinv_psi = np.linalg.pinv(psi_g)
+
+    terms = [
+        (i, d - i)
+        for d in range(1, fp_degree + 1)
+        for i in range(d + 1)
+    ]
+    sx, sy = 11500.0, 10000.0
+    fp_X_list, fp_Y_list, fp_wts = [], [], []
+    ccd_X = {}
+
+    for c in ccds:
+        cx, cy = ccd_center_fp(c)
+        ux = (cx + LX * ug_f) / sx
+        vy = (cy + LY * vg_f) / sy
+        Xc = np.column_stack([(ux**p) * (vy**q) for (p, q) in terms])
+        ccd_X[c] = Xc
+        st = np.tensordot(psi_g, ccd_L_glob[c], axes=(1, 0))
+        Yc = st.reshape(len(ug_f), -1)
+        fp_X_list.append(Xc - Xc.mean(axis=0, keepdims=True))
+        fp_Y_list.append(Yc - Yc.mean(axis=0, keepdims=True))
+        fp_wts.append(np.full(len(ug_f), max(float(ccd_n_acc[c]), 1.0), dtype=np.float64))
+
+    X_fp = np.concatenate(fp_X_list, axis=0)
+    Y_fp = np.concatenate(fp_Y_list, axis=0)
+    w_fp = np.concatenate(fp_wts)
+    w_fp /= np.mean(w_fp)
+    Xw = X_fp * w_fp[:, None]
+    n_terms = X_fp.shape[1]
+    C_fp = np.linalg.solve(
+        X_fp.T @ Xw + ridge * np.eye(n_terms), Xw.T @ Y_fp
+    ).reshape(n_terms, ny, nx)
+
+    priors = {}
+    for c in ccds:
+        fp_grid = np.tensordot(ccd_X[c], C_fp, axes=(1, 0))
+        priors[c] = (pinv_psi @ fp_grid.reshape(len(ug_f), -1)).reshape(6, ny, nx)
+    return priors
+
+
+def gram_ridge_regularize(L_glob, G_glob, prior, lambda_quad, lambda_lin=0.0):
+    """Apply exact Gram-matrix Ridge regularization to linear and quadratic subspaces.
 
     Solves ``(G + Lambda) L_reg = G L_glob + Lambda L_prior`` with
-    ``Lambda = diag(0, 0, 0, lambda_quad, lambda_quad, lambda_quad)``.
-    For ``math.isinf(lambda_quad)`` or ``lambda_quad >= 1e9``, pins the
-    quadratic modes exactly to ``Q_prior`` and re-optimizes the constant and
-    linear modes on ``G_glob``.
+    ``Lambda = diag(0, lambda_lin, lambda_lin, lambda_quad, lambda_quad, lambda_quad)``.
+    ``prior`` may have shape ``(3, ny, nx)`` (quadratic modes only) or ``(6, ny, nx)``
+    (full Legendre modes; piston ``[0]`` is always unpenalized). For
+    ``math.isinf(lambda_quad)`` or ``lambda_quad >= 1e9`` with ``lambda_lin == 0``,
+    pins the quadratic modes exactly to the quadratic prior and re-optimizes the
+    constant and linear modes on ``G_glob``.
     """
     ny, nx = L_glob.shape[1:]
     L_flat = L_glob.reshape(6, -1)
-    Q_flat = Q_prior.reshape(3, -1)
+    if prior.shape[0] == 3:
+        Q_flat = prior.reshape(3, -1)
+        P_flat = np.vstack([L_flat[:3], Q_flat])
+    elif prior.shape[0] == 6:
+        P_flat = prior.reshape(6, -1).copy()
+        P_flat[0] = L_flat[0]
+        Q_flat = P_flat[3:6]
+    else:
+        raise ValueError(f"Expected prior leading dim 3 or 6, got {prior.shape}")
 
-    if math.isinf(lambda_quad) or lambda_quad >= 1e9:
+    if (math.isinf(lambda_quad) or lambda_quad >= 1e9) and lambda_lin <= 0.0:
         # Exact constrained limit: L_reg[3:6] = Q_prior,
         # G_LL L_reg[:3] + G_LQ Q_prior = G_LL L_raw[:3] + G_LQ L_raw[3:6]
         G_ll = G_glob[:3, :3]
@@ -198,8 +270,16 @@ def gram_ridge_regularize(L_glob, G_glob, Q_prior, lambda_quad):
         L_lin = L_flat[:3] + np.linalg.lstsq(G_ll, G_lq @ dQ, rcond=None)[0]
         return np.vstack([L_lin, Q_flat]).reshape(6, ny, nx)
 
-    Lam = np.diag([0.0, 0.0, 0.0, lambda_quad, lambda_quad, lambda_quad])
-    P_flat = np.vstack([L_flat[:3], Q_flat])
+    Lam = np.diag(
+        [
+            0.0,
+            float(lambda_lin),
+            float(lambda_lin),
+            float(lambda_quad),
+            float(lambda_quad),
+            float(lambda_quad),
+        ]
+    )
     rhs = G_glob @ L_flat + Lam @ P_flat
     return np.linalg.solve(G_glob + Lam, rhs).reshape(6, ny, nx)
 
@@ -230,6 +310,7 @@ def regularize_exposure_psfs(
     psf_paths,
     cat_paths,
     lambda_quad,
+    lambda_lin=0.0,
     prior_mode="zero",
     fp_degree=1,
     static_template_path=None,
@@ -239,15 +320,16 @@ def regularize_exposure_psfs(
 ):
     """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
 
-    Writes each updated `.psf` atomically and records ``PSFREG_L``, ``PSFREG_P``,
-    and ``PSFREG_D`` in its HDU header. Refuses to double-regularize a file that
-    already carries ``PSFREG_L``.
+    Writes each updated `.psf` atomically and records ``PSFREG_L``, ``PSFREG_1``,
+    ``PSFREG_P``, and ``PSFREG_D`` in its HDU header. Refuses to double-regularize
+    a file that already carries ``PSFREG_L``.
     """
     t0 = time.time()
-    if lambda_quad <= 0.0:
+    if lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
             "status": "noop",
             "lambda_quad": float(lambda_quad),
+            "lambda_lin": float(lambda_lin),
             "prior_mode": prior_mode,
             "n_regularized": 0,
         }
@@ -255,7 +337,7 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
-    if prior_mode not in ("zero", "focal_plane", "static"):
+    if prior_mode not in ("zero", "focal_plane", "fp_global", "static"):
         raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
 
     psf_by_ccd = {_ccd_id_from_path(p): p for p in psf_paths}
@@ -322,24 +404,34 @@ def regularize_exposure_psfs(
         return summary
 
     if prior_mode == "focal_plane":
-        Q_priors = fit_focal_plane_quad_prior(
+        priors = fit_focal_plane_quad_prior(
             {c: v["L_glob"] for c, v in loaded.items()},
             {c: v["G_glob"] for c, v in loaded.items()},
             fp_degree=fp_degree,
         )
+    elif prior_mode == "fp_global":
+        priors = fit_global_focal_plane_prior(
+            {c: v["L_glob"] for c, v in loaded.items()},
+            {c: v["n_acc"] for c, v in loaded.items()},
+            fp_degree=fp_degree,
+        )
     elif prior_mode == "static":
-        Q_priors = {
+        priors = {
             c: static_Q.get(c, np.zeros_like(v["L_glob"][3:6]))
             for c, v in loaded.items()
         }
     else:
-        Q_priors = {c: np.zeros_like(v["L_glob"][3:6]) for c, v in loaded.items()}
+        priors = {c: np.zeros_like(v["L_glob"]) for c, v in loaded.items()}
 
     q_ratios = []
     for ccd, item in loaded.items():
         L_raw = item["L_glob"]
         L_reg_glob = gram_ridge_regularize(
-            L_raw, item["G_glob"], Q_priors[ccd], lambda_quad
+            L_raw,
+            item["G_glob"],
+            priors[ccd],
+            lambda_quad=lambda_quad,
+            lambda_lin=lambda_lin,
         )
         raw_norm2 = float(np.sum(L_raw[3:6] ** 2))
         reg_norm2 = float(np.sum(L_reg_glob[3:6] ** 2))
@@ -359,6 +451,7 @@ def regularize_exposure_psfs(
                 -1.0 if math.isinf(lambda_quad) else float(lambda_quad),
                 "Gram-Ridge quadratic penalty (-1=inf)",
             )
+            hdr["PSFREG_1"] = (float(lambda_lin), "Gram-Ridge linear penalty")
             hdr["PSFREG_P"] = (prior_mode, "PSFEx regularization prior mode")
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
             hdul.writeto(tmp_path, overwrite=True)
@@ -367,6 +460,7 @@ def regularize_exposure_psfs(
     summary = {
         "status": "ok",
         "lambda_quad": -1.0 if math.isinf(lambda_quad) else float(lambda_quad),
+        "lambda_lin": float(lambda_lin),
         "prior_mode": prior_mode,
         "fp_degree": int(fp_degree),
         "n_regularized": len(loaded),

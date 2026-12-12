@@ -200,8 +200,9 @@ if PSF_MODEL == "psfex" and not (CONFIG_DIR / PSFEX_CONFIG).is_file():
         f"Invalid psfex_config={PSFEX_CONFIG!r}: "
         f"{CONFIG_DIR / PSFEX_CONFIG} does not exist.")
 
-# PSFEx quadratic regularization (0 = disabled, preserves Run 1 exactly).
+# PSFEx quadratic/linear regularization (0 = disabled, preserves Run 1 exactly).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
+PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
 PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
@@ -218,6 +219,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BLEND_HANDLING",
         "SP_PSFEX_CONFIG",
         "SP_PSFEX_REG_LAMBDA",
+        "SP_PSFEX_REG_LAMBDA_LIN",
         "SP_PSFEX_REG_PRIOR",
         "SP_PSFEX_REG_FP_DEGREE",
         "SP_PSFEX_REG_STATIC_TEMPLATE",

@@ -38,6 +38,13 @@ def psfex_reg_runner(
     else:
         lambda_quad = float(raw_lam)
 
+    raw_lam_lin = (
+        config.getexpanded(module_config_sec, "LAMBDA_LIN").strip()
+        if config.has_option(module_config_sec, "LAMBDA_LIN")
+        else "0"
+    )
+    lambda_lin = float(raw_lam_lin)
+
     prior_mode = (
         config.getexpanded(module_config_sec, "PRIOR_MODE").strip()
         if config.has_option(module_config_sec, "PRIOR_MODE")
@@ -72,6 +79,7 @@ def psfex_reg_runner(
         psf_paths=psf_paths,
         cat_paths=cat_paths,
         lambda_quad=lambda_quad,
+        lambda_lin=lambda_lin,
         prior_mode=prior_mode,
         fp_degree=fp_degree,
         static_template_path=static_template,

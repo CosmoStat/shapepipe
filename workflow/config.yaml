@@ -231,11 +231,12 @@ ngmix_chunks: 8
 # psfex_config: default_0p7.psfex
 
 # Gram-matrix Ridge / focal-plane Empirical-Bayes regularization of per-CCD
-# PSFEx degree-2 quadratic basis modes (effective training-star penalty).
-# Unset or 0: disabled (Run 1 exact). Set e.g. 60 for Run 2.
-# psfex_reg_lambda: 60
-# psfex_reg_prior: zero           # zero | focal_plane | static
-# psfex_reg_fp_degree: 1          # focal-plane polynomial degree when prior=focal_plane
+# PSFEx degree-2 basis modes (effective training-star penalties).
+# Unset or 0: disabled (Run 1 exact).
+# psfex_reg_lambda: 120           # quadratic penalty (0 = off)
+# psfex_reg_lambda_lin: 20        # linear penalty (0 = unregularized linear)
+# psfex_reg_prior: fp_global      # zero | focal_plane | fp_global | static
+# psfex_reg_fp_degree: 6          # focal-plane polynomial degree
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).

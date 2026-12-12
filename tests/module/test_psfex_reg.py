@@ -12,6 +12,7 @@ from shapepipe.modules.psfex_reg_package.psfex_reg import (
     YC,
     ccd_center_fp,
     fit_focal_plane_quad_prior,
+    fit_global_focal_plane_prior,
     gram_local_to_global,
     gram_ridge_regularize,
     local_to_global,
@@ -201,3 +202,72 @@ def test_regularize_exposure_psfs_end_to_end_and_idempotency_guard(tmp_path, sta
     # Double-regularizing an already-regularized .psf must raise
     with pytest.raises(RuntimeError, match="already regularized"):
         regularize_exposure_psfs(psf_paths, cat_paths, lambda_quad=60.0)
+
+
+def test_global_focal_plane_prior_recovers_field_with_arbitrary_pistons():
+    """Scientific invariant: FWL piston-centered global focal-plane fit recovers
+    a noise-free continuous degree-2 global PSF field to machine precision (and
+    a degree-4 field to its intra-CCD degree-2 truncation floor) despite arbitrary
+    per-CCD constant focus-height piston offsets."""
+    rng = np.random.default_rng(314)
+    ug, vg = np.meshgrid(np.linspace(-0.84, 0.84, 5), np.linspace(-0.84, 0.84, 5))
+    ug_f, vg_f = ug.ravel(), vg.ravel()
+    psi_g = ortho_design(ug_f, vg_f)
+    pinv_psi = np.linalg.pinv(psi_g)
+
+    for deg, atol in ((2, 1e-11), (4, 1e-4)):
+        terms = [(i, d - i) for d in range(1, deg + 1) for i in range(d + 1)]
+        true_C = rng.normal(scale=0.05, size=(len(terms), 5, 5))
+
+        ccd_L, ccd_n, true_L = {}, {}, {}
+        for ccd in range(40):
+            cx, cy = ccd_center_fp(ccd)
+            ux = (cx + LX * ug_f) / 11500.0
+            vy = (cy + LY * vg_f) / 10000.0
+            X = np.column_stack([(ux**p) * (vy**q) for (p, q) in terms])
+            st = np.tensordot(X, true_C, axes=(1, 0))
+            L_true = (pinv_psi @ st.reshape(len(ug_f), -1)).reshape(6, 5, 5)
+            L_with_piston = L_true.copy()
+            L_with_piston[0] += rng.normal(scale=2.0, size=(5, 5))
+            ccd_L[ccd] = L_with_piston
+            ccd_n[ccd] = 40 + (ccd % 30)
+            true_L[ccd] = L_true
+
+        rec = fit_global_focal_plane_prior(ccd_L, ccd_n, fp_degree=deg, ridge=0.0)
+        for ccd in range(40):
+            np.testing.assert_allclose(rec[ccd][1:6], true_L[ccd][1:6], atol=atol)
+
+
+def test_regularize_exposure_fp_global_with_linear_and_quad_penalties(tmp_path):
+    """End-to-end FITS test for unified fp_global degree-6 prior + linear & quadratic Gram-Ridge."""
+    rng = np.random.default_rng(101)
+    psf_paths, cat_paths = [], []
+    for ccd in range(16):
+        psf_p = tmp_path / f"star_split_ratio_80-3141866-{ccd}.psf"
+        cat_p = tmp_path / f"psfex_cat-3141866-{ccd}.cat"
+        basis = rng.normal(scale=0.01, size=(6, 73, 73))
+        basis[0] += 0.1
+        _write_synthetic_psf(psf_p, basis, n_acc=40, sampling=0.7)
+        x = rng.uniform(50, 2000, size=40)
+        y = rng.uniform(50, 4550, size=40)
+        _write_synthetic_psfex_cat(cat_p, x, y)
+        psf_paths.append(str(psf_p))
+        cat_paths.append(str(cat_p))
+
+    summary = regularize_exposure_psfs(
+        psf_paths,
+        cat_paths,
+        lambda_quad=120.0,
+        lambda_lin=20.0,
+        prior_mode="fp_global",
+        fp_degree=6,
+    )
+    assert summary["status"] == "ok"
+    assert summary["n_regularized"] == 16
+    assert summary["lambda_lin"] == 20.0
+    assert summary["median_q_power_ratio"] < 0.6
+    with fits.open(psf_paths[0]) as hdul:
+        assert hdul[1].header["PSFREG_L"] == 120.0
+        assert hdul[1].header["PSFREG_1"] == 20.0
+        assert hdul[1].header["PSFREG_P"] == "fp_global"
+        assert hdul[1].header["PSFREG_D"] == 6

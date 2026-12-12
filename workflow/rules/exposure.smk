@@ -85,8 +85,10 @@ def _exp_psf_env():
     env = {}
     if PSFEX_CONFIG != "default.psfex":
         env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
-    if PSFEX_REG_LAMBDA not in ("0", "0.0"):
+    if PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
         env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
+        if PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
+            env["SP_PSFEX_REG_LAMBDA_LIN"] = PSFEX_REG_LAMBDA_LIN
         if PSFEX_REG_PRIOR != "zero":
             env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
         if PSFEX_REG_FP_DEGREE != "1":
