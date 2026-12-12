@@ -29,6 +29,7 @@ else:
 
 NOT_ENOUGH_STARS = "Fail_stars"
 BAD_CHI2 = "Fail_chi2"
+BAD_RESERVE = "Fail_reserve"
 FILE_NOT_FOUND = "File_not_found"
 
 
@@ -384,6 +385,63 @@ def psfex_monomials(groups, degrees):
         terms.append(tuple(expo))
 
 
+def reserve_star_stats(star_shapes, psf_shapes):
+    """Reserve-Star Statistics.
+
+    Summarise how well a CCD's PSF model predicts its reserve stars, the
+    held-out split PSFEx did not fit.
+
+    @sc [decision:star_selection_psf.psf_reserve_gate]
+    Only stars whose star and PSF HSM moments both succeeded count. A star's
+    ellipticity residual is the modulus ``|g_star - g_psf|`` of the
+    reduced-shear difference, its size residual ``|T_star - T_psf| / T_star``.
+    The CCD is summarised by their medians, which a few odd stars (a blend, a
+    cosmic ray) do not move and a model fitted to galaxies or damaged stars
+    does.
+
+    Parameters
+    ----------
+    star_shapes, psf_shapes : numpy.ndarray
+        HSM shape rows (``_HSM_ROW``) of the reserve stars and of the PSF
+        model at their positions, ``(n_star, len(_HSM_ROW))``.
+
+    Returns
+    -------
+    tuple
+        ``(n, median_dg, median_dT)``; the medians are NaN when ``n`` is 0.
+
+    """
+    star = _hsm_columns(star_shapes, "STAR")
+    psf = _hsm_columns(psf_shapes, "PSF")
+    ok = (star["HSM_FLAG_STAR"] == 0) & (psf["HSM_FLAG_PSF"] == 0)
+    if not ok.any():
+        return 0, np.nan, np.nan
+    dg = np.hypot(
+        star["HSM_G1_STAR"] - psf["HSM_G1_PSF"],
+        star["HSM_G2_STAR"] - psf["HSM_G2_PSF"],
+    )[ok]
+    t_star = star["HSM_T_STAR"][ok]
+    dT = np.abs(t_star - psf["HSM_T_PSF"][ok]) / t_star
+    return int(ok.sum()), float(np.median(dg)), float(np.median(dT))
+
+
+def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT):
+    """Reserve-Star Gate Verdict.
+
+    @sc [decision:star_selection_psf.psf_reserve_gate]
+    A CCD's PSF model passes when neither median residual of
+    :func:`reserve_star_stats` exceeds its threshold. A model no reserve star
+    can measure (``n`` is 0) fails: nothing vouches for it.
+
+    Returns
+    -------
+    bool
+        ``True`` if the model passes
+
+    """
+    return bool(n > 0 and median_dg <= max_dg and median_dT <= max_dT)
+
+
 class PSFExInterpolator(object):
     """The PSFEx Interpolator Class.
 
@@ -416,6 +474,11 @@ class PSFExInterpolator(object):
         If ``True``, render each PSF at the sub-pixel phase of the stamp it is
         compared with or fitted against, rather than centred; see
         :meth:`_stamp_offsets` and :meth:`process_me`
+    reserve_gate : dict, optional
+        Thresholds of the reserve-star gate, the ``max_dg`` and ``max_dT``
+        arguments of :func:`reserve_gate_passes`, applied by the
+        validation pass; ``None`` measures the reserve stars without judging
+        the model. See :meth:`_judge_reserve`.
 
     """
 
@@ -432,6 +495,7 @@ class PSFExInterpolator(object):
         chi2_thresh=2,
         stamp_phase=True,
         default_colour=None,
+        reserve_gate=None,
     ):
 
         # Path to PSFEx output file
@@ -462,6 +526,8 @@ class PSFExInterpolator(object):
         # Colour at which a colour-dependent model is evaluated for objects
         # whose catalogue carries no GI_COLOR (galaxies)
         self._default_colour = default_colour
+
+        self._reserve_gate = reserve_gate
 
         # Logging
         self._w_log = w_log
@@ -571,7 +637,9 @@ class PSFExInterpolator(object):
             raise KeyError(pos_param_err)
         galcat.close()
 
-    def interpsfex(self, dotpsfpath, pos, offsets=None, colour=None):
+    def interpsfex(
+        self, dotpsfpath, pos, offsets=None, colour=None, reserve_verdict=False
+    ):
         """Interpolate PSFEx.
 
         Use PSFEx generated model to perform spatial PSF interpolation, and
@@ -585,6 +653,12 @@ class PSFExInterpolator(object):
         the multi-epoch science path logs the same sentinel and skips that CCD
         so affected objects lose its epoch.
 
+        @sc [decision:star_selection_psf.psf_reserve_gate,label:gate] reserve-verdict-from-validation
+        The reserve-star verdict is decided once, by the validation pass
+        (:meth:`_judge_reserve`), and lives in the ``.psf`` header as
+        ``RSV_OK``; the multi-epoch path reads it here and never re-judges. A
+        header without ``RSV_OK`` was not judged and passes.
+
         Parameters
         ----------
         dotpsfpath : str
@@ -597,11 +671,15 @@ class PSFExInterpolator(object):
         colour : numpy.ndarray, optional
             Colour of each object, for a model with a colour context
             (``PSFVAR_KEYS`` beyond position); defaults to ``default_colour``
+        reserve_verdict : bool, optional
+            If ``True``, also decline a model whose header carries a failed
+            reserve-star verdict (``RSV_OK = F``)
 
         Returns
         -------
-        numpy.ndarray
-            Array of native-pixel PSF stamps, one per requested position
+        numpy.ndarray or str
+            Array of native-pixel PSF stamps, one per requested position, or
+            the sentinel of the gate that declined the model
 
         """
         if not os.path.exists(dotpsfpath):
@@ -624,6 +702,8 @@ class PSFExInterpolator(object):
             return NOT_ENOUGH_STARS
         if PSF_model.header["CHI2"] > thresh_chi2:
             return BAD_CHI2
+        if reserve_verdict and not PSF_model.header.get("RSV_OK", True):
+            return BAD_RESERVE
 
         PSF_basis = np.array(PSF_model.data)[0][0]
         hdr = PSF_model.header
@@ -845,7 +925,58 @@ class PSFExInterpolator(object):
             self._get_psfshapes(wcs_list)
             self._get_starshapes(star_vign, wcs_list)
 
-            self._write_output_validation(star_dict)
+            if self._judge_reserve():
+                self._write_output_validation(star_dict)
+
+    def _judge_reserve(self):
+        """Judge Reserve Stars.
+
+        Measure the reserve stars against the PSF model
+        (:func:`reserve_star_stats`), record the statistics in the ``.psf``
+        header and, with a ``reserve_gate``, judge the model.
+
+        @sc [decision:star_selection_psf.psf_reserve_gate]
+        The header gains ``RSV_N``, ``RSV_DG`` and ``RSV_DT`` (the star count
+        and median residuals) and, when the gate is configured, the verdict
+        ``RSV_OK``, which the multi-epoch pass obeys (see
+        :meth:`interpsfex`). A rejected model gets no validation output, as
+        for the other acceptance gates, so its stars stay out of the star
+        catalogue and its CCD out of the validated-PSF maps.
+
+        Returns
+        -------
+        bool
+            ``False`` if the gate rejects the model, ``True`` otherwise
+
+        """
+        n, median_dg, median_dT = reserve_star_stats(
+            self.star_shapes, self.psf_shapes
+        )
+        # FITS headers hold no NaN: the medians are written when defined
+        cards = {"RSV_N": (n, "reserve stars with valid HSM moments")}
+        if n:
+            cards["RSV_DG"] = (median_dg, "median |g_star - g_psf|")
+            cards["RSV_DT"] = (median_dT, "median |T_star - T_psf| / T_star")
+        passed = True
+        if self._reserve_gate is not None:
+            passed = reserve_gate_passes(
+                n, median_dg, median_dT, **self._reserve_gate
+            )
+            cards["RSV_OK"] = (passed, "PSF model passes the reserve-star gate")
+        with fits.open(self._dotpsf_path, mode="update") as hdu_list:
+            hdu_list[1].header.update(cards)
+
+        verdict = (
+            "not judged" if self._reserve_gate is None
+            else "passed" if passed
+            else "failed, CCD rejected"
+        )
+        self._w_log.info(
+            f"Reserve-star gate {verdict} for {self._dotpsf_path}: "
+            + f"{n} stars, median |dg| = {median_dg:.4f}, "
+            + f"median |dT/T| = {median_dT:.4f}"
+        )
+        return passed
 
     def _get_starshapes(self, star_vign, wcs_list=None):
         """Get Star Shapes.
@@ -1134,6 +1265,7 @@ class PSFExInterpolator(object):
             array_exp_name = None
             array_off = None
             n_ccd_valid = 0
+            n_ccd_reserve = 0
             n_ccd_total = sum(1 for c in ccd_list if c != -1)
             for ccd in ccd_list:
                 if ccd == -1:
@@ -1184,6 +1316,7 @@ class PSFExInterpolator(object):
                     dot_psf_path,
                     gal_pos,
                     stamp_off,
+                    reserve_verdict=True,
                 )
 
                 if (
@@ -1202,6 +1335,17 @@ class PSFExInterpolator(object):
                         + f"exposure {exp_name}. Object inside this ccd will "
                         + "lose an epoch."
                     )
+                    continue
+                if (
+                    isinstance(self.interp_PSFs, str)
+                    and self.interp_PSFs == BAD_RESERVE
+                ):
+                    self._w_log.info(
+                        f"Psf model in the ccd {ccd} of the exposure "
+                        + f"{exp_name} failed the reserve-star gate. Object "
+                        + "inside this ccd will lose an epoch."
+                    )
+                    n_ccd_reserve += 1
                     continue
                 if (
                     isinstance(self.interp_PSFs, str)
@@ -1264,6 +1408,7 @@ class PSFExInterpolator(object):
                 self._w_log.info(
                     f"Exposure {exp_name}: {n_psf} PSFs from"
                     + f" {n_ccd_valid}/{n_ccd_total} CCDs"
+                    + f" ({n_ccd_reserve} rejected by the reserve-star gate)"
                 )
                 final_list.append(
                     [array_id, array_psf, array_shape, array_exp_name,
