@@ -77,17 +77,17 @@ def psfex_fp_eb_runner(
     fp_degree = (
         int(config.getexpanded(module_config_sec, "FP_DEGREE"))
         if config.has_option(module_config_sec, "FP_DEGREE")
-        else 4
+        else 6
     )
     n_lin = (
         float(config.getexpanded(module_config_sec, "N_LIN"))
         if config.has_option(module_config_sec, "N_LIN")
-        else 0.0
+        else 40.0
     )
     n_quad = (
         float(config.getexpanded(module_config_sec, "N_QUAD"))
         if config.has_option(module_config_sec, "N_QUAD")
-        else 120.0
+        else 200.0
     )
     min_stars = (
         int(config.getexpanded(module_config_sec, "MIN_STARS"))

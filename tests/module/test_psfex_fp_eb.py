@@ -39,6 +39,7 @@ def _write_synthetic_exposure(
     accepted_val=40,
     piston_std=0.0,
     seed=0,
+    ra0=180.0,
 ):
     """Create synthetic split CCD image headers + degree-2 PSFEx .psf files.
 
@@ -59,7 +60,7 @@ def _write_synthetic_exposure(
     m_q2 = ((xx * yy) / 9.0) * g0
 
     # Ground-truth smooth focal-plane degree-4 coefficients for (g0, m_dip, m_q1, m_q2)
-    ra0, dec0 = 180.0, 30.0
+    dec0 = 30.0
     cosd = np.cos(np.radians(dec0))
     n_fp_terms = focal_plane_design(np.array([0.0]), np.array([0.0]), 4).shape[1]
     true_fp_atoms = np.zeros((n_fp_terms, stamp_n, stamp_n), dtype=np.float64)
@@ -84,7 +85,7 @@ def _write_synthetic_exposure(
     for c in range(n_ccds):
         row, col = divmod(c, n_cols)
         flip = row < (n_rows // 2)
-        ra_c = ra0 + ((col - 0.5 * (n_cols - 1)) * 0.14) / cosd
+        ra_c = (ra0 + ((col - 0.5 * (n_cols - 1)) * 0.14) / cosd) % 360.0
         dec_c = dec0 + (row - 0.5 * (n_rows - 1)) * 0.26
         ihdr = _make_tan_header(ra_c, dec_c, nx=nx, ny=ny, flip_180=flip)
         # Scale pixel size up by 10x so 200x400 covers the same MegaCam angular footprint!
@@ -278,4 +279,32 @@ def test_runner_disabled_noop_and_enabled_in_place(tmp_path):
         ev = eval_psfex_grid(hdul[1].header, hdul[1].data["PSF_MASK"][0], gx_f, gy_f)
     assert np.all(np.isfinite(ev))
     assert not np.allclose(ev, orig_grids[0], atol=1e-4)
+
+
+def test_meridian_ra_wraparound_idempotency_and_permissions(tmp_path):
+    """Exposures straddling RA=0/360 must not blow up, re-runs must be no-ops,
+    and file mode bits must be preserved across atomic replacement."""
+    import os
+
+    psf_paths, img_paths, truth_grids, _, gx_f, gy_f = _write_synthetic_exposure(
+        tmp_path, n_ccds=16, noise_quad=0.0, piston_std=0.02, seed=5, ra0=0.0
+    )
+    os.chmod(psf_paths[0], 0o640)
+    summary1 = regularize_exposure_psfex(
+        psf_paths, img_paths, fp_degree=4, n_lin=1e9, n_quad=1e9, ridge=1e-8
+    )
+    assert summary1["n_updated"] == 16
+    assert (os.stat(psf_paths[0]).st_mode & 0o777) == 0o640
+    for c, p in enumerate(psf_paths):
+        with fits.open(p) as hdul:
+            ev = eval_psfex_grid(hdul[1].header, hdul[1].data["PSF_MASK"][0], gx_f, gy_f)
+        rms_err = float(np.sqrt(np.mean((ev - truth_grids[c]) ** 2)))
+        assert rms_err < 1e-5, f"Meridian wraparound failed on CCD {c}: rms_err={rms_err}"
+
+    # Second in-place run must be an exact idempotent no-op
+    summary2 = regularize_exposure_psfex(
+        psf_paths, img_paths, fp_degree=4, n_lin=1e9, n_quad=1e9, ridge=1e-8
+    )
+    assert summary2["n_updated"] == 0
+    assert summary2["n_fit_ccds"] == 0
 

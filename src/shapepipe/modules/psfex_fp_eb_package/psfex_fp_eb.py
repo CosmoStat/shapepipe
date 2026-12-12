@@ -19,15 +19,15 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import FITSFixedWarning, WCS
 
-_CCD_SUFFIX_RE = re.compile(r"-(\d+)\.(?:psf|fits)$")
+_CCD_SUFFIX_RE = re.compile(r"-(\d+)-(\d+)\.(?:psf|fits)$")
 
 
-def _extract_ccd(path):
-    """Extract integer CCD index from a trailing ``-<ccd>.(psf|fits)`` stem."""
+def _extract_exp_ccd(path):
+    """Extract ``(exp_id, ccd)`` integers from a trailing ``-<exp>-<ccd>.(psf|fits)`` stem."""
     m = _CCD_SUFFIX_RE.search(os.path.basename(str(path)))
     if m is None:
-        raise ValueError(f"Cannot parse CCD index from filename: {path}")
-    return int(m.group(1))
+        raise ValueError(f"Cannot parse exposure/CCD index from filename: {path}")
+    return int(m.group(1)), int(m.group(2))
 
 
 def monomial_design(xs, ys, deg):
@@ -103,9 +103,9 @@ def _ccd_sky_orientation(header):
 def regularize_exposure_psfex(
     psf_paths,
     image_paths,
-    fp_degree=4,
-    n_lin=0.0,
-    n_quad=120.0,
+    fp_degree=6,
+    n_lin=40.0,
+    n_quad=200.0,
     min_stars=22,
     max_chi2=2.0,
     ridge=1e-3,
@@ -150,8 +150,20 @@ def regularize_exposure_psfex(
         Summary statistics (``n_total``, ``n_fit_ccds``, ``n_updated``,
         ``median_w1``, ``median_w2``).
     """
-    img_by_ccd = {_extract_ccd(p): Path(p) for p in image_paths}
-    psf_by_ccd = {_extract_ccd(p): Path(p) for p in psf_paths}
+    psf_by_ccd = {}
+    exp_ids = set()
+    for p in psf_paths:
+        exp_id, ccd = _extract_exp_ccd(p)
+        exp_ids.add(exp_id)
+        psf_by_ccd[ccd] = Path(p)
+    if len(exp_ids) > 1:
+        raise ValueError(f"Expected single exposure in psf_paths, found {sorted(exp_ids)}")
+    target_exp = next(iter(exp_ids)) if exp_ids else None
+    img_by_ccd = {}
+    for p in image_paths:
+        exp_id, ccd = _extract_exp_ccd(p)
+        if target_exp is None or exp_id == target_exp:
+            img_by_ccd[ccd] = Path(p)
 
     models = {}
     wcs_info = {}
@@ -163,6 +175,8 @@ def regularize_exposure_psfex(
         with fits.open(ppath) as hdul:
             hdr = hdul[1].header.copy()
             if int(hdr.get("POLDEG1") or 0) != 2:
+                continue
+            if "FPEB_DEG" in hdr:
                 continue
             basis = np.array(hdul[1].data["PSF_MASK"][0], dtype=np.float64)
         with fits.open(img_by_ccd[ccd], memmap=True) as hdul:
@@ -185,7 +199,8 @@ def regularize_exposure_psfex(
             "median_w2": 1.0,
         }
 
-    ra0 = float(np.median(centers_ra))
+    ra_rad = np.radians(centers_ra)
+    ra0 = math.degrees(math.atan2(float(np.mean(np.sin(ra_rad))), float(np.mean(np.cos(ra_rad))))) % 360.0
     dec0 = float(np.median(centers_dec))
     cosd = math.cos(math.radians(dec0))
 
@@ -303,10 +318,12 @@ def regularize_exposure_psfex(
             hdu1.header["FPEB_W1"] = (round(w1, 6), "EB linear shrinkage weight")
             hdu1.header["FPEB_W2"] = (round(w2, 6), "EB quadratic shrinkage weight")
             hdu1.header["FPEB_NCC"] = (int(n_fit_ccds), "CCDs used in focal-plane fit")
+            src_mode = os.stat(ppath).st_mode & 0o777
             fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), suffix=".psf.tmp")
             os.close(fd)
             try:
                 fits.HDUList([hdu0, hdu1]).writeto(tmp_name, overwrite=True)
+                os.chmod(tmp_name, src_mode)
                 os.replace(tmp_name, str(dest))
             except Exception:
                 if os.path.exists(tmp_name):
