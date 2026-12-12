@@ -1,0 +1,827 @@
+"""Unit and property tests for ``shapepipe.utilities.hsc``."""
+
+from types import SimpleNamespace
+
+import galsim
+import numpy as np
+import pytest
+from astropy.io import fits
+
+from shapepipe.modules.ngmix_package import ngmix as sp_ngmix
+from shapepipe.utilities import hsc
+
+
+def _ast_frame_set(ra0_deg, dec0_deg, ccd_scale_arcsec, rot_deg, cx, cy):
+    """Build a valid LSST AST FrameSet string for a rotated linear CCD."""
+    ra0 = np.deg2rad(ra0_deg)
+    dec0 = np.deg2rad(dec0_deg)
+    # Orthogonal matrix mapping native pole [0, 0, 1] -> ICRS (ra0, dec0)
+    # Matching AST's convention: col2 = v_ref, col1 = East, col0 = -North
+    sin_a, cos_a = np.sin(ra0), np.cos(ra0)
+    sin_d, cos_d = np.sin(dec0), np.cos(dec0)
+    rot_mat = np.array(
+        [
+            [sin_d * cos_a, -sin_a, cos_d * cos_a],
+            [sin_d * sin_a, cos_a, cos_d * sin_a],
+            [-cos_d, 0.0, sin_d],
+        ],
+        dtype=np.float64,
+    )
+
+    # Pixel -> focal (mm, 0.015 mm/px)
+    mm_per_px = 0.015
+    c_f1 = -mm_per_px * cx
+    c_f2 = mm_per_px
+    c_f4 = -mm_per_px * cy
+    c_f6 = mm_per_px
+    # Inverse focal -> pixel
+    inv_mm = 1.0 / mm_per_px
+
+    # Focal (mm) -> IWC (deg), rotated by rot_deg
+    deg_per_mm = (ccd_scale_arcsec / 3600.0) / mm_per_px
+    th = np.deg2rad(rot_deg)
+    ct, st = np.cos(th), np.sin(th)
+    a11, a12 = deg_per_mm * ct, -deg_per_mm * st
+    a21, a22 = deg_per_mm * st, deg_per_mm * ct
+    inv_deg = 1.0 / deg_per_mm
+    b11, b12 = inv_deg * ct, inv_deg * st
+    b21, b22 = -inv_deg * st, inv_deg * ct
+
+    m_lines = "\n".join(
+        f"                  M{r * 3 + c} = {rot_mat[r, c]:.17g}"
+        for r in range(3)
+        for c in range(3)
+    )
+    return f"""1 SkyWcs 0  Begin FrameSet
+    Map2 =
+       Begin PolyMap
+          Nin = 2
+          NCF1 = 3
+          NCF2 = 3
+          CF1 = {c_f1:.17g}
+          CF2 = {c_f2:.17g}
+          CF3 = 0.0
+          CF4 = {c_f4:.17g}
+          CF5 = 0.0
+          CF6 = {c_f6:.17g}
+          PF3 = 1
+          PF6 = 1
+          PF9 = 1
+          PF12 = 1
+          NCI1 = 3
+          NCI2 = 3
+          CI1 = {cx:.17g}
+          CI2 = {inv_mm:.17g}
+          CI3 = 0.0
+          CI4 = {cy:.17g}
+          CI5 = 0.0
+          CI6 = {inv_mm:.17g}
+          PI3 = 1
+          PI6 = 1
+          PI9 = 1
+          PI12 = 1
+       End PolyMap
+    Map3 =
+       Begin PolyMap
+          Nin = 2
+          NCF1 = 3
+          NCF2 = 3
+          CF1 = 0.0
+          CF2 = {a11:.17g}
+          CF3 = {a12:.17g}
+          CF4 = 0.0
+          CF5 = {a21:.17g}
+          CF6 = {a22:.17g}
+          PF3 = 1
+          PF6 = 1
+          PF9 = 1
+          PF12 = 1
+          NCI1 = 3
+          NCI2 = 3
+          CI1 = 0.0
+          CI2 = {b11:.17g}
+          CI3 = {b12:.17g}
+          CI4 = 0.0
+          CI5 = {b21:.17g}
+          CI6 = {b22:.17g}
+          PI3 = 1
+          PI6 = 1
+          PI9 = 1
+          PI12 = 1
+       End PolyMap
+    Map4 =
+       Begin CmpMap
+          MapA =
+             Begin MatrixMap
+{m_lines}
+             End MatrixMap
+          MapB =
+             Begin ZoomMap
+                Zoom = {180.0 / np.pi:.17g}
+             End ZoomMap
+       End CmpMap
+ End FrameSet
+"""
+
+
+def _gaussian_stamp_grid(size, sigma_px, e1=0.0, e2=0.0, pixstep=0.5):
+    """Render an elliptical 2D Gaussian on a PSFEx model grid."""
+    half = size // 2
+    coords = (np.arange(size, dtype=np.float64) - half) * pixstep
+    gx, gy = np.meshgrid(coords, coords)
+    # Distortion e -> axis ratio & PA via 2x2 covariance matrix
+    # e1 = (Mxx - Myy)/(Mxx + Myy), e2 = 2 Mxy / (Mxx + Myy)
+    # det(M)^(1/4) = sigma_px -> Mxx + Myy = 2 sigma_px^2 / sqrt(1 - e^2)
+    e2_sq = e1 * e1 + e2 * e2
+    tr = 2.0 * (sigma_px**2) / np.sqrt(1.0 - e2_sq)
+    mxx = 0.5 * tr * (1.0 + e1)
+    myy = 0.5 * tr * (1.0 - e1)
+    mxy = 0.5 * tr * e2
+    det = mxx * myy - mxy * mxy
+    inv_xx = myy / det
+    inv_yy = mxx / det
+    inv_xy = -mxy / det
+    q = inv_xx * gx * gx + 2.0 * inv_xy * gx * gy + inv_yy * gy * gy
+    img = np.exp(-0.5 * q)
+    img /= img.sum()
+    return img
+
+
+def _write_synthetic_hsc_coadd(
+    path,
+    ccd_specs,
+    ra0=150.0,
+    dec0=50.0,
+    shape=(256, 256),
+    coadd_scale=0.18577,
+    band="g",
+    image=None,
+    mask=None,
+    variance=None,
+):
+    """Write a minimal valid LSST HSC coadd FITS file with CoaddPsf."""
+    ny, nx = shape
+    if image is None:
+        image = np.zeros((ny, nx), dtype=np.float32)
+    if mask is None:
+        mask = np.zeros((ny, nx), dtype=np.int32)
+    if variance is None:
+        variance = np.full((ny, nx), 0.04, dtype=np.float32)
+
+    # Archive layout:
+    # HDU 4: ARCHIVE_INDEX (AR_HDU=5, 1-based)
+    # HDU 5 (+1): FilterLabel
+    # HDU 6 (+2): SkyWcs
+    # HDU 7 (+3): Polygon
+    # HDU 8 (+4): CoaddPsf meta (cat.persistable=0)
+    # HDU 9 (+5): CoaddPsf inputs (cat.persistable=1)
+    # HDU 10 (+6): PsfexPsf meta (cat.persistable=0)
+    # HDU 11 (+7): PsfexPsf data (cat.persistable=1)
+    pri_hdr = fits.Header()
+    pri_hdr["AR_HDU"] = 5
+    pri_hdr["HIERARCH FILTER_ID"] = 1
+    pri_hdr["PSF_ID"] = 100
+    pri_hdr["HIERARCH VARIANCE_SCALE"] = 1.05
+    hdu0 = fits.PrimaryHDU(header=pri_hdr)
+
+    img_hdr = fits.Header()
+    img_hdr["EXTNAME"] = "IMAGE"
+    img_hdr["WCSAXES"] = 2
+    img_hdr["CTYPE1"] = "RA---TAN"
+    img_hdr["CTYPE2"] = "DEC--TAN"
+    img_hdr["CRPIX1"] = nx / 2.0 + 1.0
+    img_hdr["CRPIX2"] = ny / 2.0 + 1.0
+    img_hdr["CRVAL1"] = ra0
+    img_hdr["CRVAL2"] = dec0
+    img_hdr["CD1_1"] = -coadd_scale / 3600.0
+    img_hdr["CD1_2"] = 0.0
+    img_hdr["CD2_1"] = 0.0
+    img_hdr["CD2_2"] = coadd_scale / 3600.0
+    img_hdr["RADESYS"] = "ICRS"
+    img_hdr["LTV1"] = 0.0
+    img_hdr["LTV2"] = 0.0
+    hdu1 = fits.ImageHDU(data=image, header=img_hdr, name="IMAGE")
+
+    mask_hdr = fits.Header()
+    mask_hdr["EXTNAME"] = "MASK"
+    mask_hdr["MP_BAD"] = 0
+    mask_hdr["MP_SAT"] = 1
+    mask_hdr["MP_EDGE"] = 4
+    mask_hdr["HIERARCH MP_NO_DATA"] = 8
+    mask_hdr["HIERARCH MP_SUSPECT"] = 7
+    mask_hdr["HIERARCH MP_UNMASKEDNAN"] = 12
+    hdu2 = fits.ImageHDU(data=mask, header=mask_hdr, name="MASK")
+    hdu3 = fits.ImageHDU(data=variance, name="VARIANCE")
+
+    idx_rows = []
+    # FilterLabel (id=1, cat.archive=1)
+    idx_rows.append((1, 1, 0, 0, 1, "FilterLabel", "lsst.afw.image"))
+    hdu_filt = fits.BinTableHDU.from_columns(
+        [fits.Column(name="band", format="16A", array=[band])],
+        name="FilterLabel",
+    )
+
+    # CoaddPsf meta (id=100, cat.archive=4, persistable=0)
+    idx_rows.append((100, 4, 0, 0, 1, "CoaddPsf", "lsst.meas.algorithms"))
+    idx_rows.append(
+        (100, 5, 1, 0, len(ccd_specs), "CoaddPsf", "lsst.meas.algorithms")
+    )
+    hdu_cp_meta = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="coaddwcs", format="1J", array=[0]),
+            fits.Column(
+                name="warpingkernelname", format="16A", array=["lanczos5"]
+            ),
+        ],
+        name="CoaddPsf",
+    )
+
+    wcs_blobs = []
+    poly_vx, poly_vy = [], []
+    cp_rows = []
+    psf0_rows = []
+    psf1_rows = []
+
+    next_id = 200
+    poly_row_cursor = 0
+    for i, spec in enumerate(ccd_specs):
+        wcs_id = next_id
+        next_id += 1
+        poly_id = next_id
+        next_id += 1
+        psf_id = next_id
+        next_id += 1
+
+        ast_str = _ast_frame_set(
+            ra0_deg=spec.get("ra0", ra0),
+            dec0_deg=spec.get("dec0", dec0),
+            ccd_scale_arcsec=spec.get("ccd_scale", 0.168),
+            rot_deg=spec.get("rot_deg", 0.0),
+            cx=spec.get("cx", 1000.0),
+            cy=spec.get("cy", 1000.0),
+        )
+        wcs_blobs.append(
+            np.frombuffer(ast_str.encode("ascii"), dtype=np.uint8)
+        )
+        idx_rows.append((wcs_id, 2, 0, i, 1, "SkyWcs", "lsst.afw.geom"))
+
+        poly = np.asarray(spec["polygon"], dtype=np.float64)
+        idx_rows.append(
+            (
+                poly_id,
+                3,
+                0,
+                poly_row_cursor,
+                len(poly),
+                "Polygon",
+                "lsst.afw.geom",
+            )
+        )
+        poly_vx.extend(poly[:, 0].tolist())
+        poly_vy.extend(poly[:, 1].tolist())
+        poly_row_cursor += len(poly)
+
+        idx_rows.append(
+            (psf_id, 6, 0, i, 1, "PsfexPsf", "lsst.meas.extensions.psfex")
+        )
+        idx_rows.append(
+            (psf_id, 7, 1, i, 1, "PsfexPsf", "lsst.meas.extensions.psfex")
+        )
+
+        bbox = spec.get("bbox", (0, 0, 2047, 4175))
+        cp_rows.append(
+            (
+                wcs_id,
+                psf_id,
+                poly_id,
+                spec.get("detector", i),
+                bbox[0],
+                bbox[1],
+                bbox[2],
+                bbox[3],
+                spec["weight"],
+            )
+        )
+
+        pixstep = spec.get("pixstep", 0.5)
+        basis = np.asarray(spec["basis"], dtype=np.float32)
+        ncomp, ny_b, nx_b = basis.shape
+        psf0_rows.append((pixstep,))
+        psf1_rows.append(
+            (
+                spec.get("degree", 0),
+                np.array([nx_b, ny_b, ncomp], dtype=np.int32),
+                basis.ravel(),
+                np.asarray(
+                    spec.get("ctx_offset", [1000.0, 1000.0]), dtype=np.float64
+                ),
+                np.asarray(
+                    spec.get("ctx_scale", [1000.0, 1000.0]), dtype=np.float64
+                ),
+            )
+        )
+
+    hdu_idx = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="id", format="1J", array=[r[0] for r in idx_rows]
+            ),
+            fits.Column(
+                name="cat.archive", format="1J", array=[r[1] for r in idx_rows]
+            ),
+            fits.Column(
+                name="cat.persistable",
+                format="1J",
+                array=[r[2] for r in idx_rows],
+            ),
+            fits.Column(
+                name="row0", format="1J", array=[r[3] for r in idx_rows]
+            ),
+            fits.Column(
+                name="nrows", format="1J", array=[r[4] for r in idx_rows]
+            ),
+            fits.Column(
+                name="name", format="32A", array=[r[5] for r in idx_rows]
+            ),
+            fits.Column(
+                name="module", format="32A", array=[r[6] for r in idx_rows]
+            ),
+        ],
+        name="ARCHIVE_INDEX",
+    )
+
+    hdu_wcs = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="wcs",
+                format="QB()",
+                array=np.array(wcs_blobs, dtype=object),
+            )
+        ],
+        name="SkyWcs",
+    )
+    hdu_poly = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(name="vertices_x", format="1D", array=poly_vx),
+            fits.Column(name="vertices_y", format="1D", array=poly_vy),
+        ],
+        name="Polygon",
+    )
+    hdu_cp_inp = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="wcs", format="1J", array=[r[0] for r in cp_rows]
+            ),
+            fits.Column(
+                name="psf", format="1J", array=[r[1] for r in cp_rows]
+            ),
+            fits.Column(
+                name="validPolygon", format="1J", array=[r[2] for r in cp_rows]
+            ),
+            fits.Column(
+                name="detector", format="1J", array=[r[3] for r in cp_rows]
+            ),
+            fits.Column(
+                name="bbox_min_x", format="1J", array=[r[4] for r in cp_rows]
+            ),
+            fits.Column(
+                name="bbox_min_y", format="1J", array=[r[5] for r in cp_rows]
+            ),
+            fits.Column(
+                name="bbox_max_x", format="1J", array=[r[6] for r in cp_rows]
+            ),
+            fits.Column(
+                name="bbox_max_y", format="1J", array=[r[7] for r in cp_rows]
+            ),
+            fits.Column(
+                name="weight", format="1D", array=[r[8] for r in cp_rows]
+            ),
+        ],
+        name="CoaddPsf",
+    )
+    hdu_psf0 = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="_pixstep", format="1E", array=[r[0] for r in psf0_rows]
+            )
+        ],
+        name="PsfexPsf",
+    )
+    comp_len = len(psf1_rows[0][2])
+    hdu_psf1 = fits.BinTableHDU.from_columns(
+        [
+            fits.Column(
+                name="degree", format="1J", array=[r[0] for r in psf1_rows]
+            ),
+            fits.Column(
+                name="_size",
+                format="3J",
+                array=np.array([r[1] for r in psf1_rows]),
+            ),
+            fits.Column(
+                name="_comp",
+                format=f"{comp_len}E",
+                array=np.array([r[2] for r in psf1_rows]),
+            ),
+            fits.Column(
+                name="_context_first",
+                format="2D",
+                array=np.array([r[3] for r in psf1_rows]),
+            ),
+            fits.Column(
+                name="_context_second",
+                format="2D",
+                array=np.array([r[4] for r in psf1_rows]),
+            ),
+        ],
+        name="PsfexPsf",
+    )
+
+    hdul = fits.HDUList(
+        [
+            hdu0,
+            hdu1,
+            hdu2,
+            hdu3,
+            hdu_idx,
+            hdu_filt,
+            hdu_wcs,
+            hdu_poly,
+            hdu_cp_meta,
+            hdu_cp_inp,
+            hdu_psf0,
+            hdu_psf1,
+        ]
+    )
+    hdul.writeto(path, overwrite=True)
+
+
+def test_ast_sky_wcs_roundtrip_and_handedness():
+    """Seeded random CCD orientations round-trip to <1e-9 px."""
+    rng = np.random.default_rng(42)
+    for _ in range(10):
+        ra0 = float(rng.uniform(0.0, 360.0))
+        dec0 = float(rng.uniform(-60.0, 75.0))
+        scale = float(rng.uniform(0.14, 0.22))
+        rot = float(rng.uniform(-180.0, 180.0))
+        wcs = hsc.AstSkyWcs.from_ast_string(
+            _ast_frame_set(ra0, dec0, scale, rot, 1024.0, 2048.0)
+        )
+        xs = rng.uniform(0.0, 2048.0, size=25)
+        ys = rng.uniform(0.0, 4096.0, size=25)
+        ra, dec = wcs.pixel_to_sky(xs, ys)
+        xr, yr = wcs.sky_to_pixel(ra, dec)
+        np.testing.assert_allclose(xr, xs, atol=1e-9)
+        np.testing.assert_allclose(yr, ys, atol=1e-9)
+
+    # Handedness check at rot=0: +x moves East (+RA), +y moves North (+Dec)
+    wcs0 = hsc.AstSkyWcs.from_ast_string(
+        _ast_frame_set(150.0, 50.0, 0.168, 0.0, 1000.0, 1000.0)
+    )
+    ra_c, dec_c = wcs0.pixel_to_sky(1000.0, 1000.0)
+    ra_x, dec_x = wcs0.pixel_to_sky(1010.0, 1000.0)
+    ra_y, dec_y = wcs0.pixel_to_sky(1000.0, 1010.0)
+    dra_x = (ra_x - ra_c) * np.cos(np.deg2rad(dec_c)) * 3600.0
+    ddec_y = (dec_y - dec_c) * 3600.0
+    np.testing.assert_allclose(dra_x, 1.68, atol=1e-3)
+    np.testing.assert_allclose(ddec_y, 1.68, atol=1e-3)
+    np.testing.assert_allclose((dec_x - dec_c) * 3600.0, 0.0, atol=1e-3)
+
+    with pytest.raises(ValueError, match="Unsupported AST SkyWcs"):
+        hsc.AstSkyWcs.from_ast_string("Begin FrameSet\nEnd FrameSet\n")
+
+
+def test_coadd_psf_recovers_rotated_weighted_moments_and_culls_polygons(
+    tmp_path, monkeypatch
+):
+    """Warped CoaddPsf recovers exact weighted rotated Gaussian moments."""
+    # Two CCDs at different rotations & weights with distinct elliptical PSFs:
+    # CCD 0 covers the full tile (rot=0 deg, weight=3.0, e1=+0.12, e2=0)
+    # CCD 1 covers only the right half (x_ccd >= 1000 -> East, rot=90 deg,
+    # weight=1.0, e1=+0.12 in CCD frame -> rotated by 2*90=180 deg -> e1=-0.12
+    # in sky frame!)
+    coadd_scale = 0.18577
+    ccd_scale = 0.168
+    sig_ccd = 2.4  # CCD pixels
+    # Basis cube: degree=0 (1 component)
+    b0 = _gaussian_stamp_grid(81, sig_ccd, e1=0.12, e2=0.0, pixstep=0.5)[None]
+    b1 = _gaussian_stamp_grid(81, sig_ccd, e1=0.12, e2=0.0, pixstep=0.5)[None]
+
+    specs = [
+        {
+            "detector": 10,
+            "weight": 3.0,
+            "rot_deg": 0.0,
+            "ccd_scale": ccd_scale,
+            "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
+            "basis": b0,
+            "degree": 0,
+        },
+        {
+            "detector": 25,
+            "weight": 1.0,
+            "rot_deg": 90.0,
+            "ccd_scale": ccd_scale,
+            "polygon": [[100, 100], [1900, 100], [1900, 1000], [100, 1000]],
+            "basis": b1,
+            "degree": 0,
+        },
+    ]
+    fits_path = tmp_path / "syn_hsc.fits"
+    _write_synthetic_hsc_coadd(
+        fits_path, specs, coadd_scale=coadd_scale, band="g"
+    )
+
+    psf = hsc.HscCoaddPsf(fits_path)
+    assert psf.band == "g"
+    assert psf.n_ccds == 2
+
+    # Coadd center (128, 128) maps to (1000, 1000) on both CCDs; offset
+    # along x to test one-CCD vs two-CCD overlap across CCD1's polygon edge.
+    s_both, c_both = psf.evaluate(
+        150.0, 128.0, stamp_size=51, return_contributors=True
+    )
+    s_one, c_one = psf.evaluate(
+        100.0, 128.0, stamp_size=51, return_contributors=True
+    )
+    # One side is in CCD 0+1, the other in CCD 0 only
+    if len(c_both) == 1:
+        s_both, c_both, s_one, c_one = s_one, c_one, s_both, c_both
+
+    assert sorted(c[0] for c in c_both) == [10, 25]
+    assert [c[0] for c in c_one] == [10]
+    np.testing.assert_allclose(s_one.sum(), 1.0, atol=1e-12)
+    np.testing.assert_allclose(s_both.sum(), 1.0, atol=1e-12)
+
+    # Expected coadd-pixel sigma = sig_ccd * (ccd_scale / coadd_scale)
+    expected_sig = sig_ccd * (ccd_scale / coadd_scale)
+    m_one = galsim.hsm.FindAdaptiveMom(galsim.Image(s_one))
+    m_both = galsim.hsm.FindAdaptiveMom(galsim.Image(s_both))
+
+    np.testing.assert_allclose(m_one.moments_sigma, expected_sig, rtol=0.01)
+    # CCD0 has rot=0 -> coadd has CD1_1 < 0 (East=-x), flipping x leaves e1
+    # unchanged (+0.12) and e2=0.
+    np.testing.assert_allclose(m_one.observed_shape.e1, 0.12, atol=0.005)
+    np.testing.assert_allclose(m_one.observed_shape.e2, 0.0, atol=0.005)
+
+    # Overlap of weight=3 (e1=+0.12) and weight=1 (e1=-0.12): weighted mean
+    # e1 is (3*0.12 - 1*0.12)/4 = +0.06 (same sigma)
+    np.testing.assert_allclose(m_both.observed_shape.e1, 0.06, atol=0.01)
+    np.testing.assert_allclose(m_both.observed_shape.e2, 0.0, atol=0.005)
+
+    # Sub-pixel offset shifts PSF centroid accurately while preserving shape
+    off = (0.35, -0.25)
+    s_off = psf.evaluate(100.0, 128.0, stamp_size=51, offset=off)
+    m_off = galsim.hsm.FindAdaptiveMom(galsim.Image(s_off))
+    m_zero = galsim.hsm.FindAdaptiveMom(
+        galsim.Image(
+            psf.evaluate(100.0, 128.0, stamp_size=51, offset=(0.0, 0.0))
+        )
+    )
+    np.testing.assert_allclose(
+        m_off.moments_centroid.x - m_zero.moments_centroid.x, off[0], atol=0.02
+    )
+    np.testing.assert_allclose(
+        m_off.moments_centroid.y - m_zero.moments_centroid.y, off[1], atol=0.02
+    )
+    np.testing.assert_allclose(
+        m_off.moments_sigma, m_zero.moments_sigma, rtol=0.005
+    )
+
+    # Outside all CCD polygons returns None
+    assert psf.evaluate(-5000.0, -5000.0, stamp_size=51) is None
+
+    # Astropy fallback backend parity with fitsio
+    monkeypatch.setattr(hsc, "fitsio", None)
+    psf_astropy = hsc.HscCoaddPsf(fits_path)
+    s_ap = psf_astropy.evaluate(150.0, 128.0, stamp_size=51)
+    s_fi = psf.evaluate(150.0, 128.0, stamp_size=51)
+    np.testing.assert_allclose(s_ap, s_fi, atol=1e-12)
+
+
+def test_coadd_psf_degree2_spatial_variation_and_header_filter(tmp_path):
+    """Degree-2 PsfexPsf polynomial basis varies spatially across a CCD."""
+    # Degree-2 basis (6 terms: 1, u, u^2, v, u*v, v^2) varying size with u
+    # and ellipticity with v.
+    g_base = _gaussian_stamp_grid(81, 2.2, e1=0.0, e2=0.0, pixstep=0.5)
+    g_wide = _gaussian_stamp_grid(81, 2.6, e1=0.0, e2=0.0, pixstep=0.5)
+    g_ell = _gaussian_stamp_grid(81, 2.2, e1=0.15, e2=0.0, pixstep=0.5)
+    zero = np.zeros_like(g_base)
+    # Basis: c0 = g_base, c1 (u) = (g_wide - g_base), c3 (v) = (g_ell - g_base)
+    basis = np.stack(
+        [g_base, g_wide - g_base, zero, g_ell - g_base, zero, zero]
+    )
+
+    specs = [
+        {
+            "detector": 5,
+            "weight": 5.0,
+            "rot_deg": 0.0,
+            "ccd_scale": 0.168,
+            "cx": 1000.0,
+            "cy": 1000.0,
+            "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
+            "basis": basis,
+            "degree": 2,
+            "ctx_offset": [1000.0, 1000.0],
+            "ctx_scale": [200.0, 200.0],
+        }
+    ]
+    fits_path = tmp_path / "syn_deg2.fits"
+    _write_synthetic_hsc_coadd(fits_path, specs, shape=(512, 512), band="")
+    # Mimic WISHES z: no FilterLabel band string, FILTER='z' on primary HDU
+    with fits.open(fits_path, mode="update") as hdul:
+        hdul[0].header["FILTER"] = "z"
+        hdul.flush()
+
+    coadd = hsc.HscCoadd(fits_path)
+    assert coadd.band == "z"
+    psf = coadd.psf
+    assert psf.band == "z"
+
+    # Center (256, 256) -> (u, v) = (0, 0) -> g_base (round, sigma~2.2*scale)
+    # Moving -x on coadd moves +x on CCD (+u) -> wider PSF
+    # Moving +y on coadd moves +y on CCD (+v) -> elliptical PSF (e1 > 0)
+    m_c = galsim.hsm.FindAdaptiveMom(
+        galsim.Image(psf.evaluate(256.0, 256.0, stamp_size=51))
+    )
+    m_u = galsim.hsm.FindAdaptiveMom(
+        galsim.Image(psf.evaluate(100.0, 256.0, stamp_size=51))
+    )
+    m_v = galsim.hsm.FindAdaptiveMom(
+        galsim.Image(psf.evaluate(256.0, 400.0, stamp_size=51))
+    )
+    assert m_u.moments_sigma > m_c.moments_sigma * 1.08
+    assert m_v.observed_shape.e1 > m_c.observed_shape.e1 + 0.08
+
+
+def test_astrometric_offset_recovery_and_ra_wrap():
+    """Seeded random shifts recover within 3 sigma even across RA=0/360."""
+    rng = np.random.default_rng(123)
+    for ra_center, dec_center in [(150.0, 50.0), (0.02, 48.0), (210.0, 72.0)]:
+        n = 120
+        cos_d = np.cos(np.deg2rad(dec_center))
+        ra_ref = (ra_center + rng.uniform(-0.2, 0.2, n) / cos_d) % 360.0
+        dec_ref = dec_center + rng.uniform(-0.2, 0.2, n)
+
+        true_dra = float(rng.uniform(-0.15, 0.15))
+        true_ddec = float(rng.uniform(-0.15, 0.15))
+        ra_hsc, dec_hsc = hsc.apply_astrometric_offset(
+            ra_ref, dec_ref, (true_dra, true_ddec)
+        )
+        # Add realistic 15 mas measurement noise + 10% outliers
+        ra_hsc = (
+            ra_hsc + rng.normal(0.0, 0.015, n) / (3600.0 * cos_d)
+        ) % 360.0
+        dec_hsc = dec_hsc + rng.normal(0.0, 0.015, n) / 3600.0
+        n_out = 12
+        dec_hsc[:n_out] += rng.choice([-0.35, 0.35], size=n_out) / 3600.0
+
+        est = hsc.estimate_astrometric_offset(ra_ref, dec_ref, ra_hsc, dec_hsc)
+        assert est.n_matched >= n - n_out - 15
+        assert abs(est.dra_arcsec - true_dra) < max(
+            4.0 * est.err_ra_arcsec, 0.008
+        )
+        assert abs(est.ddec_arcsec - true_ddec) < max(
+            4.0 * est.err_dec_arcsec, 0.008
+        )
+
+        # Forward + inverse round-trip
+        ra_f, dec_f = hsc.apply_astrometric_offset(
+            ra_ref, dec_ref, est, sign=1.0
+        )
+        ra_b, dec_b = hsc.apply_astrometric_offset(ra_f, dec_f, est, sign=-1.0)
+        dra_rt = ((ra_b - ra_ref + 180.0) % 360.0 - 180.0) * cos_d * 3600.0
+        np.testing.assert_allclose(dra_rt, 0.0, atol=1e-5)
+        np.testing.assert_allclose((dec_b - dec_ref) * 3600.0, 0.0, atol=1e-5)
+
+    with pytest.raises(ValueError, match="at least"):
+        hsc.estimate_astrometric_offset(
+            [1.0], [1.0], [1.0], [1.0], min_matches=5
+        )
+
+
+def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
+    """HscCoadd -> extract_stamps -> export_ngmix_sqlite plugs into Ngmix."""
+    shape = (256, 256)
+    rng = np.random.default_rng(7)
+    img = rng.normal(0.0, 0.2, size=shape).astype(np.float32)
+    mask = np.zeros(shape, dtype=np.int32)
+    var = np.full(shape, 0.04, dtype=np.float32)
+
+    # Plant two bright Gaussians at known sub-pixel positions + mask a corner
+    yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]]
+    centers = [(100.3, 110.7), (150.8, 140.2)]
+    for cx, cy in centers:
+        r2 = (xx - cx) ** 2 + (yy - cy) ** 2
+        img += (50.0 * np.exp(-0.5 * r2 / (3.0**2))).astype(np.float32)
+    # Mark one saturated pixel far from center of object 0
+    mask[100, 90] = 1 << 1  # MP_SAT
+
+    b0 = _gaussian_stamp_grid(81, 2.2, e1=0.03, e2=-0.02, pixstep=0.5)[None]
+    specs = [
+        {
+            "detector": 0,
+            "weight": 10.0,
+            "rot_deg": 0.0,
+            "ccd_scale": 0.168,
+            "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
+            "basis": b0,
+            "degree": 0,
+        }
+    ]
+    fits_path = tmp_path / "hsc_tile.fits"
+    _write_synthetic_hsc_coadd(
+        fits_path, specs, shape=shape, image=img, mask=mask, variance=var
+    )
+
+    coadd = hsc.HscCoadd(fits_path)
+    assert coadd.band == "g"
+
+    # Verify _slice_stamps matches vignetmaker.get_stamps bit-for-bit,
+    # including zero-padded edge positions.
+    from shapepipe.modules.vignetmaker_package.vignetmaker import get_stamps
+
+    edge_pos = np.array([[2.3, 4.7], [100.3, 110.7], [253.8, 251.2]])
+    s1, ip1, off1 = hsc._slice_stamps(img, edge_pos, 16)
+    s2, ip2, off2 = get_stamps(img, edge_pos, 16)
+    np.testing.assert_array_equal(s1, s2)
+    np.testing.assert_array_equal(ip1, ip2)
+    np.testing.assert_allclose(off1, off2, atol=1e-15)
+
+    # Convert planted centers to sky + add an out-of-bounds object
+    xs = np.array([centers[0][0], centers[1][0], -50.0])
+    ys = np.array([centers[0][1], centers[1][1], -50.0])
+    ra_true, dec_true = coadd.wcs.all_pix2world(xs, ys, 0)
+
+    # Apply a synthetic +40 mas Dec offset to simulate CFIS->HSC shift
+    shift = (0.015, 0.040)
+    ra_ref, dec_ref = hsc.apply_astrometric_offset(
+        ra_true, dec_true, shift, sign=-1.0
+    )
+    bundle = coadd.extract_stamps(
+        ra_ref, dec_ref, stamp_size=33, astrometric_offset=shift
+    )
+    assert list(bundle.valid) == [True, True, False]
+    np.testing.assert_allclose(bundle.pixel_pos[:2, 0], xs[:2], atol=1e-4)
+    np.testing.assert_allclose(bundle.pixel_pos[:2, 1], ys[:2], atol=1e-4)
+
+    # Masked pixel (row=100, col=90) in object 0 stamp has weight=0, flag!=0
+    r0, c0 = bundle.int_pos[0]
+    rad = 33 // 2
+    assert bundle.weight[0, 100 - r0 + rad, 90 - c0 + rad] == 0.0
+    assert bundle.flag[0, 100 - r0 + rad, 90 - c0 + rad] != 0
+
+    obj_ids = np.array([101, 102, 103])
+    out_dir = tmp_path / "ngmix_in"
+    with pytest.raises(ValueError, match="must not contain '-'"):
+        coadd.export_ngmix_sqlite(
+            bundle, obj_ids, out_dir, "189-282", epoch_name="bad-name"
+        )
+
+    paths = coadd.export_ngmix_sqlite(bundle, obj_ids, out_dir, "189-282")
+    vign = sp_ngmix.Vignet(
+        f_wcs_path=paths["log_exp_headers"],
+        gal_vignet_path=paths["image"],
+        bkg_vignet_path=None,
+        psf_vignet_path=paths["galaxy_psf"],
+        weight_vignet_path=paths["weight"],
+        flag_vignet_path=paths["flag"],
+    )
+    tile_cat = SimpleNamespace(
+        obj_id=obj_ids,
+        ra=ra_true,
+        dec=dec_true,
+        vign=None,
+        seg=None,
+        flux=np.full(3, 100.0),
+    )
+    assert vign.gal_vign_cat["103"] == "empty"
+    for i, oid in enumerate(obj_ids[:2]):
+        st = sp_ngmix.prepare_postage_stamps(
+            vign, oid, i, tile_cat, bkg_sub=False
+        )
+        assert len(st.gals) == 1
+        assert st.ccd == 100
+        # Verify ccd=100 is unflipped by MegaCamFlip
+        probe = np.arange(9).reshape(3, 3)
+        np.testing.assert_array_equal(
+            sp_ngmix.Ngmix.MegaCamFlip(probe, st.ccd), probe
+        )
+        rng_obj = np.random.RandomState(
+            sp_ngmix.position_seed(st.ra[0], st.dec[0], st.ccd)
+        )
+        obs = sp_ngmix.make_ngmix_observation(
+            st.gals[0],
+            st.weights[0],
+            st.flags[0],
+            st.psfs[0],
+            st.jacobs[0],
+            rng_obj,
+            centroid_source="wcs",
+            offset=st.offsets[0],
+            neighbour=st.neighbours[0],
+        )
+        assert obs.image.shape == (33, 33)
+        np.testing.assert_allclose(obs.psf.image.sum(), 1.0, atol=1e-6)
+    vign.close()
