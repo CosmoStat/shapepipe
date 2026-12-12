@@ -325,3 +325,13 @@ def test_psfex_reg_runner_serial_nested_input_file_list(tmp_path):
             assert hdul[1].header["PSFREG_1"] == 20.0
             assert hdul[1].header["PSFREG_P"] == "fp_global"
             assert hdul[1].header["PSFREG_D"] == 6
+
+
+def test_regularize_exposure_psfs_rejects_mixed_exposures(tmp_path):
+    """Guard: refusing mixed-exposure file lists prevents cross-exposure CCD collisions."""
+    p1 = tmp_path / "star_split_ratio_80-3141866-0.psf"
+    p2 = tmp_path / "star_split_ratio_80-3141867-1.psf"
+    c1 = tmp_path / "psfex_cat-3141866-0.cat"
+    c2 = tmp_path / "psfex_cat-3141867-1.cat"
+    with pytest.raises(ValueError, match="expects one exposure"):
+        regularize_exposure_psfs([str(p1), str(p2)], [str(c1), str(c2)], lambda_quad=60.0)

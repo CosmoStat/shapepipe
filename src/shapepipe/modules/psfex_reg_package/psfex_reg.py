@@ -300,12 +300,20 @@ def gram_ridge_regularize(L_glob, G_glob, prior, lambda_quad, lambda_lin=0.0):
     return np.linalg.solve(G_glob + Lam, rhs).reshape(6, ny, nx)
 
 
+def _exp_ccd_from_path(path):
+    """Extract (exposure_id, integer CCD number) from ``...-<exp>-<ccd>.<ext>``."""
+    m = re.search(r"-(\d+)-(\d+)\.[^.]+$", os.path.basename(path))
+    if m is not None:
+        return m.group(1), int(m.group(2))
+    m_ccd = re.search(r"-(\d+)\.[^.]+$", os.path.basename(path))
+    if m_ccd is None:
+        raise ValueError(f"Cannot parse CCD id from filename {path}")
+    return None, int(m_ccd.group(1))
+
+
 def _ccd_id_from_path(path):
     """Extract integer CCD number from ``...-<exp>-<ccd>.<ext>``."""
-    m = re.search(r"-(\d+)\.[^.]+$", os.path.basename(path))
-    if m is None:
-        raise ValueError(f"Cannot parse CCD id from filename {path}")
-    return int(m.group(1))
+    return _exp_ccd_from_path(path)[1]
 
 
 def _load_gram_from_psfex_cat(cat_path):
@@ -355,6 +363,12 @@ def regularize_exposure_psfs(
 
     if prior_mode not in ("zero", "focal_plane", "fp_global", "static"):
         raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
+
+    exp_ids = {e for p in psf_paths if (e := _exp_ccd_from_path(p)[0]) is not None}
+    if len(exp_ids) > 1:
+        raise ValueError(
+            f"regularize_exposure_psfs expects one exposure, got {sorted(exp_ids)}"
+        )
 
     psf_by_ccd = {_ccd_id_from_path(p): p for p in psf_paths}
     cat_by_ccd = {_ccd_id_from_path(p): p for p in cat_paths}
