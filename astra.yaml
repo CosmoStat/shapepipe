@@ -222,7 +222,8 @@ decisions:
       keeps every tile it contributes to out of the catalogue; the tile does not run with
       fewer epochs. The one tolerated shortfall is the exposure-side psfex_interp VALIDATION
       output. A CCD whose model fails the acceptance gate (star_selection_psf.psf_acceptance_thresholds)
-      produces nothing there, and the unit only warns. Science-path PSF rejection bypasses
+      or the reserve-star gate (star_selection_psf.psf_reserve_gate) produces nothing there,
+      and the unit only warns. Science-path PSF rejection bypasses
       this table: psfex_interp drops that epoch per object inside the tile run. The MCCD table
       (one mask_query catalogue per CCD; one train and one test catalogue per exposure) warns
       on every runner, and the workflow refuses psf_model=mccd. Values: COMPLETENESS[exp_psf.psfex.psfex_interp_runner.warn]
@@ -365,6 +366,7 @@ universes:
       star_selection_psf.psf_chromaticity: achromatic
       star_selection_psf.psf_rendering: centred
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2
+      star_selection_psf.psf_reserve_gate: none
       shape_measurement.ngmix_seed_mode: position_seed
       shape_measurement.galaxy_model: gauss
       shape_measurement.fit_initialisation: prior_guess_t025_ntry5_2
@@ -392,3 +394,4 @@ universes:
     decisions:
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
+      star_selection_psf.psf_reserve_gate: median_residuals
