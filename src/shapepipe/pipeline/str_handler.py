@@ -739,7 +739,7 @@ class StrInterpreter(object):
         """
         if len(string_op) > 2:
             for operator in string_op:
-                if tmp == "init":
+                if isinstance(tmp, str) and tmp == "init":
                     tmp = self._operate(operator, string_split)
                 else:
                     tmp = op(tmp, self._operate(operator, string_split))

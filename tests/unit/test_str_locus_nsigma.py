@@ -168,6 +168,18 @@ def test_flagged_objects_do_not_place_the_locus(seed):
     assert not keep[cat["IMAFLAGS_ISO"] > 0].any()
     unvetoed = locus_nsigma(size, cat["MAG_AUTO"], cat["SNR_WIN"]) < 4
     assert unvetoed[star].mean() < 0.5
+    # A veto summed over three columns, as with a sky-mask column added.
+    def line(veto):
+        return StrInterpreter(
+            f"locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,{veto})<4",
+            cat,
+            make_compare=True,
+            mask_dict={},
+        ).result
+
+    np.testing.assert_array_equal(
+        line("FLAGS+IMAFLAGS_ISO+FLAGS"), line("FLAGS+IMAFLAGS_ISO")
+    )
 
 
 def test_undefined_without_objects_in_the_centre_range():
