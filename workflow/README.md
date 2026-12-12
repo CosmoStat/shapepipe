@@ -83,16 +83,19 @@ After a rejection, pull and recompute the proposal; the script never runs git.
 
 ## Publishing owned survey pixels
 
-`workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
+`workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues, per-pixel exposure metadata slice, and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
 It refuses a pixel whose order-2 parent is not assigned to the supplied cluster in `claims.yaml`.
-Every galaxy row carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+Every galaxy row unifies `TILE_UNIQUE_ID` to `OBJECT_ID` (int64) and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+Every star row matches within 0.5" on the unit sphere against pre-slice `PRIMARY == True` tile detections for the pixel to carry the same nullable `int64` `OBJECT_ID` across exposures and tile overlaps (Parquet `NULL` when unmatched), while keeping `(EXP_ID, CCD_NB, SOURCE_ORDINAL)` as its per-row key.
+`persist_exp.py` captures FITS header telemetry (`MJD_OBS`, `AIRMASS`, `EXPTIME`, `QRUNID`, `CRUNID`, `RUNID`, `PHOTZP`, `SPOZPMED`, weather telemetry) under `exposure_header` in `exp_persist.json` before scratch cleanup; exposures reclaimed without that key carry null header columns.
+`build_hats_pixel.py` combines `exposure_header` with sky-coordinate validation-star HSM seeing (`FWHM_STAR_MEDIAN`/`P16`/`P84`/`IQR` and `FWHM_PSF_MEDIAN` in arcsec, `T_STAR_MEDIAN`/`T_PSF_MEDIAN` in arcsec², ratio-of-sums `DT_FRAC`, reduced-shear `G1_STAR_MEDIAN`/`G2_STAR_MEDIAN`/`DG1_MEAN`/`DG2_MEAN`, `N_STARS_CLEAN`, `N_CCDS_VALID`) into a write-once per-pixel slice `exposures/by_pixel/Npix=<p>.parquet`.
 All overlap rows remain in the catalogue; downstream consumers select `PRIMARY == True` instead of recomputing tile overlaps from whichever tiles happen to be present.
 Because `PRIMARY` is fixed by the tile grid rather than by processed neighbours, an unprocessed or abandoned tile's half of the overlap strip stays empty rather than being filled by its neighbour.
 Run it with `--help` for the explicit planning lists, product paths, masks, code SHA, and VOSpace root.
 Supply `--galaxy-schema-from` or `--star-schema-from` when all sources for that catalogue are abandoned and an empty pixel needs a schema.
 The root and CADC credentials must already be available; each pixel must have a single owner and publisher.
-The partition list is the only mutable file, and concurrent rebuilds can temporarily omit a newly uploaded pixel until the next rebuild.
-Run `python workflow/scripts/index_vos.py <catalogue-root>` to rebuild it independently.
+`partition_info.csv` is rebuilt on every publish, and concurrent rebuilds can temporarily omit a newly uploaded pixel until the next rebuild.
+Run `python workflow/scripts/index_vos.py <catalogue-root>` to rebuild `partition_info.csv`, and run `python workflow/scripts/index_vos.py --exposures <release-root>` once at release time to concatenate and deduplicate `exposures/by_pixel/Npix=*.parquet` into `<release-root>/exposure_metadata.parquet`.
 The uploader checks CADC's size and MD5 before and after the temporary-node move, re-reading lagging properties with up to 60 seconds of retry waits.
 A persistent mismatch fails rather than treating the file as published.
 A failed publication can leave local outputs or remote temporary nodes and must be inspected before retrying; the build and upload steps refuse existing final paths.
