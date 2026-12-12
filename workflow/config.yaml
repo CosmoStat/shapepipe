@@ -262,6 +262,14 @@ ngmix_chunks: 8
 # weightmask_preserve_survey_mask: true
 # weightmask_flat_dir: /path/to/flats
 
+# Gram-matrix Ridge / focal-plane Empirical-Bayes regularization of per-CCD
+# PSFEx degree-2 basis modes (effective training-star penalties).
+# Unset or 0: disabled (Run 1 exact).
+# psfex_reg_lambda: 120           # quadratic penalty (0 = off)
+# psfex_reg_lambda_lin: 20        # linear penalty (0 = unregularized linear)
+# psfex_reg_prior: fp_global      # zero | focal_plane | fp_global | static
+# psfex_reg_fp_degree: 6          # focal-plane polynomial degree
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore

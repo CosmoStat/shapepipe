@@ -236,6 +236,13 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
+# PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
+PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
+PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
+PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
+PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
+PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
 # or `survey` (delivered survey weight/flag images; default for image_sims).
@@ -263,10 +270,11 @@ if WEIGHTMASK_FLAT_DIR and not Path(WEIGHTMASK_FLAT_DIR).is_dir():
         f"Invalid weightmask_flat_dir={WEIGHTMASK_FLAT_DIR!r}: directory does not exist.")
 
 # The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG,
-# SP_STAMP_PHASE and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the modules' own defaults, and only
-# the owning rules export them. Drop any copy the launching shell carries, bare
-# or as the APPTAINERENV_/SINGULARITYENV_ forms that survive --cleanenv, so a
-# job inherits none: the slurm executor submits with --export=ALL from this
+# SP_STAMP_PHASE, SP_PSFEX_REG_*, and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the
+# modules' own defaults, and only the owning rules export them. Drop any copy
+# the launching shell carries, bare or as the APPTAINERENV_/SINGULARITYENV_
+# forms that survive --cleanenv, so a job inherits none: the slurm executor
+# submits with --export=ALL from this
 # process's environment, and each job re-parses this file before its shell runs.
 for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
     for _name in (
@@ -274,6 +282,11 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BLEND_HANDLING",
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
+        "SP_PSFEX_REG_LAMBDA",
+        "SP_PSFEX_REG_LAMBDA_LIN",
+        "SP_PSFEX_REG_PRIOR",
+        "SP_PSFEX_REG_FP_DEGREE",
+        "SP_PSFEX_REG_STATIC_TEMPLATE",
         "SP_EXP_MASK_SUBDIR",
         "SP_EXP_MASK_RUNNER",
         "SP_WEIGHTMASK_CONFIG",
