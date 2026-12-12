@@ -2327,6 +2327,15 @@ wheels = [
 ]
 
 [[package]]
+name = "metacal"
+version = "0.1.0"
+source = { git = "https://github.com/cailmdaley/metacal?rev=808cb2934fe3e080e920abfa831d1b3dabd81f85#808cb2934fe3e080e920abfa831d1b3dabd81f85" }
+dependencies = [
+    { name = "galsim" },
+    { name = "numpy" },
+]
+
+[[package]]
 name = "mistune"
 version = "3.4.0"
 source = { registry = "https://pypi.org/simple" }
@@ -3984,6 +3993,7 @@ dependencies = [
     { name = "joblib" },
     { name = "matplotlib" },
     { name = "mccd" },
+    { name = "metacal" },
     { name = "modopt" },
     { name = "mpi4py" },
     { name = "ngmix" },
@@ -4073,6 +4083,7 @@ requires-dist = [
     { name = "matplotlib", specifier = ">=3.10" },
     { name = "matplotlib", marker = "extra == 'plot'", specifier = ">=3.10" },
     { name = "mccd", specifier = ">=1.2.4" },
+    { name = "metacal", git = "https://github.com/cailmdaley/metacal?rev=808cb2934fe3e080e920abfa831d1b3dabd81f85" },
     { name = "modopt", specifier = ">=1.6" },
     { name = "mpi4py", specifier = ">=4.1.2" },
     { name = "myst-parser", marker = "extra == 'doc'" },

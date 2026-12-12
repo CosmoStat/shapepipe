@@ -674,8 +674,8 @@ def test_repository_decisions_have_sites_and_all_values_match():
         ),
         (
             "src/shapepipe/modules/ngmix_package/ngmix.py",
-            "\n    boot = ngmix.metacal.",
-            "\n    metacal_pars['step'] = 0.02\n    boot = ngmix.metacal.",
+            "\n        boot = ngmix.metacal.",
+            "\n        metacal_pars['step'] = 0.02\n        boot = ngmix.metacal.",
             "shape_measurement.metacal_scheme",
             "metacal_pars[step]",
         ),
