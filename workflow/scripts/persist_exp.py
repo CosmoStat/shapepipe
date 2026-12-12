@@ -43,6 +43,7 @@ import argparse
 import filecmp
 import hashlib
 import json
+import math
 import sys
 import tarfile
 from pathlib import Path
@@ -51,6 +52,29 @@ from pathlib import Path
 # This script persists only PSF-stage products; test_workflow_run_names.py
 # checks agreement with the configs.
 RUN_NAME = "run_sp_exp_SxSePsf"
+
+# Scratch-store locations for exposure FITS headers (MEF primary HDU and split CCDs).
+RAW_EXPOSURE_DIR = "output/run_sp_exp_Gie/get_images_runner/output"
+SPLIT_DIR = "output/run_sp_exp_Sp/split_exp_runner/output"
+
+# (output column name, FITS header keyword)
+HEADER_FLOAT_KEYS = (
+    ("RA_DEG", "RA_DEG"),
+    ("DEC_DEG", "DEC_DEG"),
+    ("MJD_OBS", "MJD-OBS"),
+    ("EXPTIME", "EXPTIME"),
+    ("AIRMASS", "AIRMASS"),
+    ("SPOZPMED", "SPOZPMED"),
+    ("TEMPERAT", "TEMPERAT"),
+    ("RELHUMID", "RELHUMID"),
+    ("WDSEEMED", "WDSEEMED"),
+)
+
+HEADER_STR_KEYS = (
+    ("QRUNID", "QRUNID"),
+    ("CRUNID", "CRUNID"),
+    ("RUNID", "RUNID"),
+)
 
 # --- product catalogue ----------------------------------------------------
 # Entries are (glob, per-exposure size, retention benefit), ordered by the
@@ -178,6 +202,96 @@ def collect(exp_dir: Path, patterns: list) -> tuple:
         else:
             empty.append(entry)
     return found, empty
+
+
+def _parse_float(value, *, non_negative: bool = False):
+    """Return a finite Python float, or None when missing or sentinel."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        out = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(out):
+        return None
+    if non_negative and out < 0:
+        return None
+    return out
+
+
+def _parse_str(value):
+    """Return a stripped non-empty string, or None."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return text or None
+
+
+def _read_header_metadata(exp_dir: Path | None, exp: str) -> dict:
+    """Extract per-exposure operational telemetry from FITS headers before cleanup.
+
+    Reads the staged MEF primary HDU (and CCD extensions for median ``PHOTZP``)
+    when present, falling back to split CCD headers for any missing keys.
+    Primary-only keywords (such as ``MJD-OBS`` or ``QRUNID``) come from the
+    raw MEF. Returns all fields initialized to ``None`` when no headers exist.
+    """
+    meta = {col: None for col, _ in HEADER_FLOAT_KEYS}
+    meta.update({col: None for col, _ in HEADER_STR_KEYS})
+    meta["PHOTZP"] = None
+    if exp_dir is None:
+        return meta
+
+    mef = exp_dir / RAW_EXPOSURE_DIR / f"image-{exp}.fitsfz"
+    split_dir = exp_dir / SPLIT_DIR
+    if not mef.is_file() and not split_dir.is_dir():
+        return meta
+
+    from astropy.io import fits
+    import numpy as np
+
+    primary_headers = []
+    photzp_vals = []
+
+    if mef.is_file():
+        with fits.open(mef, memmap=False, do_not_scale_image_data=True) as hdul:
+            if len(hdul) > 0:
+                primary_headers.append(hdul[0].header)
+            if len(hdul) > 1:
+                primary_headers.append(hdul[1].header)
+            for hdu in hdul[1:]:
+                zp = _parse_float(hdu.header.get("PHOTZP"))
+                if zp is not None:
+                    photzp_vals.append(zp)
+
+    need_split_photzp = not photzp_vals
+    if split_dir.is_dir() and (not primary_headers or need_split_photzp):
+        for img in sorted(split_dir.glob(f"image-{exp}-*.fits")):
+            hdr = fits.getheader(img, 0)
+            if not primary_headers:
+                primary_headers.append(hdr)
+            if need_split_photzp:
+                zp = _parse_float(hdr.get("PHOTZP"))
+                if zp is not None:
+                    photzp_vals.append(zp)
+            else:
+                break
+
+    for hdr in primary_headers:
+        for col, key in HEADER_FLOAT_KEYS:
+            if meta[col] is None and key in hdr:
+                meta[col] = _parse_float(
+                    hdr.get(key), non_negative=(col == "WDSEEMED")
+                )
+        for col, key in HEADER_STR_KEYS:
+            if meta[col] is None and key in hdr:
+                meta[col] = _parse_str(hdr.get(key))
+
+    if photzp_vals:
+        meta["PHOTZP"] = float(np.median(photzp_vals))
+    elif primary_headers:
+        meta["PHOTZP"] = _parse_float(primary_headers[0].get("PHOTZP"))
+
+    return meta
 
 
 def main() -> None:
@@ -336,11 +450,12 @@ def main() -> None:
         "n_files": len(files),
         "bytes": sum(f["bytes"] for f in files),
         "files": files,
+        "exposure_header": _read_header_metadata(args.exp_dir, args.exp),
     }
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.manifest.with_name(args.manifest.name + ".tmp")
     try:
-        tmp.write_text(json.dumps(body, indent=2, sort_keys=True) + "\n")
+        tmp.write_text(json.dumps(body, indent=2, sort_keys=True, allow_nan=False) + "\n")
         if args.manifest.exists() and filecmp.cmp(tmp, args.manifest, shallow=False):
             tmp.unlink()                  # unchanged: leave the mtime alone
         else:
