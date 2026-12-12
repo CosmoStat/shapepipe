@@ -73,6 +73,7 @@ METACAL_TYPES = ('noshear', '1p', '1m', '2p', '2m')
 # "fusion" uses Erin Sheldon's minimal-power FusionFilter (esheldon/metacal);
 # "fusion_full" runs the fusion machinery with full rotated noise (diagnostic).
 METACAL_NOISES = ("fixnoise", "fusion", "fusion_full")
+# @sc [decision:shape_measurement.metacal_scheme]
 METACAL_NOISE = "fixnoise"
 
 # Metacalibration reconvolution PSF target, selectable with METACAL_PSF.
@@ -84,6 +85,7 @@ METACAL_PSFS = (
     "symmetrize4",
     "symmetrize8",
 )
+# @sc [decision:shape_measurement.metacal_scheme]
 METACAL_PSF = "fitgauss"
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
@@ -2991,9 +2993,17 @@ def _resolve_fusion_target_psf(obs, metacal_psf, rng):
             psfobs=obs.psf.copy(), rng=rng, flux=psf_flux,
         )
 
+    # The profile is centred on the PSF Jacobian origin, where the stamp
+    # carries the PSF (off the stamp centre for a phase-rendered stamp), so
+    # AZGauss's annular k-profile sees the PSF and not a phase ramp.
     wcs = obs.jacobian.get_galsim_wcs()
     pimg = galsim.Image(np.asarray(obs.psf.image, dtype=float), wcs=wcs)
-    psf_int = galsim.InterpolatedImage(pimg, x_interpolant="lanczos15")
+    row, col = obs.psf.jacobian.get_cen()
+    nrow, ncol = obs.psf.image.shape
+    psf_int = galsim.InterpolatedImage(
+        pimg, x_interpolant="lanczos15",
+        offset=galsim.PositionD(col - (ncol - 1) / 2, row - (nrow - 1) / 2),
+    )
     if metacal_psf == "azgauss":
         return metacal.AZGauss()(psf_int, flux=psf_flux)
     if metacal_psf == "symmetrize4":
@@ -3182,7 +3192,7 @@ def do_ngmix_metacal(
 
     if metacal_noise == "fixnoise":
         metacal_pars = {
-            'types': list(METACAL_TYPES),
+            'types': ['noshear', '1p', '1m', '2p', '2m'],
             'step': 0.01,
             'psf': metacal_psf,
             'fixnoise': True,

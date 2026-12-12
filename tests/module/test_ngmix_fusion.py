@@ -105,3 +105,34 @@ def test_fusion_full_matches_fixnoise_snr():
     )
     ratio = res_full["noshear"]["s2n"] / res_fix["noshear"]["s2n"]
     assert 0.9 < ratio < 1.1
+
+
+def test_fusion_azgauss_target_follows_psf_jacobian_origin():
+    """A PSF drawn off the stamp centre gives the azgauss target of a centred one."""
+    dim, scale = 51, 0.187
+    wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale)
+    psf = galsim.Moffat(beta=2.5, fwhm=0.7).shear(g1=0.03, g2=-0.02)
+    shift = (0.4, -0.3)  # [row, col] pixels
+
+    def target(row, col):
+        image = psf.drawImage(
+            nx=dim, ny=dim, wcs=wcs, offset=galsim.PositionD(col, row),
+        ).array
+        jac = ngmix.Jacobian(
+            row=(dim - 1) / 2 + row, col=(dim - 1) / 2 + col, wcs=wcs,
+        )
+        psf_obs = ngmix.Observation(image, jacobian=jac)
+        obs = ngmix.Observation(
+            np.zeros((dim, dim)), jacobian=jac, psf=psf_obs,
+        )
+        return sp_ngmix._resolve_fusion_target_psf(
+            obs, "azgauss", np.random.RandomState(3),
+        )
+
+    centred, shifted = target(0.0, 0.0), target(*shift)
+    kwargs = dict(nx=dim, ny=dim, scale=scale, method="no_pixel")
+    np.testing.assert_allclose(
+        shifted.drawImage(**kwargs).array,
+        centred.drawImage(**kwargs).array,
+        atol=1e-4 * centred.drawImage(**kwargs).array.max(),
+    )
