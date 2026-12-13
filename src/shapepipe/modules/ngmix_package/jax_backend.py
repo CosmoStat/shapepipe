@@ -18,9 +18,10 @@ What differs from the stock fit, by construction:
   ellipticity is written as 0 and its errors as 0.
 * Each galaxy fit starts from a deterministic guess (PSF-template flux,
   ``T = 0.25``, round, centred), the sheared types from the converged
-  ``noshear`` fit; the stock fit starts from a random draw of the prior.
-  Both stop at ngmix's Levenberg-Marquardt tolerances. Objects whose fit
-  fails are refit once from a larger size guess.
+  ``noshear`` fit, and runs Levenberg-Marquardt to a tight tolerance
+  (``LM_PARS``); the stock fit starts from a random draw of the prior and
+  stops at ngmix's looser tolerance. Objects whose fit fails are refit once
+  from a larger size guess.
 
 Objects are grouped by epoch count into buckets (padding epochs carry zero
 weight) and by a fixed batch size, so each process compiles a handful of
@@ -51,9 +52,13 @@ EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
 FIT_FAILED = 32
 # The stock PSF observations' flat weight (ngmix.py PSF_NOISE).
 PSF_NOISE = 1e-5
-# Levenberg-Marquardt stopping rule of the stock fits (ngmix DEFAULT_LM_PARS
-# ftol and xtol), with an iteration cap the stock fits' convergence fits in.
-LM_PARS = {"ftol": 1.0e-5, "xtol": 1.0e-5, "max_iter": 100}
+# Levenberg-Marquardt stopping rule. The fits run to a tight tolerance, so
+# that a sheared fit warm-started from the noshear solution does not stop
+# near it (a loose stop there biases the response low by ~1%); a fit still
+# moving at the iteration cap is accepted if its last step met the stock
+# fits' tolerance (ngmix DEFAULT_LM_PARS ftol and xtol).
+LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
+           "accept_tol": 1.0e-5}
 
 
 def obs_arrays(gal_obs_list):
