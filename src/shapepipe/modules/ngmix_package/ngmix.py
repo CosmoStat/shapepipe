@@ -848,10 +848,31 @@ class Postage_stamp():
             ),
         }
 
+class ExposureWCSLog(dict):
+    """The exposure WCS log (SqliteDict), each exposure decoded once.
+
+    An entry holds every CCD's pickled astropy WCS, so decoding one costs
+    ~40 WCS constructions; objects share exposures, so each is decoded on
+    first use and kept for the run.
+    """
+
+    def __init__(self, path):
+        super().__init__()
+        self._db = SqliteDict(path)
+
+    def __missing__(self, exp_name):
+        self[exp_name] = self._db[exp_name]
+        return self[exp_name]
+
+    def close(self):
+        self._db.close()
+
+
 class Vignet():
     """Vignet.
 
-    Class to hold catalog of postage stamps
+    Class to hold catalog of postage stamps; the WCS header log is an
+    :class:`ExposureWCSLog`.
 
     Parameters
     ----------
@@ -873,7 +894,7 @@ class Vignet():
         f_wcs_path,
         bkg_rms_vignet_path=None,
     ):
-        self.f_wcs_file = SqliteDict(f_wcs_path)
+        self.f_wcs_file = ExposureWCSLog(f_wcs_path)
         self.gal_vign_cat = SqliteDict(gal_vignet_path)
         self.bkg_vign_cat = SqliteDict(bkg_vignet_path) if bkg_vignet_path is not None else None
         self.psf_vign_cat = SqliteDict(psf_vignet_path)
@@ -1810,7 +1831,6 @@ def prepare_postage_stamps(
         if weight_source == "bkg_rms" and vignet.bkg_rms_vign_cat is not None
         else None
     )
-    wcs_cache = {}
     #identify exposure and ccd number from psf catalog
     psf_expccd_names = list(psf_obj.keys())
     for expccd_name in psf_expccd_names:
@@ -1865,11 +1885,7 @@ def prepare_postage_stamps(
         stamp.record_defects(defect, interpolated)
         stamp.record_footprint_defects(flag_vign, interpolated, tile_seg, obj_id)
 
-        # One unpickle per exposure (all CCDs), reused across this object's
-        # epochs; the cache is per-call, so bounded by the object's exposures
-        if exp_name not in wcs_cache:
-            wcs_cache[exp_name] = vignet.f_wcs_file[exp_name]
-        ccd_wcs = wcs_cache[exp_name][int(ccd_n)]
+        ccd_wcs = vignet.f_wcs_file[exp_name][int(ccd_n)]
 
         epoch_wcs = ccd_wcs['WCS']
         jacob = get_galsim_jacobian(
