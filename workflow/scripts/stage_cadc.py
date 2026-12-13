@@ -10,7 +10,8 @@ time in `sp submit`'s order, so the first shards can run while the rest
 stage. `--masks` also fetches
 the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
 
-Transfers are parallel HTTPS streams (`--streams`, default 8) authenticated
+Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
+each file of 64 MB or more over `--ranges` byte ranges, default 4) authenticated
 with the CADC proxy certificate (`~/.ssl/cadcproxy.pem`, `--cert`). Each file
 lands under a temporary name and is renamed into place, so an interrupted run
 resumes from whatever exists. Shared by many campaigns: inputs are keyed by
@@ -84,31 +85,84 @@ def staged(tiles, inputs):
     return all(p.is_file() for e in exps for p in exp_paths(e, inputs))
 
 
-def fetch(url, dest, cert, attempts=5):
+def _curl(url, out, cert, byte_range=None):
+    cmd = ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "15000",
+           "--speed-time", "90", "-E", str(cert), "-o", str(out)]
+    if byte_range:
+        cmd += ["-r", f"{byte_range[0]}-{byte_range[1]}"]
+    return subprocess.run(cmd + [url], stdout=subprocess.DEVNULL,
+                          stderr=subprocess.PIPE, text=True)
+
+
+def _size(url, cert):
+    """Content length of a vault file (following its redirect), or None."""
+    res = subprocess.run(["curl", "-fsSIL", "--connect-timeout", "30", "-E", str(cert), url],
+                         capture_output=True, text=True)
+    sizes = re.findall(r"(?im)^content-length:\s*(\d+)", res.stdout)
+    return int(sizes[-1]) if res.returncode == 0 and sizes else None
+
+
+def _fetch_ranged(url, part, cert, size, ranges):
+    """Fetch one file as `ranges` concurrent byte ranges, concatenated into part.
+
+    CADC's per-connection rate varies by more than ten times between
+    connections, so several connections per file finish far sooner than one.
+    """
+    chunk = -(-size // ranges)
+    spans = [(i * chunk, min(size, (i + 1) * chunk) - 1) for i in range(ranges)
+             if i * chunk < size]
+    pieces = [part.with_name(f"{part.name}.r{i}") for i in range(len(spans))]
+
+    def one(i):
+        res = _curl(url, pieces[i], cert, spans[i])
+        want = spans[i][1] - spans[i][0] + 1
+        ok = res.returncode == 0 and pieces[i].is_file() and pieces[i].stat().st_size == want
+        return ok, res.stderr
+    with concurrent.futures.ThreadPoolExecutor(len(spans)) as ex:
+        results = list(ex.map(one, range(len(spans))))
+    try:
+        if all(ok for ok, _ in results):
+            with open(part, "wb") as out:
+                for p in pieces:
+                    with open(p, "rb") as f:
+                        while buf := f.read(1 << 24):
+                            out.write(buf)
+            return part.stat().st_size == size, ""
+        return False, next(err for ok, err in results if not ok)
+    finally:
+        for p in pieces:
+            p.unlink(missing_ok=True)
+
+
+def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
     """Fetch one vault file to dest atomically; a non-empty dest is kept.
 
-    Returns the bytes fetched (0 when dest was already there).
+    Files of at least `min_ranged` bytes come over `ranges` concurrent byte
+    ranges when `ranges` > 1. Returns the bytes fetched (0 when dest was
+    already there).
     """
     if dest.is_file() and dest.stat().st_size > 0:
         return 0
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".part.{dest.name}.{os.getpid()}.{threading.get_ident()}")
     for attempt in range(1, attempts + 1):
-        res = subprocess.run(
-            ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "15000",
-             "--speed-time", "90", "-E", str(cert), "-o", str(part), url],
-            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
-        if res.returncode == 0 and part.is_file() and part.stat().st_size > 0:
+        size = _size(url, cert) if ranges > 1 else None
+        if size and size >= min_ranged:
+            ok, err = _fetch_ranged(url, part, cert, size, ranges)
+        else:
+            res = _curl(url, part, cert)
+            ok, err = res.returncode == 0 and part.is_file() and part.stat().st_size > 0, res.stderr
+        if ok:
             os.replace(part, dest)
             return dest.stat().st_size
         part.unlink(missing_ok=True)
-        err = (res.stderr or "").strip().splitlines()[-1:] or ["?"]
+        err = (err or "").strip().splitlines()[-1:] or ["?"]
         print(f"[retry {attempt}] {dest.name}: {err[0]}", flush=True)
         time.sleep(3 * attempt)
     raise RuntimeError(f"failed to fetch {url}")
 
 
-def stage(tiles, inputs, cert, streams, masks=False, group=6):
+def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
     """Fetch the tiles in shard order, each group's exposures before the next group.
 
     Tiles are taken in `sp submit`'s shard order (Dec index, then RA index)
@@ -130,7 +184,7 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6):
         def enqueue(url, dest):
             if dest not in submitted:
                 submitted.add(dest)
-                futs[ex.submit(fetch, url, dest, cert)] = dest
+                futs[ex.submit(fetch, url, dest, cert, ranges=ranges)] = dest
 
         def enqueue_group(k):
             for t in groups[k]:
@@ -170,7 +224,10 @@ def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("config_yaml", help="workflow/config.yaml")
     p.add_argument("run_config", help="the run config (-c)")
-    p.add_argument("--streams", type=int, default=8)
+    p.add_argument("--streams", type=int, default=8,
+                   help="files fetched at once")
+    p.add_argument("--ranges", type=int, default=4,
+                   help="concurrent byte ranges per file of 64 MB or more")
     p.add_argument("--cert", default=str(Path.home() / ".ssl" / "cadcproxy.pem"))
     p.add_argument("--masks", action="store_true",
                    help="also fetch the DR6 masks into inputs.masks")
@@ -189,7 +246,7 @@ def main():
     group = int(run_config.merge(
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
         cfg.get("shards") or {}).get("tiles") or 6)
-    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group)
+    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group, a.ranges)
 
 
 if __name__ == "__main__":

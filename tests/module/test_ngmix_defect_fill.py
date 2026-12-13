@@ -998,7 +998,7 @@ def test_do_ngmix_metacal_threads_each_epochs_neighbour_mask(monkeypatch):
     monkeypatch.setattr(ngmix_module, "ObsList", list)
     with pytest.raises(_Stop):
         ngmix_module.do_ngmix_metacal(
-            stamp, None, 1.0, np.random.RandomState(0),
+            stamp, None, np.random.RandomState(0),
         )
     assert len(seen) == len(stamp.gals)
     for got, want in zip(seen, stamp.neighbours):

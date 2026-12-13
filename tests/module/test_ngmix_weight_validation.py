@@ -130,7 +130,7 @@ def fit_direct(gal, psf_im, bkg_rms, seed):
         centroid_source="hsm",
     )
     prior = get_prior(PIX_SCALE, rng)
-    runner, psf_runner = make_runners(prior, GAL_FLUX, rng)
+    runner, psf_runner = make_runners(prior, rng)
     boot = ngmix.bootstrap.Bootstrapper(
         runner=runner, psf_runner=psf_runner, ignore_failed_psf=True
     )
@@ -151,7 +151,7 @@ def fit_metacal(gal, psf_im, bkg_rms, seed):
     if bkg_rms is not None:
         stamp.bkg_rms = [bkg_rms]
     res, _, _ = do_ngmix_metacal(
-        stamp, get_prior(PIX_SCALE, rng), GAL_FLUX, rng, centroid_source="hsm",
+        stamp, get_prior(PIX_SCALE, rng), rng, centroid_source="hsm",
     )
     return res["noshear"]
 
@@ -370,7 +370,7 @@ def _psf_orig_via_metacal(psf_noise, psf_shear=PSF_SHEAR, seed=7):
             gals, psfs, weights, flags, jacobs,
         )
         resdict, _psf_reconv, psf_orig = do_ngmix_metacal(
-            stamp, prior, 1.0, rng, centroid_source="hsm",
+            stamp, prior, rng, centroid_source="hsm",
         )
         return g_truth, psf_orig, resdict
     finally:
@@ -511,7 +511,7 @@ def test_exposure_weight_direct_chi2_and_metacal_ramp_gain():
             weight_source="exposure_weight",
         )
         prior = get_prior(PIX_SCALE, rng)
-        runner, psf_runner = make_runners(prior, GAL_FLUX, rng)
+        runner, psf_runner = make_runners(prior, rng)
         boot = ngmix.bootstrap.Bootstrapper(
             runner=runner, psf_runner=psf_runner, ignore_failed_psf=True
         )
@@ -528,7 +528,7 @@ def test_exposure_weight_direct_chi2_and_metacal_ramp_gain():
         stamp.flags = [np.zeros_like(gal)]
         stamp.jacobs = [WCS.jacobian()]
         res, _, _ = do_ngmix_metacal(
-            stamp, get_prior(PIX_SCALE, rng), GAL_FLUX, rng,
+            stamp, get_prior(PIX_SCALE, rng), rng,
             centroid_source="hsm", weight_source="exposure_weight",
         )
         return res["noshear"]

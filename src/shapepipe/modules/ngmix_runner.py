@@ -16,6 +16,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_WEIGHTING,
     METACAL_NOISE,
     METACAL_PSF,
+    NGMIX_BACKEND,
     WEIGHT_SOURCE,
     WEIGHT_SOURCES,
     Ngmix,
@@ -53,7 +54,7 @@ def ngmix_runner(
 ):
     """Define The Ngmix Runner.
 
-    @sc [decision:shape_measurement.blend_handling,decision:shape_measurement.centroid_source,decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
+    @sc [decision:shape_measurement.blend_handling,decision:shape_measurement.centroid_source,decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.metacal_engine,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
 
     @sc [label:operations] empty-tile-product
     A tile whose PSF or galaxy vignette store is entirely empty never
@@ -244,6 +245,18 @@ def ngmix_runner(
         )
     w_log.info(f"METACAL_NOISE = {metacal_noise}")
 
+    # NGMIX_BACKEND (optional, environment-expanded): the engine computing
+    # metacal and the fits, one of NGMIX_BACKENDS (stock, numba, jax). Absent
+    # or empty takes NGMIX_BACKEND; the workflow sets it from the run
+    # config's `ngmix_backend`.
+    backend = NGMIX_BACKEND
+    if config.has_option(module_config_sec, "NGMIX_BACKEND"):
+        backend = (
+            config.getexpanded(module_config_sec, "NGMIX_BACKEND").strip()
+            or NGMIX_BACKEND
+        )
+    w_log.info(f"NGMIX_BACKEND = {backend}")
+
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -264,6 +277,7 @@ def ngmix_runner(
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
         weight_source=weight_source,
+        backend=backend,
     )
 
     # Process ngmix shape measurement and metacalibration

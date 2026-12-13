@@ -33,8 +33,23 @@ a run config's own top-level `shards:` overrides key by key:
     accounts         used round-robin, one job each
     sbatch           extra sbatch flags
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
-    keep_work        also publish the work tree and tile store to
-                     shard_NNN/work_keep/, to rerun one stage by hand
+    keep_work        also publish shard_NNN/work_keep.tar, everything
+                     tile_ngmix and its successors read, to rerun them by hand;
+                     a split shard keeps it after its finish job
+    ngmix_job        split each shard in two jobs: the shard's own runs
+                     everything before tile_ngmix and keeps its work, and a
+                     second job runs tile_ngmix onward from it on a GPU,
+                     shaped by the machine's `gpu:` entry (one GPU, its
+                     cores and memory shared by per_job shards) with this
+                     block's keys over it
+
+With `ngmix_backend: jax` and no ngmix_job, the whole campaign of each shard
+runs in one job shaped by the machine's `gpu:` entry, under the run's
+`shards:` (e.g. a whole patch on a whole GPU node).
+
+`submit` sends each shard where it stands: a split shard with a kept work
+tree from a successful first job goes to an ngmix job, any other incomplete
+shard to a first (or only) job.
 
 `status` reads each shard's published STATUS.json and the queue, and the
 cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,
@@ -56,6 +71,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
+import container  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
@@ -82,13 +98,26 @@ class Campaign:
         self.raw = yaml.safe_load(self.run_cfg.read_text()) or {}
         self.cfg = run_config.load(REPO / "workflow" / "config.yaml", str(self.run_cfg))
         self.machine = self.cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
-        self.spec = run_config.merge(
-            (self.cfg.get("machines", {}).get(self.machine) or {}).get("shards") or {},
-            self.cfg.get("shards") or {})
+        machine = self.cfg.get("machines", {}).get(self.machine) or {}
+        self.gpu = machine.get("gpu") or {}
+        run = self.cfg.get("shards") or {}
+        self.spec = run_config.merge(machine.get("shards") or {}, run)
+        if self.cfg.get("ngmix_backend") == "jax" and not self.spec.get("ngmix_job"):
+            self.spec = run_config.merge(machine.get("shards") or {}, self.gpu_spec(run))
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
         self.shards = split(stage_cadc.tile_ids(self.cfg["tile_list"]),
                             int(self.spec["tiles"]))
+
+    def gpu_spec(self, over):
+        """A GPU job's shape: the machine's ``gpu`` entry (one GPU, its cores
+        and memory shared by the job's ``per_job`` shards), under ``over``."""
+        k = int(over.get("per_job") or 1)
+        g = dict(self.gpu)
+        for key in ("cpus", "mem_gb"):
+            if g.get(key):
+                g[key] = int(g[key]) // k
+        return run_config.merge(g, over)
 
     def job_name(self, group):
         return f"sp-{self.run}-" + "+".join(s[len("shard_"):] for s in group)
@@ -118,15 +147,27 @@ class Campaign:
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
 
-    def job_script(self, group):
+    def kept(self, shard):
+        """Whether the shard's first job of a split succeeded and kept its work
+        (only a successful first job writes the tar, and only a complete
+        second job removes it)."""
+        return (self.root / shard / "work_keep.tar").exists()
+
+    def job_script(self, group, split=""):
         """The batch script for one job: its shards side by side, TERM forwarded."""
         k = len(group)
         lines = ["#!/bin/bash",
                  f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
                  f"export SP_PROFILE={shlex.quote(os.environ.get('SP_PROFILE', 'nibi'))}"
-                 f" SP_ALLOC_SHARE={k}"]
+                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}"]
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
+        # One set of ngmix GPU servers for all of the job's campaigns (a lone
+        # campaign's `sp run --in-allocation` starts its own).
+        server = self.cfg.get("ngmix_backend") == "jax" and split != "prep" and k > 1
+        if server:
+            lines += [f'eval "$({SP} serve -c {self.root / group[0] / "run.yaml"} {self.root / "logs"})"',
+                      "trap 'kill -TERM $gpu_servers 2>/dev/null; wait' EXIT"]
         if k == 1:
             lines.append(f"exec {SP} run --in-allocation -c {self.root / group[0] / 'run.yaml'}")
         else:
@@ -142,36 +183,49 @@ class Campaign:
 
 
 def cmd_submit(c, a):
-    spec, log = c.spec, c.submitted()
+    log = c.submitted()
     want = [s for s in c.shards
             if not a.shards or int(s[len("shard_"):]) in {int(x) for x in a.shards.split(",")}]
     queued = c.queued()
     symlink = c.cfg.get("retrieve") == "symlink"
-    todo = []
+    ngmix_job = c.spec.get("ngmix_job")
+    todo = {"": [], "prep": [], "finish": []}
     for s in want:
         if (c.root / s / "COMPLETE.json").exists():
             continue
         if s in queued:
             print(f"[queued] {s} ({queued[s][0]} {queued[s][1]})")
             continue
+        if ngmix_job and c.kept(s):
+            todo["finish"].append(s)
+            continue
         if symlink and not stage_cadc.staged(c.shards[s], c.cfg["inputs"]):
             print(f"[not staged] {s}")
             continue
-        todo.append(s)
+        todo["prep" if ngmix_job else ""].append(s)
 
-    k = int(spec.get("per_job") or 1)
-    accounts = spec["accounts"]
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
+    for split, shards in todo.items():
+        if not shards:
+            continue
+        spec = run_config.merge(c.spec, c.gpu_spec(ngmix_job)) if split == "finish" else c.spec
+        submit(c, a, log, shards, spec, split)
+
+
+def submit(c, a, log, todo, spec, split):
+    k = int(spec.get("per_job") or 1)
+    accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
+        n = len(group)
         name = c.job_name(group)
-        account = accounts[len(log) % len(accounts)]
+        account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
-               "-t", str(spec["walltime"]), "-n", "1", "-c", str(int(spec["cpus"]) * k),
+               "-t", str(spec["walltime"]), "-n", "1", "-c", str(int(spec["cpus"]) * n),
                "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
         if spec.get("mem_gb"):
-            cmd.append(f"--mem={int(spec['mem_gb']) * k}G")
+            cmd.append(f"--mem={int(spec['mem_gb']) * n}G")
         cmd += shlex.split(spec.get("sbatch") or "")
         script = c.root / "jobs" / f"{name}.sh"
         if a.dry_run:
@@ -179,12 +233,12 @@ def cmd_submit(c, a):
             continue
         for s in group:
             c.write_shard(s)
-        script.write_text(c.job_script(group))
+        script.write_text(c.job_script(group, split))
         jobid = subprocess.check_output(cmd + [str(script)], text=True).strip().split(";")[0]
         log.append({"jobid": jobid, "shards": group, "account": account,
-                    "submitted_at": now()})
+                    "split": split or None, "submitted_at": now()})
         write_json(c.root / "SUBMITTED.json", log)
-        print(f"[submit] {'+'.join(group)} -> {jobid} ({account})")
+        print(f"[submit{' ' + split if split else ''}] {'+'.join(group)} -> {jobid} ({account})")
 
 
 def cputime(s):
@@ -235,7 +289,9 @@ def cmd_status(c, a):
         if (d / "COMPLETE.json").exists():
             state = "complete"
         elif job_state in ("PENDING", "RUNNING", "REQUEUED"):
-            state = job_state.lower()
+            state = job_state.lower() + (f" ({j['split']})" if j.get("split") else "")
+        elif c.kept(s) and c.spec.get("ngmix_job"):
+            state = "kept (ngmix job next)"
         elif j:
             state = (f"failed ({job_state}, exit {st.get('exit_code', '?')}, "
                      f"{st.get('n_final_tiles', 0)}/{len(tiles)} tiles)")

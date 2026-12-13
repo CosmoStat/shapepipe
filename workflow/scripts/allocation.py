@@ -20,9 +20,11 @@ run config's `outputs.products_dir`:
       COMPLETE.json       STATUS.json again, written last and only when every
                           tile has a final catalogue
       MANIFEST.sha256     every published file
-      work_keep/          the work tree and tile store, links kept as links,
-                          only when the machine or run config sets
-                          `shards.keep_work` (to rerun one stage by hand)
+      work_keep.tar       the node-local root minus the image, the Snakemake
+                          state and the exposures' split images: everything
+                          tile_ngmix and its successors read. Written when
+                          `shards.keep_work` is set, and by the prep half of
+                          a split shard (below)
 
 Why node-local: Lustre stores whole-second mtimes, which trip Snakemake's
 clock-skew check when products land on it (CosmoStat/shapepipe#971); many
@@ -40,6 +42,20 @@ cgroup memory limit above this process. SP_ALLOC_SHARE=k gives this run 1/k
 of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
 memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk.
+
+With ``ngmix_backend: jax`` the campaign's ngmix runs on the allocation's
+GPUs: one server per GPU starts before Snakemake and stops before publishing,
+and the tile_ngmix jobs feed it (gpu_servers.py). A job of several campaigns
+starts the servers once and names them in SP_NGMIX_SERVER, and its campaigns
+use those.
+
+A split shard (`shards.ngmix_job`, see shards.py) runs in two jobs, named by
+SP_SPLIT. `prep` runs everything but tile_ngmix and its successors
+(`--omit-from tile_ngmix`) and publishes work_keep.tar. `finish` unpacks that
+tar into its own node-local root and runs the rest: Snakemake finds every
+upstream output present, with its mtime kept by tar, and its metadata left
+behind, so it reruns nothing upstream though the root's path has changed.
+The finished shard publishes as an unsplit one would, and drops the tar.
 """
 
 import hashlib
@@ -62,6 +78,7 @@ REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
 import container  # noqa: E402
+import gpu_servers  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
@@ -79,6 +96,9 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
+# Left out of work_keep.tar: rebuilt by every job, or read by nothing from
+# tile_ngmix on (the split exposure images are ~9 GB per exposure).
+KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state", "./work/exp/*/*/output")
 
 
 def allocation_mem_mb():
@@ -248,11 +268,21 @@ def main():
     mem_mb = int(allocation_mem_mb() / share * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024
 
+    split = os.environ.get("SP_SPLIT", "")
     local = Path(os.environ["SLURM_TMPDIR"]) / f"sp-{cfg['run']}"
     shutil.rmtree(local, ignore_errors=True)
+    local.mkdir(parents=True)
+    if split == "finish":
+        subprocess.run(["tar", "-xf", str(dest / "work_keep.tar"), "-C", str(local)],
+                       check=True)
+        # Tile stores are named sp-<hash of the run dir>-<tile> (tile.smk's
+        # LOCAL_TAG), and the run dir is now under this job's root.
+        tag = hashlib.sha1(str(local / "work").encode()).hexdigest()[:8]
+        for d in (local / "tile-store").glob("sp-*-*"):
+            d.rename(d.with_name(f"sp-{tag}-{d.name.split('-', 2)[2]}"))
     for d in ("tmp", "cache", "state"):
-        (local / d).mkdir(parents=True)
-    for name in (*PUBLISHED, "work_keep"):
+        (local / d).mkdir()
+    for name in PUBLISHED if split == "finish" else (*PUBLISHED, "work_keep.tar"):
         p = dest / name
         shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
     dest.mkdir(parents=True, exist_ok=True)
@@ -282,7 +312,14 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
 
-    status = {"run": cfg["run"], "exit_code": None, "partial": False,
+    if split == "prep":
+        extra = ["--omit-from", "tile_ngmix", *extra]
+    servers = []
+    if (cfg.get("ngmix_backend") == "jax" and split != "prep"
+            and not os.environ.get("SP_NGMIX_SERVER") and gpu_servers.gpus()):
+        servers, socks = gpu_servers.start(cfg, dest / "logs")
+        env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
+    status = {"run": cfg["run"], "split": split or None, "exit_code": None, "partial": False,
               "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
               "node": socket.gethostname().split(".")[0],
               "job": os.environ["SLURM_JOB_ID"], "machine": machine,
@@ -317,15 +354,18 @@ def main():
     if status["partial"]:
         rc = 143
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    gpu_servers.stop(servers)
 
     snapshot = local / "state" / "code" / "snapshot.json"
     code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
     status.update(exit_code=rc, seconds=round(time.time() - start),
                   head=code.get("head"), dirty=code.get("dirty"))
     complete = publish(local, dest, status)
-    if shards.get("keep_work"):
-        subprocess.run(["rsync", "-rlt", "--no-p", "--no-g", str(local / "work"),
-                        str(local / "tile-store"), str(dest / "work_keep") + "/"])
+    if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
+        subprocess.run(["tar", "--format=posix", "-cf", str(dest / "work_keep.tar"), "-C", str(local),
+                        *(f"--exclude={x}" for x in KEEP_EXCLUDE), "."], check=True)
+    if split == "finish" and complete and not shards.get("keep_work"):
+        (dest / "work_keep.tar").unlink()
     shutil.rmtree(local, ignore_errors=True)
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
           f"{status['n_final_tiles']}/{len(tiles)} final catalogues; "

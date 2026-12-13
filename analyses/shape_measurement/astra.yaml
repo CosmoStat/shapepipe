@@ -19,6 +19,7 @@ outputs:
     - fit_initialisation
     - fit_priors
     - metacal_scheme
+    - metacal_engine
     - centroid_source
     - epoch_flux_rescaling
     - psf_epoch_averaging
@@ -64,13 +65,18 @@ decisions:
     label: Fit guesses and retries
     rationale: >-
       [HARDCODED] the galaxy guesser (TPSFFluxAndPriorGuesser) starts from T = 0.25 and a
-      PSF-flux fit; the PSF guesser (TFluxGuesser) from T = 0.25 and the catalogue flux. The
-      galaxy runner tries 5 times, the PSF runner twice. With a non-convex likelihood, guess
+      PSF-flux fit; the PSF guesser from T = 0.25 and the flux of the PSF stamp it fits (the
+      original PSF and each metacal reconvolution kernel). Run 1 started the PSF fits from the
+      galaxy's catalogue FLUX_AUTO, orders of magnitude off for unit-flux PSF stamps, which slowed
+      the PSF fits and could leave them unconverged. The galaxy runner tries 5 times, the PSF
+      runner twice. With a non-convex likelihood, guess
       and retries decide which objects converge. A failed fit is flagged; an exception during
       an object's fit drops it with no ngmix row, leaving it to the catalogue sentinels (catalogue_assembly.failure_sentinels).
     options:
       prior_guess_t025_ntry5_2:
         label: T guess 0.25; PSF-flux (galaxy) / catalogue flux (PSF); ntry 5 / 2
+      psf_stamp_flux_t025_ntry5_2:
+        label: T guess 0.25; PSF-flux (galaxy) / PSF-stamp flux (PSF); ntry 5 / 2
       hsm_initialisation:
         label: Guesses from HSM adaptive moments (Guinot+22)
         description: Not implemented.
@@ -128,6 +134,38 @@ decisions:
       with_psf_response:
         label: Add sheared-PSF types for R_psf
         description: Not implemented.
+  metacal_engine:
+    label: Engine computing metacal and the Gaussian fits
+    rationale: >-
+      NGMIX_RUNNER.NGMIX_BACKEND chooses the code that computes metacalibration and the ngmix
+      gauss fits. "stock" runs ngmix and esheldon/metacal through GalSim objects and is the
+      reference. "numba" (numba_metacal.py) computes the same operator on a half-plane k grid
+      with GalSim's Quintic k-interpolation, uses the analytic fitgauss reconvolution Gaussian,
+      and fits with a compiled analytic-Jacobian Levenberg-Marquardt under ngmix's prior and
+      covariance conventions; fitgauss only. On synthetic multi-epoch stamps it matches stock
+      ngmix converged to LM tolerance 1e-10 to |dg| ~ 5e-6 (median), about 9x faster per object.
+      "jax" (jax_backend.py) fits batches of objects on a GPU from the same observations, about
+      32 real tiles per H100-hour.
+      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default.
+      Values: ngmix.py::NGMIX_BACKEND = "stock".
+    options:
+      stock:
+        label: ngmix + esheldon/metacal (GalSim)
+      numba:
+        label: Compiled Numba engine (numba_metacal)
+        description: >-
+          Opt-in, fitgauss only. Real-tile parity against stock is measured on the campaign's
+          parity shard before it is selected in any stack.
+      jax:
+        label: Batched JAX engine on a GPU (jax_backend)
+        description: >-
+          Opt-in, fitgauss. Builds the same observations as stock, then runs metacal and the fits
+          for batches of objects as JAX programs on a GPU, in-process or through one server per
+          GPU. Its sheared fits start from the converged noshear fit and its PSF fits from the
+          PSF stamp's flux, so it lacks stock's random-restart response outliers; per-object
+          response scatter on real tiles drops from 0.74 to 0.42, so it needs its own image-sim
+          shear calibration. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
+          (16-84%), stock's own LM-tolerance noise.
   centroid_source:
     label: Jacobian origin at the coadd centroid
     rationale: >-

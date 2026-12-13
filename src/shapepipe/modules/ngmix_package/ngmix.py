@@ -6,9 +6,11 @@ This module contains a class for ngmix shape measurement.
 
 """
 
+import functools
 import os
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import ngmix
@@ -117,6 +119,14 @@ METACAL_PSFS = (
 )
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_PSF = "fitgauss"
+
+# Engine computing metacal and the Gaussian fits, selectable with
+# NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
+# "numba" runs the compiled engine in numba_metacal (fitgauss only), one
+# object at a time; "jax" runs batches of objects on a GPU (jax_backend).
+NGMIX_BACKENDS = ("stock", "numba", "jax")
+# @sc [decision:shape_measurement.metacal_engine]
+NGMIX_BACKEND = "stock"
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
@@ -679,7 +689,6 @@ class Tile_cat():
         self.rows = chunk_rows(len(self.obj_id), self.row_min, self.row_max)
 
         # Optional columns — may be absent in external (non-SExtractor) catalogs
-        self.flux = np.copy(data['FLUX_AUTO']) if 'FLUX_AUTO' in cols else None
         # Tile-grid labels supply the catalogue-level neighbour flag.
         # Per-epoch registered labels are read from the image vignette store.
         self.seg = (
@@ -975,6 +984,9 @@ class Ngmix(object):
         Where ngmix reads per-pixel inverse-variance weights from, one of
         ``WEIGHT_SOURCES`` (see :func:`prepare_ngmix_weights`); the default is
         ``WEIGHT_SOURCE``.
+    backend : str, optional
+        Metacal and fitting engine, one of ``NGMIX_BACKENDS`` (see
+        :func:`do_ngmix_metacal`); the default is ``NGMIX_BACKEND``.
 
     Notes
     -----
@@ -992,6 +1004,7 @@ class Ngmix(object):
     """
 
     _weight_source = WEIGHT_SOURCE
+    _backend = NGMIX_BACKEND
 
     def __init__(
         self,
@@ -1013,6 +1026,7 @@ class Ngmix(object):
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
         weight_source=WEIGHT_SOURCE,
+        backend=NGMIX_BACKEND,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -1062,6 +1076,17 @@ class Ngmix(object):
                 + f" {METACAL_PSFS}"
             )
 
+        if backend not in NGMIX_BACKENDS:
+            raise ValueError(
+                f"Unknown NGMIX_BACKEND '{backend}'; expected one of"
+                + f" {NGMIX_BACKENDS}"
+            )
+        if backend == "numba" and metacal_psf != "fitgauss":
+            raise ValueError(
+                "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
+                + f" only, not '{metacal_psf}'"
+            )
+
         self._tile_cat_path = input_file_list[0]
         if bkg_sub:
             bkg_path, psf_path, weight_path, flag_path = (
@@ -1107,6 +1132,7 @@ class Ngmix(object):
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
         self._weight_source = weight_source
+        self._backend = backend
 
         self._w_log = w_log
 
@@ -1544,6 +1570,108 @@ class Ngmix(object):
         n_emptied = 0
         saved_batch_cumul = 0
 
+        def fit_and_record(jobs):
+            """Fit queued objects with the backend and record their results."""
+            nonlocal n_ngmix_fail, n_fitted, n_flagged, count_batch
+            nonlocal saved_batch_cumul, final_res
+            results = backend.fit(jobs)
+            fitted = []
+            for job, result in zip(jobs, results):
+                obj_id, i_tile, stamp = job.obj_id, job.i_tile, job.stamp
+                # Epochs build_observations dropped (failed-epoch-dropped).
+                epoch_cuts["failed"] += len(stamp.epoch_failures)
+                for epoch_name, err in stamp.epoch_failures:
+                    self._w_log.warning(
+                        f"ngmix: tile {self._file_number_string} object"
+                        + f" {obj_id} epoch {epoch_name} dropped:"
+                        + f" {type(err).__name__}: {err}"
+                    )
+                if isinstance(result, Exception):
+                    self._w_log.info(
+                        f'ngmix failed for object ID={obj_id}.'
+                        + f'\nMessage: {result}'
+                    )
+                    n_ngmix_fail += 1
+                    continue
+                res, psf_res, psf_orig_res = result
+                res['obj_id'] = obj_id
+                # Neighbour flag: does the coadd seg stamp hold any non-central,
+                # non-zero label? Systematics-test hook (shapepipe#776); computed
+                # from the raw coadd seg, 0 when the seg is absent.
+                res['neighbour_flag'] = int(
+                    seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
+                    if getattr(tile_cat, "seg", None) is not None
+                    else 0
+                )
+                # epochs that survived the PSF fit and entered the model,
+                # not the number of epochs submitted (v1 contract)
+                res['n_epoch_model'] = psf_res['n_epoch']
+                res['n_epoch_failed'] = len(stamp.epoch_failures)
+                res.update(stamp.defect_diagnostics())
+                # The mcal flag columns are derived from the per-type results in
+                # compile_results; here they only feed the run-health count.
+                if get_mcal_flags(res) != 0:
+                    n_flagged += 1
+                # Two distinct PSF families (shapepipe#749), each carrying its own
+                # ellipticity AND size: the metacal reconvolution kernel (psf_res)
+                # and the original image PSF (psf_orig_res). Tag both into res from
+                # ONE template so the families stay symmetric — same quantities,
+                # parallel ``*_psf_{family}`` names — and cannot drift apart by a
+                # hand-edit to one and not the other.
+                for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
+                    res[f"g1_psf_{family}"] = psf["g_psf"][0]
+                    res[f"g2_psf_{family}"] = psf["g_psf"][1]
+                    res[f"g1_err_psf_{family}"] = psf["g_psf_err"][0]
+                    res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
+                    res[f"T_psf_{family}"] = psf["T_psf"]
+                    res[f"T_err_psf_{family}"] = psf["T_psf_err"]
+                final_res.append(res)
+                n_fitted += 1
+                fitted.append(job)
+                count_batch += 1
+
+                if self._save_batch > 0 and count_batch == self._save_batch:
+                    res_dict = self.compile_results(final_res)
+                    self.save_results(res_dict)
+                    saved_batch_cumul += count_batch
+                    self._w_log.info(
+                        f"Batch-saved {count_batch} objects,"
+                        + f" cumul={saved_batch_cumul}"
+                    )
+                    final_res = []
+                    count_batch = 0
+
+            if single_epoch_dir:
+                for rows in backend.single_epoch(fitted):
+                    single_epoch_rows.extend(rows)
+
+        # A batched backend fits one batch in a worker thread while this loop
+        # prepares the next (the fit mostly waits on the device); batches are
+        # recorded in order, so the output is as if fitted inline.
+        inflight = None
+
+        def finish(jobs):
+            nonlocal inflight
+            if backend.batch_size == 1:
+                fit_and_record(jobs)
+                return
+            if inflight is not None:
+                inflight.result()
+            inflight = worker.submit(fit_and_record, jobs)
+
+        backend = make_backend(
+            self._backend,
+            centroid_source=self._centroid_source,
+            blend_handling=self._blend_handling,
+            dilate_neighbour=self._dilate_neighbour,
+            metacal_psf=self._metacal_psf,
+            metacal_noise=self._metacal_noise,
+            defect_weighting=self._defect_weighting,
+            defect_fill=self._defect_fill,
+            weight_source=self._weight_source,
+        )
+        worker = ThreadPoolExecutor(1)
+        pending = []
         rows = chunk_rows(
             len(tile_cat.obj_id), self._id_obj_min, self._id_obj_max
         )
@@ -1598,108 +1726,20 @@ class Ngmix(object):
             )
             obj_prior = get_prior(stamp_pixel_scale(stamp.jacobs), obj_rng)
 
-            try:
-                flux_guess = (
-                    tile_cat.flux[i_tile]
-                    if tile_cat.flux is not None
-                    else 1.0
-                )
-                # The central object's segmentation label IS its SExtractor
-                # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
-                # that produced the tile catalogue, so obj_id is authoritative
-                # and is used for both the uberseg mask and the neighbour flag.
-                # NUMBER defines the target even if its tile-stamp centre
-                # falls on sky or a neighbour. The central label is diagnostic.
-                if self._blend_handling == "uberseg":
-                    self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
-                res, psf_res, psf_orig_res = do_ngmix_metacal(
-                    stamp,
-                    obj_prior,
-                    flux_guess,
-                    obj_rng,
-                    centroid_source=self._centroid_source,
-                    blend_handling=self._blend_handling,
-                    object_number=obj_id,
-                    dilate_neighbour=self._dilate_neighbour,
-                    metacal_psf=self._metacal_psf,
-                    metacal_noise=self._metacal_noise,
-                    defect_weighting=self._defect_weighting,
-                    defect_fill=self._defect_fill,
-                    weight_source=self._weight_source,
-                )
-            except Exception as ee:
-                self._w_log.info(
-                    f'ngmix failed for object ID={obj_id}.\nMessage: {ee}'
-                )
-                n_ngmix_fail += 1
-                continue
-            finally:
-                # Epochs do_ngmix_metacal dropped (failed-epoch-dropped).
-                epoch_cuts["failed"] += len(stamp.epoch_failures)
-                for epoch_name, err in stamp.epoch_failures:
-                    self._w_log.warning(
-                        f"ngmix: tile {self._file_number_string} object"
-                        + f" {obj_id} epoch {epoch_name} dropped:"
-                        + f" {type(err).__name__}: {err}"
-                    )
-
-            res['obj_id'] = obj_id
-            # Neighbour flag: does the coadd seg stamp hold any non-central,
-            # non-zero label? Systematics-test hook (shapepipe#776); computed
-            # from the raw coadd seg, 0 when the seg is absent.
-            res['neighbour_flag'] = int(
-                seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
-                if getattr(tile_cat, "seg", None) is not None
-                else 0
-            )
-            # epochs that survived the PSF fit and entered the model,
-            # not the number of epochs submitted (v1 contract)
-            res['n_epoch_model'] = psf_res['n_epoch']
-            res['n_epoch_failed'] = len(stamp.epoch_failures)
-            res.update(stamp.defect_diagnostics())
-            # The mcal flag columns are derived from the per-type results in
-            # compile_results; here they only feed the run-health count.
-            if get_mcal_flags(res) != 0:
-                n_flagged += 1
-            # Two distinct PSF families (shapepipe#749), each carrying its own
-            # ellipticity AND size: the metacal reconvolution kernel (psf_res)
-            # and the original image PSF (psf_orig_res). Tag both into res from
-            # ONE template so the families stay symmetric — same quantities,
-            # parallel ``*_psf_{family}`` names — and cannot drift apart by a
-            # hand-edit to one and not the other.
-            for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
-                res[f"g1_psf_{family}"] = psf["g_psf"][0]
-                res[f"g2_psf_{family}"] = psf["g_psf"][1]
-                res[f"g1_err_psf_{family}"] = psf["g_psf_err"][0]
-                res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
-                res[f"T_psf_{family}"] = psf["T_psf"]
-                res[f"T_err_psf_{family}"] = psf["T_psf_err"]
-            final_res.append(res)
-            n_fitted += 1
-            if single_epoch_dir:
-                single_epoch_rows.extend(single_epoch_fits(
-                    stamp, obj_id, flux_guess,
-                    centroid_source=self._centroid_source,
-                    blend_handling=self._blend_handling,
-                    dilate_neighbour=self._dilate_neighbour,
-                    metacal_psf=self._metacal_psf,
-                    metacal_noise=self._metacal_noise,
-                    defect_weighting=self._defect_weighting,
-                    defect_fill=self._defect_fill,
-                    weight_source=self._weight_source,
-                ))
-            count_batch += 1
-
-            if self._save_batch > 0 and count_batch == self._save_batch:
-                res_dict = self.compile_results(final_res)
-                self.save_results(res_dict)
-                saved_batch_cumul += count_batch
-                self._w_log.info(
-                    f"Batch-saved {count_batch} objects,"
-                    + f" cumul={saved_batch_cumul}"
-                )
-                final_res = []
-                count_batch = 0
+            # The central object's segmentation label IS its SExtractor
+            # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
+            # that produced the tile catalogue, so obj_id is authoritative
+            # and is used for both the uberseg mask and the neighbour flag.
+            # NUMBER defines the target even if its tile-stamp centre
+            # falls on sky or a neighbour. The central label is diagnostic.
+            if self._blend_handling == "uberseg":
+                self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
+            pending.append(ObjectJob(
+                obj_id, i_tile, stamp, obj_prior, obj_rng
+            ))
+            if len(pending) >= backend.batch_size:
+                finish(pending)
+                pending = []
 
             if count % 1000 == 0:
                 self._w_log.info(
@@ -1707,6 +1747,10 @@ class Ngmix(object):
                     + f" {n_no_epoch} no valid epoch, {n_ngmix_fail} fit failed,"
                     + f" {n_fitted} fitted"
                 )
+        finish(pending)
+        if inflight is not None:
+            inflight.result()
+        worker.shutdown()
 
         self._w_log.info(
             f"ngmix loop finished: {count} iterated"
@@ -1901,7 +1945,7 @@ def prepare_postage_stamps(
             tile_cat.dec[i_tile]
         )
 
-        header = fits.Header.fromstring(ccd_wcs['header'])
+        header = parse_header(ccd_wcs['header'])
 
         # rescale by relative zero-points
         (
@@ -1968,6 +2012,15 @@ def background_subtract(gal,bkg):
     gal_vign_sub_bkg = gal - bkg
 
     return gal_vign_sub_bkg
+
+@functools.lru_cache(maxsize=None)
+def parse_header(header):
+    """A CCD's FITS header from its WCS-log string, parsed once per run.
+
+    The returned header is shared between calls; callers only read it.
+    """
+    return fits.Header.fromstring(header)
+
 
 def rescale_epoch_fluxes(gal, weight, header, bkg_rms=None):
     """rescale epochs by relative zeropoints to be on the same flux scale
@@ -2991,7 +3044,7 @@ def average_original_psf(gal_obs_list, psf_runner):
     return _average_psf_fits(fit(gal_obs) for gal_obs in gal_obs_list)
 
 
-def make_runners(prior, flux_guess, rng):
+def make_runners(prior, rng):
     """Build the module's galaxy and PSF runners.
 
     Single source of truth for the fitter configuration (Gaussian galaxy
@@ -3003,8 +3056,6 @@ def make_runners(prior, flux_guess, rng):
     ----------
     prior : ngmix.joint_prior.PriorSimpleSep
         Priors for the fitting parameters.
-    flux_guess : float
-        Initial flux guess.
     rng : numpy.random.RandomState
         Random state for the guessers.
 
@@ -3018,12 +3069,29 @@ def make_runners(prior, flux_guess, rng):
     guesser = ngmix.guessers.TPSFFluxAndPriorGuesser(rng=rng, T=0.25, prior=prior)
 
     psf_fitter = ngmix.fitting.Fitter(model='gauss', prior=prior)
-    psf_guesser = ngmix.guessers.TFluxGuesser(rng=rng, T=0.25, prior=prior, flux=flux_guess)
+    psf_guesser = PSFStampFluxGuesser(rng=rng, T=0.25, prior=prior)
 
     return (
         ngmix.runners.Runner(fitter=fitter, guesser=guesser, ntry=5),
         ngmix.runners.PSFRunner(fitter=psf_fitter, guesser=psf_guesser, ntry=2),
     )
+
+
+class PSFStampFluxGuesser(ngmix.guessers.TFluxGuesser):
+    """TFluxGuesser whose central flux is the sum of the PSF stamp it fits.
+
+    The PSF runner fits both the original PSF stamps and metacal's
+    reconvolution kernels, whose fluxes are those of their stamps, not of
+    the galaxy.
+    @sc [decision:shape_measurement.fit_initialisation]
+    """
+
+    def __init__(self, rng, T, prior):
+        super().__init__(rng=rng, T=T, flux=1.0, prior=prior)
+
+    def __call__(self, nrand=1, obs=None):
+        self.fluxes = np.array([obs.image.sum()], dtype="f8")
+        return super().__call__(nrand=nrand, obs=obs)
 
 
 def _resolve_fusion_target_psf(obs, metacal_psf, rng):
@@ -3098,23 +3166,20 @@ def _run_fusion_metacal(
 MCAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
 
 
-def single_epoch_fits(stamp, obj_id, flux_guess, **kwargs):
-    """Refit each of an object's epochs alone with the same metacal fit.
+def single_epoch_jobs(stamp, obj_id):
+    """Split an object into one-epoch jobs for the single-epoch refits.
 
-    Every epoch is passed to :func:`do_ngmix_metacal` as a one-epoch
-    stamp, with its own RNG seeded from the object's position seed and the
-    epoch's index, so the refits are reproducible and independent of the
-    multi-epoch fit's noise realisation.
+    Every epoch becomes a one-epoch stamp with its own RNG, seeded from the
+    object's position seed and the epoch's index, so the refits are
+    reproducible and independent of the multi-epoch fit's noise realisation.
 
     Returns
     -------
-    list of dict
-        One row per epoch: identifiers, CCD position, per-type shapes,
-        covariance, size, S/N, flux and flags, and the epoch's PSF fits.
-        A failed refit keeps its row with ``flags_noshear = -1``.
+    list of (dict, ObjectJob)
+        Per epoch, the identifying part of its output row and its job.
     """
     seed0 = position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd)
-    rows = []
+    jobs = []
     for n_e in range(len(stamp.gals)):
         exp_name, ccd_n = re.split("-", stamp.epoch_names[n_e])
         one = Postage_stamp(bkg_sub=stamp.bkg_sub)
@@ -3133,34 +3198,165 @@ def single_epoch_fits(stamp, obj_id, flux_guess, **kwargs):
             "i_epoch": n_e, "n_epoch": len(stamp.gals),
             "x": stamp.xy[n_e][0], "y": stamp.xy[n_e][1],
         }
+        jobs.append((row, ObjectJob(obj_id, -1, one, prior, rng)))
+    return jobs
+
+
+def single_epoch_row(row, result):
+    """Complete a single-epoch row from its fit (an exception if it failed).
+
+    A failed refit keeps its row with ``flags_noshear = -1``.
+    """
+    if isinstance(result, Exception):
+        res, psf_res, psf_orig_res = {}, None, None
+    else:
+        res, psf_res, psf_orig_res = result
+    for name in MCAL_TYPES:
+        fit = res.get(name, {})
+        g = np.asarray(fit.get("g", (np.nan, np.nan)))
+        g_cov = np.asarray(fit.get("g_cov", np.full((2, 2), np.nan)))
+        row[f"g1_{name}"] = g[0]
+        row[f"g2_{name}"] = g[1]
+        row[f"g1g1_cov_{name}"] = g_cov[0, 0]
+        row[f"g2g2_cov_{name}"] = g_cov[1, 1]
+        row[f"g1g2_cov_{name}"] = g_cov[0, 1]
+        row[f"T_{name}"] = fit.get("T", np.nan)
+        row[f"s2n_{name}"] = fit.get("s2n", fit.get("s2n_r", np.nan))
+        row[f"flux_{name}"] = fit.get("flux", np.nan)
+        row[f"flags_{name}"] = get_type_flags(fit) if fit else -1
+    for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
+        psf = psf or {
+            "g_psf": (np.nan, np.nan), "T_psf": np.nan,
+        }
+        row[f"g1_psf_{family}"] = psf["g_psf"][0]
+        row[f"g2_psf_{family}"] = psf["g_psf"][1]
+        row[f"T_psf_{family}"] = psf["T_psf"]
+    return row
+
+
+class ObjectJob(NamedTuple):
+    """One object queued for a backend: its stamps and per-object priors."""
+    obj_id: int
+    i_tile: int
+    stamp: "Postage_stamp"
+    prior: object
+    rng: np.random.RandomState
+
+
+class StockBackend:
+    """One object at a time on the CPU, through :func:`do_ngmix_metacal`.
+
+    Its ``backend`` keyword picks the engine there: stock ngmix and
+    esheldon/metacal, or numba.
+    """
+
+    batch_size = 1
+
+    def __init__(self, **kwargs):
+        self._kwargs = kwargs
+
+    def _fit(self, job):
         try:
-            res, psf_res, psf_orig_res = do_ngmix_metacal(
-                one, prior, flux_guess, rng, object_number=obj_id, **kwargs
+            return do_ngmix_metacal(
+                job.stamp, job.prior, job.rng,
+                object_number=job.obj_id, **self._kwargs,
             )
-        except Exception:
-            res, psf_res, psf_orig_res = {}, None, None
-        for name in MCAL_TYPES:
-            fit = res.get(name, {})
-            g = np.asarray(fit.get("g", (np.nan, np.nan)))
-            g_cov = np.asarray(fit.get("g_cov", np.full((2, 2), np.nan)))
-            row[f"g1_{name}"] = g[0]
-            row[f"g2_{name}"] = g[1]
-            row[f"g1g1_cov_{name}"] = g_cov[0, 0]
-            row[f"g2g2_cov_{name}"] = g_cov[1, 1]
-            row[f"g1g2_cov_{name}"] = g_cov[0, 1]
-            row[f"T_{name}"] = fit.get("T", np.nan)
-            row[f"s2n_{name}"] = fit.get("s2n", fit.get("s2n_r", np.nan))
-            row[f"flux_{name}"] = fit.get("flux", np.nan)
-            row[f"flags_{name}"] = get_type_flags(fit) if fit else -1
-        for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
-            psf = psf or {
-                "g_psf": (np.nan, np.nan), "T_psf": np.nan,
-            }
-            row[f"g1_psf_{family}"] = psf["g_psf"][0]
-            row[f"g2_psf_{family}"] = psf["g_psf"][1]
-            row[f"T_psf_{family}"] = psf["T_psf"]
-        rows.append(row)
-    return rows
+        except Exception as err:
+            return err
+
+    def fit(self, jobs):
+        """Fit each job: a MetacalResult, or the exception it raised."""
+        return [self._fit(job) for job in jobs]
+
+    def single_epoch(self, jobs):
+        """Single-epoch refit rows of each job."""
+        return [
+            [single_epoch_row(row, self._fit(one))
+             for row, one in single_epoch_jobs(job.stamp, job.obj_id)]
+            for job in jobs
+        ]
+
+
+class JaxBackend(StockBackend):
+    """Batched metacal and fits in JAX (GPU), see ``jax_backend``.
+
+    Observations are built on the CPU exactly as for the stock backend;
+    metacal and the fits of a whole batch of objects run on the device: in
+    this process, or, with ``SP_NGMIX_SERVER`` naming its socket, in the
+    node's :mod:`.gpu_server`, which batches every ngmix process's objects.
+    """
+
+    batch_size = 1024
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._obs_kwargs = {
+            k: v for k, v in kwargs.items() if k != "metacal_psf"
+        }
+        engine = {
+            "metacal_noise": kwargs.get("metacal_noise", METACAL_NOISE),
+            "metacal_psf": kwargs.get("metacal_psf", METACAL_PSF),
+        }
+        if os.environ.get("SP_NGMIX_SERVER"):
+            from shapepipe.modules.ngmix_package.batches import fit_remote
+            from shapepipe.modules.ngmix_package.gpu_server import ServerClient
+
+            client = ServerClient(os.environ["SP_NGMIX_SERVER"], **engine)
+            self._run = lambda objs, cs: fit_remote(client, objs, cs)
+        else:
+            from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
+
+            self._run = JaxEngine(**engine).run
+
+    def fit(self, jobs):
+        from shapepipe.modules.ngmix_package.batches import obs_arrays
+
+        out = [None] * len(jobs)
+        idx, objs, cen_sigmas = [], [], []
+        for k, job in enumerate(jobs):
+            try:
+                obs = build_observations(
+                    job.stamp, job.rng, object_number=job.obj_id,
+                    **self._obs_kwargs,
+                )
+            except Exception as err:
+                out[k] = err
+                continue
+            idx.append(k)
+            objs.append(obs_arrays(obs))
+            cen_sigmas.append(job.prior.cen_prior.sigma1)
+        for k, r in zip(idx, self._run(objs, cen_sigmas)):
+            out[k] = MetacalResult(r["resdict"], r["reconv"], r["orig"])
+        return out
+
+    def single_epoch(self, jobs):
+        per_job = [
+            single_epoch_jobs(job.stamp, job.obj_id)
+            for job in jobs
+        ]
+        flat = [one for parts in per_job for _, one in parts]
+        results = iter(self.fit(flat))
+        return [
+            [single_epoch_row(row, next(results)) for row, _ in parts]
+            for parts in per_job
+        ]
+
+
+def single_epoch_fits(stamp, obj_id, **kwargs):
+    """Single-epoch refit rows of one object with the stock backend."""
+    job = ObjectJob(obj_id, -1, stamp, None, None)
+    return StockBackend(**kwargs).single_epoch([job])[0]
+
+
+def make_backend(name, **kwargs):
+    """The ngmix backend called ``name`` (one of ``NGMIX_BACKENDS``)."""
+    if name in ("stock", "numba"):
+        return StockBackend(backend=name, **kwargs)
+    if name == "jax":
+        return JaxBackend(**kwargs)
+    raise ValueError(
+        f"Unknown NGMIX_BACKEND {name!r}; expected one of {NGMIX_BACKENDS}"
+    )
 
 
 def write_single_epoch(path, rows):
@@ -3181,91 +3377,27 @@ def write_single_epoch(path, rows):
     os.replace(tmp, path)
 
 
-def do_ngmix_metacal(
-    stamp, prior, flux_guess, rng, centroid_source="wcs",
-    blend_handling="noisefill", object_number=None, dilate_neighbour=0,
-    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+def build_observations(
+    stamp, rng, centroid_source="wcs", blend_handling="noisefill",
+    object_number=None, dilate_neighbour=0, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
     metacal_noise=METACAL_NOISE,
 ):
-    """Do Ngmix Metacal.
+    """Build one object's per-epoch ngmix observations.
 
-    Performs metacalibration on a single multi-epoch object and returns the
-    joint shape measurement with NGMIX.
-
-    @sc [decision:shape_measurement.epoch_masked_fraction_cut,label:operations] failed-epoch-dropped
-    An epoch whose observation raises while being built (for example the
-    non-finite interpolant guard in :func:`prepare_ngmix_weights`) is
-    dropped and the object is fitted on its other epochs. The epoch's name
-    and exception are appended to ``stamp.epoch_failures``; the caller logs
-    them and writes their count as ``n_epoch_failed``. Errors outside
-    building the observations propagate.
-
-    Parameters
-    ----------
-    stamp : Postage_stamp
-        Postage stamps for all epochs of one galaxy.
-    prior : ngmix.joint_prior.PriorSimpleSep
-        Priors for the fitting parameters.
-    flux_guess : float
-        Initial flux guess.
-    rng : numpy.random.RandomState
-        Random state for guesses and priors.
-    centroid_source : {"wcs", "hsm"}, optional
-        How to place the galaxy Jacobian origin; passed through to
-        :func:`make_ngmix_observation`. The default is ``"wcs"`` (the
-        coadd-centroid offset in ``stamp.offsets``, propagated from the stamp
-        extractor); ``"hsm"`` uses the adaptive-moment centroid from the
-        stamp pixels — see that function.
-    blend_handling : {"noisefill", "uberseg"}, optional
-        Neighbour treatment passed through to
-        :func:`make_ngmix_observation`; the default ``"noisefill"``
-        zero-weights and noise-fills the pixels of ``stamp.neighbours``.
-        ``"uberseg"`` consumes ``stamp.segs`` and ``object_number``.
-    object_number : int, optional
-        Central object's segmentation label — its SExtractor ``NUMBER``
-        (``obj_id``), authoritative because seg labels are the NUMBERs of the
-        same SE run (shapepipe#776). Required for ``blend_handling="uberseg"``
-        (ignored otherwise).
-    dilate_neighbour : int, optional
-        Neighbour-mask dilation iterations passed through to
-        :func:`make_ngmix_observation` under ``blend_handling="uberseg"``.
-    metacal_psf : {"fitgauss", "gauss", "dilate", "azgauss"}, optional
-        The metacal reconvolution-kernel scheme passed to ngmix as
-        ``metacal_pars['psf']``. The default ``"fitgauss"`` fits a Gaussian to
-        the PSF and rounds it (``MetacalFitGaussPSF``); ``"gauss"`` reconvolves
-        with a fixed round Gaussian sized from the PSF (``MetacalGaussPSF``);
-        ``"dilate"`` dilates the original PSF; ``"azgauss"`` (ngmix >= 2.4.1) is
-        a noise-robust variant of ``"gauss"``. This kernel is a SEPARATE object
-        from the PSF-model fit (the ``psf_runner`` above) — it only sets the
-        round PSF that metacal reconvolves with after shearing, so it moves the
-        metacal *response* (and therefore the recovered shear) but never reaches
-        the deconvolution, which is by the PSF image.
-    defect_weighting : str, optional
-        Interpolated-defect weighting (one of ``DEFECT_WEIGHTINGS``) passed
-        through to :func:`make_ngmix_observation`.
-    defect_fill : str, optional
-        Defect fill (one of ``DEFECT_FILLS``) passed through to
-        :func:`make_ngmix_observation`.
-    weight_source : str, optional
-        Per-pixel inverse-variance weight source (one of ``WEIGHT_SOURCES``)
-        passed through to :func:`make_ngmix_observation`.
+    The observations every backend fits (see :func:`do_ngmix_metacal` for
+    the parameters). An epoch whose observation raises while being built is
+    dropped (failed-epoch-dropped): its name and exception are appended to
+    ``stamp.epoch_failures``.
 
     Returns
     -------
-    MetacalResult
-        Named 3-tuple ``(resdict, reconv, orig)``: the MetacalBootstrapper
-        result dict, the averaged metacal *reconvolution*-kernel PSF dict
-        (:func:`average_multiepoch_psf`), and the averaged *original* image-PSF
-        dict (:func:`average_original_psf`). The two PSF dicts share keys but
-        describe different PSFs; the named fields guard against transposing
-        them. Unpacks positionally as ``resdict, psf_res, psf_orig_res``.
+    ngmix.observation.ObsList
 
     Raises
     ------
     ValueError
         If the stamp has no epoch, or every epoch failed to build.
-    @sc [decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.defect_weighting]
     """
     n_epoch = len(stamp.gals)
     if n_epoch == 0:
@@ -3316,8 +3448,120 @@ def do_ngmix_metacal(
         raise ValueError(
             f"all {n_epoch} epochs failed to build an observation"
         )
+    return gal_obs_list
 
-    runner, psf_runner = make_runners(prior, flux_guess, rng)
+
+def do_ngmix_metacal(
+    stamp, prior, rng, centroid_source="wcs",
+    blend_handling="noisefill", object_number=None, dilate_neighbour=0,
+    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
+    metacal_noise=METACAL_NOISE, backend=NGMIX_BACKEND,
+):
+    """Do Ngmix Metacal.
+
+    Performs metacalibration on a single multi-epoch object and returns the
+    joint shape measurement with NGMIX.
+
+    @sc [decision:shape_measurement.epoch_masked_fraction_cut,label:operations] failed-epoch-dropped
+    An epoch whose observation raises while being built (for example the
+    non-finite interpolant guard in :func:`prepare_ngmix_weights`) is
+    dropped and the object is fitted on its other epochs. The epoch's name
+    and exception are appended to ``stamp.epoch_failures``; the caller logs
+    them and writes their count as ``n_epoch_failed``. Errors outside
+    building the observations propagate.
+
+    Parameters
+    ----------
+    stamp : Postage_stamp
+        Postage stamps for all epochs of one galaxy.
+    prior : ngmix.joint_prior.PriorSimpleSep
+        Priors for the fitting parameters.
+    rng : numpy.random.RandomState
+        Random state for guesses and priors.
+    centroid_source : {"wcs", "hsm"}, optional
+        How to place the galaxy Jacobian origin; passed through to
+        :func:`make_ngmix_observation`. The default is ``"wcs"`` (the
+        coadd-centroid offset in ``stamp.offsets``, propagated from the stamp
+        extractor); ``"hsm"`` uses the adaptive-moment centroid from the
+        stamp pixels — see that function.
+    blend_handling : {"noisefill", "uberseg"}, optional
+        Neighbour treatment passed through to
+        :func:`make_ngmix_observation`; the default ``"noisefill"``
+        zero-weights and noise-fills the pixels of ``stamp.neighbours``.
+        ``"uberseg"`` consumes ``stamp.segs`` and ``object_number``.
+    object_number : int, optional
+        Central object's segmentation label — its SExtractor ``NUMBER``
+        (``obj_id``), authoritative because seg labels are the NUMBERs of the
+        same SE run (shapepipe#776). Required for ``blend_handling="uberseg"``
+        (ignored otherwise).
+    dilate_neighbour : int, optional
+        Neighbour-mask dilation iterations passed through to
+        :func:`make_ngmix_observation` under ``blend_handling="uberseg"``.
+    metacal_psf : {"fitgauss", "gauss", "dilate", "azgauss"}, optional
+        The metacal reconvolution-kernel scheme passed to ngmix as
+        ``metacal_pars['psf']``. The default ``"fitgauss"`` fits a Gaussian to
+        the PSF and rounds it (``MetacalFitGaussPSF``); ``"gauss"`` reconvolves
+        with a fixed round Gaussian sized from the PSF (``MetacalGaussPSF``);
+        ``"dilate"`` dilates the original PSF; ``"azgauss"`` (ngmix >= 2.4.1) is
+        a noise-robust variant of ``"gauss"``. This kernel is a SEPARATE object
+        from the PSF-model fit (the ``psf_runner`` above) — it only sets the
+        round PSF that metacal reconvolves with after shearing, so it moves the
+        metacal *response* (and therefore the recovered shear) but never reaches
+        the deconvolution, which is by the PSF image.
+    defect_weighting : str, optional
+        Interpolated-defect weighting (one of ``DEFECT_WEIGHTINGS``) passed
+        through to :func:`make_ngmix_observation`.
+    defect_fill : str, optional
+        Defect fill (one of ``DEFECT_FILLS``) passed through to
+        :func:`make_ngmix_observation`.
+    weight_source : str, optional
+        Per-pixel inverse-variance weight source (one of ``WEIGHT_SOURCES``)
+        passed through to :func:`make_ngmix_observation`.
+    backend : {"stock", "numba"}, optional
+        Engine for metacal and the fits, given the same observations.
+        ``"stock"`` (default) runs ngmix and esheldon/metacal; ``"numba"``
+        runs :func:`~shapepipe.modules.ngmix_package.numba_metacal.metacal_fit`
+        (fitgauss only), whose reconvolution PSF is the analytic round
+        Gaussian.
+
+    Returns
+    -------
+    MetacalResult
+        Named 3-tuple ``(resdict, reconv, orig)``: the MetacalBootstrapper
+        result dict, the averaged metacal *reconvolution*-kernel PSF dict
+        (:func:`average_multiepoch_psf`), and the averaged *original* image-PSF
+        dict (:func:`average_original_psf`). The two PSF dicts share keys but
+        describe different PSFs; the named fields guard against transposing
+        them. Unpacks positionally as ``resdict, psf_res, psf_orig_res``.
+
+    Raises
+    ------
+    ValueError
+        If the stamp has no epoch, or every epoch failed to build.
+    @sc [decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.defect_weighting]
+    """
+    gal_obs_list = build_observations(
+        stamp, rng, centroid_source=centroid_source,
+        blend_handling=blend_handling, object_number=object_number,
+        dilate_neighbour=dilate_neighbour, defect_weighting=defect_weighting,
+        defect_fill=defect_fill, weight_source=weight_source,
+        metacal_noise=metacal_noise,
+    )
+
+    if backend == "numba":
+        from shapepipe.modules.ngmix_package import numba_metacal
+
+        resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
+            gal_obs_list, prior, rng, metacal_noise
+        )
+        return MetacalResult(
+            resdict=resdict,
+            reconv=_average_psf_fits(reconv_fits),
+            orig=_average_psf_fits(orig_fits),
+        )
+
+    runner, psf_runner = make_runners(prior, rng)
 
     # Fit the ORIGINAL (psfex/mccd) PSF before metacal reconvolves it. Use a
     # psf_runner seeded from a snapshot of rng's state so this prefit does NOT
@@ -3326,7 +3570,7 @@ def do_ngmix_metacal(
     # COPY of each gal_obs.psf, so gal_obs_list also reaches boot.go pristine.
     prefit_rng = np.random.RandomState()
     prefit_rng.set_state(rng.get_state())
-    _, prefit_psf_runner = make_runners(prior, flux_guess, prefit_rng)
+    _, prefit_psf_runner = make_runners(prior, prefit_rng)
     psf_orig_res = average_original_psf(gal_obs_list, prefit_psf_runner)
 
     if metacal_noise == "fixnoise":
