@@ -157,6 +157,7 @@ class Campaign:
         logs = self.root / "logs"
         sock = "$SLURM_TMPDIR/ngmix-gpu.sock"
         return [
+            "command -v apptainer >/dev/null || module load apptainer/1.4.5",
             f"export SP_NGMIX_SERVER={sock} APPTAINERENV_SP_NGMIX_SERVER={sock}",
             f"apptainer exec {shlex.join(args)} --bind \"$SLURM_TMPDIR\" {shlex.quote(image)} "
             f"python -m shapepipe.modules.ngmix_package.gpu_server \"$SP_NGMIX_SERVER\" "
