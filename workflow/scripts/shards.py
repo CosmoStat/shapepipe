@@ -34,7 +34,8 @@ a run config's own top-level `shards:` overrides key by key:
     sbatch           extra sbatch flags
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
     keep_work        also publish shard_NNN/work_keep.tar, everything
-                     tile_ngmix and its successors read, to rerun them by hand
+                     tile_ngmix and its successors read, to rerun them by hand;
+                     a split shard keeps it after its finish job
     ngmix_job        split each shard in two jobs: the shard's own runs
                      everything before tile_ngmix and keeps its work, and a
                      second job runs tile_ngmix onward from it on a GPU,
