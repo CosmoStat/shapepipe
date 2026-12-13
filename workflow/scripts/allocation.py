@@ -364,7 +364,7 @@ def main():
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         subprocess.run(["tar", "--format=posix", "-cf", str(dest / "work_keep.tar"), "-C", str(local),
                         *(f"--exclude={x}" for x in KEEP_EXCLUDE), "."], check=True)
-    if split == "finish" and complete:
+    if split == "finish" and complete and not shards.get("keep_work"):
         (dest / "work_keep.tar").unlink()
     shutil.rmtree(local, ignore_errors=True)
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
