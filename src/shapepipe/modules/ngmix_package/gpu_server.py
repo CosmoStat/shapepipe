@@ -21,7 +21,8 @@ an object's result does not depend on the batch it lands in.
 
 Each feeder names its metacal settings when it connects, and the server keeps
 one engine per setting. It writes STATS (JSON: objects, padding, batches,
-device-busy and wall seconds) every minute and on exit.
+device-busy and wall seconds) every minute and on exit. It exits at once
+when JAX sees no GPU, so the job's feeders fail instead of fitting on the CPU.
 """
 
 import argparse
@@ -241,6 +242,11 @@ def main():
     p.add_argument("stats")
     p.add_argument("--batch-size", type=int, default=512)
     a = p.parse_args()
+    # JAX falls back to the CPU when CUDA fails to initialise (a bad node);
+    # a server there would hold the GPU allocation at ~1% of the GPU's rate.
+    import jax
+    if jax.default_backend() != "gpu":
+        raise SystemExit(f"gpu_server: JAX has no GPU (backend {jax.default_backend()!r})")
     Server(a.socket, a.stats, a.batch_size).serve()
 
 
