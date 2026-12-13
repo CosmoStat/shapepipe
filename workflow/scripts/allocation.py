@@ -12,6 +12,8 @@ run config's `outputs.products_dir`:
                           trees (exp/) and the single-epoch refits
       single_epoch/       ngmix's single-epoch refit tables, one per chunk
       psf_headers.json    the PSFEx header summary per exposure-CCD
+      psf_gate.json       the multi-epoch PSF gate's thresholds (from the tile
+                          config that ran) and every CCD it declines, with why
       logs/sp.log         the run's own log
       STATUS.json         exit code, seconds, cores, memory, node, job,
                           the code snapshot and the image
@@ -43,6 +45,7 @@ memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk.
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import socket
@@ -74,7 +77,7 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "FPEB_NL", "FPEB_NQ", "FPEB_W1", "FPEB_W2", "FPEB_NCC",
                    "REG_MODE", "REG_LAM", "REG_FP", "RSV_N", "RSV_DG",
                    "RSV_DT", "RSV_OK")
-PUBLISHED = ("products", "single_epoch", "psf_headers.json", "logs/sp.log",
+PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
 
 
@@ -160,6 +163,31 @@ def psf_headers(products):
     return dict(sorted(meta.items()))
 
 
+def psf_gate(headers, tile_ini):
+    """The CCDs psfex_interp's multi-epoch gate declines, and its thresholds.
+
+    A CCD is declined for too few accepted stars, a high chi2, or a failed
+    reserve-star verdict (get_psf with reserve_verdict=True).
+    """
+    ini = tile_ini.read_text()
+    star = float(re.search(r"^STAR_THRESH\s*=\s*(\S+)", ini, re.M).group(1))
+    chi2 = float(re.search(r"^CHI2_THRESH\s*=\s*(\S+)", ini, re.M).group(1))
+
+    def verdict(h):
+        if h.get("ACCEPTED", 0) < star:
+            return "not_enough_stars"
+        if h.get("CHI2", 0) > chi2:
+            return "bad_chi2"
+        if h.get("RSV_OK", True) is False:
+            return "bad_reserve"
+        return "ok"
+
+    gates = {k: verdict(h) for k, h in headers.items()}
+    return {"thresholds": {"STAR_THRESH": star, "CHI2_THRESH": chi2},
+            "declined": {k: v for k, v in gates.items() if v != "ok"},
+            "n_ccds": len(gates)}
+
+
 def copy_tree(src, dest, exclude=()):
     for p in sorted(src.rglob("*")):
         rel = p.relative_to(src)
@@ -179,6 +207,10 @@ def publish(local, dest, status):
         headers = psf_headers(products)
         if headers:
             (dest / "psf_headers.json").write_text(json.dumps(headers, indent=1) + "\n")
+            ini = local / "state" / "code" / "workflow" / "config" / "cfis" / \
+                "config_tile_PiViVi_psfex.ini"
+            (dest / "psf_gate.json").write_text(
+                json.dumps(psf_gate(headers, ini), indent=1) + "\n")
     (dest / "logs").mkdir(parents=True, exist_ok=True)
     if (local / "sp.log").exists():
         shutil.copy2(local / "sp.log", dest / "logs" / "sp.log")
