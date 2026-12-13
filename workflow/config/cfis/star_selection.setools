@@ -1,18 +1,15 @@
 ## SETools configuration file for star/galaxy separation based on size/mag properties
 ##
 ## PSF-star candidates are rejected on instrument flags (IMAFLAGS_ISO, corrupted
-## pixels) and on the UNIONS manual mask (MASK_EXT, written by mask_query from
-## its MASK_PATHS). Outlier rejection copes with crowded star fields, but not
-## where compact extended sources outnumber stars on a CCD (M33's HII regions
-## and clusters): they enter the PSF model. The manual mask covers those
-## objects. The locus is placed only on objects the selection can keep (no
-## flag, unmasked: the veto argument of locus_nsigma), as the lowest distinct
-## size peak (size_locus), so masked contaminants do not place it and
-## unmasked ones larger than the stars do not take it.
+## pixels) alone, as in Run 1: mask_query's MASK_PATHS is unset, so it writes
+## no MASK_EXT column. Outlier rejection is left to cope with sky-fixed
+## contaminants, including M33's HII regions and clusters, which enter the PSF
+## model. The locus is placed only on unflagged objects (the veto argument of
+## locus_nsigma), as the lowest distinct size peak (size_locus).
 ##
-## MASK_EXT exists only when mask_query's MASK_PATHS is set; dropping the map
-## means dropping the MASK_EXT lines and veto terms below. SETools has no
-## bitwise operators; select mask bits in MASK_PATHS.
+## Imposing the UNIONS manual-mask veto means setting MASK_PATHS and adding
+## MASK_EXT == 0 to the flag and star_selection blocks and +MASK_EXT to the
+## veto terms. SETools has no bitwise operators; select mask bits in MASK_PATHS.
 
 # @sc [decision:masking.psf_star_mask_veto]
 [MASK:flag]
@@ -21,7 +18,6 @@
 FLAGS == 0
 
 IMAFLAGS_ISO == 0
-MASK_EXT == 0
 NO_SAVE
 
 
@@ -35,12 +31,11 @@ NO_SAVE
 
 MAG_AUTO > 18.
 MAG_AUTO < 22.5
-locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4
+locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4
 # @sc [decision:detection.saturation_level]
 FLAGS == 0
 # @sc [decision:masking.pixel_mask_source]
 IMAFLAGS_ISO == 0
-MASK_EXT == 0
 
 [MASK:fwhm_mag_cut]
 FWHM_IMAGE > 0
@@ -120,4 +115,4 @@ YLABEL = "Y (pix)"
 "Nb stars" = len(FWHM_IMAGE{star_selection})
 "Mean star fwhm selected (arcsec)" = mean(FWHM_WORLD{star_selection})*3600
 "Standard deviation fwhm star selected (arcsec)" = std(FWHM_WORLD{star_selection})*3600
-"Locus windowed size at mag 19 (pix^2)" = size_locus(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT)
+"Locus windowed size at mag 19 (pix^2)" = size_locus(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,FLAGS+IMAFLAGS_ISO)
