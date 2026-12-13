@@ -685,7 +685,6 @@ class Tile_cat():
         self.rows = chunk_rows(len(self.obj_id), self.row_min, self.row_max)
 
         # Optional columns — may be absent in external (non-SExtractor) catalogs
-        self.flux = np.copy(data['FLUX_AUTO']) if 'FLUX_AUTO' in cols else None
         # Tile-grid labels supply the catalogue-level neighbour flag.
         # Per-epoch registered labels are read from the image vignette store.
         self.seg = (
@@ -1621,11 +1620,6 @@ class Ngmix(object):
             obj_prior = get_prior(stamp_pixel_scale(stamp.jacobs), obj_rng)
 
             try:
-                flux_guess = (
-                    tile_cat.flux[i_tile]
-                    if tile_cat.flux is not None
-                    else 1.0
-                )
                 # The central object's segmentation label IS its SExtractor
                 # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
                 # that produced the tile catalogue, so obj_id is authoritative
@@ -1637,7 +1631,6 @@ class Ngmix(object):
                 res, psf_res, psf_orig_res = do_ngmix_metacal(
                     stamp,
                     obj_prior,
-                    flux_guess,
                     obj_rng,
                     centroid_source=self._centroid_source,
                     blend_handling=self._blend_handling,
@@ -1701,7 +1694,7 @@ class Ngmix(object):
             n_fitted += 1
             if single_epoch_dir:
                 single_epoch_rows.extend(single_epoch_fits(
-                    stamp, obj_id, flux_guess,
+                    stamp, obj_id,
                     centroid_source=self._centroid_source,
                     blend_handling=self._blend_handling,
                     dilate_neighbour=self._dilate_neighbour,
@@ -3015,7 +3008,7 @@ def average_original_psf(gal_obs_list, psf_runner):
     return _average_psf_fits(fit(gal_obs) for gal_obs in gal_obs_list)
 
 
-def make_runners(prior, flux_guess, rng):
+def make_runners(prior, rng):
     """Build the module's galaxy and PSF runners.
 
     Single source of truth for the fitter configuration (Gaussian galaxy
@@ -3027,8 +3020,6 @@ def make_runners(prior, flux_guess, rng):
     ----------
     prior : ngmix.joint_prior.PriorSimpleSep
         Priors for the fitting parameters.
-    flux_guess : float
-        Initial flux guess.
     rng : numpy.random.RandomState
         Random state for the guessers.
 
@@ -3042,12 +3033,29 @@ def make_runners(prior, flux_guess, rng):
     guesser = ngmix.guessers.TPSFFluxAndPriorGuesser(rng=rng, T=0.25, prior=prior)
 
     psf_fitter = ngmix.fitting.Fitter(model='gauss', prior=prior)
-    psf_guesser = ngmix.guessers.TFluxGuesser(rng=rng, T=0.25, prior=prior, flux=flux_guess)
+    psf_guesser = PSFStampFluxGuesser(rng=rng, T=0.25, prior=prior)
 
     return (
         ngmix.runners.Runner(fitter=fitter, guesser=guesser, ntry=5),
         ngmix.runners.PSFRunner(fitter=psf_fitter, guesser=psf_guesser, ntry=2),
     )
+
+
+class PSFStampFluxGuesser(ngmix.guessers.TFluxGuesser):
+    """TFluxGuesser whose central flux is the sum of the PSF stamp it fits.
+
+    The PSF runner fits both the original PSF stamps and metacal's
+    reconvolution kernels, whose fluxes are those of their stamps, not of
+    the galaxy.
+    @sc [decision:shape_measurement.fit_initialisation]
+    """
+
+    def __init__(self, rng, T, prior):
+        super().__init__(rng=rng, T=T, flux=1.0, prior=prior)
+
+    def __call__(self, nrand=1, obs=None):
+        self.fluxes = np.array([obs.image.sum()], dtype="f8")
+        return super().__call__(nrand=nrand, obs=obs)
 
 
 def _resolve_fusion_target_psf(obs, metacal_psf, rng):
@@ -3122,7 +3130,7 @@ def _run_fusion_metacal(
 MCAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
 
 
-def single_epoch_fits(stamp, obj_id, flux_guess, **kwargs):
+def single_epoch_fits(stamp, obj_id, **kwargs):
     """Refit each of an object's epochs alone with the same metacal fit.
 
     Every epoch is passed to :func:`do_ngmix_metacal` as a one-epoch
@@ -3159,7 +3167,7 @@ def single_epoch_fits(stamp, obj_id, flux_guess, **kwargs):
         }
         try:
             res, psf_res, psf_orig_res = do_ngmix_metacal(
-                one, prior, flux_guess, rng, object_number=obj_id, **kwargs
+                one, prior, rng, object_number=obj_id, **kwargs
             )
         except Exception:
             res, psf_res, psf_orig_res = {}, None, None
@@ -3206,7 +3214,7 @@ def write_single_epoch(path, rows):
 
 
 def do_ngmix_metacal(
-    stamp, prior, flux_guess, rng, centroid_source="wcs",
+    stamp, prior, rng, centroid_source="wcs",
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
     metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
@@ -3231,8 +3239,6 @@ def do_ngmix_metacal(
         Postage stamps for all epochs of one galaxy.
     prior : ngmix.joint_prior.PriorSimpleSep
         Priors for the fitting parameters.
-    flux_guess : float
-        Initial flux guess.
     rng : numpy.random.RandomState
         Random state for guesses and priors.
     centroid_source : {"wcs", "hsm"}, optional
@@ -3359,7 +3365,7 @@ def do_ngmix_metacal(
             orig=_average_psf_fits(orig_fits),
         )
 
-    runner, psf_runner = make_runners(prior, flux_guess, rng)
+    runner, psf_runner = make_runners(prior, rng)
 
     # Fit the ORIGINAL (psfex/mccd) PSF before metacal reconvolves it. Use a
     # psf_runner seeded from a snapshot of rng's state so this prefit does NOT
@@ -3368,7 +3374,7 @@ def do_ngmix_metacal(
     # COPY of each gal_obs.psf, so gal_obs_list also reaches boot.go pristine.
     prefit_rng = np.random.RandomState()
     prefit_rng.set_state(rng.get_state())
-    _, prefit_psf_runner = make_runners(prior, flux_guess, prefit_rng)
+    _, prefit_psf_runner = make_runners(prior, prefit_rng)
     psf_orig_res = average_original_psf(gal_obs_list, prefit_psf_runner)
 
     if metacal_noise == "fixnoise":

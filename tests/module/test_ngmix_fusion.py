@@ -57,7 +57,6 @@ def test_fusion_runs_and_boosts_snr(metacal_psf, dudx):
     res_fus, psf_fus, psf_orig_fus = sp_ngmix.do_ngmix_metacal(
         stamp,
         prior_fus,
-        flux_guess=1.0,
         rng=np.random.RandomState(7),
         metacal_psf=metacal_psf,
         metacal_noise="fusion",
@@ -71,7 +70,6 @@ def test_fusion_runs_and_boosts_snr(metacal_psf, dudx):
         res_fix, _, _ = sp_ngmix.do_ngmix_metacal(
             stamp,
             prior_fix,
-            flux_guess=1.0,
             rng=np.random.RandomState(7),
             metacal_psf=metacal_psf,
             metacal_noise="fixnoise",
@@ -90,7 +88,6 @@ def test_fusion_full_matches_fixnoise_snr():
     res_fix, _, _ = sp_ngmix.do_ngmix_metacal(
         stamp,
         _prior(np.random.RandomState(2)),
-        flux_guess=1.0,
         rng=np.random.RandomState(11),
         metacal_psf="azgauss",
         metacal_noise="fixnoise",
@@ -98,7 +95,6 @@ def test_fusion_full_matches_fixnoise_snr():
     res_full, _, _ = sp_ngmix.do_ngmix_metacal(
         stamp,
         _prior(np.random.RandomState(2)),
-        flux_guess=1.0,
         rng=np.random.RandomState(11),
         metacal_psf="azgauss",
         metacal_noise="fusion_full",
