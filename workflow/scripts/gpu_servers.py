@@ -27,6 +27,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -71,6 +72,18 @@ def start(cfg, logs):
             procs.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                                           start_new_session=True))
         socks.append(sock)
+    # Feeders start as soon as Snakemake does and give up on a socket that is
+    # missing for two minutes; a server reading its image from slow shared
+    # storage can take longer to import JAX, so return only once all listen.
+    t0 = time.time()
+    while not all(os.path.exists(s) for s in socks):
+        for p, s in zip(procs, socks):
+            if p.poll() is not None and not os.path.exists(s):
+                sys.exit(f"gpu_servers: the server for {s} exited ({p.returncode}) "
+                         f"before listening; see {logs}/gpu-server-{job}-*.log")
+        time.sleep(1)
+    print(f"gpu_servers: {len(socks)} listening after {time.time() - t0:.0f} s",
+          file=sys.stderr, flush=True)
     with open(logs / f"gpu-util-{job}.csv", "w") as out:
         procs.append(subprocess.Popen(
             ["nvidia-smi", "--query-gpu=timestamp,index,utilization.gpu,memory.used",
