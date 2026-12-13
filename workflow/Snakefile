@@ -282,6 +282,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BLEND_HANDLING",
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
+        "SP_NGMIX_BACKEND",
         "SP_PSFEX_REG_LAMBDA",
         "SP_PSFEX_REG_LAMBDA_LIN",
         "SP_PSFEX_REG_PRIOR",
