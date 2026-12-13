@@ -149,6 +149,29 @@ refuse_missing_masks(
     MASK_USERS, config.get("inputs", {}).get("masks"),
     f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
+
+def refuse_missing_gaia_binary_cat(psf_model, cat_path, where):
+    """Refuse a run whose PSF star selection vetoes Gaia binaries when
+    ``gaia_binary_cat`` is unset or missing on disk."""
+    if psf_model == "fake":
+        return
+    if not cat_path:
+        raise WorkflowError(
+            f"gaia_binary_cat is unset for {where}: star_selection.setools "
+            "vetoes Gaia binaries ($SP_GAIA_BINARY_CAT). Build one with "
+            "workflow/scripts/build_gaia_binaries.py and set gaia_binary_cat "
+            "in the run config.")
+    if not Path(cat_path).is_file():
+        raise WorkflowError(
+            f"Invalid gaia_binary_cat={cat_path!r} for {where}: "
+            "file does not exist.")
+
+
+GAIA_BINARY_CAT = str(config.get("gaia_binary_cat") or "")
+refuse_missing_gaia_binary_cat(
+    PSF_MODEL, GAIA_BINARY_CAT,
+    f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
+
 # How images reach the run (exported as SP_RETRIEVE for the Git/Gie configs):
 # `symlink` to a local mirror, or `vos` download. Sims are always local.
 RETRIEVE_MODES = {"symlink", "vos"}
@@ -289,6 +312,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_REG_PRIOR",
         "SP_PSFEX_REG_FP_DEGREE",
         "SP_PSFEX_REG_STATIC_TEMPLATE",
+        "SP_GAIA_BINARY_CAT",
         "SP_EXP_MASK_SUBDIR",
         "SP_EXP_MASK_RUNNER",
         "SP_WEIGHTMASK_CONFIG",
