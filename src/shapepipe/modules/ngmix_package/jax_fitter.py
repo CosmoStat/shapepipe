@@ -386,11 +386,13 @@ def fit_gauss_lm_batch(
     max_iter: int = 35,
     ftol: float = 1.0e-9,
     xtol: float = 1.0e-9,
+    accept_tol: float = 0.0,
 ) -> dict[str, jax.Array]:
     """Batched Levenberg-Marquardt with active-lane masking & Marquardt diagonal damping.
 
     Converged lanes freeze immediately; slow outliers cannot alter converged lanes and
-    terminate cleanly at max_iter.
+    terminate cleanly at max_iter. A lane still active at max_iter counts as converged
+    if its last accepted step met ``accept_tol`` (relative cost or step change).
     """
     M = images.shape[0]
     P = 5 + n_bands
@@ -427,11 +429,11 @@ def fit_gauss_lm_batch(
     eye_P = jnp.eye(P, dtype=jnp.float64)[None, :, :]
 
     def cond_fn(state):
-        it, _, _, _, _, _, active, _, _ = state
+        it, _, _, _, _, _, active, _, _, _ = state
         return (it < max_iter) & jnp.any(active)
 
     def body_fn(state):
-        it, pars, cost, H, grad, lam, active, converged, lane_iters = state
+        it, pars, cost, H, grad, lam, active, converged, lane_iters, loose = state
 
         # Scale-invariant Marquardt damping: (H + lam * diag(max(diag(H), 1e-6))) dp = -grad
         diag_H = jnp.diagonal(H, axis1=-2, axis2=-1)
@@ -459,6 +461,8 @@ def fit_gauss_lm_batch(
         rel_df = jnp.abs(cost - trial_cost) / jnp.maximum(cost, 1.0e-12)
         rel_dx = jnp.linalg.norm(dp, axis=-1) / jnp.maximum(jnp.linalg.norm(pars, axis=-1), 1.0e-6)
         step_conv = improved & ((rel_df < ftol) | (rel_dx < xtol))
+        next_loose = jnp.where(
+            improved, (rel_df < accept_tol) | (rel_dx < accept_tol), loose)
         lam_exhausted = active & (~improved) & (lam >= 1.0e9)
 
         next_pars = jnp.where(improved[:, None], trial_pars, pars)
@@ -483,12 +487,15 @@ def fit_gauss_lm_batch(
             next_active,
             next_conv,
             next_lane_iters,
+            next_loose,
         )
 
-    init_state = (jnp.int32(0), init_pars, cost0, H0, grad0, lam0, active0, converged0, iters0)
-    _, pars, _, H_fin, _, _, _, converged, lane_iters = jax.lax.while_loop(
+    init_state = (jnp.int32(0), init_pars, cost0, H0, grad0, lam0, active0, converged0, iters0,
+                  converged0)
+    _, pars, _, H_fin, _, _, active, converged, lane_iters, loose = jax.lax.while_loop(
         cond_fn, body_fn, init_state
     )
+    converged = converged | (active & loose)
 
     # Final exact stats & covariance matching ngmix leastsqbound (pcov = inv(J^T J) * chi2_data / dof)
     _, H_ev, _, valid_fin, chi2_data, s2n_num, s2n_den = v_normal(
