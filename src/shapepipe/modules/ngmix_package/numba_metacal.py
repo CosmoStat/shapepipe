@@ -41,6 +41,10 @@ SHEAR_STEP = 0.01
 # Galaxy fits: one deterministic start, then up to NTRY - 1 randomised
 # restarts for a fit that did not converge (ngmix's Runner uses ntry=5).
 NTRY = 5
+# Cost evaluations an LM fit may spend, rejected steps included: ngmix's
+# leastsq maxfev. Faint, elliptical objects need 50-100; a smaller budget
+# fails them selectively, which biases the shear of the surviving sample.
+MAX_EVAL = 4000
 # ngmix evaluates a Gaussian only where chi2 < 25 (ngmix.fastexp_nb).
 MAX_CHI2 = 25.0
 
@@ -977,7 +981,7 @@ def _lm(
 
 
 def fit_gauss(
-    init, images, weights, vs, us, areas, psf_T, prior, max_iter=50, tol=1.0e-9,
+    init, images, weights, vs, us, areas, psf_T, prior, max_iter=MAX_EVAL, tol=1.0e-9,
 ):
     """Fit the ngmix 'gauss' model; return an ngmix-style result dict.
 
