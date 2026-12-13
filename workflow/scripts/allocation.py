@@ -24,7 +24,10 @@ run config's `outputs.products_dir`:
                           state and the exposures' split images: everything
                           tile_ngmix and its successors read. Written when
                           `shards.keep_work` is set, and by the prep half of
-                          a split shard (below)
+                          a split shard (below). With `shards.keep_dir` the
+                          tar is written to <keep_dir>/<shard>.tar and
+                          work_keep.tar is a symlink to it, so kept work can
+                          live on a filesystem other than the products'
 
 Why node-local: Lustre stores whole-second mtimes, which trip Snakemake's
 clock-skew check when products land on it (CosmoStat/shapepipe#971); many
@@ -218,6 +221,14 @@ def copy_tree(src, dest, exclude=()):
         shutil.copy2(p, dest / rel)
 
 
+def drop_keep(dest):
+    """Delete dest's work_keep.tar, and the tar in keep_dir it may link to."""
+    keep = dest / "work_keep.tar"
+    if keep.is_symlink():
+        keep.resolve().unlink(missing_ok=True)
+    keep.unlink(missing_ok=True)
+
+
 def publish(local, dest, status):
     """Copy the compact products to dest, then STATUS, COMPLETE, the manifest."""
     products = local / "products"
@@ -293,9 +304,11 @@ def main():
             d.rename(d.with_name(f"sp-{tag}-{d.name.split('-', 2)[2]}"))
     for d in ("tmp", "cache", "state"):
         (local / d).mkdir()
-    for name in PUBLISHED if split == "finish" else (*PUBLISHED, "work_keep.tar"):
+    for name in PUBLISHED:
         p = dest / name
         shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
+    if split != "finish":
+        drop_keep(dest)
     dest.mkdir(parents=True, exist_ok=True)
 
     # The campaign as launched, with every path it writes moved onto the node.
@@ -375,10 +388,15 @@ def main():
                   head=code.get("head"), dirty=code.get("dirty"))
     complete = publish(local, dest, status)
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
-        subprocess.run(["tar", "--format=posix", "-cf", str(dest / "work_keep.tar"), "-C", str(local),
+        tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
+            else dest / "work_keep.tar"
+        tar.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["tar", "--format=posix", "-cf", str(tar), "-C", str(local),
                         *(f"--exclude={x}" for x in KEEP_EXCLUDE), "."], check=True)
+        if tar.parent != dest:
+            (dest / "work_keep.tar").symlink_to(tar)
     if split == "finish" and complete and not shards.get("keep_work"):
-        (dest / "work_keep.tar").unlink()
+        drop_keep(dest)
     shutil.rmtree(local, ignore_errors=True)
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
           f"{status['n_final_tiles']}/{len(tiles)} final catalogues; "
