@@ -21,7 +21,12 @@ unsupported: `sp` sets the state directory, the SLURM profile, and
 `SP_PHASE`, which the Snakefile needs to build the tile/exposure index at
 parse time. Running snakemake directly skips all of that.
 
-## Quick start (nibi)
+## Quick start: one run, each rule its own Slurm job (Nibi)
+
+A run can also send every rule to the queue through Snakemake's SLURM
+executor, which needs a filesystem with sub-second mtimes (Nibi's /project).
+Campaigns on the five Alliance clusters run as shards instead: see
+[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium).
 
 ```bash
 # One-time: a snakemake env on a SHARED filesystem (/project — NOT /tmp, which
