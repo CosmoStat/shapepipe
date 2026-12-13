@@ -2,6 +2,8 @@
 # ~800 GB at $SLURM_TMPDIR (/localscratch). Campaigns run as `sp submit`,
 # one whole node per shard (workflow/config.yaml machines.narval.shards);
 # see profiles/fir for why the per-rule executor is for small runs only.
+# /project/<group> are symlinks into /lustre06/project/<gid>, so /lustre06 is
+# bound too.
 executor: slurm
 jobs: 500
 default-resources:
@@ -9,7 +11,7 @@ default-resources:
   runtime: 120
   slurm_account: def-mjhudson_cpu
 software-deployment-method: [apptainer]
-apptainer-args: "--cleanenv --env OMP_NUM_THREADS=1 --env MALLOC_ARENA_MAX=2 --env PYTHONPATH=/home/cdaley/shapepipe/src --home /home/cdaley --bind /project --bind /scratch --bind /localscratch"
+apptainer-args: "--cleanenv --env OMP_NUM_THREADS=1 --env MALLOC_ARENA_MAX=2 --env PYTHONPATH=/home/cdaley/shapepipe/src --home /home/cdaley --bind /project --bind /lustre06 --bind /scratch --bind /localscratch"
 latency-wait: 60
 keep-going: true
 rerun-incomplete: true
