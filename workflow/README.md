@@ -142,6 +142,84 @@ sp container exec python workflow/scripts/compare_runs.py summarize <products_di
 sp container exec python workflow/scripts/compare_runs.py compare reference.json mine.json
 ```
 
+## ngmix backends
+
+`ngmix_backend:` in a run config picks the engine that computes metacal and
+the Gaussian fits. Every other rule is the same, and so are the catalogue's
+columns. It reaches the module as `SP_NGMIX_BACKEND` →
+`NGMIX_RUNNER.NGMIX_BACKEND`, and the choice is the
+`shape_measurement.metacal_engine` decision in `astra.yaml`.
+
+| value | runs | where |
+|---|---|---|
+| `stock` (default) | ngmix + esheldon/metacal, one object at a time | CPU |
+| `numba` | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
+| `jax` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+
+The three are different estimators in the tails: `jax` warm-starts the
+sheared fits from the unsheared one where stock restarts from random guesses,
+so a catalogue's backend needs its own image-sim m calibration. Machine
+entries leave the backend at `stock`; a run config chooses another.
+
+`stock` and `numba` need nothing beyond the image (numba caches its kernels in
+`<run_dir>/.numba-cache`). `jax` needs a GPU in the job, `--nv`, and a CUDA JAX
+on the PYTHONPATH, since the image carries none. Build that site once per
+cluster on a login node, with the container's Python so the ABI matches:
+
+```bash
+sp container exec python -m pip install --target $SITE/jaxsite "jax[cuda12]==0.12.1"   # ~6 GB
+```
+
+and name it in the run config:
+
+```yaml
+ngmix_backend: jax
+apptainer_args: --nv
+pythonpath: $SITE/jaxsite
+```
+
+**GPU servers.** A jax campaign runs one server per GPU
+(`ngmix_package/gpu_server.py`), which holds the compiled programs and fits
+every ngmix process's objects in fixed batches across chunks and tiles; the
+`tile_ngmix` jobs are CPU feeders that cut stamps, build observations and send
+them over a Unix socket. `sp run --in-allocation` starts one server per GPU it
+sees (`CUDA_VISIBLE_DEVICES`) before Snakemake and stops them before
+publishing; feeders take the servers named in `SP_NGMIX_SERVER`
+(colon-separated) in turn. A job script that runs several campaigns starts
+them itself with `eval "$(sp serve -c run.yaml <logdir>)"`. `ngmix_gpu_batch:`
+sets the batch (default 512, the optimum on an H100; use 256 on a 40 GB A100).
+
+**Job shapes.** Each machine's `machines.<m>.gpu:` entry (request flag, cores,
+memory, accounts, walltime per GPU) shapes jax jobs, so a run config needs no
+Slurm detail. The DAG has one clean cut, between `tile_vignets` (the last rule
+that reads the exposures' working files) and `tile_ngmix`, so exposures and
+tile prep always share a disk and a shard runs in one of two shapes:
+
+- **Whole** (no `shards.ngmix_job`): the shard runs end to end in one
+  allocation with its GPUs; exposures are processed once per shard. A wide
+  shard, up to a whole patch on one GPU node, keeps the duplicated exposure
+  work to the shard edges and lets ngmix overlap prep.
+- **Split** (`shards.ngmix_job:`): the shard's own job runs everything before
+  `tile_ngmix` on CPU and publishes `work_keep.tar`; once it is kept,
+  `sp submit` sends groups of `ngmix_job.per_job` shards to one GPU job that
+  runs `tile_ngmix` onward. Use it when CPU and GPU fair-share are separate
+  pools and prep dominates.
+
+```yaml
+shards:
+  tiles: 2
+  ngmix_job:
+    per_job: 6          # 12 tiles, 12 feeders, one H100
+```
+
+`shards.keep_work: true` publishes `work_keep.tar` for any shard, so its
+`tile_ngmix` can be rerun later with another backend.
+
+On a Fir H100 with 12 feeder cores, jax fits 32 tiles per GPU-hour (89% of the
+device's own rate). `scripts/sh/ngmix_gpu_check.sh` checks a new cluster's GPU
+(nvidia-smi, the jax-vs-stock test, the device rate from
+`scripts/python/ngmix_jax_bench.py`).
+
 ## Run-2 publication planning
 
 `python workflow/scripts/tile_universe.py DR6.txt tiles.txt` writes the sorted catalogue tile list.
