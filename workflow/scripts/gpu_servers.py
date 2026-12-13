@@ -53,17 +53,17 @@ def start(cfg, logs):
             and not (t == "--env" and profile[i + 1:i + 2] and
                      profile[i + 1].startswith("PYTHONPATH="))]
     path = ":".join(p for p in (str(REPO / "src"), cfg.get("pythonpath")) if p)
-    # The real path: on Nibi $SLURM_TMPDIR is under the /localscratch symlink,
-    # which the containers do not bind; its target under /local they do.
-    tmp = os.path.realpath(os.environ["SLURM_TMPDIR"])
-    args += ["--nv", "--env", f"PYTHONPATH={path}", "--bind", tmp,
+    # Sockets live in /dev/shm: node-local, shared by every container
+    # Apptainer starts, and rebound by no profile (Nibi's binds a tile store
+    # over /local/scratch, which hides $SLURM_TMPDIR's real path).
+    args += ["--nv", "--env", f"PYTHONPATH={path}",
              *shlex.split(cfg.get("apptainer_args") or "")]
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
     job = os.environ.get("SLURM_JOB_ID", "local")
     procs, socks = [], []
     for i, gpu in enumerate(gpus()):
-        sock = f"{tmp}/ngmix-gpu-{i}.sock"
+        sock = f"/dev/shm/sp-ngmix-{job}-{i}.sock"
         cmd = ["apptainer", "exec", "--env", f"CUDA_VISIBLE_DEVICES={gpu}", *args, image,
                "python", "-m", "shapepipe.modules.ngmix_package.gpu_server", sock,
                str(logs / f"gpu-server-{job}-{i}.json"),
