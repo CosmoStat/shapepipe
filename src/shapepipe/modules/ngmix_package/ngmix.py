@@ -10,6 +10,7 @@ import functools
 import os
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import ngmix
@@ -1525,7 +1526,7 @@ class Ngmix(object):
         n_emptied = 0
         saved_batch_cumul = 0
 
-        def finish(jobs):
+        def fit_and_record(jobs):
             """Fit queued objects with the backend and record their results."""
             nonlocal n_ngmix_fail, n_fitted, n_flagged, count_batch
             nonlocal saved_batch_cumul, final_res
@@ -1600,6 +1601,20 @@ class Ngmix(object):
                 for rows in backend.single_epoch(fitted):
                     single_epoch_rows.extend(rows)
 
+        # A batched backend fits one batch in a worker thread while this loop
+        # prepares the next (the fit mostly waits on the device); batches are
+        # recorded in order, so the output is as if fitted inline.
+        inflight = None
+
+        def finish(jobs):
+            nonlocal inflight
+            if backend.batch_size == 1:
+                fit_and_record(jobs)
+                return
+            if inflight is not None:
+                inflight.result()
+            inflight = worker.submit(fit_and_record, jobs)
+
         backend = make_backend(
             self._backend,
             centroid_source=self._centroid_source,
@@ -1611,6 +1626,7 @@ class Ngmix(object):
             defect_fill=self._defect_fill,
             weight_source=self._weight_source,
         )
+        worker = ThreadPoolExecutor(1)
         pending = []
         rows = chunk_rows(
             len(tile_cat.obj_id), self._id_obj_min, self._id_obj_max
@@ -1693,6 +1709,9 @@ class Ngmix(object):
                     + f" {n_fitted} fitted"
                 )
         finish(pending)
+        if inflight is not None:
+            inflight.result()
+        worker.shutdown()
 
         self._w_log.info(
             f"ngmix loop finished: {count} iterated"
@@ -3214,7 +3233,7 @@ class JaxBackend(StockBackend):
     node's :mod:`.gpu_server`, which batches every ngmix process's objects.
     """
 
-    batch_size = 4096
+    batch_size = 1024
 
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
