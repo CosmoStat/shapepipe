@@ -680,8 +680,17 @@ class Tile_cat():
 
         # Optional columns — may be absent in external (non-SExtractor) catalogs
         self.flux = np.copy(data['FLUX_AUTO']) if 'FLUX_AUTO' in cols else None
-        # Tile-grid labels supply the catalogue-level neighbour flag.
-        # Per-epoch registered labels are read from the image vignette store.
+        self.vign = (
+            ChunkStamps(data['VIGNET'], self.rows)
+            if 'VIGNET' in cols
+            else None
+        )
+
+        # Coadd-frame segmentation stamp (integer labels, the catalogue's
+        # NUMBER), one per object on the grid of its VIGNET, overlaid
+        # MegaCam-flipped on every epoch (flip_only_overlay); it defines the
+        # neighbours with the VIGNET markers (split_tile_markers) and the
+        # catalogue-level neighbour flag.
         self.seg = (
             ChunkStamps(data['SEG_VIGNET'], self.rows)
             if 'SEG_VIGNET' in cols
@@ -699,9 +708,12 @@ class Postage_stamp():
     ----------
     bkg_sub: bool
         Subtract per-epoch backgrounds.
+    megacam_flip: bool
+        Flip the tile VIGNET and SEG_VIGNET stamps to each epoch's CCD
+        orientation (:meth:`Ngmix.MegaCamFlip`).
 
     """
-    def __init__(self, bkg_sub=True):
+    def __init__(self, bkg_sub=True, megacam_flip=True):
         self.gals = []
         self.psfs = []
         self.weights = []
@@ -748,6 +760,7 @@ class Postage_stamp():
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
+        self.megacam_flip = megacam_flip
 
     def record_defects(self, defect, interpolated):
         """Add one kept epoch to the defect diagnostics.
@@ -1863,13 +1876,30 @@ def prepare_postage_stamps(
         if not sigma_mad(gal_vign_sub_bkg) > 0:
             continue
 
-        # Segmentation, neighbour and off-tile maps on this epoch's own pixel
-        # grid (vignetmaker's register_categories).
-        epoch = gal_obj[expccd_name]
-        tile_seg = epoch["SEG_VIGNET"]
-        neighbour = epoch["NEIGHBOUR"]
-        off_tile = epoch["OFF_TILE"]
+        # Tile VIGNET and coadd segmentation stamp, MegaCam-flipped onto the
+        # epoch's orientation (flip_only_overlay): the SAME coadd stamps ride
+        # every epoch, with no reprojection onto the exposure grid.
+        tile_vign = (
+            np.copy(tile_cat.vign[i_tile])
+            if tile_cat.vign is not None
+            else None
+        )
+        if stamp.megacam_flip and tile_vign is not None:
+            tile_vign = Ngmix.MegaCamFlip(tile_vign, int(ccd_n))
+        tile_seg = (
+            np.copy(tile_cat.seg[i_tile])
+            if getattr(tile_cat, "seg", None) is not None
+            else None
+        )
+        if stamp.megacam_flip and tile_seg is not None:
+            tile_seg = Ngmix.MegaCamFlip(tile_seg, int(ccd_n))
+
         flag_vign = flag_obj[expccd_name]['VIGNET']
+        # Off-tile pixels are defects (off-tile-pixels-are-defects); the
+        # other -1e30 markers are neighbours.
+        neighbour, off_tile = split_tile_markers(
+            tile_vign, np.shape(gal_vign), tile_seg, obj_id
+        )
         weight_vign = np.where(off_tile, 0, weight_obj[expccd_name]['VIGNET'])
         bkg_rms_vign = (
             bkg_rms_obj[expccd_name]['VIGNET']
@@ -1923,7 +1953,8 @@ def prepare_postage_stamps(
         stamp.neighbours.append(neighbour)
         stamp.bkg_rms.append(bkg_rms_vign_scaled)
         stamp.epoch_names.append(expccd_name)
-        stamp.segs.append(tile_seg)
+        if tile_seg is not None:
+            stamp.segs.append(tile_seg)
         stamp.jacobs.append(jacob)
         stamp.xy.append(np.ravel(epoch_wcs.all_world2pix(
             tile_cat.ra[i_tile], tile_cat.dec[i_tile], 1
@@ -1946,6 +1977,62 @@ def prepare_postage_stamps(
             stamp.ccd = int(ccd_n)
 
     return stamp
+
+def split_tile_markers(tile_vign, shape, seg=None, object_number=None):
+    """Split the tile VIGNET's -1e30 markers into neighbour and off-tile.
+
+    @sc [decision:preparation.categorical_registration]
+    SExtractor writes -1e30 into the tile VIGNET on stamp pixels beyond the
+    tile's edge and, under MASK_TYPE CORRECT, on every above-threshold pixel
+    that is not the object's own pre-CLEAN footprint. A stamp clipped by the
+    tile's rectangle loses whole rows and whole columns from its border, so
+    the off-tile pixels are the union of the runs of entirely -1e30 rows and
+    columns that start at a stamp border.
+
+    The other markers also fall on pixels no other object owns: detections
+    smaller than DETECT_MINAREA and fragments CLEAN merged into the object
+    itself. With ``seg``, the neighbour pixels are the markers on another
+    label's footprint (any label but 0 and ``object_number``; the catalogue
+    join's -1 marks a detection that left the catalogue). Without ``seg``,
+    every interior marker is a neighbour.
+
+    Parameters
+    ----------
+    tile_vign : numpy.ndarray or None
+        Tile VIGNET stamp, oriented like the epoch; ``None`` marks nothing.
+    shape : tuple of int
+        Stamp shape, used when ``tile_vign`` is ``None``.
+    seg : numpy.ndarray, optional
+        The object's SEG_VIGNET stamp, oriented like ``tile_vign``.
+    object_number : int, optional
+        The object's label in ``seg``; required with ``seg``.
+
+    Returns
+    -------
+    numpy.ndarray of bool
+        Neighbour pixels.
+    numpy.ndarray of bool
+        Off-tile pixels.
+    """
+    if tile_vign is None:
+        return np.zeros(shape, dtype=bool), np.zeros(shape, dtype=bool)
+    marker = tile_vign == -1e30
+
+    def border_runs(full):
+        # Lines in the unbroken run of marked lines from either border.
+        lead = np.logical_and.accumulate(full)
+        trail = np.logical_and.accumulate(full[::-1])[::-1]
+        return lead | trail
+
+    off_tile = (
+        border_runs(marker.all(axis=1))[:, None]
+        | border_runs(marker.all(axis=0))[None, :]
+    )
+    neighbour = marker & ~off_tile
+    if seg is not None:
+        neighbour &= (seg != 0) & (seg != object_number)
+    return neighbour, off_tile
+
 
 def background_subtract(gal,bkg):
     """background subtraction.
