@@ -92,6 +92,14 @@ METACAL_PSFS = (
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_PSF = "fitgauss"
 
+# Engine computing metacal and the Gaussian fits, selectable with
+# NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
+# "numba" runs the compiled engine in numba_metacal (fitgauss only), one
+# object at a time; "jax" runs batches of objects on a GPU (jax_backend).
+NGMIX_BACKENDS = ("stock", "numba", "jax")
+# @sc [decision:shape_measurement.metacal_engine]
+NGMIX_BACKEND = "stock"
+
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
 # 1e-5 is the value Axel Guinot's #749 reproduction used. The fit is driven
@@ -653,7 +661,6 @@ class Tile_cat():
         self.rows = chunk_rows(len(self.obj_id), self.row_min, self.row_max)
 
         # Optional columns — may be absent in external (non-SExtractor) catalogs
-        self.flux = np.copy(data['FLUX_AUTO']) if 'FLUX_AUTO' in cols else None
         # Tile-grid labels supply the catalogue-level neighbour flag.
         # Per-epoch registered labels are read from the image vignette store.
         self.seg = (
@@ -949,6 +956,9 @@ class Ngmix(object):
         Where ngmix reads per-pixel inverse-variance weights from, one of
         ``WEIGHT_SOURCES`` (see :func:`prepare_ngmix_weights`); the default is
         ``WEIGHT_SOURCE``.
+    backend : str, optional
+        Metacal and fitting engine, one of ``NGMIX_BACKENDS`` (see
+        :func:`do_ngmix_metacal`); the default is ``NGMIX_BACKEND``.
 
     Notes
     -----
@@ -966,7 +976,7 @@ class Ngmix(object):
     """
 
     _weight_source = WEIGHT_SOURCE
-    _backend = "stock"
+    _backend = NGMIX_BACKEND
 
     def __init__(
         self,
@@ -988,7 +998,7 @@ class Ngmix(object):
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
         weight_source=WEIGHT_SOURCE,
-        backend="stock",
+        backend=NGMIX_BACKEND,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -1038,6 +1048,17 @@ class Ngmix(object):
                 + f" {METACAL_PSFS}"
             )
 
+        if backend not in NGMIX_BACKENDS:
+            raise ValueError(
+                f"Unknown NGMIX_BACKEND '{backend}'; expected one of"
+                + f" {NGMIX_BACKENDS}"
+            )
+        if backend == "numba" and metacal_psf != "fitgauss":
+            raise ValueError(
+                "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
+                + f" only, not '{metacal_psf}'"
+            )
+
         self._tile_cat_path = input_file_list[0]
         if bkg_sub:
             bkg_path, psf_path, weight_path, flag_path = (
@@ -1083,11 +1104,6 @@ class Ngmix(object):
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
         self._weight_source = weight_source
-        if backend not in NGMIX_BACKENDS:
-            raise ValueError(
-                f"Unknown NGMIX_BACKEND '{backend}'; expected one of"
-                + f" {NGMIX_BACKENDS}"
-            )
         self._backend = backend
 
         self._w_log = w_log
@@ -1682,11 +1698,6 @@ class Ngmix(object):
             )
             obj_prior = get_prior(stamp_pixel_scale(stamp.jacobs), obj_rng)
 
-            flux_guess = (
-                tile_cat.flux[i_tile]
-                if tile_cat.flux is not None
-                else 1.0
-            )
             # The central object's segmentation label IS its SExtractor
             # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
             # that produced the tile catalogue, so obj_id is authoritative
@@ -1696,7 +1707,7 @@ class Ngmix(object):
             if self._blend_handling == "uberseg":
                 self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
             pending.append(ObjectJob(
-                obj_id, i_tile, stamp, obj_prior, flux_guess, obj_rng
+                obj_id, i_tile, stamp, obj_prior, obj_rng
             ))
             if len(pending) >= backend.batch_size:
                 finish(pending)
@@ -3005,7 +3016,7 @@ def average_original_psf(gal_obs_list, psf_runner):
     return _average_psf_fits(fit(gal_obs) for gal_obs in gal_obs_list)
 
 
-def make_runners(prior, flux_guess, rng):
+def make_runners(prior, rng):
     """Build the module's galaxy and PSF runners.
 
     Single source of truth for the fitter configuration (Gaussian galaxy
@@ -3017,8 +3028,6 @@ def make_runners(prior, flux_guess, rng):
     ----------
     prior : ngmix.joint_prior.PriorSimpleSep
         Priors for the fitting parameters.
-    flux_guess : float
-        Initial flux guess.
     rng : numpy.random.RandomState
         Random state for the guessers.
 
@@ -3032,12 +3041,29 @@ def make_runners(prior, flux_guess, rng):
     guesser = ngmix.guessers.TPSFFluxAndPriorGuesser(rng=rng, T=0.25, prior=prior)
 
     psf_fitter = ngmix.fitting.Fitter(model='gauss', prior=prior)
-    psf_guesser = ngmix.guessers.TFluxGuesser(rng=rng, T=0.25, prior=prior, flux=flux_guess)
+    psf_guesser = PSFStampFluxGuesser(rng=rng, T=0.25, prior=prior)
 
     return (
         ngmix.runners.Runner(fitter=fitter, guesser=guesser, ntry=5),
         ngmix.runners.PSFRunner(fitter=psf_fitter, guesser=psf_guesser, ntry=2),
     )
+
+
+class PSFStampFluxGuesser(ngmix.guessers.TFluxGuesser):
+    """TFluxGuesser whose central flux is the sum of the PSF stamp it fits.
+
+    The PSF runner fits both the original PSF stamps and metacal's
+    reconvolution kernels, whose fluxes are those of their stamps, not of
+    the galaxy.
+    @sc [decision:shape_measurement.fit_initialisation]
+    """
+
+    def __init__(self, rng, T, prior):
+        super().__init__(rng=rng, T=T, flux=1.0, prior=prior)
+
+    def __call__(self, nrand=1, obs=None):
+        self.fluxes = np.array([obs.image.sum()], dtype="f8")
+        return super().__call__(nrand=nrand, obs=obs)
 
 
 def _resolve_fusion_target_psf(obs, metacal_psf, rng):
@@ -3112,7 +3138,7 @@ def _run_fusion_metacal(
 MCAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
 
 
-def single_epoch_jobs(stamp, obj_id, flux_guess):
+def single_epoch_jobs(stamp, obj_id):
     """Split an object into one-epoch jobs for the single-epoch refits.
 
     Every epoch becomes a one-epoch stamp with its own RNG, seeded from the
@@ -3144,7 +3170,7 @@ def single_epoch_jobs(stamp, obj_id, flux_guess):
             "i_epoch": n_e, "n_epoch": len(stamp.gals),
             "x": stamp.xy[n_e][0], "y": stamp.xy[n_e][1],
         }
-        jobs.append((row, ObjectJob(obj_id, -1, one, prior, flux_guess, rng)))
+        jobs.append((row, ObjectJob(obj_id, -1, one, prior, rng)))
     return jobs
 
 
@@ -3186,15 +3212,15 @@ class ObjectJob(NamedTuple):
     i_tile: int
     stamp: "Postage_stamp"
     prior: object
-    flux_guess: float
     rng: np.random.RandomState
 
 
-NGMIX_BACKENDS = ("stock", "jax")
-
-
 class StockBackend:
-    """ngmix and esheldon/metacal on the CPU, one object at a time."""
+    """One object at a time on the CPU, through :func:`do_ngmix_metacal`.
+
+    Its ``backend`` keyword picks the engine there: stock ngmix and
+    esheldon/metacal, or numba.
+    """
 
     batch_size = 1
 
@@ -3204,7 +3230,7 @@ class StockBackend:
     def _fit(self, job):
         try:
             return do_ngmix_metacal(
-                job.stamp, job.prior, job.flux_guess, job.rng,
+                job.stamp, job.prior, job.rng,
                 object_number=job.obj_id, **self._kwargs,
             )
         except Exception as err:
@@ -3218,8 +3244,7 @@ class StockBackend:
         """Single-epoch refit rows of each job."""
         return [
             [single_epoch_row(row, self._fit(one))
-             for row, one in single_epoch_jobs(
-                 job.stamp, job.obj_id, job.flux_guess)]
+             for row, one in single_epoch_jobs(job.stamp, job.obj_id)]
             for job in jobs
         ]
 
@@ -3278,7 +3303,7 @@ class JaxBackend(StockBackend):
 
     def single_epoch(self, jobs):
         per_job = [
-            single_epoch_jobs(job.stamp, job.obj_id, job.flux_guess)
+            single_epoch_jobs(job.stamp, job.obj_id)
             for job in jobs
         ]
         flat = [one for parts in per_job for _, one in parts]
@@ -3289,16 +3314,16 @@ class JaxBackend(StockBackend):
         ]
 
 
-def single_epoch_fits(stamp, obj_id, flux_guess, **kwargs):
+def single_epoch_fits(stamp, obj_id, **kwargs):
     """Single-epoch refit rows of one object with the stock backend."""
-    job = ObjectJob(obj_id, -1, stamp, None, flux_guess, None)
+    job = ObjectJob(obj_id, -1, stamp, None, None)
     return StockBackend(**kwargs).single_epoch([job])[0]
 
 
 def make_backend(name, **kwargs):
     """The ngmix backend called ``name`` (one of ``NGMIX_BACKENDS``)."""
-    if name == "stock":
-        return StockBackend(**kwargs)
+    if name in ("stock", "numba"):
+        return StockBackend(backend=name, **kwargs)
     if name == "jax":
         return JaxBackend(**kwargs)
     raise ValueError(
@@ -3399,11 +3424,11 @@ def build_observations(
 
 
 def do_ngmix_metacal(
-    stamp, prior, flux_guess, rng, centroid_source="wcs",
+    stamp, prior, rng, centroid_source="wcs",
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
     metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
-    metacal_noise=METACAL_NOISE,
+    metacal_noise=METACAL_NOISE, backend=NGMIX_BACKEND,
 ):
     """Do Ngmix Metacal.
 
@@ -3424,8 +3449,6 @@ def do_ngmix_metacal(
         Postage stamps for all epochs of one galaxy.
     prior : ngmix.joint_prior.PriorSimpleSep
         Priors for the fitting parameters.
-    flux_guess : float
-        Initial flux guess.
     rng : numpy.random.RandomState
         Random state for guesses and priors.
     centroid_source : {"wcs", "hsm"}, optional
@@ -3467,6 +3490,12 @@ def do_ngmix_metacal(
     weight_source : str, optional
         Per-pixel inverse-variance weight source (one of ``WEIGHT_SOURCES``)
         passed through to :func:`make_ngmix_observation`.
+    backend : {"stock", "numba"}, optional
+        Engine for metacal and the fits, given the same observations.
+        ``"stock"`` (default) runs ngmix and esheldon/metacal; ``"numba"``
+        runs :func:`~shapepipe.modules.ngmix_package.numba_metacal.metacal_fit`
+        (fitgauss only), whose reconvolution PSF is the analytic round
+        Gaussian.
 
     Returns
     -------
@@ -3492,7 +3521,19 @@ def do_ngmix_metacal(
         metacal_noise=metacal_noise,
     )
 
-    runner, psf_runner = make_runners(prior, flux_guess, rng)
+    if backend == "numba":
+        from shapepipe.modules.ngmix_package import numba_metacal
+
+        resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
+            gal_obs_list, prior, rng, metacal_noise
+        )
+        return MetacalResult(
+            resdict=resdict,
+            reconv=_average_psf_fits(reconv_fits),
+            orig=_average_psf_fits(orig_fits),
+        )
+
+    runner, psf_runner = make_runners(prior, rng)
 
     # Fit the ORIGINAL (psfex/mccd) PSF before metacal reconvolves it. Use a
     # psf_runner seeded from a snapshot of rng's state so this prefit does NOT
@@ -3501,7 +3542,7 @@ def do_ngmix_metacal(
     # COPY of each gal_obs.psf, so gal_obs_list also reaches boot.go pristine.
     prefit_rng = np.random.RandomState()
     prefit_rng.set_state(rng.get_state())
-    _, prefit_psf_runner = make_runners(prior, flux_guess, prefit_rng)
+    _, prefit_psf_runner = make_runners(prior, prefit_rng)
     psf_orig_res = average_original_psf(gal_obs_list, prefit_psf_runner)
 
     if metacal_noise == "fixnoise":

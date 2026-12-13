@@ -31,7 +31,7 @@ def _job(seed, shear, n_epochs):
     stamp.xy = [np.array([100.0 * k, 200.0 * k]) for k in range(n_epochs)]
     rng = np.random.RandomState(seed)
     prior = get_prior(stamp_pixel_scale(stamp.jacobs), rng)
-    return ObjectJob(seed, 0, stamp, prior, 1.0, rng)
+    return ObjectJob(seed, 0, stamp, prior, rng)
 
 
 @pytest.mark.parametrize("metacal_noise", ["fusion", "fixnoise"])

@@ -547,7 +547,12 @@ rule tile_ngmix:
                      ("SP_METACAL_NOISE", METACAL_NOISE),
                      ("SP_METACAL_PSF", METACAL_PSF),
                      ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
-                     ("SP_NGMIX_BACKEND", NGMIX_BACKEND)) if v},
+                     ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
+                     # numba caches compiled kernels beside its source,
+                     # read-only in the container: one cache per run.
+                     ("NUMBA_CACHE_DIR",
+                      NGMIX_BACKEND == "numba" and f"{RUN_DIR}/.numba-cache"))
+                     if v},
                  **blend_env("tile_ngmix")},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall
