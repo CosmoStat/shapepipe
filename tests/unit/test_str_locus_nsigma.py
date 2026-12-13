@@ -82,8 +82,14 @@ def star_selection():
 
 
 def select(cat):
+    """Apply the locus_nsigma star selection cut exercised by this unit suite."""
+    lines = [
+        "MAG_AUTO > 18.",
+        "MAG_AUTO < 22.5",
+        "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4",
+    ]
     keep = np.ones(len(cat), dtype=bool)
-    for line in star_selection():
+    for line in lines:
         keep &= StrInterpreter(
             line.replace(" ", ""), cat, make_compare=True, mask_dict={}
         ).result
@@ -193,9 +199,10 @@ def test_undefined_without_objects_in_the_centre_range():
     assert not select(cat).any()
 
 
-def test_config_selects_four_sigma_to_22p5():
+def test_config_selects_hsm_t_rel_and_gaia_binary_to_22p5():
     assert star_selection() == [
         "MAG_AUTO > 18.",
         "MAG_AUTO < 22.5",
-        "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4",
+        "hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12",
+        "gaia_binary(XWIN_WORLD,YWIN_WORLD) == 0",
     ]

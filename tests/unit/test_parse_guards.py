@@ -127,3 +127,31 @@ def test_sims_share_the_masked_star_selection():
 def test_mask_guard_runs_on_the_parsed_run():
     assert _called("MASK_USERS = mask_users(INPUT_TYPE, PSF_MODEL)")
     assert _called("refuse_missing_masks(")
+
+
+# --- Gaia binary catalogue: required whenever star_selection.setools runs ------
+
+def test_gaia_binary_cat_refused_when_unset():
+    with pytest.raises(WorkflowError, match="gaia_binary_cat is unset"):
+        _lift("refuse_missing_gaia_binary_cat")("psfex", "", "here")
+
+
+def test_gaia_binary_cat_refused_when_missing(tmp_path):
+    with pytest.raises(WorkflowError, match="file does not exist"):
+        _lift("refuse_missing_gaia_binary_cat")(
+            "psfex", str(tmp_path / "missing.npz"), "here"
+        )
+
+
+def test_gaia_binary_cat_accepted_when_present(tmp_path):
+    cat = tmp_path / "gaia_binaries.npz"
+    cat.write_bytes(b"placeholder")
+    _lift("refuse_missing_gaia_binary_cat")("psfex", str(cat), "here")
+
+
+def test_fake_psf_needs_no_gaia_binary_cat():
+    _lift("refuse_missing_gaia_binary_cat")("fake", "", "here")
+
+
+def test_gaia_binary_guard_runs_on_the_parsed_run():
+    assert _called("refuse_missing_gaia_binary_cat(")

@@ -137,6 +137,8 @@ def _exp_psf_env():
                 env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
             if PSFEX_REG_STATIC_TEMPLATE:
                 env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
+    if GAIA_BINARY_CAT:
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None

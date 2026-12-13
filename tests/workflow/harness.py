@@ -98,6 +98,8 @@ class Campaign:
                 ),
             },
         }
+        gaia_cat = self.root / "gaia_binaries.npz"
+        gaia_cat.write_bytes(b"")
         self.config = {
             "run": self.name,
             "machine": "candide",
@@ -105,6 +107,7 @@ class Campaign:
             "psf_model": self.psf_model,
             "psf_dict": str(self.root / "psf_dict.pickle")
             if self.psf_model == "fake" else "",
+            "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
             "clean": True,
             "clean_tiles": True,
             "clean_ignore_tiles": [self.ignored],
