@@ -8,6 +8,7 @@ This module defines a class for handling string operations.
 
 import itertools
 import operator
+import os
 import re
 
 import numpy as np
@@ -235,6 +236,119 @@ def locus_nsigma(size, mag, snr, veto=None):
     return out
 
 
+_GAIA_BINARY_CACHE = {}
+
+
+def hsm_t_rel(vignets, mag, veto=None):
+    """Relative adaptive-moment size offset ``|T_HSM - T_bright| / T_bright`` per object.
+
+    Measures HSM adaptive moments (``T = 2 * sigma**2``) directly on each
+    unflagged SExtractor vignet (masking sentinel pixels and raw-zero blocks
+    below ``-6 sigma`` of the sky border), sets ``T_bright`` from the CCD's
+    bright-star locus (``18 < mag < 20.5``), and returns ``|T / T_bright - 1|``.
+    Objects with failed moments or outside the candidate magnitude range return
+    ``inf``.
+    """
+    import galsim
+
+    mag = np.asarray(mag, dtype=float)
+    n = len(mag)
+    out = np.full(n, np.inf, dtype=float)
+    vigs = np.asarray(vignets, dtype=np.float64)
+    if vigs.ndim != 3 or len(vigs) != n:
+        return out
+
+    cand = np.isfinite(mag) & (mag > 16.0) & (mag < 23.0)
+    if veto is not None:
+        cand &= np.asarray(veto) == 0
+
+    t_hsm = np.full(n, np.nan, dtype=float)
+    ny, nx = vigs.shape[1], vigs.shape[2]
+    border = np.zeros((ny, nx), dtype=bool)
+    border[:4, :] = True
+    border[-4:, :] = True
+    border[:, :4] = True
+    border[:, -4:] = True
+
+    for i in np.flatnonzero(cand):
+        v = vigs[i]
+        valid = np.isfinite(v) & (v > -1e20)
+        bvals = v[border & valid]
+        if bvals.size < 16:
+            continue
+        sky_med = float(np.median(bvals))
+        mad = float(np.median(np.abs(bvals - sky_med)))
+        sig_sky = 1.4826 * mad
+        bad = ~valid
+        if sig_sky > 0.0:
+            bad |= v < (sky_med - 6.0 * sig_sky)
+        if int(np.sum(bad)) > (ny * nx) // 2:
+            continue
+        im = galsim.ImageD(np.where(bad, 0.0, v - sky_med), scale=1.0)
+        bmask = galsim.ImageI(bad.astype(np.int32), scale=1.0)
+        mom = galsim.hsm.FindAdaptiveMom(im, badpix=bmask, strict=False)
+        if mom.moments_status == 0 and mom.moments_sigma > 0.0 and np.isfinite(mom.moments_sigma):
+            t_hsm[i] = 2.0 * (float(mom.moments_sigma) ** 2)
+
+    bright = cand & (mag > LOCUS_T_MAG_MIN) & (mag < LOCUS_T_MAG_MAX) & np.isfinite(t_hsm) & (t_hsm > 0.0)
+    if int(np.sum(bright)) < 3:
+        return out
+    fwhm_b = FWHM_PER_SIGMA * np.sqrt(0.5 * t_hsm[bright])
+    centre_fwhm = stellar_locus(fwhm_b)[0]
+    if np.isfinite(centre_fwhm) and centre_fwhm > 0.0:
+        t_bright = 2.0 * (centre_fwhm / FWHM_PER_SIGMA) ** 2
+    else:
+        t_bright = float(np.median(t_hsm[bright]))
+    if not (np.isfinite(t_bright) and t_bright > 0.0):
+        return out
+
+    ok = np.isfinite(t_hsm) & (t_hsm > 0.0)
+    out[ok] = np.abs(t_hsm[ok] - t_bright) / t_bright
+    return out
+
+
+def gaia_binary(ra, dec):
+    """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0."""
+    ra = np.asarray(ra, dtype=np.float64)
+    dec = np.asarray(dec, dtype=np.float64)
+    n = len(ra)
+    out = np.zeros(n, dtype=np.int8)
+    cat_path = os.environ.get("SP_GAIA_BINARY_CAT", "").strip()
+    if not cat_path or n == 0:
+        return out
+
+    tree = _GAIA_BINARY_CACHE.get(cat_path)
+    if tree is None:
+        from scipy.spatial import cKDTree
+
+        if cat_path.endswith(".npz"):
+            z = np.load(cat_path)
+            gra, gdec = np.asarray(z["ra"], np.float64), np.asarray(z["dec"], np.float64)
+        else:
+            from astropy.io import fits
+
+            with fits.open(cat_path, memmap=True) as hdul:
+                d = hdul[1].data
+                gra = np.asarray(d["ra"], np.float64)
+                gdec = np.asarray(d["dec"], np.float64)
+        r_rad, d_rad = np.deg2rad(gra), np.deg2rad(gdec)
+        c = np.cos(d_rad)
+        gxyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])
+        tree = cKDTree(gxyz)
+        _GAIA_BINARY_CACHE[cat_path] = tree
+
+    ok = np.isfinite(ra) & np.isfinite(dec)
+    if not np.any(ok):
+        return out
+    r_rad, d_rad = np.deg2rad(ra[ok]), np.deg2rad(dec[ok])
+    c = np.cos(d_rad)
+    xyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])
+    rad_1as = np.deg2rad(1.0 / 3600.0)
+    dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
+    out[ok] = (dist < rad_1as).astype(np.int8)
+    return out
+
+
 class StrInterpreter(object):
     """String Interpreter Class.
 
@@ -442,6 +556,8 @@ class StrInterpreter(object):
         self._stat_func["locus_width"] = self._locus_width
         self._stat_func["locus_nsigma"] = locus_nsigma
         self._stat_func["size_locus"] = size_locus
+        self._stat_func["hsm_t_rel"] = hsm_t_rel
+        self._stat_func["gaia_binary"] = gaia_binary
         self._stat_func["sqrt"] = np.sqrt
         self._stat_func["pow"] = pow
         self._stat_func["log"] = np.log

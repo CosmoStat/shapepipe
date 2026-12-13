@@ -317,18 +317,40 @@ def _ccd_id_from_path(path):
     return _exp_ccd_from_path(path)[1]
 
 
-def _load_gram_from_psfex_cat(cat_path):
-    """Read accepted star positions (FLAGS_PSF == 0) from psfex_cat -> 6x6 local Gram."""
+def _load_gram_from_psfex_cat(cat_path, gram_weight_mode="unweighted", psf_accuracy=0.01):
+    """Read accepted star positions (FLAGS_PSF == 0) from psfex_cat -> (6x6 local Gram, n_acc, n_eff).
+
+    When ``gram_weight_mode == 'snr2'`` and ``SNR_PSF`` is present in ``LDAC_OBJECTS``,
+    weights each accepted star by PSFEx's inverse-variance weight proxy
+    ``w_i = SNR_i^2 / (1 + (psf_accuracy * SNR_i)^2)`` normalized to Kish effective
+    star count ``N_eff = (sum w)^2 / sum w^2``. Falls back cleanly to unweighted when
+    ``SNR_PSF`` is absent or ``gram_weight_mode == 'unweighted'``.
+    """
     with fits.open(cat_path) as hdul:
         data = hdul["LDAC_OBJECTS"].data
         ok = data["FLAGS_PSF"] == 0
-        if int(np.sum(ok)) < 6:
-            return None, int(np.sum(ok))
+        n_ok = int(np.sum(ok))
+        if n_ok < 6:
+            return None, n_ok, 0.0
         vc = np.asarray(data["VECTOR_CONTEXT"][ok], dtype=np.float64)
         tu = (vc[:, 0] - XC) / LX
         tv = (vc[:, 1] - YC) / LY
         psi = ortho_design(tu, tv)
-        return psi.T @ psi, int(np.sum(ok))
+        if gram_weight_mode == "snr2" and "SNR_PSF" in data.columns.names:
+            snr = np.asarray(data["SNR_PSF"][ok], dtype=np.float64)
+            valid = np.isfinite(snr) & (snr > 0.0)
+            if np.any(valid):
+                med_snr = float(np.median(snr[valid]))
+                snr = np.where(valid, np.clip(snr, 1.0, 1e4), med_snr)
+                a = max(float(psf_accuracy), 0.0)
+                w = (snr * snr) / (1.0 + (a * snr) ** 2)
+                sw = float(np.sum(w))
+                sw2 = float(np.sum(w * w))
+                if sw > 0.0 and sw2 > 0.0:
+                    n_eff = (sw * sw) / sw2
+                    w_norm = w * (n_eff / sw)
+                    return (psi * w_norm[:, None]).T @ psi, n_ok, float(n_eff)
+        return psi.T @ psi, n_ok, float(n_ok)
 
 
 def regularize_exposure_psfs(
@@ -341,6 +363,8 @@ def regularize_exposure_psfs(
     static_template_path=None,
     star_thresh=20,
     chi2_thresh=10.0,
+    gram_weight_mode="unweighted",
+    psf_accuracy=0.01,
     output_summary_path=None,
 ):
     """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
@@ -414,7 +438,11 @@ def regularize_exposure_psfs(
             )
             L_loc = np.tensordot(M, B, axes=(1, 0))
             L_glob = local_to_global(L_loc, ccd)
-        G_loc, n_cat = _load_gram_from_psfex_cat(cat_path)
+        G_loc, n_cat, n_eff = _load_gram_from_psfex_cat(
+            cat_path,
+            gram_weight_mode=gram_weight_mode,
+            psf_accuracy=psf_accuracy,
+        )
         if G_loc is None:
             skipped.append((ccd, f"cat_stars={n_cat}"))
             continue
@@ -424,6 +452,7 @@ def regularize_exposure_psfs(
             "L_glob": L_glob,
             "G_glob": gram_local_to_global(G_loc, ccd),
             "n_acc": n_acc,
+            "n_eff": n_eff,
             "chi2": chi2,
         }
 
@@ -448,7 +477,7 @@ def regularize_exposure_psfs(
     elif prior_mode == "fp_global":
         priors = fit_global_focal_plane_prior(
             {c: v["L_glob"] for c, v in loaded.items()},
-            {c: v["n_acc"] for c, v in loaded.items()},
+            {c: v["n_eff"] for c, v in loaded.items()},
             ccd_chi2={c: v["chi2"] for c, v in loaded.items()},
             fp_degree=fp_degree,
         )
@@ -491,6 +520,8 @@ def regularize_exposure_psfs(
             hdr["PSFREG_1"] = (float(lambda_lin), "Gram-Ridge linear penalty")
             hdr["PSFREG_P"] = (prior_mode, "PSFEx regularization prior mode")
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
+            hdr["PSFREG_W"] = (str(gram_weight_mode), "Gram weighting mode")
+            hdr["PSFREG_N"] = (round(float(item["n_eff"]), 2), "Effective star count N_eff")
             hdul.writeto(tmp_path, overwrite=True)
         os.replace(tmp_path, psf_path)
 
@@ -500,9 +531,12 @@ def regularize_exposure_psfs(
         "lambda_lin": float(lambda_lin),
         "prior_mode": prior_mode,
         "fp_degree": int(fp_degree),
+        "gram_weight_mode": str(gram_weight_mode),
+        "psf_accuracy": float(psf_accuracy),
         "n_regularized": len(loaded),
         "n_skipped": len(skipped),
         "median_n_acc": float(np.median([v["n_acc"] for v in loaded.values()])),
+        "median_n_eff": float(np.median([v["n_eff"] for v in loaded.values()])),
         "median_q_power_ratio": float(np.median(q_ratios)) if q_ratios else None,
         "seconds": round(time.time() - t0, 4),
     }

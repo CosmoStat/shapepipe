@@ -1,0 +1,123 @@
+## SETools configuration file for star/galaxy separation based on size/mag properties
+##
+## PSF-star candidates are rejected on instrument flags (IMAFLAGS_ISO, corrupted
+## pixels) and on the UNIONS manual mask (MASK_EXT, written by mask_query from
+## its MASK_PATHS). Outlier rejection copes with crowded star fields, but not
+## where compact extended sources outnumber stars on a CCD (M33's HII regions
+## and clusters): they enter the PSF model. The manual mask covers those
+## objects. The locus is placed only on objects the selection can keep (no
+## flag, unmasked: the veto argument of locus_nsigma), as the lowest distinct
+## size peak (size_locus), so masked contaminants do not place it and
+## unmasked ones larger than the stars do not take it.
+##
+## MASK_EXT exists only when mask_query's MASK_PATHS is set; dropping the map
+## means dropping the MASK_EXT lines and veto terms below. SETools has no
+## bitwise operators; select mask bits in MASK_PATHS.
+
+# @sc [decision:masking.psf_star_mask_veto]
+[MASK:flag]
+
+# @sc [decision:detection.saturation_level]
+FLAGS == 0
+
+IMAFLAGS_ISO == 0
+MASK_EXT == 0
+NO_SAVE
+
+
+# @sc [decision:masking.psf_star_mask_veto,decision:star_selection_psf.star_selection_box]
+[MASK:star_selection]
+# Star selection: windowed size within 4 sigma of the stellar locus, where
+# sigma is the locus width and the object's own measurement noise in
+# quadrature (locus_nsigma in str_handler.py). The fourth argument is the
+# veto: only objects the selection could keep (no flag) place the locus. No
+# operators other than + inside the parentheses.
+
+MAG_AUTO > 18.
+MAG_AUTO < 22.5
+hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12
+# @sc [decision:detection.saturation_level]
+FLAGS == 0
+# @sc [decision:masking.pixel_mask_source]
+IMAFLAGS_ISO == 0
+MASK_EXT == 0
+
+[MASK:fwhm_mag_cut]
+FWHM_IMAGE > 0
+FWHM_IMAGE < 40
+MAG_AUTO < 35
+FLAGS == 0
+IMAFLAGS_ISO == 0
+NO_SAVE
+
+# Split the 'star_selection' sample into
+# two random sub-samples with ratio 80/20
+[RAND_SPLIT:star_split]
+# @sc [decision:star_selection_psf.psf_train_validation_split]
+RATIO = 20
+
+MASK = star_selection
+
+# The following selection is only used for plotting
+
+[PLOT:size_mag]
+TYPE = plot
+FORMAT = png
+X_1 = FWHM_IMAGE{fwhm_mag_cut}
+Y_1 = MAG_AUTO{fwhm_mag_cut}
+X_2 = FWHM_IMAGE{star_selection}
+Y_2 = MAG_AUTO{star_selection}
+MARKER_1 = +
+MARKER_2 = .
+MARKERSIZE_1 = 3
+MARKERSIZE_2 = 3
+LABEL_1 = All
+LABEL_2 = "Stars, mean FWHM: @mean(FWHM_WORLD{star_selection})*3600@ arcsec"
+TITLE = "Stellar locus"
+XLABEL = "FWHM (pix)"
+YLABEL = Mag
+
+[PLOT:hist_mag_stars]
+TYPE = hist
+FORMAT = png
+Y = MAG_AUTO{star_selection}
+BIN = 20
+LABEL = "stars"
+XLABEL = "Magnitude"
+YLABEL = "Number"
+TITLE = "Magnitude of stars"
+
+[PLOT:fwhm_field]
+TYPE = scatter
+FORMAT = png
+X = X_IMAGE{star_selection}
+Y = Y_IMAGE{star_selection}
+# @sc [decision:star_selection_psf.star_selection_box,label:diagnostic] stellar-diagnostic-matches-cut
+# FWHM_FIELD plot labels and summary statistics must describe the size cut actually applied.
+SCATTER = FWHM_WORLD{star_selection}*3600
+
+MARKER = .
+LABEL = "FWHM (arcsec)"
+TITLE = "FWHM of stars"
+XLABEL = "X (pix)"
+YLABEL = "Y (pix)"
+
+[PLOT:mag_star_field]
+TYPE = scatter
+FORMAT = png
+X = X_IMAGE{star_selection}
+Y = Y_IMAGE{star_selection}
+SCATTER = MAG_AUTO{star_selection}
+MARKER = .
+LABEL = "Magnitude"
+TITLE = "Magnitude of stars"
+XLABEL = "X (pix)"
+YLABEL = "Y (pix)"
+
+[STAT:star_stat]
+"Nb objects full cat" = len(FWHM_IMAGE)
+"Nb objects not masked" = len(FWHM_IMAGE{flag})
+"Nb stars" = len(FWHM_IMAGE{star_selection})
+"Mean star fwhm selected (arcsec)" = mean(FWHM_WORLD{star_selection})*3600
+"Standard deviation fwhm star selected (arcsec)" = std(FWHM_WORLD{star_selection})*3600
+"Locus windowed size at mag 19 (pix^2)" = size_locus(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT)

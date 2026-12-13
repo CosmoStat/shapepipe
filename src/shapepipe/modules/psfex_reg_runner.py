@@ -84,6 +84,17 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "CHI2_THRESH")
         else 10.0
     )
+    gram_weight_mode = (
+        config.getexpanded(module_config_sec, "GRAM_WEIGHT").strip()
+        if config.has_option(module_config_sec, "GRAM_WEIGHT")
+        else "unweighted"
+    ) or "unweighted"
+    raw_acc = (
+        config.getexpanded(module_config_sec, "PSF_ACCURACY").strip()
+        if config.has_option(module_config_sec, "PSF_ACCURACY")
+        else "0.01"
+    )
+    psf_accuracy = float(raw_acc) if raw_acc else 0.01
 
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
@@ -105,6 +116,8 @@ def psfex_reg_runner(
         static_template_path=static_template,
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
+        gram_weight_mode=gram_weight_mode,
+        psf_accuracy=psf_accuracy,
         output_summary_path=summary_path,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")

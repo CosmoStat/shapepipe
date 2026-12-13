@@ -51,16 +51,20 @@ def _write_synthetic_psf(path, basis, polzero1=1050.0, polscal1=1950.0, polzero2
     fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path, overwrite=True)
 
 
-def _write_synthetic_psfex_cat(path, x, y, flags=None):
+def _write_synthetic_psfex_cat(path, x, y, flags=None, snr=None):
     """Write a minimal valid PSFEx LDAC output catalogue."""
     n = len(x)
     if flags is None:
         flags = np.zeros(n, dtype=np.int16)
     vc = np.column_stack([x, y]).astype(np.float64)
-    c1 = fits.Column(name="FLAGS_PSF", format="I", array=flags)
-    c2 = fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc)
+    cols = [
+        fits.Column(name="FLAGS_PSF", format="I", array=flags),
+        fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc),
+    ]
+    if snr is not None:
+        cols.append(fits.Column(name="SNR_PSF", format="E", array=np.asarray(snr, dtype=np.float32)))
     imhead = fits.BinTableHDU.from_columns([fits.Column(name="Field Header Card", format="80A", array=["SIMPLE  = T"])], name="LDAC_IMHEAD")
-    objs = fits.BinTableHDU.from_columns([c1, c2], name="LDAC_OBJECTS")
+    objs = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
     fits.HDUList([fits.PrimaryHDU(), imhead, objs]).writeto(path, overwrite=True)
 
 
@@ -335,3 +339,72 @@ def test_regularize_exposure_psfs_rejects_mixed_exposures(tmp_path):
     c2 = tmp_path / "psfex_cat-3141867-1.cat"
     with pytest.raises(ValueError, match="expects one exposure"):
         regularize_exposure_psfs([str(p1), str(p2)], [str(c1), str(c2)], lambda_quad=60.0)
+
+
+def test_snr2_gram_weighting_reduces_neff_and_records_headers(tmp_path):
+    """SNR^2 Gram weighting computes Kish N_eff < N_acc for heterogeneous SNR stars and writes headers."""
+    rng = np.random.default_rng(123)
+    psf_paths, cat_paths = [], []
+    # Mix of 5 bright stars (SNR=400) and 35 faint stars (SNR=40): Kish N_eff << 40
+    snr_mix = np.concatenate([np.full(5, 400.0), np.full(35, 40.0)])
+    acc = 0.003
+    w_exp = (snr_mix**2) / (1.0 + (acc * snr_mix) ** 2)
+    neff_expected = float((w_exp.sum() ** 2) / (w_exp**2).sum())
+    assert neff_expected < 15.0  # stark effective count drop vs N=40
+
+    for ccd in (0, 5, 18, 25):
+        psf_p = tmp_path / f"star_split_ratio_80-3141866-{ccd}.psf"
+        cat_p = tmp_path / f"psfex_cat-3141866-{ccd}.cat"
+        basis = rng.normal(scale=0.05, size=(6, 9, 9))
+        basis[0] = 1.0
+        _write_synthetic_psf(psf_p, basis, n_acc=40)
+        _write_synthetic_psfex_cat(
+            cat_p,
+            rng.uniform(50, 2000, size=40),
+            rng.uniform(50, 4550, size=40),
+            snr=snr_mix,
+        )
+        psf_paths.append(str(psf_p))
+        cat_paths.append(str(cat_p))
+
+    summary = regularize_exposure_psfs(
+        psf_paths,
+        cat_paths,
+        lambda_quad=120.0,
+        lambda_lin=40.0,
+        prior_mode="fp_global",
+        fp_degree=1,
+        gram_weight_mode="snr2",
+        psf_accuracy=acc,
+    )
+    assert summary["gram_weight_mode"] == "snr2"
+    assert summary["median_n_eff"] == pytest.approx(neff_expected, rel=1e-3)
+    with fits.open(psf_paths[0]) as hdul:
+        assert hdul[1].header["PSFREG_W"] == "snr2"
+        assert hdul[1].header["PSFREG_N"] == pytest.approx(neff_expected, abs=0.05)
+
+
+def test_snr2_gram_weighting_falls_back_when_snr_psf_absent(tmp_path):
+    """When SNR_PSF column is absent, gram_weight_mode='snr2' falls back to unweighted N_eff == N_acc."""
+    rng = np.random.default_rng(77)
+    psf_p = tmp_path / "star_split_ratio_80-3141866-0.psf"
+    cat_p = tmp_path / "psfex_cat-3141866-0.cat"
+    basis = rng.normal(scale=0.05, size=(6, 9, 9))
+    basis[0] = 1.0
+    _write_synthetic_psf(psf_p, basis, n_acc=30)
+    _write_synthetic_psfex_cat(
+        cat_p,
+        rng.uniform(50, 2000, size=30),
+        rng.uniform(50, 4550, size=30),
+        snr=None,
+    )
+    summary = regularize_exposure_psfs(
+        [str(psf_p)],
+        [str(cat_p)],
+        lambda_quad=80.0,
+        lambda_lin=20.0,
+        prior_mode="zero",
+        gram_weight_mode="snr2",
+    )
+    assert summary["median_n_eff"] == pytest.approx(30.0)
+
