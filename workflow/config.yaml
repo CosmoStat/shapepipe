@@ -211,11 +211,14 @@ machines:
     # The GPU subcluster (submit from trig-login01): 4 H100 80 GB, 96 cores,
     # 750 GB per node; one GPU is a quarter node, 24 cores and 187 GB, and
     # $SLURM_TMPDIR is a RAM disk, so prep stays on the CPU nodes.
+    # One GPU is a quarter node (24 cores, 187.5 GB); a 6-tile shard's RAM-disk
+    # tree alone is ~225 GB, so a GPU shard takes two (48 cores, 375 GB).
     gpu:
-      sbatch: --gpus-per-node=1
+      sbatch: --gpus-per-node=2
       walltime: "3:00:00"
-      cpus: 24
+      cpus: 48
       mem_gb:
+      tmp_reserve_gb: 230
       accounts: [def-waerbeke, def-mjhudson]
     data: *alliance_data
 
