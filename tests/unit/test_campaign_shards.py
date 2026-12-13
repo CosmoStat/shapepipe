@@ -96,3 +96,23 @@ def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     (dest / "COMPLETE.json").unlink()
     assert not allocation.publish(local, dest, dict(status, partial=True, exit_code=143))
     assert not (dest / "COMPLETE.json").exists()
+
+
+def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
+    """The second shard's tiles are requested only after the first's exposures."""
+    stage_cadc = _load("stage_cadc")
+    order = []
+
+    def fake_fetch(url, dest, cert):
+        order.append(dest.name)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"x")
+        return 1
+
+    monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
+    monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: [p.name[5:8] + "0000"])
+    monkeypatch.setattr(stage_cadc.subprocess, "run", lambda *a, **k: None)
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "catalogues", "exposures")}
+    stage_cadc.stage(["202.273", "204.272", "203.273"], inputs, "cert", streams=1, group=1)
+    assert order.index("2040000p.fits.fz") < order.index("CFIS.202.273.r.fits")
+    assert order.index("2020000p.fits.fz") < order.index("CFIS.203.273.r.fits")

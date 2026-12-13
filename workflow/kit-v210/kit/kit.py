@@ -206,11 +206,19 @@ def cmd_stage(a):
                 submitted.add(dest)
                 futs[ex.submit(curl, url, dest)] = dest
 
-        for t in tiles:
-            enqueue(f"{CFIS}/tiles_DR6/CFIS.{t}.r.fits", tile_paths(t)[0])
-        for t in tiles:
-            for (suf, _), dest in zip(TILE_FILES[1:], tile_paths(t)[1:]):
-                enqueue(f"{CFIS}/tiles_DR6/CFIS.{t}.r{suf}", dest)
+        # Shard by shard, in submit's order: a shard's tiles, then (as each
+        # image lands) its exposures, and the next shard's tiles only once
+        # this shard's tile files are in, so the first shards can submit early.
+        groups = list(shards_of(a.patch).values())
+        tile_files = [{p for t in g for p in tile_paths(t)} for g in groups]
+
+        def enqueue_group(k):
+            for t in groups[k]:
+                for (suf, _), dest in zip(TILE_FILES, tile_paths(t)):
+                    enqueue(f"{CFIS}/tiles_DR6/CFIS.{t}.r{suf}", dest)
+
+        k = 0
+        enqueue_group(0)
         while futs:
             done, _ = concurrent.futures.wait(list(futs), return_when=concurrent.futures.FIRST_COMPLETED)
             for f in done:
@@ -224,7 +232,10 @@ def cmd_stage(a):
                     for e in by_tile[t]:
                         for (suf, remote), edest in zip(EXP_FILES, exp_paths(e)):
                             enqueue(f"{CFIS}/{remote}/{e}p{suf}", edest)
-            print(f"[stage] {a.patch}: {len(submitted) - len(futs)}/{len(submitted)} files, "
+            while k + 1 < len(groups) and not tile_files[k] & set(futs.values()):
+                k += 1
+                enqueue_group(k)
+            print(f"[stage] {a.patch} shard {k + 1}/{len(groups)}: {len(submitted) - len(futs)}/{len(submitted)} files, "
                   f"{nbytes[0]/1e9:.1f} GB new, {time.time()-t0:.0f}s", flush=True)
     exps = sorted({e for v in by_tile.values() for e in v})
     write_json(REPO / "patches" / a.patch / "exposures.json", {t: by_tile[t] for t in sorted(by_tile)})

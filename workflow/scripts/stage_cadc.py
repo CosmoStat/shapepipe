@@ -5,7 +5,9 @@
 in the run's `tile_list` (image and weight into `inputs.tiles`, the UNIONS
 catalogue and segmentation map into `inputs.catalogues`), reads each tile
 header's HISTORY cards for the exposures it was stacked from, and fetches
-those (image, weight, flag) into `inputs.exposures`. `--masks` also fetches
+those (image, weight, flag) into `inputs.exposures`, one shard's worth at a
+time in `sp submit`'s order, so the first shards can run while the rest
+stage. `--masks` also fetches
 the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
 
 Transfers are parallel HTTPS streams (`--streams`, default 8) authenticated
@@ -106,15 +108,22 @@ def fetch(url, dest, cert, attempts=5):
     raise RuntimeError(f"failed to fetch {url}")
 
 
-def stage(tiles, inputs, cert, streams, masks=False):
-    """Fetch tiles first, then each tile's exposures as its header lands."""
+def stage(tiles, inputs, cert, streams, masks=False, group=6):
+    """Fetch the tiles in shard order, each group's exposures before the next group.
+
+    Tiles are taken in `sp submit`'s shard order (Dec index, then RA index)
+    in groups of `group`; a group's exposures are queued as its tile images
+    land, and the next group's tiles only once the group's own tile files are
+    in, so shard 0 is staged first and can compute while the rest stage.
+    """
     subprocess.run(["openssl", "x509", "-in", str(cert), "-noout",
                     "-checkend", "21600"], check=True)
     for root in ("tiles", "catalogues", "exposures"):
         for p in Path(inputs[root]).glob(".part.*"):
             p.unlink(missing_ok=True)
-    t0, nbytes, exps = time.time(), 0, set()
-    submitted = set()
+    order = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
+    groups = [order[i:i + group] for i in range(0, len(order), group)]
+    t0, nbytes, exps, submitted = time.time(), 0, set(), set()
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
         futs = {}
 
@@ -123,16 +132,19 @@ def stage(tiles, inputs, cert, streams, masks=False):
                 submitted.add(dest)
                 futs[ex.submit(fetch, url, dest, cert)] = dest
 
+        def enqueue_group(k):
+            for t in groups[k]:
+                for (suf, vault_dir, _), dest in zip(TILE_FILES, tile_paths(t, inputs)):
+                    enqueue(f"{VAULT}/{vault_dir}/CFIS.{t}.r{suf}", dest)
+
         if masks:
             for name in MASK_NAMES:
                 enqueue(f"{VAULT}/{MASKS_DIR}/{name}", Path(inputs["masks"]) / name)
-        # Every tile image before any weight or catalogue: the images carry
-        # the exposure lists, so exposures start flowing as early as possible.
-        for k in range(len(TILE_FILES)):
-            for t in tiles:
-                suf, vault_dir, _ = TILE_FILES[k]
-                enqueue(f"{VAULT}/{vault_dir}/CFIS.{t}.r{suf}", tile_paths(t, inputs)[k])
         image_of = {tile_paths(t, inputs)[0]: t for t in tiles}
+        tile_files = [{p for t in g for p in tile_paths(t, inputs)} for g in groups]
+        k = 0
+        if groups:
+            enqueue_group(0)
         while futs:
             done, _ = concurrent.futures.wait(
                 list(futs), return_when=concurrent.futures.FIRST_COMPLETED)
@@ -144,8 +156,12 @@ def stage(tiles, inputs, cert, streams, masks=False):
                         exps.add(e)
                         for (suf, vault_dir), edest in zip(EXP_FILES, exp_paths(e, inputs)):
                             enqueue(f"{VAULT}/{vault_dir}/{e}p{suf}", edest)
-            print(f"[stage] {len(submitted) - len(futs)}/{len(submitted)} files, "
-                  f"{nbytes / 1e9:.1f} GB new, {time.time() - t0:.0f}s", flush=True)
+            while k + 1 < len(groups) and not tile_files[k] & set(futs.values()):
+                k += 1
+                enqueue_group(k)
+            print(f"[stage] group {k + 1}/{len(groups)}: {len(submitted) - len(futs)}/"
+                  f"{len(submitted)} files, {nbytes / 1e9:.1f} GB new, "
+                  f"{time.time() - t0:.0f}s", flush=True)
     print(f"[stage] complete: {len(tiles)} tiles, {len(exps)} exposures, "
           f"{nbytes / 1e9:.1f} GB fetched in {time.time() - t0:.0f}s")
 
@@ -169,7 +185,9 @@ def main():
     if str(inputs.get("catalogues", "")).startswith("vos:"):
         sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
                  "directory to stage the catalogues into")
-    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks)
+    group = int(((cfg.get("machines", {}).get(cfg.get("machine") or os.environ.get(
+        "SP_PROFILE", "nibi")) or {}).get("shards") or {}).get("tiles") or 6)
+    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group)
 
 
 if __name__ == "__main__":
