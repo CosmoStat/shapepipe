@@ -28,6 +28,8 @@ weight, see :mod:`.batches`) and by a fixed batch size, so a process compiles
 a handful of programs. With ``SP_NGMIX_SERVER`` set, the ngmix processes send
 their buckets to one :mod:`.gpu_server` per GPU instead, which holds the
 compiled programs for the whole job.
+
+@sc [decision:shape_measurement.metacal_engine,scope:file]
 """
 
 import os

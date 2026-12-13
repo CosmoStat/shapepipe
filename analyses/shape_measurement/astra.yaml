@@ -144,6 +144,8 @@ decisions:
       and fits with a compiled analytic-Jacobian Levenberg-Marquardt under ngmix's prior and
       covariance conventions; fitgauss only. On synthetic multi-epoch stamps it matches stock
       ngmix converged to LM tolerance 1e-10 to |dg| ~ 5e-6 (median), about 9x faster per object.
+      "jax" (jax_backend.py) fits batches of objects on a GPU from the same observations, about
+      32 real tiles per H100-hour.
       The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default.
       Values: ngmix.py::NGMIX_BACKEND = "stock".
     options:
@@ -154,6 +156,16 @@ decisions:
         description: >-
           Opt-in, fitgauss only. Real-tile parity against stock is measured on the campaign's
           parity shard before it is selected in any stack.
+      jax:
+        label: Batched JAX engine on a GPU (jax_backend)
+        description: >-
+          Opt-in, fitgauss. Builds the same observations as stock, then runs metacal and the fits
+          for batches of objects as JAX programs on a GPU, in-process or through one server per
+          GPU. Its sheared fits start from the converged noshear fit and its PSF fits from the
+          PSF stamp's flux, so it lacks stock's random-restart response outliers; per-object
+          response scatter on real tiles drops from 0.74 to 0.42, so it needs its own image-sim
+          shear calibration. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
+          (16-84%), stock's own LM-tolerance noise.
   centroid_source:
     label: Jacobian origin at the coadd centroid
     rationale: >-
