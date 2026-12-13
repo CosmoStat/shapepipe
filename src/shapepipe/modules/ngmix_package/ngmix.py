@@ -87,13 +87,20 @@ WEIGHT_SOURCES = ("bkg_rms", "exposure_weight")
 # @sc [decision:shape_measurement.galaxy_pixel_weights]
 WEIGHT_SOURCE = "bkg_rms"
 
-# The epoch cuts (see :func:`prepare_postage_stamps`) reject stamps with
-# more than 10% defects or a defect on the object's own ISO footprint (D0).
-# Both interpolated and noise-filled defects count; neighbours do not.
-# The fraction cut matches DES Y3/Y6 and guards against real-data effects
-# the simulations do not model.
+# The epoch cuts (see :func:`prepare_postage_stamps`). An epoch is dropped
+# when more than EPOCH_MASKED_FRACTION_CUT of its stamp is in
+# :func:`defect_mask`, or when a noise-filled (interpolated) defect pixel lies
+# closer than EPOCH_CENTRAL_DEFECT_RADIUS (EPOCH_INTERPOLATED_DEFECT_RADIUS)
+# pixels to the stamp centre (see :func:`central_defect_vetoes`). The
+# noise-fill radius is set by the largest galaxy tested (0.7" through a 0.9"
+# PSF), the interpolated radius by 3-px bleeds on the same galaxy. The 10%
+# fraction cut matches DES Y3/Y6.
 # @sc [decision:shape_measurement.epoch_masked_fraction_cut]
 EPOCH_MASKED_FRACTION_CUT = 0.10
+# @sc [decision:shape_measurement.footprint_defect_veto]
+EPOCH_CENTRAL_DEFECT_RADIUS = 13
+# @sc [decision:shape_measurement.footprint_defect_veto]
+EPOCH_INTERPOLATED_DEFECT_RADIUS = 7
 
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_TYPES = ('noshear', '1p', '1m', '2p', '2m')
@@ -741,7 +748,7 @@ class Postage_stamp():
         # position seed (see :func:`position_seed`).
         self.ccd = None
         self.epoch_cuts = Counter(
-            considered=0, masked_fraction=0, footprint_defect=0
+            considered=0, masked_fraction=0, central_veto=0
         )
         # The exposure-CCD name of each kept epoch, for the log.
         self.epoch_names = []
@@ -1552,7 +1559,7 @@ class Ngmix(object):
         id_last = -1
         count_batch = 0
         epoch_cuts = Counter(
-            considered=0, masked_fraction=0, footprint_defect=0, failed=0
+            considered=0, masked_fraction=0, central_veto=0, failed=0
         )
         n_emptied = 0
         saved_batch_cumul = 0
@@ -1734,7 +1741,7 @@ class Ngmix(object):
             "epoch cuts:"
             + f" considered={epoch_cuts['considered']}"
             + f" masked_fraction={epoch_cuts['masked_fraction']}"
-            + f" footprint_defect={epoch_cuts['footprint_defect']}"
+            + f" central_veto={epoch_cuts['central_veto']}"
             + f" failed={epoch_cuts['failed']}"
             + f" objects_emptied={n_emptied}"
         )
@@ -1773,20 +1780,21 @@ def prepare_postage_stamps(
     """Gather one object's epoch stamps, dropping epochs its defects spoil.
 
     @sc [decision:preparation.categorical_registration]
-    Categorical inputs are already on each epoch's native extraction grid.
+    Neighbour, off-tile and segmentation masks come from the tile VIGNET and
+    SEG_VIGNET, MegaCam-flipped onto each epoch (:func:`split_tile_markers`).
 
     @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut] epoch-cut-on-defect-mask
     An epoch is dropped when more than ``EPOCH_MASKED_FRACTION_CUT`` of its
     stamp lies in :func:`defect_mask`, the set :func:`prepare_ngmix_weights`
-    zero-weights and fills, or when :func:`footprint_defect_vetoes` finds a
-    defect on the object's ISO footprint or an unavailable footprint.
+    zero-weights and fills, or when :func:`central_defect_vetoes` finds a
+    defect near the object, at the radius of the fill it gets.
     The quarter-turn copies of interpolated pixels that ``DEFECT_WEIGHTING``
     zero-weights or interpolates are not counted.
 
     @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-footprints-are-not-defects
-    Foreign nonzero segmentation footprints, sampled upstream on each
-    exposure grid, are the epoch's neighbour mask (``stamp.neighbours``),
-    not defects. Counting neighbours would reject blended objects.
+    The tile VIGNET's -1e30 markers on other objects' segmentation
+    footprints are the epoch's neighbour mask (``stamp.neighbours``), not
+    defects. Counting neighbours would reject blended objects.
 
     @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.defect_fill] off-tile-pixels-are-defects
     Beyond the tile's edge the epoch holds the object's own light, cut off by
@@ -1913,12 +1921,12 @@ def prepare_postage_stamps(
         if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
             stamp.epoch_cuts["masked_fraction"] += 1
             continue
-        if footprint_defect_vetoes(defect, tile_seg, obj_id):
-            stamp.epoch_cuts["footprint_defect"] += 1
-            continue
         interpolated = interpolated_defects(
             defect, neighbour, blend_handling, defect_fill
         )
+        if central_defect_vetoes(defect, interpolated):
+            stamp.epoch_cuts["central_veto"] += 1
+            continue
         stamp.record_defects(defect, interpolated)
         stamp.record_footprint_defects(flag_vign, interpolated, tile_seg, obj_id)
 
@@ -2424,34 +2432,40 @@ def interpolated_defects(defect, neighbour, blend_handling,
     return interpolable_defects(defect, removed)
 
 
-def footprint_defect_vetoes(defect, seg, object_number):
-    """Whether a defect touches the object's own ISO footprint (D0).
+def central_defect_vetoes(defect, interpolated):
+    """Whether a defect near the stamp centre drops the epoch.
 
-    @sc [decision:shape_measurement.footprint_defect_veto] defect-touches-footprint
-    Reject any overlap of the raw defect mask with ``seg == object_number``,
-    counting both interpolated and noise-filled defects, without dilation.
-    ``seg`` is the tile segmentation registered on the epoch's own pixel
-    grid, so the footprint and the defects share pixels. A footprint
-    touching the stamp border is tested within the stamp. An epoch where the
-    footprint is absent from the stamp is rejected: its overlap cannot be
-    established.
+    @sc [decision:shape_measurement.footprint_defect_veto,decision:shape_measurement.defect_fill] veto-radius-follows-the-fill
+    The epoch is dropped when an interpolated defect pixel lies closer than
+    ``EPOCH_INTERPOLATED_DEFECT_RADIUS`` to the stamp centre, or a
+    noise-filled one closer than ``EPOCH_CENTRAL_DEFECT_RADIUS``: the
+    smallest radii at which the defects kept recover shear within
+    |m| < 1% and |c| < 5e-4. ``interpolated`` is the set
+    :func:`prepare_ngmix_weights` interpolates, so each pixel is vetoed at
+    the radius of the fill it gets; under ``DEFECT_FILL = "noise"`` that set
+    is empty and every defect is vetoed at ``EPOCH_CENTRAL_DEFECT_RADIUS``.
+    The veto reads only masks, so it selects on nothing that responds to
+    shear.
 
     Parameters
     ----------
     defect : numpy.ndarray of bool
         Defect mask of one epoch stamp (:func:`defect_mask`).
-    seg : numpy.ndarray
-        Registered segmentation stamp of the same epoch.
-    object_number : int
-        Object's catalogue ``NUMBER``.
+    interpolated : numpy.ndarray of bool
+        The defect pixels that are interpolated
+        (:func:`interpolated_defects`); the rest are noise-filled.
 
     Returns
     -------
     bool
         ``True`` if the epoch should be dropped.
     """
-    footprint = seg == object_number
-    return bool(not footprint.any() or (defect & footprint).any())
+    radius = np.where(
+        interpolated,
+        EPOCH_INTERPOLATED_DEFECT_RADIUS,
+        EPOCH_CENTRAL_DEFECT_RADIUS,
+    )
+    return bool(np.any(defect & (centre_distance(defect.shape) < radius)))
 
 
 def centre_distance(shape):
