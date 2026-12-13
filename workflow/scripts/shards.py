@@ -37,10 +37,14 @@ a run config's own top-level `shards:` overrides key by key:
                      tile_ngmix and its successors read, to rerun them by hand
     ngmix_job        split each shard in two jobs: the shard's own runs
                      everything before tile_ngmix and keeps its work, and a
-                     second job, with this block's keys over the shard's,
-                     runs tile_ngmix onward from it (ngmix on a GPU: cpus,
-                     mem_gb, walltime, accounts, sbatch and per_job sized
-                     for it)
+                     second job runs tile_ngmix onward from it on a GPU,
+                     shaped by the machine's `gpu:` entry (one GPU, its
+                     cores and memory shared by per_job shards) with this
+                     block's keys over it
+
+With `ngmix_backend: jax` and no ngmix_job, the whole campaign of each shard
+runs in one job shaped by the machine's `gpu:` entry, under the run's
+`shards:` (e.g. a whole patch on a whole GPU node).
 
 `submit` sends each shard where it stands: a split shard with a kept work
 tree from a successful first job goes to an ngmix job, any other incomplete
@@ -93,13 +97,26 @@ class Campaign:
         self.raw = yaml.safe_load(self.run_cfg.read_text()) or {}
         self.cfg = run_config.load(REPO / "workflow" / "config.yaml", str(self.run_cfg))
         self.machine = self.cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
-        self.spec = run_config.merge(
-            (self.cfg.get("machines", {}).get(self.machine) or {}).get("shards") or {},
-            self.cfg.get("shards") or {})
+        machine = self.cfg.get("machines", {}).get(self.machine) or {}
+        self.gpu = machine.get("gpu") or {}
+        run = self.cfg.get("shards") or {}
+        self.spec = run_config.merge(machine.get("shards") or {}, run)
+        if self.cfg.get("ngmix_backend") == "jax" and not self.spec.get("ngmix_job"):
+            self.spec = run_config.merge(machine.get("shards") or {}, self.gpu_spec(run))
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
         self.shards = split(stage_cadc.tile_ids(self.cfg["tile_list"]),
                             int(self.spec["tiles"]))
+
+    def gpu_spec(self, over):
+        """A GPU job's shape: the machine's ``gpu`` entry (one GPU, its cores
+        and memory shared by the job's ``per_job`` shards), under ``over``."""
+        k = int(over.get("per_job") or 1)
+        g = dict(self.gpu)
+        for key in ("cpus", "mem_gb"):
+            if g.get(key):
+                g[key] = int(g[key]) // k
+        return run_config.merge(g, over)
 
     def job_name(self, group):
         return f"sp-{self.run}-" + "+".join(s[len("shard_"):] for s in group)
@@ -191,7 +208,7 @@ def cmd_submit(c, a):
     for split, shards in todo.items():
         if not shards:
             continue
-        spec = run_config.merge(c.spec, ngmix_job) if split == "finish" else c.spec
+        spec = run_config.merge(c.spec, c.gpu_spec(ngmix_job)) if split == "finish" else c.spec
         submit(c, a, log, shards, spec, split)
 
 

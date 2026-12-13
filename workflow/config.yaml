@@ -107,6 +107,14 @@ machines:
       walltime: "3:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
+    # A GPU node: 4 H100 80 GB, 48 cores, 1125 GB, 7.8 TB NVMe. 12 cores
+    # (11 ngmix feeders) per H100 hold its server 89% busy, 32 tiles per GPU-h.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 12
+      mem_gb: 250
+      accounts: [def-mjhudson_gpu, rrg-kyi_gpu, def-waerbeke_gpu]
     data: &alliance_data
       tile_list: $base_dir/runs/$run/tiles.txt
       retrieve: symlink
@@ -133,6 +141,14 @@ machines:
       mem_gb: 480
       walltime: "5:00:00"
       accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
+    # A GPU node: 8 H100 80 GB, 112 cores, 2 TB, 11 TB NVMe; def-sfabbro_gpu
+    # has no group share.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 14
+      mem_gb: 250
+      accounts: [def-mjhudson_gpu, def-waerbeke_gpu]
     data: *alliance_data
 
   narval:
@@ -147,6 +163,14 @@ machines:
       walltime: "20:00:00"
       accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
       sbatch: --nodes=1 --mem=0
+    # A GPU node: 4 A100 40 GB, 48 cores, 498 GB, 3.84 TB SSD (a batch of
+    # 512 needs ~17 GB of device memory).
+    gpu:
+      sbatch: --gpus-per-node=a100:1
+      walltime: "3:00:00"
+      cpus: 12
+      mem_gb: 124
+      accounts: [def-mjhudson_gpu, def-waerbeke_gpu, def-sfabbro_gpu]
     data: *alliance_data
 
   rorqual:
@@ -160,6 +184,13 @@ machines:
       mem_gb: 480
       walltime: "5:00:00"
       accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
+    # A GPU node: 4 H100 80 GB, 64 cores, 498 GB, 3.84 TB NVMe.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 16
+      mem_gb: 124
+      accounts: [def-sfabbro_gpu, def-waerbeke_gpu, def-mjhudson_gpu]
     data: *alliance_data
 
   trillium:
@@ -177,6 +208,15 @@ machines:
       walltime: "24:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
+    # The GPU subcluster (submit from trig-login01): 4 H100 80 GB, 96 cores,
+    # 750 GB per node; one GPU is a quarter node, 24 cores and 187 GB, and
+    # $SLURM_TMPDIR is a RAM disk, so prep stays on the CPU nodes.
+    gpu:
+      sbatch: --gpus-per-node=1
+      walltime: "3:00:00"
+      cpus: 24
+      mem_gb:
+      accounts: [def-waerbeke, def-mjhudson]
     data: *alliance_data
 
   candide:
