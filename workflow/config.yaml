@@ -89,9 +89,9 @@ input_types:
 #
 # The five Alliance clusters share one data layout under base_dir, filled by
 # `sp stage` (tiles, exposures and catalogues from the CADC vault; the masks
-# with --masks): inputs/{tiles,exposures,catalogues}/ and masks/. A campaign's
-# run config names its `run:` and `tile_list:`; its products land in
-# runs/<run>/.
+# with --masks): inputs/{tiles,exposures,catalogues}/ and masks/. A campaign
+# is runs/<run>/: its tile list (tiles.txt, unless the run config names
+# another `tile_list:`) and its products.
 
 machines:
   fir:
@@ -106,6 +106,7 @@ machines:
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
     data: &alliance_data
+      tile_list: $base_dir/runs/$run/tiles.txt
       retrieve: symlink
       inputs:
         tiles: $base_dir/inputs/tiles

@@ -43,7 +43,8 @@ MASK_NAMES = [f"mask_ugriz_nside131072_n{2 ** k}.hsp" for k in (*range(9), 10, 1
 
 def tile_ids(tile_list):
     """Tile ids of a tile list: one per line, `#` comments ignored."""
-    return [t for t in Path(tile_list).read_text().split() if not t.startswith("#")]
+    lines = (line.split("#", 1)[0].strip() for line in Path(tile_list).read_text().splitlines())
+    return [line for line in lines if line]
 
 
 def tile_paths(tile, inputs):

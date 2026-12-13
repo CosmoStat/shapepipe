@@ -57,6 +57,7 @@ SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
 import container  # noqa: E402
 import run_config  # noqa: E402
+import stage_cadc  # noqa: E402
 
 # Packing inside one node. Rules are sized for one SLURM job each; on a
 # shared node these keep the exposure chain narrow (PSFEx scales poorly past
@@ -206,7 +207,7 @@ def main():
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
         cfg.get("shards") or {})
     dest = Path(cfg["outputs"]["products_dir"])
-    tiles = [t for t in Path(cfg["tile_list"]).read_text().split() if not t.startswith("#")]
+    tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
     share = int(os.environ.get("SP_ALLOC_SHARE", "1"))
     cores = len(os.sched_getaffinity(0)) // share
