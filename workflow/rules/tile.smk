@@ -390,6 +390,78 @@ def detect_env(tile):
 DETECT_SEG_MEM_MB = 3000
 
 
+# `detect_kernel` (Snakefile DETECT_KERNEL): tile_detect first writes the
+# tile's detection kernel from its exposures' PSFEx models (through the
+# forest, $SP_EXP; regularized in place when psfex_reg_* is active) and WCSs
+# (the merged headers), then runs SExtractor through node-local copies of
+# config_tile_Sx.ini (DOT_CONV_FILE, DOT_SEX_FILE) and default_tile.sex
+# (DETECT_THRESH = detect_thresh). Each copy fails the job unless exactly its
+# lines changed. The kernel's summary, with the coadd PSF's shape across the
+# tile, goes to logs/detect_kernel.json. Unset, none of this reaches the rule:
+# its inputs, params and shell are as before.
+def detect_kernel_pre(tile):
+    n = unit_num(tile)
+    out = "$SP_RUN/output"
+    common = f"""_kd="$SP_RUN/detect_kernel"
+rm -rf "$_kd"; mkdir -p "$_kd"
+python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
+  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
+  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
+  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
+  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\""""
+    if DETECT_KERNEL != "coadd_psf_map":
+        return common + f"""
+sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
+sed -e 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_kd"'/detect.conv|' \\
+    -e 's|^DOT_SEX_FILE = \\$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \\
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 2 ] \\
+  && [ "$(grep -c "^DOT_CONV_FILE = $_kd/detect.conv$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(grep -c "^DOT_SEX_FILE = $_kd/default_tile.sex$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = 4 ] || {{
+  echo "tile_detect: detect_kernel could not set the kernel and threshold" >&2; exit 1; }}"""
+    # coadd_psf_map: the detection image goes node-local (detect_map_dir,
+    # removed after the run); SExtractor reads it as a fourth input in
+    # dual-image mode with FILTER N, the tile weight weighting both images.
+    dd = detect_map_dir(tile)
+    git = "$SP_RUN/output/run_sp_tile_Git/get_images_runner/output"
+    uz = "$SP_RUN/output/run_sp_tile_Uz/uncompress_fits_runner/output"
+    mh = "$SP_RUN/output/run_sp_tile_Mh_exp/merge_headers_runner/output"
+    return f"""rm -rf "{dd}"; mkdir -p "{dd}"
+""" + common + f""" \\
+  --weight "{uz}/CFIS_weight{n}.fits" --det-out "{dd}/CFIS_detect{n}.fits"
+sed -e 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' -e 's|^FILTER           Y .*$|FILTER           N|' \\
+    "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
+sed -e 's|^INPUT_DIR = {git}, {uz}, {mh}$|INPUT_DIR = {git}, {uz}, {dd}, {mh}|' \\
+    -e 's|^FILE_PATTERN = CFIS_image, CFIS_weight, log_exp_headers$|FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers|' \\
+    -e 's|^FILE_EXT = .fits, .fits, .sqlite$|FILE_EXT = .fits, .fits, .fits, .sqlite|' \\
+    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \\
+    -e 's|^DOT_SEX_FILE = \\$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \\
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
+  && [ "$(grep -c '^FILTER           N$' "$_kd/default_tile.sex")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 4 ] \\
+  && [ "$(grep -c '^DETECTION_IMAGE = True$' "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = 10 ] || {{
+  echo "tile_detect: detect_kernel coadd_psf_map could not set up dual-image detection" >&2; exit 1; }}"""
+
+
+def detect_map_dir(tile):
+    """Node-local home of a tile's coadd_psf_map detection image."""
+    return f"/local/scratch/sp-detect-{LOCAL_TAG}{tile}"
+
+
+# coadd_psf_map's detection image: the tile as float64 twice and the float32
+# result, ~2.4 GB for a 10000 x 10000 tile, held before SExtractor starts.
+DETECT_MAP_MEM_MB = 3000 if DETECT_KERNEL == "coadd_psf_map" else 0
+
+if DETECT_KERNEL:
+    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
+    DETECT_INPUTS["psf"] = tile_exp_psf
+
+
 # SExtractor object detection on the tile; under unions_catalogue joined to
 # the UNIONS catalogue (config_tile_Sx.ini, MATCH_CATALOGUE).
 rule tile_detect:
@@ -400,8 +472,13 @@ rule tile_detect:
     log:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
-        pre = lambda wc: unit_pre("tile_detect", wc.tile,
-                                  env=detect_env(wc.tile)),
+        pre = (lambda wc: unit_pre("tile_detect", wc.tile,
+                                   env=detect_env(wc.tile),
+                                   forest=forest_dir(wc.tile),
+                                   pre_run=[detect_kernel_pre(wc.tile)]))
+              if DETECT_KERNEL else
+              (lambda wc: unit_pre("tile_detect", wc.tile,
+                                   env=detect_env(wc.tile))),
         script_hash = SCRIPT_HASH
     # One core: the container's SExtractor is built without threads
     # (NTHREADS 4 warns and runs in the same 36 s), default_tile.sex sets
@@ -429,10 +506,13 @@ rule tile_detect:
     threads: 1
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: (4000 + DETECT_SEG_MEM_MB) * attempt,
+        mem_mb = lambda wc, attempt: (4000 + DETECT_SEG_MEM_MB + DETECT_MAP_MEM_MB) * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
-        sp_shell("tile_detect", "config_tile_Sx.ini")
+        sp_shell("tile_detect", "config_tile_Sx.ini",
+                 config_dir="$SP_RUN/detect_kernel" if DETECT_KERNEL else "$SP_CONFIG",
+                 post=('rm -rf "/local/scratch/sp-detect-' + LOCAL_TAG + '{wildcards.tile}"\n'
+                       if DETECT_KERNEL == "coadd_psf_map" else ""))
 
 def _tile_vignets_env():
     env = {}

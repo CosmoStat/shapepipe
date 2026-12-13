@@ -288,6 +288,33 @@ PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 
+# Tile detection filter (config.yaml detect_kernel / detect_thresh): unset, the
+# committed round gauss_3.0_7x7 and tile_detect's params, inputs and shell are
+# unchanged; set, tile.smk's detect_kernel_pre builds the tile's kernel from its
+# exposures' PSFEx models and runs SExtractor through node-local copies of the
+# Sx ini and default_tile.sex with the kernel and the threshold.
+# @sc [decision:detection.detection_threshold_policy]
+DETECT_KERNEL = config.get("detect_kernel")
+DETECT_THRESH = config.get("detect_thresh")
+if DETECT_KERNEL is None:
+    if DETECT_THRESH is not None:
+        raise WorkflowError("detect_thresh is set without detect_kernel.")
+else:
+    if DETECT_KERNEL not in ("coadd_psf", "gauss3_psf_e", "coadd_psf_map"):
+        raise WorkflowError(
+            f"Invalid detect_kernel={DETECT_KERNEL!r}; expected coadd_psf, gauss3_psf_e "
+            "or coadd_psf_map.")
+    if isinstance(DETECT_THRESH, bool) or not isinstance(DETECT_THRESH, (int, float)) \
+            or not DETECT_THRESH > 0:
+        raise WorkflowError(
+            f"detect_kernel needs detect_thresh, a positive number; got {DETECT_THRESH!r}.")
+    if PSF_MODEL != "psfex":
+        raise WorkflowError("detect_kernel is implemented for psf_model psfex only.")
+    if TILE_DETECTION != "sextractor":
+        raise WorkflowError(
+            "detect_kernel needs tile_detection: sextractor; the unions_catalogue "
+            "join would keep only objects the round-filtered UNIONS catalogue detected.")
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
 # or `survey` (delivered survey weight/flag images; default for image_sims).
@@ -1310,7 +1337,8 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     return "\n".join(lines)
 
 
-def sp_shell(stage, config_name, *, check_args="", post=""):
+def sp_shell(stage, config_name, *, check_args="", post="",
+             config_dir="$SP_CONFIG"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
     check_args supplies extra completeness flags; tile_vignets uses it to check
@@ -1327,7 +1355,7 @@ def sp_shell(stage, config_name, *, check_args="", post=""):
     return (
         "{params.pre}\n"
         "rc=0\n"
-        f"shapepipe_run -c \"$SP_CONFIG/{config_name}\" -b {{threads}} || rc=$?\n"
+        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {{threads}} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
         f"{check_args}"
         " --log {log} --job-rc \"$rc\" || rc=1\n"

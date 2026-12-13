@@ -114,6 +114,19 @@ decisions:
         excluded: >-
           Triggers spuriously on about 10% of grid-placed Sersic galaxies in image simulations,
           and does not match the MegaPipe tile catalogue.
+      psf_matched_tiles:
+        label: >-
+          Tile filter carrying the PSF's anisotropy (run key detect_kernel:
+          the tile-mean coadd PSF from the exposures' PSFEx models, or a
+          3 px Gaussian with its shape) at detect_thresh, under
+          tile_detection sextractor. A round filter selects noise excesses
+          that deconvolve anti-aligned with the PSF, which metacal cannot
+          see; in simulation a PSF-shaped filter removes that faint-end
+          leakage. coadd_psf_map follows the PSF across the tile: detection
+          in SExtractor's dual-image mode on the tile cross-correlated with
+          the local coadd PSF (bilinear between 16x16 grid points), FILTER N,
+          measurement on the tile. Opt-in, not yet validated on a full
+          campaign.
   deblending_policy:
     label: Deblending contrast
     rationale: >-
