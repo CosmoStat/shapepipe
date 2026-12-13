@@ -84,10 +84,11 @@ import stage_cadc  # noqa: E402
 
 # Packing inside one node. Rules are sized for one SLURM job each; on a
 # shared node these keep the exposure chain narrow (PSFEx scales poorly past
-# two threads) and size ngmix chunks by what they use.
+# two threads) and size ngmix chunks by what they use: a stock chunk ~14 GB, a
+# jax chunk (a feeder of the GPU server) ~1.4 GB resident on Fir.
 PACKING = ["--set-threads", "exp_split=4", "exp_psf=2", "tile_merge_headers=1",
-           "--set-resources", "exp_psf:mem_mb=8000*attempt",
-           "tile_ngmix:mem_mb=14000*attempt"]
+           "--set-resources", "exp_psf:mem_mb=8000*attempt"]
+NGMIX_MEM_MB = {"jax": 4000}
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
@@ -327,7 +328,9 @@ def main():
               "image": image, "image_revision": container.image_revision(image)}
     cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
            "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-           "--resources", f"mem_mb={mem_mb}", *PACKING, *extra]
+           "--resources", f"mem_mb={mem_mb}", *PACKING,
+           f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(cfg.get('ngmix_backend'), 14000)}*attempt",
+           *extra]
     print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
     start = time.time()
