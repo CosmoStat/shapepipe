@@ -15,6 +15,7 @@ import time
 
 import galsim
 import metacal
+import ngmix
 import numpy as np
 from ngmix.metacal.fitgauss_target_psf import get_fitgauss_target_psf
 
@@ -77,11 +78,18 @@ def make_object(seed):
 
 
 def run(stamp, backend, seed, noise):
+    """One backend on one object. ``stock_tight`` is stock with ngmix's LM
+    tolerances (ftol = xtol = 1e-5) tightened to 1e-10, to tell convergence
+    noise from a difference in what is computed."""
+    lm = ngmix.fitting.fitters.DEFAULT_LM_PARS
+    lm.update(ftol=1e-10 if backend == "stock_tight" else 1e-5,
+              xtol=1e-10 if backend == "stock_tight" else 1e-5)
+    backend = "stock" if backend == "stock_tight" else backend
     rng = np.random.RandomState(seed)
     prior = sp.get_prior(SCALE, rng)
     t0 = time.perf_counter()
     res, reconv, orig = sp.do_ngmix_metacal(
-        stamp, prior, 1.0, rng, metacal_psf="fitgauss",
+        stamp, prior, rng, metacal_psf="fitgauss",
         metacal_noise=noise, backend=backend,
     )
     dt = time.perf_counter() - t0
@@ -106,9 +114,14 @@ def run(stamp, backend, seed, noise):
 
 
 def image_parity(stamp, seed, noise):
-    """Max |numba - metacal| over the 5 images, relative to the image peak."""
+    """Max |numba - metacal| over epochs and the 5 images, relative to the peak.
+
+    Returns the image difference with each engine's own reconvolution sigma,
+    with the stock sigma imposed on the numba engine (the operator alone),
+    and the max relative difference of the two sigmas.
+    """
     rng = np.random.RandomState(seed)
-    worst = 0.0
+    worst = [0.0, 0.0, 0.0]  # images (own sigma), images (stock sigma), sigma
     for e in range(len(stamp.gals)):
         obs = sp.make_ngmix_observation(
             stamp.gals[e], stamp.weights[e], stamp.flags[e], stamp.psfs[e],
@@ -126,10 +139,16 @@ def image_parity(stamp, seed, noise):
         )
         jac = obs.jacobian
         jmat = np.array([[jac.dudcol, jac.dudrow], [jac.dvdcol, jac.dvdrow]])
-        ims, _, _ = nm.metacal_epoch(obs.image, obs.noise, obs.psf.image, jmat, noise)
+        ims, sig, _ = nm.metacal_epoch(obs.image, obs.noise, obs.psf.image, jmat, noise)
+        same, _, _ = nm.metacal_epoch(
+            obs.image, obs.noise, obs.psf.image, jmat, noise,
+            sigma_target=tpsf.sigma * (1 + 2 * nm.SHEAR_STEP),
+        )
         for i, t in enumerate(sp.METACAL_TYPES):
-            d = np.abs(ims[i] - ref[t].image).max() / np.abs(ref[t].image).max()
-            worst = max(worst, d)
+            peak = np.abs(ref[t].image).max()
+            worst[0] = max(worst[0], np.abs(ims[i] - ref[t].image).max() / peak)
+            worst[1] = max(worst[1], np.abs(same[i] - ref[t].image).max() / peak)
+        worst[2] = max(worst[2], abs(sig / (tpsf.sigma * (1 + 2 * nm.SHEAR_STEP)) - 1))
     return worst
 
 
@@ -140,7 +159,7 @@ def main():
     for i in range(n_obj):
         stamp, meta = make_object(1000 + i)
         row = dict(meta)
-        for backend in ("stock", "numba"):
+        for backend in ("stock", "stock_tight", "numba"):
             try:
                 r = run(stamp, backend, 7 + i, noise)
             except Exception as err:  # an object the backend fails on
@@ -148,12 +167,14 @@ def main():
                 r = {}
             row.update({f"{backend}_{k}": v for k, v in r.items()})
         if noise != "fixnoise":
-            row["image_maxrel"] = image_parity(stamp, 99 + i, noise)
+            (row["image_maxrel"], row["image_maxrel_same_sigma"],
+             row["sigma_reconv_rel"]) = image_parity(stamp, 99 + i, noise)
         rows.append(row)
         print(i, {k: row.get(k) for k in (
-            "snr", "stock_noshear_g1", "numba_noshear_g1",
+            "snr", "stock_noshear_g1", "stock_tight_noshear_g1", "numba_noshear_g1",
             "stock_noshear_g1_err", "numba_noshear_g1_err",
-            "stock_time", "numba_time", "image_maxrel")}, flush=True)
+            "stock_time", "numba_time", "image_maxrel",
+            "image_maxrel_same_sigma", "sigma_reconv_rel")}, flush=True)
     keys = sorted(set().union(*rows))
     np.savez(path, **{k: np.array([r.get(k, np.nan) for r in rows]) for k in keys})
 
