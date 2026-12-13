@@ -351,6 +351,26 @@ def query_gaia_box(box, gmax=DEFAULT_GMAX, tap_url=DEFAULT_TAP_URL, timeout=180,
     raise RuntimeError(f"Gaia DR3 TAP query failed for box {box}: {last_err}") from last_err
 
 
+SYNC_ROW_LIMIT = 50000  # the ESA TAP sync endpoint truncates a result at this many rows
+
+
+def query_gaia_box_complete(box, **kw):
+    """All Gaia DR3 sources in ``box``: a box whose query hits the sync row
+    limit is split into four and each quarter fetched the same way."""
+    rows = query_gaia_box(box, **kw)
+    if len(rows) < SYNC_ROW_LIMIT:
+        return rows
+    r0, r1, d0, d1 = box
+    if r1 - r0 < 0.01 and d1 - d0 < 0.01:
+        raise RuntimeError(f"Gaia DR3 TAP query for box {box} still returns {len(rows)} rows "
+                           f"(the {SYNC_ROW_LIMIT}-row cap) at 0.01 deg: the catalogue would be truncated")
+    rm, dm = (r0 + r1) / 2, (d0 + d1) / 2
+    out = []
+    for q in ((r0, rm, d0, dm), (rm, r1, d0, dm), (r0, rm, dm, d1), (rm, r1, dm, d1)):
+        out += query_gaia_box_complete(q, **kw)
+    return out
+
+
 def build_catalogue(
     tiles,
     output_path,
@@ -365,7 +385,7 @@ def build_catalogue(
     boxes = cluster_tile_boxes(tiles, pad_deg=pad_deg)
     by_id = {}
     for idx, box in enumerate(boxes, 1):
-        rows = query_gaia_box(box, gmax=gmax, tap_url=tap_url)
+        rows = query_gaia_box_complete(box, gmax=gmax, tap_url=tap_url)
         for rec in rows:
             by_id[rec[0]] = rec
         print(
