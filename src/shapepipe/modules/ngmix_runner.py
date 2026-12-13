@@ -16,6 +16,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_WEIGHTING,
     METACAL_NOISE,
     METACAL_PSF,
+    NGMIX_BACKEND,
     WEIGHT_SOURCE,
     WEIGHT_SOURCES,
     Ngmix,
@@ -244,6 +245,15 @@ def ngmix_runner(
         )
     w_log.info(f"METACAL_NOISE = {metacal_noise}")
 
+    # Metacal and fitting engine (optional): "stock" (default) or "numba".
+    backend = NGMIX_BACKEND
+    if config.has_option(module_config_sec, "NGMIX_BACKEND"):
+        backend = (
+            config.getexpanded(module_config_sec, "NGMIX_BACKEND").strip()
+            or NGMIX_BACKEND
+        )
+    w_log.info(f"NGMIX_BACKEND = {backend}")
+
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -264,6 +274,7 @@ def ngmix_runner(
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
         weight_source=weight_source,
+        backend=backend,
     )
 
     # Process ngmix shape measurement and metacalibration

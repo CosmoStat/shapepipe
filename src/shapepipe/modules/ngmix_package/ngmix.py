@@ -90,6 +90,12 @@ METACAL_PSFS = (
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_PSF = "fitgauss"
 
+# Engine computing metacal and the Gaussian fits, selectable with
+# NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
+# "numba" runs the compiled engine in numba_metacal (fitgauss only).
+NGMIX_BACKENDS = ("stock", "numba")
+NGMIX_BACKEND = "stock"
+
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
 # 1e-5 is the value Axel Guinot's #749 reproduction used. The fit is driven
@@ -947,6 +953,9 @@ class Ngmix(object):
         Where ngmix reads per-pixel inverse-variance weights from, one of
         ``WEIGHT_SOURCES`` (see :func:`prepare_ngmix_weights`); the default is
         ``WEIGHT_SOURCE``.
+    backend : str, optional
+        Metacal and fitting engine, one of ``NGMIX_BACKENDS`` (see
+        :func:`do_ngmix_metacal`); the default is ``NGMIX_BACKEND``.
 
     Notes
     -----
@@ -985,6 +994,7 @@ class Ngmix(object):
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
         weight_source=WEIGHT_SOURCE,
+        backend=NGMIX_BACKEND,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -1034,6 +1044,17 @@ class Ngmix(object):
                 + f" {METACAL_PSFS}"
             )
 
+        if backend not in NGMIX_BACKENDS:
+            raise ValueError(
+                f"Unknown NGMIX_BACKEND '{backend}'; expected one of"
+                + f" {NGMIX_BACKENDS}"
+            )
+        if backend == "numba" and metacal_psf != "fitgauss":
+            raise ValueError(
+                "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
+                + f" only, not '{metacal_psf}'"
+            )
+
         self._tile_cat_path = input_file_list[0]
         if bkg_sub:
             bkg_path, psf_path, weight_path, flag_path = (
@@ -1079,6 +1100,7 @@ class Ngmix(object):
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
         self._weight_source = weight_source
+        self._backend = backend
 
         self._w_log = w_log
 
@@ -1598,6 +1620,7 @@ class Ngmix(object):
                     defect_weighting=self._defect_weighting,
                     defect_fill=self._defect_fill,
                     weight_source=self._weight_source,
+                    backend=self._backend,
                 )
             except Exception as ee:
                 self._w_log.info(
@@ -1659,6 +1682,7 @@ class Ngmix(object):
                     defect_weighting=self._defect_weighting,
                     defect_fill=self._defect_fill,
                     weight_source=self._weight_source,
+                    backend=self._backend,
                 ))
             count_batch += 1
 
@@ -3158,7 +3182,7 @@ def do_ngmix_metacal(
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
     metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
-    metacal_noise=METACAL_NOISE,
+    metacal_noise=METACAL_NOISE, backend=NGMIX_BACKEND,
 ):
     """Do Ngmix Metacal.
 
@@ -3222,6 +3246,12 @@ def do_ngmix_metacal(
     weight_source : str, optional
         Per-pixel inverse-variance weight source (one of ``WEIGHT_SOURCES``)
         passed through to :func:`make_ngmix_observation`.
+    backend : {"stock", "numba"}, optional
+        Engine for metacal and the fits, given the same observations.
+        ``"stock"`` (default) runs ngmix and esheldon/metacal; ``"numba"``
+        runs :func:`~shapepipe.modules.ngmix_package.numba_metacal.metacal_fit`
+        (fitgauss only), whose reconvolution PSF is the analytic round
+        Gaussian.
 
     Returns
     -------
@@ -3287,6 +3317,18 @@ def do_ngmix_metacal(
     if len(gal_obs_list) == 0:
         raise ValueError(
             f"all {n_epoch} epochs failed to build an observation"
+        )
+
+    if backend == "numba":
+        from shapepipe.modules.ngmix_package import numba_metacal
+
+        resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
+            gal_obs_list, prior, rng, metacal_noise
+        )
+        return MetacalResult(
+            resdict=resdict,
+            reconv=_average_psf_fits(reconv_fits),
+            orig=_average_psf_fits(orig_fits),
         )
 
     runner, psf_runner = make_runners(prior, flux_guess, rng)
