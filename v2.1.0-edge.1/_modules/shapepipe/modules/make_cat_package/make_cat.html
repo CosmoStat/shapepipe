@@ -1,0 +1,1382 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>shapepipe.modules.make_cat_package.make_cat &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../../../../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../../_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../../../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../../../../_static/documentation_options.js?v=051bfb12"></script>
+    <script src="../../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_modules/shapepipe/modules/make_cat_package/make_cat';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-edge.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="../../../../about.html" />
+    <link rel="index" title="Index" href="../../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../../search.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="13 Dec, 2026"/>
+  
+    
+    <script src="../../../../_static/searchtools.js"></script>
+    <script src="../../../../_static/language_data.js"></script>
+    <script src="../../../../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+        
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../pipeline_tutorial.html">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../../shapepipe.html">shapepipe</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.modules.html">shapepipe.modules</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.utilities.html">shapepipe.utilities</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2F_modules/shapepipe/modules/make_cat_package/make_cat.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1></h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <h1>Source code for shapepipe.modules.make_cat_package.make_cat</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""MAKE CATALOGUE.</span>
+
+<span class="sd">This module contains a class to create a shear catalogue.</span>
+
+<span class="sd">:Authors: Axel Guinot, Martin Kilbinger</span>
+
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">h5py</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy</span><span class="w"> </span><span class="kn">import</span> <span class="n">coordinates</span> <span class="k">as</span> <span class="n">coords</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy</span><span class="w"> </span><span class="kn">import</span> <span class="n">units</span> <span class="k">as</span> <span class="n">u</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy.wcs</span><span class="w"> </span><span class="kn">import</span> <span class="n">WCS</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">sqlitedict</span><span class="w"> </span><span class="kn">import</span> <span class="n">SqliteDict</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.modules.ngmix_package.ngmix</span><span class="w"> </span><span class="kn">import</span> <span class="p">(</span>
+    <span class="n">get_mcal_flags</span><span class="p">,</span>
+    <span class="n">get_mcal_types_fail</span><span class="p">,</span>
+    <span class="n">get_type_flags</span><span class="p">,</span>
+<span class="p">)</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">file_io</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.utilities</span><span class="w"> </span><span class="kn">import</span> <span class="n">cfis</span><span class="p">,</span> <span class="n">mask_query</span>
+
+
+<div class="viewcode-block" id="get_output_name">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.get_output_name">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">get_output_name</span><span class="p">(</span><span class="n">output_dir</span><span class="p">,</span> <span class="n">file_number_string</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Get Output Name.</span>
+
+<span class="sd">    Return output file name.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    output_dir : str</span>
+<span class="sd">        directory name</span>
+<span class="sd">    file_number_string : str</span>
+<span class="sd">        ShapePipe pipeline number string</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    str</span>
+<span class="sd">        output path name</span>
+
+<span class="sd">    """</span>
+    <span class="k">return</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">output_dir</span><span class="si">}</span><span class="s2">/final_cat</span><span class="si">{</span><span class="n">file_number_string</span><span class="si">}</span><span class="s2">.hdf5"</span></div>
+
+
+
+<div class="viewcode-block" id="write_final_cat">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.write_final_cat">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">write_final_cat</span><span class="p">(</span><span class="n">output_path</span><span class="p">,</span> <span class="n">columns</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Write Final Catalogue.</span>
+
+<span class="sd">    Write the assembled catalogue to HDF5 in one pass: one dataset per</span>
+<span class="sd">    column, in ``columns`` order, each lzf-compressed. A vector column is a</span>
+<span class="sd">    2-D dataset with one row per object.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    output_path : str</span>
+<span class="sd">        Output file path; an existing file is replaced</span>
+<span class="sd">    columns : dict</span>
+<span class="sd">        Column name to array, every array with one entry per object</span>
+
+<span class="sd">    """</span>
+    <span class="k">with</span> <span class="n">h5py</span><span class="o">.</span><span class="n">File</span><span class="p">(</span><span class="n">output_path</span><span class="p">,</span> <span class="s2">"w"</span><span class="p">,</span> <span class="n">track_order</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span> <span class="k">as</span> <span class="n">cat</span><span class="p">:</span>
+        <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">values</span> <span class="ow">in</span> <span class="n">columns</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+            <span class="n">values</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">values</span><span class="p">)</span>
+            <span class="n">cat</span><span class="o">.</span><span class="n">create_dataset</span><span class="p">(</span>
+                <span class="n">name</span><span class="p">,</span>
+                <span class="n">data</span><span class="o">=</span><span class="n">values</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">values</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">newbyteorder</span><span class="p">(</span><span class="s2">"="</span><span class="p">)),</span>
+                <span class="n">compression</span><span class="o">=</span><span class="s2">"lzf"</span><span class="p">,</span>
+            <span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="read_sextractor_data">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.read_sextractor_data">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">read_sextractor_data</span><span class="p">(</span><span class="n">sexcat_path</span><span class="p">,</span> <span class="n">remove_vignet</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Read SExtractor Data.</span>
+
+<span class="sd">    Read the SExtractor catalogue as the final catalogue's first columns,</span>
+<span class="sd">    adding the tile as ``TILE_ID`` (float ``RRR.DDD``) and the survey-wide</span>
+<span class="sd">    object ID ``TILE_UNIQUE_ID``</span>
+<span class="sd">    (:func:`shapepipe.utilities.cfis.get_tile_unique_id` of the tile and</span>
+<span class="sd">    ``NUMBER``). The tile is read from the catalogue's file name, e.g.</span>
+<span class="sd">    ``sexcat-301-279.fits``.</span>
+
+<span class="sd">    The SExtractor catalogue's ``N_EPOCH`` counts the exposure CCDs whose</span>
+<span class="sd">    footprint holds the object, before any PSF model exists; it is used</span>
+<span class="sd">    internally for slot sizing and overwritten before output. The final catalogue's ``N_EPOCH`` counts only the</span>
+<span class="sd">    epochs with a validated PSF and is written by</span>
+<span class="sd">    :meth:`SaveCatalogue.process` in ``psf`` mode.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    sexcat_path : str</span>
+<span class="sd">        Path to SExtractor catalogue</span>
+<span class="sd">    remove_vignet : bool</span>
+<span class="sd">        If ``True``, omit ``VIGNET``, ``SEG_VIGNET`` and the registration</span>
+<span class="sd">        bookkeeping field ``SEG_LABEL``.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    dict</span>
+<span class="sd">        Column name to array, in the SExtractor catalogue's column order</span>
+
+<span class="sd">    @sc [decision:catalogue_assembly.tile_overlap_handling]</span>
+<span class="sd">    """</span>
+    <span class="n">sexcat_file</span> <span class="o">=</span> <span class="n">file_io</span><span class="o">.</span><span class="n">FITSCatalogue</span><span class="p">(</span><span class="n">sexcat_path</span><span class="p">,</span> <span class="n">SEx_catalogue</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="n">sexcat_file</span><span class="o">.</span><span class="n">open</span><span class="p">()</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">sexcat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">())</span>
+    <span class="n">sexcat_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+
+    <span class="n">columns</span> <span class="o">=</span> <span class="p">{</span>
+        <span class="n">name</span><span class="p">:</span> <span class="n">data</span><span class="p">[</span><span class="n">name</span><span class="p">]</span>
+        <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">data</span><span class="o">.</span><span class="n">dtype</span><span class="o">.</span><span class="n">names</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="p">(</span><span class="n">remove_vignet</span> <span class="ow">and</span> <span class="n">name</span> <span class="ow">in</span> <span class="p">(</span><span class="s2">"VIGNET"</span><span class="p">,</span> <span class="s2">"SEG_VIGNET"</span><span class="p">,</span> <span class="s2">"SEG_LABEL"</span><span class="p">))</span>
+    <span class="p">}</span>
+
+    <span class="n">tile_name</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">basename</span><span class="p">(</span><span class="n">sexcat_path</span><span class="p">)</span>
+    <span class="n">nix</span><span class="p">,</span> <span class="n">niy</span> <span class="o">=</span> <span class="n">cfis</span><span class="o">.</span><span class="n">get_tile_number</span><span class="p">(</span><span class="n">tile_name</span><span class="p">)</span>
+    <span class="n">columns</span><span class="p">[</span><span class="s2">"TILE_ID"</span><span class="p">]</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">data</span><span class="p">),</span> <span class="nb">float</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">nix</span><span class="si">}</span><span class="s2">.</span><span class="si">{</span><span class="n">niy</span><span class="si">}</span><span class="s2">"</span><span class="p">))</span>
+    <span class="n">columns</span><span class="p">[</span><span class="s2">"TILE_UNIQUE_ID"</span><span class="p">]</span> <span class="o">=</span> <span class="n">cfis</span><span class="o">.</span><span class="n">get_tile_unique_id</span><span class="p">(</span>
+        <span class="n">cfis</span><span class="o">.</span><span class="n">get_tile_id</span><span class="p">(</span><span class="n">tile_name</span><span class="p">),</span> <span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">]</span>
+    <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">columns</span></div>
+
+
+
+<div class="viewcode-block" id="parse_mask_ext_paths">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.parse_mask_ext_paths">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_mask_ext_paths</span><span class="p">(</span><span class="n">paths_str</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Parse Mask Ext Paths.</span>
+
+<span class="sd">    Parse the ``MASK_EXT_PATHS`` config value into a ``band -&gt; path`` mapping.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    paths_str : str</span>
+<span class="sd">        Comma-separated ``band:path`` pairs, e.g.</span>
+<span class="sd">        ``u:/path/mask_u.hsp, g:/path/mask_g.hsp``</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    dict</span>
+<span class="sd">        Mapping from band name to healsparse map path</span>
+
+<span class="sd">    """</span>
+    <span class="n">band_paths</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">for</span> <span class="n">pair</span> <span class="ow">in</span> <span class="n">paths_str</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">","</span><span class="p">):</span>
+        <span class="n">band</span><span class="p">,</span> <span class="n">path</span> <span class="o">=</span> <span class="n">pair</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">":"</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+        <span class="n">band_paths</span><span class="p">[</span><span class="n">band</span><span class="o">.</span><span class="n">strip</span><span class="p">()]</span> <span class="o">=</span> <span class="n">path</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+
+    <span class="k">return</span> <span class="n">band_paths</span></div>
+
+
+
+<div class="viewcode-block" id="save_mask_ext_data">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.save_mask_ext_data">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">save_mask_ext_data</span><span class="p">(</span><span class="n">final_cat</span><span class="p">,</span> <span class="n">band_paths</span><span class="p">,</span> <span class="n">w_log</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Save External Mask Data.</span>
+
+<span class="sd">    Query per-band external healsparse masks at each object's world position</span>
+<span class="sd">    and write one ``MASK_&lt;BAND&gt;`` column per band into the final catalogue.</span>
+<span class="sd">    Object positions are read from the SExtractor windowed world coordinates</span>
+<span class="sd">    (``XWIN_WORLD`` = RA, ``YWIN_WORLD`` = Dec, both in degrees). Objects</span>
+<span class="sd">    falling outside a map's coverage receive that map's sentinel value</span>
+<span class="sd">    (``healsparse.HealSparseMap.get_values_pos`` returns the map's sentinel —</span>
+<span class="sd">    ``-1`` for integer maps — verbatim), which is the documented off-map</span>
+<span class="sd">    flag.</span>
+
+<span class="sd">    The lookup itself is ``shapepipe.utilities.mask_query.query_map``,</span>
+<span class="sd">    shared with the ``mask_query`` module: one primitive, two consumers.</span>
+
+<span class="sd">    @sc [decision:masking.sky_mask_application,label:scope] mask-columns-verbatim</span>
+<span class="sd">    Query ``XWIN_WORLD`` and ``YWIN_WORLD`` in catalogue order and pass the</span>
+<span class="sd">    ``query_map`` result to ``MASK_&lt;BAND&gt;`` unchanged.</span>
+
+<span class="sd">    @sc [decision:masking.sky_mask_application,label:convention] mask-ext-ladder-columns</span>
+<span class="sd">    The labels in ``MASK_EXT_PATHS`` are ``&lt;flag value&gt;_&lt;name&gt;`` for each map</span>
+<span class="sd">    of the UNIONS mask ladder (``1_Faint_star_halos`` ... ``2048_z2``), and</span>
+<span class="sd">    this function writes ``MASK_&lt;label&gt;`` verbatim. The eleven ``MASK_*``</span>
+<span class="sd">    lines in ``workflow/config/cfis/final_cat.param`` must match those labels</span>
+<span class="sd">    line for line: the post-processing merge fails every tile on a name this</span>
+<span class="sd">    function did not write. Nothing here cuts on any column.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    final_cat : dict</span>
+<span class="sd">        Final catalogue columns, updated in place</span>
+<span class="sd">    band_paths : dict</span>
+<span class="sd">        Mapping from band name to healsparse map path</span>
+<span class="sd">    w_log : logging.Logger</span>
+<span class="sd">        Logging instance</span>
+
+<span class="sd">    """</span>
+    <span class="n">ra</span> <span class="o">=</span> <span class="n">final_cat</span><span class="p">[</span><span class="s2">"XWIN_WORLD"</span><span class="p">]</span>
+    <span class="n">dec</span> <span class="o">=</span> <span class="n">final_cat</span><span class="p">[</span><span class="s2">"YWIN_WORLD"</span><span class="p">]</span>
+
+    <span class="k">for</span> <span class="n">band</span><span class="p">,</span> <span class="n">path</span> <span class="ow">in</span> <span class="n">band_paths</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="n">w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Query external mask for band </span><span class="si">{</span><span class="n">band</span><span class="si">}</span><span class="s2">: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">final_cat</span><span class="p">[</span><span class="sa">f</span><span class="s2">"MASK_</span><span class="si">{</span><span class="n">band</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">mask_query</span><span class="o">.</span><span class="n">query_map</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="SaveCatalogue">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">SaveCatalogue</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Save Catalogue.</span>
+
+<span class="sd">    Add shape-measurement and PSF columns to the final catalogue.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    final_cat : dict</span>
+<span class="sd">        Final catalogue columns, updated in place; must hold ``NUMBER``</span>
+<span class="sd">    cat_size_target : int</span>
+<span class="sd">        target catalogue size</span>
+<span class="sd">    w_log : logging.Logger</span>
+<span class="sd">        Logging instance</span>
+
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">final_cat</span><span class="p">,</span> <span class="n">cat_size_target</span><span class="p">,</span> <span class="n">w_log</span><span class="p">):</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_final_cat</span> <span class="o">=</span> <span class="n">final_cat</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_cat_size_target</span> <span class="o">=</span> <span class="n">cat_size_target</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span> <span class="o">=</span> <span class="n">w_log</span>
+
+<div class="viewcode-block" id="SaveCatalogue.process">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue.process">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">process</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">mode</span><span class="o">=</span><span class="s2">""</span><span class="p">,</span>
+        <span class="n">cat_path</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">moments</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">n_epoch_slots</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">epoch_slots</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Process Catalogue.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        mode : str</span>
+<span class="sd">            Run mode, options are ``ngmix`` or ``psf``</span>
+<span class="sd">        cat_path : str</span>
+<span class="sd">            Path to input catalogue</span>
+<span class="sd">        moments : bool</span>
+<span class="sd">            Option to run ``ngmix`` mode with moments</span>
+<span class="sd">        n_epoch_slots : int, optional</span>
+<span class="sd">            Number of per-epoch slots in ``psf`` mode; if ``None``, the</span>
+<span class="sd">            sexcat's geometric ``max(N_EPOCH) + 1``</span>
+<span class="sd">        epoch_slots : bool, optional</span>
+<span class="sd">            In ``psf`` mode, write the per-epoch column families as well as</span>
+<span class="sd">            ``N_EPOCH``; default ``True``</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        --------</span>
+<span class="sd">        str</span>
+<span class="sd">            error message if failure; `None` if success</span>
+
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_obj_id</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_final_cat</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">]</span>
+
+        <span class="n">err_msg</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"ngmix"</span><span class="p">:</span>
+            <span class="n">err_msg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_save_ngmix_data</span><span class="p">(</span><span class="n">cat_path</span><span class="p">,</span> <span class="n">moments</span><span class="p">)</span>
+        <span class="k">elif</span> <span class="n">mode</span> <span class="o">==</span> <span class="s2">"psf"</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_save_psf_data</span><span class="p">(</span><span class="n">cat_path</span><span class="p">,</span> <span class="n">n_epoch_slots</span><span class="p">,</span> <span class="n">epoch_slots</span><span class="p">)</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">err_msg</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Invalid process mode (</span><span class="si">{</span><span class="n">mode</span><span class="si">}</span><span class="s2">) for "</span>
+                <span class="o">+</span> <span class="s1">'``make_cat.Savecatalogue``. Options are "ngmix" '</span>
+                <span class="o">+</span> <span class="s1">'or "psf".'</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="n">err_msg</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_final_cat</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span><span class="p">)</span>
+
+        <span class="k">return</span> <span class="n">err_msg</span></div>
+
+
+<div class="viewcode-block" id="SaveCatalogue._update_dict">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue._update_dict">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_update_dict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">key_string</span><span class="p">,</span> <span class="n">value</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Update Dictionary.</span>
+
+<span class="sd">        Update dictionary with value for all keys matching key string.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        key_string : str</span>
+<span class="sd">            Key string</span>
+<span class="sd">        value : numpy.ndarray</span>
+<span class="sd">            Value to be assigned to the keys</span>
+
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="o">**</span><span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span><span class="p">,</span>
+            <span class="o">**</span><span class="p">{</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">key_string</span><span class="si">}{</span><span class="n">key_end</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">value</span><span class="p">)</span>
+                <span class="k">for</span> <span class="n">key_end</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_key_ends</span>
+            <span class="p">},</span>
+        <span class="p">}</span></div>
+
+
+<div class="viewcode-block" id="SaveCatalogue._add2dict">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue._add2dict">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_add2dict</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">key</span><span class="p">,</span> <span class="n">value</span><span class="p">,</span> <span class="n">index</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Add to Dictionary.</span>
+
+<span class="sd">        Add key, value pair to output dictionary.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        key : str</span>
+<span class="sd">            Dictionary key</span>
+<span class="sd">        value : any</span>
+<span class="sd">            Dictionary value</span>
+<span class="sd">        index : int</span>
+<span class="sd">            Dictionary element index</span>
+
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">index</span><span class="p">,</span> <span class="nb">type</span><span class="p">(</span><span class="kc">None</span><span class="p">)):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span><span class="p">[</span><span class="n">key</span><span class="p">][</span><span class="n">index</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span><span class="p">[</span><span class="n">key</span><span class="p">]</span> <span class="o">=</span> <span class="n">value</span></div>
+
+
+<div class="viewcode-block" id="SaveCatalogue._save_ngmix_data">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue._save_ngmix_data">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_save_ngmix_data</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">ngmix_cat_path</span><span class="p">,</span> <span class="n">moments</span><span class="o">=</span><span class="kc">False</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Save NGMIX Data.</span>
+
+<span class="sd">        Save the NGMIX catalogue into the final one.</span>
+
+<span class="sd">        Column grammar: ``NGMIX[m]_&lt;COMPONENT&gt;[_ERR][_&lt;OBJECT&gt;]_&lt;SHEAR&gt;``,</span>
+<span class="sd">        plus OBJECT/SHEAR-less per-object metadata columns</span>
+<span class="sd">        (``NGMIX[m]_MCAL_FLAGS``, ``NGMIX_N_EPOCH``,</span>
+<span class="sd">        ``NGMIX_N_EPOCH_FAILED`` — epochs dropped because building their</span>
+<span class="sd">        observation raised, see ``ngmix.do_ngmix_metacal`` —</span>
+<span class="sd">        ``NGMIX_MCAL_TYPES_FAIL``, ``NGMIX_NEIGHBOUR_FLAG`` — a blend</span>
+<span class="sd">        flag set when the coadd segmentation stamp contains a non-central</span>
+<span class="sd">        footprint — the adaptive defect diagnostics</span>
+<span class="sd">        ``NGMIX_IMAFLAGS_ISO`` and ``NGMIX_N_EPOCH_INTERP_ISO`` (defined by</span>
+<span class="sd">        ``Postage_stamp.record_footprint_defects``; unknown footprints -1,</span>
+<span class="sd">        never-fit rows 0; complete kept footprints have zero hits under D0),</span>
+<span class="sd">        and the stamp diagnostics ``NGMIX_N_EPOCH_INTERP``,</span>
+<span class="sd">        ``NGMIX_MIN_DIST_INTERP``, ``NGMIX_MIN_DIST_NOISEFILL``, described</span>
+<span class="sd">        by ``Postage_stamp.record_defects``; -1 is their absent distance,</span>
+<span class="sd">        and a never-fit row carries 0 counts and -1 distances).</span>
+<span class="sd">        The galaxy is the implicit default object and carries no</span>
+<span class="sd">        ``OBJECT`` token (``NGMIX_G1_NOSHEAR``). The explicit PSF</span>
+<span class="sd">        objects are ``PSF_ORIG``</span>
+<span class="sd">        (the original image PSF, fit by</span>
+<span class="sd">        :func:`ngmix.average_original_psf`) and ``PSF_RECONV`` (the metacal</span>
+<span class="sd">        reconvolution kernel, fit by :func:`ngmix.average_multiepoch_psf`);</span>
+<span class="sd">        see those functions for the definitions of each PSF family. The two</span>
+<span class="sd">        families contain independent fits of different PSFs.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        ngmix_cat_path : str</span>
+<span class="sd">            Path to NGMIX catalogue</span>
+<span class="sd">        moments : bool, optional</span>
+<span class="sd">            If True, write the parallel ``NGMIXm_*`` (moments-branch) columns.</span>
+
+<span class="sd">        @sc [decision:catalogue_assembly.failure_sentinels,label:coupling] failure-sentinel-cut-semantics</span>
+<span class="sd">        An object absent from the ngmix catalogue was never fit (no usable</span>
+<span class="sd">        epoch, or its fit raised). Its flag columns take what</span>
+<span class="sd">        :func:`ngmix.get_type_flags` derives for an empty metacal result:</span>
+<span class="sd">        ``LM_FUNC_NOTFINITE`` in ``FLAGS_&lt;SHEAR&gt;`` and ``MCAL_FLAGS``, and</span>
+<span class="sd">        ``MCAL_TYPES_FAIL`` 5, never 0, so sp_validation's ``MCAL_FLAGS == 0``</span>
+<span class="sd">        and ``MCAL_TYPES_FAIL == 0`` cut rejects it. Its ``T``, ``SNR``, flux,</span>
+<span class="sd">        magnitude and PSF-size values initialize to 0, which is in range and</span>
+<span class="sd">        cannot identify failure; ``NGMIX_N_EPOCH == 0`` identifies a</span>
+<span class="sd">        never-fit row, and the -10 ellipticity, -1 flux/magnitude-error and</span>
+<span class="sd">        1e30 size-error sentinels are out of range.</span>
+
+<span class="sd">        """</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_key_ends</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"1M"</span><span class="p">,</span> <span class="s2">"1P"</span><span class="p">,</span> <span class="s2">"2M"</span><span class="p">,</span> <span class="s2">"2P"</span><span class="p">,</span> <span class="s2">"NOSHEAR"</span><span class="p">]</span>
+
+        <span class="n">ngmix_cat_file</span> <span class="o">=</span> <span class="n">file_io</span><span class="o">.</span><span class="n">FITSCatalogue</span><span class="p">(</span><span class="n">ngmix_cat_path</span><span class="p">)</span>
+        <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">open</span><span class="p">()</span>
+
+        <span class="n">ngmix_n_epoch</span> <span class="o">=</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"n_epoch_model"</span><span class="p">]</span>
+        <span class="c1"># A low match fraction can be valid (e.g. missing PSFs). Warn but</span>
+        <span class="c1"># continue; unmatched detections retain their pre-filled sentinels.</span>
+        <span class="c1"># Completeness gates reject premature or incomplete merges.</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cat_size_target</span> <span class="ow">and</span> <span class="nb">len</span><span class="p">(</span><span class="n">ngmix_n_epoch</span><span class="p">)</span> <span class="o">/</span> <span class="bp">self</span><span class="o">.</span><span class="n">_cat_size_target</span> <span class="o">&lt;</span> <span class="mf">0.1</span><span class="p">:</span>
+            <span class="n">warning</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Merged shape catalogue </span><span class="si">{</span><span class="n">ngmix_cat_path</span><span class="si">}</span><span class="s2"> contains only "</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">ngmix_n_epoch</span><span class="p">)</span><span class="si">}</span><span class="s2"> of </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_cat_size_target</span><span class="si">}</span><span class="s2"> target "</span>
+                <span class="s2">"objects (&lt;10%); continuing with sentinels for unmatched "</span>
+                <span class="s2">"detections."</span>
+            <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span><span class="n">warning</span><span class="p">)</span>
+
+        <span class="n">ngmix_mcal_types_fail</span> <span class="o">=</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"mcal_types_fail"</span><span class="p">]</span>
+        <span class="c1"># Per-object blend flag: galaxy-only (non-moments), like N_EPOCH.</span>
+        <span class="n">ngmix_neighbour_flag</span> <span class="o">=</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"neighbour_flag"</span><span class="p">]</span>
+        <span class="c1"># Failed-epoch count (ngmix.do_ngmix_metacal) and defect diagnostics</span>
+        <span class="c1"># (ngmix Postage_stamp.record_defects).</span>
+        <span class="n">defect_columns</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="s2">"NGMIX_N_EPOCH_FAILED"</span><span class="p">:</span> <span class="s2">"n_epoch_failed"</span><span class="p">,</span>
+            <span class="s2">"NGMIX_N_EPOCH_INTERP"</span><span class="p">:</span> <span class="s2">"n_epoch_interp"</span><span class="p">,</span>
+            <span class="s2">"NGMIX_IMAFLAGS_ISO"</span><span class="p">:</span> <span class="s2">"imaflags_iso"</span><span class="p">,</span>
+            <span class="s2">"NGMIX_N_EPOCH_INTERP_ISO"</span><span class="p">:</span> <span class="s2">"n_epoch_interp_iso"</span><span class="p">,</span>
+            <span class="s2">"NGMIX_MIN_DIST_INTERP"</span><span class="p">:</span> <span class="s2">"min_dist_interp"</span><span class="p">,</span>
+            <span class="s2">"NGMIX_MIN_DIST_NOISEFILL"</span><span class="p">:</span> <span class="s2">"min_dist_noisefill"</span><span class="p">,</span>
+        <span class="p">}</span>
+        <span class="n">ngmix_defects</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="n">out</span><span class="p">:</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="n">col</span><span class="p">]</span>
+            <span class="k">for</span> <span class="n">out</span><span class="p">,</span> <span class="n">col</span> <span class="ow">in</span> <span class="n">defect_columns</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+        <span class="p">}</span>
+        <span class="c1"># Needed in both moments and non-moments modes (used unconditionally</span>
+        <span class="c1"># below), so read them outside the branch.</span>
+        <span class="n">ngmix_mcal_flags</span> <span class="o">=</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"mcal_flags"</span><span class="p">]</span>
+        <span class="n">ngmix_id</span> <span class="o">=</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"id"</span><span class="p">]</span>
+
+        <span class="n">n_obj</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_obj_id</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span><span class="sa">f</span><span class="s2">"writing ngmix info for </span><span class="si">{</span><span class="n">n_obj</span><span class="si">}</span><span class="s2"> objects"</span><span class="p">)</span>
+
+        <span class="c1"># An object ngmix never fit has no metacal result at all.</span>
+        <span class="n">never_fit</span> <span class="o">=</span> <span class="p">{}</span>
+
+        <span class="k">if</span> <span class="n">moments</span><span class="p">:</span>
+            <span class="n">m</span> <span class="o">=</span> <span class="s2">"m"</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">m</span> <span class="o">=</span> <span class="s2">""</span>
+
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_N_EPOCH"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                <span class="s2">"NGMIX_MCAL_TYPES_FAIL"</span><span class="p">,</span>
+                <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">get_mcal_types_fail</span><span class="p">(</span><span class="n">never_fit</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">),</span>
+            <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_NEIGHBOUR_FLAG"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_N_EPOCH_FAILED"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_N_EPOCH_INTERP"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_IMAFLAGS_ISO"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_N_EPOCH_INTERP_ISO"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_MIN_DIST_INTERP"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">))</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="s2">"NGMIX_MIN_DIST_NOISEFILL"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">))</span>
+
+        <span class="n">prefix</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"NGMIX</span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s2">"</span>
+
+        <span class="c1"># Galaxy (no object token), original image PSF (PSF_ORIG) and metacal</span>
+        <span class="c1"># reconvolution kernel (PSF_RECONV); see ngmix.average_original_psf /</span>
+        <span class="c1"># average_multiepoch_psf for what each PSF family is. G1/G2 are scalar</span>
+        <span class="c1"># reduced-shear components, not a 2-vector. Sentinels:</span>
+        <span class="c1"># sizes/fluxes/mags 0, *_ERR fluxes/mags -1, ellipticities -10,</span>
+        <span class="c1"># *_ERR sizes 1e30; flags as ngmix derives for an empty metacal result</span>
+        <span class="c1"># (never_fit).</span>
+        <span class="k">for</span> <span class="n">key_str</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_SNR_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_FLUX_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_MAG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_PSF_ORIG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_PSF_RECONV_"</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_update_dict</span><span class="p">(</span><span class="n">key_str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">))</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_update_dict</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_FLAGS_"</span><span class="p">,</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">get_type_flags</span><span class="p">(</span><span class="n">never_fit</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">),</span>
+        <span class="p">)</span>
+        <span class="k">for</span> <span class="n">key_str</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_FLUX_ERR_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_MAG_ERR_"</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_update_dict</span><span class="p">(</span><span class="n">key_str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n_obj</span><span class="p">)</span> <span class="o">*</span> <span class="o">-</span><span class="mi">1</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">key_str</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_ERR_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_ERR_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_PSF_ORIG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_PSF_ORIG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_ERR_PSF_ORIG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_ERR_PSF_ORIG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_PSF_RECONV_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_PSF_RECONV_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_ERR_PSF_RECONV_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_ERR_PSF_RECONV_"</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_update_dict</span><span class="p">(</span><span class="n">key_str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n_obj</span><span class="p">)</span> <span class="o">*</span> <span class="o">-</span><span class="mf">10.0</span><span class="p">)</span>
+        <span class="k">for</span> <span class="n">key_str</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_ERR_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_ERR_PSF_ORIG_"</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_ERR_PSF_RECONV_"</span><span class="p">,</span>
+        <span class="p">):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_update_dict</span><span class="p">(</span><span class="n">key_str</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="n">n_obj</span><span class="p">)</span> <span class="o">*</span> <span class="mf">1e30</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_MCAL_FLAGS"</span><span class="p">,</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">get_mcal_flags</span><span class="p">(</span><span class="n">never_fit</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">),</span>
+        <span class="p">)</span>
+
+        <span class="k">for</span> <span class="n">idx</span><span class="p">,</span> <span class="n">id_tmp</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_obj_id</span><span class="p">):</span>
+            <span class="n">ind</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">id_tmp</span> <span class="o">==</span> <span class="n">ngmix_id</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span>
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">ind</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
+
+                <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="bp">self</span><span class="o">.</span><span class="n">_key_ends</span><span class="p">:</span>
+
+                    <span class="n">ncf_data</span> <span class="o">=</span> <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">get_data</span><span class="p">(</span><span class="n">key</span><span class="p">)</span>
+
+                    <span class="c1"># Galaxy shape, size and photometry.</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"g1"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"g2"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_ERR_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"g1_err"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_ERR_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"g2_err"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"T"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_ERR_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"T_err"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_SNR_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"s2n"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_FLUX_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"flux"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_FLUX_ERR_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"flux_err"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_MAG_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"mag"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_MAG_ERR_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"mag_err"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_FLAGS_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                        <span class="n">ncf_data</span><span class="p">[</span><span class="s2">"flags"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+
+                    <span class="c1"># Original image PSF (average_original_psf) and metacal</span>
+                    <span class="c1"># reconvolution kernel (average_multiepoch_psf). Both PSF</span>
+                    <span class="c1"># families share ONE write template, so the column name</span>
+                    <span class="c1"># (``{obj}``) and the res-key it reads (``{family}``) are</span>
+                    <span class="c1"># generated from the same pair and cannot drift apart.</span>
+                    <span class="k">for</span> <span class="n">family</span><span class="p">,</span> <span class="n">obj</span> <span class="ow">in</span> <span class="p">(</span>
+                        <span class="p">(</span><span class="s2">"orig"</span><span class="p">,</span> <span class="s2">"PSF_ORIG"</span><span class="p">),</span>
+                        <span class="p">(</span><span class="s2">"reconv"</span><span class="p">,</span> <span class="s2">"PSF_RECONV"</span><span class="p">),</span>
+                    <span class="p">):</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                            <span class="n">ncf_data</span><span class="p">[</span><span class="sa">f</span><span class="s2">"g1_psf_</span><span class="si">{</span><span class="n">family</span><span class="si">}</span><span class="s2">"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                        <span class="p">)</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                            <span class="n">ncf_data</span><span class="p">[</span><span class="sa">f</span><span class="s2">"g2_psf_</span><span class="si">{</span><span class="n">family</span><span class="si">}</span><span class="s2">"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                        <span class="p">)</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G1_ERR_</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                            <span class="n">ncf_data</span><span class="p">[</span><span class="sa">f</span><span class="s2">"g1_err_psf_</span><span class="si">{</span><span class="n">family</span><span class="si">}</span><span class="s2">"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                        <span class="p">)</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_G2_ERR_</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                            <span class="n">ncf_data</span><span class="p">[</span><span class="sa">f</span><span class="s2">"g2_err_psf_</span><span class="si">{</span><span class="n">family</span><span class="si">}</span><span class="s2">"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                        <span class="p">)</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                            <span class="n">ncf_data</span><span class="p">[</span><span class="sa">f</span><span class="s2">"T_psf_</span><span class="si">{</span><span class="n">family</span><span class="si">}</span><span class="s2">"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                        <span class="p">)</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">prefix</span><span class="si">}</span><span class="s2">_T_ERR_</span><span class="si">{</span><span class="n">obj</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+                            <span class="n">ncf_data</span><span class="p">[</span><span class="sa">f</span><span class="s2">"T_err_psf_</span><span class="si">{</span><span class="n">family</span><span class="si">}</span><span class="s2">"</span><span class="p">][</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span>
+                        <span class="p">)</span>
+
+                <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"NGMIX</span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s2">_MCAL_FLAGS"</span><span class="p">,</span>
+                    <span class="n">ngmix_mcal_flags</span><span class="p">[</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span>
+                    <span class="n">idx</span><span class="p">,</span>
+                <span class="p">)</span>
+
+                <span class="k">if</span> <span class="ow">not</span> <span class="n">moments</span><span class="p">:</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"NGMIX</span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s2">_N_EPOCH"</span><span class="p">,</span>
+                        <span class="n">ngmix_n_epoch</span><span class="p">[</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span>
+                        <span class="n">idx</span><span class="p">,</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"NGMIX</span><span class="si">{</span><span class="n">m</span><span class="si">}</span><span class="s2">_MCAL_TYPES_FAIL"</span><span class="p">,</span>
+                        <span class="n">ngmix_mcal_types_fail</span><span class="p">[</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span>
+                        <span class="n">idx</span><span class="p">,</span>
+                    <span class="p">)</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="s2">"NGMIX_NEIGHBOUR_FLAG"</span><span class="p">,</span>
+                        <span class="n">ngmix_neighbour_flag</span><span class="p">[</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span>
+                        <span class="n">idx</span><span class="p">,</span>
+                    <span class="p">)</span>
+                    <span class="k">for</span> <span class="n">out</span><span class="p">,</span> <span class="n">values</span> <span class="ow">in</span> <span class="n">ngmix_defects</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+                        <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="n">out</span><span class="p">,</span> <span class="n">values</span><span class="p">[</span><span class="n">ind</span><span class="p">[</span><span class="mi">0</span><span class="p">]],</span> <span class="n">idx</span><span class="p">)</span>
+
+        <span class="n">ngmix_cat_file</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+
+        <span class="k">return</span> <span class="kc">None</span></div>
+
+
+<div class="viewcode-block" id="SaveCatalogue._save_psf_data">
+<a class="viewcode-back" href="../../../../shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue._save_psf_data">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">_save_psf_data</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">galaxy_psf_path</span><span class="p">,</span> <span class="n">n_epoch_slots</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">epoch_slots</span><span class="o">=</span><span class="kc">True</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Save PSF data.</span>
+
+<span class="sd">        Save the PSF catalogue into the final one: the per-object epoch</span>
+<span class="sd">        count ``N_EPOCH`` and, if ``epoch_slots``, the per-epoch column</span>
+<span class="sd">        families ``HSM_*_PSF_n`` (``psf_shape_cols``), ``EXP_ID_n`` and</span>
+<span class="sd">        ``CCD_n``. Slot ``n`` of every family refers to the same epoch;</span>
+<span class="sd">        slots no epoch fills keep the family's sentinel.</span>
+
+<span class="sd">        ``N_EPOCH`` counts the object's entries in the PSF catalogue, i.e.</span>
+<span class="sd">        the epochs whose CCD passed PSF-model validation and so have an</span>
+<span class="sd">        interpolated PSF; ngmix fits no other epoch. It is at most</span>
+<span class="sd">        the sexcat's geometric ``N_EPOCH``, the count of CCDs whose footprint holds</span>
+<span class="sd">        the object, and 0 for an object the PSF catalogue marks</span>
+<span class="sd">        ``"empty"``. An epoch whose PSF shape fit failed</span>
+<span class="sd">        (``HSM_FLAG_PSF != 0``) still counts: its PSF exists.</span>
+
+<span class="sd">        @sc [label:schema] psf-epoch-slot-columns</span>
+<span class="sd">        The per-epoch families are ``psf_shape_cols`` plus ``EXP_ID``/``CCD``,</span>
+<span class="sd">        all slot-aligned by the producer's epoch enumeration; the names must</span>
+<span class="sd">        be a subset of what ``PSFExInterpolator._interpolate_me`` writes into</span>
+<span class="sd">        ``SHAPES`` (``test_hsm_column_seams``).</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        galaxy_psf_path : str</span>
+<span class="sd">            Path to the PSF catalogue to save</span>
+<span class="sd">        n_epoch_slots : int, optional</span>
+<span class="sd">            Number of slots written per family; if ``None``, the tile's</span>
+<span class="sd">            geometric ``max(N_EPOCH) + 1`` from the sexcat, which bounds every object's PSF</span>
+<span class="sd">            epoch count</span>
+<span class="sd">        epoch_slots : bool, optional</span>
+<span class="sd">            Write the per-epoch column families; default ``True``</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            If an object has more epochs than ``n_epoch_slots``</span>
+
+<span class="sd">        """</span>
+        <span class="n">galaxy_psf_cat</span> <span class="o">=</span> <span class="n">SqliteDict</span><span class="p">(</span><span class="n">galaxy_psf_path</span><span class="p">)</span>
+
+        <span class="n">n_obj</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_obj_id</span><span class="p">)</span>
+        <span class="n">n_epoch</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="s2">"int32"</span><span class="p">)</span>
+
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">epoch_slots</span><span class="p">:</span>
+            <span class="n">n_slots</span> <span class="o">=</span> <span class="mi">0</span>
+        <span class="k">elif</span> <span class="n">n_epoch_slots</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">n_slots</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_final_cat</span><span class="p">[</span><span class="s2">"N_EPOCH"</span><span class="p">],</span> <span class="n">initial</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span> <span class="o">+</span> <span class="mi">1</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">n_slots</span> <span class="o">=</span> <span class="n">n_epoch_slots</span>
+
+        <span class="c1"># Per-epoch PSF shape columns copied from the producer's SHAPES dict:</span>
+        <span class="c1"># (column, empty-slot fill, dtype). Fills are out of physical range</span>
+        <span class="c1"># so an unmeasured slot cannot pass for a measurement. HSM_T_PSF</span>
+        <span class="c1"># already holds T (sigma_to_T applied at the producer's</span>
+        <span class="c1"># _interpolate_me).</span>
+        <span class="n">psf_shape_cols</span> <span class="o">=</span> <span class="p">[</span>
+            <span class="p">(</span><span class="s2">"HSM_G1_PSF"</span><span class="p">,</span> <span class="o">-</span><span class="mf">10.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">),</span>
+            <span class="p">(</span><span class="s2">"HSM_G2_PSF"</span><span class="p">,</span> <span class="o">-</span><span class="mf">10.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">),</span>
+            <span class="p">(</span><span class="s2">"HSM_T_PSF"</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">),</span>
+            <span class="p">(</span><span class="s2">"HSM_FLAG_PSF"</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="s2">"int16"</span><span class="p">),</span>
+            <span class="p">(</span><span class="s2">"HSM_M4_1_PSF"</span><span class="p">,</span> <span class="o">-</span><span class="mf">10.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">),</span>
+            <span class="p">(</span><span class="s2">"HSM_M4_2_PSF"</span><span class="p">,</span> <span class="o">-</span><span class="mf">10.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">),</span>
+            <span class="p">(</span><span class="s2">"HSM_RHO4_PSF"</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span> <span class="nb">float</span><span class="p">),</span>
+        <span class="p">]</span>
+        <span class="c1"># Per-epoch exposure ID and CCD number, slot-aligned with HSM_*_PSF_n;</span>
+        <span class="c1"># -1 marks an empty slot (the CCD_N sentinel convention).</span>
+        <span class="n">epoch_id_cols</span> <span class="o">=</span> <span class="p">[(</span><span class="s2">"EXP_ID"</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="s2">"int32"</span><span class="p">),</span> <span class="p">(</span><span class="s2">"CCD"</span><span class="p">,</span> <span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="s2">"int32"</span><span class="p">)]</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">idx</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">"</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">fill</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">dtype</span><span class="p">)</span>
+            <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">fill</span><span class="p">,</span> <span class="n">dtype</span> <span class="ow">in</span> <span class="n">psf_shape_cols</span> <span class="o">+</span> <span class="n">epoch_id_cols</span>
+            <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_slots</span><span class="p">)</span>
+        <span class="p">}</span>
+
+        <span class="k">for</span> <span class="n">idx</span><span class="p">,</span> <span class="n">id_tmp</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_obj_id</span><span class="p">):</span>
+
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">obj_epochs</span> <span class="o">=</span> <span class="n">galaxy_psf_cat</span><span class="p">[</span><span class="nb">str</span><span class="p">(</span><span class="n">id_tmp</span><span class="p">)]</span>
+            <span class="k">except</span> <span class="ne">KeyError</span><span class="p">:</span>
+                <span class="n">galaxy_psf_cat</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+                <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Object </span><span class="si">{</span><span class="n">id_tmp</span><span class="si">}</span><span class="s2"> is missing from </span><span class="si">{</span><span class="n">galaxy_psf_path</span><span class="si">}</span><span class="s2">; "</span>
+                    <span class="s2">"the galaxy PSF catalogue and the SExtractor catalogue "</span>
+                    <span class="s2">"do not match"</span>
+                <span class="p">)</span> <span class="kn">from</span><span class="w"> </span><span class="kc">None</span>
+            <span class="k">if</span> <span class="n">obj_epochs</span> <span class="o">==</span> <span class="s2">"empty"</span><span class="p">:</span>
+                <span class="k">continue</span>
+
+            <span class="n">n_epoch</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">obj_epochs</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">epoch_slots</span><span class="p">:</span>
+                <span class="k">continue</span>
+
+            <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">obj_epochs</span><span class="p">)</span> <span class="o">&gt;</span> <span class="n">n_slots</span><span class="p">:</span>
+                <span class="n">galaxy_psf_cat</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"Object </span><span class="si">{</span><span class="n">id_tmp</span><span class="si">}</span><span class="s2"> has N_EPOCH=</span><span class="si">{</span><span class="n">n_epoch</span><span class="p">[</span><span class="n">idx</span><span class="p">]</span><span class="si">}</span><span class="s2"> PSF epochs,"</span>
+                    <span class="o">+</span> <span class="sa">f</span><span class="s2">" more than the </span><span class="si">{</span><span class="n">n_slots</span><span class="si">}</span><span class="s2">"</span>
+                    <span class="o">+</span> <span class="sa">f</span><span class="s2">" per-epoch slots (N_EPOCH_SLOTS=</span><span class="si">{</span><span class="n">n_epoch_slots</span><span class="si">}</span><span class="s2">)"</span>
+                <span class="p">)</span>
+
+            <span class="k">for</span> <span class="n">epoch</span><span class="p">,</span> <span class="p">(</span><span class="n">key</span><span class="p">,</span> <span class="n">gpc_data</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">obj_epochs</span><span class="o">.</span><span class="n">items</span><span class="p">()):</span>
+
+                <span class="n">shapes</span> <span class="o">=</span> <span class="n">gpc_data</span><span class="p">[</span><span class="s2">"SHAPES"</span><span class="p">]</span>
+
+                <span class="c1"># `key` is "&lt;exp&gt;-&lt;ccd&gt;"; reading it in the enumeration that</span>
+                <span class="c1"># assigns `epoch` aligns EXP_ID_n/CCD_n with HSM_*_PSF_n by</span>
+                <span class="c1"># construction. Recorded before the HSM_FLAG_PSF check so a</span>
+                <span class="c1"># failed PSF-shape fit still keeps its epoch identity.</span>
+                <span class="n">exp_name</span><span class="p">,</span> <span class="n">ccd_n</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s1">'-'</span><span class="p">,</span> <span class="n">key</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="sa">f</span><span class="s2">"EXP_ID_</span><span class="si">{</span><span class="n">epoch</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">exp_name</span><span class="p">),</span> <span class="n">idx</span><span class="p">)</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span><span class="sa">f</span><span class="s2">"CCD_</span><span class="si">{</span><span class="n">epoch</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_n</span><span class="p">),</span> <span class="n">idx</span><span class="p">)</span>
+
+                <span class="k">if</span> <span class="n">shapes</span><span class="p">[</span><span class="s2">"HSM_FLAG_PSF"</span><span class="p">]</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">:</span>
+                    <span class="k">continue</span>
+
+                <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">fill</span><span class="p">,</span> <span class="n">_</span> <span class="ow">in</span> <span class="n">psf_shape_cols</span><span class="p">:</span>
+                    <span class="c1"># A SHAPES dict without the fourth-moment keys (MCCD, or</span>
+                    <span class="c1"># a producer predating them) leaves those slots at their</span>
+                    <span class="c1"># out-of-range fill while FLAG still reports the fit.</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_add2dict</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="s2">_</span><span class="si">{</span><span class="n">epoch</span><span class="w"> </span><span class="o">+</span><span class="w"> </span><span class="mi">1</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span> <span class="n">shapes</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">name</span><span class="p">,</span> <span class="n">fill</span><span class="p">),</span> <span class="n">idx</span>
+                    <span class="p">)</span>
+
+        <span class="n">galaxy_psf_cat</span><span class="o">.</span><span class="n">close</span><span class="p">()</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span> <span class="o">=</span> <span class="p">{</span><span class="s2">"N_EPOCH"</span><span class="p">:</span> <span class="n">n_epoch</span><span class="p">,</span> <span class="o">**</span><span class="bp">self</span><span class="o">.</span><span class="n">_output_dict</span><span class="p">}</span></div>
+</div>
+
+</pre></div>
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 13 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../../../../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
