@@ -257,9 +257,20 @@ def main():
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
-    shards = run_config.merge(
-        (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
-        cfg.get("shards") or {})
+    entry = cfg.get("machines", {}).get(machine) or {}
+    # Shaped as `sp submit` shaped the job (shards.Campaign): a GPU job takes the
+    # machine's gpu entry over its shards entry, under the run's shards (a whole
+    # jax campaign) or under ngmix_job (a split finish).
+    run_shards = cfg.get("shards") or {}
+    shards = run_config.merge(entry.get("shards") or {}, run_shards)
+    split = os.environ.get("SP_SPLIT", "")
+    nj = shards.get("ngmix_job")
+    gpu = run_config.merge(entry.get("shards") or {}, entry.get("gpu") or {})
+    if split == "finish":
+        shards = run_config.merge(run_config.merge(shards, entry.get("gpu") or {}),
+                                  nj if isinstance(nj, dict) else {})
+    elif cfg.get("ngmix_backend") == "jax" and not nj:
+        shards = run_config.merge(gpu, run_shards)
     dest = Path(cfg["outputs"]["products_dir"])
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
@@ -268,7 +279,6 @@ def main():
     mem_mb = int(allocation_mem_mb() / share * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024
 
-    split = os.environ.get("SP_SPLIT", "")
     local = Path(os.environ["SLURM_TMPDIR"]) / f"sp-{cfg['run']}"
     shutil.rmtree(local, ignore_errors=True)
     local.mkdir(parents=True)
