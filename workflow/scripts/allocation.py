@@ -317,7 +317,7 @@ def main():
     status.update(exit_code=rc, seconds=round(time.time() - start),
                   head=code.get("head"), dirty=code.get("dirty"))
     complete = publish(local, dest, status)
-    if (split == "prep" and rc == 0) or (shards.get("keep_work") and split != "finish"):
+    if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         subprocess.run(["tar", "--format=posix", "-cf", str(dest / "work_keep.tar"), "-C", str(local),
                         *(f"--exclude={x}" for x in KEEP_EXCLUDE), "."], check=True)
     if split == "finish" and complete:

@@ -130,10 +130,10 @@ class Campaign:
         return d / "run.yaml"
 
     def kept(self, shard):
-        """Whether the shard's first job of a split succeeded and kept its work."""
-        st = self.root / shard / "STATUS.json"
-        return ((self.root / shard / "work_keep.tar").exists() and st.exists()
-                and json.loads(st.read_text()).get("exit_code") == 0)
+        """Whether the shard's first job of a split succeeded and kept its work
+        (only a successful first job writes the tar, and only a complete
+        second job removes it)."""
+        return (self.root / shard / "work_keep.tar").exists()
 
     def gpu_server(self):
         """Bash lines that start the job's ngmix GPU server and a GPU monitor.
