@@ -212,16 +212,17 @@ machines:
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
     # The GPU subcluster (submit from trig-login01): 4 H100 80 GB, 96 cores,
-    # 750 GB per node; one GPU is a quarter node, 24 cores and 187 GB, and
-    # $SLURM_TMPDIR is a RAM disk, so prep stays on the CPU nodes.
-    # One GPU is a quarter node (24 cores, 187.5 GB); a 6-tile shard's RAM-disk
-    # tree alone is ~225 GB, so a GPU shard takes two (48 cores, 375 GB).
+    # 750 GB per node. A job takes one GPU (a quarter node: 24 cores, 187.5 GB)
+    # or whole nodes; $SLURM_TMPDIR is a RAM disk. A 6-tile shard's prep tree
+    # (~225 GB) does not fit a quarter node, so Trillium runs jax campaigns
+    # split (shards.ngmix_job): prep on a CPU node (~11 min per 6-tile shard on
+    # 192 cores), then the finish from the shard's kept work (~67 GB) on one GPU.
     gpu:
-      sbatch: --gpus-per-node=2
+      sbatch: --gpus-per-node=1
       walltime: "3:00:00"
-      cpus: 48
+      cpus: 24
       mem_gb:
-      tmp_reserve_gb: 230
+      tmp_reserve_gb: 90
       accounts: [def-waerbeke, def-mjhudson]
     data: *alliance_data
 
