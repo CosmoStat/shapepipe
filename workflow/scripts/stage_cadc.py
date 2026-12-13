@@ -172,9 +172,12 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
     """
     subprocess.run(["openssl", "x509", "-in", str(cert), "-noout",
                     "-checkend", "21600"], check=True)
+    # Partial downloads of a dead stager; a part touched within the hour may
+    # belong to another stager writing to the same inputs.
     for root in ("tiles", "catalogues", "exposures"):
         for p in Path(inputs[root]).glob(".part.*"):
-            p.unlink(missing_ok=True)
+            if time.time() - p.stat().st_mtime > 3600:
+                p.unlink(missing_ok=True)
     order = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
     groups = [order[i:i + group] for i in range(0, len(order), group)]
     t0, nbytes, exps, submitted = time.time(), 0, set(), set()
