@@ -122,7 +122,8 @@ machines:
   nibi:
     # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
     # internet. /scratch is over quota, so the campaign lives on /project.
-    base_dir: /project/6001537/cdaley/shapepipe
+    # (/project/6001537/cdaley/shapepipe is a symlink to a home checkout, so not there.)
+    base_dir: /project/6001537/cdaley/v2-1-0-edge/sp
     shards:
       tiles: 6
       per_job: 1
