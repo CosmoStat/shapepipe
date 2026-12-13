@@ -153,7 +153,7 @@ class Campaign:
         second job removes it)."""
         return (self.root / shard / "work_keep.tar").exists()
 
-    def job_script(self, group, split):
+    def job_script(self, group, split=""):
         """The batch script for one job: its shards side by side, TERM forwarded."""
         k = len(group)
         lines = ["#!/bin/bash",
