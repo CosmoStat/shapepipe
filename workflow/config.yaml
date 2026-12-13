@@ -96,15 +96,15 @@ input_types:
 machines:
   fir:
     # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
-    # Jobs bill max(cores, GB/4), and a 2-tile shard takes ~2 h (3-tile shards
-    # overran 3 h), so small shards start sooner under a spent fairshare.
+    # Jobs bill max(cores, GB/4), and a 2-tile shard takes 2-3 h on 48 cores,
+    # so small shards start sooner under a spent fairshare.
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 2
       per_job: 1
       cpus: 48
       mem_gb: 200
-      walltime: "3:00:00"
+      walltime: "4:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
     # A GPU node: 4 H100 80 GB, 48 cores, 1125 GB, 7.8 TB NVMe. 12 cores
