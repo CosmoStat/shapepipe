@@ -94,6 +94,7 @@ METACAL_PSF = "fitgauss"
 # NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
 # "numba" runs the compiled engine in numba_metacal (fitgauss only).
 NGMIX_BACKENDS = ("stock", "numba")
+# @sc [decision:shape_measurement.metacal_engine]
 NGMIX_BACKEND = "stock"
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =

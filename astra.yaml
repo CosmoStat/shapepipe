@@ -380,6 +380,7 @@ universes:
       shape_measurement.fit_initialisation: prior_guess_t025_ntry5_2
       shape_measurement.fit_priors: gpriorba04_flat
       shape_measurement.metacal_scheme: five_types_step001_fitgauss
+      shape_measurement.metacal_engine: stock
       shape_measurement.centroid_source: wcs
       shape_measurement.epoch_flux_rescaling: fscale
       shape_measurement.psf_epoch_averaging: galaxy_weight_sum

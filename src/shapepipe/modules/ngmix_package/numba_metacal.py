@@ -22,6 +22,8 @@ Outputs keep the stock result keys (``flags``, ``g``, ``g_cov``, ``T``,
 ``T_err``, ``flux``, ``flux_err``, ``s2n``, ``nfev``), so catalogue
 assembly is shared. The reconvolution-PSF columns hold the analytic kernel:
 ``g = 0`` and zero errors by construction.
+
+@sc [decision:shape_measurement.metacal_engine,scope:file]
 """
 
 import math
