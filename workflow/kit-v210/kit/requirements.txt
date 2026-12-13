@@ -1,0 +1,5 @@
+# The Snakemake environment `sp run` drives (it runs on the host, outside the container).
+# Only the workflow engine is pinned; its dependencies resolve against the cluster's wheelhouse.
+snakemake==9.23.1
+snakemake-executor-plugin-slurm==2.7.1
+pyyaml
