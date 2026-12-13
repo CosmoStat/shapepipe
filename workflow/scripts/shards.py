@@ -215,10 +215,14 @@ def cmd_submit(c, a):
 
 def submit(c, a, log, todo, spec, split):
     k = int(spec.get("per_job") or 1)
+    # A GPU job asks for one GPU's share of the node whatever the number of
+    # shards in it; a CPU job asks per shard.
+    gpu = split == "finish" or (c.cfg.get("ngmix_backend") == "jax"
+                                and not c.spec.get("ngmix_job"))
     accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
-        n = len(group)
+        n = k if gpu else len(group)
         name = c.job_name(group)
         account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
