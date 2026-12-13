@@ -294,6 +294,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_WEIGHTMASK_PRESERVE_SURVEY",
         "SP_WEIGHTMASK_FLAT_DIR",
         "SP_NGMIX_WEIGHT_SOURCE",
+        "SP_HSC_Z_DIR",
     ):
         os.environ.pop(_prefix + _name, None)
 
@@ -352,6 +353,8 @@ DEFECT_FILL = config.get("defect_fill") or ""
 DEFECT_WEIGHTING = config.get("defect_weighting") or ""
 METACAL_NOISE = config.get("metacal_noise") or ""
 METACAL_PSF = config.get("metacal_psf") or ""
+# Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
+HSC_Z_DIR = config.get("hsc_z_dir") or ""
 _NGMIX_PY = (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
              / "ngmix_package" / "ngmix.py")
 _ngmix_tree = ast.parse(_NGMIX_PY.read_text())

@@ -244,6 +244,17 @@ def ngmix_runner(
         )
     w_log.info(f"METACAL_NOISE = {metacal_noise}")
 
+    # HSC_Z_DIR (optional, environment-expanded): directory of WISHES HSC z
+    # coadds named WISHES.<tile>.z.fits. Set, the tile is fitted jointly in
+    # CFIS r and HSC z wherever z covers an object; absent or empty, r only.
+    hsc_z_path = None
+    if config.has_option(module_config_sec, "HSC_Z_DIR"):
+        hsc_z_dir = config.getexpanded(module_config_sec, "HSC_Z_DIR").strip()
+        if hsc_z_dir:
+            tile = file_number_string.strip("-").replace("-", ".")
+            hsc_z_path = os.path.join(hsc_z_dir, f"WISHES.{tile}.z.fits")
+    w_log.info(f"HSC z coadd = {hsc_z_path}")
+
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -264,6 +275,7 @@ def ngmix_runner(
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
         weight_source=weight_source,
+        hsc_z_path=hsc_z_path,
     )
 
     # Process ngmix shape measurement and metacalibration

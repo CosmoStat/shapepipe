@@ -30,10 +30,33 @@ outputs:
     - epoch_masked_fraction_cut
     - footprint_defect_veto
     - defect_flagging
+    - hsc_z_band
     recipe:
       command: shapepipe_run -c ../../workflow/config/cfis/config_tile_Ng_template.ini --out
         {output}
 decisions:
+  hsc_z_band:
+    label: WISHES HSC z as a second band in the ngmix fit
+    rationale: >-
+      Empty in the committed config (the workflow's `hsc_z_dir`, exported to NGMIX_RUNNER.HSC_Z_DIR), so
+      the fit is CFIS r only. Set, each object the tile's WISHES HSC z coadd covers is fitted
+      on its r epochs and its z coadd stamp as one Gaussian with one flux per band, each band
+      metacalibrated with its own PSF under FusionFilter, so the response is the joint one.
+      The z stamp passes the epoch cuts, takes the first epoch's registered segmentation and
+      neighbour maps sampled onto its grid, is weighted by the sky inverse variance, and is
+      placed by a per-tile astrometric offset measured on galaxies (stars carry the CFIS-to-HSC
+      proper-motion step). Objects without a usable z stamp are fitted on r alone; NGMIX_HSC_Z
+      says which. The PSF columns stay r-band; the z PSF has its own columns. Values:
+      NGMIX_RUNNER.HSC_Z_DIR = ${SP_HSC_Z_DIR:-}.
+    options:
+      r_only:
+        label: CFIS r epochs only
+      joint_rz:
+        label: CFIS r epochs plus the WISHES HSC z coadd where it exists
+        description: >-
+          The 2026 pilots on real tiles gave about +20% shear information (n_eff) from r + z,
+          1.4x the S/N in the highest-redshift bin, and an independent camera and PSF. Covers
+          about 71% of the tomographic footprint. Stack stack-1z of the v2.1.0-edge campaign.
   ngmix_seed_mode:
     label: Per-object RNG seeded from sky position
     rationale: >-
