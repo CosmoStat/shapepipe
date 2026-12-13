@@ -8,8 +8,6 @@ Module runner for ``ngmix``.
 
 import os
 
-from sqlitedict import SqliteDict
-
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
@@ -21,6 +19,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     Ngmix,
     write_empty_tile_output,
 )
+from shapepipe.pipeline.stamp_store import open_stamp_store
 
 
 @module_runner(
@@ -41,7 +40,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
         "log_exp_headers",
     ],
     file_ext=[".fits", ".sqlite", ".sqlite", ".sqlite", ".sqlite", ".sqlite", ".sqlite"],
-    depends=["numpy", "ngmix", "galsim", "sqlitedict", "astropy"],
+    depends=["numpy", "ngmix", "galsim", "sqlitedict", "h5py", "astropy"],
 )
 def ngmix_runner(
     input_file_list,
@@ -197,7 +196,7 @@ def ngmix_runner(
     psf_vignet_path = input_file_list[psf_idx]
     # all() stops at the first populated entry: every ngmix chunk runs this
     # check, and reading every payload of a tile's store over NFS takes ~15 min.
-    with SqliteDict(psf_vignet_path, flag="r") as db:
+    with open_stamp_store(psf_vignet_path) as db:
         psf_keys = list(db.keys())
         all_empty_psf = all(len(db[k]) == 0 for k in psf_keys)
     if psf_keys and all_empty_psf:
@@ -212,7 +211,7 @@ def ngmix_runner(
 
     # Check that image vignets are not all empty before initialising ngmix
     image_vignet_path = input_file_list[1]
-    with SqliteDict(image_vignet_path, flag="r") as db:
+    with open_stamp_store(image_vignet_path) as db:
         keys = list(db.keys())
         all_empty = all(db[k] == "empty" for k in keys)
     if keys and all_empty:

@@ -440,6 +440,7 @@ def _tile_vignets_env():
         env["SP_STAMP_PHASE"] = "False"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    env.update(STAMP_ENV)
     return env or None
 
 
@@ -546,7 +547,8 @@ rule tile_ngmix:
                      ("SP_NGMIX_WEIGHT_SOURCE", NGMIX_WEIGHT_SOURCE),
                      ("SP_METACAL_NOISE", METACAL_NOISE),
                      ("SP_METACAL_PSF", METACAL_PSF)) if v},
-                 **blend_env("tile_ngmix")},
+                 **blend_env("tile_ngmix"),
+                 **STAMP_ENV},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall
             # through to shapepipe_run with an unset range and fail as something
@@ -769,7 +771,8 @@ rule tile_make_cat:
         f"{TILE_DIR}/logs/tile_make_cat.json"
     params:
         pre = lambda wc: unit_pre("tile_make_cat", wc.tile,
-                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
+                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                                       **STAMP_ENV},
                                   pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
                                            TILE_CLEAN]),
         script_hash = SCRIPT_HASH

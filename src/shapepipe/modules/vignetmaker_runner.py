@@ -10,6 +10,7 @@ from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.vignetmaker_package import vignetmaker as vm
 
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
+from shapepipe.pipeline.stamp_store import get_stamp_format
 
 
 @module_runner(
@@ -17,7 +18,7 @@ from shapepipe.pipeline.exp_utils import get_exp_output_dirs
     input_module="sextractor_runner",
     file_pattern=["galaxy_selection", "image"],
     file_ext=[".fits", ".fits"],
-    depends=["numpy", "astropy", "sqlitedict"],
+    depends=["numpy", "astropy", "sqlitedict", "h5py"],
 )
 def vignetmaker_runner(
     input_file_list,
@@ -145,7 +146,8 @@ def vignetmaker_runner(
             # Fourth input: the tile segmentation check image, registered
             # onto every image epoch (register_categories).
             vm_inst.process_me(image_dirs, image_pattern, f_wcs_path, radius,
-                               input_file_list[3])
+                               input_file_list[3],
+                               get_stamp_format(config, module_config_sec))
 
         else:
 

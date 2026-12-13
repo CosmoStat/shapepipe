@@ -16,6 +16,7 @@ from cs_util import size as cs_size
 from sqlitedict import SqliteDict
 
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.stamp_store import save_stamp_store
 
 try:
     import galsim
@@ -479,6 +480,9 @@ class PSFExInterpolator(object):
         arguments of :func:`reserve_gate_passes`, applied by the
         validation pass; ``None`` measures the reserve stars without judging
         the model. See :meth:`_judge_reserve`.
+    stamp_format : {"sqlite", "hdf5"}, optional
+        Format of the multi-epoch ``galaxy_psf`` store (see
+        :mod:`shapepipe.pipeline.stamp_store`); default ``sqlite``
 
     """
 
@@ -496,6 +500,7 @@ class PSFExInterpolator(object):
         stamp_phase=True,
         default_colour=None,
         reserve_gate=None,
+        stamp_format="sqlite",
     ):
 
         # Path to PSFEx output file
@@ -528,6 +533,8 @@ class PSFExInterpolator(object):
         self._default_colour = default_colour
 
         self._reserve_gate = reserve_gate
+
+        self._stamp_format = stamp_format
 
         # Logging
         self._w_log = w_log
@@ -1467,10 +1474,7 @@ class PSFExInterpolator(object):
             Dictionnary of outputs to save
 
         """
-        output_file = SqliteDict(
-            self._output_path + self._img_number + ".sqlite"
+        save_stamp_store(
+            self._output_path + self._img_number, output_dict,
+            self._stamp_format,
         )
-        for idx in output_dict.keys():
-            output_file[str(idx)] = output_dict[idx]
-        output_file.commit()
-        output_file.close()

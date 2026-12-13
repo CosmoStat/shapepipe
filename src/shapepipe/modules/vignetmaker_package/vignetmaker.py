@@ -16,6 +16,7 @@ from sqlitedict import SqliteDict
 
 from shapepipe.modules.sextractor_package.match_catalogue import relabel
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.stamp_store import save_stamp_store
 
 
 def get_stamps(image, positions, rad):
@@ -542,7 +543,8 @@ class VignetMaker(object):
         return output_dict
 
     def process_me(
-        self, image_dirs, image_pattern, f_wcs_path, rad, segmentation_path
+        self, image_dirs, image_pattern, f_wcs_path, rad, segmentation_path,
+        stamp_format="sqlite",
     ):
         """Process Multi-Epoch.
 
@@ -563,9 +565,13 @@ class VignetMaker(object):
         segmentation_path : str
             Tile SExtractor SEGMENTATION check image; ``image`` epochs gain
             the :func:`register_categories` maps.
+        stamp_format : {"sqlite", "hdf5"}, optional
+            Format of the stamp stores written (see
+            :mod:`shapepipe.pipeline.stamp_store`); default ``sqlite``
 
         """
         self._f_wcs_file = SqliteDict(f_wcs_path)
+        self._stamp_format = stamp_format
         self._rad = rad
         self._segmentation_path = segmentation_path
 
@@ -599,14 +605,11 @@ class VignetMaker(object):
             Prefix to use for the output file name
 
         """
-        output_name = f"{self._output_dir}/{prefix}_vignet{self._image_num}"
-        output_file = SqliteDict(output_name + ".sqlite")
-
-        for _index in output_dict.keys():
-            output_file[str(_index)] = output_dict[_index]
-
-        output_file.commit()
-        output_file.close()
+        save_stamp_store(
+            f"{self._output_dir}/{prefix}_vignet{self._image_num}",
+            output_dict,
+            self._stamp_format,
+        )
 
 
 def get_original_vignet(galcat_path):

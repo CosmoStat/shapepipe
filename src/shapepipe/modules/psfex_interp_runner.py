@@ -10,6 +10,7 @@ from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.psfex_interp_package import psfex_interp
 
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
+from shapepipe.pipeline.stamp_store import get_stamp_format
 
 
 @module_runner(
@@ -17,7 +18,7 @@ from shapepipe.pipeline.exp_utils import get_exp_output_dirs
     input_module=["psfex_runner", "setools_runner"],
     file_pattern=["star_selection", "galaxy_selection"],
     file_ext=[".psf", ".fits"],
-    depends=["numpy", "astropy", "galsim", "sqlitedict"],
+    depends=["numpy", "astropy", "galsim", "sqlitedict", "h5py"],
 )
 def psfex_interp_runner(
     input_file_list,
@@ -118,6 +119,7 @@ def psfex_interp_runner(
             chi2_thresh,
             stamp_phase,
             default_colour,
+            stamp_format=get_stamp_format(config, module_config_sec),
         )
 
         # Process inputs multi-epoch

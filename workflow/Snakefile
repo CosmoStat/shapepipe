@@ -236,6 +236,24 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
+# Format of the tile's postage-stamp stores (vignetmaker, psfex_interp; read by
+# ngmix and make_cat): sqlite (SqliteDict, the default) or hdf5 (contiguous
+# HDF5, shapepipe.pipeline.stamp_store). STAMP_ENV is exported to tile_vignets,
+# tile_ngmix and tile_make_cat only for hdf5, so a default campaign's
+# params.pre is unchanged; the inis read SP_STAMP_FORMAT (module STAMP_FORMAT)
+# and SP_STAMP_EXT (the stores' FILE_EXT).
+STAMP_FORMAT = config.get("stamp_format") or "sqlite"
+if STAMP_FORMAT not in ("sqlite", "hdf5"):
+    raise WorkflowError(
+        f"Invalid stamp_format={STAMP_FORMAT!r}; expected sqlite or hdf5.")
+if STAMP_FORMAT == "hdf5" and PSF_MODEL != "psfex":
+    raise WorkflowError(
+        "stamp_format: hdf5 is implemented for psf_model psfex only.")
+STAMP_ENV = (
+    {"SP_STAMP_FORMAT": "hdf5", "SP_STAMP_EXT": ".h5"}
+    if STAMP_FORMAT == "hdf5" else {}
+)
+
 # PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
@@ -270,7 +288,7 @@ if WEIGHTMASK_FLAT_DIR and not Path(WEIGHTMASK_FLAT_DIR).is_dir():
         f"Invalid weightmask_flat_dir={WEIGHTMASK_FLAT_DIR!r}: directory does not exist.")
 
 # The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG,
-# SP_STAMP_PHASE, SP_PSFEX_REG_*, and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the
+# SP_STAMP_PHASE, SP_STAMP_FORMAT, SP_STAMP_EXT, SP_PSFEX_REG_*, and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the
 # modules' own defaults, and only the owning rules export them. Drop any copy
 # the launching shell carries, bare or as the APPTAINERENV_/SINGULARITYENV_
 # forms that survive --cleanenv, so a job inherits none: the slurm executor
@@ -282,6 +300,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BLEND_HANDLING",
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
+        "SP_STAMP_FORMAT",
+        "SP_STAMP_EXT",
         "SP_PSFEX_REG_LAMBDA",
         "SP_PSFEX_REG_LAMBDA_LIN",
         "SP_PSFEX_REG_PRIOR",
