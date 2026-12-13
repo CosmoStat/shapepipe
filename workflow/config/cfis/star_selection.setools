@@ -27,15 +27,17 @@ NO_SAVE
 
 # @sc [decision:masking.psf_star_mask_veto,decision:star_selection_psf.star_selection_box]
 [MASK:star_selection]
-# Star selection: windowed size within 4 sigma of the stellar locus, where
-# sigma is the locus width and the object's own measurement noise in
-# quadrature (locus_nsigma in str_handler.py). The fourth argument is the
-# veto: only objects the selection could keep (no flag) place the locus. No
-# operators other than + inside the parentheses.
+# Star selection: adaptive-moment size within 12% of the CCD's bright-star
+# locus (hsm_t_rel in str_handler.py) and outside 1 arcsec of any Gaia DR3
+# binary (gaia_binary in str_handler.py, backed by $SP_GAIA_BINARY_CAT).
+# The third argument of hsm_t_rel is the veto: only unflagged, unmasked
+# objects place the bright-star locus. No operators other than + inside the
+# parentheses.
 
 MAG_AUTO > 18.
 MAG_AUTO < 22.5
-locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4
+hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12
+gaia_binary(XWIN_WORLD,YWIN_WORLD) == 0
 # @sc [decision:detection.saturation_level]
 FLAGS == 0
 # @sc [decision:masking.pixel_mask_source]
