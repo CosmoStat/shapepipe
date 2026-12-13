@@ -18,10 +18,9 @@ What differs from the stock fit, by construction:
   ellipticity is written as 0 and its errors as 0.
 * Each galaxy fit starts from a deterministic guess (PSF-template flux,
   ``T = 0.25``, round, centred), the sheared types from the converged
-  ``noshear`` fit, and runs Levenberg-Marquardt to a tight tolerance; the
-  stock fit starts from a random draw of the prior and stops at ngmix's
-  looser tolerance. Objects whose fit fails are refit once from a larger
-  size guess.
+  ``noshear`` fit; the stock fit starts from a random draw of the prior.
+  Both stop at ngmix's Levenberg-Marquardt tolerances. Objects whose fit
+  fails are refit once from a larger size guess.
 
 Objects are grouped by epoch count into buckets (padding epochs carry zero
 weight) and by a fixed batch size, so each process compiles a handful of
@@ -52,6 +51,9 @@ EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
 FIT_FAILED = 32
 # The stock PSF observations' flat weight (ngmix.py PSF_NOISE).
 PSF_NOISE = 1e-5
+# Levenberg-Marquardt stopping rule of the stock fits (ngmix DEFAULT_LM_PARS
+# ftol and xtol), with an iteration cap the stock fits' convergence fits in.
+LM_PARS = {"ftol": 1.0e-5, "xtol": 1.0e-5, "max_iter": 100}
 
 
 def obs_arrays(gal_obs_list):
@@ -110,7 +112,7 @@ def _fit_psf(psfs, jacs, psf_offsets, cen_sigma):
         images=ims, weights=wts, vs=vs, us=us, areas=areas,
         psf_irr=z, psf_irc=z, psf_icc=z,
         band_ids=jnp.zeros((1,), dtype=jnp.int32), n_bands=1,
-        init_pars=init, cen_sigma=jnp.repeat(cen_sigma, E),
+        init_pars=init, cen_sigma=jnp.repeat(cen_sigma, E), **LM_PARS,
     )
     return {k: res[k].reshape((B, E) + res[k].shape[1:])
             for k in ("g", "g_err", "T", "T_err", "flags")}
@@ -122,7 +124,7 @@ def _fit_gal(images, weights, vs, us, areas, psf_irr, cen_sigma, init):
         images=images, weights=weights, vs=vs, us=us, areas=areas,
         psf_irr=psf_irr, psf_irc=z, psf_icc=psf_irr,
         band_ids=jnp.zeros((images.shape[1],), dtype=jnp.int32), n_bands=1,
-        init_pars=init, cen_sigma=cen_sigma,
+        init_pars=init, cen_sigma=cen_sigma, **LM_PARS,
     )
 
 
