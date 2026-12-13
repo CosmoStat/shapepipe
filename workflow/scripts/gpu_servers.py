@@ -6,8 +6,8 @@ long-lived process that compiles the batched metacal programs once and fits
 every ngmix process's objects in fixed batches across chunks and tiles
 (src/shapepipe/modules/ngmix_package/gpu_server.py). The tile_ngmix jobs stay
 CPU feeders: SP_NGMIX_SERVER names every server's socket, colon-separated,
-and each feeder takes the next one in turn. Sockets live on $SLURM_TMPDIR,
-which the profile binds. Each server's statistics, its log, and every GPU's
+and each feeder takes the next one in turn. Sockets live on the real path of
+$SLURM_TMPDIR, which the profile binds. Each server's statistics, its log, and every GPU's
 utilisation every 5 s go to the given logs directory:
 
     gpu-server-<job>-<i>.json|.log, gpu-util-<job>.csv
@@ -52,7 +52,9 @@ def start(cfg, logs):
             and not (t == "--env" and profile[i + 1:i + 2] and
                      profile[i + 1].startswith("PYTHONPATH="))]
     path = ":".join(p for p in (str(REPO / "src"), cfg.get("pythonpath")) if p)
-    tmp = os.environ["SLURM_TMPDIR"]
+    # The real path: on Nibi $SLURM_TMPDIR is under the /localscratch symlink,
+    # which the containers do not bind; its target under /local they do.
+    tmp = os.path.realpath(os.environ["SLURM_TMPDIR"])
     args += ["--nv", "--env", f"PYTHONPATH={path}", "--bind", tmp,
              *shlex.split(cfg.get("apptainer_args") or "")]
     logs = Path(logs)
