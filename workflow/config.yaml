@@ -175,14 +175,17 @@ machines:
 
   rorqual:
     # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
-    # have no internet.
+    # have no internet. A stock 6-tile shard on 56 cores spends ~1 h before
+    # ngmix and ~3 h in it (48 chunks, 30 at a time at 14 GB each), peaking at
+    # ~260 GB RSS and ~160 GB of local disk, so ask for 8 h and reserve the disk.
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
       per_job: 1
       cpus: 56
       mem_gb: 480
-      walltime: "5:00:00"
+      walltime: "8:00:00"
+      sbatch: --tmp=300G
       accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
     # A GPU node: 4 H100 80 GB, 64 cores, 498 GB, 3.84 TB NVMe.
     gpu:
