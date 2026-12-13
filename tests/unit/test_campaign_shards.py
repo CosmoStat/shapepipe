@@ -103,7 +103,7 @@ def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
     stage_cadc = _load("stage_cadc")
     order = []
 
-    def fake_fetch(url, dest, cert):
+    def fake_fetch(url, dest, cert, ranges=1):
         order.append(dest.name)
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(b"x")
