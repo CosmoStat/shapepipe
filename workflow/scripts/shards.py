@@ -33,8 +33,18 @@ a run config's own top-level `shards:` overrides key by key:
     accounts         used round-robin, one job each
     sbatch           extra sbatch flags
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
-    keep_work        also publish the work tree and tile store to
-                     shard_NNN/work_keep/, to rerun one stage by hand
+    keep_work        also publish shard_NNN/work_keep.tar, everything
+                     tile_ngmix and its successors read, to rerun them by hand
+    ngmix_job        split each shard in two jobs: the shard's own runs
+                     everything before tile_ngmix and keeps its work, and a
+                     second job, with this block's keys over the shard's,
+                     runs tile_ngmix onward from it (ngmix on a GPU: cpus,
+                     mem_gb, walltime, accounts, sbatch and per_job sized
+                     for it)
+
+`submit` sends each shard where it stands: a split shard with a kept work
+tree from a successful first job goes to an ngmix job, any other incomplete
+shard to a first (or only) job.
 
 `status` reads each shard's published STATUS.json and the queue, and the
 cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,
@@ -118,13 +128,19 @@ class Campaign:
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
 
-    def job_script(self, group):
+    def kept(self, shard):
+        """Whether the shard's first job of a split succeeded and kept its work."""
+        st = self.root / shard / "STATUS.json"
+        return ((self.root / shard / "work_keep.tar").exists() and st.exists()
+                and json.loads(st.read_text()).get("exit_code") == 0)
+
+    def job_script(self, group, split):
         """The batch script for one job: its shards side by side, TERM forwarded."""
         k = len(group)
         lines = ["#!/bin/bash",
                  f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
                  f"export SP_PROFILE={shlex.quote(os.environ.get('SP_PROFILE', 'nibi'))}"
-                 f" SP_ALLOC_SHARE={k}"]
+                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}"]
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
         if k == 1:
@@ -142,31 +158,41 @@ class Campaign:
 
 
 def cmd_submit(c, a):
-    spec, log = c.spec, c.submitted()
+    log = c.submitted()
     want = [s for s in c.shards
             if not a.shards or int(s[len("shard_"):]) in {int(x) for x in a.shards.split(",")}]
     queued = c.queued()
     symlink = c.cfg.get("retrieve") == "symlink"
-    todo = []
+    ngmix_job = c.spec.get("ngmix_job")
+    todo = {"": [], "prep": [], "finish": []}
     for s in want:
         if (c.root / s / "COMPLETE.json").exists():
             continue
         if s in queued:
             print(f"[queued] {s} ({queued[s][0]} {queued[s][1]})")
             continue
+        if ngmix_job and c.kept(s):
+            todo["finish"].append(s)
+            continue
         if symlink and not stage_cadc.staged(c.shards[s], c.cfg["inputs"]):
             print(f"[not staged] {s}")
             continue
-        todo.append(s)
+        todo["prep" if ngmix_job else ""].append(s)
 
-    k = int(spec.get("per_job") or 1)
-    accounts = spec["accounts"]
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
+    for split, shards in todo.items():
+        spec = run_config.merge(c.spec, ngmix_job) if split == "finish" else c.spec
+        submit(c, a, log, shards, spec, split)
+
+
+def submit(c, a, log, todo, spec, split):
+    k = int(spec.get("per_job") or 1)
+    accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
         name = c.job_name(group)
-        account = accounts[len(log) % len(accounts)]
+        account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
                "-t", str(spec["walltime"]), "-n", "1", "-c", str(int(spec["cpus"]) * k),
                "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
@@ -179,12 +205,12 @@ def cmd_submit(c, a):
             continue
         for s in group:
             c.write_shard(s)
-        script.write_text(c.job_script(group))
+        script.write_text(c.job_script(group, split))
         jobid = subprocess.check_output(cmd + [str(script)], text=True).strip().split(";")[0]
         log.append({"jobid": jobid, "shards": group, "account": account,
-                    "submitted_at": now()})
+                    "split": split or None, "submitted_at": now()})
         write_json(c.root / "SUBMITTED.json", log)
-        print(f"[submit] {'+'.join(group)} -> {jobid} ({account})")
+        print(f"[submit{' ' + split if split else ''}] {'+'.join(group)} -> {jobid} ({account})")
 
 
 def cputime(s):
@@ -235,7 +261,9 @@ def cmd_status(c, a):
         if (d / "COMPLETE.json").exists():
             state = "complete"
         elif job_state in ("PENDING", "RUNNING", "REQUEUED"):
-            state = job_state.lower()
+            state = job_state.lower() + (f" ({j['split']})" if j.get("split") else "")
+        elif c.kept(s) and c.spec.get("ngmix_job"):
+            state = "kept (ngmix job next)"
         elif j:
             state = (f"failed ({job_state}, exit {st.get('exit_code', '?')}, "
                      f"{st.get('n_final_tiles', 0)}/{len(tiles)} tiles)")
