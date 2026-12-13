@@ -43,6 +43,12 @@ of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
 memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk.
 
+With ``ngmix_backend: jax`` the campaign's ngmix runs on the allocation's
+GPUs: one server per GPU starts before Snakemake and stops before publishing,
+and the tile_ngmix jobs feed it (gpu_servers.py). A job of several campaigns
+starts the servers once and names them in SP_NGMIX_SERVER, and its campaigns
+use those.
+
 A split shard (`shards.ngmix_job`, see shards.py) runs in two jobs, named by
 SP_SPLIT. `prep` runs everything but tile_ngmix and its successors
 (`--omit-from tile_ngmix`) and publishes work_keep.tar. `finish` unpacks that
@@ -72,6 +78,7 @@ REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
 import container  # noqa: E402
+import gpu_servers  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
@@ -308,6 +315,11 @@ def main():
 
     if split == "prep":
         extra = ["--omit-from", "tile_ngmix", *extra]
+    servers = []
+    if (cfg.get("ngmix_backend") == "jax" and split != "prep"
+            and not os.environ.get("SP_NGMIX_SERVER") and gpu_servers.gpus()):
+        servers, socks = gpu_servers.start(cfg, dest / "logs")
+        env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
     status = {"run": cfg["run"], "split": split or None, "exit_code": None, "partial": False,
               "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
               "node": socket.gethostname().split(".")[0],
@@ -343,6 +355,7 @@ def main():
     if status["partial"]:
         rc = 143
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    gpu_servers.stop(servers)
 
     snapshot = local / "state" / "code" / "snapshot.json"
     code = json.loads(snapshot.read_text()) if snapshot.exists() else {}

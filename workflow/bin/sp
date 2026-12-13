@@ -22,6 +22,10 @@
 #                      Slurm job each; rerun to submit what is left.
 #   sp status [-c FILE] [-v]
 #                      per-shard state and cost (workflow/scripts/shards.py).
+#   sp serve -c FILE LOGS
+#                      inside an allocation, start one ngmix GPU server per GPU
+#                      and print the shell line that exports SP_NGMIX_SERVER
+#                      (workflow/scripts/gpu_servers.py).
 #   sp stage [-c FILE] [--masks] [--streams N]
 #                      fetch the campaign's tiles and exposures from the CADC
 #                      vault for `retrieve: symlink`; login node, resumable
@@ -138,6 +142,10 @@ case "${1:-}" in
     [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: $1 needs -c FILE" >&2; exit 2; }
     verb="$1"; shift
     exec python "$SCRIPTS/shards.py" "$verb" "$SP_RUN_CONFIG" "$@" ;;
+  serve)
+    [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: serve needs -c FILE" >&2; exit 2; }
+    shift
+    exec python "$SCRIPTS/gpu_servers.py" "$SP_RUN_CONFIG" "$@" ;;
   stage)
     [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: stage needs -c FILE" >&2; exit 2; }
     shift

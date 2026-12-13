@@ -135,40 +135,6 @@ class Campaign:
         second job removes it)."""
         return (self.root / shard / "work_keep.tar").exists()
 
-    def gpu_server(self):
-        """Bash lines that start the job's ngmix GPU server and a GPU monitor.
-
-        With ``ngmix_backend: jax`` every ngmix process of the job's campaigns
-        sends its objects to one long-lived server on the job's GPU
-        (src/shapepipe/modules/ngmix_package/gpu_server.py), which compiles
-        once and batches across chunks and tiles. The socket is on
-        $SLURM_TMPDIR, which the profile must bind; the server's statistics
-        and the GPU's utilisation go to <products_dir>/logs/.
-        """
-        image, _ = container.resolve_image(self.cfg.get("container"))
-        profile = container.profile_apptainer_args()
-        args = [t for i, t in enumerate(profile)
-                if not t.startswith("PYTHONPATH=")
-                and not (t == "--env" and profile[i + 1:i + 2] and
-                         profile[i + 1].startswith("PYTHONPATH="))]
-        path = ":".join(p for p in (str(REPO / "src"), self.cfg.get("pythonpath")) if p)
-        args += ["--nv", "--env", f"PYTHONPATH={path}",
-                 *shlex.split(self.cfg.get("apptainer_args") or "")]
-        logs = self.root / "logs"
-        sock = "$SLURM_TMPDIR/ngmix-gpu.sock"
-        return [
-            "command -v apptainer >/dev/null || module load apptainer/1.4.5",
-            f"export SP_NGMIX_SERVER={sock} APPTAINERENV_SP_NGMIX_SERVER={sock}",
-            f"apptainer exec {shlex.join(args)} --bind \"$SLURM_TMPDIR\" {shlex.quote(image)} "
-            f"python -m shapepipe.modules.ngmix_package.gpu_server \"$SP_NGMIX_SERVER\" "
-            f"{logs}/gpu-server-$SLURM_JOB_ID.json > {logs}/gpu-server-$SLURM_JOB_ID.log 2>&1 &",
-            "server=$!",
-            "nvidia-smi --query-gpu=timestamp,utilization.gpu,memory.used "
-            f"--format=csv,noheader -l 5 > {logs}/gpu-util-$SLURM_JOB_ID.csv &",
-            "monitor=$!",
-            'trap \'kill -TERM $server $monitor 2>/dev/null; wait $server\' EXIT',
-        ]
-
     def job_script(self, group, split):
         """The batch script for one job: its shards side by side, TERM forwarded."""
         k = len(group)
@@ -178,10 +144,13 @@ class Campaign:
                  f" SP_ALLOC_SHARE={k} SP_SPLIT={split}"]
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
-        server = self.cfg.get("ngmix_backend") == "jax" and split != "prep"
+        # One set of ngmix GPU servers for all of the job's campaigns (a lone
+        # campaign's `sp run --in-allocation` starts its own).
+        server = self.cfg.get("ngmix_backend") == "jax" and split != "prep" and k > 1
         if server:
-            lines += self.gpu_server()
-        if k == 1 and not server:
+            lines += [f'eval "$({SP} serve -c {self.root / group[0] / "run.yaml"} {self.root / "logs"})"',
+                      "trap 'kill -TERM $gpu_servers 2>/dev/null; wait' EXIT"]
+        if k == 1:
             lines.append(f"exec {SP} run --in-allocation -c {self.root / group[0] / 'run.yaml'}")
         else:
             lines.append("pids=()")
@@ -220,6 +189,8 @@ def cmd_submit(c, a):
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
     for split, shards in todo.items():
+        if not shards:
+            continue
         spec = run_config.merge(c.spec, ngmix_job) if split == "finish" else c.spec
         submit(c, a, log, shards, spec, split)
 

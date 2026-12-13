@@ -1,7 +1,8 @@
 """GPU SERVER.
 
 One process per GPU that runs the metacal and fits of every ngmix process on
-the node, for ``NGMIX_BACKEND = jax`` with ``SP_NGMIX_SERVER`` set.
+the node, for ``NGMIX_BACKEND = jax`` with ``SP_NGMIX_SERVER`` set (one
+socket, or several colon-separated, one per GPU, which feeders take in turn).
 
 The ngmix processes stay the CPU feeders: each reads its stamps, builds the
 observations and writes its catalogue as for any backend, and sends each
@@ -199,6 +200,14 @@ class ServerClient:
     """A feeder's connection to the GPU server (see :class:`Server`)."""
 
     def __init__(self, path, metacal_noise, metacal_psf):
+        # Several servers (one per GPU), colon-separated: take them in turn,
+        # counted by appending a byte to a file beside the first socket.
+        paths = path.split(":")
+        if len(paths) > 1:
+            fd = os.open(paths[0] + ".turn", os.O_WRONLY | os.O_CREAT | os.O_APPEND)
+            os.write(fd, b".")
+            path = paths[(os.fstat(fd).st_size - 1) % len(paths)]
+            os.close(fd)
         # The server may still be starting when the first feeders do.
         for wait in range(120):
             try:
