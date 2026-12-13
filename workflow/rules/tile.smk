@@ -546,7 +546,8 @@ rule tile_ngmix:
                      ("SP_NGMIX_WEIGHT_SOURCE", NGMIX_WEIGHT_SOURCE),
                      ("SP_METACAL_NOISE", METACAL_NOISE),
                      ("SP_METACAL_PSF", METACAL_PSF),
-                     ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR)) if v},
+                     ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
+                     ("SP_NGMIX_BACKEND", NGMIX_BACKEND)) if v},
                  **blend_env("tile_ngmix")},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall

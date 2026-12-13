@@ -244,6 +244,19 @@ def ngmix_runner(
         )
     w_log.info(f"METACAL_NOISE = {metacal_noise}")
 
+    # NGMIX_BACKEND (optional, environment-expanded): "stock" (ngmix and
+    # esheldon/metacal on the CPU, one object at a time) or "jax" (batched
+    # metacal and fits on the GPU; see ngmix_package/jax_backend.py). Absent
+    # or empty takes "stock"; the workflow sets it from the run config's
+    # `ngmix_backend`.
+    backend = "stock"
+    if config.has_option(module_config_sec, "NGMIX_BACKEND"):
+        backend = (
+            config.getexpanded(module_config_sec, "NGMIX_BACKEND").strip()
+            or "stock"
+        )
+    w_log.info(f"NGMIX_BACKEND = {backend}")
+
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -264,6 +277,7 @@ def ngmix_runner(
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
         weight_source=weight_source,
+        backend=backend,
     )
 
     # Process ngmix shape measurement and metacalibration
