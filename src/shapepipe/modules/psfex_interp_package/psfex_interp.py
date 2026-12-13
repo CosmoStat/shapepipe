@@ -740,7 +740,15 @@ class PSFExInterpolator(object):
             [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(n_dim)],
             degs,
         )
-        coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
+        # Each term is a product of numpy-scalar powers, Run 1's arithmetic:
+        # an array power rounds x**2 differently in the last bit, and ngmix's
+        # fits amplify that bit.
+        coeffs = np.array(
+            [
+                [np.prod([c ** int(e) for c, e in zip(row, ex)]) for ex in expo]
+                for row in context
+            ]
+        )
 
         # compute interpolated PSF
         PSFs = np.array(
