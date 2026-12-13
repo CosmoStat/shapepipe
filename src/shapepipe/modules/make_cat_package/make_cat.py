@@ -14,7 +14,6 @@ import numpy as np
 from astropy import coordinates as coords
 from astropy import units as u
 from astropy.wcs import WCS
-from sqlitedict import SqliteDict
 
 from shapepipe.modules.ngmix_package.ngmix import (
     get_mcal_flags,
@@ -22,6 +21,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     get_type_flags,
 )
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.stamp_store import open_stamp_store
 from shapepipe.utilities import cfis, mask_query
 
 
@@ -631,7 +631,7 @@ class SaveCatalogue:
             If an object has more epochs than ``n_epoch_slots``
 
         """
-        galaxy_psf_cat = SqliteDict(galaxy_psf_path)
+        galaxy_psf_cat = open_stamp_store(galaxy_psf_path)
 
         n_obj = len(self._obj_id)
         n_epoch = np.zeros(n_obj, dtype="int32")

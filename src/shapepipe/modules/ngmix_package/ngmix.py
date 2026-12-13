@@ -28,6 +28,7 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.stamp_store import open_stamp_store
 
 # Neighbour treatments selectable with the BLEND_HANDLING option.
 BLEND_HANDLINGS = ("noisefill", "uberseg")
@@ -824,7 +825,9 @@ class Postage_stamp():
 class Vignet():
     """Vignet.
 
-    Class to hold catalog of postage stamps
+    Class to hold catalog of postage stamps. The stamp stores open through
+    :func:`shapepipe.pipeline.stamp_store.open_stamp_store` (SqliteDict or
+    HDF5, by suffix); the WCS header log is a SqliteDict.
 
     Parameters
     ----------
@@ -847,13 +850,13 @@ class Vignet():
         bkg_rms_vignet_path=None,
     ):
         self.f_wcs_file = SqliteDict(f_wcs_path)
-        self.gal_vign_cat = SqliteDict(gal_vignet_path)
-        self.bkg_vign_cat = SqliteDict(bkg_vignet_path) if bkg_vignet_path is not None else None
-        self.psf_vign_cat = SqliteDict(psf_vignet_path)
-        self.weight_vign_cat = SqliteDict(weight_vignet_path)
-        self.flag_vign_cat = SqliteDict(flag_vignet_path)
+        self.gal_vign_cat = open_stamp_store(gal_vignet_path)
+        self.bkg_vign_cat = open_stamp_store(bkg_vignet_path) if bkg_vignet_path is not None else None
+        self.psf_vign_cat = open_stamp_store(psf_vignet_path)
+        self.weight_vign_cat = open_stamp_store(weight_vignet_path)
+        self.flag_vign_cat = open_stamp_store(flag_vignet_path)
         self.bkg_rms_vign_cat = (
-            SqliteDict(bkg_rms_vignet_path)
+            open_stamp_store(bkg_rms_vignet_path)
             if bkg_rms_vignet_path is not None
             else None
         )

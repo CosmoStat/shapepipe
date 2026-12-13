@@ -247,6 +247,11 @@ ngmix_chunks: 8
 # Set false for centred Run-1 reproduction.
 # stamp_phase: false
 
+# Format of the tile's postage-stamp stores (vignettes and galaxy PSFs, read by
+# ngmix and make_cat): sqlite (SqliteDict) or hdf5 (one contiguous HDF5 file per
+# store, shapepipe.pipeline.stamp_store; psf_model psfex only). Unset: sqlite.
+# stamp_format: hdf5
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
 # L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves

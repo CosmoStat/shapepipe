@@ -54,3 +54,21 @@ def test_params_pin_ignores_fixture_root(tmp_path, resolve_dag):
 def test_params_is_a_rerun_trigger_under_both_profiles(profile):
     """Neither cluster profile can silently disable the protected trigger."""
     assert "params" in profile["rerun-triggers"], BOUNDARY_MESSAGE
+
+
+def test_hdf5_stamp_format_reaches_every_store_rule(tmp_path, resolve_dag):
+    """stamp_format: hdf5 exports the stores' format and suffix to the
+    writer and both readers, and to no other tile rule."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config["stamp_format"] = "hdf5"
+    campaign.write_config()
+    exports = "export SP_STAMP_FORMAT='hdf5'\nexport SP_STAMP_EXT='.h5'"
+    with resolve_dag(campaign) as dag:
+        for rule in ("tile_vignets", "tile_ngmix", "tile_make_cat",
+                     "tile_detect", "tile_merge_cats"):
+            jobs = dag.jobs_for(rule)
+            assert jobs, rule
+            for job in jobs:
+                assert (exports in job.params.pre) == (
+                    rule in ("tile_vignets", "tile_ngmix", "tile_make_cat")
+                ), rule
