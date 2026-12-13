@@ -237,6 +237,11 @@ def main():
     if split == "finish":
         subprocess.run(["tar", "-xf", str(dest / "work_keep.tar"), "-C", str(local)],
                        check=True)
+        # Tile stores are named sp-<hash of the run dir>-<tile> (tile.smk's
+        # LOCAL_TAG), and the run dir is now under this job's root.
+        tag = hashlib.sha1(str(local / "work").encode()).hexdigest()[:8]
+        for d in (local / "tile-store").glob("sp-*-*"):
+            d.rename(d.with_name(f"sp-{tag}-{d.name.split('-', 2)[2]}"))
     for d in ("tmp", "cache", "state"):
         (local / d).mkdir()
     for name in PUBLISHED if split == "finish" else (*PUBLISHED, "work_keep.tar"):

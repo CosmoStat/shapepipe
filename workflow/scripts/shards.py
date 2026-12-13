@@ -229,13 +229,14 @@ def submit(c, a, log, todo, spec, split):
     accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
+        n = len(group)
         name = c.job_name(group)
         account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
-               "-t", str(spec["walltime"]), "-n", "1", "-c", str(int(spec["cpus"]) * k),
+               "-t", str(spec["walltime"]), "-n", "1", "-c", str(int(spec["cpus"]) * n),
                "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
         if spec.get("mem_gb"):
-            cmd.append(f"--mem={int(spec['mem_gb']) * k}G")
+            cmd.append(f"--mem={int(spec['mem_gb']) * n}G")
         cmd += shlex.split(spec.get("sbatch") or "")
         script = c.root / "jobs" / f"{name}.sh"
         if a.dry_run:
