@@ -674,7 +674,7 @@ def test_process_counts_flagged_fits_across_batches(tmp_path, monkeypatch, flags
     tile = SimpleNamespace(obj_id=[1, 2], flux=None, seg=None)
     galaxies = {str(i): {"exp-1": {"OFFSET": [0., 0.]}} for i in tile.obj_id}
     stamp = SimpleNamespace(
-        gals=[np.ones((5, 5))], ra=[42.], dec=[30.], ccd=20,
+        gals=[np.ones((5, 5))], ra=[42.], dec=[30.], ccd=20, box_rank=0,
         epoch_cuts=Counter(considered=1), epoch_failures=[],
         jacobs=[galsim.JacobianWCS(.186, 0., 0., .186)],
         defect_diagnostics=lambda: dict(
@@ -779,7 +779,7 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
     stamps = {
         obj_id: SimpleNamespace(
             gals=[np.ones((5, 5))] * len(jacobs), jacobs=jacobs,
-            ra=[10. * obj_id], dec=[30.], ccd=obj_id,
+            ra=[10. * obj_id], dec=[30.], ccd=obj_id, box_rank=0,
             epoch_cuts=Counter(considered=len(jacobs)), epoch_failures=[],
         )
         for obj_id, jacobs in epochs.items()
@@ -1372,7 +1372,7 @@ def test_process_logs_and_counts_failed_epochs(tmp_path, monkeypatch):
     tile = SimpleNamespace(obj_id=[7], flux=None, seg=None)
     galaxies = {"7": {"exp-1": {"OFFSET": [0., 0.]}}}
     stamp = SimpleNamespace(
-        gals=[np.ones((5, 5))] * 2, ra=[42.], dec=[30.], ccd=20,
+        gals=[np.ones((5, 5))] * 2, ra=[42.], dec=[30.], ccd=20, box_rank=0,
         epoch_cuts=Counter(considered=3),
         epoch_failures=[],
         jacobs=[galsim.JacobianWCS(.186, 0., 0., .186)] * 2,

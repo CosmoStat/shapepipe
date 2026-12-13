@@ -517,7 +517,7 @@ def chunk_rows(n_obj, row_min, row_max):
     return range(start, max(start, stop))
 
 
-def position_seed(ra, dec, ccd):
+def position_seed(ra, dec, ccd, box_rank=0):
     """Deterministic RNG seed from an object's sky position (ngmix#796).
 
     Position seeding gives the same object the same RNG stream in each image
@@ -546,6 +546,14 @@ def position_seed(ra, dec, ccd):
     ``[0, 2**32)``. The box math is untouched; only the collision-prone sum is
     replaced.
 
+    **Objects sharing a box.** Two objects in one box with the same
+    first-epoch CCD would get one seed, hence identical metacal noise images
+    and correlated shapes. ``box_rank`` (:func:`box_ranks`: the object's rank
+    in (RA, Dec) among the tile's objects in its box) breaks the tie: rank 0
+    keeps the box seed, and rank ``k > 0`` pairs the box seed with ``k``. An
+    object keeps its stream across image-simulation branches as long as the
+    detections that share its box are the same.
+
     Parameters
     ----------
     ra, dec : float
@@ -553,6 +561,9 @@ def position_seed(ra, dec, ccd):
         one object share them).
     ccd : int
         CCD number of the first epoch.
+    box_rank : int, optional
+        The object's rank among the tile's objects in its box
+        (:func:`box_ranks`); 0 for the first or only one.
 
     Returns
     -------
@@ -568,8 +579,44 @@ def position_seed(ra, dec, ccd):
     # injective for southern (dec<0) boxes.
     zx = 2 * box_x if box_x >= 0 else -2 * box_x - 1
     zy = 2 * box_y if box_y >= 0 else -2 * box_y - 1
-    cantor = (zx + zy) * (zx + zy + 1) // 2 + zy
-    return cantor % (2 ** 32)
+    seed = ((zx + zy) * (zx + zy + 1) // 2 + zy) % (2 ** 32)
+    if box_rank:
+        seed = ((seed + box_rank) * (seed + box_rank + 1) // 2
+                + box_rank) % (2 ** 32)
+    return seed
+
+
+def stamp_seed(stamp):
+    """:func:`position_seed` of a :class:`Postage_stamp`'s object."""
+    return position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd, stamp.box_rank)
+
+
+def box_ranks(ra, dec):
+    """Each object's rank in (RA, Dec) among the objects in its seed box.
+
+    The box is :func:`position_seed`'s 3-arcsec (RA, Dec) cell. Computed over
+    a whole tile catalogue, so an object's rank does not depend on how the
+    tile is split into row chunks.
+
+    Parameters
+    ----------
+    ra, dec : numpy.ndarray
+        Object positions in degrees.
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer rank, 0 for the first object of each box.
+    """
+    bx = np.floor(np.asarray(ra) * 3600 / 3)
+    by = np.floor(np.asarray(dec) * 3600 / 3)
+    order = np.lexsort((dec, ra, by, bx))
+    first = np.ones(len(order), dtype=bool)
+    first[1:] = (bx[order][1:] != bx[order][:-1]) | (by[order][1:] != by[order][:-1])
+    start = np.maximum.accumulate(np.where(first, np.arange(len(order)), 0))
+    ranks = np.empty(len(order), dtype=int)
+    ranks[order] = np.arange(len(order)) - start
+    return ranks
 
 
 class ChunkStamps():
@@ -650,6 +697,7 @@ class Tile_cat():
         self.obj_id = np.copy(data['NUMBER'])
         self.ra = np.copy(data['XWIN_WORLD'])
         self.dec = np.copy(data['YWIN_WORLD'])
+        self.box_rank = box_ranks(self.ra, self.dec)
         self.rows = chunk_rows(len(self.obj_id), self.row_min, self.row_max)
 
         # Optional columns — may be absent in external (non-SExtractor) catalogs
@@ -699,9 +747,10 @@ class Postage_stamp():
         # :func:`position_seed`).
         self.ra = []
         self.dec = []
-        # CCD number of the first epoch, used only to build the per-object
-        # position seed (see :func:`position_seed`).
+        # CCD number of the first epoch and rank in the seed box, used only
+        # to build the per-object position seed (see :func:`position_seed`).
         self.ccd = None
+        self.box_rank = 0
         self.epoch_cuts = Counter(
             considered=0, masked_fraction=0, footprint_defect=0
         )
@@ -1678,7 +1727,7 @@ class Ngmix(object):
             # drawing from a shared stream and break the invariance. The
             # centroid prior is one pixel wide, in this object's own epochs.
             obj_rng = np.random.RandomState(
-                position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd)
+                stamp_seed(stamp)
             )
             obj_prior = get_prior(stamp_pixel_scale(stamp.jacobs), obj_rng)
 
@@ -1944,6 +1993,7 @@ def prepare_postage_stamps(
         stamp.psf_offsets.append(psf_obj[expccd_name].get('OFFSET'))
         stamp.ra.append(tile_cat.ra[i_tile])
         stamp.dec.append(tile_cat.dec[i_tile])
+        stamp.box_rank = int(tile_cat.box_rank[i_tile])
         # CCD of the first surviving epoch — Fabian's coord_list[0] convention
         # for the position seed. All epochs of one object share the ra/dec
         # above, so first-epoch CCD pins one deterministic seed stream.
@@ -3124,7 +3174,7 @@ def single_epoch_jobs(stamp, obj_id, flux_guess):
     list of (dict, ObjectJob)
         Per epoch, the identifying part of its output row and its job.
     """
-    seed0 = position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd)
+    seed0 = stamp_seed(stamp)
     jobs = []
     for n_e in range(len(stamp.gals)):
         exp_name, ccd_n = re.split("-", stamp.epoch_names[n_e])

@@ -259,7 +259,8 @@ def _fake_inputs(epochs):
         },
     )
     tile_cat = SimpleNamespace(
-        seg=_FOOTPRINT[None], ra=np.array([RA]), dec=np.array([DEC])
+        seg=_FOOTPRINT[None], ra=np.array([RA]), dec=np.array([DEC]),
+        box_rank=np.zeros(1, dtype=int),
     )
     return vignet, tile_cat, psf_obj, gal_obj
 
@@ -464,6 +465,7 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
     )
     tile_cat = SimpleNamespace(
         obj_id=np.array([1, 2, 3, 4]), ra=np.full(4, RA), dec=np.full(4, DEC),
+        box_rank=np.arange(4),
         vign=None, seg=np.stack([
             (ngmix_module.centre_distance((N_STAMP, N_STAMP)) <= 6) * i
             for i in (1, 2, 3, 4)
