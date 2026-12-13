@@ -33,6 +33,8 @@ a run config's own top-level `shards:` overrides key by key:
     accounts         used round-robin, one job each
     sbatch           extra sbatch flags
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
+    keep_work        also publish the work tree and tile store to
+                     shard_NNN/work_keep/, to rerun one stage by hand
 
 `status` reads each shard's published STATUS.json and the queue, and the
 cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,

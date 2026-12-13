@@ -185,8 +185,10 @@ def main():
     if str(inputs.get("catalogues", "")).startswith("vos:"):
         sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
                  "directory to stage the catalogues into")
-    group = int(((cfg.get("machines", {}).get(cfg.get("machine") or os.environ.get(
-        "SP_PROFILE", "nibi")) or {}).get("shards") or {}).get("tiles") or 6)
+    machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
+    group = int(run_config.merge(
+        (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
+        cfg.get("shards") or {}).get("tiles") or 6)
     stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group)
 
 

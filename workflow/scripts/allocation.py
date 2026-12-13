@@ -18,6 +18,9 @@ run config's `outputs.products_dir`:
       COMPLETE.json       STATUS.json again, written last and only when every
                           tile has a final catalogue
       MANIFEST.sha256     every published file
+      work_keep/          the work tree and tile store, links kept as links,
+                          only when the machine or run config sets
+                          `shards.keep_work` (to rerun one stage by hand)
 
 Why node-local: Lustre stores whole-second mtimes, which trip Snakemake's
 clock-skew check when products land on it (CosmoStat/shapepipe#971); many
@@ -218,7 +221,7 @@ def main():
     shutil.rmtree(local, ignore_errors=True)
     for d in ("tmp", "cache", "state"):
         (local / d).mkdir(parents=True)
-    for name in PUBLISHED:
+    for name in (*PUBLISHED, "work_keep"):
         p = dest / name
         shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
     dest.mkdir(parents=True, exist_ok=True)
@@ -289,6 +292,9 @@ def main():
     status.update(exit_code=rc, seconds=round(time.time() - start),
                   head=code.get("head"), dirty=code.get("dirty"))
     complete = publish(local, dest, status)
+    if shards.get("keep_work"):
+        subprocess.run(["rsync", "-rlt", "--no-p", "--no-g", str(local / "work"),
+                        str(local / "tile-store"), str(dest / "work_keep") + "/"])
     shutil.rmtree(local, ignore_errors=True)
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
           f"{status['n_final_tiles']}/{len(tiles)} final catalogues; "
