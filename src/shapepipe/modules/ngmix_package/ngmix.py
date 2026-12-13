@@ -943,6 +943,7 @@ class Ngmix(object):
     """
 
     _weight_source = WEIGHT_SOURCE
+    _backend = "stock"
 
     def __init__(
         self,

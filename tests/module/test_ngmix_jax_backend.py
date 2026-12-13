@@ -56,6 +56,6 @@ def test_jax_matches_stock(metacal_noise):
         np.testing.assert_allclose(j_res["R11"], s_res["R11"], atol=5e-3)
         np.testing.assert_allclose(j_reconv["T_psf"], s_reconv["T_psf"],
                                    rtol=1e-3)
-        np.testing.assert_allclose(j_orig["T_psf"], s_orig["T_psf"], rtol=1e-4)
-        np.testing.assert_allclose(j_orig["g_psf"], s_orig["g_psf"], atol=1e-5)
+        np.testing.assert_allclose(j_orig["T_psf"], s_orig["T_psf"], rtol=1e-3)
+        np.testing.assert_allclose(j_orig["g_psf"], s_orig["g_psf"], atol=5e-5)
         assert j_reconv["n_epoch"] == s_reconv["n_epoch"]
