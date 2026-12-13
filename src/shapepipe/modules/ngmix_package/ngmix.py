@@ -3209,25 +3209,35 @@ class JaxBackend(StockBackend):
     """Batched metacal and fits in JAX (GPU), see ``jax_backend``.
 
     Observations are built on the CPU exactly as for the stock backend;
-    metacal and the fits of a whole batch of objects run on the device.
+    metacal and the fits of a whole batch of objects run on the device: in
+    this process, or, with ``SP_NGMIX_SERVER`` naming its socket, in the
+    node's :mod:`.gpu_server`, which batches every ngmix process's objects.
     """
 
     batch_size = 4096
 
     def __init__(self, **kwargs):
-        from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
-
         super().__init__(**kwargs)
         self._obs_kwargs = {
             k: v for k, v in kwargs.items() if k != "metacal_psf"
         }
-        self._engine = JaxEngine(
-            metacal_noise=kwargs.get("metacal_noise", METACAL_NOISE),
-            metacal_psf=kwargs.get("metacal_psf", METACAL_PSF),
-        )
+        engine = {
+            "metacal_noise": kwargs.get("metacal_noise", METACAL_NOISE),
+            "metacal_psf": kwargs.get("metacal_psf", METACAL_PSF),
+        }
+        if os.environ.get("SP_NGMIX_SERVER"):
+            from shapepipe.modules.ngmix_package.batches import fit_remote
+            from shapepipe.modules.ngmix_package.gpu_server import ServerClient
+
+            client = ServerClient(os.environ["SP_NGMIX_SERVER"], **engine)
+            self._run = lambda objs, cs: fit_remote(client, objs, cs)
+        else:
+            from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
+
+            self._run = JaxEngine(**engine).run
 
     def fit(self, jobs):
-        from shapepipe.modules.ngmix_package.jax_backend import obs_arrays
+        from shapepipe.modules.ngmix_package.batches import obs_arrays
 
         out = [None] * len(jobs)
         idx, objs, cen_sigmas = [], [], []
@@ -3243,7 +3253,7 @@ class JaxBackend(StockBackend):
             idx.append(k)
             objs.append(obs_arrays(obs))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
-        for k, r in zip(idx, self._engine.run(objs, cen_sigmas)):
+        for k, r in zip(idx, self._run(objs, cen_sigmas)):
             out[k] = MetacalResult(r["resdict"], r["reconv"], r["orig"])
         return out
 

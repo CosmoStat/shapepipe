@@ -24,8 +24,10 @@ What differs from the stock fit, by construction:
   from a larger size guess.
 
 Objects are grouped by epoch count into buckets (padding epochs carry zero
-weight) and by a fixed batch size, so each process compiles a handful of
-programs.
+weight, see :mod:`.batches`) and by a fixed batch size, so a process compiles
+a handful of programs. With ``SP_NGMIX_SERVER`` set, the ngmix processes send
+their buckets to one :mod:`.gpu_server` per GPU instead, which holds the
+compiled programs for the whole job.
 """
 
 import os
@@ -43,13 +45,10 @@ if os.environ.get("SP_JAX_CACHE_DIR"):
     jax.config.update("jax_compilation_cache_dir", os.environ["SP_JAX_CACHE_DIR"])
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
 
+from .batches import buckets, pack, unpack  # noqa: E402
 from .jax_fitter import fit_gauss_lm_batch, make_sky_coords, psf_template_flux_init  # noqa: E402
 from .jax_metacal import SHEAR_STEP, make_batched_metacal_fn  # noqa: E402
 
-TYPES = ("noshear", "1p", "1m", "2p", "2m")
-EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
-# Flag written for a type whose JAX fit did not converge (ngmix's MAXITER).
-FIT_FAILED = 32
 # The stock PSF observations' flat weight (ngmix.py PSF_NOISE).
 PSF_NOISE = 1e-5
 # Levenberg-Marquardt stopping rule. The fits run to a tight tolerance, so
@@ -59,38 +58,6 @@ PSF_NOISE = 1e-5
 # fits' tolerance (ngmix DEFAULT_LM_PARS ftol and xtol).
 LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
            "accept_tol": 1.0e-5}
-
-
-def obs_arrays(gal_obs_list):
-    """One object's observations as arrays.
-
-    Returns a dict of ``image``, ``weight``, ``noise``, ``psf`` (E, N, N),
-    ``jac`` (E, 2, 2) as ``[[dudcol, dudrow], [dvdcol, dvdrow]]``, and the
-    Jacobian origins as offsets from the stamp centre, ``offset`` (galaxy)
-    and ``psf_offset`` (E, 2), each ``[row, col]``.
-    """
-    def cen_offset(jacobian, shape):
-        row, col = jacobian.get_cen()
-        return (row - (shape[0] - 1) / 2, col - (shape[1] - 1) / 2)
-
-    return {
-        "image": np.stack([o.image for o in gal_obs_list]),
-        "weight": np.stack([o.weight for o in gal_obs_list]),
-        "noise": np.stack([o.noise for o in gal_obs_list]),
-        "psf": np.stack([o.psf.image for o in gal_obs_list]),
-        "jac": np.stack([
-            [[o.jacobian.dudcol, o.jacobian.dudrow],
-             [o.jacobian.dvdcol, o.jacobian.dvdrow]]
-            for o in gal_obs_list
-        ]),
-        "offset": np.array([
-            cen_offset(o.jacobian, o.image.shape) for o in gal_obs_list
-        ]),
-        "psf_offset": np.array([
-            cen_offset(o.psf.jacobian, o.psf.image.shape)
-            for o in gal_obs_list
-        ]),
-    }
 
 
 def _weighted_mean(x, w):
@@ -234,7 +201,7 @@ class JaxEngine:
         Parameters
         ----------
         objects : list of dict
-            :func:`obs_arrays` of each object.
+            :func:`.batches.obs_arrays` of each object.
         cen_sigmas : sequence of float
             Each object's centroid-prior width (its pixel scale, arcsec).
 
@@ -246,73 +213,14 @@ class JaxEngine:
             ``average_multiepoch_psf`` / ``average_original_psf`` return).
         """
         results = [None] * len(objects)
-        by_bucket = {}
-        for i, o in enumerate(objects):
-            n_e = len(o["image"])
-            bucket = next(b for b in EPOCH_BUCKETS if b >= n_e)
-            by_bucket.setdefault((bucket, o["image"].shape[-1]), []).append(i)
-        for (n_e, n), idx in sorted(by_bucket.items()):
+        for (n_e, n), idx in sorted(buckets(objects).items()):
             for k in range(0, len(idx), self.batch_size):
                 chunk = idx[k:k + self.batch_size]
-                arrays = _pack([objects[i] for i in chunk], n_e,
-                               self.batch_size)
+                arrays = pack([objects[i] for i in chunk], n_e,
+                              self.batch_size)
                 cs = np.ones(self.batch_size)
                 cs[:len(chunk)] = [cen_sigmas[i] for i in chunk]
-                out = jax.device_get(self._fn(n)(*arrays, cs))
+                out = jax.device_get(self._fn(n)(*arrays.values(), cs))
                 for j, i in enumerate(chunk):
-                    results[i] = _unpack(out, j)
+                    results[i] = unpack(out, j)
         return results
-
-
-def _pack(objs, n_e, batch):
-    """Stack objects into (batch, n_e, ...) arrays. Padding epochs repeat the
-    first epoch with zero weight; padding objects are all-zero weight."""
-    keys = ("image", "weight", "noise", "psf", "jac", "offset", "psf_offset")
-    first = objs[0]
-    arrays = {k: np.zeros((batch, n_e) + first[k].shape[1:]) for k in keys}
-    for b in range(batch):
-        o = objs[b] if b < len(objs) else first
-        e = len(o["image"])
-        for k in keys:
-            arrays[k][b, :e] = o[k]
-            arrays[k][b, e:] = o[k][0]
-        arrays["weight"][b, e:] = 0.0
-        if b >= len(objs):
-            arrays["weight"][b] = 0.0
-    return tuple(arrays[k] for k in keys)
-
-
-def _unpack(out, j):
-    resdict = {}
-    for t, name in enumerate(TYPES):
-        pars = out["pars"][j, t]
-        cov = out["pars_cov"][j, t]
-        flags = int(out["flags"][j, t]) * FIT_FAILED
-        resdict[name] = {
-            "flags": flags,
-            "pars": pars,
-            "pars_cov": cov,
-            "g": pars[2:4],
-            "g_cov": cov[2:4, 2:4],
-            "T": pars[4],
-            "T_err": np.sqrt(cov[4, 4]),
-            "flux": pars[5],
-            "flux_err": np.sqrt(cov[5, 5]),
-            "s2n": out["s2n"][j, t],
-            "nfev": int(out["niter"][j, t]),
-        }
-    reconv = {
-        "g_psf": np.zeros(2),
-        "g_psf_err": np.zeros(2),
-        "T_psf": out["T_psf_reconv"][j],
-        "T_psf_err": 0.0,
-        "n_epoch": int(out["n_epoch"][j]),
-    }
-    orig = {
-        "g_psf": out["g_psf_orig"][j],
-        "g_psf_err": out["g_err_psf_orig"][j],
-        "T_psf": out["T_psf_orig"][j],
-        "T_psf_err": out["T_err_psf_orig"][j],
-        "n_epoch": int(out["n_psf_orig"][j]),
-    }
-    return {"resdict": resdict, "reconv": reconv, "orig": orig}
