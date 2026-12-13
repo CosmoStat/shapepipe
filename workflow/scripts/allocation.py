@@ -227,8 +227,7 @@ def publish(local, dest, status):
         headers = psf_headers(products)
         if headers:
             (dest / "psf_headers.json").write_text(json.dumps(headers, indent=1) + "\n")
-            ini = local / "state" / "code" / "workflow" / "config" / "cfis" / \
-                "config_tile_PiViVi_psfex.ini"
+            ini = REPO / "workflow" / "config" / "cfis" / "config_tile_PiViVi_psfex.ini"
             (dest / "psf_gate.json").write_text(
                 json.dumps(psf_gate(headers, ini), indent=1) + "\n")
     (dest / "logs").mkdir(parents=True, exist_ok=True)
@@ -258,9 +257,13 @@ def main():
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
-    shards = run_config.merge(
-        (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
-        cfg.get("shards") or {})
+    entry = cfg.get("machines", {}).get(machine) or {}
+    shards = run_config.merge(entry.get("shards") or {}, cfg.get("shards") or {})
+    split = os.environ.get("SP_SPLIT", "")
+    if split == "finish" or (cfg.get("ngmix_backend") == "jax" and not shards.get("ngmix_job")):
+        # A GPU job: shaped by the machine's gpu entry, as `sp submit` shaped it.
+        nj = shards.get("ngmix_job")
+        shards = run_config.merge(run_config.merge(shards, entry.get("gpu") or {}), nj if isinstance(nj, dict) else {})
     dest = Path(cfg["outputs"]["products_dir"])
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
@@ -269,7 +272,6 @@ def main():
     mem_mb = int(allocation_mem_mb() / share * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024
 
-    split = os.environ.get("SP_SPLIT", "")
     local = Path(os.environ["SLURM_TMPDIR"]) / f"sp-{cfg['run']}"
     shutil.rmtree(local, ignore_errors=True)
     local.mkdir(parents=True)
