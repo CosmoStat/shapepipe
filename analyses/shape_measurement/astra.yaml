@@ -64,13 +64,18 @@ decisions:
     label: Fit guesses and retries
     rationale: >-
       [HARDCODED] the galaxy guesser (TPSFFluxAndPriorGuesser) starts from T = 0.25 and a
-      PSF-flux fit; the PSF guesser (TFluxGuesser) from T = 0.25 and the catalogue flux. The
-      galaxy runner tries 5 times, the PSF runner twice. With a non-convex likelihood, guess
+      PSF-flux fit; the PSF guesser from T = 0.25 and the flux of the PSF stamp it fits (the
+      original PSF and each metacal reconvolution kernel). Run 1 started the PSF fits from the
+      galaxy's catalogue FLUX_AUTO, orders of magnitude off for unit-flux PSF stamps, which slowed
+      the PSF fits and could leave them unconverged. The galaxy runner tries 5 times, the PSF
+      runner twice. With a non-convex likelihood, guess
       and retries decide which objects converge. A failed fit is flagged; an exception during
       an object's fit drops it with no ngmix row, leaving it to the catalogue sentinels (catalogue_assembly.failure_sentinels).
     options:
       prior_guess_t025_ntry5_2:
         label: T guess 0.25; PSF-flux (galaxy) / catalogue flux (PSF); ntry 5 / 2
+      psf_stamp_flux_t025_ntry5_2:
+        label: T guess 0.25; PSF-flux (galaxy) / PSF-stamp flux (PSF); ntry 5 / 2
       hsm_initialisation:
         label: Guesses from HSM adaptive moments (Guinot+22)
         description: Not implemented.
