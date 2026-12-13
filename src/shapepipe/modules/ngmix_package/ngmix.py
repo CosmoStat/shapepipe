@@ -6,6 +6,7 @@ This module contains a class for ngmix shape measurement.
 
 """
 
+import functools
 import os
 import re
 from collections import Counter
@@ -1888,7 +1889,7 @@ def prepare_postage_stamps(
             tile_cat.dec[i_tile]
         )
 
-        header = fits.Header.fromstring(ccd_wcs['header'])
+        header = parse_header(ccd_wcs['header'])
 
         # rescale by relative zero-points
         (
@@ -1955,6 +1956,15 @@ def background_subtract(gal,bkg):
     gal_vign_sub_bkg = gal - bkg
 
     return gal_vign_sub_bkg
+
+@functools.lru_cache(maxsize=None)
+def parse_header(header):
+    """A CCD's FITS header from its WCS-log string, parsed once per run.
+
+    The returned header is shared between calls; callers only read it.
+    """
+    return fits.Header.fromstring(header)
+
 
 def rescale_epoch_fluxes(gal, weight, header, bkg_rms=None):
     """rescale epochs by relative zeropoints to be on the same flux scale
