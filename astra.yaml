@@ -222,18 +222,24 @@ decisions:
       exits nonzero, and a failed unit publishes no manifest for later rules to build on.
       A tile needs the exp_psf manifest of every exposure it lists, so one failed exposure
       keeps every tile it contributes to out of the catalogue; the tile does not run with
-      fewer epochs. The one tolerated shortfall is the exposure-side psfex_interp VALIDATION
-      output. A CCD whose model fails the acceptance gate (star_selection_psf.psf_acceptance_thresholds)
-      or the reserve-star gate (star_selection_psf.psf_reserve_gate) produces nothing there,
-      and the unit only warns. Science-path PSF rejection bypasses
+      fewer epochs. The tolerated shortfalls are per CCD in the PSF chain. A CCD with too
+      few PSF stars for setools' 80/20 random split writes neither sample, so it has no star
+      colours and no PSFEx model; psfex_reg skips it and the tile's psfex_interp drops that
+      epoch per object, so the exposure's other CCDs keep the exposure in the catalogue (on
+      a 213-tile patch three exposures losing one or two CCDs this way had kept 16 tiles out).
+      A CCD whose model fails the acceptance gate (star_selection_psf.psf_acceptance_thresholds)
+      or the reserve-star gate (star_selection_psf.psf_reserve_gate) produces no exposure-side
+      psfex_interp VALIDATION output. Both warn; psfex_reg's one product stays mandatory, so
+      an exposure with no usable CCD fails. Science-path PSF rejection bypasses
       this table: psfex_interp drops that epoch per object inside the tile run. The MCCD table
       (one mask_query catalogue per CCD; one train and one test catalogue per exposure) warns
       on every runner, and the workflow refuses psf_model=mccd. Values: COMPLETENESS[exp_psf.psfex.psfex_interp_runner.warn]
-      = True; COMPLETENESS[exp_psf.mccd.mask_query_runner.expect] = 40; COMPLETENESS[exp_psf.mccd.mccd_preprocessing_runner.expect]
+      = True; COMPLETENESS[exp_psf.psfex.setools_runner.warn] = True; COMPLETENESS[exp_psf.psfex.psfex_runner.warn]
+      = True; COMPLETENESS[exp_psf.psfex.psfex_reg_runner.expect] = 1; COMPLETENESS[exp_psf.mccd.mask_query_runner.expect] = 40; COMPLETENESS[exp_psf.mccd.mccd_preprocessing_runner.expect]
       = 2.
     options:
       exact_counts:
-        label: Nominal count per runner; psfex_interp validation shortfall warns
+        label: Nominal count per runner; per-CCD PSF-chain shortfalls warn
         insights:
         - des_psf_blacklist
         - guinot22_star_floor_22
