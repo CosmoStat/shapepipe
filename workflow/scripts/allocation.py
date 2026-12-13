@@ -207,8 +207,7 @@ def publish(local, dest, status):
         headers = psf_headers(products)
         if headers:
             (dest / "psf_headers.json").write_text(json.dumps(headers, indent=1) + "\n")
-            ini = local / "state" / "code" / "workflow" / "config" / "cfis" / \
-                "config_tile_PiViVi_psfex.ini"
+            ini = REPO / "workflow" / "config" / "cfis" / "config_tile_PiViVi_psfex.ini"
             (dest / "psf_gate.json").write_text(
                 json.dumps(psf_gate(headers, ini), indent=1) + "\n")
     (dest / "logs").mkdir(parents=True, exist_ok=True)
