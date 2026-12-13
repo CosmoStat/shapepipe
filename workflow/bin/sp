@@ -221,14 +221,21 @@ snapshot_code() {
 
   # Rewrite only PYTHONPATH in the generated profile; the checked-in profile
   # owns the flags. Variable expansion limits are documented in profiles/nibi.
-  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$SNAPSHOT/src" <<'PY'
+  # A run config may add to both: `pythonpath:` (colon-separated, after the
+  # snapshot's src/) and `apptainer_args:` (e.g. --nv for a GPU run).
+  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$SNAPSHOT/src" \
+    "$(cfg pythonpath)" "$(cfg apptainer_args)" <<'PY'
 import pathlib, re, sys
-f, src = pathlib.Path(sys.argv[1]), sys.argv[2]
-text, n = re.subn(r'(--env PYTHONPATH=)\S+', lambda m: m.group(1) + src,
+f, src, extra_path, extra_args = pathlib.Path(sys.argv[1]), *sys.argv[2:5]
+path = ":".join(p for p in (src, extra_path) if p)
+text, n = re.subn(r'(--env PYTHONPATH=)\S+', lambda m: m.group(1) + path,
                   f.read_text(), count=1)
 if not n:
     sys.exit("sp: no --env PYTHONPATH= found in the profile's apptainer-args; "
              "the snapshot would run against the live checkout's src/")
+if extra_args:
+    text = re.sub(r'(apptainer-args:\s*"[^"]*)"',
+                  lambda m: m.group(1) + " " + extra_args + '"', text, count=1)
 f.write_text(text)
 PY
 

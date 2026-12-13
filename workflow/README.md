@@ -271,6 +271,16 @@ set `tile_store_root:` in the run config; `sp run` binds it to `/local/scratch`
 for that campaign. The store names carry a per-campaign hash, so all branches can
 share one root.
 
+Two run-config keys add to the profile's container flags for one campaign:
+`apptainer_args:` is appended to them (`--nv` for a GPU run), and
+`pythonpath:` (colon-separated) is appended to the container's PYTHONPATH after
+the snapshot's `src/`, for packages outside the image:
+
+```yaml
+apptainer_args: --nv
+pythonpath: /project/rrg-kyi/cdaley/unions/analyses/gpu-ngmix/jaxsite
+```
+
 ## The container image
 
 `sp container` owns which image the jobs run inside. Two layers, and the second
