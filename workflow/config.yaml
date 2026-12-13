@@ -223,7 +223,7 @@ machines:
       cpus: 24
       mem_gb:
       tmp_reserve_gb: 90
-      accounts: [def-waerbeke, def-mjhudson]
+      accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
     data: *alliance_data
 
   candide:
