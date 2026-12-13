@@ -6,8 +6,8 @@ long-lived process that compiles the batched metacal programs once and fits
 every ngmix process's objects in fixed batches across chunks and tiles
 (src/shapepipe/modules/ngmix_package/gpu_server.py). The tile_ngmix jobs stay
 CPU feeders: SP_NGMIX_SERVER names every server's socket, colon-separated,
-and each feeder takes the next one in turn. Sockets live on the real path of
-$SLURM_TMPDIR, which the profile binds. Each server's statistics, its log, and every GPU's
+and each feeder takes the next one in turn. Sockets live in /dev/shm, which
+every container shares. Each server's statistics, its log, and every GPU's
 utilisation every 5 s go to the given logs directory:
 
     gpu-server-<job>-<i>.json|.log, gpu-util-<job>.csv
