@@ -408,3 +408,50 @@ def test_snr2_gram_weighting_falls_back_when_snr_psf_absent(tmp_path):
     )
     assert summary["median_n_eff"] == pytest.approx(30.0)
 
+
+def test_fp_global_lambda_const_shrinks_noisy_piston_and_preserves_flux():
+    """Shrinking L[0] toward the focal-plane constant polynomial reduces CCD piston noise while preserving unit sum."""
+    rng = np.random.default_rng(2026)
+    ccds = list(range(36))
+    ny, nx = 9, 9
+    # Smooth focal-plane constant stamp (unit sum) + per-CCD noise
+    base_stamp = np.ones((ny, nx), dtype=np.float64) / (ny * nx)
+    grad_stamp = np.linspace(-1.0, 1.0, ny * nx).reshape(ny, nx)
+    grad_stamp -= grad_stamp.mean()  # zero sum so total flux stays 1
+
+    L_true = {}
+    L_noisy = {}
+    n_acc = {}
+    for c in ccds:
+        from shapepipe.modules.psfex_reg_package.psfex_reg import ccd_center_fp
+
+        cx, cy = ccd_center_fp(c)
+        L0_t = base_stamp + 0.01 * (cx / 11500.0) * grad_stamp + 0.008 * (cy / 10000.0) * grad_stamp
+        noise = rng.normal(0.0, 0.005, size=(ny, nx))
+        noise -= noise.mean()
+        L_t = np.zeros((6, ny, nx), dtype=np.float64)
+        L_t[0] = L0_t
+        L_n = L_t.copy()
+        L_n[0] = L0_t + noise
+        L_true[c] = L_t
+        L_noisy[c] = L_n
+        n_acc[c] = 40.0
+
+    priors = fit_global_focal_plane_prior(L_noisy, n_acc, fp_degree=3, fp_const_degree=2)
+    G = np.diag([40.0] * 6)
+
+    err_free, err_shrunk = [], []
+    for c in ccds:
+        L_free = gram_ridge_regularize(L_noisy[c], G, priors[c], lambda_quad=120.0, lambda_lin=40.0, lambda_const=0.0)
+        L_reg = gram_ridge_regularize(L_noisy[c], G, priors[c], lambda_quad=120.0, lambda_lin=40.0, lambda_const=30.0)
+        # lambda_const=0 leaves L[0] untouched
+        np.testing.assert_allclose(L_free[0], L_noisy[c][0], atol=1e-12)
+        # Unit flux preserved exactly
+        assert float(L_reg[0].sum()) == pytest.approx(1.0, abs=1e-10)
+        err_free.append(float(np.mean((L_free[0] - L_true[c][0]) ** 2)))
+        err_shrunk.append(float(np.mean((L_reg[0] - L_true[c][0]) ** 2)))
+
+    # Shrinking toward smooth focal plane cuts constant-mode MSE substantially
+    assert np.mean(err_shrunk) < 0.65 * np.mean(err_free)
+
+

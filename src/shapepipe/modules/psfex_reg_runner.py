@@ -59,6 +59,13 @@ def psfex_reg_runner(
     )
     lambda_lin = float(raw_lam_lin)
 
+    raw_lam_const = (
+        config.getexpanded(module_config_sec, "LAMBDA_CONST").strip()
+        if config.has_option(module_config_sec, "LAMBDA_CONST")
+        else "0"
+    )
+    lambda_const = float(raw_lam_const) if raw_lam_const else 0.0
+
     prior_mode = (
         config.getexpanded(module_config_sec, "PRIOR_MODE").strip()
         if config.has_option(module_config_sec, "PRIOR_MODE")
@@ -69,6 +76,12 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "FP_DEGREE")
         else 1
     )
+    raw_fp_cdeg = (
+        config.getexpanded(module_config_sec, "FP_CONST_DEGREE").strip()
+        if config.has_option(module_config_sec, "FP_CONST_DEGREE")
+        else "3"
+    )
+    fp_const_degree = int(raw_fp_cdeg) if raw_fp_cdeg else 3
     static_template = (
         config.getexpanded(module_config_sec, "STATIC_TEMPLATE").strip()
         if config.has_option(module_config_sec, "STATIC_TEMPLATE")
@@ -99,7 +112,9 @@ def psfex_reg_runner(
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
     cat_paths = [p for p in all_paths if p.endswith(".cat")]
-    if (lambda_quad > 0.0 or lambda_lin > 0.0) and (not psf_paths or not cat_paths):
+    if (lambda_quad > 0.0 or lambda_lin > 0.0 or lambda_const > 0.0) and (
+        not psf_paths or not cat_paths
+    ):
         raise RuntimeError(
             f"psfex_reg_runner expected both .psf and .cat inputs, got "
             f"{len(psf_paths)} .psf and {len(cat_paths)} .cat from {len(all_paths)} paths"
@@ -111,8 +126,10 @@ def psfex_reg_runner(
         cat_paths=cat_paths,
         lambda_quad=lambda_quad,
         lambda_lin=lambda_lin,
+        lambda_const=lambda_const,
         prior_mode=prior_mode,
         fp_degree=fp_degree,
+        fp_const_degree=fp_const_degree,
         static_template_path=static_template,
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
