@@ -26,12 +26,16 @@ DIM = 51
 SCALE = 0.187
 
 
-def make_object(seed):
+def make_object(seed, snr=None, e=None):
+    """A synthetic multi-epoch object; ``snr`` and ``|e|`` drawn unless given."""
     rng = np.random.RandomState(seed)
     n_epoch = rng.randint(2, 7)
     hlr = rng.uniform(0.25, 0.9)
-    snr = 10 ** rng.uniform(np.log10(8), np.log10(200))
+    snr_draw = 10 ** rng.uniform(np.log10(8), np.log10(200))
     g_gal = rng.normal(scale=0.25, size=2).clip(-0.7, 0.7)
+    snr = snr_draw if snr is None else snr
+    if e is not None:
+        g_gal = e * g_gal / np.hypot(*g_gal)
     gal0 = galsim.Exponential(half_light_radius=hlr).shear(g1=g_gal[0], g2=g_gal[1])
     stamp = sp.Postage_stamp()
     clean = []

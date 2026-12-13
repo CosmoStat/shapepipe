@@ -73,6 +73,16 @@ def test_numba_fit_matches_converged_stock(seed):
             assert abs(numba[f"{t}_{k}"] / stock[f"{t}_{k}"] - 1) < 1e-3, (t, k)
 
 
+def test_faint_elliptical_objects_converge():
+    """Fit failures must not select on ellipticity: faint objects at |e| 0.6
+    need more LM evaluations than round bright ones, and stock converges on
+    all of these."""
+    for seed in range(2000, 2020):
+        stamp, _ = parity.make_object(seed, snr=12.0, e=0.6)
+        out = parity.run(stamp, "numba", seed, "fusion")
+        assert all(out[f"{t}_flags"] == 0 for t in sp.METACAL_TYPES), seed
+
+
 def test_numba_backend_rejects_other_reconvolution_kernels():
     with pytest.raises(ValueError, match="fitgauss"):
         sp.Ngmix(
