@@ -656,6 +656,7 @@ def metacal_epoch(
     psf: np.ndarray,
     jmat: np.ndarray,
     mode: str = "fusion",
+    sigma_target: float = None,
 ) -> tuple[np.ndarray, float, float]:
     """Metacalibrate one epoch.
 
@@ -664,6 +665,9 @@ def metacal_epoch(
     correction: the operator of ``metacal.metacal_obs`` (FusionFilter,
     DeltaImpulse, fitgauss target) and ``ngmix.metacal`` (fixnoise), on a
     half-plane k grid with GalSim's Quintic k-interpolation.
+
+    ``sigma_target`` overrides the reconvolution sigma [arcsec] (already
+    dilated by ``1 + 2 step``) that adaptive moments of the PSF would give.
 
     Returns
     -------
@@ -680,9 +684,10 @@ def metacal_epoch(
     r = dim // 2
     frac = (dim - 1.0) / 2.0 - r
 
-    sigma_target, ok = _admom_psf_nb(psf, jmat)
-    if not ok:
-        raise BootPSFFailure("adaptive moments failed on the PSF stamp")
+    if sigma_target is None:
+        sigma_target, ok = _admom_psf_nb(psf, jmat)
+        if not ok:
+            raise BootPSFFailure("adaptive moments failed on the PSF stamp")
     psf_flux = float(psf.sum())
 
     # Build padded k-tables via PocketFFT rfft2
