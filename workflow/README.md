@@ -62,9 +62,80 @@ Supported ranges: `snakemake>=9,<10`, `snakemake-executor-plugin-slurm>=2.7,<3`.
 The profiles use Snakemake 9's `--sdm` software deployment and executor plugins;
 see `profiles/` for the rerun triggers.
 
-Anything other than `run`, `report`, `container`, `cancel` passes straight through to
+Anything other than `run`, `report`, `container`, `cancel`, `stage`, `submit`,
+`status` passes straight through to
 snakemake with the workflow's profile and state dir — the direct command path for
 `sp --unlock`, `sp --dag`, `sp exp_psf ...`.
+
+## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium)
+
+On the Alliance clusters a campaign runs as **shards**: blocks of a few tiles
+contiguous on the sky, each run end to end inside one Slurm allocation by
+`sp run --in-allocation`, on the node's local disk. Three verbs drive it from
+a login node, all reading the same run config:
+
+```bash
+export SP_PROFILE=fir                          # the machine: profile + machines: entry
+workflow/bin/sp container pull --tag docker://ghcr.io/cosmostat/shapepipe:<tag>
+workflow/bin/sp stage  -c patch.yaml --masks   # tiles, exposures, catalogues, masks from CADC
+workflow/bin/sp submit -c patch.yaml           # one job per unfinished, staged shard
+workflow/bin/sp status -c patch.yaml           # per-shard state and cost
+```
+
+A run config for a patch needs only its name and tile list; the machine's
+`machines:` entry supplies the rest (`base_dir` holds `inputs/`, `masks/`,
+and each campaign's `runs/<run>/`):
+
+```yaml
+run: hscz-blitz
+tile_list: /path/to/tiles.txt
+```
+
+- **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
+  list and, from each tile header's HISTORY cards, its exposures, over
+  parallel HTTPS streams with the CADC proxy (`~/.ssl/cadcproxy.pem`); it
+  resumes from whatever is on disk, so run it under `nohup` and rerun it
+  freely. `--masks` adds the eleven DR6 HealSparse masks. Login node only:
+  compute nodes on most clusters have no internet.
+- **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
+  `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
+  shard's tile list and run config under `<products_dir>/shard_NNN/`, and
+  submits every shard that is not complete, not queued and fully staged,
+  round-robin over the machine's accounts. Rerun it as staging progresses or
+  after failures: a failed shard is resubmitted whole. The machine entry's
+  `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
+  job on whole-node clusters, sbatch flags); a run config's `shards:`
+  overrides it.
+- **`sp status`** reads each shard's published record and the queue, and the
+  cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
+  per tile, into `<products_dir>/status.json`.
+- **`sp run --in-allocation -c FILE`** (`scripts/allocation.py`) is one shard:
+  the work tree, products, Snakemake state, tile store and an unpacked copy of
+  the image all live under `$SLURM_TMPDIR`, the local executor runs with the
+  allocation's cores and memory, and at the end (or on the TERM Slurm sends
+  before the walltime) the compact products are published once to
+  `outputs.products_dir`: `products/` without the per-exposure trees,
+  `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `STATUS.json` (exit code,
+  seconds, cores, memory, node, job, code snapshot HEAD, image and its
+  revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
+  final catalogue. A shard starts clean and nothing resumes inside it.
+
+Node-local disk is not an optimisation here. Lustre (Fir, Narval, Rorqual)
+stores whole-second mtimes, which trip Snakemake's clock-skew check when
+products land on it (#971); many jobs reading one SIF through squashfuse
+livelock; and Trillium has no local disk and bills whole nodes, so two shards
+share a node and its RAM disk (`shards.tmp_reserve_gb`).
+
+Two runs of the same tiles, on two machines or two commits, are compared with
+`scripts/compare_runs.py`: `summarize` a run's products into a small JSON
+(row counts, a hash of every column, shape statistics, PSF headers), then
+`compare` two summaries for a verdict (bitwise-identical, shapes identical,
+statistically identical, or DIFFERENT, with the differing columns):
+
+```bash
+sp container exec python workflow/scripts/compare_runs.py summarize <products_dir> -o mine.json
+sp container exec python workflow/scripts/compare_runs.py compare reference.json mine.json
+```
 
 ## Run-2 publication planning
 
@@ -301,7 +372,7 @@ See `workflow/rules/prepare.smk`, `exposure.smk`, and `tile.smk` for their compo
 workflow/
   Snakefile              parse-time index load; global container:; onsuccess/onerror report hooks
   config.yaml            the run: tile list, input/output paths, container, chunk count
-  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel)
+  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/status)
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
     exposure.smk         per-exposure: get_images, split, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
@@ -321,7 +392,11 @@ workflow/
     exp_maps.py          ONE exposure's valid-PSF CCD footprints + flagged-pixel counts -> healsparse fragment (the exp_maps rule)
     merge_exposure_maps.py  ALL fragments -> nexp_<run>.hsp, nflagged_<run>.hsp (the exposure_maps rule)
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
-profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; keep-going
+    allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
+    shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
+    stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault
+    compare_runs.py      summarize a run's products; compare two summaries
+profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trillium, candide): SLURM executor; apptainer SDM and binds
 ```
 
 ## Products and lifecycle

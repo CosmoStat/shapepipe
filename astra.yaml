@@ -368,6 +368,7 @@ universes:
       star_selection_psf.psfex_candidate_vetting: builtin_defaults
       star_selection_psf.psf_modelling_software: psfex
       star_selection_psf.psf_model_complexity: pixel_basis_deg2_per_ccd
+      star_selection_psf.psf_regularisation: none
       star_selection_psf.psf_sampling: native
       star_selection_psf.psf_chromaticity: achromatic
       star_selection_psf.psf_colour_purification: disabled
@@ -413,3 +414,5 @@ universes:
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
       star_selection_psf.star_selection_box: noise_aware_size_locus
       star_selection_psf.psf_reserve_gate: median_residuals
+      star_selection_psf.psf_regularisation: fp_global_deg6
+      shape_measurement.metacal_scheme: fusion_filter

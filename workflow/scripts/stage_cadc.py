@@ -1,0 +1,175 @@
+#!/usr/bin/env python3
+"""Stage a campaign's DR6 inputs from the CADC vault for `retrieve: symlink`.
+
+`sp stage -c <run config>` runs this on a login node: it fetches every tile
+in the run's `tile_list` (image and weight into `inputs.tiles`, the UNIONS
+catalogue and segmentation map into `inputs.catalogues`), reads each tile
+header's HISTORY cards for the exposures it was stacked from, and fetches
+those (image, weight, flag) into `inputs.exposures`. `--masks` also fetches
+the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
+
+Transfers are parallel HTTPS streams (`--streams`, default 8) authenticated
+with the CADC proxy certificate (`~/.ssl/cadcproxy.pem`, `--cert`). Each file
+lands under a temporary name and is renamed into place, so an interrupted run
+resumes from whatever exists. Shared by many campaigns: inputs are keyed by
+tile and exposure id, never by campaign.
+
+The exposure list of a tile is the same one `tile_find_exposures` derives in
+the workflow, read here without astropy: `sp submit` imports this module on
+the host to decide which shards are staged.
+"""
+
+import argparse
+import concurrent.futures
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
+# (suffix, vault directory, input root) per file of a tile and of an exposure.
+TILE_FILES = [(".fits", "tiles_DR6", "tiles"),
+              (".weight.fits.fz", "tiles_DR6", "tiles"),
+              (".cat", "tiles_DR6", "catalogues"),
+              (".seg.fits.fz", "tiles_DR6", "catalogues")]
+EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
+             (".flag.fits.fz", "flags")]
+MASKS_DIR = "weak_lensing/ShapePipe/masks"
+MASK_NAMES = [f"mask_ugriz_nside131072_n{2 ** k}.hsp" for k in (*range(9), 10, 11)]
+
+
+def tile_ids(tile_list):
+    """Tile ids of a tile list: one per line, `#` comments ignored."""
+    return [t for t in Path(tile_list).read_text().split() if not t.startswith("#")]
+
+
+def tile_paths(tile, inputs):
+    return [Path(inputs[root]) / f"CFIS.{tile}.r{suf}" for suf, _, root in TILE_FILES]
+
+
+def exp_paths(exp, inputs):
+    return [Path(inputs["exposures"]) / f"{exp}p{suf}" for suf, _ in EXP_FILES]
+
+
+def exposure_ids(tile_fits):
+    """Exposure ids (7 digits) from the HISTORY cards of a CFIS tile header."""
+    ids = set()
+    with open(tile_fits, "rb") as f:
+        while True:
+            block = f.read(2880)
+            if len(block) != 2880:
+                raise ValueError(f"truncated FITS header: {tile_fits}")
+            for i in range(0, 2880, 80):
+                card = block[i:i + 80].decode("ascii", errors="ignore")
+                if card.startswith("HISTORY"):
+                    ids.update(re.findall(r"\b(\d{7})p\b", card[8:]))
+                elif card.startswith("END "):
+                    return sorted(ids)
+
+
+def staged(tiles, inputs):
+    """True when every file of the tiles and of their exposures is on disk."""
+    exps = set()
+    for t in tiles:
+        paths = tile_paths(t, inputs)
+        if not all(p.is_file() for p in paths):
+            return False
+        exps.update(exposure_ids(paths[0]))
+    return all(p.is_file() for e in exps for p in exp_paths(e, inputs))
+
+
+def fetch(url, dest, cert, attempts=5):
+    """Fetch one vault file to dest atomically; a non-empty dest is kept.
+
+    Returns the bytes fetched (0 when dest was already there).
+    """
+    if dest.is_file() and dest.stat().st_size > 0:
+        return 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(f".part.{dest.name}.{os.getpid()}.{threading.get_ident()}")
+    for attempt in range(1, attempts + 1):
+        res = subprocess.run(
+            ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "15000",
+             "--speed-time", "90", "-E", str(cert), "-o", str(part), url],
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if res.returncode == 0 and part.is_file() and part.stat().st_size > 0:
+            os.replace(part, dest)
+            return dest.stat().st_size
+        part.unlink(missing_ok=True)
+        err = (res.stderr or "").strip().splitlines()[-1:] or ["?"]
+        print(f"[retry {attempt}] {dest.name}: {err[0]}", flush=True)
+        time.sleep(3 * attempt)
+    raise RuntimeError(f"failed to fetch {url}")
+
+
+def stage(tiles, inputs, cert, streams, masks=False):
+    """Fetch tiles first, then each tile's exposures as its header lands."""
+    subprocess.run(["openssl", "x509", "-in", str(cert), "-noout",
+                    "-checkend", "21600"], check=True)
+    for root in ("tiles", "catalogues", "exposures"):
+        for p in Path(inputs[root]).glob(".part.*"):
+            p.unlink(missing_ok=True)
+    t0, nbytes, exps = time.time(), 0, set()
+    submitted = set()
+    with concurrent.futures.ThreadPoolExecutor(streams) as ex:
+        futs = {}
+
+        def enqueue(url, dest):
+            if dest not in submitted:
+                submitted.add(dest)
+                futs[ex.submit(fetch, url, dest, cert)] = dest
+
+        if masks:
+            for name in MASK_NAMES:
+                enqueue(f"{VAULT}/{MASKS_DIR}/{name}", Path(inputs["masks"]) / name)
+        # Every tile image before any weight or catalogue: the images carry
+        # the exposure lists, so exposures start flowing as early as possible.
+        for k in range(len(TILE_FILES)):
+            for t in tiles:
+                suf, vault_dir, _ = TILE_FILES[k]
+                enqueue(f"{VAULT}/{vault_dir}/CFIS.{t}.r{suf}", tile_paths(t, inputs)[k])
+        image_of = {tile_paths(t, inputs)[0]: t for t in tiles}
+        while futs:
+            done, _ = concurrent.futures.wait(
+                list(futs), return_when=concurrent.futures.FIRST_COMPLETED)
+            for f in done:
+                dest = futs.pop(f)
+                nbytes += f.result()
+                if dest in image_of:
+                    for e in exposure_ids(dest):
+                        exps.add(e)
+                        for (suf, vault_dir), edest in zip(EXP_FILES, exp_paths(e, inputs)):
+                            enqueue(f"{VAULT}/{vault_dir}/{e}p{suf}", edest)
+            print(f"[stage] {len(submitted) - len(futs)}/{len(submitted)} files, "
+                  f"{nbytes / 1e9:.1f} GB new, {time.time() - t0:.0f}s", flush=True)
+    print(f"[stage] complete: {len(tiles)} tiles, {len(exps)} exposures, "
+          f"{nbytes / 1e9:.1f} GB fetched in {time.time() - t0:.0f}s")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("config_yaml", help="workflow/config.yaml")
+    p.add_argument("run_config", help="the run config (-c)")
+    p.add_argument("--streams", type=int, default=8)
+    p.add_argument("--cert", default=str(Path.home() / ".ssl" / "cadcproxy.pem"))
+    p.add_argument("--masks", action="store_true",
+                   help="also fetch the DR6 masks into inputs.masks")
+    a = p.parse_args()
+    sys.path.insert(0, str(Path(__file__).parent))
+    import run_config
+    cfg = run_config.load(a.config_yaml, a.run_config)
+    if cfg.get("retrieve") != "symlink":
+        sys.exit("sp stage: stages for `retrieve: symlink`; this run retrieves "
+                 f"with {cfg.get('retrieve')!r}")
+    inputs = dict(cfg["inputs"])
+    if str(inputs.get("catalogues", "")).startswith("vos:"):
+        sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
+                 "directory to stage the catalogues into")
+    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks)
+
+
+if __name__ == "__main__":
+    main()

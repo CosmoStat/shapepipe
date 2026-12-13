@@ -57,10 +57,13 @@ input_types:
     # @sc [decision:detection.epoch_membership_ccd_bounds]
     ccd_size: 0,2047,0,4611
 
-# Entries per machine (SP_PROFILE, default nibi; implemented: nibi, candide)
-# and input_type. A run config may instead state `machine:`, which must
-# then agree with SP_PROFILE.
+# Entries per machine (SP_PROFILE, default nibi; implemented: fir, nibi,
+# narval, rorqual, trillium, candide) and input_type. A run config may instead
+# state `machine:`, which must then agree with SP_PROFILE.
 # - base_dir
+# - shards: how `sp submit` cuts a campaign into `sp run --in-allocation` jobs
+#   on this machine (workflow/scripts/shards.py documents each key); a run
+#   config's own `shards:` overrides it key by key
 # - tile_list: text file with tile IDs
 # - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
@@ -83,25 +86,93 @@ input_types:
 #   needs clean: false and clean_tiles: false)
 # - outputs.index_db: path to bookkeeping index sqlite file
 # - container: image fallback; see workflow/scripts/container.py for resolution
+#
+# The five Alliance clusters share one data layout under base_dir, filled by
+# `sp stage` (tiles, exposures and catalogues from the CADC vault; the masks
+# with --masks): inputs/{tiles,exposures,catalogues}/ and masks/. A campaign's
+# run config names its `run:` and `tile_list:`; its products land in
+# runs/<run>/.
 
 machines:
-  nibi:
-    base_dir: /project/def-mjhudson
-    data:
-      tile_list: $base_dir/cdaley/sp-products/$run/tiles.txt
+  fir:
+    # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "5:00:00"
+      accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
+      sbatch: --exclude=fc20632
+    data: &alliance_data
       retrieve: symlink
       inputs:
-        tiles: $base_dir/unions-wl/tiles
-        exposures: $base_dir/unions-wl/exposures
-        masks: $base_dir/unions-wl/masks/dr6-2026-08
-        # UNIONS per-tile catalogues (CFIS.<tile>.r.cat), fetched by vcp in
-        # the job: needs network from compute nodes and ~/.ssl/cadcproxy.pem.
-        catalogues: vos:cfis/tiles_DR6
+        tiles: $base_dir/inputs/tiles
+        exposures: $base_dir/inputs/exposures
+        catalogues: $base_dir/inputs/catalogues
+        masks: $base_dir/masks
       outputs:
-        run_dir: /scratch/cdaley/shapepipe-output/$run
-        products_dir: $base_dir/cdaley/sp-products/$run
-        index_db: $base_dir/cdaley/sp-products/$run/index/run_index.sqlite
-      container: $base_dir/cdaley/containers/shapepipe-develop-runtime.sif
+        run_dir: $base_dir/work/$run
+        products_dir: $base_dir/runs/$run
+        index_db: $base_dir/runs/$run/index/run_index.sqlite
+      container: $base_dir/containers/shapepipe.sif
+
+  nibi:
+    # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
+    # internet. /scratch is over quota, so the campaign lives on /project.
+    base_dir: /project/6001537/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "5:00:00"
+      accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
+    data: *alliance_data
+
+  narval:
+    # 64-core nodes, 249 GB, ~800 GB at $SLURM_TMPDIR, 7-day cap. Memory sets
+    # the shard: one 6-tile shard takes a whole node.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 64
+      mem_gb:
+      walltime: "20:00:00"
+      accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
+      sbatch: --nodes=1 --mem=0
+    data: *alliance_data
+
+  rorqual:
+    # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
+    # have no internet.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "5:00:00"
+      accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
+    data: *alliance_data
+
+  trillium:
+    # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
+    # disk, so each shard holds tmp_reserve_gb of memory back for it. Jobs
+    # write only to /scratch.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 2
+      cpus: 96
+      mem_gb:
+      tmp_reserve_gb: 60
+      walltime: "12:00:00"
+      accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
+      sbatch: --nodes=1
+    data: *alliance_data
 
   candide:
     base_dir: /n17data/UNIONS/WL
@@ -262,13 +333,30 @@ ngmix_chunks: 8
 # weightmask_preserve_survey_mask: true
 # weightmask_flat_dir: /path/to/flats
 
-# Gram-matrix Ridge / focal-plane Empirical-Bayes regularization of per-CCD
-# PSFEx degree-2 basis modes (effective training-star penalties).
-# Unset or 0: disabled (Run 1 exact).
-# psfex_reg_lambda: 120           # quadratic penalty (0 = off)
-# psfex_reg_lambda_lin: 20        # linear penalty (0 = unregularized linear)
-# psfex_reg_prior: fp_global      # zero | focal_plane | fp_global | static
-# psfex_reg_fp_degree: 6          # focal-plane polynomial degree
+# Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
+# each CCD's linear and quadratic modes are shrunk toward a degree-6
+# polynomial across the whole focal plane, fitted to all of the exposure's
+# CCDs (fp_global), with penalties in effective training stars. Set
+# psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
+# (Run 1).
+# @sc [decision:star_selection_psf.psf_regularisation]
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static
+psfex_reg_fp_degree: 6            # focal-plane polynomial degree
+psfex_reg_lambda: 120             # quadratic penalty (0 = off)
+psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+
+# Metacalibration's noise correction and reconvolution kernel
+# (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
+# FusionFilter, which adds only the noise the shear anisotropy needs; ngmix's
+# own default is `fixnoise`.
+# @sc [decision:shape_measurement.metacal_scheme]
+metacal_noise: fusion
+metacal_psf: fitgauss
+
+# ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
+# table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
+# object>.fits). They leave the catalogue unchanged.
+single_epoch: true
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
