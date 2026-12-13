@@ -586,13 +586,17 @@ PERSIST_HASH = script_hash("persist_exp.py")
 EXP_MAPS_HASH = script_hash("exp_maps.py")
 MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
 MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
-# Three files, one trigger: the rule's script, the column extraction it calls,
-# and the parameter file that says which columns (path_hash argues why).
+# The merged catalogue's columns: final_cat.param, then the HSC z columns in a
+# joint r + z run (the hsc_z_dir key).
+FINAL_CAT_PARAMS = [CONFIG_DIR / "final_cat.param"] + (
+    [CONFIG_DIR / "final_cat_hsc_z.param"] if HSC_Z_DIR else [])
+# One trigger: the rule's script, the column extraction it calls, and the
+# parameter files that say which columns (path_hash argues why).
 MERGE_FINAL_HASH = ":".join((
     script_hash("merge_final_cat.py"),
     path_hash(Path(workflow.basedir).parent / "scripts" / "python"
               / "create_final_cat.py"),
-    path_hash(CONFIG_DIR / "final_cat.param")))
+    *(path_hash(p) for p in FINAL_CAT_PARAMS)))
 # Chunk ranges must remain one partition across attempts: mixing boundaries
 # can omit objects or measure them twice without a merge error. tile_vignets
 # writes the partition once; tile_ngmix only reads its row. Both carry this

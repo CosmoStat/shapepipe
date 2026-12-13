@@ -850,7 +850,7 @@ rule final_cat_merge:
         products_dir = str(PRODUCTS_DIR),
         tile_list    = str(config["tile_list"]),
         index_db     = str(INDEX_DB),
-        param_file   = str(CONFIG_DIR / "final_cat.param"),
+        param_file   = " ".join(f"'{p}'" for p in FINAL_CAT_PARAMS),
         campaign     = CAMPAIGN,
         snapshot     = str(SNAPSHOT_JSON),
         inputs       = unit_fingerprint(TILES_READY),
@@ -872,5 +872,5 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        " --param-file '{params.param_file}'"
+        " --param-file {params.param_file}"
         " --snapshot-json '{params.snapshot}'"

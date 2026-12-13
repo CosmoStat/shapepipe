@@ -114,15 +114,17 @@ def main() -> None:
     p.add_argument("--output", required=True, type=Path)
     p.add_argument("--campaign", required=True,
                    help="names the campaign's group in the output file")
-    p.add_argument("--param-file", required=True, type=Path,
-                   help="the input type's final_cat.param — the column list")
+    p.add_argument("--param-file", required=True, type=Path, nargs="+",
+                   help="the input type's final_cat.param — the column list —"
+                        " then any lists appended to it, in order")
     p.add_argument("--snapshot-json", type=Path, default=None,
                    help="sp run's code snapshot (bin/sp's "
                         "$STATE_DIR/code/snapshot.json); absent outside sp run")
     args = p.parse_args()
 
     cfc = load_create_final_cat()
-    param_list = cfc.read_param_file(str(args.param_file), verbose=False)
+    param_list = [name for path in args.param_file
+                  for name in cfc.read_param_file(str(path), verbose=False)]
     if not param_list:
         sys.exit(f"merge_final_cat: no columns read from {args.param_file}")
     # read_data/copy_data read their knobs out of this dict, exactly as

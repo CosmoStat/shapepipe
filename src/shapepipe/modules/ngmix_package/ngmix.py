@@ -6,6 +6,7 @@ This module contains a class for ngmix shape measurement.
 
 """
 
+import copy
 import os
 import re
 from collections import Counter
@@ -1804,10 +1805,17 @@ class Ngmix(object):
             # CONSTRUCTED with: a per-object rng alone would leave the guess
             # drawing from a shared stream and break the invariance. The
             # centroid prior is one pixel wide, in this object's own epochs.
-            obj_rng = np.random.RandomState(
-                position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd)
-            )
-            obj_prior = get_prior(stamp_pixel_scale(stamp.jacobs), obj_rng)
+            def seeded():
+                rng = np.random.RandomState(
+                    position_seed(stamp.ra[0], stamp.dec[0], stamp.ccd)
+                )
+                return rng, get_prior(stamp_pixel_scale(stamp.jacobs), rng)
+
+            obj_rng, obj_prior = seeded()
+            # A joint r + z fit that raises is refitted on the epochs alone,
+            # from a copy taken before z was attached and a fresh seed, so the
+            # object comes out exactly as an epochs-only run measures it.
+            r_stamp = None
 
             try:
                 flux_guess = (
@@ -1823,13 +1831,7 @@ class Ngmix(object):
                 # falls on sky or a neighbour. The central label is diagnostic.
                 if self._blend_handling == "uberseg":
                     self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
-                if hsc_z is not None:
-                    stamp.z = hsc_z.stamp(i_tile, stamp, obj_id)
-                res, psf_res, psf_orig_res = do_ngmix_metacal(
-                    stamp,
-                    obj_prior,
-                    flux_guess,
-                    obj_rng,
+                fit = dict(
                     centroid_source=self._centroid_source,
                     blend_handling=self._blend_handling,
                     object_number=obj_id,
@@ -1840,6 +1842,26 @@ class Ngmix(object):
                     defect_fill=self._defect_fill,
                     weight_source=self._weight_source,
                 )
+                z = hsc_z.stamp(i_tile, stamp, obj_id) if hsc_z else None
+                if z is not None:
+                    r_stamp = copy.deepcopy(stamp)
+                    stamp.z = z
+                try:
+                    res, psf_res, psf_orig_res = do_ngmix_metacal(
+                        stamp, obj_prior, flux_guess, obj_rng, **fit
+                    )
+                except Exception as ee:
+                    if r_stamp is None:
+                        raise
+                    self._w_log.info(
+                        f"ngmix: joint r + z fit failed for object ID={obj_id}"
+                        + f" ({type(ee).__name__}: {ee}); refitted on r"
+                    )
+                    stamp = r_stamp
+                    obj_rng, obj_prior = seeded()
+                    res, psf_res, psf_orig_res = do_ngmix_metacal(
+                        stamp, obj_prior, flux_guess, obj_rng, **fit
+                    )
             except Exception as ee:
                 self._w_log.info(
                     f'ngmix failed for object ID={obj_id}.\nMessage: {ee}'
