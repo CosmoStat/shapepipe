@@ -176,8 +176,11 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
     # belong to another stager writing to the same inputs.
     for root in ("tiles", "catalogues", "exposures"):
         for p in Path(inputs[root]).glob(".part.*"):
-            if time.time() - p.stat().st_mtime > 3600:
-                p.unlink(missing_ok=True)
+            try:
+                if time.time() - p.stat().st_mtime > 3600:
+                    p.unlink()
+            except FileNotFoundError:  # landed or removed meanwhile
+                pass
     order = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
     groups = [order[i:i + group] for i in range(0, len(order), group)]
     t0, nbytes, exps, submitted = time.time(), 0, set(), set()
