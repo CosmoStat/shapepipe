@@ -69,7 +69,7 @@ def _recover_c_with_response(seed):
         n_epochs=2,
         img_size=51,
     )
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals, psfs, weights, flags, jacobs,
     )

@@ -9,9 +9,8 @@ background RMS. Under ``DEFECT_FILL = "noise"`` every defect takes
 noise. Under uberseg, pixels on the neighbour side only lose their
 weight, and their image values stay raw. The per-epoch cuts in
 :func:`prepare_postage_stamps` act on the same defect set: the
-masked-fraction cut counts it, and the central-defect veto drops an epoch
-with a defect near the stamp centre, at the radius of the fill that defect
-gets. The tile VIGNET's -1e30 neighbour markers are not defects: noisefill
+masked-fraction cut counts it, and the footprint cut rejects any overlap
+with the object's own ISO footprint, independent of fill. The tile VIGNET's -1e30 neighbour markers are not defects: noisefill
 zero-weights and noise-fills them, uberseg ignores them, and the epoch cuts
 never count them.
 """
@@ -37,18 +36,14 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
 )
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_WEIGHTINGS,
-    EPOCH_CENTRAL_DEFECT_RADIUS,
-    EPOCH_INTERPOLATED_DEFECT_RADIUS,
     EPOCH_MASKED_FRACTION_CUT,
     Ngmix,
     defect_mask,
     make_ngmix_observation,
     prepare_ngmix_weights,
     prepare_postage_stamps,
-    split_tile_markers,
     uberseg_mask,
 )
-from shapepipe.modules.sextractor_package.sextractor_script import cut_stamps
 
 
 # --- prepare_ngmix_weights: the filled set is the defect set ---------------
@@ -210,6 +205,11 @@ def test_committed_blend_handling_fills_defects():
 
 N_STAMP = 51
 RA, DEC = 150.0, 2.0
+# The object's own registered footprint (label 1) on every epoch: a disk of
+# radius 6 px, so D0 rejects defects on it and keeps those beside it.
+_FOOTPRINT = (
+    ngmix_module.centre_distance((N_STAMP, N_STAMP)) <= 6
+).astype(np.int32)
 
 
 def _fake_inputs(epochs):
@@ -235,6 +235,9 @@ def _fake_inputs(epochs):
     gal_obj = per_epoch(lambda k: rng.normal(0.0, 1.0, (N_STAMP, N_STAMP)))
     for epoch in gal_obj.values():
         epoch["OFFSET"] = np.zeros(2)
+        epoch["SEG_VIGNET"] = _FOOTPRINT.copy()
+        epoch["NEIGHBOUR"] = np.zeros((N_STAMP, N_STAMP), dtype=bool)
+        epoch["OFF_TILE"] = np.zeros((N_STAMP, N_STAMP), dtype=bool)
     vignet = SimpleNamespace(
         gal_vign_cat={"1": gal_obj},
         bkg_vign_cat=None,
@@ -256,7 +259,7 @@ def _fake_inputs(epochs):
         },
     )
     tile_cat = SimpleNamespace(
-        vign=None, seg=None, ra=np.array([RA]), dec=np.array([DEC])
+        seg=_FOOTPRINT[None], ra=np.array([RA]), dec=np.array([DEC])
     )
     return vignet, tile_cat, psf_obj, gal_obj
 
@@ -324,17 +327,15 @@ def test_epoch_cut_counts_the_defect_set():
     assert _surviving(epochs) == ["2100001-10", "2100002-11"]
 
 
-# --- prepare_postage_stamps: the central-defect veto -----------------------
+# --- prepare_postage_stamps: the footprint-touch cut -----------------------
 
 def _veto_epochs():
-    """A clean epoch and five with one defect each, all far below the
-    fraction cut: a column at EPOCH_INTERPOLATED_DEFECT_RADIUS, a column one
-    pixel inside it, a single pixel at 9 px (all interpolated), and a 5-px
-    bleed (noise-filled) at the interpolated radius and at
-    EPOCH_CENTRAL_DEFECT_RADIUS."""
+    """Defects beside and on a 6-px footprint, below the fraction cut.
+
+    The columns and pixel interpolate; the 5-px bleeds take noise.
+    """
     centre = N_STAMP // 2
-    ri = int(EPOCH_INTERPOLATED_DEFECT_RADIUS)
-    rn = int(EPOCH_CENTRAL_DEFECT_RADIUS)
+    ri, rn = 7, 13
     clean = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
     ones = np.ones((N_STAMP, N_STAMP))
     column_at, column_inside, pixel, wide_at, wide_far = (
@@ -343,7 +344,7 @@ def _veto_epochs():
     column_at[:, centre + ri] = 1
     column_inside[:, centre + ri - 1] = 1
     pixel[centre, centre + 9] = 1
-    wide_at[:, centre + ri:centre + ri + 5] = 1
+    wide_at[:, centre + ri - 1:centre + ri + 4] = 1
     wide_far[:, centre + rn:centre + rn + 5] = 1
     return {
         "2100001-10": (clean, ones),
@@ -355,33 +356,17 @@ def _veto_epochs():
     }
 
 
-def test_the_veto_radius_follows_the_fill():
-    """An interpolated defect drops the epoch inside
-    EPOCH_INTERPOLATED_DEFECT_RADIUS, a noise-filled one inside
-    EPOCH_CENTRAL_DEFECT_RADIUS; a defect at its radius is kept.
-
-    Failure modes: the veto is skipped, so a filled hole in the object's
-    light enters the fit; the interpolated radius is applied to noise-filled
-    pixels (a wide hole next to the object survives), or not applied at all
-    (a 9-px pixel is dropped); the boundary is inclusive
-    (veto-radius-follows-the-fill).
-    """
+def test_footprint_touch_rejects_both_fills():
+    """Both fills reject overlap; adjacent defects and distant ones survive."""
     assert _surviving(_veto_epochs()) == [
         "2100001-10", "2100002-11", "2100004-13", "2100006-15"
     ]
 
 
-def test_under_noise_fill_every_defect_is_vetoed_at_the_noise_radius():
-    """With nothing interpolated, the column at 7 px and the pixel at 9 px
-    are noise-filled, so they drop their epochs as the 5-px bleed at 7 px
-    does; only the defect at EPOCH_CENTRAL_DEFECT_RADIUS is kept.
-
-    Failure mode: the veto reads a defect-mask-only interpolated set while
-    the fill noise-fills it, keeping noise-filled holes 7 px from the object
-    (veto-radius-follows-the-fill, fill-option).
-    """
+def test_footprint_cut_is_independent_of_fill():
+    """Noise-only filling selects the same epochs as interpolation."""
     assert _surviving(_veto_epochs(), defect_fill="noise") == [
-        "2100001-10", "2100006-15"
+        "2100001-10", "2100002-11", "2100004-13", "2100006-15"
     ]
 
 
@@ -427,7 +412,7 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
     """One tile, four objects; the end-of-tile line counts each cut's drops.
 
     * object 1: clean, 18-column edge band, defect 3 px from the centre -> one
-      epoch each for considered, masked_fraction, central_veto; survives.
+      epoch each for considered, masked_fraction, footprint_defect; survives.
     * object 2: edge band and central defect -> both epochs dropped; emptied.
     * object 3: one all-zero stamp, skipped before the cuts -> not considered,
       and not emptied by the cuts.
@@ -479,7 +464,10 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
     )
     tile_cat = SimpleNamespace(
         obj_id=np.array([1, 2, 3, 4]), ra=np.full(4, RA), dec=np.full(4, DEC),
-        vign=None, seg=None, flux=None,
+        vign=None, seg=np.stack([
+            (ngmix_module.centre_distance((N_STAMP, N_STAMP)) <= 6) * i
+            for i in (1, 2, 3, 4)
+        ]), flux=None,
     )
 
     paths = [tmp_path / f"{name}.sqlite" for name in
@@ -511,7 +499,7 @@ def test_process_logs_the_epoch_cut_tally(tmp_path, monkeypatch):
         (k, int(v)) for k, v in re.findall(r"(\w+)=(\d+)", lines[0])
     )
     assert tally == dict(
-        considered=5, masked_fraction=2, central_veto=2, failed=0,
+        considered=5, masked_fraction=2, footprint_defect=2, failed=0,
         objects_emptied=1,
     ), lines[0]
 
@@ -764,9 +752,9 @@ def test_defect_diagnostics_summarise_the_kept_epochs():
     )
     assert stamp.defect_diagnostics() == {
         "n_epoch_interp": 2,
-        "imaflags_iso": -1, "n_epoch_interp_iso": -1,
-        "min_dist_interp": float(EPOCH_INTERPOLATED_DEFECT_RADIUS),
-        "min_dist_noisefill": float(EPOCH_CENTRAL_DEFECT_RADIUS),
+        "imaflags_iso": 0, "n_epoch_interp_iso": 0,
+        "min_dist_interp": 7.0,
+        "min_dist_noisefill": 13.0,
     }
     clean = {"2100001-10": _veto_epochs()["2100001-10"]}
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(clean)
@@ -775,7 +763,7 @@ def test_defect_diagnostics_summarise_the_kept_epochs():
         psf_obj=psf_obj, gal_obj=gal_obj,
     )
     assert stamp.defect_diagnostics() == {
-        "imaflags_iso": -1, "n_epoch_interp_iso": -1,
+        "imaflags_iso": 0, "n_epoch_interp_iso": 0,
         "n_epoch_interp": 0, "min_dist_interp": -1.0,
         "min_dist_noisefill": -1.0,
     }
@@ -785,7 +773,7 @@ def test_defect_diagnostics_summarise_the_kept_epochs():
 #
 # The tile VIGNET carries -1e30 on the footprints of other detections. Every
 # epoch shares that tile stamp, so a marker counted as a defect would drop
-# every epoch of an object with a neighbour inside the veto radius. The
+# every epoch of an object whose stamp contains that neighbour. The
 # markers are their own per-epoch mask (``stamp.neighbours``): noisefill
 # zero-weights and noise-fills them, uberseg ignores them, and the epoch cuts
 # never read them.
@@ -813,12 +801,47 @@ def _marker_stamp(tile, epochs=None, **kwargs):
     if epochs is None:
         epochs = {name: (clean.copy(), ones) for name in _MARKER_EPOCH_NAMES}
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(epochs)
-    tile_cat.vign = tile[np.newaxis]
+    _put_categories(gal_obj, tile)
     stamp = prepare_postage_stamps(
         vignet, 1, 0, tile_cat, bkg_sub=False,
         psf_obj=psf_obj, gal_obj=gal_obj, **kwargs,
     )
     return stamp, epochs, gal_obj
+
+
+def split_tile_markers(tile, seg=None, object_number=1):
+    """Neighbour and off-tile maps described by a -1e30-marked stamp.
+
+    Fixture shorthand: whole marked rows and columns running in from the
+    stamp border are off-tile; the other markers are neighbours, restricted
+    to foreign labels when ``seg`` is given.
+    """
+    marker = tile == _MARKER
+
+    def border_runs(full):
+        return (np.logical_and.accumulate(full)
+                | np.logical_and.accumulate(full[::-1])[::-1])
+
+    off_tile = (border_runs(marker.all(axis=1))[:, None]
+                | border_runs(marker.all(axis=0))[None, :])
+    neighbour = marker & ~off_tile
+    if seg is not None:
+        neighbour &= (seg != 0) & (seg != object_number)
+    return neighbour, off_tile
+
+
+def _put_categories(gal_obj, tile, seg=None):
+    """Write the marker geometry into each epoch's registered categories,
+    rotated for the flipped CCDs so epochs differ, as registration makes
+    them differ."""
+    neighbour, off_tile = split_tile_markers(tile, seg)
+    if seg is None:
+        seg = np.where(neighbour, 2, _FOOTPRINT)
+    for name, epoch in gal_obj.items():
+        ccd = int(name.split("-")[1])
+        epoch["NEIGHBOUR"] = Ngmix.MegaCamFlip(neighbour, ccd)
+        epoch["OFF_TILE"] = Ngmix.MegaCamFlip(off_tile, ccd)
+        epoch["SEG_VIGNET"] = Ngmix.MegaCamFlip(seg, ccd)
 
 
 def _expected_neighbours(tile, name):
@@ -827,13 +850,13 @@ def _expected_neighbours(tile, name):
 
 def test_neighbour_markers_near_the_centre_keep_every_epoch():
     """A neighbour footprint 3 px from the centre, and one covering 41% of
-    the stamp, drop no epoch: the masked-fraction cut and the central veto
+    the stamp, drop no epoch: the masked-fraction and footprint cuts
     count no marker.
 
     Failure mode: the markers are written into the flag stamp and counted as
     defects, so every epoch (they all share the tile VIGNET) is dropped by
     the veto or the fraction cut and the object loses its shape
-    (neighbour-markers-are-not-defects).
+    (neighbour-footprints-are-not-defects).
     """
     small = _tile_with_neighbour()
     # Large, but short of the stamp border: no row or column is entirely
@@ -846,7 +869,7 @@ def test_neighbour_markers_near_the_centre_keep_every_epoch():
         assert len(stamp.gals) == len(_MARKER_EPOCH_NAMES)
         assert stamp.epoch_cuts["considered"] == len(_MARKER_EPOCH_NAMES)
         assert stamp.epoch_cuts["masked_fraction"] == 0
-        assert stamp.epoch_cuts["central_veto"] == 0
+        assert stamp.epoch_cuts["footprint_defect"] == 0
 
 
 def test_neighbour_markers_are_their_own_per_epoch_mask():
@@ -872,7 +895,7 @@ def test_a_flagged_column_near_the_centre_is_still_vetoed():
     column 3 px from the centre is still dropped, and only that epoch.
 
     Failure mode: handling the markers apart also exempts real defects from
-    the central veto.
+    the footprint cut.
     """
     clean = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
     ones = np.ones((N_STAMP, N_STAMP))
@@ -888,7 +911,7 @@ def test_a_flagged_column_near_the_centre_is_still_vetoed():
     assert sorted(names[id(f)] for f in stamp.flags) == [
         "2100001-10", "2100003-11"
     ]
-    assert stamp.epoch_cuts["central_veto"] == 1
+    assert stamp.epoch_cuts["footprint_defect"] == 1
     assert stamp.epoch_cuts["masked_fraction"] == 0
 
 
@@ -906,7 +929,7 @@ def test_noisefill_fills_exactly_the_marked_pixels():
     value and its weight.
 
     Failure mode: the neighbour markers are dropped with the flags, so
-    noisefill no longer removes neighbour light (noisefill-fills-markers).
+    noisefill retains neighbour light (noisefill-fills-footprints).
     """
     tile = _tile_with_neighbour()
     stamp, epochs, _ = _marker_stamp(tile)
@@ -930,7 +953,7 @@ def test_uberseg_leaves_the_marked_pixels_raw():
 
     Failure mode: the markers reach the defect set or the fill, so uberseg
     noise-fills the neighbour's light instead of leaving it to the seg-based
-    weight (uberseg-ignores-markers).
+    weight (uberseg-weights-footprints).
     """
     tile = _tile_with_neighbour()
     stamp, _, _ = _marker_stamp(tile)
@@ -1020,34 +1043,13 @@ def _seg_marked_tile():
     return tile, seg, kinds
 
 
-def test_split_tile_markers_keeps_only_other_footprints():
-    """With the seg stamp, the neighbour mask is the markers on a label other
-    than 0 and the object's; the object's own fragments and sky blobs are
-    dropped, and the off-tile split is unchanged. Without it, every interior
-    marker is a neighbour.
-
-    Failure mode: noisefill noise-fills the object's own CLEAN-merged light
-    and sky (neighbours-are-other-footprints).
-    """
-    tile, seg, kinds = _seg_marked_tile()
-    tile[:, :4] = _MARKER  # an off-tile band
-    neighbour, off_tile = split_tile_markers(tile, tile.shape, seg, _OBJ)
-    bare_neighbour, bare_off_tile = split_tile_markers(tile, tile.shape)
-    npt.assert_array_equal(off_tile, bare_off_tile)
-    assert off_tile[:, :4].all() and not off_tile[:, 4:].any()
-    npt.assert_array_equal(
-        neighbour, (kinds["neighbour"] | kinds["departed"]) & ~off_tile
-    )
-    npt.assert_array_equal(bare_neighbour, (tile == _MARKER) & ~off_tile)
-
-
 def _seg_marker_stamp(tile, seg, blend_handling="noisefill"):
     clean = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
     ones = np.ones((N_STAMP, N_STAMP))
     epochs = {name: (clean.copy(), ones) for name in _MARKER_EPOCH_NAMES}
     vignet, tile_cat, psf_obj, gal_obj = _fake_inputs(epochs)
-    tile_cat.vign = tile[np.newaxis]
     tile_cat.seg = seg[np.newaxis]
+    _put_categories(gal_obj, tile, seg)
     return prepare_postage_stamps(
         vignet, _OBJ, 0, tile_cat, bkg_sub=False,
         psf_obj=psf_obj, gal_obj=gal_obj, blend_handling=blend_handling,
@@ -1077,16 +1079,17 @@ def test_noisefill_keeps_light_under_non_neighbour_markers():
         assert np.all(weight[stamp.neighbours[i]] == 0)
 
 
-def test_uberseg_is_unchanged_by_seg_defined_neighbours(monkeypatch):
+def test_uberseg_is_unchanged_by_seg_defined_neighbours():
     """Uberseg reads no marker, so defining neighbours by the seg map leaves
     every epoch's observation bit-identical: the same epochs survive, with
     the same image, weight and noise image. Noisefill does change.
     """
     tile, seg, _ = _seg_marked_tile()
-    marker_split = split_tile_markers
-
-    def observations(blend_handling):
+    def observations(blend_handling, bare_markers=False):
         stamp = _seg_marker_stamp(tile, seg, blend_handling)
+        if bare_markers:
+            stamp.neighbours = [_expected_neighbours(tile, name)
+                                for name in stamp.epoch_names]
         out = []
         for i in range(len(stamp.gals)):
             obs = make_ngmix_observation(
@@ -1100,11 +1103,8 @@ def test_uberseg_is_unchanged_by_seg_defined_neighbours(monkeypatch):
         return stamp.epoch_names, out
 
     new = {b: observations(b) for b in ("uberseg", "noisefill")}
-    monkeypatch.setattr(
-        ngmix_module, "split_tile_markers",
-        lambda t, shape, seg=None, object_number=None: marker_split(t, shape),
-    )
-    old = {b: observations(b) for b in ("uberseg", "noisefill")}
+    old = {b: observations(b, bare_markers=True)
+           for b in ("uberseg", "noisefill")}
 
     assert new["uberseg"][0] == old["uberseg"][0]
     for got, want in zip(new["uberseg"][1], old["uberseg"][1]):
@@ -1144,34 +1144,27 @@ def test_object_three_px_from_the_tile_edge_is_dropped():
     assert len(stamp.gals) == 0
     assert stamp.epoch_cuts["considered"] == len(_MARKER_EPOCH_NAMES)
     assert (
-        stamp.epoch_cuts["masked_fraction"] + stamp.epoch_cuts["central_veto"]
+        stamp.epoch_cuts["masked_fraction"] + stamp.epoch_cuts["footprint_defect"]
         == len(_MARKER_EPOCH_NAMES)
     )
 
 
-def test_the_central_veto_sees_off_tile_pixels(monkeypatch):
-    """An off-tile band at EPOCH_CENTRAL_DEFECT_RADIUS from the object passes
-    the central veto; one 9 px away is noise-filled inside it and vetoed.
+def test_footprint_cut_sees_off_tile_pixels(monkeypatch):
+    """An off-tile band rejects exactly when it overlaps the footprint.
 
-    Every off-tile band within reach of the veto also exceeds the 10%
-    fraction cut (this one is 17 columns, 1/3 of the stamp), so the fraction
-    cut is lifted here to isolate the veto, which is what keeps an edge
-    object's epochs safe if the fraction cut is ever relaxed.
-
-    Failure mode: the central veto does not read the off-tile set.
+    Lift the fraction cut to isolate footprint rejection.
     """
     monkeypatch.setattr(ngmix_module, "EPOCH_MASKED_FRACTION_CUT", 1.0)
     sky = np.random.default_rng(5).normal(0.0, 1.0, (N_STAMP, N_STAMP))
     far, near = sky.copy(), sky.copy()
-    rn = int(EPOCH_CENTRAL_DEFECT_RADIUS)
-    far[:, :_CENTRE - rn + 1] = _MARKER
-    near[:, :_CENTRE - 8] = _MARKER
+    far[:, :_CENTRE - 6] = _MARKER
+    near[:, :_CENTRE - 5] = _MARKER
     assert (near == _MARKER).mean() > EPOCH_MASKED_FRACTION_CUT
     kept, _, _ = _marker_stamp(far)
     assert len(kept.gals) == len(_MARKER_EPOCH_NAMES)
     vetoed, _, _ = _marker_stamp(near)
     assert len(vetoed.gals) == 0
-    assert vetoed.epoch_cuts["central_veto"] == len(_MARKER_EPOCH_NAMES)
+    assert vetoed.epoch_cuts["footprint_defect"] == len(_MARKER_EPOCH_NAMES)
 
 
 def test_corner_off_tile_region_and_border_neighbour_are_classified():
@@ -1235,88 +1228,6 @@ def test_off_tile_pixels_are_zero_weighted_and_filled(blend_handling):
         npt.assert_array_equal(w_out == 0.0, removed)
 
 
-# --- Tile VIGNETs marked as SExtractor marks them ---------------------------
-#
-# SExtractor writes -1e30 into the tile VIGNET off the image and on the
-# segmentation footprints of other detections. The off-image pixels are the
-# off-tile defects and the footprint pixels are the neighbour mask, exactly.
-
-DR6_PATCH = Path(__file__).parent / "data" / "dr6_202.301_seg_patch.fits"
-
-
-def _marked_stamps(seg, x, y):
-    """Tile VIGNETs on a unit image, marked -1e30 off the image and on every
-    footprint but the one under the stamp's centre pixel, and each stamp's
-    off-image mask."""
-    col = np.rint(np.asarray(x)).astype(np.int64) - 1
-    row = np.rint(np.asarray(y)).astype(np.int64) - 1
-    seg_stamps = cut_stamps(seg.astype(np.int64), col, row, N_STAMP, -1)
-    off_image = [s == -1 for s in seg_stamps]
-    own = seg[row, col]
-    vignets = np.ones(seg_stamps.shape, np.float32)
-    for vign, s, o in zip(vignets, seg_stamps, own):
-        vign[(s == -1) | ((s != 0) & (s != o))] = _MARKER
-    return vignets, off_image
-
-
-def test_dr6_marked_stamps_split_into_off_image_and_neighbours():
-    """On the real 202.301 segmentation patch, every marked stamp splits into
-    its off-image pixels (off-tile) and its other -1e30 pixels (neighbours).
-
-    Failure modes: a float32 -1e30 is not recognised as a
-    marker; off-image pixels of an edge stamp land in the neighbour mask;
-    neighbour-footprint pixels become off-tile defects.
-    """
-    with fits.open(DR6_PATCH) as hdul:
-        seg = hdul["SEG"].data
-        objects = hdul["OBJECTS"].data
-    x, y = np.array(objects["X_IMAGE"]), np.array(objects["Y_IMAGE"])
-    vignets, off_image = _marked_stamps(seg, x, y)
-    assert vignets.dtype == np.float32
-    n_edge = 0
-    for vign, off in zip(vignets, off_image):
-        neighbour, off_tile = split_tile_markers(vign, vign.shape)
-        npt.assert_array_equal(off_tile, off)
-        npt.assert_array_equal(neighbour, (vign == _MARKER) & ~off)
-        n_edge += off.any()
-    assert n_edge >= 5
-    assert sum(
-        split_tile_markers(v, v.shape)[0].sum() for v in vignets
-    ) > 1000
-
-
-def test_a_neighbour_completing_rows_beside_the_tile_edge_stays_a_neighbour():
-    """An object 20 px from the tile's left edge, with a wide neighbour
-    footprint that runs from the tile edge across the stamp: in the rows of
-    that footprint every stamp pixel is -1e30, off the image or on the
-    neighbour. Only the off-image columns are off-tile; the footprint is the
-    neighbour mask, through prepare_postage_stamps.
-
-    Failure mode: every entirely -1e30 row counts as off-tile, so the
-    neighbour's rows become defects that the epoch cuts count and the defect
-    fill interpolates (off-tile-is-marked-border-rows-and-columns).
-    """
-    seg = np.zeros((80, 80), np.int32)
-    seg[20:24, 0:50] = 5
-    seg[27:32, 19:24] = 1
-    x, y = np.array([21.0, 30.0]), np.array([30.0, 22.0])
-    vignets, off_image = _marked_stamps(seg, x, y)
-    tile, off = vignets[0], off_image[0]
-    footprint = (tile == _MARKER) & ~off
-    assert footprint.sum() == 4 * (N_STAMP - 5)
-    assert ((tile == _MARKER).all(axis=1) & ~off.all(axis=1)).sum() == 4
-
-    stamp, epochs, _ = _marker_stamp(tile)
-    names = {id(v[0]): name for name, v in epochs.items()}
-    assert len(stamp.flags) == len(_MARKER_EPOCH_NAMES)
-    for flag, weight, neighbour in zip(
-        stamp.flags, stamp.weights, stamp.neighbours
-    ):
-        ccd = int(names[id(flag)].split("-")[1])
-        npt.assert_array_equal(weight == 0, Ngmix.MegaCamFlip(off, ccd))
-        npt.assert_array_equal(neighbour, Ngmix.MegaCamFlip(footprint, ccd))
-
-
 # --- Interpolation beside a removed neighbour -------------------------------
 
 def _defect_beside_neighbour():
@@ -1368,18 +1279,11 @@ def test_noisefill_interpolation_does_not_read_removed_neighbour_light():
     assert out[pix] > 1000.0
 
 
-def test_a_column_beside_a_noisefill_neighbour_is_vetoed_as_noise_filled():
-    """A column 8 px from the centre is interpolated, and kept, unless a
-    marked neighbour lies against it. Under noisefill the neighbour's light
-    is removed, so the column's rows that end on the neighbour cannot be
-    interpolated; the fill noise-fills them, and the veto drops the epoch at
-    the noise-fill radius. Under uberseg the neighbour's light stays and
-    supports the interpolant, so the epoch is kept.
+def test_column_outside_footprint_is_kept_beside_noisefill_neighbour():
+    """A column outside the footprint survives both neighbour handlings.
 
-    Failure mode: the veto decides which pixels are interpolated from the
-    defect mask alone, so it keeps the epoch at the 7-px radius while the
-    fill noise-fills pixels 8 px from the object, inside the radius that
-    noise fill needs.
+    Rows ending on a noisefill neighbour take noise; under uberseg they
+    interpolate. Neither fill changes the footprint overlap.
     """
     column = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
     column[:, _CENTRE + 8] = 1
@@ -1390,14 +1294,14 @@ def test_a_column_beside_a_noisefill_neighbour_is_vetoed_as_noise_filled():
     tile[_CENTRE - 3:_CENTRE + 4, _CENTRE + 9:_CENTRE + 14] = _MARKER
     for tile_vign, blend_handling, kept in (
         (sky, "noisefill", 1),
-        (tile, "noisefill", 0),
+        (tile, "noisefill", 1),
         (tile, "uberseg", 1),
     ):
         stamp, _, _ = _marker_stamp(
             tile_vign, epochs, blend_handling=blend_handling,
         )
         assert len(stamp.gals) == kept
-        assert stamp.epoch_cuts["central_veto"] == 1 - kept
+        assert stamp.epoch_cuts["footprint_defect"] == 1 - kept
 
     # The fill agrees: under noisefill only the rows clear of the neighbour
     # are interpolated (their quarter turns lose weight too); the rows

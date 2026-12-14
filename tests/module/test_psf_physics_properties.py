@@ -49,7 +49,7 @@ def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7,
         psf_fwhm=psf_fwhm,
         psf_shear=psf_shear,
     )
-    stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+    stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals,
         psfs,

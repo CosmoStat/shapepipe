@@ -92,8 +92,8 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     sexcat_path : str
         Path to SExtractor catalogue
     remove_vignet : bool
-        If ``True`` will not keep the ``VIGNET`` and ``SEG_VIGNET`` stamp
-        fields
+        If ``True``, omit ``VIGNET``, ``SEG_VIGNET`` and the registration
+        bookkeeping field ``SEG_LABEL``.
 
     Returns
     -------
@@ -110,7 +110,7 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     columns = {
         name: data[name]
         for name in data.dtype.names
-        if not (remove_vignet and name in ("VIGNET", "SEG_VIGNET"))
+        if not (remove_vignet and name in ("VIGNET", "SEG_VIGNET", "SEG_LABEL"))
     }
 
     tile_name = os.path.basename(sexcat_path)
@@ -322,7 +322,8 @@ class SaveCatalogue:
         footprint — the adaptive defect diagnostics
         ``NGMIX_IMAFLAGS_ISO`` and ``NGMIX_N_EPOCH_INTERP_ISO`` (defined by
         ``Postage_stamp.record_footprint_defects``; unknown footprints -1,
-        never-fit rows 0), and the stamp diagnostics ``NGMIX_N_EPOCH_INTERP``,
+        never-fit rows 0; complete kept footprints have zero hits under D0),
+        and the stamp diagnostics ``NGMIX_N_EPOCH_INTERP``,
         ``NGMIX_MIN_DIST_INTERP``, ``NGMIX_MIN_DIST_NOISEFILL``, described
         by ``Postage_stamp.record_defects``; -1 is their absent distance,
         and a never-fit row carries 0 counts and -1 distances).

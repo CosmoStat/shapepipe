@@ -248,10 +248,11 @@ decisions:
     rationale: >-
       Every stamp width is 51 px (about 9.5 arcsec): the tile VIGNET (cut by the tile SExtractor
       run), the multi-epoch vignetmaker stamps ngmix fits, the exposure SExtractor VIGNET
-      PSFEx trains on, and the PSFEx model stamp. Only the first two are coupled: ngmix lays
-      the tile VIGNET's -1e30 neighbour markers over each epoch stamp pixel for pixel, so
-      they must be the same size. The stamp truncates the wings of large galaxies. No rationale
-      for 51 px is recorded. The 0.7-sampled PSFEx model of the named Run-2 config is 73 model
+      PSFEx trains on, and the PSFEx model stamp. Exposure-grid categories are sampled from
+      the full tile segmentation, independently of the tile VIGNET width; categorical
+      registration does not couple tile and exposure stamp widths. The stamp truncates the
+      wings of large galaxies. No rationale for 51 px is recorded. The 0.7-sampled PSFEx model
+      of the named Run-2 config is 73 model
       pixels wide, spanning the same 51 native pixels (star_selection_psf.psf_sampling).
       Values: default_noimaflags.param#VIGNET = 51; default.param#VIGNET = 51;
       VIGNETMAKER_RUNNER.STAMP_SIZE = 51; default.psfex#PSF_SIZE = 51;
@@ -356,6 +357,7 @@ universes:
       preparation.epoch_provenance_from_tile_history: history_parse
       preparation.object_position_columns: xwin_windowed
       preparation.stamp_positioning_and_padding: round_and_zero_pad
+      preparation.categorical_registration: flip_only_overlay
       star_selection_psf.star_selection_box: locus_scaled_box
       star_selection_psf.psf_train_validation_split: split_80_20_seeded
       star_selection_psf.psfex_candidate_vetting: builtin_defaults
@@ -375,13 +377,12 @@ universes:
       shape_measurement.psf_epoch_averaging: galaxy_weight_sum
       shape_measurement.galaxy_pixel_weights: rms_vignet_weights
       shape_measurement.psf_likelihood_noise: psf_noise_1em5
-      shape_measurement.megacam_ccd_flip: megapipe_flip
       shape_measurement.defect_fill: interpolate
       shape_measurement.defect_flagging: stamp_wide_only
       shape_measurement.blend_handling: uberseg
       shape_measurement.defect_weighting: fourfold_zero
       shape_measurement.epoch_masked_fraction_cut: ten_percent
-      shape_measurement.central_defect_veto: fixed_radii
+      shape_measurement.footprint_defect_veto: fixed_radii
       catalogue_assembly.star_galaxy_classification: deferred_downstream
       catalogue_assembly.tile_overlap_handling: no_dedup_in_pipeline
       catalogue_assembly.failure_sentinels: sentinel_values
@@ -390,5 +391,7 @@ universes:
     description: The committed configuration on develop.
     derived_from: baseline_run1
     decisions:
+      preparation.categorical_registration: native_grid_nearest
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
+      shape_measurement.footprint_defect_veto: d0
       star_selection_psf.psfex_candidate_vetting: pinned_explicit

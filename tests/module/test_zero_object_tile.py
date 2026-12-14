@@ -98,11 +98,13 @@ def test_zero_object_tile_modules_and_publication(
     viout = output("run_sp_tile_PiViVi", "vignetmaker_runner")
     vi = VignetMaker(str(cat), "SPHE", ["XWIN_WORLD", "YWIN_WORLD"],
                      str(viout), number, log)
-    vi.process_me([[str(tmp_path)]], ["image", "weight", "flag"], headers, 1)
+    vi.process_me([[str(tmp_path)]], ["image", "weight", "flag"], headers, 1,
+                  str(seg))
     bgout = viout
     vi = VignetMaker(str(cat), "SPHE", ["XWIN_WORLD", "YWIN_WORLD"],
                      str(bgout), number, log)
-    vi.process_me([[str(tmp_path)]], ["exp_background", "exp_background_rms"], headers, 1)
+    vi.process_me([[str(tmp_path)]], ["exp_background", "exp_background_rms"],
+                  headers, 1, str(seg))
     stores = [viout / f"{name}_vignet{number}.sqlite"
               for name in ["image", "weight", "flag"]]
     psfpath = psfout / f"galaxy_psf{number}.sqlite"
@@ -158,7 +160,7 @@ def test_zero_object_tile_modules_and_publication(
     made = manifest("tile_make_cat")
     assert made["catalogue_match"] == counts
     assert made["epoch_cuts"]["totals"] == dict(
-        considered=0, masked_fraction=0, central_veto=0, failed=0, objects_emptied=0)
+        considered=0, masked_fraction=0, footprint_defect=0, failed=0, objects_emptied=0)
     # Same persistent products as the publication rule (whose commands are
     # exercised separately by test_match_record_publication).
     published = products_dir / "tiles" / tile[:2] / tile
