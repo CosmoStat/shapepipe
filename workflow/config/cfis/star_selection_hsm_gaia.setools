@@ -1,3 +1,8 @@
+## Opt-in PSF star selection (workflow psf_star_selection = star_selection_hsm_gaia):
+## star_selection.setools with the star-selection size cut replaced by
+## adaptive-moment size and a Gaia DR3 binary veto. Its decision sites and
+## contracts are tagged in star_selection.setools.
+##
 ## SETools configuration file for star/galaxy separation based on size/mag properties
 ##
 ## PSF-star candidates are rejected on instrument flags (IMAFLAGS_ISO, corrupted
@@ -14,10 +19,8 @@
 ## means dropping the MASK_EXT lines and veto terms below. SETools has no
 ## bitwise operators; select mask bits in MASK_PATHS.
 
-# @sc [decision:masking.psf_star_mask_veto]
 [MASK:flag]
 
-# @sc [decision:detection.saturation_level]
 FLAGS == 0
 
 IMAFLAGS_ISO == 0
@@ -25,7 +28,6 @@ MASK_EXT == 0
 NO_SAVE
 
 
-# @sc [decision:masking.psf_star_mask_veto,decision:star_selection_psf.star_selection_box]
 [MASK:star_selection]
 # Star selection: adaptive-moment size within 12% of the CCD's bright-star
 # locus (hsm_t_rel in str_handler.py) and outside 1 arcsec of any Gaia DR3
@@ -38,9 +40,7 @@ MAG_AUTO > 18.
 MAG_AUTO < 22.5
 hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12
 gaia_binary(XWIN_WORLD,YWIN_WORLD) == 0
-# @sc [decision:detection.saturation_level]
 FLAGS == 0
-# @sc [decision:masking.pixel_mask_source]
 IMAFLAGS_ISO == 0
 MASK_EXT == 0
 
@@ -55,7 +55,6 @@ NO_SAVE
 # Split the 'star_selection' sample into
 # two random sub-samples with ratio 80/20
 [RAND_SPLIT:star_split]
-# @sc [decision:star_selection_psf.psf_train_validation_split]
 RATIO = 20
 
 MASK = star_selection
@@ -94,7 +93,6 @@ TYPE = scatter
 FORMAT = png
 X = X_IMAGE{star_selection}
 Y = Y_IMAGE{star_selection}
-# @sc [decision:star_selection_psf.star_selection_box,label:diagnostic] stellar-diagnostic-matches-cut
 # FWHM_FIELD plot labels and summary statistics must describe the size cut actually applied.
 SCATTER = FWHM_WORLD{star_selection}*3600
 

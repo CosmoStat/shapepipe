@@ -3,13 +3,19 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from shapepipe.modules.setools_package.setools import SETools
 
-CONFIG = (
-    Path(__file__).resolve().parents[2]
-    / "workflow/config/cfis/star_selection.setools"
-)
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "workflow/config/cfis"
+CONFIG = CONFIG_DIR / "star_selection.setools"
+HSM_GAIA = CONFIG_DIR / "star_selection_hsm_gaia.setools"
+
+
+@pytest.fixture(params=[CONFIG, HSM_GAIA], ids=lambda p: p.stem)
+def selection(request):
+    """Each committed PSF star selection keeps the stars on the locus."""
+    return request.param
 
 
 class _NullLogger:
@@ -64,7 +70,7 @@ def _catalogue(fwhm_arcsec, rng):
     return catalogue, size
 
 
-def _run(catalogue, tmp_path, monkeypatch, gaia_ra=(), gaia_dec=()):
+def _run(catalogue, tmp_path, monkeypatch, gaia_ra=(), gaia_dec=(), config=CONFIG):
     cat_file = tmp_path / "gaia_binaries.npz"
     np.savez(
         cat_file,
@@ -72,7 +78,7 @@ def _run(catalogue, tmp_path, monkeypatch, gaia_ra=(), gaia_dec=()):
         dec=np.asarray(gaia_dec, dtype=np.float64),
     )
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(cat_file))
-    tools = SETools(catalogue, str(tmp_path), "-test", str(CONFIG), cat_file=False)
+    tools = SETools(catalogue, str(tmp_path), "-test", str(config), cat_file=False)
     try:
         tools.process(_NullLogger())
     finally:
@@ -80,7 +86,7 @@ def _run(catalogue, tmp_path, monkeypatch, gaia_ra=(), gaia_dec=()):
     return tools.mask["star_selection"]
 
 
-def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path, monkeypatch):
+def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path, monkeypatch, selection):
     """0.75" stars are selected; more numerous 2" galaxies are not.
 
     The locus is the lowest distinct size peak, so the galaxies' taller peak
@@ -92,7 +98,7 @@ def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path, monk
         np.random.default_rng(1),
     )
 
-    selected = _run(catalogue, tmp_path, monkeypatch)
+    selected = _run(catalogue, tmp_path, monkeypatch, config=selection)
 
     np.testing.assert_array_equal(selected, np.arange(catalogue.size) < n_star)
     stats = dict(
@@ -120,29 +126,29 @@ def _crowded_ccd(ext_fwhm, mask_ext):
     return catalogue, np.arange(catalogue.size) < n_star
 
 
-def test_distinct_extended_sources_do_not_take_the_locus(tmp_path, monkeypatch):
+def test_distinct_extended_sources_do_not_take_the_locus(tmp_path, monkeypatch, selection):
     """Extended sources forming their own larger peak stay out, unmasked."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=1.05, mask_ext=0)
-    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch), is_star)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
 
 
-def test_extended_sources_on_the_locus_pass_without_the_manual_mask(tmp_path, monkeypatch):
+def test_extended_sources_on_the_locus_pass_without_the_manual_mask(tmp_path, monkeypatch, selection):
     """Extended sources barely larger than the stars sit inside the band."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=0)
-    assert _run(catalogue, tmp_path, monkeypatch).all()
+    assert _run(catalogue, tmp_path, monkeypatch, config=selection).all()
 
 
-def test_manual_mask_removes_extended_sources_from_the_sample(tmp_path, monkeypatch):
+def test_manual_mask_removes_extended_sources_from_the_sample(tmp_path, monkeypatch, selection):
     """MASK_EXT != 0 keeps them out of the PSF star sample."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=1)
-    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch), is_star)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
 
 
-def test_masked_sources_do_not_place_the_locus(tmp_path, monkeypatch):
+def test_masked_sources_do_not_place_the_locus(tmp_path, monkeypatch, selection):
     """Masked sources smaller than the stars would be the lowest distinct peak;
     the veto leaves the locus on the stars."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.62, mask_ext=1)
-    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch), is_star)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
 
 
 def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
@@ -154,6 +160,7 @@ def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
         monkeypatch,
         gaia_ra=[catalogue["XWIN_WORLD"][0]],
         gaia_dec=[catalogue["YWIN_WORLD"][0]],
+        config=HSM_GAIA,
     )
     expected = np.ones(20, dtype=bool)
     expected[0] = False

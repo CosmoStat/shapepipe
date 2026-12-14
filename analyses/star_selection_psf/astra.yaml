@@ -31,24 +31,43 @@ outputs:
       command: shapepipe_run -c ../../workflow/config/cfis/config_exp_psfex.ini --out {output}
 decisions:
   star_selection_box:
-    label: Adaptive-moment size window (HSM T within 12% of bright-star locus) with Gaia DR3 binary veto
+    label: Noise-aware stellar locus in windowed size, placed on the lowest distinct size peak
     rationale: >-
-      Stars are unflagged, unmasked objects (FLAGS == 0, IMAFLAGS_ISO == 0, MASK_EXT == 0) at
-      18 < MAG_AUTO < 22.5 whose adaptive-moment size T_HSM = 2 * sigma_HSM^2 measured directly on
-      each vignet lies within 12% of the CCD's bright-star locus (hsm_t_rel < 0.12, placed on
-      18 < MAG_AUTO < 20.5 unflagged/unmasked objects via stellar_locus, the lowest distinct peak of
-      a 0.1 px KDE) and that do not lie within 1 arcsec of a Gaia DR3 binary (gaia_binary == 0,
-      backed by $SP_GAIA_BINARY_CAT built with workflow/scripts/build_gaia_binaries.py: RUWE > 1.4,
-      ipd_frac_multi_peak > 2, non_single_star > 0, or another Gaia source within 2 arcsec).
-      Replacing the windowed-size locus cut with hsm_t_rel < 0.12 removes faint extended contaminants
-      (all-clean 18-22.5 Var(de) -14.7 +- 2.0%, mean dT/T +0.49% -> +0.13% at -2.6% stars/CCD across
-      26 exposures), and the Gaia binary veto removes the ~1% of PSF stars that carry ~15x larger
-      scatter (bright 18-20 Var(de) -4.1 +- 2.0% at -1.0% stars/CCD; 40 +- 8% lower same-chip error
-      on chips containing a binary). PSFEx's own selection is off; see psfex_candidate_vetting.
-      Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO = "== 0";
-      MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
-      MASK:star_selection.hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 0.12";
-      MASK:star_selection.gaia_binary(XWIN_WORLD,YWIN_WORLD) = "== 0";
+      Stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 at 18 < MAG_AUTO < 22.5 whose windowed
+      size T = X2WIN_IMAGE + Y2WIN_IMAGE lies within 4 sigma of the stellar locus (locus_nsigma, from
+      Calum Murray). The locus is a line in T against magnitude, with relative slope -0.012 per magnitude
+      about magnitude 19; sigma is the locus's intrinsic relative width (0.022) and the object's
+      measurement noise (2.8 / SNR_WIN) in quadrature, so the cut is tight on bright stars and widens
+      as the measurement does. The constants are medians of per-exposure fits to the windowed sizes of
+      Gaia-confirmed single stars over 140 r-band exposures at 0.5-1.1 arcsec seeing (5-95% ranges
+      0.014-0.028, 2.1-3.5, -0.016 to -0.008). Refitting PSFEx on these 140 exposures, against the FWHM
+      box it replaces (FWHM within 3 locus widths of the FWHM peak, magnitude 18-22), the locus selects
+      about 94 stars per CCD against 69 and lowers rho_1 at 1-5 arcmin on held-out Gaia stars by
+      6 +- 3%; 4 sigma is better than 3 sigma by 0.21 +- 0.06e-6 in rho_1, and 5 sigma no better than 4.
+      Removing Gaia non-single stars as well brings the gain to 18 +- 3%; that removal needs a Gaia
+      catalogue in the pipeline and is not part of this selection. size_locus places the locus on each
+      CCD from the objects at 18-20.5: their T divided by the trend, as the FWHM of the Gaussian with
+      that second moment, through stellar_locus, the lowest peak of a 0.1 px Gaussian kernel density
+      estimate that reaches 0.2 of the highest and is separated from it by a dip below 0.8 of its own
+      height (else the highest peak). The locus is the lowest distinct peak, not the highest, because
+      stars are the smallest sources: in sub-0.45 arcsec seeing on high-latitude CCDs, and in
+      galaxy-cluster fields and on the wide-locus corner CCDs 8 and 35, compact galaxies form the taller
+      peak. The dip condition keeps noise bumps on the low side of a broad, sparse locus from taking it
+      (30 stars of 0.25 px spread: mean centre -0.07 px off without it, 0.00 with it). Scored against
+      Gaia stars (centre more than 10% from their median size), with the delivered masks: on the 280
+      CCDs of exposures 3141442-48 (0.42-0.45 arcsec), the FWHM box on the highest peak is off on 85,
+      on the lowest distinct peak 13, and the size locus 1 on either peak; on 9 galaxy-trained
+      ordinary-seeing CCDs from the survey census the FWHM box on the highest peak is off on 9, the size
+      locus on the highest peak 2 and on the lowest distinct peak 0; on the other 2,360 CCDs of the 66
+      PSFEx-testbed exposures no selector is off on more than one. Through the full exposure chain on the 66 testbed exposures with the weightmask cosmic-ray mask, the size locus validates 2640 of 2640 CCDs (FWHM box on the lowest distinct peak 2639; run 1 with its masks 2405), with a median of 79 PSF stars per CCD (62; run 1 55); reserve stars at MAG_AUTO < 21 have the same median RMS(e_star - e_PSF) per CCD (0.0062 against 0.0061), and 8 CCDs above 0.02 against 10; over reserve stars with SNR > 120 the per-CCD median is 0.0059 for both, so the larger RMS over all reserve stars (0.0139 against 0.0089) comes from the fainter stars the locus admits. The windowed size of Gaia stars follows the -1.2%/mag trend to magnitude 21 and falls up to 2.4% below it at 21.5-22.5, well inside the noise-widened band there; FWHM_IMAGE^2 instead rises 13% by 22.4, so the locus does not inherit FWHM_IMAGE's faint-star widening. The faint limit puts 53% of the selected stars below SNR_WIN 120 (FWHM box 36%) and 24% below 60 (3%). It selects 96.5% of the clean Gaia stars at 18-20 (FWHM box 96.8%), but 85% (94%) on corner CCD 35, where the locus is 7% wide against the fixed 2.2% intrinsic width. The centre is not seeded
+      with Gaia stars: with the weightmask cosmic-ray mask, seeds include saturated stars whose masked
+      cores give windowed sizes ten times the locus, and the seeded centre is off on 36 of the 280
+      CCDs and 20 of the other 2,360. PSFEx's own selection is off; see psfex_candidate_vetting for what
+      PSFEx may still apply. Only unflagged, unmasked objects place the locus (the veto, the fourth argument of locus_nsigma):
+      the selection cannot keep the others, and flagged cosmic rays, smaller than the stars, could
+      otherwise form the lowest distinct peak. Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
+      = "== 0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
+      MASK:star_selection.locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 4";
       PLOT:fwhm_field.SCATTER = "FWHM_WORLD{star_selection}*3600";
       LOCUS_BANDWIDTH = 0.1; LOCUS_WIDTH_FLOOR = 0.02; LOCUS_MIN_SIZE = 20; LOCUS_PEAK_FRACTION = 0.2;
       LOCUS_DIP_FRACTION = 0.8; LOCUS_T_WIDTH = 0.022; LOCUS_T_NOISE = 2.8; LOCUS_T_SLOPE = -0.012;
@@ -57,6 +76,22 @@ decisions:
     options:
       noise_aware_size_locus:
         label: Windowed size within 4 sigma of a noise-aware locus on the lowest distinct peak, mag 18-22.5
+      hsm_size_gaia_binary_veto:
+        label: Adaptive-moment size within 12% of the bright-star locus, Gaia DR3 binaries vetoed
+        description: >-
+          Opt-in (workflow psf_star_selection = star_selection_hsm_gaia, which reads
+          star_selection_hsm_gaia.setools). Stars are unflagged, unmasked objects at
+          18 < MAG_AUTO < 22.5 whose adaptive-moment size T_HSM = 2 sigma_HSM^2, measured on each
+          vignet, lies within 12% of the CCD's bright-star locus (hsm_t_rel < 0.12, the locus placed
+          by stellar_locus on unflagged, unmasked objects at 18-20.5) and that lie more than 1 arcsec
+          from any Gaia DR3 binary in $SP_GAIA_BINARY_CAT (gaia_binary == 0; the catalogue, built
+          with workflow/scripts/build_gaia_binaries.py, holds RUWE > 1.4, ipd_frac_multi_peak > 2,
+          non_single_star > 0, or another Gaia source within 2 arcsec). Against the windowed-size
+          locus the size window removes faint extended contaminants (all-clean 18-22.5 Var(de)
+          -14.7 +- 2.0%, mean dT/T +0.49% -> +0.13%, at -2.6% stars per CCD across 26 exposures),
+          and the binary veto removes the ~1% of PSF stars that carry ~15x larger scatter (bright
+          18-20 Var(de) -4.1 +- 2.0% at -1.0% stars per CCD; 40 +- 8% lower same-chip error on
+          chips containing a binary).
       locus_scaled_box:
         label: FWHM box +-3 locus widths about the FWHM peak, mag 18-22
         description: >-
