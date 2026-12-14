@@ -213,7 +213,17 @@ shards:
 ```
 
 `shards.keep_work: true` publishes `work_keep.tar` for any shard, so its
-`tile_ngmix` can be rerun later with another backend.
+`tile_ngmix` can be rerun later with another backend. Kept work is ~12 GB per
+tile (mostly the vignet stores); `shards.keep_dir:` writes each shard's tar to
+another filesystem, linked from `work_keep.tar`.
+
+Wide prep shards repeat less exposure work: a tile list cut into contiguous
+shards processes each exposure once per shard it touches, so a 216-tile patch
+with 246 unique exposures costs 4.75x that at 2 tiles per shard, 3.15x at 6
+and 1.24x at 72. On Fir a patch runs as three ~71-tile shards, each prepped on
+a whole 192-core node in under an hour (1.5 core-hours per tile, 2.4 with the
+tar of its kept work), then each finished on one H100 with 12 feeders in about
+2.4 h (30 tiles per GPU-hour).
 
 On a Fir H100 with 12 feeder cores, jax fits 32 tiles per GPU-hour (89% of the
 device's own rate). `scripts/sh/ngmix_gpu_check.sh` checks a new cluster's GPU
