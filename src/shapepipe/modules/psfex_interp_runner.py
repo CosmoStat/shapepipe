@@ -38,6 +38,13 @@ def psfex_interp_runner(
     stamp_phase = config.getexpandedboolean(
         module_config_sec, "STAMP_PHASE", fallback=True
     )
+    # Colour at which a colour-dependent PSF model is evaluated for objects
+    # without their own (galaxies); needed only for such a model
+    default_colour = (
+        config.getfloat(module_config_sec, "DEFAULT_COLOUR")
+        if config.has_option(module_config_sec, "DEFAULT_COLOUR")
+        else None
+    )
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":
@@ -57,6 +64,7 @@ def psfex_interp_runner(
             star_thresh,
             chi2_thresh,
             stamp_phase,
+            default_colour,
         )
 
         # Process inputs
@@ -109,6 +117,7 @@ def psfex_interp_runner(
             star_thresh,
             chi2_thresh,
             stamp_phase,
+            default_colour,
         )
 
         # Process inputs multi-epoch
@@ -119,6 +128,17 @@ def psfex_interp_runner(
 
         # Set input paths
         psfcat_path, galcat_path, psfex_cat_path = input_file_list
+
+        # Reserve-star gate thresholds; without them the reserve stars are
+        # measured but the model is not judged
+        reserve_gate = (
+            {
+                "max_dg": config.getfloat(module_config_sec, "RESERVE_MAX_DG"),
+                "max_dT": config.getfloat(module_config_sec, "RESERVE_MAX_DT"),
+            }
+            if config.has_option(module_config_sec, "RESERVE_MAX_DG")
+            else None
+        )
 
         # Create instance of PSFExInterpolator
         psfex_interp_inst = psfex_interp.PSFExInterpolator(
@@ -132,6 +152,8 @@ def psfex_interp_runner(
             star_thresh,
             chi2_thresh,
             stamp_phase,
+            default_colour,
+            reserve_gate,
         )
 
         # Process inputs validation
