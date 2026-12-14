@@ -10,6 +10,7 @@ import functools
 import os
 import re
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
 import ngmix
@@ -122,8 +123,8 @@ METACAL_PSF = "fitgauss"
 # Engine computing metacal and the Gaussian fits, selectable with
 # NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
 # "numba" runs the compiled engine in numba_metacal (fitgauss only), one
-# object at a time.
-NGMIX_BACKENDS = ("stock", "numba")
+# object at a time; "jax" runs batches of objects on a GPU (jax_backend).
+NGMIX_BACKENDS = ("stock", "numba", "jax")
 # @sc [decision:shape_measurement.metacal_engine]
 NGMIX_BACKEND = "stock"
 
@@ -1569,7 +1570,7 @@ class Ngmix(object):
         n_emptied = 0
         saved_batch_cumul = 0
 
-        def finish(jobs):
+        def fit_and_record(jobs):
             """Fit queued objects with the backend and record their results."""
             nonlocal n_ngmix_fail, n_fitted, n_flagged, count_batch
             nonlocal saved_batch_cumul, final_res
@@ -1644,6 +1645,20 @@ class Ngmix(object):
                 for rows in backend.single_epoch(fitted):
                     single_epoch_rows.extend(rows)
 
+        # A batched backend fits one batch in a worker thread while this loop
+        # prepares the next (the fit mostly waits on the device); batches are
+        # recorded in order, so the output is as if fitted inline.
+        inflight = None
+
+        def finish(jobs):
+            nonlocal inflight
+            if backend.batch_size == 1:
+                fit_and_record(jobs)
+                return
+            if inflight is not None:
+                inflight.result()
+            inflight = worker.submit(fit_and_record, jobs)
+
         backend = make_backend(
             self._backend,
             centroid_source=self._centroid_source,
@@ -1655,6 +1670,7 @@ class Ngmix(object):
             defect_fill=self._defect_fill,
             weight_source=self._weight_source,
         )
+        worker = ThreadPoolExecutor(1)
         pending = []
         rows = chunk_rows(
             len(tile_cat.obj_id), self._id_obj_min, self._id_obj_max
@@ -1732,6 +1748,9 @@ class Ngmix(object):
                     + f" {n_fitted} fitted"
                 )
         finish(pending)
+        if inflight is not None:
+            inflight.result()
+        worker.shutdown()
 
         self._w_log.info(
             f"ngmix loop finished: {count} iterated"
@@ -3258,6 +3277,71 @@ class StockBackend:
         ]
 
 
+class JaxBackend(StockBackend):
+    """Batched metacal and fits in JAX (GPU), see ``jax_backend``.
+
+    Observations are built on the CPU exactly as for the stock backend;
+    metacal and the fits of a whole batch of objects run on the device: in
+    this process, or, with ``SP_NGMIX_SERVER`` naming its socket, in the
+    node's :mod:`.gpu_server`, which batches every ngmix process's objects.
+    """
+
+    batch_size = 1024
+
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self._obs_kwargs = {
+            k: v for k, v in kwargs.items() if k != "metacal_psf"
+        }
+        engine = {
+            "metacal_noise": kwargs.get("metacal_noise", METACAL_NOISE),
+            "metacal_psf": kwargs.get("metacal_psf", METACAL_PSF),
+        }
+        if os.environ.get("SP_NGMIX_SERVER"):
+            from shapepipe.modules.ngmix_package.batches import fit_remote
+            from shapepipe.modules.ngmix_package.gpu_server import ServerClient
+
+            client = ServerClient(os.environ["SP_NGMIX_SERVER"], **engine)
+            self._run = lambda objs, cs: fit_remote(client, objs, cs)
+        else:
+            from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
+
+            self._run = JaxEngine(**engine).run
+
+    def fit(self, jobs):
+        from shapepipe.modules.ngmix_package.batches import obs_arrays
+
+        out = [None] * len(jobs)
+        idx, objs, cen_sigmas = [], [], []
+        for k, job in enumerate(jobs):
+            try:
+                obs = build_observations(
+                    job.stamp, job.rng, object_number=job.obj_id,
+                    **self._obs_kwargs,
+                )
+            except Exception as err:
+                out[k] = err
+                continue
+            idx.append(k)
+            objs.append(obs_arrays(obs))
+            cen_sigmas.append(job.prior.cen_prior.sigma1)
+        for k, r in zip(idx, self._run(objs, cen_sigmas)):
+            out[k] = MetacalResult(r["resdict"], r["reconv"], r["orig"])
+        return out
+
+    def single_epoch(self, jobs):
+        per_job = [
+            single_epoch_jobs(job.stamp, job.obj_id)
+            for job in jobs
+        ]
+        flat = [one for parts in per_job for _, one in parts]
+        results = iter(self.fit(flat))
+        return [
+            [single_epoch_row(row, next(results)) for row, _ in parts]
+            for parts in per_job
+        ]
+
+
 def single_epoch_fits(stamp, obj_id, **kwargs):
     """Single-epoch refit rows of one object with the stock backend."""
     job = ObjectJob(obj_id, -1, stamp, None, None)
@@ -3268,6 +3352,8 @@ def make_backend(name, **kwargs):
     """The ngmix backend called ``name`` (one of ``NGMIX_BACKENDS``)."""
     if name in ("stock", "numba"):
         return StockBackend(backend=name, **kwargs)
+    if name == "jax":
+        return JaxBackend(**kwargs)
     raise ValueError(
         f"Unknown NGMIX_BACKEND {name!r}; expected one of {NGMIX_BACKENDS}"
     )
