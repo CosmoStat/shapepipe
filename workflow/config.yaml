@@ -274,6 +274,11 @@ psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 
+# ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
+# table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
+# object>.fits). They leave the catalogue unchanged.
+single_epoch: true
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
