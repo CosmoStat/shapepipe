@@ -331,6 +331,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_WEIGHTMASK_PRESERVE_SURVEY",
         "SP_WEIGHTMASK_FLAT_DIR",
         "SP_NGMIX_WEIGHT_SOURCE",
+        "SP_HSC_Z_DIR",
     ):
         os.environ.pop(_prefix + _name, None)
 
@@ -400,6 +401,8 @@ NGMIX_BACKEND = config.get("ngmix_backend") or ""
 # Objects sharing a position-seed box get their own random streams unless
 # `ngmix_seed_box_rank: false`; exported only when off.
 SEED_BOX_RANK = "" if config.get("ngmix_seed_box_rank", True) else "False"
+# Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
+HSC_Z_DIR = config.get("hsc_z_dir") or ""
 _NGMIX_PY = (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
              / "ngmix_package" / "ngmix.py")
 _ngmix_tree = ast.parse(_NGMIX_PY.read_text())
@@ -435,6 +438,11 @@ for _key, _value, _allowed in (
     if _value and _value not in _allowed:
         raise WorkflowError(
             f"Invalid {_key}={_value!r}; expected one of {list(_allowed)}.")
+if HSC_Z_DIR and (NGMIX_BACKEND not in ("", "stock")
+                  or METACAL_NOISE not in ("fusion", "fusion_full")):
+    raise WorkflowError(
+        "hsc_z_dir needs ngmix_backend: stock and metacal_noise: fusion or"
+        " fusion_full; only stock ngmix with esheldon/metacal fits two bands.")
 
 # --- parse-time index build + load (D1) ------------------------------------
 # The compute head process builds the index unconditionally: zero Fe outputs
@@ -633,13 +641,17 @@ PERSIST_HASH = script_hash("persist_exp.py")
 EXP_MAPS_HASH = script_hash("exp_maps.py")
 MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
 MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
+# The HSC z columns a joint r + z run (hsc_z_dir) appends to final_cat.param.
+FINAL_CAT_HSC_Z_PARAM = CONFIG_DIR / "final_cat_hsc_z.param"
 # Three files, one trigger: the rule's script, the column extraction it calls,
-# and the parameter file that says which columns (path_hash argues why).
+# and the parameter file that says which columns (path_hash argues why), plus
+# the HSC z columns' file in a joint r + z run.
 MERGE_FINAL_HASH = ":".join((
     script_hash("merge_final_cat.py"),
     path_hash(Path(workflow.basedir).parent / "scripts" / "python"
               / "create_final_cat.py"),
-    path_hash(CONFIG_DIR / "final_cat.param")))
+    path_hash(CONFIG_DIR / "final_cat.param"),
+    *([path_hash(FINAL_CAT_HSC_Z_PARAM)] if HSC_Z_DIR else [])))
 # Chunk ranges must remain one partition across attempts: mixing boundaries
 # can omit objects or measure them twice without a merge error. tile_vignets
 # writes the partition once; tile_ngmix only reads its row. Both carry this

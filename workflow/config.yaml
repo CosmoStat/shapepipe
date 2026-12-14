@@ -424,6 +424,13 @@ ngmix_seed_box_rank: true
 # object>.fits). They leave the catalogue unchanged.
 single_epoch: true
 
+# Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
+# HSC z coadds, WISHES.<tile>.z.fits. Set, ngmix fits each object the tile's z
+# coadd covers on its r epochs and its z stamp, and the catalogue carries the
+# z columns (config/*/final_cat_hsc_z.param). Needs ngmix_backend stock and
+# metacal_noise fusion. Unset: r only.
+# hsc_z_dir: /path/to/wishes_hsc_z
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
