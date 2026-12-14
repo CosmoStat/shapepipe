@@ -41,6 +41,7 @@ def catalogue(mag, size):
             ("SNR_WIN", "f8"),
             ("FLAGS", "i4"),
             ("IMAFLAGS_ISO", "i4"),
+            ("MASK_EXT", "i4"),
         ],
     )
     cat["X2WIN_IMAGE"] = cat["Y2WIN_IMAGE"] = size / 2
@@ -76,7 +77,7 @@ def star_selection():
         for line in section.splitlines()
         if line.strip()
         and not line.startswith("#")
-        and not line.startswith(("FLAGS", "IMAFLAGS_ISO"))
+        and not line.startswith(("FLAGS", "IMAFLAGS_ISO", "MASK_EXT"))
     ]
 
 
@@ -196,5 +197,5 @@ def test_config_selects_four_sigma_to_22p5():
     assert star_selection() == [
         "MAG_AUTO > 18.",
         "MAG_AUTO < 22.5",
-        "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4",
+        "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4",
     ]

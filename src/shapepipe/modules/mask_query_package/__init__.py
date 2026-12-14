@@ -56,8 +56,8 @@ With no ``MASK_PATHS`` the module is a strict no-op: the catalogue is copied
 through unchanged, with no ``MASK_EXT`` column at all — the same gating
 ``make_cat`` gives ``MASK_EXT_PATHS``. It stays in the ``MODULE`` chain either
 way. The shipped data configs name the UNIONS manual mask (bit 8), and
-``star_selection.setools`` rejects ``MASK_EXT != 0`` in its ``preselect``,
-``flag`` and ``star_selection`` blocks; a config without the map must drop those
+``star_selection.setools`` rejects ``MASK_EXT != 0`` in its ``flag`` and
+``star_selection`` blocks; a config without the map must drop those
 lines too, because ``setools`` cannot cut on a missing column.
 
 The lookup itself lives in :mod:`shapepipe.utilities.mask_query`, shared with

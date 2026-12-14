@@ -521,7 +521,7 @@ def test_exposure_weight_direct_chi2_and_metacal_ramp_gain():
 
     def fit_metacal_ew(gal, psf_im, _unused, seed):
         rng = np.random.RandomState(seed)
-        stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+        stamp = Postage_stamp(bkg_sub=False)
         stamp.gals = [gal]
         stamp.psfs = [psf_im]
         stamp.weights = [ivar_map]
@@ -575,7 +575,13 @@ def test_prepare_postage_stamps_exposure_weight_skips_bkg_rms_and_rescales():
             raise AssertionError("bkg_rms_vign_cat should not be read")
 
     vignet = SimpleNamespace(
-        gal_vign_cat={"1": {"2100001-20": {"VIGNET": gal, "OFFSET": np.zeros(2)}}},
+        gal_vign_cat={"1": {"2100001-20": {
+            "VIGNET": gal,
+            "OFFSET": np.zeros(2),
+            "SEG_VIGNET": np.ones((n, n), dtype=np.int32),
+            "NEIGHBOUR": np.zeros((n, n), dtype=bool),
+            "OFF_TILE": np.zeros((n, n), dtype=bool),
+        }}},
         bkg_vign_cat=None,
         bkg_rms_vign_cat=_BoomDict(),
         psf_vign_cat={"1": {"2100001-20": {"VIGNET": np.ones((n, n))}}},
