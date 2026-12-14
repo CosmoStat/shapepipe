@@ -99,18 +99,29 @@ decisions:
   metacal_scheme:
     label: Metacalibration protocol
     rationale: >-
-      [HARDCODED] the five metacal types and step, fixnoise with the noise image, and ignore_failed_psf
-      (an epoch whose PSF fit fails is dropped). The reconvolution kernel, METACAL_PSF, defaults
-      to fitgauss and is unset in the committed config; it moves the response directly. No
-      sheared-PSF types run, so the catalogue has no PSF response term. Values: METACAL_TYPES
-      = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types] = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step]
-      = 0.01; do_ngmix_metacal.metacal_pars[fixnoise] = True; do_ngmix_metacal.metacal_pars[use_noise_image]
-      = True; NGMIX_RUNNER.METACAL_PSF = absent.
+      [HARDCODED] the five metacal types and step, and ignore_failed_psf (an epoch whose PSF
+      fit fails is dropped). Two knobs, each unset in the committed config (the workflow's
+      `metacal_noise` and `metacal_psf`): METACAL_NOISE, the noise correction, defaults to
+      ngmix's fixnoise with the noise image (the noise image is sheared, turned a quarter turn
+      and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, defaults
+      to fitgauss and moves the response directly. No sheared-PSF types run, so the catalogue
+      has no PSF response term. Values: METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
+      = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
+      = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
+      = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
     options:
       five_types_step001_fitgauss:
         label: noshear+1p/1m/2p/2m, step 0.01, fitgauss, fixnoise
         insights:
         - guinot22_metacal_five_images
+      fusion_filter:
+        label: Erin Sheldon's FusionFilter noise correction (METACAL_NOISE fusion)
+        description: >-
+          Opt-in. esheldon/metacal's FusionFilter adds only the noise power the shear
+          anisotropy needs, rather than a full turned copy, so the noise variance grows by about
+          1.1 instead of 2. On 25 simulated tiles it raises n_eff by about 24% at unchanged m
+          (fitgauss, unblended: m = 0.0048 +/- 0.0040 against 0.0012 +/- 0.0021 for fixnoise);
+          ngmix CPU rises about 1.5x. Kernels: fitgauss, azgauss, symmetrize4, symmetrize8.
       with_psf_response:
         label: Add sheared-PSF types for R_psf
         description: Not implemented.
@@ -370,7 +381,8 @@ decisions:
       weight 0, and the uberseg neighbour side keeps weight 0 under every option. Under defect_fill
       noise no pixel is interpolated and the option has nothing to act on. Under every option
       the metacal noise image is interpolated in fixnoise's quarter-turned frame (ngmix turns
-      it k=1 before shearing and k=3 after), by the operator that interpolates the science
+      it k=1 before shearing and k=3 after; under METACAL_NOISE fusion the turn is FusionFilter's,
+      whose direction follows the WCS parity), by the operator that interpolates the science
       image. Interpolated in the detector frame, its interpolated pixels sit a quarter turn
       from the science image's, and the correlated noise of the interpolant survives fixnoise
       as an additive bias that grows as S/N falls: a 3-px bleed 7 px from a 0.7 arcsec galaxy

@@ -45,6 +45,7 @@ dependencies = [
     "vos>=3.6",
     "weightmask>=0.3.0",
     "ngmix>=2.4",
+    "metacal",               # METACAL_NOISE=fusion (FusionFilter)
 ]
 
 
@@ -94,6 +95,9 @@ environments = ["sys_platform == 'linux'"]
 
 [tool.uv.sources]
 ngmix = { git = "https://github.com/esheldon/ngmix", tag = "v2.4.1" }
+# esheldon/metacal is unreleased; this fork adds a one-line fix for odd-N
+# (e.g. 51x51) stamp centering, without which the reconvolved image is off.
+metacal = { git = "https://github.com/cailmdaley/metacal", rev = "808cb2934fe3e080e920abfa831d1b3dabd81f85" }
 # The column grammar uses cs_util's size (T = 2*sigma^2) and ellipticity
 # conversions. Resolve develop at lock generation; uv.lock pins the commit.
 cs_util = { git = "https://github.com/CosmoStat/cs_util", branch = "develop" }
