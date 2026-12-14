@@ -127,6 +127,16 @@ def _exp_psf_env():
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
         if not STAMP_PHASE:
             env["SP_STAMP_PHASE"] = "False"
+        if PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
+            env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
+            if PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
+                env["SP_PSFEX_REG_LAMBDA_LIN"] = PSFEX_REG_LAMBDA_LIN
+            if PSFEX_REG_PRIOR != "zero":
+                env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
+            if PSFEX_REG_FP_DEGREE != "1":
+                env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
+            if PSFEX_REG_STATIC_TEMPLATE:
+                env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None

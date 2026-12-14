@@ -262,6 +262,18 @@ ngmix_chunks: 8
 # weightmask_preserve_survey_mask: true
 # weightmask_flat_dir: /path/to/flats
 
+# Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
+# each CCD's linear and quadratic modes are shrunk toward a degree-6
+# polynomial across the whole focal plane, fitted to all of the exposure's
+# CCDs (fp_global), with penalties in effective training stars. Set
+# psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
+# (Run 1).
+# @sc [decision:star_selection_psf.psf_regularisation]
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static
+psfex_reg_fp_degree: 6            # focal-plane polynomial degree
+psfex_reg_lambda: 120             # quadratic penalty (0 = off)
+psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore

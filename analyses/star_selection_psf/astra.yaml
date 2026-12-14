@@ -20,6 +20,7 @@ outputs:
     - psfex_candidate_vetting
     - psf_modelling_software
     - psf_model_complexity
+    - psf_regularisation
     - psf_sampling
     - psf_chromaticity
     - psf_colour_purification
@@ -198,6 +199,36 @@ decisions:
       deg3:
         label: Degree-3 spatial variation
         description: Needs more stars per CCD than the acceptance gate guarantees.
+  psf_regularisation:
+    label: Per-CCD PSFEx spatial modes shrunk toward an exposure-wide focal-plane fit
+    rationale: >-
+      A degree-2 model per CCD is fitted to a few tens of training stars, so its linear and
+      quadratic spatial modes are noisy where stars are few or clustered (bright-star mask
+      holes, CCD corners), and that noise is PSF leakage. The regulariser (psfex_reg_runner,
+      after PSFEx in exp_psf) re-expresses each CCD's basis in orthonormal Legendre modes,
+      fits a degree-6 polynomial across the focal plane to all of the exposure's CCDs
+      (fp_global, weighted by accepted stars and chi2), and solves (G + Lambda) L = G L_raw +
+      Lambda L_prior with G the training stars' Gram matrix, so the penalties are in effective
+      training stars: 40 on the linear modes, 120 on the quadratic ones, none on the piston.
+      A well-sampled CCD keeps its own fit; a sparse one borrows from its neighbours. On 72
+      out-of-sample DR6 tiles matched to HSC z (17.6 deg2, Dec 2026), fp_global at degree 6 with
+      lambda_lin 20 took the single-epoch quadratic intra-CCD residual from +0.050 to +0.003
+      +/- 0.009, cut rho_1 at 2 arcmin by 83% against v2.0.0 and raised the COSEBIs B-mode
+      PTE from 0.012 to 0.30; lambda_lin 40 cut the linear residual by a further 2.6 sigma on
+      1.49M matched epochs at no cost in star ellipticity scatter. Values: config.yaml#psfex_reg_prior
+      = fp_global; config.yaml#psfex_reg_fp_degree = 6; config.yaml#psfex_reg_lambda = 120;
+      config.yaml#psfex_reg_lambda_lin = 40.
+    options:
+      none:
+        label: Unregularized per-CCD PSFEx (Run 1)
+      ridge_to_zero:
+        label: Ridge penalty toward zero spatial variation (prior zero)
+      focal_plane_local:
+        label: Shrink toward a focal-plane prior from neighbouring CCDs (prior focal_plane)
+      fp_global_deg6:
+        label: Shrink toward an exposure-wide degree-6 focal-plane fit, lambda_lin 40, lambda_quad 120
+      static_template:
+        label: Shrink toward a fixed focal-plane template (prior static)
   psf_sampling:
     label: PSFEx model oversampled at 0.7 px by default; 1.0 px available for Run-1 reproduction
     rationale: >-
