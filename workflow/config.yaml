@@ -405,6 +405,11 @@ psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 metacal_noise: fusion
 metacal_psf: fitgauss
 
+# Objects sharing ngmix's 3-arcsec position-seed box get their own random
+# streams (their rank in the box enters the seed); false gives them the box's
+# one stream, hence identical metacal noise.
+ngmix_seed_box_rank: true
+
 # ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
 # table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
 # object>.fits). They leave the catalogue unchanged.

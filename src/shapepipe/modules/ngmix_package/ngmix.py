@@ -127,6 +127,8 @@ METACAL_PSF = "fitgauss"
 NGMIX_BACKENDS = ("stock", "numba", "jax")
 # @sc [decision:shape_measurement.metacal_engine]
 NGMIX_BACKEND = "stock"
+# Objects sharing a position_seed box get their own streams (box_ranks).
+SEED_BOX_RANK = True
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
@@ -1036,6 +1038,10 @@ class Ngmix(object):
     backend : str, optional
         Metacal and fitting engine, one of ``NGMIX_BACKENDS`` (see
         :func:`do_ngmix_metacal`); the default is ``NGMIX_BACKEND``.
+    seed_box_rank : bool, optional
+        Give objects sharing a seed box their own random streams
+        (:func:`box_ranks`); ``False`` gives every object rank 0, the box's
+        one stream. The default is ``SEED_BOX_RANK``.
 
     Notes
     -----
@@ -1054,6 +1060,7 @@ class Ngmix(object):
 
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
+    _seed_box_rank = SEED_BOX_RANK
 
     def __init__(
         self,
@@ -1076,6 +1083,7 @@ class Ngmix(object):
         defect_fill=DEFECT_FILL,
         weight_source=WEIGHT_SOURCE,
         backend=NGMIX_BACKEND,
+        seed_box_rank=SEED_BOX_RANK,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -1182,6 +1190,7 @@ class Ngmix(object):
         self._defect_fill = defect_fill
         self._weight_source = weight_source
         self._backend = backend
+        self._seed_box_rank = seed_box_rank
 
         self._w_log = w_log
 
@@ -1579,6 +1588,8 @@ class Ngmix(object):
             self._id_obj_min,
             self._id_obj_max,
         )
+        if not self._seed_box_rank:
+            tile_cat.box_rank = np.zeros(len(tile_cat.obj_id), dtype=int)
         vignet_cat = self._vignet_cat
 
         # Fail before the per-object loop, whose try/except would otherwise

@@ -548,6 +548,7 @@ rule tile_ngmix:
                      ("SP_METACAL_PSF", METACAL_PSF),
                      ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
                      ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
+                     ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
                      # numba caches compiled kernels beside its source,
                      # read-only in the container: one cache per run.
                      ("NUMBA_CACHE_DIR",
