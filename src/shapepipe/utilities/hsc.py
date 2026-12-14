@@ -1357,3 +1357,68 @@ class HscCoadd:
             d_psf.commit()
 
         return paths
+
+
+def galaxy_astrometric_offset(coadd, ra_gal, dec_gal, max_gal=1500):
+    """Per-Tile Astrometric Offset of an HSC Coadd, Measured on Galaxies.
+
+    Centroids reference-catalogue galaxies on the HSC coadd with an iterated
+    Gaussian window (sigma 3 pixels) and passes the matched positions to
+    :func:`estimate_astrometric_offset`. Galaxies have no proper motion, so
+    the offset is free of the stellar proper-motion step between CFIS and
+    HSC epochs that a star-based estimate carries (about 35 mas at
+    Dec ~ 50 deg).
+
+    Parameters
+    ----------
+    coadd : HscCoadd
+        The HSC coadd.
+    ra_gal, dec_gal : array-like
+        Reference positions (degrees) of bright, resolved galaxies.
+    max_gal : int, optional
+        At most this many galaxies, taken evenly from the input order.
+
+    Returns
+    -------
+    AstrometricOffset
+        ``HSC - reference`` offset.
+
+    """
+    ra_gal = np.asarray(ra_gal, dtype=np.float64)
+    dec_gal = np.asarray(dec_gal, dtype=np.float64)
+    step = max(1, len(ra_gal) // max_gal)
+    ra_gal, dec_gal = ra_gal[::step][:max_gal], dec_gal[::step][:max_gal]
+
+    size = 21
+    h = size // 2
+    bundle = coadd.extract_stamps(ra_gal, dec_gal, stamp_size=size, eval_psf=False)
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
+    x_meas, y_meas, keep = [], [], []
+    for i in np.flatnonzero(bundle.valid):
+        im = bundle.image[i].astype(np.float64)
+        if np.any(bundle.weight[i][h - 3:h + 4, h - 3:h + 4] <= 0):
+            continue
+        border = np.concatenate([im[0], im[-1], im[:, 0], im[:, -1]])
+        im = im - np.median(border)
+        xc = h + float(bundle.offsets[i, 1])
+        yc = h + float(bundle.offsets[i, 0])
+        for _ in range(5):
+            w = np.exp(-0.5 * ((xx - xc) ** 2 + (yy - yc) ** 2) / 9.0)
+            w *= bundle.weight[i] > 0
+            s = float(np.sum(w * im))
+            if not s > 0:
+                break
+            xc, yc = float(np.sum(w * im * xx) / s), float(np.sum(w * im * yy) / s)
+            if abs(xc - h) > 3.5 or abs(yc - h) > 3.5:
+                break
+        else:
+            x_meas.append(bundle.int_pos[i, 1] + xc - h)
+            y_meas.append(bundle.int_pos[i, 0] + yc - h)
+            keep.append(i)
+    keep = np.asarray(keep, dtype=int)
+    ra_hsc, dec_hsc = coadd.wcs.all_pix2world(
+        np.asarray(x_meas), np.asarray(y_meas), 0
+    )
+    return estimate_astrometric_offset(
+        ra_gal[keep], dec_gal[keep], ra_hsc, dec_hsc
+    )
