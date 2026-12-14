@@ -421,3 +421,26 @@ def test_noisefill_ignores_blend_variables_in_the_launch_shell(
     assert dirty_jobs == clean_jobs
     for _, shell, _ in dirty_jobs.values():
         assert "SP_BLEND_HANDLING" not in (shell or "")
+
+
+def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
+    """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
+    to the merged catalogue's list; only stock ngmix with fusion noise takes
+    it."""
+    campaign = Campaign(tmp_path / "rz", "data", "psfex")
+    campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion")
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
+        (merge,) = dag.jobs_for("final_cat_merge")
+        assert re.search(r"final_cat\.param' '\S*final_cat_hsc_z\.param'",
+                         merge.shellcmd)
+
+    jax = Campaign(tmp_path / "rz-jax", "data", "psfex")
+    jax.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
+                      ngmix_backend="jax")
+    jax.write_config()
+    with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
+        with resolve_dag(jax):
+            pytest.fail("a joint r + z fit on jax must fail at parse time")

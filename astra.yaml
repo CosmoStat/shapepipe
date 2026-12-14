@@ -394,6 +394,7 @@ universes:
       shape_measurement.psf_likelihood_noise: psf_noise_1em5
       shape_measurement.defect_fill: interpolate
       shape_measurement.defect_flagging: stamp_wide_only
+      shape_measurement.hsc_z_band: r_only
       shape_measurement.blend_handling: uberseg
       shape_measurement.defect_weighting: fourfold_zero
       shape_measurement.epoch_masked_fraction_cut: ten_percent
