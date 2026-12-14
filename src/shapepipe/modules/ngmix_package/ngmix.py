@@ -658,6 +658,9 @@ class Postage_stamp():
         # the stamp extractor; the "wcs" centroid source places the Jacobian
         # origin there (unused by "hsm").
         self.offsets = []
+        # Per-epoch sub-pixel [row, col] position of the PSF within its stamp
+        # (None for a centred PSF stamp); see make_ngmix_observation.
+        self.psf_offsets = []
         # The object's sky position, per epoch; seeds the per-object RNG (see
         # :func:`position_seed`).
         self.ra = []
@@ -1784,6 +1787,9 @@ def prepare_postage_stamps(
         # path ignores it, so read it leniently rather than coupling hsm to a
         # field it never uses.
         stamp.offsets.append(gal_obj[expccd_name].get('OFFSET'))
+        # Present only when psfex_interp rendered the PSF at the object's
+        # sub-pixel phase (STAMP_PHASE); absent for centred stamps.
+        stamp.psf_offsets.append(psf_obj[expccd_name].get('OFFSET'))
         stamp.ra.append(tile_cat.ra[i_tile])
         stamp.dec.append(tile_cat.dec[i_tile])
         # CCD of the first surviving epoch — Fabian's coord_list[0] convention
@@ -2489,7 +2495,7 @@ def prepare_ngmix_weights(
 
 def make_ngmix_observation(
     gal, weight, flag, psf, wcs, rng,
-    bkg_rms=None, centroid_source="wcs", offset=None,
+    bkg_rms=None, centroid_source="wcs", offset=None, psf_offset=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL,
@@ -2560,9 +2566,21 @@ def make_ngmix_observation(
     ngmix.observation.Observation
     @sc [decision:shape_measurement.centroid_source,decision:shape_measurement.psf_likelihood_noise]
     """
+    # A phase-rendered PSF stamp (psfex_interp STAMP_PHASE) carries the PSF at
+    # ``psf_offset`` [row, col] from its stamp centre; a centred stamp has
+    # none. Metacal deconvolves each epoch's galaxy stamp by its PSF stamp as
+    # images, ignoring both Jacobian origins, so a PSF displaced by
+    # ``psf_offset`` moves the deconvolved (and reconvolved) galaxy by
+    # ``-psf_offset``. The galaxy origin below follows it; without that the
+    # epochs are misregistered by up to half a pixel each and the joint fit is
+    # smeared (size up, response down).
+    psf_row, psf_col = (
+        (0.0, 0.0) if psf_offset is None
+        else (float(psf_offset[0]), float(psf_offset[1]))
+    )
     psf_jacob = ngmix.Jacobian(
-        row=(psf.shape[0] - 1) / 2,
-        col=(psf.shape[1] - 1) / 2,
+        row=(psf.shape[0] - 1) / 2 + psf_row,
+        col=(psf.shape[1] - 1) / 2 + psf_col,
         wcs=wcs,
     )
     # A model fit always needs a weight: without one ngmix defaults to unit
@@ -2624,8 +2642,8 @@ def make_ngmix_observation(
         )
 
     gal_jacob = ngmix.Jacobian(
-        row=(gal.shape[0] - 1) / 2 + cen_row,
-        col=(gal.shape[1] - 1) / 2 + cen_col,
+        row=(gal.shape[0] - 1) / 2 + cen_row - psf_row,
+        col=(gal.shape[1] - 1) / 2 + cen_col - psf_col,
         wcs=wcs,
     )
 
@@ -2913,6 +2931,10 @@ def do_ngmix_metacal(
                 centroid_source=centroid_source,
                 offset=(
                     stamp.offsets[n_e] if n_e < len(stamp.offsets) else None
+                ),
+                psf_offset=(
+                    stamp.psf_offsets[n_e]
+                    if n_e < len(stamp.psf_offsets) else None
                 ),
                 blend_handling=blend_handling,
                 seg=stamp.segs[n_e] if n_e < len(stamp.segs) else None,
