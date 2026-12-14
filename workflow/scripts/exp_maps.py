@@ -178,11 +178,12 @@ def source_ccds(args):
     """Yield CCD headers and flags from splits or paired delivered MEFs."""
     if args.exp_dir is not None:
         split = args.exp_dir / SPLIT_DIR
+        flag_dir = args.flag_dir if getattr(args, "flag_dir", None) else split
         images = sorted(split.glob(f"image-{args.exp}-*.fits"))
         for image in images:
             ccd = int(image.stem.rsplit("-", 1)[1])
             yield ccd, fits.getheader(image), fits.getdata(
-                split / f"flag-{args.exp}-{ccd}.fits")
+                flag_dir / f"flag-{args.exp}-{ccd}.fits")
     else:
         with ExitStack() as stack:
             images = stack.enter_context(fits.open(args.image_mef))
@@ -213,6 +214,7 @@ def main() -> None:
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--exp-dir", type=Path)
     source.add_argument("--image-mef", type=Path)
+    parser.add_argument("--flag-dir", type=Path, default=None)
     parser.add_argument("--flag-mef", type=Path)
     parser.add_argument("--exp", required=True)
     parser.add_argument("--persist-manifest", required=True, type=Path)

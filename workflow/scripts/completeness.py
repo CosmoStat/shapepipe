@@ -86,6 +86,7 @@ COMPLETENESS = {
     # --- exposure chain ---
     "exp_get_images": {"get_images_runner": dict(expect=3)},
     "exp_split":      {"split_exp_runner":  dict(expect=121)},
+    "exp_weightmask": {"weightmask_runner": dict(expect=80)},
     # SExtractor writes three files per CCD (sexcat, background, background_rms),
     # measured at 120 per exposure on nibi. mask_query writes one sexcat_ext
     # per CCD by querying the healsparse map at the detections.
@@ -224,6 +225,7 @@ STAGE_DIR = {
     "tile_find_exposures": ("tile", "run_sp_tile_Fe"),
     "exp_get_images":      ("exp",  "run_sp_exp_Gie"),
     "exp_split":           ("exp",  "run_sp_exp_Sp"),
+    "exp_weightmask":      ("exp",  "run_sp_exp_Wm"),
     "exp_psf":             ("exp",  "run_sp_exp_SxSePsf"),
     "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
     "tile_get_catalogue":  ("tile", "run_sp_tile_Gic"),

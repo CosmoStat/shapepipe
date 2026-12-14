@@ -150,17 +150,33 @@ decisions:
       galaxy_weight_sum:
         label: Weighted by summed galaxy inverse variance
   galaxy_pixel_weights:
-    label: Per-pixel inverse variance from background-RMS vignets
+    label: Per-pixel inverse variance from exposure weight maps (weightmask) or background-RMS vignets
     rationale: >-
-      With BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from the SExtractor background-RMS
-      map (all or nothing; a missing file raises), and the noise realisations use the same
-      per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch is background-subtracted
-      with the SExtractor background vignet (BKG_SUB, on unless set False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH
-      = $NGMIX_VIGNET_DIR/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
-      NGMIX_RUNNER.BKG_SUB = absent.
+      Under exposure_masking=weightmask (the committed data default), tile_ngmix exports
+      SP_NGMIX_WEIGHT_SOURCE=exposure_weight so ngmix reads calibrated per-pixel inverse-variance
+      weights directly from weight_vignet (already flux-rescaled as weight / Fscale^2 by
+      rescale_epoch_fluxes), with matching per-pixel fixnoise sigma 1/sqrt(weight) (median over
+      clean pixels on filled defects) and without opening BKG_RMS_VIGNET_PATH. Under
+      exposure_masking=survey (Run-1 baseline and image_sims default), WEIGHT_SOURCE takes the
+      module default bkg_rms: with BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from
+      the SExtractor background-RMS map (all or nothing; a missing file raises), and the noise
+      realisations use the same per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch
+      is background-subtracted with the SExtractor background vignet (BKG_SUB, on unless set
+      False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH = $NGMIX_VIGNET_DIR/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
+      NGMIX_RUNNER.BKG_SUB = absent; ngmix.py::WEIGHT_SOURCE = "bkg_rms".
     options:
+      exposure_weight:
+        label: Calibrated per-pixel exposure weight map (weightmask ivar)
+        description: >-
+          Selected by default for real data via exposure_masking=weightmask
+          (SP_NGMIX_WEIGHT_SOURCE=exposure_weight). Uses weightmask's noiseless analytical
+          per-pixel inverse variance directly in the ngmix likelihood and metacal fixnoise,
+          avoiding SExtractor 64x64 mesh scatter and source-wing RMS inflation.
       rms_vignet_weights:
         label: Per-pixel background-RMS weights
+        description: >-
+          Selected under exposure_masking=survey (Run-1 baseline and image_sims default) or
+          ngmix_weight_source=bkg_rms.
       scalar_sigma_mad:
         label: Scalar sigma_mad per epoch
         excluded: Mis-reports errors wherever the RMS map varies.

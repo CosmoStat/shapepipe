@@ -23,6 +23,8 @@ def test_clean_live_historical_exposure(tmp_path, resolve_dag, monkeypatch):
     persist.write_text("{}")
     store = campaign.run_dir / "exp" / exp[:2] / exp
     (store / "output/run_sp_exp_Sp/split_exp_runner/output").mkdir(parents=True)
+    wm_out = store / "output/run_sp_exp_Wm/weightmask_runner/output"
+    wm_out.mkdir(parents=True)
     (store / "manifests").mkdir()
     (store / "manifests/exp_psf.json").write_text("{}")
     fragment = persist.parent.parent / "maps" / f"maps-{exp}.hsp"
@@ -58,6 +60,8 @@ def test_live_missing_fragment_is_built_before_merge_and_reclamation(
         store = campaign.run_dir / "exp" / exp[:2] / exp
         split = store / "output/run_sp_exp_Sp/split_exp_runner/output"
         split.mkdir(parents=True)
+        wm_out = store / "output/run_sp_exp_Wm/weightmask_runner/output"
+        wm_out.mkdir(parents=True)
         (store / "manifests").mkdir()
         (store / "manifests/exp_psf.json").write_text('{}')
     with resolve_dag(campaign) as dag:

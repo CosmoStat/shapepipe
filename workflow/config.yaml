@@ -43,10 +43,13 @@ input_types:
     tile_detection: unions_catalogue
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: psfex
+    # @sc [decision:masking.pixel_mask_source]
+    exposure_masking: weightmask
   image_sims:
     tile_detection: sextractor
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fake
+    exposure_masking: survey
     # Epoch-membership CCD bounds (config_tile_Sx.ini CCD_SIZE, 0-based,
     # strict): the simulated CCDs are 2048x4612 with no overscan, so a stamp
     # centre rounds onto the image only for 0 < x < 2047, 0 < y < 4611. Data
@@ -239,6 +242,21 @@ ngmix_chunks: 8
 # or galaxy-epoch sub-pixel phase (with ngmix Jacobian registration).
 # Set false for centred Run-1 reproduction.
 # stamp_phase: false
+
+# Per-exposure weight map and defect mask source: `weightmask` (default for
+# real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
+# L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
+# delivered survey static bad pixels less compact value-8 CR islands) or
+# `survey` (delivered survey weight/flag images; default for image_sims).
+# Under `weightmask`, tile_ngmix defaults to `ngmix_weight_source: exposure_weight`
+# (feeding weightmask inverse-variance weights directly into ngmix); under
+# `survey`, ngmix defaults to `bkg_rms` (SExtractor 1/BACKGROUND_RMS^2).
+# exposure_masking: survey
+# ngmix_weight_source: exposure_weight
+# weightmask_config: /path/to/weightmask_overrides.yml
+# weightmask_streaks: false
+# weightmask_preserve_survey_mask: true
+# weightmask_flat_dir: /path/to/flats
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
