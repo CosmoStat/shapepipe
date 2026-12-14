@@ -266,14 +266,14 @@ def _write_dotpsf(path, basis, sampling):
     fits.HDUList([fits.PrimaryHDU(), table]).writeto(path)
 
 
-def _interpolator(tmp_path):
+def _interpolator(tmp_path, img_number="-1234567-0"):
     cat_path = tmp_path / "galaxies.fits"
     _write_galaxy_catalogue(cat_path, XWIN_IMAGE=[1.0], YWIN_IMAGE=[1.0])
     return PSFExInterpolator(
         dotpsf_path=None,
         galcat_path=str(cat_path),
         output_path=str(tmp_path),
-        img_number="001",
+        img_number=img_number,
         w_log=SimpleNamespace(info=lambda message: None),
         pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
     )
@@ -524,7 +524,7 @@ def test_write_output_validation_omits_accepted_column(tmp_path):
 
     interp._write_output_validation(star_dict)
 
-    out_path = tmp_path / "validation_psf001.fits"
+    out_path = tmp_path / "validation_psf-1234567-0.fits"
     with fits.open(out_path) as hdul:
         col_names = hdul[2].columns.names
     assert "ACCEPTED" not in col_names

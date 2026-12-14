@@ -82,6 +82,8 @@ analyses:
     path: analyses/shape_measurement
   catalogue_assembly:
     path: analyses/catalogue_assembly
+  survey_publication:
+    path: analyses/survey_publication
 outputs:
   dr6_tile_stacks:
     label: DR6 r-band tile stacks
@@ -386,6 +388,11 @@ universes:
       catalogue_assembly.star_galaxy_classification: deferred_downstream
       catalogue_assembly.tile_overlap_handling: no_dedup_in_pipeline
       catalogue_assembly.failure_sentinels: sentinel_values
+      survey_publication.tile_universe: excluded_by_rule
+      survey_publication.seam_realization: closure
+      survey_publication.pixel_completeness: wait_for_all
+      survey_publication.row_partitioning: own_position
+      survey_publication.primary_overlap_flag: fixed_tile_cell
   committed:
     label: Committed on develop
     description: The committed configuration on develop.
