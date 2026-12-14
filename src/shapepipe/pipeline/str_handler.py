@@ -23,15 +23,25 @@ LOCUS_WIDTH_FLOOR = 0.02
 # Below this many values the locus is the median and normalised MAD.
 # @sc [decision:star_selection_psf.star_selection_box]
 LOCUS_MIN_SIZE = 20
+# Smallest KDE peak height, as a fraction of the highest, that can be the locus.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_PEAK_FRACTION = 0.2
+# A lower peak is a population of its own only if the density between it and
+# the highest peak falls below this fraction of its height.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_DIP_FRACTION = 0.8
 FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 
 def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
-    """Locate the stellar locus as the main peak of a 1D distribution.
+    """Locate the stellar locus as the smallest-valued population of a 1D sample.
 
-    The centre is the peak of the Gaussian kernel density estimate, refined
-    by a parabola through the maximum and its neighbours on a grid of
-    spacing ``bandwidth / 10``. The width is the peak's full width at half
+    The centre is the lowest local maximum of the Gaussian kernel density
+    estimate that is at least ``LOCUS_PEAK_FRACTION`` of the highest and
+    separated from it by a dip below ``LOCUS_DIP_FRACTION`` of its own
+    height; with no such peak it is the highest. It is refined by a parabola
+    through the peak and its neighbours on a grid of spacing
+    ``bandwidth / 10``. The width is the peak's full width at half
     maximum, converted to a Gaussian standard deviation and with the kernel
     removed in quadrature, so it measures the locus and not the kernel.
     Each half-maximum walk stops early at a density minimum, so a
@@ -40,7 +50,7 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
     Parameters
     ----------
     values : array_like
-        Sample, e.g. the FWHM of a size-limited preselection.
+        Sample, e.g. the equivalent FWHM of the bright objects on a CCD.
     bandwidth : float, optional
         Standard deviation of the Gaussian kernel.
     floor : float, optional
@@ -71,7 +81,22 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
             -0.5 * ((grid[:, None] - chunk[None, :]) / bandwidth) ** 2
         ).sum(axis=1)
 
+    # Stars are the smallest sources, so the locus is the lowest distinct
+    # population: on a star-poor CCD in sharp seeing, compact galaxies form a
+    # taller peak above it. A lower peak joined to the highest by a shallow
+    # dip is a bump on the same locus and does not count.
+    # The grid extends 3 bandwidths past the data, so every peak is interior.
     peak = int(np.argmax(density))
+    inner = density[1:-1]
+    peaks = np.flatnonzero(
+        (inner > density[:-2])
+        & (inner >= density[2:])
+        & (inner >= LOCUS_PEAK_FRACTION * density[peak])
+    ) + 1
+    for candidate in peaks[peaks < peak]:
+        if density[candidate:peak].min() < LOCUS_DIP_FRACTION * density[candidate]:
+            peak = int(candidate)
+            break
     centre = grid[peak]
     if 0 < peak < len(grid) - 1:
         left, top, right = density[peak - 1:peak + 2]
@@ -103,6 +128,100 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
     sigma_peak = (x_hi - x_lo) / FWHM_PER_SIGMA
     width = np.sqrt(max(sigma_peak ** 2 - bandwidth ** 2, floor ** 2))
     return float(centre), float(width)
+
+
+# Stellar locus in windowed size T = X2WIN_IMAGE + Y2WIN_IMAGE (see
+# :func:`locus_nsigma`). The constants are medians over 140 r-band MegaCam
+# exposures (seeing 0.5-1.1 arcsec), fitted per exposure to the windowed size
+# of Gaia-confirmed single stars; 5-95% ranges: LOCUS_T_WIDTH 0.014-0.028,
+# LOCUS_T_NOISE 2.1-3.5, LOCUS_T_SLOPE -0.016 to -0.008.
+# Intrinsic relative width of the locus in size.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_WIDTH = 0.022
+# Measurement noise: relative size scatter is LOCUS_T_NOISE / SNR.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_NOISE = 2.8
+# Relative change of stellar size per magnitude, about LOCUS_T_MAG_PIVOT.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_SLOPE = -0.012
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_MAG_PIVOT = 19.0
+# Magnitude range of the objects that place the locus.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_MAG_MIN = 18.0
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_MAG_MAX = 20.5
+
+
+def size_locus(size, mag):
+    """Windowed size of the stellar locus at ``LOCUS_T_MAG_PIVOT``.
+
+    Each object's size is divided by the locus trend
+    ``1 + LOCUS_T_SLOPE * (mag - LOCUS_T_MAG_PIVOT)``, converted to the FWHM
+    of the Gaussian with that second-moment size (``T = 2 sigma**2``), and
+    the locus is :func:`stellar_locus` of these FWHMs over the objects with
+    ``LOCUS_T_MAG_MIN < mag < LOCUS_T_MAG_MAX``: the lowest distinct peak,
+    so compact galaxies outnumbering the stars do not take it.
+
+    Parameters
+    ----------
+    size, mag : numpy.ndarray
+        Windowed size and magnitude of every object.
+
+    Returns
+    -------
+    float
+        Locus size, in the units of ``size``; ``nan`` with no positive size
+        in the magnitude range.
+
+    """
+    size = np.asarray(size, dtype=float)
+    mag = np.asarray(mag, dtype=float)
+    trend = 1.0 + LOCUS_T_SLOPE * (mag - LOCUS_T_MAG_PIVOT)
+    bright = (size > 0) & (mag > LOCUS_T_MAG_MIN) & (mag < LOCUS_T_MAG_MAX)
+    if not bright.any():
+        return np.nan
+    fwhm = FWHM_PER_SIGMA * np.sqrt(size[bright] / trend[bright] / 2.0)
+    return 2.0 * (stellar_locus(fwhm)[0] / FWHM_PER_SIGMA) ** 2
+
+
+def locus_nsigma(size, mag, snr):
+    """Distance of each object from the stellar locus, in sigma.
+
+    The locus is a line in size against magnitude, through
+    :func:`size_locus` at ``LOCUS_T_MAG_PIVOT`` with the relative slope
+    ``LOCUS_T_SLOPE``. An object's distance is its relative size offset
+    from that line in units of
+    ``sqrt(LOCUS_T_WIDTH**2 + (LOCUS_T_NOISE / snr)**2)``, the locus's own
+    width and the object's measurement noise, so the selection widens with
+    magnitude as the measurement does. In SETools:
+    ``locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN) < 4``. The
+    constants were measured for that size.
+
+    Parameters
+    ----------
+    size, mag, snr : numpy.ndarray
+        Windowed size, magnitude and signal-to-noise of every object.
+
+    Returns
+    -------
+    numpy.ndarray
+        Distance from the locus in sigma; ``inf`` for objects with no
+        positive size and on CCDs where the locus is undefined.
+
+    """
+    size = np.asarray(size, dtype=float)
+    mag = np.asarray(mag, dtype=float)
+    snr = np.asarray(snr, dtype=float)
+    out = np.full(len(size), np.inf)
+    centre = size_locus(size, mag)
+    usable = (size > 0) & np.isfinite(centre)
+    trend = 1.0 + LOCUS_T_SLOPE * (mag[usable] - LOCUS_T_MAG_PIVOT)
+    sigma = np.sqrt(
+        LOCUS_T_WIDTH ** 2 + (LOCUS_T_NOISE / np.maximum(snr[usable], 1.0)) ** 2
+    )
+    out[usable] = np.abs(size[usable] / centre - trend) / sigma
+    return out
 
 
 class StrInterpreter(object):
@@ -310,6 +429,8 @@ class StrInterpreter(object):
         self._stat_func["median"] = np.median
         self._stat_func["mode"] = self._mode
         self._stat_func["locus_width"] = self._locus_width
+        self._stat_func["locus_nsigma"] = locus_nsigma
+        self._stat_func["size_locus"] = size_locus
         self._stat_func["sqrt"] = np.sqrt
         self._stat_func["pow"] = pow
         self._stat_func["log"] = np.log
@@ -348,10 +469,9 @@ class StrInterpreter(object):
     def _mode(self, input):
         """Get Mode.
 
-        Compute the mode of a continuous distribution as the peak of its
-        Gaussian kernel density estimate; see :func:`stellar_locus`.
-
-        @sc [decision:star_selection_psf.star_selection_box]
+        Compute the stellar-locus peak of a continuous distribution: the
+        lowest significant peak of its Gaussian kernel density estimate; see
+        :func:`stellar_locus`.
 
         Parameters
         ----------
@@ -373,8 +493,6 @@ class StrInterpreter(object):
 
         Compute the Gaussian-equivalent standard deviation of the peak whose
         centre ``mode`` returns; see :func:`stellar_locus`.
-
-        @sc [decision:star_selection_psf.star_selection_box]
 
         Parameters
         ----------
