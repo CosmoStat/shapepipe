@@ -585,6 +585,29 @@ class SaveCatalogue:
                     for out, values in ngmix_defects.items():
                         self._add2dict(out, values[ind[0]], idx)
 
+        # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
+        # r + z run: object-level NGMIX_HSC_Z and z PSF columns from the
+        # noshear table, NGMIX_FLUX[_ERR]_Z_<TYPE> per metacal type. Objects
+        # ngmix never fit get HSC_Z 0 and NaN elsewhere.
+        if "hsc_z" in ngmix_cat_file.get_data().dtype.names:
+            row = {i: k for k, i in enumerate(ngmix_id)}
+            match = np.array([row.get(i, -1) for i in self._obj_id])
+            found = match >= 0
+            for key in self._key_ends:
+                data = ngmix_cat_file.get_data(key)
+                cols = ["flux_z", "flux_err_z"]
+                if key == "NOSHEAR":
+                    cols += [
+                        "hsc_z", "g1_psf_orig_z", "g2_psf_orig_z",
+                        "T_psf_orig_z", "g1_psf_reconv_z",
+                        "g2_psf_reconv_z", "T_psf_reconv_z",
+                    ]
+                for col in cols:
+                    values = np.full(n_obj, 0 if col == "hsc_z" else np.nan)
+                    values[found] = data[col][match[found]]
+                    suffix = f"_{key}" if col.startswith("flux") else ""
+                    self._add2dict(f"NGMIX_{col.upper()}{suffix}", values)
+
         ngmix_cat_file.close()
 
         return None
