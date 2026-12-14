@@ -1,0 +1,1398 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="./" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>shapepipe.modules.psfex_interp_package.psfex_interp &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="_static/documentation_options.js?v=051bfb12"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'shapepipe.modules.psfex_interp_package.psfex_interp';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-rc.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="about.html" />
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="shapepipe.modules.psfex_package" href="shapepipe.modules.psfex_package.html" />
+    <link rel="prev" title="shapepipe.modules.psfex_interp_package" href="shapepipe.modules.psfex_interp_package.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="14 Dec, 2026"/>
+  
+    
+    <script src="_static/searchtools.js"></script>
+    <script src="_static/language_data.js"></script>
+    <script src="searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pipeline_tutorial.html">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="shapepipe.html">shapepipe</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 current active has-children"><a class="reference internal" href="shapepipe.modules.html">shapepipe.modules</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 current active has-children"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l4 current active"><a class="current reference internal" href="#">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.utilities.html">shapepipe.utilities</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.hsc.html">shapepipe.utilities.hsc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/edit/main/docs/source/shapepipe.modules.psfex_interp_package.psfex_interp.rst" target="_blank"
+   class="btn btn-sm btn-source-edit-button dropdown-item"
+   title="Suggest edit"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-pencil-alt"></i>
+  </span>
+<span class="btn__text-container">Suggest edit</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2Fshapepipe.modules.psfex_interp_package.psfex_interp.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>shapepipe.modules.psfex_interp_package.psfex_interp</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3"><code class="docutils literal notranslate"><span class="pre">_lanczos3()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix"><code class="docutils literal notranslate"><span class="pre">_resample_matrix()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list"><code class="docutils literal notranslate"><span class="pre">local_wcs_list()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments"><code class="docutils literal notranslate"><span class="pre">_fourth_moments()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row"><code class="docutils literal notranslate"><span class="pre">_hsm_row()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_columns"><code class="docutils literal notranslate"><span class="pre">_hsm_columns()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.psfex_monomials"><code class="docutils literal notranslate"><span class="pre">psfex_monomials()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats"><code class="docutils literal notranslate"><span class="pre">reserve_star_stats()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes"><code class="docutils literal notranslate"><span class="pre">reserve_gate_passes()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_position_parameters"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_position_parameters()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_galaxy_positions"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_galaxy_positions()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.interpsfex()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._interpolate()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._stamp_offsets()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_psfshapes()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_validation"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process_validation()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._judge_reserve()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_starshapes"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_starshapes()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._galcat_wcs"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._galcat_wcs()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfexcatdict"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_psfexcatdict()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_validation"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output_validation()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process_me()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate_me"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._interpolate_me()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_me"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output_me()</span></code></a></li>
+</ul>
+</li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="module-shapepipe.modules.psfex_interp_package.psfex_interp">
+<span id="shapepipe-modules-psfex-interp-package-psfex-interp"></span><h1>shapepipe.modules.psfex_interp_package.psfex_interp<a class="headerlink" href="#module-shapepipe.modules.psfex_interp_package.psfex_interp" title="Link to this heading">#</a></h1>
+<p>PSFEX INTERPOLATION SCRIPT.</p>
+<p>This module computes the PSFs from a PSFEx model at several galaxy positions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Authors<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Morgan Schmitz, Axel Guinot, Martin Kilbinger, Sacha Guerrini</p>
+</dd>
+</dl>
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3">
+<span class="sig-name descname"><span class="pre">_lanczos3</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_lanczos3"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3" title="Link to this definition">#</a></dt>
+<dd><p>Lanczos-3 kernel, as PSFEx’s <code class="docutils literal notranslate"><span class="pre">INTERPF</span></code> (<code class="docutils literal notranslate"><span class="pre">vignet.h</span></code>).</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix">
+<span class="sig-name descname"><span class="pre">_resample_matrix</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">n_model</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">n_native</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sampling</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offset</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_resample_matrix"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix" title="Link to this definition">#</a></dt>
+<dd><p>Separable Lanczos-3 resampling matrix, native rows x model columns.</p>
+<p>Native pixel <code class="docutils literal notranslate"><span class="pre">j</span></code> sits at model coordinate
+<code class="docutils literal notranslate"><span class="pre">n_model</span> <span class="pre">//</span> <span class="pre">2</span> <span class="pre">+</span> <span class="pre">(j</span> <span class="pre">-</span> <span class="pre">n_native</span> <span class="pre">//</span> <span class="pre">2</span> <span class="pre">-</span> <span class="pre">offset)</span> <span class="pre">/</span> <span class="pre">sampling</span></code>; each row holds
+the Lanczos-3 weights of the model pixels around it, normalised to unit
+sum as PSFEx’s <code class="docutils literal notranslate"><span class="pre">vignet_resample</span></code> does.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps">
+<span class="sig-name descname"><span class="pre">native_psf_stamps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">psfs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sampling</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#native_psf_stamps"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps" title="Link to this definition">#</a></dt>
+<dd><p>Native-Pixel PSF Stamps.</p>
+<p>Render PSFEx model stamps on the native pixel grid.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_rendering]
+A PSFEx model (<code class="docutils literal notranslate"><span class="pre">PSF_MASK</span></code> combined over its basis) is a grid of the
+effective (pixel-convolved) PSF, <code class="docutils literal notranslate"><span class="pre">sampling</span></code> native pixels apart,
+centred on grid index <code class="docutils literal notranslate"><span class="pre">n</span> <span class="pre">//</span> <span class="pre">2</span></code>, with values in native-pixel units: the
+grid sums to about <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">/</span> <span class="pre">sampling**2</span></code>. PSFEx fits that grid by resampling
+it onto each training star’s vignet (<code class="docutils literal notranslate"><span class="pre">psf_refine</span></code>, <code class="docutils literal notranslate"><span class="pre">vignet_resample</span></code>),
+so the image of a star the model predicts is that resampling. This
+function applies it with PSFEx’s kernel and conventions: separable
+Lanczos-3, weights normalised to unit sum per output pixel, the model
+centre <code class="docutils literal notranslate"><span class="pre">n_model</span> <span class="pre">//</span> <span class="pre">2</span></code> placed on the native stamp centre
+<code class="docutils literal notranslate"><span class="pre">n_native</span> <span class="pre">//</span> <span class="pre">2</span></code> shifted by <code class="docutils literal notranslate"><span class="pre">offset</span></code>. A native stamp therefore carries
+the model’s flux in native pixels (about 1), and no pixel response is
+applied: the model already is the effective PSF.</p>
+<p>The native stamp is <code class="docutils literal notranslate"><span class="pre">n_native</span> <span class="pre">x</span> <span class="pre">n_native</span></code> with <code class="docutils literal notranslate"><span class="pre">n_native</span></code> the odd
+integer <code class="docutils literal notranslate"><span class="pre">int(n_model</span> <span class="pre">*</span> <span class="pre">sampling)</span> <span class="pre">|</span> <span class="pre">1</span></code>: 51 for a 51-pixel model at unit
+sampling and for a 101-pixel model at sampling 0.5.</p>
+<p>At <code class="docutils literal notranslate"><span class="pre">sampling</span> <span class="pre">==</span> <span class="pre">1</span></code> with no offsets the model grid already is the native
+stamp and is returned unchanged.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>psfs</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Model-grid stamps, <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">n_model,</span> <span class="pre">n_model)</span></code>.</p></li>
+<li><p><strong>sampling</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – Model pixel size in native pixels (the <code class="docutils literal notranslate"><span class="pre">.psf</span></code> <code class="docutils literal notranslate"><span class="pre">PSF_SAMP</span></code>).</p></li>
+<li><p><strong>offsets</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> sub-pixel <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> of each PSF centre from the native
+stamp centre, in native pixels. <code class="docutils literal notranslate"><span class="pre">None</span></code> centres every stamp.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Native stamps, <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">n_native,</span> <span class="pre">n_native)</span></code>.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets">
+<span class="sig-name descname"><span class="pre">sextractor_vignet_offsets</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">pos</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">barycentre</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#sextractor_vignet_offsets"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets" title="Link to this definition">#</a></dt>
+<dd><p>SExtractor VIGNET Offsets.</p>
+<p>Sub-pixel offset of each position from the centre of its SExtractor
+<code class="docutils literal notranslate"><span class="pre">VIGNET</span></code>.</p>
+<p>SExtractor cuts <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code> around the 0-indexed pixel
+<code class="docutils literal notranslate"><span class="pre">int(mx</span> <span class="pre">+</span> <span class="pre">0.49999)</span></code>, where <code class="docutils literal notranslate"><span class="pre">mx</span> <span class="pre">=</span> <span class="pre">X_IMAGE</span> <span class="pre">-</span> <span class="pre">1</span></code> is the isophotal
+barycentre, and places that pixel at stamp index <code class="docutils literal notranslate"><span class="pre">w</span> <span class="pre">//</span> <span class="pre">2</span></code>. The
+windowed centroid <code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code> can round to a different pixel than
+<code class="docutils literal notranslate"><span class="pre">X_IMAGE</span></code>, so the offset is measured from the <code class="docutils literal notranslate"><span class="pre">X_IMAGE</span></code> pixel.
+Measured on SExtractor 2.25 VIGNETs (shapepipe#989): this convention
+places the HSM centroid of 268 bright stars within 0.03 px of
+<code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>, while rounding <code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code> misplaces 28 of them by a
+whole pixel.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>pos</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> 1-indexed image positions the PSF is evaluated at
+(<code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>, <code class="docutils literal notranslate"><span class="pre">YWIN_IMAGE</span></code>).</p></li>
+<li><p><strong>barycentre</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> 1-indexed <code class="docutils literal notranslate"><span class="pre">X_IMAGE</span></code>, <code class="docutils literal notranslate"><span class="pre">Y_IMAGE</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> offsets in pixels.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list">
+<span class="sig-name descname"><span class="pre">local_wcs_list</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">wcs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">positions</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#local_wcs_list"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list" title="Link to this definition">#</a></dt>
+<dd><p>Local WCS List.</p>
+<p>Build a list of local (Jacobian) WCS from an astropy/galsim WCS, one per
+object position. Attaching the local WCS to an object-centred stamp lets
+<code class="docutils literal notranslate"><span class="pre">FindAdaptiveMom(use_sky_coords=True)</span></code> measure moments directly in world
+coordinates: at the stamp’s <code class="docutils literal notranslate"><span class="pre">true_center</span></code> galsim evaluates this local WCS,
+which must therefore be the linearisation of the full WCS <em>at the object’s
+position in the original image</em>, not at the stamp centre.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>wcs</strong> (<em>galsim.BaseWCS</em><em> or </em><a class="reference external" href="https://docs.astropy.org/en/latest/api/astropy.wcs.WCS.html#astropy.wcs.WCS" title="(in Astropy v9.0)"><em>astropy.wcs.WCS</em></a>) – Full (celestial) WCS for the CCD.</p></li>
+<li><p><strong>positions</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Object positions <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> in image (pixel) coordinates.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>One local WCS per object position.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)">list</a> of galsim.JacobianWCS</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments">
+<span class="sig-name descname"><span class="pre">_fourth_moments</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">image</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">moms</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">wcs</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_fourth_moments"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments" title="Link to this definition">#</a></dt>
+<dd><p>Fourth-Order Moments.</p>
+<p>&#64;sc [label:frame] fourth-moments-single-frame
+<code class="docutils literal notranslate"><span class="pre">moms</span></code> and the pixel-grid mapping must live in one frame. With <code class="docutils literal notranslate"><span class="pre">wcs</span></code>,
+<code class="docutils literal notranslate"><span class="pre">moms</span></code> comes from <code class="docutils literal notranslate"><span class="pre">FindAdaptiveMom(use_sky_coords=True)</span></code> on an image
+carrying that same local WCS, and the whitening matrix is built from those
+world-frame moments; mixing frames silently breaks the CCD-orientation
+invariance that <code class="docutils literal notranslate"><span class="pre">test_psf_fourth_moments_frame_invariant</span></code> enforces.</p>
+<p>Compute the spin-2 fourth-moment combinations and galsim’s spin-0
+<code class="docutils literal notranslate"><span class="pre">moments_rho4</span></code> for a single object, given its HSM adaptive-moment result.</p>
+<p>The spin-2 combinations follow the PSFHOME convention: whiten the pixel grid
+with the object’s own second-moment matrix <code class="docutils literal notranslate"><span class="pre">M</span></code> (so a matched elliptical
+Gaussian becomes a unit circle), Gaussian-weight it, form the centred
+<code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">+</span> <span class="pre">q</span> <span class="pre">=</span> <span class="pre">4</span></code> moments <code class="docutils literal notranslate"><span class="pre">M_pq</span></code> over the whitened coordinates <code class="docutils literal notranslate"><span class="pre">(u,</span> <span class="pre">v)</span></code>, and
+return</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">fourth_moment_1</span> <span class="o">=</span> <span class="n">M_40</span> <span class="o">-</span> <span class="n">M_04</span>
+<span class="n">fourth_moment_2</span> <span class="o">=</span> <span class="mi">2</span> <span class="o">*</span> <span class="p">(</span><span class="n">M_13</span> <span class="o">+</span> <span class="n">M_31</span><span class="p">)</span>
+</pre></div>
+</div>
+<p><strong>Frame handling.</strong> Whitening with the <em>symmetric</em> matrix square root
+<code class="docutils literal notranslate"><span class="pre">sqrt(inv(M))</span></code> leaves the whitened axes aligned with the coordinate frame
+in which <code class="docutils literal notranslate"><span class="pre">M</span></code> and the grid are built (it rescales along the object’s
+principal axes but does not rotate the frame). The spin-2 combinations are
+therefore measured relative to <em>those</em> axes. To make them a property of the
+sky and not of the CCD orientation, everything must live in one frame — the
+world frame:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">moms</span></code> comes from <code class="docutils literal notranslate"><span class="pre">FindAdaptiveMom(use_sky_coords=True)</span></code>, so
+<code class="docutils literal notranslate"><span class="pre">observed_shape</span></code>, <code class="docutils literal notranslate"><span class="pre">moments_sigma</span></code> (arcsec) and <code class="docutils literal notranslate"><span class="pre">moments_centroid</span></code>
+are already in world <code class="docutils literal notranslate"><span class="pre">(u,</span> <span class="pre">v)</span></code> coordinates. <code class="docutils literal notranslate"><span class="pre">M</span></code> built from them is the
+world-frame second-moment matrix.</p></li>
+<li><p>The pixel grid is mapped to world offsets about the centroid with the local
+WCS Jacobian <code class="docutils literal notranslate"><span class="pre">J</span></code>: <code class="docutils literal notranslate"><span class="pre">world</span> <span class="pre">=</span> <span class="pre">J</span> <span class="pre">&#64;</span> <span class="pre">(pixel</span> <span class="pre">-</span> <span class="pre">true_center)</span></code>. galsim reports
+<code class="docutils literal notranslate"><span class="pre">moments_centroid</span></code> relative to the stamp <code class="docutils literal notranslate"><span class="pre">true_center</span></code>, so subtracting
+it gives <code class="docutils literal notranslate"><span class="pre">J</span> <span class="pre">&#64;</span> <span class="pre">(pixel</span> <span class="pre">-</span> <span class="pre">pixel_centroid)</span></code> — the world offset from the
+centroid, in the same arcsec units as <code class="docutils literal notranslate"><span class="pre">M</span></code>.</p></li>
+</ul>
+<p>The result is invariant under a re-orientation of the pixel frame (a
+different WCS rotation viewing the same sky object) — the science guarantee
+that motivates the sky-coordinate measurement. When <code class="docutils literal notranslate"><span class="pre">wcs</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code> the
+computation is done consistently in the pixel frame instead (the axes are
+then the CCD axes and the result is <em>not</em> frame-invariant); this path exists
+only for the pixel-frame branch.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>image</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Object postage stamp (PSF or star vignet), masked pixels already zeroed.</p></li>
+<li><p><strong>moms</strong> (<em>galsim.hsm.ShapeData</em>) – Adaptive-moment result for <code class="docutils literal notranslate"><span class="pre">image</span></code>. Measured with
+<code class="docutils literal notranslate"><span class="pre">use_sky_coords=True</span></code> when <code class="docutils literal notranslate"><span class="pre">wcs</span></code> is provided.</p></li>
+<li><p><strong>wcs</strong> (<em>galsim.JacobianWCS</em><em>, </em><em>optional</em>) – Local WCS at the object position, matching the one attached to the image
+for the <code class="docutils literal notranslate"><span class="pre">use_sky_coords</span></code> measurement. <code class="docutils literal notranslate"><span class="pre">None</span></code> selects the pixel frame.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">(fourth_moment_1,</span> <span class="pre">fourth_moment_2,</span> <span class="pre">moments_rho4)</span></code>. On an HSM failure
+(<code class="docutils literal notranslate"><span class="pre">moms.error_message</span></code> set) the spin-2 terms are filled with <code class="docutils literal notranslate"><span class="pre">0.0</span></code> and
+<code class="docutils literal notranslate"><span class="pre">moments_rho4</span></code> is passed through (<code class="docutils literal notranslate"><span class="pre">-1</span></code> on failure); the accompanying
+<code class="docutils literal notranslate"><span class="pre">FLAG</span></code> column is the source of truth for validity.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a> of <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row">
+<span class="sig-name descname"><span class="pre">_hsm_row</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">image</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">moms</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">wcs</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_hsm_row"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row" title="Link to this definition">#</a></dt>
+<dd><p>HSM shape row for one object, ordered as <code class="docutils literal notranslate"><span class="pre">_HSM_ROW</span></code>.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp._hsm_columns">
+<span class="sig-name descname"><span class="pre">_hsm_columns</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">shapes</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">obj</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#_hsm_columns"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_columns" title="Link to this definition">#</a></dt>
+<dd><p>Named <code class="docutils literal notranslate"><span class="pre">HSM_*_&lt;obj&gt;</span></code> columns from HSM shape rows.</p>
+<p>&#64;sc [label:schema] hsm-column-grammar
+The only place the <code class="docutils literal notranslate"><span class="pre">_HSM_ROW</span></code> slot order meets the column grammar:
+sigma is stored as <code class="docutils literal notranslate"><span class="pre">T</span></code> (<code class="docutils literal notranslate"><span class="pre">cs_util.size.sigma_to_T</span></code>), <code class="docutils literal notranslate"><span class="pre">FLAG</span></code> as int,
+the fourth moments under <code class="docutils literal notranslate"><span class="pre">M4_1</span></code>/<code class="docutils literal notranslate"><span class="pre">M4_2</span></code>/<code class="docutils literal notranslate"><span class="pre">RHO4</span></code>. Every writer in this
+module (single-epoch, validation, multi-epoch) goes through here.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>shapes</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Shape rows, <code class="docutils literal notranslate"><span class="pre">(n_obj,</span> <span class="pre">len(_HSM_ROW))</span></code> or a single <code class="docutils literal notranslate"><span class="pre">(len(_HSM_ROW),)</span></code>
+row; a single row yields Python scalars.</p></li>
+<li><p><strong>obj</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Object token, <code class="docutils literal notranslate"><span class="pre">&quot;PSF&quot;</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;STAR&quot;</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Column name -&gt; values.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.psfex_monomials">
+<span class="sig-name descname"><span class="pre">psfex_monomials</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">groups</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">degrees</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#psfex_monomials"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.psfex_monomials" title="Link to this definition">#</a></dt>
+<dd><p>Exponents of PSFEx’s polynomial terms, in its basis order.</p>
+<p>PSFEx enumerates terms as an odometer over the context dimensions in
+<code class="docutils literal notranslate"><span class="pre">PSFVAR_KEYS</span></code> order: the first dimension’s exponent is raised while its
+group’s degree budget allows, otherwise it is reset to zero and the next
+dimension is raised. For one group of (x, y) at degree 2 this is
+1, x, x², y, xy, y².</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>groups</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – 1-based group of each context dimension (<code class="docutils literal notranslate"><span class="pre">POLGRPn</span></code>)</p></li>
+<li><p><strong>degrees</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Degree of each group (<code class="docutils literal notranslate"><span class="pre">POLDEGn</span></code>)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">(n_terms,</span> <span class="pre">n_dim)</span></code> exponents</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats">
+<span class="sig-name descname"><span class="pre">reserve_star_stats</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">star_shapes</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">psf_shapes</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#reserve_star_stats"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats" title="Link to this definition">#</a></dt>
+<dd><p>Reserve-Star Statistics.</p>
+<p>Summarise how well a CCD’s PSF model predicts its reserve stars, the
+held-out split PSFEx did not fit.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_reserve_gate]
+Only stars whose star and PSF HSM moments both succeeded count. A star’s
+ellipticity residual is the modulus <code class="docutils literal notranslate"><span class="pre">|g_star</span> <span class="pre">-</span> <span class="pre">g_psf|</span></code> of the
+reduced-shear difference, its size residual <code class="docutils literal notranslate"><span class="pre">|T_star</span> <span class="pre">-</span> <span class="pre">T_psf|</span> <span class="pre">/</span> <span class="pre">T_star</span></code>.
+The CCD is summarised by their medians, which a few odd stars (a blend, a
+cosmic ray) do not move and a model fitted to galaxies or damaged stars
+does.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>star_shapes</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – HSM shape rows (<code class="docutils literal notranslate"><span class="pre">_HSM_ROW</span></code>) of the reserve stars and of the PSF
+model at their positions, <code class="docutils literal notranslate"><span class="pre">(n_star,</span> <span class="pre">len(_HSM_ROW))</span></code>.</p></li>
+<li><p><strong>psf_shapes</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – HSM shape rows (<code class="docutils literal notranslate"><span class="pre">_HSM_ROW</span></code>) of the reserve stars and of the PSF
+model at their positions, <code class="docutils literal notranslate"><span class="pre">(n_star,</span> <span class="pre">len(_HSM_ROW))</span></code>.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">(n,</span> <span class="pre">median_dg,</span> <span class="pre">median_dT)</span></code>; the medians are NaN when <code class="docutils literal notranslate"><span class="pre">n</span></code> is 0.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)">tuple</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes">
+<span class="sig-name descname"><span class="pre">reserve_gate_passes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">n</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">median_dg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">median_dT</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_dg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_dT</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#reserve_gate_passes"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes" title="Link to this definition">#</a></dt>
+<dd><p>Reserve-Star Gate Verdict.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_reserve_gate]
+A CCD’s PSF model passes when neither median residual of
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats" title="shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats"><code class="xref py py-func docutils literal notranslate"><span class="pre">reserve_star_stats()</span></code></a> exceeds its threshold. A model no reserve star
+can measure (<code class="docutils literal notranslate"><span class="pre">n</span></code> is 0) fails: nothing vouches for it.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><code class="docutils literal notranslate"><span class="pre">True</span></code> if the model passes</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">PSFExInterpolator</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dotpsf_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">galcat_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">output_path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">img_number</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">w_log</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pos_params</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">get_shapes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">star_thresh</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">20</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">chi2_thresh</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">2</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stamp_phase</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">default_colour</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">reserve_gate</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>The PSFEx Interpolator Class.</p>
+<p>This class uses a PSFEx output file to compute the PSF at desired
+positions.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>dotpsf_path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to PSFEx output file; can be <cite>None</cite> in multi-epoch mode</p></li>
+<li><p><strong>galcat_path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to SExtractor-like galaxy catalogue</p></li>
+<li><p><strong>output_path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to folder where output PSFs should be written</p></li>
+<li><p><strong>img_number</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – File number string</p></li>
+<li><p><strong>w_log</strong> (<a class="reference external" href="https://docs.python.org/3/library/logging.html#logging.Logger" title="(in Python v3.15)"><em>logging.Logger</em></a>) – Logging instance</p></li>
+<li><p><strong>pos_params</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em>, </em><em>optional</em>) – Desired position parameters, ff provided, there should be exactly two,
+and they must also be present in the galaxy catalogue; otherwise,
+they are read directly from the <code class="docutils literal notranslate"><span class="pre">.psf</span></code> file.</p></li>
+<li><p><strong>get_shapes</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code> will compute shapes for the PSF model</p></li>
+<li><p><strong>star_thresh</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Threshold of stars under which the PSF is not interpolated</p></li>
+<li><p><strong>thresh_chi2</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Threshold for chi squared</p></li>
+<li><p><strong>stamp_phase</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code>, render each PSF at the sub-pixel phase of the stamp it is
+compared with or fitted against, rather than centred; see
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets"><code class="xref py py-meth docutils literal notranslate"><span class="pre">_stamp_offsets()</span></code></a> and <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me"><code class="xref py py-meth docutils literal notranslate"><span class="pre">process_me()</span></code></a></p></li>
+<li><p><strong>reserve_gate</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a><em>, </em><em>optional</em>) – Thresholds of the reserve-star gate, the <code class="docutils literal notranslate"><span class="pre">max_dg</span></code> and <code class="docutils literal notranslate"><span class="pre">max_dT</span></code>
+arguments of <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes" title="shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes"><code class="xref py py-func docutils literal notranslate"><span class="pre">reserve_gate_passes()</span></code></a>, applied by the
+validation pass; <code class="docutils literal notranslate"><span class="pre">None</span></code> measures the reserve stars without judging
+the model. See <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve"><code class="xref py py-meth docutils literal notranslate"><span class="pre">_judge_reserve()</span></code></a>.</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process">
+<span class="sig-name descname"><span class="pre">process</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.process"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process" title="Link to this definition">#</a></dt>
+<dd><p>Process.</p>
+<p>Process the PSF interpolation single-epoch run.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_position_parameters">
+<span class="sig-name descname"><span class="pre">_get_position_parameters</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._get_position_parameters"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_position_parameters" title="Link to this definition">#</a></dt>
+<dd><p>Get Position Parameters.</p>
+<p>Read position parameters from <code class="docutils literal notranslate"><span class="pre">.psf</span></code> file.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_galaxy_positions">
+<span class="sig-name descname"><span class="pre">_get_galaxy_positions</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._get_galaxy_positions"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_galaxy_positions" title="Link to this definition">#</a></dt>
+<dd><p>Get Galaxy Positions.</p>
+<p>Extract galaxy positions from galaxy catalogue.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex">
+<span class="sig-name descname"><span class="pre">interpsfex</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dotpsfpath</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">pos</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">colour</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">reserve_verdict</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.interpsfex"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex" title="Link to this definition">#</a></dt>
+<dd><p>Interpolate PSFEx.</p>
+<p>Use PSFEx generated model to perform spatial PSF interpolation, and
+return the PSFs as native-pixel stamps whatever the model’s sampling
+(<code class="docutils literal notranslate"><span class="pre">PSF_SAMP</span></code>); see <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps" title="shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="xref py py-func docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a>.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_rendering]</p>
+<p>&#64;sc [decision:star_selection_psf.psf_acceptance_thresholds,label:gate] psf-gate-path-specific-output
+Validation logs a rejected gate and skips writing validation output;
+the multi-epoch science path logs the same sentinel and skips that CCD
+so affected objects lose its epoch.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_reserve_gate,label:gate] reserve-verdict-from-validation
+The reserve-star verdict is decided once, by the validation pass
+(<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve"><code class="xref py py-meth docutils literal notranslate"><span class="pre">_judge_reserve()</span></code></a>), and lives in the <code class="docutils literal notranslate"><span class="pre">.psf</span></code> header as
+<code class="docutils literal notranslate"><span class="pre">RSV_OK</span></code>; the multi-epoch path reads it here and never re-judges. A
+header without <code class="docutils literal notranslate"><span class="pre">RSV_OK</span></code> was not judged and passes.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>dotpsfpath</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to <code class="docutils literal notranslate"><span class="pre">.psf</span></code> file (PSFEx output)</p></li>
+<li><p><strong>pos</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Positions where the PSF model should be evaluated</p></li>
+<li><p><strong>offsets</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> sub-pixel <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> of each PSF centre from its
+stamp centre; <code class="docutils literal notranslate"><span class="pre">None</span></code> centres every stamp</p></li>
+<li><p><strong>colour</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – Colour of each object, for a model with a colour context
+(<code class="docutils literal notranslate"><span class="pre">PSFVAR_KEYS</span></code> beyond position); defaults to <code class="docutils literal notranslate"><span class="pre">default_colour</span></code></p></li>
+<li><p><strong>reserve_verdict</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>, </em><em>optional</em>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code>, also decline a model whose header carries a failed
+reserve-star verdict (<code class="docutils literal notranslate"><span class="pre">RSV_OK</span> <span class="pre">=</span> <span class="pre">F</span></code>)</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Array of native-pixel PSF stamps, one per requested position, or
+the sentinel of the gate that declined the model</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a> or <a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)">str</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate">
+<span class="sig-name descname"><span class="pre">_interpolate</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._interpolate"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate" title="Link to this definition">#</a></dt>
+<dd><p>Interpolate.</p>
+<p>Run Sheldon and Rykoff’s PSFEx interpolator method at the desired
+positions.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets">
+<span class="sig-name descname"><span class="pre">_stamp_offsets</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._stamp_offsets"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets" title="Link to this definition">#</a></dt>
+<dd><p>Stamp Offsets.</p>
+<p>Sub-pixel offsets of the catalogue positions from the centres of the
+catalogue’s SExtractor <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code> stamps, which are what the PSF is
+compared with on the single-exposure paths: validation measures star
+<code class="docutils literal notranslate"><span class="pre">VIGNET</span></code> and PSF with HSM side by side, each with the local WCS at
+the star’s <code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>. Rendered at that offset, the PSF stamp is
+the model’s image of the star as sampled in its <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code>, which is
+also how PSFEx maps its model onto a training star. The positions must
+be 1-indexed image coordinates (<code class="docutils literal notranslate"><span class="pre">XWIN_IMAGE</span></code>, <code class="docutils literal notranslate"><span class="pre">YWIN_IMAGE</span></code>); see
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets" title="shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="xref py py-func docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> offsets in pixels.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes">
+<span class="sig-name descname"><span class="pre">_get_psfshapes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">wcs_list</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._get_psfshapes"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes" title="Link to this definition">#</a></dt>
+<dd><p>Get PSF Shapes.</p>
+<p>Compute shapes of PSF at galaxy positions using HSM.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>wcs_list</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><em>galsim.BaseWCS</em><em>, </em><em>optional</em>) – Local WCS at each object position (see <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list" title="shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list"><code class="xref py py-func docutils literal notranslate"><span class="pre">local_wcs_list()</span></code></a>). When
+provided, HSM adaptive moments are measured directly in world
+coordinates (<code class="docutils literal notranslate"><span class="pre">use_sky_coords=True</span></code>), so the <code class="docutils literal notranslate"><span class="pre">g1</span></code>/<code class="docutils literal notranslate"><span class="pre">g2</span></code>/<code class="docutils literal notranslate"><span class="pre">sigma</span></code>
+returned are already in sky coordinates and need no post-hoc
+rotation. When <code class="docutils literal notranslate"><span class="pre">None</span></code>, moments are measured in the pixel frame.</p>
+</dd>
+</dl>
+<p class="rubric">Notes</p>
+<p>In addition to the second-moment shape, the spin-2 fourth-moment
+combinations and galsim’s spin-0 <code class="docutils literal notranslate"><span class="pre">moments_rho4</span></code> are stored (the
+<code class="docutils literal notranslate"><span class="pre">M4_1</span></code>, <code class="docutils literal notranslate"><span class="pre">M4_2</span></code>, <code class="docutils literal notranslate"><span class="pre">RHO4</span></code> slots of <code class="docutils literal notranslate"><span class="pre">_HSM_ROW</span></code>). With a <code class="docutils literal notranslate"><span class="pre">wcs_list</span></code> these are computed in the
+world frame so they are invariant to the CCD orientation; see
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments" title="shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments"><code class="xref py py-func docutils literal notranslate"><span class="pre">_fourth_moments()</span></code></a>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output">
+<span class="sig-name descname"><span class="pre">_write_output</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._write_output"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output" title="Link to this definition">#</a></dt>
+<dd><p>Write Output.</p>
+<p>Save computed PSFs to a FITS file.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_validation">
+<span class="sig-name descname"><span class="pre">process_validation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">psfex_cat_path</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.process_validation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_validation" title="Link to this definition">#</a></dt>
+<dd><p>Process Validation.</p>
+<p>Process validation steps.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>str</strong> – Path to PSFEx catalogue</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve">
+<span class="sig-name descname"><span class="pre">_judge_reserve</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._judge_reserve"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve" title="Link to this definition">#</a></dt>
+<dd><p>Judge Reserve Stars.</p>
+<p>Measure the reserve stars against the PSF model
+(<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats" title="shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats"><code class="xref py py-func docutils literal notranslate"><span class="pre">reserve_star_stats()</span></code></a>), record the statistics in the <code class="docutils literal notranslate"><span class="pre">.psf</span></code>
+header and, with a <code class="docutils literal notranslate"><span class="pre">reserve_gate</span></code>, judge the model.</p>
+<p>&#64;sc [decision:star_selection_psf.psf_reserve_gate]
+The header gains <code class="docutils literal notranslate"><span class="pre">RSV_N</span></code>, <code class="docutils literal notranslate"><span class="pre">RSV_DG</span></code> and <code class="docutils literal notranslate"><span class="pre">RSV_DT</span></code> (the star count
+and median residuals) and, when the gate is configured, the verdict
+<code class="docutils literal notranslate"><span class="pre">RSV_OK</span></code>, which the multi-epoch pass obeys (see
+<a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex"><code class="xref py py-meth docutils literal notranslate"><span class="pre">interpsfex()</span></code></a>). A rejected model gets no validation output, as
+for the other acceptance gates, so its stars stay out of the star
+catalogue and its CCD out of the validated-PSF maps.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><code class="docutils literal notranslate"><span class="pre">False</span></code> if the gate rejects the model, <code class="docutils literal notranslate"><span class="pre">True</span></code> otherwise</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)">bool</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_starshapes">
+<span class="sig-name descname"><span class="pre">_get_starshapes</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">star_vign</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">wcs_list</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._get_starshapes"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_starshapes" title="Link to this definition">#</a></dt>
+<dd><p>Get Star Shapes.</p>
+<p>Compute shapes of stars at stars positions using HSM.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>star_vign</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Array containing the star’s vignets.</p></li>
+<li><p><strong>wcs_list</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a><em> of </em><em>galsim.BaseWCS</em><em>, </em><em>optional</em>) – Local WCS at each star position; see <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes"><code class="xref py py-meth docutils literal notranslate"><span class="pre">_get_psfshapes()</span></code></a>. When
+provided, moments are measured in world coordinates
+(<code class="docutils literal notranslate"><span class="pre">use_sky_coords=True</span></code>).</p></li>
+</ul>
+</dd>
+</dl>
+<p class="rubric">Notes</p>
+<p>As in <a class="reference internal" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes" title="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes"><code class="xref py py-meth docutils literal notranslate"><span class="pre">_get_psfshapes()</span></code></a>, the spin-2 fourth-moment combinations and
+galsim’s <code class="docutils literal notranslate"><span class="pre">moments_rho4</span></code> are stored (the <code class="docutils literal notranslate"><span class="pre">M4_1</span></code>, <code class="docutils literal notranslate"><span class="pre">M4_2</span></code>, <code class="docutils literal notranslate"><span class="pre">RHO4</span></code>
+slots of <code class="docutils literal notranslate"><span class="pre">_HSM_ROW</span></code>),
+world-frame when a <code class="docutils literal notranslate"><span class="pre">wcs_list</span></code> is given. Masked pixels are zeroed before
+the fourth-moment sum so they do not contribute.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._galcat_wcs">
+<span class="sig-name descname"><span class="pre">_galcat_wcs</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._galcat_wcs"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._galcat_wcs" title="Link to this definition">#</a></dt>
+<dd><p>Galaxy Catalogue WCS.</p>
+<p>Read the CCD image WCS from the SExtractor FITS_LDAC galaxy catalogue.
+The original image header is stored as a card list in the <code class="docutils literal notranslate"><span class="pre">LDAC_IMHEAD</span></code>
+HDU (HDU 1).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p>WCS of the CCD the stars/PSFs live on.</p>
+</dd>
+<dt class="field-even">Return type<span class="colon">:</span></dt>
+<dd class="field-even"><p>galsim.AstropyWCS</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfexcatdict">
+<span class="sig-name descname"><span class="pre">_get_psfexcatdict</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">psfex_cat_path</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._get_psfexcatdict"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfexcatdict" title="Link to this definition">#</a></dt>
+<dd><p>Get PSFEx Catalogue Dictionary.</p>
+<p>Get data from PSFEx <code class="docutils literal notranslate"><span class="pre">.cat</span></code> file.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>psfex_cat_path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to the <code class="docutils literal notranslate"><span class="pre">.cat</span></code> file from PSFEx</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Dictionary containing information from the PFSEx <code class="docutils literal notranslate"><span class="pre">.cat</span></code> file</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_validation">
+<span class="sig-name descname"><span class="pre">_write_output_validation</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">star_dict</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._write_output_validation"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_validation" title="Link to this definition">#</a></dt>
+<dd><p>Write Output Validation.</p>
+<p>Save computed PSFs and stars to fits file.</p>
+<p>&#64;sc [label:schema] star-key-unique
+Each row carries the exposure ID, CCD and zero-based ordinal within
+that CCD, so their tuple is unique. Exposure IDs remain strings to
+preserve leading zeros. Both merges reconstruct these fields for older
+files; test_star_key_unique checks the merged rows and
+test_validation_writer_emits_star_keys checks the emitter.</p>
+<p>&#64;sc [label:schema] psfex-validation-hsm-columns
+Writes <code class="docutils literal notranslate"><span class="pre">_hsm_columns</span></code> for both <code class="docutils literal notranslate"><span class="pre">PSF</span></code> and <code class="docutils literal notranslate"><span class="pre">STAR</span></code> — the exact
+<code class="docutils literal notranslate"><span class="pre">HSM_*</span></code> set <code class="docutils literal notranslate"><span class="pre">MergeStarCatPSFEX.process</span></code> reads without fallback;
+add or rename on both sides together (<code class="docutils literal notranslate"><span class="pre">test_hsm_column_seams</span></code>).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>star_dict</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a>) – Dictionary containing star information</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me">
+<span class="sig-name descname"><span class="pre">process_me</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dot_psf_dirs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dot_psf_pattern</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">f_wcs_path</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator.process_me"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me" title="Link to this definition">#</a></dt>
+<dd><p>Process Multi-Epoch.</p>
+<p>Process multi-epoc PSF interpolation.</p>
+<p>With <code class="docutils literal notranslate"><span class="pre">stamp_phase</span></code>, each epoch’s PSF is rendered at the sub-pixel
+offset of the object from the centre of that epoch’s galaxy stamp.
+The vignetmaker cuts the stamp around <code class="docutils literal notranslate"><span class="pre">numpy.round</span></code> of the object’s
+0-indexed exposure position, projected from the same
+<code class="docutils literal notranslate"><span class="pre">POSITION_PARAMS</span></code> through the same exposure WCS
+(<a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps" title="shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps"><code class="xref py py-func docutils literal notranslate"><span class="pre">shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps()</span></code></a>),
+so the offset is <code class="docutils literal notranslate"><span class="pre">gal_pos</span> <span class="pre">-</span> <span class="pre">round(gal_pos)</span></code>: the vignette’s
+<code class="docutils literal notranslate"><span class="pre">OFFSET</span></code>, in <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code> order. The PSF stamp is then the model’s
+image of a point source at the object’s centroid, sampled on the
+galaxy stamp’s pixel grid. ngmix metacal turns both stamps into
+<code class="docutils literal notranslate"><span class="pre">InterpolatedImage</span></code> profiles centred on their stamp centres and
+divides one by the other, so for a point-like galaxy the
+deconvolution is exact at every sampling and the deconvolved galaxy
+sits at the stamp centre, a sub-pixel distance from the ngmix
+centroid prior, which is placed at the <code class="docutils literal notranslate"><span class="pre">OFFSET</span></code>
+(<code class="docutils literal notranslate"><span class="pre">centroid_source=&quot;wcs&quot;</span></code>). With centred PSFs the deconvolved galaxy
+sits at the <code class="docutils literal notranslate"><span class="pre">OFFSET</span></code>, and the aliased high frequencies of an
+undersampled PSF do not match the galaxy’s.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>dot_psf_dirs</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#list" title="(in Python v3.15)"><em>list</em></a>) – Paths to the directory containing the <code class="docutils literal notranslate"><span class="pre">.psf</span></code> files</p></li>
+<li><p><strong>dot_psf_pattern</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Common pattern of the <code class="docutils literal notranslate"><span class="pre">.psf</span></code> files</p></li>
+<li><p><strong>f_wcs_path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to the log file containing the WCS for each CCDs</p></li>
+</ul>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate_me">
+<span class="sig-name descname"><span class="pre">_interpolate_me</span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._interpolate_me"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate_me" title="Link to this definition">#</a></dt>
+<dd><p>Interpolate Multi-Epoch.</p>
+<p>Interpolate PSFs for multi-epoch run.</p>
+<p>&#64;sc [label:schema] psfex-me-shapes-columns
+The per-epoch <code class="docutils literal notranslate"><span class="pre">SHAPES</span></code> dict is <code class="docutils literal notranslate"><span class="pre">_hsm_columns(row,</span> <span class="pre">&quot;PSF&quot;)</span></code> and
+must carry every column <code class="docutils literal notranslate"><span class="pre">make_cat._save_psf_data</span></code> copies into
+<code class="docutils literal notranslate"><span class="pre">HSM_*_PSF_n</span></code> (<code class="docutils literal notranslate"><span class="pre">test_hsm_column_seams</span></code> checks the superset).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Raises<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#KeyError" title="(in Python v3.15)"><strong>KeyError</strong></a> – If ‘N_EPOCH’ key not in input catalogue</p>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Dictionnary containing object Ids, the interpolated PSFs and shapes
+(optionally)</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_me">
+<span class="sig-name descname"><span class="pre">_write_output_me</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">output_dict</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/psfex_interp_package/psfex_interp.html#PSFExInterpolator._write_output_me"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_me" title="Link to this definition">#</a></dt>
+<dd><p>Write Output Multi-Epoch.</p>
+<p>Save computed PSFs to numpy object file for multi-epoch run.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><p><strong>output_dict</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)"><em>dict</em></a>) – Dictionnary of outputs to save</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="shapepipe.modules.psfex_interp_package.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">shapepipe.modules.psfex_interp_package</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="shapepipe.modules.psfex_package.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">shapepipe.modules.psfex_package</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3"><code class="docutils literal notranslate"><span class="pre">_lanczos3()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix"><code class="docutils literal notranslate"><span class="pre">_resample_matrix()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list"><code class="docutils literal notranslate"><span class="pre">local_wcs_list()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments"><code class="docutils literal notranslate"><span class="pre">_fourth_moments()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row"><code class="docutils literal notranslate"><span class="pre">_hsm_row()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_columns"><code class="docutils literal notranslate"><span class="pre">_hsm_columns()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.psfex_monomials"><code class="docutils literal notranslate"><span class="pre">psfex_monomials()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats"><code class="docutils literal notranslate"><span class="pre">reserve_star_stats()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes"><code class="docutils literal notranslate"><span class="pre">reserve_gate_passes()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_position_parameters"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_position_parameters()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_galaxy_positions"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_galaxy_positions()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.interpsfex"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.interpsfex()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._interpolate()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._stamp_offsets"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._stamp_offsets()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfshapes"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_psfshapes()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_validation"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process_validation()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._judge_reserve"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._judge_reserve()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_starshapes"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_starshapes()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._galcat_wcs"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._galcat_wcs()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._get_psfexcatdict"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._get_psfexcatdict()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_validation"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output_validation()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator.process_me"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator.process_me()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._interpolate_me"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._interpolate_me()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator._write_output_me"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator._write_output_me()</span></code></a></li>
+</ul>
+</li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 14 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

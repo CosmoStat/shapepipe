@@ -1,0 +1,1496 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>shapepipe.modules.sextractor_package.sextractor_script &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../../../../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../../_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../../../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../../../../_static/documentation_options.js?v=051bfb12"></script>
+    <script src="../../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_modules/shapepipe/modules/sextractor_package/sextractor_script';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-rc.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="../../../../about.html" />
+    <link rel="index" title="Index" href="../../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../../search.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="14 Dec, 2026"/>
+  
+    
+    <script src="../../../../_static/searchtools.js"></script>
+    <script src="../../../../_static/language_data.js"></script>
+    <script src="../../../../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+        
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../pipeline_tutorial.html">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../../shapepipe.html">shapepipe</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.modules.html">shapepipe.modules</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.utilities.html">shapepipe.utilities</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.hsc.html">shapepipe.utilities.hsc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2F_modules/shapepipe/modules/sextractor_package/sextractor_script.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1></h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <h1>Source code for shapepipe.modules.sextractor_package.sextractor_script</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""SEXTRACTOR SCRIPT.</span>
+
+<span class="sd">This module builds the SExtractor command line.</span>
+
+<span class="sd">:Author: Axel Guinot, Martin Kilbinger</span>
+
+<span class="sd">"""</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy.io</span><span class="w"> </span><span class="kn">import</span> <span class="n">fits</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy.wcs.wcs</span><span class="w"> </span><span class="kn">import</span> <span class="n">InvalidCoordinateError</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">file_io</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.pipeline.sqlite_store</span><span class="w"> </span><span class="kn">import</span> <span class="n">read_sqlitedict</span>
+
+
+<div class="viewcode-block" id="cut_stamps">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.cut_stamps">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">cut_stamps</span><span class="p">(</span><span class="n">array</span><span class="p">,</span> <span class="n">col</span><span class="p">,</span> <span class="n">row</span><span class="p">,</span> <span class="n">stamp_size</span><span class="p">,</span> <span class="n">fill</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Cut one square stamp per object from a 2-D array.</span>
+
+<span class="sd">    Each stamp is ``stamp_size`` pixels on a side with the 0-based pixel</span>
+<span class="sd">    (``row``, ``col``) at index ``stamp_size // 2`` on both axes; pixels off</span>
+<span class="sd">    the array take ``fill``. This is the window SExtractor cuts ``VIGNET``</span>
+<span class="sd">    with, so stamps cut at the same centres from arrays on one pixel grid are</span>
+<span class="sd">    registered pixel for pixel.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    array : numpy.ndarray</span>
+<span class="sd">        2-D array, shape ``(ny, nx)``</span>
+<span class="sd">    col, row : array_like of int</span>
+<span class="sd">        0-based column and row of each stamp's centre pixel</span>
+<span class="sd">    stamp_size : int</span>
+<span class="sd">        Side length of the stamps</span>
+<span class="sd">    fill : scalar</span>
+<span class="sd">        Value of the stamp pixels off the array</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    numpy.ndarray</span>
+<span class="sd">        Stamps, shape ``(n_obj, stamp_size, stamp_size)``, dtype of ``array``</span>
+
+<span class="sd">    """</span>
+    <span class="n">ny</span><span class="p">,</span> <span class="n">nx</span> <span class="o">=</span> <span class="n">array</span><span class="o">.</span><span class="n">shape</span>
+    <span class="n">half</span> <span class="o">=</span> <span class="n">stamp_size</span> <span class="o">//</span> <span class="mi">2</span>
+    <span class="n">stamps</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">((</span><span class="nb">len</span><span class="p">(</span><span class="n">col</span><span class="p">),</span> <span class="n">stamp_size</span><span class="p">,</span> <span class="n">stamp_size</span><span class="p">),</span> <span class="n">fill</span><span class="p">,</span> <span class="n">array</span><span class="o">.</span><span class="n">dtype</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">i</span><span class="p">,</span> <span class="p">(</span><span class="n">xi</span><span class="p">,</span> <span class="n">yi</span><span class="p">)</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">col</span><span class="p">,</span> <span class="n">row</span><span class="p">)):</span>
+        <span class="n">x0</span><span class="p">,</span> <span class="n">y0</span> <span class="o">=</span> <span class="n">xi</span> <span class="o">-</span> <span class="n">half</span><span class="p">,</span> <span class="n">yi</span> <span class="o">-</span> <span class="n">half</span>
+        <span class="n">xc0</span><span class="p">,</span> <span class="n">xc1</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">x0</span><span class="p">),</span> <span class="nb">min</span><span class="p">(</span><span class="n">nx</span><span class="p">,</span> <span class="n">x0</span> <span class="o">+</span> <span class="n">stamp_size</span><span class="p">)</span>
+        <span class="n">yc0</span><span class="p">,</span> <span class="n">yc1</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="n">y0</span><span class="p">),</span> <span class="nb">min</span><span class="p">(</span><span class="n">ny</span><span class="p">,</span> <span class="n">y0</span> <span class="o">+</span> <span class="n">stamp_size</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">xc0</span> <span class="o">&gt;=</span> <span class="n">xc1</span> <span class="ow">or</span> <span class="n">yc0</span> <span class="o">&gt;=</span> <span class="n">yc1</span><span class="p">:</span>
+            <span class="k">continue</span>
+        <span class="n">stamps</span><span class="p">[</span><span class="n">i</span><span class="p">,</span> <span class="n">yc0</span> <span class="o">-</span> <span class="n">y0</span><span class="p">:</span><span class="n">yc1</span> <span class="o">-</span> <span class="n">y0</span><span class="p">,</span> <span class="n">xc0</span> <span class="o">-</span> <span class="n">x0</span><span class="p">:</span><span class="n">xc1</span> <span class="o">-</span> <span class="n">x0</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="n">array</span><span class="p">[</span><span class="n">yc0</span><span class="p">:</span><span class="n">yc1</span><span class="p">,</span> <span class="n">xc0</span><span class="p">:</span><span class="n">xc1</span><span class="p">]</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="n">stamps</span></div>
+
+
+
+<div class="viewcode-block" id="seg_vignet_column">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_column">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">seg_vignet_column</span><span class="p">(</span><span class="n">seg_vignets</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The ``SEG_VIGNET`` LDAC column: one int32 seg stamp per object.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    seg_vignets : numpy.ndarray</span>
+<span class="sd">        Segmentation stamps, shape ``(n_obj, stamp_size, stamp_size)``, cut</span>
+<span class="sd">        on ``VIGNET``'s grid (:func:`cut_stamps`)</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    astropy.io.fits.Column</span>
+<span class="sd">        The column, laid out as ``VIGNET`` is</span>
+
+<span class="sd">    """</span>
+    <span class="n">n_obj</span><span class="p">,</span> <span class="n">ny</span><span class="p">,</span> <span class="n">nx</span> <span class="o">=</span> <span class="n">seg_vignets</span><span class="o">.</span><span class="n">shape</span>
+    <span class="k">return</span> <span class="n">fits</span><span class="o">.</span><span class="n">Column</span><span class="p">(</span>
+        <span class="n">name</span><span class="o">=</span><span class="s2">"SEG_VIGNET"</span><span class="p">,</span>
+        <span class="nb">format</span><span class="o">=</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">ny</span><span class="w"> </span><span class="o">*</span><span class="w"> </span><span class="n">nx</span><span class="si">}</span><span class="s2">J"</span><span class="p">,</span>
+        <span class="n">array</span><span class="o">=</span><span class="n">seg_vignets</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">,</span> <span class="n">copy</span><span class="o">=</span><span class="kc">False</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="n">n_obj</span><span class="p">,</span> <span class="n">ny</span> <span class="o">*</span> <span class="n">nx</span><span class="p">),</span>
+        <span class="n">dim</span><span class="o">=</span><span class="sa">f</span><span class="s2">"(</span><span class="si">{</span><span class="n">nx</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">ny</span><span class="si">}</span><span class="s2">)"</span><span class="p">,</span>
+    <span class="p">)</span></div>
+
+
+
+<span class="c1"># Double-precision positions add_seg_vignet centres SEG_VIGNET on.</span>
+<span class="n">DOUBLE_POSITIONS</span> <span class="o">=</span> <span class="p">(</span><span class="s2">"X_IMAGE_DBL"</span><span class="p">,</span> <span class="s2">"Y_IMAGE_DBL"</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="vignet_centre">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.vignet_centre">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">vignet_centre</span><span class="p">(</span><span class="n">pos</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""The 0-based pixel SExtractor centres VIGNET on, along one axis.</span>
+
+<span class="sd">    SExtractor 2.25.0 (``src/analyse.c``, ``ix=(int)(obj-&gt;mx+0.49999)``,</span>
+<span class="sd">    unchanged in Debian's 2.25.0+ds-3) truncates the 0-based barycentre plus</span>
+<span class="sd">    0.49999. That is not round-to-nearest: a fractional part in</span>
+<span class="sd">    [0.5, 0.50001) goes down, where ``np.rint`` would go up (or to even).</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    pos : array_like of float</span>
+<span class="sd">        1-based double-precision position (``X_IMAGE_DBL`` or</span>
+<span class="sd">        ``Y_IMAGE_DBL``; SExtractor writes ``mx + 1``)</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    numpy.ndarray</span>
+<span class="sd">        0-based pixel index, int64</span>
+
+<span class="sd">    """</span>
+    <span class="n">mx</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">pos</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">float64</span><span class="p">)</span> <span class="o">-</span> <span class="mf">1.0</span>
+    <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">trunc</span><span class="p">(</span><span class="n">mx</span> <span class="o">+</span> <span class="mf">0.49999</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="seg_vignet_param_file">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_param_file">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">seg_vignet_param_file</span><span class="p">(</span><span class="n">dot_param</span><span class="p">,</span> <span class="n">output_path</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Write a SExtractor parameter file that also asks for the double</span>
+<span class="sd">    positions.</span>
+
+<span class="sd">    SExtractor centres VIGNET from its double-precision barycentre</span>
+<span class="sd">    (:func:`vignet_centre`), which the float32 ``X_IMAGE`` / ``Y_IMAGE``</span>
+<span class="sd">    cannot resolve near half pixels; ``X_IMAGE_DBL`` / ``Y_IMAGE_DBL``</span>
+<span class="sd">    carry it.</span>
+<span class="sd">    :func:`add_seg_vignet` reads them and drops them again.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    dot_param : str</span>
+<span class="sd">        Path to the configured parameter file</span>
+<span class="sd">    output_path : str</span>
+<span class="sd">        Path to write the extended parameter file to</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    str</span>
+<span class="sd">        ``output_path``</span>
+
+<span class="sd">    """</span>
+    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">dot_param</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+        <span class="n">text</span> <span class="o">=</span> <span class="n">f</span><span class="o">.</span><span class="n">read</span><span class="p">()</span>
+    <span class="k">if</span> <span class="n">text</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">text</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">"</span><span class="se">\n</span><span class="s2">"</span><span class="p">):</span>
+        <span class="n">text</span> <span class="o">+=</span> <span class="s2">"</span><span class="se">\n</span><span class="s2">"</span>
+    <span class="k">with</span> <span class="nb">open</span><span class="p">(</span><span class="n">output_path</span><span class="p">,</span> <span class="s2">"w"</span><span class="p">)</span> <span class="k">as</span> <span class="n">f</span><span class="p">:</span>
+        <span class="n">f</span><span class="o">.</span><span class="n">write</span><span class="p">(</span><span class="n">text</span> <span class="o">+</span> <span class="s2">""</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">}</span><span class="se">\n</span><span class="s2">"</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">DOUBLE_POSITIONS</span><span class="p">))</span>
+    <span class="k">return</span> <span class="n">output_path</span></div>
+
+
+
+<div class="viewcode-block" id="add_seg_vignet">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.add_seg_vignet">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">add_seg_vignet</span><span class="p">(</span><span class="n">cat_path</span><span class="p">,</span> <span class="n">seg_path</span><span class="p">,</span> <span class="n">w_log</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Add the ``SEG_VIGNET`` column to a SExtractor catalogue.</span>
+
+<span class="sd">    The SEGMENTATION check image, whose labels are the catalogue's</span>
+<span class="sd">    ``NUMBER``, is cut on the grid of each object's VIGNET, centred where</span>
+<span class="sd">    SExtractor centres VIGNET (:func:`vignet_centre` of ``X_IMAGE_DBL`` /</span>
+<span class="sd">    ``Y_IMAGE_DBL``, :func:`cut_stamps`), and written, int32 and 0 off the image, as</span>
+<span class="sd">    ``SEG_VIGNET`` in ``LDAC_OBJECTS``, which sets ngmix's catalogue-level</span>
+<span class="sd">    neighbour flag. ``SEG_LABEL`` keeps each object's check-image label,</span>
+<span class="sd">    which the catalogue join does not renumber, so vignetmaker can relabel</span>
+<span class="sd">    the full check image to the final ``NUMBER``. The double positions</span>
+<span class="sd">    (:func:`seg_vignet_param_file`) are dropped; every other HDU and column</span>
+<span class="sd">    is kept.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    cat_path : str</span>
+<span class="sd">        Path to the SExtractor FITS-LDAC catalogue, rewritten in place</span>
+<span class="sd">    seg_path : str</span>
+<span class="sd">        Path to the SEGMENTATION check image</span>
+<span class="sd">    w_log : logging.Logger, optional</span>
+<span class="sd">        Pipeline logger</span>
+
+<span class="sd">    Raises</span>
+<span class="sd">    ------</span>
+<span class="sd">    ValueError</span>
+<span class="sd">        If the catalogue lacks the double positions</span>
+
+<span class="sd">    """</span>
+    <span class="k">with</span> <span class="n">fits</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">cat_path</span><span class="p">)</span> <span class="k">as</span> <span class="n">hdul</span><span class="p">:</span>
+        <span class="n">hdus</span> <span class="o">=</span> <span class="p">[</span><span class="n">hdu</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span> <span class="k">for</span> <span class="n">hdu</span> <span class="ow">in</span> <span class="n">hdul</span><span class="p">]</span>
+    <span class="n">objects</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">h</span> <span class="k">for</span> <span class="n">h</span> <span class="ow">in</span> <span class="n">hdus</span> <span class="k">if</span> <span class="n">h</span><span class="o">.</span><span class="n">name</span> <span class="o">==</span> <span class="s2">"LDAC_OBJECTS"</span><span class="p">)</span>
+    <span class="n">data</span> <span class="o">=</span> <span class="n">objects</span><span class="o">.</span><span class="n">data</span>
+    <span class="n">missing</span> <span class="o">=</span> <span class="p">[</span><span class="n">name</span> <span class="k">for</span> <span class="n">name</span> <span class="ow">in</span> <span class="n">DOUBLE_POSITIONS</span> <span class="k">if</span> <span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">data</span><span class="o">.</span><span class="n">names</span><span class="p">]</span>
+    <span class="k">if</span> <span class="n">missing</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">cat_path</span><span class="si">}</span><span class="s2"> lacks </span><span class="si">{</span><span class="s1">', '</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">missing</span><span class="p">)</span><span class="si">}</span><span class="s2">, which SEG_VIGNET is"</span>
+            <span class="o">+</span> <span class="s2">" centred on; run SExtractor with seg_vignet_param_file."</span>
+        <span class="p">)</span>
+    <span class="n">col</span> <span class="o">=</span> <span class="n">vignet_centre</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s2">"X_IMAGE_DBL"</span><span class="p">])</span>
+    <span class="n">row</span> <span class="o">=</span> <span class="n">vignet_centre</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s2">"Y_IMAGE_DBL"</span><span class="p">])</span>
+    <span class="n">size</span> <span class="o">=</span> <span class="n">data</span><span class="p">[</span><span class="s2">"VIGNET"</span><span class="p">]</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span>
+    <span class="n">seg_vignets</span> <span class="o">=</span> <span class="n">cut_stamps</span><span class="p">(</span><span class="n">fits</span><span class="o">.</span><span class="n">getdata</span><span class="p">(</span><span class="n">seg_path</span><span class="p">),</span> <span class="n">col</span><span class="p">,</span> <span class="n">row</span><span class="p">,</span> <span class="n">size</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="n">kept</span> <span class="o">=</span> <span class="p">[</span><span class="n">c</span> <span class="k">for</span> <span class="n">c</span> <span class="ow">in</span> <span class="n">objects</span><span class="o">.</span><span class="n">columns</span><span class="o">.</span><span class="n">columns</span>
+            <span class="k">if</span> <span class="n">c</span><span class="o">.</span><span class="n">name</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">DOUBLE_POSITIONS</span><span class="p">]</span>
+    <span class="n">new</span> <span class="o">=</span> <span class="n">fits</span><span class="o">.</span><span class="n">BinTableHDU</span><span class="o">.</span><span class="n">from_columns</span><span class="p">(</span>
+        <span class="n">kept</span> <span class="o">+</span> <span class="p">[</span>
+            <span class="n">seg_vignet_column</span><span class="p">(</span><span class="n">seg_vignets</span><span class="p">),</span>
+            <span class="n">fits</span><span class="o">.</span><span class="n">Column</span><span class="p">(</span><span class="n">name</span><span class="o">=</span><span class="s2">"SEG_LABEL"</span><span class="p">,</span> <span class="nb">format</span><span class="o">=</span><span class="s2">"J"</span><span class="p">,</span> <span class="n">array</span><span class="o">=</span><span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">]),</span>
+        <span class="p">],</span>
+        <span class="n">header</span><span class="o">=</span><span class="n">objects</span><span class="o">.</span><span class="n">header</span><span class="p">,</span>
+        <span class="n">name</span><span class="o">=</span><span class="s2">"LDAC_OBJECTS"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">fits</span><span class="o">.</span><span class="n">HDUList</span><span class="p">(</span>
+        <span class="p">[</span><span class="n">new</span> <span class="k">if</span> <span class="n">h</span> <span class="ow">is</span> <span class="n">objects</span> <span class="k">else</span> <span class="n">h</span> <span class="k">for</span> <span class="n">h</span> <span class="ow">in</span> <span class="n">hdus</span><span class="p">]</span>
+    <span class="p">)</span><span class="o">.</span><span class="n">writeto</span><span class="p">(</span><span class="n">cat_path</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">w_log</span><span class="p">:</span>
+        <span class="n">centre</span> <span class="o">=</span> <span class="n">size</span> <span class="o">//</span> <span class="mi">2</span>
+        <span class="n">own</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">mean</span><span class="p">(</span><span class="n">seg_vignets</span><span class="p">[:,</span> <span class="n">centre</span><span class="p">,</span> <span class="n">centre</span><span class="p">]</span> <span class="o">==</span> <span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">])</span>
+               <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">col</span><span class="p">)</span> <span class="k">else</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">)</span>
+        <span class="n">w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"SEG_VIGNET cut from </span><span class="si">{</span><span class="n">seg_path</span><span class="si">}</span><span class="s2"> for </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">col</span><span class="p">)</span><span class="si">}</span><span class="s2"> objects;"</span>
+            <span class="o">+</span> <span class="sa">f</span><span class="s2">" centre label = NUMBER for </span><span class="si">{</span><span class="n">own</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="get_header_value">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.get_header_value">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">get_header_value</span><span class="p">(</span><span class="n">image_path</span><span class="p">,</span> <span class="n">key</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Get Header Value.</span>
+
+<span class="sd">    This function reads a value from the header image.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    image_path: str</span>
+<span class="sd">        Path to the input image</span>
+<span class="sd">    key: str</span>
+<span class="sd">        Key from which the value is requested (has to be a float)</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    float</span>
+<span class="sd">        Value associated to the key provided</span>
+
+<span class="sd">    """</span>
+    <span class="n">h</span> <span class="o">=</span> <span class="n">fits</span><span class="o">.</span><span class="n">getheader</span><span class="p">(</span><span class="n">image_path</span><span class="p">)</span>
+
+    <span class="n">val</span> <span class="o">=</span> <span class="n">h</span><span class="p">[</span><span class="n">key</span><span class="p">]</span>
+
+    <span class="k">try</span><span class="p">:</span>
+        <span class="n">val</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">val</span><span class="p">)</span>
+    <span class="k">except</span> <span class="ne">Exception</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"The key </span><span class="si">{</span><span class="n">key</span><span class="si">}</span><span class="s2"> does not return a float value. Got </span><span class="si">{</span><span class="n">val</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">val</span></div>
+
+
+
+<div class="viewcode-block" id="ccd_candidate_mask">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.ccd_candidate_mask">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">ccd_candidate_mask</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">,</span> <span class="n">ccd_size</span><span class="p">,</span> <span class="n">margin_frac</span><span class="o">=</span><span class="mf">0.5</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""CCD Candidate Mask.</span>
+
+<span class="sd">    Flag catalogue positions that lie near a CCD's sky footprint.</span>
+
+<span class="sd">    @sc [decision:detection.epoch_membership_ccd_bounds,label:invariant] candidate-mask-is-superset</span>
+<span class="sd">    The mask only prefilters the strict CCD_SIZE test in</span>
+<span class="sd">    :func:`make_post_process`; it must keep every position that test could</span>
+<span class="sd">    accept. Tightening it (margin, radius) silently drops epochs and lowers</span>
+<span class="sd">    N_EPOCH instead of just skipping divergent WCS inversions.</span>
+
+<span class="sd">    The footprint is obtained by forward-projecting (pixel to world) the</span>
+<span class="sd">    CCD centre and corners, which is always well defined.  The returned</span>
+<span class="sd">    mask selects positions within the corner radius plus a fractional</span>
+<span class="sd">    margin; only those need the (iterative, and potentially divergent)</span>
+<span class="sd">    inverse projection in :func:`make_post_process`.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    w : astropy.wcs.WCS</span>
+<span class="sd">        Single-CCD WCS</span>
+<span class="sd">    ra : numpy.ndarray</span>
+<span class="sd">        Right ascension values in degrees</span>
+<span class="sd">    dec : numpy.ndarray</span>
+<span class="sd">        Declination values in degrees</span>
+<span class="sd">    ccd_size : list</span>
+<span class="sd">        CCD pixel bounds ``[xmin, xmax, ymin, ymax]``</span>
+<span class="sd">    margin_frac : float, optional</span>
+<span class="sd">        Fractional margin added to the footprint radius; default is</span>
+<span class="sd">        ``0.5``</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    numpy.ndarray</span>
+<span class="sd">        Boolean mask over the input positions</span>
+
+<span class="sd">    """</span>
+    <span class="n">xmin</span><span class="p">,</span> <span class="n">xmax</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+    <span class="n">ymin</span><span class="p">,</span> <span class="n">ymax</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">2</span><span class="p">]),</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">3</span><span class="p">])</span>
+    <span class="n">corners_x</span> <span class="o">=</span> <span class="p">[</span><span class="n">xmin</span><span class="p">,</span> <span class="n">xmin</span><span class="p">,</span> <span class="n">xmax</span><span class="p">,</span> <span class="n">xmax</span><span class="p">,</span> <span class="p">(</span><span class="n">xmin</span> <span class="o">+</span> <span class="n">xmax</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2.0</span><span class="p">]</span>
+    <span class="n">corners_y</span> <span class="o">=</span> <span class="p">[</span><span class="n">ymin</span><span class="p">,</span> <span class="n">ymax</span><span class="p">,</span> <span class="n">ymin</span><span class="p">,</span> <span class="n">ymax</span><span class="p">,</span> <span class="p">(</span><span class="n">ymin</span> <span class="o">+</span> <span class="n">ymax</span><span class="p">)</span> <span class="o">/</span> <span class="mf">2.0</span><span class="p">]</span>
+    <span class="n">c_ra</span><span class="p">,</span> <span class="n">c_dec</span> <span class="o">=</span> <span class="n">w</span><span class="o">.</span><span class="n">all_pix2world</span><span class="p">(</span><span class="n">corners_x</span><span class="p">,</span> <span class="n">corners_y</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
+
+    <span class="n">ra0</span><span class="p">,</span> <span class="n">dec0</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">c_ra</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">]),</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">c_dec</span><span class="p">[</span><span class="o">-</span><span class="mi">1</span><span class="p">])</span>
+    <span class="n">ra_r</span><span class="p">,</span> <span class="n">dec_r</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">ra</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">dec</span><span class="p">)</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="nf">_sep</span><span class="p">(</span><span class="n">ra_a</span><span class="p">,</span> <span class="n">dec_a</span><span class="p">):</span>
+        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">arccos</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">clip</span><span class="p">(</span>
+            <span class="n">np</span><span class="o">.</span><span class="n">sin</span><span class="p">(</span><span class="n">dec0</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">sin</span><span class="p">(</span><span class="n">dec_a</span><span class="p">)</span>
+            <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="n">dec0</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="n">dec_a</span><span class="p">)</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">cos</span><span class="p">(</span><span class="n">ra_a</span> <span class="o">-</span> <span class="n">ra0</span><span class="p">),</span>
+            <span class="o">-</span><span class="mf">1.0</span><span class="p">,</span>
+            <span class="mf">1.0</span><span class="p">,</span>
+        <span class="p">))</span>
+
+    <span class="n">radius</span> <span class="o">=</span> <span class="nb">max</span><span class="p">(</span>
+        <span class="n">_sep</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">c_ra</span><span class="p">[</span><span class="n">idx</span><span class="p">]),</span> <span class="n">np</span><span class="o">.</span><span class="n">radians</span><span class="p">(</span><span class="n">c_dec</span><span class="p">[</span><span class="n">idx</span><span class="p">]))</span>
+        <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
+    <span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">_sep</span><span class="p">(</span><span class="n">ra_r</span><span class="p">,</span> <span class="n">dec_r</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">radius</span> <span class="o">*</span> <span class="p">(</span><span class="mf">1.0</span> <span class="o">+</span> <span class="n">margin_frac</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="make_post_process">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.make_post_process">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">make_post_process</span><span class="p">(</span><span class="n">cat_path</span><span class="p">,</span> <span class="n">f_wcs_path</span><span class="p">,</span> <span class="n">pos_params</span><span class="p">,</span> <span class="n">ccd_size</span><span class="p">,</span> <span class="n">w_log</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Make Post Processing.</span>
+
+<span class="sd">    This function will add one HDU for each epoch to the SExtractor catalogue.</span>
+<span class="sd">    Note that this only works for tiles.</span>
+
+<span class="sd">    @sc [decision:detection.epoch_membership_ccd_bounds,label:convention] epoch-bounds-strict-per-ccd</span>
+<span class="sd">    An object is on a CCD when its inverse-projected pixel lies strictly inside</span>
+<span class="sd">    CCD_SIZE (33, 2080, 1, 4612 committed), and each such CCD adds one to</span>
+<span class="sd">    N_EPOCH. A WCS inversion that fails drops that one CCD's epoch for the</span>
+<span class="sd">    objects near it, never the tile. CCD_N is the 0-based index that split_exp</span>
+<span class="sd">    gives the CCD file and its header entry.</span>
+
+<span class="sd">    @sc [decision:preparation.epoch_provenance_from_tile_history]</span>
+
+<span class="sd">    The columns will be:</span>
+
+<span class="sd">    - ``NUMBER``: same as SExtractor NUMBER</span>
+<span class="sd">    - ``EXP_NAME``: name of the single exposure for this epoch</span>
+<span class="sd">    - ``CCD_N``: extension where the object was detected</span>
+
+<span class="sd">    @sc [decision:preparation.epoch_provenance_from_tile_history,label:invariant] duplicate-history-cards-count-once</span>
+<span class="sd">    Repeated HISTORY cards for one exposure yield one EPOCH HDU and count once</span>
+<span class="sd">    in N_EPOCH, as find_exposures' deduplicated list does.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    cat_path: str</span>
+<span class="sd">        Path to the outputed SExtractor catalog</span>
+<span class="sd">    f_wcs_path: str</span>
+<span class="sd">        Path to the log file containing WCS for all single exp CCDs</span>
+<span class="sd">    pos_params: list</span>
+<span class="sd">        World coordinates to use to match the objects.</span>
+<span class="sd">    ccd_size: list</span>
+<span class="sd">        CCD pixel bounds to inverse-project onto, ``[xmin, xmax, ymin, ymax]``</span>
+<span class="sd">    w_log: logging.Logger, optional</span>
+<span class="sd">        Pipeline logger</span>
+
+<span class="sd">    Raises</span>
+<span class="sd">    ------</span>
+<span class="sd">    IOError</span>
+<span class="sd">        If SQL file not found</span>
+
+<span class="sd">    """</span>
+    <span class="k">with</span> <span class="n">fits</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">cat_path</span><span class="p">)</span> <span class="k">as</span> <span class="n">hdul</span><span class="p">:</span>
+        <span class="n">hdus</span> <span class="o">=</span> <span class="p">[</span><span class="n">hdu</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span> <span class="k">for</span> <span class="n">hdu</span> <span class="ow">in</span> <span class="n">hdul</span><span class="p">]</span>
+    <span class="n">objects</span> <span class="o">=</span> <span class="nb">next</span><span class="p">(</span><span class="n">h</span> <span class="k">for</span> <span class="n">h</span> <span class="ow">in</span> <span class="n">hdus</span> <span class="k">if</span> <span class="n">h</span><span class="o">.</span><span class="n">name</span> <span class="o">==</span> <span class="s2">"LDAC_OBJECTS"</span><span class="p">)</span>
+
+    <span class="c1"># One lock-free read of the whole header log: merge_headers wrote and</span>
+    <span class="c1"># closed it in an earlier step, and keyed SqliteDict reads would take an</span>
+    <span class="c1"># NFS lock per access.</span>
+    <span class="n">f_wcs</span> <span class="o">=</span> <span class="n">read_sqlitedict</span><span class="p">(</span><span class="n">f_wcs_path</span><span class="p">)</span>
+    <span class="c1"># Tile-level logs from merge_headers carry a "TILE_ID" metadata entry</span>
+    <span class="c1"># (inserted first); n_hdu must be derived from a real exposure entry,</span>
+    <span class="c1"># otherwise it measures the tile ID string and truncates the CCD scan.</span>
+    <span class="n">exp_keys</span> <span class="o">=</span> <span class="p">[</span><span class="n">key</span> <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">f_wcs</span> <span class="k">if</span> <span class="n">key</span> <span class="o">!=</span> <span class="s2">"TILE_ID"</span><span class="p">]</span>
+    <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">exp_keys</span><span class="p">)</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">IOError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"Could not read sql file '</span><span class="si">{</span><span class="n">f_wcs_path</span><span class="si">}</span><span class="s2">'"</span><span class="p">)</span>
+    <span class="n">n_hdu</span> <span class="o">=</span> <span class="nb">len</span><span class="p">(</span><span class="n">f_wcs</span><span class="p">[</span><span class="n">exp_keys</span><span class="p">[</span><span class="mi">0</span><span class="p">]])</span>
+
+    <span class="n">history</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="n">hdus</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="mi">0</span><span class="p">][</span><span class="mi">0</span><span class="p">]:</span>
+        <span class="k">if</span> <span class="n">re</span><span class="o">.</span><span class="n">split</span><span class="p">(</span><span class="s2">"HISTORY"</span><span class="p">,</span> <span class="n">idx</span><span class="p">)[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="s2">""</span><span class="p">:</span>
+            <span class="n">history</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">idx</span><span class="p">)</span>
+
+    <span class="n">exp_list</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">pattern</span> <span class="o">=</span> <span class="sa">r</span><span class="s2">"([0-9]+)p?\.(.*)"</span>
+    <span class="k">for</span> <span class="n">hist</span> <span class="ow">in</span> <span class="n">history</span><span class="p">:</span>
+        <span class="n">m</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">pattern</span><span class="p">,</span> <span class="n">hist</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">m</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Could not parse exposure ID from HISTORY entry: '</span><span class="si">{</span><span class="n">hist</span><span class="si">}</span><span class="s2">'"</span>
+            <span class="p">)</span>
+        <span class="n">exp_list</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">m</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span>
+
+    <span class="n">exp_list</span> <span class="o">=</span> <span class="nb">list</span><span class="p">(</span><span class="nb">dict</span><span class="o">.</span><span class="n">fromkeys</span><span class="p">(</span><span class="n">exp_list</span><span class="p">))</span>
+
+    <span class="n">obj_id</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">objects</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">])</span>
+
+    <span class="n">ra</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">objects</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="n">pos_params</span><span class="p">[</span><span class="mi">0</span><span class="p">]])</span>
+    <span class="n">dec</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">objects</span><span class="o">.</span><span class="n">data</span><span class="p">[</span><span class="n">pos_params</span><span class="p">[</span><span class="mi">1</span><span class="p">]])</span>
+
+    <span class="n">column</span> <span class="o">=</span> <span class="n">file_io</span><span class="o">.</span><span class="n">FITSCatalogue</span><span class="o">.</span><span class="n">fits_column</span>
+    <span class="n">epochs</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="n">n_epoch</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">obj_id</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="s2">"int32"</span><span class="p">)</span>
+    <span class="k">for</span> <span class="n">idx</span><span class="p">,</span> <span class="n">exp</span> <span class="ow">in</span> <span class="nb">enumerate</span><span class="p">(</span><span class="n">exp_list</span><span class="p">):</span>
+        <span class="k">if</span> <span class="n">exp</span> <span class="ow">not</span> <span class="ow">in</span> <span class="n">f_wcs</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Exposure </span><span class="si">{</span><span class="n">exp</span><span class="si">}</span><span class="s2"> used in image </span><span class="si">{</span><span class="n">cat_path</span><span class="si">}</span><span class="s2"> but not"</span>
+                <span class="o">+</span> <span class="sa">f</span><span class="s2">" found in header file </span><span class="si">{</span><span class="n">f_wcs_path</span><span class="si">}</span><span class="s2">. Make sure this"</span>
+                <span class="o">+</span> <span class="s2">" file is complete."</span>
+            <span class="p">)</span>
+        <span class="n">pos_tmp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">obj_id</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="s2">"int32"</span><span class="p">)</span> <span class="o">*</span> <span class="o">-</span><span class="mi">1</span>
+        <span class="k">for</span> <span class="n">idx_j</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="n">n_hdu</span><span class="p">):</span>
+            <span class="n">w</span> <span class="o">=</span> <span class="n">f_wcs</span><span class="p">[</span><span class="n">exp</span><span class="p">][</span><span class="n">idx_j</span><span class="p">][</span><span class="s2">"WCS"</span><span class="p">]</span>
+            <span class="c1"># Only inverse-project objects near this CCD's footprint.</span>
+            <span class="c1"># Positions far outside the distortion domain make the</span>
+            <span class="c1"># iterative inversion in (all_)world2pix diverge with</span>
+            <span class="c1"># InvalidCoordinateError, killing the whole tile; they can</span>
+            <span class="c1"># never pass the CCD bounds test anyway.</span>
+            <span class="n">near</span> <span class="o">=</span> <span class="n">ccd_candidate_mask</span><span class="p">(</span><span class="n">w</span><span class="p">,</span> <span class="n">ra</span><span class="p">,</span> <span class="n">dec</span><span class="p">,</span> <span class="n">ccd_size</span><span class="p">)</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="n">near</span><span class="o">.</span><span class="n">any</span><span class="p">():</span>
+                <span class="k">continue</span>
+            <span class="k">try</span><span class="p">:</span>
+                <span class="n">pix_near</span> <span class="o">=</span> <span class="n">w</span><span class="o">.</span><span class="n">all_world2pix</span><span class="p">(</span><span class="n">ra</span><span class="p">[</span><span class="n">near</span><span class="p">],</span> <span class="n">dec</span><span class="p">[</span><span class="n">near</span><span class="p">],</span> <span class="mi">0</span><span class="p">,</span> <span class="n">quiet</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+            <span class="k">except</span> <span class="n">InvalidCoordinateError</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">w_log</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="n">w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+                        <span class="sa">f</span><span class="s2">"WCS inversion diverged for </span><span class="si">{</span><span class="n">near</span><span class="o">.</span><span class="n">sum</span><span class="p">()</span><span class="si">}</span><span class="s2"> objects"</span>
+                        <span class="o">+</span> <span class="sa">f</span><span class="s2">" near exposure </span><span class="si">{</span><span class="n">exp</span><span class="si">}</span><span class="s2"> HDU </span><span class="si">{</span><span class="n">idx_j</span><span class="si">}</span><span class="s2">;"</span>
+                        <span class="o">+</span> <span class="s2">" no epoch recorded for them"</span>
+                    <span class="p">)</span>
+                <span class="k">continue</span>
+            <span class="n">ind_near</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="p">(</span><span class="n">pix_near</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&gt;</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">0</span><span class="p">]))</span>
+                <span class="o">&amp;</span> <span class="p">(</span><span class="n">pix_near</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">&lt;</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">1</span><span class="p">]))</span>
+                <span class="o">&amp;</span> <span class="p">(</span><span class="n">pix_near</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&gt;</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">2</span><span class="p">]))</span>
+                <span class="o">&amp;</span> <span class="p">(</span><span class="n">pix_near</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_size</span><span class="p">[</span><span class="mi">3</span><span class="p">]))</span>
+            <span class="p">)</span>
+            <span class="n">ind</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">obj_id</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
+            <span class="n">ind</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">near</span><span class="p">)[</span><span class="mi">0</span><span class="p">][</span><span class="n">ind_near</span><span class="p">]]</span> <span class="o">=</span> <span class="kc">True</span>
+            <span class="n">pos_tmp</span><span class="p">[</span><span class="n">ind</span><span class="p">]</span> <span class="o">=</span> <span class="n">idx_j</span>
+            <span class="n">n_epoch</span><span class="p">[</span><span class="n">ind</span><span class="p">]</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="n">epochs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">fits</span><span class="o">.</span><span class="n">BinTableHDU</span><span class="o">.</span><span class="n">from_columns</span><span class="p">(</span>
+            <span class="p">[</span>
+                <span class="n">column</span><span class="p">(</span><span class="s2">"NUMBER"</span><span class="p">,</span> <span class="n">obj_id</span><span class="p">),</span>
+                <span class="n">column</span><span class="p">(</span><span class="s2">"EXP_NAME"</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">obj_id</span><span class="p">),</span> <span class="n">exp</span><span class="p">)),</span>
+                <span class="n">column</span><span class="p">(</span><span class="s2">"CCD_N"</span><span class="p">,</span> <span class="n">pos_tmp</span><span class="p">),</span>
+            <span class="p">],</span>
+            <span class="n">name</span><span class="o">=</span><span class="sa">f</span><span class="s2">"EPOCH_</span><span class="si">{</span><span class="n">idx</span><span class="si">}</span><span class="s2">"</span><span class="p">,</span>
+        <span class="p">))</span>
+
+    <span class="c1"># One write of the whole catalogue: LDAC_OBJECTS with N_EPOCH appended</span>
+    <span class="c1"># (laid out as FITSCatalogue.add_col lays it out), then the EPOCH HDUs.</span>
+    <span class="n">new</span> <span class="o">=</span> <span class="n">fits</span><span class="o">.</span><span class="n">BinTableHDU</span><span class="o">.</span><span class="n">from_columns</span><span class="p">(</span>
+        <span class="n">objects</span><span class="o">.</span><span class="n">data</span><span class="o">.</span><span class="n">columns</span> <span class="o">+</span> <span class="n">fits</span><span class="o">.</span><span class="n">ColDefs</span><span class="p">([</span><span class="n">column</span><span class="p">(</span><span class="s2">"N_EPOCH"</span><span class="p">,</span> <span class="n">n_epoch</span><span class="p">)]),</span>
+        <span class="n">header</span><span class="o">=</span><span class="n">objects</span><span class="o">.</span><span class="n">header</span><span class="p">,</span> <span class="n">name</span><span class="o">=</span><span class="s2">"LDAC_OBJECTS"</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">fits</span><span class="o">.</span><span class="n">HDUList</span><span class="p">(</span>
+        <span class="p">[</span><span class="n">new</span> <span class="k">if</span> <span class="n">h</span> <span class="ow">is</span> <span class="n">objects</span> <span class="k">else</span> <span class="n">h</span> <span class="k">for</span> <span class="n">h</span> <span class="ow">in</span> <span class="n">hdus</span><span class="p">]</span> <span class="o">+</span> <span class="n">epochs</span>
+    <span class="p">)</span><span class="o">.</span><span class="n">writeto</span><span class="p">(</span><span class="n">cat_path</span><span class="p">,</span> <span class="n">overwrite</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="SExtractorCaller">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">SExtractorCaller</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""The SExtractor Caller.</span>
+
+<span class="sd">    This class constructs the command line to call SExtractor based on the</span>
+<span class="sd">    input files and parameters.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    path_input_files: list</span>
+<span class="sd">        List with all the paths for the input files</span>
+<span class="sd">    path_output_dir: str</span>
+<span class="sd">        Path for the output directory</span>
+<span class="sd">    number_string: str</span>
+<span class="sd">        Pipeline internal file numbering</span>
+<span class="sd">    path_dot_sex: str</span>
+<span class="sd">        Path to the ``.sex`` config file</span>
+<span class="sd">    path_dot_param: str</span>
+<span class="sd">        Path to the ``.param`` config file</span>
+<span class="sd">    path_dot_conv: str</span>
+<span class="sd">        Path to the ``.conv`` kernel file</span>
+<span class="sd">    use_weight: bool</span>
+<span class="sd">        Specify if a weight is profided for the measurement</span>
+<span class="sd">    use_flag: bool</span>
+<span class="sd">        Specify if a flag is provided for the measurement</span>
+<span class="sd">    use_psf: bool</span>
+<span class="sd">        Specify if a psf is provided for the model</span>
+<span class="sd">    use_detection_image: bool</span>
+<span class="sd">        Specify if a detection image is provided</span>
+<span class="sd">    use_detection_weight: bool</span>
+<span class="sd">        Specify if a detection weight is provided</span>
+<span class="sd">    use_zero_point: bool</span>
+<span class="sd">        Specify whether or not to use a zero point from the input image</span>
+<span class="sd">    use_backgroud: bool</span>
+<span class="sd">        Specify whether or not to use a background value form the input image</span>
+<span class="sd">    zero_point_key: str, optional</span>
+<span class="sd">        Header key corresponding to the zero point</span>
+<span class="sd">    background_key: str, optional</span>
+<span class="sd">        Header key corresponding to the background value</span>
+<span class="sd">    check_image: str, optional</span>
+<span class="sd">        If provided, add SExtractor check image to the output</span>
+<span class="sd">    output_prefix: str, optional</span>
+<span class="sd">        If provided, add a prefix to the output file names</span>
+
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">path_input_files</span><span class="p">,</span>
+        <span class="n">path_output_dir</span><span class="p">,</span>
+        <span class="n">number_string</span><span class="p">,</span>
+        <span class="n">path_dot_sex</span><span class="p">,</span>
+        <span class="n">path_dot_param</span><span class="p">,</span>
+        <span class="n">path_dot_conv</span><span class="p">,</span>
+        <span class="n">use_weight</span><span class="p">,</span>
+        <span class="n">use_flag</span><span class="p">,</span>
+        <span class="n">use_psf</span><span class="p">,</span>
+        <span class="n">use_detection_image</span><span class="p">,</span>
+        <span class="n">use_detection_weight</span><span class="p">,</span>
+        <span class="n">use_zero_point</span><span class="p">,</span>
+        <span class="n">use_background</span><span class="p">,</span>
+        <span class="n">zero_point_key</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">background_key</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">check_image</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">output_prefix</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">cmd_line</span> <span class="o">=</span> <span class="s2">""</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">=</span> <span class="s2">""</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_meas_img_path</span> <span class="o">=</span> <span class="n">path_input_files</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span> <span class="o">=</span> <span class="n">path_input_files</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_path_output_dir</span> <span class="o">=</span> <span class="n">path_output_dir</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_num_str</span> <span class="o">=</span> <span class="n">number_string</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">path_output_file</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">get_output_name</span><span class="p">(</span><span class="n">output_prefix</span><span class="p">)</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_path_dot_sex</span> <span class="o">=</span> <span class="n">path_dot_sex</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_path_dot_param</span> <span class="o">=</span> <span class="n">path_dot_param</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_path_dot_conv</span> <span class="o">=</span> <span class="n">path_dot_conv</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">set_input_files</span><span class="p">(</span>
+            <span class="n">use_weight</span><span class="p">,</span>
+            <span class="n">use_flag</span><span class="p">,</span>
+            <span class="n">use_psf</span><span class="p">,</span>
+            <span class="n">use_detection_image</span><span class="p">,</span>
+            <span class="n">use_detection_weight</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="c1"># Collect optional arguments for SExtractor</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">get_zero_point</span><span class="p">(</span><span class="n">use_zero_point</span><span class="p">,</span> <span class="n">zero_point_key</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">get_background</span><span class="p">(</span><span class="n">use_background</span><span class="p">,</span> <span class="n">background_key</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">get_check_image</span><span class="p">(</span><span class="n">check_image</span><span class="p">)</span>
+
+<div class="viewcode-block" id="SExtractorCaller.get_output_name">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.get_output_name">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_output_name</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">output_prefix</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get Output Names.</span>
+
+<span class="sd">        Construct the output file path.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        output_prefix: str, optional</span>
+<span class="sd">            Prefix to add to the output name</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        str</span>
+<span class="sd">            Full path of the output file</span>
+
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">output_prefix</span><span class="p">,</span> <span class="nb">type</span><span class="p">(</span><span class="kc">None</span><span class="p">)):</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span> <span class="o">=</span> <span class="s2">""</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="k">if</span> <span class="p">(</span><span class="n">output_prefix</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">output_prefix</span> <span class="o">!=</span> <span class="s2">""</span><span class="p">):</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span> <span class="o">=</span> <span class="n">output_prefix</span> <span class="o">+</span> <span class="s2">"_"</span>
+            <span class="k">else</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span> <span class="o">=</span> <span class="s2">""</span>
+
+        <span class="n">output_file_name</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span> <span class="o">+</span> <span class="sa">f</span><span class="s2">"sexcat</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_num_str</span><span class="si">}</span><span class="s2">.fits"</span>
+        <span class="n">output_file_path</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_path_output_dir</span><span class="si">}</span><span class="s2">/</span><span class="si">{</span><span class="n">output_file_name</span><span class="si">}</span><span class="s2">"</span>
+
+        <span class="k">return</span> <span class="n">output_file_path</span></div>
+
+
+<div class="viewcode-block" id="SExtractorCaller.set_input_files">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.set_input_files">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">set_input_files</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">use_weight</span><span class="p">,</span>
+        <span class="n">use_flag</span><span class="p">,</span>
+        <span class="n">use_psf</span><span class="p">,</span>
+        <span class="n">use_detect_img</span><span class="p">,</span>
+        <span class="n">use_detect_weight</span><span class="p">,</span>
+    <span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Set Input Files.</span>
+
+<span class="sd">        Set up all of the input image files.</span>
+
+<span class="sd">        Without a detection image, SExtractor runs in single-image mode on</span>
+<span class="sd">        the measurement image: ``img -WEIGHT_IMAGE w``. With one, it runs in</span>
+<span class="sd">        dual-image mode, ``det,img -WEIGHT_IMAGE det_w,w``. Dual-image mode</span>
+<span class="sd">        with the same image twice is not equivalent to single-image mode: it</span>
+<span class="sd">        changes the background and the photometry of a fifth of the objects of</span>
+<span class="sd">        a UNIONS tile (#936).</span>
+
+<span class="sd">        @sc [decision:detection.weight_map_usage,label:convention] weight-map-on-both-images</span>
+<span class="sd">        With a weight file, the same map weights detection and measurement (a</span>
+<span class="sd">        separate detection weight only when DETECTION_WEIGHT is set); without</span>
+<span class="sd">        one, the command line forces ``-WEIGHT_TYPE None`` over the config's</span>
+<span class="sd">        MAP_WEIGHT, which changes the detection set. Extra inputs are</span>
+<span class="sd">        positional (image, weight, flag, psf, detection image, detection</span>
+<span class="sd">        weight): a reordering that keeps the count mis-assigns files without</span>
+<span class="sd">        raising.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        use_weight: bool</span>
+<span class="sd">            Specify if a weight is profided for the measurement</span>
+<span class="sd">        use_flag: bool</span>
+<span class="sd">            Specify if a flag is provided for the measurement</span>
+<span class="sd">        use_psf: bool</span>
+<span class="sd">            Specify if a psf is provided for the model</span>
+<span class="sd">        use_detect_img: bool</span>
+<span class="sd">            Specify if a detection image is provided</span>
+<span class="sd">        use_detect_weight: bool</span>
+<span class="sd">            Specify if a detection weight is provided</span>
+
+<span class="sd">        Raises</span>
+<span class="sd">        ------</span>
+<span class="sd">        ValueError</span>
+<span class="sd">            For invalid detection weight</span>
+
+<span class="sd">        """</span>
+        <span class="n">extra</span> <span class="o">=</span> <span class="mi">1</span>
+
+        <span class="k">if</span> <span class="n">use_weight</span><span class="p">:</span>
+            <span class="n">weight_image</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">[</span><span class="n">extra</span><span class="p">]</span>
+            <span class="n">extra</span> <span class="o">+=</span> <span class="mi">1</span>
+
+        <span class="k">if</span> <span class="n">use_flag</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="p">(</span>
+                <span class="s2">" -FLAG_IMAGE "</span> <span class="o">+</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">[</span><span class="n">extra</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+            <span class="n">extra</span> <span class="o">+=</span> <span class="mi">1</span>
+
+        <span class="k">if</span> <span class="n">use_psf</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="p">(</span>
+                <span class="s2">" -PSF_NAME "</span> <span class="o">+</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">[</span><span class="n">extra</span><span class="p">]</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+            <span class="n">extra</span> <span class="o">+=</span> <span class="mi">1</span>
+
+        <span class="c1"># Check for separate files for detection and measurement</span>
+
+        <span class="c1"># First, consistency checks</span>
+        <span class="k">if</span> <span class="n">use_detect_weight</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">use_detect_img</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"DETECTION_WEIGHT cannot be True "</span>
+                <span class="o">+</span> <span class="s2">"if DETECTION_IMAGE is False"</span>
+            <span class="p">)</span>
+        <span class="k">if</span> <span class="n">use_detect_weight</span> <span class="ow">and</span> <span class="ow">not</span> <span class="n">use_weight</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"DETECTION_WEIGHT cannot be True "</span> <span class="o">+</span> <span class="s2">"if WEIGHT_FILE is False"</span>
+            <span class="p">)</span>
+
+        <span class="c1"># A separate detection image switches SExtractor to dual-image mode;</span>
+        <span class="c1"># without one, the measurement image alone (single-image mode).</span>
+        <span class="k">if</span> <span class="n">use_detect_img</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_image_arg</span> <span class="o">=</span> <span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">[</span><span class="n">extra</span><span class="p">]</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_meas_img_path</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span>
+            <span class="n">extra</span> <span class="o">+=</span> <span class="mi">1</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_image_arg</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_meas_img_path</span>
+
+        <span class="c1"># In dual-image mode the detection image takes the detection weight</span>
+        <span class="c1"># if given, else the measurement weight.</span>
+        <span class="k">if</span> <span class="n">use_weight</span><span class="p">:</span>
+            <span class="n">weight_arg</span> <span class="o">=</span> <span class="n">weight_image</span>
+            <span class="k">if</span> <span class="n">use_detect_img</span><span class="p">:</span>
+                <span class="k">if</span> <span class="n">use_detect_weight</span><span class="p">:</span>
+                    <span class="n">detect_weight_path</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">[</span><span class="n">extra</span><span class="p">]</span>
+                    <span class="n">extra</span> <span class="o">+=</span> <span class="mi">1</span>
+                <span class="k">else</span><span class="p">:</span>
+                    <span class="n">detect_weight_path</span> <span class="o">=</span> <span class="n">weight_image</span>
+                <span class="n">weight_arg</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">detect_weight_path</span><span class="si">}</span><span class="s2">,</span><span class="si">{</span><span class="n">weight_image</span><span class="si">}</span><span class="s2">"</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="sa">f</span><span class="s2">" -WEIGHT_IMAGE </span><span class="si">{</span><span class="n">weight_arg</span><span class="si">}</span><span class="s2">"</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="s2">" -WEIGHT_TYPE None"</span>
+
+        <span class="k">if</span> <span class="n">extra</span> <span class="o">!=</span> <span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"Incoherence between input file number and keys "</span>
+                <span class="o">+</span> <span class="sa">f</span><span class="s2">"related to extra files: 1 regular + </span><span class="si">{</span><span class="n">extra</span><span class="o">-</span><span class="mi">1</span><span class="si">}</span><span class="s2"> extra "</span>
+                <span class="o">+</span> <span class="s2">"files not compatible with total file list "</span>
+                <span class="o">+</span> <span class="sa">f</span><span class="s2">"length of </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_all_input_path</span><span class="p">)</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="SExtractorCaller.get_zero_point">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.get_zero_point">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_zero_point</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">use_zp</span><span class="p">,</span> <span class="n">zp_key</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get Zero Point.</span>
+
+<span class="sd">        Use a zero point from an input image header.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        use_zp: bool</span>
+<span class="sd">            If ``True``, add the zero point to the command line</span>
+<span class="sd">        zp_key: str</span>
+<span class="sd">            Header key corresponding to the zero point</span>
+
+<span class="sd">        @sc [decision:photometric_zeropoint]</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">use_zp</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">zp_key</span><span class="p">,</span> <span class="nb">type</span><span class="p">(</span><span class="kc">None</span><span class="p">)):</span>
+            <span class="n">zp_value</span> <span class="o">=</span> <span class="n">get_header_value</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_meas_img_path</span><span class="p">,</span> <span class="n">zp_key</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="sa">f</span><span class="s2">" -MAG_ZEROPOINT </span><span class="si">{</span><span class="n">zp_value</span><span class="si">}</span><span class="s2">"</span></div>
+
+
+<div class="viewcode-block" id="SExtractorCaller.get_background">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.get_background">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_background</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">use_bkg</span><span class="p">,</span> <span class="n">bkg_key</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get Background.</span>
+
+<span class="sd">        Use a background value from an input image header.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        use_bkg: bool</span>
+<span class="sd">            If ``True``, add the background value to the command line</span>
+<span class="sd">        bkg_key: str</span>
+<span class="sd">            Header key corresponding to the background value</span>
+
+<span class="sd">        @sc [decision:detection.background_model]</span>
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="n">use_bkg</span> <span class="ow">and</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">bkg_key</span><span class="p">,</span> <span class="nb">type</span><span class="p">(</span><span class="kc">None</span><span class="p">)):</span>
+            <span class="n">bkg_value</span> <span class="o">=</span> <span class="n">get_header_value</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_meas_img_path</span><span class="p">,</span> <span class="n">bkg_key</span><span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="p">(</span>
+                <span class="sa">f</span><span class="s2">" -BACK_TYPE MANUAL -BACK_VALUE </span><span class="si">{</span><span class="n">bkg_value</span><span class="si">}</span><span class="s2">"</span>
+            <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="SExtractorCaller.get_check_image">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.get_check_image">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">get_check_image</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">check_image</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Get Check Image.</span>
+
+<span class="sd">        Handle the check images if any are requested.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        check_image: list</span>
+<span class="sd">            List of SExtractor keys corresponding to check images</span>
+
+<span class="sd">        """</span>
+        <span class="k">if</span> <span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">check_image</span><span class="p">)</span> <span class="o">==</span> <span class="mi">1</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">check_image</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">==</span> <span class="s2">""</span><span class="p">):</span>
+            <span class="n">check_type</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"NONE"</span><span class="p">]</span>
+            <span class="n">check_name</span> <span class="o">=</span> <span class="p">[</span><span class="s2">"none"</span><span class="p">]</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">check_paths</span> <span class="o">=</span> <span class="p">{}</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">check_type</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="n">check_name</span> <span class="o">=</span> <span class="p">[]</span>
+            <span class="k">for</span> <span class="n">key</span> <span class="ow">in</span> <span class="n">check_image</span><span class="p">:</span>
+                <span class="n">check_type</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">key</span><span class="o">.</span><span class="n">upper</span><span class="p">())</span>
+                <span class="n">check_name</span><span class="o">.</span><span class="n">append</span><span class="p">(</span>
+                    <span class="bp">self</span><span class="o">.</span><span class="n">_path_output_dir</span>
+                    <span class="o">+</span> <span class="s2">"/"</span>
+                    <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">prefix</span>
+                    <span class="o">+</span> <span class="n">key</span><span class="o">.</span><span class="n">lower</span><span class="p">()</span>
+                    <span class="o">+</span> <span class="bp">self</span><span class="o">.</span><span class="n">_num_str</span>
+                    <span class="o">+</span> <span class="s2">".fits"</span>
+                <span class="p">)</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">check_paths</span> <span class="o">=</span> <span class="nb">dict</span><span class="p">(</span><span class="nb">zip</span><span class="p">(</span><span class="n">check_type</span><span class="p">,</span> <span class="n">check_name</span><span class="p">))</span>
+
+        <span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span> <span class="o">+=</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s1">' -CHECKIMAGE_TYPE </span><span class="si">{</span><span class="s2">","</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">check_type</span><span class="p">)</span><span class="si">}</span><span class="s1"> '</span>
+            <span class="o">+</span> <span class="sa">f</span><span class="s1">'-CHECKIMAGE_NAME </span><span class="si">{</span><span class="s2">","</span><span class="o">.</span><span class="n">join</span><span class="p">(</span><span class="n">check_name</span><span class="p">)</span><span class="si">}</span><span class="s1">'</span>
+        <span class="p">)</span></div>
+
+
+<div class="viewcode-block" id="SExtractorCaller.make_command_line">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.make_command_line">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">make_command_line</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">exec_path</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Make Command Line.</span>
+
+<span class="sd">        This method constructs the command line to run SExtractor.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        exec_path: str</span>
+<span class="sd">            Path to SExtractor executable</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        str</span>
+<span class="sd">            Full command line to call SExtractor</span>
+
+<span class="sd">        """</span>
+        <span class="c1"># Base arguments for SExtractor</span>
+        <span class="n">command_line_base</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">exec_path</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_image_arg</span><span class="si">}</span><span class="s2"> "</span>
+            <span class="o">+</span> <span class="sa">f</span><span class="s2">"-c </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_path_dot_sex</span><span class="si">}</span><span class="s2"> "</span>
+            <span class="o">+</span> <span class="sa">f</span><span class="s2">"-PARAMETERS_NAME </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_path_dot_param</span><span class="si">}</span><span class="s2"> "</span>
+            <span class="o">+</span> <span class="sa">f</span><span class="s2">"-FILTER_NAME </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_path_dot_conv</span><span class="si">}</span><span class="s2"> "</span>
+            <span class="o">+</span> <span class="sa">f</span><span class="s2">"-CATALOG_NAME </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">path_output_file</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+
+        <span class="n">command_line</span> <span class="o">=</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">command_line_base</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_cmd_line_extra</span><span class="si">}</span><span class="s2">"</span>
+
+        <span class="k">return</span> <span class="n">command_line</span></div>
+
+
+<div class="viewcode-block" id="SExtractorCaller.parse_errors">
+<a class="viewcode-back" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller.parse_errors">[docs]</a>
+    <span class="nd">@staticmethod</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">parse_errors</span><span class="p">(</span><span class="n">stderr</span><span class="p">,</span> <span class="n">stdout</span><span class="p">):</span>
+<span class="w">        </span><span class="sd">"""Parse Errors.</span>
+
+<span class="sd">        This methoid moves errors from the standard output of SExtractor to</span>
+<span class="sd">        the standard error.</span>
+
+<span class="sd">        Parameters</span>
+<span class="sd">        ----------</span>
+<span class="sd">        stderr: str</span>
+<span class="sd">            String containing the standard error contents</span>
+<span class="sd">        stdout: str</span>
+<span class="sd">            String containing the standard output content</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        tuple</span>
+<span class="sd">            Updated standard output and error</span>
+
+<span class="sd">        """</span>
+        <span class="n">check_error</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">findall</span><span class="p">(</span><span class="s2">"error"</span><span class="p">,</span> <span class="n">stdout</span><span class="o">.</span><span class="n">lower</span><span class="p">())</span>
+        <span class="n">check_error2</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">findall</span><span class="p">(</span><span class="s2">"all done"</span><span class="p">,</span> <span class="n">stdout</span><span class="o">.</span><span class="n">lower</span><span class="p">())</span>
+
+        <span class="k">if</span> <span class="n">check_error</span> <span class="o">==</span> <span class="p">[]:</span>
+            <span class="n">stderr2</span> <span class="o">=</span> <span class="s2">""</span>
+        <span class="k">else</span><span class="p">:</span>
+            <span class="n">stderr2</span> <span class="o">=</span> <span class="n">stdout</span>
+
+        <span class="k">if</span> <span class="n">check_error2</span> <span class="o">==</span> <span class="p">[]:</span>
+            <span class="n">stderr2</span> <span class="o">=</span> <span class="n">stdout</span>
+
+        <span class="k">return</span> <span class="n">stdout</span><span class="p">,</span> <span class="n">stderr2</span></div>
+</div>
+
+</pre></div>
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 14 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../../../../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

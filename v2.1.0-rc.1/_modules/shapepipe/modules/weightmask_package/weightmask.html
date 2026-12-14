@@ -1,0 +1,1121 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="../../../../" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>shapepipe.modules.weightmask_package.weightmask &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="../../../../_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="../../../../_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="../../../../_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="../../../../_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="../../../../_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="../../../../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="../../../../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="../../../../_static/documentation_options.js?v=051bfb12"></script>
+    <script src="../../../../_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="../../../../_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="../../../../_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = '_modules/shapepipe/modules/weightmask_package/weightmask';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-rc.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="../../../../about.html" />
+    <link rel="index" title="Index" href="../../../../genindex.html" />
+    <link rel="search" title="Search" href="../../../../search.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="14 Dec, 2026"/>
+  
+    
+    <script src="../../../../_static/searchtools.js"></script>
+    <script src="../../../../_static/language_data.js"></script>
+    <script src="../../../../searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="../../../../search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+        
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="../../../../index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../pipeline_tutorial.html">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="../../../../shapepipe.html">shapepipe</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.modules.html">shapepipe.modules</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="../../../../shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="../../../../shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="../../../../shapepipe.utilities.html">shapepipe.utilities</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.hsc.html">shapepipe.utilities.hsc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="../../../../shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../../../shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../../../module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="../../../../z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2F_modules/shapepipe/modules/weightmask_package/weightmask.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1></h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <h1>Source code for shapepipe.modules.weightmask_package.weightmask</h1><div class="highlight"><pre>
+<span></span><span class="sd">"""WEIGHTMASK.</span>
+
+<span class="sd">Generate per-CCD inverse-variance weight maps and defect flag masks for</span>
+<span class="sd">single-exposure images using ``astroai/weightmask``.</span>
+
+<span class="sd">"""</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">__future__</span><span class="w"> </span><span class="kn">import</span> <span class="n">annotations</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">contextlib</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">io</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">re</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">pathlib</span><span class="w"> </span><span class="kn">import</span> <span class="n">Path</span>
+
+<span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">import</span><span class="w"> </span><span class="nn">yaml</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy.io</span><span class="w"> </span><span class="kn">import</span> <span class="n">fits</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">scipy.ndimage</span><span class="w"> </span><span class="kn">import</span> <span class="n">label</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">weightmask</span><span class="w"> </span><span class="kn">import</span> <span class="n">QUALITY_BITS</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">weightmask</span><span class="w"> </span><span class="kn">import</span> <span class="n">__version__</span> <span class="k">as</span> <span class="n">WM_VERSION</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">weightmask.bad</span><span class="w"> </span><span class="kn">import</span> <span class="n">compute_flat_bad_mask_cached</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">weightmask.config</span><span class="w"> </span><span class="kn">import</span> <span class="n">clean_config_dict</span><span class="p">,</span> <span class="n">resolve_config</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">weightmask.contract</span><span class="w"> </span><span class="kn">import</span> <span class="n">DEFAULT_ZERO_WEIGHT_BITS</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">weightmask.process</span><span class="w"> </span><span class="kn">import</span> <span class="n">process_image</span>
+
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">file_io</span>
+
+<span class="c1"># @sc [decision:masking.pixel_mask_source]</span>
+<span class="c1"># Defect bits written to ShapePipe's per-CCD flag FITS image: every weightmask</span>
+<span class="c1"># quality bit that zeroes weight (BAD=1, SAT=2, CR=4, STREAK=16,</span>
+<span class="c1"># INVALID_VARIANCE=32, NO_DATA=64), excluding DETECTED=8 so stars and galaxies</span>
+<span class="c1"># are never flagged as defects in SExtractor IMAFLAGS_ISO or ngmix.</span>
+<span class="n">DEFECT_BITS</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">DEFAULT_ZERO_WEIGHT_BITS</span><span class="p">)</span>
+
+<span class="c1"># Cosmic-ray candidate value of the delivered CFIS flag maps (WeightWatcher).</span>
+<span class="c1"># In sharp seeing it covers the cores of most faint stars, so compact islands</span>
+<span class="c1"># of it are left out of the preserved survey mask and weightmask's own</span>
+<span class="c1"># cosmic-ray detection, which spares stars, replaces them. Islands larger than</span>
+<span class="c1"># SURVEY_CR_MAX_AREA pixels (8-connected) are CCD edges and bleed trails, and</span>
+<span class="c1"># stay masked; star cores flagged with it span at most ~30 pixels.</span>
+<span class="n">SURVEY_CR_FLAG</span> <span class="o">=</span> <span class="mi">8</span>
+<span class="n">SURVEY_CR_MAX_AREA</span> <span class="o">=</span> <span class="mi">50</span>
+
+<span class="n">_CCD_SUFFIX_RE</span> <span class="o">=</span> <span class="n">re</span><span class="o">.</span><span class="n">compile</span><span class="p">(</span><span class="sa">r</span><span class="s2">"-(\d+)$"</span><span class="p">)</span>
+
+
+<div class="viewcode-block" id="parse_ccd_index">
+<a class="viewcode-back" href="../../../../shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.parse_ccd_index">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">parse_ccd_index</span><span class="p">(</span><span class="n">file_number_string</span><span class="p">:</span> <span class="nb">str</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">int</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Extract the 0-based CCD index from a ShapePipe file number string.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    file_number_string : str</span>
+<span class="sd">        ShapePipe numbering suffix such as ``"-2514827-23"``.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    int</span>
+<span class="sd">        Zero-based CCD index.</span>
+
+<span class="sd">    Raises</span>
+<span class="sd">    ------</span>
+<span class="sd">    ValueError</span>
+<span class="sd">        If no trailing ``-&lt;int&gt;`` CCD index is present.</span>
+
+<span class="sd">    """</span>
+    <span class="n">match</span> <span class="o">=</span> <span class="n">_CCD_SUFFIX_RE</span><span class="o">.</span><span class="n">search</span><span class="p">(</span><span class="n">file_number_string</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">match</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+            <span class="s2">"Cannot parse CCD index from "</span>
+            <span class="sa">f</span><span class="s2">"file_number_string=</span><span class="si">{</span><span class="n">file_number_string</span><span class="si">!r}</span><span class="s2">; "</span>
+            <span class="s2">"expected a trailing '-&lt;ccd&gt;' integer."</span>
+        <span class="p">)</span>
+    <span class="k">return</span> <span class="nb">int</span><span class="p">(</span><span class="n">match</span><span class="o">.</span><span class="n">group</span><span class="p">(</span><span class="mi">1</span><span class="p">))</span></div>
+
+
+
+<span class="c1"># ShapePipe's departures from weightmask's packaged defaults, each kept unless</span>
+<span class="c1"># the YAML sets it. Streak masking is off: it doubles the run time and flags</span>
+<span class="c1"># bright-star diffraction spikes on CFIS. L.A.Cosmic's object limit is</span>
+<span class="c1"># astroscrappy's 5, without the boost by masked fraction: the packaged 15</span>
+<span class="c1"># lets compact cosmic rays through into the PSF-star sample, and 5 still</span>
+<span class="c1"># leaves the cores of faint Gaia stars unmasked in 0.42 arcsec seeing.</span>
+<span class="n">SHAPEPIPE_DEFAULTS</span> <span class="o">=</span> <span class="p">{</span>
+    <span class="s2">"streak_masking"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"enable"</span><span class="p">:</span> <span class="kc">False</span><span class="p">},</span>
+    <span class="s2">"cosmic_ray"</span><span class="p">:</span> <span class="p">{</span><span class="s2">"objlim"</span><span class="p">:</span> <span class="mf">5.0</span><span class="p">,</span> <span class="s2">"dynamic_objlim"</span><span class="p">:</span> <span class="kc">False</span><span class="p">},</span>
+<span class="p">}</span>
+
+
+<div class="viewcode-block" id="load_weightmask_config">
+<a class="viewcode-back" href="../../../../shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.load_weightmask_config">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">load_weightmask_config</span><span class="p">(</span>
+    <span class="n">config_path</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">streak_masking</span><span class="p">:</span> <span class="nb">bool</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Resolve a ``weightmask`` configuration dictionary.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    config_path : str or pathlib.Path, optional</span>
+<span class="sd">        Optional YAML file containing overrides merged over</span>
+<span class="sd">        ``SHAPEPIPE_DEFAULTS`` and ``weightmask``'s packaged defaults.</span>
+<span class="sd">    streak_masking : bool, optional</span>
+<span class="sd">        If provided, overrides ``streak_masking.enable`` after loading</span>
+<span class="sd">        ``config_path``.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    dict</span>
+<span class="sd">        Validated ``weightmask`` configuration dictionary.</span>
+
+<span class="sd">    """</span>
+    <span class="n">overrides</span><span class="p">:</span> <span class="nb">dict</span> <span class="o">=</span> <span class="p">{}</span>
+    <span class="k">if</span> <span class="n">config_path</span><span class="p">:</span>
+        <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">config_path</span><span class="p">)</span>
+        <span class="k">if</span> <span class="ow">not</span> <span class="n">path</span><span class="o">.</span><span class="n">is_file</span><span class="p">():</span>
+            <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span><span class="sa">f</span><span class="s2">"weightmask config not found: </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+        <span class="n">raw</span> <span class="o">=</span> <span class="n">yaml</span><span class="o">.</span><span class="n">safe_load</span><span class="p">(</span><span class="n">path</span><span class="o">.</span><span class="n">read_text</span><span class="p">(</span><span class="n">encoding</span><span class="o">=</span><span class="s2">"utf-8"</span><span class="p">))</span>
+        <span class="k">if</span> <span class="n">raw</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="k">if</span> <span class="ow">not</span> <span class="nb">isinstance</span><span class="p">(</span><span class="n">raw</span><span class="p">,</span> <span class="nb">dict</span><span class="p">):</span>
+                <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                    <span class="sa">f</span><span class="s2">"weightmask config </span><span class="si">{</span><span class="n">path</span><span class="si">}</span><span class="s2"> must be a YAML mapping."</span>
+                <span class="p">)</span>
+            <span class="n">overrides</span> <span class="o">=</span> <span class="n">clean_config_dict</span><span class="p">(</span><span class="n">raw</span><span class="p">)</span>
+
+    <span class="k">for</span> <span class="n">section</span><span class="p">,</span> <span class="n">defaults</span> <span class="ow">in</span> <span class="n">SHAPEPIPE_DEFAULTS</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
+        <span class="n">overrides</span><span class="p">[</span><span class="n">section</span><span class="p">]</span> <span class="o">=</span> <span class="n">defaults</span> <span class="o">|</span> <span class="nb">dict</span><span class="p">(</span><span class="n">overrides</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="n">section</span><span class="p">)</span> <span class="ow">or</span> <span class="p">{})</span>
+    <span class="k">if</span> <span class="n">streak_masking</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">overrides</span><span class="p">[</span><span class="s2">"streak_masking"</span><span class="p">][</span><span class="s2">"enable"</span><span class="p">]</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">streak_masking</span><span class="p">)</span>
+
+    <span class="k">return</span> <span class="n">resolve_config</span><span class="p">(</span><span class="n">overrides</span><span class="p">)</span></div>
+
+
+
+<div class="viewcode-block" id="resolve_flat_hdu">
+<a class="viewcode-back" href="../../../../shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.resolve_flat_hdu">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">resolve_flat_hdu</span><span class="p">(</span>
+    <span class="n">flat_dir</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span><span class="p">,</span>
+    <span class="n">sci_header</span><span class="p">:</span> <span class="n">fits</span><span class="o">.</span><span class="n">Header</span><span class="p">,</span>
+    <span class="n">ccd_index</span><span class="p">:</span> <span class="nb">int</span><span class="p">,</span>
+    <span class="n">flat_cfg</span><span class="p">:</span> <span class="nb">dict</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">tuple</span><span class="p">[</span><span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span><span class="p">,</span> <span class="n">Path</span><span class="p">]:</span>
+<span class="w">    </span><span class="sd">"""Load the matching flatfield HDU and compute its cached bad-pixel mask.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    flat_dir : str or pathlib.Path</span>
+<span class="sd">        Directory holding master flat MEF files named by the header ``FLAT``</span>
+<span class="sd">        keyword (with or without a ``.fz`` suffix).</span>
+<span class="sd">    sci_header : astropy.io.fits.Header</span>
+<span class="sd">        Science CCD header carrying the ``FLAT`` keyword.</span>
+<span class="sd">    ccd_index : int</span>
+<span class="sd">        Zero-based CCD index (HDU index ``ccd_index + 1`` in the flat MEF).</span>
+<span class="sd">    flat_cfg : dict</span>
+<span class="sd">        Resolved ``flat_masking`` configuration section.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    flat_data : numpy.ndarray</span>
+<span class="sd">        Two-dimensional float32 flatfield array for this CCD.</span>
+<span class="sd">    flat_bad_mask : numpy.ndarray</span>
+<span class="sd">        Boolean bad-pixel/bad-column mask derived from the flatfield.</span>
+<span class="sd">    flat_path : pathlib.Path</span>
+<span class="sd">        Resolved path to the flatfield MEF file.</span>
+
+<span class="sd">    Raises</span>
+<span class="sd">    ------</span>
+<span class="sd">    KeyError</span>
+<span class="sd">        If ``FLAT`` is absent from ``sci_header``.</span>
+<span class="sd">    FileNotFoundError</span>
+<span class="sd">        If the referenced flatfield file does not exist in ``flat_dir``.</span>
+<span class="sd">    ValueError</span>
+<span class="sd">        If the flat MEF does not contain HDU ``ccd_index + 1``.</span>
+
+<span class="sd">    """</span>
+    <span class="n">flat_name</span> <span class="o">=</span> <span class="n">sci_header</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"FLAT"</span><span class="p">)</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="n">flat_name</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">KeyError</span><span class="p">(</span>
+            <span class="s2">"FLAT_DIR was specified, but the science header has no "</span>
+            <span class="s2">"'FLAT' keyword."</span>
+        <span class="p">)</span>
+    <span class="n">flat_root</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">flat_dir</span><span class="p">)</span>
+    <span class="n">candidates</span> <span class="o">=</span> <span class="p">[</span><span class="n">flat_root</span> <span class="o">/</span> <span class="nb">str</span><span class="p">(</span><span class="n">flat_name</span><span class="p">)]</span>
+    <span class="k">if</span> <span class="ow">not</span> <span class="nb">str</span><span class="p">(</span><span class="n">flat_name</span><span class="p">)</span><span class="o">.</span><span class="n">endswith</span><span class="p">(</span><span class="s2">".fz"</span><span class="p">):</span>
+        <span class="n">candidates</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">flat_root</span> <span class="o">/</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">flat_name</span><span class="si">}</span><span class="s2">.fz"</span><span class="p">)</span>
+    <span class="n">flat_path</span> <span class="o">=</span> <span class="nb">next</span><span class="p">((</span><span class="n">p</span> <span class="k">for</span> <span class="n">p</span> <span class="ow">in</span> <span class="n">candidates</span> <span class="k">if</span> <span class="n">p</span><span class="o">.</span><span class="n">is_file</span><span class="p">()),</span> <span class="kc">None</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">flat_path</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">raise</span> <span class="ne">FileNotFoundError</span><span class="p">(</span>
+            <span class="sa">f</span><span class="s2">"Master flat '</span><span class="si">{</span><span class="n">flat_name</span><span class="si">}</span><span class="s2">' not found in </span><span class="si">{</span><span class="n">flat_root</span><span class="si">}</span><span class="s2">"</span>
+        <span class="p">)</span>
+
+    <span class="n">hdu_index</span> <span class="o">=</span> <span class="n">ccd_index</span> <span class="o">+</span> <span class="mi">1</span>
+    <span class="k">with</span> <span class="n">fits</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="n">flat_path</span><span class="p">)</span> <span class="k">as</span> <span class="n">hdul</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">hdu_index</span> <span class="o">&gt;=</span> <span class="nb">len</span><span class="p">(</span><span class="n">hdul</span><span class="p">):</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Flat </span><span class="si">{</span><span class="n">flat_path</span><span class="si">}</span><span class="s2"> has </span><span class="si">{</span><span class="nb">len</span><span class="p">(</span><span class="n">hdul</span><span class="p">)</span><span class="si">}</span><span class="s2"> HDUs; "</span>
+                <span class="sa">f</span><span class="s2">"cannot read HDU </span><span class="si">{</span><span class="n">hdu_index</span><span class="si">}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="n">flat_data</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ascontiguousarray</span><span class="p">(</span>
+            <span class="n">hdul</span><span class="p">[</span><span class="n">hdu_index</span><span class="p">]</span><span class="o">.</span><span class="n">data</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span>
+        <span class="p">)</span>
+
+    <span class="n">flat_bad_mask</span> <span class="o">=</span> <span class="n">compute_flat_bad_mask_cached</span><span class="p">(</span>
+        <span class="n">flat_data</span><span class="p">,</span>
+        <span class="n">flat_cfg</span><span class="p">,</span>
+        <span class="n">flat_path</span><span class="o">=</span><span class="nb">str</span><span class="p">(</span><span class="n">flat_path</span><span class="p">),</span>
+        <span class="n">hdu_index</span><span class="o">=</span><span class="n">hdu_index</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="k">return</span> <span class="n">flat_data</span><span class="p">,</span> <span class="n">flat_bad_mask</span><span class="p">,</span> <span class="n">flat_path</span></div>
+
+
+
+<div class="viewcode-block" id="build_survey_badpix_mask">
+<a class="viewcode-back" href="../../../../shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.build_survey_badpix_mask">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">build_survey_badpix_mask</span><span class="p">(</span>
+    <span class="n">flag_path</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">weight_path</span><span class="p">:</span> <span class="nb">str</span> <span class="o">|</span> <span class="n">Path</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+    <span class="n">shape</span><span class="p">:</span> <span class="nb">tuple</span><span class="p">[</span><span class="nb">int</span><span class="p">,</span> <span class="nb">int</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<span class="p">)</span> <span class="o">-&gt;</span> <span class="n">np</span><span class="o">.</span><span class="n">ndarray</span> <span class="o">|</span> <span class="kc">None</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Build a boolean defect mask from delivered survey flag/weight splits.</span>
+
+<span class="sd">    When running without master flatfields, CFIS delivered survey flags and</span>
+<span class="sd">    zero-weight pixels carry Elixir's static bad pixels, bad columns, and hot</span>
+<span class="sd">    pixels. Passing their union into ``weightmask`` as ``badpix_mask`` keeps</span>
+<span class="sd">    those defects while letting ``weightmask`` add histogram saturation,</span>
+<span class="sd">    bleed trails, and cosmic-ray masking on top. Compact islands of the</span>
+<span class="sd">    delivered cosmic-ray value ``SURVEY_CR_FLAG``, and the zero weight they</span>
+<span class="sd">    alone set, are left out: ``weightmask`` re-detects the cosmic rays among</span>
+<span class="sd">    them without masking star cores.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    flag_path : str or pathlib.Path, optional</span>
+<span class="sd">        Path to the delivered per-CCD flag FITS file.</span>
+<span class="sd">    weight_path : str or pathlib.Path, optional</span>
+<span class="sd">        Path to the delivered per-CCD weight FITS file.</span>
+<span class="sd">    shape : tuple of int, optional</span>
+<span class="sd">        Expected ``(ny, nx)`` array shape.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    numpy.ndarray of bool or None</span>
+<span class="sd">        Boolean mask where ``True`` marks a delivered survey defect pixel, or</span>
+<span class="sd">        ``None`` if neither path is supplied.</span>
+
+<span class="sd">    """</span>
+    <span class="k">if</span> <span class="n">flag_path</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">weight_path</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">return</span> <span class="kc">None</span>
+
+    <span class="n">bad</span> <span class="o">=</span> <span class="kc">None</span>
+    <span class="n">compact_cr</span> <span class="o">=</span> <span class="kc">False</span>
+    <span class="k">if</span> <span class="n">flag_path</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">flag_arr</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">fits</span><span class="o">.</span><span class="n">getdata</span><span class="p">(</span><span class="n">flag_path</span><span class="p">),</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">shape</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">flag_arr</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="n">shape</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Survey flag shape </span><span class="si">{</span><span class="n">flag_arr</span><span class="o">.</span><span class="n">shape</span><span class="si">}</span><span class="s2"> does not match "</span>
+                <span class="sa">f</span><span class="s2">"science shape </span><span class="si">{</span><span class="n">shape</span><span class="si">}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="n">cr</span> <span class="o">=</span> <span class="p">(</span><span class="n">flag_arr</span> <span class="o">&amp;</span> <span class="n">SURVEY_CR_FLAG</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span>
+        <span class="n">islands</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">label</span><span class="p">(</span><span class="n">cr</span><span class="p">,</span> <span class="n">structure</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">)))</span>
+        <span class="n">area</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">bincount</span><span class="p">(</span><span class="n">islands</span><span class="o">.</span><span class="n">ravel</span><span class="p">())[</span><span class="n">islands</span><span class="p">]</span>
+        <span class="n">compact_cr</span> <span class="o">=</span> <span class="n">cr</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">area</span> <span class="o">&lt;=</span> <span class="n">SURVEY_CR_MAX_AREA</span><span class="p">)</span>
+        <span class="n">bad</span> <span class="o">=</span> <span class="p">((</span><span class="n">flag_arr</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">SURVEY_CR_FLAG</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">|</span> <span class="p">(</span><span class="n">cr</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">compact_cr</span><span class="p">)</span>
+    <span class="k">if</span> <span class="n">weight_path</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="n">weight_arr</span> <span class="o">=</span> <span class="n">fits</span><span class="o">.</span><span class="n">getdata</span><span class="p">(</span><span class="n">weight_path</span><span class="p">)</span>
+        <span class="k">if</span> <span class="n">shape</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span> <span class="ow">and</span> <span class="n">weight_arr</span><span class="o">.</span><span class="n">shape</span> <span class="o">!=</span> <span class="n">shape</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"Survey weight shape </span><span class="si">{</span><span class="n">weight_arr</span><span class="o">.</span><span class="n">shape</span><span class="si">}</span><span class="s2"> does not match "</span>
+                <span class="sa">f</span><span class="s2">"science shape </span><span class="si">{</span><span class="n">shape</span><span class="si">}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="n">zero_w</span> <span class="o">=</span> <span class="p">((</span><span class="o">~</span><span class="n">np</span><span class="o">.</span><span class="n">isfinite</span><span class="p">(</span><span class="n">weight_arr</span><span class="p">))</span> <span class="o">|</span> <span class="p">(</span><span class="n">weight_arr</span> <span class="o">&lt;=</span> <span class="mi">0</span><span class="p">))</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">compact_cr</span>
+        <span class="n">bad</span> <span class="o">=</span> <span class="n">zero_w</span> <span class="k">if</span> <span class="n">bad</span> <span class="ow">is</span> <span class="kc">None</span> <span class="k">else</span> <span class="p">(</span><span class="n">bad</span> <span class="o">|</span> <span class="n">zero_w</span><span class="p">)</span>
+    <span class="k">return</span> <span class="n">bad</span></div>
+
+
+
+<div class="viewcode-block" id="WeightMaskProcessor">
+<a class="viewcode-back" href="../../../../shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.WeightMaskProcessor">[docs]</a>
+<span class="k">class</span><span class="w"> </span><span class="nc">WeightMaskProcessor</span><span class="p">:</span>
+<span class="w">    </span><span class="sd">"""Run ``weightmask`` on one per-CCD image and write weight and flag FITS.</span>
+
+<span class="sd">    @sc [decision:masking.pixel_mask_source]</span>
+<span class="sd">    Produces a rescaled masked inverse-variance weight map (``float32``) and an</span>
+<span class="sd">    ``int16`` defect bitmask with ``QUALITY_BITS['DETECTED']`` stripped so</span>
+<span class="sd">    ``flag != 0`` coincides with ``weight == 0`` for SExtractor,</span>
+<span class="sd">    ``vignetmaker``, ``ngmix``, and ``exp_maps``.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    image_path : str</span>
+<span class="sd">        Path to the single-CCD science image FITS file.</span>
+<span class="sd">    output_dir : str</span>
+<span class="sd">        Directory where output weight and flag FITS files are written.</span>
+<span class="sd">    file_number_string : str</span>
+<span class="sd">        ShapePipe numbering string (e.g. ``"-2514827-0"``).</span>
+<span class="sd">    weight_path : str, optional</span>
+<span class="sd">        Path to the delivered per-CCD weight FITS file (used when</span>
+<span class="sd">        ``preserve_survey_mask`` is ``True``).</span>
+<span class="sd">    flag_path : str, optional</span>
+<span class="sd">        Path to the delivered per-CCD flag FITS file (used when</span>
+<span class="sd">        ``preserve_survey_mask`` is ``True``).</span>
+<span class="sd">    config_path : str, optional</span>
+<span class="sd">        Optional YAML file with ``weightmask`` config overrides.</span>
+<span class="sd">    streak_masking : bool, optional</span>
+<span class="sd">        Override ``streak_masking.enable``. Default is ``False``.</span>
+<span class="sd">    preserve_survey_mask : bool, optional</span>
+<span class="sd">        If ``True`` (default), pass delivered survey defects</span>
+<span class="sd">        ``(flag != 0) | (weight &lt;= 0)``, less compact cosmic-ray islands (see</span>
+<span class="sd">        :func:`build_survey_badpix_mask`), into ``weightmask`` as</span>
+<span class="sd">        ``badpix_mask``.</span>
+<span class="sd">    flat_dir : str, optional</span>
+<span class="sd">        Optional directory containing master flat MEF files matching header</span>
+<span class="sd">        ``FLAT``. When unset, ``weightmask`` assumes unit flat ``F = 1``.</span>
+<span class="sd">    output_suffix : sequence of str, optional</span>
+<span class="sd">        Two-element sequence ``(weight_prefix, flag_prefix)``; defaults to</span>
+<span class="sd">        ``("weight", "flag")``.</span>
+<span class="sd">    w_log : logging.Logger, optional</span>
+<span class="sd">        Pipeline worker logger.</span>
+
+<span class="sd">    """</span>
+
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span>
+        <span class="n">image_path</span><span class="p">,</span>
+        <span class="n">output_dir</span><span class="p">,</span>
+        <span class="n">file_number_string</span><span class="p">,</span>
+        <span class="n">weight_path</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">flag_path</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">config_path</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">streak_masking</span><span class="o">=</span><span class="kc">False</span><span class="p">,</span>
+        <span class="n">preserve_survey_mask</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
+        <span class="n">flat_dir</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+        <span class="n">output_suffix</span><span class="o">=</span><span class="p">(</span><span class="s2">"weight"</span><span class="p">,</span> <span class="s2">"flag"</span><span class="p">),</span>
+        <span class="n">w_log</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+    <span class="p">):</span>
+        <span class="k">if</span> <span class="nb">len</span><span class="p">(</span><span class="n">output_suffix</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">2</span><span class="p">:</span>
+            <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
+                <span class="s2">"OUTPUT_SUFFIX must have 2 entries (weight, flag); "</span>
+                <span class="sa">f</span><span class="s2">"got </span><span class="si">{</span><span class="n">output_suffix</span><span class="si">!r}</span><span class="s2">."</span>
+            <span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_image_path</span> <span class="o">=</span> <span class="n">image_path</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_output_dir</span> <span class="o">=</span> <span class="n">output_dir</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_file_number_string</span> <span class="o">=</span> <span class="n">file_number_string</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_weight_path</span> <span class="o">=</span> <span class="n">weight_path</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_flag_path</span> <span class="o">=</span> <span class="n">flag_path</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_config_path</span> <span class="o">=</span> <span class="n">config_path</span> <span class="ow">or</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_streak_masking</span> <span class="o">=</span> <span class="n">streak_masking</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_preserve_survey_mask</span> <span class="o">=</span> <span class="nb">bool</span><span class="p">(</span><span class="n">preserve_survey_mask</span><span class="p">)</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_flat_dir</span> <span class="o">=</span> <span class="n">flat_dir</span> <span class="ow">or</span> <span class="kc">None</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_weight_prefix</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_flag_prefix</span> <span class="o">=</span> <span class="n">output_suffix</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span> <span class="o">=</span> <span class="n">w_log</span>
+
+<div class="viewcode-block" id="WeightMaskProcessor.process">
+<a class="viewcode-back" href="../../../../shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.WeightMaskProcessor.process">[docs]</a>
+    <span class="k">def</span><span class="w"> </span><span class="nf">process</span><span class="p">(</span><span class="bp">self</span><span class="p">)</span> <span class="o">-&gt;</span> <span class="nb">dict</span><span class="p">:</span>
+<span class="w">        </span><span class="sd">"""Run ``weightmask`` on the CCD image and write weight and flag FITS.</span>
+
+<span class="sd">        Returns</span>
+<span class="sd">        -------</span>
+<span class="sd">        dict</span>
+<span class="sd">            Summary metadata (saturation level/method, per-bit pixel counts,</span>
+<span class="sd">            output paths).</span>
+
+<span class="sd">        """</span>
+        <span class="k">with</span> <span class="n">fits</span><span class="o">.</span><span class="n">open</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_image_path</span><span class="p">)</span> <span class="k">as</span> <span class="n">hdul</span><span class="p">:</span>
+            <span class="c1"># Keep native integer dtype (e.g. int16 on CFIS) so weightmask's</span>
+            <span class="c1"># saturation detector sees the true integer ceiling rather than an</span>
+            <span class="c1"># inflated header SATURATE keyword.</span>
+            <span class="n">sci_data</span> <span class="o">=</span> <span class="n">hdul</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">data</span>
+            <span class="n">sci_header</span> <span class="o">=</span> <span class="n">hdul</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span><span class="o">.</span><span class="n">header</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+
+        <span class="n">config</span> <span class="o">=</span> <span class="n">load_weightmask_config</span><span class="p">(</span>
+            <span class="n">config_path</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_config_path</span><span class="p">,</span>
+            <span class="n">streak_masking</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_streak_masking</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="n">flat_data</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">flat_bad_mask</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="n">flat_used</span> <span class="o">=</span> <span class="kc">False</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_flat_dir</span><span class="p">:</span>
+            <span class="n">ccd_index</span> <span class="o">=</span> <span class="n">parse_ccd_index</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_file_number_string</span><span class="p">)</span>
+            <span class="n">flat_data</span><span class="p">,</span> <span class="n">flat_bad_mask</span><span class="p">,</span> <span class="n">_</span> <span class="o">=</span> <span class="n">resolve_flat_hdu</span><span class="p">(</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_flat_dir</span><span class="p">,</span> <span class="n">sci_header</span><span class="p">,</span> <span class="n">ccd_index</span><span class="p">,</span> <span class="n">config</span><span class="p">[</span><span class="s2">"flat_masking"</span><span class="p">]</span>
+            <span class="p">)</span>
+            <span class="n">flat_used</span> <span class="o">=</span> <span class="kc">True</span>
+
+        <span class="n">badpix_mask</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_preserve_survey_mask</span><span class="p">:</span>
+            <span class="n">badpix_mask</span> <span class="o">=</span> <span class="n">build_survey_badpix_mask</span><span class="p">(</span>
+                <span class="n">flag_path</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_flag_path</span><span class="p">,</span>
+                <span class="n">weight_path</span><span class="o">=</span><span class="bp">self</span><span class="o">.</span><span class="n">_weight_path</span><span class="p">,</span>
+                <span class="n">shape</span><span class="o">=</span><span class="n">sci_data</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="n">stdout_buf</span> <span class="o">=</span> <span class="n">io</span><span class="o">.</span><span class="n">StringIO</span><span class="p">()</span>
+        <span class="k">with</span> <span class="n">contextlib</span><span class="o">.</span><span class="n">redirect_stdout</span><span class="p">(</span><span class="n">stdout_buf</span><span class="p">):</span>
+            <span class="n">quality_mask</span><span class="p">,</span> <span class="n">_ivar</span><span class="p">,</span> <span class="n">weight_map</span><span class="p">,</span> <span class="n">_conf</span><span class="p">,</span> <span class="n">_sky</span><span class="p">,</span> <span class="n">info</span> <span class="o">=</span> <span class="n">process_image</span><span class="p">(</span>
+                <span class="n">sci_data</span><span class="p">,</span>
+                <span class="nb">dict</span><span class="p">(</span><span class="n">sci_header</span><span class="p">),</span>
+                <span class="n">flat_data</span><span class="p">,</span>
+                <span class="n">config</span><span class="p">,</span>
+                <span class="n">bad_mask</span><span class="o">=</span><span class="n">flat_bad_mask</span><span class="p">,</span>
+                <span class="n">badpix_mask</span><span class="o">=</span><span class="n">badpix_mask</span><span class="p">,</span>
+            <span class="p">)</span>
+
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="n">captured</span> <span class="o">=</span> <span class="n">stdout_buf</span><span class="o">.</span><span class="n">getvalue</span><span class="p">()</span><span class="o">.</span><span class="n">strip</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">captured</span><span class="p">:</span>
+                <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">debug</span><span class="p">(</span><span class="n">captured</span><span class="p">)</span>
+
+        <span class="c1"># Strip DETECTED (bit 3 = 8) so nonzero flag means defect everywhere</span>
+        <span class="c1"># in ShapePipe, matching weight == 0.</span>
+        <span class="n">defect_flag</span> <span class="o">=</span> <span class="p">(</span><span class="n">quality_mask</span> <span class="o">&amp;</span> <span class="n">DEFECT_BITS</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int16</span><span class="p">)</span>
+        <span class="n">weight_out</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">weight_map</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
+
+        <span class="n">out_header</span> <span class="o">=</span> <span class="n">sci_header</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
+        <span class="n">out_header</span><span class="p">[</span><span class="s2">"WM_VER"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span><span class="nb">str</span><span class="p">(</span><span class="n">WM_VERSION</span><span class="p">),</span> <span class="s2">"weightmask version"</span><span class="p">)</span>
+        <span class="n">out_header</span><span class="p">[</span><span class="s2">"WM_SATLV"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="nb">float</span><span class="p">(</span><span class="n">info</span><span class="p">[</span><span class="s2">"SAT_LVL"</span><span class="p">]),</span>
+            <span class="s2">"weightmask saturation threshold (ADU)"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">out_header</span><span class="p">[</span><span class="s2">"WM_SATMT"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="nb">str</span><span class="p">(</span><span class="n">info</span><span class="p">[</span><span class="s2">"SAT_METH"</span><span class="p">])[:</span><span class="mi">68</span><span class="p">],</span>
+            <span class="s2">"weightmask saturation method"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">out_header</span><span class="p">[</span><span class="s2">"WM_STRK"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="nb">bool</span><span class="p">(</span><span class="n">config</span><span class="p">[</span><span class="s2">"streak_masking"</span><span class="p">][</span><span class="s2">"enable"</span><span class="p">]),</span>
+            <span class="s2">"weightmask streak masking enabled"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">out_header</span><span class="p">[</span><span class="s2">"WM_SRVM"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="nb">bool</span><span class="p">(</span><span class="n">badpix_mask</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">),</span>
+            <span class="s2">"delivered survey mask preserved in BAD"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">out_header</span><span class="p">[</span><span class="s2">"WM_FLAT"</span><span class="p">]</span> <span class="o">=</span> <span class="p">(</span>
+            <span class="nb">bool</span><span class="p">(</span><span class="n">flat_used</span><span class="p">),</span>
+            <span class="s2">"master flatfield supplied to weightmask"</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="n">os</span><span class="o">.</span><span class="n">makedirs</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_output_dir</span><span class="p">,</span> <span class="n">exist_ok</span><span class="o">=</span><span class="kc">True</span><span class="p">)</span>
+        <span class="n">weight_out_path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_output_dir</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_weight_prefix</span><span class="si">}{</span><span class="bp">self</span><span class="o">.</span><span class="n">_file_number_string</span><span class="si">}</span><span class="s2">.fits"</span><span class="p">,</span>
+        <span class="p">)</span>
+        <span class="n">flag_out_path</span> <span class="o">=</span> <span class="n">os</span><span class="o">.</span><span class="n">path</span><span class="o">.</span><span class="n">join</span><span class="p">(</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_output_dir</span><span class="p">,</span>
+            <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_flag_prefix</span><span class="si">}{</span><span class="bp">self</span><span class="o">.</span><span class="n">_file_number_string</span><span class="si">}</span><span class="s2">.fits"</span><span class="p">,</span>
+        <span class="p">)</span>
+
+        <span class="k">for</span> <span class="n">path</span><span class="p">,</span> <span class="n">array</span> <span class="ow">in</span> <span class="p">(</span>
+            <span class="p">(</span><span class="n">weight_out_path</span><span class="p">,</span> <span class="n">weight_out</span><span class="p">),</span>
+            <span class="p">(</span><span class="n">flag_out_path</span><span class="p">,</span> <span class="n">defect_flag</span><span class="p">),</span>
+        <span class="p">):</span>
+            <span class="n">out_file</span> <span class="o">=</span> <span class="n">file_io</span><span class="o">.</span><span class="n">FITSCatalogue</span><span class="p">(</span>
+                <span class="n">path</span><span class="p">,</span> <span class="n">open_mode</span><span class="o">=</span><span class="n">file_io</span><span class="o">.</span><span class="n">BaseCatalogue</span><span class="o">.</span><span class="n">OpenMode</span><span class="o">.</span><span class="n">ReadWrite</span>
+            <span class="p">)</span>
+            <span class="n">out_file</span><span class="o">.</span><span class="n">save_as_fits</span><span class="p">(</span>
+                <span class="n">data</span><span class="o">=</span><span class="n">array</span><span class="p">,</span> <span class="n">image</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">image_header</span><span class="o">=</span><span class="n">out_header</span>
+            <span class="p">)</span>
+
+        <span class="n">counts</span> <span class="o">=</span> <span class="p">{</span>
+            <span class="n">name</span><span class="o">.</span><span class="n">lower</span><span class="p">():</span> <span class="nb">int</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">count_nonzero</span><span class="p">((</span><span class="n">defect_flag</span> <span class="o">&amp;</span> <span class="n">bit</span><span class="p">)</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">))</span>
+            <span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="n">bit</span> <span class="ow">in</span> <span class="n">QUALITY_BITS</span><span class="o">.</span><span class="n">items</span><span class="p">()</span>
+            <span class="k">if</span> <span class="n">bit</span> <span class="o">&amp;</span> <span class="n">DEFECT_BITS</span>
+        <span class="p">}</span>
+        <span class="n">elapsed</span> <span class="o">=</span> <span class="nb">float</span><span class="p">(</span><span class="n">info</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"timings"</span><span class="p">,</span> <span class="p">{})</span><span class="o">.</span><span class="n">get</span><span class="p">(</span><span class="s2">"hdu_total"</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">))</span>
+        <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+            <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
+                <span class="sa">f</span><span class="s2">"weightmask</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_file_number_string</span><span class="si">}</span><span class="s2">: "</span>
+                <span class="sa">f</span><span class="s2">"SAT=</span><span class="si">{</span><span class="n">info</span><span class="p">[</span><span class="s1">'SAT_LVL'</span><span class="p">]</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">info</span><span class="p">[</span><span class="s1">'SAT_METH'</span><span class="p">]</span><span class="si">}</span><span class="s2">), "</span>
+                <span class="sa">f</span><span class="s2">"BAD=</span><span class="si">{</span><span class="n">counts</span><span class="p">[</span><span class="s1">'bad'</span><span class="p">]</span><span class="si">}</span><span class="s2">, SAT_px=</span><span class="si">{</span><span class="n">counts</span><span class="p">[</span><span class="s1">'sat'</span><span class="p">]</span><span class="si">}</span><span class="s2">, "</span>
+                <span class="sa">f</span><span class="s2">"CR=</span><span class="si">{</span><span class="n">counts</span><span class="p">[</span><span class="s1">'cr'</span><span class="p">]</span><span class="si">}</span><span class="s2">, STREAK=</span><span class="si">{</span><span class="n">counts</span><span class="p">[</span><span class="s1">'streak'</span><span class="p">]</span><span class="si">}</span><span class="s2">, "</span>
+                <span class="sa">f</span><span class="s2">"NO_DATA=</span><span class="si">{</span><span class="n">counts</span><span class="p">[</span><span class="s1">'no_data'</span><span class="p">]</span><span class="si">}</span><span class="s2"> (</span><span class="si">{</span><span class="n">elapsed</span><span class="si">:</span><span class="s2">.1f</span><span class="si">}</span><span class="s2">s)"</span>
+            <span class="p">)</span>
+
+        <span class="k">return</span> <span class="p">{</span>
+            <span class="s2">"weight_path"</span><span class="p">:</span> <span class="n">weight_out_path</span><span class="p">,</span>
+            <span class="s2">"flag_path"</span><span class="p">:</span> <span class="n">flag_out_path</span><span class="p">,</span>
+            <span class="s2">"sat_level"</span><span class="p">:</span> <span class="nb">float</span><span class="p">(</span><span class="n">info</span><span class="p">[</span><span class="s2">"SAT_LVL"</span><span class="p">]),</span>
+            <span class="s2">"sat_method"</span><span class="p">:</span> <span class="nb">str</span><span class="p">(</span><span class="n">info</span><span class="p">[</span><span class="s2">"SAT_METH"</span><span class="p">]),</span>
+            <span class="s2">"counts"</span><span class="p">:</span> <span class="n">counts</span><span class="p">,</span>
+            <span class="s2">"elapsed_s"</span><span class="p">:</span> <span class="n">elapsed</span><span class="p">,</span>
+        <span class="p">}</span></div>
+</div>
+
+</pre></div>
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 14 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="../../../../_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="../../../../_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

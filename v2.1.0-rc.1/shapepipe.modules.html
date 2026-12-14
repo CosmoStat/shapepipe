@@ -1,0 +1,1221 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="./" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>shapepipe.modules &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="_static/documentation_options.js?v=051bfb12"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'shapepipe.modules';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-rc.1';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="about.html" />
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="shapepipe.modules.fake_psf_package" href="shapepipe.modules.fake_psf_package.html" />
+    <link rel="prev" title="shapepipe" href="shapepipe.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="14 Dec, 2026"/>
+  
+    
+    <script src="_static/searchtools.js"></script>
+    <script src="_static/language_data.js"></script>
+    <script src="searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pipeline_tutorial.html">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="shapepipe.html">shapepipe</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 current active has-children"><a class="current reference internal" href="#">shapepipe.modules</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.utilities.html">shapepipe.utilities</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.hsc.html">shapepipe.utilities.hsc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/edit/main/docs/source/shapepipe.modules.rst" target="_blank"
+   class="btn btn-sm btn-source-edit-button dropdown-item"
+   title="Suggest edit"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-pencil-alt"></i>
+  </span>
+<span class="btn__text-container">Suggest edit</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2Fshapepipe.modules.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>shapepipe.modules</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#subpackages">Subpackages</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#submodules">Submodules</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="module-shapepipe.modules">
+<span id="shapepipe-modules"></span><h1>shapepipe.modules<a class="headerlink" href="#module-shapepipe.modules" title="Link to this heading">#</a></h1>
+<p>SHAPEPIPE MODULES.</p>
+<p>This module contains sub-modules that can be run with ShapePipe.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Author<span class="colon">:</span></dt>
+<dd class="field-odd"><p>Samuel Farrens &lt;<a class="reference external" href="mailto:samuel&#46;farrens&#37;&#52;&#48;cea&#46;fr">samuel<span>&#46;</span>farrens<span>&#64;</span>cea<span>&#46;</span>fr</a>&gt;</p>
+</dd>
+</dl>
+<section id="subpackages">
+<h2>Subpackages<a class="headerlink" href="#subpackages" title="Link to this heading">#</a></h2>
+<div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html#shapepipe.modules.fake_psf_package.fake_psf._galaxy_psf_shapes"><code class="docutils literal notranslate"><span class="pre">_galaxy_psf_shapes()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html#shapepipe.modules.fake_psf_package.fake_psf.FakePsf"><code class="docutils literal notranslate"><span class="pre">FakePsf</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.find_exposures_package.find_exposures.html#shapepipe.modules.find_exposures_package.find_exposures.FindExposures"><code class="docutils literal notranslate"><span class="pre">FindExposures</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.get_images_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.get_images_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.get_images_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html#shapepipe.modules.get_images_package.get_images.read_image_numbers"><code class="docutils literal notranslate"><span class="pre">read_image_numbers()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html#shapepipe.modules.get_images_package.get_images.in2out_pattern"><code class="docutils literal notranslate"><span class="pre">in2out_pattern()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html#shapepipe.modules.get_images_package.get_images.GetImages"><code class="docutils literal notranslate"><span class="pre">GetImages</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.make_cat_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.make_cat_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.make_cat_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.get_output_name"><code class="docutils literal notranslate"><span class="pre">get_output_name()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.write_final_cat"><code class="docutils literal notranslate"><span class="pre">write_final_cat()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.read_sextractor_data"><code class="docutils literal notranslate"><span class="pre">read_sextractor_data()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.parse_mask_ext_paths"><code class="docutils literal notranslate"><span class="pre">parse_mask_ext_paths()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.save_mask_ext_data"><code class="docutils literal notranslate"><span class="pre">save_mask_ext_data()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html#shapepipe.modules.make_cat_package.make_cat.SaveCatalogue"><code class="docutils literal notranslate"><span class="pre">SaveCatalogue</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mask_query_package.html#two-classes-of-mask">Two classes of mask</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mask_query_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mask_query_package.html#a-no-op-without-maps">A no-op without maps</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mask_query_package.html#what-gets-queried-is-deliberately-narrow">What gets queried is deliberately narrow</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mask_query_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mask_query_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mask_query_package.mask_query.html#shapepipe.modules.mask_query_package.mask_query.MaskQuery"><code class="docutils literal notranslate"><span class="pre">MaskQuery</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.match_external_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.match_external_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.match_external_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html#shapepipe.modules.match_external_package.match_external.get_cat"><code class="docutils literal notranslate"><span class="pre">get_cat()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html#shapepipe.modules.match_external_package.match_external.get_data"><code class="docutils literal notranslate"><span class="pre">get_data()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html#shapepipe.modules.match_external_package.match_external.get_ra_dec"><code class="docutils literal notranslate"><span class="pre">get_ra_dec()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html#shapepipe.modules.match_external_package.match_external.MatchCats"><code class="docutils literal notranslate"><span class="pre">MatchCats</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mccd_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mccd_package.html#mccd-preprocessing-runner">MCCD_PREPROCESSING_RUNNER</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mccd_package.html#mccd-runners">MCCD_RUNNERS</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.html#id2">Module-specific config file entries</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mccd_package.html#mccd-interp-runner">MCCD_INTERP_RUNNER</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.html#id3">Module-specific config file entries</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mccd_package.html#mccd-plots-runner">MCCD_PLOTS_RUNNER</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.html#id4">Module-specific config file entries</a></li>
+</ul>
+</li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.mccd_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html#shapepipe.modules.mccd_package.mccd_interpolation_script.interp_MCCD"><code class="docutils literal notranslate"><span class="pre">interp_MCCD()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html#shapepipe.modules.mccd_package.mccd_interpolation_script.MCCDinterpolator"><code class="docutils literal notranslate"><span class="pre">MCCDinterpolator</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html#shapepipe.modules.mccd_package.mccd_plot_utilities.megacam_pos"><code class="docutils literal notranslate"><span class="pre">megacam_pos()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html#shapepipe.modules.mccd_package.mccd_plot_utilities.megacam_flip"><code class="docutils literal notranslate"><span class="pre">megacam_flip()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html#shapepipe.modules.mccd_package.mccd_plot_utilities.megacam_flip_2"><code class="docutils literal notranslate"><span class="pre">megacam_flip_2()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html#shapepipe.modules.mccd_package.mccd_plot_utilities.mean_shapes_plot"><code class="docutils literal notranslate"><span class="pre">mean_shapes_plot()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html#shapepipe.modules.mccd_package.mccd_plot_utilities.plot_meanshapes"><code class="docutils literal notranslate"><span class="pre">plot_meanshapes()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html#shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.mccd_preprocessing_pipeline"><code class="docutils literal notranslate"><span class="pre">mccd_preprocessing_pipeline()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html#shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.mccd_fit_pipeline"><code class="docutils literal notranslate"><span class="pre">mccd_fit_pipeline()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html#shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.mccd_validation_pipeline"><code class="docutils literal notranslate"><span class="pre">mccd_validation_pipeline()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html#shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.mccd_interpolation_pipeline"><code class="docutils literal notranslate"><span class="pre">mccd_interpolation_pipeline()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html#shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.shapepipe_write_output"><code class="docutils literal notranslate"><span class="pre">shapepipe_write_output()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_headers_package.merge_headers.html#shapepipe.modules.merge_headers_package.merge_headers.merge_headers"><code class="docutils literal notranslate"><span class="pre">merge_headers()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html#shapepipe.modules.merge_sep_cats_package.merge_sep_cats.chunk_path"><code class="docutils literal notranslate"><span class="pre">chunk_path()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html#shapepipe.modules.merge_sep_cats_package.merge_sep_cats.MergeSep"><code class="docutils literal notranslate"><span class="pre">MergeSep</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html#shapepipe.modules.merge_starcat_package.merge_starcat._stack"><code class="docutils literal notranslate"><span class="pre">_stack()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html#shapepipe.modules.merge_starcat_package.merge_starcat.MergeStarCatMCCD"><code class="docutils literal notranslate"><span class="pre">MergeStarCatMCCD</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html#shapepipe.modules.merge_starcat_package.merge_starcat.MergeStarCatPSFEX"><code class="docutils literal notranslate"><span class="pre">MergeStarCatPSFEX</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html#shapepipe.modules.merge_starcat_package.merge_starcat.MergeStarCatSetools"><code class="docutils literal notranslate"><span class="pre">MergeStarCatSetools</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.ngmix_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.ngmix_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.ngmix_package.html#random-number-generation">Random number generation</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.ngmix_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html#shapepipe.modules.ngmix_package.batches.obs_arrays"><code class="docutils literal notranslate"><span class="pre">obs_arrays()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html#shapepipe.modules.ngmix_package.batches.buckets"><code class="docutils literal notranslate"><span class="pre">buckets()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html#shapepipe.modules.ngmix_package.batches.pack"><code class="docutils literal notranslate"><span class="pre">pack()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html#shapepipe.modules.ngmix_package.batches.unpack"><code class="docutils literal notranslate"><span class="pre">unpack()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html#shapepipe.modules.ngmix_package.batches.fit_remote"><code class="docutils literal notranslate"><span class="pre">fit_remote()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html#shapepipe.modules.ngmix_package.defect_interpolation._short_row_runs"><code class="docutils literal notranslate"><span class="pre">_short_row_runs()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html#shapepipe.modules.ngmix_package.defect_interpolation.interpolable_defects"><code class="docutils literal notranslate"><span class="pre">interpolable_defects()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html#shapepipe.modules.ngmix_package.defect_interpolation.fourfold"><code class="docutils literal notranslate"><span class="pre">fourfold()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html#shapepipe.modules.ngmix_package.defect_interpolation.interpolate_defects"><code class="docutils literal notranslate"><span class="pre">interpolate_defects()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html#shapepipe.modules.ngmix_package.gpu_server.Request"><code class="docutils literal notranslate"><span class="pre">Request</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html#shapepipe.modules.ngmix_package.gpu_server.Server"><code class="docutils literal notranslate"><span class="pre">Server</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html#shapepipe.modules.ngmix_package.gpu_server.ServerClient"><code class="docutils literal notranslate"><span class="pre">ServerClient</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html#shapepipe.modules.ngmix_package.gpu_server.main"><code class="docutils literal notranslate"><span class="pre">main()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix._fill_fdiff_checked"><code class="docutils literal notranslate"><span class="pre">_fill_fdiff_checked()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.MetacalResult"><code class="docutils literal notranslate"><span class="pre">MetacalResult</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.get_type_flags"><code class="docutils literal notranslate"><span class="pre">get_type_flags()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.get_mcal_flags"><code class="docutils literal notranslate"><span class="pre">get_mcal_flags()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.get_mcal_types_fail"><code class="docutils literal notranslate"><span class="pre">get_mcal_types_fail()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.log_run_health"><code class="docutils literal notranslate"><span class="pre">log_run_health()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.empty_metacal_output"><code class="docutils literal notranslate"><span class="pre">empty_metacal_output()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.write_ngmix_fits"><code class="docutils literal notranslate"><span class="pre">write_ngmix_fits()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.write_empty_tile_output"><code class="docutils literal notranslate"><span class="pre">write_empty_tile_output()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.check_wcs_centroid_offset"><code class="docutils literal notranslate"><span class="pre">check_wcs_centroid_offset()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.get_prior"><code class="docutils literal notranslate"><span class="pre">get_prior()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.chunk_rows"><code class="docutils literal notranslate"><span class="pre">chunk_rows()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.position_seed"><code class="docutils literal notranslate"><span class="pre">position_seed()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.stamp_seed"><code class="docutils literal notranslate"><span class="pre">stamp_seed()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.box_ranks"><code class="docutils literal notranslate"><span class="pre">box_ranks()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.object_prior"><code class="docutils literal notranslate"><span class="pre">object_prior()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.ChunkStamps"><code class="docutils literal notranslate"><span class="pre">ChunkStamps</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.Tile_cat"><code class="docutils literal notranslate"><span class="pre">Tile_cat</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.Postage_stamp"><code class="docutils literal notranslate"><span class="pre">Postage_stamp</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.resample_to_grid"><code class="docutils literal notranslate"><span class="pre">resample_to_grid()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.HscZBand"><code class="docutils literal notranslate"><span class="pre">HscZBand</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.ExposureWCSLog"><code class="docutils literal notranslate"><span class="pre">ExposureWCSLog</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.Vignet"><code class="docutils literal notranslate"><span class="pre">Vignet</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.Ngmix"><code class="docutils literal notranslate"><span class="pre">Ngmix</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.prepare_postage_stamps"><code class="docutils literal notranslate"><span class="pre">prepare_postage_stamps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.background_subtract"><code class="docutils literal notranslate"><span class="pre">background_subtract()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.parse_header"><code class="docutils literal notranslate"><span class="pre">parse_header()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.rescale_epoch_fluxes"><code class="docutils literal notranslate"><span class="pre">rescale_epoch_fluxes()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.get_galsim_jacobian"><code class="docutils literal notranslate"><span class="pre">get_galsim_jacobian()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.stamp_pixel_scale"><code class="docutils literal notranslate"><span class="pre">stamp_pixel_scale()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.get_noise"><code class="docutils literal notranslate"><span class="pre">get_noise()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.central_seg_label"><code class="docutils literal notranslate"><span class="pre">central_seg_label()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.seg_has_neighbour"><code class="docutils literal notranslate"><span class="pre">seg_has_neighbour()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.uberseg_mask"><code class="docutils literal notranslate"><span class="pre">uberseg_mask()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.defect_mask"><code class="docutils literal notranslate"><span class="pre">defect_mask()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.interpolated_defects"><code class="docutils literal notranslate"><span class="pre">interpolated_defects()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.footprint_defect_vetoes"><code class="docutils literal notranslate"><span class="pre">footprint_defect_vetoes()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.centre_distance"><code class="docutils literal notranslate"><span class="pre">centre_distance()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.defect_weighting_masks"><code class="docutils literal notranslate"><span class="pre">defect_weighting_masks()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.prepare_ngmix_weights"><code class="docutils literal notranslate"><span class="pre">prepare_ngmix_weights()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation"><code class="docutils literal notranslate"><span class="pre">make_ngmix_observation()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix._average_psf_fits"><code class="docutils literal notranslate"><span class="pre">_average_psf_fits()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.average_multiepoch_psf"><code class="docutils literal notranslate"><span class="pre">average_multiepoch_psf()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.average_original_psf"><code class="docutils literal notranslate"><span class="pre">average_original_psf()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.make_runners"><code class="docutils literal notranslate"><span class="pre">make_runners()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.PSFStampFluxGuesser"><code class="docutils literal notranslate"><span class="pre">PSFStampFluxGuesser</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix._resolve_fusion_target_psf"><code class="docutils literal notranslate"><span class="pre">_resolve_fusion_target_psf()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix._run_fusion_metacal"><code class="docutils literal notranslate"><span class="pre">_run_fusion_metacal()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.single_epoch_jobs"><code class="docutils literal notranslate"><span class="pre">single_epoch_jobs()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.single_epoch_row"><code class="docutils literal notranslate"><span class="pre">single_epoch_row()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.ObjectJob"><code class="docutils literal notranslate"><span class="pre">ObjectJob</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.StockBackend"><code class="docutils literal notranslate"><span class="pre">StockBackend</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.JointRZBackend"><code class="docutils literal notranslate"><span class="pre">JointRZBackend</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.JaxBackend"><code class="docutils literal notranslate"><span class="pre">JaxBackend</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.single_epoch_fits"><code class="docutils literal notranslate"><span class="pre">single_epoch_fits()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.make_backend"><code class="docutils literal notranslate"><span class="pre">make_backend()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.write_single_epoch"><code class="docutils literal notranslate"><span class="pre">write_single_epoch()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.build_observations"><code class="docutils literal notranslate"><span class="pre">build_observations()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.do_ngmix_metacal"><code class="docutils literal notranslate"><span class="pre">do_ngmix_metacal()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._good_fft_size"><code class="docutils literal notranslate"><span class="pre">_good_fft_size()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal.default_pad_and_npix"><code class="docutils literal notranslate"><span class="pre">default_pad_and_npix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._shear_matrices"><code class="docutils literal notranslate"><span class="pre">_shear_matrices()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._ring_mask_and_index_np"><code class="docutils literal notranslate"><span class="pre">_ring_mask_and_index_np()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._qxval_nb"><code class="docutils literal notranslate"><span class="pre">_qxval_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._mirror_rfft_nb"><code class="docutils literal notranslate"><span class="pre">_mirror_rfft_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._maxk_scan_nb"><code class="docutils literal notranslate"><span class="pre">_maxk_scan_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._gather_point_nb"><code class="docutils literal notranslate"><span class="pre">_gather_point_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._build_mcal_factors_and_gal_nb"><code class="docutils literal notranslate"><span class="pre">_build_mcal_factors_and_gal_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._add_noise_pass_fusion_nb"><code class="docutils literal notranslate"><span class="pre">_add_noise_pass_fusion_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._gather_noise_fixnoise_nb"><code class="docutils literal notranslate"><span class="pre">_gather_noise_fixnoise_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._trapz_weights_nb"><code class="docutils literal notranslate"><span class="pre">_trapz_weights_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._solve_fusion_filters_nb"><code class="docutils literal notranslate"><span class="pre">_solve_fusion_filters_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._cpu_static_grids"><code class="docutils literal notranslate"><span class="pre">_cpu_static_grids()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._admom_psf_nb"><code class="docutils literal notranslate"><span class="pre">_admom_psf_nb()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal.metacal_epoch"><code class="docutils literal notranslate"><span class="pre">metacal_epoch()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._data_normal"><code class="docutils literal notranslate"><span class="pre">_data_normal()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._prior_cost"><code class="docutils literal notranslate"><span class="pre">_prior_cost()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._prior_normal_smooth"><code class="docutils literal notranslate"><span class="pre">_prior_normal_smooth()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._prior_normal_ngmix"><code class="docutils literal notranslate"><span class="pre">_prior_normal_ngmix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._in_bounds"><code class="docutils literal notranslate"><span class="pre">_in_bounds()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._lm"><code class="docutils literal notranslate"><span class="pre">_lm()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal.fit_gauss"><code class="docutils literal notranslate"><span class="pre">fit_gauss()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._template_flux"><code class="docutils literal notranslate"><span class="pre">_template_flux()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._sky_grid"><code class="docutils literal notranslate"><span class="pre">_sky_grid()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal._start"><code class="docutils literal notranslate"><span class="pre">_start()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal.fit_psf"><code class="docutils literal notranslate"><span class="pre">fit_psf()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html#shapepipe.modules.ngmix_package.numba_metacal.metacal_fit"><code class="docutils literal notranslate"><span class="pre">metacal_fit()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.pastecat_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.pastecat_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.pastecat_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.pastecat_package.pastecat.html#shapepipe.modules.pastecat_package.pastecat.PasteCat"><code class="docutils literal notranslate"><span class="pre">PasteCat</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._lanczos3"><code class="docutils literal notranslate"><span class="pre">_lanczos3()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._resample_matrix"><code class="docutils literal notranslate"><span class="pre">_resample_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.native_psf_stamps"><code class="docutils literal notranslate"><span class="pre">native_psf_stamps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.sextractor_vignet_offsets"><code class="docutils literal notranslate"><span class="pre">sextractor_vignet_offsets()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.local_wcs_list"><code class="docutils literal notranslate"><span class="pre">local_wcs_list()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._fourth_moments"><code class="docutils literal notranslate"><span class="pre">_fourth_moments()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_row"><code class="docutils literal notranslate"><span class="pre">_hsm_row()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp._hsm_columns"><code class="docutils literal notranslate"><span class="pre">_hsm_columns()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.psfex_monomials"><code class="docutils literal notranslate"><span class="pre">psfex_monomials()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_star_stats"><code class="docutils literal notranslate"><span class="pre">reserve_star_stats()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.reserve_gate_passes"><code class="docutils literal notranslate"><span class="pre">reserve_gate_passes()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html#shapepipe.modules.psfex_interp_package.psfex_interp.PSFExInterpolator"><code class="docutils literal notranslate"><span class="pre">PSFExInterpolator</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_package.psfex_script.html#shapepipe.modules.psfex_package.psfex_script.PSFExCaller"><code class="docutils literal notranslate"><span class="pre">PSFExCaller</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.ortho_design"><code class="docutils literal notranslate"><span class="pre">ortho_design()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.psfex_design"><code class="docutils literal notranslate"><span class="pre">psfex_design()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.psfex_to_ortho_matrix"><code class="docutils literal notranslate"><span class="pre">psfex_to_ortho_matrix()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.is_top_ccd"><code class="docutils literal notranslate"><span class="pre">is_top_ccd()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.ccd_center_fp"><code class="docutils literal notranslate"><span class="pre">ccd_center_fp()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.local_to_global"><code class="docutils literal notranslate"><span class="pre">local_to_global()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.gram_local_to_global"><code class="docutils literal notranslate"><span class="pre">gram_local_to_global()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.fit_focal_plane_quad_prior"><code class="docutils literal notranslate"><span class="pre">fit_focal_plane_quad_prior()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.fit_global_focal_plane_prior"><code class="docutils literal notranslate"><span class="pre">fit_global_focal_plane_prior()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.gram_ridge_regularize"><code class="docutils literal notranslate"><span class="pre">gram_ridge_regularize()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg._exp_ccd_from_path"><code class="docutils literal notranslate"><span class="pre">_exp_ccd_from_path()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg._ccd_id_from_path"><code class="docutils literal notranslate"><span class="pre">_ccd_id_from_path()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg._load_gram_from_psfex_cat"><code class="docutils literal notranslate"><span class="pre">_load_gram_from_psfex_cat()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html#shapepipe.modules.psfex_reg_package.psfex_reg.regularize_exposure_psfs"><code class="docutils literal notranslate"><span class="pre">regularize_exposure_psfs()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.python_example_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.python_example_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.python_example_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.python_example_package.python_example.html#shapepipe.modules.python_example_package.python_example.PythonExample"><code class="docutils literal notranslate"><span class="pre">PythonExample</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.setools_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.setools_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.setools_package.html#setools-configuration-file">Setools configuration file</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.setools_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html#shapepipe.modules.setools_package.setools.SETools"><code class="docutils literal notranslate"><span class="pre">SETools</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html#shapepipe.modules.setools_package.setools.SEPlot"><code class="docutils literal notranslate"><span class="pre">SEPlot</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.sextractor_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.sextractor_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.sextractor_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html#shapepipe.modules.sextractor_package.match_catalogue.read_match_record"><code class="docutils literal notranslate"><span class="pre">read_match_record()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html#shapepipe.modules.sextractor_package.match_catalogue.mutual_nearest"><code class="docutils literal notranslate"><span class="pre">mutual_nearest()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html#shapepipe.modules.sextractor_package.match_catalogue.relabel"><code class="docutils literal notranslate"><span class="pre">relabel()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html#shapepipe.modules.sextractor_package.match_catalogue.match_catalogue"><code class="docutils literal notranslate"><span class="pre">match_catalogue()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.cut_stamps"><code class="docutils literal notranslate"><span class="pre">cut_stamps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_column"><code class="docutils literal notranslate"><span class="pre">seg_vignet_column()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.vignet_centre"><code class="docutils literal notranslate"><span class="pre">vignet_centre()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_param_file"><code class="docutils literal notranslate"><span class="pre">seg_vignet_param_file()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.add_seg_vignet"><code class="docutils literal notranslate"><span class="pre">add_seg_vignet()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.get_header_value"><code class="docutils literal notranslate"><span class="pre">get_header_value()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.ccd_candidate_mask"><code class="docutils literal notranslate"><span class="pre">ccd_candidate_mask()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.make_post_process"><code class="docutils literal notranslate"><span class="pre">make_post_process()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html#shapepipe.modules.sextractor_package.sextractor_script.SExtractorCaller"><code class="docutils literal notranslate"><span class="pre">SExtractorCaller</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.split_exp_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.split_exp_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.split_exp_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.split_exp_package.split_exp.html#shapepipe.modules.split_exp_package.split_exp.SplitExposures"><code class="docutils literal notranslate"><span class="pre">SplitExposures</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.star_colour_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html#shapepipe.modules.star_colour_package.star_colour._xyz"><code class="docutils literal notranslate"><span class="pre">_xyz()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html#shapepipe.modules.star_colour_package.star_colour.StarColour"><code class="docutils literal notranslate"><span class="pre">StarColour</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.uncompress_fits.html#shapepipe.modules.uncompress_fits_package.uncompress_fits.Uncompress"><code class="docutils literal notranslate"><span class="pre">Uncompress</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html#description">Description</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html#module-specific-config-file-entries">Module-specific config file entries</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.get_stamps"><code class="docutils literal notranslate"><span class="pre">get_stamps()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.register_categories"><code class="docutils literal notranslate"><span class="pre">register_categories()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.VignetMaker"><code class="docutils literal notranslate"><span class="pre">VignetMaker</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.get_original_vignet"><code class="docutils literal notranslate"><span class="pre">get_original_vignet()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.make_mask"><code class="docutils literal notranslate"><span class="pre">make_mask()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.save_vignet"><code class="docutils literal notranslate"><span class="pre">save_vignet()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.weightmask_package.html#submodules">Submodules</a><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.parse_ccd_index"><code class="docutils literal notranslate"><span class="pre">parse_ccd_index()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.load_weightmask_config"><code class="docutils literal notranslate"><span class="pre">load_weightmask_config()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.resolve_flat_hdu"><code class="docutils literal notranslate"><span class="pre">resolve_flat_hdu()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.build_survey_badpix_mask"><code class="docutils literal notranslate"><span class="pre">build_survey_badpix_mask()</span></code></a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html#shapepipe.modules.weightmask_package.weightmask.WeightMaskProcessor"><code class="docutils literal notranslate"><span class="pre">WeightMaskProcessor</span></code></a></li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</li>
+</ul>
+</div>
+</section>
+<section id="submodules">
+<h2>Submodules<a class="headerlink" href="#submodules" title="Link to this heading">#</a></h2>
+<div class="toctree-wrapper compound">
+<ul>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.module_decorator.html#shapepipe.modules.module_decorator.module_runner"><code class="docutils literal notranslate"><span class="pre">module_runner()</span></code></a></li>
+</ul>
+</li>
+<li class="toctree-l1"><a class="reference internal" href="shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a><ul>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.modules.module_runners.html#shapepipe.modules.module_runners.get_module_runners"><code class="docutils literal notranslate"><span class="pre">get_module_runners()</span></code></a></li>
+</ul>
+</li>
+</ul>
+</div>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="shapepipe.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">shapepipe</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="shapepipe.modules.fake_psf_package.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">shapepipe.modules.fake_psf_package</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#subpackages">Subpackages</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#submodules">Submodules</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 14 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
