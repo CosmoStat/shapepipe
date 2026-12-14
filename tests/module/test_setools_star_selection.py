@@ -3,13 +3,19 @@
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from shapepipe.modules.setools_package.setools import SETools
 
-CONFIG = (
-    Path(__file__).resolve().parents[2]
-    / "workflow/config/cfis/star_selection.setools"
-)
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "workflow/config/cfis"
+CONFIG = CONFIG_DIR / "star_selection.setools"
+HSM_GAIA = CONFIG_DIR / "star_selection_hsm_gaia.setools"
+
+
+@pytest.fixture(params=[CONFIG, HSM_GAIA], ids=lambda p: p.stem)
+def selection(request):
+    """Each committed PSF star selection keeps the stars on the locus."""
+    return request.param
 
 
 class _NullLogger:
@@ -22,7 +28,15 @@ def _catalogue(fwhm_arcsec, rng):
     pixel_scale = rng.uniform(0.185, 0.188, fwhm_arcsec.size)
     fwhm_image = fwhm_arcsec / pixel_scale * rng.normal(1, 0.01, fwhm_arcsec.size)
     # Windowed size T = 2 sigma^2 of a Gaussian with that FWHM.
-    size = 2 * (fwhm_image / (2 * np.sqrt(2 * np.log(2)))) ** 2
+    sigma = fwhm_image / (2 * np.sqrt(2 * np.log(2)))
+    size = 2 * sigma ** 2
+    vsize = 31
+    grid = np.arange(vsize, dtype=float) - vsize // 2
+    rr2 = grid[:, None] ** 2 + grid[None, :] ** 2
+    vignets = (
+        1e4 * np.exp(-0.5 * rr2[None, :, :] / (sigma[:, None, None] ** 2))
+        + rng.normal(0.0, 1.0, (fwhm_image.size, vsize, vsize))
+    )
 
     catalogue = np.zeros(
         fwhm_image.size,
@@ -38,6 +52,9 @@ def _catalogue(fwhm_arcsec, rng):
             ("MASK_EXT", "i4"),
             ("X_IMAGE", "f8"),
             ("Y_IMAGE", "f8"),
+            ("XWIN_WORLD", "f8"),
+            ("YWIN_WORLD", "f8"),
+            ("VIGNET", "f8", (vsize, vsize)),
         ],
     )
     catalogue["FWHM_IMAGE"] = fwhm_image
@@ -47,11 +64,21 @@ def _catalogue(fwhm_arcsec, rng):
     catalogue["SNR_WIN"] = 10 ** (-0.4 * (catalogue["MAG_AUTO"] - 24.5))
     catalogue["X_IMAGE"] = rng.uniform(0, 2048, fwhm_image.size)
     catalogue["Y_IMAGE"] = rng.uniform(0, 4612, fwhm_image.size)
+    catalogue["XWIN_WORLD"] = 150.0 + catalogue["X_IMAGE"] * 0.187 / 3600.0
+    catalogue["YWIN_WORLD"] = 30.0 + catalogue["Y_IMAGE"] * 0.187 / 3600.0
+    catalogue["VIGNET"] = vignets
     return catalogue, size
 
 
-def _run(catalogue, tmp_path):
-    tools = SETools(catalogue, str(tmp_path), "-test", str(CONFIG), cat_file=False)
+def _run(catalogue, tmp_path, monkeypatch, gaia_ra=(), gaia_dec=(), config=CONFIG):
+    cat_file = tmp_path / "gaia_binaries.npz"
+    np.savez(
+        cat_file,
+        ra=np.asarray(gaia_ra, dtype=np.float64),
+        dec=np.asarray(gaia_dec, dtype=np.float64),
+    )
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(cat_file))
+    tools = SETools(catalogue, str(tmp_path), "-test", str(config), cat_file=False)
     try:
         tools.process(_NullLogger())
     finally:
@@ -59,7 +86,7 @@ def _run(catalogue, tmp_path):
     return tools.mask["star_selection"]
 
 
-def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
+def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path, monkeypatch, selection):
     """0.75" stars are selected; more numerous 2" galaxies are not.
 
     The locus is the lowest distinct size peak, so the galaxies' taller peak
@@ -71,7 +98,7 @@ def test_star_selection_keeps_stars_beside_more_numerous_galaxies(tmp_path):
         np.random.default_rng(1),
     )
 
-    selected = _run(catalogue, tmp_path)
+    selected = _run(catalogue, tmp_path, monkeypatch, config=selection)
 
     np.testing.assert_array_equal(selected, np.arange(catalogue.size) < n_star)
     stats = dict(
@@ -99,26 +126,42 @@ def _crowded_ccd(ext_fwhm, mask_ext):
     return catalogue, np.arange(catalogue.size) < n_star
 
 
-def test_distinct_extended_sources_do_not_take_the_locus(tmp_path):
+def test_distinct_extended_sources_do_not_take_the_locus(tmp_path, monkeypatch, selection):
     """Extended sources forming their own larger peak stay out, unmasked."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=1.05, mask_ext=0)
-    np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
 
 
-def test_extended_sources_on_the_locus_pass_without_the_manual_mask(tmp_path):
+def test_extended_sources_on_the_locus_pass_without_the_manual_mask(tmp_path, monkeypatch, selection):
     """Extended sources barely larger than the stars sit inside the band."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=0)
-    assert _run(catalogue, tmp_path).all()
+    assert _run(catalogue, tmp_path, monkeypatch, config=selection).all()
 
 
-def test_manual_mask_removes_extended_sources_from_the_sample(tmp_path):
+def test_manual_mask_removes_extended_sources_from_the_sample(tmp_path, monkeypatch, selection):
     """MASK_EXT != 0 keeps them out of the PSF star sample."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.77, mask_ext=1)
-    np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
 
 
-def test_masked_sources_do_not_place_the_locus(tmp_path):
+def test_masked_sources_do_not_place_the_locus(tmp_path, monkeypatch, selection):
     """Masked sources smaller than the stars would be the lowest distinct peak;
     the veto leaves the locus on the stars."""
     catalogue, is_star = _crowded_ccd(ext_fwhm=0.62, mask_ext=1)
-    np.testing.assert_array_equal(_run(catalogue, tmp_path), is_star)
+    np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
+
+
+def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
+    """A star on the locus within 1 arcsec of a Gaia binary is rejected."""
+    catalogue, _ = _catalogue(np.full(20, 0.75), np.random.default_rng(3))
+    selected = _run(
+        catalogue,
+        tmp_path,
+        monkeypatch,
+        gaia_ra=[catalogue["XWIN_WORLD"][0]],
+        gaia_dec=[catalogue["YWIN_WORLD"][0]],
+        config=HSM_GAIA,
+    )
+    expected = np.ones(20, dtype=bool)
+    expected[0] = False
+    np.testing.assert_array_equal(selected, expected)

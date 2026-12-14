@@ -385,6 +385,15 @@ ngmix_chunks: 8
 # weightmask_preserve_survey_mask: true
 # weightmask_flat_dir: /path/to/flats
 
+# PSF star selection (config/<input>/<psf_star_selection>.setools):
+# star_selection (windowed size within 4 sigma of the stellar locus) or
+# star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
+# locus, and no Gaia DR3 binary within 1 arcsec). The second needs
+# gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
+# on a login node with workflow/scripts/build_gaia_binaries.py.
+psf_star_selection: star_selection
+# gaia_binary_cat: /path/to/gaia_binaries.npz
+
 # Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
 # each CCD's linear and quadratic modes are shrunk toward a degree-6
 # polynomial across the whole focal plane, fitted to all of the exposure's
