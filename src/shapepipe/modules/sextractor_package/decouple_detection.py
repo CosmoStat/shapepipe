@@ -64,7 +64,8 @@ from shapepipe.pipeline.execute import execute
 # does not merge with a neighbour.
 MIN_SEP = 5.0
 
-# Footprint of a new object: the area of round footprints near the limit.
+# Footprint of a new object. Its 21 pixels exceed the 3 to 14 of the faintest
+# quarter of round footprints (tile 255.290), so neighbours mask it generously.
 DISC_RADIUS = 2.5
 
 # Marker: a Gaussian of the release filter's width (3 px FWHM), whose filtered
