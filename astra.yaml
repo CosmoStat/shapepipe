@@ -390,5 +390,6 @@ universes:
     description: The committed configuration on develop.
     derived_from: baseline_run1
     decisions:
+      masking.psf_star_mask_veto: manual_mask_veto
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
