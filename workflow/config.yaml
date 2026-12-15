@@ -461,6 +461,13 @@ single_epoch: true
 # selection.
 # detect_kernel: coadd_psf_map
 # detect_thresh: 4.1
+# detect_segmentation, with coadd_psf_map only: map (default) also takes the
+# footprints, deblending and UberSeg labels from the PSF-filtered image, which
+# merges close pairs along the PSF axis; round takes them from the unchanged
+# round run and only the choice of objects from the PSF-filtered image. Objects
+# only the latter finds get a small round footprint
+# (sextractor_package/decouple_detection.py).
+# detect_segmentation: round
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).

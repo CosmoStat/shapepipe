@@ -296,6 +296,14 @@ PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 # @sc [decision:detection.detection_threshold_policy]
 DETECT_KERNEL = config.get("detect_kernel")
 DETECT_THRESH = config.get("detect_thresh")
+# detect_segmentation: `map` (default) also segments and deblends on
+# coadd_psf_map's image; `round` takes only the choice of objects from it.
+DETECT_SEGMENTATION = config.get("detect_segmentation", "map")
+if DETECT_SEGMENTATION not in ("map", "round"):
+    raise WorkflowError(
+        f"Invalid detect_segmentation={DETECT_SEGMENTATION!r}; expected map or round.")
+if DETECT_SEGMENTATION == "round" and DETECT_KERNEL != "coadd_psf_map":
+    raise WorkflowError("detect_segmentation: round needs detect_kernel: coadd_psf_map.")
 if DETECT_KERNEL is None:
     if DETECT_THRESH is not None:
         raise WorkflowError("detect_thresh is set without detect_kernel.")

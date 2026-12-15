@@ -428,6 +428,20 @@ sed -e 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_
     git = "$SP_RUN/output/run_sp_tile_Git/get_images_runner/output"
     uz = "$SP_RUN/output/run_sp_tile_Uz/uncompress_fits_runner/output"
     mh = "$SP_RUN/output/run_sp_tile_Mh_exp/merge_headers_runner/output"
+    # detect_segmentation: round keeps the round run (DETECTION_IMAGE False,
+    # default_tile.sex) for everything but the choice of objects, which the
+    # appended PSF_DETECTION_DOT_SEX hands to the PSF-filtered image.
+    if DETECT_SEGMENTATION == "round":
+        ini_edits = r"""    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
+"""
+        ini_check, n_diff = "^DETECTION_IMAGE = False$", 8
+    else:
+        ini_edits = r"""    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \
+    -e 's|^DOT_SEX_FILE = \$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+"""
+        ini_check, n_diff = "^DETECTION_IMAGE = True$", 10
     return f"""rm -rf "{dd}"; mkdir -p "{dd}"
 """ + common + f""" \\
   --weight "{uz}/CFIS_weight{n}.fits" --det-out "{dd}/CFIS_detect{n}.fits"
@@ -436,15 +450,12 @@ sed -e 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' -e 's|^FILTER   
 sed -e 's|^INPUT_DIR = {git}, {uz}, {mh}$|INPUT_DIR = {git}, {uz}, {dd}, {mh}|' \\
     -e 's|^FILE_PATTERN = CFIS_image, CFIS_weight, log_exp_headers$|FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers|' \\
     -e 's|^FILE_EXT = .fits, .fits, .sqlite$|FILE_EXT = .fits, .fits, .fits, .sqlite|' \\
-    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \\
-    -e 's|^DOT_SEX_FILE = \\$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \\
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
+{ini_edits}[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
   && [ "$(grep -c '^FILTER           N$' "$_kd/default_tile.sex")" = 1 ] \\
   && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 4 ] \\
-  && [ "$(grep -c '^DETECTION_IMAGE = True$' "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(grep -c '{ini_check}' "$_kd/config_tile_Sx.ini")" = 1 ] \\
   && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = 10 ] || {{
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = {n_diff} ] || {{
   echo "tile_detect: detect_kernel coadd_psf_map could not set up dual-image detection" >&2; exit 1; }}"""
 
 
@@ -455,7 +466,11 @@ def detect_map_dir(tile):
 
 # coadd_psf_map's detection image: the tile as float64 twice and the float32
 # result, ~2.4 GB for a 10000 x 10000 tile, held before SExtractor starts.
+# detect_segmentation: round then holds, after it, two label images, the
+# PSF-filtered tile and a copy of the catalogue: as much again.
 DETECT_MAP_MEM_MB = 3000 if DETECT_KERNEL == "coadd_psf_map" else 0
+if DETECT_SEGMENTATION == "round":
+    DETECT_MAP_MEM_MB += 3000
 
 if DETECT_KERNEL:
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest

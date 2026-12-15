@@ -1,5 +1,6 @@
 """Resolved-DAG and parse-guard checks for detect_kernel / detect_thresh."""
 
+import configparser
 import subprocess
 
 import pytest
@@ -32,6 +33,13 @@ from tests.workflow.harness import REPO, Campaign
             {"tile_detection": "unions_catalogue", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1},
             "tile_detection: sextractor",
         ),
+        (
+            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf", "detect_thresh": 1.0,
+             "detect_segmentation": "round"},
+            "needs detect_kernel: coadd_psf_map",
+        ),
+        ({"detect_segmentation": "round"}, "needs detect_kernel: coadd_psf_map"),
+        ({"detect_segmentation": "compact"}, "Invalid detect_segmentation"),
     ],
 )
 def test_detect_kernel_invalid_configs_fail_at_parse(tmp_path, resolve_dag, overrides, match):
@@ -116,13 +124,21 @@ def test_detect_kernel_coadd_psf_keeps_mem_and_wires_conv(tmp_path, resolve_dag)
         assert "sp-detect-" not in info["shell"]
 
 
-@pytest.mark.parametrize("kind, thresh", [("coadd_psf", 0.68), ("coadd_psf_map", 4.1)])
-def test_detect_kernel_sed_rewrites_match_committed_configs(tmp_path, resolve_dag, kind, thresh):
+@pytest.mark.parametrize(
+    "kind, thresh, segmentation",
+    [("coadd_psf", 0.68, None), ("coadd_psf_map", 4.1, None),
+     ("coadd_psf_map", 4.1, "map"), ("coadd_psf_map", 4.1, "round")],
+)
+def test_detect_kernel_sed_rewrites_match_committed_configs(
+    tmp_path, resolve_dag, kind, thresh, segmentation
+):
     """Execute the sed/diff verification block emitted by tile_detect against committed configs."""
     campaign = Campaign(tmp_path / kind, "data", "psfex")
     campaign.config.update(
         {"tile_detection": "sextractor", "detect_kernel": kind, "detect_thresh": thresh}
     )
+    if segmentation:
+        campaign.config["detect_segmentation"] = segmentation
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         job = next(j for j in dag.jobs if j.rule.name == "tile_detect")
@@ -144,3 +160,13 @@ def test_detect_kernel_sed_rewrites_match_committed_configs(tmp_path, resolve_da
     )
     res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
     assert res.returncode == 0, f"sed/diff guard failed:\n{res.stderr}\n{script}"
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read(kd / "config_tile_Sx.ini")
+    section = ini["SEXTRACTOR_RUNNER"]
+    if segmentation == "round":
+        assert section["DETECTION_IMAGE"] == "False"
+        assert section["DOT_SEX_FILE"] == "$SP_CONFIG/default_tile.sex"
+        assert section["PSF_DETECTION_DOT_SEX"] == str(kd / "default_tile.sex")
+        assert "CFIS_detect" in section["FILE_PATTERN"]
+    else:
+        assert "PSF_DETECTION_DOT_SEX" not in section

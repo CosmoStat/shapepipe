@@ -45,6 +45,11 @@ DETECTION_IMAGE : bool
     Option to specify if detection images have been provided
 DETECTION_WEIGHT : bool
     Option to specify if detection weights have been provided
+PSF_DETECTION_DOT_SEX : str, optional
+    SExtractor configuration for detecting on the PSF-filtered image, given
+    as the last image input. It decides which objects are detected; the
+    segmentation, deblending and photometry stay those of the run without it
+    (``decouple_detection``). Unset, the module is unchanged
 ZP_FROM_HEADER : bool
     Option to to use magnitude zero points defined in the image headers
 ZP_KEY : str, optional

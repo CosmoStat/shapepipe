@@ -13,6 +13,7 @@ import shutil
 import tempfile
 
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.modules.sextractor_package import decouple_detection as dd
 from shapepipe.modules.sextractor_package import match_catalogue as mc
 from shapepipe.modules.sextractor_package import sextractor_script as ss
 from shapepipe.pipeline.execute import execute
@@ -83,6 +84,23 @@ def sextractor_runner(
         f_wcs_path = input_file_list[-1]
         input_file_list = list(input_file_list[:-1])
 
+    # PSF_DETECTION_DOT_SEX (optional): decide which objects are detected on
+    # the PSF-filtered tile, the last image input, with this SExtractor
+    # configuration, and keep the run below, without that input, for
+    # everything else (see decouple_detection).
+    psf_dot_sex = None
+    if config.has_option(module_config_sec, "PSF_DETECTION_DOT_SEX"):
+        psf_dot_sex = config.getexpanded(
+            module_config_sec, "PSF_DETECTION_DOT_SEX"
+        )
+        if detection_image or not weight_file or flag_file or psf_file:
+            raise ValueError(
+                "PSF_DETECTION_DOT_SEX takes an image, a weight and the"
+                + " PSF-filtered image, with DETECTION_IMAGE = False."
+            )
+        image_path, weight_path, detect_path = input_file_list
+        input_file_list = [image_path, weight_path]
+
     # SEG_VIGNET (optional, environment-expanded boolean): add the
     # SEGMENTATION check image's stamps, on each VIGNET's grid, as the
     # SEG_VIGNET column ngmix's UberSeg blend handling reads. SExtractor then
@@ -149,6 +167,23 @@ def sextractor_runner(
         # Parse SExtractor errors
         stdout, stderr = ss_inst.parse_errors(stderr, stdout)
 
+        if psf_dot_sex:
+            detected = dd.add_new_objects(
+                ss_inst.path_output_file,
+                ss_inst.check_paths["SEGMENTATION"],
+                image_path,
+                weight_path,
+                detect_path,
+                exec_path,
+                dot_sex,
+                dot_param,
+                dot_conv,
+                psf_dot_sex,
+                work_dir,
+                file_number_string,
+                w_log,
+            )
+
         # SEG_VIGNET is cut before the join, which relabels its stamps with the
         # rows' new NUMBERs.
         if seg_vignet:
@@ -157,6 +192,9 @@ def sextractor_runner(
                 ss_inst.check_paths["SEGMENTATION"],
                 w_log=w_log,
             )
+
+        if psf_dot_sex:
+            dd.keep_detected(ss_inst.path_output_file, detected)
 
         # MATCH_CATALOGUE (optional, environment-expanded path; empty for none):
         # take membership and NUMBER from that external catalogue of the same
