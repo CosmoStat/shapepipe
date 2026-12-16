@@ -355,11 +355,34 @@ if TILE_DETECTION == "unions_catalogue":
             sp_shell("tile_get_catalogue", "config_tile_Gic.ini")
 
 
-# tile_detect's inputs: the catalogue manifest too when it joins one.
+# tile_detect's inputs: the catalogue manifest too when it joins one, and the
+# exposure PSFEx models when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest}
 if TILE_DETECTION == "unions_catalogue":
     DETECT_INPUTS["cat"] = rules.tile_get_catalogue.output.manifest
+if COUNTER_PSF_FILTER:
+    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
+    DETECT_INPUTS["psf"] = tile_exp_psf
+    DETECT_INPUTS["fe"] = f"{TILE_DIR}/manifests/tile_find_exposures.json"
+
+
+def counter_psf_filter_pre(tile):
+    """Build the tile's counter-stretched .conv and a node-local Sx ini using it."""
+    n = unit_num(tile)
+    out = "$SP_RUN/output"
+    return f"""_cf="$SP_RUN/counter_psf_filter"
+rm -rf "$_cf"; mkdir -p "$_cf"
+python {SCRIPTS}/counter_psf_filter.py \\
+  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
+  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
+  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
+  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json"
+sed 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_cf"'/counter.conv|' \\
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_cf/config_tile_Sx.ini"
+[ "$(grep -c "^DOT_CONV_FILE = $_cf/counter.conv$" "$_cf/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_cf/config_tile_Sx.ini" | grep -c '^[<>]')" = 2 ] || {{
+  echo "tile_detect: counter_psf_filter could not rewrite DOT_CONV_FILE" >&2; exit 1; }}"""
 
 
 def detect_env(tile):
@@ -389,6 +412,19 @@ def detect_env(tile):
 # that.
 DETECT_SEG_MEM_MB = 3000
 
+_TILE_DETECT_SHELL = (
+    sp_shell("tile_detect", "config_tile_Sx.ini")
+    if not COUNTER_PSF_FILTER
+    else (
+        "{params.pre}\n"
+        "rc=0\n"
+        'shapepipe_run -c "$SP_RUN/counter_psf_filter/config_tile_Sx.ini" -b {threads} || rc=$?\n'
+        f"python {SCRIPTS}/completeness.py check tile_detect {{output.manifest}}"
+        ' --log {log} --job-rc "$rc" || rc=1\n'
+        "exit $rc\n"
+    )
+)
+
 
 # SExtractor object detection on the tile; under unions_catalogue joined to
 # the UNIONS catalogue (config_tile_Sx.ini, MATCH_CATALOGUE).
@@ -400,8 +436,16 @@ rule tile_detect:
     log:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
-        pre = lambda wc: unit_pre("tile_detect", wc.tile,
-                                  env=detect_env(wc.tile)),
+        pre = lambda wc: (
+            unit_pre(
+                "tile_detect", wc.tile,
+                forest=forest_dir(wc.tile),
+                env=detect_env(wc.tile),
+                pre_run=[counter_psf_filter_pre(wc.tile)],
+            )
+            if COUNTER_PSF_FILTER
+            else unit_pre("tile_detect", wc.tile, env=detect_env(wc.tile))
+        ),
         script_hash = SCRIPT_HASH
     # One core: the container's SExtractor is built without threads
     # (NTHREADS 4 warns and runs in the same 36 s), default_tile.sex sets
@@ -432,7 +476,7 @@ rule tile_detect:
         mem_mb = lambda wc, attempt: (4000 + DETECT_SEG_MEM_MB) * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
-        sp_shell("tile_detect", "config_tile_Sx.ini")
+        _TILE_DETECT_SHELL
 
 def _tile_vignets_env():
     env = {}

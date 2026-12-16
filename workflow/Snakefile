@@ -276,6 +276,19 @@ PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 
+# Tile-mean counter-stretched SExtractor filter: replaces gauss_3.0_7x7.conv in
+# tile_detect with a 15x15 Gaussian stretched across the tile-mean coadd PSF so
+# PSF * filter is round (same det(Sigma) and noise norm). False leaves tile_detect
+# unchanged.
+_counter_psf_cfg = config.get("counter_psf_filter", False)
+if not isinstance(_counter_psf_cfg, bool):
+    raise WorkflowError(
+        f"counter_psf_filter must be true or false, got {_counter_psf_cfg!r}.")
+if _counter_psf_cfg and PSF_MODEL != "psfex":
+    raise WorkflowError(
+        "counter_psf_filter: true is implemented for psf_model psfex only.")
+COUNTER_PSF_FILTER = _counter_psf_cfg
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
 # or `survey` (delivered survey weight/flag images; default for image_sims).
