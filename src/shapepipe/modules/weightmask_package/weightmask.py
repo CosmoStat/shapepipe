@@ -14,6 +14,7 @@ import re
 from pathlib import Path
 
 import numpy as np
+import sep
 import yaml
 from astropy.io import fits
 from scipy.ndimage import label
@@ -41,6 +42,12 @@ DEFECT_BITS = int(DEFAULT_ZERO_WEIGHT_BITS)
 # stay masked; star cores flagged with it span at most ~30 pixels.
 SURVEY_CR_FLAG = 8
 SURVEY_CR_MAX_AREA = 50
+
+# Pixels above threshold that one weightmask detection pass may hold. sep's
+# default of 300,000 is 3% of a CCD, which one wide aircraft trail exceeds, and
+# sep then raises instead of returning sources. The limit changes no result
+# below it.
+sep.set_extract_pixstack(3_000_000)
 
 _CCD_SUFFIX_RE = re.compile(r"-(\d+)$")
 
