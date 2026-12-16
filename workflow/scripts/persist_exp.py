@@ -89,7 +89,7 @@ PRODUCTS = {
         "re-interpolated at ANY position later without rebuilding the exposure "
         "chain — the single most capability-adding entry here."),
     "psfex_cat": (
-        "psfex_cat-*.cat", None,
+        "psfex_cat-*.cat", 770_000,
         "PSFEx's own output catalogue (FITS_LDAC): the per-star FLAGS_PSF and "
         "CHI2_PSF, i.e. WHICH stars outlier rejection clipped. Not recoverable "
         "from anything else — the .psf header keeps only the LOADED/ACCEPTED "
