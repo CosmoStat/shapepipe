@@ -157,9 +157,38 @@ def test_refit_with_equal_sizes_refreshes_the_exposure(tmp_path):
     assert list(rows["SOURCE_ORDINAL"]) == [0, 1]
 
 
+def _ldac(path, **columns):
+    """A FITS_LDAC catalogue: the star rows live in LDAC_OBJECTS."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cols = [fits.Column(n, "J" if np.asarray(a).dtype.kind == "i" else "E", array=a)
+            for n, a in columns.items()]
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(
+        [fits.Column("Field Header Card", "80A", array=[""])], name="LDAC_IMHEAD"),
+        fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")]
+                 ).writeto(path, overwrite=True)
+
+
+def test_psfex_catalogue_gets_the_stars_photometry(tmp_path):
+    """SNR_WIN and MAG_AUTO follow SOURCE_NUMBER into the input catalogue."""
+    from shapepipe.modules.psfex_package.psfex_script import add_star_photometry
+
+    stars, out = tmp_path / "stars.fits", tmp_path / "psfex_cat.cat"
+    _ldac(stars, SNR_WIN=[10., 20., 30.], MAG_AUTO=[21., 20., 19.])
+    _ldac(out, SOURCE_NUMBER=[3, 1], SNR_PSF=[300., 100.])
+    add_star_photometry(str(out), str(stars))
+    with fits.open(out) as hdul:
+        assert [h.name for h in hdul] == ["PRIMARY", "LDAC_IMHEAD", "LDAC_OBJECTS"]
+        rows = hdul[2].data
+        assert list(rows["SNR_PSF"]) == [300, 100]
+        assert list(rows["SNR_WIN"]) == [30, 10]
+        assert list(rows["MAG_AUTO"]) == [19, 21]
+
+
 def _psfex_cat(path, x, snr, flags):
-    """A PSFEx output catalogue: the star rows live in LDAC_OBJECTS."""
+    """A PSFEx output catalogue with the stars' photometry added."""
     cols = [fits.Column("FLAGS_PSF", "J", array=flags),
+            fits.Column("SNR_WIN", "E", array=np.asarray(snr) / 2),
+            fits.Column("MAG_AUTO", "E", array=[19, 20, 21]),
             fits.Column("X_IMAGE", "D", array=x),
             fits.Column("Y_IMAGE", "D", array=np.asarray(x) + 1000),
             fits.Column("SNR_PSF", "E", array=snr)]
@@ -213,6 +242,8 @@ def test_accepted_psfex_stars_are_kept_beside_the_validation_rows(tmp_path):
     assert list(stars["X"]) == [10, 30, 10, 30]
     assert list(stars["Y"]) == [1010, 1030, 1010, 1030]
     assert list(stars["SNR_PSF"]) == [100, 12, 100, 3]
+    assert list(stars["SNR_WIN"]) == [50, 6, 50, 1.5]
+    assert list(stars["MAG_AUTO"]) == [19, 21, 19, 21]
 
     pack(EXP, 2)
     second = merged()

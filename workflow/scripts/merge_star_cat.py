@@ -11,8 +11,8 @@ statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
 ``psfex_stars/<exp>`` holds the stars PSFEx's fit accepted (``FLAGS_PSF == 0``
-in each CCD's ``psfex_cat``): position on the CCD, ``SNR_PSF`` and ``CCD_NB``.
-They set the noise of each CCD's PSF model. The group covers the exposures whose
+in each CCD's ``psfex_cat``): position on the CCD, ``SNR_PSF``, SExtractor's
+``SNR_WIN`` and ``MAG_AUTO``, and ``CCD_NB``. They set the noise of each CCD's PSF model. The group covers the exposures whose
 tar holds ``psfex_cat`` members.
 
 Per-exposure datasets bound memory to one exposure and allow incremental
@@ -74,7 +74,8 @@ GROUP = "exposures"
 FIT_PATTERN = persist_exp.resolve("psfex_cat")
 FIT_GROUP = "psfex_stars"
 FIT_DTYPE = np.dtype([("X", np.float32), ("Y", np.float32),
-                      ("SNR_PSF", np.float32), ("CCD_NB", np.int32)])
+                      ("SNR_PSF", np.float32), ("SNR_WIN", np.float32),
+                      ("MAG_AUTO", np.float32), ("CCD_NB", np.int32)])
 
 # psfex_interp writes a SExtractor-style file: empty primary, header-carrying
 # image extension, then the validation_psf table.
@@ -260,6 +261,9 @@ def read_fit_stars(exp: str, tar_path: Path) -> np.ndarray:
                 stars = np.empty(len(cat), FIT_DTYPE)
                 stars["X"], stars["Y"] = cat["X_IMAGE"], cat["Y_IMAGE"]
                 stars["SNR_PSF"] = cat["SNR_PSF"]
+                # NaN where psfex_runner did not add the stars' photometry.
+                for col in ("SNR_WIN", "MAG_AUTO"):
+                    stars[col] = cat[col] if col in cat.names else np.nan
                 stars["CCD_NB"] = ccd_number(name)
                 rows.append(stars)
     return np.concatenate(rows)
