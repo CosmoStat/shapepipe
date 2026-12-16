@@ -273,7 +273,7 @@ machines:
 #                       the PSFEx model itself. Keeping it means the PSF can be
 #                       re-interpolated at ANY position later without rebuilding the
 #                       exposure chain — the single most capability-adding entry here.
-#   psfex_cat       psfex_cat-*.cat             unmeasured
+#   psfex_cat       psfex_cat-*.cat             0.8 MB
 #                       PSFEx's own output catalogue (FITS_LDAC): the per-star FLAGS_PSF
 #                       and CHI2_PSF, i.e. WHICH stars outlier rejection clipped. Not
 #                       recoverable from anything else — the .psf header keeps only the
@@ -305,12 +305,12 @@ machines:
 # reruns the packing (seconds) and NOT exp_psf (four hours per exposure). That
 # separation is the whole reason exp_persist is a rule of its own.
 #
-# THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0):
+# THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0),
 # the model that lets the PSF be re-interpolated at any position later without
-# rebuilding the exposure chain from VOS, which is the single most
-# capability-adding thing an exposure can keep. Add psfex_cat for a production
-# run if you want to know which stars PSFEx clipped; the star_* products are for
-# selection studies and cost an order of magnitude more.
+# rebuilding the exposure chain from VOS, and psfex_cat (0.8 MB), which says
+# which stars each fit used: star_cat_merge writes their positions and S/N to
+# full_starcat's psfex_stars group. The star_* products are for selection
+# studies and cost an order of magnitude more.
 #
 # THIS LIST IS EXPOSURE-SIDE ONLY. Tile-side retention is not configurable: the
 # tile products that persist are final_cat and tile_make_cat.json, written by
@@ -322,6 +322,7 @@ machines:
 # otherwise cleanup deletes persistent products. The Snakefile enforces this.
 persist_exp:
   - psf_model
+  - psfex_cat
 
 # Per-exposure store reclamation once every tile reading it has its vignets.
 clean: true
