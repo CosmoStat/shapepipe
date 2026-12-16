@@ -355,11 +355,38 @@ if TILE_DETECTION == "unions_catalogue":
             sp_shell("tile_get_catalogue", "config_tile_Gic.ini")
 
 
-# tile_detect's inputs: the catalogue manifest too when it joins one.
+# tile_detect's inputs: the catalogue manifest too when it joins one, and the
+# exposure PSFEx models when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest}
 if TILE_DETECTION == "unions_catalogue":
     DETECT_INPUTS["cat"] = rules.tile_get_catalogue.output.manifest
+if COUNTER_PSF_FILTER:
+    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
+    DETECT_INPUTS["psf"] = tile_exp_psf
+    DETECT_INPUTS["fe"] = f"{TILE_DIR}/manifests/tile_find_exposures.json"
+
+
+def counter_psf_filter_pre(tile, *, write_ini=True):
+    """Build the tile's counter-stretched .conv (and a node-local Sx ini when standalone)."""
+    n = unit_num(tile)
+    out = "$SP_RUN/output"
+    cmd = f"""_cf="$SP_RUN/counter_psf_filter"
+rm -rf "$_cf"; mkdir -p "$_cf"
+python {SCRIPTS}/counter_psf_filter.py \\
+  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
+  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
+  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
+  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json"
+"""
+    if not write_ini:
+        return cmd
+    return cmd + r"""
+sed 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_cf"'/counter.conv|' \
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_cf/config_tile_Sx.ini"
+[ "$(grep -c "^DOT_CONV_FILE = $_cf/counter.conv$" "$_cf/config_tile_Sx.ini")" = 1 ] \
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_cf/config_tile_Sx.ini" | grep -c '^[<>]')" = 2 ] || {
+  echo "tile_detect: counter_psf_filter could not rewrite DOT_CONV_FILE" >&2; exit 1; }"""
 
 
 def detect_env(tile):
@@ -431,11 +458,20 @@ sed -e 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_
     # detect_segmentation: round keeps the round run (DETECTION_IMAGE False,
     # default_tile.sex) for everything but the choice of objects, which the
     # appended PSF_DETECTION_DOT_SEX hands to the PSF-filtered image.
+    conv_check = ""
     if DETECT_SEGMENTATION == "round":
-        ini_edits = r"""    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+        if COUNTER_PSF_FILTER:
+            ini_edits = r"""    -e 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$SP_RUN"'/counter_psf_filter/counter.conv|' \
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
 printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
 """
-        ini_check, n_diff = "^DETECTION_IMAGE = False$", 8
+            ini_check, n_diff = "^DETECTION_IMAGE = False$", 10
+            conv_check = "\n  && [ \"$(grep -c '^DOT_CONV_FILE = '\"$SP_RUN\"'/counter_psf_filter/counter.conv$' \"$_kd/config_tile_Sx.ini\")\" = 1 ] \\"
+        else:
+            ini_edits = r"""    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
+"""
+            ini_check, n_diff = "^DETECTION_IMAGE = False$", 8
     else:
         ini_edits = r"""    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \
     -e 's|^DOT_SEX_FILE = \$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \
@@ -454,7 +490,7 @@ sed -e 's|^INPUT_DIR = {git}, {uz}, {mh}$|INPUT_DIR = {git}, {uz}, {dd}, {mh}|' 
   && [ "$(grep -c '^FILTER           N$' "$_kd/default_tile.sex")" = 1 ] \\
   && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 4 ] \\
   && [ "$(grep -c '{ini_check}' "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\{conv_check}
   && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = {n_diff} ] || {{
   echo "tile_detect: detect_kernel coadd_psf_map could not set up dual-image detection" >&2; exit 1; }}"""
 
@@ -487,11 +523,17 @@ rule tile_detect:
     log:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
-        pre = (lambda wc: unit_pre("tile_detect", wc.tile,
-                                   env=detect_env(wc.tile),
-                                   forest=forest_dir(wc.tile),
-                                   pre_run=[detect_kernel_pre(wc.tile)]))
-              if DETECT_KERNEL else
+        pre = (lambda wc: unit_pre(
+                   "tile_detect", wc.tile,
+                   env=detect_env(wc.tile),
+                   forest=forest_dir(wc.tile),
+                   pre_run=(
+                       ([counter_psf_filter_pre(wc.tile, write_ini=not DETECT_KERNEL)]
+                        if COUNTER_PSF_FILTER else [])
+                       + ([detect_kernel_pre(wc.tile)] if DETECT_KERNEL else [])
+                   ),
+               ))
+              if (DETECT_KERNEL or COUNTER_PSF_FILTER) else
               (lambda wc: unit_pre("tile_detect", wc.tile,
                                    env=detect_env(wc.tile))),
         script_hash = SCRIPT_HASH
@@ -525,7 +567,10 @@ rule tile_detect:
         runtime = lambda wc, attempt: 20 * attempt
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini",
-                 config_dir="$SP_RUN/detect_kernel" if DETECT_KERNEL else "$SP_CONFIG",
+                 config_dir=(
+                     "$SP_RUN/detect_kernel" if DETECT_KERNEL
+                     else ("$SP_RUN/counter_psf_filter" if COUNTER_PSF_FILTER else "$SP_CONFIG")
+                 ),
                  post=('rm -rf "/local/scratch/sp-detect-' + LOCAL_TAG + '{wildcards.tile}"\n'
                        if DETECT_KERNEL == "coadd_psf_map" else ""))
 

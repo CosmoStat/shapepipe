@@ -323,6 +323,26 @@ else:
             "detect_kernel needs tile_detection: sextractor; the unions_catalogue "
             "join would keep only objects the round-filtered UNIONS catalogue detected.")
 
+# Tile-mean counter-stretched SExtractor filter: replaces gauss_3.0_7x7.conv in
+# tile_detect with a 15x15 Gaussian stretched across the tile-mean coadd PSF so
+# PSF * filter is round (same det(Sigma) and noise norm). Can be combined with
+# detect_kernel: coadd_psf_map + detect_segmentation: round so PSF-matched
+# detection gates whole footprints of the counter-stretched segmentation.
+_counter_psf_cfg = config.get("counter_psf_filter", False)
+if not isinstance(_counter_psf_cfg, bool):
+    raise WorkflowError(
+        f"counter_psf_filter must be true or false, got {_counter_psf_cfg!r}.")
+if _counter_psf_cfg and PSF_MODEL != "psfex":
+    raise WorkflowError(
+        "counter_psf_filter: true is implemented for psf_model psfex only.")
+if _counter_psf_cfg and DETECT_KERNEL is not None and not (
+    DETECT_KERNEL == "coadd_psf_map" and DETECT_SEGMENTATION == "round"
+):
+    raise WorkflowError(
+        "counter_psf_filter: true only combines with detect_kernel: coadd_psf_map "
+        "and detect_segmentation: round.")
+COUNTER_PSF_FILTER = _counter_psf_cfg
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
 # or `survey` (delivered survey weight/flag images; default for image_sims).

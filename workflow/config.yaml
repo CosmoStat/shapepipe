@@ -472,3 +472,9 @@ single_epoch: true
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
+
+# Tile-mean counter-stretched SExtractor filter (psf_model: psfex only).
+# Replaces gauss_3.0_7x7.conv with a 15x15 Gaussian stretched across the tile's
+# mean coadd PSF so PSF * filter is round. False (default) leaves tile_detect
+# unchanged.
+counter_psf_filter: false
