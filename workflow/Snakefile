@@ -395,6 +395,9 @@ METACAL_PSF = config.get("metacal_psf") or ""
 # <products_dir>/single_epoch/. The multi-epoch fit is unchanged.
 SINGLE_EPOCH_DIR = (str(PRODUCTS_DIR / "single_epoch")
                     if config.get("single_epoch", True) else "")
+# The refits' own noise correction (SP_SINGLE_EPOCH_METACAL_NOISE). Unset:
+# empty, and they take the multi-epoch fit's METACAL_NOISE.
+SINGLE_EPOCH_METACAL_NOISE = config.get("single_epoch_metacal_noise") or ""
 # Metacal and fitting engine: stock, numba (CPU) or jax (batched on a GPU;
 # the job must see a GPU and a CUDA JAX). Unset takes ngmix's stock.
 NGMIX_BACKEND = config.get("ngmix_backend") or ""
@@ -433,6 +436,8 @@ for _key, _value, _allowed in (
         ("defect_weighting", DEFECT_WEIGHTING, DEFECT_WEIGHTINGS),
         ("ngmix_weight_source", NGMIX_WEIGHT_SOURCE, NGMIX_WEIGHT_SOURCES),
         ("metacal_noise", METACAL_NOISE, METACAL_NOISES),
+        ("single_epoch_metacal_noise", SINGLE_EPOCH_METACAL_NOISE,
+         METACAL_NOISES),
         ("metacal_psf", METACAL_PSF, METACAL_PSFS),
         ("ngmix_backend", NGMIX_BACKEND, NGMIX_BACKENDS)):
     if _value and _value not in _allowed:

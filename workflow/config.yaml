@@ -422,7 +422,10 @@ ngmix_seed_box_rank: true
 # ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
 # table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
 # object>.fits). They leave the catalogue unchanged.
+# `single_epoch_metacal_noise` gives them their own noise correction (one of
+# metacal_noise's values); empty takes metacal_noise.
 single_epoch: true
+single_epoch_metacal_noise: ""
 
 # Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
 # HSC z coadds, WISHES.<tile>.z.fits. Set, ngmix fits each object the tile's z

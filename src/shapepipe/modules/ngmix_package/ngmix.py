@@ -1882,6 +1882,11 @@ class Ngmix(object):
         final_res = []
         # Directory for the per-epoch refit catalogue; unset, no refits.
         single_epoch_dir = os.environ.get("SP_SINGLE_EPOCH_DIR")
+        # The refits' noise correction; unset, the multi-epoch fit's.
+        single_epoch_noise = (
+            os.environ.get("SP_SINGLE_EPOCH_METACAL_NOISE")
+            or self._metacal_noise
+        )
         single_epoch_rows = []
 
         count = 0
@@ -1989,7 +1994,7 @@ class Ngmix(object):
                     count_batch = 0
 
             if single_epoch_dir:
-                for rows in backend.single_epoch(fitted):
+                for rows in epoch_backend.single_epoch(fitted):
                     single_epoch_rows.extend(rows)
 
         # A batched backend fits one batch in a worker thread while this loop
@@ -2022,6 +2027,13 @@ class Ngmix(object):
             JointRZBackend(**fit_options) if self._hsc_z_path is not None
             else make_backend(self._backend, **fit_options)
         )
+        epoch_backend = backend
+        if single_epoch_dir and single_epoch_noise != self._metacal_noise:
+            self._w_log.info(f"single-epoch METACAL_NOISE = {single_epoch_noise}")
+            epoch_backend = make_backend(
+                self._backend,
+                **{**fit_options, "metacal_noise": single_epoch_noise},
+            )
         worker = ThreadPoolExecutor(1)
         pending = []
         rows = chunk_rows(
