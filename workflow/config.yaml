@@ -410,6 +410,11 @@ psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 
+# The reserve-star gate's thresholds hold for a CCD with at least this many
+# reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most
+# (0 = fixed thresholds). Use 12 with the 90/10 split.
+psf_reserve_ref_n: 0
+
 # Metacalibration's noise correction and reconvolution kernel
 # (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
 # FusionFilter, which adds only the noise the shear anisotropy needs; ngmix's
