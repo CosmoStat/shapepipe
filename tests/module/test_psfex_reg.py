@@ -497,7 +497,7 @@ def test_sparse_ccds_and_zero_prior_preserve_const_flux(tmp_path):
         cat = tmp_path / f"psfex_cat-1234567-{c}.cat"
         B = np.zeros((6, ny, nx), dtype=np.float32)
         B[0] = stamp
-        _write_synthetic_psf(p, B, accepted=25)
+        _write_synthetic_psf(p, B, n_acc=25)
         _write_synthetic_psfex_cat(cat, rng.uniform(50, 2000, 25), rng.uniform(50, 4550, 25), snr=np.full(25, 80.0))
         ps.append(str(p)); cs.append(str(cat))
     s = regularize_exposure_psfs(ps, cs, lambda_quad=60.0, lambda_lin=15.0, lambda_const=3.0, prior_mode="zero")
