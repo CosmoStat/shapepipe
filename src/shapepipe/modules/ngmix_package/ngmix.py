@@ -1882,12 +1882,11 @@ class Ngmix(object):
         final_res = []
         # Directory for the per-epoch refit catalogue; unset, no refits.
         single_epoch_dir = os.environ.get("SP_SINGLE_EPOCH_DIR")
-        # The refits' noise correction; unset, the multi-epoch fit's.
-        single_epoch_noise = (
-            os.environ.get("SP_SINGLE_EPOCH_METACAL_NOISE")
-            or self._metacal_noise
-        )
-        single_epoch_rows = []
+        # A second set of refits with this noise correction, written to the
+        # directory's subdirectory of that name.
+        second_noise = os.environ.get("SP_SINGLE_EPOCH_METACAL_NOISE")
+        # (backend, directory, rows) of each set of refits.
+        single_epoch_sets = []
 
         count = 0
         n_empty_cat = 0
@@ -1993,9 +1992,9 @@ class Ngmix(object):
                     final_res = []
                     count_batch = 0
 
-            if single_epoch_dir:
+            for epoch_backend, _, epoch_rows in single_epoch_sets:
                 for rows in epoch_backend.single_epoch(fitted):
-                    single_epoch_rows.extend(rows)
+                    epoch_rows.extend(rows)
 
         # A batched backend fits one batch in a worker thread while this loop
         # prepares the next (the fit mostly waits on the device); batches are
@@ -2027,13 +2026,17 @@ class Ngmix(object):
             JointRZBackend(**fit_options) if self._hsc_z_path is not None
             else make_backend(self._backend, **fit_options)
         )
-        epoch_backend = backend
-        if single_epoch_dir and single_epoch_noise != self._metacal_noise:
-            self._w_log.info(f"single-epoch METACAL_NOISE = {single_epoch_noise}")
-            epoch_backend = make_backend(
-                self._backend,
-                **{**fit_options, "metacal_noise": single_epoch_noise},
-            )
+        if single_epoch_dir:
+            single_epoch_sets.append((backend, single_epoch_dir, []))
+            if second_noise:
+                self._w_log.info(f"second single-epoch set: {second_noise}")
+                single_epoch_sets.append((
+                    make_backend(
+                        self._backend,
+                        **{**fit_options, "metacal_noise": second_noise},
+                    ),
+                    os.path.join(single_epoch_dir, second_noise), [],
+                ))
         worker = ThreadPoolExecutor(1)
         pending = []
         rows = chunk_rows(
@@ -2142,11 +2145,12 @@ class Ngmix(object):
         # Log mean ellipticity statistics
         self.log_mean_ellipticity()
 
-        if single_epoch_dir:
+        for _, epoch_dir, epoch_rows in single_epoch_sets:
+            os.makedirs(epoch_dir, exist_ok=True)
             write_single_epoch(
-                f"{single_epoch_dir}/ngmix_1ep{self._file_number_string}"
+                f"{epoch_dir}/ngmix_1ep{self._file_number_string}"
                 + f"_{self._id_obj_min}.fits",
-                single_epoch_rows,
+                epoch_rows,
             )
 
 def prepare_postage_stamps(

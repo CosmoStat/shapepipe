@@ -395,8 +395,8 @@ METACAL_PSF = config.get("metacal_psf") or ""
 # <products_dir>/single_epoch/. The multi-epoch fit is unchanged.
 SINGLE_EPOCH_DIR = (str(PRODUCTS_DIR / "single_epoch")
                     if config.get("single_epoch", True) else "")
-# The refits' own noise correction (SP_SINGLE_EPOCH_METACAL_NOISE). Unset:
-# empty, and they take the multi-epoch fit's METACAL_NOISE.
+# A second set of refits with this metacal noise correction, under
+# single_epoch/<its name>/ (SP_SINGLE_EPOCH_METACAL_NOISE). Unset: empty, none.
 SINGLE_EPOCH_METACAL_NOISE = config.get("single_epoch_metacal_noise") or ""
 # Metacal and fitting engine: stock, numba (CPU) or jax (batched on a GPU;
 # the job must see a GPU and a CUDA JAX). Unset takes ngmix's stock.

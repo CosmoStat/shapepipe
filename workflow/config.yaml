@@ -422,8 +422,8 @@ ngmix_seed_box_rank: true
 # ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
 # table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
 # object>.fits). They leave the catalogue unchanged.
-# `single_epoch_metacal_noise` gives them their own noise correction (one of
-# metacal_noise's values); empty takes metacal_noise.
+# `single_epoch_metacal_noise` (one of metacal_noise's values) adds a second
+# set made with that noise correction, under single_epoch/<its name>/.
 single_epoch: true
 single_epoch_metacal_noise: ""
 
