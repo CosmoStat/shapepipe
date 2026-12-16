@@ -90,7 +90,7 @@ def psfex_interp_runner(
             exp_base_dir, exp_numbers_file, "psfex_runner", w_log
         )
 
-        dot_psf_pattern = config.get(
+        dot_psf_pattern = config.getexpanded(
             module_config_sec,
             "ME_DOT_PSF_PATTERN",
         )
