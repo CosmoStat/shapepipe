@@ -157,6 +157,8 @@ def _exp_psf_env():
     if STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
         env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
+    if float(PSF_RESERVE_REF_N) > 0:
+        env["SP_PSF_RESERVE_REF_N"] = PSF_RESERVE_REF_N
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None

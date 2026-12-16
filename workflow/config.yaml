@@ -409,6 +409,7 @@ psfex_reg_psf_accuracy: 0.01      # PSF_ACCURACY floor for snr2 Gram weights
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 psfex_reg_lambda_const: 0         # constant penalty (0 = unregularized constant)
+psf_reserve_ref_n: 0              # reserve-star count scaling reference (0 = fixed gate; e.g. 12 for 90/10 split)
 
 # Metacalibration's noise correction and reconvolution kernel
 # (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's

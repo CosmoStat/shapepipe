@@ -15,6 +15,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     BAD_RESERVE,
     PSFExInterpolator,
     native_psf_stamps,
+    reserve_gate_passes,
     sextractor_vignet_offsets,
 )
 
@@ -609,3 +610,35 @@ def test_reserve_gate_verdict_reaches_multi_epoch(tmp_path):
             n_broken += 1
             assert not passed
     assert n_broken > 5
+
+
+@pytest.mark.decision("star_selection_psf.psf_reserve_gate")
+def test_reserve_gate_count_scaling():
+    """Count-aware gate widens as sqrt(ref_n / max(n, 3)) below ref_n only.
+
+    With ref_n=0 (default), fixed thresholds apply unchanged. With ref_n=12,
+    CCDs with n >= 12 are unchanged, sparse CCDs (3 <= n < 12) widen by
+    sqrt(12 / n), n in (1, 2) clamps at n=3 (2x max), n=0 always fails, and
+    galaxy-trained CCDs (|dg| >= 0.09) still fail at every n.
+    """
+    # Default ref_n=0 reproduces fixed (0.04, 0.08) gate exactly
+    assert reserve_gate_passes(6, 0.039, 0.05, 0.04, 0.08, ref_n=0)
+    assert not reserve_gate_passes(6, 0.045, 0.05, 0.04, 0.08, ref_n=0)
+
+    # n == 0 always fails even with ref_n > 0
+    assert not reserve_gate_passes(0, 0.0, 0.0, 0.04, 0.08, ref_n=12)
+
+    # n >= ref_n uses unscaled thresholds
+    assert reserve_gate_passes(12, 0.040, 0.080, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(12, 0.041, 0.020, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(20, 0.020, 0.081, 0.04, 0.08, ref_n=12)
+
+    # n = 6 -> scale = sqrt(2) ~= 1.414 -> max_dg ~= 0.0566, max_dT ~= 0.1131
+    assert reserve_gate_passes(6, 0.048, 0.030, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(6, 0.058, 0.030, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(6, 0.020, 0.115, 0.04, 0.08, ref_n=12)
+
+    # n = 1, 2 clamp at n = 3 -> scale = 2.0 -> max_dg = 0.08, max_dT = 0.16
+    assert reserve_gate_passes(1, 0.079, 0.159, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(1, 0.081, 0.050, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(2, 0.050, 0.161, 0.04, 0.08, ref_n=12)

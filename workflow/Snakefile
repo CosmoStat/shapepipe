@@ -286,6 +286,7 @@ PSFEX_REG_FP_RIDGE = str(config.get("psfex_reg_fp_ridge", "0.001") or "0.001")
 PSFEX_REG_GRAM_WEIGHT = str(config.get("psfex_reg_gram_weight", "unweighted") or "unweighted")
 PSFEX_REG_PSF_ACCURACY = str(config.get("psfex_reg_psf_accuracy", "0.01") or "0.01")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
+PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
@@ -338,6 +339,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_REG_GRAM_WEIGHT",
         "SP_PSFEX_REG_PSF_ACCURACY",
         "SP_PSFEX_REG_STATIC_TEMPLATE",
+        "SP_PSF_RESERVE_REF_N",
         "SP_GAIA_BINARY_CAT",
         "SP_STAR_SELECTION",
         "SP_STAR_TRAIN_RATIO",
