@@ -99,9 +99,8 @@ tile_list: /path/to/tiles.txt
 - **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
   list and, from each tile header's HISTORY cards, its exposures, over
   parallel HTTPS streams with the CADC proxy (`~/.ssl/cadcproxy.pem`); it
-  resumes from whatever is on disk, so run it under `nohup` and rerun it
-  freely. `--masks` adds the eleven DR6 HealSparse masks. Login node only:
-  compute nodes on most clusters have no internet.
+  resumes from whatever is on disk, so rerun it freely. `--masks` adds the
+  eleven DR6 HealSparse masks. Where it may run: see below.
 - **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
   `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and
@@ -124,6 +123,20 @@ tile_list: /path/to/tiles.txt
   seconds, cores, memory, node, job, code snapshot HEAD, image and its
   revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
   final catalogue. A shard starts clean and nothing resumes inside it.
+
+**Login nodes take short commands only**: `sp submit`, `sp status`, a look at
+`squeue`. The Alliance limit is about 10 CPU-minutes and 4 GB per task, and
+cluster staff end processes that exceed it. Anything that loops or runs for
+hours goes inside a Slurm job, its polling included:
+
+- **A driver** that submits shards as they are staged, collects and prunes is
+  one small job (2 cores, 8 GB), resubmitted when it ends. It unsets `SLURM_*`
+  first, so the jobs it submits do not inherit its allocation, and polls Slurm
+  every few minutes at most.
+- **`sp stage`** goes in a job where compute nodes reach the internet (Fir,
+  Nibi). On Narval, Rorqual and Trillium they do not: there, run it in the
+  foreground, one patch at a time with few streams, on the data transfer node
+  the cluster's Alliance page names, and ask support before staging for hours.
 
 Node-local disk is not an optimisation here. Lustre (Fir, Narval, Rorqual)
 stores whole-second mtimes, which trip Snakemake's clock-skew check when
