@@ -136,7 +136,11 @@ def psfex_interp_runner(
                 "max_dg": config.getfloat(module_config_sec, "RESERVE_MAX_DG"),
                 "max_dT": config.getfloat(module_config_sec, "RESERVE_MAX_DT"),
                 **(
-                    {"ref_n": config.getfloat(module_config_sec, "RESERVE_REF_N")}
+                    {
+                        "ref_n": float(
+                            config.getexpanded(module_config_sec, "RESERVE_REF_N")
+                        )
+                    }
                     if config.has_option(module_config_sec, "RESERVE_REF_N")
                     else {}
                 ),
