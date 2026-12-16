@@ -3552,7 +3552,8 @@ def single_epoch_jobs(stamp, obj_id):
         one = Postage_stamp(bkg_sub=stamp.bkg_sub)
         for key in (
             "gals", "psfs", "weights", "flags", "neighbours", "bkg_rms",
-            "segs", "jacobs", "offsets", "ra", "dec", "epoch_names",
+            "segs", "jacobs", "offsets", "psf_offsets", "ra", "dec",
+            "epoch_names",
         ):
             values = getattr(stamp, key)
             if n_e < len(values):
