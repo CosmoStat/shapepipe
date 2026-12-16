@@ -452,7 +452,7 @@ def reserve_star_stats(star_shapes, psf_shapes):
     return int(ok.sum()), float(np.median(dg)), float(np.median(dT))
 
 
-def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT):
+def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT, ref_n=0):
     """Reserve-Star Gate Verdict.
 
     @sc [decision:star_selection_psf.psf_reserve_gate]
@@ -460,13 +460,27 @@ def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT):
     :func:`reserve_star_stats` exceeds its threshold. A model no reserve star
     can measure (``n`` is 0) fails: nothing vouches for it.
 
+    When ``ref_n > 0``, thresholds for sparse CCDs with ``n < ref_n`` widen by
+    ``sqrt(ref_n / max(n, 3))`` to track the finite-sample scatter of the
+    sample median (e.g., under a 90/10 train/reserve split) while clamping the
+    widening factor below ``n = 3`` so severely broken models with 1–2 reserve
+    stars are still rejected. CCDs with ``n >= ref_n`` use ``max_dg`` and
+    ``max_dT`` unchanged.
+
     Returns
     -------
     bool
         ``True`` if the model passes
 
     """
-    return bool(n > 0 and median_dg <= max_dg and median_dT <= max_dT)
+    if n <= 0:
+        return False
+    scale = (
+        float(np.sqrt(max(1.0, ref_n / max(n, 3))))
+        if ref_n and ref_n > 0
+        else 1.0
+    )
+    return bool(median_dg <= max_dg * scale and median_dT <= max_dT * scale)
 
 
 class PSFExInterpolator(object):
