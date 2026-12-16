@@ -6,6 +6,7 @@ import pytest
 from astropy.io import fits
 
 from shapepipe.modules.psfex_reg_package.psfex_reg import (
+    JOINT_SCALES,
     LX,
     LY,
     XC,
@@ -13,8 +14,10 @@ from shapepipe.modules.psfex_reg_package.psfex_reg import (
     ccd_center_fp,
     fit_focal_plane_quad_prior,
     fit_global_focal_plane_prior,
-    gram_local_to_global,
+    ellipticity_part,
+    fit_exposure_jointly,
     gram_ridge_regularize,
+    joint_prior_covariance,
     local_to_global,
     ortho_design,
     psfex_design,
@@ -51,7 +54,7 @@ def _write_synthetic_psf(path, basis, polzero1=1050.0, polscal1=1950.0, polzero2
     fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path, overwrite=True)
 
 
-def _write_synthetic_psfex_cat(path, x, y, flags=None):
+def _write_synthetic_psfex_cat(path, x, y, flags=None, snr=120.0):
     """Write a minimal valid PSFEx LDAC output catalogue."""
     n = len(x)
     if flags is None:
@@ -59,8 +62,9 @@ def _write_synthetic_psfex_cat(path, x, y, flags=None):
     vc = np.column_stack([x, y]).astype(np.float64)
     c1 = fits.Column(name="FLAGS_PSF", format="I", array=flags)
     c2 = fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc)
+    c3 = fits.Column(name="SNR_PSF", format="E", array=np.full(n, snr))
     imhead = fits.BinTableHDU.from_columns([fits.Column(name="Field Header Card", format="80A", array=["SIMPLE  = T"])], name="LDAC_IMHEAD")
-    objs = fits.BinTableHDU.from_columns([c1, c2], name="LDAC_OBJECTS")
+    objs = fits.BinTableHDU.from_columns([c1, c2, c3], name="LDAC_OBJECTS")
     fits.HDUList([fits.PrimaryHDU(), imhead, objs]).writeto(path, overwrite=True)
 
 
@@ -335,3 +339,104 @@ def test_regularize_exposure_psfs_rejects_mixed_exposures(tmp_path):
     c2 = tmp_path / "psfex_cat-3141867-1.cat"
     with pytest.raises(ValueError, match="expects one exposure"):
         regularize_exposure_psfs([str(p1), str(p2)], [str(c1), str(c2)], lambda_quad=60.0)
+
+
+def _joint_exposure(rng, n_star, scales):
+    """Draw one exposure from the joint estimate's own model, one pixel per
+    angular part: the true modes, the raw fits and the stars of every CCD."""
+    ccds = list(range(40))
+    truth = np.linalg.cholesky(
+        joint_prior_covariance(ccds, scales["ccd"]) + 1e-14 * np.eye(240)
+    ) @ rng.normal(size=240)
+    truth = truth.reshape(40, 6)
+    raw, stars = {}, {}
+    floor, a = scales["star"]
+    for c in ccds:
+        psi = ortho_design(*rng.uniform(-1, 1, size=(2, n_star)))
+        snr = 10 ** rng.uniform(1.4, 2.8, size=n_star)
+        cov = np.linalg.inv((psi / (floor**2 + (a / snr) ** 2)[:, None]).T @ psi)
+        raw[c] = truth[c] + np.linalg.cholesky(cov) @ rng.normal(size=6)
+        stars[c] = (psi, snr)
+    return truth, raw, stars
+
+
+def test_ellipticity_part_splits_a_stamp_by_symmetry():
+    y, x = np.mgrid[-7:8, -7:8].astype(float)
+    g = np.exp(-(x**2 + y**2) / 18)
+    for spin2 in ((x**2 - y**2) * g, x * y * g):
+        np.testing.assert_allclose(ellipticity_part(spin2), spin2, atol=1e-14)
+    for other in (g, x * g, y * g, (x**2 + y**2) * g):
+        np.testing.assert_allclose(ellipticity_part(other), 0, atol=1e-14)
+
+
+def test_joint_fit_reaches_the_error_its_model_predicts():
+    """Known answer: on exposures drawn from the model, the error of the joint
+    estimate is the posterior variance, well below the raw fits' error."""
+    rng = np.random.default_rng(5)
+    y, x = np.mgrid[-2:3, -2:3].astype(float)
+    stamp = x * y  # changes sign under a quarter turn
+    scales = JOINT_SCALES["shape"]
+    err, err_raw, predicted = [], [], []
+    prior = joint_prior_covariance(range(40), scales["ccd"])
+    for _ in range(30):
+        truth, raw, stars = _joint_exposure(rng, 40, scales)
+        est = fit_exposure_jointly(
+            {c: v[:, None, None] * stamp for c, v in raw.items()}, stars
+        )
+        est = np.array([est[c][:, 0, 0] / stamp[0, 0] for c in range(40)])
+        err.append(np.mean((est - truth) ** 2))
+        err_raw.append(np.mean((np.array([raw[c] for c in range(40)]) - truth) ** 2))
+        info = np.zeros((240, 240))
+        for c, (psi, snr) in stars.items():
+            w = 1 / (scales["star"][0] ** 2 + (scales["star"][1] / snr) ** 2)
+            info[6 * c : 6 * c + 6, 6 * c : 6 * c + 6] = (psi * w[:, None]).T @ psi
+        total = prior + np.linalg.inv(info)
+        predicted.append(
+            np.trace(prior - prior @ np.linalg.solve(total, prior)) / 240
+        )
+    assert np.mean(err) == pytest.approx(np.mean(predicted), rel=0.05)
+    assert np.mean(err) < 0.75 * np.mean(err_raw)
+
+
+def test_joint_mode_rewrites_the_models_of_an_exposure(tmp_path):
+    """From files: a PSF smooth over the focal plane, CCDs of both orientations,
+    noisy raw fits. The joint estimate is closer to the truth on every mode, and
+    most on the quadratic ones, which vary least from CCD to CCD."""
+    rng = np.random.default_rng(8)
+    y, x = np.mgrid[-10:11, -10:11].astype(float)
+    g = np.exp(-(x**2 + y**2) / 18)
+    g /= g.sum()
+    quad = x * y * g / 9
+    M = psfex_to_ortho_matrix(1050.0, 1950.0, 2320.0, 4400.0)
+    su, sv = 0.002, 0.003  # change of the PSF over half a CCD
+    psf_paths, cat_paths, truth, raw = [], [], {}, {}
+    for ccd in range(40):
+        cx, cy = ccd_center_fp(ccd)
+        modes = np.array([0.03 + su * cx / LX + sv * cy / LY, su / 3**0.5, sv / 3**0.5, 0, 0, 0])
+        truth[ccd] = local_to_global(modes[:, None, None] * quad, ccd)
+        noise = rng.normal(scale=1.5e-3, size=6)[:, None, None] * quad
+        raw[ccd] = truth[ccd] + noise
+        basis = raw[ccd].copy()
+        basis[0] += g
+        psf_paths.append(str(tmp_path / f"star_split_ratio_80-3141866-{ccd}.psf"))
+        cat_paths.append(str(tmp_path / f"psfex_cat-3141866-{ccd}.cat"))
+        _write_synthetic_psf(
+            psf_paths[-1], np.tensordot(np.linalg.inv(M), basis, axes=(1, 0))
+        )
+        _write_synthetic_psfex_cat(
+            cat_paths[-1], rng.uniform(50, 2000, 40), rng.uniform(50, 4550, 40)
+        )
+    summary = regularize_exposure_psfs(psf_paths, cat_paths, 0.0, prior_mode="joint")
+    assert summary["status"] == "ok" and summary["n_regularized"] == 40
+    err, err_raw = [], []
+    for ccd, path in enumerate(psf_paths):
+        with fits.open(path) as hdul:
+            assert hdul[1].header["PSFREG_P"] == "joint"
+            new = np.tensordot(M, hdul[1].data["PSF_MASK"][0].astype(float), axes=(1, 0))
+        new[0] -= g
+        err.append(np.sum((new - truth[ccd]) ** 2, axis=(1, 2)))
+        err_raw.append(np.sum((raw[ccd] - truth[ccd]) ** 2, axis=(1, 2)))
+    err, err_raw = np.mean(err, axis=0), np.mean(err_raw, axis=0)
+    assert np.all(err < err_raw) and np.all(err[3:] < 0.3 * err_raw[3:])
+    with pytest.raises(RuntimeError, match="already regularized"):
+        regularize_exposure_psfs(psf_paths, cat_paths, 0.0, prior_mode="joint")

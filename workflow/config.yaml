@@ -387,9 +387,10 @@ ngmix_chunks: 8
 # weightmask_flat_dir: /path/to/flats
 
 # PSF star selection (config/<input>/<psf_star_selection>.setools):
-# star_selection (windowed size within 4 sigma of the stellar locus) or
+# star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
-# locus, and no Gaia DR3 binary within 1 arcsec). The second needs
+# locus, and no Gaia DR3 binary within 1 arcsec) or star_selection_hsm_gaia_90
+# (the same stars, with 10% held out of the PSF fit instead of 20%). The last two need
 # gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
 # on a login node with workflow/scripts/build_gaia_binaries.py.
 psf_star_selection: star_selection
@@ -398,14 +399,23 @@ psf_star_selection: star_selection
 # Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
 # each CCD's linear and quadratic modes are shrunk toward a degree-6
 # polynomial across the whole focal plane, fitted to all of the exposure's
-# CCDs (fp_global), with penalties in effective training stars. Set
+# CCDs (fp_global), with penalties in effective training stars. `joint`
+# estimates all modes of all CCDs together from the stars' S/N and fitted
+# variances, and uses neither the penalties nor the degree below;
+# `joint_stars` adds to `joint` a correction that follows the PSF between the
+# stars, reserve stars included (the validation catalogue leaves them out). Set
 # psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
 # (Run 1).
 # @sc [decision:star_selection_psf.psf_regularisation]
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+
+# The reserve-star gate's thresholds hold for a CCD with at least this many
+# reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most
+# (0 = fixed thresholds). Use 12 with the 90/10 split.
+psf_reserve_ref_n: 0
 
 # Metacalibration's noise correction and reconvolution kernel
 # (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
