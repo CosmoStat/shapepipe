@@ -642,3 +642,24 @@ def test_reserve_gate_count_scaling():
     assert reserve_gate_passes(1, 0.079, 0.159, 0.04, 0.08, ref_n=12)
     assert not reserve_gate_passes(1, 0.081, 0.050, 0.04, 0.08, ref_n=12)
     assert not reserve_gate_passes(2, 0.050, 0.161, 0.04, 0.08, ref_n=12)
+
+
+def test_config_expanded_reserve_and_me_psf_pattern(monkeypatch):
+    """ME_DOT_PSF_PATTERN and RESERVE_REF_N expand ${VAR:-default} via getexpanded."""
+    from shapepipe.pipeline.config import CustomParser
+
+    cfg = CustomParser()
+    cfg.read_string(
+        "[PSFEX_INTERP_RUNNER]\n"
+        "ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}\n"
+        "RESERVE_REF_N = ${SP_PSF_RESERVE_REF_N:-0}\n"
+    )
+    monkeypatch.delenv("SP_STAR_TRAIN_RATIO", raising=False)
+    monkeypatch.delenv("SP_PSF_RESERVE_REF_N", raising=False)
+    assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_80"
+    assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 0.0
+
+    monkeypatch.setenv("SP_STAR_TRAIN_RATIO", "90")
+    monkeypatch.setenv("SP_PSF_RESERVE_REF_N", "12")
+    assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_90"
+    assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 12.0
