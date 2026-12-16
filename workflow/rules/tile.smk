@@ -438,6 +438,8 @@ def _tile_vignets_env():
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
+    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
+        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     return env or None
