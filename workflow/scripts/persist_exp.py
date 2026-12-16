@@ -70,14 +70,14 @@ PRODUCTS = {
         "the selection cuts rejected and why; the split samples have already "
         "lost the rejects."),
     "star_train": (
-        "rand_split/star_split_ratio_80-*.fits", 19_900_000,
-        "setools' 80% TRAINING sample. PSFEx fits it less the stars the "
+        "rand_split/star_split_ratio_[89]0-*.fits", 19_900_000,
+        "setools' training sample (80% or 90%). PSFEx fits it less the stars the "
         "star_colour verdict rejects (star_colour_runner rewrites it under the "
         "same name, so the pattern names setools' copy). Rows duplicate "
         "star_selection."),
     "star_test": (
-        "rand_split/star_split_ratio_20-*.fits", 7_100_000,
-        "the 20% VALIDATION sample — the positions psf_validation's rows "
+        "rand_split/star_split_ratio_[12]0-*.fits", 7_100_000,
+        "the validation reserve sample (20% or 10%) — the positions psf_validation's rows "
         "correspond to. Rows duplicate star_selection."),
     "star_stats": (
         "star_stat-*.txt", None,

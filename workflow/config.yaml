@@ -387,9 +387,10 @@ ngmix_chunks: 8
 # weightmask_flat_dir: /path/to/flats
 
 # PSF star selection (config/<input>/<psf_star_selection>.setools):
-# star_selection (windowed size within 4 sigma of the stellar locus) or
+# star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
-# locus, and no Gaia DR3 binary within 1 arcsec). The second needs
+# locus, and no Gaia DR3 binary within 1 arcsec) or star_selection_hsm_gaia_90
+# (the same stars, with 10% held out of the PSF fit instead of 20%). The last two need
 # gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
 # on a login node with workflow/scripts/build_gaia_binaries.py.
 psf_star_selection: star_selection

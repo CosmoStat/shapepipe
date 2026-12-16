@@ -12,6 +12,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as reg
 from shapepipe.modules.psfex_reg_package import star_field as sf
+from shapepipe.modules.psfex_reg_runner import split_star_paths
 
 SAMPLING = 0.7
 
@@ -171,3 +172,11 @@ def test_star_field_follows_size_and_keeps_the_mean(tmp_path):
         got = on_ccd_grid(grid, pos[:n])[:, 2]
         assert abs(got.mean()) < 2e-3
         assert np.std(got - wave(pos[:n])) < 0.3 * np.std(wave(pos[:n]))
+
+
+@pytest.mark.parametrize("train", [80, 90])
+def test_star_catalogues_are_told_apart_at_either_split(train):
+    a, b = (f"/x/star_split_ratio_{r}-2243443-{{}}.fits" for r in (train, 100 - train))
+    paths = [a.format(0), b.format(0), "/x/psfex_cat-2243443-0.cat",
+             f"/x/star_split_ratio_{train}-2243443-0.psf", a.format(1), b.format(1)]
+    assert split_star_paths(paths) == [[a.format(0), a.format(1)], [b.format(0), b.format(1)]]
