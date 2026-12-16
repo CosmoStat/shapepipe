@@ -30,7 +30,7 @@ def _flatten_paths(items):
     input_module="psfex_runner",
     file_pattern=["star_split_ratio_80", "psfex_cat"],
     file_ext=[".psf", ".cat"],
-    depends=["numpy", "astropy"],
+    depends=["numpy", "scipy", "astropy", "galsim"],
     run_method="serial",
 )
 def psfex_reg_runner(
@@ -88,6 +88,11 @@ def psfex_reg_runner(
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
     cat_paths = [p for p in all_paths if p.endswith(".cat")]
+    star_paths = [
+        [p for p in all_paths if os.path.basename(p).startswith(f"{split}-")
+         and p.endswith(".fits")]
+        for split in ("star_split_ratio_80", "star_split_ratio_20")
+    ]
     if (lambda_quad > 0.0 or lambda_lin > 0.0) and (not psf_paths or not cat_paths):
         raise RuntimeError(
             f"psfex_reg_runner expected both .psf and .cat inputs, got "
@@ -106,6 +111,7 @@ def psfex_reg_runner(
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
         output_summary_path=summary_path,
+        star_paths=star_paths,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None

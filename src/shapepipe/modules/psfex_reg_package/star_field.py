@@ -1,0 +1,263 @@
+"""PSF STAR FIELD.
+
+Follows the PSF between an exposure's stars on scales a polynomial per CCD
+cannot (``prior_mode="joint_stars"`` of :mod:`psfex_reg`).
+
+The ellipticity and size of the PSF at every star, less those of the exposure's
+mean PSF, are interpolated over the whole focal plane at once. Their covariance is that
+of a degree-8 polynomial, a departure of each CCD from it, and an atmosphere
+term that crosses CCD boundaries; each star has the noise its S/N implies. A star's
+value is its residual against the CCD's PSFEx model, rendered at the star's
+sub-pixel phase, plus the model's own difference from the mean PSF. The
+difference between this interpolation and the moments of the CCD's PSFEx model
+is the correction ``(dg1, dg2, dT/T)``, in the pixel frame.
+
+``write_star_field`` stores it in the ``.psf`` file:
+
+``STAR_FIELD``
+    The correction on a grid spanning the CCD, ``(2, 3, GRID_NY, GRID_NX)``.
+    Index 0 uses every star, index 1 leaves out the reserve stars, so their
+    residuals against it are those of stars the PSF has not seen.
+``STAR_FIELD_STAMPS``
+    The derivative of the CCD's model stamp with respect to each of the three,
+    ``(3, n_model, n_model)``.
+
+:func:`~shapepipe.modules.psfex_interp_package.psfex_interp.star_field_stamps`
+adds their product to the model stamps wherever the PSF is evaluated.
+"""
+
+import numpy as np
+from astropy.io import fits
+from scipy.linalg import cho_factor, cho_solve
+from scipy.spatial import cKDTree
+
+from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    native_psf_stamps,
+    on_ccd_grid,
+    sextractor_vignet_offsets,
+)
+from shapepipe.modules.psfex_reg_package import psfex_reg as reg
+
+try:
+    import galsim
+except ImportError:
+    galsim = None
+
+ARCMIN = 0.187 / 60  # arcmin per pixel
+GRID_NX, GRID_NY = 9, 19  # nodes 0.8 arcmin apart, edges included
+
+# Scales of the star moments less the exposure's mean PSF, fitted by maximum
+# likelihood to 246 exposures, for (g1, g2) and for dT/T: rms departure of a
+# CCD's constant, linear and quadratic modes from a smooth focal plane; rms and
+# length [arcmin] of the atmosphere term a^2 exp(-r / length); a star's error
+# (floor, a) with variance floor^2 + (a / SNR)^2.
+SCALES = {
+    "shape": {
+        "ccd": (0.0023, 0.00093, 0.0002),
+        "atmosphere": (0.0095, 30.0),
+        "star": (0.0022, 0.985),
+    },
+    "size": {
+        "ccd": (0.0215, 0.0001, 0.0028),
+        "atmosphere": (0.0465, 30.0),
+        "star": (0.0115, 2.35),
+    },
+}
+MAX_RESIDUAL = np.array([0.08, 0.08, 0.3])  # of a usable star, against the model
+
+
+def moments(stamps, masks=None):
+    """Adaptive moments ``(g1, g2, T)`` of stamps in the pixel frame, NaN where
+    the measurement fails."""
+    out = np.full((len(stamps), 3), np.nan)
+    for i, stamp in enumerate(stamps):
+        bad = None if masks is None else galsim.Image(masks[i].astype(np.int32))
+        m = galsim.hsm.FindAdaptiveMom(
+            galsim.Image(np.ascontiguousarray(stamp, dtype=float)),
+            badpix=bad,
+            strict=False,
+        )
+        if not m.error_message:
+            shape = m.observed_shape
+            out[i] = shape.g1, shape.g2, 2 * m.moments_sigma**2
+    return out
+
+
+def relative(shapes, reference):
+    """``(dg1, dg2, dT/T)`` of moments against reference moments."""
+    out = shapes - reference
+    out[:, 2] /= reference[:, 2]
+    return out
+
+
+def stamp_derivatives(stamp, step=0.01):
+    """Derivatives ``(3, n, n)`` of a model stamp with respect to the g1, g2 and
+    ln T of its profile, at fixed flux and centre."""
+    obj = galsim.InterpolatedImage(
+        galsim.Image(np.ascontiguousarray(stamp, dtype=float), scale=1.0),
+        x_interpolant="lanczos15",
+        normalization="sb",
+    )
+
+    def draw(profile):
+        n = len(stamp)
+        return profile.drawImage(nx=n, ny=n, scale=1.0, method="sb", dtype=float).array
+
+    pairs = [
+        (obj.shear(g1=step), obj.shear(g1=-step)),
+        (obj.shear(g2=step), obj.shear(g2=-step)),
+        (obj.dilate(np.exp(step / 2)), obj.dilate(np.exp(-step / 2))),
+    ]
+    return np.array([(draw(a) - draw(b)) / (2 * step) for a, b in pairs])
+
+
+def points(ccd, u, v):
+    """Focal-plane geometry of points at ``u, v`` in [-1, 1] on a CCD, given in
+    the CCD's own frame."""
+    sign = -1.0 if reg.is_top_ccd(ccd) else 1.0
+    u, v = sign * np.asarray(u, dtype=float), sign * np.asarray(v, dtype=float)
+    cx, cy = reg.ccd_center_fp(ccd)
+    x, y = cx + u * reg.LX, cy + v * reg.LY
+    return {
+        "ccd": np.full(len(u), ccd),
+        "xy": np.column_stack([x, y]) * ARCMIN,
+        "modes": reg.ortho_design(u, v),
+        "poly": reg.focal_plane_poly(x, y) * reg.JOINT_FP_RMS,
+    }
+
+
+def covariance(a, b, scales):
+    """Prior covariance of the interpolated field between two sets of points."""
+    const, lin, quad = scales["ccd"]
+    rms = np.array([const, lin, lin, quad, quad, quad])
+    amplitude, length = scales["atmosphere"]
+    distance = np.hypot(*(a["xy"][:, None] - b["xy"][None]).transpose(2, 0, 1))
+    same = a["ccd"][:, None] == b["ccd"][None]
+    return (
+        a["poly"] @ b["poly"].T
+        + same * ((a["modes"] * rms**2) @ b["modes"].T)
+        + amplitude**2 * np.exp(-distance / length)
+    )
+
+
+def interpolate(stars, values, snr, targets, scales):
+    """Best linear estimate at each set of ``targets`` of the field whose noisy
+    ``values`` ``(n, k)`` are measured at ``stars``."""
+    floor, a = scales["star"]
+    cov = covariance(stars, stars, scales)
+    cov[np.diag_indices(len(snr))] += floor**2 + (a / snr) ** 2
+    weights = cho_solve(cho_factor(cov, lower=True, overwrite_a=True), values)
+    return [covariance(t, stars, scales) @ weights for t in targets]
+
+
+def grid_nodes():
+    """``(u, v)`` of the grid nodes, the v axis varying slowest."""
+    v, u = np.meshgrid(
+        np.linspace(-1, 1, GRID_NY), np.linspace(-1, 1, GRID_NX), indexing="ij"
+    )
+    return u.ravel(), v.ravel()
+
+
+def fill_failed(shapes, design):
+    """Moments at the nodes of a CCD with those that failed taken from a fit of
+    the Legendre modes ``design`` to the others; ``None`` if fewer than half
+    succeeded."""
+    ok = np.isfinite(shapes).all(axis=1)
+    if ok.mean() < 0.5:
+        return None
+    fit = design @ np.linalg.lstsq(design[ok], shapes[ok], rcond=None)[0]
+    return np.where(ok[:, None], shapes, fit)
+
+
+def read_stars(path):
+    """Positions, vignet offsets, S/N, vignets and masks of a star catalogue."""
+    with fits.open(path) as hdul:
+        data = hdul["LDAC_OBJECTS"].data
+        pos = np.column_stack([data["XWIN_IMAGE"], data["YWIN_IMAGE"]]).astype(float)
+        bary = np.column_stack([data["X_IMAGE"], data["Y_IMAGE"]]).astype(float)
+        snr = np.asarray(data["SNR_WIN"], dtype=float)
+        vignets = np.array(data["VIGNET"], dtype=float)
+    masks = vignets < -1e29
+    return pos, sextractor_vignet_offsets(pos, bary), snr, np.where(masks, 0, vignets), masks
+
+
+def star_fields(ccds):
+    """Correction grids of every CCD of an exposure.
+
+    Parameters
+    ----------
+    ccds : dict
+        Per CCD: ``modes``, its model's Legendre modes in its own frame;
+        ``sampling``, the model's pixel; ``train`` and ``reserve``, the paths of
+        its star catalogues; ``accepted``, the positions of the training stars
+        PSFEx kept.
+
+    Returns
+    -------
+    dict
+        Per CCD, the ``(2, 3, GRID_NY, GRID_NX)`` grid. A CCD whose model has no
+        measurable moments over most of its area has none and keeps its model.
+
+    """
+    mean = np.mean(
+        [reg.local_to_global(c["modes"], k)[0] for k, c in ccds.items()], axis=0
+    )
+    u, v = grid_nodes()
+    nodes, model, stars = {}, {}, []
+    for k, c in ccds.items():
+        mean_loc = mean[::-1, ::-1] if reg.is_top_ccd(k) else mean
+        design = reg.ortho_design(u, v)
+        psfs = np.tensordot(design, c["modes"], axes=(1, 0))
+        centred = np.zeros((len(u) + 1, 2))
+        shapes = moments(
+            native_psf_stamps(np.concatenate([psfs, mean_loc[None]]), c["sampling"], centred)
+        )
+        shapes = fill_failed(relative(shapes[:-1], shapes[-1:]), design)
+        if shapes is None:
+            continue
+        model[k], nodes[k] = shapes, points(k, u, v)
+        for is_reserve, path in ((False, c["train"]), (True, c["reserve"])):
+            pos, offsets, snr, vignets, masks = read_stars(path)
+            if not len(pos):
+                continue
+            psfs = np.tensordot(
+                reg.ortho_design(*reg.ccd_coordinates(pos)), c["modes"], axes=(1, 0)
+            )
+            residual = relative(
+                moments(vignets, masks),
+                moments(native_psf_stamps(psfs, c["sampling"], offsets)),
+            )
+            value = residual + on_ccd_grid(
+                model[k].T.reshape(3, GRID_NY, GRID_NX), pos
+            )
+            with np.errstate(invalid="ignore"):
+                keep = (np.abs(residual) < MAX_RESIDUAL).all(axis=1) & (snr > 0)
+            if not is_reserve:
+                keep &= cKDTree(c["accepted"]).query(pos)[0] < 0.5
+            geometry = {q: g[keep] for q, g in points(k, *reg.ccd_coordinates(pos)).items()}
+            n = keep.sum()
+            stars.append((geometry, value[keep], snr[keep], np.full(n, is_reserve)))
+
+    geometry = {q: np.concatenate([s[0][q] for s in stars]) for q in stars[0][0]}
+    value, snr, is_reserve = (np.concatenate([s[i] for s in stars]) for i in (1, 2, 3))
+    grids = {k: np.empty((2, 3, GRID_NY, GRID_NX)) for k in nodes}
+    for which, use in enumerate((np.ones(len(snr), dtype=bool), ~is_reserve)):
+        for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
+            fields = interpolate(
+                {q: g[use] for q, g in geometry.items()},
+                value[use, columns],
+                snr[use],
+                nodes.values(),
+                scales,
+            )
+            for k, field in zip(nodes, fields):
+                delta = field - model[k][:, columns]
+                grids[k][which, columns] = delta.T.reshape(-1, GRID_NY, GRID_NX)
+    return grids
+
+
+def write_star_field(hdul, grid, constant_stamp):
+    """Append a CCD's correction to its open ``.psf`` file."""
+    hdul.append(fits.ImageHDU(grid.astype(np.float32), name="STAR_FIELD"))
+    stamps = stamp_derivatives(constant_stamp).astype(np.float32)
+    hdul.append(fits.ImageHDU(stamps, name="STAR_FIELD_STAMPS"))

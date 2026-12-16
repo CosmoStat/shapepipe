@@ -25,6 +25,8 @@ the accepted stars.
 of an exposure's CCDs together (``fit_exposure_jointly``): a focal-plane
 polynomial plus a departure of each CCD from it, each CCD's raw fit weighted by
 the noise its stars' S/N implies. The variances are ``JOINT_SCALES``.
+``prior_mode="joint_stars"`` adds to it a correction that follows the stars
+between them (:mod:`star_field`).
 """
 
 import json
@@ -89,6 +91,11 @@ def psfex_to_ortho_matrix(polzero1, polscal1, polzero2, polscal2):
     y = YC + LY * _UV_NODES[:, 1]
     phi = psfex_design((x - polzero1) / polscal1, (y - polzero2) / polscal2)
     return np.linalg.solve(_PSI_NODES, phi)
+
+
+def ccd_coordinates(pos):
+    """``(u, v)`` in [-1, 1] across the CCD of pixel positions ``(n, 2)``."""
+    return (pos[:, 0] - XC) / LX, (pos[:, 1] - YC) / LY
 
 
 def is_top_ccd(ccd):
@@ -265,6 +272,14 @@ JOINT_FP_DEGREE = 8
 JOINT_FP_RMS = 0.1  # prior rms of each focal-plane polynomial coefficient
 
 
+def focal_plane_poly(x, y):
+    """Monomials of degree up to ``JOINT_FP_DEGREE`` at focal-plane pixels."""
+    x, y = (x - XC) / 1e4, (y + 200.0) / 1e4
+    return np.column_stack(
+        [x**i * y ** (d - i) for d in range(JOINT_FP_DEGREE + 1) for i in range(d + 1)]
+    )
+
+
 def joint_prior_covariance(ccds, ccd_rms):
     """Prior covariance ``(6n, 6n)`` of the Legendre modes of ``ccds``: a
     focal-plane polynomial, projected on each CCD's modes, plus independent
@@ -276,15 +291,7 @@ def joint_prior_covariance(ccds, ccd_rms):
     modes = []
     for ccd in ccds:
         cx, cy = ccd_center_fp(ccd)
-        x, y = (cx + LX * u - XC) / 1e4, (cy + LY * v + 200.0) / 1e4
-        poly = np.column_stack(
-            [
-                x**i * y ** (d - i)
-                for d in range(JOINT_FP_DEGREE + 1)
-                for i in range(d + 1)
-            ]
-        )
-        modes.append(project.T @ poly)
+        modes.append(project.T @ focal_plane_poly(cx + LX * u, cy + LY * v))
     modes = np.concatenate(modes) * JOINT_FP_RMS
     const, lin, quad = ccd_rms
     rms = np.tile([const, lin, lin, quad, quad, quad], len(ccds))
@@ -303,9 +310,11 @@ def fit_exposure_jointly(ccd_L_glob, ccd_stars):
 
     ``ccd_stars`` maps each CCD to the design ``(n_star, 6)`` and S/N of its
     accepted stars, in the focal-plane frame. A raw fit is the truth plus noise
-    of covariance ``(sum_s w_s psi_s psi_s^T)^-1``, ``w_s`` the inverse variance
-    of a star; the truth has covariance ``joint_prior_covariance`` about the
-    exposure's mean stamp.
+    of inverse covariance ``W = sum_s w_s psi_s psi_s^T``, ``w_s`` the inverse
+    variance of a star; the truth has covariance ``P``
+    (``joint_prior_covariance``) about the exposure's mean stamp. The estimate
+    ``P (1 + W P)^-1 W raw`` needs no inverse of ``W``: a CCD whose stars leave a
+    mode unconstrained takes that mode from the other CCDs.
     """
     ccds = sorted(ccd_L_glob)
     raw = np.array([ccd_L_glob[c] for c in ccds])
@@ -321,15 +330,16 @@ def fit_exposure_jointly(ccd_L_glob, ccd_stars):
         (delta - shape, JOINT_SCALES["size"]),
     ):
         prior = joint_prior_covariance(ccds, scales["ccd"])
-        total = prior.copy()
+        info = np.zeros_like(prior)
         floor, a = scales["star"]
         for i, c in enumerate(ccds):
             psi, snr = ccd_stars[c]
             weight = 1.0 / (floor**2 + (a / snr) ** 2)
             block = slice(6 * i, 6 * i + 6)
-            total[block, block] += np.linalg.inv((psi * weight[:, None]).T @ psi)
+            info[block, block] = (psi * weight[:, None]).T @ psi
         flat = part.reshape(6 * len(ccds), -1)
-        out = out + (prior @ np.linalg.solve(total, flat)).reshape(raw.shape)
+        solved = np.linalg.solve(np.eye(len(prior)) + info @ prior, info @ flat)
+        out = out + (prior @ solved).reshape(raw.shape)
     return dict(zip(ccds, out))
 
 
@@ -396,14 +406,16 @@ def _ccd_id_from_path(path):
 
 
 def _load_stars_from_psfex_cat(cat_path, ccd):
-    """Design ``(n, 6)`` in the focal-plane frame and S/N of the accepted stars."""
+    """Design ``(n, 6)`` in the focal-plane frame, S/N and pixel positions of the
+    accepted stars."""
     with fits.open(cat_path) as hdul:
         data = hdul["LDAC_OBJECTS"].data
         data = data[data["FLAGS_PSF"] == 0]
         vc = np.asarray(data["VECTOR_CONTEXT"], dtype=np.float64)
         sign = -1.0 if is_top_ccd(ccd) else 1.0
-        psi = ortho_design(sign * (vc[:, 0] - XC) / LX, sign * (vc[:, 1] - YC) / LY)
-        return psi, np.asarray(data["SNR_PSF"], dtype=np.float64)
+        u, v = ccd_coordinates(vc)
+        psi = ortho_design(sign * u, sign * v)
+        return psi, np.asarray(data["SNR_PSF"], dtype=np.float64), vc[:, :2]
 
 
 def regularize_exposure_psfs(
@@ -417,15 +429,18 @@ def regularize_exposure_psfs(
     star_thresh=20,
     chi2_thresh=10.0,
     output_summary_path=None,
+    star_paths=None,
 ):
     """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
 
     Writes each updated `.psf` atomically and records ``PSFREG_L``, ``PSFREG_1``,
     ``PSFREG_P``, and ``PSFREG_D`` in its HDU header. Refuses to double-regularize
-    a file that already carries ``PSFREG_L``.
+    a file that already carries ``PSFREG_L``. ``star_paths``, the pair of lists of
+    training and reserve star catalogues, is needed by ``joint_stars`` only.
     """
     t0 = time.time()
-    if prior_mode != "joint" and lambda_quad <= 0.0 and lambda_lin <= 0.0:
+    joint = prior_mode in ("joint", "joint_stars")
+    if not joint and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
             "status": "noop",
             "lambda_quad": float(lambda_quad),
@@ -437,7 +452,7 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
-    if prior_mode not in ("zero", "focal_plane", "fp_global", "static", "joint"):
+    if prior_mode not in ("zero", "focal_plane", "fp_global", "static") and not joint:
         raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
 
     exp_ids = {
@@ -450,7 +465,7 @@ def regularize_exposure_psfs(
             f"regularize_exposure_psfs expects one exposure, got {sorted(exp_ids)}"
         )
 
-    if prior_mode == "joint":
+    if joint:
         lambda_quad, lambda_lin, fp_degree = 0.0, 0.0, JOINT_FP_DEGREE
 
     psf_by_ccd = {_ccd_id_from_path(p): p for p in psf_paths}
@@ -483,6 +498,7 @@ def regularize_exposure_psfs(
             if deg != 2 or n_acc < star_thresh or chi2 > chi2_thresh:
                 skipped.append((ccd, f"deg={deg},acc={n_acc},chi2={chi2:.2f}"))
                 continue
+            sampling = float(hdr.get("PSF_SAMP", 1.0))
             B = np.array(hdul[1].data[0][0], dtype=np.float64)
             M = psfex_to_ortho_matrix(
                 float(hdr["POLZERO1"]),
@@ -492,7 +508,7 @@ def regularize_exposure_psfs(
             )
             L_loc = np.tensordot(M, B, axes=(1, 0))
             L_glob = local_to_global(L_loc, ccd)
-        psi, snr = _load_stars_from_psfex_cat(cat_path, ccd)
+        psi, snr, accepted = _load_stars_from_psfex_cat(cat_path, ccd)
         if len(snr) < 6:
             skipped.append((ccd, f"cat_stars={len(snr)}"))
             continue
@@ -502,6 +518,8 @@ def regularize_exposure_psfs(
             "L_glob": L_glob,
             "G_glob": psi.T @ psi,
             "stars": (psi, snr),
+            "accepted": accepted,
+            "sampling": sampling,
             "n_acc": n_acc,
             "chi2": chi2,
         }
@@ -518,7 +536,7 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
-    if prior_mode == "joint":
+    if joint:
         priors = fit_exposure_jointly(
             {c: v["L_glob"] for c, v in loaded.items()},
             {c: v["stars"] for c, v in loaded.items()},
@@ -544,10 +562,30 @@ def regularize_exposure_psfs(
     else:
         priors = {c: np.zeros_like(v["L_glob"]) for c, v in loaded.items()}
 
+    star_grids = {}
+    if prior_mode == "joint_stars":
+        from shapepipe.modules.psfex_reg_package import star_field
+
+        train, reserve = (
+            {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
+        )
+        star_grids = star_field.star_fields(
+            {
+                c: {
+                    "modes": local_to_global(priors[c], c),
+                    "sampling": v["sampling"],
+                    "accepted": v["accepted"],
+                    "train": train[c],
+                    "reserve": reserve[c],
+                }
+                for c, v in loaded.items()
+            }
+        )
+
     q_ratios = []
     for ccd, item in loaded.items():
         L_raw = item["L_glob"]
-        if prior_mode == "joint":
+        if joint:
             L_reg_glob = priors[ccd]
         else:
             L_reg_glob = gram_ridge_regularize(
@@ -578,6 +616,8 @@ def regularize_exposure_psfs(
             hdr["PSFREG_1"] = (float(lambda_lin), "Gram-Ridge linear penalty")
             hdr["PSFREG_P"] = (prior_mode, "PSFEx regularization prior mode")
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
+            if ccd in star_grids:
+                star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
             hdul.writeto(tmp_path, overwrite=True)
         os.replace(tmp_path, psf_path)
 
