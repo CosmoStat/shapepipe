@@ -386,25 +386,29 @@ ngmix_chunks: 8
 # weightmask_flat_dir: /path/to/flats
 
 # PSF star selection (config/<input>/<psf_star_selection>.setools):
-# star_selection (windowed size within 4 sigma of the stellar locus) or
+# star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
-# locus, and no Gaia DR3 binary within 1 arcsec). The second needs
-# gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
-# on a login node with workflow/scripts/build_gaia_binaries.py.
+# locus, Gaia DR3 binary veto, 80/20 split), or star_selection_hsm_gaia_90
+# (identical cuts with a 90/10 train/reserve split for +12.5% PSFEx stars).
+# The Gaia-vetoed selections need gaia_binary_cat (.npz or FITS with ra, dec in
+# degrees), built on a login node with workflow/scripts/build_gaia_binaries.py.
 psf_star_selection: star_selection
 # gaia_binary_cat: /path/to/gaia_binaries.npz
 
 # Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
-# each CCD's linear and quadratic modes are shrunk toward a degree-6
-# polynomial across the whole focal plane, fitted to all of the exposure's
-# CCDs (fp_global), with penalties in effective training stars. Set
-# psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
-# (Run 1).
+# each CCD's modes are shrunk toward a continuous polynomial across the focal
+# plane, fitted to all valid CCDs of the exposure (fp_global), with penalties in
+# effective training stars. Set all penalties to 0 for unregularized PSFEx.
 # @sc [decision:star_selection_psf.psf_regularisation]
 psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static
-psfex_reg_fp_degree: 6            # focal-plane polynomial degree
+psfex_reg_fp_degree: 6            # focal-plane polynomial degree (L[1:6])
+psfex_reg_fp_const_degree: 6      # focal-plane polynomial degree (L[0])
+psfex_reg_fp_ridge: 0.001         # ridge stabilizing the focal-plane fit
+psfex_reg_gram_weight: unweighted # unweighted | snr2 (Kish-normalized SNR^2 Gram)
+psfex_reg_psf_accuracy: 0.01      # PSF_ACCURACY floor for snr2 Gram weights
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+psfex_reg_lambda_const: 0         # constant penalty (0 = unregularized constant)
 
 # Metacalibration's noise correction and reconvolution kernel
 # (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's

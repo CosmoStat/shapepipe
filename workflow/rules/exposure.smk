@@ -127,19 +127,36 @@ def _exp_psf_env():
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
         if not STAMP_PHASE:
             env["SP_STAMP_PHASE"] = "False"
-        if PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
+        if (
+            PSFEX_REG_LAMBDA not in ("0", "0.0")
+            or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0")
+            or PSFEX_REG_LAMBDA_CONST not in ("0", "0.0")
+        ):
             env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
             if PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
                 env["SP_PSFEX_REG_LAMBDA_LIN"] = PSFEX_REG_LAMBDA_LIN
+            if PSFEX_REG_LAMBDA_CONST not in ("0", "0.0"):
+                env["SP_PSFEX_REG_LAMBDA_CONST"] = PSFEX_REG_LAMBDA_CONST
             if PSFEX_REG_PRIOR != "zero":
                 env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
             if PSFEX_REG_FP_DEGREE != "1":
                 env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
+            if PSFEX_REG_FP_CONST_DEGREE != "6":
+                env["SP_PSFEX_REG_FP_CONST_DEGREE"] = PSFEX_REG_FP_CONST_DEGREE
+            if PSFEX_REG_FP_RIDGE not in ("0.001", "1e-3"):
+                env["SP_PSFEX_REG_FP_RIDGE"] = PSFEX_REG_FP_RIDGE
+            if PSFEX_REG_GRAM_WEIGHT != "unweighted":
+                env["SP_PSFEX_REG_GRAM_WEIGHT"] = PSFEX_REG_GRAM_WEIGHT
+            if PSFEX_REG_PSF_ACCURACY != "0.01":
+                env["SP_PSFEX_REG_PSF_ACCURACY"] = PSFEX_REG_PSF_ACCURACY
             if PSFEX_REG_STATIC_TEMPLATE:
                 env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
     if PSF_STAR_SELECTION != "star_selection":
         env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
+    if STAR_TEST_RATIO != 20:
+        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
+        env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None

@@ -156,18 +156,24 @@ refuse_missing_masks(
 # bright-star locus and vetoes Gaia DR3 binaries from `gaia_binary_cat`
 # (built with workflow/scripts/build_gaia_binaries.py).
 # @sc [decision:star_selection_psf.star_selection_box]
-PSF_STAR_SELECTIONS = ("star_selection", "star_selection_hsm_gaia")
+PSF_STAR_SELECTIONS = (
+    "star_selection",
+    "star_selection_hsm_gaia",
+    "star_selection_hsm_gaia_90",
+)
 PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
 if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
     raise WorkflowError(
         f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
         f"{list(PSF_STAR_SELECTIONS)}.")
+STAR_TEST_RATIO = 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90" else 20
+STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
 
 
 def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where):
     """Refuse a run whose PSF star selection vetoes Gaia binaries when
     ``gaia_binary_cat`` is unset or missing on disk."""
-    if selection != "star_selection_hsm_gaia" or psf_model == "fake":
+    if selection not in ("star_selection_hsm_gaia", "star_selection_hsm_gaia_90") or psf_model == "fake":
         return
     if not cat_path or not Path(cat_path).is_file():
         raise WorkflowError(
@@ -269,11 +275,16 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
-# PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
+# PSFEx constant/linear/quadratic regularization (all 0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
+PSFEX_REG_LAMBDA_CONST = str(config.get("psfex_reg_lambda_const", "0") or "0")
 PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
+PSFEX_REG_FP_CONST_DEGREE = str(config.get("psfex_reg_fp_const_degree", "6") or "6")
+PSFEX_REG_FP_RIDGE = str(config.get("psfex_reg_fp_ridge", "0.001") or "0.001")
+PSFEX_REG_GRAM_WEIGHT = str(config.get("psfex_reg_gram_weight", "unweighted") or "unweighted")
+PSFEX_REG_PSF_ACCURACY = str(config.get("psfex_reg_psf_accuracy", "0.01") or "0.01")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
@@ -319,11 +330,18 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_SEED_BOX_RANK",
         "SP_PSFEX_REG_LAMBDA",
         "SP_PSFEX_REG_LAMBDA_LIN",
+        "SP_PSFEX_REG_LAMBDA_CONST",
         "SP_PSFEX_REG_PRIOR",
         "SP_PSFEX_REG_FP_DEGREE",
+        "SP_PSFEX_REG_FP_CONST_DEGREE",
+        "SP_PSFEX_REG_FP_RIDGE",
+        "SP_PSFEX_REG_GRAM_WEIGHT",
+        "SP_PSFEX_REG_PSF_ACCURACY",
         "SP_PSFEX_REG_STATIC_TEMPLATE",
         "SP_GAIA_BINARY_CAT",
         "SP_STAR_SELECTION",
+        "SP_STAR_TRAIN_RATIO",
+        "SP_STAR_TEST_RATIO",
         "SP_EXP_MASK_SUBDIR",
         "SP_EXP_MASK_RUNNER",
         "SP_WEIGHTMASK_CONFIG",

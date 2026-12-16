@@ -51,16 +51,20 @@ def _write_synthetic_psf(path, basis, polzero1=1050.0, polscal1=1950.0, polzero2
     fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path, overwrite=True)
 
 
-def _write_synthetic_psfex_cat(path, x, y, flags=None):
+def _write_synthetic_psfex_cat(path, x, y, flags=None, snr=None):
     """Write a minimal valid PSFEx LDAC output catalogue."""
     n = len(x)
     if flags is None:
         flags = np.zeros(n, dtype=np.int16)
     vc = np.column_stack([x, y]).astype(np.float64)
-    c1 = fits.Column(name="FLAGS_PSF", format="I", array=flags)
-    c2 = fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc)
+    cols = [
+        fits.Column(name="FLAGS_PSF", format="I", array=flags),
+        fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc),
+    ]
+    if snr is not None:
+        cols.append(fits.Column(name="SNR_PSF", format="E", array=np.asarray(snr, dtype=np.float32)))
     imhead = fits.BinTableHDU.from_columns([fits.Column(name="Field Header Card", format="80A", array=["SIMPLE  = T"])], name="LDAC_IMHEAD")
-    objs = fits.BinTableHDU.from_columns([c1, c2], name="LDAC_OBJECTS")
+    objs = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
     fits.HDUList([fits.PrimaryHDU(), imhead, objs]).writeto(path, overwrite=True)
 
 
@@ -335,3 +339,136 @@ def test_regularize_exposure_psfs_rejects_mixed_exposures(tmp_path):
     c2 = tmp_path / "psfex_cat-3141867-1.cat"
     with pytest.raises(ValueError, match="expects one exposure"):
         regularize_exposure_psfs([str(p1), str(p2)], [str(c1), str(c2)], lambda_quad=60.0)
+
+
+def test_snr2_gram_matches_unweighted_for_equal_snr_and_tracks_kish_neff(tmp_path):
+    """SNR-weighted Gram equals unweighted Gram when SNRs are equal, drops N_eff
+    below N_acc when bright stars dominate, and falls back when SNR_PSF is absent."""
+    from shapepipe.modules.psfex_reg_package.psfex_reg import _load_gram_from_psfex_cat
+
+    rng = np.random.default_rng(42)
+    x = rng.uniform(50, 2000, size=40)
+    y = rng.uniform(50, 4550, size=40)
+
+    cat_eq = tmp_path / "eq.cat"
+    _write_synthetic_psfex_cat(cat_eq, x, y, snr=np.full(40, 100.0))
+    G_unw, n1, neff1 = _load_gram_from_psfex_cat(str(cat_eq), gram_weight_mode="unweighted")
+    G_eq, n2, neff2 = _load_gram_from_psfex_cat(str(cat_eq), gram_weight_mode="snr2", psf_accuracy=0.01)
+    assert n1 == n2 == 40
+    assert math.isclose(neff1, 40.0) and math.isclose(neff2, 40.0)
+    np.testing.assert_allclose(G_eq, G_unw, rtol=1e-12, atol=1e-12)
+
+    # 5 bright stars (SNR=300) + 35 faint stars (SNR=20) -> Kish N_eff << 40
+    snr_het = np.concatenate([np.full(5, 300.0), np.full(35, 20.0)])
+    cat_het = tmp_path / "het.cat"
+    _write_synthetic_psfex_cat(cat_het, x, y, snr=snr_het)
+    G_het, n3, neff3 = _load_gram_from_psfex_cat(str(cat_het), gram_weight_mode="snr2", psf_accuracy=0.01)
+    assert n3 == 40
+    assert 5.0 < neff3 < 20.0
+    assert math.isclose(G_het[0, 0], neff3, rel_tol=1e-12)
+
+    # Missing SNR_PSF column falls back cleanly to unweighted
+    cat_nosnr = tmp_path / "nosnr.cat"
+    _write_synthetic_psfex_cat(cat_nosnr, x, y)
+    G_fb, n4, neff4 = _load_gram_from_psfex_cat(str(cat_nosnr), gram_weight_mode="snr2")
+    assert n4 == 40 and math.isclose(neff4, 40.0)
+    np.testing.assert_allclose(G_fb, G_unw, atol=1e-12)
+
+
+def test_fp_const_prior_preserves_native_flux_and_autocaps_sparse_ccds():
+    """Constant-mode focal-plane fit preserves PSFEx PSF_SAMP=0.7 native flux
+    (sum(L[0]) ~= 2.17, not 1.0) and auto-caps degree when few valid CCDs exist."""
+    rng = np.random.default_rng(77)
+    ny, nx = 9, 9
+    base_stamp = np.exp(-0.5 * ((np.arange(ny)[:, None] - 4) ** 2 + (np.arange(nx)[None, :] - 4) ** 2) / 2.0)
+    base_stamp *= 2.17 / base_stamp.sum()
+
+    # 40 CCDs with smooth quadratic constant-mode spatial variation
+    ccd_L, ccd_n = {}, {}
+    for c in range(40):
+        cx, cy = ccd_center_fp(c)
+        ux, vy = cx / 11500.0, cy / 10000.0
+        L = np.zeros((6, ny, nx))
+        L[0] = base_stamp * (1.0 + 0.03 * ux - 0.02 * vy + 0.04 * ux * ux)
+        ccd_L[c] = L
+        ccd_n[c] = 50
+    priors = fit_global_focal_plane_prior(ccd_L, ccd_n, fp_degree=6, fp_const_degree=6, ridge=0.0)
+    for c in range(40):
+        np.testing.assert_allclose(priors[c][0], ccd_L[c][0], atol=1e-11)
+        assert abs(priors[c][0].sum() - ccd_L[c][0].sum()) < 1e-10
+
+    # Sparse-CCD exposure (only 12 valid CCDs): fp_const_degree=6 must auto-cap cleanly
+    sub_L = {c: ccd_L[c] for c in range(12)}
+    sub_n = {c: 30 for c in range(12)}
+    sub_priors = fit_global_focal_plane_prior(sub_L, sub_n, fp_degree=6, fp_const_degree=6, ridge=1e-2)
+    for c in range(12):
+        assert np.all(np.isfinite(sub_priors[c][0]))
+        assert abs(sub_priors[c][0].sum() - sub_L[c][0].sum()) < 0.05
+
+
+def test_lambda_const_zero_exact_invariance_and_additive_static_template(tmp_path):
+    """lambda_const=0 matches rc.1 identically; additive (6, ny, nx) static template
+    on fp_global preserves native L[0] flux and works with 90/10 filenames & snr2 Gram."""
+    rng = np.random.default_rng(1234)
+    ny, nx = 15, 15
+    stamp0 = np.exp(-0.5 * ((np.arange(ny)[:, None] - 7) ** 2 + (np.arange(nx)[None, :] - 7) ** 2) / 3.0)
+    stamp0 *= 2.17 / stamp0.sum()
+
+    # Build two identical exposure directories to test exact invariance & new lever
+    d1, d2, d3 = tmp_path / "rc1", tmp_path / "inv", tmp_path / "lever"
+    for d in (d1, d2, d3):
+        d.mkdir()
+
+    tmpl_dict = {}
+    p1s, c1s, p2s, c2s, p3s, c3s = [], [], [], [], [], []
+    for c in range(16):
+        basis = rng.normal(scale=0.005, size=(6, ny, nx))
+        basis[0] = stamp0 + rng.normal(scale=0.002, size=(ny, nx))
+        x = rng.uniform(50, 2000, size=36)
+        y = rng.uniform(50, 4550, size=36)
+        snr = rng.uniform(25.0, 250.0, size=36)
+        tmpl_dict[str(c)] = rng.normal(scale=0.0005, size=(6, ny, nx))
+        tmpl_dict[str(c)][0] -= tmpl_dict[str(c)][0].mean()  # zero-sum delta
+
+        for d, pref, ps, cs in ((d1, "80", p1s, c1s), (d2, "80", p2s, c2s), (d3, "90", p3s, c3s)):
+            pp = d / f"star_split_ratio_{pref}-3141866-{c}.psf"
+            cp = d / f"psfex_cat-3141866-{c}.cat"
+            _write_synthetic_psf(pp, basis, n_acc=36, sampling=0.7)
+            _write_synthetic_psfex_cat(cp, x, y, snr=snr)
+            ps.append(str(pp))
+            cs.append(str(cp))
+
+    # Exact invariance: default new kwargs match explicit rc.1 call bit-for-bit
+    regularize_exposure_psfs(p1s, c1s, lambda_quad=120.0, lambda_lin=40.0, prior_mode="fp_global", fp_degree=6)
+    regularize_exposure_psfs(
+        p2s, c2s, lambda_quad=120.0, lambda_lin=40.0, lambda_const=0.0,
+        prior_mode="fp_global", fp_degree=6, fp_const_degree=6, fp_ridge=1e-3, gram_weight_mode="unweighted",
+    )
+    for a, b in zip(p1s, p2s):
+        with fits.open(a) as ha, fits.open(b) as hb:
+            np.testing.assert_array_equal(ha[1].data["PSF_MASK"], hb[1].data["PSF_MASK"])
+            assert "PSFREG_0" not in hb[1].header
+            assert "PSFREG_W" not in hb[1].header
+
+    # Full lever + optional additive static template on 90/10 filenames
+    tmpl_p = tmp_path / "static_clq.npz"
+    np.savez(tmpl_p, **tmpl_dict)
+    s3 = regularize_exposure_psfs(
+        p3s, c3s,
+        lambda_quad=60.0, lambda_lin=15.0, lambda_const=3.0,
+        prior_mode="fp_global", fp_degree=8, fp_const_degree=6, fp_ridge=1e-2,
+        static_template_path=str(tmpl_p),
+        gram_weight_mode="snr2", psf_accuracy=0.01,
+    )
+    assert s3["status"] == "ok"
+    assert s3["n_regularized"] == 16
+    assert s3["gram_weight_mode"] == "snr2"
+    assert s3["median_n_eff"] < s3["median_n_acc"]
+    with fits.open(p3s[0]) as h3:
+        assert h3[1].header["PSFREG_0"] == 3.0
+        assert h3[1].header["PSFREG_1"] == 15.0
+        assert h3[1].header["PSFREG_L"] == 60.0
+        assert h3[1].header["PSFREG_D"] == 8
+        assert h3[1].header["PSFREG_W"] == "snr2"
+        # Native PSF_SAMP=0.7 flux (~2.17) preserved, never crushed to 1.0!
+        assert 2.0 < float(h3[1].data["PSF_MASK"][0][0].sum()) < 2.35

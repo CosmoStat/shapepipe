@@ -182,18 +182,21 @@ def fit_global_focal_plane_prior(
     ccd_n_acc,
     ccd_chi2=None,
     fp_degree=6,
+    fp_const_degree=6,
     ridge=1e-3,
     grid_n=5,
     min_fit_ccds=6,
     fit_max_chi2=2.5,
 ):
     """Fit a continuous degree-``fp_degree`` 2D focal-plane polynomial across all
-    valid CCDs of an exposure using Frisch-Waugh-Lovell per-CCD piston centering,
-    and project it back into each CCD's orthonormal Legendre basis ``L_prior[1:6]``.
+    valid CCDs of an exposure using Frisch-Waugh-Lovell per-CCD piston centering
+    for linear and quadratic modes ``L_prior[1:6]``, and a degree-``fp_const_degree``
+    focal-plane polynomial at CCD centers for the constant mode ``L_prior[0]``.
 
-    Centering both design and stamps within each CCD eliminates arbitrary per-CCD
-    constant focus-height pistons exactly, producing coupled linear and quadratic
-    intra-CCD priors from one smooth global focal-plane PSF surface.
+    Centering both design and stamps within each CCD eliminates per-CCD constant
+    focus-height pistons from the linear/quadratic surface fit, while the CCD-center
+    polynomial supplies a smooth constant-mode prior whose degree caps automatically
+    below ``len(fit_ccds) - 4`` so sparse-CCD exposures remain overdetermined.
     """
     ccds = sorted(ccd_L_glob.keys())
     ny, nx = next(iter(ccd_L_glob.values())).shape[1:]
@@ -248,37 +251,74 @@ def fit_global_focal_plane_prior(
         X_fp.T @ Xw + ridge * np.eye(n_terms), Xw.T @ Y_fp
     ).reshape(n_terms, ny, nx)
 
+    # Fit smooth focal-plane polynomial to per-CCD constant stamps L[0] at CCD centers.
+    eff_cdeg = max(int(fp_const_degree), 0)
+    while eff_cdeg > 0 and ((eff_cdeg + 1) * (eff_cdeg + 2) // 2) > max(len(fit_ccds) - 4, 1):
+        eff_cdeg -= 1
+    c_terms = [
+        (i, d - i)
+        for d in range(0, eff_cdeg + 1)
+        for i in range(d + 1)
+    ]
+    c_pred = {}
+    if len(fit_ccds) >= len(c_terms):
+        Ac_fit = np.array(
+            [
+                [((ccd_center_fp(c)[0] / sx) ** p) * ((ccd_center_fp(c)[1] / sy) ** q) for (p, q) in c_terms]
+                for c in fit_ccds
+            ],
+            dtype=np.float64,
+        )
+        Yc_fit = np.array([ccd_L_glob[c][0].ravel() for c in fit_ccds], dtype=np.float64)
+        wc_fit = np.array([max(float(ccd_n_acc[c]), 1.0) for c in fit_ccds], dtype=np.float64)
+        wc_fit /= np.mean(wc_fit)
+        Awc = Ac_fit * wc_fit[:, None]
+        reg_c = ridge * np.eye(len(c_terms))
+        reg_c[0, 0] = 0.0  # preserve exposure-mean constant stamp flux
+        C_const = np.linalg.solve(Ac_fit.T @ Awc + reg_c, Awc.T @ Yc_fit)
+        for c in ccds:
+            cx, cy = ccd_center_fp(c)
+            row = np.array([((cx / sx) ** p) * ((cy / sy) ** q) for (p, q) in c_terms], dtype=np.float64)
+            c_pred[c] = (row @ C_const).reshape(ny, nx)
+
     priors = {}
     for c in ccds:
         fp_grid = np.tensordot(ccd_X[c], C_fp, axes=(1, 0))
-        priors[c] = (pinv_psi @ fp_grid.reshape(len(ug_f), -1)).reshape(6, ny, nx)
+        p_c = (pinv_psi @ fp_grid.reshape(len(ug_f), -1)).reshape(6, ny, nx)
+        p_c[0] = c_pred[c] if c in c_pred else ccd_L_glob[c][0].copy()
+        priors[c] = p_c
     return priors
 
 
-def gram_ridge_regularize(L_glob, G_glob, prior, lambda_quad, lambda_lin=0.0):
-    """Apply exact Gram-matrix Ridge regularization to linear and quadratic subspaces.
+def gram_ridge_regularize(
+    L_glob, G_glob, prior, lambda_quad, lambda_lin=0.0, lambda_const=0.0
+):
+    """Apply exact Gram-matrix Ridge regularization to constant, linear, and quadratic subspaces.
 
     Solves ``(G + Lambda) L_reg = G L_glob + Lambda L_prior`` with
-    ``Lambda = diag(0, lambda_lin, lambda_lin, lambda_quad, lambda_quad, lambda_quad)``.
+    ``Lambda = diag(lambda_const, lambda_lin, lambda_lin, lambda_quad, lambda_quad, lambda_quad)``.
     ``prior`` may have shape ``(3, ny, nx)`` (quadratic modes only) or ``(6, ny, nx)``
-    (full Legendre modes; piston ``[0]`` is always unpenalized). For
-    ``math.isinf(lambda_quad)`` or ``lambda_quad >= 1e9`` with ``lambda_lin == 0``,
-    pins the quadratic modes exactly to the quadratic prior and re-optimizes the
-    constant and linear modes on ``G_glob``.
+    (full Legendre modes; piston ``[0]`` is unpenalized when ``lambda_const <= 0``). For
+    ``math.isinf(lambda_quad)`` or ``lambda_quad >= 1e9`` with ``lambda_lin == 0`` and
+    ``lambda_const == 0``, pins the quadratic modes exactly to the quadratic prior and
+    re-optimizes the constant and linear modes on ``G_glob``.
     """
     ny, nx = L_glob.shape[1:]
     L_flat = L_glob.reshape(6, -1)
     if prior.shape[0] == 3:
         Q_flat = prior.reshape(3, -1)
         P_flat = np.vstack([L_flat[:3], Q_flat])
+        lam0 = 0.0
     elif prior.shape[0] == 6:
         P_flat = prior.reshape(6, -1).copy()
-        P_flat[0] = L_flat[0]
+        lam0 = max(float(lambda_const), 0.0)
+        if lam0 <= 0.0:
+            P_flat[0] = L_flat[0]
         Q_flat = P_flat[3:6]
     else:
         raise ValueError(f"Expected prior leading dim 3 or 6, got {prior.shape}")
 
-    if (math.isinf(lambda_quad) or lambda_quad >= 1e9) and lambda_lin <= 0.0:
+    if (math.isinf(lambda_quad) or lambda_quad >= 1e9) and lambda_lin <= 0.0 and lam0 <= 0.0:
         # Exact constrained limit: L_reg[3:6] = Q_prior,
         # G_LL L_reg[:3] + G_LQ Q_prior = G_LL L_raw[:3] + G_LQ L_raw[3:6]
         G_ll = G_glob[:3, :3]
@@ -289,7 +329,7 @@ def gram_ridge_regularize(L_glob, G_glob, prior, lambda_quad, lambda_lin=0.0):
 
     Lam = np.diag(
         [
-            0.0,
+            lam0,
             float(lambda_lin),
             float(lambda_lin),
             float(lambda_quad),
@@ -317,18 +357,41 @@ def _ccd_id_from_path(path):
     return _exp_ccd_from_path(path)[1]
 
 
-def _load_gram_from_psfex_cat(cat_path):
-    """Read accepted star positions (FLAGS_PSF == 0) from psfex_cat -> 6x6 local Gram."""
+def _load_gram_from_psfex_cat(cat_path, gram_weight_mode="unweighted", psf_accuracy=0.01):
+    """Read accepted star positions (FLAGS_PSF == 0) from psfex_cat -> (6x6 local Gram, n_acc, n_eff).
+
+    When ``gram_weight_mode == 'snr2'`` and ``SNR_PSF`` is present in ``LDAC_OBJECTS``,
+    weights each accepted star by PSFEx's inverse-variance weight proxy
+    ``w_i = SNR_i^2 / (1 + (psf_accuracy * SNR_i)^2)`` scaled to Kish effective
+    star count ``N_eff = (sum w)^2 / sum w^2``.
+    """
+    if gram_weight_mode not in ("unweighted", "snr2"):
+        raise ValueError(f"Unsupported gram_weight_mode={gram_weight_mode!r}")
     with fits.open(cat_path) as hdul:
         data = hdul["LDAC_OBJECTS"].data
         ok = data["FLAGS_PSF"] == 0
-        if int(np.sum(ok)) < 6:
-            return None, int(np.sum(ok))
+        n_ok = int(np.sum(ok))
+        if n_ok < 6:
+            return None, n_ok, 0.0
         vc = np.asarray(data["VECTOR_CONTEXT"][ok], dtype=np.float64)
         tu = (vc[:, 0] - XC) / LX
         tv = (vc[:, 1] - YC) / LY
         psi = ortho_design(tu, tv)
-        return psi.T @ psi, int(np.sum(ok))
+        if gram_weight_mode == "snr2" and "SNR_PSF" in data.columns.names:
+            snr = np.asarray(data["SNR_PSF"][ok], dtype=np.float64)
+            valid = np.isfinite(snr) & (snr > 0.0)
+            if np.any(valid):
+                med_snr = float(np.median(snr[valid]))
+                snr = np.where(valid, np.clip(snr, 1.0, 1e4), med_snr)
+                a = max(float(psf_accuracy), 0.0)
+                w = (snr * snr) / (1.0 + (a * snr) ** 2)
+                sw = float(np.sum(w))
+                sw2 = float(np.sum(w * w))
+                if sw > 0.0 and sw2 > 0.0:
+                    n_eff = (sw * sw) / sw2
+                    w_norm = w * (n_eff / sw)
+                    return (psi * w_norm[:, None]).T @ psi, n_ok, float(n_eff)
+        return psi.T @ psi, n_ok, float(n_ok)
 
 
 def regularize_exposure_psfs(
@@ -336,25 +399,32 @@ def regularize_exposure_psfs(
     cat_paths,
     lambda_quad,
     lambda_lin=0.0,
+    lambda_const=0.0,
     prior_mode="zero",
     fp_degree=1,
+    fp_const_degree=6,
+    fp_ridge=1e-3,
     static_template_path=None,
     star_thresh=20,
     chi2_thresh=10.0,
+    gram_weight_mode="unweighted",
+    psf_accuracy=0.01,
     output_summary_path=None,
 ):
     """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
 
     Writes each updated `.psf` atomically and records ``PSFREG_L``, ``PSFREG_1``,
-    ``PSFREG_P``, and ``PSFREG_D`` in its HDU header. Refuses to double-regularize
-    a file that already carries ``PSFREG_L``.
+    ``PSFREG_P``, and ``PSFREG_D`` (plus ``PSFREG_0`` when ``lambda_const > 0`` and
+    ``PSFREG_W`` when ``gram_weight_mode != 'unweighted'``) in its HDU header.
+    Refuses to double-regularize a file that already carries ``PSFREG_L``.
     """
     t0 = time.time()
-    if lambda_quad <= 0.0 and lambda_lin <= 0.0:
+    if lambda_quad <= 0.0 and lambda_lin <= 0.0 and lambda_const <= 0.0:
         summary = {
             "status": "noop",
             "lambda_quad": float(lambda_quad),
             "lambda_lin": float(lambda_lin),
+            "lambda_const": float(lambda_const),
             "prior_mode": prior_mode,
             "n_regularized": 0,
         }
@@ -378,13 +448,14 @@ def regularize_exposure_psfs(
     psf_by_ccd = {_ccd_id_from_path(p): p for p in psf_paths}
     cat_by_ccd = {_ccd_id_from_path(p): p for p in cat_paths}
 
-    static_Q = {}
-    if prior_mode == "static":
-        if not static_template_path:
-            raise ValueError("prior_mode='static' requires static_template_path")
+    static_tmpl = {}
+    if static_template_path:
         npz = np.load(static_template_path)
         for key in npz.files:
-            static_Q[int(key)] = np.asarray(npz[key], dtype=np.float64)
+            if key.isdigit():
+                static_tmpl[int(key)] = np.asarray(npz[key], dtype=np.float64)
+    elif prior_mode == "static":
+        raise ValueError("prior_mode='static' requires static_template_path")
 
     loaded = {}
     skipped = []
@@ -414,7 +485,9 @@ def regularize_exposure_psfs(
             )
             L_loc = np.tensordot(M, B, axes=(1, 0))
             L_glob = local_to_global(L_loc, ccd)
-        G_loc, n_cat = _load_gram_from_psfex_cat(cat_path)
+        G_loc, n_cat, n_eff = _load_gram_from_psfex_cat(
+            cat_path, gram_weight_mode=gram_weight_mode, psf_accuracy=psf_accuracy
+        )
         if G_loc is None:
             skipped.append((ccd, f"cat_stars={n_cat}"))
             continue
@@ -424,6 +497,7 @@ def regularize_exposure_psfs(
             "L_glob": L_glob,
             "G_glob": gram_local_to_global(G_loc, ccd),
             "n_acc": n_acc,
+            "n_eff": n_eff,
             "chi2": chi2,
         }
 
@@ -451,10 +525,27 @@ def regularize_exposure_psfs(
             {c: v["n_acc"] for c, v in loaded.items()},
             ccd_chi2={c: v["chi2"] for c, v in loaded.items()},
             fp_degree=fp_degree,
+            fp_const_degree=fp_const_degree,
+            ridge=fp_ridge,
         )
+        if static_tmpl:
+            for c, pr in priors.items():
+                if c not in static_tmpl:
+                    continue
+                delta = static_tmpl[c]
+                if delta.shape == pr.shape:
+                    priors[c] = pr + delta
+                elif delta.shape == pr[3:6].shape:
+                    pr = pr.copy()
+                    pr[3:6] = pr[3:6] + delta
+                    priors[c] = pr
+                else:
+                    raise ValueError(
+                        f"Static template for CCD {c} has shape {delta.shape}, expected {pr.shape} or {pr[3:6].shape}"
+                    )
     elif prior_mode == "static":
         priors = {
-            c: static_Q.get(c, np.zeros_like(v["L_glob"][3:6]))
+            c: static_tmpl.get(c, np.zeros_like(v["L_glob"][3:6]))
             for c, v in loaded.items()
         }
     else:
@@ -469,6 +560,7 @@ def regularize_exposure_psfs(
             priors[ccd],
             lambda_quad=lambda_quad,
             lambda_lin=lambda_lin,
+            lambda_const=lambda_const,
         )
         raw_norm2 = float(np.sum(L_raw[3:6] ** 2))
         reg_norm2 = float(np.sum(L_reg_glob[3:6] ** 2))
@@ -489,8 +581,12 @@ def regularize_exposure_psfs(
                 "Gram-Ridge quadratic penalty (-1=inf)",
             )
             hdr["PSFREG_1"] = (float(lambda_lin), "Gram-Ridge linear penalty")
+            if lambda_const > 0.0:
+                hdr["PSFREG_0"] = (float(lambda_const), "Gram-Ridge constant penalty")
             hdr["PSFREG_P"] = (prior_mode, "PSFEx regularization prior mode")
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
+            if gram_weight_mode != "unweighted":
+                hdr["PSFREG_W"] = (gram_weight_mode, "Gram matrix star weight mode")
             hdul.writeto(tmp_path, overwrite=True)
         os.replace(tmp_path, psf_path)
 
@@ -498,11 +594,16 @@ def regularize_exposure_psfs(
         "status": "ok",
         "lambda_quad": -1.0 if math.isinf(lambda_quad) else float(lambda_quad),
         "lambda_lin": float(lambda_lin),
+        "lambda_const": float(lambda_const),
         "prior_mode": prior_mode,
         "fp_degree": int(fp_degree),
+        "fp_const_degree": int(fp_const_degree),
+        "fp_ridge": float(fp_ridge),
+        "gram_weight_mode": gram_weight_mode,
         "n_regularized": len(loaded),
         "n_skipped": len(skipped),
         "median_n_acc": float(np.median([v["n_acc"] for v in loaded.values()])),
+        "median_n_eff": float(np.median([v["n_eff"] for v in loaded.values()])),
         "median_q_power_ratio": float(np.median(q_ratios)) if q_ratios else None,
         "seconds": round(time.time() - t0, 4),
     }
