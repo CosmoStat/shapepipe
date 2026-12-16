@@ -20,6 +20,11 @@ Setting ``lambda_lin`` and ``lambda_quad`` in effective training-star units
 adapts automatically to both star count and spatial sampling gaps (e.g.
 bright-star mask holes near CCD corners) while re-centering the piston on
 the accepted stars.
+
+``prior_mode="joint"`` takes no penalties. It estimates the coefficients of all
+of an exposure's CCDs together (``fit_exposure_jointly``): a focal-plane
+polynomial plus a departure of each CCD from it, each CCD's raw fit weighted by
+the noise its stars' S/N implies. The variances are ``JOINT_SCALES``.
 """
 
 import json
@@ -123,14 +128,6 @@ def local_to_global(basis, ccd):
     glob[1] *= -1.0
     glob[2] *= -1.0
     return glob
-
-
-def gram_local_to_global(gram, ccd):
-    """Transform 6x6 Gram matrix from local CCD frame to focal-plane frame."""
-    if not is_top_ccd(ccd):
-        return gram.copy()
-    signs = np.array([1.0, -1.0, -1.0, 1.0, 1.0, 1.0])
-    return (signs[:, None] * gram) * signs[None, :]
 
 
 def fit_focal_plane_quad_prior(ccd_L_glob, ccd_G_glob, fp_degree=1, ridge=1e-6):
@@ -255,6 +252,87 @@ def fit_global_focal_plane_prior(
     return priors
 
 
+# Maximum-likelihood scales of star moments over MegaCam exposures, for the part
+# of a stamp with the angular symmetry of an ellipticity (in ellipticity) and for
+# the rest (in relative size): rms departure of a CCD's constant, linear and
+# quadratic modes from a smooth focal plane, and a star's error (floor, a) with
+# variance floor^2 + (a / SNR)^2.
+JOINT_SCALES = {
+    "shape": {"ccd": (0.0027, 0.0015, 0.00088), "star": (0.0030, 0.98)},
+    "size": {"ccd": (0.023, 0.0080, 0.0047), "star": (0.015, 2.35)},
+}
+JOINT_FP_DEGREE = 8
+JOINT_FP_RMS = 0.1  # prior rms of each focal-plane polynomial coefficient
+
+
+def joint_prior_covariance(ccds, ccd_rms):
+    """Prior covariance ``(6n, 6n)`` of the Legendre modes of ``ccds``: a
+    focal-plane polynomial, projected on each CCD's modes, plus independent
+    departures of each CCD with rms ``ccd_rms`` (constant, linear, quadratic).
+    """
+    nodes, weights = np.polynomial.legendre.leggauss(4)
+    u, v = (a.ravel() for a in np.meshgrid(nodes, nodes))
+    project = ortho_design(u, v) * (np.outer(weights, weights).ravel() / 4)[:, None]
+    modes = []
+    for ccd in ccds:
+        cx, cy = ccd_center_fp(ccd)
+        x, y = (cx + LX * u - XC) / 1e4, (cy + LY * v + 200.0) / 1e4
+        poly = np.column_stack(
+            [
+                x**i * y ** (d - i)
+                for d in range(JOINT_FP_DEGREE + 1)
+                for i in range(d + 1)
+            ]
+        )
+        modes.append(project.T @ poly)
+    modes = np.concatenate(modes) * JOINT_FP_RMS
+    const, lin, quad = ccd_rms
+    rms = np.tile([const, lin, lin, quad, quad, quad], len(ccds))
+    return modes @ modes.T + np.diag(rms**2)
+
+
+def ellipticity_part(stamps):
+    """Part of ``(..., n, n)`` stamps that changes sign under a 90 degree turn."""
+    quarter = [np.rot90(stamps, k, axes=(-2, -1)) for k in range(4)]
+    return (quarter[0] - quarter[1] + quarter[2] - quarter[3]) / 4
+
+
+def fit_exposure_jointly(ccd_L_glob, ccd_stars):
+    """Best linear estimate of every CCD's Legendre coefficients from the raw
+    fits of all of them.
+
+    ``ccd_stars`` maps each CCD to the design ``(n_star, 6)`` and S/N of its
+    accepted stars, in the focal-plane frame. A raw fit is the truth plus noise
+    of covariance ``(sum_s w_s psi_s psi_s^T)^-1``, ``w_s`` the inverse variance
+    of a star; the truth has covariance ``joint_prior_covariance`` about the
+    exposure's mean stamp.
+    """
+    ccds = sorted(ccd_L_glob)
+    raw = np.array([ccd_L_glob[c] for c in ccds])
+    mean = np.zeros_like(raw)
+    mean[:, 0] = np.average(
+        raw[:, 0], axis=0, weights=[len(ccd_stars[c][1]) for c in ccds]
+    )
+    delta = raw - mean
+    shape = ellipticity_part(delta)
+    out = mean
+    for part, scales in (
+        (shape, JOINT_SCALES["shape"]),
+        (delta - shape, JOINT_SCALES["size"]),
+    ):
+        prior = joint_prior_covariance(ccds, scales["ccd"])
+        total = prior.copy()
+        floor, a = scales["star"]
+        for i, c in enumerate(ccds):
+            psi, snr = ccd_stars[c]
+            weight = 1.0 / (floor**2 + (a / snr) ** 2)
+            block = slice(6 * i, 6 * i + 6)
+            total[block, block] += np.linalg.inv((psi * weight[:, None]).T @ psi)
+        flat = part.reshape(6 * len(ccds), -1)
+        out = out + (prior @ np.linalg.solve(total, flat)).reshape(raw.shape)
+    return dict(zip(ccds, out))
+
+
 def gram_ridge_regularize(L_glob, G_glob, prior, lambda_quad, lambda_lin=0.0):
     """Apply exact Gram-matrix Ridge regularization to linear and quadratic subspaces.
 
@@ -317,18 +395,15 @@ def _ccd_id_from_path(path):
     return _exp_ccd_from_path(path)[1]
 
 
-def _load_gram_from_psfex_cat(cat_path):
-    """Read accepted star positions (FLAGS_PSF == 0) from psfex_cat -> 6x6 local Gram."""
+def _load_stars_from_psfex_cat(cat_path, ccd):
+    """Design ``(n, 6)`` in the focal-plane frame and S/N of the accepted stars."""
     with fits.open(cat_path) as hdul:
         data = hdul["LDAC_OBJECTS"].data
-        ok = data["FLAGS_PSF"] == 0
-        if int(np.sum(ok)) < 6:
-            return None, int(np.sum(ok))
-        vc = np.asarray(data["VECTOR_CONTEXT"][ok], dtype=np.float64)
-        tu = (vc[:, 0] - XC) / LX
-        tv = (vc[:, 1] - YC) / LY
-        psi = ortho_design(tu, tv)
-        return psi.T @ psi, int(np.sum(ok))
+        data = data[data["FLAGS_PSF"] == 0]
+        vc = np.asarray(data["VECTOR_CONTEXT"], dtype=np.float64)
+        sign = -1.0 if is_top_ccd(ccd) else 1.0
+        psi = ortho_design(sign * (vc[:, 0] - XC) / LX, sign * (vc[:, 1] - YC) / LY)
+        return psi, np.asarray(data["SNR_PSF"], dtype=np.float64)
 
 
 def regularize_exposure_psfs(
@@ -350,7 +425,7 @@ def regularize_exposure_psfs(
     a file that already carries ``PSFREG_L``.
     """
     t0 = time.time()
-    if lambda_quad <= 0.0 and lambda_lin <= 0.0:
+    if prior_mode != "joint" and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
             "status": "noop",
             "lambda_quad": float(lambda_quad),
@@ -362,7 +437,7 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
-    if prior_mode not in ("zero", "focal_plane", "fp_global", "static"):
+    if prior_mode not in ("zero", "focal_plane", "fp_global", "static", "joint"):
         raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
 
     exp_ids = {
@@ -374,6 +449,9 @@ def regularize_exposure_psfs(
         raise ValueError(
             f"regularize_exposure_psfs expects one exposure, got {sorted(exp_ids)}"
         )
+
+    if prior_mode == "joint":
+        lambda_quad, lambda_lin, fp_degree = 0.0, 0.0, JOINT_FP_DEGREE
 
     psf_by_ccd = {_ccd_id_from_path(p): p for p in psf_paths}
     cat_by_ccd = {_ccd_id_from_path(p): p for p in cat_paths}
@@ -414,15 +492,16 @@ def regularize_exposure_psfs(
             )
             L_loc = np.tensordot(M, B, axes=(1, 0))
             L_glob = local_to_global(L_loc, ccd)
-        G_loc, n_cat = _load_gram_from_psfex_cat(cat_path)
-        if G_loc is None:
-            skipped.append((ccd, f"cat_stars={n_cat}"))
+        psi, snr = _load_stars_from_psfex_cat(cat_path, ccd)
+        if len(snr) < 6:
+            skipped.append((ccd, f"cat_stars={len(snr)}"))
             continue
         loaded[ccd] = {
             "psf_path": psf_path,
             "M_inv": np.linalg.inv(M),
             "L_glob": L_glob,
-            "G_glob": gram_local_to_global(G_loc, ccd),
+            "G_glob": psi.T @ psi,
+            "stars": (psi, snr),
             "n_acc": n_acc,
             "chi2": chi2,
         }
@@ -439,7 +518,12 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
-    if prior_mode == "focal_plane":
+    if prior_mode == "joint":
+        priors = fit_exposure_jointly(
+            {c: v["L_glob"] for c, v in loaded.items()},
+            {c: v["stars"] for c, v in loaded.items()},
+        )
+    elif prior_mode == "focal_plane":
         priors = fit_focal_plane_quad_prior(
             {c: v["L_glob"] for c, v in loaded.items()},
             {c: v["G_glob"] for c, v in loaded.items()},
@@ -463,13 +547,16 @@ def regularize_exposure_psfs(
     q_ratios = []
     for ccd, item in loaded.items():
         L_raw = item["L_glob"]
-        L_reg_glob = gram_ridge_regularize(
-            L_raw,
-            item["G_glob"],
-            priors[ccd],
-            lambda_quad=lambda_quad,
-            lambda_lin=lambda_lin,
-        )
+        if prior_mode == "joint":
+            L_reg_glob = priors[ccd]
+        else:
+            L_reg_glob = gram_ridge_regularize(
+                L_raw,
+                item["G_glob"],
+                priors[ccd],
+                lambda_quad=lambda_quad,
+                lambda_lin=lambda_lin,
+            )
         raw_norm2 = float(np.sum(L_raw[3:6] ** 2))
         reg_norm2 = float(np.sum(L_reg_glob[3:6] ** 2))
         if raw_norm2 > 0:
