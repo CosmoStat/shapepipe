@@ -23,6 +23,10 @@ Each feeder names its metacal settings when it connects, and the server keeps
 one engine per setting. It writes STATS (JSON: objects, padding, batches,
 device-busy and wall seconds) every minute and on exit. It exits at once
 when JAX sees no GPU, so the job's feeders fail instead of fitting on the CPU.
+When the device fails mid-run (CUDA leaves the process unusable after a
+hardware error), the server restarts itself on the same socket: connected
+feeders see their connection close and fail, and their retries connect to the
+new server.
 """
 
 import argparse
@@ -31,8 +35,10 @@ import json
 import os
 import queue
 import signal
+import sys
 import threading
 import time
+import traceback
 from multiprocessing.connection import Client, Listener
 
 import numpy as np
@@ -170,9 +176,24 @@ class Server:
                 off += c
                 req.done += c
                 if req.done == req.n:
-                    with req.send_lock:
-                        req.conn.send((req.rid, req.out))
+                    try:
+                        with req.send_lock:
+                            req.conn.send((req.rid, req.out))
+                    except OSError:  # the feeder died; nobody reads this
+                        pass
                     req.arrays = req.out = None
+
+    def or_restart(self, loop):
+        """Run a device thread; replace the process with a new server if it fails."""
+        try:
+            loop()
+        except Exception:
+            traceback.print_exc()
+            print("gpu_server: device thread failed; restarting", flush=True)
+            sys.stderr.flush()
+            os.execv(sys.executable, [
+                sys.executable, "-m", "shapepipe.modules.ngmix_package.gpu_server",
+                *sys.argv[1:]])
 
     def write_stats(self):
         s = dict(self.stats, wall_s=time.time() - self.stats["start"])
@@ -186,8 +207,9 @@ class Server:
         if os.path.exists(self.path):
             os.unlink(self.path)
         listener = Listener(self.path, family="AF_UNIX")
-        for target, args in ((self.accept, (listener,)), (self.device_loop, ()),
-                             (self.result_loop, ())):
+        for target, args in ((self.accept, (listener,)),
+                             (self.or_restart, (self.device_loop,)),
+                             (self.or_restart, (self.result_loop,))):
             threading.Thread(target=target, args=args, daemon=True).start()
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
