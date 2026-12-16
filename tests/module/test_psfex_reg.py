@@ -472,3 +472,35 @@ def test_lambda_const_zero_exact_invariance_and_additive_static_template(tmp_pat
         assert h3[1].header["PSFREG_W"] == "snr2"
         # Native PSF_SAMP=0.7 flux (~2.17) preserved, never crushed to 1.0!
         assert 2.0 < float(h3[1].data["PSF_MASK"][0][0].sum()) < 2.35
+
+
+def test_sparse_ccds_and_zero_prior_preserve_const_flux(tmp_path):
+    """Fewer than min_fit_ccds (5 < 6) or prior_mode='zero' with lambda_const > 0
+    must preserve constant-mode flux instead of shrinking toward zero."""
+    ny, nx = 9, 9
+    stamp = np.exp(-0.5 * ((np.arange(ny)[:, None] - 4) ** 2 + (np.arange(nx)[None, :] - 4) ** 2) / 2.0)
+    stamp /= stamp.sum()
+    ccd_L = {c: np.stack([stamp] + [np.zeros((ny, nx))] * 5, axis=0) for c in range(5)}
+    ccd_n = {c: 25 for c in range(5)}
+    priors = fit_global_focal_plane_prior(ccd_L, ccd_n, fp_degree=6, fp_const_degree=6)
+    G = np.diag([25.0, 25.0, 25.0, 25.0, 25.0, 25.0])
+    for c in range(5):
+        np.testing.assert_allclose(priors[c][0], stamp, atol=1e-12)
+        L_reg = gram_ridge_regularize(ccd_L[c], G, priors[c], lambda_quad=60.0, lambda_lin=15.0, lambda_const=3.0)
+        assert math.isclose(float(L_reg[0].sum()), 1.0, rel_tol=1e-12)
+
+    # Also verify prior_mode='zero' in regularize_exposure_psfs with lambda_const=3
+    rng = np.random.default_rng(99)
+    ps, cs = [], []
+    for c in range(5):
+        p = tmp_path / f"star_split_ratio_90-1234567-{c}.psf"
+        cat = tmp_path / f"psfex_cat-1234567-{c}.cat"
+        B = np.zeros((6, ny, nx), dtype=np.float32)
+        B[0] = stamp
+        _write_synthetic_psf(p, B, accepted=25)
+        _write_synthetic_psfex_cat(cat, rng.uniform(50, 2000, 25), rng.uniform(50, 4550, 25), snr=np.full(25, 80.0))
+        ps.append(str(p)); cs.append(str(cat))
+    s = regularize_exposure_psfs(ps, cs, lambda_quad=60.0, lambda_lin=15.0, lambda_const=3.0, prior_mode="zero")
+    assert s["status"] == "ok"
+    with fits.open(ps[0]) as h:
+        assert math.isclose(float(h[1].data["PSF_MASK"][0][0].sum()), 1.0, rel_tol=1e-5)

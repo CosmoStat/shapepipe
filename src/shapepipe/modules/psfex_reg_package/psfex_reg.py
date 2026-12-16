@@ -201,7 +201,16 @@ def fit_global_focal_plane_prior(
     ccds = sorted(ccd_L_glob.keys())
     ny, nx = next(iter(ccd_L_glob.values())).shape[1:]
     if len(ccds) < min_fit_ccds:
-        return {c: np.zeros((6, ny, nx), dtype=np.float64) for c in ccds}
+        return {
+            c: np.concatenate(
+                [
+                    np.asarray(ccd_L_glob[c][:1], dtype=np.float64),
+                    np.zeros((5, ny, nx), dtype=np.float64),
+                ],
+                axis=0,
+            )
+            for c in ccds
+        }
 
     if ccd_chi2 is not None:
         fit_ccds = [c for c in ccds if ccd_chi2[c] <= fit_max_chi2]
@@ -549,7 +558,16 @@ def regularize_exposure_psfs(
             for c, v in loaded.items()
         }
     else:
-        priors = {c: np.zeros_like(v["L_glob"]) for c, v in loaded.items()}
+        priors = {
+            c: np.concatenate(
+                [
+                    np.asarray(v["L_glob"][:1], dtype=np.float64),
+                    np.zeros_like(v["L_glob"][1:], dtype=np.float64),
+                ],
+                axis=0,
+            )
+            for c, v in loaded.items()
+        }
 
     q_ratios = []
     for ccd, item in loaded.items():

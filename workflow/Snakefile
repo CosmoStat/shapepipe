@@ -168,6 +168,11 @@ if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
         f"{list(PSF_STAR_SELECTIONS)}.")
 STAR_TEST_RATIO = 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90" else 20
 STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
+if STAR_TEST_RATIO != 20 and PSF_MODEL == "mccd":
+    raise WorkflowError(
+        f"psf_star_selection={PSF_STAR_SELECTION!r} (90/10 split) is not supported "
+        f"for psf_model='mccd' (config_exp_mccd.ini assumes the 80/20 split)."
+    )
 
 
 def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where):
@@ -275,18 +280,23 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
+def _cfg_str(key, default):
+    val = config.get(key, default)
+    return str(default) if val is None or val == "" else str(val)
+
+
 # PSFEx constant/linear/quadratic regularization (all 0 = disabled, preserves unregularized PSFEx).
-PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
-PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
-PSFEX_REG_LAMBDA_CONST = str(config.get("psfex_reg_lambda_const", "0") or "0")
-PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
-PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
-PSFEX_REG_FP_CONST_DEGREE = str(config.get("psfex_reg_fp_const_degree", "6") or "6")
-PSFEX_REG_FP_RIDGE = str(config.get("psfex_reg_fp_ridge", "0.001") or "0.001")
-PSFEX_REG_GRAM_WEIGHT = str(config.get("psfex_reg_gram_weight", "unweighted") or "unweighted")
-PSFEX_REG_PSF_ACCURACY = str(config.get("psfex_reg_psf_accuracy", "0.01") or "0.01")
-PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
-PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
+PSFEX_REG_LAMBDA = _cfg_str("psfex_reg_lambda", "0")
+PSFEX_REG_LAMBDA_LIN = _cfg_str("psfex_reg_lambda_lin", "0")
+PSFEX_REG_LAMBDA_CONST = _cfg_str("psfex_reg_lambda_const", "0")
+PSFEX_REG_PRIOR = _cfg_str("psfex_reg_prior", "zero")
+PSFEX_REG_FP_DEGREE = _cfg_str("psfex_reg_fp_degree", "1")
+PSFEX_REG_FP_CONST_DEGREE = _cfg_str("psfex_reg_fp_const_degree", "6")
+PSFEX_REG_FP_RIDGE = _cfg_str("psfex_reg_fp_ridge", "0.001")
+PSFEX_REG_GRAM_WEIGHT = _cfg_str("psfex_reg_gram_weight", "unweighted")
+PSFEX_REG_PSF_ACCURACY = _cfg_str("psfex_reg_psf_accuracy", "0.01")
+PSFEX_REG_STATIC_TEMPLATE = _cfg_str("psfex_reg_static_template", "")
+PSF_RESERVE_REF_N = _cfg_str("psf_reserve_ref_n", "0")
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
