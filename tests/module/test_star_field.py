@@ -73,13 +73,14 @@ def test_failed_nodes_come_from_the_fit():
     assert sf.fill_failed(broken, design) is None
 
 
-def _star_catalogue(path, pos, g_true, snr, masked, rng):
+def _star_catalogue(path, pos, g_true, snr, masked, rng, fwhm=None):
     """SExtractor-like catalogue of PSF stars, some with a masked corner."""
     vignets = np.empty((len(pos), 51, 51), dtype=np.float32)
     for i, (p, g) in enumerate(zip(pos, g_true)):
         centre = np.floor(p - 1 + 0.49999)
         offset = (p - 1 - centre)[None]
-        image = native_psf_stamps(_model_stamp(*g)[None], SAMPLING, offset)[0]
+        stamp = _model_stamp(*g, **({} if fwhm is None else {"fwhm": fwhm[i]}))
+        image = native_psf_stamps(stamp[None], SAMPLING, offset)[0]
         noise = np.sqrt(np.sum(image**2)) / snr
         vignets[i] = image + noise * rng.normal(size=image.shape)
     vignets[masked, :6, :6] = -1e30
@@ -145,3 +146,28 @@ def test_star_field_recovers_a_wave_the_model_lacks(tmp_path, ccd):
     np.testing.assert_allclose(
         on_ccd_grid(grids[0][0], at)[:, :2], g, atol=3e-3
     )
+
+
+def test_star_field_follows_size_and_keeps_the_mean(tmp_path):
+    """Stars 2% larger than the model on average, with a wave on top: the
+    correction follows the wave and leaves the mean size to the model."""
+    rng = np.random.default_rng(5)
+    modes = np.zeros((6, 73, 73))
+    modes[0] = _model_stamp()
+    pos = rng.uniform([50, 50], [2000, 4550], (110, 2))
+
+    def wave(pos):
+        return 0.03 * np.sin(4 * reg.ccd_coordinates(pos)[1])
+
+    paths = {}
+    for name, s in (("train", slice(0, 80)), ("reserve", slice(80, 110))):
+        paths[name] = str(tmp_path / f"{name}.fits")
+        size = 4.0 * np.exp((wave(pos[s]) + 0.02) / 2)
+        _star_catalogue(
+            paths[name], pos[s], np.zeros((len(pos[s]), 2)), 1500, [], rng, fwhm=size
+        )
+    ccds = {22: {"modes": modes, "sampling": SAMPLING, "accepted": pos[:80], **paths}}
+    for grid, n in zip(sf.star_fields(ccds)[22], (110, 80)):
+        got = on_ccd_grid(grid, pos[:n])[:, 2]
+        assert abs(got.mean()) < 2e-3
+        assert np.std(got - wave(pos[:n])) < 0.3 * np.std(wave(pos[:n]))
