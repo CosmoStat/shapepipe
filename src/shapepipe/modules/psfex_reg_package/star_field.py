@@ -8,7 +8,10 @@ mean PSF, are interpolated over the whole focal plane at once. Their covariance 
 of a degree-8 polynomial, a departure of each CCD from it, and an atmosphere
 term that crosses CCD boundaries; each star has the noise its S/N implies. A star's
 value is its residual against the CCD's PSFEx model, rendered at the star's
-sub-pixel phase, plus the model's own difference from the mean PSF. The
+sub-pixel phase, plus the model's own difference from the mean PSF. The mean
+size residual of an exposure's stars is taken off, so its mean PSF size stays
+PSFEx's: the size of a noisy star is biased high, and that of a bright one is
+not the PSF's of a faint galaxy. The
 difference between this interpolation and the moments of the CCD's PSFEx model
 is the correction ``(dg1, dg2, dT/T)``, in the pixel frame.
 
@@ -140,12 +143,17 @@ def covariance(a, b, scales):
     )
 
 
+def star_variance(snr, scales):
+    """Variance of a star's moments about the PSF's."""
+    floor, a = scales["star"]
+    return floor**2 + (a / snr) ** 2
+
+
 def interpolate(stars, values, snr, targets, scales):
     """Best linear estimate at each set of ``targets`` of the field whose noisy
     ``values`` ``(n, k)`` are measured at ``stars``."""
-    floor, a = scales["star"]
     cov = covariance(stars, stars, scales)
-    cov[np.diag_indices(len(snr))] += floor**2 + (a / snr) ** 2
+    cov[np.diag_indices(len(snr))] += star_variance(snr, scales)
     weights = cho_solve(cho_factor(cov, lower=True, overwrite_a=True), values)
     return [covariance(t, stars, scales) @ weights for t in targets]
 
@@ -236,16 +244,22 @@ def star_fields(ccds):
                 keep &= cKDTree(c["accepted"]).query(pos)[0] < 0.5
             geometry = {q: g[keep] for q, g in points(k, *reg.ccd_coordinates(pos)).items()}
             n = keep.sum()
-            stars.append((geometry, value[keep], snr[keep], np.full(n, is_reserve)))
+            stars.append(
+                (geometry, value[keep], snr[keep], np.full(n, is_reserve), residual[keep, 2])
+            )
 
     geometry = {q: np.concatenate([s[0][q] for s in stars]) for q in stars[0][0]}
-    value, snr, is_reserve = (np.concatenate([s[i] for s in stars]) for i in (1, 2, 3))
+    value, snr, is_reserve, size_residual = (
+        np.concatenate([s[i] for s in stars]) for i in (1, 2, 3, 4)
+    )
+    weight = 1 / star_variance(snr, SCALES["size"])
     grids = {k: np.empty((2, 3, GRID_NY, GRID_NX)) for k in nodes}
     for which, use in enumerate((np.ones(len(snr), dtype=bool), ~is_reserve)):
+        mean_size = np.average(size_residual[use], weights=weight[use])
         for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
             fields = interpolate(
                 {q: g[use] for q, g in geometry.items()},
-                value[use, columns],
+                value[use, columns] - (mean_size if columns.start == 2 else 0),
                 snr[use],
                 nodes.values(),
                 scales,
