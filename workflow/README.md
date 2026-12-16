@@ -658,7 +658,7 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   `workflow/CONTRACTS` for cleanup ordering.
 - **Configure optional retention with `persist_exp:`.** Product names and their
   meanings live in `workflow/scripts/persist_exp.py`; `persist_exp.py --list-products`
-  prints them. The default is `psf_model`, and `psf_validation` is mandatory
+  prints them. The default is `psf_model` and `psfex_cat`, and `psf_validation` is mandatory
   regardless of the list. Retention is additive: shrinking the list does not
   remove saved products. Remove products explicitly from `products_dir`.
 - **The campaign ends in two merged catalogues, and the workflow makes both.**
@@ -671,7 +671,11 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   merge them would defeat the tar's whole purpose), keeps their native dtypes,
   and stores `CCD_NB` as an int. Every row also carries the ASCII exposure ID
   `EXP_ID` and zero-based `SOURCE_ORDINAL` within the CCD, including when
-  the merge reads older validation files without those columns. sp_validation opens the flat FITS
+  the merge reads older validation files without those columns.
+  The same file holds the stars each PSFEx fit accepted, one dataset per
+  exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
+  `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
+  without them has no dataset there. sp_validation opens the flat FITS
   name, `full_starcat-0000000.fits`; its readers move to this file under
   [sp_validation#340](https://github.com/CosmoStat/sp_validation/issues/340),
   the same migration that retires the `patches/` key on the tile side. The rule

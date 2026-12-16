@@ -157,12 +157,13 @@ things worth keeping:
   second reason it cannot live on scratch.
 - **Merged catalogues** — `<products_dir>/final_cat_<run>.hdf5` (every tile's
   final catalogue, one dataset per tile) and `full_starcat_<run>.hdf5` (every
-  exposure's PSF validation catalogue, the rho/tau statistics input), named by
+  exposure's PSF validation catalogue, the rho/tau statistics input, and the
+  stars each PSFEx fit accepted, under `psfex_stars/`), named by
   the run config's `run:` and reconciled rather than rebuilt when tiles are
   appended.
 - **PSF products** — `exp_persist` packs each exposure's psfex_interp
   `validation_psf-*.fits` (always) and the products named by `persist_exp:` in
-  `config.yaml` (by default `psf_model`) into one uncompressed tar per exposure,
+  `config.yaml` (by default `psf_model` and `psfex_cat`) into one uncompressed tar per exposure,
   plus a manifest recording the members. It answers the scratch purge, not the
   workflow's own reclamation, so it runs whether or not `clean:` is on. Under
   `psf_model: fake` there is no PSF product and it does not run.
