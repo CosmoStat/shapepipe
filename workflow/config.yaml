@@ -399,11 +399,13 @@ psf_star_selection: star_selection
 # polynomial across the whole focal plane, fitted to all of the exposure's
 # CCDs (fp_global), with penalties in effective training stars. `joint`
 # estimates all modes of all CCDs together from the stars' S/N and fitted
-# variances, and uses neither the penalties nor the degree below. Set
+# variances, and uses neither the penalties nor the degree below;
+# `joint_stars` adds to `joint` a correction that follows the PSF between the
+# stars, reserve stars included (the validation catalogue leaves them out). Set
 # psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
 # (Run 1).
 # @sc [decision:star_selection_psf.psf_regularisation]
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
