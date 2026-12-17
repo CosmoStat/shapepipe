@@ -124,6 +124,7 @@ METACAL_PSF = "fitgauss"
 # NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
 # "numba" runs the compiled engine in numba_metacal (fitgauss only), one
 # object at a time; "jax" runs batches of objects on a GPU (jax_backend).
+# numba and jax compute the same numbers.
 NGMIX_BACKENDS = ("stock", "numba", "jax")
 # @sc [decision:shape_measurement.metacal_engine]
 NGMIX_BACKEND = "stock"
