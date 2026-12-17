@@ -173,8 +173,10 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 `numba` and `jax` are one estimator: they fit the same model with the same
 rules (Gaussian evaluated on every pixel, deterministic starts, the stopping
 rule `LM_PARS` in `batches.py`, one retry of a failed noshear fit, the same
-covariance), and on real tiles they agree object by object to ~1e-12, flags
-and iteration counts included. Tiles from the two can sit in one catalogue
+covariance). On real tiles they agree object by object to rounding (worst
+|Δe| 3e-9 over 81k selected galaxies; iteration counts equal; whether a fit
+succeeds differs for 3 objects in 224k, none selected). Tiles from the two
+can sit in one catalogue
 under one image-sim calibration. `stock` is a different estimator in the
 tails (random restarts, ngmix's looser tolerance), so a stock catalogue needs
 its own m. `auto` is resolved by `sp run --in-allocation` from
