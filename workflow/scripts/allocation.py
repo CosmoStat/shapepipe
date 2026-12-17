@@ -90,10 +90,11 @@ import stage_cadc  # noqa: E402
 # Packing inside one node. Rules are sized for one SLURM job each; on a
 # shared node these keep the exposure chain narrow (PSFEx scales poorly past
 # two threads) and size ngmix chunks by what they use: a stock chunk ~14 GB, a
-# jax chunk (a feeder of the GPU server) ~1.4 GB resident on Fir.
+# jax chunk (a feeder of the GPU server) ~1.4 GB and a numba chunk ~0.6 GB
+# resident on Fir.
 PACKING = ["--set-threads", "exp_split=4", "exp_psf=2", "tile_merge_headers=1",
            "--set-resources", "exp_psf:mem_mb=8000*attempt"]
-NGMIX_MEM_MB = {"jax": 4000}
+NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
