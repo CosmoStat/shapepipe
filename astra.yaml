@@ -382,7 +382,7 @@ universes:
       shape_measurement.blend_handling: uberseg
       shape_measurement.defect_weighting: fourfold_zero
       shape_measurement.epoch_masked_fraction_cut: ten_percent
-      shape_measurement.footprint_defect_veto: fixed_radii
+      shape_measurement.central_defect_veto: fixed_radii
       catalogue_assembly.star_galaxy_classification: deferred_downstream
       catalogue_assembly.tile_overlap_handling: no_dedup_in_pipeline
       catalogue_assembly.failure_sentinels: sentinel_values
@@ -393,5 +393,4 @@ universes:
     decisions:
       preparation.categorical_registration: native_grid_nearest
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
-      shape_measurement.footprint_defect_veto: d0
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
