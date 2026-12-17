@@ -1,0 +1,1104 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="./" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>ShapePipe Tutorial &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="_static/documentation_options.js?v=051bfb12"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'pipeline_tutorial';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-rc.2';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="about.html" />
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="Running on a Cluster" href="clusters.html" />
+    <link rel="prev" title="The Snakemake workflow" href="workflow.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="17 Dec, 2026"/>
+  
+    
+    <script src="_static/searchtools.js"></script>
+    <script src="_static/language_data.js"></script>
+    <script src="searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1 current active"><a class="current reference internal" href="#">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 has-children"><a class="reference internal" href="shapepipe.html">shapepipe</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.modules.html">shapepipe.modules</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.star_field.html">shapepipe.modules.psfex_reg_package.star_field</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.utilities.html">shapepipe.utilities</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.hsc.html">shapepipe.utilities.hsc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/edit/main/docs/source/pipeline_tutorial.md" target="_blank"
+   class="btn btn-sm btn-source-edit-button dropdown-item"
+   title="Suggest edit"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-pencil-alt"></i>
+  </span>
+<span class="btn__text-container">Suggest edit</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2Fpipeline_tutorial.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>ShapePipe Tutorial</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#introduction">Introduction</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#file-types-and-names">File types and names</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cfis-processing">CFIS processing</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#input-and-output-paths">Input and output paths</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#the-rule-chain">The rule chain</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#select-tiles">Select tiles</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-the-pipeline">Run the pipeline</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#retrieve-input-images">Retrieve input images</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#prepare-input-images">Prepare input images</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#masks">Masks</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#detect-objects-on-tiles-and-process-stars-on-single-exposures">Detect objects on tiles and process stars on single exposures</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#global-star-sample-statistics">Global star sample statistics</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#galaxy-selection">Galaxy selection</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shape-measurement">Shape measurement</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#paste-catalogues">Paste catalogues</a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="shapepipe-tutorial">
+<h1>ShapePipe Tutorial<a class="headerlink" href="#shapepipe-tutorial" title="Link to this heading">#</a></h1>
+<section id="quick-start">
+<h2>Quick start<a class="headerlink" href="#quick-start" title="Link to this heading">#</a></h2>
+<p>Production runs go through the <a class="reference internal" href="workflow.html"><span class="std std-doc">Snakemake workflow</span></a>. Put the tile
+IDs in the file named by <code class="docutils literal notranslate"><span class="pre">tile_list</span></code> in <code class="docutils literal notranslate"><span class="pre">workflow/config.yaml</span></code>, one
+<code class="docutils literal notranslate"><span class="pre">IDra.IDdec</span></code> per line, and run</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>workflow/bin/sp<span class="w"> </span>run
+</pre></div>
+</div>
+<p>A single tile is a legal tile list and is the smallest useful end-to-end run.
+The sections below describe what that produces, stage by stage.</p>
+</section>
+<section id="introduction">
+<h2>Introduction<a class="headerlink" href="#introduction" title="Link to this heading">#</a></h2>
+<p>The <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> pipeline processes single-exposure images and stacked images. Input images have to be calibrated beforehand for astrometry and photometry. This tutorial of an entire <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> run covers specifically images from CFIS, the Canada-France Imaging Survey. CFIS stacks are so-called tiles, which are the co-adds of on average three exposures in the r-band.</p>
+<section id="file-types-and-names">
+<h3>File types and names<a class="headerlink" href="#file-types-and-names" title="Link to this heading">#</a></h3>
+<p>The <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> pipeline handles different image and file types, some of which
+are created by the pipeline during the analysis. These file types are listed below.</p>
+<p>All files follow a (configurable) naming and numbering convention, to facilitate bookkeeping for
+tracking relevant image information. In general, the convention is <strong>&lt;image_type&gt;_<ID>.fits</strong>.
+<code class="docutils literal notranslate"><span class="pre">ID</span></code> can be a combination of numbers and special characters such as <code class="docutils literal notranslate"><span class="pre">-</span></code>.
+Naming and numbering of the input files can closely follow the original image names and (ID) numbers provided by the telescope and pre-processing software, with some required modifications as described below.</p>
+<ul class="simple">
+<li><p>Single-exposure mosaic image.<br />
+Multi-HDU FITS file containing a mosaic from multiple CCDs of a single exposure (an exposure is also called epoch).
+Each CCD is stored in a different HDU.
+These files are used on input by <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code>. The pixel data can contain the observed image, a weight map, or a flag map.
+These images are typically created by a telescope analysis software (e.g.~<code class="docutils literal notranslate"><span class="pre">pitcairn</span></code>). Examples from CFIS are
+<code class="docutils literal notranslate"><span class="pre">2228303p.fits.fz</span></code>, <code class="docutils literal notranslate"><span class="pre">2214439p.flag.fits.fz</span></code>. These names need to be modified to be correctly identified by <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code>:
+The <code class="docutils literal notranslate"><span class="pre">p</span></code> needs to be removed, the image type needs to precede the ID, and the file name can only contain a single dot (<code class="docutils literal notranslate"><span class="pre">.</span></code>) delimiting the file extension. We create the extension <code class="docutils literal notranslate"><span class="pre">fitsfz</span></code> for compressed FITS file.<br />
+Default convention: <strong>&lt;image_type&gt;-&lt;exposure_number&gt;.fitsfz</strong>.<br />
+Examples: <code class="docutils literal notranslate"><span class="pre">image-2228303.fitsfz</span></code>, <code class="docutils literal notranslate"><span class="pre">flag-2214439.fitsfz</span></code></p></li>
+<li><p>Single-exposure single-CCD image.<br />
+FITS file containing a single CCD from an individual exposure. The pixel data can contain the observed image, a weight
+map, or a flag map.<br />
+Default convention: <strong>&lt;image_type&gt;-&lt;exposure_number&gt;-&lt;CCD_number&gt;.fits</strong><br />
+Examples: <code class="docutils literal notranslate"><span class="pre">image-2079614-9.fits</span></code>, <code class="docutils literal notranslate"><span class="pre">weight-2079614-3.fits</span></code></p></li>
+<li><p>Stacked images<br />
+FITS file containing a stack by co-adding different single exposures, created by software such as <code class="docutils literal notranslate"><span class="pre">swarp</span></code>.
+A stacked image is also called <em>tile</em>. These files are used on input by <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code>.
+The pixel data can contain the observed image, a weight map, or a flag map. Tile images and weights are created in the
+case of CFIS by Stephen Gwyn using a combination of <code class="docutils literal notranslate"><span class="pre">swarp</span></code> and his own software. Examples of file names are
+<code class="docutils literal notranslate"><span class="pre">CFIS.316.246.r.fits</span></code>, <code class="docutils literal notranslate"><span class="pre">CFIS.205.267.r.weight.fits.fz</span></code>, the latter is a compressed FITS file, see below. Tiles have no flag file
+(see <a class="reference internal" href="#masks">Masks</a>). The tile ID needs to be modified such that the <code class="docutils literal notranslate"><span class="pre">.</span></code> between the two tile numbers (RA and DEC indicator) is not mistaken for a file extension delimiter. For the same reason, the extension <code class="docutils literal notranslate"><span class="pre">.fits.fz</span></code> is changed to <code class="docutils literal notranslate"><span class="pre">.fitzfz</span></code>. In addition, for
+clarity, we include the string <code class="docutils literal notranslate"><span class="pre">image</span></code> for a tile image type.<br />
+Default convention: <strong>&lt;image_type&gt;-&lt;tile_number&gt;.fits</strong><br />
+Examples: <code class="docutils literal notranslate"><span class="pre">CFIS_image-277-282.fits</span></code>, <code class="docutils literal notranslate"><span class="pre">CFIS_weight-274-282.fitsfz</span></code></p></li>
+<li><p>Database catalogue files<br />
+For very large files that combine information from multiple tiles or single exposures, <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> creates <code class="docutils literal notranslate"><span class="pre">sqlite</span></code>
+data base catalogues.<br />
+Examples: <code class="docutils literal notranslate"><span class="pre">log_exp_headers.sqlite</span></code>, exposure header information</p></li>
+<li><p>Numpy array binary files<br />
+Some large files are stored as numpy arrays. These contain FITS header information.
+Example: <code class="docutils literal notranslate"><span class="pre">headers-2366993.npy</span></code></p></li>
+<li><p>PSF files<br />
+<code class="docutils literal notranslate"><span class="pre">PSFEx</span></code> and <code class="docutils literal notranslate"><span class="pre">SExtractor</span></code> produce FITS files with file exentions other than <code class="docutils literal notranslate"><span class="pre">.fits</span></code>: <code class="docutils literal notranslate"><span class="pre">.psf</span></code> for files containing PSF
+model information for a single CCD, and <code class="docutils literal notranslate"><span class="pre">.cat</span></code> for a PSF catalogue.</p></li>
+<li><p><em>final</em> shape catalogue
+The end product of <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> is a <em>final</em> catalogue containing a large number of information for each galaxy, including its
+shape parameters, the ellipticity components :math:<code class="docutils literal notranslate"><span class="pre">e_1</span></code> and :math:<code class="docutils literal notranslate"><span class="pre">e_2</span></code>. This catalogue also contains shapes of artificially
+sheared images. This information is used in post-processing to compute calibrated shear estimates via metacalibration.</p></li>
+<li><p>Summary statistic files<br />
+The <code class="docutils literal notranslate"><span class="pre">SETools</span></code> module that creates samples of objects according to some user-defined selection criteria (see <a class="reference internal" href="#detect-objects-on-tiles-and-process-stars-on-single-exposures">Detect objects</a>) also outputs ASCII<br />
+files with user-defined summary statistics for each CCD, for example the number of selected stars, or mean and standard deviation of their FWHM.<br />
+Example: <code class="docutils literal notranslate"><span class="pre">star_stat-2366993-18.txt</span></code></p></li>
+<li><p>Tile ID list<br />
+ASCII file with a tile number on each line. Used for the <code class="docutils literal notranslate"><span class="pre">get_image_runner</span></code> module to download CFIS images (see <a class="reference internal" href="#retrieve-input-images">Retrieve input images</a>).</p></li>
+<li><p>Single-exposure name list<br />
+ASCII file with a single-exposure name on each line. Produced by the <code class="docutils literal notranslate"><span class="pre">find_exposure_runner</span></code> module to identify single exposures that were used to create
+a given tile. See <a class="reference internal" href="#retrieve-input-images">Retrieve input images</a>).</p></li>
+<li><p>Plots<br />
+The <code class="docutils literal notranslate"><span class="pre">SETools</span></code> module can also produce plots of the objects properties that were selected for a given CCD.
+The type of plot (histogram, scatter plot, …) and quantities to plot as well as plot decorations can be specified in the
+selection criteria config file (see <a class="reference internal" href="#detect-objects-on-tiles-and-process-stars-on-single-exposures">Detect objects</a>).
+Example: <code class="docutils literal notranslate"><span class="pre">hist_mag_stars-2104133-5.png</span></code></p></li>
+<li><p>Log files<br />
+The pipeline core and all called modules write ASCII log files to disk.<br />
+Examples: <code class="docutils literal notranslate"><span class="pre">process-2366993-6.log</span></code>, <code class="docutils literal notranslate"><span class="pre">log_sp_exp.log</span></code>.</p></li>
+</ul>
+</section>
+<section id="cfis-processing">
+<h3>CFIS processing<a class="headerlink" href="#cfis-processing" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> splits the processing of CFIS images into several parts:
+These are the retrieval and preparation of input images, processing of single exposures,
+processing of tile images, and creation of <em>final</em> shape catalogues.</p>
+<p>The following flowchart visualised the processing parts and steps.</p>
+<p><img alt="ShapePipe_FlowChart" src="_images/ShapePipe_v0.0.1.png" /></p>
+<p>Below, the individual processing steps are described in detail.</p>
+</section>
+<section id="input-and-output-paths">
+<h3>Input and output paths<a class="headerlink" href="#input-and-output-paths" title="Link to this heading">#</a></h3>
+<p>The workflow’s rules export every path a config interpolates before each
+<code class="docutils literal notranslate"><span class="pre">shapepipe_run</span></code> call, so nothing here needs setting by hand for a normal run.</p>
+<p>If a config file is run outside the workflow, the following variables need to be
+defined.</p>
+<ul>
+<li><p><code class="docutils literal notranslate"><span class="pre">$SP_RUN</span></code>: Run directory of <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code>. In general this is just <code class="docutils literal notranslate"><span class="pre">pwd</span></code>, and can be set via</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><span class="nb">export</span><span class="w"> </span><span class="nv">SP_RUN</span><span class="o">=</span><span class="sb">`</span><span class="nb">pwd</span><span class="sb">`</span>
+</pre></div>
+</div>
+<p>but on a cluster this directory might be different.</p>
+</li>
+<li><p><code class="docutils literal notranslate"><span class="pre">$SP_CONFIG</span></code>: Path to configuration files. In our example this is <code class="docutils literal notranslate"><span class="pre">$SP_BASE/example/cfis</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">$SP_UNIT_NUM</span></code>: the tile or exposure this run is restricted to, in ShapePipe’s
+image-number convention — a leading dash, and dots replaced by dashes (tile
+<code class="docutils literal notranslate"><span class="pre">210.282</span></code> becomes <code class="docutils literal notranslate"><span class="pre">-210-282</span></code>, exposure <code class="docutils literal notranslate"><span class="pre">2605805</span></code> becomes <code class="docutils literal notranslate"><span class="pre">-2605805</span></code>). The
+configs interpolate it into <code class="docutils literal notranslate"><span class="pre">NUMBER_LIST</span></code>.</p></li>
+</ul>
+<p>In addition, the output path <code class="docutils literal notranslate"><span class="pre">$SP_RUN/output</span></code> needs to be created by the user before running <code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code>.</p>
+</section>
+<section id="the-rule-chain">
+<h3>The rule chain<a class="headerlink" href="#the-rule-chain" title="Link to this heading">#</a></h3>
+<p>There is no monolithic job script. Every processing step below is a <strong>rule</strong>, and
+every rule instance is one <code class="docutils literal notranslate"><span class="pre">shapepipe_run</span></code> call on one unit — one tile, or one
+single exposure — inside that unit’s own directory:</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>level</p></th>
+<th class="head"><p>rule chain</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>tile, prepare phase</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">tile_get_images</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_uncompress</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_find_exposures</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>exposure</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">exp_get_images</span></code> → <code class="docutils literal notranslate"><span class="pre">exp_split</span></code> → <code class="docutils literal notranslate"><span class="pre">exp_psf</span></code> → <code class="docutils literal notranslate"><span class="pre">exp_persist</span></code> → <code class="docutils literal notranslate"><span class="pre">clean_exposure</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>tile, compute phase</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">tile_exp_forest</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_merge_headers</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_detect</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_vignets</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_ngmix</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_merge_cats</span></code> → <code class="docutils literal notranslate"><span class="pre">tile_make_cat</span></code> → <code class="docutils literal notranslate"><span class="pre">clean_tile</span></code></p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Each rule calls</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>shapepipe_run<span class="w"> </span>-c<span class="w"> </span><span class="nv">$SP_CONFIG</span>/&lt;config&gt;.ini
+</pre></div>
+</div>
+<p>on a config file committed under <code class="docutils literal notranslate"><span class="pre">workflow/config/cfis/</span></code>, containing the
+configuration for one or more modules. See <a class="reference internal" href="configuration.html"><span class="std std-doc">Configuration</span></a> for
+what goes in one. To run a single rule and its prerequisites and nothing else,
+name it as a snakemake target: <code class="docutils literal notranslate"><span class="pre">sp</span> <span class="pre">exp_psf</span> <span class="pre">...</span></code>.</p>
+<p>Each unit directory holds an <code class="docutils literal notranslate"><span class="pre">output/</span></code> subdirectory with all pipeline outputs
+(log files, diagnostics, statistics, output images, catalogues, single-exposure
+headers with WCS information), beside the <code class="docutils literal notranslate"><span class="pre">manifests/</span></code> and <code class="docutils literal notranslate"><span class="pre">logs/</span></code> that are the
+workflow’s own bookkeeping.</p>
+</section>
+<section id="select-tiles">
+<h3>Select tiles<a class="headerlink" href="#select-tiles" title="Link to this heading">#</a></h3>
+<p>The tiles to process are the lines of the tile list. The campaign grows by
+appending to that file: the tile-to-exposure index accumulates across
+invocations, so adding tiles later changes which jobs exist without invalidating
+completed work.</p>
+<p>If the tile IDs are not known a priori, they can be selected via sky coordinates, with the script <code class="docutils literal notranslate"><span class="pre">cfis_field_select</span></code>.
+For example, to find the tile number for a Planck cluster at R.A.=213.68 deg, dec=57.79 deg, run:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cfis_field_select<span class="w"> </span>-i<span class="w"> </span>/path/to/shapepipe/auxdir/CFIS/tiles_202007/tiles_all_order.txt<span class="w"> </span>--coord<span class="w"> </span><span class="m">213</span>.68deg_54.79deg<span class="w"> </span>-t<span class="w"> </span>tile<span class="w"> </span>--input_format<span class="w"> </span>ID_only<span class="w"> </span>--out_name_only<span class="w"> </span>--out_ID_only<span class="w"> </span>-s
+</pre></div>
+</div>
+<p>The input text file (provide via the flag <code class="docutils literal notranslate"><span class="pre">-i</span></code>) contains a list of CFIS tiles, this can also be directory containing the tile FITS files.</p>
+<p>The following sections describe the steps the rule chain performs.</p>
+</section>
+</section>
+<section id="run-the-pipeline">
+<h2>Run the pipeline<a class="headerlink" href="#run-the-pipeline" title="Link to this heading">#</a></h2>
+<section id="retrieve-input-images">
+<h3>Retrieve input images<a class="headerlink" href="#retrieve-input-images" title="Link to this heading">#</a></h3>
+<p><code class="docutils literal notranslate"><span class="pre">tile_get_images</span></code> retrieves the image and weight corresponding to a tile ID
+using the module <code class="docutils literal notranslate"><span class="pre">get_images</span></code>. <code class="docutils literal notranslate"><span class="pre">tile_find_exposures</span></code> then identifies the
+exposures that were used to create the tile image via the <code class="docutils literal notranslate"><span class="pre">find_exposures</span></code>
+runner, and <code class="docutils literal notranslate"><span class="pre">exp_get_images</span></code> retrieves each of those exposures’ image, weight
+and flag files.</p>
+<p>For the retrieval method the user can choose between</p>
+<ul class="simple">
+<li><p>download from VOspace (<code class="docutils literal notranslate"><span class="pre">RETRIEVE</span> <span class="pre">=</span> <span class="pre">vos</span></code> in the config);</p></li>
+<li><p>create symbolic link to existing file on disk (<code class="docutils literal notranslate"><span class="pre">RETRIEVE</span> <span class="pre">=</span> <span class="pre">symlink</span></code>).</p></li>
+</ul>
+<p>Note that internet access is required for this step if the download method is <code class="docutils literal notranslate"><span class="pre">vos</span></code>.</p>
+<p>These three rules are the workflow’s PREPARE phase. The exposure half of the run
+cannot be scheduled before them, because which exposures exist is something
+<code class="docutils literal notranslate"><span class="pre">find_exposures</span></code> has to say first — which is why one run is two snakemake
+invocations over one Snakefile (see <a class="reference internal" href="workflow.html"><span class="std std-doc">the workflow page</span></a>).</p>
+</section>
+</section>
+<section id="prepare-input-images">
+<h2>Prepare input images<a class="headerlink" href="#prepare-input-images" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tile_uncompress</span></code> uncompresses the compressed tile weight image via the
+<code class="docutils literal notranslate"><span class="pre">uncompress_fits</span></code> module.</p>
+<p><code class="docutils literal notranslate"><span class="pre">exp_split</span></code> splits each single-exposure image, weight and flag into
+single-exposure single-CCD files (one FITS file per CCD) with <code class="docutils literal notranslate"><span class="pre">split_exp</span></code>, and
+writes that exposure’s WCS information to <code class="docutils literal notranslate"><span class="pre">headers-&lt;exposure_number&gt;.npy</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tile_merge_headers</span></code> then merges the headers of the exposures overlapping one
+tile into a single <code class="docutils literal notranslate"><span class="pre">sqlite</span></code> file, so the tile-side modules can look up the WCS of
+any of them.</p>
+</section>
+<section id="masks">
+<h2>Masks<a class="headerlink" href="#masks" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">ShapePipe</span></code> does not generate masks. Sky-fixed masks — star halos, stars,
+manual masks for large galaxies, per-band coverage, MaxiMask defects — are
+supplied as <a class="reference external" href="https://healsparse.readthedocs.io">healsparse</a> maps and are
+consumed by <em>querying them at object positions</em>, never by rasterizing them onto
+pixels. Two modules do the querying, from the same shared lookup
+(<code class="docutils literal notranslate"><span class="pre">shapepipe.utilities.mask_query</span></code>): <code class="docutils literal notranslate"><span class="pre">mask_query</span></code> runs between <code class="docutils literal notranslate"><span class="pre">sextractor</span></code> and
+<code class="docutils literal notranslate"><span class="pre">setools</span></code> on the single-exposure single-CCD catalogues and writes one integer
+<code class="docutils literal notranslate"><span class="pre">MASK_EXT</span></code> column (0 = clean), recording the manual mask (bit 8) against every
+detection; <code class="docutils literal notranslate"><span class="pre">make_cat</span></code> writes one
+<code class="docutils literal notranslate"><span class="pre">MASK_&lt;band&gt;</span></code> column per band onto the final tile catalogue, carrying the map
+value verbatim so downstream selections choose their own cuts. Map paths and
+bit selections live in the config files (<code class="docutils literal notranslate"><span class="pre">MASK_PATHS</span></code> / <code class="docutils literal notranslate"><span class="pre">MASK_BITS</span></code> and
+<code class="docutils literal notranslate"><span class="pre">MASK_EXT_PATHS</span></code>), so regenerated mask products cost a config edit and no code.</p>
+<p>The distinction that drives all of this is what a mask <em>means</em>. An <strong>instrument
+flag</strong> marks a corrupted measurement — the pixels carry no usable signal — so
+these are the only masks that reject anything inside the pipeline. The
+<strong>healsparse masks</strong> are sky-fixed location flags: they say where an object
+sits, not that its pixels are broken, so what to do about one is an analysis
+decision and is made downstream.</p>
+<p><strong>One queried mask cuts inside the pipeline: the manual mask, on PSF stars.</strong>
+<code class="docutils literal notranslate"><span class="pre">star_selection.setools</span></code> rejects candidates with <code class="docutils literal notranslate"><span class="pre">IMAFLAGS_ISO</span> <span class="pre">!=</span> <span class="pre">0</span></code> or
+<code class="docutils literal notranslate"><span class="pre">MASK_EXT</span> <span class="pre">!=</span> <span class="pre">0</span></code>. Outlier rejection handles crowded star fields on its own, but
+where compact extended sources outnumber stars on a CCD (the HII regions and
+clusters of M33) they pass selection and inflate the PSF model, so the manual
+mask, which covers those objects, keeps them out of the PSF fit
+(<a class="reference external" href="https://github.com/CosmoStat/shapepipe/issues/993">#993</a>). The final
+catalogue’s <code class="docutils literal notranslate"><span class="pre">MASK_&lt;band&gt;</span></code> columns are written unfiltered. Without <code class="docutils literal notranslate"><span class="pre">MASK_PATHS</span></code>,
+<code class="docutils literal notranslate"><span class="pre">mask_query</span></code> is a strict no-op that writes no <code class="docutils literal notranslate"><span class="pre">MASK_EXT</span></code> column, so dropping
+the map means dropping the <code class="docutils literal notranslate"><span class="pre">MASK_EXT</span></code> lines in <code class="docutils literal notranslate"><span class="pre">star_selection.setools</span></code> too.</p>
+<p>No internet access is needed at any point, and there is no reference star
+catalogue to download.</p>
+<p>The one mask that still reaches pixels is the <strong>instrument flag image</strong>
+(<code class="docutils literal notranslate"><span class="pre">&lt;exp&gt;p.flag.fits.fz</span></code>) delivered with each exposure, which records bad columns
+and saturation. <code class="docutils literal notranslate"><span class="pre">split_exp</span></code> splits it per CCD beside the image and weight,
+<code class="docutils literal notranslate"><span class="pre">sextractor</span></code> reads it as <code class="docutils literal notranslate"><span class="pre">IMAFLAGS_ISO</span></code>, and <code class="docutils literal notranslate"><span class="pre">ngmix</span></code> zero-weights flagged
+pixels in its postage stamps. Tiles have no such image, so tile detection runs
+with <code class="docutils literal notranslate"><span class="pre">FLAG_IMAGE</span> <span class="pre">=</span> <span class="pre">False</span></code>.</p>
+</section>
+<section id="detect-objects-on-tiles-and-process-stars-on-single-exposures">
+<h2>Detect objects on tiles and process stars on single exposures<a class="headerlink" href="#detect-objects-on-tiles-and-process-stars-on-single-exposures" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tile_detect</span></code> detects objects on the tile with the <code class="docutils literal notranslate"><span class="pre">sextractor</span></code> runner.</p>
+<p><code class="docutils literal notranslate"><span class="pre">exp_psf</span></code> runs the single-exposure single-CCD chain:</p>
+<ul class="simple">
+<li><p>Objects are detected with <code class="docutils literal notranslate"><span class="pre">sextractor</span></code>.</p></li>
+<li><p>Star candidates are selected via <code class="docutils literal notranslate"><span class="pre">setools</span></code>.</p></li>
+<li><p>The PSF model is created with <code class="docutils literal notranslate"><span class="pre">psfex</span></code>.</p></li>
+<li><p>The PSF model is interpolated to star positions for validation, via a call to
+<code class="docutils literal notranslate"><span class="pre">psfex_interp</span></code>.</p></li>
+</ul>
+<p>The output directory is <code class="docutils literal notranslate"><span class="pre">run_sp_exp_SxSePsfPi</span></code>, holding the output of SExtractor
+on the exposures (<code class="docutils literal notranslate"><span class="pre">Sx</span></code>), <code class="docutils literal notranslate"><span class="pre">setools</span></code> (<code class="docutils literal notranslate"><span class="pre">Se</span></code>), the PSF model (<code class="docutils literal notranslate"><span class="pre">Psf</span></code>) and the
+validation interpolation (<code class="docutils literal notranslate"><span class="pre">Pi</span></code>).</p>
+<p><code class="docutils literal notranslate"><span class="pre">exp_persist</span></code> then copies the products named by <code class="docutils literal notranslate"><span class="pre">persist_exp:</span></code> in
+<code class="docutils literal notranslate"><span class="pre">workflow/config.yaml</span></code> — by default the <code class="docutils literal notranslate"><span class="pre">validation_psf-*.fits</span></code> that the rho and
+tau statistics are computed from — off scratch onto the persistent root, before
+the purge or <code class="docutils literal notranslate"><span class="pre">clean_exposure</span></code> can take them.</p>
+<p>The following plots show an example of a single CCD, in the center of the focal plane.</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Size-magnitude plot</p></th>
+<th class="head"><p>Star magnitude histogram</p></th>
+<th class="head"><p>Stars in CCD (mag)</p></th>
+<th class="head"><p>Stars in CCD (size)</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><a class="reference internal" href="_images/size_mag-2113737-10.png"><img alt="_images/size_mag-2113737-10.png" src="_images/size_mag-2113737-10.png" width="250" /></a></p></td>
+<td><p><a class="reference internal" href="_images/hist_mag_stars-2113737-10.png"><img alt="_images/hist_mag_stars-2113737-10.png" src="_images/hist_mag_stars-2113737-10.png" width="250" /></a></p></td>
+<td><p><a class="reference internal" href="_images/mag_star_field-2113737-10.png"><img alt="_images/mag_star_field-2113737-10.png" src="_images/mag_star_field-2113737-10.png" width="250" /></a></p></td>
+<td><p><a class="reference internal" href="_images/fwhm_field-2113737-10.png"><img alt="_images/fwhm_field-2113737-10.png" src="_images/fwhm_field-2113737-10.png" width="250" /></a></p></td>
+</tr>
+<tr class="row-odd"><td><p>The stellar locus is well-defined</p></td>
+<td><p>Magnitude distribution looks reasonable</p></td>
+<td><p>Stars are relatively homogeneously distributed over the CCD</p></td>
+<td><p>The uniform and small seeing of CFHT is evident</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>To contrast the last plot, here is the case of the CCD in the lower right corner, which shows a known (but yet unexplained) lack of stars
+in the lower parts:</p>
+<a class="reference internal image-reference" href="_images/fwhm_field-2113737-35.png"><img alt="_images/fwhm_field-2113737-35.png" src="_images/fwhm_field-2113737-35.png" width="250" />
+</a>
+<p>The statistics output file for the center CCD #10:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>cat<span class="w"> </span>star_stat-2113737-10.txt
+<span class="c1"># Statistics</span>
+Nb<span class="w"> </span>objects<span class="w"> </span>full<span class="w"> </span><span class="nv">cat</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">1267</span>
+Nb<span class="w"> </span><span class="nv">stars</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">160</span>
+stars/deg^2<span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">6345</span>.70450519073
+Mean<span class="w"> </span>star<span class="w"> </span>fwhm<span class="w"> </span>selected<span class="w"> </span><span class="o">(</span>arcsec<span class="o">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">0</span>.7441293125152588
+Standard<span class="w"> </span>deviation<span class="w"> </span>fwhm<span class="w"> </span>star<span class="w"> </span>selected<span class="w"> </span><span class="o">(</span>arcsec<span class="o">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">0</span>.014217643037438393
+Mode<span class="w"> </span>fwhm<span class="w"> </span>used<span class="w"> </span><span class="o">(</span>arcsec<span class="o">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">0</span>.7345179691314697
+Min<span class="w"> </span>fwhm<span class="w"> </span>cut<span class="w"> </span><span class="o">(</span>arcesec<span class="o">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">0</span>.7159179691314698
+Max<span class="w"> </span>fwhm<span class="w"> </span>cut<span class="w"> </span><span class="o">(</span>arcsec<span class="o">)</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="m">0</span>.7531179691314697
+</pre></div>
+</div>
+<section id="global-star-sample-statistics">
+<h3>Global star sample statistics<a class="headerlink" href="#global-star-sample-statistics" title="Link to this heading">#</a></h3>
+<p>The statistics on stars from all CCD can be combined to create histograms, with the non-pipeline script <code class="docutils literal notranslate"><span class="pre">stats_global.py</span></code>.
+Run</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>stats_global<span class="w"> </span>-o<span class="w"> </span>stats<span class="w"> </span>-v<span class="w"> </span>-c<span class="w"> </span><span class="nv">$SP_CONFIG</span>/config_stats.ini
+</pre></div>
+</div>
+<p>to create histograms (as <code class="docutils literal notranslate"><span class="pre">.txt</span></code> tables and <code class="docutils literal notranslate"><span class="pre">.png</span></code> plots) in the directory <code class="docutils literal notranslate"><span class="pre">stats</span></code>. Here are some example plots :</p>
+<div class="pst-scrollable-table-container"><table class="table">
+<thead>
+<tr class="row-odd"><th class="head"><p>Non-masked objects per CCD</p></th>
+<th class="head"><p>Stars per CCD</p></th>
+<th class="head"><p>FWHM mode</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p><a class="reference internal" href="_images/1_nb_nonmasked.png"><img alt="_images/1_nb_nonmasked.png" src="_images/1_nb_nonmasked.png" width="250" /></a></p></td>
+<td><p><a class="reference internal" href="_images/2_nb_stars.png"><img alt="_images/2_nb_stars.png" src="_images/2_nb_stars.png" width="250" /></a></p></td>
+<td><p><a class="reference internal" href="_images/5_mode_fhwm_star.png"><img alt="_images/5_mode_fhwm_star.png" src="_images/5_mode_fhwm_star.png" width="250" /></a></p></td>
+</tr>
+<tr class="row-odd"><td><p>No CCD with a very large masked area</p></td>
+<td><p>No CCD with insufficient stars</p></td>
+<td><p>Rather broad seeing distribution</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>Note that <code class="docutils literal notranslate"><span class="pre">stats_global</span></code> read all <code class="docutils literal notranslate"><span class="pre">SETool</span></code> output stats files found in a given input directory tree. It can thus produce histogram combining
+several runs.</p>
+</section>
+</section>
+<section id="galaxy-selection">
+<h2>Galaxy selection<a class="headerlink" href="#galaxy-selection" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tile_vignets</span></code> selects galaxies as extended objects compared to the PSF.
+First, the PSF model is interpolated to galaxy positions with <code class="docutils literal notranslate"><span class="pre">psfex_interp</span></code>.
+Next, postage stamps around galaxies of the weight maps are created via
+<code class="docutils literal notranslate"><span class="pre">vignetmaker</span></code>. Finally, postage stamps around galaxies of single-exposure data
+are extracted with another call to <code class="docutils literal notranslate"><span class="pre">vignetmaker</span></code> — <code class="docutils literal notranslate"><span class="pre">Pi</span></code>, <code class="docutils literal notranslate"><span class="pre">Vi</span></code>, <code class="docutils literal notranslate"><span class="pre">Vi</span></code>, hence the
+config name <code class="docutils literal notranslate"><span class="pre">config_tile_PiViVi_psfex.ini</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tile_vignets</span></code> reads the exposure products through the symlink forest that
+<code class="docutils literal notranslate"><span class="pre">tile_exp_forest</span></code> built for this tile, and is the last stage that touches them:
+once every consuming tile has its vignets, an exposure store becomes
+reclaimable.</p>
+</section>
+<section id="shape-measurement">
+<h2>Shape measurement<a class="headerlink" href="#shape-measurement" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tile_ngmix</span></code> computes galaxy shapes using the multi-epoch model-fitting method
+<code class="docutils literal notranslate"><span class="pre">ngmix</span></code>. At the same time, shapes of artificially sheared galaxies are obtained
+for metacalibration.</p>
+<p>Shape measurement is split into parallel chunks: <code class="docutils literal notranslate"><span class="pre">ngmix_chunks:</span></code> in
+<code class="docutils literal notranslate"><span class="pre">workflow/config.yaml</span></code> sets how many, and each chunk is its own rule instance
+writing its own <code class="docutils literal notranslate"><span class="pre">run_sp_tile_ngmix_Ng&lt;X&gt;u</span></code> output directory.</p>
+</section>
+<section id="paste-catalogues">
+<h2>Paste catalogues<a class="headerlink" href="#paste-catalogues" title="Link to this heading">#</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">tile_merge_cats</span></code> merges the parallel <code class="docutils literal notranslate"><span class="pre">ngmix</span></code> output files from the previous
+step into one file with <code class="docutils literal notranslate"><span class="pre">merge_sep</span></code>, in <code class="docutils literal notranslate"><span class="pre">run_sp_Ms</span></code>.</p>
+<p><code class="docutils literal notranslate"><span class="pre">tile_make_cat</span></code> then pastes the previously obtained information into a <em>final</em>
+shape catalogue via <code class="docutils literal notranslate"><span class="pre">make_cat</span></code>, in <code class="docutils literal notranslate"><span class="pre">run_sp_Mc</span></code>. Included are galaxy detection
+and basic measurement parameters, the PSF model at galaxy positions, and the
+shape measurement. The rule publishes that
+catalogue onto the persistent root as
+<code class="docutils literal notranslate"><span class="pre">&lt;products_dir&gt;/tiles/&lt;prefix&gt;/&lt;ID&gt;/final_cat-&lt;ID&gt;.fits</span></code> — the campaign’s
+product, and also the marker that says this tile is finished.</p>
+</section>
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="workflow.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">The Snakemake workflow</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="clusters.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">Running on a Cluster</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#introduction">Introduction</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#file-types-and-names">File types and names</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#cfis-processing">CFIS processing</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#input-and-output-paths">Input and output paths</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#the-rule-chain">The rule chain</a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#select-tiles">Select tiles</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#run-the-pipeline">Run the pipeline</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#retrieve-input-images">Retrieve input images</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#prepare-input-images">Prepare input images</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#masks">Masks</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#detect-objects-on-tiles-and-process-stars-on-single-exposures">Detect objects on tiles and process stars on single exposures</a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#global-star-sample-statistics">Global star sample statistics</a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#galaxy-selection">Galaxy selection</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shape-measurement">Shape measurement</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#paste-catalogues">Paste catalogues</a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 17 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>

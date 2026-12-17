@@ -1,0 +1,1618 @@
+
+<!DOCTYPE html>
+
+
+<html lang="en" data-content_root="./" >
+
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" /><meta name="viewport" content="width=device-width, initial-scale=1" />
+
+    <title>shapepipe.utilities.hsc &#8212; ShapePipe v1.1</title>
+  
+  
+  
+  <script data-cfasync="false">
+    document.documentElement.dataset.mode = localStorage.getItem("mode") || "";
+    document.documentElement.dataset.theme = localStorage.getItem("theme") || "";
+  </script>
+  <!--
+    this give us a css class that will be invisible only if js is disabled
+  -->
+  <noscript>
+    <style>
+      .pst-js-only { display: none !important; }
+
+    </style>
+  </noscript>
+  
+  <!-- Loaded before other Sphinx assets -->
+  <link href="_static/styles/theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+<link href="_static/styles/pydata-sphinx-theme.css?digest=90905a2f556bf617f1a9" rel="stylesheet" />
+
+    <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=b86133f3" />
+    <link rel="stylesheet" type="text/css" href="_static/styles/sphinx-book-theme.css?v=4418a689" />
+  
+  <!-- So that users can add custom icons -->
+  <script defer src="_static/scripts/fontawesome.js?digest=90905a2f556bf617f1a9"></script>
+  <!-- Pre-loaded scripts that we'll load fully later -->
+  <link rel="preload" as="script" href="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9" />
+<link rel="preload" as="script" href="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9" />
+
+    <script src="_static/documentation_options.js?v=051bfb12"></script>
+    <script src="_static/doctools.js?v=fd6eb6e6"></script>
+    <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
+    <script src="_static/scripts/sphinx-book-theme.js?v=fab101a9"></script>
+    <script>DOCUMENTATION_OPTIONS.pagename = 'shapepipe.utilities.hsc';</script>
+    <script>
+        DOCUMENTATION_OPTIONS.theme_version = '0.20.0';
+        DOCUMENTATION_OPTIONS.theme_switcher_json_url = 'https://cosmostat.github.io/shapepipe/switcher.json';
+        DOCUMENTATION_OPTIONS.theme_switcher_version_match = 'v2.1.0-rc.2';
+        DOCUMENTATION_OPTIONS.show_version_warning_banner =
+            false;
+        </script>
+    <script>DOCUMENTATION_OPTIONS.search_as_you_type = false;</script>
+    <link rel="author" title="About these documents" href="about.html" />
+    <link rel="index" title="Index" href="genindex.html" />
+    <link rel="search" title="Search" href="search.html" />
+    <link rel="next" title="shapepipe.utilities.mask_query" href="shapepipe.utilities.mask_query.html" />
+    <link rel="prev" title="shapepipe.utilities.header_downloader" href="shapepipe.utilities.header_downloader.html" />
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <meta name="docsearch:language" content="en"/>
+  <meta name="docsearch:version" content="1.1" />
+    <meta name="docbuild:last-update" content="17 Dec, 2026"/>
+  
+    
+    <script src="_static/searchtools.js"></script>
+    <script src="_static/language_data.js"></script>
+    <script src="searchindex.js"></script>
+  
+  </head>
+  <body data-default-mode="">
+  
+  
+  <div id="pst-skip-link" class="skip-link d-print-none"><a href="#main-content">Skip to main content</a></div>
+
+  
+  <div id="pst-scroll-pixel-helper"></div>
+  
+  <button type="button" class="btn rounded-pill" id="pst-back-to-top">
+    <i class="fa-solid fa-arrow-up"></i>Back to top</button>
+  
+  
+  
+  
+  <dialog id="pst-search-dialog">
+    
+<form class="bd-search d-flex align-items-center"
+      action="search.html"
+      method="get">
+  <i class="fa-solid fa-magnifying-glass"></i>
+  <input type="search"
+         class="form-control"
+         name="q"
+         placeholder="Search..."
+         aria-label="Search..."
+         autocomplete="off"
+         autocorrect="off"
+         autocapitalize="off"
+         spellcheck="false"/>
+  <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd>K</kbd></span>
+</form>
+  </dialog>
+
+  <div class="pst-async-banner-revealer d-none">
+  <aside id="bd-header-version-warning" class="d-none d-print-none" aria-label="Version warning"></aside>
+</div>
+
+  
+    <header id="pst-header" class="bd-header navbar navbar-expand-lg bd-navbar d-print-none">
+<div class="bd-header__inner bd-page-width">
+  <button class="pst-navbar-icon sidebar-toggle primary-toggle" aria-label="Site navigation">
+    <span class="fa-solid fa-bars"></span>
+  </button>
+  
+  
+  <div class="col-lg-9 navbar-header-items">
+    
+    
+    <div class="navbar-header-items__end">
+      
+        <div class="navbar-item navbar-persistent--container">
+          
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+        </div>
+      
+      
+        <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-2"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-2"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-2"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-2">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+      
+    </div>
+    
+  </div>
+  
+  
+    <div class="navbar-persistent--mobile">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button>
+    </div>
+  
+
+  
+    <button class="pst-navbar-icon sidebar-toggle secondary-toggle" aria-label="On this page">
+      <span class="fa-solid fa-outdent"></span>
+    </button>
+  
+</div>
+
+    </header>
+  
+
+  <div class="bd-container">
+    <div class="bd-container__inner bd-page-width">
+      
+      
+      
+      <dialog id="pst-primary-sidebar-modal"></dialog>
+      <div id="pst-primary-sidebar" class="bd-sidebar-primary bd-sidebar">
+        
+
+  
+  <div class="sidebar-header-items sidebar-primary__section">
+    
+    
+    
+    
+      <div class="sidebar-header-items__end">
+        
+          <div class="navbar-item">
+<div class="version-switcher__container dropdown pst-js-only">
+  <button id="pst-version-switcher-button-3"
+    type="button"
+    class="version-switcher__button btn btn-sm dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-haspopup="listbox"
+    aria-controls="pst-version-switcher-list-3"
+    aria-label="Version switcher list"
+  >
+    Choose version  <!-- this text may get changed later by javascript -->
+    <span class="caret"></span>
+  </button>
+  <div id="pst-version-switcher-list-3"
+    class="version-switcher__menu dropdown-menu list-group-flush py-0"
+    role="listbox" aria-labelledby="pst-version-switcher-button-3">
+    <!-- dropdown will be populated by javascript on page load -->
+  </div>
+</div></div>
+        
+      </div>
+    
+  </div>
+  
+    <div class="sidebar-primary-items__start sidebar-primary__section">
+        <div class="sidebar-primary-item">
+
+  
+    
+  
+
+<a class="navbar-brand logo" href="index.html">
+  
+  
+  
+  
+  
+  
+    <p class="title logo__title">ShapePipe v1.1</p>
+  
+</a></div>
+        <div class="sidebar-primary-item">
+
+<button class="btn search-button-field search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+ <i class="fa-solid fa-magnifying-glass"></i>
+ <span class="search-button__default-text">Search</span>
+ <span class="search-button__kbd-shortcut"><kbd class="kbd-shortcut__modifier">Ctrl</kbd>+<kbd class="kbd-shortcut__modifier">K</kbd></span>
+</button></div>
+        <div class="sidebar-primary-item"><nav class="bd-links bd-docs-nav" aria-label="Main">
+    <div class="bd-toc-item navbar-nav active">
+        <p aria-level="2" class="caption" role="heading"><span class="caption-text">About ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="about.html">About</a></li>
+<li class="toctree-l1"><a class="reference internal" href="contributors.html">Contributors</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Installing ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="dependencies.html">Dependencies</a></li>
+<li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="container.html">Container Workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="basic_execution.html">Basic Execution</a></li>
+<li class="toctree-l1"><a class="reference internal" href="configuration.html">Configuration</a></li>
+<li class="toctree-l1"><a class="reference internal" href="testing.html">Testing</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+<li class="toctree-l1"><a class="reference internal" href="pipeline_tutorial.html">ShapePipe Tutorial</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Running on a cluster</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="clusters.html">Running on a Cluster</a></li>
+<li class="toctree-l1"><a class="reference internal" href="workflow.html">The Snakemake workflow</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">API Documentation</span></p>
+<ul class="current nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="understanding_api.html">Understanding the API Documentation</a></li>
+<li class="toctree-l1 current active has-children"><a class="reference internal" href="shapepipe.html">shapepipe</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.modules.html">shapepipe.modules</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.fake_psf_package.html">shapepipe.modules.fake_psf_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.fake_psf_package.fake_psf.html">shapepipe.modules.fake_psf_package.fake_psf</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.find_exposures_package.html">shapepipe.modules.find_exposures_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.find_exposures_package.find_exposures.html">shapepipe.modules.find_exposures_package.find_exposures</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.get_images_package.html">shapepipe.modules.get_images_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.get_images_package.get_images.html">shapepipe.modules.get_images_package.get_images</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.make_cat_package.html">shapepipe.modules.make_cat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.make_cat_package.make_cat.html">shapepipe.modules.make_cat_package.make_cat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mask_query_package.html">shapepipe.modules.mask_query_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mask_query_package.mask_query.html">shapepipe.modules.mask_query_package.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.match_external_package.html">shapepipe.modules.match_external_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.match_external_package.match_external.html">shapepipe.modules.match_external_package.match_external</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.mccd_package.html">shapepipe.modules.mccd_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_interpolation_script.html">shapepipe.modules.mccd_package.mccd_interpolation_script</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.mccd_plot_utilities.html">shapepipe.modules.mccd_package.mccd_plot_utilities</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd.html">shapepipe.modules.mccd_package.shapepipe_auxiliary_mccd</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_headers_package.html">shapepipe.modules.merge_headers_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_headers_package.merge_headers.html">shapepipe.modules.merge_headers_package.merge_headers</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.html">shapepipe.modules.merge_sep_cats_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_sep_cats_package.merge_sep_cats.html">shapepipe.modules.merge_sep_cats_package.merge_sep_cats</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.html">shapepipe.modules.merge_starcat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.merge_starcat_package.merge_starcat.html">shapepipe.modules.merge_starcat_package.merge_starcat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.ngmix_package.html">shapepipe.modules.ngmix_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.batches.html">shapepipe.modules.ngmix_package.batches</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.defect_interpolation.html">shapepipe.modules.ngmix_package.defect_interpolation</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.gpu_server.html">shapepipe.modules.ngmix_package.gpu_server</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_backend.html">shapepipe.modules.ngmix_package.jax_backend</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_fitter.html">shapepipe.modules.ngmix_package.jax_fitter</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.jax_metacal.html">shapepipe.modules.ngmix_package.jax_metacal</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html">shapepipe.modules.ngmix_package.ngmix</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.ngmix_package.numba_metacal.html">shapepipe.modules.ngmix_package.numba_metacal</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.pastecat_package.html">shapepipe.modules.pastecat_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.pastecat_package.pastecat.html">shapepipe.modules.pastecat_package.pastecat</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.html">shapepipe.modules.psfex_interp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_interp_package.psfex_interp.html">shapepipe.modules.psfex_interp_package.psfex_interp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_package.html">shapepipe.modules.psfex_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_package.psfex_script.html">shapepipe.modules.psfex_package.psfex_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.html">shapepipe.modules.psfex_reg_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.psfex_reg.html">shapepipe.modules.psfex_reg_package.psfex_reg</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.psfex_reg_package.star_field.html">shapepipe.modules.psfex_reg_package.star_field</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.python_example_package.html">shapepipe.modules.python_example_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.python_example_package.python_example.html">shapepipe.modules.python_example_package.python_example</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.setools_package.html">shapepipe.modules.setools_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.setools_package.setools.html">shapepipe.modules.setools_package.setools</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.sextractor_package.html">shapepipe.modules.sextractor_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.match_catalogue.html">shapepipe.modules.sextractor_package.match_catalogue</a></li>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.sextractor_package.sextractor_script.html">shapepipe.modules.sextractor_package.sextractor_script</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.split_exp_package.html">shapepipe.modules.split_exp_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.split_exp_package.split_exp.html">shapepipe.modules.split_exp_package.split_exp</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.star_colour_package.html">shapepipe.modules.star_colour_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.star_colour_package.star_colour.html">shapepipe.modules.star_colour_package.star_colour</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.html">shapepipe.modules.uncompress_fits_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.uncompress_fits_package.uncompress_fits.html">shapepipe.modules.uncompress_fits_package.uncompress_fits</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.html">shapepipe.modules.vignetmaker_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.vignetmaker_package.vignetmaker.html">shapepipe.modules.vignetmaker_package.vignetmaker</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3 has-children"><a class="reference internal" href="shapepipe.modules.weightmask_package.html">shapepipe.modules.weightmask_package</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l4"><a class="reference internal" href="shapepipe.modules.weightmask_package.weightmask.html">shapepipe.modules.weightmask_package.weightmask</a></li>
+</ul>
+</details></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_decorator.html">shapepipe.modules.module_decorator</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.modules.module_runners.html">shapepipe.modules.module_runners</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.pipeline.html">shapepipe.pipeline</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.args.html">shapepipe.pipeline.args</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.config.html">shapepipe.pipeline.config</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.dependency_handler.html">shapepipe.pipeline.dependency_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.execute.html">shapepipe.pipeline.execute</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.exp_utils.html">shapepipe.pipeline.exp_utils</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_handler.html">shapepipe.pipeline.file_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.file_io.html">shapepipe.pipeline.file_io</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.job_handler.html">shapepipe.pipeline.job_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.mpi_run.html">shapepipe.pipeline.mpi_run</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.run_log.html">shapepipe.pipeline.run_log</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.shared.html">shapepipe.pipeline.shared</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.sqlite_store.html">shapepipe.pipeline.sqlite_store</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.str_handler.html">shapepipe.pipeline.str_handler</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.timeout.html">shapepipe.pipeline.timeout</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.pipeline.worker_handler.html">shapepipe.pipeline.worker_handler</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 has-children"><a class="reference internal" href="shapepipe.testing.html">shapepipe.testing</a><details><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.testing.simulate.html">shapepipe.testing.simulate</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2 current active has-children"><a class="reference internal" href="shapepipe.utilities.html">shapepipe.utilities</a><details open="open"><summary><span class="toctree-toggle" role="presentation"><i class="fa-solid fa-chevron-down"></i></span></summary><ul class="current">
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.cfis.html">shapepipe.utilities.cfis</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_map_builder.html">shapepipe.utilities.coverage_map_builder</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.coverage_plotter.html">shapepipe.utilities.coverage_plotter</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.field_corners_extractor.html">shapepipe.utilities.field_corners_extractor</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.file_system.html">shapepipe.utilities.file_system</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.final_cat.html">shapepipe.utilities.final_cat</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.galaxy.html">shapepipe.utilities.galaxy</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.header_downloader.html">shapepipe.utilities.header_downloader</a></li>
+<li class="toctree-l3 current active"><a class="current reference internal" href="#">shapepipe.utilities.hsc</a></li>
+<li class="toctree-l3"><a class="reference internal" href="shapepipe.utilities.mask_query.html">shapepipe.utilities.mask_query</a></li>
+</ul>
+</details></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.canfar_run.html">shapepipe.canfar_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.coverage_run.html">shapepipe.coverage_run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.info.html">shapepipe.info</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.run.html">shapepipe.run</a></li>
+<li class="toctree-l2"><a class="reference internal" href="shapepipe.shapepipe_run.html">shapepipe.shapepipe_run</a></li>
+</ul>
+</details></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">Contributing to ShapePipe</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="contributing.html">Contribution Guidelines</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_develop.html">Module Development</a></li>
+<li class="toctree-l1"><a class="reference internal" href="module_example.html">Module Examples</a></li>
+</ul>
+<p aria-level="2" class="caption" role="heading"><span class="caption-text">References</span></p>
+<ul class="nav bd-sidenav">
+<li class="toctree-l1"><a class="reference internal" href="z_ref.html">References</a></li>
+</ul>
+
+    </div>
+</nav></div>
+    </div>
+  
+  
+  <div class="sidebar-primary-items__end sidebar-primary__section">
+      <div class="sidebar-primary-item">
+<div id="ethical-ad-placement"
+      class="flat"
+      data-ea-publisher="readthedocs"
+      data-ea-type="readthedocs-sidebar"
+      data-ea-manual="true">
+</div></div>
+  </div>
+
+
+      </div>
+      
+      <main id="main-content" class="bd-main" role="main">
+        
+        
+
+<div class="sbt-scroll-pixel-helper"></div>
+
+          <div class="bd-content">
+            <div class="bd-article-container">
+              
+              <div class="bd-header-article d-print-none">
+<div class="header-article-items header-article__inner">
+  
+    <div class="header-article-items__start">
+      
+        <div class="header-article-item"><button class="sidebar-toggle primary-toggle btn btn-sm" title="Toggle primary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+  <span class="fa-solid fa-bars"></span>
+</button></div>
+      
+    </div>
+  
+  
+    <div class="header-article-items__end">
+      
+        <div class="header-article-item">
+
+<div class="article-header-buttons">
+
+
+
+
+
+<div class="dropdown dropdown-source-buttons">
+  <button class="btn dropdown-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false" aria-label="Source repositories">
+    <i class="fab fa-github"></i>
+  </button>
+  <ul class="dropdown-menu">
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe" target="_blank"
+   class="btn btn-sm btn-source-repository-button dropdown-item"
+   title="Source repository"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fab fa-github"></i>
+  </span>
+<span class="btn__text-container">Repository</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/edit/main/docs/source/shapepipe.utilities.hsc.rst" target="_blank"
+   class="btn btn-sm btn-source-edit-button dropdown-item"
+   title="Suggest edit"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-pencil-alt"></i>
+  </span>
+<span class="btn__text-container">Suggest edit</span>
+</a>
+</li>
+      
+      
+      
+      
+      <li><a href="https://github.com/CosmoStat/shapepipe/issues/new?title=Issue%20on%20page%20%2Fshapepipe.utilities.hsc.html&body=Your%20issue%20content%20here." target="_blank"
+   class="btn btn-sm btn-source-issues-button dropdown-item"
+   title="Open an issue"
+   data-bs-placement="left" data-bs-toggle="tooltip"
+>
+  
+
+<span class="btn__icon-container">
+  <i class="fas fa-lightbulb"></i>
+  </span>
+<span class="btn__text-container">Open issue</span>
+</a>
+</li>
+      
+  </ul>
+</div>
+
+
+
+<div class="theme-switch-container dropdown pst-js-only" data-bs-toggle="tooltip" data-bs-placement="bottom" title="Color mode">
+  <button class="btn btn-sm nav-link pst-navbar-icon theme-switch-button dropdown-toggle" aria-label="Color mode" data-bs-toggle="dropdown">
+    <i class="theme-switch fa-solid fa-sun fa-lg fa-fw" data-mode="light" title="Light"></i>
+    <i class="theme-switch fa-solid fa-moon fa-lg fa-fw" data-mode="dark" title="Dark"></i>
+    <i class="theme-switch fa-solid fa-circle-half-stroke fa-lg fa-fw" data-mode="auto" title="System Settings"></i>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="auto"><i class="fa-solid fa-circle-half-stroke fa-lg fa-fw me-1"></i>System Settings</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="light"><i class="fa-solid fa-sun fa-lg fa-fw me-1"></i>Light</button></li>
+    <li><button class="dropdown-item d-flex align-items-center theme-change-button" data-mode="dark"><i class="fa-solid fa-moon fa-lg fa-fw me-1"></i>Dark</button></li>
+  </ul>
+</div>
+
+
+<button class="btn btn-sm pst-navbar-icon search-button search-button__button pst-js-only" title="Search" aria-label="Search" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <i class="fa-solid fa-magnifying-glass fa-lg"></i>
+</button>
+<button class="sidebar-toggle secondary-toggle btn btn-sm pst-navbar-icon" title="Toggle secondary sidebar" data-bs-placement="bottom" data-bs-toggle="tooltip">
+    <span class="fa-solid fa-list"></span>
+</button>
+</div></div>
+      
+    </div>
+  
+</div>
+</div>
+              
+              
+
+<div id="jb-print-docs-body" class="onlyprint">
+    <h1>shapepipe.utilities.hsc</h1>
+    <!-- Table of contents -->
+    <div id="print-main-content">
+        <div id="jb-print-toc">
+            
+            <div>
+                <h2> Contents </h2>
+            </div>
+            <nav aria-label="Page">
+                <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.dra_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.dra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.ddec_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.ddec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.err_ra_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.err_dec_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.scatter_ra_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.scatter_dec_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.n_matched"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.n_matched</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id0"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.dra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id1"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.ddec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id2"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id3"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id4"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id5"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id6"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.n_matched</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle"><code class="docutils literal notranslate"><span class="pre">HscStampBundle</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.image"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.image</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.weight"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.weight</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.flag"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.flag</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.psf"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.psf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.int_pos"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.int_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.offsets"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.offsets</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.pixel_pos"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.pixel_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.valid"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.valid</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id7"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.image</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id8"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.weight</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id9"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.flag</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id10"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.psf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id11"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.int_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id12"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.offsets</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id13"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.pixel_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id14"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.valid</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.estimate_astrometric_offset"><code class="docutils literal notranslate"><span class="pre">estimate_astrometric_offset()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.apply_astrometric_offset"><code class="docutils literal notranslate"><span class="pre">apply_astrometric_offset()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D._eval"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D._eval()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D.forward"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D.forward()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D.inverse"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D.inverse()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._parse_polymap_block"><code class="docutils literal notranslate"><span class="pre">_parse_polymap_block()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs.from_ast_string"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs.from_ast_string()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs.pixel_to_sky"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs.pixel_to_sky()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs.sky_to_pixel"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs.sky_to_pixel()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._point_in_polygon"><code class="docutils literal notranslate"><span class="pre">_point_in_polygon()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._psfex_monomials"><code class="docutils literal notranslate"><span class="pre">_psfex_monomials()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.ccd_id"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.ccd_id</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.weight"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.weight</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.bbox"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.bbox</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.polygon"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.polygon</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.wcs"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.wcs</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.basis"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.basis</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.pixstep"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.pixstep</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.degree"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.degree</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.ctx_offset"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.ctx_offset</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.ctx_scale"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.ctx_scale</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.coadd_bbox"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.coadd_bbox</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._fitsio_header_to_astropy"><code class="docutils literal notranslate"><span class="pre">_fitsio_header_to_astropy()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._build_wcs_header"><code class="docutils literal notranslate"><span class="pre">_build_wcs_header()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._needed_archive_hdus"><code class="docutils literal notranslate"><span class="pre">_needed_archive_hdus()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._read_fits_table_and_headers"><code class="docutils literal notranslate"><span class="pre">_read_fits_table_and_headers()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf.n_ccds"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf.n_ccds</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf._coadd_to_sky"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf._coadd_to_sky()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf.evaluate"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf.evaluate()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf.evaluate_batch"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf.evaluate_batch()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._slice_stamps"><code class="docutils literal notranslate"><span class="pre">_slice_stamps()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd"><code class="docutils literal notranslate"><span class="pre">HscCoadd</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.band"><code class="docutils literal notranslate"><span class="pre">HscCoadd.band</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd._read_plane"><code class="docutils literal notranslate"><span class="pre">HscCoadd._read_plane()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.image"><code class="docutils literal notranslate"><span class="pre">HscCoadd.image</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.mask"><code class="docutils literal notranslate"><span class="pre">HscCoadd.mask</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.variance"><code class="docutils literal notranslate"><span class="pre">HscCoadd.variance</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.psf"><code class="docutils literal notranslate"><span class="pre">HscCoadd.psf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.bad_bitmask"><code class="docutils literal notranslate"><span class="pre">HscCoadd.bad_bitmask()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.weight_and_flag"><code class="docutils literal notranslate"><span class="pre">HscCoadd.weight_and_flag()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.extract_stamps"><code class="docutils literal notranslate"><span class="pre">HscCoadd.extract_stamps()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.export_ngmix_sqlite"><code class="docutils literal notranslate"><span class="pre">HscCoadd.export_ngmix_sqlite()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.galaxy_astrometric_offset"><code class="docutils literal notranslate"><span class="pre">galaxy_astrometric_offset()</span></code></a></li>
+</ul>
+            </nav>
+        </div>
+    </div>
+</div>
+
+              
+                
+<div id="searchbox"></div>
+                <article class="bd-article">
+                  
+  <section id="module-shapepipe.utilities.hsc">
+<span id="shapepipe-utilities-hsc"></span><h1>shapepipe.utilities.hsc<a class="headerlink" href="#module-shapepipe.utilities.hsc" title="Link to this heading">#</a></h1>
+<p>HSC COADD AND NATIVE LSST COADDPSF READER.</p>
+<p>Pure-Python reader for Subaru/HSC coadd FITS files (WHIGS g-band, WISHES
+z-band, and LSST deepCoadd_calexp products) that evaluates the embedded LSST
+<code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> archive directly without requiring the LSST Science Pipelines
+stack, extracts ShapePipe-compatible postage stamps, and estimates per-tile
+astrometric offsets against a reference catalogue.</p>
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">AstrometricOffset</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">dra_arcsec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">ddec_arcsec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">err_ra_arcsec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">err_dec_arcsec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">scatter_ra_arcsec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">scatter_dec_arcsec</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">n_matched</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#AstrometricOffset"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Per-tile tangent-plane astrometric offset (HSC minus reference).</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.dra_arcsec">
+<span class="sig-name descname"><span class="pre">dra_arcsec</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.dra_arcsec" title="Link to this definition">#</a></dt>
+<dd><p>Median <code class="docutils literal notranslate"><span class="pre">(ra_hsc</span> <span class="pre">-</span> <span class="pre">ra_ref)</span> <span class="pre">*</span> <span class="pre">cos(dec_ref)</span></code> in arcseconds.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.ddec_arcsec">
+<span class="sig-name descname"><span class="pre">ddec_arcsec</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.ddec_arcsec" title="Link to this definition">#</a></dt>
+<dd><p>Median <code class="docutils literal notranslate"><span class="pre">(dec_hsc</span> <span class="pre">-</span> <span class="pre">dec_ref)</span></code> in arcseconds.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.err_ra_arcsec">
+<span class="sig-name descname"><span class="pre">err_ra_arcsec</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.err_ra_arcsec" title="Link to this definition">#</a></dt>
+<dd><p>Standard error on <code class="docutils literal notranslate"><span class="pre">dra_arcsec</span></code> (robust MAD / sqrt(N)).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.err_dec_arcsec">
+<span class="sig-name descname"><span class="pre">err_dec_arcsec</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.err_dec_arcsec" title="Link to this definition">#</a></dt>
+<dd><p>Standard error on <code class="docutils literal notranslate"><span class="pre">ddec_arcsec</span></code> (robust MAD / sqrt(N)).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.scatter_ra_arcsec">
+<span class="sig-name descname"><span class="pre">scatter_ra_arcsec</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.scatter_ra_arcsec" title="Link to this definition">#</a></dt>
+<dd><p>Robust per-object scatter in RA (1.4826 * MAD) in arcseconds.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.scatter_dec_arcsec">
+<span class="sig-name descname"><span class="pre">scatter_dec_arcsec</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.scatter_dec_arcsec" title="Link to this definition">#</a></dt>
+<dd><p>Robust per-object scatter in Dec (1.4826 * MAD) in arcseconds.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)">float</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstrometricOffset.n_matched">
+<span class="sig-name descname"><span class="pre">n_matched</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.AstrometricOffset.n_matched" title="Link to this definition">#</a></dt>
+<dd><p>Number of sigma-clipped matched objects used in the estimate.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id0">
+<span class="sig-name descname"><span class="pre">dra_arcsec</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#id0" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id1">
+<span class="sig-name descname"><span class="pre">ddec_arcsec</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#id1" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id2">
+<span class="sig-name descname"><span class="pre">err_ra_arcsec</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#id2" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id3">
+<span class="sig-name descname"><span class="pre">err_dec_arcsec</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#id3" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id4">
+<span class="sig-name descname"><span class="pre">scatter_ra_arcsec</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#id4" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id5">
+<span class="sig-name descname"><span class="pre">scatter_dec_arcsec</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#id5" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id6">
+<span class="sig-name descname"><span class="pre">n_matched</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a></span><a class="headerlink" href="#id6" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">HscStampBundle</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">image</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">weight</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">flag</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">psf</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">int_pos</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">pixel_pos</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">valid</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscStampBundle"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Postage stamps extracted from an HSC coadd for ShapePipe consumption.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.image">
+<span class="sig-name descname"><span class="pre">image</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.image" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">S,</span> <span class="pre">S)</span></code> float32 coadd image stamps (zero-filled where invalid).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.weight">
+<span class="sig-name descname"><span class="pre">weight</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.weight" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">S,</span> <span class="pre">S)</span></code> float32 inverse-variance stamps (zero on masked pixels).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.flag">
+<span class="sig-name descname"><span class="pre">flag</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.flag" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">S,</span> <span class="pre">S)</span></code> int32 bitmask stamps (0 on clean pixels).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.psf">
+<span class="sig-name descname"><span class="pre">psf</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.psf" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">S,</span> <span class="pre">S)</span></code> float64 native <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> stamps, or <code class="docutils literal notranslate"><span class="pre">None</span></code> if
+<code class="docutils literal notranslate"><span class="pre">eval_psf=False</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a> or None</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.int_pos">
+<span class="sig-name descname"><span class="pre">int_pos</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.int_pos" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> int array of rounded <code class="docutils literal notranslate"><span class="pre">[row,</span> <span class="pre">col]</span></code> stamp centres.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.offsets">
+<span class="sig-name descname"><span class="pre">offsets</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.offsets" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> float array of sub-pixel <code class="docutils literal notranslate"><span class="pre">[row,</span> <span class="pre">col]</span></code> offsets
+<code class="docutils literal notranslate"><span class="pre">pixel_pos_rc</span> <span class="pre">-</span> <span class="pre">int_pos</span></code> in <code class="docutils literal notranslate"><span class="pre">[-0.5,</span> <span class="pre">0.5]</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.pixel_pos">
+<span class="sig-name descname"><span class="pre">pixel_pos</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.pixel_pos" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> float array of 0-indexed <code class="docutils literal notranslate"><span class="pre">[x,</span> <span class="pre">y]</span></code> coadd coordinates.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscStampBundle.valid">
+<span class="sig-name descname"><span class="pre">valid</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscStampBundle.valid" title="Link to this definition">#</a></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">(N,)</span></code> boolean mask of objects with valid in-bounds stamps (and a
+valid PSF when <code class="docutils literal notranslate"><span class="pre">eval_psf=True</span></code>).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id7">
+<span class="sig-name descname"><span class="pre">image</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id7" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id8">
+<span class="sig-name descname"><span class="pre">weight</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id8" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id9">
+<span class="sig-name descname"><span class="pre">flag</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id9" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id10">
+<span class="sig-name descname"><span class="pre">psf</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span><a class="headerlink" href="#id10" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id11">
+<span class="sig-name descname"><span class="pre">int_pos</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id11" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id12">
+<span class="sig-name descname"><span class="pre">offsets</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id12" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id13">
+<span class="sig-name descname"><span class="pre">pixel_pos</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id13" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="id14">
+<span class="sig-name descname"><span class="pre">valid</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#id14" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.estimate_astrometric_offset">
+<span class="sig-name descname"><span class="pre">estimate_astrometric_offset</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">ra_ref</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec_ref</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ra_hsc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec_hsc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_sep_arcsec</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">0.5</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">clip_sigma</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3.0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">min_matches</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">10</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#estimate_astrometric_offset"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.estimate_astrometric_offset" title="Link to this definition">#</a></dt>
+<dd><p>Estimate Per-Tile Astrometric Offset.</p>
+<p>Cross-match reference positions (for example bright CFIS r-band galaxies
+or proper-motion-corrected Gaia stars) against HSC positions and return
+the sigma-clipped median tangent-plane shift <code class="docutils literal notranslate"><span class="pre">(HSC</span> <span class="pre">-</span> <span class="pre">ref)</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ra_ref</strong> (<em>array-like</em>) – Reference right ascension and declination in degrees.</p></li>
+<li><p><strong>dec_ref</strong> (<em>array-like</em>) – Reference right ascension and declination in degrees.</p></li>
+<li><p><strong>ra_hsc</strong> (<em>array-like</em>) – HSC right ascension and declination in degrees.</p></li>
+<li><p><strong>dec_hsc</strong> (<em>array-like</em>) – HSC right ascension and declination in degrees.</p></li>
+<li><p><strong>max_sep_arcsec</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>, </em><em>optional</em>) – Maximum nearest-neighbour matching radius in arcseconds (default 0.5).</p></li>
+<li><p><strong>clip_sigma</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>, </em><em>optional</em>) – Symmetric MAD-based clipping threshold (default 3.0).</p></li>
+<li><p><strong>min_matches</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Minimum matched sources required after clipping (default 10).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Estimated tangent-plane shift, uncertainties, scatter, and count.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="#shapepipe.utilities.hsc.AstrometricOffset" title="shapepipe.utilities.hsc.AstrometricOffset">AstrometricOffset</a></p>
+</dd>
+<dt class="field-even">Raises<span class="colon">:</span></dt>
+<dd class="field-even"><p><a class="reference external" href="https://docs.python.org/3/builtins/exceptions.html#ValueError" title="(in Python v3.15)"><strong>ValueError</strong></a> – If fewer than <code class="docutils literal notranslate"><span class="pre">min_matches</span></code> sources survive matching and clipping.</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.apply_astrometric_offset">
+<span class="sig-name descname"><span class="pre">apply_astrometric_offset</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">ra_deg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec_deg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offset</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">sign</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1.0</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#apply_astrometric_offset"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.apply_astrometric_offset" title="Link to this definition">#</a></dt>
+<dd><p>Apply Tangent-Plane Astrometric Offset.</p>
+<p>Shift sky coordinates by <code class="docutils literal notranslate"><span class="pre">sign</span> <span class="pre">*</span> <span class="pre">(dra_arcsec,</span> <span class="pre">ddec_arcsec)</span></code>. With
+<code class="docutils literal notranslate"><span class="pre">sign=+1.0</span></code> (default), maps reference-frame coordinates into the HSC
+frame when <code class="docutils literal notranslate"><span class="pre">offset</span></code> is <code class="docutils literal notranslate"><span class="pre">(HSC</span> <span class="pre">-</span> <span class="pre">ref)</span></code>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ra_deg</strong> (<em>array-like</em>) – Input sky coordinates in degrees.</p></li>
+<li><p><strong>dec_deg</strong> (<em>array-like</em>) – Input sky coordinates in degrees.</p></li>
+<li><p><strong>offset</strong> (<a class="reference internal" href="#shapepipe.utilities.hsc.AstrometricOffset" title="shapepipe.utilities.hsc.AstrometricOffset"><em>AstrometricOffset</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><em>tuple</em></a><em> of </em><em>(</em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>)</em>) – Tangent-plane shift <code class="docutils literal notranslate"><span class="pre">(dra_arcsec,</span> <span class="pre">ddec_arcsec)</span></code> in arcseconds.</p></li>
+<li><p><strong>sign</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>, </em><em>optional</em>) – Direction multiplier (<code class="docutils literal notranslate"><span class="pre">+1.0</span></code> forward, <code class="docutils literal notranslate"><span class="pre">-1.0</span></code> inverse).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><strong>ra_out, dec_out</strong> – Shifted sky coordinates in degrees (RA wrapped to <code class="docutils literal notranslate"><span class="pre">[0,</span> <span class="pre">360)</span></code>).</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._PolyMap2D">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">_PolyMap2D</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">fwd_terms</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">inv_terms</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_PolyMap2D"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._PolyMap2D" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Two-dimensional AST PolyMap (forward and inverse polynomials).</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._PolyMap2D._eval">
+<span class="property"><span class="k"><span class="pre">static</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">_eval</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">terms</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">x</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_PolyMap2D._eval"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._PolyMap2D._eval" title="Link to this definition">#</a></dt>
+<dd><p>Evaluate 2D polynomial pair <code class="docutils literal notranslate"><span class="pre">(c,</span> <span class="pre">px,</span> <span class="pre">py)</span></code> on arrays <code class="docutils literal notranslate"><span class="pre">x,</span> <span class="pre">y</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._PolyMap2D.forward">
+<span class="sig-name descname"><span class="pre">forward</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_PolyMap2D.forward"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._PolyMap2D.forward" title="Link to this definition">#</a></dt>
+<dd><p>Map <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code> forward.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._PolyMap2D.inverse">
+<span class="sig-name descname"><span class="pre">inverse</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">u</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">v</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_PolyMap2D.inverse"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._PolyMap2D.inverse" title="Link to this definition">#</a></dt>
+<dd><p>Map <code class="docutils literal notranslate"><span class="pre">(u,</span> <span class="pre">v)</span></code> backward.</p>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._parse_polymap_block">
+<span class="sig-name descname"><span class="pre">_parse_polymap_block</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">lines</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_parse_polymap_block"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._parse_polymap_block" title="Link to this definition">#</a></dt>
+<dd><p>Parse an AST <code class="docutils literal notranslate"><span class="pre">PolyMap</span></code> text block into <code class="docutils literal notranslate"><span class="pre">_PolyMap2D</span></code>.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstSkyWcs">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">AstSkyWcs</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">pix_to_focal</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">focal_to_iwc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rot_mat</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">zoom_deg</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#AstSkyWcs"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.AstSkyWcs" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Pure-Python evaluator for LSST AST <code class="docutils literal notranslate"><span class="pre">SkyWcs</span></code> CCD FrameSets.</p>
+<p>Supports the standard LSST HSC single-CCD FrameSet chain:
+<code class="docutils literal notranslate"><span class="pre">PIXELS</span> <span class="pre">-&gt;</span> <span class="pre">PolyMap</span> <span class="pre">-&gt;</span> <span class="pre">FOCAL</span> <span class="pre">-&gt;</span> <span class="pre">PolyMap</span> <span class="pre">-&gt;</span> <span class="pre">IWC</span> <span class="pre">-&gt;</span> <span class="pre">TAN/MatrixMap</span> <span class="pre">-&gt;</span> <span class="pre">SKY</span></code>.</p>
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstSkyWcs.from_ast_string">
+<span class="property"><span class="k"><span class="pre">classmethod</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">from_ast_string</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">text</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#AstSkyWcs.from_ast_string"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.AstSkyWcs.from_ast_string" title="Link to this definition">#</a></dt>
+<dd><p>Parse an AST <code class="docutils literal notranslate"><span class="pre">FrameSet</span></code> string into <code class="docutils literal notranslate"><span class="pre">AstSkyWcs</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstSkyWcs.pixel_to_sky">
+<span class="sig-name descname"><span class="pre">pixel_to_sky</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#AstSkyWcs.pixel_to_sky"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.AstSkyWcs.pixel_to_sky" title="Link to this definition">#</a></dt>
+<dd><p>Transform 0-indexed CCD pixel <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code> to <code class="docutils literal notranslate"><span class="pre">(ra,</span> <span class="pre">dec)</span></code> deg.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.AstSkyWcs.sky_to_pixel">
+<span class="sig-name descname"><span class="pre">sky_to_pixel</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">ra_deg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec_deg</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#AstSkyWcs.sky_to_pixel"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.AstSkyWcs.sky_to_pixel" title="Link to this definition">#</a></dt>
+<dd><p>Transform <code class="docutils literal notranslate"><span class="pre">(ra,</span> <span class="pre">dec)</span></code> deg to 0-indexed CCD pixel <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code>.</p>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._point_in_polygon">
+<span class="sig-name descname"><span class="pre">_point_in_polygon</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">poly</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_point_in_polygon"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._point_in_polygon" title="Link to this definition">#</a></dt>
+<dd><p>Test whether scalar <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code> lies inside 2D polygon <code class="docutils literal notranslate"><span class="pre">poly</span></code>.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._psfex_monomials">
+<span class="sig-name descname"><span class="pre">_psfex_monomials</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">u</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">v</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">degree</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_psfex_monomials"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._psfex_monomials" title="Link to this definition">#</a></dt>
+<dd><p>Evaluate PSFEx 2D polynomial monomials in LSST/PSFEx order.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">_CcdPsfEntry</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">ccd_id</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">weight</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">bbox</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><span class="pre">tuple</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">polygon</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">wcs</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#shapepipe.utilities.hsc.AstSkyWcs" title="shapepipe.utilities.hsc.AstSkyWcs"><span class="pre">AstSkyWcs</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">basis</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">pixstep</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">degree</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">ctx_offset</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">ctx_scale</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">coadd_bbox</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><span class="pre">tuple</span></a></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_CcdPsfEntry"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Single contributing CCD inside an embedded LSST <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code>.</p>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.ccd_id">
+<span class="sig-name descname"><span class="pre">ccd_id</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.ccd_id" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.weight">
+<span class="sig-name descname"><span class="pre">weight</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.weight" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.bbox">
+<span class="sig-name descname"><span class="pre">bbox</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><span class="pre">tuple</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.bbox" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.polygon">
+<span class="sig-name descname"><span class="pre">polygon</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a><span class="w"> </span><span class="p"><span class="pre">|</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/constants.html#None" title="(in Python v3.15)"><span class="pre">None</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.polygon" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.wcs">
+<span class="sig-name descname"><span class="pre">wcs</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference internal" href="#shapepipe.utilities.hsc.AstSkyWcs" title="shapepipe.utilities.hsc.AstSkyWcs"><span class="pre">AstSkyWcs</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.wcs" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.basis">
+<span class="sig-name descname"><span class="pre">basis</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.basis" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.pixstep">
+<span class="sig-name descname"><span class="pre">pixstep</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><span class="pre">float</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.pixstep" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.degree">
+<span class="sig-name descname"><span class="pre">degree</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><span class="pre">int</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.degree" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.ctx_offset">
+<span class="sig-name descname"><span class="pre">ctx_offset</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.ctx_offset" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.ctx_scale">
+<span class="sig-name descname"><span class="pre">ctx_scale</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><span class="pre">ndarray</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.ctx_scale" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._CcdPsfEntry.coadd_bbox">
+<span class="sig-name descname"><span class="pre">coadd_bbox</span></span><span class="property"><span class="p"><span class="pre">:</span></span><span class="w"> </span><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><span class="pre">tuple</span></a></span><a class="headerlink" href="#shapepipe.utilities.hsc._CcdPsfEntry.coadd_bbox" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._fitsio_header_to_astropy">
+<span class="sig-name descname"><span class="pre">_fitsio_header_to_astropy</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">raw_hdr</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_fitsio_header_to_astropy"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._fitsio_header_to_astropy" title="Link to this definition">#</a></dt>
+<dd><p>Convert a <code class="docutils literal notranslate"><span class="pre">fitsio.FITSHDR</span></code> to an <code class="docutils literal notranslate"><span class="pre">astropy.io.fits.Header</span></code>.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._build_wcs_header">
+<span class="sig-name descname"><span class="pre">_build_wcs_header</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">h1</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_build_wcs_header"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._build_wcs_header" title="Link to this definition">#</a></dt>
+<dd><p>Build a clean 2D FITS WCS header from an HSC IMAGE header.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._needed_archive_hdus">
+<span class="sig-name descname"><span class="pre">_needed_archive_hdus</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">h0</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ar_hdu</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">idx</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">read_tab1</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_needed_archive_hdus"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._needed_archive_hdus" title="Link to this definition">#</a></dt>
+<dd><p>Return the set of archive HDU indices required for <code class="docutils literal notranslate"><span class="pre">PSF_ID</span></code>.</p>
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._read_fits_table_and_headers">
+<span class="sig-name descname"><span class="pre">_read_fits_table_and_headers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_read_fits_table_and_headers"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._read_fits_table_and_headers" title="Link to this definition">#</a></dt>
+<dd><p>Read primary/image headers and archive HDUs using fitsio or astropy.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoaddPsf">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">HscCoaddPsf</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">warp_order</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoaddPsf"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoaddPsf" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Pure-Python evaluator for LSST’s embedded <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> archive.</p>
+<p>Decodes the per-CCD <code class="docutils literal notranslate"><span class="pre">PsfexPsf</span></code> basis cubes, AST <code class="docutils literal notranslate"><span class="pre">SkyWcs</span></code> transforms,
+valid polygons, and coadd weights directly from an HSC coadd FITS file
+(WHIGS <code class="docutils literal notranslate"><span class="pre">g</span></code> or WISHES <code class="docutils literal notranslate"><span class="pre">z</span></code>) and evaluates the exact weight-averaged
+warped PSF at arbitrary coadd pixel coordinates.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/library/os.html#os.PathLike" title="(in Python v3.15)"><em>os.PathLike</em></a>) – Path to an HSC coadd FITS file containing <code class="docutils literal notranslate"><span class="pre">AR_HDU</span></code> and <code class="docutils literal notranslate"><span class="pre">PSF_ID</span></code>.</p></li>
+<li><p><strong>warp_order</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Spline interpolation order for CCD-to-coadd warping (default 3).</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py property">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoaddPsf.n_ccds">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">n_ccds</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoaddPsf.n_ccds" title="Link to this definition">#</a></dt>
+<dd><p>Number of contributing single-epoch CCD entries.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoaddPsf._coadd_to_sky">
+<span class="sig-name descname"><span class="pre">_coadd_to_sky</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoaddPsf._coadd_to_sky"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoaddPsf._coadd_to_sky" title="Link to this definition">#</a></dt>
+<dd><p>Convert 0-indexed coadd pixel <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code> to <code class="docutils literal notranslate"><span class="pre">(ra,</span> <span class="pre">dec)</span></code> deg.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoaddPsf.evaluate">
+<span class="sig-name descname"><span class="pre">evaluate</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">x</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">y</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stamp_size</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">51</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offset</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">(0.0,</span> <span class="pre">0.0)</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">return_contributors</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoaddPsf.evaluate"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoaddPsf.evaluate" title="Link to this definition">#</a></dt>
+<dd><p>Evaluate the Native <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> at One Coadd Pixel Position.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>x</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – 0-indexed coadd pixel coordinates <code class="docutils literal notranslate"><span class="pre">(col,</span> <span class="pre">row)</span></code>.</p></li>
+<li><p><strong>y</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a>) – 0-indexed coadd pixel coordinates <code class="docutils literal notranslate"><span class="pre">(col,</span> <span class="pre">row)</span></code>.</p></li>
+<li><p><strong>stamp_size</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Odd output stamp side length in coadd pixels (default 51).</p></li>
+<li><p><strong>offset</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><em>tuple</em></a><em> of </em><em>(</em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>, </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#float" title="(in Python v3.15)"><em>float</em></a><em>)</em><em>, </em><em>optional</em>) – Sub-pixel <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> offset of the PSF centre from the stamp
+centre <code class="docutils literal notranslate"><span class="pre">stamp_size</span> <span class="pre">//</span> <span class="pre">2</span></code>, in coadd pixels <code class="docutils literal notranslate"><span class="pre">(col,</span> <span class="pre">row)</span></code>.</p></li>
+<li><p><strong>return_contributors</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>, </em><em>optional</em>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code>, also return <code class="docutils literal notranslate"><span class="pre">(ccd_id,</span> <span class="pre">weight,</span> <span class="pre">x_ccd,</span> <span class="pre">y_ccd)</span></code> tuples
+for every contributing CCD.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p><strong>stamp</strong> (<em>numpy.ndarray or None</em>) – Unit-sum <code class="docutils literal notranslate"><span class="pre">(stamp_size,</span> <span class="pre">stamp_size)</span></code> float64 PSF stamp, or
+<code class="docutils literal notranslate"><span class="pre">None</span></code> if no valid contributing CCD covers <code class="docutils literal notranslate"><span class="pre">(x,</span> <span class="pre">y)</span></code>.</p></li>
+<li><p><strong>contributors</strong> (<em>list of tuple, optional</em>) – Returned only when <code class="docutils literal notranslate"><span class="pre">return_contributors=True</span></code>.</p></li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoaddPsf.evaluate_batch">
+<span class="sig-name descname"><span class="pre">evaluate_batch</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">xs</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ys</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stamp_size</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">51</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">offsets</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoaddPsf.evaluate_batch"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoaddPsf.evaluate_batch" title="Link to this definition">#</a></dt>
+<dd><p>Evaluate <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> at an Array of Coadd Pixel Coordinates.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>xs</strong> (<em>array-like</em>) – 0-indexed coadd pixel coordinates of length <code class="docutils literal notranslate"><span class="pre">N</span></code>.</p></li>
+<li><p><strong>ys</strong> (<em>array-like</em>) – 0-indexed coadd pixel coordinates of length <code class="docutils literal notranslate"><span class="pre">N</span></code>.</p></li>
+<li><p><strong>stamp_size</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Odd output stamp side length (default 51).</p></li>
+<li><p><strong>offsets</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">2)</span></code> sub-pixel <code class="docutils literal notranslate"><span class="pre">(dx,</span> <span class="pre">dy)</span></code> offsets in coadd <code class="docutils literal notranslate"><span class="pre">(col,</span> <span class="pre">row)</span></code>
+pixels. Defaults to centred stamps.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><ul class="simple">
+<li><p><strong>stamps</strong> (<em>numpy.ndarray</em>) – <code class="docutils literal notranslate"><span class="pre">(N,</span> <span class="pre">stamp_size,</span> <span class="pre">stamp_size)</span></code> float64 stamps (zero if invalid).</p></li>
+<li><p><strong>valid</strong> (<em>numpy.ndarray</em>) – <code class="docutils literal notranslate"><span class="pre">(N,)</span></code> boolean array indicating positions with valid PSFs.</p></li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc._slice_stamps">
+<span class="sig-name descname"><span class="pre">_slice_stamps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">image</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">positions_rc</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">rad</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#_slice_stamps"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc._slice_stamps" title="Link to this definition">#</a></dt>
+<dd><p>Extract <code class="docutils literal notranslate"><span class="pre">(2*rad+1)</span></code> stamps with zero padding at image edges.</p>
+<p>Uses the same <code class="docutils literal notranslate"><span class="pre">round</span></code> centring convention as
+<code class="docutils literal notranslate"><span class="pre">vignetmaker.get_stamps</span></code> (<code class="docutils literal notranslate"><span class="pre">int_pos</span> <span class="pre">=</span> <span class="pre">round(pos)</span></code>,
+<code class="docutils literal notranslate"><span class="pre">offsets</span> <span class="pre">=</span> <span class="pre">pos</span> <span class="pre">-</span> <span class="pre">int_pos</span></code>) without copying the full coadd array.</p>
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">HscCoadd</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">path</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">warp_order</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">3</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoadd"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd" title="Link to this definition">#</a></dt>
+<dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
+<p>Unified Reader for HSC Coadd Images, Masks, Variances, and <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code>.</p>
+<p>Provides lazy loading of the coadd planes and embedded <code class="docutils literal notranslate"><span class="pre">HscCoaddPsf</span></code>,
+ShapePipe-consistent stamp extraction with optional per-tile astrometric
+alignment, and export into ShapePipe’s <code class="docutils literal notranslate"><span class="pre">ngmix</span></code> <code class="docutils literal notranslate"><span class="pre">SqliteDict</span></code> contract.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/library/os.html#os.PathLike" title="(in Python v3.15)"><em>os.PathLike</em></a>) – Path to an HSC coadd FITS file (WHIGS <code class="docutils literal notranslate"><span class="pre">g</span></code> or WISHES <code class="docutils literal notranslate"><span class="pre">z</span></code>).</p></li>
+<li><p><strong>warp_order</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Spline interpolation order passed to <a class="reference internal" href="#shapepipe.utilities.hsc.HscCoaddPsf" title="shapepipe.utilities.hsc.HscCoaddPsf"><code class="xref py py-class docutils literal notranslate"><span class="pre">HscCoaddPsf</span></code></a> (default 3).</p></li>
+</ul>
+</dd>
+</dl>
+<dl class="py property">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.band">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">band</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.band" title="Link to this definition">#</a></dt>
+<dd><p>Filter band name from HDU 0 or embedded <code class="docutils literal notranslate"><span class="pre">FilterLabel</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd._read_plane">
+<span class="sig-name descname"><span class="pre">_read_plane</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">hdu_index</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dtype</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoadd._read_plane"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd._read_plane" title="Link to this definition">#</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.image">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">image</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.image" title="Link to this definition">#</a></dt>
+<dd><p>2D float32 coadd science image.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.mask">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">mask</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.mask" title="Link to this definition">#</a></dt>
+<dd><p>2D int32 LSST bitmask plane.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.variance">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">variance</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.variance" title="Link to this definition">#</a></dt>
+<dd><p>2D float32 coadd variance plane.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.psf">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">psf</span></span><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.psf" title="Link to this definition">#</a></dt>
+<dd><p>Lazily loaded <a class="reference internal" href="#shapepipe.utilities.hsc.HscCoaddPsf" title="shapepipe.utilities.hsc.HscCoaddPsf"><code class="xref py py-class docutils literal notranslate"><span class="pre">HscCoaddPsf</span></code></a> instance.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.bad_bitmask">
+<span class="sig-name descname"><span class="pre">bad_bitmask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">bad_mask_planes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">('BAD',</span> <span class="pre">'SAT',</span> <span class="pre">'NO_DATA',</span> <span class="pre">'EDGE',</span> <span class="pre">'SUSPECT',</span> <span class="pre">'UNMASKEDNAN')</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoadd.bad_bitmask"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.bad_bitmask" title="Link to this definition">#</a></dt>
+<dd><p>Compute integer bitmask combining <code class="docutils literal notranslate"><span class="pre">bad_mask_planes</span></code>.</p>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.weight_and_flag">
+<span class="sig-name descname"><span class="pre">weight_and_flag</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">bad_mask_planes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">('BAD',</span> <span class="pre">'SAT',</span> <span class="pre">'NO_DATA',</span> <span class="pre">'EDGE',</span> <span class="pre">'SUSPECT',</span> <span class="pre">'UNMASKEDNAN')</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoadd.weight_and_flag"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.weight_and_flag" title="Link to this definition">#</a></dt>
+<dd><p>Build inverse-variance weight and ShapePipe-style bad-pixel flag.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Returns<span class="colon">:</span></dt>
+<dd class="field-odd"><p><ul class="simple">
+<li><p><strong>weight</strong> (<em>numpy.ndarray</em>) – float32 inverse variance, zeroed on masked or invalid pixels.</p></li>
+<li><p><strong>flag</strong> (<em>numpy.ndarray</em>) – int32 mask (0 on clean pixels, non-zero on bad pixels).</p></li>
+</ul>
+</p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.extract_stamps">
+<span class="sig-name descname"><span class="pre">extract_stamps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">ra_deg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec_deg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">stamp_size</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">51</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">astrometric_offset</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">bad_mask_planes</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">('BAD',</span> <span class="pre">'SAT',</span> <span class="pre">'NO_DATA',</span> <span class="pre">'EDGE',</span> <span class="pre">'SUSPECT',</span> <span class="pre">'UNMASKEDNAN')</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">eval_psf</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoadd.extract_stamps"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.extract_stamps" title="Link to this definition">#</a></dt>
+<dd><p>Extract Aligned Image, Weight, Flag, and Native <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> Stamps.</p>
+<p>Uses ShapePipe’s <code class="xref py py-func docutils literal notranslate"><span class="pre">vignetmaker.get_stamps()</span></code> rounding so every
+postage stamp and its <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> share the exact same sub-pixel
+phase and centroid offset.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>ra_deg</strong> (<em>array-like</em>) – Object sky coordinates in degrees (e.g. CFIS r-band detections).</p></li>
+<li><p><strong>dec_deg</strong> (<em>array-like</em>) – Object sky coordinates in degrees (e.g. CFIS r-band detections).</p></li>
+<li><p><strong>stamp_size</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Odd stamp side length in coadd pixels (default 51).</p></li>
+<li><p><strong>astrometric_offset</strong> (<a class="reference internal" href="#shapepipe.utilities.hsc.AstrometricOffset" title="shapepipe.utilities.hsc.AstrometricOffset"><em>AstrometricOffset</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><em>tuple</em></a><em>, </em><em>optional</em>) – Optional per-tile <code class="docutils literal notranslate"><span class="pre">(dra_arcsec,</span> <span class="pre">ddec_arcsec)</span></code> shift (HSC minus
+reference) applied before projecting to coadd pixels.</p></li>
+<li><p><strong>bad_mask_planes</strong> (<em>sequence</em><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>, </em><em>optional</em>) – LSST mask planes treated as bad pixels.</p></li>
+<li><p><strong>eval_psf</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a><em>, </em><em>optional</em>) – If <code class="docutils literal notranslate"><span class="pre">True</span></code> (default), evaluate the native <code class="docutils literal notranslate"><span class="pre">CoaddPsf</span></code> at every
+in-bounds position with matched sub-pixel phase.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Extracted stamps, rounding bookkeeping, and validity mask.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="#shapepipe.utilities.hsc.HscStampBundle" title="shapepipe.utilities.hsc.HscStampBundle">HscStampBundle</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.HscCoadd.export_ngmix_sqlite">
+<span class="sig-name descname"><span class="pre">export_ngmix_sqlite</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">bundle</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">obj_ids</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">output_dir</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tile_id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">epoch_name</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'hsc_coadd'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ccd_id</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">100</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#HscCoadd.export_ngmix_sqlite"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.HscCoadd.export_ngmix_sqlite" title="Link to this definition">#</a></dt>
+<dd><p>Export <a class="reference internal" href="#shapepipe.utilities.hsc.HscStampBundle" title="shapepipe.utilities.hsc.HscStampBundle"><code class="xref py py-class docutils literal notranslate"><span class="pre">HscStampBundle</span></code></a> to ShapePipe’s <code class="docutils literal notranslate"><span class="pre">ngmix</span></code> SQLite.</p>
+<p>Writes <code class="docutils literal notranslate"><span class="pre">image</span></code>, <code class="docutils literal notranslate"><span class="pre">weight</span></code>, <code class="docutils literal notranslate"><span class="pre">flag</span></code>, <code class="docutils literal notranslate"><span class="pre">galaxy_psf</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">log_exp_headers</span></code> <code class="docutils literal notranslate"><span class="pre">SqliteDict</span></code> stores matching the exact schema
+read by <a class="reference internal" href="shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.Ngmix" title="shapepipe.modules.ngmix_package.ngmix.Ngmix"><code class="xref py py-class docutils literal notranslate"><span class="pre">shapepipe.modules.ngmix_package.ngmix.Ngmix</span></code></a>.</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>bundle</strong> (<a class="reference internal" href="#shapepipe.utilities.hsc.HscStampBundle" title="shapepipe.utilities.hsc.HscStampBundle"><em>HscStampBundle</em></a>) – Stamps and PSFs returned by <a class="reference internal" href="#shapepipe.utilities.hsc.HscCoadd.extract_stamps" title="shapepipe.utilities.hsc.HscCoadd.extract_stamps"><code class="xref py py-meth docutils literal notranslate"><span class="pre">extract_stamps()</span></code></a>.</p></li>
+<li><p><strong>obj_ids</strong> (<em>array-like</em>) – Integer catalogue <code class="docutils literal notranslate"><span class="pre">NUMBER</span></code> IDs matching <code class="docutils literal notranslate"><span class="pre">bundle</span></code> rows.</p></li>
+<li><p><strong>output_dir</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em> or </em><a class="reference external" href="https://docs.python.org/3/library/os.html#os.PathLike" title="(in Python v3.15)"><em>os.PathLike</em></a>) – Directory where the five <code class="docutils literal notranslate"><span class="pre">.sqlite</span></code> files are written.</p></li>
+<li><p><strong>tile_id</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Tile suffix (for example <code class="docutils literal notranslate"><span class="pre">&quot;189-282&quot;</span></code>).</p></li>
+<li><p><strong>epoch_name</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a><em>, </em><em>optional</em>) – Epoch key prefix; must not contain <code class="docutils literal notranslate"><span class="pre">&quot;-&quot;</span></code> because <code class="docutils literal notranslate"><span class="pre">ngmix</span></code>
+splits <code class="docutils literal notranslate"><span class="pre">&quot;&lt;epoch_name&gt;-&lt;ccd_id&gt;&quot;</span></code> on hyphens
+(default <code class="docutils literal notranslate"><span class="pre">&quot;hsc_coadd&quot;</span></code>).</p></li>
+<li><p><strong>ccd_id</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Synthetic CCD index for the coadd epoch (default <code class="docutils literal notranslate"><span class="pre">100</span></code>, outside
+MegaCam’s flipped CCD range so <code class="docutils literal notranslate"><span class="pre">Ngmix.MegaCamFlip</span></code> leaves coadd
+overlays unrotated).</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p>Mapping <code class="docutils literal notranslate"><span class="pre">{&quot;image&quot;,</span> <span class="pre">&quot;weight&quot;,</span> <span class="pre">&quot;flag&quot;,</span> <span class="pre">&quot;galaxy_psf&quot;,</span>
+<span class="pre">&quot;log_exp_headers&quot;}</span></code> to the written file paths.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#dict" title="(in Python v3.15)">dict</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+</dd></dl>
+
+<dl class="py function">
+<dt class="sig sig-object py" id="shapepipe.utilities.hsc.galaxy_astrometric_offset">
+<span class="sig-name descname"><span class="pre">galaxy_astrometric_offset</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">coadd</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">ra_gal</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">dec_gal</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">max_gal</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">1500</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/utilities/hsc.html#galaxy_astrometric_offset"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.utilities.hsc.galaxy_astrometric_offset" title="Link to this definition">#</a></dt>
+<dd><p>Per-Tile Astrometric Offset of an HSC Coadd, Measured on Galaxies.</p>
+<p>Centroids reference-catalogue galaxies on the HSC coadd with an iterated
+Gaussian window (sigma 3 pixels) and passes the matched positions to
+<a class="reference internal" href="#shapepipe.utilities.hsc.estimate_astrometric_offset" title="shapepipe.utilities.hsc.estimate_astrometric_offset"><code class="xref py py-func docutils literal notranslate"><span class="pre">estimate_astrometric_offset()</span></code></a>. Galaxies have no proper motion, so
+the offset is free of the stellar proper-motion step between CFIS and
+HSC epochs that a star-based estimate carries (about 35 mas at
+Dec ~ 50 deg).</p>
+<dl class="field-list simple">
+<dt class="field-odd">Parameters<span class="colon">:</span></dt>
+<dd class="field-odd"><ul class="simple">
+<li><p><strong>coadd</strong> (<a class="reference internal" href="#shapepipe.utilities.hsc.HscCoadd" title="shapepipe.utilities.hsc.HscCoadd"><em>HscCoadd</em></a>) – The HSC coadd.</p></li>
+<li><p><strong>ra_gal</strong> (<em>array-like</em>) – Reference positions (degrees) of bright, resolved galaxies.</p></li>
+<li><p><strong>dec_gal</strong> (<em>array-like</em>) – Reference positions (degrees) of bright, resolved galaxies.</p></li>
+<li><p><strong>max_gal</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – At most this many galaxies, taken evenly from the input order.</p></li>
+</ul>
+</dd>
+<dt class="field-even">Returns<span class="colon">:</span></dt>
+<dd class="field-even"><p><code class="docutils literal notranslate"><span class="pre">HSC</span> <span class="pre">-</span> <span class="pre">reference</span></code> offset.</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference internal" href="#shapepipe.utilities.hsc.AstrometricOffset" title="shapepipe.utilities.hsc.AstrometricOffset">AstrometricOffset</a></p>
+</dd>
+</dl>
+</dd></dl>
+
+</section>
+
+
+                </article>
+              
+
+              
+              
+              
+              
+                <footer class="prev-next-footer d-print-none">
+                  
+<div class="prev-next-area">
+    <a class="left-prev"
+       href="shapepipe.utilities.header_downloader.html"
+       title="previous page">
+      <i class="fa-solid fa-angle-left"></i>
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">previous</p>
+        <p class="prev-next-title">shapepipe.utilities.header_downloader</p>
+      </div>
+    </a>
+    <a class="right-next"
+       href="shapepipe.utilities.mask_query.html"
+       title="next page">
+      <div class="prev-next-info">
+        <p class="prev-next-subtitle">next</p>
+        <p class="prev-next-title">shapepipe.utilities.mask_query</p>
+      </div>
+      <i class="fa-solid fa-angle-right"></i>
+    </a>
+</div>
+                </footer>
+              
+            </div>
+            
+            
+              
+                <dialog id="pst-secondary-sidebar-modal"></dialog>
+                <div id="pst-secondary-sidebar" class="bd-sidebar-secondary bd-toc"><div class="sidebar-secondary-items sidebar-secondary__inner">
+
+
+  <div class="sidebar-secondary-item"><div
+    id="pst-page-navigation-heading-2"
+    class="page-toc tocsection onthispage">
+    <i class="fa-solid fa-list"></i> Contents
+  </div>
+  <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
+    <ul class="pst-show_toc_level nav section-nav flex-column">
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.dra_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.dra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.ddec_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.ddec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.err_ra_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.err_dec_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.scatter_ra_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.scatter_dec_arcsec"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstrometricOffset.n_matched"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.n_matched</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id0"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.dra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id1"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.ddec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id2"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id3"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.err_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id4"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_ra_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id5"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.scatter_dec_arcsec</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id6"><code class="docutils literal notranslate"><span class="pre">AstrometricOffset.n_matched</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle"><code class="docutils literal notranslate"><span class="pre">HscStampBundle</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.image"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.image</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.weight"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.weight</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.flag"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.flag</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.psf"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.psf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.int_pos"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.int_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.offsets"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.offsets</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.pixel_pos"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.pixel_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscStampBundle.valid"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.valid</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id7"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.image</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id8"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.weight</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id9"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.flag</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id10"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.psf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id11"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.int_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id12"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.offsets</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id13"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.pixel_pos</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#id14"><code class="docutils literal notranslate"><span class="pre">HscStampBundle.valid</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.estimate_astrometric_offset"><code class="docutils literal notranslate"><span class="pre">estimate_astrometric_offset()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.apply_astrometric_offset"><code class="docutils literal notranslate"><span class="pre">apply_astrometric_offset()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D._eval"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D._eval()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D.forward"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D.forward()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._PolyMap2D.inverse"><code class="docutils literal notranslate"><span class="pre">_PolyMap2D.inverse()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._parse_polymap_block"><code class="docutils literal notranslate"><span class="pre">_parse_polymap_block()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs.from_ast_string"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs.from_ast_string()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs.pixel_to_sky"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs.pixel_to_sky()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.AstSkyWcs.sky_to_pixel"><code class="docutils literal notranslate"><span class="pre">AstSkyWcs.sky_to_pixel()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._point_in_polygon"><code class="docutils literal notranslate"><span class="pre">_point_in_polygon()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._psfex_monomials"><code class="docutils literal notranslate"><span class="pre">_psfex_monomials()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.ccd_id"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.ccd_id</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.weight"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.weight</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.bbox"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.bbox</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.polygon"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.polygon</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.wcs"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.wcs</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.basis"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.basis</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.pixstep"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.pixstep</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.degree"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.degree</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.ctx_offset"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.ctx_offset</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.ctx_scale"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.ctx_scale</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._CcdPsfEntry.coadd_bbox"><code class="docutils literal notranslate"><span class="pre">_CcdPsfEntry.coadd_bbox</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._fitsio_header_to_astropy"><code class="docutils literal notranslate"><span class="pre">_fitsio_header_to_astropy()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._build_wcs_header"><code class="docutils literal notranslate"><span class="pre">_build_wcs_header()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._needed_archive_hdus"><code class="docutils literal notranslate"><span class="pre">_needed_archive_hdus()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._read_fits_table_and_headers"><code class="docutils literal notranslate"><span class="pre">_read_fits_table_and_headers()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf.n_ccds"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf.n_ccds</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf._coadd_to_sky"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf._coadd_to_sky()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf.evaluate"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf.evaluate()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoaddPsf.evaluate_batch"><code class="docutils literal notranslate"><span class="pre">HscCoaddPsf.evaluate_batch()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc._slice_stamps"><code class="docutils literal notranslate"><span class="pre">_slice_stamps()</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd"><code class="docutils literal notranslate"><span class="pre">HscCoadd</span></code></a><ul class="nav section-nav flex-column">
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.band"><code class="docutils literal notranslate"><span class="pre">HscCoadd.band</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd._read_plane"><code class="docutils literal notranslate"><span class="pre">HscCoadd._read_plane()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.image"><code class="docutils literal notranslate"><span class="pre">HscCoadd.image</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.mask"><code class="docutils literal notranslate"><span class="pre">HscCoadd.mask</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.variance"><code class="docutils literal notranslate"><span class="pre">HscCoadd.variance</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.psf"><code class="docutils literal notranslate"><span class="pre">HscCoadd.psf</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.bad_bitmask"><code class="docutils literal notranslate"><span class="pre">HscCoadd.bad_bitmask()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.weight_and_flag"><code class="docutils literal notranslate"><span class="pre">HscCoadd.weight_and_flag()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.extract_stamps"><code class="docutils literal notranslate"><span class="pre">HscCoadd.extract_stamps()</span></code></a></li>
+<li class="toc-h3 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.HscCoadd.export_ngmix_sqlite"><code class="docutils literal notranslate"><span class="pre">HscCoadd.export_ngmix_sqlite()</span></code></a></li>
+</ul>
+</li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.utilities.hsc.galaxy_astrometric_offset"><code class="docutils literal notranslate"><span class="pre">galaxy_astrometric_offset()</span></code></a></li>
+</ul>
+  </nav></div>
+
+</div></div>
+              
+            
+          </div>
+          <footer class="bd-footer-content">
+            
+<div class="bd-footer-content__inner container">
+  
+  <div class="footer-item">
+    
+<p class="component-author">
+By CosmoStat
+</p>
+
+  </div>
+  
+  <div class="footer-item">
+    
+
+  <p class="copyright">
+    
+      © Copyright 2022, CosmoStat.
+      <br/>
+    
+  </p>
+
+  </div>
+  
+  <div class="footer-item">
+    <p class="last-updated">
+  Last updated on 17 Dec, 2026.
+  <br/>
+</p>
+  </div>
+  
+  <div class="footer-item">
+    
+  </div>
+  
+</div>
+          </footer>
+        
+
+      </main>
+    </div>
+  </div>
+  
+  <!-- Scripts loaded after <body> so the DOM is not blocked -->
+  <script defer src="_static/scripts/bootstrap.js?digest=90905a2f556bf617f1a9"></script>
+<script defer src="_static/scripts/pydata-sphinx-theme.js?digest=90905a2f556bf617f1a9"></script>
+
+  <footer class="bd-footer">
+  </footer>
+  </body>
+</html>
