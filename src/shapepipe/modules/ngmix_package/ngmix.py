@@ -3950,7 +3950,7 @@ def do_ngmix_metacal(
         from shapepipe.modules.ngmix_package import numba_metacal
 
         resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
-            gal_obs_list, prior, rng, metacal_noise
+            gal_obs_list, prior, metacal_noise
         )
         return MetacalResult(
             resdict=resdict,
