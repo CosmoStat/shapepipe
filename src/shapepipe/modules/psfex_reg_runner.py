@@ -7,6 +7,7 @@ regularization of PSFEx degree-2 models.
 from collections.abc import Iterable
 import math
 import os
+import re
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.psfex_reg_package.psfex_reg import regularize_exposure_psfs
@@ -25,12 +26,23 @@ def _flatten_paths(items):
     return out
 
 
+def split_star_paths(paths):
+    """Star catalogues ``[training, reserve]`` among ``paths``, told apart by the
+    percentage in ``star_split_ratio_<percent>-<number>.fits``."""
+    split = [], []
+    for path in paths:
+        name = re.match(r"star_split_ratio_(\d+)-.*\.fits$", os.path.basename(path))
+        if name:
+            split[int(name.group(1)) < 50].append(path)
+    return list(split)
+
+
 @module_runner(
     version="1.0",
     input_module="psfex_runner",
     file_pattern=["star_split_ratio_80", "psfex_cat"],
     file_ext=[".psf", ".cat"],
-    depends=["numpy", "astropy"],
+    depends=["numpy", "scipy", "astropy", "galsim"],
     run_method="serial",
 )
 def psfex_reg_runner(
@@ -88,6 +100,7 @@ def psfex_reg_runner(
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
     cat_paths = [p for p in all_paths if p.endswith(".cat")]
+    star_paths = split_star_paths(all_paths)
     if (lambda_quad > 0.0 or lambda_lin > 0.0) and (not psf_paths or not cat_paths):
         raise RuntimeError(
             f"psfex_reg_runner expected both .psf and .cat inputs, got "
@@ -106,6 +119,7 @@ def psfex_reg_runner(
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
         output_summary_path=summary_path,
+        star_paths=star_paths,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None
