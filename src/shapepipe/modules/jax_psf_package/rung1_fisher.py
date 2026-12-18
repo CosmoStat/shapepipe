@@ -237,7 +237,7 @@ def _refine_centroids_and_flux_jax(
         Uw = U * w_f[:, :, None]
         A = jnp.einsum("npi,npj->nij", U, Uw) + 1e-10 * jnp.eye(3)[None, :, :]
         b = jnp.einsum("npi,np->ni", Uw, v_f)
-        sol = jnp.linalg.solve(A, b)
+        sol = jnp.linalg.solve(A, b[..., None])[..., 0]
         f_new = jnp.maximum(sol[:, 0], 1.0)
         ddx = jnp.clip(sol[:, 1] / f_new, -0.35, 0.35)
         ddy = jnp.clip(sol[:, 2] / f_new, -0.35, 0.35)
@@ -323,7 +323,7 @@ def _schur_fisher_and_score_jax(
     #                   h_schur = h_J  - F_JU @ F_UU^{-1} @ h_U
     # Solve F_UU X = F_JU^T  and  F_UU u = h_U
     X = jnp.linalg.solve(F_UU, jnp.swapaxes(F_JU, -1, -2))  # (N, k_nuis, M)
-    u = jnp.linalg.solve(F_UU, h_U)                         # (N, k_nuis)
+    u = jnp.linalg.solve(F_UU, h_U[..., None])[..., 0]      # (N, k_nuis)
 
     F_schur = F_JJ - jnp.einsum("nik,nkj->nij", F_JU, X)
     F_schur = 0.5 * (F_schur + jnp.swapaxes(F_schur, -1, -2))
@@ -889,7 +889,7 @@ def fit_rung1_exposure(
         h_a = h_full[:, :3]
         h_b = h_full[:, 3:]
         X_ab = jnp.linalg.solve(F_aa, F_ab)
-        u_a = jnp.linalg.solve(F_aa, h_a)
+        u_a = jnp.linalg.solve(F_aa, h_a[..., None])[..., 0]
         F_hi = F_bb - jnp.einsum("nki,nkj->nij", F_ab, X_ab)
         h_hi = h_b - jnp.einsum("nki,nk->ni", F_ab, u_a)
 

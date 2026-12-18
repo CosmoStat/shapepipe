@@ -13,10 +13,13 @@ import tarfile
 from pathlib import Path
 from typing import Dict, Optional, Sequence
 
+import warnings
 import numpy as np
 from astropy.io import fits
-from astropy.wcs import WCS
+from astropy.wcs import FITSFixedWarning, WCS
 from scipy.spatial import cKDTree
+
+warnings.filterwarnings("ignore", category=FITSFixedWarning)
 
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     sextractor_vignet_offsets,

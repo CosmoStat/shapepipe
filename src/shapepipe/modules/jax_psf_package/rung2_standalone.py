@@ -366,7 +366,7 @@ def _refine_centroids_warped_jax(
         Uw = U * wf[:, :, None]
         A = jnp.einsum("npi,npj->nij", U, Uw) + 1e-10 * jnp.eye(3)[None, :, :]
         b = jnp.einsum("npi,np->ni", Uw, vf)
-        sol = jnp.linalg.solve(A, b)
+        sol = jnp.linalg.solve(A, b[..., None])[..., 0]
         f_new = jnp.maximum(sol[:, 0], 1.0)
         ddx = jnp.clip(sol[:, 1] / f_new, -0.35, 0.35)
         ddy = jnp.clip(sol[:, 2] / f_new, -0.35, 0.35)
@@ -696,7 +696,7 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         F_ab = F_full[:, :3, 3:]
         F_bb = F_full[:, 3:, 3:]
         X_ab = jnp.linalg.solve(F_aa, F_ab)
-        u_a = jnp.linalg.solve(F_aa, h_full[:, :3])
+        u_a = jnp.linalg.solve(F_aa, h_full[:, :3, None])[..., 0]
         F_hi = np.asarray(F_bb - jnp.einsum("nki,nkj->nij", F_ab, X_ab))[tr_idx]
         h_hi = np.asarray(h_full[:, 3:] - jnp.einsum("nki,nk->ni", F_ab, u_a))[tr_idx]
 
@@ -1208,7 +1208,7 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
         F_ab = F_all[:, :3, 3:]
         F_bb = F_all[:, 3:, 3:]
         X_ab = jnp.linalg.solve(F_aa, F_ab)
-        u_a = jnp.linalg.solve(F_aa, h_all[:, :3])
+        u_a = jnp.linalg.solve(F_aa, h_all[:, :3, None])[..., 0]
         F_hi = np.asarray(F_bb - jnp.einsum("nki,nkj->nij", F_ab, X_ab))[tr_idx]
         h_hi = np.asarray(h_all[:, 3:] - jnp.einsum("nki,nk->ni", F_ab, u_a))[tr_idx]
         F_hi_inv = np.linalg.inv(F_hi + 1e-5 * np.eye(K_hi)[None])
