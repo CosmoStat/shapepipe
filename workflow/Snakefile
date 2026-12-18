@@ -149,6 +149,39 @@ refuse_missing_masks(
     MASK_USERS, config.get("inputs", {}).get("masks"),
     f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
+
+# PSF star selection, config/<input>/<psf_star_selection>.setools exported as
+# SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
+# `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
+# bright-star locus and vetoes Gaia DR3 binaries from `gaia_binary_cat`
+# (built with workflow/scripts/build_gaia_binaries.py).
+# @sc [decision:star_selection_psf.star_selection_box]
+PSF_STAR_SELECTIONS = ("star_selection", "star_selection_hsm_gaia")
+PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
+if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
+    raise WorkflowError(
+        f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
+        f"{list(PSF_STAR_SELECTIONS)}.")
+
+
+def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where):
+    """Refuse a run whose PSF star selection vetoes Gaia binaries when
+    ``gaia_binary_cat`` is unset or missing on disk."""
+    if selection != "star_selection_hsm_gaia" or psf_model == "fake":
+        return
+    if not cat_path or not Path(cat_path).is_file():
+        raise WorkflowError(
+            f"psf_star_selection={selection} vetoes Gaia binaries, so "
+            f"gaia_binary_cat must name a catalogue on disk for {where} "
+            f"(got {cat_path!r}); build one with "
+            "workflow/scripts/build_gaia_binaries.py.")
+
+
+GAIA_BINARY_CAT = str(config.get("gaia_binary_cat") or "")
+refuse_missing_gaia_binary_cat(
+    PSF_STAR_SELECTION, PSF_MODEL, GAIA_BINARY_CAT,
+    f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
+
 # How images reach the run (exported as SP_RETRIEVE for the Git/Gie configs):
 # `symlink` to a local mirror, or `vos` download. Sims are always local.
 RETRIEVE_MODES = {"symlink", "vos"}
@@ -289,6 +322,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_REG_PRIOR",
         "SP_PSFEX_REG_FP_DEGREE",
         "SP_PSFEX_REG_STATIC_TEMPLATE",
+        "SP_GAIA_BINARY_CAT",
+        "SP_STAR_SELECTION",
         "SP_EXP_MASK_SUBDIR",
         "SP_EXP_MASK_RUNNER",
         "SP_WEIGHTMASK_CONFIG",
