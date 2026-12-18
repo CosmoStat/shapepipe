@@ -162,7 +162,7 @@ def one_stamp(noise, gal_hlr, psf_fwhm, img_size, n_epochs, shear, psf_shear,
         # inverse-variance path and metacal fixnoise gets the true sigma.
         stamp.bkg_rms = [np.full((img_size, img_size), noise) for _ in gals]
     try:
-        res = do_ngmix_metacal(stamp, prior, 1.0, rng,
+        res = do_ngmix_metacal(stamp, prior, rng,
                                centroid_source=centroid_source)
     except (BootPSFFailure, BootGalFailure):
         # Record a failed fit rather than aborting the grid. Pair masks drop
