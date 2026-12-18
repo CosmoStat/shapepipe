@@ -23,6 +23,9 @@ LOCUS_WIDTH_FLOOR = 0.02
 # Below this many values the locus is the median and normalised MAD.
 # @sc [decision:star_selection_psf.star_selection_box]
 LOCUS_MIN_SIZE = 20
+# Smallest KDE peak height, as a fraction of the highest, that can be the locus.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_PEAK_FRACTION = 0.2
 FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 
@@ -71,7 +74,18 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
             -0.5 * ((grid[:, None] - chunk[None, :]) / bandwidth) ** 2
         ).sum(axis=1)
 
-    peak = int(np.argmax(density))
+    # Stars are the smallest sources: the locus is the smallest-FWHM local
+    # maximum holding at least LOCUS_PEAK_FRACTION of the highest one, so a
+    # more populous compact-galaxy peak cannot take the box when a CCD has
+    # few stars.
+    is_max = np.r_[
+        density[0] > density[1],
+        (density[1:-1] > density[:-2]) & (density[1:-1] >= density[2:]),
+        density[-1] > density[-2],
+    ]
+    peak = int(
+        np.flatnonzero(is_max & (density >= LOCUS_PEAK_FRACTION * density.max()))[0]
+    )
     centre = grid[peak]
     if 0 < peak < len(grid) - 1:
         left, top, right = density[peak - 1:peak + 2]
