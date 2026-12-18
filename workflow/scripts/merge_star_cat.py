@@ -10,6 +10,11 @@ recording which CCD each row came from. It is the input to the rho/tau
 statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
+``psfex_stars/<exp>`` holds the stars PSFEx's fit accepted (``FLAGS_PSF == 0``
+in each CCD's ``psfex_cat``): position on the CCD, ``SNR_PSF``, SExtractor's
+``SNR_WIN`` and ``MAG_AUTO``, and ``CCD_NB``. They set the noise of each CCD's PSF model. The group covers the exposures whose
+tar holds ``psfex_cat`` members.
+
 Per-exposure datasets bound memory to one exposure and allow incremental
 updates rather than restacking ~40 GB of members at DR6 scale to add ~2 MB.
 See ``hdf5_reconcile.py`` for reconciliation semantics, shared with
@@ -64,6 +69,13 @@ MEMBER_PATTERN = persist_exp.resolve(MEMBER_PRODUCT)
 
 # Group holding the per-exposure datasets.
 GROUP = "exposures"
+
+# The stars PSFEx fitted, from its own output catalogues.
+FIT_PATTERN = persist_exp.resolve("psfex_cat")
+FIT_GROUP = "psfex_stars"
+FIT_DTYPE = np.dtype([("X", np.float32), ("Y", np.float32),
+                      ("SNR_PSF", np.float32), ("SNR_WIN", np.float32),
+                      ("MAG_AUTO", np.float32), ("CCD_NB", np.int32)])
 
 # psfex_interp writes a SExtractor-style file: empty primary, header-carrying
 # image extension, then the validation_psf table.
@@ -238,6 +250,25 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
     return data
 
 
+def read_fit_stars(exp: str, tar_path: Path) -> np.ndarray:
+    """The stars PSFEx accepted on every CCD of one exposure, stacked."""
+    rows = [np.empty(0, FIT_DTYPE)]
+    with tarfile.open(tar_path) as tf:
+        for name in sorted(n for n in tf.getnames() if fnmatch(n, FIT_PATTERN)):
+            with fits.open(tf.extractfile(name), memmap=False) as hdul:
+                cat = hdul["LDAC_OBJECTS"].data
+                cat = cat[cat["FLAGS_PSF"] == 0]
+                stars = np.empty(len(cat), FIT_DTYPE)
+                stars["X"], stars["Y"] = cat["X_IMAGE"], cat["Y_IMAGE"]
+                stars["SNR_PSF"] = cat["SNR_PSF"]
+                # NaN where psfex_runner did not add the stars' photometry.
+                for col in ("SNR_WIN", "MAG_AUTO"):
+                    stars[col] = cat[col] if col in cat.names else np.nan
+                stars["CCD_NB"] = ccd_number(name)
+                rows.append(stars)
+    return np.concatenate(rows)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--products-dir", required=True, type=Path,
@@ -271,18 +302,29 @@ def main() -> None:
               f"{' ...' if len(empty) > 5 else ''}")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    digest = hdf5_reconcile.schema_digest(ALL_COLUMNS)
+    fitted = {exp for exp, man in manifest_paths
+              if any(fnmatch(f["name"], FIT_PATTERN)
+                     for f in json.loads(man.read_text())["files"])}
+    with_fit = [(exp, tar) for exp, tar in chosen if exp in fitted]
+    # One digest covers both groups, so both plans precede either write.
+    digest = hdf5_reconcile.schema_digest(
+        ALL_COLUMNS + (FIT_GROUP,) + FIT_DTYPE.names)
     todo = hdf5_reconcile.plan(args.output, GROUP, chosen, digest)
-    if todo.empty():
+    todo_fit = hdf5_reconcile.plan(args.output, FIT_GROUP, with_fit, digest)
+    if todo.empty() and todo_fit.empty():
         print(f"[merge_star_cat] unchanged: {args.output} "
               f"({len(chosen)} exposure(s))")
         return
-    hdf5_reconcile.apply(args.output, GROUP, todo, chosen, read_exposure,
-                         digest, "n_exposures",
-                         hdf5_reconcile.code_provenance(args.snapshot_json))
-    print(f"[merge_star_cat] {todo.describe()} -> {args.output} "
-          f"({len(chosen)} exposure(s), {len(ALL_COLUMNS)} column(s), "
-          f"campaign {args.campaign})")
+    provenance = hdf5_reconcile.code_provenance(args.snapshot_json)
+    for group, plan, units, read, count in (
+            (GROUP, todo, chosen, read_exposure, "n_exposures"),
+            (FIT_GROUP, todo_fit, with_fit, read_fit_stars,
+             "n_psfex_exposures")):
+        if not plan.empty():
+            hdf5_reconcile.apply(args.output, group, plan, units, read,
+                                 digest, count, provenance)
+        print(f"[merge_star_cat] {group}: {plan.describe()} -> {args.output} "
+              f"({len(units)} exposure(s), campaign {args.campaign})")
 
 
 if __name__ == "__main__":
