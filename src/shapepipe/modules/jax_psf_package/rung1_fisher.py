@@ -192,7 +192,7 @@ def _compute_base_theta_vs_mean(
     return base_theta
 
 
-@partial(jax.jit, static_argnums=(6, 7, 8))
+@partial(jax.jit, static_argnums=(7, 8))
 def _refine_centroids_and_flux_jax(
     vignets: jnp.ndarray,
     masks: jnp.ndarray,
@@ -269,7 +269,7 @@ def _refine_centroids_and_flux_jax(
     return offsets_opt, f_hat, s0, var
 
 
-@partial(jax.jit, static_argnums=(6, 7))
+@partial(jax.jit, static_argnums=(7, 8))
 def _schur_fisher_and_score_jax(
     vignets: jnp.ndarray,
     masks: jnp.ndarray,
