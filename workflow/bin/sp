@@ -219,7 +219,7 @@ is_locked() {
 snapshot_code() {
   mkdir -p "$SNAPSHOT"
   if command -v rsync >/dev/null 2>&1; then
-    rsync -a --delete --copy-links --exclude '__pycache__' --exclude '*.egg-info' \
+    rsync -a --no-group --delete --copy-links --exclude '__pycache__' --exclude '*.egg-info' \
       "$HERE" "$REPO/src" "$REPO/scripts" "$REPO/profiles" "$SNAPSHOT/"
   else
     rm -rf "$SNAPSHOT"; mkdir -p "$SNAPSHOT"
