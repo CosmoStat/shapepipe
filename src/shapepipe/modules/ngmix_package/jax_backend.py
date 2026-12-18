@@ -47,19 +47,12 @@ if os.environ.get("SP_JAX_CACHE_DIR"):
     jax.config.update("jax_compilation_cache_dir", os.environ["SP_JAX_CACHE_DIR"])
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
 
-from .batches import buckets, pack, unpack  # noqa: E402
+from .batches import LM_PARS, buckets, pack, unpack  # noqa: E402
 from .jax_fitter import fit_gauss_lm_batch, make_sky_coords, psf_template_flux_init  # noqa: E402
 from .jax_metacal import SHEAR_STEP, make_batched_metacal_fn  # noqa: E402
 
 # The stock PSF observations' flat weight (ngmix.py PSF_NOISE).
 PSF_NOISE = 1e-5
-# Levenberg-Marquardt stopping rule. The fits run to a tight tolerance, so
-# that a sheared fit warm-started from the noshear solution does not stop
-# near it (a loose stop there biases the response low by ~1%); a fit still
-# moving at the iteration cap is accepted if its last step met the stock
-# fits' tolerance (ngmix DEFAULT_LM_PARS ftol and xtol).
-LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
-           "accept_tol": 1.0e-5}
 
 
 def _weighted_mean(x, w):

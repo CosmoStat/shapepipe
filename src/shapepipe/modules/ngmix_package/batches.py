@@ -16,8 +16,16 @@ import numpy as np
 TYPES = ("noshear", "1p", "1m", "2p", "2m")
 EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
 KEYS = ("image", "weight", "noise", "psf", "jac", "offset", "psf_offset")
-# Flag written for a type whose JAX fit did not converge (ngmix's MAXITER).
+# Flag written for a type whose fit did not converge (ngmix's MAXITER).
 FIT_FAILED = 32
+# Levenberg-Marquardt stopping rule of both fast engines (jax_backend,
+# numba_metacal). The fits run to a tight tolerance, so that a sheared fit
+# warm-started from the noshear solution does not stop near it (a loose stop
+# there biases the response low by ~1%); a fit still moving after max_iter
+# steps is accepted if its last step met the stock fits' tolerance (ngmix
+# DEFAULT_LM_PARS ftol and xtol).
+LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
+           "accept_tol": 1.0e-5}
 
 
 def obs_arrays(gal_obs_list):

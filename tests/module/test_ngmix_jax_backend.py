@@ -59,3 +59,27 @@ def test_jax_matches_stock(metacal_noise):
         np.testing.assert_allclose(j_orig["T_psf"], s_orig["T_psf"], rtol=1e-3)
         np.testing.assert_allclose(j_orig["g_psf"], s_orig["g_psf"], atol=5e-5)
         assert j_reconv["n_epoch"] == s_reconv["n_epoch"]
+
+
+@pytest.mark.parametrize("metacal_noise", ["fusion", "fixnoise"])
+def test_numba_equals_jax(metacal_noise):
+    """The CPU and GPU engines are one estimator: same objects, same numbers."""
+    kwargs = dict(centroid_source="hsm", metacal_noise=metacal_noise,
+                  metacal_psf="fitgauss")
+    shear = (0.02, -0.01)
+    cases = ((1, 3), (2, 2), (3, 5), (4, 1))
+    numba = make_backend("numba", **kwargs).fit(
+        [_job(s, shear, n) for s, n in cases])
+    fast = make_backend("jax", **kwargs).fit(
+        [_job(s, shear, n) for s, n in cases])
+    for (n_res, n_reconv, n_orig), (j_res, j_reconv, j_orig) in zip(numba, fast):
+        for name in METACAL_TYPES:
+            assert n_res[name]["flags"] == j_res[name]["flags"] == 0
+            for key in ("pars", "pars_cov", "s2n"):
+                np.testing.assert_allclose(n_res[name][key], j_res[name][key],
+                                           rtol=1e-8, atol=1e-12)
+            assert n_res[name]["nfev"] == j_res[name]["nfev"]
+        for n_psf, j_psf in ((n_reconv, j_reconv), (n_orig, j_orig)):
+            for key in ("g_psf", "g_psf_err", "T_psf", "T_psf_err"):
+                np.testing.assert_allclose(n_psf[key], j_psf[key],
+                                           rtol=1e-8, atol=1e-12)
