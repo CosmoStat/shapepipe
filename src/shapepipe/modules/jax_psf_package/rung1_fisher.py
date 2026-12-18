@@ -503,14 +503,16 @@ def _extract_pca_higher_modes(
     # Lift native-grid PCA modes onto oversampled model grid via Lanczos-3 interpolation
     g1_mod = model_basis_derivatives(jnp.asarray(mean_model))[0]
     g1_norm = float(np.linalg.norm(np.asarray(g1_mod)))
-    modes_mod = np.asarray(
+    modes_mod = np.array(
         render_lanczos_batch(
             jnp.asarray(modes_nat),
             jnp.zeros((n_pca, 2)),
             1.0 / float(sampling),
             n_mod,
             3,
-        )
+        ),
+        dtype=np.float64,
+        copy=True,
     )
     # Normalize each mode on model grid to match dS/dg1 norm
     for k in range(n_pca):
@@ -912,10 +914,12 @@ def fit_rung1_exposure(
         for k in range(K_hi):
             wk = rw_np / var_hi_diag[:, k]
             # Clip wild stars in mode k
-            ck = c_hi_mle[:, k]
+            ck = np.where(np.isfinite(c_hi_mle[:, k]), c_hi_mle[:, k], 0.0)
             med_k = float(np.median(ck))
             mad_k = 1.4826 * float(np.median(np.abs(ck - med_k))) + 1e-6
-            in_k = np.abs(ck - med_k) < 5.0 * mad_k
+            in_k = np.isfinite(c_hi_mle[:, k]) & (np.abs(ck - med_k) < 5.0 * mad_k)
+            if not np.any(in_k):
+                continue
             wk_in = wk * in_k
             mean_k = float(np.average(ck, weights=np.maximum(wk_in, 1e-12)))
             ck_cent = ck - mean_k

@@ -264,10 +264,12 @@ def _initial_mean_psf(exp: ExposureData, tr_sel: np.ndarray, sampling: float, n_
     if sampling == 1.0 and n_mod == n_nat:
         return med_nat
     # Upsample onto oversampled model grid and normalize so native-rendered sum == 1
-    up = np.asarray(
+    up = np.array(
         render_lanczos_batch(
             jnp.asarray(med_nat)[None], jnp.zeros((1, 2)), 1.0 / sampling, n_mod, a
-        )[0]
+        )[0],
+        dtype=np.float64,
+        copy=True,
     )
     up = np.maximum(up, 0.0)
     ren_nat = np.asarray(
