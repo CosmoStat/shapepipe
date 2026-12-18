@@ -274,6 +274,14 @@ psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 
+# Metacalibration's noise correction and reconvolution kernel
+# (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
+# FusionFilter, which adds only the noise the shear anisotropy needs; ngmix's
+# own default is `fixnoise`.
+# @sc [decision:shape_measurement.metacal_scheme]
+metacal_noise: fusion
+metacal_psf: fitgauss
+
 # ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
 # table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
 # object>.fits). They leave the catalogue unchanged.
