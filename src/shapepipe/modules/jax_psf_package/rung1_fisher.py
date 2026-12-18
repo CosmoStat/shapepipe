@@ -330,9 +330,9 @@ def _schur_fisher_and_score_jax(
     h_schur = h_J - jnp.einsum("nik,nk->ni", F_JU, u)
 
     # Core reduced chi2 per star (for outlier flagging)
-    core = (jnp.hypot(xx - W // 2, yy - H // 2) < 6.0).astype(jnp.float64) * masks.astype(jnp.float64)
+    core = (jnp.hypot(xx - W // 2, yy - H // 2) < 6.0).astype(jnp.float64)[None, :, :] * masks.astype(jnp.float64)
     res2_norm = ((vignets - f_hat[:, None, None] * s0) ** 2) / var
-    chi2_core = jnp.sum(res2_norm * core[None, :, :], axis=(1, 2)) / jnp.maximum(jnp.sum(core, axis=(1, 2)), 1.0)
+    chi2_core = jnp.sum(res2_norm * core, axis=(1, 2)) / jnp.maximum(jnp.sum(core, axis=(1, 2)), 1.0)
     return F_schur, h_schur, chi2_core
 
 
