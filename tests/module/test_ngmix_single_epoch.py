@@ -7,6 +7,7 @@ from astropy.io import fits
 from shapepipe.modules.ngmix_package.ngmix import (
     Postage_stamp,
     single_epoch_fits,
+    single_epoch_jobs,
     write_single_epoch,
 )
 from shapepipe.testing.simulate import make_data
@@ -47,3 +48,28 @@ def test_single_epoch_fits_recover_shear(tmp_path, noise):
     write_single_epoch(str(path), rows)
     data = fits.getdata(path)
     assert len(data) == 3 and list(data["x"]) == [100.0, 200.0, 300.0]
+
+
+def test_single_epoch_jobs_keep_each_epochs_offsets():
+    """Each one-epoch stamp holds its own epoch's galaxy and PSF offsets."""
+    gals, psfs, _, weights, flags, jacobs = make_data(
+        rng=np.random.RandomState(1), shear=(0.0, 0.0), noise=1e-5,
+        n_epochs=3, img_size=51,
+    )
+    stamp = Postage_stamp(bkg_sub=False)
+    stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
+        gals, psfs, weights, flags, jacobs,
+    )
+    stamp.ra, stamp.dec = [150.0] * 3, [2.0] * 3
+    stamp.ccd = 4
+    stamp.epoch_names = ["2000001-4", "2000002-11", "2000003-30"]
+    stamp.xy = [np.zeros(2)] * 3
+    stamp.offsets = [np.array([0.1 * k, 0.0]) for k in range(3)]
+    stamp.psf_offsets = [np.array([0.0, 0.1 * k]) for k in range(3)]
+
+    ones = [job.stamp for _, job in single_epoch_jobs(stamp, 7)]
+
+    for k, one in enumerate(ones):
+        assert len(one.offsets) == len(one.psf_offsets) == 1
+        assert one.offsets[0] is stamp.offsets[k]
+        assert one.psf_offsets[0] is stamp.psf_offsets[k]
