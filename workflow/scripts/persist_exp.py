@@ -310,6 +310,10 @@ def main() -> None:
             finally:
                 if old_tar is not None:
                     old_tar.close()
+        # filecmp.cmp(..., shallow=False) still caches by (path, size, mtime),
+        # so clear it before comparing the archive and manifest in case a caller
+        # runs main() repeatedly in one process within the same mtime tick.
+        filecmp.clear_cache()
         if tar_path.exists() and filecmp.cmp(tmp, tar_path, shallow=False):
             tmp.unlink()                  # unchanged: leave the mtime alone
         else:
