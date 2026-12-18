@@ -12,6 +12,7 @@ from hypothesis import strategies as st
 
 from shapepipe.pipeline import file_io
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    BAD_RESERVE,
     PSFExInterpolator,
     native_psf_stamps,
     sextractor_vignet_offsets,
@@ -266,7 +267,7 @@ def _write_dotpsf(path, basis, sampling):
     fits.HDUList([fits.PrimaryHDU(), table]).writeto(path)
 
 
-def _interpolator(tmp_path):
+def _interpolator(tmp_path, **kwargs):
     cat_path = tmp_path / "galaxies.fits"
     _write_galaxy_catalogue(cat_path, XWIN_IMAGE=[1.0], YWIN_IMAGE=[1.0])
     return PSFExInterpolator(
@@ -276,6 +277,7 @@ def _interpolator(tmp_path):
         img_number="001",
         w_log=SimpleNamespace(info=lambda message: None),
         pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
+        **kwargs,
     )
 
 
@@ -532,3 +534,66 @@ def test_write_output_validation_omits_accepted_column(tmp_path):
     assert "HSM_G1_STAR" in col_names
     assert "MAG" in col_names
     assert "SNR" in col_names
+
+
+@pytest.mark.decision("star_selection_psf.psf_reserve_gate")
+def test_reserve_gate_verdict_reaches_multi_epoch(tmp_path):
+    """The validation pass's reserve-star verdict decides the science path.
+
+    Seeded random CCDs, each a model with reserve stars whose residuals
+    against it range from star-like noise to a model fitted to galaxies, and
+    some failed HSM measurements. For every CCD: the header statistics are the
+    medians over the valid stars, the verdict follows the thresholds, the
+    multi-epoch interpolation declines exactly the rejected models while
+    validation-mode interpolation still renders them, and every CCD with
+    galaxy-like residuals is rejected.
+    """
+    rng = np.random.default_rng(1031)
+    gate = {"max_dg": 0.04, "max_dT": 0.08}
+    basis = _model_grid(1.0, 51)[None].astype(np.float32)
+    pos = np.array([[100.0, 200.0]])
+    interp = _interpolator(tmp_path, reserve_gate=gate)
+    n_broken = 0
+    for idx in range(60):
+        n_star = int(rng.integers(0, 25))
+        scale = 10 ** rng.uniform(-2.5, -0.5)
+        psf = np.zeros((n_star, 7))
+        psf[:, :2] = rng.normal(0, 0.05, (n_star, 2))
+        psf[:, 2] = rng.uniform(1.5, 3.0, n_star)
+        star = psf.copy()
+        star[:, :2] += rng.normal(0, scale, (n_star, 2))
+        star[:, 2] *= np.exp(rng.normal(0, scale, n_star))
+        star[:, 3] = rng.random(n_star) < 0.1
+        psf[:, 3] = rng.random(n_star) < 0.05
+
+        dotpsf = tmp_path / f"ccd{idx}.psf"
+        _write_dotpsf(dotpsf, basis, 1.0)
+        interp._dotpsf_path = str(dotpsf)
+        interp.star_shapes, interp.psf_shapes = star, psf
+        passed = interp._judge_reserve()
+
+        ok = (star[:, 3] == 0) & (psf[:, 3] == 0)
+        dg = np.hypot(*(star[ok, :2] - psf[ok, :2]).T)
+        dT = np.abs(1 - (psf[ok, 2] / star[ok, 2]) ** 2)
+        header = fits.getheader(dotpsf, 1)
+        assert header["RSV_N"] == ok.sum()
+        if ok.any():
+            npt.assert_allclose(header["RSV_DG"], np.median(dg))
+            npt.assert_allclose(header["RSV_DT"], np.median(dT))
+        expect = bool(
+            ok.any()
+            and np.median(dg) <= 0.04
+            and np.median(dT) <= 0.08
+        )
+        assert header["RSV_OK"] is passed is expect
+
+        science = interp.interpsfex(str(dotpsf), pos, reserve_verdict=True)
+        assert (isinstance(science, str) and science == BAD_RESERVE) is (
+            not expect
+        )
+        assert interp.interpsfex(str(dotpsf), pos).shape == (1, 51, 51)
+
+        if ok.sum() >= 3 and scale > 0.1:
+            n_broken += 1
+            assert not passed
+    assert n_broken > 5
