@@ -711,6 +711,7 @@ def test_process_counts_flagged_fits_across_batches(tmp_path, monkeypatch, flags
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
     inst._metacal_noise = module.METACAL_NOISE
+    inst._backend = module.NGMIX_BACKEND
     inst._defect_weighting = module.DEFECT_WEIGHTING
     inst._defect_fill = module.DEFECT_FILL
     inst._save_batch = 1
@@ -810,6 +811,7 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
     inst._metacal_noise = module.METACAL_NOISE
+    inst._backend = module.NGMIX_BACKEND
     inst._defect_weighting = module.DEFECT_WEIGHTING
     inst._defect_fill = module.DEFECT_FILL
     inst._save_batch = -1
@@ -1411,6 +1413,7 @@ def test_process_logs_and_counts_failed_epochs(tmp_path, monkeypatch):
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
     inst._metacal_noise = module.METACAL_NOISE
+    inst._backend = module.NGMIX_BACKEND
     inst._defect_weighting = module.DEFECT_WEIGHTING
     inst._defect_fill = module.DEFECT_FILL
     inst._save_batch = -1
