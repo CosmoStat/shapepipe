@@ -43,10 +43,13 @@ input_types:
     tile_detection: unions_catalogue
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: psfex
+    # @sc [decision:masking.pixel_mask_source]
+    exposure_masking: weightmask
   image_sims:
     tile_detection: sextractor
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fake
+    exposure_masking: survey
     # Epoch-membership CCD bounds (config_tile_Sx.ini CCD_SIZE, 0-based,
     # strict): the simulated CCDs are 2048x4612 with no overscan, so a stamp
     # centre rounds onto the image only for 0 < x < 2047, 0 < y < 4611. Data
@@ -61,11 +64,17 @@ input_types:
 # - tile_list: text file with tile IDs
 # - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
-# - inputs.masks (data only): the UNIONS sky-fixed masks, one boolean
-#   healsparse map per bit of the band-combined ugriz mask (nside 131072,
-#   True = masked), queried per object by make_cat -- never rasterized.
-#   Consumed by MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which
-#   carries the bit table. Required for input_type: data.
+# - inputs.masks: the UNIONS sky-fixed masks, one boolean healsparse map per
+#   bit of the band-combined ugriz mask (nside 131072, True = masked), queried
+#   per object -- never rasterized. Data tiles consume them through
+#   MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which carries the bit
+#   table; PSF-star selection vetoes the manual mask (bit 8) through MASK_PATHS
+#   in the exposure configs, which the simulations share. Required unless
+#   input_type: image_sims with psf_model: fake (mask_users in the Snakefile).
+# - inputs.star_colours (optional): FITS table of RA, DEC, GI (dereddened
+#   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
+#   star_colour_runner to drop impure PSF training stars and give each star
+#   GI_COLOR. Unset, the star splits pass through unchanged.
 # - inputs.catalogues: UNIONS per-tile catalogues, a local directory
 #   (symlinked in) or a vos: URL (tile_detection: unions_catalogue)
 # - psf_dict: simulation PSF stamps (psf_model: fake)
@@ -109,6 +118,7 @@ machines:
         # picks the grid by setting `run:` alone.
         tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
         exposures: /n09data/hervas/skills_out/$run/images/SP_exp
+        masks: $base_dir/masks/dr6-2026-08
       # Dictionary of PSF model stamps, which psf_model: fake reads in place
       # of an exposure PSF fit.
       psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 
@@ -227,9 +237,42 @@ ngmix_chunks: 8
 # defect_fill: noise
 
 # PSFEx configuration file under workflow/config/<chain>/ (exp_psf).
-# Unset: default.psfex (Run 1: PSF_SAMPLING 1.0, PSF_SIZE 51,51).
-# Set default_0p7.psfex for Run 2 (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
-# psfex_config: default_0p7.psfex
+# Unset: default_0p7.psfex (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
+# Set default.psfex for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
+# psfex_config: default.psfex
+
+# PSFEx stamp phase rendering (exp_psf validation and tile_vignets galaxy path).
+# Unset (true for psf_model: psfex): renders each PSF stamp at the star VIGNET
+# or galaxy-epoch sub-pixel phase (with ngmix Jacobian registration).
+# Set false for centred Run-1 reproduction.
+# stamp_phase: false
+
+# Per-exposure weight map and defect mask source: `weightmask` (default for
+# real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
+# L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
+# delivered survey static bad pixels less compact value-8 CR islands) or
+# `survey` (delivered survey weight/flag images; default for image_sims).
+# Under `weightmask`, tile_ngmix defaults to `ngmix_weight_source: exposure_weight`
+# (feeding weightmask inverse-variance weights directly into ngmix); under
+# `survey`, ngmix defaults to `bkg_rms` (SExtractor 1/BACKGROUND_RMS^2).
+# exposure_masking: survey
+# ngmix_weight_source: exposure_weight
+# weightmask_config: /path/to/weightmask_overrides.yml
+# weightmask_streaks: false
+# weightmask_preserve_survey_mask: true
+# weightmask_flat_dir: /path/to/flats
+
+# Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
+# each CCD's linear and quadratic modes are shrunk toward a degree-6
+# polynomial across the whole focal plane, fitted to all of the exposure's
+# CCDs (fp_global), with penalties in effective training stars. Set
+# psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
+# (Run 1).
+# @sc [decision:star_selection_psf.psf_regularisation]
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static
+psfex_reg_fp_degree: 6            # focal-plane polynomial degree
+psfex_reg_lambda: 120             # quadratic penalty (0 = off)
+psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
