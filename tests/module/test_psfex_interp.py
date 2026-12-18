@@ -12,8 +12,10 @@ from hypothesis import strategies as st
 
 from shapepipe.pipeline import file_io
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    BAD_RESERVE,
     PSFExInterpolator,
     native_psf_stamps,
+    reserve_gate_passes,
     sextractor_vignet_offsets,
 )
 
@@ -266,16 +268,17 @@ def _write_dotpsf(path, basis, sampling):
     fits.HDUList([fits.PrimaryHDU(), table]).writeto(path)
 
 
-def _interpolator(tmp_path):
+def _interpolator(tmp_path, img_number="-1234567-0", **kwargs):
     cat_path = tmp_path / "galaxies.fits"
     _write_galaxy_catalogue(cat_path, XWIN_IMAGE=[1.0], YWIN_IMAGE=[1.0])
     return PSFExInterpolator(
         dotpsf_path=None,
         galcat_path=str(cat_path),
         output_path=str(tmp_path),
-        img_number="001",
+        img_number=img_number,
         w_log=SimpleNamespace(info=lambda message: None),
         pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
+        **kwargs,
     )
 
 
@@ -388,17 +391,20 @@ def test_sextractor_vignet_offsets_round_the_barycentre():
     )
 
 
-def test_psfex_config_switch_preserves_run1_default_and_exposes_0p7(monkeypatch):
-    """Default config reproduces Run 1 (default.psfex, centred validation);
-    SP_PSFEX_CONFIG selects default_0p7.psfex for Run 2."""
+def test_psfex_config_switch_defaults_to_0p7_phase_and_allows_run1(monkeypatch):
+    """Default config uses default_0p7.psfex and sub-pixel phase rendering on
+    both validation and galaxy paths; SP_PSFEX_CONFIG and SP_STAMP_PHASE allow
+    Run-1 reproduction."""
     from pathlib import Path
     from shapepipe.pipeline.config import CustomParser
 
     config_dir = (
         Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
     )
+    imsim_dir = config_dir.parent / "cfis_image_sims"
     assert (config_dir / "default.psfex").is_file()
     assert (config_dir / "default_0p7.psfex").is_file()
+    assert (imsim_dir / "default_0p7.psfex").is_file()
 
     def _psfex_kv(path):
         out = {}
@@ -417,19 +423,28 @@ def test_psfex_config_switch_preserves_run1_default_and_exposes_0p7(monkeypatch)
     assert float(kv_run2["PSF_SAMPLING"]) == 0.7
     assert kv_run2["PSF_SIZE"] == "73,73"
 
-    parser = CustomParser()
-    parser.read(config_dir / "config_exp_psfex.ini")
     monkeypatch.setenv("SP_CONFIG", str(config_dir))
     monkeypatch.delenv("SP_PSFEX_CONFIG", raising=False)
-    assert parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
-        config_dir / "default.psfex"
-    )
-    assert parser.getboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
+    monkeypatch.delenv("SP_STAMP_PHASE", raising=False)
 
-    monkeypatch.setenv("SP_PSFEX_CONFIG", "default_0p7.psfex")
-    assert parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
+    exp_parser = CustomParser()
+    exp_parser.read(config_dir / "config_exp_psfex.ini")
+    assert exp_parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
         config_dir / "default_0p7.psfex"
     )
+    assert exp_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is True
+
+    tile_parser = CustomParser()
+    tile_parser.read(config_dir / "config_tile_PiViVi_psfex.ini")
+    assert tile_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is True
+
+    monkeypatch.setenv("SP_PSFEX_CONFIG", "default.psfex")
+    monkeypatch.setenv("SP_STAMP_PHASE", "False")
+    assert exp_parser.getexpanded("PSFEX_RUNNER", "DOT_PSFEX_FILE") == str(
+        config_dir / "default.psfex"
+    )
+    assert exp_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
+    assert tile_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
 
 
 @pytest.mark.parametrize("poldeg", [None, 0], ids=["no_poldeg1", "poldeg1_0"])
@@ -524,7 +539,7 @@ def test_write_output_validation_omits_accepted_column(tmp_path):
 
     interp._write_output_validation(star_dict)
 
-    out_path = tmp_path / "validation_psf001.fits"
+    out_path = tmp_path / "validation_psf-1234567-0.fits"
     with fits.open(out_path) as hdul:
         col_names = hdul[2].columns.names
     assert "ACCEPTED" not in col_names
@@ -532,3 +547,119 @@ def test_write_output_validation_omits_accepted_column(tmp_path):
     assert "HSM_G1_STAR" in col_names
     assert "MAG" in col_names
     assert "SNR" in col_names
+
+
+@pytest.mark.decision("star_selection_psf.psf_reserve_gate")
+def test_reserve_gate_verdict_reaches_multi_epoch(tmp_path):
+    """The validation pass's reserve-star verdict decides the science path.
+
+    Seeded random CCDs, each a model with reserve stars whose residuals
+    against it range from star-like noise to a model fitted to galaxies, and
+    some failed HSM measurements. For every CCD: the header statistics are the
+    medians over the valid stars, the verdict follows the thresholds, the
+    multi-epoch interpolation declines exactly the rejected models while
+    validation-mode interpolation still renders them, and every CCD with
+    galaxy-like residuals is rejected.
+    """
+    rng = np.random.default_rng(1031)
+    gate = {"max_dg": 0.04, "max_dT": 0.08}
+    basis = _model_grid(1.0, 51)[None].astype(np.float32)
+    pos = np.array([[100.0, 200.0]])
+    interp = _interpolator(tmp_path, reserve_gate=gate)
+    n_broken = 0
+    for idx in range(60):
+        n_star = int(rng.integers(0, 25))
+        scale = 10 ** rng.uniform(-2.5, -0.5)
+        psf = np.zeros((n_star, 7))
+        psf[:, :2] = rng.normal(0, 0.05, (n_star, 2))
+        psf[:, 2] = rng.uniform(1.5, 3.0, n_star)
+        star = psf.copy()
+        star[:, :2] += rng.normal(0, scale, (n_star, 2))
+        star[:, 2] *= np.exp(rng.normal(0, scale, n_star))
+        star[:, 3] = rng.random(n_star) < 0.1
+        psf[:, 3] = rng.random(n_star) < 0.05
+
+        dotpsf = tmp_path / f"ccd{idx}.psf"
+        _write_dotpsf(dotpsf, basis, 1.0)
+        interp._dotpsf_path = str(dotpsf)
+        interp.star_shapes, interp.psf_shapes = star, psf
+        passed = interp._judge_reserve()
+
+        ok = (star[:, 3] == 0) & (psf[:, 3] == 0)
+        dg = np.hypot(*(star[ok, :2] - psf[ok, :2]).T)
+        dT = np.abs(1 - (psf[ok, 2] / star[ok, 2]) ** 2)
+        header = fits.getheader(dotpsf, 1)
+        assert header["RSV_N"] == ok.sum()
+        if ok.any():
+            npt.assert_allclose(header["RSV_DG"], np.median(dg))
+            npt.assert_allclose(header["RSV_DT"], np.median(dT))
+        expect = bool(
+            ok.any()
+            and np.median(dg) <= 0.04
+            and np.median(dT) <= 0.08
+        )
+        assert header["RSV_OK"] is passed is expect
+
+        science = interp.interpsfex(str(dotpsf), pos, reserve_verdict=True)
+        assert (isinstance(science, str) and science == BAD_RESERVE) is (
+            not expect
+        )
+        assert interp.interpsfex(str(dotpsf), pos).shape == (1, 51, 51)
+
+        if ok.sum() >= 3 and scale > 0.1:
+            n_broken += 1
+            assert not passed
+    assert n_broken > 5
+
+
+@pytest.mark.decision("star_selection_psf.psf_reserve_gate")
+def test_reserve_gate_count_scaling():
+    """Count-aware gate widens as sqrt(ref_n / max(n, 3)) below ref_n only.
+
+    With ref_n=0 (default), fixed thresholds apply unchanged. With ref_n=12,
+    CCDs with n >= 12 are unchanged, sparse CCDs (3 <= n < 12) widen by
+    sqrt(12 / n), n in (1, 2) clamps at n=3 (2x max), n=0 always fails, and
+    galaxy-trained CCDs (|dg| >= 0.09) still fail at every n.
+    """
+    # Default ref_n=0 reproduces fixed (0.04, 0.08) gate exactly
+    assert reserve_gate_passes(6, 0.039, 0.05, 0.04, 0.08, ref_n=0)
+    assert not reserve_gate_passes(6, 0.045, 0.05, 0.04, 0.08, ref_n=0)
+
+    # n == 0 always fails even with ref_n > 0
+    assert not reserve_gate_passes(0, 0.0, 0.0, 0.04, 0.08, ref_n=12)
+
+    # n >= ref_n uses unscaled thresholds
+    assert reserve_gate_passes(12, 0.040, 0.080, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(12, 0.041, 0.020, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(20, 0.020, 0.081, 0.04, 0.08, ref_n=12)
+
+    # n = 6 -> scale = sqrt(2) ~= 1.414 -> max_dg ~= 0.0566, max_dT ~= 0.1131
+    assert reserve_gate_passes(6, 0.048, 0.030, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(6, 0.058, 0.030, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(6, 0.020, 0.115, 0.04, 0.08, ref_n=12)
+
+    # n = 1, 2 clamp at n = 3 -> scale = 2.0 -> max_dg = 0.08, max_dT = 0.16
+    assert reserve_gate_passes(1, 0.079, 0.159, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(1, 0.081, 0.050, 0.04, 0.08, ref_n=12)
+    assert not reserve_gate_passes(2, 0.050, 0.161, 0.04, 0.08, ref_n=12)
+
+
+def test_config_expanded_reserve_and_me_psf_pattern(monkeypatch):
+    """ME_DOT_PSF_PATTERN and RESERVE_REF_N expand ${VAR:-default} via getexpanded."""
+    from shapepipe.pipeline.config import CustomParser
+
+    cfg = CustomParser()
+    cfg.read_string(
+        "[PSFEX_INTERP_RUNNER]\n"
+        "ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}\n"
+        "RESERVE_REF_N = ${SP_PSF_RESERVE_REF_N:-0}\n"
+    )
+    monkeypatch.delenv("SP_STAR_TRAIN_RATIO", raising=False)
+    monkeypatch.delenv("SP_PSF_RESERVE_REF_N", raising=False)
+    assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_80"
+    assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 0.0
+
+    monkeypatch.setenv("SP_STAR_TRAIN_RATIO", "90")
+    monkeypatch.setenv("SP_PSF_RESERVE_REF_N", "12")
+    assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_90"
+    assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 12.0
