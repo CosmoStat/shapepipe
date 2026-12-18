@@ -60,7 +60,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="15 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="18 Dec, 2026"/>
   
     
     <script src="_static/searchtools.js"></script>
@@ -701,9 +701,12 @@ carry it.
 <code class="docutils literal notranslate"><span class="pre">NUMBER</span></code>, is cut on the grid of each object’s VIGNET, centred where
 SExtractor centres VIGNET (<a class="reference internal" href="#shapepipe.modules.sextractor_package.sextractor_script.vignet_centre" title="shapepipe.modules.sextractor_package.sextractor_script.vignet_centre"><code class="xref py py-func docutils literal notranslate"><span class="pre">vignet_centre()</span></code></a> of <code class="docutils literal notranslate"><span class="pre">X_IMAGE_DBL</span></code> /
 <code class="docutils literal notranslate"><span class="pre">Y_IMAGE_DBL</span></code>, <a class="reference internal" href="#shapepipe.modules.sextractor_package.sextractor_script.cut_stamps" title="shapepipe.modules.sextractor_package.sextractor_script.cut_stamps"><code class="xref py py-func docutils literal notranslate"><span class="pre">cut_stamps()</span></code></a>), and written, int32 and 0 off the image, as
-<code class="docutils literal notranslate"><span class="pre">SEG_VIGNET</span></code> in <code class="docutils literal notranslate"><span class="pre">LDAC_OBJECTS</span></code>, which ngmix’s UberSeg blend handling
-reads. The double positions (<a class="reference internal" href="#shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_param_file" title="shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_param_file"><code class="xref py py-func docutils literal notranslate"><span class="pre">seg_vignet_param_file()</span></code></a>) are dropped;
-every other HDU and column is kept.</p>
+<code class="docutils literal notranslate"><span class="pre">SEG_VIGNET</span></code> in <code class="docutils literal notranslate"><span class="pre">LDAC_OBJECTS</span></code>, which sets ngmix’s catalogue-level
+neighbour flag. <code class="docutils literal notranslate"><span class="pre">SEG_LABEL</span></code> keeps each object’s check-image label,
+which the catalogue join does not renumber, so vignetmaker can relabel
+the full check image to the final <code class="docutils literal notranslate"><span class="pre">NUMBER</span></code>. The double positions
+(<a class="reference internal" href="#shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_param_file" title="shapepipe.modules.sextractor_package.sextractor_script.seg_vignet_param_file"><code class="xref py py-func docutils literal notranslate"><span class="pre">seg_vignet_param_file()</span></code></a>) are dropped; every other HDU and column
+is kept.</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -1081,7 +1084,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 15 Dec, 2026.
+  Last updated on 18 Dec, 2026.
   <br/>
 </p>
   </div>

@@ -57,7 +57,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="15 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="18 Dec, 2026"/>
   
     
     <script src="../../../../_static/searchtools.js"></script>
@@ -1168,7 +1168,7 @@
 <span class="sd">    catalog measured on a tile</span>
 
 <span class="sd">    The per-object columns (``obj_id``, ``ra``, ``dec``, ``flux``) are held</span>
-<span class="sd">    for every row. The stamp columns (``vign``, ``seg``) are held only for</span>
+<span class="sd">    for every row. The stamp column ``seg`` is held only for</span>
 <span class="sd">    the chunk's rows (``self.rows``) as :class:`ChunkStamps`, still indexed</span>
 <span class="sd">    by tile-catalogue row: the catalogues are memory-mapped, so a chunk reads</span>
 <span class="sd">    only its own stamps.</span>
@@ -1177,9 +1177,9 @@
 <span class="sd">    ----------</span>
 <span class="sd">    cat_path : str</span>
 <span class="sd">        Path to the tile SExtractor catalogue. Its optional ``SEG_VIGNET``</span>
-<span class="sd">        column, one integer coadd segmentation stamp per object on the grid</span>
-<span class="sd">        of its ``VIGNET``, becomes ``self.seg``, which defines the neighbours</span>
-<span class="sd">        under both blend handlings; without it ``self.seg`` is ``None``.</span>
+<span class="sd">        column becomes ``self.seg`` for the catalogue-level neighbour flag</span>
+<span class="sd">        and centre-label diagnostic. Epoch masks come from the registered</span>
+<span class="sd">        categories in the image vignette store.</span>
 <span class="sd">    row_min, row_max : int, optional</span>
 <span class="sd">        First and last catalogue row of the chunk (1-based, inclusive; see</span>
 <span class="sd">        :func:`chunk_rows`). The default, ``-1``, is unbounded, so the whole</span>
@@ -1217,16 +1217,8 @@
 
         <span class="c1"># Optional columns — may be absent in external (non-SExtractor) catalogs</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">flux</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s1">'FLUX_AUTO'</span><span class="p">])</span> <span class="k">if</span> <span class="s1">'FLUX_AUTO'</span> <span class="ow">in</span> <span class="n">cols</span> <span class="k">else</span> <span class="kc">None</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">vign</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="n">ChunkStamps</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s1">'VIGNET'</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">rows</span><span class="p">)</span>
-            <span class="k">if</span> <span class="s1">'VIGNET'</span> <span class="ow">in</span> <span class="n">cols</span>
-            <span class="k">else</span> <span class="kc">None</span>
-        <span class="p">)</span>
-
-        <span class="c1"># Coadd-frame segmentation stamp (integer labels, the catalogue's</span>
-        <span class="c1"># NUMBER), one per object on the grid of its VIGNET, overlaid</span>
-        <span class="c1"># unchanged on every epoch; it defines the neighbours (shapepipe#776,</span>
-        <span class="c1"># split_tile_markers, uberseg_mask).</span>
+        <span class="c1"># Tile-grid labels supply the catalogue-level neighbour flag.</span>
+        <span class="c1"># Per-epoch registered labels are read from the image vignette store.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">seg</span> <span class="o">=</span> <span class="p">(</span>
             <span class="n">ChunkStamps</span><span class="p">(</span><span class="n">data</span><span class="p">[</span><span class="s1">'SEG_VIGNET'</span><span class="p">],</span> <span class="bp">self</span><span class="o">.</span><span class="n">rows</span><span class="p">)</span>
             <span class="k">if</span> <span class="s1">'SEG_VIGNET'</span> <span class="ow">in</span> <span class="n">cols</span>
@@ -1247,33 +1239,20 @@
 <span class="sd">    Parameters</span>
 <span class="sd">    ----------</span>
 <span class="sd">    bkg_sub: bool</span>
-
-<span class="sd">    megacam_flip: bool</span>
-<span class="sd">    We probably want to put weight and flag options here too</span>
+<span class="sd">        Subtract per-epoch backgrounds.</span>
 
 <span class="sd">    """</span>
-    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span>
-        <span class="bp">self</span><span class="p">,</span>
-        <span class="n">bkg_sub</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-        <span class="n">megacam_flip</span><span class="o">=</span><span class="kc">True</span>
-
-    <span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="fm">__init__</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">bkg_sub</span><span class="o">=</span><span class="kc">True</span><span class="p">):</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">gals</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">psfs</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">weights</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">flags</span> <span class="o">=</span> <span class="p">[]</span>
-        <span class="c1"># Neighbour masks, one per epoch: the pixels marked -1e30 in the tile</span>
-        <span class="c1"># VIGNET on other detections' footprints (off-tile markers get zero</span>
-        <span class="c1"># weight instead; see split_tile_markers), MegaCam-flipped to the</span>
-        <span class="c1"># epoch. noisefill zero-weights and noise-fills them, and the epoch</span>
-        <span class="c1"># cuts do not count them (see prepare_ngmix_weights).</span>
+        <span class="c1"># Exposure-grid neighbour masks from full-tile foreign nonzero</span>
+        <span class="c1"># segmentation footprints. Epoch cuts do not count neighbours.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">neighbours</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">bkg_rms</span> <span class="o">=</span> <span class="p">[]</span>
-        <span class="c1"># Segmentation stamps, one per epoch, used only by the "uberseg" blend</span>
-        <span class="c1"># handling; empty under the default "noisefill". All epochs carry the</span>
-        <span class="c1"># SAME coadd-frame seg stamp (shapepipe#776: one coadd seg per object,</span>
-        <span class="c1"># no per-epoch reprojection), each MegaCam-flipped to match its galaxy</span>
-        <span class="c1"># stamp so the overlay stays registered.</span>
+        <span class="c1"># Exposure-grid segmentation stamps, sampled upstream from the full</span>
+        <span class="c1"># tile segmentation. UberSeg partitions these native-grid labels.</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">segs</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">jacobs</span> <span class="o">=</span> <span class="p">[]</span>
         <span class="c1"># Per-epoch sub-pixel [row, col] coadd-centroid offset propagated from</span>
@@ -1304,7 +1283,6 @@
         <span class="bp">self</span><span class="o">.</span><span class="n">min_dist_interp</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">min_dist_noisefill</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">inf</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">bkg_sub</span> <span class="o">=</span> <span class="n">bkg_sub</span>
-        <span class="bp">self</span><span class="o">.</span><span class="n">megacam_flip</span> <span class="o">=</span> <span class="n">megacam_flip</span>
 
 <div class="viewcode-block" id="Postage_stamp.record_defects">
 <a class="viewcode-back" href="../../../../shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.Postage_stamp.record_defects">[docs]</a>
@@ -1348,9 +1326,9 @@
 <span class="sd">        @sc [decision:shape_measurement.defect_flagging,label:schema] footprint-defect-flags</span>
 <span class="sd">        ``imaflags_iso`` is the bitwise OR of all instrument bits in the</span>
 <span class="sd">        exposure flag stamp on ``seg == obj_id``, OR'ed across epochs kept</span>
-<span class="sd">        after the masked-fraction cut and central veto. ``seg`` is the coadd</span>
-<span class="sd">        SEG_VIGNET, already MegaCam-flipped to the epoch frame; it is not an</span>
-<span class="sd">        exposure detection or a reprojected isophote. ``n_epoch_interp_iso``</span>
+<span class="sd">        after the masked-fraction cut and central veto. ``seg`` is the tile</span>
+<span class="sd">        segmentation sampled on the native exposure grid, not an exposure</span>
+<span class="sd">        detection. ``n_epoch_interp_iso``</span>
 <span class="sd">        counts kept epochs with any interpolated defect on that footprint.</span>
 <span class="sd">        Zero-weight/off-tile pixels with flag 0 contribute no instrument bit</span>
 <span class="sd">        (SExtractor semantics), but count if interpolated. Neither quantity</span>
@@ -1505,11 +1483,9 @@
 <span class="sd">        :func:`make_ngmix_observation`.</span>
 <span class="sd">    blend_handling : {"noisefill", "uberseg"}, optional</span>
 <span class="sd">        Neighbour treatment. ``"noisefill"`` (default) zero-weights and</span>
-<span class="sd">        noise-fills the pixels marked -1e30 in the tile VIGNET on other</span>
-<span class="sd">        detections' footprints; ``"uberseg"`` ignores those markers and</span>
-<span class="sd">        zeroes the weight of neighbour-side pixels from the coadd</span>
-<span class="sd">        segmentation stamps, the tile catalogue's ``SEG_VIGNET`` column (see</span>
-<span class="sd">        :class:`Tile_cat`), which it requires. Defect pixels are filled</span>
+<span class="sd">        noise-fills foreign nonzero segmentation footprints on the exposure</span>
+<span class="sd">        grid. ``"uberseg"`` zeroes neighbour-side weights using the nearest</span>
+<span class="sd">        segment partition of those registered labels. Defect pixels are filled</span>
 <span class="sd">        under both (see :func:`prepare_ngmix_weights`).</span>
 <span class="sd">    dilate_neighbour : int, optional</span>
 <span class="sd">        Neighbour-mask dilation iterations for ``"uberseg"`` (see</span>
@@ -1661,7 +1637,6 @@
 <span class="sd">        numpy.ndarray</span>
 <span class="sd">            The flipped postage stamp</span>
 
-<span class="sd">        @sc [decision:shape_measurement.megacam_ccd_flip]</span>
 <span class="sd">        """</span>
         <span class="k">if</span> <span class="n">ccd_nb</span> <span class="o">&lt;</span> <span class="mi">18</span> <span class="ow">or</span> <span class="n">ccd_nb</span> <span class="ow">in</span> <span class="p">[</span><span class="mi">36</span><span class="p">,</span> <span class="mi">37</span><span class="p">]:</span>
             <span class="c1"># swap x axis so origin is on top-right</span>
@@ -1923,17 +1898,15 @@
 <span class="w">        </span><span class="sd">"""Cross-check the seg stamp's centre pixel against the object's NUMBER.</span>
 
 <span class="sd">        The authoritative central label is ``obj_id`` (the SExtractor NUMBER);</span>
-<span class="sd">        this is a diagnostic on the coadd-vs-epoch overlay registration, not a</span>
-<span class="sd">        gate. Two outcomes:</span>
+<span class="sd">        this checks the tile catalogue's label integrity. Two outcomes:</span>
 
 <span class="sd">        * The seg stamp does not contain ``obj_id`` anywhere — the object's own</span>
 <span class="sd">          footprint fell outside the cutout (bad centroid / dropped detection),</span>
 <span class="sd">          so uberseg has no central object to keep. Raise; the per-object</span>
 <span class="sd">          ``try/except`` in :meth:`process` drops it, loud in the log.</span>
-<span class="sd">        * The centre-pixel label is nonzero and ``!= obj_id`` — a few-pixel</span>
-<span class="sd">          registration offset put a neighbour on the centre pixel. Harmless for</span>
-<span class="sd">          the mask (which keys off ``obj_id``), but a signal worth surfacing:</span>
-<span class="sd">          log a warning and proceed.</span>
+<span class="sd">        * The centre-pixel label is nonzero and ``!= obj_id`` — the tile</span>
+<span class="sd">          barycentre lies on a neighbour. Log this diagnostic and proceed;</span>
+<span class="sd">          native-grid masks use the target's NUMBER, not the centre label.</span>
 
 <span class="sd">        Parameters</span>
 <span class="sd">        ----------</span>
@@ -1954,9 +1927,8 @@
         <span class="k">if</span> <span class="n">centre_label</span> <span class="o">!=</span> <span class="mi">0</span> <span class="ow">and</span> <span class="n">centre_label</span> <span class="o">!=</span> <span class="n">obj_id</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">info</span><span class="p">(</span>
                 <span class="sa">f</span><span class="s2">"uberseg: object NUMBER=</span><span class="si">{</span><span class="n">obj_id</span><span class="si">}</span><span class="s2"> but seg centre pixel carries"</span>
-                <span class="o">+</span> <span class="sa">f</span><span class="s2">" label </span><span class="si">{</span><span class="n">centre_label</span><span class="si">}</span><span class="s2">; a coadd-vs-epoch registration offset"</span>
-                <span class="o">+</span> <span class="s2">" is placing a neighbour on the centre. Proceeding with the"</span>
-                <span class="o">+</span> <span class="s2">" NUMBER (authoritative)."</span>
+                <span class="o">+</span> <span class="sa">f</span><span class="s2">" label </span><span class="si">{</span><span class="n">centre_label</span><span class="si">}</span><span class="s2">; the tile barycentre lies on a"</span>
+                <span class="o">+</span> <span class="s2">" neighbour. Proceeding with the authoritative NUMBER."</span>
             <span class="p">)</span></div>
 
 
@@ -2065,12 +2037,10 @@
                 <span class="o">+</span> <span class="sa">f</span><span class="s2">" SEG_VIGNET column, which </span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_tile_cat_path</span><span class="si">}</span><span class="s2"> lacks;"</span>
                 <span class="o">+</span> <span class="s2">" write it at tile detection (SEG_VIGNET = True)."</span>
             <span class="p">)</span>
-        <span class="k">if</span> <span class="n">tile_cat</span><span class="o">.</span><span class="n">seg</span> <span class="ow">is</span> <span class="kc">None</span> <span class="ow">and</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">tile_cat</span><span class="p">,</span> <span class="s2">"vign"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+        <span class="k">if</span> <span class="n">tile_cat</span><span class="o">.</span><span class="n">seg</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
             <span class="bp">self</span><span class="o">.</span><span class="n">_w_log</span><span class="o">.</span><span class="n">warning</span><span class="p">(</span>
-                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_tile_cat_path</span><span class="si">}</span><span class="s2"> has no SEG_VIGNET column: every"</span>
-                <span class="o">+</span> <span class="s2">" interior -1e30 marker is taken as a neighbour,"</span>
-                <span class="o">+</span> <span class="s2">" including the object's own CLEAN-merged fragments"</span>
-                <span class="o">+</span> <span class="s2">" (neighbours-are-other-footprints)."</span>
+                <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="bp">self</span><span class="o">.</span><span class="n">_tile_cat_path</span><span class="si">}</span><span class="s2"> has no SEG_VIGNET column:"</span>
+                <span class="o">+</span> <span class="s2">" catalogue-level neighbour_flag is unknown (written 0)."</span>
             <span class="p">)</span>
 
         <span class="n">check_wcs_centroid_offset</span><span class="p">(</span>
@@ -2157,11 +2127,8 @@
                 <span class="c1"># NUMBER (obj_id): seg labels are the NUMBERs of the same SE run</span>
                 <span class="c1"># that produced the tile catalogue, so obj_id is authoritative</span>
                 <span class="c1"># and is used for both the uberseg mask and the neighbour flag.</span>
-                <span class="c1"># The centre pixel is only a diagnostic: a few-pixel coadd-vs-</span>
-                <span class="c1"># epoch overlay offset can put a NEIGHBOUR's label there, which</span>
-                <span class="c1"># would invert the mask — so we never trust it to define the</span>
-                <span class="c1"># central object. Cross-check it and warn on a mismatch (a</span>
-                <span class="c1"># registration signal), but proceed with obj_id (shapepipe#776).</span>
+                <span class="c1"># NUMBER defines the target even if its tile-stamp centre</span>
+                <span class="c1"># falls on sky or a neighbour. The central label is diagnostic.</span>
                 <span class="k">if</span> <span class="bp">self</span><span class="o">.</span><span class="n">_blend_handling</span> <span class="o">==</span> <span class="s2">"uberseg"</span><span class="p">:</span>
                     <span class="bp">self</span><span class="o">.</span><span class="n">_check_central_seg_label</span><span class="p">(</span><span class="n">tile_cat</span><span class="o">.</span><span class="n">seg</span><span class="p">[</span><span class="n">i_tile</span><span class="p">],</span> <span class="n">obj_id</span><span class="p">)</span>
                 <span class="n">res</span><span class="p">,</span> <span class="n">psf_res</span><span class="p">,</span> <span class="n">psf_orig_res</span> <span class="o">=</span> <span class="n">do_ngmix_metacal</span><span class="p">(</span>
@@ -2293,6 +2260,9 @@
 <span class="p">):</span>
 <span class="w">    </span><span class="sd">"""Gather one object's epoch stamps, dropping epochs its defects spoil.</span>
 
+<span class="sd">    @sc [decision:preparation.categorical_registration]</span>
+<span class="sd">    Categorical inputs are already on each epoch's native extraction grid.</span>
+
 <span class="sd">    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut] epoch-cut-on-defect-mask</span>
 <span class="sd">    An epoch is dropped when more than ``EPOCH_MASKED_FRACTION_CUT`` of its</span>
 <span class="sd">    stamp lies in :func:`defect_mask`, the set :func:`prepare_ngmix_weights`</span>
@@ -2300,11 +2270,10 @@
 <span class="sd">    defect near the object. The quarter-turn copies of interpolated pixels</span>
 <span class="sd">    that ``DEFECT_WEIGHTING`` zero-weights or interpolates are not counted.</span>
 
-<span class="sd">    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-markers-are-not-defects</span>
-<span class="sd">    The tile VIGNET's -1e30 markers on other objects' segmentation</span>
-<span class="sd">    footprints (:func:`split_tile_markers`) are the epoch's neighbour mask</span>
-<span class="sd">    (``stamp.neighbours``), not defects: every epoch shares the tile VIGNET,</span>
-<span class="sd">    so counting them would drop every epoch of a blended object.</span>
+<span class="sd">    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-footprints-are-not-defects</span>
+<span class="sd">    Foreign nonzero segmentation footprints, sampled upstream on each</span>
+<span class="sd">    exposure grid, are the epoch's neighbour mask (``stamp.neighbours``),</span>
+<span class="sd">    not defects. Counting neighbours would reject blended objects.</span>
 
 <span class="sd">    @sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.defect_fill] off-tile-pixels-are-defects</span>
 <span class="sd">    Beyond the tile's edge the epoch holds the object's own light, cut off by</span>
@@ -2387,31 +2356,13 @@
         <span class="k">if</span> <span class="ow">not</span> <span class="n">sigma_mad</span><span class="p">(</span><span class="n">gal_vign_sub_bkg</span><span class="p">)</span> <span class="o">&gt;</span> <span class="mi">0</span><span class="p">:</span>
             <span class="k">continue</span>
 
-        <span class="n">tile_vign</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">tile_cat</span><span class="o">.</span><span class="n">vign</span><span class="p">[</span><span class="n">i_tile</span><span class="p">])</span>
-            <span class="k">if</span> <span class="n">tile_cat</span><span class="o">.</span><span class="n">vign</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-            <span class="k">else</span> <span class="kc">None</span>
-        <span class="p">)</span>
-        <span class="k">if</span> <span class="n">stamp</span><span class="o">.</span><span class="n">megacam_flip</span> <span class="ow">and</span> <span class="n">tile_vign</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">tile_vign</span> <span class="o">=</span> <span class="n">Ngmix</span><span class="o">.</span><span class="n">MegaCamFlip</span><span class="p">(</span><span class="n">tile_vign</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_n</span><span class="p">))</span>
-
-        <span class="c1"># Coadd-frame segmentation stamp for this object, MegaCam-flipped to</span>
-        <span class="c1"># match the (flipped) galaxy stamp so the overlay stays registered.</span>
-        <span class="c1"># The SAME coadd seg rides every epoch (shapepipe#776: no reprojection).</span>
-        <span class="n">tile_seg</span> <span class="o">=</span> <span class="p">(</span>
-            <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">tile_cat</span><span class="o">.</span><span class="n">seg</span><span class="p">[</span><span class="n">i_tile</span><span class="p">])</span>
-            <span class="k">if</span> <span class="nb">getattr</span><span class="p">(</span><span class="n">tile_cat</span><span class="p">,</span> <span class="s2">"seg"</span><span class="p">,</span> <span class="kc">None</span><span class="p">)</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
-            <span class="k">else</span> <span class="kc">None</span>
-        <span class="p">)</span>
-        <span class="k">if</span> <span class="n">stamp</span><span class="o">.</span><span class="n">megacam_flip</span> <span class="ow">and</span> <span class="n">tile_seg</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">tile_seg</span> <span class="o">=</span> <span class="n">Ngmix</span><span class="o">.</span><span class="n">MegaCamFlip</span><span class="p">(</span><span class="n">tile_seg</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_n</span><span class="p">))</span>
-
+        <span class="c1"># Segmentation, neighbour and off-tile maps on this epoch's own pixel</span>
+        <span class="c1"># grid (vignetmaker's register_categories).</span>
+        <span class="n">epoch</span> <span class="o">=</span> <span class="n">gal_obj</span><span class="p">[</span><span class="n">expccd_name</span><span class="p">]</span>
+        <span class="n">tile_seg</span> <span class="o">=</span> <span class="n">epoch</span><span class="p">[</span><span class="s2">"SEG_VIGNET"</span><span class="p">]</span>
+        <span class="n">neighbour</span> <span class="o">=</span> <span class="n">epoch</span><span class="p">[</span><span class="s2">"NEIGHBOUR"</span><span class="p">]</span>
+        <span class="n">off_tile</span> <span class="o">=</span> <span class="n">epoch</span><span class="p">[</span><span class="s2">"OFF_TILE"</span><span class="p">]</span>
         <span class="n">flag_vign</span> <span class="o">=</span> <span class="n">flag_obj</span><span class="p">[</span><span class="n">expccd_name</span><span class="p">][</span><span class="s1">'VIGNET'</span><span class="p">]</span>
-        <span class="c1"># Off-tile pixels are defects (off-tile-pixels-are-defects); the</span>
-        <span class="c1"># other -1e30 markers are neighbours (neighbour-markers-are-not-defects).</span>
-        <span class="n">neighbour</span><span class="p">,</span> <span class="n">off_tile</span> <span class="o">=</span> <span class="n">split_tile_markers</span><span class="p">(</span>
-            <span class="n">tile_vign</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">shape</span><span class="p">(</span><span class="n">gal_vign</span><span class="p">),</span> <span class="n">tile_seg</span><span class="p">,</span> <span class="n">obj_id</span>
-        <span class="p">)</span>
         <span class="n">weight_vign</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">where</span><span class="p">(</span><span class="n">off_tile</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="n">weight_obj</span><span class="p">[</span><span class="n">expccd_name</span><span class="p">][</span><span class="s1">'VIGNET'</span><span class="p">])</span>
         <span class="n">bkg_rms_vign</span> <span class="o">=</span> <span class="p">(</span>
             <span class="n">bkg_rms_obj</span><span class="p">[</span><span class="n">expccd_name</span><span class="p">][</span><span class="s1">'VIGNET'</span><span class="p">]</span>
@@ -2467,8 +2418,7 @@
         <span class="n">stamp</span><span class="o">.</span><span class="n">neighbours</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">neighbour</span><span class="p">)</span>
         <span class="n">stamp</span><span class="o">.</span><span class="n">bkg_rms</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">bkg_rms_vign_scaled</span><span class="p">)</span>
         <span class="n">stamp</span><span class="o">.</span><span class="n">epoch_names</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">expccd_name</span><span class="p">)</span>
-        <span class="k">if</span> <span class="n">tile_seg</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-            <span class="n">stamp</span><span class="o">.</span><span class="n">segs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">tile_seg</span><span class="p">)</span>
+        <span class="n">stamp</span><span class="o">.</span><span class="n">segs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">tile_seg</span><span class="p">)</span>
         <span class="n">stamp</span><span class="o">.</span><span class="n">jacobs</span><span class="o">.</span><span class="n">append</span><span class="p">(</span><span class="n">jacob</span><span class="p">)</span>
         <span class="c1"># Coadd-centroid offset the stamp extractor used, propagated on the</span>
         <span class="c1"># galaxy vignette. Consumed only by the "wcs" centroid source (see</span>
@@ -2485,70 +2435,6 @@
             <span class="n">stamp</span><span class="o">.</span><span class="n">ccd</span> <span class="o">=</span> <span class="nb">int</span><span class="p">(</span><span class="n">ccd_n</span><span class="p">)</span>
 
     <span class="k">return</span> <span class="n">stamp</span></div>
-
-
-<div class="viewcode-block" id="split_tile_markers">
-<a class="viewcode-back" href="../../../../shapepipe.modules.ngmix_package.ngmix.html#shapepipe.modules.ngmix_package.ngmix.split_tile_markers">[docs]</a>
-<span class="k">def</span><span class="w"> </span><span class="nf">split_tile_markers</span><span class="p">(</span><span class="n">tile_vign</span><span class="p">,</span> <span class="n">shape</span><span class="p">,</span> <span class="n">seg</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n">object_number</span><span class="o">=</span><span class="kc">None</span><span class="p">):</span>
-<span class="w">    </span><span class="sd">"""Split the tile VIGNET's -1e30 markers into neighbour and off-tile.</span>
-
-<span class="sd">    @sc [decision:shape_measurement.blend_handling,decision:shape_measurement.defect_fill] off-tile-is-marked-border-rows-and-columns</span>
-<span class="sd">    SExtractor writes -1e30 into the tile VIGNET on stamp pixels beyond the</span>
-<span class="sd">    tile's edge and, under MASK_TYPE CORRECT, on every above-threshold pixel</span>
-<span class="sd">    that is not the object's own pre-CLEAN footprint. A stamp clipped by the</span>
-<span class="sd">    tile's rectangle loses whole rows and whole columns from its border, so</span>
-<span class="sd">    the off-tile pixels are the union of the runs of entirely -1e30 rows and</span>
-<span class="sd">    columns that start at a stamp border.</span>
-
-<span class="sd">    @sc [decision:shape_measurement.blend_handling] neighbours-are-other-footprints</span>
-<span class="sd">    The other markers also fall on pixels no other object owns: detections</span>
-<span class="sd">    smaller than DETECT_MINAREA (noise peaks, catalogued nowhere) and</span>
-<span class="sd">    fragments CLEAN merged into the object itself, which the segmentation</span>
-<span class="sd">    map labels as the object. With ``seg``, the neighbour pixels are the</span>
-<span class="sd">    markers on another label's footprint (any label but 0 and</span>
-<span class="sd">    ``object_number``; the catalogue join's -1 marks a detection that left</span>
-<span class="sd">    the catalogue). The markers left over are nothing: -1e30 is a flag in the</span>
-<span class="sd">    tile VIGNET only, and the epoch stamps hold real light there, the</span>
-<span class="sd">    object's own or sky. Without ``seg``, every interior marker is a</span>
-<span class="sd">    neighbour.</span>
-
-<span class="sd">    Parameters</span>
-<span class="sd">    ----------</span>
-<span class="sd">    tile_vign : numpy.ndarray or None</span>
-<span class="sd">        Tile VIGNET stamp, oriented like the epoch; ``None`` marks nothing.</span>
-<span class="sd">    shape : tuple of int</span>
-<span class="sd">        Stamp shape, used when ``tile_vign`` is ``None``.</span>
-<span class="sd">    seg : numpy.ndarray, optional</span>
-<span class="sd">        The object's SEG_VIGNET stamp, oriented like ``tile_vign``.</span>
-<span class="sd">    object_number : int, optional</span>
-<span class="sd">        The object's label in ``seg``; required with ``seg``.</span>
-
-<span class="sd">    Returns</span>
-<span class="sd">    -------</span>
-<span class="sd">    numpy.ndarray of bool</span>
-<span class="sd">        Neighbour pixels.</span>
-<span class="sd">    numpy.ndarray of bool</span>
-<span class="sd">        Off-tile pixels.</span>
-<span class="sd">    """</span>
-    <span class="k">if</span> <span class="n">tile_vign</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="k">return</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
-    <span class="n">marker</span> <span class="o">=</span> <span class="n">tile_vign</span> <span class="o">==</span> <span class="o">-</span><span class="mf">1e30</span>
-
-    <span class="k">def</span><span class="w"> </span><span class="nf">border_runs</span><span class="p">(</span><span class="n">full</span><span class="p">):</span>
-        <span class="c1"># Lines in the unbroken run of marked lines from either border.</span>
-        <span class="n">lead</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">logical_and</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">full</span><span class="p">)</span>
-        <span class="n">trail</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">logical_and</span><span class="o">.</span><span class="n">accumulate</span><span class="p">(</span><span class="n">full</span><span class="p">[::</span><span class="o">-</span><span class="mi">1</span><span class="p">])[::</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span>
-        <span class="k">return</span> <span class="n">lead</span> <span class="o">|</span> <span class="n">trail</span>
-
-    <span class="n">off_tile</span> <span class="o">=</span> <span class="p">(</span>
-        <span class="n">border_runs</span><span class="p">(</span><span class="n">marker</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">))[:,</span> <span class="kc">None</span><span class="p">]</span>
-        <span class="o">|</span> <span class="n">border_runs</span><span class="p">(</span><span class="n">marker</span><span class="o">.</span><span class="n">all</span><span class="p">(</span><span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">))[</span><span class="kc">None</span><span class="p">,</span> <span class="p">:]</span>
-    <span class="p">)</span>
-    <span class="n">neighbour</span> <span class="o">=</span> <span class="n">marker</span> <span class="o">&amp;</span> <span class="o">~</span><span class="n">off_tile</span>
-    <span class="k">if</span> <span class="n">seg</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
-        <span class="n">neighbour</span> <span class="o">&amp;=</span> <span class="p">(</span><span class="n">seg</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">seg</span> <span class="o">!=</span> <span class="n">object_number</span><span class="p">)</span>
-    <span class="k">return</span> <span class="n">neighbour</span><span class="p">,</span> <span class="n">off_tile</span></div>
-
 
 
 <div class="viewcode-block" id="background_subtract">
@@ -2728,8 +2614,7 @@
 <span class="sd">    (``obj_id``), which is plumbed straight through: segmentation labels ARE</span>
 <span class="sd">    the NUMBERs of the same SE run, so ``obj_id`` names the central footprint</span>
 <span class="sd">    directly (shapepipe#776). This helper reads the centre pixel only as a</span>
-<span class="sd">    registration cross-check — a few-pixel coadd-vs-epoch overlay offset can</span>
-<span class="sd">    put a NEIGHBOUR's label on the centre pixel, which is exactly why the</span>
+<span class="sd">    label diagnostic: a neighbour can occupy the centre pixel, so the</span>
 <span class="sd">    centre pixel must NOT define the central object (trusting it there would</span>
 <span class="sd">    invert the uberseg mask). See :meth:`Ngmix._check_central_seg_label`.</span>
 
@@ -2741,7 +2626,7 @@
 <span class="sd">    Returns</span>
 <span class="sd">    -------</span>
 <span class="sd">    int</span>
-<span class="sd">        Label at the centre pixel — the central object's segmentation id.</span>
+<span class="sd">        Segmentation label at the centre pixel.</span>
 
 <span class="sd">    Raises</span>
 <span class="sd">    ------</span>
@@ -2829,14 +2714,13 @@
 <span class="sd">    object_number : int</span>
 <span class="sd">        Segmentation label of the central object — its SExtractor ``NUMBER``</span>
 <span class="sd">        (``obj_id``), authoritative because seg labels are the NUMBERs of the</span>
-<span class="sd">        same SE run. Not the centre-pixel label, which a few-pixel coadd-vs-</span>
-<span class="sd">        epoch offset can steal for a neighbour and so invert this mask.</span>
+<span class="sd">        same detection run, including any catalogue join. A neighbour can</span>
+<span class="sd">        occupy the centre pixel, so its label cannot define the target.</span>
 <span class="sd">    dilate_neighbour : int, optional</span>
 <span class="sd">        Enlarge the mask by this many binary-dilation iterations of the</span>
 <span class="sd">        neighbour footprints (4-connected, ~one pixel per iteration) on top of</span>
-<span class="sd">        the Voronoi partition, to absorb the few-pixel coadd-vs-epoch</span>
-<span class="sd">        registration offset the coadd-seg overlay accepts (shapepipe#776,</span>
-<span class="sd">        decision on seg source). ``0`` (the default) is the pure Sheldon</span>
+<span class="sd">        the Voronoi partition on the registered exposure-grid labels.</span>
+<span class="sd">        ``0`` (the default) is the pure Sheldon</span>
 <span class="sd">        UberSeg mask. The dilation only ever adds pixels, so over-masking a</span>
 <span class="sd">        boundary pixel costs a little central-object S/N but never leaks</span>
 <span class="sd">        neighbour flux into the fit.</span>
@@ -3093,7 +2977,7 @@
 <span class="sd">    Every stamp pixel falls in one of four classes. A clean pixel keeps its</span>
 <span class="sd">    light and its weight. A pixel whose light is replaced by noise keeps</span>
 <span class="sd">    neither: a defect that is not interpolated, or under ``"noisefill"`` a</span>
-<span class="sd">    marked neighbour pixel. An interpolated pixel takes the interpolant, at</span>
+<span class="sd">    foreign-footprint pixel. An interpolated pixel takes the interpolant, at</span>
 <span class="sd">    the weight ``defect_weighting`` gives it. A pixel whose light stays at</span>
 <span class="sd">    zero weight is a hole in the likelihood only: under ``"fourfold_zero"``</span>
 <span class="sd">    the quarter-turn copies of the interpolated defects, under ``"uberseg"``</span>
@@ -3108,13 +2992,13 @@
 <span class="sd">    background RMS. Metacal shears the whole image whatever the weights, so</span>
 <span class="sd">    no raw defect value may reach it.</span>
 
-<span class="sd">    @sc [decision:shape_measurement.blend_handling] noisefill-fills-markers</span>
-<span class="sd">    Under ``"noisefill"`` the ``neighbour`` pixels (the tile VIGNET's -1e30</span>
-<span class="sd">    neighbour markers) get weight 0 and noise. Their light is gone, so they</span>
+<span class="sd">    @sc [decision:shape_measurement.blend_handling] noisefill-fills-footprints</span>
+<span class="sd">    Under ``"noisefill"`` the ``neighbour`` pixels (registered foreign nonzero</span>
+<span class="sd">    segmentation footprints) get weight 0 and noise. Their light is gone, so they</span>
 <span class="sd">    neither support the interpolant nor receive it.</span>
 
-<span class="sd">    @sc [decision:shape_measurement.blend_handling] uberseg-ignores-markers</span>
-<span class="sd">    Under ``"uberseg"`` the markers are ignored: the pixels of</span>
+<span class="sd">    @sc [decision:shape_measurement.blend_handling] uberseg-weights-footprints</span>
+<span class="sd">    Under ``"uberseg"`` the foreign footprints seed the partition: the pixels of</span>
 <span class="sd">    :func:`uberseg_mask` get weight 0 and keep their light, which is real</span>
 <span class="sd">    sky that metacal shears with the target and which supports the</span>
 <span class="sd">    interpolant.</span>
@@ -3216,14 +3100,13 @@
         <span class="k">raise</span> <span class="ne">ValueError</span><span class="p">(</span>
             <span class="s2">"blend_handling='uberseg' requires a segmentation map and the"</span>
             <span class="o">+</span> <span class="s2">" central object_number; none reached prepare_ngmix_weights."</span>
-            <span class="o">+</span> <span class="s2">" The tile catalogue's SEG_VIGNET column carries the map (see"</span>
-            <span class="o">+</span> <span class="s2">" CosmoStat/shapepipe#776)."</span>
+            <span class="o">+</span> <span class="s2">" The image vignette store must carry registered SEG_VIGNET."</span>
         <span class="p">)</span>
 
     <span class="n">defect</span> <span class="o">=</span> <span class="n">defect_mask</span><span class="p">(</span><span class="n">weight</span><span class="p">,</span> <span class="n">flag</span><span class="p">,</span> <span class="n">bkg_rms</span><span class="p">)</span>
     <span class="n">no_pixel</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros_like</span><span class="p">(</span><span class="n">defect</span><span class="p">)</span>
-    <span class="c1"># Neighbour pixels whose light noisefill replaces (noisefill-fills-markers)</span>
-    <span class="c1"># or whose weight uberseg zeroes (uberseg-ignores-markers).</span>
+    <span class="c1"># Neighbour pixels whose light noisefill replaces (noisefill-fills-footprints)</span>
+    <span class="c1"># or whose weight uberseg zeroes (uberseg-weights-footprints).</span>
     <span class="n">removed_neighbour</span><span class="p">,</span> <span class="n">neighbour_side</span> <span class="o">=</span> <span class="n">no_pixel</span><span class="p">,</span> <span class="n">no_pixel</span>
     <span class="k">if</span> <span class="n">blend_handling</span> <span class="o">==</span> <span class="s2">"noisefill"</span> <span class="ow">and</span> <span class="n">neighbour</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
         <span class="n">removed_neighbour</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">neighbour</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">bool</span><span class="p">)</span>
@@ -3857,7 +3740,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 15 Dec, 2026.
+  Last updated on 18 Dec, 2026.
   <br/>
 </p>
   </div>

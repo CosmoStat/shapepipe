@@ -57,7 +57,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="15 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="18 Dec, 2026"/>
   
     
     <script src="../../../../_static/searchtools.js"></script>
@@ -554,9 +554,11 @@
 <span class="kn">import</span><span class="w"> </span><span class="nn">os</span>
 
 <span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<span class="kn">from</span><span class="w"> </span><span class="nn">astropy.io</span><span class="w"> </span><span class="kn">import</span> <span class="n">fits</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">astropy.wcs</span><span class="w"> </span><span class="kn">import</span> <span class="n">WCS</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">sqlitedict</span><span class="w"> </span><span class="kn">import</span> <span class="n">SqliteDict</span>
 
+<span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.modules.sextractor_package.match_catalogue</span><span class="w"> </span><span class="kn">import</span> <span class="n">relabel</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">shapepipe.pipeline</span><span class="w"> </span><span class="kn">import</span> <span class="n">file_io</span>
 
 
@@ -629,6 +631,60 @@
     <span class="p">)</span>
 
     <span class="k">return</span> <span class="n">stamps</span><span class="p">,</span> <span class="n">int_pos</span><span class="p">,</span> <span class="n">offsets</span></div>
+
+
+
+<div class="viewcode-block" id="register_categories">
+<a class="viewcode-back" href="../../../../shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.register_categories">[docs]</a>
+<span class="k">def</span><span class="w"> </span><span class="nf">register_categories</span><span class="p">(</span><span class="n">segmentation</span><span class="p">,</span> <span class="n">tile_wcs</span><span class="p">,</span> <span class="n">epoch_wcs</span><span class="p">,</span> <span class="n">int_pos</span><span class="p">,</span> <span class="n">shape</span><span class="p">,</span>
+                        <span class="n">object_number</span><span class="p">):</span>
+<span class="w">    </span><span class="sd">"""Sample the tile segmentation at an exposure stamp's own pixel centres.</span>
+
+<span class="sd">    @sc [decision:preparation.categorical_registration]</span>
+<span class="sd">    Each exposure-stamp pixel centre is mapped through the exposure WCS to the</span>
+<span class="sd">    sky and through the tile WCS to the tile grid (zero-based pixel</span>
+<span class="sd">    centres), and takes the label of the nearest tile pixel, ``floor(x +</span>
+<span class="sd">    0.5)``. Nothing is resampled but integer labels; the image, weight and</span>
+<span class="sd">    flag stamps stay on their native grid.</span>
+
+<span class="sd">    Parameters</span>
+<span class="sd">    ----------</span>
+<span class="sd">    segmentation : numpy.ndarray</span>
+<span class="sd">        Full tile segmentation labelled with catalogue NUMBERs (0 sky, -1</span>
+<span class="sd">        detections absent from the joined catalogue).</span>
+<span class="sd">    tile_wcs, epoch_wcs : astropy.wcs.WCS</span>
+<span class="sd">        Tile and exposure-CCD WCSs.</span>
+<span class="sd">    int_pos : array_like</span>
+<span class="sd">        The stamp's rounded extraction centre, [row, col], as returned by</span>
+<span class="sd">        :func:`get_stamps`.</span>
+<span class="sd">    shape : tuple</span>
+<span class="sd">        Stamp shape.</span>
+<span class="sd">    object_number : int</span>
+<span class="sd">        The target's catalogue NUMBER.</span>
+
+<span class="sd">    Returns</span>
+<span class="sd">    -------</span>
+<span class="sd">    dict</span>
+<span class="sd">        ``SEG_VIGNET`` (int32 labels), ``NEIGHBOUR`` (any nonzero label</span>
+<span class="sd">        other than the target, including -1) and ``OFF_TILE`` (nearest tile</span>
+<span class="sd">        pixel outside the tile), all of shape ``shape``.</span>
+<span class="sd">    """</span>
+    <span class="n">row</span><span class="p">,</span> <span class="n">col</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">indices</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="nb">float</span><span class="p">)</span>
+    <span class="n">xy</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">stack</span><span class="p">(</span>
+        <span class="p">(</span><span class="n">col</span> <span class="o">-</span> <span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">]</span> <span class="o">//</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">int_pos</span><span class="p">[</span><span class="mi">1</span><span class="p">],</span> <span class="n">row</span> <span class="o">-</span> <span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span> <span class="o">//</span> <span class="mi">2</span> <span class="o">+</span> <span class="n">int_pos</span><span class="p">[</span><span class="mi">0</span><span class="p">]),</span>
+        <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">,</span>
+    <span class="p">)</span>
+    <span class="n">world</span> <span class="o">=</span> <span class="n">epoch_wcs</span><span class="o">.</span><span class="n">all_pix2world</span><span class="p">(</span><span class="n">xy</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">-</span><span class="mi">1</span><span class="p">,</span> <span class="mi">2</span><span class="p">),</span> <span class="mi">0</span><span class="p">)</span>
+    <span class="n">tile_xy</span> <span class="o">=</span> <span class="n">tile_wcs</span><span class="o">.</span><span class="n">all_world2pix</span><span class="p">(</span><span class="n">world</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="o">*</span><span class="n">shape</span><span class="p">,</span> <span class="mi">2</span><span class="p">)</span>
+    <span class="n">x</span><span class="p">,</span> <span class="n">y</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">floor</span><span class="p">(</span><span class="n">tile_xy</span> <span class="o">+</span> <span class="mf">0.5</span><span class="p">)</span><span class="o">.</span><span class="n">astype</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">int64</span><span class="p">)</span><span class="o">.</span><span class="n">transpose</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)</span>
+    <span class="n">inside</span> <span class="o">=</span> <span class="p">(</span>
+        <span class="p">(</span><span class="n">x</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">x</span> <span class="o">&lt;</span> <span class="n">segmentation</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">])</span>
+        <span class="o">&amp;</span> <span class="p">(</span><span class="n">y</span> <span class="o">&gt;=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">y</span> <span class="o">&lt;</span> <span class="n">segmentation</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">0</span><span class="p">])</span>
+    <span class="p">)</span>
+    <span class="n">seg</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">(</span><span class="n">shape</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">int32</span><span class="p">)</span>
+    <span class="n">seg</span><span class="p">[</span><span class="n">inside</span><span class="p">]</span> <span class="o">=</span> <span class="n">segmentation</span><span class="p">[</span><span class="n">y</span><span class="p">[</span><span class="n">inside</span><span class="p">],</span> <span class="n">x</span><span class="p">[</span><span class="n">inside</span><span class="p">]]</span>
+    <span class="n">neighbour</span> <span class="o">=</span> <span class="p">(</span><span class="n">seg</span> <span class="o">!=</span> <span class="mi">0</span><span class="p">)</span> <span class="o">&amp;</span> <span class="p">(</span><span class="n">seg</span> <span class="o">!=</span> <span class="n">object_number</span><span class="p">)</span>
+    <span class="k">return</span> <span class="nb">dict</span><span class="p">(</span><span class="n">SEG_VIGNET</span><span class="o">=</span><span class="n">seg</span><span class="p">,</span> <span class="n">NEIGHBOUR</span><span class="o">=</span><span class="n">neighbour</span><span class="p">,</span> <span class="n">OFF_TILE</span><span class="o">=~</span><span class="n">inside</span><span class="p">)</span></div>
 
 
 
@@ -882,6 +938,17 @@
 
         <span class="n">all_id</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">cat</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"NUMBER"</span><span class="p">])</span>
         <span class="n">n_epoch</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">cat</span><span class="o">.</span><span class="n">get_data</span><span class="p">()[</span><span class="s2">"N_EPOCH"</span><span class="p">])</span>
+        <span class="c1"># Image epochs also carry the tile segmentation registered on their</span>
+        <span class="c1"># own grid; SEG_LABEL maps check-image labels to the joined NUMBERs.</span>
+        <span class="n">categories</span> <span class="o">=</span> <span class="kc">None</span>
+        <span class="k">if</span> <span class="n">image_pattern</span> <span class="o">==</span> <span class="s2">"image"</span><span class="p">:</span>
+            <span class="n">data</span> <span class="o">=</span> <span class="n">cat</span><span class="o">.</span><span class="n">get_data</span><span class="p">()</span>
+            <span class="n">tile_seg</span> <span class="o">=</span> <span class="n">relabel</span><span class="p">(</span>
+                <span class="n">fits</span><span class="o">.</span><span class="n">getdata</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_segmentation_path</span><span class="p">),</span>
+                <span class="n">data</span><span class="p">[</span><span class="s2">"SEG_LABEL"</span><span class="p">],</span> <span class="n">data</span><span class="p">[</span><span class="s2">"NUMBER"</span><span class="p">],</span>
+            <span class="p">)</span>
+            <span class="n">tile_wcs</span> <span class="o">=</span> <span class="n">WCS</span><span class="p">(</span><span class="n">fits</span><span class="o">.</span><span class="n">getheader</span><span class="p">(</span><span class="bp">self</span><span class="o">.</span><span class="n">_segmentation_path</span><span class="p">))</span>
+            <span class="n">categories</span> <span class="o">=</span> <span class="p">{}</span>
 
         <span class="n">list_ext_name</span> <span class="o">=</span> <span class="n">cat</span><span class="o">.</span><span class="n">get_ext_name</span><span class="p">()</span>
         <span class="n">hdu_ind</span> <span class="o">=</span> <span class="p">[</span>
@@ -946,6 +1013,14 @@
                 <span class="n">tmp_vign</span><span class="p">,</span> <span class="n">tmp_int_pos</span><span class="p">,</span> <span class="n">tmp_offset</span> <span class="o">=</span> <span class="bp">self</span><span class="o">.</span><span class="n">_get_stamp</span><span class="p">(</span>
                     <span class="n">img_path</span><span class="p">,</span> <span class="n">pos</span> <span class="o">-</span> <span class="mi">1</span><span class="p">,</span> <span class="bp">self</span><span class="o">.</span><span class="n">_rad</span>
                 <span class="p">)</span>
+
+                <span class="k">if</span> <span class="n">categories</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                    <span class="k">for</span> <span class="n">number</span><span class="p">,</span> <span class="n">centre</span> <span class="ow">in</span> <span class="nb">zip</span><span class="p">(</span><span class="n">obj_id</span><span class="p">,</span> <span class="n">tmp_int_pos</span><span class="p">):</span>
+                        <span class="n">maps</span> <span class="o">=</span> <span class="n">register_categories</span><span class="p">(</span>
+                            <span class="n">tile_seg</span><span class="p">,</span> <span class="n">tile_wcs</span><span class="p">,</span> <span class="n">wcs_file</span><span class="p">,</span> <span class="n">centre</span><span class="p">,</span>
+                            <span class="n">tmp_vign</span><span class="o">.</span><span class="n">shape</span><span class="p">[</span><span class="mi">1</span><span class="p">:],</span> <span class="nb">int</span><span class="p">(</span><span class="n">number</span><span class="p">),</span>
+                        <span class="p">)</span>
+                        <span class="n">categories</span><span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">number</span><span class="p">),</span> <span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">exp_name</span><span class="si">}</span><span class="s2">-</span><span class="si">{</span><span class="n">ccd</span><span class="si">}</span><span class="s2">"</span><span class="p">]</span> <span class="o">=</span> <span class="n">maps</span>
 
                 <span class="k">if</span> <span class="n">array_vign</span> <span class="ow">is</span> <span class="kc">None</span><span class="p">:</span>
                     <span class="n">array_vign</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">copy</span><span class="p">(</span><span class="n">tmp_vign</span><span class="p">)</span>
@@ -1021,6 +1096,10 @@
                     <span class="n">output_dict</span><span class="p">[</span><span class="n">id_tmp</span><span class="p">][</span><span class="n">index</span><span class="p">][</span><span class="s2">"INT_POS"</span><span class="p">]</span> <span class="o">=</span> <span class="n">final_list</span><span class="p">[</span><span class="n">j</span><span class="p">][</span><span class="mi">4</span><span class="p">][</span>
                         <span class="n">where_res</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
                     <span class="p">]</span>
+                    <span class="k">if</span> <span class="n">categories</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span><span class="p">:</span>
+                        <span class="n">output_dict</span><span class="p">[</span><span class="n">id_tmp</span><span class="p">][</span><span class="n">index</span><span class="p">]</span><span class="o">.</span><span class="n">update</span><span class="p">(</span>
+                            <span class="n">categories</span><span class="p">[</span><span class="nb">int</span><span class="p">(</span><span class="n">id_tmp</span><span class="p">),</span> <span class="n">index</span><span class="p">]</span>
+                        <span class="p">)</span>
                     <span class="n">counter</span> <span class="o">+=</span> <span class="mi">1</span>
 
             <span class="k">if</span> <span class="n">counter</span> <span class="o">==</span> <span class="mi">0</span><span class="p">:</span>
@@ -1031,7 +1110,9 @@
 
 <div class="viewcode-block" id="VignetMaker.process_me">
 <a class="viewcode-back" href="../../../../shapepipe.modules.vignetmaker_package.vignetmaker.html#shapepipe.modules.vignetmaker_package.vignetmaker.VignetMaker.process_me">[docs]</a>
-    <span class="k">def</span><span class="w"> </span><span class="nf">process_me</span><span class="p">(</span><span class="bp">self</span><span class="p">,</span> <span class="n">image_dirs</span><span class="p">,</span> <span class="n">image_pattern</span><span class="p">,</span> <span class="n">f_wcs_path</span><span class="p">,</span> <span class="n">rad</span><span class="p">):</span>
+    <span class="k">def</span><span class="w"> </span><span class="nf">process_me</span><span class="p">(</span>
+        <span class="bp">self</span><span class="p">,</span> <span class="n">image_dirs</span><span class="p">,</span> <span class="n">image_pattern</span><span class="p">,</span> <span class="n">f_wcs_path</span><span class="p">,</span> <span class="n">rad</span><span class="p">,</span> <span class="n">segmentation_path</span>
+    <span class="p">):</span>
 <span class="w">        </span><span class="sd">"""Process Multi-Epoch.</span>
 
 <span class="sd">        Main function to create the stamps in the multi-epoch case.</span>
@@ -1048,10 +1129,14 @@
 <span class="sd">            Path to the log file containing the WCS for each CCDs</span>
 <span class="sd">        rad : int</span>
 <span class="sd">            Radius of the stamp, must be an odd integer</span>
+<span class="sd">        segmentation_path : str</span>
+<span class="sd">            Tile SExtractor SEGMENTATION check image; ``image`` epochs gain</span>
+<span class="sd">            the :func:`register_categories` maps.</span>
 
 <span class="sd">        """</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_f_wcs_file</span> <span class="o">=</span> <span class="n">SqliteDict</span><span class="p">(</span><span class="n">f_wcs_path</span><span class="p">)</span>
         <span class="bp">self</span><span class="o">.</span><span class="n">_rad</span> <span class="o">=</span> <span class="n">rad</span>
+        <span class="bp">self</span><span class="o">.</span><span class="n">_segmentation_path</span> <span class="o">=</span> <span class="n">segmentation_path</span>
 
         <span class="k">for</span> <span class="n">idx</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">image_pattern</span><span class="p">)):</span>
 
@@ -1233,7 +1318,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 15 Dec, 2026.
+  Last updated on 18 Dec, 2026.
   <br/>
 </p>
   </div>

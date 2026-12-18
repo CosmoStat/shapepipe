@@ -60,7 +60,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="15 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="18 Dec, 2026"/>
   
     
     <script src="_static/searchtools.js"></script>
@@ -613,7 +613,6 @@
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.prepare_postage_stamps"><code class="docutils literal notranslate"><span class="pre">prepare_postage_stamps()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.split_tile_markers"><code class="docutils literal notranslate"><span class="pre">split_tile_markers()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.background_subtract"><code class="docutils literal notranslate"><span class="pre">background_subtract()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.rescale_epoch_fluxes"><code class="docutils literal notranslate"><span class="pre">rescale_epoch_fluxes()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.get_galsim_jacobian"><code class="docutils literal notranslate"><span class="pre">get_galsim_jacobian()</span></code></a></li>
@@ -1072,7 +1071,7 @@ column is read only over <code class="docutils literal notranslate"><span class=
 <p>Tile_cat.</p>
 <p>catalog measured on a tile</p>
 <p>The per-object columns (<code class="docutils literal notranslate"><span class="pre">obj_id</span></code>, <code class="docutils literal notranslate"><span class="pre">ra</span></code>, <code class="docutils literal notranslate"><span class="pre">dec</span></code>, <code class="docutils literal notranslate"><span class="pre">flux</span></code>) are held
-for every row. The stamp columns (<code class="docutils literal notranslate"><span class="pre">vign</span></code>, <code class="docutils literal notranslate"><span class="pre">seg</span></code>) are held only for
+for every row. The stamp column <code class="docutils literal notranslate"><span class="pre">seg</span></code> is held only for
 the chunk’s rows (<code class="docutils literal notranslate"><span class="pre">self.rows</span></code>) as <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.ChunkStamps" title="shapepipe.modules.ngmix_package.ngmix.ChunkStamps"><code class="xref py py-class docutils literal notranslate"><span class="pre">ChunkStamps</span></code></a>, still indexed
 by tile-catalogue row: the catalogues are memory-mapped, so a chunk reads
 only its own stamps.</p>
@@ -1080,9 +1079,9 @@ only its own stamps.</p>
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
 <li><p><strong>cat_path</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#str" title="(in Python v3.15)"><em>str</em></a>) – Path to the tile SExtractor catalogue. Its optional <code class="docutils literal notranslate"><span class="pre">SEG_VIGNET</span></code>
-column, one integer coadd segmentation stamp per object on the grid
-of its <code class="docutils literal notranslate"><span class="pre">VIGNET</span></code>, becomes <code class="docutils literal notranslate"><span class="pre">self.seg</span></code>, which defines the neighbours
-under both blend handlings; without it <code class="docutils literal notranslate"><span class="pre">self.seg</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
+column becomes <code class="docutils literal notranslate"><span class="pre">self.seg</span></code> for the catalogue-level neighbour flag
+and centre-label diagnostic. Epoch masks come from the registered
+categories in the image vignette store.</p></li>
 <li><p><strong>row_min</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – First and last catalogue row of the chunk (1-based, inclusive; see
 <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.chunk_rows" title="shapepipe.modules.ngmix_package.ngmix.chunk_rows"><code class="xref py py-func docutils literal notranslate"><span class="pre">chunk_rows()</span></code></a>). The default, <code class="docutils literal notranslate"><span class="pre">-1</span></code>, is unbounded, so the whole
 catalogue.</p></li>
@@ -1101,17 +1100,13 @@ catalogue.</p></li>
 
 <dl class="py class">
 <dt class="sig sig-object py" id="shapepipe.modules.ngmix_package.ngmix.Postage_stamp">
-<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">Postage_stamp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">bkg_sub</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">megacam_flip</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/ngmix_package/ngmix.html#Postage_stamp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.ngmix_package.ngmix.Postage_stamp" title="Link to this definition">#</a></dt>
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">Postage_stamp</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">bkg_sub</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/ngmix_package/ngmix.html#Postage_stamp"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.ngmix_package.ngmix.Postage_stamp" title="Link to this definition">#</a></dt>
 <dd><p>Bases: <a class="reference external" href="https://docs.python.org/3/builtins/functions.html#object" title="(in Python v3.15)"><code class="xref py py-class docutils literal notranslate"><span class="pre">object</span></code></a></p>
 <p>Galaxy Postage Stamp.</p>
 <p>Class to hold catalog of postage stamps for a single galaxy</p>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>bkg_sub</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>)</p></li>
-<li><p><strong>megacam_flip</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>)</p></li>
-<li><p><strong>too</strong> (<em>We probably want to put weight and flag options here</em>)</p></li>
-</ul>
+<dd class="field-odd"><p><strong>bkg_sub</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#bool" title="(in Python v3.15)"><em>bool</em></a>) – Subtract per-epoch backgrounds.</p>
 </dd>
 </dl>
 <dl class="py method">
@@ -1143,9 +1138,9 @@ catalogue on them selects on nothing shear-responsive.</p>
 <p>&#64;sc [decision:shape_measurement.defect_flagging,label:schema] footprint-defect-flags
 <code class="docutils literal notranslate"><span class="pre">imaflags_iso</span></code> is the bitwise OR of all instrument bits in the
 exposure flag stamp on <code class="docutils literal notranslate"><span class="pre">seg</span> <span class="pre">==</span> <span class="pre">obj_id</span></code>, OR’ed across epochs kept
-after the masked-fraction cut and central veto. <code class="docutils literal notranslate"><span class="pre">seg</span></code> is the coadd
-SEG_VIGNET, already MegaCam-flipped to the epoch frame; it is not an
-exposure detection or a reprojected isophote. <code class="docutils literal notranslate"><span class="pre">n_epoch_interp_iso</span></code>
+after the masked-fraction cut and central veto. <code class="docutils literal notranslate"><span class="pre">seg</span></code> is the tile
+segmentation sampled on the native exposure grid, not an exposure
+detection. <code class="docutils literal notranslate"><span class="pre">n_epoch_interp_iso</span></code>
 counts kept epochs with any interpolated defect on that footprint.
 Zero-weight/off-tile pixels with flag 0 contribute no instrument bit
 (SExtractor semantics), but count if interpolated. Neither quantity
@@ -1232,11 +1227,9 @@ propagated on the vignette. <code class="docutils literal notranslate"><span cla
 adaptive-moment centroid measured from the stamp pixels. See
 <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation" title="shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation"><code class="xref py py-func docutils literal notranslate"><span class="pre">make_ngmix_observation()</span></code></a>.</p></li>
 <li><p><strong>blend_handling</strong> (<em>{&quot;noisefill&quot;</em><em>, </em><em>&quot;uberseg&quot;}</em><em>, </em><em>optional</em>) – Neighbour treatment. <code class="docutils literal notranslate"><span class="pre">&quot;noisefill&quot;</span></code> (default) zero-weights and
-noise-fills the pixels marked -1e30 in the tile VIGNET on other
-detections’ footprints; <code class="docutils literal notranslate"><span class="pre">&quot;uberseg&quot;</span></code> ignores those markers and
-zeroes the weight of neighbour-side pixels from the coadd
-segmentation stamps, the tile catalogue’s <code class="docutils literal notranslate"><span class="pre">SEG_VIGNET</span></code> column (see
-<a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.Tile_cat" title="shapepipe.modules.ngmix_package.ngmix.Tile_cat"><code class="xref py py-class docutils literal notranslate"><span class="pre">Tile_cat</span></code></a>), which it requires. Defect pixels are filled
+noise-fills foreign nonzero segmentation footprints on the exposure
+grid. <code class="docutils literal notranslate"><span class="pre">&quot;uberseg&quot;</span></code> zeroes neighbour-side weights using the nearest
+segment partition of those registered labels. Defect pixels are filled
 under both (see <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.prepare_ngmix_weights" title="shapepipe.modules.ngmix_package.ngmix.prepare_ngmix_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">prepare_ngmix_weights()</span></code></a>).</p></li>
 <li><p><strong>dilate_neighbour</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Neighbour-mask dilation iterations for <code class="docutils literal notranslate"><span class="pre">&quot;uberseg&quot;</span></code> (see
 <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.uberseg_mask" title="shapepipe.modules.ngmix_package.ngmix.uberseg_mask"><code class="xref py py-func docutils literal notranslate"><span class="pre">uberseg_mask()</span></code></a>); the default is <code class="docutils literal notranslate"><span class="pre">1</span></code>.</p></li>
@@ -1276,11 +1269,10 @@ when used with THELI ccds.  Fix this.</p>
 </ul>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p><ul class="simple">
-<li><p><em>numpy.ndarray</em> – The flipped postage stamp</p></li>
-<li><p><strong>&#64;sc [decision</strong> (<em>shape_measurement.megacam_ccd_flip]</em>)</p></li>
-</ul>
-</p>
+<dd class="field-even"><p>The flipped postage stamp</p>
+</dd>
+<dt class="field-odd">Return type<span class="colon">:</span></dt>
+<dd class="field-odd"><p><a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)">numpy.ndarray</a></p>
 </dd>
 </dl>
 </dd></dl>
@@ -1356,17 +1348,15 @@ image PSF, fit by <a class="reference internal" href="#shapepipe.modules.ngmix_p
 <span class="sig-name descname"><span class="pre">_check_central_seg_label</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">seg</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">obj_id</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/ngmix_package/ngmix.html#Ngmix._check_central_seg_label"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.ngmix_package.ngmix.Ngmix._check_central_seg_label" title="Link to this definition">#</a></dt>
 <dd><p>Cross-check the seg stamp’s centre pixel against the object’s NUMBER.</p>
 <p>The authoritative central label is <code class="docutils literal notranslate"><span class="pre">obj_id</span></code> (the SExtractor NUMBER);
-this is a diagnostic on the coadd-vs-epoch overlay registration, not a
-gate. Two outcomes:</p>
+this checks the tile catalogue’s label integrity. Two outcomes:</p>
 <ul class="simple">
 <li><p>The seg stamp does not contain <code class="docutils literal notranslate"><span class="pre">obj_id</span></code> anywhere — the object’s own
 footprint fell outside the cutout (bad centroid / dropped detection),
 so uberseg has no central object to keep. Raise; the per-object
 <code class="docutils literal notranslate"><span class="pre">try/except</span></code> in <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.Ngmix.process" title="shapepipe.modules.ngmix_package.ngmix.Ngmix.process"><code class="xref py py-meth docutils literal notranslate"><span class="pre">process()</span></code></a> drops it, loud in the log.</p></li>
-<li><p>The centre-pixel label is nonzero and <code class="docutils literal notranslate"><span class="pre">!=</span> <span class="pre">obj_id</span></code> — a few-pixel
-registration offset put a neighbour on the centre pixel. Harmless for
-the mask (which keys off <code class="docutils literal notranslate"><span class="pre">obj_id</span></code>), but a signal worth surfacing:
-log a warning and proceed.</p></li>
+<li><p>The centre-pixel label is nonzero and <code class="docutils literal notranslate"><span class="pre">!=</span> <span class="pre">obj_id</span></code> — the tile
+barycentre lies on a neighbour. Log this diagnostic and proceed;
+native-grid masks use the target’s NUMBER, not the centre label.</p></li>
 </ul>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
@@ -1429,17 +1419,18 @@ carries no coadd-centroid OFFSET (see
 <dt class="sig sig-object py" id="shapepipe.modules.ngmix_package.ngmix.prepare_postage_stamps">
 <span class="sig-name descname"><span class="pre">prepare_postage_stamps</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">vignet</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">obj_id</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">i_tile</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">tile_cat</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">bkg_sub</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">True</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">psf_obj</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">gal_obj</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">blend_handling</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'noisefill'</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">defect_fill</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">'interpolate'</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/ngmix_package/ngmix.html#prepare_postage_stamps"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.ngmix_package.ngmix.prepare_postage_stamps" title="Link to this definition">#</a></dt>
 <dd><p>Gather one object’s epoch stamps, dropping epochs its defects spoil.</p>
+<p>&#64;sc [decision:preparation.categorical_registration]
+Categorical inputs are already on each epoch’s native extraction grid.</p>
 <p>&#64;sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut] epoch-cut-on-defect-mask
 An epoch is dropped when more than <code class="docutils literal notranslate"><span class="pre">EPOCH_MASKED_FRACTION_CUT</span></code> of its
 stamp lies in <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.defect_mask" title="shapepipe.modules.ngmix_package.ngmix.defect_mask"><code class="xref py py-func docutils literal notranslate"><span class="pre">defect_mask()</span></code></a>, the set <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.prepare_ngmix_weights" title="shapepipe.modules.ngmix_package.ngmix.prepare_ngmix_weights"><code class="xref py py-func docutils literal notranslate"><span class="pre">prepare_ngmix_weights()</span></code></a>
 zero-weights and fills, or when <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.central_defect_vetoes" title="shapepipe.modules.ngmix_package.ngmix.central_defect_vetoes"><code class="xref py py-func docutils literal notranslate"><span class="pre">central_defect_vetoes()</span></code></a> finds a
 defect near the object. The quarter-turn copies of interpolated pixels
 that <code class="docutils literal notranslate"><span class="pre">DEFECT_WEIGHTING</span></code> zero-weights or interpolates are not counted.</p>
-<p>&#64;sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-markers-are-not-defects
-The tile VIGNET’s -1e30 markers on other objects’ segmentation
-footprints (<a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.split_tile_markers" title="shapepipe.modules.ngmix_package.ngmix.split_tile_markers"><code class="xref py py-func docutils literal notranslate"><span class="pre">split_tile_markers()</span></code></a>) are the epoch’s neighbour mask
-(<code class="docutils literal notranslate"><span class="pre">stamp.neighbours</span></code>), not defects: every epoch shares the tile VIGNET,
-so counting them would drop every epoch of a blended object.</p>
+<p>&#64;sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.blend_handling] neighbour-footprints-are-not-defects
+Foreign nonzero segmentation footprints, sampled upstream on each
+exposure grid, are the epoch’s neighbour mask (<code class="docutils literal notranslate"><span class="pre">stamp.neighbours</span></code>),
+not defects. Counting neighbours would reject blended objects.</p>
 <p>&#64;sc [decision:shape_measurement.central_defect_veto,decision:shape_measurement.epoch_masked_fraction_cut,decision:shape_measurement.defect_fill] off-tile-pixels-are-defects
 Beyond the tile’s edge the epoch holds the object’s own light, cut off by
 the tile, so those pixels get zero exposure weight and join the defect
@@ -1468,47 +1459,6 @@ interpolated defects and so their veto radius; the default is
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.Postage_stamp" title="shapepipe.modules.ngmix_package.ngmix.Postage_stamp">Postage_stamp</a></p>
-</dd>
-</dl>
-</dd></dl>
-
-<dl class="py function">
-<dt class="sig sig-object py" id="shapepipe.modules.ngmix_package.ngmix.split_tile_markers">
-<span class="sig-name descname"><span class="pre">split_tile_markers</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">tile_vign</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">shape</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">seg</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">object_number</span></span><span class="o"><span class="pre">=</span></span><span class="default_value"><span class="pre">None</span></span></em><span class="sig-paren">)</span><a class="reference internal" href="_modules/shapepipe/modules/ngmix_package/ngmix.html#split_tile_markers"><span class="viewcode-link"><span class="pre">[source]</span></span></a><a class="headerlink" href="#shapepipe.modules.ngmix_package.ngmix.split_tile_markers" title="Link to this definition">#</a></dt>
-<dd><p>Split the tile VIGNET’s -1e30 markers into neighbour and off-tile.</p>
-<p>&#64;sc [decision:shape_measurement.blend_handling,decision:shape_measurement.defect_fill] off-tile-is-marked-border-rows-and-columns
-SExtractor writes -1e30 into the tile VIGNET on stamp pixels beyond the
-tile’s edge and, under MASK_TYPE CORRECT, on every above-threshold pixel
-that is not the object’s own pre-CLEAN footprint. A stamp clipped by the
-tile’s rectangle loses whole rows and whole columns from its border, so
-the off-tile pixels are the union of the runs of entirely -1e30 rows and
-columns that start at a stamp border.</p>
-<p>&#64;sc [decision:shape_measurement.blend_handling] neighbours-are-other-footprints
-The other markers also fall on pixels no other object owns: detections
-smaller than DETECT_MINAREA (noise peaks, catalogued nowhere) and
-fragments CLEAN merged into the object itself, which the segmentation
-map labels as the object. With <code class="docutils literal notranslate"><span class="pre">seg</span></code>, the neighbour pixels are the
-markers on another label’s footprint (any label but 0 and
-<code class="docutils literal notranslate"><span class="pre">object_number</span></code>; the catalogue join’s -1 marks a detection that left
-the catalogue). The markers left over are nothing: -1e30 is a flag in the
-tile VIGNET only, and the epoch stamps hold real light there, the
-object’s own or sky. Without <code class="docutils literal notranslate"><span class="pre">seg</span></code>, every interior marker is a
-neighbour.</p>
-<dl class="field-list simple">
-<dt class="field-odd">Parameters<span class="colon">:</span></dt>
-<dd class="field-odd"><ul class="simple">
-<li><p><strong>tile_vign</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em> or </em><em>None</em>) – Tile VIGNET stamp, oriented like the epoch; <code class="docutils literal notranslate"><span class="pre">None</span></code> marks nothing.</p></li>
-<li><p><strong>shape</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/stdtypes.html#tuple" title="(in Python v3.15)"><em>tuple</em></a><em> of </em><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Stamp shape, used when <code class="docutils literal notranslate"><span class="pre">tile_vign</span></code> is <code class="docutils literal notranslate"><span class="pre">None</span></code>.</p></li>
-<li><p><strong>seg</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a><em>, </em><em>optional</em>) – The object’s SEG_VIGNET stamp, oriented like <code class="docutils literal notranslate"><span class="pre">tile_vign</span></code>.</p></li>
-<li><p><strong>object_number</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – The object’s label in <code class="docutils literal notranslate"><span class="pre">seg</span></code>; required with <code class="docutils literal notranslate"><span class="pre">seg</span></code>.</p></li>
-</ul>
-</dd>
-<dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p><ul class="simple">
-<li><p><em>numpy.ndarray of bool</em> – Neighbour pixels.</p></li>
-<li><p><em>numpy.ndarray of bool</em> – Off-tile pixels.</p></li>
-</ul>
-</p>
 </dd>
 </dl>
 </dd></dl>
@@ -1641,8 +1591,7 @@ cut = <code class="docutils literal notranslate"><span class="pre">thresh</span>
 (<code class="docutils literal notranslate"><span class="pre">obj_id</span></code>), which is plumbed straight through: segmentation labels ARE
 the NUMBERs of the same SE run, so <code class="docutils literal notranslate"><span class="pre">obj_id</span></code> names the central footprint
 directly (shapepipe#776). This helper reads the centre pixel only as a
-registration cross-check — a few-pixel coadd-vs-epoch overlay offset can
-put a NEIGHBOUR’s label on the centre pixel, which is exactly why the
+label diagnostic: a neighbour can occupy the centre pixel, so the
 centre pixel must NOT define the central object (trusting it there would
 invert the uberseg mask). See <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.Ngmix._check_central_seg_label" title="shapepipe.modules.ngmix_package.ngmix.Ngmix._check_central_seg_label"><code class="xref py py-meth docutils literal notranslate"><span class="pre">Ngmix._check_central_seg_label()</span></code></a>.</p>
 <dl class="field-list simple">
@@ -1650,7 +1599,7 @@ invert the uberseg mask). See <a class="reference internal" href="#shapepipe.mod
 <dd class="field-odd"><p><strong>seg</strong> (<a class="reference external" href="https://numpy.org/doc/stable/reference/generated/numpy.ndarray.html#numpy.ndarray" title="(in NumPy v2.5)"><em>numpy.ndarray</em></a>) – Segmentation stamp (integer SExtractor labels; 0 for sky).</p>
 </dd>
 <dt class="field-even">Returns<span class="colon">:</span></dt>
-<dd class="field-even"><p>Label at the centre pixel — the central object’s segmentation id.</p>
+<dd class="field-even"><p>Segmentation label at the centre pixel.</p>
 </dd>
 <dt class="field-odd">Return type<span class="colon">:</span></dt>
 <dd class="field-odd"><p><a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)">int</a></p>
@@ -1723,13 +1672,12 @@ neighbour’s light along with the target’s.</p>
 detected object’s footprint.</p></li>
 <li><p><strong>object_number</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a>) – Segmentation label of the central object — its SExtractor <code class="docutils literal notranslate"><span class="pre">NUMBER</span></code>
 (<code class="docutils literal notranslate"><span class="pre">obj_id</span></code>), authoritative because seg labels are the NUMBERs of the
-same SE run. Not the centre-pixel label, which a few-pixel coadd-vs-
-epoch offset can steal for a neighbour and so invert this mask.</p></li>
+same detection run, including any catalogue join. A neighbour can
+occupy the centre pixel, so its label cannot define the target.</p></li>
 <li><p><strong>dilate_neighbour</strong> (<a class="reference external" href="https://docs.python.org/3/builtins/functions.html#int" title="(in Python v3.15)"><em>int</em></a><em>, </em><em>optional</em>) – Enlarge the mask by this many binary-dilation iterations of the
 neighbour footprints (4-connected, ~one pixel per iteration) on top of
-the Voronoi partition, to absorb the few-pixel coadd-vs-epoch
-registration offset the coadd-seg overlay accepts (shapepipe#776,
-decision on seg source). <code class="docutils literal notranslate"><span class="pre">0</span></code> (the default) is the pure Sheldon
+the Voronoi partition on the registered exposure-grid labels.
+<code class="docutils literal notranslate"><span class="pre">0</span></code> (the default) is the pure Sheldon
 UberSeg mask. The dilation only ever adds pixels, so over-masking a
 boundary pixel costs a little central-object S/N but never leaks
 neighbour flux into the fit.</p></li>
@@ -1907,7 +1855,7 @@ option leaves the weights and the image as they are.</p>
 <p>Every stamp pixel falls in one of four classes. A clean pixel keeps its
 light and its weight. A pixel whose light is replaced by noise keeps
 neither: a defect that is not interpolated, or under <code class="docutils literal notranslate"><span class="pre">&quot;noisefill&quot;</span></code> a
-marked neighbour pixel. An interpolated pixel takes the interpolant, at
+foreign-footprint pixel. An interpolated pixel takes the interpolant, at
 the weight <code class="docutils literal notranslate"><span class="pre">defect_weighting</span></code> gives it. A pixel whose light stays at
 zero weight is a hole in the likelihood only: under <code class="docutils literal notranslate"><span class="pre">&quot;fourfold_zero&quot;</span></code>
 the quarter-turn copies of the interpolated defects, under <code class="docutils literal notranslate"><span class="pre">&quot;uberseg&quot;</span></code>
@@ -1920,12 +1868,12 @@ pixels whose light the image keeps (<code class="xref py py-func docutils litera
 image and the noise image alike; the other defects take noise at the
 background RMS. Metacal shears the whole image whatever the weights, so
 no raw defect value may reach it.</p>
-<p>&#64;sc [decision:shape_measurement.blend_handling] noisefill-fills-markers
-Under <code class="docutils literal notranslate"><span class="pre">&quot;noisefill&quot;</span></code> the <code class="docutils literal notranslate"><span class="pre">neighbour</span></code> pixels (the tile VIGNET’s -1e30
-neighbour markers) get weight 0 and noise. Their light is gone, so they
+<p>&#64;sc [decision:shape_measurement.blend_handling] noisefill-fills-footprints
+Under <code class="docutils literal notranslate"><span class="pre">&quot;noisefill&quot;</span></code> the <code class="docutils literal notranslate"><span class="pre">neighbour</span></code> pixels (registered foreign nonzero
+segmentation footprints) get weight 0 and noise. Their light is gone, so they
 neither support the interpolant nor receive it.</p>
-<p>&#64;sc [decision:shape_measurement.blend_handling] uberseg-ignores-markers
-Under <code class="docutils literal notranslate"><span class="pre">&quot;uberseg&quot;</span></code> the markers are ignored: the pixels of
+<p>&#64;sc [decision:shape_measurement.blend_handling] uberseg-weights-footprints
+Under <code class="docutils literal notranslate"><span class="pre">&quot;uberseg&quot;</span></code> the foreign footprints seed the partition: the pixels of
 <a class="reference internal" href="#shapepipe.modules.ngmix_package.ngmix.uberseg_mask" title="shapepipe.modules.ngmix_package.ngmix.uberseg_mask"><code class="xref py py-func docutils literal notranslate"><span class="pre">uberseg_mask()</span></code></a> get weight 0 and keep their light, which is real
 sky that metacal shears with the target and which supports the
 interpolant.</p>
@@ -2363,7 +2311,6 @@ them. Unpacks positionally as <code class="docutils literal notranslate"><span c
 </ul>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.prepare_postage_stamps"><code class="docutils literal notranslate"><span class="pre">prepare_postage_stamps()</span></code></a></li>
-<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.split_tile_markers"><code class="docutils literal notranslate"><span class="pre">split_tile_markers()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.background_subtract"><code class="docutils literal notranslate"><span class="pre">background_subtract()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.rescale_epoch_fluxes"><code class="docutils literal notranslate"><span class="pre">rescale_epoch_fluxes()</span></code></a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shapepipe.modules.ngmix_package.ngmix.get_galsim_jacobian"><code class="docutils literal notranslate"><span class="pre">get_galsim_jacobian()</span></code></a></li>
@@ -2417,7 +2364,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 15 Dec, 2026.
+  Last updated on 18 Dec, 2026.
   <br/>
 </p>
   </div>

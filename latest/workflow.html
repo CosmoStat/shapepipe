@@ -60,7 +60,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="15 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="18 Dec, 2026"/>
   
     
     <script src="_static/searchtools.js"></script>
@@ -562,6 +562,7 @@
             <nav aria-label="Page">
                 <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#neighbour-masks-on-the-exposure-grid">Neighbour masks on the exposure grid</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-two-static-invocations">The two static invocations</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#manifests-are-the-currency">Manifests are the currency</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sp-report"><code class="docutils literal notranslate"><span class="pre">sp</span> <span class="pre">report</span></code></a></li>
@@ -624,6 +625,13 @@ Snakefile needs to build its index at parse time. Any verb <code class="docutils
 recognise passes straight through to snakemake with the right profile and state
 directory, which is the escape hatch for <code class="docutils literal notranslate"><span class="pre">sp</span> <span class="pre">--unlock</span></code>, <code class="docutils literal notranslate"><span class="pre">sp</span> <span class="pre">--dag</span></code> or
 <code class="docutils literal notranslate"><span class="pre">sp</span> <span class="pre">exp_psf</span> <span class="pre">...</span></code>.</p>
+</section>
+<section id="neighbour-masks-on-the-exposure-grid">
+<h2>Neighbour masks on the exposure grid<a class="headerlink" href="#neighbour-masks-on-the-exposure-grid" title="Link to this heading">#</a></h2>
+<p>ngmix fits each galaxy on single-exposure stamps, but its neighbour, footprint and off-tile masks come from detection on the tile.
+The multi-epoch vignetmaker therefore takes the tile’s SExtractor <code class="docutils literal notranslate"><span class="pre">segmentation</span></code> check image as a fourth input (after <code class="docutils literal notranslate"><span class="pre">sexcat</span></code>, <code class="docutils literal notranslate"><span class="pre">log_exp_headers</span></code> and <code class="docutils literal notranslate"><span class="pre">exp_numbers</span></code>) and stores, with every image epoch, the segmentation sampled at that exposure stamp’s own pixel centres through both WCSs: <code class="docutils literal notranslate"><span class="pre">SEG_VIGNET</span></code> (int32 labels), <code class="docutils literal notranslate"><span class="pre">NEIGHBOUR</span></code> and <code class="docutils literal notranslate"><span class="pre">OFF_TILE</span></code> (bool).
+Tile detection writes <code class="docutils literal notranslate"><span class="pre">SEG_LABEL</span></code>, each object’s check-image label, so the check image can be relabelled to the joined catalogue’s <code class="docutils literal notranslate"><span class="pre">NUMBER</span></code>.
+Image vignette stores made before this lack the three maps, so ngmix stops on them: rerun from tile detection.</p>
 </section>
 <section id="the-two-static-invocations">
 <h2>The two static invocations<a class="headerlink" href="#the-two-static-invocations" title="Link to this heading">#</a></h2>
@@ -800,6 +808,7 @@ per-runner counts and blocks no tile.</p>
   <nav id="pst-page-toc-nav" class="page-toc" aria-labelledby="pst-page-navigation-heading-2">
     <ul class="pst-show_toc_level nav section-nav flex-column">
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#quick-start">Quick start</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#neighbour-masks-on-the-exposure-grid">Neighbour masks on the exposure grid</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#the-two-static-invocations">The two static invocations</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#manifests-are-the-currency">Manifests are the currency</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#sp-report"><code class="docutils literal notranslate"><span class="pre">sp</span> <span class="pre">report</span></code></a></li>
@@ -838,7 +847,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 15 Dec, 2026.
+  Last updated on 18 Dec, 2026.
   <br/>
 </p>
   </div>
