@@ -124,7 +124,7 @@ def _metacal_noshear_g(seed):
         flags,
         jacobs,
     )
-    res, _, _ = do_ngmix_metacal(stamp, prior, 1.0, rng, centroid_source="hsm")
+    res, _, _ = do_ngmix_metacal(stamp, prior, rng, centroid_source="hsm")
     return np.asarray(res["noshear"]["g"])
 
 
@@ -249,7 +249,7 @@ def _metacal_noshear_g_with_psf(seed, **kwargs):
         jacobs,
     )
     kwargs.setdefault("centroid_source", "hsm")
-    res, _, _ = do_ngmix_metacal(stamp, prior, 1.0, rng, **kwargs)
+    res, _, _ = do_ngmix_metacal(stamp, prior, rng, **kwargs)
     return np.asarray(res["noshear"]["g"])
 
 
@@ -710,6 +710,8 @@ def test_process_counts_flagged_fits_across_batches(tmp_path, monkeypatch, flags
     inst._blend_handling = "noisefill"
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
+    inst._metacal_noise = module.METACAL_NOISE
+    inst._backend = module.NGMIX_BACKEND
     inst._defect_weighting = module.DEFECT_WEIGHTING
     inst._defect_fill = module.DEFECT_FILL
     inst._save_batch = 1
@@ -785,7 +787,7 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
     }
     seen = {}
 
-    def capture(stamp, prior, flux_guess, rng, **kwargs):
+    def capture(stamp, prior, rng, **kwargs):
         seen[kwargs["object_number"]] = (stamp, prior, rng)
         raise RuntimeError("captured")
 
@@ -808,6 +810,8 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
     inst._blend_handling = "noisefill"
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
+    inst._metacal_noise = module.METACAL_NOISE
+    inst._backend = module.NGMIX_BACKEND
     inst._defect_weighting = module.DEFECT_WEIGHTING
     inst._defect_fill = module.DEFECT_FILL
     inst._save_batch = -1
@@ -1049,7 +1053,7 @@ def _do_ngmix_metacal_on_psf(psf_shear, seed=7, n_epochs=2):
         jacobs,
     )
     resdict, psf_reconv, psf_orig = do_ngmix_metacal(
-        stamp, prior, 1.0, rng, centroid_source="hsm",
+        stamp, prior, rng, centroid_source="hsm",
     )
     return resdict, psf_reconv, psf_orig
 
@@ -1098,7 +1102,7 @@ def test_original_psf_prefit_leaves_gal_obs_psf_pristine():
     # Pre-state: a freshly built PSF observation carries no gmix.
     assert not any(obs.psf.has_gmix() for obs in gal_obs_list)
 
-    runner, psf_runner = make_runners(prior, 1.0, rng)
+    runner, psf_runner = make_runners(prior, rng)
     average_original_psf(gal_obs_list, psf_runner)
 
     # The pre-fit fit a copy, so the originals are untouched: no gmix and no
@@ -1351,7 +1355,7 @@ def test_failed_epoch_is_dropped_not_the_object():
     stamp.epoch_names = ["2000001-1", "2000002-1", "2000003-1"]
 
     res, psf_res, _ = do_ngmix_metacal(
-        stamp, get_prior(0.1857, rng), 1.0, rng, centroid_source="hsm",
+        stamp, get_prior(0.1857, rng), rng, centroid_source="hsm",
     )
 
     assert [name for name, _ in stamp.epoch_failures] == ["2000002-1"]
@@ -1408,6 +1412,8 @@ def test_process_logs_and_counts_failed_epochs(tmp_path, monkeypatch):
     inst._blend_handling = "noisefill"
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
+    inst._metacal_noise = module.METACAL_NOISE
+    inst._backend = module.NGMIX_BACKEND
     inst._defect_weighting = module.DEFECT_WEIGHTING
     inst._defect_fill = module.DEFECT_FILL
     inst._save_batch = -1
@@ -1425,3 +1431,79 @@ def test_process_logs_and_counts_failed_epochs(tmp_path, monkeypatch):
     with fits.open(inst.get_output_path(str(tmp_path))) as hdul:
         npt.assert_array_equal(hdul["NOSHEAR"].data["n_epoch_failed"], [1])
         npt.assert_array_equal(hdul["NOSHEAR"].data["n_epoch_model"], [2])
+
+
+def test_psf_offset_moves_both_jacobian_origins():
+    """A phase-rendered PSF stamp (psfex_interp STAMP_PHASE) sits ``psf_offset``
+    from its stamp centre: the PSF origin follows it, and the galaxy origin
+    moves the other way, to where metacal leaves the deconvolved galaxy."""
+    from shapepipe.modules.ngmix_package.ngmix import make_ngmix_observation
+
+    gal, weight, flag, psf, jacob = _one_epoch_stamp()
+    offset = np.array([0.3, -0.2])  # [row, col]
+    psf_offset = np.array([0.3, -0.2])
+
+    obs = make_ngmix_observation(
+        gal, weight, flag, psf, jacob, np.random.RandomState(7),
+        centroid_source="wcs", offset=offset, psf_offset=psf_offset,
+    )
+
+    center = (gal.shape[0] - 1) / 2
+    npt.assert_allclose(obs.jacobian.get_cen(), [center, center], atol=1e-12)
+    npt.assert_allclose(
+        obs.psf.jacobian.get_cen(),
+        [(psf.shape[0] - 1) / 2 + 0.3, (psf.shape[1] - 1) / 2 - 0.2],
+    )
+
+
+def _phased_metacal(mode, shear, seed=3, n_epochs=4):
+    """Noise-free multi-epoch metacal of one sheared galaxy at random sub-pixel
+    phases. ``mode``: ``"centred"`` PSF stamps; ``"phased"`` PSF stamps at the
+    galaxy's phase with ``psf_offsets``; ``"phased_unregistered"`` the same
+    stamps without them."""
+    from shapepipe.modules.ngmix_package.ngmix import (
+        Postage_stamp,
+        do_ngmix_metacal,
+        get_prior,
+    )
+
+    scale, n, sig = 0.187, 51, 1e-3
+    rs = np.random.RandomState(seed)
+    psf = galsim.Moffat(beta=2.5, fwhm=0.5).shear(g1=0.02, g2=-0.01)
+    gal = galsim.Exponential(half_light_radius=0.3, flux=1e4).shear(g1=shear)
+    obj = galsim.Convolve(gal, psf)
+    stamp = Postage_stamp()
+    for dy, dx in rs.uniform(-0.5, 0.5, (n_epochs, 2)):
+        psf_shift = (0.0, 0.0) if mode == "centred" else (dx, dy)
+        psf_im = psf.drawImage(nx=n, ny=n, scale=scale, offset=psf_shift).array
+        stamp.gals.append(
+            obj.drawImage(nx=n, ny=n, scale=scale, offset=(dx, dy)).array
+            + rs.normal(0, sig, (n, n))
+        )
+        stamp.psfs.append(psf_im / psf_im.sum())
+        stamp.weights.append(np.full((n, n), 1 / sig**2))
+        stamp.flags.append(np.zeros((n, n), dtype=np.int32))
+        stamp.jacobs.append(galsim.PixelScale(scale).jacobian())
+        stamp.offsets.append(np.array([dy, dx]))
+        stamp.psf_offsets.append(
+            np.array([dy, dx]) if mode == "phased" else None
+        )
+    rng = np.random.RandomState(seed + 7)
+    res = do_ngmix_metacal(stamp, get_prior(scale, rng), rng).resdict
+    return res["noshear"]["g"][0], res["noshear"]["T"]
+
+
+def test_phased_psf_stamps_register_like_centred_ones():
+    """With the true PSF, phase-rendered stamps and their ``psf_offsets``
+    measure the same shape and size as centred stamps; the same stamps without
+    the offsets misregister the epochs and inflate the size (the bias seen in
+    the shapepipe#989 simulations)."""
+    d = {
+        mode: [_phased_metacal(mode, s) for s in (+0.02, -0.02)]
+        for mode in ("centred", "phased", "phased_unregistered")
+    }
+    for (g_c, T_c), (g_p, T_p) in zip(d["centred"], d["phased"]):
+        assert abs(g_p - g_c) < 2e-4
+        assert abs(T_p / T_c - 1) < 2e-3
+    T_c, T_u = d["centred"][0][1], d["phased_unregistered"][0][1]
+    assert T_u / T_c > 1.03

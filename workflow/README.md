@@ -21,7 +21,12 @@ unsupported: `sp` sets the state directory, the SLURM profile, and
 `SP_PHASE`, which the Snakefile needs to build the tile/exposure index at
 parse time. Running snakemake directly skips all of that.
 
-## Quick start (nibi)
+## Quick start: one run, each rule its own Slurm job (Nibi)
+
+A run can also send every rule to the queue through Snakemake's SLURM
+executor, which needs a filesystem with sub-second mtimes (Nibi's /project).
+Campaigns on the five Alliance clusters run as shards instead: see
+[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium).
 
 ```bash
 # One-time: a snakemake env on a SHARED filesystem (/project — NOT /tmp, which
@@ -62,9 +67,224 @@ Supported ranges: `snakemake>=9,<10`, `snakemake-executor-plugin-slurm>=2.7,<3`.
 The profiles use Snakemake 9's `--sdm` software deployment and executor plugins;
 see `profiles/` for the rerun triggers.
 
-Anything other than `run`, `report`, `container`, `cancel` passes straight through to
+Anything other than `run`, `report`, `container`, `cancel`, `stage`, `submit`,
+`status` passes straight through to
 snakemake with the workflow's profile and state dir — the direct command path for
 `sp --unlock`, `sp --dag`, `sp exp_psf ...`.
+
+## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium)
+
+On the Alliance clusters a campaign runs as **shards**: blocks of a few tiles
+contiguous on the sky, each run end to end inside one Slurm allocation by
+`sp run --in-allocation`, on the node's local disk. Three verbs drive it from
+a login node, all reading the same run config:
+
+```bash
+export SP_PROFILE=fir                          # the machine: profile + machines: entry
+workflow/bin/sp container pull --tag docker://ghcr.io/cosmostat/shapepipe:<tag>
+workflow/bin/sp stage  -c patch.yaml --masks   # tiles, exposures, catalogues, masks from CADC
+workflow/bin/sp submit -c patch.yaml           # one job per unfinished, staged shard
+workflow/bin/sp status -c patch.yaml           # per-shard state and cost
+```
+
+A run config for a patch needs only its name and tile list; the machine's
+`machines:` entry supplies the rest (`base_dir` holds `inputs/`, `masks/`,
+and each campaign's `runs/<run>/`):
+
+```yaml
+run: hscz-blitz
+tile_list: /path/to/tiles.txt
+```
+
+- **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
+  list and, from each tile header's HISTORY cards, its exposures, over
+  parallel HTTPS streams with the CADC proxy (`~/.ssl/cadcproxy.pem`); it
+  resumes from whatever is on disk, so run it under `nohup` and rerun it
+  freely. `--masks` adds the eleven DR6 HealSparse masks. Login node only:
+  compute nodes on most clusters have no internet.
+- **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
+  `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
+  shard's tile list and run config under `<products_dir>/shard_NNN/`, and
+  submits every shard that is not complete, not queued and fully staged,
+  round-robin over the machine's accounts. Rerun it as staging progresses or
+  after failures: a failed shard is resubmitted whole. The machine entry's
+  `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
+  job on whole-node clusters, sbatch flags); a run config's `shards:`
+  overrides it.
+- **`sp status`** reads each shard's published record and the queue, and the
+  cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
+  per tile, into `<products_dir>/status.json`.
+- **`sp run --in-allocation -c FILE`** (`scripts/allocation.py`) is one shard:
+  the work tree, products, Snakemake state, tile store and an unpacked copy of
+  the image all live under `$SLURM_TMPDIR`, the local executor runs with the
+  allocation's cores and memory, and at the end (or on the TERM Slurm sends
+  before the walltime) the compact products are published once to
+  `outputs.products_dir`: `products/` without the per-exposure trees,
+  `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `STATUS.json` (exit code,
+  seconds, cores, memory, node, job, code snapshot HEAD, image and its
+  revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
+  final catalogue. A shard starts clean and nothing resumes inside it.
+
+Node-local disk is not an optimisation here. Lustre (Fir, Narval, Rorqual)
+stores whole-second mtimes, which trip Snakemake's clock-skew check when
+products land on it (#971); many jobs reading one SIF through squashfuse
+livelock; and Trillium has no local disk and bills whole nodes, so two shards
+share a node and its RAM disk (`shards.tmp_reserve_gb`).
+
+Two runs of the same tiles, on two machines or two commits, are compared with
+`scripts/compare_runs.py`: `summarize` a run's products into a small JSON
+(row counts, a hash of every column, shape statistics, PSF headers), then
+`compare` two summaries for a verdict (bitwise-identical, shapes identical,
+statistically identical, or DIFFERENT, with the differing columns):
+
+```bash
+sp container exec python workflow/scripts/compare_runs.py summarize <products_dir> -o mine.json
+sp container exec python workflow/scripts/compare_runs.py compare reference.json mine.json
+```
+
+## ngmix backends
+
+`ngmix_backend:` in a run config picks the engine that computes metacal and
+the Gaussian fits. Every other rule is the same, and so are the catalogue's
+columns. It reaches the module as `SP_NGMIX_BACKEND` →
+`NGMIX_RUNNER.NGMIX_BACKEND`, and the choice is the
+`shape_measurement.metacal_engine` decision in `astra.yaml`.
+
+| value | runs | where |
+|---|---|---|
+| `stock` (default) | ngmix + esheldon/metacal, one object at a time | CPU |
+| `numba` | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
+| `jax` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+
+The three are different estimators in the tails: `jax` warm-starts the
+sheared fits from the unsheared one where stock restarts from random guesses,
+so a catalogue's backend needs its own image-sim m calibration. Machine
+entries leave the backend at `stock`; a run config chooses another.
+
+`stock` and `numba` need nothing beyond the image (numba caches its kernels in
+`<run_dir>/.numba-cache`). `jax` needs a GPU in the job, `--nv`, and a CUDA JAX
+on the PYTHONPATH, since the image carries none. Build that site once per
+cluster on a login node, with the container's Python so the ABI matches:
+
+```bash
+sp container exec python -m pip install --target $SITE/jaxsite "jax[cuda12]==0.12.1"   # ~6 GB
+```
+
+and name it in the run config:
+
+```yaml
+ngmix_backend: jax
+apptainer_args: --nv
+pythonpath: $SITE/jaxsite
+```
+
+**GPU servers.** A jax campaign runs one server per GPU
+(`ngmix_package/gpu_server.py`), which holds the compiled programs and fits
+every ngmix process's objects in fixed batches across chunks and tiles; the
+`tile_ngmix` jobs are CPU feeders that cut stamps, build observations and send
+them over a Unix socket. `sp run --in-allocation` starts one server per GPU it
+sees (`CUDA_VISIBLE_DEVICES`) before Snakemake and stops them before
+publishing; feeders take the servers named in `SP_NGMIX_SERVER`
+(colon-separated) in turn. A job script that runs several campaigns starts
+them itself with `eval "$(sp serve -c run.yaml <logdir>)"`. `ngmix_gpu_batch:`
+sets the batch (default 512, the optimum on an H100; use 256 on a 40 GB A100).
+
+**Job shapes.** Each machine's `machines.<m>.gpu:` entry (request flag, cores,
+memory, accounts, walltime per GPU) shapes jax jobs, so a run config needs no
+Slurm detail. The DAG has one clean cut, between `tile_vignets` (the last rule
+that reads the exposures' working files) and `tile_ngmix`, so exposures and
+tile prep always share a disk and a shard runs in one of two shapes:
+
+- **Whole** (no `shards.ngmix_job`): the shard runs end to end in one
+  allocation with its GPUs; exposures are processed once per shard. A wide
+  shard, up to a whole patch on one GPU node, keeps the duplicated exposure
+  work to the shard edges and lets ngmix overlap prep.
+- **Split** (`shards.ngmix_job:`): the shard's own job runs everything before
+  `tile_ngmix` on CPU and publishes `work_keep.tar`; once it is kept,
+  `sp submit` sends groups of `ngmix_job.per_job` shards to one GPU job that
+  runs `tile_ngmix` onward. Use it when CPU and GPU fair-share are separate
+  pools and prep dominates.
+
+```yaml
+shards:
+  tiles: 2
+  ngmix_job:
+    per_job: 6          # 12 tiles, 12 feeders, one H100
+```
+
+`shards.keep_work: true` publishes `work_keep.tar` for any shard, so its
+`tile_ngmix` can be rerun later with another backend. Kept work is ~12 GB per
+tile (mostly the vignet stores); `shards.keep_dir:` writes each shard's tar to
+another filesystem, linked from `work_keep.tar`.
+
+Wide prep shards repeat less exposure work: a tile list cut into contiguous
+shards processes each exposure once per shard it touches, so a 216-tile patch
+with 246 unique exposures costs 4.75x that at 2 tiles per shard, 3.15x at 6
+and 1.24x at 72. On Fir a patch runs as three ~71-tile shards, each prepped on
+a whole 192-core node in under an hour (1.5 core-hours per tile, 2.4 with the
+tar of its kept work), then each finished on one H100 with 12 feeders in about
+2.4 h (30 tiles per GPU-hour).
+
+On a Fir H100 with 12 feeder cores, jax fits 32 tiles per GPU-hour (89% of the
+device's own rate). `scripts/sh/ngmix_gpu_check.sh` checks a new cluster's GPU
+(nvidia-smi, the jax-vs-stock test, the device rate from
+`scripts/python/ngmix_jax_bench.py`).
+
+## Run-2 publication planning
+
+`python workflow/scripts/tile_universe.py DR6.txt tiles.txt` writes the sorted catalogue tile list.
+The workflow refuses excluded data tiles at parse time rather than silently changing the requested campaign; image simulations are not subject to the survey cut.
+
+`pixel_lists.py` builds the `pixel,tile_id` and `pixel,exp_id` CSV files from that list and the workflow's prepared SQLite run index.
+Each pixel's exposure list is the union of exposures used by its listed tiles; missing or inconsistent tile associations are rejected.
+
+`claims.py initial` claims 60% of included tiles by default, leaving cells for `claims.py propose`.
+Use `--fraction 1` to reproduce the full-sky 40:60 example; `claims.py closure` lists the tiles and exposures for one owner.
+The 243 duplicate runs reported for the example used sampled image footprints; conservative 0.4° tile caps yield 328 on the same tiles and full ownership.
+At the default fraction, 32 cells are claimed and the same cap calculation yields 67 duplicate runs between the currently claimed owners.
+A claim is a commit to the shared claims file: push it before using the cell, and treat a rejected push as the lock.
+After a rejection, pull and recompute the proposal; the script never runs git.
+
+## Publishing owned survey pixels
+
+`workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
+It refuses a pixel whose order-2 parent is not assigned to the supplied cluster in `claims.yaml`.
+Every galaxy row carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+All overlap rows remain in the catalogue; downstream consumers select `PRIMARY == True` instead of recomputing tile overlaps from whichever tiles happen to be present.
+Because `PRIMARY` is fixed by the tile grid rather than by processed neighbours, an unprocessed or abandoned tile's half of the overlap strip stays empty rather than being filled by its neighbour.
+Run it with `--help` for the explicit planning lists, product paths, masks, code SHA, and VOSpace root.
+Supply `--galaxy-schema-from` or `--star-schema-from` when all sources for that catalogue are abandoned and an empty pixel needs a schema.
+The root and CADC credentials must already be available; each pixel must have a single owner and publisher.
+The partition list is the only mutable file, and concurrent rebuilds can temporarily omit a newly uploaded pixel until the next rebuild.
+Run `python workflow/scripts/index_vos.py <catalogue-root>` to rebuild it independently.
+The uploader checks CADC's size and MD5 before and after the temporary-node move, re-reading lagging properties with up to 60 seconds of retry waits.
+A persistent mismatch fails rather than treating the file as published.
+A failed publication can leave local outputs or remote temporary nodes and must be inspected before retrying; the build and upload steps refuse existing final paths.
+
+A collaborator with a CADC proxy certificate can open a catalogue over HTTPS using lsdb and a serializable client factory:
+
+```python
+import ssl
+import aiohttp
+import lsdb
+from upath import UPath
+
+async def cadc_client(loop=None, certfile=None, **kwargs):
+    context = ssl.create_default_context()
+    context.load_cert_chain(certfile)
+    return aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=context), **kwargs)
+
+root = UPath(
+    'https://ws-cadc.canfar.net/vault/files/cfis/weak_lensing/ShapePipe/v2.0/galaxies',
+    get_client=cadc_client,
+    client_kwargs={'certfile': '/path/to/cadcproxy.pem'},
+)
+cat = lsdb.read_hats(root, columns=['XWIN_WORLD', 'YWIN_WORLD'])
+```
+
+Use the deployed CADC files endpoint for the release if it differs from this example.
+The proxy needs access to the catalogue, and distributed workers need access to the certificate and client factory.
+The catalogue omits an aggregate row count while it grows, so `len(cat)` is unavailable.
 
 ## Image simulations
 
@@ -138,6 +358,16 @@ directory to `/local/scratch`, never the node's `/tmp`. To use another directory
 set `tile_store_root:` in the run config; `sp run` binds it to `/local/scratch`
 for that campaign. The store names carry a per-campaign hash, so all branches can
 share one root.
+
+Two run-config keys add to the profile's container flags for one campaign:
+`apptainer_args:` is appended to them (`--nv` for a GPU run), and
+`pythonpath:` (colon-separated) is appended to the container's PYTHONPATH after
+the snapshot's `src/`, for packages outside the image:
+
+```yaml
+apptainer_args: --nv
+pythonpath: /project/rrg-kyi/cdaley/unions/analyses/gpu-ngmix/jaxsite
+```
 
 ## The container image
 
@@ -245,7 +475,7 @@ See `workflow/rules/prepare.smk`, `exposure.smk`, and `tile.smk` for their compo
 workflow/
   Snakefile              parse-time index load; global container:; onsuccess/onerror report hooks
   config.yaml            the run: tile list, input/output paths, container, chunk count
-  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel)
+  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/status)
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
     exposure.smk         per-exposure: get_images, split, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
@@ -265,7 +495,11 @@ workflow/
     exp_maps.py          ONE exposure's valid-PSF CCD footprints + flagged-pixel counts -> healsparse fragment (the exp_maps rule)
     merge_exposure_maps.py  ALL fragments -> nexp_<run>.hsp, nflagged_<run>.hsp (the exposure_maps rule)
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
-profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; keep-going
+    allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
+    shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
+    stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault
+    compare_runs.py      summarize a run's products; compare two summaries
+profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trillium, candide): SLURM executor; apptainer SDM and binds
 ```
 
 ## Products and lifecycle
@@ -308,12 +542,12 @@ profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; kee
   healsparse maps and QUERIED once per object: the `mask_query` module writes a
   `MASK_EXT` column onto each CCD's detection catalogue (inside `exp_psf`), and
   `make_cat` writes one `MASK_<band>` column per band onto the final catalogue
-  (inside `tile_make_cat`). Neither is cut on in the pipeline: instrument flags
-  mark corrupted measurements and are the only masks that reject anything here,
-  while the healsparse masks are location flags and every decision about them is
-  downstream. On exposures the query ships off — `MASK_PATHS` is commented out,
-  making `mask_query` a no-op pass-through — so turning it on is a config edit,
-  not a chain edit. Map paths are config, not
+  (inside `tile_make_cat`). Instrument flags mark corrupted measurements and
+  reject objects here; the healsparse masks are location flags, and decisions
+  about them are downstream, with one exception: PSF-star selection rejects
+  candidates on the UNIONS manual mask (bit 8, `MASK_EXT == 0`), because
+  extended objects such as M33 otherwise enter the PSF model itself. The final
+  catalogue's `MASK_<band>` columns are never cut on. Map paths are config, not
   code, so regenerated products cost a config edit. Nothing is fetched from a
   catalogue server, staged, or rasterized, which is why the old
   `star_catalogue` / `exp_star_cat` / `exp_mask` rules and their cache root are
@@ -340,9 +574,10 @@ profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; kee
     --fragment "$products/exp/${exp:0:2}/$exp/maps/maps-$exp.hsp" \
     --manifest "$products/exp/${exp:0:2}/$exp/manifests/exp_maps.json"
   ```
-- **External masks are wired, on the tile side only (data runs).** `inputs.masks`
-  is a third input root beside tiles and exposures, set per machine in the
-  `machines:` table, exported as `$SP_INPUT_MASKS` and
+- **External masks are wired.** `inputs.masks` is a third input root beside
+  tiles and exposures, set per machine in the `machines:` table, required for
+  data runs and for any run that selects PSF stars (`psf_model` psfex or mccd,
+  simulations included), exported as `$SP_INPUT_MASKS` and
   pointing at the UNIONS DR6 ugriz bit ladder: one boolean healsparse map per
   bit, nside 131072, `True` = masked. `config_tile_Mc.ini` names all 11 of them
   in `MASK_EXT_PATHS` under a `<flag value>_<name>` label, so `make_cat`
@@ -369,7 +604,9 @@ profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; kee
 - **Tile epoch-cut diagnostics survive cleaning.**
   `tile_ngmix` completeness checks capture PR #922's five counters before each chunk's temporary directory goes away.
   `tile_make_cat` sums all configured chunks and publishes `tile_make_cat.json` beside the tile's persistent `final_cat`.
-  Its `epoch_cuts` field contains `schema_version`, `n_chunks`, per-chunk `chunks`, and tile `totals` for `considered`, `masked_fraction`, `central_veto`, `failed`, and `objects_emptied`.
+  Its `epoch_cuts` field contains `schema_version: 2`, `n_chunks`, per-chunk `chunks`, and tile `totals` for `considered`, `masked_fraction`, `footprint_defect`, `failed`, and `objects_emptied`.
+  `footprint_defect` counts epochs rejected for a defect on the object's own ISO footprint (D0), or an unavailable footprint.
+  Schema-1 records, which count `central_veto` (the fixed-radius veto before D0) in its place, remain valid; one tile's chunks cannot mix the two.
   Counts are sequential veto counts, not independent cut incidences; `objects_emptied` counts objects whose considered epochs were all removed before fitting.
   Missing, malformed, or duplicate summaries fail completeness rather than becoming zeros.
   `clean_tile` validates the durable count record before touching scratch, so `clean_tiles: true` needs no module-log retention override.
@@ -430,7 +667,9 @@ profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; kee
   `exposures/<exp>` — the rho/tau statistics input. It reads the members
   straight out of the per-exposure tars (`tarfile`; unpacking ~800k files to
   merge them would defeat the tar's whole purpose), keeps their native dtypes,
-  and stores `CCD_NB` as an int. sp_validation opens the flat FITS
+  and stores `CCD_NB` as an int. Every row also carries the ASCII exposure ID
+  `EXP_ID` and zero-based `SOURCE_ORDINAL` within the CCD, including when
+  the merge reads older validation files without those columns. sp_validation opens the flat FITS
   name, `full_starcat-0000000.fits`; its readers move to this file under
   [sp_validation#340](https://github.com/CosmoStat/sp_validation/issues/340),
   the same migration that retires the `patches/` key on the tile side. The rule
