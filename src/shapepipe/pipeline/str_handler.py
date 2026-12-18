@@ -8,6 +8,7 @@ This module defines a class for handling string operations.
 
 import itertools
 import operator
+import os
 import re
 
 import numpy as np
@@ -23,15 +24,25 @@ LOCUS_WIDTH_FLOOR = 0.02
 # Below this many values the locus is the median and normalised MAD.
 # @sc [decision:star_selection_psf.star_selection_box]
 LOCUS_MIN_SIZE = 20
+# Smallest KDE peak height, as a fraction of the highest, that can be the locus.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_PEAK_FRACTION = 0.2
+# A lower peak is a population of its own only if the density between it and
+# the highest peak falls below this fraction of its height.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_DIP_FRACTION = 0.8
 FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 
 def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
-    """Locate the stellar locus as the main peak of a 1D distribution.
+    """Locate the stellar locus as the smallest-valued population of a 1D sample.
 
-    The centre is the peak of the Gaussian kernel density estimate, refined
-    by a parabola through the maximum and its neighbours on a grid of
-    spacing ``bandwidth / 10``. The width is the peak's full width at half
+    The centre is the lowest local maximum of the Gaussian kernel density
+    estimate that is at least ``LOCUS_PEAK_FRACTION`` of the highest and
+    separated from it by a dip below ``LOCUS_DIP_FRACTION`` of its own
+    height; with no such peak it is the highest. It is refined by a parabola
+    through the peak and its neighbours on a grid of spacing
+    ``bandwidth / 10``. The width is the peak's full width at half
     maximum, converted to a Gaussian standard deviation and with the kernel
     removed in quadrature, so it measures the locus and not the kernel.
     Each half-maximum walk stops early at a density minimum, so a
@@ -40,7 +51,7 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
     Parameters
     ----------
     values : array_like
-        Sample, e.g. the FWHM of a size-limited preselection.
+        Sample, e.g. the equivalent FWHM of the bright objects on a CCD.
     bandwidth : float, optional
         Standard deviation of the Gaussian kernel.
     floor : float, optional
@@ -71,7 +82,22 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
             -0.5 * ((grid[:, None] - chunk[None, :]) / bandwidth) ** 2
         ).sum(axis=1)
 
+    # Stars are the smallest sources, so the locus is the lowest distinct
+    # population: on a star-poor CCD in sharp seeing, compact galaxies form a
+    # taller peak above it. A lower peak joined to the highest by a shallow
+    # dip is a bump on the same locus and does not count.
+    # The grid extends 3 bandwidths past the data, so every peak is interior.
     peak = int(np.argmax(density))
+    inner = density[1:-1]
+    peaks = np.flatnonzero(
+        (inner > density[:-2])
+        & (inner >= density[2:])
+        & (inner >= LOCUS_PEAK_FRACTION * density[peak])
+    ) + 1
+    for candidate in peaks[peaks < peak]:
+        if density[candidate:peak].min() < LOCUS_DIP_FRACTION * density[candidate]:
+            peak = int(candidate)
+            break
     centre = grid[peak]
     if 0 < peak < len(grid) - 1:
         left, top, right = density[peak - 1:peak + 2]
@@ -103,6 +129,257 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
     sigma_peak = (x_hi - x_lo) / FWHM_PER_SIGMA
     width = np.sqrt(max(sigma_peak ** 2 - bandwidth ** 2, floor ** 2))
     return float(centre), float(width)
+
+
+# Stellar locus in windowed size T = X2WIN_IMAGE + Y2WIN_IMAGE (see
+# :func:`locus_nsigma`). The constants are medians over 140 r-band MegaCam
+# exposures (seeing 0.5-1.1 arcsec), fitted per exposure to the windowed size
+# of Gaia-confirmed single stars; 5-95% ranges: LOCUS_T_WIDTH 0.014-0.028,
+# LOCUS_T_NOISE 2.1-3.5, LOCUS_T_SLOPE -0.016 to -0.008.
+# Intrinsic relative width of the locus in size.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_WIDTH = 0.022
+# Measurement noise: relative size scatter is LOCUS_T_NOISE / SNR.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_NOISE = 2.8
+# Relative change of stellar size per magnitude, about LOCUS_T_MAG_PIVOT.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_SLOPE = -0.012
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_MAG_PIVOT = 19.0
+# Magnitude range of the objects that place the locus.
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_MAG_MIN = 18.0
+# @sc [decision:star_selection_psf.star_selection_box]
+LOCUS_T_MAG_MAX = 20.5
+
+
+def size_locus(size, mag, veto=None):
+    """Windowed size of the stellar locus at ``LOCUS_T_MAG_PIVOT``.
+
+    Each object's size is divided by the locus trend
+    ``1 + LOCUS_T_SLOPE * (mag - LOCUS_T_MAG_PIVOT)``, converted to the FWHM
+    of the Gaussian with that second-moment size (``T = 2 sigma**2``), and
+    the locus is :func:`stellar_locus` of these FWHMs over the objects with
+    ``LOCUS_T_MAG_MIN < mag < LOCUS_T_MAG_MAX`` and no ``veto``: the lowest
+    distinct peak, so compact galaxies outnumbering the stars do not take it.
+
+    Parameters
+    ----------
+    size, mag : numpy.ndarray
+        Windowed size and magnitude of every object.
+    veto : numpy.ndarray, optional
+        Nonzero for objects that may not place the locus (flagged or
+        masked); by default every object may.
+
+    Returns
+    -------
+    float
+        Locus size, in the units of ``size``; ``nan`` with no positive size
+        in the magnitude range.
+
+    """
+    size = np.asarray(size, dtype=float)
+    mag = np.asarray(mag, dtype=float)
+    trend = 1.0 + LOCUS_T_SLOPE * (mag - LOCUS_T_MAG_PIVOT)
+    bright = (size > 0) & (mag > LOCUS_T_MAG_MIN) & (mag < LOCUS_T_MAG_MAX)
+    if veto is not None:
+        bright &= np.asarray(veto) == 0
+    if not bright.any():
+        return np.nan
+    fwhm = FWHM_PER_SIGMA * np.sqrt(size[bright] / trend[bright] / 2.0)
+    return 2.0 * (stellar_locus(fwhm)[0] / FWHM_PER_SIGMA) ** 2
+
+
+def locus_nsigma(size, mag, snr, veto=None):
+    """Distance of each object from the stellar locus, in sigma.
+
+    The locus is a line in size against magnitude, through
+    :func:`size_locus` of the objects without ``veto`` at
+    ``LOCUS_T_MAG_PIVOT``, with the relative slope
+    ``LOCUS_T_SLOPE``. An object's distance is its relative size offset
+    from that line in units of
+    ``sqrt(LOCUS_T_WIDTH**2 + (LOCUS_T_NOISE / snr)**2)``, the locus's own
+    width and the object's measurement noise, so the selection widens with
+    magnitude as the measurement does. Every object gets a distance, vetoed
+    or not. In SETools:
+    ``locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4``,
+    so the locus is placed on the unflagged objects the selection keeps. The
+    constants were measured for that size.
+
+    Parameters
+    ----------
+    size, mag, snr : numpy.ndarray
+        Windowed size, magnitude and signal-to-noise of every object.
+    veto : numpy.ndarray, optional
+        Nonzero for objects that may not place the locus; see
+        :func:`size_locus`.
+
+    Returns
+    -------
+    numpy.ndarray
+        Distance from the locus in sigma; ``inf`` for objects with no
+        positive size and on CCDs where the locus is undefined.
+
+    """
+    size = np.asarray(size, dtype=float)
+    mag = np.asarray(mag, dtype=float)
+    snr = np.asarray(snr, dtype=float)
+    out = np.full(len(size), np.inf)
+    centre = size_locus(size, mag, veto)
+    usable = (size > 0) & np.isfinite(centre)
+    trend = 1.0 + LOCUS_T_SLOPE * (mag[usable] - LOCUS_T_MAG_PIVOT)
+    sigma = np.sqrt(
+        LOCUS_T_WIDTH ** 2 + (LOCUS_T_NOISE / np.maximum(snr[usable], 1.0)) ** 2
+    )
+    out[usable] = np.abs(size[usable] / centre - trend) / sigma
+    return out
+
+
+_GAIA_BINARY_CACHE = {}
+_EMPTY_GAIA_TREE = object()
+
+
+def hsm_t_rel(vignets, mag, veto=None):
+    """Relative adaptive-moment size offset ``|T_HSM - T_bright| / T_bright`` per object.
+
+    Measures HSM adaptive moments (``T = 2 * sigma**2``) directly on each
+    unflagged SExtractor vignet (masking sentinel pixels and raw-zero blocks
+    below ``-6 sigma`` of the sky border), sets ``T_bright`` from the CCD's
+    bright-star locus (``18 < mag < 20.5``), and returns ``|T / T_bright - 1|``.
+    Objects with failed moments or outside the candidate magnitude range return
+    ``inf``.
+    """
+    import galsim
+
+    mag = np.asarray(mag, dtype=float)
+    n = len(mag)
+    out = np.full(n, np.inf, dtype=float)
+    vigs = np.asarray(vignets, dtype=np.float64)
+    if vigs.ndim != 3 or len(vigs) != n:
+        return out
+
+    cand = np.isfinite(mag) & (mag > 16.0) & (mag < 23.0)
+    if veto is not None:
+        cand &= np.asarray(veto) == 0
+
+    t_hsm = np.full(n, np.nan, dtype=float)
+    ny, nx = vigs.shape[1], vigs.shape[2]
+    border = np.zeros((ny, nx), dtype=bool)
+    border[:4, :] = True
+    border[-4:, :] = True
+    border[:, :4] = True
+    border[:, -4:] = True
+
+    for i in np.flatnonzero(cand):
+        v = vigs[i]
+        valid = np.isfinite(v) & (v > -1e20)
+        bvals = v[border & valid]
+        if bvals.size < 16:
+            continue
+        sky_med = float(np.median(bvals))
+        mad = float(np.median(np.abs(bvals - sky_med)))
+        sig_sky = 1.4826 * mad
+        bad = ~valid
+        if sig_sky > 0.0:
+            bad |= v < (sky_med - 6.0 * sig_sky)
+        if int(np.sum(bad)) > (ny * nx) // 2:
+            continue
+        im = galsim.ImageD(np.where(bad, 0.0, v - sky_med), scale=1.0)
+        bmask = galsim.ImageI(bad.astype(np.int32), scale=1.0)
+        mom = galsim.hsm.FindAdaptiveMom(im, badpix=bmask, strict=False)
+        if (
+            mom.moments_status == 0
+            and mom.moments_sigma > 0.0
+            and np.isfinite(mom.moments_sigma)
+        ):
+            t_hsm[i] = 2.0 * (float(mom.moments_sigma) ** 2)
+
+    bright = (
+        cand
+        & (mag > LOCUS_T_MAG_MIN)
+        & (mag < LOCUS_T_MAG_MAX)
+        & np.isfinite(t_hsm)
+        & (t_hsm > 0.0)
+    )
+    if int(np.sum(bright)) < 3:
+        return out
+    fwhm_b = FWHM_PER_SIGMA * np.sqrt(0.5 * t_hsm[bright])
+    centre_fwhm = stellar_locus(fwhm_b)[0]
+    if np.isfinite(centre_fwhm) and centre_fwhm > 0.0:
+        t_bright = 2.0 * (centre_fwhm / FWHM_PER_SIGMA) ** 2
+    else:
+        t_bright = float(np.median(t_hsm[bright]))
+    if not (np.isfinite(t_bright) and t_bright > 0.0):
+        return out
+
+    ok = np.isfinite(t_hsm) & (t_hsm > 0.0)
+    out[ok] = np.abs(t_hsm[ok] - t_bright) / t_bright
+    return out
+
+
+def gaia_binary(ra, dec):
+    """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0.
+
+    Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
+    ``FileNotFoundError`` if the configured catalogue file does not exist.
+    """
+    cat_path = os.environ.get("SP_GAIA_BINARY_CAT", "").strip()
+    if not cat_path:
+        raise ValueError(
+            "SP_GAIA_BINARY_CAT is not set; Gaia binary veto requires a "
+            "catalogue built with workflow/scripts/build_gaia_binaries.py."
+        )
+    if not os.path.isfile(cat_path):
+        raise FileNotFoundError(
+            f"SP_GAIA_BINARY_CAT={cat_path!r} does not exist."
+        )
+
+    ra = np.asarray(ra, dtype=np.float64)
+    dec = np.asarray(dec, dtype=np.float64)
+    n = len(ra)
+    out = np.zeros(n, dtype=np.int8)
+
+    cache_key = (cat_path, os.stat(cat_path).st_mtime_ns)
+    tree = _GAIA_BINARY_CACHE.get(cache_key)
+    if tree is None:
+        if cat_path.endswith(".npz"):
+            with np.load(cat_path) as z:
+                gra = np.asarray(z["ra"], dtype=np.float64)
+                gdec = np.asarray(z["dec"], dtype=np.float64)
+        else:
+            from astropy.io import fits
+
+            with fits.open(cat_path, memmap=True) as hdul:
+                d = hdul[1].data
+                gra = np.asarray(d["ra"], dtype=np.float64)
+                gdec = np.asarray(d["dec"], dtype=np.float64)
+        if gra.size == 0:
+            tree = _EMPTY_GAIA_TREE
+        else:
+            from scipy.spatial import cKDTree
+
+            r_rad, d_rad = np.deg2rad(gra), np.deg2rad(gdec)
+            c = np.cos(d_rad)
+            gxyz = np.column_stack(
+                [c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)]
+            )
+            tree = cKDTree(gxyz)
+        _GAIA_BINARY_CACHE[cache_key] = tree
+
+    if n == 0 or tree is _EMPTY_GAIA_TREE:
+        return out
+
+    ok = np.isfinite(ra) & np.isfinite(dec)
+    if not np.any(ok):
+        return out
+    r_rad, d_rad = np.deg2rad(ra[ok]), np.deg2rad(dec[ok])
+    c = np.cos(d_rad)
+    xyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])
+    rad_1as = np.deg2rad(1.0 / 3600.0)
+    dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
+    out[ok] = (dist < rad_1as).astype(np.int8)
+    return out
 
 
 class StrInterpreter(object):
@@ -310,6 +587,10 @@ class StrInterpreter(object):
         self._stat_func["median"] = np.median
         self._stat_func["mode"] = self._mode
         self._stat_func["locus_width"] = self._locus_width
+        self._stat_func["locus_nsigma"] = locus_nsigma
+        self._stat_func["size_locus"] = size_locus
+        self._stat_func["hsm_t_rel"] = hsm_t_rel
+        self._stat_func["gaia_binary"] = gaia_binary
         self._stat_func["sqrt"] = np.sqrt
         self._stat_func["pow"] = pow
         self._stat_func["log"] = np.log
@@ -348,10 +629,9 @@ class StrInterpreter(object):
     def _mode(self, input):
         """Get Mode.
 
-        Compute the mode of a continuous distribution as the peak of its
-        Gaussian kernel density estimate; see :func:`stellar_locus`.
-
-        @sc [decision:star_selection_psf.star_selection_box]
+        Compute the stellar-locus peak of a continuous distribution: the
+        lowest significant peak of its Gaussian kernel density estimate; see
+        :func:`stellar_locus`.
 
         Parameters
         ----------
@@ -373,8 +653,6 @@ class StrInterpreter(object):
 
         Compute the Gaussian-equivalent standard deviation of the peak whose
         centre ``mode`` returns; see :func:`stellar_locus`.
-
-        @sc [decision:star_selection_psf.star_selection_box]
 
         Parameters
         ----------
@@ -610,7 +888,7 @@ class StrInterpreter(object):
         """
         if len(string_op) > 2:
             for operator in string_op:
-                if tmp == "init":
+                if isinstance(tmp, str) and tmp == "init":
                     tmp = self._operate(operator, string_split)
                 else:
                     tmp = op(tmp, self._operate(operator, string_split))
