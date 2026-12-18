@@ -2,10 +2,12 @@
 """The count-based completeness table — the single failure policy.
 
 Each runner must meet its nominal ``expect`` count unless marked ``warn``;
-counts above nominal also pass. On a nibi run of 127 exposures, 64 tiles and
-512 ngmix chunks, setools produced 80/80 in every exposure, supporting a
-mandatory PSFEx-side ``setools_runner`` count. ``split_exp`` is structurally
-all-or-nothing because it raises on an HDU-count mismatch.
+counts above nominal also pass. The per-CCD PSF chain after mask_query
+(setools' star split, star colours, PSFEx, PSF interpolation) warns: a CCD
+with too few PSF stars for setools' 80/20 split gets no PSF model, and the
+tile's PSF interpolation drops that epoch per object, so the exposure's other
+CCDs still count. ``split_exp`` is structurally all-or-nothing because it
+raises on an HDU-count mismatch.
 
 A runner below ``expect`` fails its unit unless it has ``warn=True``.
 A warning-only shortfall gives the unit status ``warn``; any mandatory
@@ -86,6 +88,7 @@ COMPLETENESS = {
     # --- exposure chain ---
     "exp_get_images": {"get_images_runner": dict(expect=3)},
     "exp_split":      {"split_exp_runner":  dict(expect=121)},
+    "exp_weightmask": {"weightmask_runner": dict(expect=80)},
     # SExtractor writes three files per CCD (sexcat, background, background_rms),
     # measured at 120 per exposure on nibi. mask_query writes one sexcat_ext
     # per CCD by querying the healsparse map at the detections.
@@ -93,8 +96,12 @@ COMPLETENESS = {
         "psfex": {
             "sextractor_runner":   dict(expect=120),
             "mask_query_runner":   dict(expect=40),
-            "setools_runner":      dict(expect=80, subpath="rand_split"),
-            "psfex_runner":         dict(expect=80),
+            # A CCD whose star split leaves either sample empty writes neither
+            # file and has no model downstream; the exposure keeps its other CCDs.
+            "setools_runner":      dict(expect=80, warn=True, subpath="rand_split"),
+            "star_colour_runner":   dict(expect=80, warn=True),
+            "psfex_runner":         dict(expect=80, warn=True),
+            "psfex_reg_runner":     dict(expect=1),
             "psfex_interp_runner":  dict(expect=40, warn=True),
         },
         # MCCD shares the chain up to setools with PSFEx, then fits one
@@ -224,6 +231,7 @@ STAGE_DIR = {
     "tile_find_exposures": ("tile", "run_sp_tile_Fe"),
     "exp_get_images":      ("exp",  "run_sp_exp_Gie"),
     "exp_split":           ("exp",  "run_sp_exp_Sp"),
+    "exp_weightmask":      ("exp",  "run_sp_exp_Wm"),
     "exp_psf":             ("exp",  "run_sp_exp_SxSePsf"),
     "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
     "tile_get_catalogue":  ("tile", "run_sp_tile_Gic"),
