@@ -162,14 +162,18 @@ decisions:
     rationale: >-
       NGMIX_RUNNER.NGMIX_BACKEND chooses the code that computes metacalibration and the ngmix
       gauss fits. "stock" runs ngmix and esheldon/metacal through GalSim objects and is the
-      reference. "numba" (numba_metacal.py) computes the same operator on a half-plane k grid
-      with GalSim's Quintic k-interpolation, uses the analytic fitgauss reconvolution Gaussian,
-      and fits with a compiled analytic-Jacobian Levenberg-Marquardt under ngmix's prior and
-      covariance conventions; fitgauss only. On synthetic multi-epoch stamps it matches stock
-      ngmix converged to LM tolerance 1e-10 to |dg| ~ 5e-6 (median), about 9x faster per object.
-      "jax" (jax_backend.py) fits batches of objects on a GPU from the same observations, about
-      32 real tiles per H100-hour.
-      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default.
+      reference. "jax" (jax_backend.py) fits batches of objects on a GPU, about 32 real tiles per
+      H100-hour. "numba" (numba_metacal.py) is the same estimator on CPUs: the same metacal
+      operator (half-plane k grid, GalSim's Quintic k-interpolation, analytic fitgauss
+      reconvolution) and the JAX engine's fit rules (Gaussian on every pixel, the stopping rule
+      batches.LM_PARS, the same bounds, deterministic starts with one noshear retry, the same
+      covariance). Paired on 81k selected galaxies of 6 real tiles the two agree to
+      dR/R = (-1.6 +/- 1.6)e-8, worst per-object |dg| 3e-9, so tiles from both can sit in one
+      catalogue under one image-sim calibration; on a whole production shard (1.45M objects),
+      CPU Numba against GPU JAX differ by more than 1e-8 in a metacal shape for 190 objects, 2 of
+      them inside the release cuts.
+      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default,
+      and `auto` takes jax in a job with GPUs and numba otherwise.
       Values: ngmix.py::NGMIX_BACKEND = "stock".
     options:
       stock:
@@ -177,8 +181,8 @@ decisions:
       numba:
         label: Compiled Numba engine (numba_metacal)
         description: >-
-          Opt-in, fitgauss only. Real-tile parity against stock is measured on the campaign's
-          parity shard before it is selected in any stack.
+          Opt-in, fitgauss. The JAX engine's estimator on CPUs, one object at a time; shares the
+          JAX engine's image-sim shear calibration.
       jax:
         label: Batched JAX engine on a GPU (jax_backend)
         description: >-
@@ -186,8 +190,8 @@ decisions:
           for batches of objects as JAX programs on a GPU, in-process or through one server per
           GPU. Its sheared fits start from the converged noshear fit and its PSF fits from the
           PSF stamp's flux, so it lacks stock's random-restart response outliers; per-object
-          response scatter on real tiles drops from 0.74 to 0.42, so it needs its own image-sim
-          shear calibration. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
+          response scatter on real tiles drops from 0.74 to 0.42, so it and numba need their own
+          image-sim shear calibration, apart from stock's. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
           (16-84%), stock's own LM-tolerance noise.
   centroid_source:
     label: Jacobian origin at the coadd centroid

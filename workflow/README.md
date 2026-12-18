@@ -168,13 +168,24 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 | `stock` (default) | ngmix + esheldon/metacal, one object at a time | CPU |
 | `numba` | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
 | `jax` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+| `auto` | `jax` in a job that has GPUs, `numba` in one that has none | either |
 
-The three are different estimators in the tails: `jax` warm-starts the
-sheared fits from the unsheared one where stock restarts from random guesses,
-so a catalogue's backend needs its own image-sim m calibration. Machine
-entries leave the backend at `stock`; a run config chooses another. Only
-`stock` fits two bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see
-`config.yaml`) refuses the others at parse time.
+`numba` and `jax` are one estimator: they fit the same model with the same
+rules (Gaussian evaluated on every pixel, deterministic starts, the stopping
+rule `LM_PARS` in `batches.py`, one retry of a failed noshear fit, the same
+covariance). On real tiles they agree object by object to rounding (worst
+|Δe| 3e-9 over 81k selected galaxies; iteration counts equal; whether a fit
+succeeds differs for 3 objects in 224k, none selected). Tiles from the two
+can sit in one catalogue
+under one image-sim calibration. `stock` is a different estimator in the
+tails (random restarts, ngmix's looser tolerance), so a stock catalogue needs
+its own m. `auto` is resolved by `sp run --in-allocation` from
+`CUDA_VISIBLE_DEVICES`, and STATUS.json records the engine that ran; it does
+not change the job's shape, so a whole-shard `auto` run asks for CPU jobs and
+a split one (`shards.ngmix_job`) for GPU finish jobs. Machine entries leave
+the backend at `stock`; a run config chooses another. Only `stock` fits two
+bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see `config.yaml`) refuses
+the others at parse time.
 
 `stock` and `numba` need nothing beyond the image (numba caches its kernels in
 `<run_dir>/.numba-cache`). `jax` needs a GPU in the job, `--nv`, and a CUDA JAX

@@ -16,7 +16,7 @@ run config's `outputs.products_dir`:
                           config that ran) and every CCD it declines, with why
       logs/sp.log         the run's own log
       STATUS.json         exit code, seconds, cores, memory, node, job,
-                          the code snapshot and the image
+                          the code snapshot, the image and the ngmix engine
       COMPLETE.json       STATUS.json again, written last and only when every
                           tile has a final catalogue
       MANIFEST.sha256     every published file
@@ -47,10 +47,12 @@ clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
 memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk.
 
 With ``ngmix_backend: jax`` the campaign's ngmix runs on the allocation's
-GPUs: one server per GPU starts before Snakemake and stops before publishing,
-and the tile_ngmix jobs feed it (gpu_servers.py). A job of several campaigns
+GPUs: one server per GPU starts before Snakemake and stops before
+publishing, and the tile_ngmix jobs feed it (gpu_servers.py). A job of several campaigns
 starts the servers once and names them in SP_NGMIX_SERVER, and its campaigns
-use those.
+use those. With ``ngmix_backend: auto`` a job with GPUs does the same, and a
+job without them runs the numba engine on its CPUs, which computes the same
+numbers; STATUS.json records the engine that ran.
 
 A split shard (`shards.ngmix_job`, see shards.py) runs in two jobs, named by
 SP_SPLIT. `prep` runs everything but tile_ngmix and its successors
@@ -88,10 +90,11 @@ import stage_cadc  # noqa: E402
 # Packing inside one node. Rules are sized for one SLURM job each; on a
 # shared node these keep the exposure chain narrow (PSFEx scales poorly past
 # two threads) and size ngmix chunks by what they use: a stock chunk ~14 GB, a
-# jax chunk (a feeder of the GPU server) ~1.4 GB resident on Fir.
+# jax chunk (a feeder of the GPU server) ~1.4 GB and a numba chunk ~0.6 GB
+# resident on Fir.
 PACKING = ["--set-threads", "exp_split=4", "exp_psf=2", "tile_merge_headers=1",
            "--set-resources", "exp_psf:mem_mb=8000*attempt"]
-NGMIX_MEM_MB = {"jax": 4000}
+NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
@@ -268,6 +271,11 @@ def main():
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
+    # `ngmix_backend: auto` takes the engine this allocation can run: JAX on
+    # its GPUs, numba on its CPUs otherwise. The two compute the same numbers.
+    if cfg.get("ngmix_backend") == "auto":
+        cfg["ngmix_backend"] = raw["ngmix_backend"] = (
+            "jax" if gpu_servers.gpus() else "numba")
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     entry = cfg.get("machines", {}).get(machine) or {}
     # Shaped as `sp submit` shaped the job (shards.Campaign): a GPU job takes the
@@ -351,7 +359,8 @@ def main():
               "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
               "node": socket.gethostname().split(".")[0],
               "job": os.environ["SLURM_JOB_ID"], "machine": machine,
-              "image": image, "image_revision": container.image_revision(image)}
+              "image": image, "image_revision": container.image_revision(image),
+              "ngmix_backend": cfg.get("ngmix_backend") or "stock"}
     cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
            "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
            "--resources", f"mem_mb={mem_mb}", *PACKING,
