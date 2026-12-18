@@ -24,7 +24,6 @@ outputs:
     - psf_epoch_averaging
     - galaxy_pixel_weights
     - psf_likelihood_noise
-    - megacam_ccd_flip
     - defect_fill
     - blend_handling
     - defect_weighting
@@ -176,30 +175,20 @@ decisions:
     options:
       psf_noise_1em5:
         label: PSF_NOISE 1e-5
-  megacam_ccd_flip:
-    label: 180-degree rotation of tile vignets for CCDs below 18 and 36-37
-    rationale: >-
-      [HARDCODED] "MegaPipe has CCDs that are upside down": the tile vignet and segmentation
-      stamp are rotated to register with the epoch stamp. A wrong flip mis-registers the tile
-      coverage flag against the epoch, changing flagged pixels and the masked-fraction cut.
-      The docstring warns it is wrong for THELI CCDs.
-    options:
-      megapipe_flip:
-        label: Flip CCDs < 18 and 36/37 (MegaPipe orientation)
   defect_flagging:
     label: Adaptive exposure defects on tile objects
     rationale: >-
       [HARDCODED] We retain every instrument bit by OR'ing exposure flag pixels on the object's
-      coadd footprint (seg == obj_id), flipped to each epoch, across epochs kept after the
-      fraction cut and central veto. NGMIX_IMAFLAGS_ISO invents no bit for unflagged zero-weight
-      or off-tile pixels. NGMIX_N_EPOCH_INTERP_ISO counts kept epochs with an interpolated
-      defect on that footprint, including those unflagged pixels. Missing, empty, or stamp-edge-touching
-      footprints give -1 in both columns because completeness is unknown. Never-fit rows retain
-      the existing count convention of 0. The Napoli collaboration decision requests adaptive
-      exposure flags propagated to tile objects. Stamp-wide diagnostics count a distant defect
-      equally for small and large objects. The coadd footprint avoids exposure detection matching;
-      it is not reprojected, consistent with the existing segmentation overlay. These columns
-      impose no cut and do not alter the fits.
+      tile footprint (seg == obj_id), sampled on each exposure grid, across epochs kept after
+      the fraction cut and central veto. NGMIX_IMAFLAGS_ISO invents no bit for unflagged
+      zero-weight or off-tile pixels. NGMIX_N_EPOCH_INTERP_ISO counts kept epochs with an
+      interpolated defect on that footprint, including those unflagged pixels. Missing, empty,
+      or stamp-edge-touching footprints give -1 in both columns because completeness is
+      unknown. Never-fit rows retain the existing count convention of 0. The Napoli
+      collaboration decision requests adaptive exposure flags propagated to tile objects.
+      Stamp-wide diagnostics count a distant defect equally for small and large objects. The
+      coadd footprint avoids exposure detection matching; labels are projected through both
+      WCSs before any epoch cut. These columns impose no cut and do not alter the fits.
     options:
       footprint_or_and_interp_epochs:
         label: Footprint IMAFLAGS_ISO OR plus interpolated-epoch count
@@ -222,13 +211,13 @@ decisions:
       needs noise-filled defects at least 13 px away. Only the defect pixels are filled, not
       a four-fold symmetrized mask as in DES, since symmetrizing quadruples m and leaves an
       additive c1 (symmetrized_4fold_noise); the hole this leaves near the galaxy is bounded
-      by central_defect_veto. In the tile VIGNET, SExtractor writes -1e30 beyond the tile
-      edge and over every above-threshold pixel outside the object's pre-CLEAN footprint.
-      Rows and columns that are entirely -1e30 and start at the stamp border are off-tile,
-      hence defects (the epoch has the object's light there); the other -1e30 pixels on another
-      object's segmentation footprint are neighbours, handled by blend_handling. The rest
-      (sub-MINAREA noise peaks, the object's own CLEAN-merged fragments) are not defects either:
-      the epoch stamps hold real light there, so they keep their weight and image. Values:
+      by central_defect_veto. Off-tile cells are those whose nearest tile pixel centre is
+      outside the full segmentation image after WCS sampling on the exposure grid. They are
+      defects because the native exposure can hold the object's light beyond the tile
+      rectangle. Foreign nonzero registered segmentation footprints are neighbours, handled
+      by blend_handling rather than counted as defects. Own CLEAN-merged fragments and sky
+      are not defects solely by their segmentation labels; blend handling can still mask
+      nearby sky. Values:
       VIGNETMAKER_RUNNER.MASKING = False; ngmix.py::DEFECT_FILL = "interpolate".
     options:
       interpolate:
@@ -291,9 +280,9 @@ decisions:
       Covers only pixels shared with a neighbour; defect_fill does not depend on it: defects
       are filled the same way under every BLEND_HANDLING, and the epoch cuts never count neighbour
       pixels. The committed choice is uberseg (the workflow's default blend_handling), which
-      ignores the -1e30 neighbour markers in the tile VIGNET and zeroes the weight of pixels
-      nearer a neighbour's coadd segmentation footprint than the target's (DILATE_NEIGHBOUR,
-      default 1), leaving the neighbour side's image untouched, as official uberseg does:
+      partitions the registered full-tile labels and zeroes the weight of pixels nearer a
+      neighbour's sampled footprint than the target's (DILATE_NEIGHBOUR, default 1), leaving
+      the neighbour side's image untouched, as official uberseg does:
       esheldon/meds get_uberseg returns a weight map (a nearest-segment-pixel Voronoi split).
       DES Y1's fiducial metacal and the last Y3 config ran on uberseg-weighted stamps with
       raw neighbour light (an earlier Y3 config subtracted MOF neighbours first); Y6 masks
@@ -307,33 +296,29 @@ decisions:
       Y3 calibrated with simulations (mask_des_y1_uberseg_only, mask_blend_bias_detection).
       Noise-filling the neighbour side would instead cut the target's own light along an unsheared
       boundary, a sharp edge that rings in the FFTs. The alternative, noisefill (ngmix's own
-      default, and the workflow's blend_handling: noisefill), gives weight 0 to the pixels
-      marked -1e30 in the tile VIGNET (about 93% of neighbour-footprint pixels on a simulated
-      tile), excluding the off-tile rows and columns, which are defects, and replaces them
-      with noise; unmarked neighbour pixels keep their weight and light. Under both handlings
-      the neighbours are defined by the coadd segmentation map: a marker counts only on a
-      footprint labelled neither 0 nor the target. SExtractor's MASK_TYPE CORRECT also marks
-      sub-MINAREA sky blobs and fragments CLEAN merged into the target, which the seg labels
-      as sky or as the target; noise- filling those removed the target's own light (15% of
-      NEIGHBOUR_FLAG = 0 objects differed between the arms on 25 tiles). tile_detect therefore
-      writes SEG_VIGNET under both handlings. Uberseg reads no marker, so its output is unchanged.
-      It is the comparison arm, with defect_fill held equal across arms.
+      default), gives weight 0 to every foreign nonzero segmentation footprint sampled on the
+      exposure grid and replaces its light with noise. Off-tile cells are defects, not
+      neighbours. Both handlings use the full tile segmentation, independent of the finite
+      VIGNET marker support. CLEAN-merged own fragments and sky blobs retain their light
+      because their labels are own or zero. The workflow selects uberseg, with defect_fill
+      held independently.
     options:
       noisefill:
-        label: Noise-fill the marked neighbour pixels (BLEND_HANDLING = noisefill)
+        label: Noise-fill foreign segmentation footprints
         description: >-
-          Pixels marked -1e30 in the tile VIGNET get weight 0 and noise. The fill stops at
-          the marked footprint, so unmarked neighbour pixels and the neighbour's wings keep
-          their weight and light, which biases shapes toward neighbours (Jarvis et al. 2016).
-          A candidate cause of the FLAGS=2 B-modes investigated in #814.
+          Foreign nonzero segmentation footprints on the exposure grid get weight 0 and noise.
+          The neighbour's unsegmented wings retain their weight and light, leaving residual
+          neighbour contamination (Jarvis et al. 2016). The foreign-footprint definition's
+          shape effect is unmeasured; it adds pixels for 2,456 objects on tile 188.307 relative
+          to the flip-only marker-supported definition.
         insights:
         - mask_uberseg_neighbour_bias
       uberseg:
         label: UberSeg, weight-only
         description: >-
-          As in DES Y1/Y3. Needs the coadd segmentation stamp (the tile catalogue's SEG_VIGNET).
-          DILATE_NEIGHBOUR absorbs the coadd-vs-epoch overlay offset: ShapePipe reuses one
-          coadd seg stamp for every epoch where MEDS reprojects it.
+          As in DES Y1/Y3. Uses the full tile segmentation sampled on each exposure grid.
+          DILATE_NEIGHBOUR expands the neighbour side after computing the Voronoi partition
+          on the registered labels.
         insights:
         - mask_uberseg_weight_only
         - mask_uberseg_neighbour_bias
@@ -420,9 +405,10 @@ decisions:
       and 7 px for interpolated ones (EPOCH_INTERPOLATED_DEFECT_RADIUS). The veto reads the
       same interpolated set as the fill, including the runs that end on a noisefill neighbour
       and so are noise-filled. Under defect_fill noise that set is empty, so every defect
-      is vetoed at 13 px. The tile VIGNET's -1e30 neighbour markers are not defects: all epochs
-      share the tile VIGNET, so a neighbour inside the radius would drop every epoch. Off-tile
-      pixels are defects, so an object near the tile edge is vetoed. The veto reads only masks,
+      is vetoed at 13 px. Foreign nonzero segmentation footprints sampled on the exposure grid
+      are neighbours, not defects: counting them would reject blended objects. Off-tile pixels
+      from the sampled tile rectangle are defects, so an object near the tile edge is vetoed.
+      The veto reads only masks,
       so it selects on nothing shear-responsive; for the same reason the radii are fixed rather
       than scaled by galaxy size. Each radius is the smallest at which the defects it keeps
       give |m11|, |m22| < 1% and |c1|, |c2| < 5e-4, on 51-px stamps at known RMS and high

@@ -24,6 +24,7 @@ outputs:
     - epoch_provenance_from_tile_history
     - object_position_columns
     - stamp_positioning_and_padding
+    - categorical_registration
     recipe:
       command: shapepipe_run -c ../../workflow/config/cfis/config_tile_PiViVi_psfex.ini --out
         {output}
@@ -94,6 +95,34 @@ decisions:
           Noisier than the windowed centroid and pulled by asymmetric or deblend-clipped footprints;
           on the DR6 image of tile 186.307 it sits 0.16 px (median) and 1.6 px (p99) from
           it for 20 < MAG_AUTO < 24.5, and the image simulations measure the windowed one.
+  categorical_registration:
+    label: Tile segmentation sampled on each exposure stamp's own pixels
+    rationale: >-
+      [HARDCODED] ngmix fits each galaxy on single-exposure stamps at native pixels, but its
+      neighbour, footprint and off-tile masks come from detection on the tile. Vignetmaker
+      maps every exposure-stamp pixel centre through the exposure WCS to the sky and through
+      the tile WCS onto the full tile segmentation, and takes the nearest tile pixel's label.
+      Only integer labels are sampled; image, weight and flag stamps are not resampled.
+      SEG_LABEL carries each object's check-image label through the catalogue join so the
+      check image can be relabelled to NUMBER (-1 for detections the join drops). Neighbours
+      are every other nonzero label; off-tile pixels are those whose nearest tile pixel is
+      outside the tile. Tile and exposure positions differ by 0.56 px (median) and 1.1 px
+      (P95) on tile 188.307, with up to 1.8 degrees of rotation, so the flipped tile stamp
+      misplaces masks; registering them shifts the response-only m-like estimate of resolved
+      objects by -1.9e-3 +- 0.9e-3, with no detectable additive shift. Values:
+      cfis/config_tile_PiViVi_psfex.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
+      cfis/config_tile_PiViVi_mccd.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
+      cfis_image_sims/config_tile_PiViVi_fake.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
+      config_tile_PiViVi_canfar_sx.ini#VIGNETMAKER_RUNNER_RUN_2.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
+      cfis/config_tile_Sx.ini#SEXTRACTOR_RUNNER.SEG_VIGNET = ${SP_SEG_VIGNET:-False}.
+    options:
+      native_grid_nearest:
+        label: Nearest tile label at each exposure pixel centre, through both WCSs
+      flip_only_overlay:
+        label: Tile stamp rotated for upside-down CCDs, laid on the exposure stamp
+        excluded: >-
+          Ignores the subpixel offsets and residual rotations between the tile and exposure
+          grids measured on 188.307.
   stamp_positioning_and_padding:
     label: Nearest-pixel stamp extraction with zero padding
     rationale: >-

@@ -97,7 +97,7 @@ def main(ntrial=50, seed=42, sig_noise=1e-10, n_epochs=3, pixel_scale=0.1857):
                 share_shift=False,
             )
 
-            stamp = Postage_stamp(bkg_sub=False, megacam_flip=False)
+            stamp = Postage_stamp(bkg_sub=False)
             stamp.gals = gals
             stamp.psfs = psfs
             stamp.weights = weights

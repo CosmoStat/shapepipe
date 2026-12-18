@@ -10,9 +10,11 @@ import re
 import os
 
 import numpy as np
+from astropy.io import fits
 from astropy.wcs import WCS
 from sqlitedict import SqliteDict
 
+from shapepipe.modules.sextractor_package.match_catalogue import relabel
 from shapepipe.pipeline import file_io
 
 
@@ -83,6 +85,57 @@ def get_stamps(image, positions, rad):
     )
 
     return stamps, int_pos, offsets
+
+
+def register_categories(segmentation, tile_wcs, epoch_wcs, int_pos, shape,
+                        object_number):
+    """Sample the tile segmentation at an exposure stamp's own pixel centres.
+
+    @sc [decision:preparation.categorical_registration]
+    Each exposure-stamp pixel centre is mapped through the exposure WCS to the
+    sky and through the tile WCS to the tile grid (zero-based pixel
+    centres), and takes the label of the nearest tile pixel, ``floor(x +
+    0.5)``. Nothing is resampled but integer labels; the image, weight and
+    flag stamps stay on their native grid.
+
+    Parameters
+    ----------
+    segmentation : numpy.ndarray
+        Full tile segmentation labelled with catalogue NUMBERs (0 sky, -1
+        detections absent from the joined catalogue).
+    tile_wcs, epoch_wcs : astropy.wcs.WCS
+        Tile and exposure-CCD WCSs.
+    int_pos : array_like
+        The stamp's rounded extraction centre, [row, col], as returned by
+        :func:`get_stamps`.
+    shape : tuple
+        Stamp shape.
+    object_number : int
+        The target's catalogue NUMBER.
+
+    Returns
+    -------
+    dict
+        ``SEG_VIGNET`` (int32 labels), ``NEIGHBOUR`` (any nonzero label
+        other than the target, including -1) and ``OFF_TILE`` (nearest tile
+        pixel outside the tile), all of shape ``shape``.
+    """
+    row, col = np.indices(shape, dtype=float)
+    xy = np.stack(
+        (col - shape[1] // 2 + int_pos[1], row - shape[0] // 2 + int_pos[0]),
+        axis=-1,
+    )
+    world = epoch_wcs.all_pix2world(xy.reshape(-1, 2), 0)
+    tile_xy = tile_wcs.all_world2pix(world, 0).reshape(*shape, 2)
+    x, y = np.floor(tile_xy + 0.5).astype(np.int64).transpose(2, 0, 1)
+    inside = (
+        (x >= 0) & (x < segmentation.shape[1])
+        & (y >= 0) & (y < segmentation.shape[0])
+    )
+    seg = np.zeros(shape, dtype=np.int32)
+    seg[inside] = segmentation[y[inside], x[inside]]
+    neighbour = (seg != 0) & (seg != object_number)
+    return dict(SEG_VIGNET=seg, NEIGHBOUR=neighbour, OFF_TILE=~inside)
 
 
 class VignetMaker(object):
@@ -319,6 +372,17 @@ class VignetMaker(object):
 
         all_id = np.copy(cat.get_data()["NUMBER"])
         n_epoch = np.copy(cat.get_data()["N_EPOCH"])
+        # Image epochs also carry the tile segmentation registered on their
+        # own grid; SEG_LABEL maps check-image labels to the joined NUMBERs.
+        categories = None
+        if image_pattern == "image":
+            data = cat.get_data()
+            tile_seg = relabel(
+                fits.getdata(self._segmentation_path),
+                data["SEG_LABEL"], data["NUMBER"],
+            )
+            tile_wcs = WCS(fits.getheader(self._segmentation_path))
+            categories = {}
 
         list_ext_name = cat.get_ext_name()
         hdu_ind = [
@@ -383,6 +447,14 @@ class VignetMaker(object):
                 tmp_vign, tmp_int_pos, tmp_offset = self._get_stamp(
                     img_path, pos - 1, self._rad
                 )
+
+                if categories is not None:
+                    for number, centre in zip(obj_id, tmp_int_pos):
+                        maps = register_categories(
+                            tile_seg, tile_wcs, wcs_file, centre,
+                            tmp_vign.shape[1:], int(number),
+                        )
+                        categories[int(number), f"{exp_name}-{ccd}"] = maps
 
                 if array_vign is None:
                     array_vign = np.copy(tmp_vign)
@@ -458,6 +530,10 @@ class VignetMaker(object):
                     output_dict[id_tmp][index]["INT_POS"] = final_list[j][4][
                         where_res[0]
                     ]
+                    if categories is not None:
+                        output_dict[id_tmp][index].update(
+                            categories[int(id_tmp), index]
+                        )
                     counter += 1
 
             if counter == 0:
@@ -465,7 +541,9 @@ class VignetMaker(object):
 
         return output_dict
 
-    def process_me(self, image_dirs, image_pattern, f_wcs_path, rad):
+    def process_me(
+        self, image_dirs, image_pattern, f_wcs_path, rad, segmentation_path
+    ):
         """Process Multi-Epoch.
 
         Main function to create the stamps in the multi-epoch case.
@@ -482,10 +560,14 @@ class VignetMaker(object):
             Path to the log file containing the WCS for each CCDs
         rad : int
             Radius of the stamp, must be an odd integer
+        segmentation_path : str
+            Tile SExtractor SEGMENTATION check image; ``image`` epochs gain
+            the :func:`register_categories` maps.
 
         """
         self._f_wcs_file = SqliteDict(f_wcs_path)
         self._rad = rad
+        self._segmentation_path = segmentation_path
 
         for idx in range(len(image_pattern)):
 

@@ -2,8 +2,8 @@
 
 Each ngmix chunk reads the tile catalogue for rows ``chunk_rows(n_obj,
 row_min, row_max)``. The per-object columns stay full length; the stamp
-columns (``VIGNET`` and ``SEG_VIGNET``) are held for the chunk's rows only,
-indexed by tile-catalogue row exactly like the full column.
+column ``SEG_VIGNET`` is held for the chunk's rows only, indexed by
+tile-catalogue row exactly like the full column.
 """
 
 import numpy as np
@@ -79,8 +79,7 @@ def test_chunk_holds_exactly_its_rows(catalogue, row_min, row_max):
     np.testing.assert_array_equal(tile.dec, full["YWIN_WORLD"])
     np.testing.assert_array_equal(tile.flux, full["FLUX_AUTO"])
 
-    for stamps, column in ((tile.vign, full["VIGNET"]),
-                           (tile.seg, full["SEG_VIGNET"])):
+    for stamps, column in ((tile.seg, full["SEG_VIGNET"]),):
         # Same stamps, bit for bit, at the same tile-catalogue rows.
         for i_tile in rows:
             assert stamps[i_tile].dtype == column[i_tile].dtype
@@ -102,7 +101,6 @@ def test_stamps_outlive_the_catalogue_file(catalogue):
     with fits.open(catalogue, mode="update") as hdul:
         hdul[2].data["VIGNET"][:] = 0
         hdul[2].data["SEG_VIGNET"][:] = 0
-    assert tile.vign._stamps.tobytes() == full["VIGNET"][4:9].tobytes()
     assert tile.seg._stamps.tobytes() == full["SEG_VIGNET"][4:9].tobytes()
 
 

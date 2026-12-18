@@ -148,9 +148,12 @@ def add_seg_vignet(cat_path, seg_path, w_log=None):
     ``NUMBER``, is cut on the grid of each object's VIGNET, centred where
     SExtractor centres VIGNET (:func:`vignet_centre` of ``X_IMAGE_DBL`` /
     ``Y_IMAGE_DBL``, :func:`cut_stamps`), and written, int32 and 0 off the image, as
-    ``SEG_VIGNET`` in ``LDAC_OBJECTS``, which ngmix's UberSeg blend handling
-    reads. The double positions (:func:`seg_vignet_param_file`) are dropped;
-    every other HDU and column is kept.
+    ``SEG_VIGNET`` in ``LDAC_OBJECTS``, which sets ngmix's catalogue-level
+    neighbour flag. ``SEG_LABEL`` keeps each object's check-image label,
+    which the catalogue join does not renumber, so vignetmaker can relabel
+    the full check image to the final ``NUMBER``. The double positions
+    (:func:`seg_vignet_param_file`) are dropped; every other HDU and column
+    is kept.
 
     Parameters
     ----------
@@ -184,7 +187,10 @@ def add_seg_vignet(cat_path, seg_path, w_log=None):
     kept = [c for c in objects.columns.columns
             if c.name not in DOUBLE_POSITIONS]
     new = fits.BinTableHDU.from_columns(
-        kept + [seg_vignet_column(seg_vignets)],
+        kept + [
+            seg_vignet_column(seg_vignets),
+            fits.Column(name="SEG_LABEL", format="J", array=data["NUMBER"]),
+        ],
         header=objects.header,
         name="LDAC_OBJECTS",
     )
