@@ -9,7 +9,8 @@ run config's `outputs.products_dir`:
 
     <products_dir>/
       products/           the campaign's products, minus the per-exposure
-                          trees (exp/) and the single-epoch refits
+                          trees (exp/, kept with `shards.publish_exp: true`)
+                          and the single-epoch refits
       single_epoch/       ngmix's single-epoch refit tables, one per chunk
       psf_headers.json    the PSFEx header summary per exposure-CCD
       psf_gate.json       the multi-epoch PSF gate's thresholds (from the tile
@@ -232,11 +233,12 @@ def drop_keep(dest):
     keep.unlink(missing_ok=True)
 
 
-def publish(local, dest, status):
-    """Copy the compact products to dest, then STATUS, COMPLETE, the manifest."""
+def publish(local, dest, status, with_exp=False):
+    """Copy the compact products to dest, then STATUS, COMPLETE, the manifest.
+    `with_exp` copies the per-exposure trees too."""
     products = local / "products"
     if products.is_dir():
-        copy_tree(products, dest / "products", exclude=("exp", "single_epoch"))
+        copy_tree(products, dest / "products", exclude=("single_epoch",) if with_exp else ("exp", "single_epoch"))
         if (products / "single_epoch").is_dir():
             copy_tree(products / "single_epoch", dest / "single_epoch")
         headers = psf_headers(products)
@@ -399,7 +401,7 @@ def main():
     code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
     status.update(exit_code=rc, seconds=round(time.time() - start),
                   head=code.get("head"), dirty=code.get("dirty"))
-    complete = publish(local, dest, status)
+    complete = publish(local, dest, status, bool(shards.get("publish_exp")))
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
             else dest / "work_keep.tar"
