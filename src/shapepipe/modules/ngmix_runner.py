@@ -246,7 +246,7 @@ def ngmix_runner(
     w_log.info(f"METACAL_NOISE = {metacal_noise}")
 
     # NGMIX_BACKEND (optional, environment-expanded): the engine computing
-    # metacal and the fits, one of NGMIX_BACKENDS (stock, numba). Absent
+    # metacal and the fits, one of NGMIX_BACKENDS (stock, numba, jax). Absent
     # or empty takes NGMIX_BACKEND; the workflow sets it from the run
     # config's `ngmix_backend`.
     backend = NGMIX_BACKEND
