@@ -545,7 +545,8 @@ rule tile_ngmix:
                  **{k: v for k, v in (
                      ("SP_NGMIX_WEIGHT_SOURCE", NGMIX_WEIGHT_SOURCE),
                      ("SP_METACAL_NOISE", METACAL_NOISE),
-                     ("SP_METACAL_PSF", METACAL_PSF)) if v},
+                     ("SP_METACAL_PSF", METACAL_PSF),
+                     ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR)) if v},
                  **blend_env("tile_ngmix")},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall
@@ -562,6 +563,7 @@ rule tile_ngmix:
             # something else. Capture, check, then eval — the lookup fails as
             # itself.
             pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
+                     *([f'mkdir -p "{SINGLE_EPOCH_DIR}"'] if SINGLE_EPOCH_DIR else []),
                      f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
                      f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
                      'eval "$ngmix_range_out"']),

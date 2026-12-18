@@ -352,6 +352,11 @@ DEFECT_FILL = config.get("defect_fill") or ""
 DEFECT_WEIGHTING = config.get("defect_weighting") or ""
 METACAL_NOISE = config.get("metacal_noise") or ""
 METACAL_PSF = config.get("metacal_psf") or ""
+# ngmix's single-epoch metacal refits (SP_SINGLE_EPOCH_DIR): each fitted
+# object refit epoch by epoch, one FITS table per chunk under
+# <products_dir>/single_epoch/. The multi-epoch fit is unchanged.
+SINGLE_EPOCH_DIR = (str(PRODUCTS_DIR / "single_epoch")
+                    if config.get("single_epoch", True) else "")
 _NGMIX_PY = (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
              / "ngmix_package" / "ngmix.py")
 _ngmix_tree = ast.parse(_NGMIX_PY.read_text())
