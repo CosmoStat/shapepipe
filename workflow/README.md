@@ -159,7 +159,9 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 The three are different estimators in the tails: `jax` warm-starts the
 sheared fits from the unsheared one where stock restarts from random guesses,
 so a catalogue's backend needs its own image-sim m calibration. Machine
-entries leave the backend at `stock`; a run config chooses another.
+entries leave the backend at `stock`; a run config chooses another. Only
+`stock` fits two bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see
+`config.yaml`) refuses the others at parse time.
 
 `stock` and `numba` need nothing beyond the image (numba caches its kernels in
 `<run_dir>/.numba-cache`). `jax` needs a GPU in the job, `--nv`, and a CUDA JAX

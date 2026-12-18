@@ -22,7 +22,7 @@ from cs_util import size as cs_size
 from modopt.math.stats import sigma_mad
 from ngmix.gexceptions import GMixRangeError
 from ngmix.gmix import gmix_nb as _gmix_nb
-from ngmix.observation import Observation, ObsList
+from ngmix.observation import MultiBandObsList, Observation, ObsList
 from scipy.ndimage import binary_dilation
 from scipy.spatial import cKDTree
 from sqlitedict import SqliteDict
@@ -292,7 +292,23 @@ def log_run_health(w_log, count, n_fitted, n_flagged):
         )
 
 
-def empty_metacal_output():
+# Columns the HSC z band adds (Ngmix hsc_z_path): whether the object was
+# fitted jointly with z, its z flux per metacal type, and the z band's
+# original and reconvolution PSF shape and size.
+HSC_Z_COLUMNS = [
+    'hsc_z',
+    'flux_z',
+    'flux_err_z',
+    'g1_psf_orig_z',
+    'g2_psf_orig_z',
+    'T_psf_orig_z',
+    'g1_psf_reconv_z',
+    'g2_psf_reconv_z',
+    'T_psf_reconv_z',
+]
+
+
+def empty_metacal_output(hsc_z=False):
     """Empty Metacal Output.
 
     The five-HDU-shaped output dict :meth:`Ngmix.compile_results` returns
@@ -367,7 +383,7 @@ def empty_metacal_output():
         'g2_err_psf_reconv',
         'T_psf_reconv',
         'T_err_psf_reconv',
-    ]
+    ] + (HSC_Z_COLUMNS if hsc_z else [])
     return {k: {kk: [] for kk in names2} for k in names}
 
 
@@ -404,7 +420,9 @@ def write_ngmix_fits(output_path, output_dict):
         f_out.save_as_fits(output_dict[key], ext_name=key.upper())
 
 
-def write_empty_tile_output(output_dir, file_number_string, w_log, count):
+def write_empty_tile_output(
+    output_dir, file_number_string, w_log, count, hsc_z=False,
+):
     """Write Empty Tile Output.
 
     Write ngmix's empty-tile product for a guard that fires before any
@@ -429,11 +447,13 @@ def write_empty_tile_output(output_dir, file_number_string, w_log, count):
     count : int
         Number of objects considered for fitting (see :func:`log_run_health`);
         for these guards, the number of entries in the empty store.
+    hsc_z : bool, optional
+        Carry the HSC z columns, as a joint r + z run's catalogue does.
     """
     log_run_health(w_log, count, n_fitted=0, n_flagged=0)
     output_path = f"{output_dir}/ngmix{file_number_string}.fits"
     if not os.path.exists(output_path):
-        write_ngmix_fits(output_path, empty_metacal_output())
+        write_ngmix_fits(output_path, empty_metacal_output(hsc_z=hsc_z))
 
 
 def check_wcs_centroid_offset(centroid_source, tile_cat, gal_vign_cat):
@@ -657,6 +677,25 @@ def box_ranks(ra, dec):
     return ranks
 
 
+def object_prior(stamp):
+    """The object's fit prior and RNG, seeded from its sky position.
+
+    The RNG is seeded from (ra, dec, ccd, box rank), see :func:`stamp_seed`.
+    The prior is built from that same RNG because the guesser draws its
+    initial guess via prior.sample() (ngmix guessers.py), which consumes the
+    RNG the prior was CONSTRUCTED with: a per-object rng alone would leave the
+    guess drawing from a shared stream and break the invariance. The centroid
+    prior is one pixel wide, in this object's own epochs.
+
+    Returns
+    -------
+    tuple
+        ``(prior, rng)``.
+    """
+    rng = np.random.RandomState(stamp_seed(stamp))
+    return get_prior(stamp_pixel_scale(stamp.jacobs), rng), rng
+
+
 class ChunkStamps():
     """One stamp column of the tile catalogue, held for one chunk's rows.
 
@@ -808,6 +847,14 @@ class Postage_stamp():
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
+        # HSC z coadd stamp (HscZBand.stamp), fitted jointly with the
+        # epochs above as a second band; None fits the epochs alone. A
+        # joint fit sets z_psf, the z band's PSF fits (do_ngmix_metacal). A
+        # joint fit that raised leaves its exception in z_failure, and the
+        # object is refitted on its epochs alone (JointRZBackend).
+        self.z = None
+        self.z_psf = None
+        self.z_failure = None
 
     def record_defects(self, defect, interpolated):
         """Add one kept epoch to the defect diagnostics.
@@ -908,6 +955,177 @@ class Postage_stamp():
                 if np.isfinite(self.min_dist_noisefill) else -1.0
             ),
         }
+
+
+def resample_to_grid(src, src_jac, src_off, dst_jac, dst_off):
+    """Sample a categorical stamp onto another stamp's pixel grid.
+
+    Each destination pixel is carried to the sky through ``dst_jac`` about
+    the object (stamp centre plus ``dst_off``), then into the source stamp
+    through the inverse of ``src_jac`` about the same object, and takes the
+    nearest source pixel's value; pixels landing off the source stamp take
+    0. Used to put an epoch's registered segmentation and neighbour maps on
+    the HSC z coadd's grid.
+
+    Parameters
+    ----------
+    src : numpy.ndarray
+        Square source stamp (labels or booleans).
+    src_jac, dst_jac : galsim.JacobianWCS
+        Local Jacobians of the source and destination grids.
+    src_off, dst_off : array_like
+        Object's sub-pixel ``[row, col]`` offset from each stamp centre.
+
+    Returns
+    -------
+    numpy.ndarray
+        ``src`` sampled on the destination grid (same shape and dtype).
+    """
+    n = src.shape[0]
+    c = (n - 1) / 2
+    rr, cc = np.mgrid[0:n, 0:n]
+    dx = cc - c - dst_off[1]
+    dy = rr - c - dst_off[0]
+    u = dst_jac.dudx * dx + dst_jac.dudy * dy
+    v = dst_jac.dvdx * dx + dst_jac.dvdy * dy
+    inv = np.linalg.inv(
+        [[src_jac.dudx, src_jac.dudy], [src_jac.dvdx, src_jac.dvdy]]
+    )
+    col = np.rint(c + src_off[1] + inv[0, 0] * u + inv[0, 1] * v).astype(int)
+    row = np.rint(c + src_off[0] + inv[1, 0] * u + inv[1, 1] * v).astype(int)
+    inside = (row >= 0) & (row < n) & (col >= 0) & (col < n)
+    out = np.zeros_like(src)
+    out[inside] = src[row[inside], col[inside]]
+    return out
+
+
+class HscZBand():
+    """The tile's WISHES HSC z coadd, a second band in the ngmix fit.
+
+    Holds one chunk's z stamps: the coadd's image, inverse-variance and
+    mask planes around each catalogue object, with the native LSST
+    ``CoaddPsf`` rendered at the object's sub-pixel phase
+    (:class:`shapepipe.utilities.hsc.HscCoadd`). Objects are placed on the
+    coadd through the tile's galaxy-calibrated astrometric offset
+    (:func:`shapepipe.utilities.hsc.galaxy_astrometric_offset`), measured on
+    the tile catalogue's bright resolved objects.
+
+    Parameters
+    ----------
+    path : str
+        HSC z coadd of the tile.
+    cat_path : str
+        Tile SExtractor catalogue.
+    rows : range
+        0-based catalogue rows of the chunk (:func:`chunk_rows`).
+    stamp_size : int, optional
+        Stamp side in coadd pixels; the default is 51.
+
+    @sc [decision:shape_measurement.hsc_z_band]
+    """
+    def __init__(self, path, cat_path, rows, stamp_size=51):
+        from shapepipe.utilities.hsc import (
+            HscCoadd,
+            galaxy_astrometric_offset,
+        )
+
+        cat = file_io.FITSCatalogue(cat_path, SEx_catalogue=True, memmap=True)
+        cat.open()
+        data = cat.get_data()
+        ra = np.copy(data["XWIN_WORLD"])
+        dec = np.copy(data["YWIN_WORLD"])
+        # Bright, unflagged and resolved: FLUX_RADIUS above 1.3 times the
+        # stellar locus, the peak of bright objects' FLUX_RADIUS.
+        bright = (data["FLAGS"] == 0) & (data["SNR_WIN"] > 50)
+        radius = data["FLUX_RADIUS"]
+        counts, edges = np.histogram(
+            radius[bright], bins=np.arange(0.5, 6.0, 0.05)
+        )
+        locus = edges[np.argmax(counts)] + 0.025
+        reference = bright & (radius > 1.3 * locus)
+        cat.close()
+
+        coadd = HscCoadd(path)
+        self.offset = galaxy_astrometric_offset(
+            coadd, ra[reference], dec[reference]
+        )
+        self.rows = rows
+        chunk = slice(rows.start, rows.stop)
+        self._bundle = coadd.extract_stamps(
+            ra[chunk], dec[chunk], stamp_size=stamp_size,
+            astrometric_offset=self.offset,
+        )
+        self._wcs = galsim.fitswcs.AstropyWCS(wcs=coadd.wcs)
+        self._world = coadd.wcs.all_pix2world(
+            self._bundle.pixel_pos[:, 0], self._bundle.pixel_pos[:, 1], 0
+        )
+
+    def stamp(self, i_tile, stamp, object_number):
+        """The object's z stamp, or ``None`` if it has none fit to use.
+
+        An object has no usable z stamp outside the coadd, when more than
+        ``EPOCH_MASKED_FRACTION_CUT`` of its stamp is masked, or when a
+        masked pixel falls on its own footprint
+        (:func:`footprint_defect_vetoes`): the same cuts an epoch passes.
+        Its segmentation and neighbour maps are the first epoch's, sampled
+        onto the z grid (:func:`resample_to_grid`). The weight is the sky
+        inverse variance, the stamp's median weight over unmasked pixels
+        outside every footprint, so that bright objects are not
+        down-weighted by their own photon noise.
+
+        Parameters
+        ----------
+        i_tile : int
+            Catalogue row of the object.
+        stamp : Postage_stamp
+            The object's epoch stamps (at least one).
+        object_number : int
+            The object's SExtractor ``NUMBER``.
+
+        Returns
+        -------
+        dict or None
+            Keyword arguments for :func:`make_ngmix_observation`.
+        """
+        k = i_tile - self.rows.start
+        b = self._bundle
+        if not b.valid[k]:
+            return None
+        weight, flag = b.weight[k], b.flag[k]
+        defect = (weight <= 0) | (flag != 0)
+        if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
+            return None
+
+        jacob = self._wcs.jacobian(world_pos=galsim.CelestialCoord(
+            self._world[0][k] * galsim.degrees,
+            self._world[1][k] * galsim.degrees,
+        ))
+        offset = b.offsets[k]
+        epoch_offset = (
+            stamp.offsets[0] if stamp.offsets[0] is not None else (0.0, 0.0)
+        )
+        seg = resample_to_grid(
+            stamp.segs[0], stamp.jacobs[0], epoch_offset, jacob, offset
+        )
+        if footprint_defect_vetoes(defect, seg, object_number):
+            return None
+        neighbour = resample_to_grid(
+            stamp.neighbours[0], stamp.jacobs[0], epoch_offset, jacob, offset
+        )
+        sky = ~defect & (seg == 0)
+        w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
+        return dict(
+            gal=b.image[k].astype(np.float64),
+            weight=np.where(defect, 0.0, w_sky),
+            flag=flag,
+            psf=b.psf[k],
+            wcs=jacob,
+            offset=offset,
+            psf_offset=offset,
+            seg=seg,
+            neighbour=neighbour,
+        )
+
 
 class ExposureWCSLog(dict):
     """The exposure WCS log (SqliteDict), each exposure decoded once.
@@ -1042,6 +1260,13 @@ class Ngmix(object):
         Give objects sharing a seed box their own random streams
         (:func:`box_ranks`); ``False`` gives every object rank 0, the box's
         one stream. The default is ``SEED_BOX_RANK``.
+    hsc_z_path : str, optional
+        The tile's WISHES HSC z coadd. Given, the catalogue carries the z
+        columns and every object with a usable z stamp (:class:`HscZBand`)
+        is fitted jointly on its epochs and z; a path that does not exist
+        gives the z columns with every object fitted on its epochs. Needs
+        the stock backend and fusion metacal noise. The default, ``None``,
+        is the epochs-only fit and catalogue.
 
     Notes
     -----
@@ -1054,13 +1279,15 @@ class Ngmix(object):
         If the length of the input file list is incorrect
     ValueError
         If ``blend_handling``, ``defect_weighting``, ``defect_fill`` or
-        ``weight_source`` is unknown.
+        ``weight_source`` is unknown, or ``hsc_z_path`` is given with
+        another backend than stock or another metacal noise than fusion.
 
     """
 
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
     _seed_box_rank = SEED_BOX_RANK
+    _hsc_z_path = None
 
     def __init__(
         self,
@@ -1084,6 +1311,7 @@ class Ngmix(object):
         weight_source=WEIGHT_SOURCE,
         backend=NGMIX_BACKEND,
         seed_box_rank=SEED_BOX_RANK,
+        hsc_z_path=None,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -1143,6 +1371,14 @@ class Ngmix(object):
                 "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
                 + f" only, not '{metacal_psf}'"
             )
+        # Two bands are fitted only by stock ngmix and esheldon/metacal.
+        if hsc_z_path is not None and (
+            backend != "stock" or metacal_noise not in ("fusion", "fusion_full")
+        ):
+            raise ValueError(
+                "the HSC z band needs NGMIX_BACKEND = stock and METACAL_NOISE"
+                + f" = fusion or fusion_full, not {backend} and {metacal_noise}"
+            )
 
         self._tile_cat_path = input_file_list[0]
         if bkg_sub:
@@ -1191,6 +1427,7 @@ class Ngmix(object):
         self._weight_source = weight_source
         self._backend = backend
         self._seed_box_rank = seed_box_rank
+        self._hsc_z_path = hsc_z_path
 
         self._w_log = w_log
 
@@ -1260,7 +1497,8 @@ class Ngmix(object):
         # Column layout (HDU names and per-type columns) lives in
         # empty_metacal_output, shared with the runner's all-empty-store
         # guards so every zero-object catalogue has the identical shape.
-        output_dict = empty_metacal_output()
+        hsc_z = self._hsc_z_path is not None
+        output_dict = empty_metacal_output(hsc_z=hsc_z)
         names = list(output_dict.keys())
         for idx in range(len(results)):
             # Object-level quality columns, derived from the same per-type
@@ -1279,6 +1517,11 @@ class Ngmix(object):
                 # on a KeyError.
                 flux = fit.get("flux", np.nan)
                 flux_err = fit.get("flux_err", np.nan)
+                # A joint r + z fit carries one flux per band.
+                flux_z = flux_err_z = np.nan
+                if np.ndim(flux) > 0:
+                    flux, flux_z = flux
+                    flux_err, flux_err_z = flux_err
                 g = np.asarray(fit.get("g", (np.nan, np.nan)))
                 g_cov = np.asarray(
                     fit.get("g_cov", np.full((2, 2), np.nan))
@@ -1357,6 +1600,13 @@ class Ngmix(object):
 
                 output_dict[name]["flags"].append(flags)
                 output_dict[name]["mcal_flags"].append(mcal_flags)
+
+                if hsc_z:
+                    output_dict[name]["flux_z"].append(flux_z)
+                    output_dict[name]["flux_err_z"].append(flux_err_z)
+                    for key in HSC_Z_COLUMNS:
+                        if key not in ("flux_z", "flux_err_z"):
+                            output_dict[name][key].append(results[idx][key])
 
         return output_dict
 
@@ -1610,6 +1860,25 @@ class Ngmix(object):
             self._centroid_source, tile_cat, vignet_cat.gal_vign_cat
         )
 
+        hsc_z = None
+        if self._hsc_z_path is not None:
+            if os.path.exists(self._hsc_z_path):
+                hsc_z = HscZBand(
+                    self._hsc_z_path, self._tile_cat_path, tile_cat.rows
+                )
+                self._w_log.info(
+                    f"HSC z band: {self._hsc_z_path}, galaxy-calibrated"
+                    + f" offset ({hsc_z.offset.dra_arcsec * 1e3:+.1f},"
+                    + f" {hsc_z.offset.ddec_arcsec * 1e3:+.1f}) mas from"
+                    + f" {hsc_z.offset.n_matched} galaxies"
+                )
+            else:
+                self._w_log.info(
+                    f"HSC z band: no coadd at {self._hsc_z_path};"
+                    + " every object fitted on its epochs alone"
+                )
+        n_hsc_z = 0
+
         final_res = []
         # Directory for the per-epoch refit catalogue; unset, no refits.
         single_epoch_dir = os.environ.get("SP_SINGLE_EPOCH_DIR")
@@ -1633,7 +1902,7 @@ class Ngmix(object):
         def fit_and_record(jobs):
             """Fit queued objects with the backend and record their results."""
             nonlocal n_ngmix_fail, n_fitted, n_flagged, count_batch
-            nonlocal saved_batch_cumul, final_res
+            nonlocal saved_batch_cumul, final_res, n_hsc_z
             results = backend.fit(jobs)
             fitted = []
             for job, result in zip(jobs, results):
@@ -1645,6 +1914,12 @@ class Ngmix(object):
                         f"ngmix: tile {self._file_number_string} object"
                         + f" {obj_id} epoch {epoch_name} dropped:"
                         + f" {type(err).__name__}: {err}"
+                    )
+                if self._hsc_z_path is not None and stamp.z_failure is not None:
+                    self._w_log.info(
+                        f"ngmix: joint r + z fit failed for object ID={obj_id}"
+                        + f" ({type(stamp.z_failure).__name__}:"
+                        + f" {stamp.z_failure}); refitted on r"
                     )
                 if isinstance(result, Exception):
                     self._w_log.info(
@@ -1685,6 +1960,18 @@ class Ngmix(object):
                     res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
                     res[f"T_psf_{family}"] = psf["T_psf"]
                     res[f"T_err_psf_{family}"] = psf["T_psf_err"]
+                if self._hsc_z_path is not None:
+                    psf_z = stamp.z_psf
+                    res["hsc_z"] = int(psf_z is not None)
+                    n_hsc_z += psf_z is not None
+                    for family in ("reconv", "orig"):
+                        psf = psf_z[family] if psf_z is not None else None
+                        g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
+                        res[f"g1_psf_{family}_z"] = g_psf[0]
+                        res[f"g2_psf_{family}_z"] = g_psf[1]
+                        res[f"T_psf_{family}_z"] = (
+                            psf["T_psf"] if psf else np.nan
+                        )
                 final_res.append(res)
                 n_fitted += 1
                 fitted.append(job)
@@ -1719,8 +2006,7 @@ class Ngmix(object):
                 inflight.result()
             inflight = worker.submit(fit_and_record, jobs)
 
-        backend = make_backend(
-            self._backend,
+        fit_options = dict(
             centroid_source=self._centroid_source,
             blend_handling=self._blend_handling,
             dilate_neighbour=self._dilate_neighbour,
@@ -1729,6 +2015,12 @@ class Ngmix(object):
             defect_weighting=self._defect_weighting,
             defect_fill=self._defect_fill,
             weight_source=self._weight_source,
+        )
+        # A joint r + z run is stock (checked at __init__), refitting failed
+        # joint fits on r.
+        backend = (
+            JointRZBackend(**fit_options) if self._hsc_z_path is not None
+            else make_backend(self._backend, **fit_options)
         )
         worker = ThreadPoolExecutor(1)
         pending = []
@@ -1774,17 +2066,7 @@ class Ngmix(object):
                 n_emptied += stamp.epoch_cuts["considered"] > 0
                 continue
 
-            # Per-object RNG, seeded from (ra, dec, ccd) — see
-            # :func:`position_seed`. The prior is rebuilt from that same RNG
-            # because the guesser draws its initial guess via prior.sample()
-            # (ngmix guessers.py), which consumes the RNG the prior was
-            # CONSTRUCTED with: a per-object rng alone would leave the guess
-            # drawing from a shared stream and break the invariance. The
-            # centroid prior is one pixel wide, in this object's own epochs.
-            obj_rng = np.random.RandomState(
-                stamp_seed(stamp)
-            )
-            obj_prior = get_prior(stamp_pixel_scale(stamp.jacobs), obj_rng)
+            obj_prior, obj_rng = object_prior(stamp)
 
             # The central object's segmentation label IS its SExtractor
             # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
@@ -1794,6 +2076,8 @@ class Ngmix(object):
             # falls on sky or a neighbour. The central label is diagnostic.
             if self._blend_handling == "uberseg":
                 self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
+            if hsc_z is not None:
+                stamp.z = hsc_z.stamp(i_tile, stamp, obj_id)
             pending.append(ObjectJob(
                 obj_id, i_tile, stamp, obj_prior, obj_rng
             ))
@@ -1830,6 +2114,10 @@ class Ngmix(object):
             + f" objects_emptied={n_emptied}"
         )
         log_run_health(self._w_log, count, n_fitted, n_flagged)
+        if self._hsc_z_path is not None:
+            self._w_log.info(
+                f"HSC z band: {n_hsc_z} of {n_fitted} fitted objects jointly"
+            )
 
         vignet_cat.close()
 
@@ -3191,15 +3479,23 @@ def _resolve_fusion_target_psf(obs, metacal_psf, rng):
 
 def _run_fusion_metacal(
     gal_obs_list, runner, psf_runner, rng, metacal_psf, full=False,
+    z_obs=None,
 ):
-    """Run esheldon/metacal FusionFilter per epoch and fit with ngmix."""
+    """Run esheldon/metacal FusionFilter per epoch and fit with ngmix.
+
+    With ``z_obs``, the HSC z observation is metacalibrated the same way and
+    each metacal type is fitted as a two-band ``MultiBandObsList`` (the
+    epochs, then z): one shape and size, one flux per band.
+
+    @sc [decision:shape_measurement.hsc_z_band]
+    """
     import metacal
 
     noise_filter = metacal.FusionFilter(full=full)
     noise_kernel = metacal.DeltaImpulse()
     obsdict = {t: ObsList() for t in METACAL_TYPES}
 
-    for obs in gal_obs_list:
+    for obs in list(gal_obs_list) + ([z_obs] if z_obs is not None else []):
         tpsf = _resolve_fusion_target_psf(obs, metacal_psf, rng)
         todict = metacal.metacal_obs(
             obs=obs,
@@ -3211,6 +3507,16 @@ def _run_fusion_metacal(
         )
         for t in METACAL_TYPES:
             obsdict[t].append(todict[t])
+
+    if z_obs is not None:
+        for t, tobs in obsdict.items():
+            mbobs = MultiBandObsList()
+            for band in (tobs[:-1], tobs[-1:]):
+                obslist = ObsList()
+                for obs in band:
+                    obslist.append(obs)
+                mbobs.append(obslist)
+            obsdict[t] = mbobs
 
     resdict = {
         t: ngmix.bootstrap.bootstrap(
@@ -3336,6 +3642,31 @@ class StockBackend:
              for row, one in single_epoch_jobs(job.stamp, job.obj_id)]
             for job in jobs
         ]
+
+
+class JointRZBackend(StockBackend):
+    """The stock backend of a joint CFIS r + HSC z run.
+
+    A job whose stamp carries an HSC z stamp is fitted on its epochs and z
+    jointly (:func:`do_ngmix_metacal`). A joint fit that raises is refitted
+    on the epochs alone with a fresh position seed, so the object comes out
+    exactly as an epochs-only run measures it; the joint fit's exception
+    stays in ``stamp.z_failure``.
+
+    @sc [decision:shape_measurement.hsc_z_band]
+    """
+
+    def __init__(self, **kwargs):
+        super().__init__(backend="stock", **kwargs)
+
+    def _fit(self, job):
+        result = super()._fit(job)
+        if not isinstance(result, Exception) or job.stamp.z is None:
+            return result
+        job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, result
+        job.stamp.epoch_failures.clear()
+        prior, rng = object_prior(job.stamp)
+        return super()._fit(job._replace(prior=prior, rng=rng))
 
 
 class JaxBackend(StockBackend):
@@ -3595,12 +3926,16 @@ def do_ngmix_metacal(
         dict (:func:`average_original_psf`). The two PSF dicts share keys but
         describe different PSFs; the named fields guard against transposing
         them. Unpacks positionally as ``resdict, psf_res, psf_orig_res``.
+        A stamp carrying an HSC z stamp (``stamp.z``, stock backend and
+        fusion noise) is fitted jointly on its epochs and z as two bands,
+        and gets ``stamp.z_psf``, the z band's two PSF fits
+        (``{"reconv", "orig"}``); the PSF dicts returned are the epochs'.
 
     Raises
     ------
     ValueError
         If the stamp has no epoch, or every epoch failed to build.
-    @sc [decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.defect_weighting]
+    @sc [decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.defect_weighting,decision:shape_measurement.hsc_z_band]
     """
     gal_obs_list = build_observations(
         stamp, rng, centroid_source=centroid_source,
@@ -3622,7 +3957,33 @@ def do_ngmix_metacal(
             orig=_average_psf_fits(orig_fits),
         )
 
+    # The HSC z stamp joins as a second band; its weight is the sky inverse
+    # variance HscZBand.stamp gives it.
+    z_obs = None
+    if stamp.z is not None:
+        z_obs = make_ngmix_observation(
+            rng=rng,
+            centroid_source=centroid_source,
+            blend_handling=blend_handling,
+            object_number=object_number,
+            dilate_neighbour=dilate_neighbour,
+            defect_weighting=defect_weighting,
+            defect_fill=defect_fill,
+            weight_source="exposure_weight",
+            metacal_noise=metacal_noise,
+            **stamp.z,
+        )
+
     runner, psf_runner = make_runners(prior, rng)
+    if z_obs is not None:
+        # One flux per band; the PSF fits keep the single-flux prior.
+        prior_rz = ngmix.joint_prior.PriorSimpleSep(
+            cen_prior=prior.cen_prior,
+            g_prior=prior.g_prior,
+            T_prior=prior.T_prior,
+            F_prior=prior.F_priors * 2,
+        )
+        runner, _ = make_runners(prior_rz, rng)
 
     # Fit the ORIGINAL (psfex/mccd) PSF before metacal reconvolves it. Use a
     # psf_runner seeded from a snapshot of rng's state so this prefit does NOT
@@ -3633,6 +3994,8 @@ def do_ngmix_metacal(
     prefit_rng.set_state(rng.get_state())
     _, prefit_psf_runner = make_runners(prior, prefit_rng)
     psf_orig_res = average_original_psf(gal_obs_list, prefit_psf_runner)
+    if z_obs is not None:
+        psf_orig_z = average_original_psf([z_obs], prefit_psf_runner)
 
     if metacal_noise == "fixnoise":
         metacal_pars = {
@@ -3658,12 +4021,21 @@ def do_ngmix_metacal(
             rng=rng,
             metacal_psf=metacal_psf,
             full=(metacal_noise == "fusion_full"),
+            z_obs=z_obs,
         )
     else:
         raise ValueError(
             f"Unknown metacal_noise {metacal_noise!r}; expected one of "
             f"{METACAL_NOISES}"
         )
+    if z_obs is not None:
+        stamp.z_psf = {
+            "reconv": average_multiepoch_psf(
+                {"noshear": obsdict["noshear"][1]}
+            ),
+            "orig": psf_orig_z,
+        }
+        obsdict = {"noshear": obsdict["noshear"][0]}
     psf_res = average_multiepoch_psf(obsdict)
     del obsdict
 

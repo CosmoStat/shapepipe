@@ -549,6 +549,7 @@ rule tile_ngmix:
                      ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
                      ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
                      ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
+                     ("SP_HSC_Z_DIR", HSC_Z_DIR),
                      # numba caches compiled kernels beside its source,
                      # read-only in the container: one cache per run.
                      ("NUMBA_CACHE_DIR",
@@ -880,5 +881,7 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        " --param-file '{params.param_file}'"
+        # A joint r + z run reads the HSC z columns after final_cat.param's.
+        + (f" --param-file <(cat '{{params.param_file}}' '{FINAL_CAT_HSC_Z_PARAM}')"
+           if HSC_Z_DIR else " --param-file '{params.param_file}'") +
         " --snapshot-json '{params.snapshot}'"
