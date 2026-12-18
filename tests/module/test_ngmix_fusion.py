@@ -136,3 +136,67 @@ def test_fusion_azgauss_target_follows_psf_jacobian_origin():
         centred.drawImage(**kwargs).array,
         atol=1e-4 * centred.drawImage(**kwargs).array.max(),
     )
+
+
+def test_make_runners_psf_guesser_uses_unit_flux():
+    """PSF images are unit-normalized, so psf_guesser initializes flux=1.0 regardless of galaxy flux_guess."""
+    rng = np.random.RandomState(5)
+    prior = _prior(rng)
+    _, psf_runner = sp_ngmix.make_runners(prior, flux_guess=5e4, rng=rng)
+    guesses = psf_runner.guesser(10)
+    assert np.all((guesses[:, 5] > 0.5) & (guesses[:, 5] < 1.5))
+
+
+def test_fusion_reconv_psf_jacobian_recentred_under_stamp_phase():
+    """Shifted input PSF (STAMP_PHASE=True) recentres the reconvolution PSF Jacobian to the stamp centre."""
+    dim, scale = 51, 0.187
+    wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale)
+    psf = galsim.Moffat(beta=2.5, fwhm=0.7).shear(g1=0.04, g2=-0.03)
+    gal = galsim.Convolve(
+        galsim.Exponential(half_light_radius=0.45).shear(g1=0.10, g2=-0.05),
+        psf,
+    )
+    shift = (0.35, -0.25)  # (col, row) sub-pixel offset matching STAMP_PHASE=True
+    stamp_c = sp_ngmix.Postage_stamp()
+    stamp_s = sp_ngmix.Postage_stamp()
+    for st, off in ((stamp_c, (0.0, 0.0)), (stamp_s, shift)):
+        dx, dy = off
+        g_im = gal.drawImage(nx=dim, ny=dim, wcs=wcs, offset=galsim.PositionD(dx, dy)).array
+        p_im = psf.drawImage(nx=dim, ny=dim, wcs=wcs, offset=galsim.PositionD(dx, dy)).array
+        sigma = np.sqrt((g_im**2).sum()) / 80.0
+        st.gals.append(g_im)
+        st.weights.append(np.full((dim, dim), 1.0 / sigma**2))
+        st.flags.append(np.zeros((dim, dim), dtype=np.int32))
+        st.psfs.append(p_im)
+        st.jacobs.append(wcs)
+        st.offsets.append(np.array([dx, dy]))
+        st.bkg_rms.append(np.full((dim, dim), sigma))
+        st.epoch_names.append("exp-0")
+
+    res_c, psf_c, _ = sp_ngmix.do_ngmix_metacal(
+        stamp_c, _prior(np.random.RandomState(4)), flux_guess=1.0,
+        rng=np.random.RandomState(9), metacal_psf="fitgauss", metacal_noise="fusion",
+    )
+    res_s, psf_s, _ = sp_ngmix.do_ngmix_metacal(
+        stamp_s, _prior(np.random.RandomState(4)), flux_guess=1.0,
+        rng=np.random.RandomState(9), metacal_psf="fitgauss", metacal_noise="fusion",
+    )
+    assert res_c["noshear"]["flags"] == 0 and res_s["noshear"]["flags"] == 0
+    np.testing.assert_allclose(psf_s["T_psf"], psf_c["T_psf"], rtol=2e-3)
+    np.testing.assert_allclose(res_s["noshear"]["g"], res_c["noshear"]["g"], atol=3e-3)
+
+
+def test_fusion_exp_model_env_knob(monkeypatch):
+    """SP_NGMIX_MODEL=exp selects ngmix exponential galaxy model and recovers shear cleanly."""
+    monkeypatch.setenv("SP_NGMIX_MODEL", "exp")
+    stamp = _synthetic_stamp(snr_target=500.0, g1_gal=0.08, g2_gal=-0.04)
+    res, _, _ = sp_ngmix.do_ngmix_metacal(
+        stamp, _prior(np.random.RandomState(6)), flux_guess=1.0,
+        rng=np.random.RandomState(13), metacal_psf="fitgauss", metacal_noise="fusion",
+    )
+    for t in sp_ngmix.METACAL_TYPES:
+        assert res[t]["flags"] == 0
+    r11 = (res["1p"]["g"][0] - res["1m"]["g"][0]) / 0.02
+    r22 = (res["2p"]["g"][1] - res["2m"]["g"][1]) / 0.02
+    g_cal = np.array([res["noshear"]["g"][0] / r11, res["noshear"]["g"][1] / r22])
+    np.testing.assert_allclose(g_cal, [0.08, -0.04], atol=0.01)

@@ -2970,11 +2970,12 @@ def make_runners(prior, flux_guess, rng):
         (runner, psf_runner) : ngmix.runners.Runner, ngmix.runners.PSFRunner
     @sc [decision:shape_measurement.fit_initialisation,decision:shape_measurement.fit_priors,decision:shape_measurement.galaxy_model]
     """
-    fitter = ngmix.fitting.Fitter(model='gauss', prior=prior)
+    gal_model = os.environ.get("SP_NGMIX_MODEL", "gauss").strip() or "gauss"
+    fitter = ngmix.fitting.Fitter(model=gal_model, prior=prior)
     guesser = ngmix.guessers.TPSFFluxAndPriorGuesser(rng=rng, T=0.25, prior=prior)
 
     psf_fitter = ngmix.fitting.Fitter(model='gauss', prior=prior)
-    psf_guesser = ngmix.guessers.TFluxGuesser(rng=rng, T=0.25, prior=prior, flux=flux_guess)
+    psf_guesser = ngmix.guessers.TFluxGuesser(rng=rng, T=0.25, prior=prior, flux=1.0)
 
     return (
         ngmix.runners.Runner(fitter=fitter, guesser=guesser, ntry=5),
@@ -3037,6 +3038,14 @@ def _run_fusion_metacal(
             types=METACAL_TYPES,
         )
         for t in METACAL_TYPES:
+            # metacal.metacal_obs draws the reconvolution target PSF centred on
+            # the stamp while copying obs.psf.jacobian (shifted under STAMP_PHASE).
+            # Recentre the reconvolution PSF Jacobian to the stamp centre.
+            p_obs = todict[t].psf
+            ny, nx = p_obs.image.shape
+            p_jac = p_obs.jacobian.copy()
+            p_jac.set_cen(row=(ny - 1) / 2.0, col=(nx - 1) / 2.0)
+            p_obs.jacobian = p_jac
             obsdict[t].append(todict[t])
 
     resdict = {
