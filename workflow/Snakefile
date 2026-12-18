@@ -1321,7 +1321,9 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
                   f"printf '%s\\n' '{exp_name or unit}' > \"{fe}/exp_numbers-000-000.txt\""]
 
     lines += list(pre_run)
-    lines += [f'rm -rf "$SP_RUN/output/{subdir}"', 'cd "$SP_RUN"']
+    if not (PSF_REUSE_PREP and stage == "exp_psf"):
+        lines.append(f'rm -rf "$SP_RUN/output/{subdir}"')
+    lines.append('cd "$SP_RUN"')
     return "\n".join(lines)
 
 
