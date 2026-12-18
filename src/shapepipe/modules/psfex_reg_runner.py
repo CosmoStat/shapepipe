@@ -87,7 +87,7 @@ def psfex_reg_runner(
         else ""
     ) or None
     star_thresh = (
-        config.getint(module_config_sec, "STAR_THRESH")
+        int(config.getexpanded(module_config_sec, "STAR_THRESH").strip())
         if config.has_option(module_config_sec, "STAR_THRESH")
         else 20
     )
@@ -95,6 +95,11 @@ def psfex_reg_runner(
         config.getfloat(module_config_sec, "CHI2_THRESH")
         if config.has_option(module_config_sec, "CHI2_THRESH")
         else 10.0
+    )
+    star_split_half = (
+        config.getexpanded(module_config_sec, "STAR_SPLIT_HALF").strip().upper()
+        if config.has_option(module_config_sec, "STAR_SPLIT_HALF")
+        else ""
     )
 
     all_paths = _flatten_paths(input_file_list)
@@ -120,6 +125,7 @@ def psfex_reg_runner(
         chi2_thresh=chi2_thresh,
         output_summary_path=summary_path,
         star_paths=star_paths,
+        star_split_half=star_split_half,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None
