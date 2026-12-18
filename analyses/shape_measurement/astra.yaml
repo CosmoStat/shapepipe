@@ -19,6 +19,7 @@ outputs:
     - fit_initialisation
     - fit_priors
     - metacal_scheme
+    - metacal_engine
     - centroid_source
     - epoch_flux_rescaling
     - psf_epoch_averaging
@@ -28,7 +29,7 @@ outputs:
     - blend_handling
     - defect_weighting
     - epoch_masked_fraction_cut
-    - central_defect_veto
+    - footprint_defect_veto
     - defect_flagging
     recipe:
       command: shapepipe_run -c ../../workflow/config/cfis/config_tile_Ng_template.ini --out
@@ -64,13 +65,18 @@ decisions:
     label: Fit guesses and retries
     rationale: >-
       [HARDCODED] the galaxy guesser (TPSFFluxAndPriorGuesser) starts from T = 0.25 and a
-      PSF-flux fit; the PSF guesser (TFluxGuesser) from T = 0.25 and the catalogue flux. The
-      galaxy runner tries 5 times, the PSF runner twice. With a non-convex likelihood, guess
+      PSF-flux fit; the PSF guesser from T = 0.25 and the flux of the PSF stamp it fits (the
+      original PSF and each metacal reconvolution kernel). Run 1 started the PSF fits from the
+      galaxy's catalogue FLUX_AUTO, orders of magnitude off for unit-flux PSF stamps, which slowed
+      the PSF fits and could leave them unconverged. The galaxy runner tries 5 times, the PSF
+      runner twice. With a non-convex likelihood, guess
       and retries decide which objects converge. A failed fit is flagged; an exception during
       an object's fit drops it with no ngmix row, leaving it to the catalogue sentinels (catalogue_assembly.failure_sentinels).
     options:
       prior_guess_t025_ntry5_2:
         label: T guess 0.25; PSF-flux (galaxy) / catalogue flux (PSF); ntry 5 / 2
+      psf_stamp_flux_t025_ntry5_2:
+        label: T guess 0.25; PSF-flux (galaxy) / PSF-stamp flux (PSF); ntry 5 / 2
       hsm_initialisation:
         label: Guesses from HSM adaptive moments (Guinot+22)
         description: Not implemented.
@@ -99,21 +105,67 @@ decisions:
   metacal_scheme:
     label: Metacalibration protocol
     rationale: >-
-      [HARDCODED] the five metacal types and step, fixnoise with the noise image, and ignore_failed_psf
-      (an epoch whose PSF fit fails is dropped). The reconvolution kernel, METACAL_PSF, defaults
-      to fitgauss and is unset in the committed config; it moves the response directly. No
-      sheared-PSF types run, so the catalogue has no PSF response term. Values: METACAL_TYPES
-      = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types] = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step]
-      = 0.01; do_ngmix_metacal.metacal_pars[fixnoise] = True; do_ngmix_metacal.metacal_pars[use_noise_image]
-      = True; NGMIX_RUNNER.METACAL_PSF = absent.
+      [HARDCODED] the five metacal types and step, and ignore_failed_psf (an epoch whose PSF
+      fit fails is dropped). Two knobs, the workflow's `metacal_noise` and `metacal_psf`:
+      METACAL_NOISE, the noise correction, is FusionFilter in the committed config (ngmix's
+      own default is fixnoise with the noise image, which is sheared, turned a quarter turn
+      and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
+      fitgauss and moves the response directly. Image simulations run the same scheme, so m
+      calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
+      Values: config.yaml#metacal_noise = fusion; config.yaml#metacal_psf = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
+      = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
+      = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
+      = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
     options:
       five_types_step001_fitgauss:
         label: noshear+1p/1m/2p/2m, step 0.01, fitgauss, fixnoise
         insights:
         - guinot22_metacal_five_images
+      fusion_filter:
+        label: Erin Sheldon's FusionFilter noise correction (METACAL_NOISE fusion)
+        description: >-
+          esheldon/metacal's FusionFilter adds only the noise power the shear
+          anisotropy needs, rather than a full turned copy, so the noise variance grows by about
+          1.1 instead of 2. On 25 simulated tiles it raises n_eff by about 24% at unchanged m
+          (fitgauss, unblended: m = 0.0048 +/- 0.0040 against 0.0012 +/- 0.0021 for fixnoise);
+          ngmix CPU rises about 1.5x. On 72 real DR6 tiles matched to HSC z it raised
+          n_eff/sigma_e^2 by 19% against fixnoise with no change in PSF leakage alpha (+0.003
+          +/- 0.011) or B modes. Kernels: fitgauss, azgauss, symmetrize4, symmetrize8.
       with_psf_response:
         label: Add sheared-PSF types for R_psf
         description: Not implemented.
+  metacal_engine:
+    label: Engine computing metacal and the Gaussian fits
+    rationale: >-
+      NGMIX_RUNNER.NGMIX_BACKEND chooses the code that computes metacalibration and the ngmix
+      gauss fits. "stock" runs ngmix and esheldon/metacal through GalSim objects and is the
+      reference. "numba" (numba_metacal.py) computes the same operator on a half-plane k grid
+      with GalSim's Quintic k-interpolation, uses the analytic fitgauss reconvolution Gaussian,
+      and fits with a compiled analytic-Jacobian Levenberg-Marquardt under ngmix's prior and
+      covariance conventions; fitgauss only. On synthetic multi-epoch stamps it matches stock
+      ngmix converged to LM tolerance 1e-10 to |dg| ~ 5e-6 (median), about 9x faster per object.
+      "jax" (jax_backend.py) fits batches of objects on a GPU from the same observations, about
+      32 real tiles per H100-hour.
+      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default.
+      Values: ngmix.py::NGMIX_BACKEND = "stock".
+    options:
+      stock:
+        label: ngmix + esheldon/metacal (GalSim)
+      numba:
+        label: Compiled Numba engine (numba_metacal)
+        description: >-
+          Opt-in, fitgauss only. Real-tile parity against stock is measured on the campaign's
+          parity shard before it is selected in any stack.
+      jax:
+        label: Batched JAX engine on a GPU (jax_backend)
+        description: >-
+          Opt-in, fitgauss. Builds the same observations as stock, then runs metacal and the fits
+          for batches of objects as JAX programs on a GPU, in-process or through one server per
+          GPU. Its sheared fits start from the converged noshear fit and its PSF fits from the
+          PSF stamp's flux, so it lacks stock's random-restart response outliers; per-object
+          response scatter on real tiles drops from 0.74 to 0.42, so it needs its own image-sim
+          shear calibration. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
+          (16-84%), stock's own LM-tolerance noise.
   centroid_source:
     label: Jacobian origin at the coadd centroid
     rationale: >-
@@ -150,17 +202,33 @@ decisions:
       galaxy_weight_sum:
         label: Weighted by summed galaxy inverse variance
   galaxy_pixel_weights:
-    label: Per-pixel inverse variance from background-RMS vignets
+    label: Per-pixel inverse variance from exposure weight maps (weightmask) or background-RMS vignets
     rationale: >-
-      With BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from the SExtractor background-RMS
-      map (all or nothing; a missing file raises), and the noise realisations use the same
-      per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch is background-subtracted
-      with the SExtractor background vignet (BKG_SUB, on unless set False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH
-      = $NGMIX_VIGNET_DIR/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
-      NGMIX_RUNNER.BKG_SUB = absent.
+      Under exposure_masking=weightmask (the committed data default), tile_ngmix exports
+      SP_NGMIX_WEIGHT_SOURCE=exposure_weight so ngmix reads calibrated per-pixel inverse-variance
+      weights directly from weight_vignet (already flux-rescaled as weight / Fscale^2 by
+      rescale_epoch_fluxes), with matching per-pixel fixnoise sigma 1/sqrt(weight) (median over
+      clean pixels on filled defects) and without opening BKG_RMS_VIGNET_PATH. Under
+      exposure_masking=survey (Run-1 baseline and image_sims default), WEIGHT_SOURCE takes the
+      module default bkg_rms: with BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from
+      the SExtractor background-RMS map (all or nothing; a missing file raises), and the noise
+      realisations use the same per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch
+      is background-subtracted with the SExtractor background vignet (BKG_SUB, on unless set
+      False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH = $NGMIX_VIGNET_DIR/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
+      NGMIX_RUNNER.BKG_SUB = absent; ngmix.py::WEIGHT_SOURCE = "bkg_rms".
     options:
+      exposure_weight:
+        label: Calibrated per-pixel exposure weight map (weightmask ivar)
+        description: >-
+          Selected by default for real data via exposure_masking=weightmask
+          (SP_NGMIX_WEIGHT_SOURCE=exposure_weight). Uses weightmask's noiseless analytical
+          per-pixel inverse variance directly in the ngmix likelihood and metacal fixnoise,
+          avoiding SExtractor 64x64 mesh scatter and source-wing RMS inflation.
       rms_vignet_weights:
         label: Per-pixel background-RMS weights
+        description: >-
+          Selected under exposure_masking=survey (Run-1 baseline and image_sims default) or
+          ngmix_weight_source=bkg_rms.
       scalar_sigma_mad:
         label: Scalar sigma_mad per epoch
         excluded: Mis-reports errors wherever the RMS map varies.
@@ -180,7 +248,7 @@ decisions:
     rationale: >-
       [HARDCODED] We retain every instrument bit by OR'ing exposure flag pixels on the object's
       tile footprint (seg == obj_id), sampled on each exposure grid, across epochs kept after
-      the fraction cut and central veto. NGMIX_IMAFLAGS_ISO invents no bit for unflagged
+      the fraction and footprint cuts. NGMIX_IMAFLAGS_ISO invents no bit for unflagged
       zero-weight or off-tile pixels. NGMIX_N_EPOCH_INTERP_ISO counts kept epochs with an
       interpolated defect on that footprint, including those unflagged pixels. Missing, empty,
       or stamp-edge-touching footprints give -1 in both columns because completeness is
@@ -203,15 +271,15 @@ decisions:
       deconvolves, shears and reconvolves the whole stamp, which spreads a zero-weight pixel's
       content into its weighted neighbours within about a PSF width; DES fills defects for
       the same reason. DEFECT_FILL (interpolated_defects; the workflow's `defect_fill`) selects
-      interpolate or noise, under every BLEND_HANDLING. The central_defect_veto radius follows
-      the fill each pixel gets: 7 px for an interpolated pixel, 13 px for a noise-filled one,
-      so under noise every defect is vetoed at 13 px and defect_weighting has no interpolated
-      pixel to act on. Interpolation is the default because an epoch can then keep a defect
-      as close as 7 px to the object, whereas a 0.7 arcsec galaxy through a 0.9 arcsec PSF
-      needs noise-filled defects at least 13 px away. Only the defect pixels are filled, not
-      a four-fold symmetrized mask as in DES, since symmetrizing quadruples m and leaves an
-      additive c1 (symmetrized_4fold_noise); the hole this leaves near the galaxy is bounded
-      by central_defect_veto. Off-tile cells are those whose nearest tile pixel centre is
+      interpolate or noise, under every BLEND_HANDLING. The footprint_defect_veto rejects
+      either fill on the object's ISO footprint (D0). Under noise, defect_weighting has no
+      interpolated pixel to act on. Interpolation is the default because it preserves more
+      of the object's light near a defect: the PR #922 fixtures recover shear from 7 px for
+      interpolated defects, while noise-filled holes need up to 13 px on the largest galaxy
+      tested. These are per-fixture recovery distances, not epoch-selection radii. Only the
+      defect pixels are filled, not a four-fold symmetrized mask as in DES, since symmetrizing
+      quadruples m and leaves an additive c1 (symmetrized_4fold_noise). Off-tile cells are
+      those whose nearest tile pixel centre is
       outside the full segmentation image after WCS sampling on the exposure grid. They are
       defects because the native exposure can hold the object's light beyond the tile
       rectangle. Foreign nonzero registered segmentation footprints are neighbours, handled
@@ -239,13 +307,13 @@ decisions:
         label: Independent noise on every defect
         description: >-
           Every defect pixel gets independent noise and none is interpolated; their inverse-variance
-          weights stay zero, and every defect is vetoed at EPOCH_CENTRAL_DEFECT_RADIUS = 13
-          px. A noise-filled defect leaves a hole in the object's light that metacal shears
+          weights stay zero. The footprint cut rejects either fill on the object's ISO footprint.
+          A noise-filled defect leaves a hole in the object's light that metacal shears
           and the sky does not. Columns, 3-px bleeds and single pixels then need a 10 px veto
           on 0.3 and 0.5 arcsec galaxies through a 0.7 arcsec PSF, and 13 px on a 0.7 arcsec
           galaxy through a 0.9 arcsec PSF (a 3-px bleed at 10 px gives m11 = -6.5%). Interpolated,
-          the same defects pass from 7 px on all three (PR #922 bias scan), so noise drops
-          more epochs.
+          the same defects pass from 7 px on all three (PR #922 bias scan). The D0 cut itself
+          is independent of the fill choice.
         insights:
         - mask_metacal_acts_on_whole_stamp
         - mask_bad_column_symmetrize
@@ -354,7 +422,8 @@ decisions:
       weight 0, and the uberseg neighbour side keeps weight 0 under every option. Under defect_fill
       noise no pixel is interpolated and the option has nothing to act on. Under every option
       the metacal noise image is interpolated in fixnoise's quarter-turned frame (ngmix turns
-      it k=1 before shearing and k=3 after), by the operator that interpolates the science
+      it k=1 before shearing and k=3 after; under METACAL_NOISE fusion the turn is FusionFilter's,
+      whose direction follows the WCS parity), by the operator that interpolates the science
       image. Interpolated in the detector frame, its interpolated pixels sit a quarter turn
       from the science image's, and the correlated noise of the interpolant survives fixnoise
       as an additive bias that grows as S/N falls: a 3-px bleed 7 px from a 0.7 arcsec galaxy
@@ -380,8 +449,8 @@ decisions:
           the union is interpolated, as pizza-cutter symmetrizes the bit mask and weight of
           each SE slice before interpolating; every interpolated pixel keeps full weight.
           Departures forced by per-object stamps: the rotation is about the object, not a
-          cell centre; there is no mfrac cut, the epoch cuts (10% masked fraction, central
-          veto) stand in for it; the noise image is interpolated in fixnoise's turned frame
+          cell centre; there is no mfrac cut, the epoch cuts (10% masked fraction, D0 footprint
+          touch) stand in for it; the noise image is interpolated in fixnoise's turned frame
           rather than in the science frame; and copies that land on a noise-filled pixel stay
           noise-filled. Without the turned noise image it gives c1 = -5.5e-3 +/- 1.8e-3 for
           the bleed above at S/N 30.
@@ -397,48 +466,54 @@ decisions:
         description: >-
           c1 = 6.8e-4 for the bleed above through the elliptical PSF, noiseless; 9.5e-3 at
           S/N 30 without the turned noise image.
-  central_defect_veto:
-    label: Per-epoch veto on a defect near the stamp centre
+  footprint_defect_veto:
+    label: Per-epoch defect touch on the object's ISO footprint (D0)
     rationale: >-
-      [HARDCODED] An epoch is dropped when a defect pixel lies strictly closer to the stamp
-      centre than the radius of its fill: 13 px for noise-filled pixels (EPOCH_CENTRAL_DEFECT_RADIUS)
-      and 7 px for interpolated ones (EPOCH_INTERPOLATED_DEFECT_RADIUS). The veto reads the
-      same interpolated set as the fill, including the runs that end on a noisefill neighbour
-      and so are noise-filled. Under defect_fill noise that set is empty, so every defect
-      is vetoed at 13 px. Foreign nonzero segmentation footprints sampled on the exposure grid
-      are neighbours, not defects: counting them would reject blended objects. Off-tile pixels
-      from the sampled tile rectangle are defects, so an object near the tile edge is vetoed.
-      The veto reads only masks,
-      so it selects on nothing shear-responsive; for the same reason the radii are fixed rather
-      than scaled by galaxy size. Each radius is the smallest at which the defects it keeps
-      give |m11|, |m22| < 1% and |c1|, |c2| < 5e-4, on 51-px stamps at known RMS and high
-      S/N, through a round and a (0.05, 0.02) elliptical 0.7 arcsec PSF, on galaxies of half-light
-      radius 0.3 and 0.5 arcsec, and 0.7 arcsec through a 0.9 arcsec PSF. That largest galaxy
-      sets both radii: 3-px bleeds the 7 px, noise-filled holes the 13 px (a 4-column cluster
-      at 13 px gives m11 = -0.67% +/- 0.05%, c1 = 7e-5). Guarded by tests/science/test_defect_recovery.py.
-      Values: EPOCH_CENTRAL_DEFECT_RADIUS = 13; EPOCH_INTERPOLATED_DEFECT_RADIUS = 7.
+      [HARDCODED] Reject an epoch when any raw defect pixel overlaps seg == object_number,
+      without dilation, using the tile segmentation registered on the epoch's own pixel grid
+      (preparation.categorical_registration). Defects include nonzero flags, zero exposure
+      weights, invalid background RMS and off-tile pixels, both interpolated and noise-filled.
+      Neighbour footprints are not defects. The 10% masked-fraction cut runs first. An epoch
+      whose stamp holds none of the object's footprint is rejected: overlap cannot be
+      established, and an absent object label is an upstream inconsistency, not evidence of
+      clean data. Border-touching footprints are tested within the stamp, the same domain
+      used for the fit; this needs no radius fallback. Footprint diagnostics retain their -1
+      sentinel for clipped stamps because the full ISO flag OR is unknown. The 188.307 numbers
+      below were measured with the flipped coadd stamp, before registration, and are to be
+      re-measured on registered stores. On 188.307 there are no empty footprints among 36051
+      objects; border-touching footprints occur on 633 objects (1.76%), 2121/120421 considered
+      epochs and 2028/115299 fraction-eligible epochs (1.76%). Production D0 rejects
+      1791/115299 eligible epochs (1.553%), including 316 border epochs, and matches the
+      survey's raw overlap decisions exactly. The survey's clipped-footprint radius fallback
+      rejects 1550 epochs (1.344%); the in-stamp border policy rejects 246 it keeps and keeps
+      5 it rejects. The 25 Oct veto scan combines modeled fixture biases with measured
+      prevalence and multi-epoch dilution on 188.307: D0 gives maximum |m| about 1e-5 and
+      |c| about 5e-6, against limits 1e-2 and 5e-4, losing 1.3% of eligible epochs. A fixed
+      7/13 px rule gives about 2e-5 and 5e-7 at 2.2% epoch loss. Cail chose D0 on 28 Oct for
+      the smaller loss at adequate catalogue-level bias. This is one-tile, unweighted,
+      fixture-modeled evidence, not a survey calibration or a per-object shear-recovery
+      guarantee. The coadd footprint is a detection product and can respond to shear;
+      selection calibration remains necessary. Per-epoch defect diagnostics remain available
+      for stricter downstream cuts. Guarded by tests/unit/test_footprint_defect_veto.py and
+      tests/module/test_ngmix_defect_fill.py.
     options:
+      d0:
+        label: Reject raw defect overlap with the own ISO footprint
       fixed_radii:
-        label: Fixed radii, 13 px for noise-filled and 7 px for interpolated defects
-      noise_fill_10px:
-        label: 10 px for noise-filled defects
+        label: Fixed radii, 13 px for noise-filled and 7 px for interpolated defects (run 1)
         excluded: >-
-          Enough for 0.3 and 0.5 arcsec galaxies through a 0.7 arcsec PSF, not for a 0.7 arcsec
-          galaxy through a 0.9 arcsec PSF. A noise-filled 4-column cluster (8% of the stamp,
-          so the 10% masked-fraction cut keeps it) gives m11 = -6.6% +/- 0.3% and c1 = -4.3e-3
-          at 10 px, -3.6% and -1.6e-3 at 11 px, -1.7% and -3.7e-4 at 12 px, and first passes
-          at 13 px (PR #922, 6 seeds).
-      disabled:
-        label: No central veto
-        excluded: >-
-          A noise-filled column 8 px from a 0.5 arcsec galaxy gives m11 = -3.7% and c1 = -3.6e-3;
-          a 3-px bleed three pixels inside the 7 px radius, interpolated, gives |c| > 1e-3
-          on a 0.3 arcsec galaxy.
-      size_scaled_radius:
-        label: Veto radius scaled by galaxy size
-        excluded: >-
-          Galaxy size responds to shear, so a size-scaled veto selects on a shear-responsive
-          quantity.
+          Loses 2.2% of eligible epochs on 188.307 against 1.3% for D0 at comparable
+          catalogue-level bias (|m| ~ 2e-5 vs 1e-5).
+      dilated_2px:
+        label: Footprint dilated by 2 px (not implemented)
+        description: >-
+          The scan gives maximum |m| about 2e-5 and |c| about 2e-6, losing 2.0% of epochs on
+          188.307.
+      flag_only:
+        label: Keep all fraction-eligible epochs, record defects (not implemented)
+        description: >-
+          Maximum |m| about 5e-5 and |c| about 2e-5 in the scan; the conservative fixture
+          envelope crosses the additive limit.
   epoch_masked_fraction_cut:
     label: Per-epoch masked-fraction cut
     rationale: >-
@@ -452,9 +527,9 @@ decisions:
       galaxy stamp is all zeros or its background-subtracted sigma_mad is not positive. After
       it, an epoch whose ngmix observation raises while being built (for example a non-finite
       defect interpolant) is dropped, logged with its tile, object and epoch, and counted
-      in NGMIX_N_EPOCH_FAILED; the object is fitted on its other epochs. The cut is not a
-      bias control; the central veto is (central_defect_veto). Defects the veto keeps, covering
-      up to 58% of the stamp (two-sided bands, corner Ls and frames 12 px or more from the
+      in NGMIX_N_EPOCH_FAILED; the object is fitted on its other epochs. The footprint cut
+      controls overlap with the object's light (footprint_defect_veto). Far-field defects,
+      covering up to 58% of the stamp (two-sided bands, corner Ls and frames 12 px or more from the
       centre), give |m11|, |m22| <= 0.05% and |c| < 7e-5 on 0.3 and 0.5 arcsec galaxies through
       a round and an elliptical 0.7 arcsec PSF (PR #922). A one-sided edge band reaching the
       13 px radius (25%) gives |m| <= 0.01% on those galaxies through the round PSF and m11

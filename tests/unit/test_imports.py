@@ -29,4 +29,9 @@ def test_submodule_imports(module_name):
                 "fitsio ships in the image (the `fitsio` extra), not the "
                 "`test` extra"
             )
+        if err.name == "jax":
+            pytest.skip(
+                "jax is a per-cluster site on the PYTHONPATH for "
+                "ngmix_backend: jax (workflow/README.md), not in the image"
+            )
         raise
