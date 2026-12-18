@@ -159,6 +159,23 @@ def gp_predict_and_loo(
     )
 
 
+def safe_batch_inv(F: np.ndarray, min_eig: float = 1e-4):
+    """Safely invert a batch of symmetric ``(N, M, M)`` Fisher matrices.
+
+    Returns ``(F_inv, spd_mask)`` where ``spd_mask`` is True for finite matrices
+    whose minimum eigenvalue exceeds ``min_eig``.
+    """
+    M = F.shape[-1]
+    finite = np.all(np.isfinite(F), axis=(1, 2))
+    eye = np.eye(M, dtype=np.float64)[None, :, :]
+    F_clean = np.where(finite[:, None, None], 0.5 * (F + np.swapaxes(F, -1, -2)), eye)
+    w, V = np.linalg.eigh(F_clean)
+    spd = finite & (w[:, 0] > min_eig)
+    w_safe = np.maximum(w, min_eig)
+    F_inv = np.einsum("nij,nj,nkj->nik", V, 1.0 / w_safe, V)
+    return F_inv, spd
+
+
 def gp_predict_coupled_fisher(
     K_modes: jnp.ndarray,
     K_te_modes: jnp.ndarray,
@@ -211,10 +228,12 @@ def gp_predict_coupled_fisher(
     N_te = K_te_modes.shape[1]
     eye_M = jnp.eye(M, dtype=jnp.float64)
 
-    # Regularize tiny/rank-deficient Fisher blocks safely before inverting.
+    # Regularize tiny/rank-deficient Fisher blocks safely via symmetric eigendecomposition.
     # For a star with masked core, eigenvalues near 0 get huge variance -> effectively ignored!
-    F_reg = F_tr / c_noise + 1e-8 * eye_M[None, :, :]
-    F_inv = jnp.linalg.inv(F_reg)
+    F_sym = 0.5 * (F_tr + jnp.swapaxes(F_tr, -1, -2)) / c_noise
+    w_f, V_f = jnp.linalg.eigh(F_sym)
+    w_safe = jnp.maximum(w_f, 1e-4)
+    F_inv = jnp.einsum("nij,nj,nkj->nik", V_f, 1.0 / w_safe, V_f)
     theta_hat = jnp.einsum("nij,nj->ni", F_inv, h_tr / c_noise)
     if offset_tr is not None:
         theta_hat = theta_hat + offset_tr

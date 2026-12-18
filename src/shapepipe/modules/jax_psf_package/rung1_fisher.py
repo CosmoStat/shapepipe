@@ -35,6 +35,7 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     gp_marginal_nll,
     gp_predict_and_loo,
     gp_predict_coupled_fisher,
+    safe_batch_inv,
 )
 from shapepipe.modules.jax_psf_package.render import (
     fourier_shift_2d,
@@ -667,10 +668,11 @@ def fit_rung1_exposure(
         & np.all(np.isfinite(F3_np), axis=(1, 2))
         & np.all(np.isfinite(h3_np), axis=1)
     )
-    # Also check initial per-star pixel MLE isn't a wild binary (>0.12 in g or >0.4 in ln T)
-    F3_inv_diag = np.diagonal(np.linalg.inv(F3_np + 1e-6 * np.eye(3)[None]), axis1=1, axis2=2)
-    theta3_mle = np.einsum("nij,nj->ni", np.linalg.inv(F3_np + 1e-6 * np.eye(3)[None]), h3_np)
-    tr_ok &= (np.abs(theta3_mle[:, 0]) < 0.12) & (np.abs(theta3_mle[:, 1]) < 0.12) & (np.abs(theta3_mle[:, 2]) < 0.40)
+    # Safely invert per-star Fisher matrices & filter out singular/masked/outlier stars
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
+    F3_inv_diag = np.diagonal(F3_inv, axis1=1, axis2=2)
+    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
+    tr_ok &= f3_spd & (np.abs(theta3_mle[:, 0]) < 0.12) & (np.abs(theta3_mle[:, 1]) < 0.12) & (np.abs(theta3_mle[:, 2]) < 0.40)
     tr_idx = np.flatnonzero(tr_ok)
 
     # Build geometry arrays for GP
@@ -778,7 +780,8 @@ def fit_rung1_exposure(
             loo_res = np.asarray(gp3["loo_resid"])
             loo_var_tot = np.asarray(gp3["loo_psf_cov"] + gp3["R_blocks"])
             # Mahalanobis z-score per star for Huber reweighting
-            z2 = np.einsum("ni,nij,nj->n", loo_res, np.linalg.inv(loo_var_tot + 1e-12 * np.eye(3)[None]), loo_res)
+            loo_tot_inv, _ = safe_batch_inv(loo_var_tot, min_eig=1e-12)
+            z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
             z = np.sqrt(np.maximum(z2 / 3.0, 1e-12))
         else:
             # Fast decoupled fallback
@@ -895,7 +898,7 @@ def fit_rung1_exposure(
 
         F_hi_np = np.asarray(F_hi[tr_idx])
         h_hi_np = np.asarray(h_hi[tr_idx])
-        F_hi_inv = np.linalg.inv(F_hi_np + 1e-5 * np.eye(K_hi)[None])
+        F_hi_inv, _ = safe_batch_inv(F_hi_np, min_eig=1e-4)
         c_hi_mle = np.einsum("nij,nj->ni", F_hi_inv, h_hi_np)
         var_hi_diag = np.diagonal(F_hi_inv, axis1=1, axis2=2) + cfg.higher_floor**2
         rw_np = np.asarray(rob_w)

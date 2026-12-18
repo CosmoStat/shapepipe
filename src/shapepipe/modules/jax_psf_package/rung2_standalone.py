@@ -47,6 +47,7 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     gp_covariance,
     gp_predict_and_loo,
     gp_predict_coupled_fisher,
+    safe_batch_inv,
 )
 from shapepipe.modules.jax_psf_package.render import (
     _lanczos_kernel,
@@ -489,7 +490,7 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         chi2_np = np.asarray(chi2_core)
         f_hat_np = np.asarray(f_hat)
 
-        F3_inv = np.linalg.inv(F3_np + 1e-6 * np.eye(3)[None])
+        F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
         F3_inv_diag = np.diagonal(F3_inv, axis1=1, axis2=2)
         dtheta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
         cur_theta3 = np.column_stack([pred_g1, pred_g2, pred_dlnT])
@@ -497,6 +498,7 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
 
         tr_ok = (
             tr_base
+            & f3_spd
             & np.isfinite(chi2_np)
             & (chi2_np < 15.0)
             & (f_hat_np > 100.0)
@@ -561,7 +563,8 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
             )
             loo_res = np.asarray(gp3["loo_resid"])
             loo_var_tot = np.asarray(gp3["loo_psf_cov"] + gp3["R_blocks"])
-            z2 = np.einsum("ni,nij,nj->n", loo_res, np.linalg.inv(loo_var_tot + 1e-12 * np.eye(3)[None]), loo_res)
+            loo_tot_inv, _ = safe_batch_inv(loo_var_tot, min_eig=1e-12)
+            z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
             z = np.sqrt(np.maximum(z2 / 3.0, 1e-12))
             rob_w = jnp.asarray(np.minimum(1.0, cfg.huber_z / np.maximum(z, 1e-6))) * chi2_w
 
@@ -700,7 +703,7 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         F_hi = np.asarray(F_bb - jnp.einsum("nki,nkj->nij", F_ab, X_ab))[tr_idx]
         h_hi = np.asarray(h_full[:, 3:] - jnp.einsum("nki,nk->ni", F_ab, u_a))[tr_idx]
 
-        F_hi_inv = np.linalg.inv(F_hi + 1e-5 * np.eye(K_hi)[None])
+        F_hi_inv, _ = safe_batch_inv(F_hi, min_eig=1e-4)
         c_hi_mle = np.einsum("nij,nj->ni", F_hi_inv, h_hi)
         var_hi_diag = np.diagonal(F_hi_inv, axis1=1, axis2=2) + cfg.higher_floor**2
         rw_np = np.asarray(rob_w)
@@ -1126,12 +1129,13 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
     F3_np = np.asarray(F3)
     h3_np = np.asarray(h3)
     chi2_np = np.asarray(chi2_core)
-    F3_inv = np.linalg.inv(F3_np + 1e-6 * np.eye(3)[None])
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
     F3_inv_diag = np.diagonal(F3_inv, axis1=1, axis2=2)
     theta3_res = np.einsum("nij,nj->ni", F3_inv, h3_np)
 
     tr_ok = (
         tr_base
+        & f3_spd
         & np.isfinite(chi2_np)
         & (chi2_np < 15.0)
         & (np.asarray(f_hat) > 100.0)
@@ -1211,7 +1215,7 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
         u_a = jnp.linalg.solve(F_aa, h_all[:, :3, None])[..., 0]
         F_hi = np.asarray(F_bb - jnp.einsum("nki,nkj->nij", F_ab, X_ab))[tr_idx]
         h_hi = np.asarray(h_all[:, 3:] - jnp.einsum("nki,nk->ni", F_ab, u_a))[tr_idx]
-        F_hi_inv = np.linalg.inv(F_hi + 1e-5 * np.eye(K_hi)[None])
+        F_hi_inv, _ = safe_batch_inv(F_hi, min_eig=1e-4)
         c_hi = np.einsum("nij,nj->ni", F_hi_inv, h_hi)
         var_hi = np.diagonal(F_hi_inv, axis1=1, axis2=2) + 0.008**2
         rw_np = np.asarray(rob_w)
