@@ -82,6 +82,8 @@ analyses:
     path: analyses/shape_measurement
   catalogue_assembly:
     path: analyses/catalogue_assembly
+  survey_publication:
+    path: analyses/survey_publication
 outputs:
   dr6_tile_stacks:
     label: DR6 r-band tile stacks
@@ -220,17 +222,24 @@ decisions:
       exits nonzero, and a failed unit publishes no manifest for later rules to build on.
       A tile needs the exp_psf manifest of every exposure it lists, so one failed exposure
       keeps every tile it contributes to out of the catalogue; the tile does not run with
-      fewer epochs. The one tolerated shortfall is the exposure-side psfex_interp VALIDATION
-      output. A CCD whose model fails the acceptance gate (star_selection_psf.psf_acceptance_thresholds)
-      produces nothing there, and the unit only warns. Science-path PSF rejection bypasses
+      fewer epochs. The tolerated shortfalls are per CCD in the PSF chain. A CCD with too
+      few PSF stars for setools' 80/20 random split writes neither sample, so it has no star
+      colours and no PSFEx model; psfex_reg skips it and the tile's psfex_interp drops that
+      epoch per object, so the exposure's other CCDs keep the exposure in the catalogue (on
+      a 213-tile patch three exposures losing one or two CCDs this way had kept 16 tiles out).
+      A CCD whose model fails the acceptance gate (star_selection_psf.psf_acceptance_thresholds)
+      or the reserve-star gate (star_selection_psf.psf_reserve_gate) produces no exposure-side
+      psfex_interp VALIDATION output. Both warn; psfex_reg's one product stays mandatory, so
+      an exposure with no usable CCD fails. Science-path PSF rejection bypasses
       this table: psfex_interp drops that epoch per object inside the tile run. The MCCD table
       (one mask_query catalogue per CCD; one train and one test catalogue per exposure) warns
       on every runner, and the workflow refuses psf_model=mccd. Values: COMPLETENESS[exp_psf.psfex.psfex_interp_runner.warn]
-      = True; COMPLETENESS[exp_psf.mccd.mask_query_runner.expect] = 40; COMPLETENESS[exp_psf.mccd.mccd_preprocessing_runner.expect]
+      = True; COMPLETENESS[exp_psf.psfex.setools_runner.warn] = True; COMPLETENESS[exp_psf.psfex.psfex_runner.warn]
+      = True; COMPLETENESS[exp_psf.psfex.psfex_reg_runner.expect] = 1; COMPLETENESS[exp_psf.mccd.mask_query_runner.expect] = 40; COMPLETENESS[exp_psf.mccd.mccd_preprocessing_runner.expect]
       = 2.
     options:
       exact_counts:
-        label: Nominal count per runner; psfex_interp validation shortfall warns
+        label: Nominal count per runner; per-CCD PSF-chain shortfalls warn
         insights:
         - des_psf_blacklist
         - guinot22_star_floor_22
@@ -323,10 +332,12 @@ universes:
       fourfold_zero. The ten commits make the same choice on every decision here. They differ
       only in the N_EPOCH definition of the 237 smk-g17 tiles (rewritten afterwards to the
       PSF-validated count), the tile pairing guard (no tile lost) and older coverage-map fragments
-      (rebuilt). The baseline differs from develop (universes.committed) in two decisions:
+      (rebuilt). The baseline differs from develop (universes.committed) in three decisions:
       run 1 predates the per-detection defect columns (shape_measurement.defect_flagging,
-      #973), and it left PSFEx's SAMPLE_* cuts at their compiled-in values, which develop
-      pins to the same numbers (star_selection_psf.psfex_candidate_vetting, #919). Develop
+      #973), it left PSFEx's SAMPLE_* cuts at their compiled-in values, which develop
+      pins to the same numbers (star_selection_psf.psfex_candidate_vetting, #919), and it
+      selected PSF stars with an FWHM box on the highest size peak where develop uses the
+      noise-aware size locus (star_selection_psf.star_selection_box, #1031). Develop
       also renders PSFs through a native-pixel resampler that is the identity at run 1's
       settings (#1012), offers a 0.7-sampled PSFEx config that run 1 did not use, and writes
       per-branch metacal shape errors (#1003), a column change outside the record.
@@ -363,15 +374,19 @@ universes:
       star_selection_psf.psfex_candidate_vetting: builtin_defaults
       star_selection_psf.psf_modelling_software: psfex
       star_selection_psf.psf_model_complexity: pixel_basis_deg2_per_ccd
+      star_selection_psf.psf_regularisation: none
       star_selection_psf.psf_sampling: native
       star_selection_psf.psf_chromaticity: achromatic
+      star_selection_psf.psf_colour_purification: disabled
       star_selection_psf.psf_rendering: centred
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2
+      star_selection_psf.psf_reserve_gate: none
       shape_measurement.ngmix_seed_mode: position_seed
       shape_measurement.galaxy_model: gauss
       shape_measurement.fit_initialisation: prior_guess_t025_ntry5_2
       shape_measurement.fit_priors: gpriorba04_flat
       shape_measurement.metacal_scheme: five_types_step001_fitgauss
+      shape_measurement.metacal_engine: stock
       shape_measurement.centroid_source: wcs
       shape_measurement.epoch_flux_rescaling: fscale
       shape_measurement.psf_epoch_averaging: galaxy_weight_sum
@@ -379,18 +394,34 @@ universes:
       shape_measurement.psf_likelihood_noise: psf_noise_1em5
       shape_measurement.defect_fill: interpolate
       shape_measurement.defect_flagging: stamp_wide_only
+      shape_measurement.hsc_z_band: r_only
       shape_measurement.blend_handling: uberseg
       shape_measurement.defect_weighting: fourfold_zero
       shape_measurement.epoch_masked_fraction_cut: ten_percent
-      shape_measurement.central_defect_veto: fixed_radii
+      shape_measurement.footprint_defect_veto: fixed_radii
       catalogue_assembly.star_galaxy_classification: deferred_downstream
       catalogue_assembly.tile_overlap_handling: no_dedup_in_pipeline
       catalogue_assembly.failure_sentinels: sentinel_values
+      survey_publication.tile_universe: excluded_by_rule
+      survey_publication.seam_realization: closure
+      survey_publication.pixel_completeness: wait_for_all
+      survey_publication.row_partitioning: own_position
+      survey_publication.primary_overlap_flag: fixed_tile_cell
   committed:
     label: Committed on develop
     description: The committed configuration on develop.
     derived_from: baseline_run1
     decisions:
+      masking.pixel_mask_source: weightmask
+      masking.psf_star_mask_veto: manual_mask_veto
       preparation.categorical_registration: native_grid_nearest
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
+      shape_measurement.fit_initialisation: psf_stamp_flux_t025_ntry5_2
+      shape_measurement.footprint_defect_veto: d0
+      shape_measurement.galaxy_pixel_weights: exposure_weight
+      star_selection_psf.psf_colour_purification: purify_and_colour
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
+      star_selection_psf.star_selection_box: noise_aware_size_locus
+      star_selection_psf.psf_reserve_gate: median_residuals
+      star_selection_psf.psf_regularisation: fp_global_deg6
+      shape_measurement.metacal_scheme: fusion_filter

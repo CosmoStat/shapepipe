@@ -44,11 +44,11 @@ class Campaign:
         """Write exposure lists, prepared manifests, and campaign history."""
         self.root.mkdir(parents=True, exist_ok=True)
         self.ready = {
-            "123.456": ("2243881", "2243882"),
-            "124.456": ("2243882",),
+            "123.220": ("2243881", "2243882"),
+            "124.220": ("2243882",),
         }
         self.exposures = ("2243881", "2243882")
-        self.unready = "125.456"
+        self.unready = "125.220"
         self.outside = "126.456"
         self.ignored = "127.456"
         self.run_dir = self.root / "scratch" / self.name
@@ -98,6 +98,8 @@ class Campaign:
                 ),
             },
         }
+        gaia_cat = self.root / "gaia_binaries.npz"
+        gaia_cat.write_bytes(b"")
         self.config = {
             "run": self.name,
             "machine": "candide",
@@ -105,6 +107,7 @@ class Campaign:
             "psf_model": self.psf_model,
             "psf_dict": str(self.root / "psf_dict.pickle")
             if self.psf_model == "fake" else "",
+            "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
             "clean": True,
             "clean_tiles": True,
             "clean_ignore_tiles": [self.ignored],

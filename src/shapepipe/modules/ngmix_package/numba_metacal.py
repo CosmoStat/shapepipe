@@ -1,0 +1,1203 @@
+"""Numba metacalibration backend for the ngmix module.
+
+Selected with ``NGMIX_BACKEND = numba``; the default ``stock`` backend runs
+ngmix and ``esheldon/metacal`` and stays the reference. This backend takes the
+same per-epoch ngmix Observations the module builds
+(:func:`~shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation`: masks,
+weights, noise images, Jacobian origins) and replaces three things with
+compiled code that computes the same quantities:
+
+* **Metacalibration** (:func:`metacal_epoch`): the FusionFilter (or fixnoise)
+  metacal operator evaluated on a half-plane k grid with GalSim's Quintic
+  k-interpolation and lanczos15 maxk rule, instead of GalSim objects.
+* **The reconvolution PSF**: the round Gaussian of the fitgauss scheme is
+  known analytically (adaptive moments of the PSF stamp, dilated), so it is
+  used as is rather than drawn, noised and refit for every type and epoch.
+* **Gaussian fits** (:func:`fit_gauss`): an analytic-Jacobian
+  Levenberg-Marquardt fit of the same model, prior and likelihood as
+  ``ngmix.fitting.Fitter(model='gauss')``, with ngmix's covariance
+  convention (prior residuals ``sqrt(-2 ln p)``, scaled by chi2/dof).
+
+Outputs keep the stock result keys (``flags``, ``g``, ``g_cov``, ``T``,
+``T_err``, ``flux``, ``flux_err``, ``s2n``, ``nfev``), so catalogue
+assembly is shared. The reconvolution-PSF columns hold the analytic kernel:
+``g = 0`` and zero errors by construction.
+
+@sc [decision:shape_measurement.metacal_engine,scope:file]
+"""
+
+import math
+from functools import lru_cache
+
+import ngmix
+import numpy as np
+from ngmix.gexceptions import BootPSFFailure
+from numba import njit
+from scipy import fft as sp_fft
+
+METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
+SHEAR_STEP = 0.01
+
+# Galaxy fits: one deterministic start, then up to NTRY - 1 randomised
+# restarts for a fit that did not converge (ngmix's Runner uses ntry=5).
+NTRY = 5
+# Cost evaluations an LM fit may spend, rejected steps included: ngmix's
+# leastsq maxfev. Faint, elliptical objects need 50-100; a smaller budget
+# fails them selectively, which biases the shear of the surviving sample.
+MAX_EVAL = 4000
+# ngmix evaluates a Gaussian only where chi2 < 25 (ngmix.fastexp_nb).
+MAX_CHI2 = 25.0
+
+# Piecewise degree-5 coefficients of galsim.Quintic on [0, 3]: piece a
+# evaluates sum_k c[a, k] * (|x| - a)^k.
+_QC = np.array(
+    [
+        [1.0, 0.0, 0.0, -95.0 / 12.0, 23.0 / 2.0, -55.0 / 12.0],
+        [0.0, -2.0 / 3.0, 1.0 / 24.0, 33.0 / 8.0, -139.0 / 24.0, 55.0 / 24.0],
+        [0.0, 1.0 / 12.0, 1.0 / 12.0, -7.0 / 8.0, 7.0 / 6.0, -11.0 / 24.0],
+    ],
+    dtype=np.float64,
+)
+
+# galsim.InterpolatedImage(x_interpolant='lanczos15') maxk, in pixel units.
+LANCZOS15_KRANGE_PIX = 12.683997213225977
+
+
+def _good_fft_size(n):
+    """GalSim's good FFT size: the smallest 2^a or 3 * 2^a >= n."""
+    best = 1
+    while best < n:
+        best *= 2
+    v = 3
+    while v < n:
+        v *= 2
+    return min(best, v)
+
+
+def default_pad_and_npix(dim):
+    """GalSim's (k-table size, output FFT size) for a ``dim`` stamp."""
+    npad = _good_fft_size(4 * dim)
+    npix = max(128, _good_fft_size(2 * dim)) if dim > 64 else 128
+    return npad, npix
+
+
+def _shear_matrices(step):
+    """``(5, 2, 2)`` reduced-shear matrices in ``METACAL_TYPES`` order."""
+    shears = [(0.0, 0.0), (step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)]
+    mats = np.empty((5, 2, 2), dtype=np.float64)
+    for i, (g1, g2) in enumerate(shears):
+        fac = 1.0 / np.sqrt(1.0 - g1 * g1 - g2 * g2)
+        mats[i] = fac * np.array([[1.0 + g1, g2], [g2, 1.0 - g1]])
+    return mats
+
+
+def _ring_mask_and_index_np(npad):
+    """The k-table points GalSim's ``calculateMaxK`` checks, by ring."""
+    no2 = npad // 2
+    mask = np.zeros((npad, npad), dtype=bool)
+    ring = np.zeros((npad, npad), dtype=np.int32)
+    for ix in range(no2 + 1):
+        for iy in range(ix + 1):
+            pts = [(iy, -ix)]
+            if iy != ix and ix != no2:
+                pts.append((iy, ix))
+            if iy > 0:
+                pts.append((ix, -iy))
+            if ix > 0 and iy != no2:
+                pts.append((ix, iy))
+            for kx, ky in pts:
+                mask[ky % npad, kx % npad] = True
+                ring[ky % npad, kx % npad] = ix
+    return mask, ring
+
+
+_SHEAR_MATS = _shear_matrices(SHEAR_STEP)
+
+
+@njit(cache=True)
+def _qxval_nb(x, qc):
+    ax = abs(x)
+    a = int(math.floor(ax))
+    if a > 2:
+        return 0.0
+    t = ax - a
+    return qc[a, 0] + t * (qc[a, 1] + t * (qc[a, 2] + t * (qc[a, 3] + t * (qc[a, 4] + t * qc[a, 5]))))
+
+
+@njit(cache=True)
+def _mirror_rfft_nb(half, npad):
+    """Mirror (npad, npad//2+1) rfft2 table -> full (npad, npad) periodic complex128 table."""
+    nhalf = npad // 2 + 1
+    out = np.empty((npad, npad), dtype=np.complex128)
+    for iy in range(npad):
+        for ix in range(nhalf):
+            out[iy, ix] = half[iy, ix]
+        neg_y = (npad - iy) % npad
+        for ix in range(nhalf, npad):
+            out[iy, ix] = np.conj(half[neg_y, npad - ix])
+    return out
+
+
+@njit(cache=True)
+def _maxk_scan_nb(tab, flux, npad, ring_mask, ring_idx, krange_pix):
+    no2 = npad // 2
+    dk = 2.0 * math.pi / npad
+    thresh2 = (1.0e-3 * flux) ** 2
+    hits = np.zeros(no2 + 1, dtype=np.uint8)
+    for iy in range(npad):
+        for ix in range(npad):
+            if ring_mask[iy, ix]:
+                val = tab[iy, ix]
+                if (val.real * val.real + val.imag * val.imag) > thresh2:
+                    hits[ring_idx[iy, ix]] = 1
+    max_ix = int(math.ceil(krange_pix / dk))
+    if max_ix > no2:
+        max_ix = no2
+    maxk_ix = 0
+    nb = 0
+    for ix in range(max_ix + 1):
+        if hits[ix]:
+            maxk_ix = ix
+            nb = 0
+        else:
+            nb += 1
+            if nb == 5:
+                break
+    return (maxk_ix + 1) * dk
+
+
+@njit(cache=True)
+def _gather_point_nb(tab, npad, inv_dk, kx, ky, qc):
+    fx = kx * inv_dk
+    fy = ky * inv_dk
+    jx0 = int(math.floor(fx)) - 2
+    jy0 = int(math.floor(fy)) - 2
+
+    wx0 = _qxval_nb(fx - (jx0 + 0), qc)
+    wx1 = _qxval_nb(fx - (jx0 + 1), qc)
+    wx2 = _qxval_nb(fx - (jx0 + 2), qc)
+    wx3 = _qxval_nb(fx - (jx0 + 3), qc)
+    wx4 = _qxval_nb(fx - (jx0 + 4), qc)
+    wx5 = _qxval_nb(fx - (jx0 + 5), qc)
+
+    ix0 = (jx0 + 0) % npad
+    ix1 = (jx0 + 1) % npad
+    ix2 = (jx0 + 2) % npad
+    ix3 = (jx0 + 3) % npad
+    ix4 = (jx0 + 4) % npad
+    ix5 = (jx0 + 5) % npad
+
+    acc_r = 0.0
+    acc_i = 0.0
+    for a in range(6):
+        wy = _qxval_nb(fy - (jy0 + a), qc)
+        iy = (jy0 + a) % npad
+        c0 = tab[iy, ix0]
+        c1 = tab[iy, ix1]
+        c2 = tab[iy, ix2]
+        c3 = tab[iy, ix3]
+        c4 = tab[iy, ix4]
+        c5 = tab[iy, ix5]
+        rr = c0.real * wx0 + c1.real * wx1 + c2.real * wx2 + c3.real * wx3 + c4.real * wx4 + c5.real * wx5
+        ri = c0.imag * wx0 + c1.imag * wx1 + c2.imag * wx2 + c3.imag * wx3 + c4.imag * wx4 + c5.imag * wx5
+        acc_r += rr * wy
+        acc_i += ri * wy
+    return complex(acc_r, acc_i)
+
+
+@njit(cache=True)
+def _build_mcal_factors_and_gal_nb(
+    t_img, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+    shear_mats, psf_flux, sigma_target, kcut_img2, pk2, dc2, qc,
+    compute_fusion, frac, gauss_cut2,
+):
+    """Fused single-pass half-plane gather for galaxy pass + PSF factors (A & N)."""
+    nhalf = npix // 2 + 1
+    inv_dk = npad / (2.0 * math.pi)
+    sig2 = sigma_target * sigma_target
+
+    khs_gal = np.zeros((5, npix, nhalf), dtype=np.complex128)
+    fA = np.zeros((5, npix, nhalf), dtype=np.complex128)
+    fN = np.zeros((5, npix, nhalf), dtype=np.complex128)
+    pts_h = np.zeros((5, npix, nhalf), dtype=np.float64)
+    pts_rot_h = np.zeros((5, npix, nhalf), dtype=np.float64)
+
+    # Precompute 2x2 pixel-frame transform matrices M_A, M_pN, M_iN for all 5 types
+    M_A = np.empty((5, 2, 2), dtype=np.float64)
+    M_pN = np.empty((5, 2, 2), dtype=np.float64)
+    M_iN = np.empty((5, 2, 2), dtype=np.float64)
+    R90 = np.array([[0.0, -1.0], [1.0, 0.0]])
+    R90T = np.array([[0.0, 1.0], [-1.0, 0.0]])
+    for t in range(5):
+        S = shear_mats[t]
+        M_A[t] = j_t @ S @ j_inv_t
+        if compute_fusion:
+            M_pN[t] = j_t @ (S @ R90) @ j_inv_t
+            M_iN[t] = j_t @ (R90T @ S @ R90) @ j_inv_t
+
+    for iy in range(npix):
+        ky = k1_y[iy]
+        for ix in range(nhalf):
+            kx = k1_x[ix]
+            ksx = j_inv_t[0, 0] * kx + j_inv_t[0, 1] * ky
+            ksy = j_inv_t[1, 0] * kx + j_inv_t[1, 1] * ky
+            ks2 = ksx * ksx + ksy * ksy
+            that = psf_flux * math.exp(-0.5 * sig2 * ks2)
+            tr = that * ramp[iy, ix]
+            in_gmask = ks2 <= gauss_cut2
+
+            for t in range(5):
+                # Galaxy pass A
+                kxA = M_A[t, 0, 0] * kx + M_A[t, 0, 1] * ky
+                kyA = M_A[t, 1, 0] * kx + M_A[t, 1, 1] * ky
+                a2A = kxA * kxA + kyA * kyA
+                if a2A <= pk2:
+                    denA = _gather_point_nb(t_psf, npad, inv_dk, kxA, kyA, qc)
+                    dmag2 = denA.real * denA.real + denA.imag * denA.imag
+                    if dmag2 > 1e-60:
+                        fa = tr / denA
+                        fA[t, iy, ix] = fa
+                        if a2A <= dc2:
+                            pts_h[t, iy, ix] = fa.real * fa.real + fa.imag * fa.imag
+                        if a2A <= kcut_img2:
+                            ga = _gather_point_nb(t_img, npad, inv_dk, kxA, kyA, qc)
+                            khs_gal[t, iy, ix] = ga * fa
+
+                if compute_fusion and in_gmask:
+                    kxp = M_pN[t, 0, 0] * kx + M_pN[t, 0, 1] * ky
+                    kyp = M_pN[t, 1, 0] * kx + M_pN[t, 1, 1] * ky
+                    a2N = kxp * kxp + kyp * kyp
+                    if a2N <= pk2:
+                        denN = _gather_point_nb(t_psf, npad, inv_dk, kxp, kyp, qc)
+                        dmag2 = denN.real * denN.real + denN.imag * denN.imag
+                        if dmag2 > 1e-60:
+                            kxi = M_iN[t, 0, 0] * kx + M_iN[t, 0, 1] * ky
+                            kyi = M_iN[t, 1, 0] * kx + M_iN[t, 1, 1] * ky
+                            ang = ((kxi + kyi) - (kxp + kyp)) * frac
+                            ph = complex(math.cos(ang), math.sin(ang))
+                            fn = (tr * ph) / denN
+                            fN[t, iy, ix] = fn
+                            if a2N <= dc2:
+                                pts_rot_h[t, iy, ix] = fn.real * fn.real + fn.imag * fn.imag
+
+    return khs_gal, fA, fN, pts_h, pts_rot_h, M_A, M_pN, M_iN
+
+
+@njit(cache=True)
+def _add_noise_pass_fusion_nb(
+    khs_gal, t_noi, fN, hfilt_h, M_pN, M_iN, npad, npix, k1_y, k1_x, kcut_noi2, qc
+):
+    nhalf = npix // 2 + 1
+    inv_dk = npad / (2.0 * math.pi)
+    khs_tot = khs_gal.copy()
+    for iy in range(npix):
+        ky = k1_y[iy]
+        for ix in range(nhalf):
+            kx = k1_x[ix]
+            for t in range(5):
+                hf = hfilt_h[t, iy, ix]
+                if hf == 0.0:
+                    continue
+                kxp = M_pN[t, 0, 0] * kx + M_pN[t, 0, 1] * ky
+                kyp = M_pN[t, 1, 0] * kx + M_pN[t, 1, 1] * ky
+                if (kxp * kxp + kyp * kyp) <= kcut_noi2:
+                    kxi = M_iN[t, 0, 0] * kx + M_iN[t, 0, 1] * ky
+                    kyi = M_iN[t, 1, 0] * kx + M_iN[t, 1, 1] * ky
+                    gn = _gather_point_nb(t_noi, npad, inv_dk, kxi, kyi, qc)
+                    khs_tot[t, iy, ix] += gn * fN[t, iy, ix] * hf
+    return khs_tot
+
+
+@njit(cache=True)
+def _gather_noise_fixnoise_nb(t_noi, fA, M_A, npad, npix, k1_y, k1_x, kcut_noi2, qc):
+    nhalf = npix // 2 + 1
+    inv_dk = npad / (2.0 * math.pi)
+    khs_noi = np.zeros((5, npix, nhalf), dtype=np.complex128)
+    for iy in range(npix):
+        ky = k1_y[iy]
+        for ix in range(nhalf):
+            kx = k1_x[ix]
+            for t in range(5):
+                fa = fA[t, iy, ix]
+                if fa.real == 0.0 and fa.imag == 0.0:
+                    continue
+                kxA = M_A[t, 0, 0] * kx + M_A[t, 0, 1] * ky
+                kyA = M_A[t, 1, 0] * kx + M_A[t, 1, 1] * ky
+                if (kxA * kxA + kyA * kyA) <= kcut_noi2:
+                    gn = _gather_point_nb(t_noi, npad, inv_dk, kxA, kyA, qc)
+                    khs_noi[t, iy, ix] = gn * fa
+    return khs_noi
+
+
+@njit(cache=True)
+def _trapz_weights_nb(theta_flat, ibin_flat, nb):
+    """Compiled @njit exact Voronoi/trapezoidal azimuthal quadrature weights."""
+    m = theta_flat.size
+    # Bucket indices into bins in O(M) instead of O(nb * M) Python loop!
+    counts = np.zeros(nb, dtype=np.int32)
+    for i in range(m):
+        counts[ibin_flat[i]] += 1
+    offsets = np.zeros(nb + 1, dtype=np.int32)
+    for b in range(nb):
+        offsets[b + 1] = offsets[b] + counts[b]
+    pos = offsets[:-1].copy()
+    idx_by_bin = np.empty(m, dtype=np.int32)
+    for i in range(m):
+        b = ibin_flat[i]
+        idx_by_bin[pos[b]] = i
+        pos[b] += 1
+
+    w = np.zeros(m, dtype=np.float64)
+    two_pi = 2.0 * math.pi
+    for b in range(nb):
+        s0 = offsets[b]
+        s1 = offsets[b + 1]
+        n = s1 - s0
+        if n == 0:
+            continue
+        if n <= 2:
+            val = 1.0 / n
+            for k in range(s0, s1):
+                w[idx_by_bin[k]] = val
+            continue
+        sel = idx_by_bin[s0:s1]
+        th = np.empty(n, dtype=np.float64)
+        for k in range(n):
+            th[k] = theta_flat[sel[k]]
+        order = np.argsort(th)
+        a = np.empty(n, dtype=np.float64)
+        for k in range(n):
+            a[k] = th[order[k]]
+        gap = np.empty(n, dtype=np.float64)
+        for k in range(n - 1):
+            gap[k] = a[k + 1] - a[k]
+        gap[n - 1] = a[0] + two_pi - a[n - 1]
+        csum = 0.0
+        cell = np.empty(n, dtype=np.float64)
+        for k in range(n):
+            prev = gap[n - 1] if k == 0 else gap[k - 1]
+            c = 0.5 * (gap[k] + prev)
+            cell[k] = c
+            csum += c
+        inv_s = 1.0 / csum
+        for k in range(n):
+            w[sel[order[k]]] = cell[k] * inv_s
+    return w
+
+
+@njit(cache=True)
+def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=False):
+    """Exact compiled FusionFilter harmonic deficit solve on arbitrary 2x2 WCS."""
+    nhalf = npix // 2 + 1
+    det = jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0]
+    scale = math.sqrt(abs(det))
+    j_inv_t = np.linalg.inv(jmat).T
+    dk_pix = 2.0 * math.pi / npix
+    dk = 2.0 * math.pi / (npix * scale)
+
+    k1 = np.empty(npix, dtype=np.float64)
+    for i in range(npix):
+        k1[i] = dk_pix * (i if i < npix // 2 else i - npix)
+
+    m = npix * npix
+    kmag = np.empty(m, dtype=np.float64)
+    theta = np.empty(m, dtype=np.float64)
+    ibin = np.empty(m, dtype=np.int32)
+    max_b = 0
+    for iy in range(npix):
+        ky0 = k1[iy]
+        row_off = iy * npix
+        for ix in range(npix):
+            kx0 = k1[ix]
+            kx = j_inv_t[0, 0] * kx0 + j_inv_t[0, 1] * ky0
+            ky = j_inv_t[1, 0] * kx0 + j_inv_t[1, 1] * ky0
+            km = math.hypot(kx, ky)
+            th = math.atan2(ky, kx)
+            b = int(round(km / dk))
+            if b > max_b:
+                max_b = b
+            kmag[row_off + ix] = km
+            theta[row_off + ix] = th
+            ibin[row_off + ix] = b
+
+    nb = max_b + 1
+    wgrid = _trapz_weights_nb(theta, ibin, nb)
+
+    # Mirror pts_h (5, npix, nhalf) -> flat projections using O(npix^2) pass
+    means = np.zeros((5, nb), dtype=np.float64)
+    c2 = np.zeros((5, nb), dtype=np.float64)
+    s2 = np.zeros((5, nb), dtype=np.float64)
+    c6 = np.zeros((5, nb), dtype=np.float64)
+    s6 = np.zeros((5, nb), dtype=np.float64)
+
+    for iy in range(npix):
+        neg_y = (npix - iy) % npix
+        row_off = iy * npix
+        for ix in range(npix):
+            idx = row_off + ix
+            b = ibin[idx]
+            w = wgrid[idx]
+            th = theta[idx]
+            wc2 = w * math.cos(2.0 * th)
+            ws2 = w * math.sin(2.0 * th)
+            wc6 = w * math.cos(6.0 * th)
+            ws6 = w * math.sin(6.0 * th)
+            if ix < nhalf:
+                sy, sx = iy, ix
+            else:
+                sy, sx = neg_y, npix - ix
+            for t in range(5):
+                p = pts_h[t, sy, sx]
+                means[t, b] += w * p
+                c2[t, b] += wc2 * p
+                s2[t, b] += ws2 * p
+                c6[t, b] += wc6 * p
+                s6[t, b] += ws6 * p
+
+    cmean = np.zeros(nb, dtype=np.float64)
+    camp2 = np.zeros(nb, dtype=np.float64)
+    camp6 = np.zeros(nb, dtype=np.float64)
+    for b in range(nb):
+        mm = 0.0
+        a2 = 0.0
+        a6 = 0.0
+        for t in range(5):
+            if means[t, b] > mm:
+                mm = means[t, b]
+            v2 = 2.0 * math.hypot(c2[t, b], s2[t, b])
+            if v2 > a2:
+                a2 = v2
+            v6 = 2.0 * math.hypot(c6[t, b], s6[t, b])
+            if v6 > a6:
+                a6 = v6
+        cmean[b] = mm
+        camp2[b] = a2
+        camp6[b] = a6
+
+    # Build half-plane H_t directly with linear interpolation on uniform grid kprof = b * dk
+    hfilt_h = np.zeros((5, npix, nhalf), dtype=np.float64)
+    inv_dk = 1.0 / dk
+    for t in range(5):
+        pt_max = 0.0
+        for iy in range(npix):
+            for ix in range(nhalf):
+                v = pts_rot_h[t, iy, ix]
+                if v > pt_max:
+                    pt_max = v
+        eps = ktol * pt_max
+
+        for iy in range(npix):
+            row_off = iy * npix
+            for ix in range(nhalf):
+                pt = pts_rot_h[t, iy, ix]
+                if pt <= 0.0:
+                    continue
+                taper = pt / (pt + eps)
+                if full:
+                    hfilt_h[t, iy, ix] = taper
+                    continue
+                idx = row_off + ix
+                kf = kmag[idx] * inv_dk
+                b0 = int(kf)
+                if b0 >= nb - 1:
+                    b0 = nb - 2
+                    frac_b = 1.0
+                else:
+                    frac_b = kf - b0
+                b1 = b0 + 1
+                omf = 1.0 - frac_b
+
+                dm = omf * (cmean[b0] - means[t, b0]) + frac_b * (cmean[b1] - means[t, b1])
+                c2k = omf * c2[t, b0] + frac_b * c2[t, b1]
+                s2k = omf * s2[t, b0] + frac_b * s2[t, b1]
+                a2k = omf * camp2[b0] + frac_b * camp2[b1]
+                c6k = omf * c6[t, b0] + frac_b * c6[t, b1]
+                s6k = omf * s6[t, b0] + frac_b * s6[t, b1]
+                a6k = omf * camp6[b0] + frac_b * camp6[b1]
+
+                th = theta[idx]
+                padd = dm
+                padd += a2k - 2.0 * c2k * math.cos(2.0 * th) - 2.0 * s2k * math.sin(2.0 * th)
+                padd += a6k - 2.0 * c6k * math.cos(6.0 * th) - 2.0 * s6k * math.sin(6.0 * th)
+                if padd <= 0.0:
+                    hfilt_h[t, iy, ix] = 0.0
+                else:
+                    hraw = math.sqrt(padd / pt)
+                    if hraw > 1.0:
+                        hraw = 1.0
+                    hfilt_h[t, iy, ix] = hraw * taper
+
+    # Exact Parseval noise_var_factor on noshear (t=0)
+    v_plain = 0.0
+    v_added = 0.0
+    for iy in range(npix):
+        for ix in range(nhalf):
+            mult = 1.0 if (ix == 0 or ix == nhalf - 1) else 2.0
+            v_plain += mult * pts_h[0, iy, ix]
+            hf = hfilt_h[0, iy, ix]
+            v_added += mult * hf * hf * pts_rot_h[0, iy, ix]
+    nvf = 1.0 + (v_added / v_plain if v_plain > 0.0 else 0.0)
+    return hfilt_h, nvf
+
+
+@lru_cache(maxsize=16)
+def _cpu_static_grids(dim: int, npad: int, npix: int):
+    rm, ri = _ring_mask_and_index_np(npad)
+    k1_y = np.ascontiguousarray(2.0 * np.pi * np.fft.fftfreq(npix), dtype=np.float64)
+    k1_x = np.ascontiguousarray(2.0 * np.pi * np.fft.rfftfreq(npix), dtype=np.float64)
+    lo = (npix - dim) // 2
+    cen_shift = lo + (dim - 1.0) / 2.0
+    kxg, kyg = np.meshgrid(k1_x, k1_y)
+    ramp = np.ascontiguousarray(np.exp(-1j * (kxg + kyg) * cen_shift), dtype=np.complex128)
+    return rm, ri, k1_y, k1_x, ramp, lo
+
+
+@njit(cache=True)
+def _admom_psf_nb(psf_img, jmat):
+    """Adaptive moments of the PSF stamp: the fitgauss reconvolution sigma [arcsec], dilated by (1 + 2 step)."""
+    n = psf_img.shape[0]
+    cen = (n - 1.0) / 2.0
+    area = abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
+    irr = 2.0 * area
+    icc = 2.0 * area
+    irc = 0.0
+    v0 = 0.0
+    u0 = 0.0
+    e1_old = 1e9
+    e2_old = 1e9
+    T_old = 1e9
+    ok = False
+    for _ in range(100):
+        det = irr * icc - irc * irc
+        if det <= 1e-200:
+            break
+        idet = 1.0 / det
+        drr = irr * idet
+        drc = irc * idet
+        dcc = icc * idet
+        sv = 0.0
+        su = 0.0
+        sf = 0.0
+        for r in range(n):
+            dr = r - cen
+            for c in range(n):
+                dc = c - cen
+                u = jmat[0, 0] * dc + jmat[0, 1] * dr
+                v = jmat[1, 0] * dc + jmat[1, 1] * dr
+                dv = v - v0
+                du = u - u0
+                chi2 = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
+                if 0.0 <= chi2 < 100.0:
+                    wd = math.exp(-0.5 * chi2) * psf_img[r, c]
+                    sv += wd * v
+                    su += wd * u
+                    sf += wd
+        if sf <= 0.0:
+            break
+        v0 = sv / sf
+        u0 = su / sf
+
+        s1 = 0.0
+        s2 = 0.0
+        sT = 0.0
+        sf = 0.0
+        for r in range(n):
+            dr = r - cen
+            for c in range(n):
+                dc = c - cen
+                u = jmat[0, 0] * dc + jmat[0, 1] * dr
+                v = jmat[1, 0] * dc + jmat[1, 1] * dr
+                dv = v - v0
+                du = u - u0
+                chi2 = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
+                if 0.0 <= chi2 < 100.0:
+                    wd = math.exp(-0.5 * chi2) * psf_img[r, c]
+                    s1 += wd * (du * du - dv * dv)
+                    s2 += wd * (2.0 * dv * du)
+                    sT += wd * (du * du + dv * dv)
+                    sf += wd
+        if sf <= 0.0 or sT <= 0.0:
+            break
+        finv = 1.0 / sf
+        M1 = s1 * finv
+        M2 = s2 * finv
+        Tm = sT * finv
+        Irr = 0.5 * (Tm - M1)
+        Icc = 0.5 * (Tm + M1)
+        Irc = 0.5 * M2
+        e1 = (Icc - Irr) / Tm
+        e2 = 2.0 * Irc / Tm
+        if abs(e1 - e1_old) < 1e-5 and abs(e2 - e2_old) < 1e-5 and abs(Tm / T_old - 1.0) < 1e-5:
+            ok = True
+            break
+        detm = Irr * Icc - Irc * Irc
+        if detm <= 1e-200:
+            break
+        idetm = 1.0 / detm
+        Nrr = Icc * idetm - icc * idet
+        Ncc = Irr * idetm - irr * idet
+        Nrc = -Irc * idetm + irc * idet
+        detn = Nrr * Ncc - Nrc * Nrc
+        if detn <= 1e-200:
+            break
+        idetn = 1.0 / detn
+        irr = Ncc * idetn
+        icc = Nrr * idetn
+        irc = -Nrc * idetn
+        e1_old = e1
+        e2_old = e2
+        T_old = Tm
+
+    if not ok or (irr + icc) <= 0.0:
+        return 0.0, False
+    T_out = irr + icc
+    emag = math.hypot((icc - irr) / T_out, 2.0 * irc / T_out)
+    dil = min(1.0 + 2.0 * (math.sqrt(1.0 + emag) - 1.0), 1.1)
+    return math.sqrt(0.5 * T_out * dil) * (1.0 + 2.0 * SHEAR_STEP), True
+
+
+def metacal_epoch(
+    image: np.ndarray,
+    noise: np.ndarray,
+    psf: np.ndarray,
+    jmat: np.ndarray,
+    mode: str = "fusion",
+    sigma_target: float = None,
+) -> tuple[np.ndarray, float, float]:
+    """Metacalibrate one epoch.
+
+    Deconvolve by the PSF stamp, shear by +-step on both axes, reconvolve by
+    the round fitgauss Gaussian, and apply the FusionFilter or fixnoise noise
+    correction: the operator of ``metacal.metacal_obs`` (FusionFilter,
+    DeltaImpulse, fitgauss target) and ``ngmix.metacal`` (fixnoise), on a
+    half-plane k grid with GalSim's Quintic k-interpolation.
+
+    ``sigma_target`` overrides the reconvolution sigma [arcsec] (already
+    dilated by ``1 + 2 step``) that adaptive moments of the PSF would give.
+
+    Returns
+    -------
+    images : numpy.ndarray
+        ``(5, N, N)`` images in ``METACAL_TYPES`` order.
+    sigma_reconv : float
+        Sigma of the round Gaussian reconvolution kernel [arcsec].
+    noise_var_factor : float
+        Factor by which the correction raises the pixel noise variance.
+    """
+    dim = image.shape[0]
+    npad, npix = default_pad_and_npix(dim)
+    rm, ri, k1_y, k1_x, ramp, lo = _cpu_static_grids(dim, npad, npix)
+    r = dim // 2
+    frac = (dim - 1.0) / 2.0 - r
+
+    if sigma_target is None:
+        sigma_target, ok = _admom_psf_nb(psf, jmat)
+        if not ok:
+            raise BootPSFFailure("adaptive moments failed on the PSF stamp")
+    psf_flux = float(psf.sum())
+
+    # Build padded k-tables via PocketFFT rfft2
+    pad = np.zeros((npad, npad), dtype=np.float64)
+    pad[:dim, :dim] = psf
+    t_psf = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+    psf_maxk = _maxk_scan_nb(t_psf, psf_flux, npad, rm, ri, LANCZOS15_KRANGE_PIX)
+    pk2 = psf_maxk * psf_maxk
+
+    dk_pad = 2.0 * math.pi / npad
+    max_ix_d = min(int(math.ceil(LANCZOS15_KRANGE_PIX / dk_pad)), npad // 2)
+    dc = min((max_ix_d + 1) * dk_pad, psf_maxk)
+    dc2 = dc * dc
+    gauss_cut2 = 2.0 * math.log(1.0e5) / (sigma_target * sigma_target)
+
+    pad.fill(0.0)
+    pad[:dim, :dim] = image
+    t_img = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+    kcut_img = min(_maxk_scan_nb(t_img, float(image.sum()), npad, rm, ri, LANCZOS15_KRANGE_PIX), psf_maxk)
+
+    j_t = np.ascontiguousarray(jmat.T)
+    j_inv_t = np.ascontiguousarray(np.linalg.inv(jmat).T)
+    is_fusion = mode in ("fusion", "fusion_full")
+
+    khs_gal, fA, fN, pts_h, pts_rot_h, M_A, M_pN, M_iN = _build_mcal_factors_and_gal_nb(
+        t_img, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+        _SHEAR_MATS, psf_flux, sigma_target, kcut_img * kcut_img, pk2, dc2, _QC,
+        is_fusion, frac, gauss_cut2,
+    )
+
+    if mode == "fixnoise":
+        n_rot = np.rot90(noise, k=1)
+        pad.fill(0.0)
+        pad[:dim, :dim] = n_rot
+        t_noi = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+        kcut_noi = min(_maxk_scan_nb(t_noi, float(n_rot.sum()), npad, rm, ri, LANCZOS15_KRANGE_PIX), psf_maxk)
+        khs_noi = _gather_noise_fixnoise_nb(t_noi, fA, M_A, npad, npix, k1_y, k1_x, kcut_noi * kcut_noi, _QC)
+        im_gal = sp_fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
+        im_noi = sp_fft.irfft2(khs_noi, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
+        return im_gal + np.rot90(im_noi, k=3, axes=(-2, -1)), sigma_target, 2.0
+
+    # FusionFilter
+    hfilt_h, nvf = _solve_fusion_filters_nb(
+        pts_h, pts_rot_h, jmat, npix, full=(mode == "fusion_full")
+    )
+    pad.fill(0.0)
+    pad[:dim, :dim] = noise
+    t_noi = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+    kcut_noi = min(_maxk_scan_nb(t_noi, float(noise.sum()), npad, rm, ri, LANCZOS15_KRANGE_PIX), psf_maxk)
+    khs_tot = _add_noise_pass_fusion_nb(
+        khs_gal, t_noi, fN, hfilt_h, M_pN, M_iN, npad, npix, k1_y, k1_x, kcut_noi * kcut_noi, _QC
+    )
+    ims = sp_fft.irfft2(khs_tot, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
+    return ims, sigma_target, float(nvf)
+
+
+# --------------------------------------------------------------------------- #
+# Gaussian fits: the ngmix 'gauss' model with a round Gaussian PSF
+# --------------------------------------------------------------------------- #
+#
+# Parameters are ngmix's: [v, u, g1, g2, T, F] (v along rows). Each epoch e
+# sees the galaxy convolved with a round Gaussian PSF of size psf_T[e], point
+# sampled at pixel centres times the pixel area, as ngmix evaluates it.
+
+
+@njit(cache=True)
+def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
+    """Chi2 of the data, its Gauss-Newton normal matrix and gradient, and S/N sums."""
+    H = np.zeros((6, 6))
+    grad = np.zeros(6)
+    cv, cu, g1, g2, T, F = pars[0], pars[1], pars[2], pars[3], pars[4], pars[5]
+    gsq = g1 * g1 + g2 * g2
+    den = 1.0 + gsq
+    e1 = 2.0 * g1 / den
+    e2 = 2.0 * g2 / den
+    de1_dg1 = 2.0 * (1.0 - g1 * g1 + g2 * g2) / (den * den)
+    de1_dg2 = -4.0 * g1 * g2 / (den * den)
+    de2_dg2 = 2.0 * (1.0 + g1 * g1 - g2 * g2) / (den * den)
+
+    chi2 = 0.0
+    s2n_num = 0.0
+    s2n_den = 0.0
+    jv = np.empty(6)
+    E, Ny, Nx = images.shape
+    for e in range(E):
+        irr = 0.5 * T * (1.0 - e1) + 0.5 * psf_T[e]
+        irc = 0.5 * T * e2
+        icc = 0.5 * T * (1.0 + e1) + 0.5 * psf_T[e]
+        det = irr * icc - irc * irc
+        if det <= 1.0e-200:
+            return False, 0.0, H, grad, 0.0, 0.0
+        idet = 1.0 / det
+        drr = irr * idet
+        drc = irc * idet
+        dcc = icc * idet
+        anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
+        for r in range(Ny):
+            for c in range(Nx):
+                ie = ierrs[e, r, c]
+                if ie <= 0.0:
+                    continue
+                dv = vs[e, r, c] - cv
+                du = us[e, r, c] - cu
+                q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
+                im = images[e, r, c]
+                if q >= MAX_CHI2:
+                    res = -im * ie
+                    chi2 += res * res
+                    continue
+                phi = anorm * math.exp(-0.5 * q)
+                m = F * phi
+                res = (m - im) * ie
+                chi2 += res * res
+                s2n_num += im * m * ie * ie
+                s2n_den += m * m * ie * ie
+
+                mi = m * ie
+                qv = dcc * dv - drc * du
+                qu = drr * du - drc * dv
+                j_irr = 0.5 * mi * (qv * qv - dcc)
+                j_icc = 0.5 * mi * (qu * qu - drr)
+                j_irc = mi * (qv * qu + drc)
+                j_e1 = 0.5 * T * (j_icc - j_irr)
+                j_e2 = 0.5 * T * j_irc
+                jv[0] = mi * qv
+                jv[1] = mi * qu
+                jv[2] = j_e1 * de1_dg1 + j_e2 * de1_dg2
+                jv[3] = j_e1 * de1_dg2 + j_e2 * de2_dg2
+                jv[4] = (
+                    0.5 * (1.0 - e1) * j_irr + 0.5 * e2 * j_irc
+                    + 0.5 * (1.0 + e1) * j_icc
+                )
+                jv[5] = phi * ie
+                for a in range(6):
+                    grad[a] += jv[a] * res
+                    for b in range(a, 6):
+                        H[a, b] += jv[a] * jv[b]
+    for a in range(6):
+        for b in range(a + 1, 6):
+            H[b, a] = H[a, b]
+    return True, chi2, H, grad, s2n_num, s2n_den
+
+
+@njit(cache=True)
+def _prior_cost(pars, cen_sigma, g_sigma):
+    """-2 ln p of the centroid and GPriorBA shape priors (flat priors add 0)."""
+    gsq = pars[2] * pars[2] + pars[3] * pars[3]
+    return (
+        (pars[0] * pars[0] + pars[1] * pars[1]) / (cen_sigma * cen_sigma)
+        + gsq / (g_sigma * g_sigma) - 4.0 * math.log1p(-gsq)
+    )
+
+
+@njit(cache=True)
+def _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad):
+    """Add the priors to the LM system, as smooth residuals ``s(|g|) g_i``.
+
+    Same cost as ngmix's single residual ``sqrt(-2 ln p)``, without its kink
+    at g = 0, so the iteration is well behaved; the covariance uses ngmix's
+    form (:func:`_prior_normal_ngmix`).
+    """
+    ics2 = 1.0 / (cen_sigma * cen_sigma)
+    H[0, 0] += ics2
+    H[1, 1] += ics2
+    grad[0] += pars[0] * ics2
+    grad[1] += pars[1] * ics2
+    g1 = pars[2]
+    g2 = pars[3]
+    gsq = g1 * g1 + g2 * g2
+    if gsq < 1.0e-6:
+        ratio = 1.0 + gsq * (0.5 + gsq * (1.0 / 3.0 + 0.25 * gsq))
+        dratio = 0.5 + gsq * (2.0 / 3.0 + gsq * 0.75)
+    else:
+        ratio = -math.log1p(-gsq) / gsq
+        dratio = (1.0 / (1.0 - gsq) + math.log1p(-gsq) / gsq) / gsq
+    s = math.sqrt(1.0 / (g_sigma * g_sigma) + 4.0 * ratio)
+    ds = 2.0 * dratio / s
+    r1 = s * g1
+    r2 = s * g2
+    j11 = s + 2.0 * g1 * g1 * ds
+    j12 = 2.0 * g1 * g2 * ds
+    j22 = s + 2.0 * g2 * g2 * ds
+    H[2, 2] += j11 * j11 + j12 * j12
+    H[2, 3] += j11 * j12 + j12 * j22
+    H[3, 2] += j11 * j12 + j12 * j22
+    H[3, 3] += j12 * j12 + j22 * j22
+    grad[2] += j11 * r1 + j12 * r2
+    grad[3] += j12 * r1 + j22 * r2
+
+
+@njit(cache=True)
+def _prior_normal_ngmix(pars, cen_sigma, g_sigma, H):
+    """Add the priors to J^T J as ngmix's LM does.
+
+    ngmix appends one residual ``sqrt(-2 ln p)`` per prior factor: ``|v|/s``,
+    ``|u|/s`` for the centroid and a single ``sqrt(-2 ln p(g))`` for the
+    shape, whose gradient is along ``g`` (rank one). This sets the parameter
+    covariance ngmix reports.
+    """
+    ics2 = 1.0 / (cen_sigma * cen_sigma)
+    H[0, 0] += ics2
+    H[1, 1] += ics2
+    g1 = pars[2]
+    g2 = pars[3]
+    gsq = g1 * g1 + g2 * g2
+    chi2 = gsq / (g_sigma * g_sigma) - 4.0 * math.log1p(-gsq)
+    if chi2 > 0.0:
+        r = math.sqrt(chi2)
+        fac = (1.0 / (g_sigma * g_sigma) + 4.0 / (1.0 - gsq)) / r
+        d1 = fac * g1
+        d2 = fac * g2
+        H[2, 2] += d1 * d1
+        H[2, 3] += d1 * d2
+        H[3, 2] += d1 * d2
+        H[3, 3] += d2 * d2
+
+
+@njit(cache=True)
+def _in_bounds(pars, T_min, T_max, F_min, F_max):
+    gsq = pars[2] * pars[2] + pars[3] * pars[3]
+    return (
+        gsq < 1.0
+        and T_min <= pars[4] <= T_max
+        and F_min <= pars[5] <= F_max
+        and math.isfinite(pars[0]) and math.isfinite(pars[1])
+    )
+
+
+@njit(cache=True)
+def _lm(
+    init, images, ierrs, vs, us, areas, psf_T,
+    cen_sigma, g_sigma, T_min, T_max, F_min, F_max, max_iter, tol,
+):
+    """Levenberg-Marquardt minimisation of chi2 - 2 ln(prior).
+
+    Returns ``(pars, converged, nfev)``.
+    """
+    pars = init.copy()
+    nfev = 1
+    if not _in_bounds(pars, T_min, T_max, F_min, F_max):
+        return pars, False, nfev
+    ok, chi2, H, grad, _, _ = _data_normal(pars, images, ierrs, vs, us, areas, psf_T)
+    if not ok:
+        return pars, False, nfev
+    _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad)
+    cost = chi2 + _prior_cost(pars, cen_sigma, g_sigma)
+    lam = 1.0e-3
+    A = np.empty((6, 6))
+    for _ in range(max_iter):
+        for a in range(6):
+            for b in range(6):
+                A[a, b] = H[a, b]
+            A[a, a] += lam * max(H[a, a], 1.0e-6) + 1.0e-12
+        dp = np.linalg.solve(A, -grad)
+        trial = pars + dp
+        nfev += 1
+        tcost = np.inf
+        if _in_bounds(trial, T_min, T_max, F_min, F_max):
+            tok, tchi2, tH, tgrad, _, _ = _data_normal(
+                trial, images, ierrs, vs, us, areas, psf_T
+            )
+            if tok:
+                tcost = tchi2 + _prior_cost(trial, cen_sigma, g_sigma)
+        if tcost < cost:
+            rel_df = (cost - tcost) / max(cost, 1.0e-300)
+            rel_dx = math.sqrt(np.sum(dp * dp)) / max(
+                math.sqrt(np.sum(pars * pars)), 1.0e-12
+            )
+            pars = trial
+            cost = tcost
+            H = tH
+            grad = tgrad
+            _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad)
+            lam = max(lam * 0.3, 1.0e-10)
+            if rel_df < tol or rel_dx < tol:
+                return pars, True, nfev
+        else:
+            lam *= 5.0
+            if lam > 1.0e9:
+                # No step lowers the cost: at the minimum to machine precision
+                # if the gradient vanishes there, stuck otherwise.
+                gnorm = math.sqrt(np.sum(grad * grad))
+                return pars, gnorm < 1.0e-6 * max(cost, 1.0), nfev
+    return pars, False, nfev
+
+
+def fit_gauss(
+    init, images, weights, vs, us, areas, psf_T, prior, max_iter=MAX_EVAL, tol=1.0e-9,
+):
+    """Fit the ngmix 'gauss' model; return an ngmix-style result dict.
+
+    Parameters
+    ----------
+    init : numpy.ndarray
+        Starting ``[v, u, g1, g2, T, F]``.
+    images, weights, vs, us : numpy.ndarray
+        ``(E, N, N)`` pixel values, inverse variances and sky coordinates
+        [arcsec] of each epoch.
+    areas, psf_T : numpy.ndarray
+        ``(E,)`` pixel area [arcsec^2] and round PSF size T [arcsec^2].
+    prior : ngmix.joint_prior.PriorSimpleSep
+        Centroid, GPriorBA shape, and flat T and flux priors.
+
+    Returns
+    -------
+    dict
+        ``flags`` (ngmix bits; 0 on success) and ``nfev``; on success also
+        ``pars``, ``pars_cov``, ``g``, ``g_cov``, ``g_err``, ``T``,
+        ``T_err``, ``flux``, ``flux_err``, ``s2n``. The covariance is
+        ngmix's: ``inv(J^T J)`` with prior rows, times chi2/dof.
+    """
+    cen_sigma = prior.cen_prior.sigma1
+    g_sigma = prior.g_prior.sigma
+    ierrs = np.sqrt(weights)
+    try:
+        pars, converged, nfev = _lm(
+            np.asarray(init, dtype=np.float64), images, ierrs, vs, us, areas,
+            psf_T, cen_sigma, g_sigma,
+            prior.T_prior.minval, prior.T_prior.maxval,
+            prior.F_priors[0].minval, prior.F_priors[0].maxval,
+            max_iter, tol,
+        )
+    except np.linalg.LinAlgError:
+        return {"flags": ngmix.flags.LM_SINGULAR_MATRIX, "nfev": -1}
+    if not converged:
+        # ngmix's flag for an LM that ran out of iterations (ier = 5).
+        return {"flags": 1, "nfev": nfev}
+
+    ok, chi2, H, _, s2n_num, s2n_den = _data_normal(
+        pars, images, ierrs, vs, us, areas, psf_T
+    )
+    if not ok or not np.isfinite(chi2):
+        return {"flags": ngmix.flags.LM_FUNC_NOTFINITE, "nfev": nfev}
+    _prior_normal_ngmix(pars, cen_sigma, g_sigma, H)
+    dof = int(np.count_nonzero(weights > 0)) - 6
+    if dof <= 0:
+        return {"flags": ngmix.flags.ZERO_DOF, "nfev": nfev}
+    try:
+        cov = np.linalg.inv(H) * (chi2 / dof)
+    except np.linalg.LinAlgError:
+        return {"flags": ngmix.flags.LM_SINGULAR_MATRIX, "nfev": nfev}
+    flags = 0
+    if np.any(np.linalg.eigvalsh(cov) < 0):
+        flags |= ngmix.flags.LM_NEG_COV_EIG
+    if np.any(np.diag(cov) < 0):
+        flags |= ngmix.flags.LM_NEG_COV_DIAG
+    if flags:
+        return {"flags": flags, "nfev": nfev}
+
+    err = np.sqrt(np.diag(cov))
+    return {
+        "flags": 0,
+        "nfev": nfev,
+        "pars": pars,
+        "pars_cov": cov,
+        "g": pars[2:4].copy(),
+        "g_cov": cov[2:4, 2:4].copy(),
+        "g_err": err[2:4].copy(),
+        "T": pars[4],
+        "T_err": err[4],
+        "flux": pars[5],
+        "flux_err": err[5],
+        "s2n": s2n_num / math.sqrt(s2n_den) if s2n_den > 0 else 0.0,
+    }
+
+
+@njit(cache=True)
+def _template_flux(images, weights, vs, us, areas, psf_T):
+    """Least-squares flux of a PSF-shaped template at the origin (the start)."""
+    xc = 0.0
+    m2 = 0.0
+    E, Ny, Nx = images.shape
+    for e in range(E):
+        s2 = max(0.5 * psf_T[e], 1.0e-12)
+        anorm = areas[e] / (2.0 * math.pi * s2)
+        for r in range(Ny):
+            for c in range(Nx):
+                w = weights[e, r, c]
+                if w <= 0.0:
+                    continue
+                q = (vs[e, r, c] ** 2 + us[e, r, c] ** 2) / s2
+                if q >= MAX_CHI2:
+                    continue
+                tpl = anorm * math.exp(-0.5 * q)
+                xc += tpl * images[e, r, c] * w
+                m2 += tpl * tpl * w
+    return xc / m2 if m2 > 0.0 else 0.0
+
+
+def _sky_grid(jacobian, shape):
+    """Sky offsets ``(v, u)`` [arcsec] of every pixel from the Jacobian origin."""
+    row0, col0 = jacobian.get_cen()
+    rows, cols = np.meshgrid(
+        np.arange(shape[0]) - row0, np.arange(shape[1]) - col0, indexing="ij"
+    )
+    v = jacobian.dvdrow * rows + jacobian.dvdcol * cols
+    u = jacobian.dudrow * rows + jacobian.dudcol * cols
+    return v, u
+
+
+def _start(flux, rng=None, cen_sigma=0.0):
+    """Fit start ``[0, 0, 0, 0, 0.25, flux]``, or a randomised restart."""
+    if rng is None:
+        return np.array([0.0, 0.0, 0.0, 0.0, 0.25, flux])
+    return np.array([
+        rng.normal(scale=cen_sigma),
+        rng.normal(scale=cen_sigma),
+        rng.uniform(-0.1, 0.1),
+        rng.uniform(-0.1, 0.1),
+        0.25 * rng.uniform(0.9, 1.1),
+        flux * rng.uniform(0.9, 1.1),
+    ])
+
+
+def fit_psf(psf_obs, prior, rng):
+    """Fit a Gaussian to an (original) PSF observation, as ngmix's PSFRunner.
+
+    Same model and prior as the galaxy fit, no PSF, the PSF stamp's own
+    weight and Jacobian origin, started at T = 0.25 and the stamp's flux.
+    """
+    v, u = _sky_grid(psf_obs.jacobian, psf_obs.image.shape)
+    image = np.asarray(psf_obs.image, dtype=np.float64)[None]
+    weight = np.asarray(psf_obs.weight, dtype=np.float64)[None]
+    args = (
+        image, weight, v[None], u[None],
+        np.array([psf_obs.jacobian.area]), np.zeros(1), prior,
+    )
+    flux = float(image.sum())
+    res = fit_gauss(_start(flux), *args)
+    if res["flags"] != 0:
+        res = fit_gauss(_start(flux, rng, prior.cen_prior.sigma1), *args)
+    return res
+
+
+def metacal_fit(gal_obs_list, prior, rng, metacal_noise):
+    """Metacalibrate and fit one multi-epoch object.
+
+    Parameters
+    ----------
+    gal_obs_list : ngmix.observation.ObsList
+        The module's per-epoch observations, each with ``.psf`` and
+        ``.noise``.
+    prior : ngmix.joint_prior.PriorSimpleSep
+        The object's fit prior.
+    rng : numpy.random.RandomState
+        The object's random state (used only for restarts).
+    metacal_noise : {"fusion", "fusion_full", "fixnoise"}
+        The metacal noise correction.
+
+    Returns
+    -------
+    resdict : dict
+        One ngmix-style result dict per metacal type.
+    reconv_fits, orig_fits : list of (dict, float)
+        Per-epoch ``(PSF result, weight)`` for the reconvolution kernel and
+        for the original PSF, for the module's epoch averaging.
+    """
+    n_epoch = len(gal_obs_list)
+    shape = gal_obs_list[0].image.shape
+    ims = np.empty((5, n_epoch) + shape)
+    wts = np.empty((n_epoch,) + shape)
+    vs = np.empty((n_epoch,) + shape)
+    us = np.empty((n_epoch,) + shape)
+    areas = np.empty(n_epoch)
+    psf_T = np.empty(n_epoch)
+    reconv_fits = []
+    orig_fits = []
+    for e, obs in enumerate(gal_obs_list):
+        jac = obs.jacobian
+        jmat = np.array([[jac.dudcol, jac.dudrow], [jac.dvdcol, jac.dvdrow]])
+        ims[:, e], sigma, nvf = metacal_epoch(
+            np.asarray(obs.image, dtype=np.float64),
+            np.asarray(obs.noise, dtype=np.float64),
+            np.asarray(obs.psf.image, dtype=np.float64),
+            jmat,
+            mode=metacal_noise,
+        )
+        wts[e] = obs.weight / nvf
+        vs[e], us[e] = _sky_grid(jac, shape)
+        areas[e] = jac.area
+        psf_T[e] = 2.0 * sigma * sigma
+        reconv_fits.append((
+            {"flags": 0, "g": np.zeros(2), "g_err": np.zeros(2),
+             "T": psf_T[e], "T_err": 0.0},
+            wts[e].sum(),
+        ))
+        orig_fits.append((fit_psf(obs.psf, prior, rng), obs.weight.sum()))
+
+    data = (wts, vs, us, areas, psf_T, prior)
+    flux0 = _template_flux(ims[0], wts, vs, us, areas, psf_T)
+    resdict = {}
+    for i, mtype in enumerate(METACAL_TYPES):
+        # The sheared types start from the noshear solution, 1% away.
+        start = (
+            resdict["noshear"]["pars"]
+            if i > 0 and resdict["noshear"]["flags"] == 0
+            else _start(flux0)
+        )
+        res = fit_gauss(start, ims[i], *data)
+        for _ in range(NTRY - 1):
+            if res["flags"] == 0:
+                break
+            res = fit_gauss(
+                _start(flux0, rng, prior.cen_prior.sigma1), ims[i], *data
+            )
+        resdict[mtype] = res
+    return resdict, reconv_fits, orig_fits

@@ -265,6 +265,9 @@ def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
                     for unit in keep:
                         # Copy kept datasets through the owning HDF5 file.
                         src.copy(f"{group_path}/{unit}", group, name=unit)
+                    # The file's other top-level groups stay as they are.
+                    for name in set(src) - {group_path.split("/")[0]}:
+                        src.copy(name, f)
             # The kept datasets' types are the reference a read unit must
             # match; with nothing kept, the first unit read is the reference.
             # Conflicts among kept datasets also trigger a full refresh.
