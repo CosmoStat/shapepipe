@@ -9,6 +9,8 @@ name: Docker image — build, test, publish
 #                  registry token)
 #   push (any branch) → build + test + publish, tagged with the branch name
 #                  (e.g. :develop)
+#   push (a v* tag) → build + test + publish, tagged with the tag name
+#                  (e.g. :v2.1.0-edge.1): the image of a catalogue version
 #
 # Publishing on every branch push — not just the integration branches — means
 # any open PR has a pullable image (`apptainer pull …:<branch>`) that can be
@@ -18,6 +20,8 @@ on:
   push:
     branches:
       - '**'
+    tags:
+      - 'v*'
   pull_request:
     branches:
       - develop
