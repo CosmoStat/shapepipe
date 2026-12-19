@@ -37,6 +37,10 @@ class SceneBucket:
         (``-1`` marks inactive padding slots).
     active : numpy.ndarray
         Boolean mask ``nbr >= 0``, shape ``(N, K)``.
+    free : numpy.ndarray
+        Boolean mask of sources whose shape parameters vary during LM
+        (``True`` for every active source, anchored by ``PRIOR_SIG``),
+        shape ``(N, K)``.
     x0, y0 : numpy.ndarray
         Source positions in stamp pixel coordinates, shape ``(N, K)`` float32.
     corner : numpy.ndarray
@@ -53,6 +57,7 @@ class SceneBucket:
     idx: np.ndarray
     nbr: np.ndarray
     active: np.ndarray
+    free: np.ndarray
     x0: np.ndarray
     y0: np.ndarray
     corner: np.ndarray
@@ -91,7 +96,11 @@ def plan_scenes(
     stamp_sizes: np.ndarray,
     targets: np.ndarray | None = None,
     blend_id: np.ndarray | None = None,
+    re_pix: np.ndarray | None = None,
     margin: float = 2.0,
+    bright_mag: float = 19.0,
+    bright_re_min: float = 6.0,
+    bright_margin: float = 20.0,
     kmax: int = K_BUCKETS[-1],
 ) -> list[SceneBucket]:
     """Group targets into ``(S, K)`` buckets without copying tile images.
@@ -99,7 +108,11 @@ def plan_scenes(
     When ``blend_id`` is provided, neighbours inside the stamp that share a
     positive ``BLEND_ID`` with the target are prioritised ahead of non-blended
     neighbours before truncating to ``kmax - 1`` (brightest first within each
-    group).
+    group). Targets within ``48 + bright_margin`` pixels (~12.6 arcsec) of an
+    extended bright galaxy (``rmag < bright_mag`` and
+    ``re_pix > bright_re_min``, such as a cluster BCG, excluding compact
+    stars) are promoted to ``S = 96`` and include that neighbour in the joint
+    fit without FFT wrap-around.
 
     Parameters
     ----------
@@ -114,8 +127,22 @@ def plan_scenes(
     blend_id : numpy.ndarray, optional
         Connected-component blend group IDs from ``det_cat`` (``<= 0`` means
         isolated / unset).
+    re_pix : numpy.ndarray, optional
+        Half-light radii in pixels (e.g. ``FLUX_RADIUS``) used to separate
+        extended bright galaxies from compact stars when applying
+        ``bright_margin``.
     margin : float, optional
         Extra search margin outside ``S / 2`` in pixels, default ``2.0``.
+    bright_mag : float, optional
+        Magnitude threshold for extended bright neighbours (e.g. BCGs) that
+        receive an extended search buffer, default ``19.0``.
+    bright_re_min : float, optional
+        Minimum ``re_pix`` in pixels for a source to qualify as an extended
+        bright galaxy (excludes point-like stars), default ``6.0``.
+    bright_margin : float, optional
+        Extra margin outside ``S / 2`` in pixels for bright extended
+        neighbours (default ``20.0``, staying inside the non-wrapping FFT
+        guard). Set ``<= margin`` to disable bright-neighbour promotion.
     kmax : int, optional
         Maximum sources per scene including target, default ``16``.
 
@@ -128,7 +155,7 @@ def plan_scenes(
     x_arr = np.asarray(x, dtype=np.float64)
     y_arr = np.asarray(y, dtype=np.float64)
     rm_arr = np.asarray(rmag, dtype=np.float64)
-    s_arr = np.asarray(stamp_sizes, dtype=np.int32)
+    s_arr = np.asarray(stamp_sizes, dtype=np.int32).copy()
     bid_arr = (
         None if blend_id is None else np.asarray(blend_id, dtype=np.int64)
     )
@@ -140,23 +167,67 @@ def plan_scenes(
     if len(tgt) == 0:
         return []
 
+    is_bright = np.isfinite(rm_arr) & (rm_arr < bright_mag)
+    if re_pix is not None:
+        re_arr = np.asarray(re_pix, dtype=np.float64)
+        is_bright &= np.isfinite(re_arr) & (re_arr >= bright_re_min)
+    else:
+        is_bright &= s_arr >= 64
+    bright_idx = np.flatnonzero(is_bright)
+    use_bright = (bright_margin > margin) and (len(bright_idx) > 0)
+    bright_tree = (
+        cKDTree(np.c_[x_arr[bright_idx], y_arr[bright_idx]])
+        if use_bright
+        else None
+    )
+    if use_bright and bright_tree is not None:
+        # Promote targets near a bright extended galaxy to S = 96 so the outer
+        # buffer stays within the non-wrapping FFT guard (fft_n - S = 48 px).
+        prom_r = 48.0 + bright_margin
+        near_b = bright_tree.query_ball_point(
+            np.c_[x_arr[tgt], y_arr[tgt]],
+            r=prom_r,
+            p=np.inf,
+        )
+        for t_idx, hits in zip(tgt, near_b):
+            if any(bright_idx[h] != t_idx for h in hits):
+                if s_arr[t_idx] < 96:
+                    s_arr[t_idx] = 96
+
     tree = cKDTree(np.c_[x_arr, y_arr])
     buckets: list[SceneBucket] = []
 
     for s_val in np.unique(s_arr[tgt]):
         s_int = int(s_val)
         tt = tgt[s_arr[tgt] == s_int]
+        pts_tt = np.c_[x_arr[tt], y_arr[tt]]
         near = tree.query_ball_point(
-            np.c_[x_arr[tt], y_arr[tt]],
+            pts_tt,
             r=s_int / 2.0 + margin,
             p=np.inf,
         )
+        if use_bright and bright_tree is not None:
+            near_bright = bright_tree.query_ball_point(
+                pts_tt,
+                r=s_int / 2.0 + bright_margin,
+                p=np.inf,
+            )
+        else:
+            near_bright = [() for _ in range(len(tt))]
+
         nbr = np.full((len(tt), kmax), -1, dtype=np.int64)
         dropped = np.zeros(len(tt), dtype=bool)
         max_nb = kmax - 1
 
-        for row_i, (t_idx, cand) in enumerate(zip(tt, near)):
-            nb = np.array([j for j in cand if j != t_idx], dtype=np.int64)
+        for row_i, (t_idx, cand, b_hits) in enumerate(
+            zip(tt, near, near_bright)
+        ):
+            cand_set = {j for j in cand if j != t_idx}
+            for h in b_hits:
+                bj = int(bright_idx[h])
+                if bj != t_idx:
+                    cand_set.add(bj)
+            nb = np.array(sorted(cand_set), dtype=np.int64)
             if len(nb) > 0:
                 if bid_arr is not None and bid_arr[t_idx] > 0:
                     same_blend = bid_arr[nb] == bid_arr[t_idx]
@@ -192,6 +263,7 @@ def plan_scenes(
             y0 = np.where(ok, y_arr[safe_nb] - yl[:, None], 0.0).astype(
                 np.float32
             )
+            free = ok.copy()
             buckets.append(
                 SceneBucket(
                     S=s_int,
@@ -199,6 +271,7 @@ def plan_scenes(
                     idx=tt[sel],
                     nbr=nb,
                     active=ok,
+                    free=free,
                     x0=x0,
                     y0=y0,
                     corner=np.c_[xl, yl],

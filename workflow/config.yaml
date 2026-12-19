@@ -445,3 +445,18 @@ single_epoch: true
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
+
+# Multi-band GPU/CPU JAX Tractor forced photometry (tractor_runner,
+# config_tile_Tr.ini). Off by default; set true with tractor.band_dirs to emit
+# tractor_phot-<tile_dash>.parquet per tile after tile_detect.
+tractor_photometry: false
+# tractor:
+#   band_dirs: [/path/to/multiband_tiles, /path/to/r_tiles]
+#   bands: u,g,r,i,z,z2
+#   dust_map: /path/to/sfd_ebv.fits
+#   dust_scale: 1.0
+#   backend: auto
+#   n_iter: 12
+#   sky: false
+#   sky_refit_sigma: ""
+#   n_workers: 1

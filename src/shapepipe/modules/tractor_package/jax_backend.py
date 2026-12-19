@@ -843,10 +843,9 @@ def gaap_photometry(
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
     fft_n = fft_size(stamp_s)
-    eff_chunk = min(chunk, max(n_scenes, 8))
-    # Snap eff_chunk to a power of two so XLA compiles once per stamp size.
-    eff_chunk = int(2 ** np.ceil(np.log2(max(eff_chunk, 8))))
-    eff_chunk = min(eff_chunk, chunk)
+    eff_chunk = chunk
+    if n_scenes <= max(chunk // 8, 8):
+        eff_chunk = max(chunk // 8, 8)
 
     key = (stamp_s, n_bands, eff_chunk)
     if key not in _COMPILED_GAAP:

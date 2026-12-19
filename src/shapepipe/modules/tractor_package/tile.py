@@ -570,14 +570,17 @@ def build_empirical_psf(
     min_stars: int = 12,
     psf_size: int = NPSF,
     r_norm: float = 12.0,
+    r_sky: tuple[float, float] = (32.0, 40.0),
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Stack an empirical pixel PSF per tile cell at r-band star positions.
 
     Stars are shifted so their r-band catalogue coordinates land on the stamp
-    centre ``(psf_size - 1) / 2`` and normalized in a 12-pixel aperture.
-    Using this identical estimator in all six bands (r included) absorbs any
-    band-to-band astrometric offset into the PSF and cancels aperture wing
-    losses in colours.
+    centre ``(psf_size - 1) / 2``. Each star's local sky pedestal is estimated
+    in an outer annulus ``r_sky`` (default ``32-40 px``, 5.9-7.4 arcsec,
+    outside broad Moffat PSF wings) when the image is large enough, falling
+    back to the stamp perimeter on small cutouts. Using this identical
+    estimator in all six bands (r included) absorbs any band-to-band
+    astrometric offset into the PSF.
 
     Parameters
     ----------
@@ -592,7 +595,10 @@ def build_empirical_psf(
     psf_size : int, optional
         Odd PSF stamp side in pixels, default ``41``.
     r_norm : float, optional
-        Normalization aperture radius in pixels, default ``12.0``.
+        Per-star relative normalization radius in pixels, default ``12.0``.
+    r_sky : tuple of (float, float), optional
+        Inner and outer radii in pixels for per-star sky subtraction,
+        default ``(32.0, 40.0)``.
 
     Returns
     -------
@@ -603,23 +609,30 @@ def build_empirical_psf(
     """
     height, width = img.shape
     half = psf_size // 2 + 2
+    outer_half = int(np.ceil(r_sky[1]))
+    use_outer = (
+        outer_half > half
+        and min(height, width) >= 2 * (outer_half + 4) + 1
+    )
+    cut_half = outer_half if use_outer else half
+
     ix = np.round(x_star).astype(int)
     iy = np.round(y_star).astype(int)
     ok = (
-        (ix > half)
-        & (ix < width - half - 1)
-        & (iy > half)
-        & (iy < height - half - 1)
+        (ix > cut_half)
+        & (ix < width - cut_half - 1)
+        & (iy > cut_half)
+        & (iy < height - cut_half - 1)
     )
     ix, iy = ix[ok], iy[ok]
     xs, ys = np.asarray(x_star)[ok], np.asarray(y_star)[ok]
 
-    offsets = np.arange(-half, half + 1)
-    stamps = img[
+    offsets = np.arange(-cut_half, cut_half + 1)
+    big_stamps = img[
         iy[:, None, None] + offsets[None, :, None],
         ix[:, None, None] + offsets[None, None, :],
     ].astype(np.float64)
-    good_v = (
+    big_good = (
         ivar[
             iy[:, None, None] + offsets[None, :, None],
             ix[:, None, None] + offsets[None, None, :],
@@ -627,13 +640,28 @@ def build_empirical_psf(
         > 0.0
     )
 
-    yy, xx = np.mgrid[-half : half + 1, -half : half + 1]
-    rr = np.hypot(xx, yy)
-    ring = rr > half - 2
+    yy_b, xx_b = np.mgrid[-cut_half : cut_half + 1, -cut_half : cut_half + 1]
+    rr_b = np.hypot(xx_b, yy_b)
+    if use_outer:
+        ring = (rr_b > r_sky[0]) & (rr_b <= r_sky[1])
+    else:
+        ring = rr_b > half - 2
     bkg = np.nanmedian(
-        np.where(ring[None] & good_v, stamps, np.nan).reshape(len(stamps), -1),
+        np.where(ring[None] & big_good, big_stamps, np.nan).reshape(
+            len(big_stamps), -1
+        ),
         axis=1,
     )
+    pad = cut_half - half
+    if pad > 0:
+        stamps = big_stamps[:, pad:-pad, pad:-pad]
+        good_v = big_good[:, pad:-pad, pad:-pad]
+        rr = rr_b[pad:-pad, pad:-pad]
+    else:
+        stamps = big_stamps
+        good_v = big_good
+        rr = rr_b
+
     stamps = stamps - np.nan_to_num(bkg)[:, None, None]
     stamps = _fourier_shift_stamps(
         np.nan_to_num(stamps),
@@ -685,6 +713,94 @@ def build_empirical_psf(
         dtype=np.float64,
     )
     return psf, n_per_cell, fwhm_arcsec
+
+
+def psf_wing_correction(
+    img: np.ndarray,
+    ivar: np.ndarray,
+    x_star: np.ndarray,
+    y_star: np.ndarray,
+    psf_size: int = NPSF,
+    r_wing: float = 35.0,
+    r_sky: tuple[float, float] = (36.0, 43.0),
+) -> float:
+    """Measure self-contained PSF wing factor outside the truncated PSF stamp.
+
+    Median-stacks clean tile stars in ``(2*half + 1)^2`` cutouts to measure
+    the flux fraction lying between ``r = psf_size // 2 + 0.5`` (20.5 px) and
+    ``r_wing`` (35 px = 6.5 arcsec) relative to outer sky ``r_sky``. Restores
+    seeing-independent total AB fluxes across heterogeneous UNIONS cameras
+    without external photometric catalogues.
+
+    Parameters
+    ----------
+    img, ivar : numpy.ndarray
+        Calibrated 2D image and inverse-variance map.
+    x_star, y_star : numpy.ndarray
+        0-indexed pixel positions of selected PSF stars.
+    psf_size : int, optional
+        Odd PSF stamp side in pixels, default ``41``.
+    r_wing : float, optional
+        Outer total-flux integration radius in pixels, default ``35.0``.
+    r_sky : tuple of (float, float), optional
+        Outer sky annulus in pixels, default ``(36.0, 43.0)``.
+
+    Returns
+    -------
+    float
+        Multiplicative aperture correction clamped to ``[1.0, 1.15]``.
+
+    """
+    height, width = img.shape
+    half = int(np.ceil(r_sky[1]))
+    if min(height, width) < 2 * (half + 4) + 1:
+        return 1.0
+
+    yy, xx = np.mgrid[-half : half + 1, -half : half + 1]
+    rr = np.hypot(xx, yy)
+    ann = (rr > r_sky[0]) & (rr <= r_sky[1])
+    ap_core = rr < (psf_size // 2 + 0.5)
+    ap_wing = rr <= r_wing
+    ap_norm = rr <= 12.0
+
+    ix = np.round(x_star).astype(int)
+    iy = np.round(y_star).astype(int)
+    ok = (
+        (ix > half + 1)
+        & (ix < width - half - 2)
+        & (iy > half + 1)
+        & (iy < height - half - 2)
+    )
+    stamps = []
+    for x0, y0 in zip(ix[ok], iy[ok]):
+        sub = img[
+            y0 - half : y0 + half + 1, x0 - half : x0 + half + 1
+        ].astype(np.float64)
+        w = ivar[y0 - half : y0 + half + 1, x0 - half : x0 + half + 1]
+        if (w <= 0.0).mean() > 0.05:
+            continue
+        sky = float(np.median(sub[ann]))
+        if not np.isfinite(sky):
+            continue
+        sub = sub - sky
+        fnorm = float(sub[ap_norm].sum())
+        peak = float(sub[half, half])
+        if not np.isfinite(fnorm) or fnorm <= 0.0 or peak <= 0.0:
+            continue
+        if np.percentile(sub[rr > 12.0], 98) > 0.15 * peak:
+            continue
+        stamps.append(sub / fnorm)
+
+    if len(stamps) < 10:
+        return 1.0
+
+    stack = np.median(np.asarray(stamps, dtype=np.float32), axis=0)
+    stack = stack - float(np.median(stack[ann]))
+    f_core = float(stack[ap_core].sum())
+    f_wing = float(stack[ap_wing].sum())
+    if not np.isfinite(f_core) or f_core <= 0.0 or not np.isfinite(f_wing):
+        return 1.0
+    return float(np.clip(f_wing / f_core, 1.0, 1.15))
 
 
 def cell_index(

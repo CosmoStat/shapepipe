@@ -434,6 +434,54 @@ rule tile_detect:
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini")
 
+
+if TRACTOR_PHOTOMETRY:
+
+    def tractor_env():
+        """Environment exports for config_tile_Tr.ini."""
+        bdirs = TRACTOR_CFG.get("band_dirs") or []
+        if isinstance(bdirs, (list, tuple)):
+            bdirs = ",".join(str(d) for d in bdirs)
+        env = {
+            "SP_TRACTOR_BAND_DIRS": str(bdirs),
+            "SP_TRACTOR_BANDS": str(TRACTOR_CFG.get("bands", "u,g,r,i,z,z2")),
+            "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map", "")),
+            "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
+            "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
+            "SP_TRACTOR_N_ITER": str(TRACTOR_CFG.get("n_iter", "12")),
+            "SP_TRACTOR_SKY": (
+                "True" if flag(TRACTOR_CFG.get("sky", False)) else "False"
+            ),
+            "SP_TRACTOR_SKY_REFIT_SIGMA": str(
+                TRACTOR_CFG.get("sky_refit_sigma", "")
+            ),
+            "SP_TRACTOR_N_WORKERS": str(TRACTOR_CFG.get("n_workers", "1")),
+        }
+        return env
+
+    rule tile_tractor:
+        input:
+            det = rules.tile_detect.output.manifest,
+        output:
+            manifest = f"{TILE_DIR}/manifests/tile_tractor.json",
+        params:
+            pre = lambda wc: unit_pre(
+                "tile_tractor", wc.tile, env=tractor_env()
+            ),
+            parquet = lambda wc: tractor_phot(wc.tile),
+        threads: int(TRACTOR_CFG.get("n_workers", 1))
+        resources:
+            mem_mb = lambda wc, attempt: 32000 * attempt,
+            runtime = lambda wc, attempt: 30 * attempt,
+        shell:
+            "{params.pre}\n"
+            "set -euo pipefail\n"
+            'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
+            'test -s "{params.parquet}"\n'
+            'mkdir -p "$(dirname "{output.manifest}")"\n'
+            'printf \'{{"stage":"tile_tractor","status":"ok","parquet":"%s"}}\\n\' '
+            '"{params.parquet}" > "{output.manifest}"\n'
+
 def _tile_vignets_env():
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:

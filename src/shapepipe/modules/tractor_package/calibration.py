@@ -320,6 +320,7 @@ def write_tractor_parquet(
     os.close(fd)
     try:
         pq.write_table(table, tmp_name, compression="zstd")
+        os.chmod(tmp_name, 0o644)
         os.replace(tmp_name, out_path)
     finally:
         if os.path.exists(tmp_name):

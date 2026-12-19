@@ -692,7 +692,10 @@ def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
         assert not tbl[f"OK_{missing_b}"].any()
         assert np.isnan(tbl[f"FLUX_{missing_b}"]).all()
     assert meta["bands_present"] == ["r", "i"]
-    assert meta["ZPCORR_r"] == 1.0
+    assert 1.0 <= meta["ZPCORR_r"] <= 1.15
+    assert meta["ZPCORR_r"] == pytest.approx(
+        meta["band_info"]["r"]["psf_wing_corr"]
+    )
 
 
 def test_negative_failure_injections(tmp_path: Path):
@@ -813,3 +816,126 @@ def test_hypothesis_streaming_stamps_and_counts_scaling():
         )
 
     _prop()
+
+
+def test_bright_bcg_buffer_recovers_faint_cluster_member():
+    """Bright BCG 56 px away promotes stamp to S=96 and fixes wing bias."""
+    n_bands = 2
+    size = 240
+    psfs = np.stack(
+        [_gaussian_psf(sigma=1.8), _gaussian_psf(sigma=2.2)], axis=0
+    )
+
+    # Target at (100, 120) (faint blue) and bright red BCG at (156, 120),
+    # 56 px (~10.4") away: well outside a default 32 px stamp.
+    x = np.array([100.0, 156.0], dtype=np.float64)
+    y = np.array([120.0, 120.0], dtype=np.float64)
+    rmag = np.array([23.2, 17.5], dtype=np.float64)
+    fr = np.array([2.5, 16.0], dtype=np.float64)
+
+    bks = scenes.plan_scenes(
+        x,
+        y,
+        rmag,
+        scenes.stamp_size(rmag, fr),
+        targets=np.array([0]),
+        re_pix=fr,
+    )
+    assert len(bks) == 1
+    bk = bks[0]
+    assert bk.S == 96
+    assert bk.K == 2
+    assert 1 in bk.nbr[0]
+    assert bk.free[0, 0]
+    assert bk.free[0, 1]
+
+    # Compact bright star (re=2 px) does NOT trigger S=96 promotion.
+    bks_star = scenes.plan_scenes(
+        x,
+        y,
+        rmag,
+        scenes.stamp_size(rmag, np.array([2.5, 2.0])),
+        targets=np.array([0]),
+        re_pix=np.array([2.5, 2.0]),
+    )
+    assert bks_star[0].S == 32
+
+    # Render target + extended n=4 BCG onto tile and recover target colour.
+    s_full = 96
+    fft_n = cpu_backend.fft_size(s_full)
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    th_t = np.array([0.0, 0.0, np.log(2.5), 1.0, 0.0, 0.0], dtype=np.float32)
+    th_b = np.array([0.0, 0.0, np.log(16.0), 4.0, 0.0, 0.0], dtype=np.float32)
+    f_tgt = np.array([80.0, 80.0], dtype=np.float32)
+    f_bcg = np.array([8000.0, 24000.0], dtype=np.float32)
+
+    img = np.zeros((n_bands, size, size), dtype=np.float32)
+    x_lo, y_lo = int(bk.corner[0, 0]), int(bk.corner[0, 1])
+    img[:, y_lo : y_lo + s_full, x_lo : x_lo + s_full] = _render_scene(
+        [th_t, th_b],
+        [f_tgt, f_bcg],
+        [48.0, 104.0],
+        [48.0, 48.0],
+        psf_k[0],
+        s_full,
+    )
+    ivar = np.full_like(img, 100.0)
+    cells = np.zeros(2, dtype=np.int32)
+
+    raw, _, _ = fit_tile_arrays(
+        img,
+        ivar,
+        psfs[None],
+        cells,
+        x,
+        y,
+        rmag,
+        fr,
+        fr_star=1.8,
+        noise_corr=np.ones(n_bands, dtype=np.float32),
+        targets=np.array([0]),
+        backend="numpy",
+    )
+    col_err = abs(
+        -2.5 * np.log10(raw["flux"][0, 0] / raw["flux"][0, 1])
+        - (-2.5 * np.log10(f_tgt[0] / f_tgt[1]))
+    )
+    assert col_err < 0.03
+
+
+def test_psf_wing_correction_recovers_moffat_wings():
+    """Outer sky ring + wing correction restores Moffat total star flux."""
+    size = 480
+    img = np.zeros((size, size), dtype=np.float32)
+    ivar = np.ones((size, size), dtype=np.float32)
+
+    # Broad Moffat (beta=2.5, FWHM~6.2 px = 1.15") matching Pan-STARRS i.
+    beta = 2.5
+    fwhm = 6.2
+    alpha = fwhm / (2.0 * np.sqrt(2.0 ** (1.0 / beta) - 1.0))
+    yy, xx = np.mgrid[0:size, 0:size]
+    xs, ys = [], []
+    for sx in (90.0, 190.0, 290.0, 390.0):
+        for sy in (90.0, 240.0, 390.0):
+            r2 = (xx - sx) ** 2 + (yy - sy) ** 2
+            prof = (1.0 + r2 / (alpha * alpha)) ** (-beta)
+            norm = np.pi * alpha * alpha / (beta - 1.0)
+            img += (1000.0 * prof / norm).astype(np.float32)
+            xs.append(sx)
+            ys.append(sy)
+
+    xs_a = np.array(xs, dtype=np.float64)
+    ys_a = np.array(ys, dtype=np.float64)
+    psf, _, _ = tile.build_empirical_psf(
+        img, ivar, xs_a, ys_a, ncell=1, min_stars=5
+    )
+    wing = tile.psf_wing_correction(img, ivar, xs_a, ys_a)
+    assert 1.01 < wing < 1.10
+    # Fitted star flux * wing_corr matches analytic infinite-aperture flux.
+    sub = img[
+        int(ys_a[0]) - 20 : int(ys_a[0]) + 21,
+        int(xs_a[0]) - 20 : int(xs_a[0]) + 21,
+    ]
+    f_fit = float(np.sum(sub * psf[0]) / np.sum(psf[0] ** 2))
+    assert abs((f_fit * wing) / 1000.0 - 1.0) < 0.02

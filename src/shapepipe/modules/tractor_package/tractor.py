@@ -171,6 +171,7 @@ def _fit_bucket_chunk_worker(args):
         y0,
         theta0,
         active,
+        free,
         sig_w,
         n_iter,
         sky,
@@ -189,6 +190,7 @@ def _fit_bucket_chunk_worker(args):
         theta0,
         np.zeros_like(active),
         active,
+        free=free,
         n_iter=n_iter,
         chunk=chunk,
         sky=sky,
@@ -323,7 +325,13 @@ def fit_tile_arrays(
     }
 
     buckets = scenes.plan_scenes(
-        x, y, rm_clean, s_sizes, targets=tgt, blend_id=blend_id
+        x,
+        y,
+        rm_clean,
+        s_sizes,
+        targets=tgt,
+        blend_id=blend_id,
+        re_pix=fr_clean,
     )
     eng, eng_name = _select_backend(backend)
     use_mp = (
@@ -429,6 +437,7 @@ def fit_tile_arrays(
                             bucket.y0[sp],
                             th0_sub,
                             bucket.active[sp],
+                            bucket.free[sp],
                             sig_w_all[sp],
                             n_iter,
                             sky,
@@ -495,6 +504,7 @@ def fit_tile_arrays(
                     th0_sub,
                     np.zeros_like(bucket.active[sl]),
                     bucket.active[sl],
+                    free=bucket.free[sl],
                     n_iter=n_iter,
                     chunk=chunk_sz,
                     sky=sky,
@@ -530,15 +540,61 @@ def fit_tile_arrays(
                 )
                 if len(flagged_local) > 0:
                     refit_records.append((bucket, flagged_local))
-    finally:
-        if pool is not None:
-            pool.shutdown(wait=True)
 
-    # Optional second pass with sky=True only for targets flagged by SKYSIG.
-    if refit_records:
+        # Optional second pass with sky=True only for SKYSIG-flagged targets.
         for bucket, loc in refit_records:
-            psf_k = _get_psfk(bucket.S)
             idx_sub = bucket.idx[loc]
+            if pool is not None and len(loc) >= n_workers * 8:
+                chunk_mp = eng.chunk_for(
+                    bucket.S, bucket.K, n_bands, budget=budget or 4.0e8
+                )
+                splits = np.array_split(loc, n_workers)
+                tasks = []
+                for sp in splits:
+                    d_sub, v_sub = scenes.extract_chunk_stamps(
+                        img, ivar, bucket.corner[sp], bucket.S
+                    )
+                    th0_sub = scenes.start_params(bucket.nbr[sp], re0)
+                    sig_w_sp = np.minimum(
+                        np.sqrt(
+                            (fr_clean[bucket.idx[sp]] / 1.1774) ** 2
+                            + (0.7 / PIX_SCALE) ** 2
+                        ),
+                        bucket.S / 6.0,
+                    ).astype(np.float32)
+                    tasks.append(
+                        (
+                            d_sub,
+                            v_sub,
+                            psf,
+                            cells[bucket.idx[sp]],
+                            bucket.x0[sp],
+                            bucket.y0[sp],
+                            th0_sub,
+                            bucket.active[sp],
+                            bucket.free[sp],
+                            sig_w_sp,
+                            n_iter,
+                            True,
+                            chunk_mp,
+                        )
+                    )
+                parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
+                for sp, part in zip(splits, parts):
+                    part.pop("gaap", None)
+                    part.pop("gaap_err", None)
+                    sp_idx = bucket.idx[sp]
+                    _store(
+                        sp_idx,
+                        part,
+                        out["gaap"][sp_idx],
+                        out["gaap_err"][sp_idx],
+                        bucket,
+                        bucket.dropped[sp],
+                    )
+                continue
+
+            psf_k = _get_psfk(bucket.S)
             d_sub, v_sub = scenes.extract_chunk_stamps(
                 img, ivar, bucket.corner[loc], bucket.S
             )
@@ -558,11 +614,11 @@ def fit_tile_arrays(
                 th0_sub,
                 np.zeros_like(bucket.active[loc]),
                 bucket.active[loc],
+                free=bucket.free[loc],
                 n_iter=n_iter,
                 chunk=chunk_sz,
                 sky=True,
             )
-            # Keep GAaP unchanged; update Tractor fluxes/diagnostics/shapes.
             _store(
                 idx_sub,
                 res,
@@ -571,6 +627,9 @@ def fit_tile_arrays(
                 bucket,
                 bucket.dropped[loc],
             )
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True)
 
     corr2 = np.asarray(noise_corr, dtype=np.float32) ** 2
     out["rchisq"] *= corr2[None, :]
@@ -752,6 +811,7 @@ class TractorPhotometry:
                     [tile.psf_fwhm_pix(p) * PIX_SCALE for p in psf_b]
                 )
                 inf["psf_source"] = "override"
+                inf["psf_wing_corr"] = 1.0
             else:
                 psf_b, nst, fw = tile.build_empirical_psf(
                     img_c,
@@ -764,6 +824,9 @@ class TractorPhotometry:
                 inf["psf_source"] = "empirical_stack"
                 inf["psf_stars"] = int(nst.sum())
                 inf["psf_cells_own"] = int((nst >= self.min_psf_stars).sum())
+                inf["psf_wing_corr"] = tile.psf_wing_correction(
+                    img_c, iv_c, x_pix[stars], y_pix[stars]
+                )
             inf["psf_fwhm_med"] = float(np.median(fw))
             inf["coverage"] = float((iv_c > 0.0).mean())
             return b, img_c, iv_c, psf_b, inf
@@ -852,7 +915,12 @@ class TractorPhotometry:
         )
         fit_sec = time.perf_counter() - t_fit
 
-        zpcorr = {b: 1.0 for b in BANDS}
+        zpcorr = {
+            b: float(band_info[b].get("psf_wing_corr", 1.0))
+            if b in band_info
+            else 1.0
+            for b in BANDS
+        }
         if zpcorr_override:
             zpcorr.update({k: float(v) for k, v in zpcorr_override.items()})
 
