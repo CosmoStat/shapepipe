@@ -300,6 +300,16 @@ if PSF_STAR_SPLIT not in ("", "A", "B"):
         f"Invalid psf_star_split={PSF_STAR_SPLIT!r}; expected '', 'full', 'A', or 'B'.")
 PSF_STAR_THRESH = str(config.get("psf_star_thresh") or "")
 PSFEX_REG_STAR_THRESH = str(config.get("psfex_reg_star_thresh") or "")
+PSF_BACKEND = str(config.get("psf_backend") or "").strip().lower()
+if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):
+    raise WorkflowError(
+        f"Invalid psf_backend={PSF_BACKEND!r}; expected auto, gpu, or cpu."
+    )
+DETECT_BACKEND = str(config.get("detect_backend") or "").strip().lower()
+if DETECT_BACKEND and DETECT_BACKEND not in ("auto", "gpu", "cpu"):
+    raise WorkflowError(
+        f"Invalid detect_backend={DETECT_BACKEND!r}; expected auto, gpu, or cpu."
+    )
 PSF_REUSE_PREP = bool(config.get("psf_reuse_prep", False))
 KEEP_TILE_LOCAL = bool(config.get("keep_tile_local", False))
 
@@ -869,6 +879,13 @@ WEIGHTMASK_PRESERVE_SURVEY = flag(
 )
 TRACTOR_PHOTOMETRY = flag(config.get("tractor_photometry", False))
 TRACTOR_CFG = config.get("tractor") or {}
+FROSTZ_PHOTOZ = flag(config.get("frostz_photoz", False))
+FROSTZ_CFG = config.get("frostz") or {}
+FROSTZ_FUSED = (
+    TRACTOR_PHOTOMETRY
+    and FROSTZ_PHOTOZ
+    and flag(FROSTZ_CFG.get("fused_with_tractor", True), default=True)
+)
 
 
 def tractor_phot(tile):
@@ -879,12 +896,31 @@ def tractor_phot(tile):
     )
 
 
+def frostz_sed(tile):
+    """Per-tile Stage 4 frostz photo-z + chromatic SED Parquet under scratch."""
+    if FROSTZ_FUSED:
+        return (
+            f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+            f"frostz_sed-{tile.replace('.', '-')}.parquet"
+        )
+    return (
+        f"{tile_dir(tile)}/output/run_sp_tile_Frostz/frostz_runner/output/"
+        f"frostz_sed-{tile.replace('.', '-')}.parquet"
+    )
+
+
 def tractor_targets():
     return (
         [tile_manifest(t, "tile_tractor") for t in TILES_READY]
         if TRACTOR_PHOTOMETRY
         else []
     )
+
+
+def frostz_targets():
+    if not FROSTZ_PHOTOZ or FROSTZ_FUSED:
+        return []
+    return [tile_manifest(t, "tile_frostz") for t in TILES_READY]
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not
@@ -1536,6 +1572,7 @@ rule all:
     input:
         [final_cat(t) for t in TILES_READY],
         tractor_targets(),
+        frostz_targets(),
         persist_targets(),
         star_cat_targets(),
         exposure_maps_targets(),

@@ -372,11 +372,15 @@ def main():
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
-    # `ngmix_backend: auto` takes the engine this allocation can run: JAX on
-    # its GPUs, numba on its CPUs otherwise. The two compute the same numbers.
-    if cfg.get("ngmix_backend") == "auto":
+    # `ngmix_backend: auto|gpu|cpu` maps onto `jax` (GPU) or `numba` (CPU).
+    _nb = str(cfg.get("ngmix_backend") or "").strip().lower()
+    if _nb == "auto":
         cfg["ngmix_backend"] = raw["ngmix_backend"] = (
             "jax" if gpu_servers.gpus() else "numba")
+    elif _nb == "gpu":
+        cfg["ngmix_backend"] = raw["ngmix_backend"] = "jax"
+    elif _nb == "cpu":
+        cfg["ngmix_backend"] = raw["ngmix_backend"] = "numba"
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     entry = cfg.get("machines", {}).get(machine) or {}
     # Shaped as `sp submit` shaped the job (shards.Campaign): a GPU job takes the
@@ -454,10 +458,8 @@ def main():
 
     passes = raw.pop("star_split_passes", None)
     _standalone_modes = ("rung2_nonaffine", "stack5", "jax_nonaffine", "jax_nonaffine_chromatic")
-    needs_psf_gpu = (
-        split != "finish"
-        and not os.environ.get("SP_JAX_PSF_SERVER")
-        and gpu_servers.gpus()
+    _psf_wants_gpu = (
+        str(cfg.get("psf_backend") or "auto").strip().lower() != "cpu"
         and (
             cfg.get("psfex_reg_prior") in _standalone_modes
             or (
@@ -470,10 +472,35 @@ def main():
             )
         )
     )
+    _det_wants_gpu = (
+        cfg.get("detect_kernel") == "coadd_psf_map"
+        and str(cfg.get("detect_backend") or "auto").strip().lower() != "cpu"
+    )
+    _tr_cfg = cfg.get("tractor") or {}
+    _tr_wants_gpu = (
+        bool(cfg.get("tractor_photometry", False))
+        and str(_tr_cfg.get("backend") or "auto").strip().lower() not in ("cpu", "numpy")
+    )
+    _fz_cfg = cfg.get("frostz") or {}
+    _fz_wants_gpu = (
+        bool(cfg.get("frostz_photoz", False))
+        and str(_fz_cfg.get("backend") or "auto").strip().lower() not in ("cpu", "numba", "numpy")
+    )
+    needs_jax_gpu = (
+        split != "finish"
+        and not (os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER"))
+        and gpu_servers.gpus()
+        and (_psf_wants_gpu or _det_wants_gpu or _tr_wants_gpu or _fz_wants_gpu)
+    )
     psf_servers = []
-    if needs_psf_gpu:
+    if needs_jax_gpu:
         psf_servers, psf_socks = gpu_servers.start_psf(cfg, dest / "logs")
-        env.update(SP_JAX_PSF_SERVER=psf_socks, APPTAINERENV_SP_JAX_PSF_SERVER=psf_socks)
+        env.update(
+            SP_JAX_SERVER=psf_socks,
+            APPTAINERENV_SP_JAX_SERVER=psf_socks,
+            SP_JAX_PSF_SERVER=psf_socks,
+            APPTAINERENV_SP_JAX_PSF_SERVER=psf_socks,
+        )
 
     if passes:
         servers = []

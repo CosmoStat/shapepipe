@@ -441,13 +441,26 @@ def detect_kernel_pre(tile):
     out = "$SP_RUN/output"
     pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
            if STAR_TEST_RATIO != 20 else "")
-    common = f"""_kd="$SP_RUN/detect_kernel"
+    b_arg = f" --backend {DETECT_BACKEND}" if DETECT_BACKEND else ""
+    cf_args = (
+        f' --counter-conv "$SP_RUN/counter_psf_filter/counter.conv"'
+        f' --counter-summary "$SP_RUN/logs/counter_psf_filter.json"'
+        f' --counter-strength {COUNTER_PSF_STRENGTH}'
+        if COUNTER_PSF_FILTER
+        else ""
+    )
+    cf_mkdir = (
+        'rm -rf "$SP_RUN/counter_psf_filter"; mkdir -p "$SP_RUN/counter_psf_filter"\n'
+        if COUNTER_PSF_FILTER
+        else ""
+    )
+    common = f"""{cf_mkdir}_kd="$SP_RUN/detect_kernel"
 rm -rf "$_kd"; mkdir -p "$_kd"
 python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
   --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
   --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
   --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}"""
+  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}{b_arg}{cf_args}"""
     if DETECT_KERNEL != "coadd_psf_map":
         return common + f"""
 sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
@@ -540,8 +553,8 @@ rule tile_detect:
                    env=detect_env(wc.tile),
                    forest=forest_dir(wc.tile),
                    pre_run=(
-                       ([counter_psf_filter_pre(wc.tile, write_ini=not DETECT_KERNEL)]
-                        if COUNTER_PSF_FILTER else [])
+                       ([counter_psf_filter_pre(wc.tile, write_ini=True)]
+                        if (COUNTER_PSF_FILTER and not DETECT_KERNEL) else [])
                        + ([detect_kernel_pre(wc.tile)] if DETECT_KERNEL else [])
                    ),
                ))
@@ -609,6 +622,9 @@ if TRACTOR_PHOTOMETRY:
             ),
             "SP_TRACTOR_N_WORKERS": str(TRACTOR_CFG.get("n_workers", "1")),
         }
+        if FROSTZ_FUSED:
+            env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG.get("bundle", ""))
+            env["SP_FROSTZ_BACKEND"] = str(FROSTZ_CFG.get("backend", "auto"))
         return env
 
     rule tile_tractor:
@@ -621,20 +637,65 @@ if TRACTOR_PHOTOMETRY:
                 "tile_tractor", wc.tile, env=tractor_env()
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
+            frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
         threads: int(TRACTOR_CFG.get("n_workers", 1))
         resources:
-            mem_mb = lambda wc, attempt: 32000 * attempt,
+            mem_mb = lambda wc, attempt: 16000 * attempt,
             runtime = lambda wc, attempt: 30 * attempt,
         shell:
             "{params.pre}\n"
             "set -euo pipefail\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
             'test -s "{params.parquet}"\n'
+            'if [ -n "{params.frostz_pq}" ]; then test -s "{params.frostz_pq}"; fi\n'
             'mkdir -p "$(dirname "{output.manifest}")"\n'
             'printf \'{{"stage":"tile_tractor","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
 
-def _tile_vignets_env():
+
+if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
+
+    def frostz_env(tile):
+        tr_dir = (
+            f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output"
+            if TRACTOR_PHOTOMETRY
+            else str(FROSTZ_CFG.get("tractor_dir", ""))
+        )
+        return {
+            "SP_TRACTOR_DIR": tr_dir,
+            "SP_FROSTZ_BUNDLE": str(FROSTZ_CFG.get("bundle", "")),
+            "SP_FROSTZ_BACKEND": str(FROSTZ_CFG.get("backend", "auto")),
+            "SP_FROSTZ_WORKERS": str(FROSTZ_CFG.get("n_workers", "8")),
+        }
+
+    rule tile_frostz:
+        input:
+            **(
+                {"tractor": rules.tile_tractor.output.manifest}
+                if TRACTOR_PHOTOMETRY
+                else {}
+            ),
+        output:
+            manifest = f"{TILE_DIR}/manifests/tile_frostz.json",
+        params:
+            pre = lambda wc: unit_pre(
+                "tile_frostz", wc.tile, env=frostz_env(wc.tile)
+            ),
+            parquet = lambda wc: frostz_sed(wc.tile),
+        threads: int(FROSTZ_CFG.get("n_workers", 8))
+        resources:
+            mem_mb = lambda wc, attempt: 8000 * attempt,
+            runtime = lambda wc, attempt: 15 * attempt,
+        shell:
+            "{params.pre}\n"
+            "set -euo pipefail\n"
+            'shapepipe_run -c "$SP_CONFIG/config_tile_Frostz.ini" -b 1\n'
+            'test -s "{params.parquet}"\n'
+            'mkdir -p "$(dirname "{output.manifest}")"\n'
+            'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
+            '"{params.parquet}" > "{output.manifest}"\n'
+
+def _tile_vignets_env(tile=None):
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
@@ -648,6 +709,8 @@ def _tile_vignets_env():
         env["SP_BPZ_TABLE"] = BPZ_TABLE
     if GAIA_COLOUR_CAT:
         env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
+    if FROSTZ_PHOTOZ and tile is not None:
+        env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if PSF_REUSE_PREP:
         env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
@@ -668,6 +731,11 @@ rule tile_vignets:
         # config_tile_PiViVi_<psf_model>.ini reads run_sp_tile_Fe output — same reason as
         # tile_merge_headers above.
         fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
+        **(
+            {"frostz": (rules.tile_tractor.output.manifest if FROSTZ_FUSED
+                        else rules.tile_frostz.output.manifest)}
+            if FROSTZ_PHOTOZ else {}
+        ),
     output:
         # The manifest is the only declared output. The store is node-local,
         # all readers are in this group, and TILE_CLEAN reclaims it regardless
@@ -679,7 +747,7 @@ rule tile_vignets:
         pre = lambda wc: unit_pre(
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
-            env=_tile_vignets_env(),
+            env=_tile_vignets_env(wc.tile),
             pre_run=[
                 tile_local(wc.tile),
                 (f'rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi/{PSF_MODEL}_interp_runner"\n'

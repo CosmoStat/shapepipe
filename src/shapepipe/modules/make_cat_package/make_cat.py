@@ -7,14 +7,12 @@ This module contains a class to create a shear catalogue.
 """
 
 import os
-import re
+import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 
 import h5py
 import numpy as np
-from astropy import coordinates as coords
-from astropy import units as u
-from astropy.wcs import WCS
-from sqlitedict import SqliteDict
+from sqlitedict import decode as _sqlite_decode
 
 from shapepipe.modules.ngmix_package.ngmix import (
     get_mcal_flags,
@@ -188,10 +186,18 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
     """
     ra = final_cat["XWIN_WORLD"]
     dec = final_cat["YWIN_WORLD"]
-
-    for band, path in band_paths.items():
+    items = list(band_paths.items())
+    for band, path in items:
         w_log.info(f"Query external mask for band {band}: {path}")
-        final_cat[f"MASK_{band}"] = mask_query.query_map(path, ra, dec)
+    n_workers = min(8, os.cpu_count() or 1, len(items))
+    if n_workers > 1 and len(items) > 1:
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            vals = list(pool.map(lambda it: mask_query.query_map(it[1], ra, dec), items))
+        for (band, _), arr in zip(items, vals):
+            final_cat[f"MASK_{band}"] = arr
+    else:
+        for band, path in items:
+            final_cat[f"MASK_{band}"] = mask_query.query_map(path, ra, dec)
 
 
 class SaveCatalogue:
@@ -480,122 +486,80 @@ class SaveCatalogue:
             np.full(n_obj, get_mcal_flags(never_fit), dtype=float),
         )
 
-        for idx, id_tmp in enumerate(self._obj_id):
-            ind = np.where(id_tmp == ngmix_id)[0]
-            if len(ind) > 0:
+        # O(N) vectorized alignment of ngmix rows to catalogue order (first match
+        # wins, matching np.where(id_tmp == ngmix_id)[0][0]).
+        row_by_id = {}
+        for row_i, nid in enumerate(ngmix_id.tolist()):
+            if nid not in row_by_id:
+                row_by_id[nid] = row_i
+        match = np.fromiter(
+            (row_by_id.get(i, -1) for i in self._obj_id.tolist()),
+            dtype=np.int64,
+            count=n_obj,
+        )
+        found = match >= 0
+        src_idx = match[found]
 
-                for key in self._key_ends:
+        if found.any():
+            for key in self._key_ends:
+                ncf_data = ngmix_cat_file.get_data(key)
+                col_map = [
+                    (f"{prefix}_G1_{key}", "g1"),
+                    (f"{prefix}_G2_{key}", "g2"),
+                    (f"{prefix}_G1_ERR_{key}", "g1_err"),
+                    (f"{prefix}_G2_ERR_{key}", "g2_err"),
+                    (f"{prefix}_T_{key}", "T"),
+                    (f"{prefix}_T_ERR_{key}", "T_err"),
+                    (f"{prefix}_SNR_{key}", "s2n"),
+                    (f"{prefix}_FLUX_{key}", "flux"),
+                    (f"{prefix}_FLUX_ERR_{key}", "flux_err"),
+                    (f"{prefix}_MAG_{key}", "mag"),
+                    (f"{prefix}_MAG_ERR_{key}", "mag_err"),
+                    (f"{prefix}_FLAGS_{key}", "flags"),
+                ]
+                if has_nfev:
+                    col_map.append((f"{prefix}_NFEV_FIT_{key}", "nfev_fit"))
+                for family, obj in (
+                    ("orig", "PSF_ORIG"),
+                    ("reconv", "PSF_RECONV"),
+                ):
+                    col_map.extend(
+                        [
+                            (f"{prefix}_G1_{obj}_{key}", f"g1_psf_{family}"),
+                            (f"{prefix}_G2_{obj}_{key}", f"g2_psf_{family}"),
+                            (
+                                f"{prefix}_G1_ERR_{obj}_{key}",
+                                f"g1_err_psf_{family}",
+                            ),
+                            (
+                                f"{prefix}_G2_ERR_{obj}_{key}",
+                                f"g2_err_psf_{family}",
+                            ),
+                            (f"{prefix}_T_{obj}_{key}", f"T_psf_{family}"),
+                            (
+                                f"{prefix}_T_ERR_{obj}_{key}",
+                                f"T_err_psf_{family}",
+                            ),
+                        ]
+                    )
+                for dst_col, src_col in col_map:
+                    self._output_dict[dst_col][found] = ncf_data[src_col][src_idx]
 
-                    ncf_data = ngmix_cat_file.get_data(key)
-
-                    # Galaxy shape, size and photometry.
-                    self._add2dict(
-                        f"{prefix}_G1_{key}", ncf_data["g1"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_G2_{key}", ncf_data["g2"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_G1_ERR_{key}",
-                        ncf_data["g1_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_G2_ERR_{key}",
-                        ncf_data["g2_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_T_{key}", ncf_data["T"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_T_ERR_{key}",
-                        ncf_data["T_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_SNR_{key}", ncf_data["s2n"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_FLUX_{key}",
-                        ncf_data["flux"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_FLUX_ERR_{key}",
-                        ncf_data["flux_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_MAG_{key}", ncf_data["mag"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_MAG_ERR_{key}",
-                        ncf_data["mag_err"][ind[0]], idx
-                    )
-                    self._add2dict(
-                        f"{prefix}_FLAGS_{key}",
-                        ncf_data["flags"][ind[0]], idx
-                    )
-                    if has_nfev:
-                        self._add2dict(
-                            f"{prefix}_NFEV_FIT_{key}",
-                            ncf_data["nfev_fit"][ind[0]], idx
-                        )
-
-                    # Original image PSF (average_original_psf) and metacal
-                    # reconvolution kernel (average_multiepoch_psf). Both PSF
-                    # families share ONE write template, so the column name
-                    # (``{obj}``) and the res-key it reads (``{family}``) are
-                    # generated from the same pair and cannot drift apart.
-                    for family, obj in (
-                        ("orig", "PSF_ORIG"),
-                        ("reconv", "PSF_RECONV"),
-                    ):
-                        self._add2dict(
-                            f"{prefix}_G1_{obj}_{key}",
-                            ncf_data[f"g1_psf_{family}"][ind[0]], idx
-                        )
-                        self._add2dict(
-                            f"{prefix}_G2_{obj}_{key}",
-                            ncf_data[f"g2_psf_{family}"][ind[0]], idx
-                        )
-                        self._add2dict(
-                            f"{prefix}_G1_ERR_{obj}_{key}",
-                            ncf_data[f"g1_err_psf_{family}"][ind[0]], idx
-                        )
-                        self._add2dict(
-                            f"{prefix}_G2_ERR_{obj}_{key}",
-                            ncf_data[f"g2_err_psf_{family}"][ind[0]], idx
-                        )
-                        self._add2dict(
-                            f"{prefix}_T_{obj}_{key}",
-                            ncf_data[f"T_psf_{family}"][ind[0]], idx
-                        )
-                        self._add2dict(
-                            f"{prefix}_T_ERR_{obj}_{key}",
-                            ncf_data[f"T_err_psf_{family}"][ind[0]], idx
-                        )
-
-                self._add2dict(
-                    f"NGMIX{m}_MCAL_FLAGS",
-                    ngmix_mcal_flags[ind[0]],
-                    idx,
+            self._output_dict[f"{prefix}_MCAL_FLAGS"][found] = (
+                ngmix_mcal_flags[src_idx]
+            )
+            if not moments:
+                self._output_dict[f"NGMIX{m}_N_EPOCH"][found] = (
+                    ngmix_n_epoch[src_idx]
                 )
-
-                if not moments:
-                    self._add2dict(
-                        f"NGMIX{m}_N_EPOCH",
-                        ngmix_n_epoch[ind[0]],
-                        idx,
-                    )
-                    self._add2dict(
-                        f"NGMIX{m}_MCAL_TYPES_FAIL",
-                        ngmix_mcal_types_fail[ind[0]],
-                        idx,
-                    )
-                    self._add2dict(
-                        "NGMIX_NEIGHBOUR_FLAG",
-                        ngmix_neighbour_flag[ind[0]],
-                        idx,
-                    )
-                    for out, values in ngmix_defects.items():
-                        self._add2dict(out, values[ind[0]], idx)
+                self._output_dict[f"NGMIX{m}_MCAL_TYPES_FAIL"][found] = (
+                    ngmix_mcal_types_fail[src_idx]
+                )
+                self._output_dict["NGMIX_NEIGHBOUR_FLAG"][found] = (
+                    ngmix_neighbour_flag[src_idx]
+                )
+                for out, values in ngmix_defects.items():
+                    self._output_dict[out][found] = values[src_idx]
 
         # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
         # r + z run: object-level NGMIX_HSC_Z and z PSF columns from the
@@ -666,8 +630,6 @@ class SaveCatalogue:
             If an object has more epochs than ``n_epoch_slots``
 
         """
-        galaxy_psf_cat = SqliteDict(galaxy_psf_path)
-
         n_obj = len(self._obj_id)
         n_epoch = np.zeros(n_obj, dtype="int32")
 
@@ -702,55 +664,61 @@ class SaveCatalogue:
             for idx in range(n_slots)
         }
 
-        for idx, id_tmp in enumerate(self._obj_id):
-
-            try:
-                obj_epochs = galaxy_psf_cat[str(id_tmp)]
-            except KeyError:
-                galaxy_psf_cat.close()
-                raise KeyError(
-                    f"Object {id_tmp} is missing from {galaxy_psf_path}; "
-                    "the galaxy PSF catalogue and the SExtractor catalogue "
-                    "do not match"
-                ) from None
-            if obj_epochs == "empty":
-                continue
-
-            n_epoch[idx] = len(obj_epochs)
-            if not epoch_slots:
-                continue
-
-            if len(obj_epochs) > n_slots:
-                galaxy_psf_cat.close()
-                raise ValueError(
-                    f"Object {id_tmp} has N_EPOCH={n_epoch[idx]} PSF epochs,"
-                    + f" more than the {n_slots}"
-                    + f" per-epoch slots (N_EPOCH_SLOTS={n_epoch_slots})"
-                )
-
-            for epoch, (key, gpc_data) in enumerate(obj_epochs.items()):
-
-                shapes = gpc_data["SHAPES"]
-
-                # `key` is "<exp>-<ccd>"; reading it in the enumeration that
-                # assigns `epoch` aligns EXP_ID_n/CCD_n with HSM_*_PSF_n by
-                # construction. Recorded before the HSM_FLAG_PSF check so a
-                # failed PSF-shape fit still keeps its epoch identity.
-                exp_name, ccd_n = re.split('-', key)
-                self._add2dict(f"EXP_ID_{epoch + 1}", int(exp_name), idx)
-                self._add2dict(f"CCD_{epoch + 1}", int(ccd_n), idx)
-
-                if shapes["HSM_FLAG_PSF"] != 0:
+        # Stream the SQLite store sequentially in one lock-free read so we
+        # avoid N random B-tree lookups and never hold all stamps in memory.
+        key_to_idx = {}
+        for idx, id_tmp in enumerate(self._obj_id.tolist()):
+            key_to_idx.setdefault(str(id_tmp), []).append(idx)
+        seen = np.zeros(n_obj, dtype=bool)
+        conn = sqlite3.connect(
+            f"file:{galaxy_psf_path}?immutable=1", uri=True
+        )
+        try:
+            cur = conn.execute("SELECT key, value FROM unnamed")
+            for k_str, raw_val in cur:
+                idxs = key_to_idx.get(k_str)
+                if idxs is None:
                     continue
-
-                for name, fill, _ in psf_shape_cols:
-                    # A SHAPES dict without the fourth-moment keys (MCCD, or
-                    # a producer predating them) leaves those slots at their
-                    # out-of-range fill while FLAG still reports the fit.
-                    self._add2dict(
-                        f"{name}_{epoch + 1}", shapes.get(name, fill), idx
+                obj_epochs = _sqlite_decode(raw_val)
+                for idx in idxs:
+                    seen[idx] = True
+                if obj_epochs == "empty":
+                    continue
+                n_ep = len(obj_epochs)
+                for idx in idxs:
+                    n_epoch[idx] = n_ep
+                if not epoch_slots:
+                    continue
+                if n_ep > n_slots:
+                    raise ValueError(
+                        f"Object {self._obj_id[idxs[0]]} has N_EPOCH={n_ep}"
+                        + f" PSF epochs, more than the {n_slots}"
+                        + f" per-epoch slots (N_EPOCH_SLOTS={n_epoch_slots})"
                     )
+                for epoch, (key, gpc_data) in enumerate(obj_epochs.items()):
+                    shapes = gpc_data["SHAPES"]
+                    exp_name, ccd_n = key.split("-", 1)
+                    exp_i, ccd_i = int(exp_name), int(ccd_n)
+                    ep1 = epoch + 1
+                    for idx in idxs:
+                        self._output_dict[f"EXP_ID_{ep1}"][idx] = exp_i
+                        self._output_dict[f"CCD_{ep1}"][idx] = ccd_i
+                    if shapes["HSM_FLAG_PSF"] != 0:
+                        continue
+                    for name, fill, _ in psf_shape_cols:
+                        val = shapes.get(name, fill)
+                        arr = self._output_dict[f"{name}_{ep1}"]
+                        for idx in idxs:
+                            arr[idx] = val
+        finally:
+            conn.close()
 
-        galaxy_psf_cat.close()
+        if not seen.all():
+            miss_idx = int(np.flatnonzero(~seen)[0])
+            raise KeyError(
+                f"Object {self._obj_id[miss_idx]} is missing from "
+                f"{galaxy_psf_path}; the galaxy PSF catalogue and the "
+                "SExtractor catalogue do not match"
+            )
 
         self._output_dict = {"N_EPOCH": n_epoch, **self._output_dict}

@@ -516,8 +516,27 @@ tractor_photometry: false
 #   bands: u,g,r,i,z,z2
 #   dust_map: /path/to/sfd_ebv.fits
 #   dust_scale: 1.0
-#   backend: auto
+#   backend: auto        # auto | gpu | cpu | jax | numpy
 #   n_iter: 12
 #   sky: false
 #   sky_refit_sigma: ""
 #   n_workers: 1
+
+# Native frostz photo-z + chromatic r-band spectral moments (Stage 4).
+# When fused_with_tractor: true (default) and tractor_photometry: true, Stage 4
+# runs in memory directly on Tractor's photometry dict inside tile_tractor
+# without rereading tractor_phot-<tile>.parquet, and passes SP_FROSTZ_SED to
+# tile_vignets. Set fused_with_tractor: false to run standalone tile_frostz.
+frostz_photoz: false
+# frostz:
+#   bundle: /path/to/frostz_bundle.npz
+#   backend: auto        # auto | gpu | cpu | jax | numba | numpy
+#   n_workers: 8
+#   fused_with_tractor: true
+
+# Optional compute backend overrides for Stage 1 (JAX PSF) and Stage 2
+# (coadd_psf_map FFT detection map). Unset or `auto` uses GPU when present
+# (through the shared SP_JAX_SERVER daemon when running in an allocation) and
+# CPU otherwise; `gpu` fails loudly without a GPU; `cpu` forces CPU execution.
+# psf_backend: auto
+# detect_backend: auto

@@ -70,8 +70,8 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
         assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
         assert "SP_NATIVE_DETECTION_COLS='True'" in j.params.pre
         assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
-        # Default counter_psf_strength is 0.6 (Exp3C zero-crossing).
-        assert "--strength 0.6" in j.params.pre
+        # Default counter_psf_strength is 0.6 (Exp3C zero-crossing), fused into detect_kernel.
+        assert "--counter-strength 0.6" in j.params.pre
         assert "--pattern star_split_ratio_" not in j.params.pre
         m = r.jobs_for("final_cat_merge")[0]
         assert "final_cat_native.param" in m.shellcmd
@@ -97,7 +97,8 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
     )
     with resolve_dag(c) as r:
         j = r.jobs_for("tile_detect")[0]
-        assert j.params.pre.count("--pattern star_split_ratio_90") == 2
+        assert j.params.pre.count("--pattern star_split_ratio_90") == 1
+        assert "--counter-conv" in j.params.pre
 
 
 @pytest.mark.parametrize(
