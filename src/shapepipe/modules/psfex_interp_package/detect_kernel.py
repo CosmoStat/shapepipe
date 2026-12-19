@@ -10,16 +10,17 @@ filter F, its expected excess at the detection has F's shape. Near the limit
 a detected object carries that excess on top of its PSF-convolved light;
 with a round F against an elliptical PSF it deconvolves anti-aligned with the
 PSF, and metacalibration cannot see it because detection is not re-run on
-the sheared images. A kernel with the PSF's anisotropy removes it (felt
-finding round-detection-filter-selects-anti-aligned-noise).
+the sheared images. A kernel with the PSF's anisotropy removes this
+noise-selection bias.
 
 The coadd PSF at a tile position is the unweighted mean of the exposures'
-PSFEx models there, each evaluated at the position's CCD pixel and resampled
-onto the tile's pixel grid through the local Jacobian of the two WCSs (CCD
-pixels to sky to tile pixels), which carries the CCD's flip and rotation
-relative to the tile. The kernel is the mean of the coadd PSF over a grid of
-positions covering the tile (one kernel per tile: SExtractor takes one
-filter per image).
+PSFEx models there, each evaluated through :func:`evaluate_psfex` at the
+position's 1-indexed CCD pixel (sharing the shape path's acceptance gates
+and ``STAR_FIELD`` correction) and resampled onto the tile's pixel grid
+through the local Jacobian of the two WCSs (CCD pixels to sky to tile pixels),
+which carries the CCD's flip and rotation relative to the tile. The kernel is
+the mean of the coadd PSF over a grid of positions covering the tile (one
+kernel per tile: SExtractor takes one filter per image).
 
 Kinds:
 
@@ -34,81 +35,60 @@ Kinds:
 
 Array convention: ``kernel[iy, ix]`` with ``iy`` increasing with tile ``y``.
 :func:`write_conv` writes the rows in that order; SExtractor reads the first
-row of a ``.conv`` file as the lowest ``y`` (checked by
-``psfdetect/conv_orientation.py``, where an ``e2 > 0`` kernel written this
-way filters a point to ``e2 > 0``).
+row of a ``.conv`` file as the lowest ``y``.
 """
 
 import json
+import os
 
 import galsim
 import numpy as np
 from astropy.io import fits
 from scipy import ndimage
 
-from shapepipe.modules.psfex_interp_package.psfex_interp import (
-    native_psf_stamps,
-    psfex_monomials,
-)
+from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_psfex
 
 KINDS = ("coadd_psf", "gauss3_psf_e", "coadd_psf_map")
 
-
-def read_psfex(path, *, respect_reserve_gate=True):
-    """Read a PSFEx model: basis, header; None if unusable.
-
-    Regularized models written in place by ``psfex_reg_runner`` live at the
-    same ``psfex_runner/output/*.psf`` path and are picked up transparently.
-    When ``respect_reserve_gate`` is True (default), a CCD whose header carries
-    a failed reserve-star verdict (``RSV_OK = False``) is skipped; headers
-    without ``RSV_OK`` pass.
-    """
-    with fits.open(path) as hdul:
-        hdu = hdul[1]
-        hdr = hdu.header
-        basis = np.array(hdu.data)[0][0].astype(float)
-    if hdr.get("ACCEPTED", 0) < 1:
-        return None
-    if respect_reserve_gate and not hdr.get("RSV_OK", True):
-        return None
-    return basis, hdr
+# Shape-path PSFEx acceptance gates (match config_tile_PiViVi_psfex.ini).
+DEFAULT_STAR_THRESH = 22
+DEFAULT_CHI2_THRESH = 2.0
 
 
-def eval_psfex(model, pos, default_colour=1.1):
-    """PSF stamps (native pixels, centred) of a PSFEx model at CCD positions.
+def collect_ccds(headers_path, exp_ids, psf_dirs, pattern):
+    """Collect exposure CCD metadata and PSFEx paths for one tile."""
+    from sqlitedict import SqliteDict
 
-    The same evaluation as ``PSFExInterpolator.interpsfex`` (0-indexed CCD
-    pixels), without its star-count/chi2 acceptance gates. For colour-dependent
-    models (``POLNAXIS > 2``), extra context axes are evaluated at
-    ``default_colour`` (matching ``config_tile_PiViVi_psfex.ini``).
-    """
-    basis, hdr = model
-    sampling = hdr["PSF_SAMP"]
-    n_grp = hdr.get("POLNGRP", 1)
-    degs = [hdr.get(f"POLDEG{g + 1}") or 0 for g in range(n_grp)]
-    n_dim = hdr.get("POLNAXIS", 0)
-    if n_dim == 0 or all(deg == 0 for deg in degs):
-        base = basis if basis.ndim == 2 else basis[0]
-        psfs = np.repeat(base[None, :, :], len(pos), axis=0)
-        return native_psf_stamps(psfs, sampling)
-    context = [pos[:, 0], pos[:, 1]]
-    for _ in range(2, n_dim):
-        if default_colour is None:
-            raise ValueError(
-                "detection kernel: colour-dependent PSFEx model needs default_colour"
-            )
-        context.append(np.full(len(pos), default_colour, dtype=float))
-    ctx = np.column_stack(
-        [(context[i] - hdr[f"POLZERO{i + 1}"]) / hdr[f"POLSCAL{i + 1}"]
-         for i in range(n_dim)]
-    )
-    expo = psfex_monomials(
-        [hdr.get(f"POLGRP{i + 1}", 1) for i in range(n_dim)],
-        degs,
-    )
-    coeffs = np.prod(ctx[:, None, :] ** expo[None], axis=2)
-    psfs = np.tensordot(coeffs, basis, axes=(1, 0))
-    return native_psf_stamps(psfs, sampling)
+    store = SqliteDict(headers_path)
+    out = []
+    try:
+        for exp_id, psf_dir in zip(exp_ids, psf_dirs):
+            # data lists the indexed name (2362093p); headers and .psf files
+            # carry the base ID, as get_exp_output_dirs strips it.
+            exp = exp_id[:-1] if exp_id[-1].isalpha() else exp_id
+            hdrs = store[exp] if exp in store else store[exp_id]
+            for ccd, h in enumerate(hdrs):
+                if not isinstance(h, dict):
+                    continue
+                path = os.path.join(psf_dir, f"{pattern}-{exp}-{ccd}.psf")
+                if not os.path.exists(path):
+                    continue
+                hd = fits.Header.fromstring(h["header"])
+                with fits.open(path) as hdul:
+                    is_reg = "PSFREG_L" in hdul[1].header
+                out.append(
+                    dict(
+                        exp=exp,
+                        ccd=ccd,
+                        wcs=h["WCS"],
+                        psf_path=path,
+                        shape=(int(hd["NAXIS2"]), int(hd["NAXIS1"])),
+                        is_regularized=is_reg,
+                    )
+                )
+    finally:
+        store.close()
+    return out
 
 
 def jacobian(wcs, x, y, origin=0, h=1.0):
@@ -152,7 +132,15 @@ def moments(img):
 
 
 def coadd_psf_grid(
-    tile_wcs, tile_shape, ccds, n_grid=16, size=25, default_colour=1.1
+    tile_wcs,
+    tile_shape,
+    ccds,
+    n_grid=16,
+    size=25,
+    default_colour=1.1,
+    star_thresh=DEFAULT_STAR_THRESH,
+    chi2_thresh=DEFAULT_CHI2_THRESH,
+    reserve_verdict=True,
 ):
     """The coadd PSF on an n_grid x n_grid lattice of tile positions.
 
@@ -164,19 +152,27 @@ def coadd_psf_grid(
         (ny, nx) of the tile image
     ccds : list of dict
         One per exposure CCD: ``exp``, ``ccd``, ``wcs`` (astropy WCS of the
-        CCD), ``shape`` (ny, nx), ``model`` (from :func:`read_psfex`)
+        CCD), ``shape`` (ny, nx), ``psf_path`` (path to ``.psf`` file), and
+        optional ``is_regularized`` (bool)
     n_grid : int
         Lattice points per side (cell centres)
     size : int
         Side of the tile-pixel stamps, odd
     default_colour : float, optional
         Colour at which chromatic PSFEx models are evaluated (default 1.1)
+    star_thresh : int, optional
+        Minimum ACCEPTED stars for a PSFEx model (default 22)
+    chi2_thresh : float, optional
+        Maximum CHI2 for a PSFEx model (default 2.0)
+    reserve_verdict : bool, optional
+        Reject models with ``RSV_OK = False`` (default True)
 
     Returns
     -------
     dict
         ``x``, ``y`` (tile pixels, 0-indexed), ``psf`` (n, size, size) mean
-        over covering exposures (NaN where none), ``n_exp`` per point
+        over covering exposures (NaN where none), ``n_exp`` per point,
+        ``n_ccd_models`` and ``n_ccd_regularized``
     """
     ny, nx = tile_shape
     gx = (np.arange(n_grid) + 0.5) * nx / n_grid
@@ -185,6 +181,8 @@ def coadd_psf_grid(
     ra, dec = tile_wcs.all_pix2world(X, Y, 0)
     acc = np.zeros((len(X), size, size))
     nexp = {}
+    n_ccd_models = 0
+    n_ccd_regularized = 0
     for c in ccds:
         cx, cy = c["wcs"].all_world2pix(ra, dec, 0)
         cny, cnx = c["shape"]
@@ -192,11 +190,20 @@ def coadd_psf_grid(
         if not inside.any():
             continue
         idx = np.where(inside)[0]
-        stamps = eval_psfex(
-            c["model"],
-            np.column_stack([cx[idx], cy[idx]]),
+        # evaluate_psfex takes 1-indexed CCD positions (as SExtractor XWIN_IMAGE)
+        stamps = evaluate_psfex(
+            c["psf_path"],
+            np.column_stack([cx[idx] + 1.0, cy[idx] + 1.0]),
+            star_thresh=star_thresh,
+            chi2_thresh=chi2_thresh,
             default_colour=default_colour,
+            reserve_verdict=reserve_verdict,
         )
+        if not isinstance(stamps, np.ndarray):
+            continue
+        n_ccd_models += 1
+        if c.get("is_regularized", False):
+            n_ccd_regularized += 1
         for k, i in enumerate(idx):
             jc = jacobian(c["wcs"], cx[i], cy[i])
             jt = jacobian(tile_wcs, X[i], Y[i])
@@ -207,7 +214,14 @@ def coadd_psf_grid(
     # count of covering CCDs is the count of exposures
     with np.errstate(invalid="ignore"):
         psf = acc / np.where(n > 0, n, np.nan)[:, None, None]
-    return dict(x=X, y=Y, psf=psf, n_exp=n)
+    return dict(
+        x=X,
+        y=Y,
+        psf=psf,
+        n_exp=n,
+        n_ccd_models=n_ccd_models,
+        n_ccd_regularized=n_ccd_regularized,
+    )
 
 
 def make_kernel(grid, kind="coadd_psf", size=15):
@@ -264,6 +278,8 @@ def make_kernel(grid, kind="coadd_psf", size=15):
 
 def write_conv(path, ker, comment=""):
     """Write a SExtractor ``CONV NORM`` file, rows in increasing y."""
+    ker = np.asarray(ker, dtype=np.float64)
+    ker = ker / ker.sum()
     with open(path, "w") as f:
         f.write("CONV NORM\n")
         for line in comment.splitlines():
@@ -273,8 +289,10 @@ def write_conv(path, ker, comment=""):
 
 
 def write_summary(path, summ):
+    """Write a JSON summary, creating parent directories if needed."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w") as f:
-        json.dump(summ, f, indent=1)
+        json.dump(summ, f, indent=1, sort_keys=True)
 
 
 def _hat(centres, n):

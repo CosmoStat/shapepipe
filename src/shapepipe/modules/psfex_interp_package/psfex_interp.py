@@ -483,6 +483,111 @@ def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT, ref_n=0):
     return bool(median_dg <= max_dg * scale and median_dT <= max_dT * scale)
 
 
+def evaluate_psfex(
+    dotpsfpath,
+    pos,
+    *,
+    star_thresh,
+    chi2_thresh,
+    default_colour=None,
+    offsets=None,
+    colour=None,
+    reserve_verdict=False,
+    held_out=False,
+    w_log=None,
+):
+    """PSFEx model stamps at CCD positions, or the sentinel of a declining gate.
+
+    The evaluation behind :meth:`PSFExInterpolator.interpsfex`, which documents
+    the parameters and the gates; ``star_thresh``, ``chi2_thresh`` and
+    ``default_colour`` are the interpolator's settings of the same name. ``pos``
+    are 1-indexed CCD pixels, as SExtractor's ``XWIN_IMAGE``.
+    """
+    if not os.path.exists(dotpsfpath):
+        return FILE_NOT_FOUND
+
+    # read PSF model and extract basis and polynomial degree and scale position
+    try:
+        hdu_list = fits.open(dotpsfpath)
+    except OSError as err:
+        if w_log is not None:
+            w_log.info(f"Psf model file {dotpsfpath} empty or corrupt.")
+            w_log.info(f"Error: {err=}, {type(err)=}")
+        raise
+
+    with hdu_list:
+        try:
+            PSF_model = hdu_list[1]
+        except OSError as err:
+            if w_log is not None:
+                w_log.info(f"Psf model file {dotpsfpath} empty or corrupt.")
+                w_log.info(f"Error: {err=}, {type(err)=}")
+            raise
+
+        # Check number of stars used to compute the PSF
+        if PSF_model.header["ACCEPTED"] < star_thresh:
+            return NOT_ENOUGH_STARS
+        if PSF_model.header["CHI2"] > chi2_thresh:
+            return BAD_CHI2
+        if reserve_verdict and not PSF_model.header.get("RSV_OK", True):
+            return BAD_RESERVE
+
+        PSF_basis = np.array(PSF_model.data)[0][0]
+        hdr = PSF_model.header
+        sampling = hdr["PSF_SAMP"]
+        n_grp = hdr.get("POLNGRP", 1)
+        degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
+        if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
+            # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
+            base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
+            PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
+            return native_psf_stamps(PSFs, sampling, offsets)
+
+        n_dim = hdr.get("POLNAXIS", 2)
+
+        # context per object: position, then any further PSFVAR_KEYS (a
+        # colour is evaluated at each object's value, or at the configured
+        # default colour where the catalogue has none)
+        context = [pos[:, 0], pos[:, 1]]
+        for idx in range(2, n_dim):
+            if colour is None:
+                if default_colour is None:
+                    raise ValueError(
+                        f"{dotpsfpath} has a colour context; set DEFAULT_COLOUR"
+                    )
+                colour = np.full(len(pos), default_colour)
+            context.append(np.asarray(colour, dtype=float))
+        context = np.column_stack(
+            [
+                (context[idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
+                for idx in range(n_dim)
+            ]
+        )
+        expo = psfex_monomials(
+            [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(n_dim)],
+            degs,
+        )
+        coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
+
+        # compute interpolated PSF
+        PSFs = np.array(
+            [
+                np.sum(
+                    [
+                        coeff * atom
+                        for coeff, atom in zip(coeffs_posi, PSF_basis)
+                    ],
+                    axis=0,
+                )
+                for coeffs_posi in coeffs
+            ]
+        )
+        if "STAR_FIELD" in hdu_list:
+            PSFs += star_field_stamps(hdu_list, pos, held_out)
+
+    return native_psf_stamps(PSFs, sampling, offsets)
+
+
 class PSFExInterpolator(object):
     """The PSFEx Interpolator Class.
 
@@ -733,84 +838,18 @@ class PSFExInterpolator(object):
             the sentinel of the gate that declined the model
 
         """
-        if not os.path.exists(dotpsfpath):
-            return FILE_NOT_FOUND
-
-        # read PSF model and extract basis and polynomial degree and scale position
-        try:
-            hdu_list = fits.open(dotpsfpath)
-            PSF_model = hdu_list[1]
-        except OSError as err:
-            msg = f"Psf model file {dotpsfpath} empty or corrupt."
-            self._w_log.info(msg)
-            self._w_log.info(f"Error: {err=}, {type(err)=}")
-            raise
-
-        # Check number of stars used to compute the PSF
-        thresh_star = self._star_thresh
-        thresh_chi2 = self._chi2_thresh
-
-        if PSF_model.header["ACCEPTED"] < thresh_star:
-            return NOT_ENOUGH_STARS
-        if PSF_model.header["CHI2"] > thresh_chi2:
-            return BAD_CHI2
-        if reserve_verdict and not PSF_model.header.get("RSV_OK", True):
-            return BAD_RESERVE
-
-        PSF_basis = np.array(PSF_model.data)[0][0]
-        hdr = PSF_model.header
-        sampling = hdr["PSF_SAMP"]
-        n_grp = hdr.get("POLNGRP", 1)
-        degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
-        if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
-            # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
-            base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
-            PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
-            return native_psf_stamps(PSFs, sampling, offsets)
-
-        n_dim = hdr.get("POLNAXIS", 2)
-
-        # context per object: position, then any further PSFVAR_KEYS (a
-        # colour is evaluated at each object's value, or at the configured
-        # default colour where the catalogue has none)
-        context = [pos[:, 0], pos[:, 1]]
-        for idx in range(2, n_dim):
-            if colour is None:
-                if self._default_colour is None:
-                    raise ValueError(
-                        f"{dotpsfpath} has a colour context; set DEFAULT_COLOUR"
-                    )
-                colour = np.full(len(pos), self._default_colour)
-            context.append(np.asarray(colour, dtype=float))
-        context = np.column_stack(
-            [
-                (context[idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
-                for idx in range(n_dim)
-            ]
+        return evaluate_psfex(
+            dotpsfpath,
+            pos,
+            star_thresh=self._star_thresh,
+            chi2_thresh=self._chi2_thresh,
+            default_colour=self._default_colour,
+            offsets=offsets,
+            colour=colour,
+            reserve_verdict=reserve_verdict,
+            held_out=held_out,
+            w_log=self._w_log,
         )
-        expo = psfex_monomials(
-            [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(n_dim)],
-            degs,
-        )
-        coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
-
-        # compute interpolated PSF
-        PSFs = np.array(
-            [
-                np.sum(
-                    [
-                        coeff * atom
-                        for coeff, atom in zip(coeffs_posi, PSF_basis)
-                    ],
-                    axis=0,
-                )
-                for coeffs_posi in coeffs
-            ]
-        )
-        if "STAR_FIELD" in hdu_list:
-            PSFs += star_field_stamps(hdu_list, pos, held_out)
-
-        return native_psf_stamps(PSFs, sampling, offsets)
 
     def _interpolate(self, held_out=False):
         """Interpolate.
