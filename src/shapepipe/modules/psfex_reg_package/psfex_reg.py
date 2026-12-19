@@ -584,6 +584,7 @@ def regularize_exposure_psfs(
         train, reserve = (
             {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
         )
+        train_only = bool(star_split_half)
         star_grids = star_field.star_fields(
             {
                 c: {
@@ -591,11 +592,12 @@ def regularize_exposure_psfs(
                     "sampling": v["sampling"],
                     "accepted": v["accepted"],
                     "train": train[c],
-                    "reserve": reserve[c],
+                    "reserve": None if train_only else reserve[c],
                 }
                 for c, v in loaded.items()
+                if c in train and (train_only or c in reserve)
             },
-            train_only=bool(star_split_half),
+            train_only=train_only,
         )
     elif prior_mode in ("jax_pixel", "jax_pixel_full"):
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
