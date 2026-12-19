@@ -443,16 +443,68 @@ def regularize_exposure_psfs(
     output_summary_path=None,
     star_paths=None,
     star_split_half="",
+    bpz_dir="",
+    output_psf_dir=None,
 ):
-    """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
+    """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place,
+    or build standalone zero-PSFEx `.psf` files for ``rung2_nonaffine`` / ``stack5``.
 
     Writes each updated `.psf` atomically and records ``PSFREG_L``, ``PSFREG_1``,
     ``PSFREG_P``, and ``PSFREG_D`` in its HDU header. Refuses to double-regularize
     a file that already carries ``PSFREG_L``. ``star_paths``, the pair of lists of
-    training and reserve star catalogues, is needed by ``joint_stars`` only.
+    training and reserve star catalogues, is needed by ``joint_stars`` and JAX modes.
     """
     t0 = time.time()
     star_split_half = _normalize_star_split_half(star_split_half)
+
+    if prior_mode in ("rung2_nonaffine", "stack5"):
+        train_paths = list(star_paths[0]) if star_paths and len(star_paths) >= 1 else []
+        reserve_paths = list(star_paths[1]) if star_paths and len(star_paths) >= 2 else []
+        out_dir = output_psf_dir
+        if not out_dir:
+            if psf_paths:
+                out_dir = os.path.dirname(psf_paths[0])
+            elif output_summary_path:
+                out_dir = str(
+                    Path(output_summary_path).resolve().parents[2]
+                    / "psfex_runner"
+                    / "output"
+                )
+            else:
+                raise ValueError(
+                    f"prior_mode={prior_mode!r} requires output_psf_dir or output_summary_path"
+                )
+        server_env = os.environ.get("SP_JAX_PSF_SERVER", "").strip()
+        if server_env:
+            from shapepipe.modules.jax_psf_package import gpu_server as jax_psf_srv
+
+            sock = jax_psf_srv._choose_socket(server_env)
+            summary = jax_psf_srv.submit_to_server(
+                sock,
+                {
+                    "train_paths": train_paths,
+                    "reserve_paths": reserve_paths,
+                    "out_psf_dir": str(out_dir),
+                    "prior_mode": prior_mode,
+                    "bpz_dir": str(bpz_dir or ""),
+                    "star_split_half": star_split_half,
+                },
+            )
+        else:
+            from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+
+            summary = jax_pipe.run_standalone_rung2_exposure(
+                train_paths=train_paths,
+                reserve_paths=reserve_paths,
+                out_psf_dir=str(out_dir),
+                prior_mode=prior_mode,
+                bpz_dir=str(bpz_dir or ""),
+                star_split_half=star_split_half,
+            )
+        if output_summary_path:
+            Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
+        return summary
+
     joint = prior_mode in (
         "joint",
         "joint_stars",

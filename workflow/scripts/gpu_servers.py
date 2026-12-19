@@ -91,6 +91,45 @@ def start(cfg, logs):
     return procs, ":".join(socks)
 
 
+def start_psf(cfg, logs):
+    """Start one persistent standalone JAX pixel PSF server per GPU.
+
+    Returns (processes, SP_JAX_PSF_SERVER value).
+    """
+    image, _ = container.resolve_image(cfg.get("container"))
+    profile = container.profile_apptainer_args()
+    args = [t for i, t in enumerate(profile)
+            if not t.startswith("PYTHONPATH=")
+            and not (t == "--env" and profile[i + 1:i + 2] and
+                     profile[i + 1].startswith("PYTHONPATH="))]
+    path = ":".join(p for p in (str(REPO / "src"), cfg.get("pythonpath")) if p)
+    args += ["--nv", "--env", f"PYTHONPATH={path}",
+             *shlex.split(cfg.get("apptainer_args") or "")]
+    logs = Path(logs)
+    logs.mkdir(parents=True, exist_ok=True)
+    job = os.environ.get("SLURM_JOB_ID", "local")
+    procs, socks = [], []
+    for i, gpu in enumerate(gpus()):
+        sock = f"/dev/shm/sp-jaxpsf-{job}-{i}.sock"
+        cmd = ["apptainer", "exec", "--env", f"CUDA_VISIBLE_DEVICES={gpu}", *args, image,
+               "python", "-m", "shapepipe.modules.jax_psf_package.gpu_server", sock,
+               str(logs / f"jax-psf-server-{job}-{i}.json")]
+        with open(logs / f"jax-psf-server-{job}-{i}.log", "w") as log:
+            procs.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                          start_new_session=True))
+        socks.append(sock)
+    t0 = time.time()
+    while not all(os.path.exists(s) for s in socks):
+        for p, s in zip(procs, socks):
+            if p.poll() is not None and not os.path.exists(s):
+                sys.exit(f"gpu_servers: jax_psf server for {s} exited ({p.returncode}) "
+                         f"before listening; see {logs}/jax-psf-server-{job}-*.log")
+        time.sleep(1)
+    print(f"gpu_servers: {len(socks)} jax_psf server(s) listening after {time.time() - t0:.0f} s",
+          file=sys.stderr, flush=True)
+    return procs, ":".join(socks)
+
+
 def stop(procs):
     """TERM every server (each writes its statistics on the way out) and wait."""
     for p in procs:

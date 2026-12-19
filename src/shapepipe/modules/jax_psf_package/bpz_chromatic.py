@@ -1,0 +1,468 @@
+"""PURE-NUMPY PHOTOPIPE BPZ CHROMATIC PSF LAYER FOR SHAPEPIPE.
+
+Provides zero-JAX-dependency chromatic PSF shift evaluation for both
+``tile_vignets`` (per-galaxy PhotoPipe BPZ ``(Z_B, T_B) -> (b_ln, V_DCR)``)
+and ``exp_psf`` (per-star PhotoPipe ``(g-r, r-i)`` Pickles stellar locus).
+
+All ``b_ln`` values are expressed on the ``LAM_REF_NM = 644.20 nm`` scale
+(``b_ln = -<ln(lam / 644.20)>``) so stellar and galaxy spectral moments sit on
+one exact physical axis, and each ``.psf`` header records its own reference
+point ``(JPSF_RBL, JPSF_RVD)`` for exact star-to-galaxy cancellation.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import math
+import os
+from pathlib import Path
+import re
+from typing import Optional
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from shapepipe.modules.psfex_reg_package import psfex_reg as R
+
+ARCMIN_PER_PIX: float = 0.187 / 60.0
+LAM_REF_NM: float = 644.20
+V_DCR_REF_ARCSEC2: float = 47.86e-4
+
+# Mean North UNIONS PSF-star spectral moments on the LAM_REF_NM=644.20 scale
+# (716-exposure UNIONS benchmark: <lam_eff> = 644.20 nm, <g-i> = 1.52).
+MEAN_STAR_BLN_644: float = 0.002638
+MEAN_STAR_VDCR: float = 47.52e-4
+
+# 28-star Pickles stellar locus (A0V..M6V) through CFHT MegaCam g, r.MP9602, i
+PICKLES_GR = np.array(
+    [
+        -0.2566, -0.2274, -0.1566, -0.1034, -0.0217, 0.1045, 0.1909, 0.2574,
+        0.2904, 0.3642, 0.3875, 0.4580, 0.4904, 0.5783, 0.6284, 0.7791,
+        0.8658, 1.0099, 1.1742, 1.3268, 1.3236, 1.3265, 1.4352, 1.4793,
+        1.4967, 1.5738, 1.6740, 1.8527,
+    ],
+    dtype=np.float64,
+)
+PICKLES_RI = np.array(
+    [
+        -0.1840, -0.1671, -0.1496, -0.1135, -0.0869, -0.0228, 0.0190, 0.0242,
+        0.0611, 0.0778, 0.1181, 0.1303, 0.1391, 0.1601, 0.1798, 0.2063,
+        0.2712, 0.3282, 0.3674, 0.5034, 0.5993, 0.7561, 0.8238, 1.0016,
+        1.1641, 1.4260, 1.6903, 2.0668,
+    ],
+    dtype=np.float64,
+)
+PICKLES_BLN = np.array(
+    [
+        0.018164, 0.017739, 0.017248, 0.016605, 0.015808, 0.013989, 0.013009, 0.012771,
+        0.011931, 0.011254, 0.010783, 0.010209, 0.009897, 0.009014, 0.008090, 0.007506,
+        0.006091, 0.004564, 0.004832, 0.001991, 0.000299, -0.000444, -0.002853, -0.005276,
+        -0.008139, -0.014338, -0.014907, -0.020767,
+    ],
+    dtype=np.float64,
+)
+PICKLES_VDCR = np.array(
+    [
+        0.00501852, 0.00501390, 0.00500876, 0.00502731, 0.00499303, 0.00498399, 0.00495433, 0.00493094,
+        0.00495247, 0.00492539, 0.00493569, 0.00492480, 0.00490500, 0.00490470, 0.00486531, 0.00485141,
+        0.00485443, 0.00483259, 0.00476660, 0.00472875, 0.00474813, 0.00473238, 0.00459690, 0.00453790,
+        0.00456010, 0.00445287, 0.00437934, 0.00414563,
+    ],
+    dtype=np.float64,
+)
+_PICKLES_S = 0.5 * PICKLES_GR + PICKLES_RI
+_PICKLES_GI = PICKLES_GR + PICKLES_RI
+
+
+@dataclass(frozen=True)
+class MegacamChromaticTensor:
+    """12-parameter MegaCam WFC optical chromaticity + Maunakea DCR parameters."""
+
+    p_see: float = 0.9504
+    dT_opt_arcsec2: float = -0.00125
+    dT_opt_x_arcsec2: float = +0.04149
+    dT_opt_y_arcsec2: float = +0.03618
+    c_dcr_size: float = 1.13
+    c_dcr_ellip: float = 1.13
+    M1_opt_arcsec2: float = -0.00632
+    M1_opt_x_arcsec2: float = +0.01715
+    M1_opt_y_arcsec2: float = +0.00155
+    M2_opt_arcsec2: float = -0.00179
+    M2_opt_x_arcsec2: float = -0.00735
+    M2_opt_y_arcsec2: float = +0.00717
+
+
+MEGACAM_CALIBRATED = MegacamChromaticTensor()
+
+
+def _unit_xyz(ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
+    ra = np.radians(np.asarray(ra_deg, dtype=np.float64))
+    dec = np.radians(np.asarray(dec_deg, dtype=np.float64))
+    cdec = np.cos(dec)
+    return np.column_stack([cdec * np.cos(ra), cdec * np.sin(ra), np.sin(dec)])
+
+
+def parse_tile_id(tile_token: str) -> tuple[str, str]:
+    """Normalize a ShapePipe tile token (e.g. ``'-144-300'`` or ``'144.300'``)
+    into ``(tile_id, ra_prefix)`` such as ``('144.300', '144')``.
+    """
+    nums = re.findall(r"\d+", str(tile_token))
+    if len(nums) < 2:
+        raise ValueError(f"Cannot parse UNIONS tile id from {tile_token!r}")
+    ix = int(nums[-2])
+    iy = int(nums[-1])
+    return f"{ix:03d}.{iy:03d}", f"{ix:03d}"
+
+
+def star_spectral_moments(
+    r_i: Optional[np.ndarray] = None,
+    g_r: Optional[np.ndarray] = None,
+    g_i: Optional[np.ndarray] = None,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Map stellar MegaCam ``(g-r, r-i)`` or ``g-i`` onto Pickles ``(b_ln, v_dcr_45, valid)``
+    on the ``LAM_REF_NM = 644.20 nm`` scale.
+    """
+    arr = r_i if r_i is not None else (g_i if g_i is not None else g_r)
+    if arr is None:
+        raise ValueError("Provide at least one of r_i, g_r, or g_i")
+    n = len(arr)
+    ri = np.full(n, np.nan) if r_i is None else np.asarray(r_i, dtype=np.float64)
+    gr = np.full(n, np.nan) if g_r is None else np.asarray(g_r, dtype=np.float64)
+    gi = np.full(n, np.nan) if g_i is None else np.asarray(g_i, dtype=np.float64)
+
+    ok_ri = np.isfinite(ri) & (ri > -1.0) & (ri < 3.5)
+    ok_gr = np.isfinite(gr) & (gr > -1.0) & (gr < 3.5)
+    ok_gi = np.isfinite(gi) & (gi > -1.0) & (gi < 5.0)
+
+    s_val = np.full(n, np.nan, dtype=np.float64)
+    both = ok_ri & ok_gr
+    s_val = np.where(both, 0.5 * gr + ri, s_val)
+    s_val = np.where((~np.isfinite(s_val)) & ok_gi, np.interp(gi, _PICKLES_GI, _PICKLES_S), s_val)
+    s_val = np.where((~np.isfinite(s_val)) & ok_ri, np.interp(ri, PICKLES_RI, _PICKLES_S), s_val)
+    s_val = np.where((~np.isfinite(s_val)) & ok_gr, np.interp(gr, PICKLES_GR, _PICKLES_S), s_val)
+
+    valid = np.isfinite(s_val)
+    s_clip = np.clip(np.where(valid, s_val, _PICKLES_S[19]), _PICKLES_S[0], _PICKLES_S[-1])
+    b_ln = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_BLN), MEAN_STAR_BLN_644)
+    v_dcr = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_VDCR), MEAN_STAR_VDCR)
+    return b_ln, v_dcr, valid
+
+
+class BPZChromaticTable:
+    """Fast bilinear interpolator for calibrated PhotoPipe BPZ ``(Z_B, T_B)``
+    to MegaCam r.MP9602 ``(b_ln, V_dcr)`` on the ``LAM_REF_NM = 644.20 nm`` scale.
+    """
+
+    def __init__(self, path: str | os.PathLike):
+        self.path = str(path)
+        with np.load(self.path, allow_pickle=False) as d:
+            self.z_grid = np.asarray(d["z_grid"], dtype=np.float64)
+            self.tb_grid = np.asarray(d["tb_grid"], dtype=np.float64)
+            b_raw = np.asarray(d["b_ln"], dtype=np.float64)
+            self.v_dcr = np.asarray(d["V_dcr"], dtype=np.float64)
+            self.lam_eff = np.asarray(d["lam_eff"], dtype=np.float64)
+            var_ln = np.asarray(d["var_ln"], dtype=np.float64) if "var_ln" in d else np.zeros_like(b_raw)
+
+        # Align b_ln to LAM_REF_NM = 644.20 nm regardless of table reference wavelength.
+        # Since b_ln(lam0) = -<ln(lam / lam0)>, shifting lam0 -> LAM_REF_NM adds ln(LAM_REF_NM / lam0).
+        lam0_est = float(np.median(self.lam_eff * np.exp(b_raw - 0.5 * var_ln)))
+        if abs(lam0_est - 640.0) < 0.5:
+            shift = math.log(LAM_REF_NM / 640.0)
+        elif abs(lam0_est - LAM_REF_NM) < 0.5:
+            shift = 0.0
+        else:
+            shift = math.log(LAM_REF_NM / lam0_est)
+        self.b_ln = b_raw + shift
+        self.dz = float(self.z_grid[1] - self.z_grid[0])
+        self.dtb = float(self.tb_grid[1] - self.tb_grid[0])
+
+    def evaluate(
+        self,
+        z_b: np.ndarray,
+        t_b: np.ndarray,
+        nbpz_filt: Optional[np.ndarray] = None,
+        *,
+        min_filt: int = 2,
+        ref_b_ln: float = MEAN_STAR_BLN_644,
+        ref_v_dcr: float = MEAN_STAR_VDCR,
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Interpolate ``(b_ln, v_dcr_45, valid)`` for arrays of BPZ ``(Z_B, T_B)``."""
+        zb = np.asarray(z_b, dtype=np.float64)
+        tb = np.asarray(t_b, dtype=np.float64)
+        valid = (
+            np.isfinite(zb)
+            & np.isfinite(tb)
+            & (zb >= self.z_grid[0])
+            & (zb <= self.z_grid[-1])
+            & (tb >= self.tb_grid[0])
+            & (tb <= self.tb_grid[-1])
+        )
+        if nbpz_filt is not None:
+            valid = valid & (np.asarray(nbpz_filt) >= int(min_filt))
+
+        nz, nt = self.b_ln.shape
+        fz = np.where(valid, (zb - self.z_grid[0]) / self.dz, 0.0)
+        ft = np.where(valid, (tb - self.tb_grid[0]) / self.dtb, 0.0)
+        iz = np.clip(np.floor(fz).astype(np.int64), 0, nz - 2)
+        it = np.clip(np.floor(ft).astype(np.int64), 0, nt - 2)
+        wz = np.clip(fz - iz, 0.0, 1.0)
+        wt = np.clip(ft - it, 0.0, 1.0)
+
+        w00 = (1.0 - wz) * (1.0 - wt)
+        w01 = (1.0 - wz) * wt
+        w10 = wz * (1.0 - wt)
+        w11 = wz * wt
+
+        b_interp = (
+            w00 * self.b_ln[iz, it]
+            + w01 * self.b_ln[iz, it + 1]
+            + w10 * self.b_ln[iz + 1, it]
+            + w11 * self.b_ln[iz + 1, it + 1]
+        )
+        v_interp = (
+            w00 * self.v_dcr[iz, it]
+            + w01 * self.v_dcr[iz, it + 1]
+            + w10 * self.v_dcr[iz + 1, it]
+            + w11 * self.v_dcr[iz + 1, it + 1]
+        )
+        b_out = np.where(valid, b_interp, ref_b_ln)
+        v_out = np.where(valid, v_interp, ref_v_dcr)
+        return b_out, v_out, valid
+
+
+def _read_photopipe_row_group(
+    bpz_dir: str | os.PathLike,
+    ra_pfx: str,
+    tile_id: str,
+    columns: list[str],
+):
+    """Read a single tile row group from ``photopipe-dr6-extract``."""
+    base = Path(bpz_dir)
+    jpath = base / f"ra={ra_pfx}.json"
+    ppath = base / f"ra={ra_pfx}.parquet"
+    if not (jpath.is_file() and ppath.is_file()):
+        return None
+    meta = json.loads(jpath.read_text())
+    tinfo = meta.get("tiles", {}).get(tile_id)
+    if not tinfo or tinfo.get("status") != "ok":
+        return None
+    import pyarrow.parquet as pq
+
+    pf = pq.ParquetFile(ppath)
+    return pf.read_row_group(int(tinfo["row_group"]), columns=columns)
+
+
+def load_tile_bpz(
+    bpz_dir: str | os.PathLike,
+    tile_token: str,
+    ra_deg: np.ndarray,
+    dec_deg: np.ndarray,
+    bpz_table: BPZChromaticTable,
+    *,
+    match_radius_arcsec: float = 0.5,
+    min_filt: int = 2,
+) -> dict:
+    """Match a tile's galaxy positions to PhotoPipe DR6 BPZ and return
+    per-object ``(b_ln, v_dcr_45, valid)`` arrays.
+    """
+    n = len(ra_deg)
+    empty = dict(
+        b_ln=np.full(n, MEAN_STAR_BLN_644, dtype=np.float64),
+        v_dcr_45=np.full(n, MEAN_STAR_VDCR, dtype=np.float64),
+        valid=np.zeros(n, dtype=bool),
+        n_matched=0,
+        n_valid=0,
+        tile_found=False,
+    )
+    if n == 0 or not bpz_dir:
+        return empty
+    tile_id, ra_pfx = parse_tile_id(tile_token)
+    tbl = _read_photopipe_row_group(
+        bpz_dir,
+        ra_pfx,
+        tile_id,
+        ["ALPHA_J2000", "DELTA_J2000", "Z_B", "T_B", "NBPZ_FILT"],
+    )
+    if tbl is None or len(tbl) == 0:
+        return empty
+
+    pp_ra = tbl["ALPHA_J2000"].to_numpy(zero_copy_only=False)
+    pp_dec = tbl["DELTA_J2000"].to_numpy(zero_copy_only=False)
+    pp_zb = tbl["Z_B"].to_numpy(zero_copy_only=False)
+    pp_tb = tbl["T_B"].to_numpy(zero_copy_only=False)
+    pp_nf = tbl["NBPZ_FILT"].to_numpy(zero_copy_only=False)
+
+    tree = cKDTree(_unit_xyz(pp_ra, pp_dec))
+    rad = math.radians(float(match_radius_arcsec) / 3600.0)
+    dist, idx = tree.query(_unit_xyz(ra_deg, dec_deg), distance_upper_bound=rad)
+    matched = np.isfinite(dist)
+    safe_idx = np.where(matched, idx, 0)
+
+    zb = np.where(matched, pp_zb[safe_idx], np.nan)
+    tb = np.where(matched, pp_tb[safe_idx], np.nan)
+    nf = np.where(matched, pp_nf[safe_idx], 0)
+    b_ln, v_dcr, valid = bpz_table.evaluate(zb, tb, nf, min_filt=min_filt)
+    return dict(
+        b_ln=b_ln,
+        v_dcr_45=v_dcr,
+        valid=valid,
+        n_matched=int(matched.sum()),
+        n_valid=int(valid.sum()),
+        tile_found=True,
+    )
+
+
+def candidate_tiles_for_sky_box(ra_deg: np.ndarray, dec_deg: np.ndarray) -> list[tuple[str, str]]:
+    """Enumerate UNIONS ``(ra_pfx, tile_id)`` tiles overlapping ``(ra_deg, dec_deg)``."""
+    ok = np.isfinite(ra_deg) & np.isfinite(dec_deg)
+    if not np.any(ok):
+        return []
+    ra = np.mod(np.asarray(ra_deg[ok], dtype=np.float64), 360.0)
+    dec = np.asarray(dec_deg[ok], dtype=np.float64)
+    iy_min = int(math.floor(2.0 * (float(dec.min()) + 90.0))) - 1
+    iy_max = int(math.ceil(2.0 * (float(dec.max()) + 90.0))) + 1
+
+    # Handle RA wrap across 0/360 cleanly by checking angular span
+    ra_sorted = np.sort(ra)
+    gaps = np.diff(np.concatenate([ra_sorted, [ra_sorted[0] + 360.0]]))
+    max_gap_i = int(np.argmax(gaps))
+    ra_lo = float(ra_sorted[(max_gap_i + 1) % len(ra_sorted)])
+    ra_hi = float(ra_sorted[max_gap_i])
+    if ra_hi < ra_lo:
+        ra_hi += 360.0
+
+    out: list[tuple[str, str]] = []
+    seen = set()
+    for iy in range(max(0, iy_min), min(360, iy_max) + 1):
+        dec_c = 0.5 * iy - 90.0
+        cos_d = max(math.cos(math.radians(dec_c)), 1e-3)
+        n_ra = max(1, int(round(720.0 * cos_d)))
+        ix_lo = int(math.floor(2.0 * ra_lo * cos_d)) - 1
+        ix_hi = int(math.ceil(2.0 * ra_hi * cos_d)) + 1
+        for ix_raw in range(ix_lo, ix_hi + 1):
+            ix = ix_raw % n_ra
+            key = (f"{ix:03d}", f"{ix:03d}.{iy:03d}")
+            if key not in seen:
+                seen.add(key)
+                out.append(key)
+    return out
+
+
+def load_exposure_star_colours(
+    bpz_dir: str | os.PathLike,
+    ra_deg: np.ndarray,
+    dec_deg: np.ndarray,
+    *,
+    match_radius_arcsec: float = 0.5,
+) -> dict[str, np.ndarray]:
+    """Match an exposure's stars to PhotoPipe DR6 GAaP ``(g-r, r-i, g-i)`` colours."""
+    n = len(ra_deg)
+    nan_arr = lambda: np.full(n, np.nan, dtype=np.float64)
+    if n == 0 or not bpz_dir:
+        return dict(r_i=nan_arr(), g_r=nan_arr(), g_i=nan_arr())
+
+    cols = ["ALPHA_J2000", "DELTA_J2000", "MAG_GAAP_g", "MAG_GAAP_r", "MAG_GAAP_i"]
+    pp_ra, pp_dec, pp_g, pp_r, pp_i = [], [], [], [], []
+    for ra_pfx, tile_id in candidate_tiles_for_sky_box(ra_deg, dec_deg):
+        tbl = _read_photopipe_row_group(bpz_dir, ra_pfx, tile_id, cols)
+        if tbl is None or len(tbl) == 0:
+            continue
+        pp_ra.append(tbl["ALPHA_J2000"].to_numpy(zero_copy_only=False))
+        pp_dec.append(tbl["DELTA_J2000"].to_numpy(zero_copy_only=False))
+        pp_g.append(tbl["MAG_GAAP_g"].to_numpy(zero_copy_only=False))
+        pp_r.append(tbl["MAG_GAAP_r"].to_numpy(zero_copy_only=False))
+        pp_i.append(tbl["MAG_GAAP_i"].to_numpy(zero_copy_only=False))
+
+    if not pp_ra:
+        return dict(r_i=nan_arr(), g_r=nan_arr(), g_i=nan_arr())
+
+    ra_cat = np.concatenate(pp_ra)
+    dec_cat = np.concatenate(pp_dec)
+    mg = np.concatenate(pp_g).astype(np.float64)
+    mr = np.concatenate(pp_r).astype(np.float64)
+    mi = np.concatenate(pp_i).astype(np.float64)
+
+    mg = np.where((mg > 10.0) & (mg < 35.0), mg, np.nan)
+    mr = np.where((mr > 10.0) & (mr < 35.0), mr, np.nan)
+    mi = np.where((mi > 10.0) & (mi < 35.0), mi, np.nan)
+
+    tree = cKDTree(_unit_xyz(ra_cat, dec_cat))
+    rad = math.radians(float(match_radius_arcsec) / 3600.0)
+    dist, idx = tree.query(_unit_xyz(ra_deg, dec_deg), distance_upper_bound=rad)
+    matched = np.isfinite(dist)
+    safe = np.where(matched, idx, 0)
+    g_m = np.where(matched, mg[safe], np.nan)
+    r_m = np.where(matched, mr[safe], np.nan)
+    i_m = np.where(matched, mi[safe], np.nan)
+    return dict(r_i=r_m - i_m, g_r=g_m - r_m, g_i=g_m - i_m)
+
+
+def focal_plane_arcmin(ccd: int, pos_ccd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Map CCD pixel positions ``(N, 2)`` to sky-aligned focal-plane ``(xa, ya)`` [arcmin]."""
+    u_loc, v_loc = R.ccd_coordinates(np.asarray(pos_ccd, dtype=np.float64))
+    sign = -1.0 if R.is_top_ccd(int(ccd)) else 1.0
+    cx, cy = R.ccd_center_fp(int(ccd))
+    fx = cx + (sign * u_loc) * R.LX
+    fy = cy + (sign * v_loc) * R.LY
+    return fx * ARCMIN_PER_PIX, fy * ARCMIN_PER_PIX
+
+
+def evaluate_chromatic_3_from_header(
+    hdr,
+    b_ln: np.ndarray,
+    v_dcr_45: np.ndarray,
+    chrom_valid: np.ndarray,
+    xa_arcmin: np.ndarray,
+    ya_arcmin: np.ndarray,
+    *,
+    params: MegacamChromaticTensor = MEGACAM_CALIBRATED,
+) -> np.ndarray:
+    """Evaluate per-object ``(dg1, dg2, dlnT)`` shifts from ``.psf`` ``JPSF_*`` header cards.
+
+    Returns an all-zero ``(N, 3)`` array when ``JPSF_CM`` is missing or ``'none'``,
+    and zeroes any row with ``chrom_valid == False`` or non-finite inputs.
+    """
+    b = np.asarray(b_ln, dtype=np.float64)
+    v = np.asarray(v_dcr_45, dtype=np.float64)
+    n = len(b)
+    mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
+    if mode in ("", "none") or n == 0:
+        return np.zeros((n, 3), dtype=np.float64)
+
+    valid = np.asarray(chrom_valid, dtype=bool) & np.isfinite(b) & np.isfinite(v)
+    if not np.any(valid):
+        return np.zeros((n, 3), dtype=np.float64)
+
+    ref_b = float(hdr.get("JPSF_RBL", 0.0))
+    ref_v = float(hdr.get("JPSF_RVD", V_DCR_REF_ARCSEC2))
+    tan2_z = float(hdr.get("JPSF_TZ2", 0.0))
+    dcr_u1 = float(hdr.get("JPSF_DU1", 0.0))
+    dcr_u2 = float(hdr.get("JPSF_DU2", 0.0))
+    T_safe = max(float(hdr.get("JPSF_TPS", 0.20)), 0.03)
+
+    db = np.where(valid, b - ref_b, 0.0)
+    dv = np.where(valid, v - ref_v, 0.0)
+    x_deg = np.asarray(xa_arcmin, dtype=np.float64) / 60.0
+    y_deg = np.asarray(ya_arcmin, dtype=np.float64) / 60.0
+
+    dT_opt = (
+        params.dT_opt_arcsec2
+        + params.dT_opt_x_arcsec2 * x_deg
+        + params.dT_opt_y_arcsec2 * y_deg
+    )
+    dlnT = (params.p_see + dT_opt / T_safe) * db + params.c_dcr_size * (dv * tan2_z / T_safe)
+
+    dcr_e = params.c_dcr_ellip * (dv * tan2_z / (2.0 * T_safe))
+    M1_opt = params.M1_opt_arcsec2 + params.M1_opt_x_arcsec2 * x_deg + params.M1_opt_y_arcsec2 * y_deg
+    M2_opt = params.M2_opt_arcsec2 + params.M2_opt_x_arcsec2 * x_deg + params.M2_opt_y_arcsec2 * y_deg
+    dg1 = dcr_e * dcr_u1 + (M1_opt / T_safe) * db
+    dg2 = dcr_e * dcr_u2 + (M2_opt / T_safe) * db
+
+    if mode in ("phys_eb", "phys_pixel"):
+        dg1 = dg1 + float(hdr.get("JPSF_CG1", 0.0)) * db
+        dg2 = dg2 + float(hdr.get("JPSF_CG2", 0.0)) * db
+        dlnT = dlnT + float(hdr.get("JPSF_CDT", 0.0)) * db
+
+    out = np.column_stack([dg1, dg2, dlnT])
+    return np.where(valid[:, None], out, 0.0)

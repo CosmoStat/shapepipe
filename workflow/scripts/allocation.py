@@ -102,6 +102,8 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "REG_MODE", "REG_LAM", "REG_FP", "PSFREG_P",
                    "PSFSPLIT", "SFTRNONY",
                    "JPSF_CNG", "JPSF_FLG", "JPSF_BFT", "JPSF_SG1", "JPSF_ST",
+                   "JPSF_LA", "JPSF_CM", "JPSF_TZ2", "JPSF_DU1", "JPSF_DU2",
+                   "JPSF_TPS", "JPSF_RBL", "JPSF_RVD",
                    "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
@@ -448,6 +450,28 @@ def main():
                        stderr=subprocess.DEVNULL)
 
     passes = raw.pop("star_split_passes", None)
+    _standalone_modes = ("rung2_nonaffine", "stack5")
+    needs_psf_gpu = (
+        split != "finish"
+        and not os.environ.get("SP_JAX_PSF_SERVER")
+        and gpu_servers.gpus()
+        and (
+            cfg.get("psfex_reg_prior") in _standalone_modes
+            or (
+                passes
+                and any(
+                    (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
+                    in _standalone_modes
+                    for spec in passes
+                )
+            )
+        )
+    )
+    psf_servers = []
+    if needs_psf_gpu:
+        psf_servers, psf_socks = gpu_servers.start_psf(cfg, dest / "logs")
+        env.update(SP_JAX_PSF_SERVER=psf_socks, APPTAINERENV_SP_JAX_PSF_SERVER=psf_socks)
+
     if passes:
         servers = []
         if (cfg.get("ngmix_backend") == "jax" and split != "prep"
@@ -475,7 +499,7 @@ def main():
                     pass_raw[k] = spec[k]
                 else:
                     pass_raw.pop(k, None)
-            for k in ("psfex_reg_prior", "psfex_reg_static_template"):
+            for k in ("psfex_reg_prior", "psfex_reg_static_template", "bpz_dir", "bpz_table"):
                 if k in spec:
                     pass_raw[k] = spec[k]
             (local / "run.yaml").write_text(yaml.safe_dump(pass_raw, sort_keys=False))
@@ -514,6 +538,7 @@ def main():
                 overall_rc = rc or 1
                 break
         gpu_servers.stop(servers)
+        gpu_servers.stop(psf_servers)
         (dest / "PASS_TIMINGS.json").write_text(json.dumps(timings, indent=1) + "\n")
         shutil.rmtree(local, ignore_errors=True)
         sys.exit(overall_rc)
@@ -540,6 +565,7 @@ def main():
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
     rc = _run_snakemake_pass(local, env, cmd, status)
     gpu_servers.stop(servers)
+    gpu_servers.stop(psf_servers)
     complete = publish(local, dest, status, star_thresh=cfg.get("psf_star_thresh"))
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \

@@ -410,10 +410,12 @@ psf_star_selection: star_selection
 # `jax_pixel` / `jax_pixel_full` replaces star_field's HSM moments with
 # pixel-level Schur-complement Fisher statistics and an empirical-Bayes
 # wind-anisotropic exponential GP in JAX.
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | jax_pixel_full
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | jax_pixel_full | rung2_nonaffine | stack5
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+bpz_dir: ""                       # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
+bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
 
 # The reserve-star gate's thresholds hold for a CCD with at least this many
 # reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most

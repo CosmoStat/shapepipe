@@ -108,11 +108,13 @@ def _read_star_fits_fast(path: str):
         snr = np.asarray(d["SNR_WIN"], dtype=np.float64)
         mag = np.asarray(d["MAG_AUTO"], dtype=np.float64) if "MAG_AUTO" in d.names else np.full(len(d), 20.0)
         flux = np.asarray(d["FLUX_AUTO"], dtype=np.float64) if "FLUX_AUTO" in d.names else np.full(len(d), 1e4)
+        ra = np.asarray(d["XWIN_WORLD"], dtype=np.float64) if "XWIN_WORLD" in d.names else np.zeros(len(d), dtype=np.float64)
+        dec = np.asarray(d["YWIN_WORLD"], dtype=np.float64) if "YWIN_WORLD" in d.names else np.zeros(len(d), dtype=np.float64)
         from shapepipe.modules.jax_psf_package.chromatic import exposure_geometry_from_header
         obs_geom = exposure_geometry_from_header(hdr)
     return dict(
         vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
-        gain=gain, datasec=datasec, obs_geom=obs_geom,
+        ra=ra, dec=dec, gain=gain, datasec=datasec, obs_geom=obs_geom,
     )
 
 
@@ -193,8 +195,8 @@ def _build_exposure_from_ccds(ccds: Dict[int, dict], train_only: bool = False) -
                 ccd=np.full(n, c, dtype=np.int32),
                 reserve=np.full(n, is_res, dtype=bool),
                 acc=acc, snr=cat["snr"], mag=cat["mag"], flux_auto=cat["flux"],
-                ra=np.zeros(n, dtype=np.float64),
-                dec=np.zeros(n, dtype=np.float64),
+                ra=cat["ra"],
+                dec=cat["dec"],
                 wcs_jac=np.zeros((n, 2, 2), dtype=np.float64),
             ))
 
@@ -774,12 +776,235 @@ def write_jax_star_field(hdul, entry: dict):
         hdr["JPSF_BG1"] = (round(m["bf_g1"], 6), "JAX pixel PSF BF d(g1)/dmag")
         hdr["JPSF_SG1"] = (round(m["sig_g1"], 6), "JAX pixel PSF median posterior sigma(g1)")
         hdr["JPSF_ST"] = (round(m["sig_t"], 6), "JAX pixel PSF median posterior sigma(ln T)")
+        if "lanczos_a" in m:
+            hdr["JPSF_LA"] = (int(m["lanczos_a"]), "Lanczos resampling kernel order")
         if "chrom_mode" in m:
             hdr["JPSF_CM"] = (m["chrom_mode"], "JAX pixel PSF chromatic mode")
             hdr["JPSF_TZ2"] = (round(m["tan2_z"], 6), "Exposure tan^2(zenith) for DCR")
             hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
             hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
             hdr["JPSF_TPS"] = (round(m["T_psf"], 6), "Exposure median HSM T_psf [arcsec^2]")
+            if "ref_b_ln" in m:
+                hdr["JPSF_RBL"] = (round(m["ref_b_ln"], 6), "Chromatic reference b_ln (644.20 nm)")
+            if "ref_v_dcr" in m:
+                hdr["JPSF_RVD"] = (round(m["ref_v_dcr"], 8), "Chromatic reference V_DCR [arcsec^2]")
             hdr["JPSF_CDT"] = (round(m["chrom_dT"], 5), "EB delta p_see per b_ln")
             hdr["JPSF_CG1"] = (round(m["chrom_dg1"], 5), "EB delta dg1 per b_ln")
             hdr["JPSF_CG2"] = (round(m["chrom_dg2"], 5), "EB delta dg2 per b_ln")
+
+
+def _build_exposure_from_star_paths(
+    train_by_ccd: Dict[int, str],
+    reserve_by_ccd: Optional[Dict[int, str]] = None,
+    *,
+    train_only: bool = False,
+) -> ExposureData:
+    """Assemble sky-aligned ExposureData directly from star FITS (zero PSFEx)."""
+    obs_geom = {}
+    rows = []
+    for c in sorted(train_by_ccd):
+        tr = _read_star_fits_fast(train_by_ccd[c])
+        te = (
+            None
+            if (train_only or not reserve_by_ccd or c not in reserve_by_ccd)
+            else (
+                _read_star_fits_fast(reserve_by_ccd[c])
+                if os.path.exists(reserve_by_ccd[c])
+                else None
+            )
+        )
+        if tr is None:
+            continue
+        if not obs_geom and tr.get("obs_geom"):
+            obs_geom = tr["obs_geom"]
+        tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
+        ccd_sky = _robust_sky_std(tr["vig"], tr_valid)
+
+        top = R.is_top_ccd(c)
+        sign = -1.0 if top else 1.0
+        cx, cy = R.ccd_center_fp(c)
+
+        for is_res, cat in ((False, tr), (True, te)):
+            if cat is None:
+                continue
+            n = len(cat["pos"])
+            valid = _vignet_valid_mask(cat["vig"], cat["bary"], cat["datasec"])
+            vig = np.where(valid, cat["vig"], 0.0).astype(np.float32)
+            off_ccd = cat["off"]
+            if top:
+                vig = vig[:, ::-1, ::-1].copy()
+                valid = valid[:, ::-1, ::-1].copy()
+                off_fp = -off_ccd
+            else:
+                off_fp = off_ccd.copy()
+
+            u_loc, v_loc = R.ccd_coordinates(cat["pos"])
+            u_fp = sign * u_loc
+            v_fp = sign * v_loc
+            fx = cx + u_fp * R.LX
+            fy = cy + v_fp * R.LY
+
+            rows.append(
+                dict(
+                    vignets=vig,
+                    masks=valid,
+                    sky_std=np.full(n, ccd_sky, dtype=np.float64),
+                    gain=np.full(n, cat["gain"], dtype=np.float64),
+                    offsets_fp=off_fp,
+                    offsets_ccd=off_ccd,
+                    pos_ccd=cat["pos"],
+                    u_fp=u_fp,
+                    v_fp=v_fp,
+                    fx=fx,
+                    fy=fy,
+                    xa=fx * ARCMIN,
+                    ya=fy * ARCMIN,
+                    ccd=np.full(n, c, dtype=np.int32),
+                    reserve=np.full(n, is_res, dtype=bool),
+                    acc=np.ones(n, dtype=bool),
+                    snr=cat["snr"],
+                    mag=cat["mag"],
+                    flux_auto=cat["flux"],
+                    ra=cat["ra"],
+                    dec=cat["dec"],
+                    wcs_jac=np.zeros((n, 2, 2), dtype=np.float64),
+                )
+            )
+    if not rows:
+        raise RuntimeError("No valid stars found across exposure CCDs")
+    cat_all = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
+    return ExposureData(eid=0, ccd_info={}, obs_geom=obs_geom, **cat_all)
+
+
+def write_standalone_psf_file(
+    psf_path: str,
+    ccd: int,
+    entry: dict,
+    *,
+    prior_mode: str = "stack5",
+    star_split_half: str = "",
+):
+    """Write a standard ShapePipe/PSFEx-compatible `.psf` file atomically from
+    a standalone zero-PSFEx ``rung2_nonaffine`` per-CCD fit entry.
+    """
+    L_loc = R.local_to_global(entry["L_glob"], ccd)
+    M_inv = np.linalg.inv(R.psfex_to_ortho_matrix(R.XC, R.LX, R.YC, R.LY))
+    B_loc = np.tensordot(M_inv, L_loc, axes=(1, 0)).astype(np.float32)
+    n_mod = B_loc.shape[-1]
+
+    col = fits.Column(
+        name="PSF_MASK",
+        format=f"{6 * n_mod * n_mod}E",
+        dim=f"({n_mod},{n_mod},6)",
+        array=B_loc[None, ...],
+    )
+    tbhdu = fits.BinTableHDU.from_columns([col], name="PSF_DATA")
+    hdr = tbhdu.header
+    hdr["POLNAXIS"] = (2, "Number of context parameters")
+    hdr["POLNGRP"] = (1, "Number of context groups")
+    hdr["POLDEG1"] = (2, "Polynomial degree for group 1")
+    hdr["POLNAME1"] = ("XWIN_IMAGE", "Name of context parameter 1")
+    hdr["POLNAME2"] = ("YWIN_IMAGE", "Name of context parameter 2")
+    hdr["POLGRP1"] = (1, "Polynom group for context parameter 1")
+    hdr["POLGRP2"] = (1, "Polynom group for context parameter 2")
+    hdr["POLZERO1"] = (float(R.XC), "Offset value for context parameter 1")
+    hdr["POLSCAL1"] = (float(R.LX), "Scale value for context parameter 1")
+    hdr["POLZERO2"] = (float(R.YC), "Offset value for context parameter 2")
+    hdr["POLSCAL2"] = (float(R.LY), "Scale value for context parameter 2")
+    hdr["PSF_SAMP"] = (float(entry["sampling"]), "Sampling step of the PSF data [pix]")
+    hdr["PSF_FWHM"] = (round(float(entry["fwhm_pix"]), 4), "Median PSF FWHM [pix]")
+    hdr["LOADED"] = (int(entry["n_acc"]), "Training stars loaded")
+    hdr["ACCEPTED"] = (int(entry["n_acc"]), "Training stars accepted")
+    hdr["CHI2"] = (round(float(entry["chi2"]), 4), "Median reduced pixel chi2")
+    hdr["PSFREG_L"] = (0.0, "Gram-Ridge quadratic penalty")
+    hdr["PSFREG_1"] = (0.0, "Gram-Ridge linear penalty")
+    hdr["PSFREG_P"] = (str(prior_mode), "Standalone JAX pixel PSF mode")
+    hdr["PSFREG_D"] = (8, "Focal-plane prior polynomial degree")
+    if star_split_half:
+        hdr["PSFSPLIT"] = (star_split_half, "Disjoint 50/50 star-split half (A or B)")
+        hdr["SFTRNONY"] = (True, "STAR_FIELD trained on training half only")
+
+    hdul = fits.HDUList([fits.PrimaryHDU(), tbhdu])
+    write_jax_star_field(hdul, entry)
+
+    os.makedirs(os.path.dirname(psf_path), exist_ok=True)
+    tmp_path = f"{psf_path}.jpsftmp.{os.getpid()}"
+    hdul.writeto(tmp_path, overwrite=True)
+    os.replace(tmp_path, psf_path)
+
+
+def run_standalone_rung2_exposure(
+    train_paths: list[str],
+    reserve_paths: list[str],
+    out_psf_dir: str,
+    *,
+    prior_mode: str = "stack5",
+    bpz_dir: str = "",
+    star_split_half: str = "",
+    chromatic_mode: Optional[str] = None,
+) -> dict:
+    """Fit standalone zero-PSFEx ``rung2_nonaffine`` (+ optional 12-param chromatic
+    + star-split) across an exposure and write standard ``.psf`` files directly.
+    """
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        load_exposure_star_colours,
+    )
+    from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
+        Rung2NonAffineConfig,
+        fit_rung2_nonaffine_for_pipeline,
+    )
+
+    t0 = time.time()
+    split = R._normalize_star_split_half(star_split_half)
+    train_only = bool(split)
+    train_by_ccd = {R._ccd_id_from_path(p): p for p in train_paths}
+    reserve_by_ccd = (
+        {} if train_only else {R._ccd_id_from_path(p): p for p in reserve_paths}
+    )
+    if not train_by_ccd:
+        return {"status": "no_valid_ccds", "prior_mode": prior_mode, "n_regularized": 0}
+
+    exp = _build_exposure_from_star_paths(
+        train_by_ccd, reserve_by_ccd, train_only=train_only
+    )
+    if chromatic_mode is None:
+        chromatic_mode = "phys_prior" if prior_mode == "stack5" else "none"
+
+    if chromatic_mode != "none" and bpz_dir:
+        scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
+        exp.r_i = scols["r_i"]
+        exp.g_r = scols["g_r"]
+        exp.g_i = scols["g_i"]
+
+    cfg = Rung2NonAffineConfig(chromatic_mode=chromatic_mode)
+    entries = fit_rung2_nonaffine_for_pipeline(exp, cfg=cfg, train_only=train_only)
+    if not entries:
+        return {"status": "no_valid_ccds", "prior_mode": prior_mode, "n_regularized": 0}
+
+    os.makedirs(out_psf_dir, exist_ok=True)
+    for ccd, entry in entries.items():
+        if ccd not in train_by_ccd:
+            continue
+        stem = os.path.splitext(os.path.basename(train_by_ccd[ccd]))[0]
+        psf_path = os.path.join(out_psf_dir, f"{stem}.psf")
+        write_standalone_psf_file(
+            psf_path,
+            ccd,
+            entry,
+            prior_mode=prior_mode,
+            star_split_half=split,
+        )
+
+    n_acc_med = float(np.median([e["n_acc"] for e in entries.values()]))
+    chi2_med = float(np.median([e["chi2"] for e in entries.values()]))
+    return {
+        "status": "ok",
+        "prior_mode": prior_mode,
+        "chromatic_mode": chromatic_mode,
+        "star_split_half": split or "full",
+        "n_regularized": len(entries),
+        "n_skipped": 0,
+        "median_n_acc": n_acc_med,
+        "median_chi2": round(chi2_med, 4),
+        "seconds": round(time.time() - t0, 3),
+    }

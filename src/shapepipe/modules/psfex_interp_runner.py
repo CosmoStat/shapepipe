@@ -45,6 +45,16 @@ def psfex_interp_runner(
         if config.has_option(module_config_sec, "DEFAULT_COLOUR")
         else None
     )
+    bpz_dir = (
+        config.getexpanded(module_config_sec, "BPZ_DIR").strip()
+        if config.has_option(module_config_sec, "BPZ_DIR")
+        else ""
+    ) or None
+    bpz_table = (
+        config.getexpanded(module_config_sec, "BPZ_TABLE").strip()
+        if config.has_option(module_config_sec, "BPZ_TABLE")
+        else ""
+    ) or None
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":
@@ -118,6 +128,8 @@ def psfex_interp_runner(
             chi2_thresh,
             stamp_phase,
             default_colour,
+            bpz_dir=bpz_dir,
+            bpz_table=bpz_table,
         )
 
         # Process inputs multi-epoch
@@ -126,8 +138,9 @@ def psfex_interp_runner(
     # Run in VALIDATION mode
     elif mode == "VALIDATION":
 
-        # Set input paths
-        psfcat_path, galcat_path, psfex_cat_path = input_file_list
+        # Set input paths (psfex_cat is optional in standalone zero-PSFEx modes)
+        psfcat_path, galcat_path = input_file_list[0], input_file_list[1]
+        psfex_cat_path = input_file_list[2] if len(input_file_list) >= 3 else None
 
         # Reserve-star gate thresholds; without them the reserve stars are
         # measured but the model is not judged
@@ -163,6 +176,8 @@ def psfex_interp_runner(
             stamp_phase,
             default_colour,
             reserve_gate,
+            bpz_dir=bpz_dir,
+            bpz_table=bpz_table,
         )
 
         # Process inputs validation

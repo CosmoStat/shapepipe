@@ -120,6 +120,12 @@ if EXPOSURE_MASKING == "weightmask":
 # ~2500 stars uses one thread (8.3 GB), with only 1.75x speedup on 8 BLAS threads.
 # The per-CCD stages run 2 wide without reserving 8 cores for the serial fit.
 # MCCD campaigns are refused by Snakefile::refuse_unpersistable_psf.
+STANDALONE_JAX_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
+    "rung2_nonaffine",
+    "stack5",
+)
+
+
 def _exp_psf_env():
     env = {}
     if PSF_MODEL == "psfex":
@@ -127,7 +133,15 @@ def _exp_psf_env():
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
         if not STAMP_PHASE:
             env["SP_STAMP_PHASE"] = "False"
-        _joint_prior = PSFEX_REG_PRIOR in ("joint", "joint_stars", "jax_pixel", "jax_pixel_full")
+        _joint_prior = PSFEX_REG_PRIOR in (
+            "joint",
+            "joint_stars",
+            "jax_pixel",
+            "jax_pixel_full",
+            "jax_pixel_chromatic",
+            "rung2_nonaffine",
+            "stack5",
+        )
         if _joint_prior or PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
             if PSFEX_REG_LAMBDA not in ("0", "0.0"):
                 env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
@@ -139,6 +153,8 @@ def _exp_psf_env():
                 env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
             if PSFEX_REG_STATIC_TEMPLATE:
                 env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
+        if BPZ_DIR:
+            env["SP_BPZ_DIR"] = BPZ_DIR
     if PSF_STAR_SELECTION != "star_selection":
         env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
@@ -154,14 +170,25 @@ def _exp_psf_env():
     if PSFEX_REG_STAR_THRESH:
         env["SP_PSFEX_REG_STAR_THRESH"] = PSFEX_REG_STAR_THRESH
     if PSF_REUSE_PREP and PSF_MODEL == "psfex":
-        env["SP_EXP_PSF_MODULES"] = (
-            "setools_runner, star_colour_runner, psfex_runner, "
-            "psfex_reg_runner, psfex_interp_runner"
-        )
+        if STANDALONE_JAX_PSF:
+            env["SP_EXP_PSF_MODULES"] = (
+                "setools_runner, star_colour_runner, "
+                "psfex_reg_runner, psfex_interp_runner"
+            )
+        else:
+            env["SP_EXP_PSF_MODULES"] = (
+                "setools_runner, star_colour_runner, psfex_runner, "
+                "psfex_reg_runner, psfex_interp_runner"
+            )
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None
+
+
+_EXP_PSF_CONFIG = (
+    "config_exp_jax_psf.ini" if STANDALONE_JAX_PSF else f"config_exp_{PSF_MODEL}.ini"
+)
 
 
 rule exp_psf:
@@ -186,7 +213,7 @@ rule exp_psf:
         mem_mb = lambda wc, attempt: 16000 * attempt,
         runtime = 240
     shell:
-        sp_shell("exp_psf", f"config_exp_{PSF_MODEL}.ini")
+        sp_shell("exp_psf", _EXP_PSF_CONFIG)
 
 
 # --- persistence -----------------------------------------------------------

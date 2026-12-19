@@ -55,7 +55,18 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
-from shapepipe.modules.jax_psf_package.data import ExposureData
+from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+    MEAN_STAR_BLN_644,
+    MEAN_STAR_VDCR,
+    star_spectral_moments,
+)
+from shapepipe.modules.jax_psf_package.chromatic import (
+    MEGACAM_CALIBRATED_PHYS,
+    ChromaticConfig,
+    evaluate_chromatic_3,
+    fit_joint_bf_and_chromatic_3,
+)
+from shapepipe.modules.jax_psf_package.data import ARCMIN, ExposureData
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     _aniso_distance,
     build_geometry_arrays,
@@ -123,6 +134,13 @@ class Rung2NonAffineConfig:
     use_brighter_fatter: bool = True
     eval_bf_at_star_flux: bool = True
     bf_2d_stage1: bool = True       # orthogonalized 2D pixel BF residual stamp on top of Stage 2
+
+    # Optional physical chromaticity (12-param MegaCam WFC + Maunakea DCR + Pickles locus)
+    chromatic_mode: str = "none"    # "none" | "phys_prior" | "phys_eb"
+    ref_b_ln: float = MEAN_STAR_BLN_644
+    ref_v_dcr_45: float = MEAN_STAR_VDCR
+    prior_sigma_p_see: float = 0.15
+    prior_sigma_g_slope: float = 0.008
 
 
 def _next_bucket(n: int, buckets: tuple) -> int:
@@ -1498,3 +1516,636 @@ def _render_stage2_final(
         return ky @ st @ kx.T
 
     return jax.vmap(_one)(c_idx, psi_a, d3_a, off_a)
+
+
+def fit_rung2_nonaffine_for_pipeline(
+    exp: ExposureData,
+    cfg: Optional[Rung2NonAffineConfig] = None,
+    *,
+    train_only: bool = False,
+    grid_ny: int = 12,
+    grid_nx: int = 6,
+) -> dict:
+    """Fit standalone zero-PSFEx non-affine 40-CCD JAX pixel PSF + optional
+    12-parameter MegaCam chromaticity and return per-CCD `.psf` basis +
+    ``STAR_FIELD`` grids ``(2, M, grid_ny, grid_nx)`` and CCD-local stamps.
+    """
+    if cfg is None:
+        cfg = Rung2NonAffineConfig()
+    t0 = time.time()
+
+    n_nat = exp.stamp_size
+    sampling = float(cfg.sampling)
+    a = int(cfg.lanczos_a)
+    n_mod = int(round((n_nat - 1) / sampling)) + 1
+    if n_mod % 2 == 0:
+        n_mod += 1
+    n_c = min(int(cfg.n_nat_var), n_nat)
+    if n_c % 2 == 0:
+        n_c += 1
+    n_v = min(n_mod, int(np.ceil((n_c - 1 + 2 * a) / sampling)) + 1)
+    if n_v % 2 == 0:
+        n_v = min(n_mod, n_v + 1)
+    if n_v % 2 == 0:
+        n_v -= 1
+    v_start = (n_mod - n_v) // 2
+    v_end = v_start + n_v
+
+    tr_base = (
+        (np.ones(exp.n_stars, dtype=bool) if train_only else (~exp.reserve))
+        & exp.acc
+        & (exp.mag > 18.0)
+        & (exp.mag < 22.5)
+        & (exp.snr > 10.0)
+    )
+    N = exp.n_stars
+    N_pad = _next_bucket(N, STAR_BUCKETS)
+
+    vig_pad = np.zeros((N_pad, n_nat, n_nat), dtype=np.float64)
+    msk_pad = np.zeros((N_pad, n_nat, n_nat), dtype=bool)
+    sky_var_pad = np.ones(N_pad, dtype=np.float64)
+    inv_gain_pad = np.full(N_pad, 1.0 / float(np.median(exp.gain)), dtype=np.float64)
+    off_pad = np.zeros((N_pad, 2), dtype=np.float64)
+    ccd_pad = np.zeros(N_pad, dtype=np.int32)
+    psi_pad = np.zeros((N_pad, 6), dtype=np.float64)
+
+    vig_pad[:N] = exp.vignets.astype(np.float64)
+    msk_pad[:N] = exp.masks
+    sky_var_pad[:N] = exp.sky_std**2
+    inv_gain_pad[:N] = 1.0 / exp.gain
+    off_pad[:N] = exp.offsets_fp
+    ccd_pad[:N] = exp.ccd
+    psi_pad[:N] = R.ortho_design(exp.u_fp, exp.v_fp)
+
+    vig_j = jnp.asarray(vig_pad)
+    msk_j = jnp.asarray(msk_pad)
+    sky_var_j = jnp.asarray(sky_var_pad)
+    inv_gain_j = jnp.asarray(inv_gain_pad)
+    off_j = jnp.asarray(off_pad)
+    ccd_j = jnp.asarray(ccd_pad)
+    psi_j = jnp.asarray(psi_pad)
+
+    # Stage 1a: Exposure-mean oversampled PSF P_0
+    P0_init = _initial_mean_psf_fast(exp, tr_base, sampling, n_mod, a)
+    L_p0_only = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64)
+    L_p0_only = L_p0_only.at[:, 0].set(jnp.asarray(P0_init)[None, :, :])
+
+    s0_init = _render_ccd_basis_only_native(L_p0_only, ccd_j, psi_j, off_j, sampling, n_nat, a)
+    f_hat, var, chi2_init = _flux_and_smooth_var_jax(vig_j, msk_j, s0_init, sky_var_j, inv_gain_j)
+
+    f_np = np.asarray(f_hat)[:N]
+    chi2_init_np = np.asarray(chi2_init)[:N]
+    tr_p0_ok = tr_base & (f_np > 100.0) & np.isfinite(chi2_init_np)
+    r2_cut = np.percentile(chi2_init_np[tr_p0_ok], 92) if np.any(tr_p0_ok) else 1e6
+    alpha_all = 1.0 / (1.0 + (np.clip(exp.snr, 1.0, 2000.0) * cfg.star_floor_s1) ** 2)
+    val_p0 = np.zeros(N_pad, dtype=np.float64)
+    val_p0[:N] = (tr_p0_ok & (chi2_init_np <= r2_cut)).astype(np.float64) * alpha_all
+
+    yy, xx = np.mgrid[:n_nat, :n_nat]
+    ap20 = jnp.asarray((np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 20.0).astype(np.float64))
+    w_p0 = (msk_j.astype(jnp.float64) * ap20[None]) / var
+
+    P0 = _solve_mean_p0_cg_padded(
+        vig_j, w_p0, f_hat, off_j, jnp.asarray(val_p0),
+        cfg.lap_reg_p0, cfg.outer_reg_p0, n_mod, sampling, a, cfg.n_cg_p0,
+    )
+    p0_nat0 = _render_lanczos_batch_safe(P0[None], jnp.zeros((1, 2)), sampling, n_nat, a)
+    p0_sum = float(jnp.sum(p0_nat0))
+    P0 = P0 / max(p0_sum, 1e-12)
+    _, _, T_p0_init = jax_adaptive_moments(p0_nat0 / max(p0_sum, 1e-12))
+    T_p0_pix = float(T_p0_init[0])
+    sigma_psf_nat = float(np.sqrt(max(T_p0_pix / 2.0, 0.7)))
+
+    L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
+    s0_p0 = _render_ccd_basis_only_native(L_p0, ccd_j, psi_j, off_j, sampling, n_nat, a)
+    f_hat, var, _ = _flux_and_smooth_var_jax(vig_j, msk_j, s0_p0, sky_var_j, inv_gain_j)
+
+    # Stage 1b: Joint 40-CCD Bayesian Non-Affine Pixel Field Delta L_{c,m}
+    P0_np = np.asarray(P0)
+    P0_var = P0_np[v_start:v_end, v_start:v_end]
+    W_env, s_sh, W_fft_sh, s_sz, W_fft_sz = _calibrate_pixel_priors(P0_var, sigma_psf_nat, cfg)
+    V_sh, lam_sh_sp, V_sz, lam_sz_sp = _get_spatial_prior_eig(
+        cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms
+    )
+
+    f_np = np.asarray(f_hat)[:N]
+    var_np = np.asarray(var)[:N]
+    s0_p0_np = np.asarray(s0_p0)[:N]
+    tr_s1_idx = np.flatnonzero(tr_base & (f_np > 100.0) & np.all(np.isfinite(var_np), axis=(1, 2)))
+
+    rob_w_s1 = np.ones(len(tr_s1_idx), dtype=np.float64)
+    res_c, w_eff_c, f_c, psi_c, off_c, valid_c = _pack_ccd_tensors(
+        exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
+    )
+    u_zero = jnp.zeros((N_CCDS_FULL, 6, n_v, n_v), dtype=jnp.float64)
+    dL_1, u_1, rel_res_1 = _solve_joint_40ccd_pcg(
+        res_c, w_eff_c, f_c, psi_c, off_c,
+        V_sh, lam_sh_sp, V_sz, lam_sz_sp, W_env, s_sh, W_fft_sh, s_sz, W_fft_sz,
+        u_zero, valid_c, n_v, sampling, a, cfg.n_pcg_pass1,
+    )
+
+    L_glob_1 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_1)
+    piston_nat_1 = _render_lanczos_batch_safe(
+        L_glob_1[:, 0], jnp.zeros((N_CCDS_FULL, 2)), sampling, n_nat, a
+    )
+    piston_sums_1 = jnp.maximum(jnp.sum(piston_nat_1, axis=(1, 2)), 0.5)
+    L_glob_1 = L_glob_1 / piston_sums_1[:, None, None, None]
+
+    s0_1 = _render_ccd_basis_only_native(L_glob_1, ccd_j, psi_j, off_j, sampling, n_nat, a)
+    f_hat, var, chi2_1 = _flux_and_smooth_var_jax(vig_j, msk_j, s0_1, sky_var_j, inv_gain_j)
+
+    chi2_1_np = np.asarray(chi2_1)[:N]
+    f_np = np.asarray(f_hat)[:N]
+    var_np = np.asarray(var)[:N]
+    rob_w_s1 = np.minimum(1.0, 3.0 / np.maximum(chi2_1_np[tr_s1_idx], 1.0)) * (
+        (chi2_1_np[tr_s1_idx] < 25.0) & np.isfinite(chi2_1_np[tr_s1_idx])
+    )
+
+    if cfg.refine_p0_pass2:
+        val_p0_2 = np.zeros(N_pad, dtype=np.float64)
+        val_p0_2[tr_s1_idx] = rob_w_s1 * alpha_all[tr_s1_idx]
+        res_p0_2 = vig_j - f_hat[:, None, None] * s0_1
+        w_p0_2 = (msk_j.astype(jnp.float64) * ap20[None]) / var
+        dP0 = _solve_mean_p0_cg_padded(
+            res_p0_2, w_p0_2, f_hat, off_j, jnp.asarray(val_p0_2),
+            cfg.lap_reg_p0 * 2.0, cfg.outer_reg_p0, n_mod, sampling, a, 20,
+        )
+        u1_mean0 = jnp.mean(u_1[:, 0], axis=0)
+        dL1_mean0 = u1_mean0 * W_env
+        P0 = P0 + dP0
+        P0 = P0.at[v_start:v_end, v_start:v_end].add(dL1_mean0)
+        p0_sum = float(jnp.sum(_render_lanczos_batch_safe(P0[None], jnp.zeros((1, 2)), sampling, n_nat, a)))
+        P0 = P0 / max(p0_sum, 1e-12)
+        P0_np = np.asarray(P0)
+        u_1_warm = u_1.at[:, 0].add(-u1_mean0[None])
+        L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
+        s0_p0 = _render_ccd_basis_only_native(L_p0, ccd_j, psi_j, off_j, sampling, n_nat, a)
+        s0_p0_np = np.asarray(s0_p0)[:N]
+    else:
+        u_1_warm = u_1
+
+    if cfg.n_pcg_pass2 > 0:
+        res_c2, w_eff_c2, f_c2, psi_c2, off_c2, valid_c2 = _pack_ccd_tensors(
+            exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
+        )
+        dL_2, _, rel_res_2 = _solve_joint_40ccd_pcg(
+            res_c2, w_eff_c2, f_c2, psi_c2, off_c2,
+            V_sh, lam_sh_sp, V_sz, lam_sz_sp, W_env, s_sh, W_fft_sh, s_sz, W_fft_sz,
+            u_1_warm, valid_c2, n_v, sampling, a, cfg.n_pcg_pass2,
+        )
+    else:
+        dL_2, rel_res_2 = dL_1, rel_res_1
+
+    L_glob_40 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_2)
+    piston_nat_2 = _render_lanczos_batch_safe(
+        L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2)), sampling, n_nat, a
+    )
+    piston_sums_2 = jnp.maximum(jnp.sum(piston_nat_2, axis=(1, 2)), 0.5)
+    L_glob_40 = L_glob_40 / piston_sums_2[:, None, None, None]
+    s0_s1 = _render_ccd_basis_only_native(L_glob_40, ccd_j, psi_j, off_j, sampling, n_nat, a)
+    t_s1 = time.time() - t0
+
+    # Stage 2: Pure-JAX moments + pixel Fisher around non-affine Stage 1 base
+    f_hat, var, _ = _flux_and_smooth_var_jax(vig_j, msk_j, s0_s1, sky_var_j, inv_gain_j)
+    g1_b, g2_b, T_b = jax_adaptive_moments(s0_s1)
+    g1_b_np = np.asarray(g1_b)[:N]
+    g2_b_np = np.asarray(g2_b)[:N]
+    T_b_np = np.asarray(T_b)[:N]
+    T_med_pix = float(np.median(T_b_np[tr_s1_idx])) if len(tr_s1_idx) > 0 else T_p0_pix
+    T_psf_arcsec2 = T_med_pix * (0.187**2)
+    base_theta_np = np.column_stack(
+        [g1_b_np, g2_b_np, np.log(np.maximum(T_b_np, 0.5) / max(T_med_pix, 0.5))]
+    )
+
+    r_ap = float(cfg.aperture_radius)
+    if cfg.aperture_sigma_mult > 0.0:
+        sig_med = float(np.sqrt(max(T_med_pix / 2.0, 0.7)))
+        r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_med, 6.5, 16.0))
+    ap_core = jnp.asarray((np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= r_ap).astype(np.float64))
+
+    F3, h3, chi2_s2 = _schur_fisher_core3_padded(vig_j, msk_j, s0_s1, f_hat, var, off_j, ap_core)
+    F3_np = np.asarray(F3)[:N]
+    h3_np = np.asarray(h3)[:N]
+    chi2_np = np.asarray(chi2_s2)[:N]
+    f_np = np.asarray(f_hat)[:N]
+
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-6)
+    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
+    F3_inv_diag = np.diagonal(F3_inv, axis1=1, axis2=2)
+
+    good_star = (
+        exp.acc
+        & f3_spd
+        & (exp.mag > 18.0)
+        & (exp.mag < 22.5)
+        & (exp.snr > 10.0)
+        & np.isfinite(chi2_np)
+        & (chi2_np < 15.0)
+        & (f_np > 100.0)
+        & np.all(np.isfinite(theta3_mle), axis=1)
+        & (np.abs(theta3_mle[:, 0]) < 0.10)
+        & (np.abs(theta3_mle[:, 1]) < 0.10)
+        & (np.abs(theta3_mle[:, 2]) < 0.35)
+    )
+
+    bf_norm = 0.4 * np.log(10.0)
+    x_bf_all = (1.0 - np.power(10.0, -0.4 * np.clip(exp.mag - 20.0, -2.5, 10.0))) / bf_norm
+    x_bf_faint = 1.0 / bf_norm
+
+    # Optional 12-param MegaCam physical chromaticity + Maunakea DCR
+    use_chrom = str(cfg.chromatic_mode or "none").strip().lower() not in ("", "none")
+    chrom_cfg = ChromaticConfig(
+        mode=str(cfg.chromatic_mode) if use_chrom else "none",
+        phys=MEGACAM_CALIBRATED_PHYS,
+        fit_size_slope=True,
+        fit_ellip_slopes=True,
+        fit_fp_wedge=False,
+        prior_sigma_p_see=float(cfg.prior_sigma_p_see),
+        prior_sigma_g_slope=float(cfg.prior_sigma_g_slope),
+        ref_b_ln=float(cfg.ref_b_ln),
+        ref_v_dcr_45=float(cfg.ref_v_dcr_45),
+    )
+    obs_geom = exp.obs_geom or {}
+    tan2_z = float(obs_geom.get("tan2_z", 0.0))
+    dcr_u1 = float(obs_geom.get("dcr_u1", 0.0))
+    dcr_u2 = float(obs_geom.get("dcr_u2", 0.0))
+    if use_chrom and (exp.r_i is not None or exp.g_r is not None or exp.g_i is not None):
+        b_ln_all, v_dcr_all, chrom_valid_all = star_spectral_moments(
+            r_i=exp.r_i, g_r=exp.g_r, g_i=exp.g_i
+        )
+    else:
+        b_ln_all = np.full(N, float(cfg.ref_b_ln), dtype=np.float64)
+        v_dcr_all = np.full(N, float(cfg.ref_v_dcr_45), dtype=np.float64)
+        chrom_valid_all = np.zeros(N, dtype=bool)
+
+    chrom_fit = dict(
+        bf_slopes_3=np.zeros(3, dtype=np.float64),
+        chrom_delta_coef=np.zeros((3, 1), dtype=np.float64),
+        chrom_ccd_coef={},
+    )
+
+    # Fit EB GP hyperparams ONCE on training stars (shared across slots 0 & 1)
+    tr0_idx = np.flatnonzero(good_star & (True if train_only else (~exp.reserve)))
+    if len(tr0_idx) < 20:
+        return {}
+    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
+    n_tr0_pad = _next_bucket(len(tr0_idx), STAR_BUCKETS)
+    geom_tr0_pad = _pad_geom(geom_all, tr0_idx, n_tr0_pad)
+    fv_g0 = 0.5 * (F3_inv_diag[tr0_idx, 0] + F3_inv_diag[tr0_idx, 1])
+    fv_t0 = F3_inv_diag[tr0_idx, 2]
+    bf_m0 = (exp.mag[tr0_idx] > 18.3) & (exp.mag[tr0_idx] < 22.3)
+
+    bf_slopes_0 = np.zeros(3, dtype=np.float64)
+    if use_chrom:
+        w3_0 = np.column_stack([
+            1.0 / (fv_g0 + cfg.shape_floor**2),
+            1.0 / (fv_g0 + cfg.shape_floor**2),
+            1.0 / (fv_t0 + cfg.size_floor**2),
+        ])
+        chrom_fit = fit_joint_bf_and_chromatic_3(
+            theta3_mle[tr0_idx], w3_0, x_bf_all[tr0_idx], bf_m0,
+            b_ln_all[tr0_idx], v_dcr_all[tr0_idx],
+            exp.xa[tr0_idx], exp.ya[tr0_idx], exp.ccd[tr0_idx],
+            tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
+            use_bf=cfg.use_brighter_fatter, chrom_cfg=chrom_cfg,
+            chrom_valid=chrom_valid_all[tr0_idx],
+        )
+        bf_slopes_0 = chrom_fit["bf_slopes_3"].copy()
+    elif cfg.use_brighter_fatter:
+        for m_i, (fv, fl0) in ((0, (fv_g0, cfg.shape_floor)), (1, (fv_g0, cfg.shape_floor)), (2, (fv_t0, cfg.size_floor))):
+            w_m = np.where(bf_m0, 1.0 / (fv + fl0**2), 0.0)
+            bf_slopes_0[m_i] = _huber_slope(x_bf_all[tr0_idx], theta3_mle[tr0_idx, m_i], w_m)
+
+    y3_0 = theta3_mle[tr0_idx] + base_theta_np[tr0_idx]
+    if cfg.use_brighter_fatter:
+        y3_0 = y3_0 - x_bf_all[tr0_idx, None] * bf_slopes_0[None, :]
+    if use_chrom:
+        c3_0 = evaluate_chromatic_3(
+            b_ln_all[tr0_idx], v_dcr_all[tr0_idx], exp.xa[tr0_idx], exp.ya[tr0_idx],
+            exp.ccd[tr0_idx], tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
+            chrom_fit, chrom_cfg, chrom_valid=chrom_valid_all[tr0_idx],
+        )
+        y3_0 = y3_0 - c3_0
+
+    k_base = cfg.kernel.replace("aniso_", "")
+    p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
+    p_size = STAR_FIELD_SIZE_PARAMS.copy()
+    c_noise_g, floor_g = 1.0, float(cfg.shape_floor)
+    c_noise_t, floor_t = 1.0, float(cfg.size_floor)
+    if cfg.fit_gp_hyper:
+        yg_pad = np.zeros((n_tr0_pad, 2), dtype=np.float64)
+        yg_pad[: len(tr0_idx)] = y3_0[:, :2]
+        fvg_pad = np.ones(n_tr0_pad, dtype=np.float64)
+        fvg_pad[: len(tr0_idx)] = fv_g0
+        p_shape, c_noise_g, floor_g = _fit_eb_gp_fast(
+            geom_tr0_pad, jnp.asarray(yg_pad), jnp.asarray(fvg_pad),
+            p_shape, init_c_noise=1.0, init_floor=cfg.shape_floor,
+            kernel=cfg.kernel, include_poly=True,
+            fit_signal=True, fit_noise=True, fit_ccd_jumps=cfg.fit_ccd_jumps,
+        )
+        yt_pad = np.zeros((n_tr0_pad, 1), dtype=np.float64)
+        yt_pad[: len(tr0_idx), 0] = y3_0[:, 2] - float(np.mean(y3_0[:, 2]))
+        fvt_pad = np.ones(n_tr0_pad, dtype=np.float64)
+        fvt_pad[: len(tr0_idx)] = fv_t0
+        p_size, c_noise_t, floor_t = _fit_eb_gp_fast(
+            geom_tr0_pad, jnp.asarray(yt_pad), jnp.asarray(fvt_pad),
+            p_size, init_c_noise=1.0, init_floor=cfg.size_floor,
+            kernel=cfg.kernel, include_poly=True,
+            fit_signal=True, fit_noise=True, fit_ccd_jumps=cfg.fit_ccd_jumps,
+        )
+
+    # Build evaluation grid across all present CCDs (grid_ny x grid_nx per CCD)
+    node_ccds = sorted(int(c) for c in np.unique(exp.ccd))
+    n_grid = grid_ny * grid_nx
+    ug = np.linspace(-1.0, 1.0, grid_nx)
+    vg = np.linspace(-1.0, 1.0, grid_ny)
+    uu, vv = np.meshgrid(ug, vg)
+    u_flat, v_flat = uu.ravel(), vv.ravel()
+
+    n_fx, n_fy, n_ufp, n_vfp, n_ccd, n_psi = [], [], [], [], [], []
+    for c in node_ccds:
+        sign = -1.0 if R.is_top_ccd(c) else 1.0
+        cx, cy = R.ccd_center_fp(c)
+        ufp = sign * u_flat
+        vfp = sign * v_flat
+        n_fx.append(cx + ufp * R.LX)
+        n_fy.append(cy + vfp * R.LY)
+        n_ufp.append(ufp)
+        n_vfp.append(vfp)
+        n_ccd.append(np.full(n_grid, c, dtype=np.int32))
+        n_psi.append(R.ortho_design(ufp, vfp))
+
+    node_fx = np.concatenate(n_fx)
+    node_fy = np.concatenate(n_fy)
+    node_ufp = np.concatenate(n_ufp)
+    node_vfp = np.concatenate(n_vfp)
+    node_ccd = np.concatenate(n_ccd)
+    node_psi = np.concatenate(n_psi)
+    n_nodes = len(node_ccd)
+    n_nodes_pad = _next_bucket(n_nodes, STAR_BUCKETS)
+
+    geom_nodes = build_geometry_arrays(
+        node_fx, node_fy, node_ufp, node_vfp, node_ccd,
+        node_fx * ARCMIN, node_fy * ARCMIN,
+    )
+    geom_nodes_pad = _pad_geom(geom_nodes, np.arange(n_nodes, dtype=np.int32), n_nodes_pad)
+
+    # Pure-JAX noiseless Stage-1 base moments at all grid nodes (zero GalSim calls)
+    n_ccd_pad = np.zeros(n_nodes_pad, dtype=np.int32)
+    n_psi_pad = np.zeros((n_nodes_pad, 6), dtype=np.float64)
+    n_off_pad = np.zeros((n_nodes_pad, 2), dtype=np.float64)
+    n_ccd_pad[:n_nodes] = node_ccd
+    n_psi_pad[:n_nodes] = node_psi
+    s_nodes = _render_ccd_basis_only_native(
+        L_glob_40, jnp.asarray(n_ccd_pad), jnp.asarray(n_psi_pad),
+        jnp.asarray(n_off_pad), sampling, n_nat, a,
+    )
+    ng1, ng2, nT = jax_adaptive_moments(s_nodes)
+    node_base_theta = np.column_stack([
+        np.asarray(ng1)[:n_nodes],
+        np.asarray(ng2)[:n_nodes],
+        np.log(np.maximum(np.asarray(nT)[:n_nodes], 0.5) / max(T_med_pix, 0.5)),
+    ])
+
+    # Representative 3 nodes per CCD for posterior sigma_PSF header diagnostics
+    cov_sample = np.array([ci * n_grid + k for ci in range(len(node_ccds)) for k in (14, 33, 57)], dtype=np.int32)
+    cov_sample = np.clip(cov_sample, 0, max(n_nodes - 1, 0))
+    n_cov_pad = _next_bucket(max(len(cov_sample), 1), (64, 128, 256, 384, 512))
+    cov_idx_pad = np.zeros(n_cov_pad, dtype=np.int32)
+    cov_idx_pad[: len(cov_sample)] = cov_sample
+    cov_idx_j = jnp.asarray(cov_idx_pad)
+
+    floor_3_j = jnp.array([floor_g**2, floor_g**2, floor_t**2], dtype=jnp.float64)
+    c_noise_3_j = jnp.array([c_noise_g, c_noise_g, c_noise_t], dtype=jnp.float64)
+    p_shape_j = jnp.asarray(p_shape, dtype=jnp.float64)
+    p_size_j = jnp.asarray(p_size, dtype=jnp.float64)
+
+    use_bf2d = bool(cfg.use_brighter_fatter and cfg.bf_2d_stage1)
+    M_tot = 4 if use_bf2d else 3
+    grids = {c: np.zeros((2, M_tot, grid_ny, grid_nx), dtype=np.float64) for c in node_ccds}
+    meta_by_ccd = {c: {} for c in node_ccds}
+
+    passes = (
+        [(0, good_star)]
+        if train_only
+        else [(1, good_star & (~exp.reserve)), (0, good_star)]
+    )
+    bf_slopes_final = bf_slopes_0.copy()
+    chrom_fit_final = chrom_fit
+    rob_w_final = None
+    tr_idx_final = tr0_idx
+
+    for which, use_mask in passes:
+        tr_idx = np.flatnonzero(use_mask)
+        if len(tr_idx) < 20:
+            continue
+        n_tr = len(tr_idx)
+        n_tr_pad = _next_bucket(n_tr, STAR_BUCKETS)
+        geom_tr_pad = _pad_geom(geom_all, tr_idx, n_tr_pad)
+        fv_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])
+        fv_t_tr = F3_inv_diag[tr_idx, 2]
+        bf_fit_mask = (exp.mag[tr_idx] > 18.3) & (exp.mag[tr_idx] < 22.3)
+
+        F_tr_pad = np.broadcast_to(np.eye(3, dtype=np.float64), (n_tr_pad, 3, 3)).copy()
+        h_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
+        off_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
+        chi2_w_pad = np.ones(n_tr_pad, dtype=np.float64)
+        F_tr_pad[:n_tr] = F3_np[tr_idx]
+        off_tr_pad[:n_tr] = base_theta_np[tr_idx]
+        chi2_w_tr = np.minimum(1.0, 3.0 / np.maximum(chi2_np[tr_idx], 1.0))
+        chi2_w_pad[:n_tr] = chi2_w_tr
+        rob_w_pad = chi2_w_pad.copy()
+        rob_w_tr = chi2_w_tr.copy()
+
+        bf_slopes_3 = bf_slopes_0.copy()
+        cfit = chrom_fit
+        F_tr_j = jnp.asarray(F_tr_pad)
+        off_tr_j = jnp.asarray(off_tr_pad)
+
+        for _irls in range(max(1, cfg.n_irls)):
+            shift_tr = np.zeros((n_tr, 3), dtype=np.float64)
+            if cfg.use_brighter_fatter:
+                shift_tr = shift_tr + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
+            if use_chrom:
+                c_tr = evaluate_chromatic_3(
+                    b_ln_all[tr_idx], v_dcr_all[tr_idx], exp.xa[tr_idx], exp.ya[tr_idx],
+                    exp.ccd[tr_idx], tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
+                    cfit, chrom_cfg, chrom_valid=chrom_valid_all[tr_idx],
+                )
+                shift_tr = shift_tr + c_tr
+            h_tr_pad[:n_tr] = h3_np[tr_idx] - np.einsum("nij,nj->ni", F3_np[tr_idx], shift_tr)
+
+            pred_mean_pad, pred_cov_pad, loo_res_pad, loo_cov_pad, R_blk_pad = _gp_coupled_fisher_solve_padded(
+                geom_tr_pad["poly"], geom_tr_pad["modes"], geom_tr_pad["xy"], geom_tr_pad["ccd"], geom_tr_pad["valid"],
+                geom_nodes_pad["poly"], geom_nodes_pad["modes"], geom_nodes_pad["xy"], geom_nodes_pad["ccd"], geom_nodes_pad["valid"],
+                p_shape_j, p_size_j, k_base, True,
+                F_tr_j, jnp.asarray(h_tr_pad), off_tr_j, floor_3_j, jnp.asarray(rob_w_pad), c_noise_3_j,
+                cov_idx_j,
+            )
+            loo_res = np.asarray(loo_res_pad)[:n_tr]
+            loo_var_tot = np.asarray(loo_cov_pad)[:n_tr] + np.asarray(R_blk_pad)[:n_tr]
+            loo_tot_inv, _ = safe_batch_inv(loo_var_tot, min_eig=1e-12)
+            z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
+            z = np.sqrt(np.maximum(z2 / 3.0, 1e-12))
+            rob_w_tr = np.minimum(1.0, cfg.huber_z / np.maximum(z, 1e-6)) * chi2_w_tr
+            rob_w_pad[:n_tr] = rob_w_tr
+
+            if use_chrom:
+                res_for_c = loo_res + shift_tr
+                w3_tr = np.column_stack([
+                    rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
+                    rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
+                    rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2),
+                ])
+                cfit = fit_joint_bf_and_chromatic_3(
+                    res_for_c, w3_tr, x_bf_all[tr_idx], bf_fit_mask,
+                    b_ln_all[tr_idx], v_dcr_all[tr_idx],
+                    exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+                    tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
+                    use_bf=cfg.use_brighter_fatter, chrom_cfg=chrom_cfg,
+                    chrom_valid=chrom_valid_all[tr_idx],
+                )
+                bf_slopes_3 = cfit["bf_slopes_3"].copy()
+            elif cfg.use_brighter_fatter:
+                res_for_bf = loo_res + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
+                for m_i, (cn, fv, fl) in (
+                    (0, (c_noise_g, fv_g_tr, floor_g)),
+                    (1, (c_noise_g, fv_g_tr, floor_g)),
+                    (2, (c_noise_t, fv_t_tr, floor_t)),
+                ):
+                    w_m = np.where(bf_fit_mask, rob_w_tr / (cn * fv + fl**2), 0.0)
+                    bf_slopes_3[m_i] = _huber_slope(x_bf_all[tr_idx], res_for_bf[:, m_i], w_m)
+
+        pred_nodes_3 = np.asarray(pred_mean_pad)[:n_nodes]
+        pred_cov_sample = np.asarray(pred_cov_pad)[: len(cov_sample)]
+        x_eval = x_bf_faint if (which == 0 and cfg.use_brighter_fatter) else 0.0
+
+        for ci, c in enumerate(node_ccds):
+            sl = slice(ci * n_grid, (ci + 1) * n_grid)
+            base_delta = pred_nodes_3[sl] - node_base_theta[sl]
+            delta_c = base_delta + x_eval * bf_slopes_3[None, :]
+            grids[c][which, :3] = delta_c.T.reshape(3, grid_ny, grid_nx)
+            if use_bf2d:
+                grids[c][which, 3] = x_eval
+            if train_only:
+                grids[c][1, :3] = base_delta.T.reshape(3, grid_ny, grid_nx)
+                if use_bf2d:
+                    grids[c][1, 3] = 0.0
+            if which == 0:
+                sig_c = np.sqrt(
+                    np.maximum(np.diagonal(pred_cov_sample[3 * ci : 3 * ci + 3], axis1=1, axis2=2), 0.0)
+                )
+                meta_by_ccd[c] = dict(
+                    c_noise_g=float(c_noise_g),
+                    floor_g=float(floor_g),
+                    bf_g1=float(bf_slopes_3[0]),
+                    bf_g2=float(bf_slopes_3[1]),
+                    bf_t=float(bf_slopes_3[2]),
+                    sig_g1=float(np.median(sig_c[:, 0])),
+                    sig_g2=float(np.median(sig_c[:, 1])),
+                    sig_t=float(np.median(sig_c[:, 2])),
+                    lanczos_a=a,
+                )
+                if use_chrom:
+                    meta_by_ccd[c].update(
+                        chrom_mode=str(chrom_cfg.mode),
+                        tan2_z=float(tan2_z),
+                        dcr_u1=float(dcr_u1),
+                        dcr_u2=float(dcr_u2),
+                        T_psf=float(T_psf_arcsec2),
+                        ref_b_ln=float(chrom_cfg.ref_b_ln),
+                        ref_v_dcr=float(chrom_cfg.ref_v_dcr_45),
+                        chrom_dg1=float(cfit["chrom_delta_coef"][0, 0]),
+                        chrom_dg2=float(cfit["chrom_delta_coef"][1, 0]),
+                        chrom_dT=float(cfit["chrom_delta_coef"][2, 0]),
+                    )
+
+        if which == 0:
+            bf_slopes_final = bf_slopes_3.copy()
+            chrom_fit_final = cfit
+            rob_w_final = rob_w_tr.copy()
+            tr_idx_final = tr_idx
+
+    # Optional 2D orthogonalized pixel BF residual stamp (mode index 3 in STAR_FIELD_STAMPS)
+    ccd_deriv3_40 = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
+    B_bf_ortho = None
+    if use_bf2d and rob_w_final is not None:
+        from shapepipe.modules.psfex_interp_package.psfex_interp import on_ccd_grid
+
+        d3_star_pad = np.zeros((N_pad, 3), dtype=np.float64)
+        for c in node_ccds:
+            sel_c = exp.ccd == c
+            if not np.any(sel_c):
+                continue
+            vals = on_ccd_grid(grids[c][0, :3], exp.pos_ccd[sel_c])
+            d3_star_pad[sel_c] = vals + (x_bf_all[sel_c] - x_bf_faint)[:, None] * bf_slopes_final[None, :]
+        if use_chrom:
+            d3_star_pad[:N] += evaluate_chromatic_3(
+                b_ln_all, v_dcr_all, exp.xa, exp.ya, exp.ccd,
+                tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
+                chrom_fit_final, chrom_cfg, chrom_valid=chrom_valid_all,
+            )
+        pred_star_pad = _render_stage2_final(
+            L_glob_40, ccd_deriv3_40, ccd_j, psi_j, jnp.asarray(d3_star_pad), off_j, sampling, n_nat, a
+        )
+        res_bf = vig_j - f_hat[:, None, None] * pred_star_pad
+        bf_fit_f = (exp.mag[tr_idx_final] > 18.3) & (exp.mag[tr_idx_final] < 22.3)
+        val_bf = np.zeros(N_pad, dtype=np.float64)
+        val_bf[tr_idx_final[bf_fit_f]] = rob_w_final[bf_fit_f]
+        xbf_pad = np.zeros(N_pad, dtype=np.float64)
+        xbf_pad[:N] = x_bf_all
+        scales_bf = f_hat * jnp.asarray(xbf_pad)
+        w_bf = (msk_j.astype(jnp.float64) * ap20[None]) / var
+        B_bf = _solve_mean_p0_cg_padded(
+            res_bf, w_bf, scales_bf, off_j, jnp.asarray(val_bf),
+            cfg.lap_reg_p0 * 25.0, cfg.outer_reg_p0 * 10.0, n_mod, sampling, a, 20,
+        )
+        d_dx0, d_dy0, d_g10, d_g20, d_T0 = stamp_lie_derivatives(P0, jnp.zeros((2,)))
+        Q_b6, _ = np.linalg.qr(
+            np.stack([
+                P0_np, np.asarray(d_dx0), np.asarray(d_dy0),
+                np.asarray(d_g10), np.asarray(d_g20), np.asarray(d_T0),
+            ], axis=0).reshape(6, -1).T
+        )
+        v_bf = np.asarray(B_bf).ravel()
+        B_bf_ortho = (v_bf - Q_b6 @ (Q_b6.T @ v_bf)).reshape(n_mod, n_mod)
+
+    # Per-CCD robust quality metrics (for standard .psf header ACCEPTED/CHI2/PSF_FWHM)
+    L_glob_np = np.asarray(L_glob_40)
+    deriv3_np = np.asarray(ccd_deriv3_40)
+    # Effective pixel chi2 including the 0.3% model scatter floor (matches PSFEx CHI2 scale ~1.0)
+    s0_s1_np = np.asarray(s0_s1)[:N]
+    var_eff = var_np + (cfg.star_floor_s1 * f_np[:, None, None] * np.maximum(s0_s1_np, 0.0)) ** 2
+    ap_core_np = np.asarray(ap_core) > 0.5
+    m_core = exp.masks & ap_core_np[None, :, :]
+    res2_core = ((exp.vignets.astype(np.float64) - f_np[:, None, None] * s0_s1_np) ** 2) / np.maximum(var_eff, 1e-12)
+    star_chi2 = np.sum(np.where(m_core, res2_core, 0.0), axis=(1, 2)) / np.maximum(np.sum(m_core, axis=(1, 2)) - 1.0, 1.0)
+
+    out = {}
+    t_tot = round(time.time() - t0, 3)
+    for c in node_ccds:
+        sel_tr = (exp.ccd == c) & (True if train_only else (~exp.reserve))
+        n_tr_c = int(np.sum(sel_tr))
+        ok_c = sel_tr & np.isfinite(star_chi2) & (f_np > 100.0)
+        chi2_c = float(np.median(star_chi2[ok_c])) if np.any(ok_c) else 1.0
+        T_c = float(np.median(T_b_np[sel_tr])) if n_tr_c > 0 else T_med_pix
+        fwhm_pix_c = float(2.354820045 * np.sqrt(max(T_c / 2.0, 0.5)))
+
+        stamps_fp = (
+            np.concatenate([deriv3_np[c], B_bf_ortho[None]], axis=0)
+            if B_bf_ortho is not None
+            else deriv3_np[c]
+        )
+        stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
+        out[c] = dict(
+            L_glob=L_glob_np[c],
+            grid=grids[c],
+            stamps=stamps_loc,
+            sampling=sampling,
+            n_acc=n_tr_c,
+            chi2=chi2_c,
+            fwhm_pix=fwhm_pix_c,
+            meta=meta_by_ccd[c],
+            seconds=t_tot,
+        )
+    return out

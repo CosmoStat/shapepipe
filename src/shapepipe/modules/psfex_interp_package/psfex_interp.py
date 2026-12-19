@@ -16,7 +16,10 @@ from cs_util import size as cs_size
 from scipy.ndimage import map_coordinates
 from sqlitedict import SqliteDict
 
-from shapepipe.modules.psfex_reg_package.psfex_reg import ccd_coordinates
+from shapepipe.modules.psfex_reg_package.psfex_reg import (
+    _ccd_id_from_path,
+    ccd_coordinates,
+)
 from shapepipe.pipeline import file_io
 
 try:
@@ -35,26 +38,32 @@ BAD_RESERVE = "Fail_reserve"
 FILE_NOT_FOUND = "File_not_found"
 
 
+def _lanczos(x, a=3):
+    """Lanczos-a kernel (a=3 matches PSFEx's ``INTERPF`` in ``vignet.h``)."""
+    return np.where(np.abs(x) < a, np.sinc(x) * np.sinc(x / a), 0.0)
+
+
 def _lanczos3(x):
     """Lanczos-3 kernel, as PSFEx's ``INTERPF`` (``vignet.h``)."""
-    return np.where(np.abs(x) < 3, np.sinc(x) * np.sinc(x / 3), 0.0)
+    return _lanczos(x, a=3)
 
 
-def _resample_matrix(n_model, n_native, sampling, offset):
-    """Separable Lanczos-3 resampling matrix, native rows x model columns.
+def _resample_matrix(n_model, n_native, sampling, offset, a=3):
+    """Separable Lanczos-a resampling matrix, native rows x model columns.
 
     Native pixel ``j`` sits at model coordinate
     ``n_model // 2 + (j - n_native // 2 - offset) / sampling``; each row holds
-    the Lanczos-3 weights of the model pixels around it, normalised to unit
-    sum as PSFEx's ``vignet_resample`` does.
+    the Lanczos-a weights of the model pixels around it, normalised to unit
+    sum where the in-bounds weight sum is positive (> 0.5).
     """
     native = np.arange(n_native) - n_native // 2 - offset
     model_pos = n_model // 2 + native / sampling
-    weights = _lanczos3(model_pos[:, None] - np.arange(n_model)[None, :])
-    return weights / weights.sum(axis=1, keepdims=True)
+    weights = _lanczos(model_pos[:, None] - np.arange(n_model)[None, :], a=a)
+    s = weights.sum(axis=1, keepdims=True)
+    return np.where(s > 0.5, weights / np.maximum(s, 0.5), weights)
 
 
-def native_psf_stamps(psfs, sampling, offsets=None):
+def native_psf_stamps(psfs, sampling, offsets=None, lanczos_a=3):
     """Native-Pixel PSF Stamps.
 
     Render PSFEx model stamps on the native pixel grid.
@@ -66,12 +75,12 @@ def native_psf_stamps(psfs, sampling, offsets=None):
     grid sums to about ``1 / sampling**2``. PSFEx fits that grid by resampling
     it onto each training star's vignet (``psf_refine``, ``vignet_resample``),
     so the image of a star the model predicts is that resampling. This
-    function applies it with PSFEx's kernel and conventions: separable
-    Lanczos-3, weights normalised to unit sum per output pixel, the model
-    centre ``n_model // 2`` placed on the native stamp centre
-    ``n_native // 2`` shifted by ``offset``. A native stamp therefore carries
-    the model's flux in native pixels (about 1), and no pixel response is
-    applied: the model already is the effective PSF.
+    function applies it with separable Lanczos-``lanczos_a`` (default 3,
+    matching PSFEx; 7 for ``rung2_nonaffine`` models), weights normalised to
+    unit sum per output pixel, the model centre ``n_model // 2`` placed on the
+    native stamp centre ``n_native // 2`` shifted by ``offset``. A native stamp
+    therefore carries the model's flux in native pixels (about 1), and no pixel
+    response is applied: the model already is the effective PSF.
 
     The native stamp is ``n_native x n_native`` with ``n_native`` the odd
     integer ``int(n_model * sampling) | 1``: 51 for a 51-pixel model at unit
@@ -89,6 +98,8 @@ def native_psf_stamps(psfs, sampling, offsets=None):
     offsets : numpy.ndarray, optional
         ``(N, 2)`` sub-pixel ``(dx, dy)`` of each PSF centre from the native
         stamp centre, in native pixels. ``None`` centres every stamp.
+    lanczos_a : int, optional
+        Lanczos kernel order (default 3).
 
     Returns
     -------
@@ -106,8 +117,8 @@ def native_psf_stamps(psfs, sampling, offsets=None):
 
     stamps = np.empty((len(psfs), n_native, n_native))
     for idx, (psf, (dx, dy)) in enumerate(zip(psfs, offsets)):
-        kx = _resample_matrix(n_model, n_native, sampling, dx)
-        ky = _resample_matrix(n_model, n_native, sampling, dy)
+        kx = _resample_matrix(n_model, n_native, sampling, dx, a=lanczos_a)
+        ky = _resample_matrix(n_model, n_native, sampling, dy, a=lanczos_a)
         stamps[idx] = ky @ psf @ kx.T
     return stamps
 
@@ -537,6 +548,8 @@ class PSFExInterpolator(object):
         stamp_phase=True,
         default_colour=None,
         reserve_gate=None,
+        bpz_dir=None,
+        bpz_table=None,
     ):
 
         # Path to PSFEx output file
@@ -569,6 +582,8 @@ class PSFExInterpolator(object):
         self._default_colour = default_colour
 
         self._reserve_gate = reserve_gate
+        self._bpz_dir = bpz_dir or None
+        self._bpz_table = bpz_table or None
 
         # Logging
         self._w_log = w_log
@@ -686,6 +701,7 @@ class PSFExInterpolator(object):
         colour=None,
         reserve_verdict=False,
         held_out=False,
+        chrom_sed=None,
     ):
         """Interpolate PSFEx.
 
@@ -739,80 +755,91 @@ class PSFExInterpolator(object):
         # read PSF model and extract basis and polynomial degree and scale position
         try:
             hdu_list = fits.open(dotpsfpath)
-            PSF_model = hdu_list[1]
         except OSError as err:
             msg = f"Psf model file {dotpsfpath} empty or corrupt."
             self._w_log.info(msg)
             self._w_log.info(f"Error: {err=}, {type(err)=}")
             raise
 
-        # Check number of stars used to compute the PSF
-        thresh_star = self._star_thresh
-        thresh_chi2 = self._chi2_thresh
+        with hdu_list:
+            PSF_model = hdu_list[1]
 
-        if PSF_model.header["ACCEPTED"] < thresh_star:
-            return NOT_ENOUGH_STARS
-        if PSF_model.header["CHI2"] > thresh_chi2:
-            return BAD_CHI2
-        if reserve_verdict and not PSF_model.header.get("RSV_OK", True):
-            return BAD_RESERVE
+            # Check number of stars used to compute the PSF
+            thresh_star = self._star_thresh
+            thresh_chi2 = self._chi2_thresh
 
-        PSF_basis = np.array(PSF_model.data)[0][0]
-        hdr = PSF_model.header
-        sampling = hdr["PSF_SAMP"]
-        n_grp = hdr.get("POLNGRP", 1)
-        degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
-        if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
-            # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
-            base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
-            PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
-            return native_psf_stamps(PSFs, sampling, offsets)
+            if PSF_model.header["ACCEPTED"] < thresh_star:
+                return NOT_ENOUGH_STARS
+            if PSF_model.header["CHI2"] > thresh_chi2:
+                return BAD_CHI2
+            if reserve_verdict and not PSF_model.header.get("RSV_OK", True):
+                return BAD_RESERVE
 
-        n_dim = hdr.get("POLNAXIS", 2)
+            PSF_basis = np.array(PSF_model.data)[0][0]
+            hdr = PSF_model.header
+            sampling = hdr["PSF_SAMP"]
+            lanczos_a = int(hdr.get("JPSF_LA", 3))
+            n_grp = hdr.get("POLNGRP", 1)
+            degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
+            if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
+                # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
+                base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
+                PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
+                return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
 
-        # context per object: position, then any further PSFVAR_KEYS (a
-        # colour is evaluated at each object's value, or at the configured
-        # default colour where the catalogue has none)
-        context = [pos[:, 0], pos[:, 1]]
-        for idx in range(2, n_dim):
-            if colour is None:
-                if self._default_colour is None:
-                    raise ValueError(
-                        f"{dotpsfpath} has a colour context; set DEFAULT_COLOUR"
-                    )
-                colour = np.full(len(pos), self._default_colour)
-            context.append(np.asarray(colour, dtype=float))
-        context = np.column_stack(
-            [
-                (context[idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
-                for idx in range(n_dim)
-            ]
-        )
-        expo = psfex_monomials(
-            [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(n_dim)],
-            degs,
-        )
-        coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
+            n_dim = hdr.get("POLNAXIS", 2)
 
-        # compute interpolated PSF
-        PSFs = np.array(
-            [
-                np.sum(
-                    [
-                        coeff * atom
-                        for coeff, atom in zip(coeffs_posi, PSF_basis)
-                    ],
-                    axis=0,
+            # context per object: position, then any further PSFVAR_KEYS (a
+            # colour is evaluated at each object's value, or at the configured
+            # default colour where the catalogue has none)
+            context = [pos[:, 0], pos[:, 1]]
+            for idx in range(2, n_dim):
+                if colour is None:
+                    if self._default_colour is None:
+                        raise ValueError(
+                            f"{dotpsfpath} has a colour context; set DEFAULT_COLOUR"
+                        )
+                    colour = np.full(len(pos), self._default_colour)
+                context.append(np.asarray(colour, dtype=float))
+            context = np.column_stack(
+                [
+                    (context[idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
+                    for idx in range(n_dim)
+                ]
+            )
+            expo = psfex_monomials(
+                [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(n_dim)],
+                degs,
+            )
+            coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
+
+            # compute interpolated PSF
+            PSFs = np.tensordot(coeffs, PSF_basis, axes=(1, 0))
+            if "STAR_FIELD" in hdu_list:
+                PSFs = PSFs + star_field_stamps(hdu_list, pos, held_out)
+
+            if (
+                chrom_sed is not None
+                and str(hdr.get("JPSF_CM", "none")).strip().lower() not in ("", "none")
+                and "STAR_FIELD_STAMPS" in hdu_list
+            ):
+                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                    evaluate_chromatic_3_from_header,
+                    focal_plane_arcmin,
                 )
-                for coeffs_posi in coeffs
-            ]
-        )
-        if "STAR_FIELD" in hdu_list:
-            PSFs += star_field_stamps(hdu_list, pos, held_out)
 
-        return native_psf_stamps(PSFs, sampling, offsets)
+                b_ln, v_dcr, c_valid = chrom_sed
+                ccd_id = _ccd_id_from_path(dotpsfpath)
+                xa_arcmin, ya_arcmin = focal_plane_arcmin(ccd_id, pos)
+                delta3 = evaluate_chromatic_3_from_header(
+                    hdr, b_ln, v_dcr, c_valid, xa_arcmin, ya_arcmin
+                )
+                sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
+                PSFs = PSFs + np.einsum("ni,ijk->njk", delta3, sf_deriv3)
 
-    def _interpolate(self, held_out=False):
+            return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
+
+    def _interpolate(self, held_out=False, chrom_sed=None):
         """Interpolate.
 
         Run Sheldon and Rykoff's PSFEx interpolator method at the desired
@@ -825,6 +852,7 @@ class PSFExInterpolator(object):
             offsets=self._stamp_offsets() if self._stamp_phase else None,
             colour=self.gal_colour,
             held_out=held_out,
+            chrom_sed=chrom_sed,
         )
 
     def _stamp_offsets(self):
@@ -921,25 +949,41 @@ class PSFExInterpolator(object):
             data = {"VIGNET": self.interp_PSFs}
         output.save_as_fits(data, sex_cat_path=self._galcat_path)
 
-    def process_validation(self, psfex_cat_path):
+    def process_validation(self, psfex_cat_path=None):
         """Process Validation.
 
         Process validation steps.
 
         Parameters
         ----------
-        str
-            Path to PSFEx catalogue
+        psfex_cat_path : str, optional
+            Path to PSFEx catalogue (omitted in standalone zero-PSFEx modes)
 
         """
-        if not os.path.isfile(psfex_cat_path):
+        if psfex_cat_path is not None and not os.path.isfile(psfex_cat_path):
             raise ValueError(f"Cound not find file {psfex_cat_path}.")
 
         if self.gal_pos is None:
             self._get_galaxy_positions()
 
         if self.interp_PSFs is None:
-            self._interpolate(held_out=True)
+            chrom_sed = None
+            if self._bpz_dir:
+                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                    load_exposure_star_colours,
+                    star_spectral_moments,
+                )
+
+                cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
+                cat_tmp.open()
+                ra_s = np.copy(cat_tmp.get_data()["XWIN_WORLD"])
+                dec_s = np.copy(cat_tmp.get_data()["YWIN_WORLD"])
+                cat_tmp.close()
+                scols = load_exposure_star_colours(self._bpz_dir, ra_s, dec_s)
+                chrom_sed = star_spectral_moments(
+                    r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
+                )
+            self._interpolate(held_out=True, chrom_sed=chrom_sed)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
             self._w_log.info(
@@ -1284,6 +1328,28 @@ class PSFExInterpolator(object):
             if "EPOCH" in list_ext_name[idx]
         ]
 
+        tile_bpz = None
+        if self._bpz_dir and self._bpz_table:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                BPZChromaticTable,
+                load_tile_bpz,
+            )
+
+            bpz_tbl = BPZChromaticTable(self._bpz_table)
+            tile_bpz = load_tile_bpz(
+                self._bpz_dir,
+                self._img_number,
+                self.gal_pos[:, 0],
+                self.gal_pos[:, 1],
+                bpz_tbl,
+            )
+            self._w_log.info(
+                f"BPZ chromatic SED for tile {self._img_number}: "
+                f"found={tile_bpz['tile_found']}, "
+                f"matched={tile_bpz['n_matched']}/{len(all_id)}, "
+                f"valid={tile_bpz['n_valid']}/{len(all_id)}"
+            )
+
         final_list = []
         for hdu_index in hdu_ind:
             # MKDEBUG: The following should be done within file_io, or better
@@ -1367,11 +1433,21 @@ class PSFExInterpolator(object):
                 stamp_off = (
                     gal_pos - np.round(gal_pos) if self._stamp_phase else None
                 )
+                chrom_sed = (
+                    (
+                        tile_bpz["b_ln"][ind_obj],
+                        tile_bpz["v_dcr_45"][ind_obj],
+                        tile_bpz["valid"][ind_obj],
+                    )
+                    if tile_bpz is not None
+                    else None
+                )
                 self.interp_PSFs = self.interpsfex(
                     dot_psf_path,
                     gal_pos,
                     stamp_off,
                     reserve_verdict=True,
+                    chrom_sed=chrom_sed,
                 )
 
                 if (

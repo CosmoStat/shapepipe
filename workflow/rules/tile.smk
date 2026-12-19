@@ -442,6 +442,10 @@ def _tile_vignets_env():
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if PSF_STAR_THRESH:
         env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
+    if BPZ_DIR:
+        env["SP_BPZ_DIR"] = BPZ_DIR
+    if BPZ_TABLE:
+        env["SP_BPZ_TABLE"] = BPZ_TABLE
     if PSF_REUSE_PREP:
         env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"

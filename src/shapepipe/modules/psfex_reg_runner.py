@@ -101,12 +101,26 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "STAR_SPLIT_HALF")
         else ""
     )
+    bpz_dir = (
+        config.getexpanded(module_config_sec, "BPZ_DIR").strip()
+        if config.has_option(module_config_sec, "BPZ_DIR")
+        else ""
+    )
+    output_psf_dir = (
+        config.getexpanded(module_config_sec, "OUTPUT_PSF_DIR").strip()
+        if config.has_option(module_config_sec, "OUTPUT_PSF_DIR")
+        else ""
+    ) or None
 
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
     cat_paths = [p for p in all_paths if p.endswith(".cat")]
     star_paths = split_star_paths(all_paths)
-    if (lambda_quad > 0.0 or lambda_lin > 0.0) and (not psf_paths or not cat_paths):
+    if (
+        prior_mode not in ("rung2_nonaffine", "stack5")
+        and (lambda_quad > 0.0 or lambda_lin > 0.0)
+        and (not psf_paths or not cat_paths)
+    ):
         raise RuntimeError(
             f"psfex_reg_runner expected both .psf and .cat inputs, got "
             f"{len(psf_paths)} .psf and {len(cat_paths)} .cat from {len(all_paths)} paths"
@@ -126,6 +140,8 @@ def psfex_reg_runner(
         output_summary_path=summary_path,
         star_paths=star_paths,
         star_split_half=star_split_half,
+        bpz_dir=bpz_dir,
+        output_psf_dir=output_psf_dir,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None
