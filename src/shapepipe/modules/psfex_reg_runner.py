@@ -110,6 +110,11 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "BPZ_DIR")
         else ""
     )
+    gaia_cat = (
+        config.getexpanded(module_config_sec, "GAIA_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
+        else ""
+    )
     output_psf_dir = (
         config.getexpanded(module_config_sec, "OUTPUT_PSF_DIR").strip()
         if config.has_option(module_config_sec, "OUTPUT_PSF_DIR")
@@ -171,6 +176,7 @@ def psfex_reg_runner(
         star_split_half=star_split_half,
         output_psf_dir=output_psf_dir,
         bpz_dir=bpz_dir,
+        gaia_cat=gaia_cat,
         star_colours=star_colours,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")

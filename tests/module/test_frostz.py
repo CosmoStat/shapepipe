@@ -108,6 +108,10 @@ def test_flux_scale_does_not_matter(bundle_path, galaxies):
     scaled = _fit(bundle_path, g, flux=0.7 * g["flux"], err=0.7 * g["err"])
     np.testing.assert_allclose(scaled["Z_PHOT"], ref["Z_PHOT"], rtol=2e-3)
     np.testing.assert_allclose(scaled["B_LN"], ref["B_LN"], atol=1e-5)
+    # Extreme flux scales (1e25 or 1e-25) must not overflow float32 matmul.
+    huge = _fit(bundle_path, g, flux=1e25 * g["flux"], err=1e25 * g["err"])
+    np.testing.assert_allclose(huge["Z_PHOT"], ref["Z_PHOT"], rtol=2e-3)
+    assert huge["CHROM_VALID"].all()
 
 
 def test_masked_band_is_ignored_and_too_few_bands_is_nan(
@@ -195,3 +199,67 @@ def test_load_sed_checks_the_objects(tmp_path):
     assert sed["b_ln"][0] == 0.01
     with pytest.raises(ValueError, match="does not hold"):
         load_frostz_sed(path, cat[::-1], "-144-300")
+
+
+def test_gaia_star_spectral_moments_and_faint_fallback():
+    """Gaia BP-RP maps to b_ln, with faint-star fallback for r >= 19.5."""
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        FAINT_STAR_MAG_BLN,
+        gaia_star_spectral_moments,
+    )
+
+    bprp = np.array([0.5, 1.5, 2.5, np.nan, np.nan])
+    mag_r = np.array([18.5, 18.8, 19.0, 21.25, 18.2])
+    b_ln, v_dcr, valid = gaia_star_spectral_moments(bprp, mag_r=mag_r)
+
+    # Blue -> red stars decrease in b_ln and v_dcr
+    assert b_ln[0] > b_ln[1] > b_ln[2]
+    assert v_dcr[0] > v_dcr[1] > v_dcr[2]
+    # Matched stars and faint unmatched (r=21.25) are valid; bright miss is not
+    np.testing.assert_array_equal(valid, [True, True, True, True, False])
+    np.testing.assert_allclose(b_ln[3], FAINT_STAR_MAG_BLN[3], atol=1e-6)
+
+
+def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
+    """Read Gaia BP-RP from .npz and .parquet and match within radius."""
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        load_exposure_gaia_colours,
+    )
+
+    ra = np.array([150.0, 150.1, 150.2])
+    dec = np.array([45.0, 45.1, 45.2])
+    bp = np.array([18.0, 19.2, 20.5])
+    rp = np.array([17.0, 17.5, 18.0])
+
+    npz_path = tmp_path / "gaia.npz"
+    np.savez(npz_path, ra=ra, dec=dec, bp_rp=bp - rp)
+
+    # Query: exact match, 0.5" offset (within 1.0"), and 5" offset (miss)
+    dra_hit = 0.5 / 3600.0 / np.cos(np.radians(45.1))
+    q_ra = np.array([150.0, 150.1 + dra_hit, 150.2 + 5.0 / 3600.0])
+    q_dec = np.array([45.0, 45.1, 45.2])
+    got = load_exposure_gaia_colours(
+        npz_path, q_ra, q_dec, match_radius_arcsec=1.0
+    )
+    np.testing.assert_allclose(got[:2], [1.0, 1.7], atol=1e-6)
+    assert np.isnan(got[2])
+
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    pq_path = tmp_path / "gaia.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "ra": ra,
+                "dec": dec,
+                "phot_bp_mean_mag": bp,
+                "phot_rp_mean_mag": rp,
+            }
+        ),
+        pq_path,
+    )
+    got_pq = load_exposure_gaia_colours(
+        pq_path, q_ra, q_dec, match_radius_arcsec=1.0
+    )
+    np.testing.assert_allclose(got_pq[:2], [1.0, 1.7], atol=1e-6)
+    assert np.isnan(got_pq[2])

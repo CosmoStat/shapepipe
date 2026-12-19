@@ -899,6 +899,7 @@ def fit_and_write_nonaffine_exposure(
     chromatic_mode: str = "phys_prior",
     star_colours=None,
     bpz_dir: str = "",
+    gaia_cat: str = "",
     prior_mode: Optional[str] = None,
     star_split_half: str = "",
     train_only: bool = False,
@@ -916,23 +917,36 @@ def fit_and_write_nonaffine_exposure(
         compute_wcs_jac=False,
     )
     eff_cm = cfg.chromatic.mode if cfg is not None else chromatic_mode
-    if eff_cm != "none" and bpz_dir and star_colours is None:
-        from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-            load_exposure_star_colours,
-        )
-
-        scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
-        for col in ("r_i", "g_r", "g_i"):
-            prev = getattr(exp, col)
-            new_arr = scols[col]
-            setattr(
-                exp,
-                col,
-                np.where(np.isfinite(new_arr), new_arr, prev) if prev is not None else new_arr,
+    if eff_cm != "none" and star_colours is None:
+        if gaia_cat:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                gaia_star_spectral_moments,
+                load_exposure_gaia_colours,
             )
-        from shapepipe.modules.jax_psf_package.data import _finalize_exposure_colours
 
-        _finalize_exposure_colours(exp)
+            bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
+            b_ln, v_dcr, valid = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
+            if np.any(valid):
+                exp.b_ln = b_ln
+                exp.v_dcr_45 = v_dcr
+                exp.chrom_valid = valid
+        elif bpz_dir:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                load_exposure_star_colours,
+            )
+
+            scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
+            for col in ("r_i", "g_r", "g_i"):
+                prev = getattr(exp, col)
+                new_arr = scols[col]
+                setattr(
+                    exp,
+                    col,
+                    np.where(np.isfinite(new_arr), new_arr, prev) if prev is not None else new_arr,
+                )
+            from shapepipe.modules.jax_psf_package.data import _finalize_exposure_colours
+
+            _finalize_exposure_colours(exp)
 
     entries = jax_nonaffine_star_fields(
         exp, cfg=cfg, chromatic_mode=eff_cm,
@@ -953,6 +967,7 @@ def run_standalone_rung2_exposure(
     *,
     prior_mode: str = "stack5",
     bpz_dir: str = "",
+    gaia_cat: str = "",
     star_split_half: str = "",
     chromatic_mode: Optional[str] = None,
     star_colours=None,
@@ -990,6 +1005,7 @@ def run_standalone_rung2_exposure(
         chromatic_mode=chromatic_mode,
         star_colours=star_colours,
         bpz_dir=bpz_dir,
+        gaia_cat=gaia_cat,
         prior_mode=prior_mode,
         star_split_half=norm_half,
     )

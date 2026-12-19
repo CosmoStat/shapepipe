@@ -61,8 +61,8 @@ def igm_transmission(lam_obs_um, z):
     return np.exp(-tau)
 
 
-def corrected_templates(root, params):
-    """Return the rest wavelength [um], corrected ``F_nu`` and colour group."""
+def raw_templates(root):
+    """Return the rest wavelength [um], physical ``F_nu`` and colour group."""
     flux = np.load(root / "data" / "library_lib1000uv_flux.npy")
     wave = np.load(root / "data" / "library_lib1000uv_meta.npz")["wave_um"]
     wave = wave.astype(float)
@@ -72,12 +72,23 @@ def corrected_templates(root, params):
     ref = np.median(flux[:, optical], axis=1, keepdims=True)
     flux = np.maximum(flux / np.maximum(ref, 1e-30), 1e-8)
 
-    # Groups rank the uncorrected templates from blue to red.
+    # Groups rank the templates from blue to red.
     near_uv = flux[:, (wave > 0.33) & (wave < 0.39)].mean(1)
     red = flux[:, (wave > 0.56) & (wave < 0.68)].mean(1)
     rank = np.argsort(np.argsort(-2.5 * np.log10(near_uv / red)))
     group = rank * N_GROUPS // len(flux)
+    return wave, flux, group
 
+
+def corrected_templates(root, params):
+    """Return the rest wavelength [um], spline-corrected ``F_nu`` and group.
+
+    The spline correction is trained jointly with per-band zero-point shifts
+    ``exp(g)`` for broad-band photo-z likelihoods. Use ``raw_templates`` for
+    in-band chromatic moments so the broad-band ``(a, g)`` tilt degeneracy
+    does not bias ``b_ln``.
+    """
+    wave, flux, group = raw_templates(root)
     # The correction is linear in ln(wavelength) between knots.
     knots = np.arange(
         np.log(0.0912), np.log(LAM_MAX_REST_UM) + KNOT_STEP, KNOT_STEP
@@ -124,8 +135,9 @@ def build(root, out_path):
     bank = dict(np.load(root / "bank" / BANK / "params.npz"))
     other = dict(np.load(root / "bank" / PRIOR_BANK / "params.npz"))
     z_grid = redshift_grid()
-    wave, f_nu, group = corrected_templates(root, bank)
-    b_ln, v_dcr = r_band_moments(wave, f_nu, z_grid)
+    wave, f_nu_raw, group = raw_templates(root)
+    _, f_nu_corr, _ = corrected_templates(root, bank)
+    b_ln, v_dcr = r_band_moments(wave, f_nu_raw, z_grid)
     np.savez_compressed(
         out_path,
         bands=np.array(BANDS),
@@ -133,7 +145,7 @@ def build(root, out_path):
         prior_mix=PRIOR_MIX,
         z_grid=z_grid,
         group=group,
-        flux=band_fluxes(root, wave, f_nu, z_grid, np.exp(bank["g"])),
+        flux=band_fluxes(root, wave, f_nu_corr, z_grid, np.exp(bank["g"])),
         b_ln=b_ln,
         v_dcr=v_dcr,
         err_scale=np.exp(bank["lnalpha"]),

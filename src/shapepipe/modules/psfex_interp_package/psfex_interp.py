@@ -561,6 +561,7 @@ class PSFExInterpolator(object):
         bpz_dir=None,
         bpz_table=None,
         frostz_sed=None,
+        gaia_cat=None,
     ):
 
         # Path to PSFEx output file
@@ -596,6 +597,7 @@ class PSFExInterpolator(object):
         self._bpz_dir = bpz_dir or None
         self._bpz_table = bpz_table or None
         self._frostz_sed = frostz_sed or None
+        self._gaia_cat = gaia_cat or None
 
         # Logging
         self._w_log = w_log
@@ -986,7 +988,26 @@ class PSFExInterpolator(object):
 
         if self.interp_PSFs is None:
             chrom_sed = None
-            if self._bpz_dir:
+            if self._gaia_cat:
+                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                    gaia_star_spectral_moments,
+                    load_exposure_gaia_colours,
+                )
+
+                cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
+                cat_tmp.open()
+                data_tmp = cat_tmp.get_data()
+                ra_s = np.copy(data_tmp["XWIN_WORLD"])
+                dec_s = np.copy(data_tmp["YWIN_WORLD"])
+                mag_s = (
+                    np.copy(data_tmp["MAG_AUTO"])
+                    if "MAG_AUTO" in data_tmp.dtype.names
+                    else None
+                )
+                cat_tmp.close()
+                bp_rp = load_exposure_gaia_colours(self._gaia_cat, ra_s, dec_s)
+                chrom_sed = gaia_star_spectral_moments(bp_rp, mag_r=mag_s)
+            elif self._bpz_dir:
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                     load_exposure_star_colours,
                     star_spectral_moments,

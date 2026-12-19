@@ -97,6 +97,13 @@ class FrostzBundle:
 
         Shape ``[n, nz * n_template]``.
         """
+        # Scale each row to O(1) before float32 matmul (the amplitude is
+        # marginalised, so any positive per-row factor cancels identically).
+        mag_ref = np.where(ok, np.maximum(np.abs(flux), err), 0.0)
+        scale = np.maximum(mag_ref.max(axis=1, keepdims=True), 1e-30)
+        flux = flux / scale
+        err = err / scale
+
         var = (err * self.err_scale) ** 2
         var = var + (np.maximum(flux, 0) * self.err_floor) ** 2
         ivar = np.where(ok, 1 / np.where(ok, var, 1), 0)

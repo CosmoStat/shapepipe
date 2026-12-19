@@ -111,6 +111,7 @@ def serve(sock_path: str, stats_path: str):
                         out_psf_dir=req["out_psf_dir"],
                         prior_mode=req.get("prior_mode", "stack5"),
                         bpz_dir=req.get("bpz_dir", ""),
+                        gaia_cat=req.get("gaia_cat", ""),
                         star_split_half=req.get("star_split_half", ""),
                         chromatic_mode=req.get("chromatic_mode"),
                     )
