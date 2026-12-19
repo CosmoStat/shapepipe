@@ -4,10 +4,10 @@ Serial per-exposure module runner for Gram-matrix Ridge / focal-plane
 regularization of PSFEx degree-2 models.
 """
 
-from collections.abc import Iterable
 import math
 import os
 import re
+from collections.abc import Iterable
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.psfex_reg_package.psfex_reg import (
@@ -125,6 +125,11 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "STAR_COLOURS")
         else ""
     ) or None
+    backend = (
+        config.getexpanded(module_config_sec, "BACKEND").strip()
+        if config.has_option(module_config_sec, "BACKEND")
+        else "auto"
+    ) or "auto"
     star_colours = None
     if star_colours_path:
         import numpy as np
@@ -178,6 +183,7 @@ def psfex_reg_runner(
         bpz_dir=bpz_dir,
         gaia_cat=gaia_cat,
         star_colours=star_colours,
+        backend=backend,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None

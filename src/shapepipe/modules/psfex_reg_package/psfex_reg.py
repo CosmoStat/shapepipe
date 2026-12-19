@@ -463,6 +463,7 @@ def regularize_exposure_psfs(
     bpz_dir="",
     gaia_cat="",
     star_colours=None,
+    backend="auto",
 ):
     """Regularize (or fit standalone JAX) `.psf` files of one exposure.
 
@@ -541,14 +542,25 @@ def regularize_exposure_psfs(
                     f"prior_mode={prior_mode!r} requires existing psf_paths, output_psf_dir, or output_summary_path"
                 )
 
-        server_env = os.environ.get("SP_JAX_PSF_SERVER", "").strip()
-        if server_env and star_colours is None and not psf_by_ccd:
-            from shapepipe.modules.jax_psf_package import gpu_server as jax_psf_srv
+        norm_backend = str(backend or "auto").strip().lower()
+        if norm_backend not in ("auto", "gpu", "cpu"):
+            raise ValueError(
+                f"Unsupported PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
+            )
+        server_env = (
+            os.environ.get("SP_JAX_PSF_SERVER", "").strip()
+            or os.environ.get("SP_JAX_SERVER", "").strip()
+        )
+        if norm_backend != "cpu" and server_env and star_colours is None and not psf_by_ccd:
+            from shapepipe.modules.jax_psf_package import (
+                gpu_server as jax_psf_srv,
+            )
 
             sock = jax_psf_srv._choose_socket(server_env)
             summary = jax_psf_srv.submit_to_server(
                 sock,
                 {
+                    "op": "psf",
                     "train_paths": train_paths,
                     "reserve_paths": reserve_paths,
                     "out_psf_dir": str(resolved_out_dir),
@@ -571,6 +583,7 @@ def regularize_exposure_psfs(
                 star_split_half=norm_split,
                 star_colours=star_colours,
                 out_psf_paths_by_ccd=psf_by_ccd or None,
+                backend=norm_backend,
             )
         if output_summary_path:
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
@@ -774,7 +787,9 @@ def regularize_exposure_psfs(
             if ccd in star_grids:
                 star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
             elif ccd in jax_grids:
-                from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+                from shapepipe.modules.jax_psf_package import (
+                    pipeline as jax_pipe,
+                )
 
                 jax_pipe.write_jax_star_field(hdul, jax_grids[ccd])
             hdul.writeto(tmp_path, overwrite=True)
