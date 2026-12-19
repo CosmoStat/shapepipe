@@ -2,7 +2,7 @@
 
 One discovery root, tiered by subdirectory. Everything lives under `tests/` and
 is driven by `pytest` from the repo root (in the dev container — see the project
-`CLAUDE.md`); `pyproject.toml` `[tool.pytest.ini_options]` carries the config
+`AGENTS.md`); `pyproject.toml` `[tool.pytest.ini_options]` carries the config
 (`testpaths = ["tests"]`).
 
 ## Where tests live
