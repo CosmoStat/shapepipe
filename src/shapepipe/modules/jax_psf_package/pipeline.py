@@ -780,6 +780,8 @@ def write_jax_star_field(hdul, entry: dict):
             hdr["JPSF_LA"] = (int(m["lanczos_a"]), "Lanczos resampling kernel order")
         if "chrom_mode" in m:
             hdr["JPSF_CM"] = (m["chrom_mode"], "JAX pixel PSF chromatic mode")
+            if "n_chrom_valid" in m:
+                hdr["JPSF_NCV"] = (int(m["n_chrom_valid"]), "Training stars with valid colour")
             hdr["JPSF_TZ2"] = (round(m["tan2_z"], 6), "Exposure tan^2(zenith) for DCR")
             hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
             hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
@@ -997,10 +999,12 @@ def run_standalone_rung2_exposure(
 
     n_acc_med = float(np.median([e["n_acc"] for e in entries.values()]))
     chi2_med = float(np.median([e["chi2"] for e in entries.values()]))
+    n_chrom_valid = int(next(iter(entries.values())).get("meta", {}).get("n_chrom_valid", 0))
     return {
         "status": "ok",
         "prior_mode": prior_mode,
         "chromatic_mode": chromatic_mode,
+        "n_chrom_valid": n_chrom_valid,
         "star_split_half": split or "full",
         "n_regularized": len(entries),
         "n_skipped": 0,

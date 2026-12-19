@@ -2053,6 +2053,7 @@ def fit_rung2_nonaffine_for_pipeline(
                 if use_chrom:
                     meta_by_ccd[c].update(
                         chrom_mode=str(chrom_cfg.mode),
+                        n_chrom_valid=int(np.sum(chrom_valid_all[tr_idx])),
                         tan2_z=float(tan2_z),
                         dcr_u1=float(dcr_u1),
                         dcr_u2=float(dcr_u2),

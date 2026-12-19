@@ -442,6 +442,12 @@ class SaveCatalogue:
             f"{prefix}_FLAGS_",
             np.full(n_obj, get_type_flags(never_fit), dtype=float),
         )
+        has_nfev = "nfev_fit" in ngmix_cat_file.get_data(self._key_ends[0]).dtype.names
+        if has_nfev:
+            self._update_dict(
+                f"{prefix}_NFEV_FIT_",
+                np.full(n_obj, -1, dtype=np.int64),
+            )
         for key_str in (
             f"{prefix}_FLUX_ERR_",
             f"{prefix}_MAG_ERR_",
@@ -525,6 +531,11 @@ class SaveCatalogue:
                         f"{prefix}_FLAGS_{key}",
                         ncf_data["flags"][ind[0]], idx
                     )
+                    if has_nfev:
+                        self._add2dict(
+                            f"{prefix}_NFEV_FIT_{key}",
+                            ncf_data["nfev_fit"][ind[0]], idx
+                        )
 
                     # Original image PSF (average_original_psf) and metacal
                     # reconvolution kernel (average_multiepoch_psf). Both PSF
