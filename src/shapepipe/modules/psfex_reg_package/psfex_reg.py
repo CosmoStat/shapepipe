@@ -453,7 +453,13 @@ def regularize_exposure_psfs(
     """
     t0 = time.time()
     star_split_half = _normalize_star_split_half(star_split_half)
-    joint = prior_mode in ("joint", "joint_stars", "jax_pixel", "jax_pixel_full")
+    joint = prior_mode in (
+        "joint",
+        "joint_stars",
+        "jax_pixel",
+        "jax_pixel_full",
+        "jax_pixel_chromatic",
+    )
     if not joint and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
             "status": "noop",
@@ -599,7 +605,7 @@ def regularize_exposure_psfs(
             },
             train_only=train_only,
         )
-    elif prior_mode in ("jax_pixel", "jax_pixel_full"):
+    elif prior_mode in ("jax_pixel", "jax_pixel_full", "jax_pixel_chromatic"):
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
 
         train, reserve = (
@@ -618,10 +624,11 @@ def regularize_exposure_psfs(
                 for c, v in loaded.items()
                 if c in train and (train_only or c in reserve)
             },
-            full_modes=(prior_mode == "jax_pixel_full"),
+            full_modes=(prior_mode in ("jax_pixel_full", "jax_pixel_chromatic")),
             external_pca_npz=static_template_path or "",
             train_only=train_only,
             star_split_half=star_split_half,
+            chromatic_mode=("phys_eb" if prior_mode == "jax_pixel_chromatic" else "none"),
         )
 
     q_ratios = []

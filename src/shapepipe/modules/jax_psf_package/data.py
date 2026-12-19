@@ -57,6 +57,14 @@ class ExposureData:
     dec: np.ndarray            # (N,) float64, YWIN_WORLD
     wcs_jac: np.ndarray        # (N, 2, 2) float64, local sky Jacobian in CCD frame
     ccd_info: Dict[int, dict] = field(default_factory=dict)
+    # Optional exposure-level observing geometry & per-star chromatic properties
+    obs_geom: Dict[str, float] = field(default_factory=dict)
+    r_i: Optional[np.ndarray] = None        # (N,) float64, AB r - i colour
+    g_r: Optional[np.ndarray] = None        # (N,) float64, AB g - r colour
+    g_i: Optional[np.ndarray] = None        # (N,) float64, AB g - i colour
+    b_ln: Optional[np.ndarray] = None       # (N,) float64, -<ln(lam / lam_ref)>_r
+    v_dcr_45: Optional[np.ndarray] = None   # (N,) float64, Var_r[R(lam; z=45 deg)] [arcsec^2]
+    chrom_valid: Optional[np.ndarray] = None  # (N,) bool, True where colour/SED is finite
 
     @property
     def n_stars(self) -> int:
@@ -144,9 +152,11 @@ def _read_star_fits_bytes(raw_bytes: bytes):
         ra = np.asarray(d["XWIN_WORLD"], dtype=np.float64)
         dec = np.asarray(d["YWIN_WORLD"], dtype=np.float64)
         jacs = _local_jacobians(imhead_cards, pos)
+        from shapepipe.modules.jax_psf_package.chromatic import exposure_geometry_from_header
+        obs_geom = exposure_geometry_from_header(hdr)
     return dict(
         vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
-        ra=ra, dec=dec, jacs=jacs, gain=gain, datasec=datasec,
+        ra=ra, dec=dec, jacs=jacs, gain=gain, datasec=datasec, obs_geom=obs_geom,
     )
 
 
@@ -223,6 +233,7 @@ def _assemble_exposure(
         ccds = sorted(set(train_bytes_by_ccd) & set(reserve_bytes_by_ccd))
 
     ccd_info: Dict[int, dict] = {}
+    obs_geom: Dict[str, float] = {}
     rows = []
     for c in ccds:
         info = None
@@ -234,6 +245,8 @@ def _assemble_exposure(
         te = _read_star_fits_bytes(reserve_bytes_by_ccd[c])
         if tr is None:
             continue
+        if not obs_geom and tr.get("obs_geom"):
+            obs_geom = tr["obs_geom"]
         if info is not None:
             ccd_info[c] = info
 
@@ -306,7 +319,7 @@ def _assemble_exposure(
         raise RuntimeError(f"No valid CCDs/stars loaded for exposure {eid}")
 
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    return ExposureData(eid=eid, ccd_info=ccd_info, **merged)
+    return ExposureData(eid=eid, ccd_info=ccd_info, obs_geom=obs_geom, **merged)
 
 
 def load_exposure_from_tar(
@@ -355,3 +368,56 @@ def load_exposure_from_files(
         else None
     )
     return _assemble_exposure(eid, tr_b, te_b, psf_b, cat_b, require_psf=require_psf)
+
+
+def attach_star_colours(
+    exp: ExposureData,
+    colour_rows,
+    *,
+    max_pix_sep: float = 1.0,
+) -> ExposureData:
+    """Attach per-star colours ``(r_i, g_r, g_i)`` and MegaCam r-band spectral moments
+    ``(b_ln, v_dcr_45)`` to ``exp`` from a per-exposure DataFrame or dict matching
+    ``star_colours_716.parquet`` (columns: ``ccd, reserve, x_img, y_img, r_i, g_r, g_i``).
+    """
+    from shapepipe.modules.jax_psf_package.chromatic import spectral_moments_for_stars
+
+    N = exp.n_stars
+    r_i = np.full(N, np.nan, dtype=np.float64)
+    g_r = np.full(N, np.nan, dtype=np.float64)
+    g_i = np.full(N, np.nan, dtype=np.float64)
+
+    if colour_rows is not None and len(colour_rows["ccd"]) > 0:
+        c_ccd = np.asarray(colour_rows["ccd"], dtype=np.int32)
+        c_res = np.asarray(colour_rows["reserve"], dtype=bool)
+        c_xy = np.column_stack([
+            np.asarray(colour_rows["x_img"], dtype=np.float64),
+            np.asarray(colour_rows["y_img"], dtype=np.float64),
+        ])
+        c_ri = np.asarray(colour_rows["r_i"], dtype=np.float64)
+        c_gr = np.asarray(colour_rows["g_r"], dtype=np.float64)
+        c_gi = np.asarray(colour_rows["g_i"], dtype=np.float64)
+
+        for c_id in np.unique(exp.ccd):
+            for is_res in (False, True):
+                sel_e = np.flatnonzero((exp.ccd == c_id) & (exp.reserve == is_res))
+                sel_c = np.flatnonzero((c_ccd == c_id) & (c_res == is_res))
+                if len(sel_e) == 0 or len(sel_c) == 0:
+                    continue
+                d, idx = cKDTree(c_xy[sel_c]).query(exp.pos_ccd[sel_e])
+                ok = d <= max_pix_sep
+                if np.any(ok):
+                    matched = sel_c[idx[ok]]
+                    r_i[sel_e[ok]] = c_ri[matched]
+                    g_r[sel_e[ok]] = c_gr[matched]
+                    g_i[sel_e[ok]] = c_gi[matched]
+
+    valid = np.isfinite(r_i) | np.isfinite(g_r) | np.isfinite(g_i)
+    moms = spectral_moments_for_stars(r_i=r_i, g_r=g_r, g_i=g_i)
+    exp.r_i = r_i
+    exp.g_r = g_r
+    exp.g_i = g_i
+    exp.b_ln = np.where(valid, moms["b_ln"], 0.0)
+    exp.v_dcr_45 = np.where(valid, moms["v_dcr_45"], 47.86e-4)
+    exp.chrom_valid = valid
+    return exp
