@@ -1,0 +1,309 @@
+"""SCENE CONSTRUCTION AND STREAMING STAMP EXTRACTION.
+
+Groups detection targets into fixed ``(S, K)`` buckets (stamp size ``S`` in
+``{32, 48, 64, 96}`` and joint source capacity ``K`` in ``{1, 2, 4, 8, 16}``)
+so JAX compiles once per bucket across all 10,000 tiles.
+
+Unlike naive full-tile padding (which duplicates 6-band 10,000 x 10,000 images
+four times in RAM), :func:`extract_chunk_stamps` slices each chunk directly
+from the unpadded ``(B, H, W)`` arrays with bounds-safe zero-filling.
+
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from .constants import K_BUCKETS, NPAR
+
+
+@dataclass(frozen=True)
+class SceneBucket:
+    """Metadata for one ``(S, K)`` scene bucket without materialised stamps.
+
+    Attributes
+    ----------
+    S : int
+        Stamp side in pixels.
+    K : int
+        Joint source capacity (target at index 0, up to ``K - 1`` neighbours).
+    idx : numpy.ndarray
+        Target catalogue row indices, shape ``(N,)`` int64.
+    nbr : numpy.ndarray
+        Source catalogue row indices per scene, shape ``(N, K)`` int64
+        (``-1`` marks inactive padding slots).
+    active : numpy.ndarray
+        Boolean mask ``nbr >= 0``, shape ``(N, K)``.
+    x0, y0 : numpy.ndarray
+        Source positions in stamp pixel coordinates, shape ``(N, K)`` float32.
+    corner : numpy.ndarray
+        Lower-left tile pixel coordinates ``(x_lo, y_lo)`` of each stamp,
+        shape ``(N, 2)`` int64.
+    dropped : numpy.ndarray
+        True where more than ``kmax - 1`` neighbours fell in the stamp and
+        fainter ones were dropped (``TRACTOR_FLAGS`` bit 2), shape ``(N,)``.
+
+    """
+
+    S: int
+    K: int
+    idx: np.ndarray
+    nbr: np.ndarray
+    active: np.ndarray
+    x0: np.ndarray
+    y0: np.ndarray
+    corner: np.ndarray
+    dropped: np.ndarray
+
+
+def stamp_size(rmag: np.ndarray, re_pix: np.ndarray) -> np.ndarray:
+    """Assign stamp side ``S`` in ``{32, 48, 64, 96}`` from magnitude and size.
+
+    Parameters
+    ----------
+    rmag : numpy.ndarray
+        Detection-band (r) magnitude.
+    re_pix : numpy.ndarray
+        PSF-convolved half-light radius in pixels (e.g. ``FLUX_RADIUS``).
+
+    Returns
+    -------
+    numpy.ndarray
+        Integer stamp size per source.
+
+    """
+    rm = np.asarray(rmag, dtype=np.float64)
+    re = np.asarray(re_pix, dtype=np.float64)
+    size = np.full(len(rm), 32, dtype=np.int32)
+    size[(rm < 22.5) | (re > 4.0)] = 48
+    size[(rm < 20.5) | (re > 7.0)] = 64
+    size[(rm < 19.0) | (re > 11.0)] = 96
+    return size
+
+
+def plan_scenes(
+    x: np.ndarray,
+    y: np.ndarray,
+    rmag: np.ndarray,
+    stamp_sizes: np.ndarray,
+    targets: np.ndarray | None = None,
+    blend_id: np.ndarray | None = None,
+    margin: float = 2.0,
+    kmax: int = K_BUCKETS[-1],
+) -> list[SceneBucket]:
+    """Group targets into ``(S, K)`` buckets without copying tile images.
+
+    When ``blend_id`` is provided, neighbours inside the stamp that share a
+    positive ``BLEND_ID`` with the target are prioritised ahead of non-blended
+    neighbours before truncating to ``kmax - 1`` (brightest first within each
+    group).
+
+    Parameters
+    ----------
+    x, y : numpy.ndarray
+        0-indexed tile pixel positions of all catalogue sources.
+    rmag : numpy.ndarray
+        Detection-band magnitudes used to order neighbours.
+    stamp_sizes : numpy.ndarray
+        Per-source stamp side ``S``.
+    targets : numpy.ndarray, optional
+        Indices of targets to fit (defaults to all sources).
+    blend_id : numpy.ndarray, optional
+        Connected-component blend group IDs from ``det_cat`` (``<= 0`` means
+        isolated / unset).
+    margin : float, optional
+        Extra search margin outside ``S / 2`` in pixels, default ``2.0``.
+    kmax : int, optional
+        Maximum sources per scene including target, default ``16``.
+
+    Returns
+    -------
+    list of SceneBucket
+        Buckets ordered by ``(S, K)``.
+
+    """
+    x_arr = np.asarray(x, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=np.float64)
+    rm_arr = np.asarray(rmag, dtype=np.float64)
+    s_arr = np.asarray(stamp_sizes, dtype=np.int32)
+    bid_arr = (
+        None if blend_id is None else np.asarray(blend_id, dtype=np.int64)
+    )
+    tgt = (
+        np.arange(len(x_arr), dtype=np.int64)
+        if targets is None
+        else np.asarray(targets, dtype=np.int64)
+    )
+    if len(tgt) == 0:
+        return []
+
+    tree = cKDTree(np.c_[x_arr, y_arr])
+    buckets: list[SceneBucket] = []
+
+    for s_val in np.unique(s_arr[tgt]):
+        s_int = int(s_val)
+        tt = tgt[s_arr[tgt] == s_int]
+        near = tree.query_ball_point(
+            np.c_[x_arr[tt], y_arr[tt]],
+            r=s_int / 2.0 + margin,
+            p=np.inf,
+        )
+        nbr = np.full((len(tt), kmax), -1, dtype=np.int64)
+        dropped = np.zeros(len(tt), dtype=bool)
+        max_nb = kmax - 1
+
+        for row_i, (t_idx, cand) in enumerate(zip(tt, near)):
+            nb = np.array([j for j in cand if j != t_idx], dtype=np.int64)
+            if len(nb) > 0:
+                if bid_arr is not None and bid_arr[t_idx] > 0:
+                    same_blend = bid_arr[nb] == bid_arr[t_idx]
+                    order = np.lexsort((rm_arr[nb], ~same_blend))
+                else:
+                    order = np.argsort(rm_arr[nb])
+                nb = nb[order]
+                if len(nb) > max_nb:
+                    dropped[row_i] = True
+                    nb = nb[:max_nb]
+            nbr[row_i, 0] = t_idx
+            nbr[row_i, 1 : 1 + len(nb)] = nb
+
+        nk = (nbr >= 0).sum(axis=1)
+        kb = np.array(
+            [min(k for k in K_BUCKETS if k >= int(n_src)) for n_src in nk],
+            dtype=np.int32,
+        )
+        x_lo = np.round(x_arr[tt]).astype(np.int64) - s_int // 2
+        y_lo = np.round(y_arr[tt]).astype(np.int64) - s_int // 2
+
+        for k_val in np.unique(kb):
+            k_int = int(k_val)
+            sel = kb == k_int
+            xl = x_lo[sel]
+            yl = y_lo[sel]
+            nb = nbr[sel, :k_int]
+            ok = nb >= 0
+            safe_nb = np.maximum(nb, 0)
+            x0 = np.where(ok, x_arr[safe_nb] - xl[:, None], 0.0).astype(
+                np.float32
+            )
+            y0 = np.where(ok, y_arr[safe_nb] - yl[:, None], 0.0).astype(
+                np.float32
+            )
+            buckets.append(
+                SceneBucket(
+                    S=s_int,
+                    K=k_int,
+                    idx=tt[sel],
+                    nbr=nb,
+                    active=ok,
+                    x0=x0,
+                    y0=y0,
+                    corner=np.c_[xl, yl],
+                    dropped=dropped[sel],
+                )
+            )
+    return buckets
+
+
+def extract_chunk_stamps(
+    img: np.ndarray,
+    ivar: np.ndarray,
+    corner: np.ndarray,
+    stamp_s: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Extract a batch of ``(N, B, S, S)`` stamps directly from unpadded tiles.
+
+    Out-of-bounds pixels receive zero data and zero inverse variance without
+    ever allocating a padded copy of the full 10,000 x 10,000 tile stack.
+
+    Parameters
+    ----------
+    img, ivar : numpy.ndarray
+        Unpadded tile stacks of shape ``(B, H, W)`` float32.
+    corner : numpy.ndarray
+        Integer ``(x_lo, y_lo)`` lower-left coordinates, shape ``(N, 2)``.
+    stamp_s : int
+        Stamp side in pixels.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(data, ivar_stamps)``, each of shape ``(N, B, stamp_s, stamp_s)``
+        float32.
+
+    """
+    n_bands, height, width = img.shape
+    n_scenes = len(corner)
+    data = np.zeros((n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32)
+    iv_out = np.zeros((n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32)
+
+    x_lo = corner[:, 0]
+    y_lo = corner[:, 1]
+    interior = (
+        (x_lo >= 0)
+        & (x_lo + stamp_s <= width)
+        & (y_lo >= 0)
+        & (y_lo + stamp_s <= height)
+    )
+
+    if interior.all():
+        # Fast vectorized gather when every stamp lies inside tile bounds.
+        offs = np.arange(stamp_s, dtype=np.int64)
+        iy = (y_lo[:, None] + offs[None, :])[:, None, :, None]
+        ix = (x_lo[:, None] + offs[None, :])[:, None, None, :]
+        bb = np.arange(n_bands, dtype=np.int64)[None, :, None, None]
+        return img[bb, iy, ix].astype(np.float32, copy=False), ivar[
+            bb, iy, ix
+        ].astype(np.float32, copy=False)
+
+    if interior.any():
+        in_idx = np.flatnonzero(interior)
+        offs = np.arange(stamp_s, dtype=np.int64)
+        iy = (y_lo[in_idx, None] + offs[None, :])[:, None, :, None]
+        ix = (x_lo[in_idx, None] + offs[None, :])[:, None, None, :]
+        bb = np.arange(n_bands, dtype=np.int64)[None, :, None, None]
+        data[in_idx] = img[bb, iy, ix]
+        iv_out[in_idx] = ivar[bb, iy, ix]
+
+    for i in np.flatnonzero(~interior):
+        xl, yl = int(x_lo[i]), int(y_lo[i])
+        sx0, sx1 = max(xl, 0), min(xl + stamp_s, width)
+        sy0, sy1 = max(yl, 0), min(yl + stamp_s, height)
+        if sx0 < sx1 and sy0 < sy1:
+            dx0, dy0 = sx0 - xl, sy0 - yl
+            dx1, dy1 = dx0 + (sx1 - sx0), dy0 + (sy1 - sy0)
+            data[i, :, dy0:dy1, dx0:dx1] = img[:, sy0:sy1, sx0:sx1]
+            iv_out[i, :, dy0:dy1, dx0:dx1] = ivar[:, sy0:sy1, sx0:sx1]
+    return data, iv_out
+
+
+def start_params(
+    nbr: np.ndarray,
+    re_pix: np.ndarray,
+    n0: float = 1.2,
+) -> np.ndarray:
+    """Build initial shape vectors ``(N, K, 6)`` from intrinsic size guesses.
+
+    Parameters
+    ----------
+    nbr : numpy.ndarray
+        Source indices ``(N, K)`` (``-1`` for inactive padding slots).
+    re_pix : numpy.ndarray
+        Per-catalogue-source intrinsic half-light radius guess [pix].
+    n0 : float, optional
+        Initial Sersic index, default ``1.2``.
+
+    Returns
+    -------
+    numpy.ndarray
+        Initial ``(dx, dy, log r_e, n, g1, g2)`` tensor of shape ``(N, K, 6)``.
+
+    """
+    safe_nb = np.maximum(nbr, 0)
+    theta = np.zeros(nbr.shape + (NPAR,), dtype=np.float32)
+    theta[..., 2] = np.log(np.clip(re_pix[safe_nb], 0.3, 40.0))
+    theta[..., 3] = np.float32(n0)
+    return theta
