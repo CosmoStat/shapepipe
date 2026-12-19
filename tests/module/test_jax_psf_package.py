@@ -357,6 +357,7 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
         summary = R.regularize_exposure_psfs(
             psf_paths=psf_paths,
             cat_paths=cat_paths,
+            lambda_quad=0.0,
             prior_mode=mode,
             star_paths=[train_paths, res_paths],
         )
