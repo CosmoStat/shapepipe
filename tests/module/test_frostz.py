@@ -1,0 +1,197 @@
+"""Tests of the frostz photo-z and spectral-moment module."""
+
+import numpy as np
+import pytest
+
+from shapepipe.modules.frostz_package.frostz import (
+    BANDS,
+    FrostzBundle,
+    FrostzPhotoz,
+    load_frostz_sed,
+)
+
+N_TEMPLATE = 12
+Z_GRID = np.expm1(np.arange(np.log(1.005), np.log(3.0), 0.02))
+
+
+@pytest.fixture(scope="module")
+def bundle_path(tmp_path_factory):
+    """Write a small bundle: power laws with a redshifted step."""
+    lam = np.array([0.37, 0.48, 0.64, 0.75, 0.89, 0.87])
+    slope = np.linspace(-1, 3, N_TEMPLATE)
+    rest = lam[None, :] / (1 + Z_GRID[:, None])
+    step = 1 / (1 + np.exp(-(rest - 0.4) / 0.01))
+    flux = (lam / 0.64) ** slope[:, None] * (0.2 + step[:, None, :])
+    b_ln = 0.01 * np.sin(5 * Z_GRID)[:, None] - 0.004 * slope
+    prior = dict(
+        lnw=np.zeros(N_TEMPLATE),
+        pc=np.zeros(2),
+        pd=np.array([0.1, -0.1]),
+        pal=np.full(2, np.log(2.0)),
+        pz0=np.full(2, 0.5),
+        pzk=np.full(2, 0.1),
+        pdb=np.zeros(2),
+    )
+    path = tmp_path_factory.mktemp("frostz") / "bundle.npz"
+    np.savez(
+        path,
+        bands=np.array(BANDS),
+        prior_mix=0.5,
+        z_grid=Z_GRID,
+        group=np.arange(N_TEMPLATE) * 2 // N_TEMPLATE,
+        flux=flux.astype(np.float32),
+        b_ln=b_ln.astype(np.float32),
+        v_dcr=(0.0048 + 0.1 * b_ln).astype(np.float32),
+        err_scale=np.ones(6),
+        err_floor=np.full(6, 0.01),
+        **{f"prior{i}_{k}": v for i in (0, 1) for k, v in prior.items()},
+    )
+    return path
+
+
+@pytest.fixture(scope="module")
+def galaxies(bundle_path):
+    """Return noiseless fluxes of known templates at grid redshifts."""
+    bundle = FrostzBundle(bundle_path)
+    rng = np.random.default_rng(1)
+    iz = rng.integers(10, 35, 200)
+    cell = iz * N_TEMPLATE + rng.integers(0, N_TEMPLATE, 200)
+    flux = bundle.flux[cell].astype(float) * 10
+    return dict(
+        flux=flux,
+        err=0.005 * flux,
+        ok=np.ones_like(flux, bool),
+        mag=np.full(200, 21.5),
+        z=Z_GRID[iz],
+        b_ln=bundle.b_ln[cell],
+    )
+
+
+def _fit(bundle_path, g, **kwargs):
+    args = {k: g[k] for k in ("flux", "err", "ok", "mag")} | kwargs
+    return FrostzBundle(bundle_path).fit(**args)
+
+
+def test_recovers_redshift_and_moments(bundle_path, galaxies):
+    """Noiseless galaxies return their own redshift and ``b_ln``."""
+    res = _fit(bundle_path, galaxies)
+    assert np.median(np.abs(res["Z_PHOT"] - galaxies["z"])) < 0.01
+    assert np.median(np.abs(res["B_LN"] - galaxies["b_ln"])) < 5e-4
+    assert res["CHROM_VALID"].all()
+
+
+def test_moments_are_joint_posterior_means(bundle_path, galaxies):
+    """Compare with a direct sum over every redshift and template."""
+    bundle = FrostzBundle(bundle_path)
+    g = {k: galaxies[k][:5] for k in ("flux", "err", "ok", "mag")}
+    g["err"] = 0.3 * g["flux"]
+    ln_post = bundle.ln_likelihood(g["flux"], g["err"], g["ok"])
+    ln_post = ln_post + bundle.ln_prior(g["mag"]).reshape(5, -1)
+    post = np.exp(ln_post.astype(float))
+    post *= np.repeat(bundle.z_weight, N_TEMPLATE)
+    expected = (post * bundle.b_ln).sum(1) / post.sum(1)
+    np.testing.assert_allclose(bundle.fit(**g)["B_LN"], expected, rtol=1e-4)
+
+
+def test_prior_is_normalised(bundle_path):
+    """The prior integrates to one at every magnitude."""
+    bundle = FrostzBundle(bundle_path)
+    p = np.exp(bundle.ln_prior(np.array([18.0, 22.0, 25.0])).astype(float))
+    total = (p.sum(2) * bundle.z_weight).sum(1)
+    np.testing.assert_allclose(total, 1, rtol=1e-5)
+
+
+def test_flux_scale_does_not_matter(bundle_path, galaxies):
+    """Only the magnitude passed to the prior carries the flux scale."""
+    g = galaxies
+    ref = _fit(bundle_path, g)
+    scaled = _fit(bundle_path, g, flux=0.7 * g["flux"], err=0.7 * g["err"])
+    np.testing.assert_allclose(scaled["Z_PHOT"], ref["Z_PHOT"], rtol=2e-3)
+    np.testing.assert_allclose(scaled["B_LN"], ref["B_LN"], atol=1e-5)
+
+
+def test_masked_band_is_ignored_and_too_few_bands_is_nan(
+    bundle_path, galaxies
+):
+    """A masked band carries no weight; one band alone gives NaN."""
+    g = galaxies
+    ok = g["ok"].copy()
+    ok[:, 4] = False
+    flux = g["flux"].copy()
+    ref = _fit(bundle_path, g, ok=ok)
+    flux[:, 4] = np.nan
+    np.testing.assert_array_equal(
+        _fit(bundle_path, g, ok=ok, flux=flux)["Z_PHOT"], ref["Z_PHOT"]
+    )
+    ok[0, :4] = False
+    res = _fit(bundle_path, g, ok=ok)
+    assert np.isnan(res["B_LN"][0]) and not res["CHROM_VALID"][0]
+    assert res["NBAND"][0] == 1 and res["CHROM_VALID"][1:].all()
+
+
+def test_threads_and_batches_do_not_change_the_result(bundle_path, galaxies):
+    """One thread and four give identical columns."""
+    one, four = (_fit(bundle_path, galaxies, n_workers=n) for n in (1, 4))
+    for name in one:
+        np.testing.assert_array_equal(one[name], four[name])
+
+
+def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
+    """Rows keep the order of the input, unfitted objects included."""
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    n = len(galaxies["z"])
+    cols = {"OBJECT_ID": 10**12 + np.arange(n)[::-1]}
+    for i, band in enumerate(BANDS):
+        flux = galaxies["flux"][:, i].astype(np.float32)
+        cols[f"FLUX_{band}"] = flux
+        cols[f"FLUXERR_{band}"] = 0.01 * flux
+        cols[f"FLUX_GAAP_{band}"] = 0.7 * flux
+        cols[f"OK_{band}"] = np.ones(n, bool)
+    cols["OK_r"][3] = False
+    for band in BANDS:
+        cols[f"OK_{band}"][7] = False
+    pq.write_table(pa.table(cols), tmp_path / "tractor_phot-000-000.parquet")
+    out = tmp_path / "frostz_sed-000-000.parquet"
+    FrostzPhotoz(
+        tmp_path / "tractor_phot-000-000.parquet", bundle_path, out
+    ).process()
+    table = pq.read_table(out).to_pydict()
+    assert table["OBJECT_ID"] == cols["OBJECT_ID"].tolist()
+    assert np.isnan(table["Z_PHOT"][7]) and not table["CHROM_VALID"][7]
+    assert np.isfinite(table["Z_PHOT"][3]) and table["NBAND"][3] == 5
+
+
+def test_prior_magnitude_is_gaap_r_then_i():
+    """The prior magnitude falls back from r to i, then to NaN."""
+    cat = {"OBJECT_ID": np.arange(3)}
+    for band, flux in (("r", 10.0), ("i", 20.0), ("g", 5.0)):
+        cat[f"FLUX_GAAP_{band}"] = np.full(3, flux, np.float32)
+        cat[f"OK_{band}"] = np.ones(3, bool)
+    cat["OK_r"][1] = False
+    for band in "rig":
+        cat[f"OK_{band}"][2] = False
+    mag = FrostzPhotoz.prior_magnitude(cat)
+    np.testing.assert_allclose(
+        mag, [23.9 - 2.5, 23.9 - 2.5 * np.log10(20), np.nan]
+    )
+
+
+def test_load_sed_checks_the_objects(tmp_path):
+    """A file with other objects, or another order, is refused."""
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    cat = np.array([(4,), (9,)], dtype=[("NUMBER", "i4")])
+    path = tmp_path / "frostz_sed-144-300.parquet"
+    table = {
+        "OBJECT_ID": [1_144_300_000_004, 1_144_300_000_009],
+        "B_LN": [0.01, np.nan],
+        "V_DCR": [0.0048, np.nan],
+        "CHROM_VALID": [True, False],
+    }
+    pq.write_table(pa.table(table), path)
+    sed = load_frostz_sed(path, cat, "-144-300")
+    np.testing.assert_array_equal(sed["valid"], [True, False])
+    assert sed["b_ln"][0] == 0.01
+    with pytest.raises(ValueError, match="does not hold"):
+        load_frostz_sed(path, cat[::-1], "-144-300")

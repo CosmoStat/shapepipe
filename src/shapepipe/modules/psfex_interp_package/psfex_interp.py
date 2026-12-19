@@ -537,6 +537,10 @@ class PSFExInterpolator(object):
         arguments of :func:`reserve_gate_passes`, applied by the
         validation pass; ``None`` measures the reserve stars without judging
         the model. See :meth:`_judge_reserve`.
+    frostz_sed : str, optional
+        The tile's ``frostz_sed`` file. Its ``B_LN`` and ``V_DCR`` set the
+        colour at which each galaxy's PSF is evaluated, in place of the
+        PhotoPipe BPZ lookup (``bpz_dir``, ``bpz_table``).
 
     """
 
@@ -556,6 +560,7 @@ class PSFExInterpolator(object):
         reserve_gate=None,
         bpz_dir=None,
         bpz_table=None,
+        frostz_sed=None,
     ):
 
         # Path to PSFEx output file
@@ -590,6 +595,7 @@ class PSFExInterpolator(object):
         self._reserve_gate = reserve_gate
         self._bpz_dir = bpz_dir or None
         self._bpz_table = bpz_table or None
+        self._frostz_sed = frostz_sed or None
 
         # Logging
         self._w_log = w_log
@@ -1340,15 +1346,25 @@ class PSFExInterpolator(object):
             if "EPOCH" in list_ext_name[idx]
         ]
 
-        tile_bpz = None
-        if self._bpz_dir and self._bpz_table:
+        tile_sed = None
+        if self._frostz_sed:
+            from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+
+            tile_sed = load_frostz_sed(
+                self._frostz_sed, cat.get_data(), self._img_number
+            )
+            self._w_log.info(
+                f"frostz chromatic SED for tile {self._img_number}: "
+                f"valid={int(tile_sed['valid'].sum())}/{len(all_id)}"
+            )
+        elif self._bpz_dir and self._bpz_table:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                 BPZChromaticTable,
                 load_tile_bpz,
             )
 
             bpz_tbl = BPZChromaticTable(self._bpz_table)
-            tile_bpz = load_tile_bpz(
+            tile_sed = load_tile_bpz(
                 self._bpz_dir,
                 self._img_number,
                 self.gal_pos[:, 0],
@@ -1357,9 +1373,9 @@ class PSFExInterpolator(object):
             )
             self._w_log.info(
                 f"BPZ chromatic SED for tile {self._img_number}: "
-                f"found={tile_bpz['tile_found']}, "
-                f"matched={tile_bpz['n_matched']}/{len(all_id)}, "
-                f"valid={tile_bpz['n_valid']}/{len(all_id)}"
+                f"found={tile_sed['tile_found']}, "
+                f"matched={tile_sed['n_matched']}/{len(all_id)}, "
+                f"valid={tile_sed['n_valid']}/{len(all_id)}"
             )
 
         final_list = []
@@ -1447,11 +1463,11 @@ class PSFExInterpolator(object):
                 )
                 chrom_sed = (
                     (
-                        tile_bpz["b_ln"][ind_obj],
-                        tile_bpz["v_dcr_45"][ind_obj],
-                        tile_bpz["valid"][ind_obj],
+                        tile_sed["b_ln"][ind_obj],
+                        tile_sed["v_dcr_45"][ind_obj],
+                        tile_sed["valid"][ind_obj],
                     )
-                    if tile_bpz is not None
+                    if tile_sed is not None
                     else None
                 )
                 self.interp_PSFs = self.interpsfex(
