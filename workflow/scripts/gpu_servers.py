@@ -46,7 +46,7 @@ def start(cfg, logs):
     """Start one server per GPU and a utilisation monitor.
 
     Returns (processes, SP_NGMIX_SERVER value)."""
-    image, _ = container.resolve_image(cfg.get("container"))
+    image = os.environ.get("SP_SANDBOX") or container.resolve_image(cfg.get("container"))[0]
     profile = container.profile_apptainer_args()
     args = [t for i, t in enumerate(profile)
             if not t.startswith("PYTHONPATH=")
@@ -97,7 +97,7 @@ def start_psf(cfg, logs):
 
     Returns (processes, SP_JAX_PSF_SERVER value).
     """
-    image, _ = container.resolve_image(cfg.get("container"))
+    image = os.environ.get("SP_SANDBOX") or container.resolve_image(cfg.get("container"))[0]
     profile = container.profile_apptainer_args()
     args = [t for i, t in enumerate(profile)
             if not t.startswith("PYTHONPATH=")

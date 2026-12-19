@@ -505,12 +505,19 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
+    if prior_mode == "jax_pixel_chromatic":
+        raise ValueError(
+            "prior_mode='jax_pixel_chromatic' is disabled: PSFEx-anchored Rung-1 does not "
+            "ingest per-star colours or apply per-galaxy chromatic shifts. Use "
+            "prior_mode='stack5' (standalone rung2_nonaffine + 12-param chromatic + BPZ) "
+            "or 'jax_pixel_full'."
+        )
+
     joint = prior_mode in (
         "joint",
         "joint_stars",
         "jax_pixel",
         "jax_pixel_full",
-        "jax_pixel_chromatic",
     )
     if not joint and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
@@ -657,7 +664,7 @@ def regularize_exposure_psfs(
             },
             train_only=train_only,
         )
-    elif prior_mode in ("jax_pixel", "jax_pixel_full", "jax_pixel_chromatic"):
+    elif prior_mode in ("jax_pixel", "jax_pixel_full"):
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
 
         train, reserve = (
@@ -676,11 +683,11 @@ def regularize_exposure_psfs(
                 for c, v in loaded.items()
                 if c in train and (train_only or c in reserve)
             },
-            full_modes=(prior_mode in ("jax_pixel_full", "jax_pixel_chromatic")),
+            full_modes=(prior_mode == "jax_pixel_full"),
             external_pca_npz=static_template_path or "",
             train_only=train_only,
             star_split_half=star_split_half,
-            chromatic_mode=("phys_eb" if prior_mode == "jax_pixel_chromatic" else "none"),
+            chromatic_mode="none",
         )
 
     q_ratios = []

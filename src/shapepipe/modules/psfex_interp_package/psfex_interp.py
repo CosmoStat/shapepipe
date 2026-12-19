@@ -313,9 +313,15 @@ def _fourth_moments(image, moms, wcs=None):
         u = x_grid - moms.moments_centroid.x
         v = y_grid - moms.moments_centroid.y
 
-    # Whiten with the symmetric square root of inv(M); M is SPD so the principal
-    # square root is real (drop the ~1e-16 imaginary residue sqrtm returns).
-    sqrt_inv_M = np.real(alg.sqrtm(np.linalg.inv(M)))
+    # Whiten with the symmetric square root of inv(M) via closed-form 2x2 SPD
+    # formula (exact to machine precision without scipy.linalg.sqrtm).
+    det = M[0, 0] * M[1, 1] - M[0, 1] * M[1, 0]
+    inv_a = M[1, 1] / det
+    inv_d = M[0, 0] / det
+    inv_b = -M[0, 1] / det
+    s = np.sqrt(1.0 / det)
+    norm = np.sqrt(inv_a + inv_d + 2.0 * s)
+    sqrt_inv_M = np.array([[inv_a + s, inv_b], [inv_b, inv_d + s]]) / norm
     std_pos = np.einsum("ij,jqp->iqp", sqrt_inv_M, np.array([u, v]))
     std_x, std_y = std_pos[0], std_pos[1]
 
@@ -821,11 +827,14 @@ class PSFExInterpolator(object):
             if "STAR_FIELD" in hdu_list:
                 PSFs = PSFs + star_field_stamps(hdu_list, pos, held_out)
 
-            if (
-                chrom_sed is not None
-                and str(hdr.get("JPSF_CM", "none")).strip().lower() not in ("", "none")
-                and "STAR_FIELD_STAMPS" in hdu_list
-            ):
+            if chrom_sed is not None:
+                chrom_mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
+                if chrom_mode in ("", "none") or "STAR_FIELD_STAMPS" not in hdu_list:
+                    raise ValueError(
+                        f"Chromatic SED evaluation requested for {dotpsfpath}, "
+                        f"but PSF lacks active chromaticity (JPSF_CM={hdr.get('JPSF_CM')!r}, "
+                        f"has_stamps={'STAR_FIELD_STAMPS' in hdu_list})"
+                    )
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                     evaluate_chromatic_3_from_header,
                     focal_plane_arcmin,

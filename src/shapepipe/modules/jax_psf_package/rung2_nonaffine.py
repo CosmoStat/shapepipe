@@ -2090,7 +2090,7 @@ def fit_rung2_nonaffine_for_pipeline(
             if not np.any(sel_c):
                 continue
             vals = on_ccd_grid(grids[c][0, :3], exp.pos_ccd[sel_c])
-            d3_star_pad[sel_c] = vals + (x_bf_all[sel_c] - x_bf_faint)[:, None] * bf_slopes_final[None, :]
+            d3_star_pad[:N][sel_c] = vals + (x_bf_all[sel_c] - x_bf_faint)[:, None] * bf_slopes_final[None, :]
         if use_chrom:
             d3_star_pad[:N] += evaluate_chromatic_3(
                 b_ln_all, v_dcr_all, exp.xa, exp.ya, exp.ccd,

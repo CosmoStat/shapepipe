@@ -262,3 +262,39 @@ def test_tile_parsing_and_ra_wrap():
     assert np.all(ok)
     assert b[0] > b[1]
     assert v[0] > v[1]
+
+
+def test_chromatic_guardrails_reject_silent_noop(tmp_path):
+    # 1. Active JPSF_CM without JPSF_RBL / JPSF_RVD must raise ValueError
+    hdr_missing = fits.Header({"JPSF_CM": "phys_prior", "JPSF_TPS": 0.16})
+    with pytest.raises(ValueError, match="JPSF_RBL"):
+        evaluate_chromatic_3_from_header(
+            hdr_missing,
+            np.array([0.0]),
+            np.array([0.0048]),
+            np.array([True]),
+            np.array([0.0]),
+            np.array([0.0]),
+        )
+
+    # 2. Requesting chrom_sed on an achromatic .psf must raise ValueError
+    psf_achrom = tmp_path / "star_split_ratio_90-2236653-22.psf"
+    _write_synthetic_psf_fits(psf_achrom, 22, chrom_mode="none")
+    dummy_cat = tmp_path / "dummy.fits"
+    dummy_cat.write_bytes(b"")
+    interp = PSFExInterpolator(
+        str(psf_achrom), str(dummy_cat), str(tmp_path), "-144-300", logging.getLogger("test_guard")
+    )
+    with pytest.raises(ValueError, match="lacks active chromaticity"):
+        interp.interpsfex(
+            str(psf_achrom),
+            np.array([[1000.0, 2000.0]]),
+            chrom_sed=(np.array([0.0]), np.array([0.0048]), np.array([True])),
+        )
+
+    # 3. Disabled no-op prior_mode='jax_pixel_chromatic' must raise ValueError
+    with pytest.raises(ValueError, match="jax_pixel_chromatic"):
+        R.regularize_exposure_psfs(
+            psf_paths=[],
+            prior_mode="jax_pixel_chromatic",
+        )

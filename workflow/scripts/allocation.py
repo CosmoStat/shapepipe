@@ -434,8 +434,10 @@ def main():
 
     env = dict(os.environ,
                TMPDIR=str(local / "tmp"), APPTAINER_TMPDIR=str(local / "tmp"),
+               APPTAINERENV_TMPDIR=str(local / "tmp"),
                APPTAINER_CACHEDIR=str(local / "cache"),
                XDG_CACHE_HOME=str(local / "cache"),
+               APPTAINERENV_XDG_CACHE_HOME=str(local / "cache"),
                SP_STATE_DIR=str(local / "state"), SP_ALLOCATION_ROOT=str(local),
                SP_MISSING_THRESHOLD="0")
     image, kind = container.resolve_image(cfg.get("container"))
@@ -448,6 +450,7 @@ def main():
         subprocess.run(["apptainer", "build", "--sandbox", env["SP_SANDBOX"], image],
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
+    os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
 
     passes = raw.pop("star_split_passes", None)
     _standalone_modes = ("rung2_nonaffine", "stack5")

@@ -434,8 +434,13 @@ def evaluate_chromatic_3_from_header(
     if not np.any(valid):
         return np.zeros((n, 3), dtype=np.float64)
 
-    ref_b = float(hdr.get("JPSF_RBL", 0.0))
-    ref_v = float(hdr.get("JPSF_RVD", V_DCR_REF_ARCSEC2))
+    if "JPSF_RBL" not in hdr or "JPSF_RVD" not in hdr:
+        raise ValueError(
+            f"Chromatic PSF header sets JPSF_CM={mode!r} without required "
+            "reference cards JPSF_RBL and JPSF_RVD"
+        )
+    ref_b = float(hdr["JPSF_RBL"])
+    ref_v = float(hdr["JPSF_RVD"])
     tan2_z = float(hdr.get("JPSF_TZ2", 0.0))
     dcr_u1 = float(hdr.get("JPSF_DU1", 0.0))
     dcr_u2 = float(hdr.get("JPSF_DU2", 0.0))
