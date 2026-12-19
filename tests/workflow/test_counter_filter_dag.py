@@ -1,4 +1,4 @@
-"""Workflow DAG tests for counter_psf_filter and Option A join knobs."""
+"""Workflow DAG tests for counter_psf_filter and catalogue join tolerances."""
 
 import configparser
 import subprocess
@@ -102,8 +102,7 @@ def test_emitted_sed_rewrite_matches_committed_sx_ini(cfg_sub, tmp_path, resolve
     )
     cf_dir = tmp_path / f"cf_{cfg_sub}"
     cf_dir.mkdir()
-    script = "
-".join(
+    script = "\n".join(
         [
             "set -euo pipefail",
             f'export SP_CONFIG="{REPO / "workflow" / "config" / cfg_sub}"',
@@ -112,17 +111,64 @@ def test_emitted_sed_rewrite_matches_committed_sx_ini(cfg_sub, tmp_path, resolve
         ]
     )
     res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
-    assert res.returncode == 0, f"sed/diff guard failed:
-{res.stderr}
-{script}"
+    assert res.returncode == 0, f"sed/diff guard failed:\n{res.stderr}\n{script}"
     ini = configparser.ConfigParser(interpolation=None)
     ini.read(cf_dir / "config_tile_Sx.ini")
     assert ini["SEXTRACTOR_RUNNER"]["DOT_CONV_FILE"] == str(cf_dir / "counter.conv")
 
 
-def test_option_a_combines_under_unions_catalogue_with_join_knobs(tmp_path, resolve_dag):
+@pytest.mark.parametrize("cfg_sub", ["cfis", "cfis_image_sims"])
+def test_combined_emitted_sed_rewrite_matches_committed_sx_ini(
+    cfg_sub, tmp_path, resolve_dag
+):
+    """Execute the combined counter_psf_filter + coadd_psf_map + round sed/diff guard."""
+    mode = "data" if cfg_sub == "cfis" else "image_sims"
+    extra = {"tile_detection": "sextractor"} if mode == "data" else {}
     c = _make_campaign(
-        tmp_path / "opt_a_join",
+        tmp_path / f"comb_{cfg_sub}",
+        mode=mode,
+        detect_kernel="coadd_psf_map",
+        detect_thresh=4.0,
+        detect_segmentation="round",
+        counter_psf_filter=True,
+        **extra,
+    )
+    with resolve_dag(c) as r:
+        pre = r.jobs_for("tile_detect")[0].params.pre
+
+    lines = pre.splitlines()
+    sed_idx = next(i for i, ln in enumerate(lines) if ln.startswith("sed "))
+    end_idx = next(
+        i for i, ln in enumerate(lines[sed_idx:], sed_idx)
+        if ln.startswith('rm -rf "$SP_RUN/output/')
+    )
+    run_dir = tmp_path / f"run_{cfg_sub}"
+    kd_dir = run_dir / "detect_kernel"
+    kd_dir.mkdir(parents=True)
+    script = "\n".join(
+        [
+            "set -euo pipefail",
+            f'export SP_CONFIG="{REPO / "workflow" / "config" / cfg_sub}"',
+            f'export SP_RUN="{run_dir}"',
+            f'_kd="{kd_dir}"',
+            *lines[sed_idx:end_idx],
+        ]
+    )
+    res = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert res.returncode == 0, f"combined sed/diff guard failed:\n{res.stderr}\n{script}"
+    ini = configparser.ConfigParser(interpolation=None)
+    ini.read(kd_dir / "config_tile_Sx.ini")
+    sx = ini["SEXTRACTOR_RUNNER"]
+    assert sx["DETECTION_IMAGE"] == "False"
+    assert sx["DOT_CONV_FILE"] == f"{run_dir}/counter_psf_filter/counter.conv"
+    assert sx["PSF_DETECTION_DOT_SEX"] == str(kd_dir / "default_tile.sex")
+
+
+def test_decoupled_counter_filter_combines_under_unions_catalogue_with_join_knobs(
+    tmp_path, resolve_dag
+):
+    c = _make_campaign(
+        tmp_path / "decoupled_join",
         mode="data",
         tile_detection="unions_catalogue",
         detect_kernel="coadd_psf_map",

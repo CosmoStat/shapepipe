@@ -354,11 +354,12 @@ def add_new_objects(
                     [rows["X_IMAGE"] - 1.0, rows["Y_IMAGE"] - 1.0]
                 )
                 dist, idx = cKDTree(xy).query(peaks)
-                found = dist < MARKER_MATCH
-                _, first = np.unique(idx, return_index=True)
-                found &= np.isin(np.arange(len(idx)), first)
-                n_lost = int((~found).sum())
-                peaks, idx = peaks[found], idx[found]
+                valid = np.flatnonzero(dist < MARKER_MATCH)
+                order = valid[np.argsort(dist[valid])]
+                _, first = np.unique(idx[order], return_index=True)
+                keep = np.sort(order[first])
+                n_lost = len(peaks) - len(keep)
+                peaks, idx = peaks[keep], idx[keep]
             else:
                 n_lost = len(peaks)
                 peaks, idx = peaks[:0], np.array([], dtype=int)
@@ -372,7 +373,7 @@ def add_new_objects(
                     seg_path, overwrite=True
                 )
                 status.update({int(n): DET_NEW for n in numbers})
-        count = np.bincount(list(status.values()), minlength=5)
+        count = np.bincount(np.fromiter(status.values(), dtype=int), minlength=5)
         w_log.info(
             f"PSF-matched detection: {n_round} round objects, "
             f"{n_round - count[1:4].sum()} not detected; "

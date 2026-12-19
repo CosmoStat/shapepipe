@@ -92,7 +92,8 @@ def sextractor_runner(
     if config.has_option(module_config_sec, "PSF_DETECTION_DOT_SEX"):
         psf_dot_sex = config.getexpanded(
             module_config_sec, "PSF_DETECTION_DOT_SEX"
-        )
+        ).strip() or None
+    if psf_dot_sex:
         if detection_image or not weight_file or flag_file or psf_file:
             raise ValueError(
                 "PSF_DETECTION_DOT_SEX takes an image, a weight and the"

@@ -118,8 +118,9 @@ decisions:
         label: >-
           Tile filter carrying the PSF's anisotropy (run key detect_kernel:
           the tile-mean coadd PSF from the exposures' PSFEx models, or a
-          3 px Gaussian with its shape) at detect_thresh, under
-          tile_detection sextractor. A round filter selects noise excesses
+          3 px Gaussian with its shape) at detect_thresh (under
+          tile_detection sextractor, or unions_catalogue with
+          detect_segmentation round). A round filter selects noise excesses
           that deconvolve anti-aligned with the PSF, which metacal cannot
           see; in simulation a PSF-shaped filter removes that faint-end
           leakage. coadd_psf_map follows the PSF across the tile: detection

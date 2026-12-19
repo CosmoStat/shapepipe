@@ -28,8 +28,9 @@ def measure_hsm(stamp):
         return float(g1), float(g2), float(sigma)
     arr = np.asarray(stamp, dtype=np.float64)
     ny, nx = arr.shape
-    yy, xx = np.mgrid[:ny, :nx] - np.array([[(ny - 1) / 2.0]], dtype=np.float64)
-    xx = np.mgrid[:ny, :nx][1] - (nx - 1) / 2.0
+    yy, xx = np.mgrid[:ny, :nx].astype(np.float64)
+    yy -= (ny - 1) / 2.0
+    xx -= (nx - 1) / 2.0
     w = np.maximum(arr, 0.0) * np.exp(-0.5 * (xx * xx + yy * yy) / 16.0)
     tot = w.sum()
     if tot <= 0:
