@@ -287,9 +287,9 @@ import json, pathlib, subprocess, sys, time
 out, repo = pathlib.Path(sys.argv[1]), sys.argv[2]
 def git(*a):
     try:
-        p = subprocess.run(["git", "-C", repo, *a], capture_output=True,
-                           text=True, timeout=30)
-    except OSError:
+        p = subprocess.run(["git", "--no-optional-locks", "-C", repo, *a],
+                           capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError):
         return None
     return p.stdout.strip() if p.returncode == 0 else None
 status = git("status", "--porcelain")
