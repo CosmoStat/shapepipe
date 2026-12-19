@@ -31,6 +31,9 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
+# Disable TF32 truncation on Ampere/Hopper GPUs so normal-matrix contractions
+# (T^T W T and C^T W C) keep full IEEE float32 precision and match CPU parity.
+jax.config.update("jax_default_matmul_precision", "highest")
 if os.environ.get("SP_JAX_CACHE_DIR"):
     jax.config.update(
         "jax_compilation_cache_dir",
