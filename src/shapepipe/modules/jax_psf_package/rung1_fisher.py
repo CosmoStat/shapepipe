@@ -71,11 +71,13 @@ class Rung1Config:
     c_sys: float = 0.0              # 0.0 preserves bright-star Fisher information; floor lives in GP
     fit_noise_model: bool = False   # False: use exact header gain + joint GP EB (c_noise, floor)
     marginalize_bg: bool = False    # marginalize a free constant pedestal per star
-    n_centroid_iters: int = 2       # Gauss-Newton iterations for (f, dx, dy) per star
-    aperture_radius: float = 16.0   # pixel radius used in Fisher accumulation
+    marginalize_centroid: bool = True  # marginalize (dx, dy) in Schur complement
+    n_centroid_iters: int = 0       # 0 = fixed SExtractor XWIN_IMAGE origin (eliminates centroid-noise bias)
+    aperture_radius: float = 10.0   # pixel radius used in Fisher accumulation (ignored if aperture_sigma_mult > 0)
+    aperture_sigma_mult: float = 0.0  # if >0, adaptive r_ap = clip(mult * sigma_psf, 5.0, 12.0)
 
     # Exposure-mean pixel residual & higher-order modes
-    fit_mean_pixel_resid: bool = False    # direct CG fit of exposure-mean 2D pixel residual dP_0
+    fit_mean_pixel_resid: bool = False    # direct CG fit of exposure-mean 2D pixel residual dP_0 BEFORE Fisher
     use_phys_higher_modes: bool = False   # 5 physical modes: rho4, M4_1, M4_2, coma1, coma2
     n_pca_modes: int = 0                  # per-exposure weighted PCA pixel modes
     external_pca_npz: str = ""            # optional path to clean split-half PCA modes .npz
@@ -86,6 +88,7 @@ class Rung1Config:
     kernel: str = "exp"             # "exp" | "matern32" | "aniso_exp" | "aniso_matern32"
     fit_gp_hyper: bool = True       # Empirical-Bayes per-exposure GP hyperparameters
     fit_gp_noise: bool = True       # Jointly fit (c_noise, floor) in GP marginal likelihood
+    gp_eb_mode: str = "atm_and_noise"  # "noise_only" | "atm_and_noise" | "full"
     coupled_fisher: bool = True     # exact 3x3 coupled Fisher GP solve
     n_irls: int = 2                 # robust Huber IRLS iterations
     huber_z: float = 3.5            # Huber threshold on LOO Mahalanobis residual
@@ -249,7 +252,7 @@ def _refine_centroids_and_flux_jax(
     return offsets_opt, f_hat, s0, var
 
 
-@partial(jax.jit, static_argnums=(7, 8))
+@partial(jax.jit, static_argnums=(7, 8, 9))
 def _schur_fisher_and_score_jax(
     vignets: jnp.ndarray,
     masks: jnp.ndarray,
@@ -260,6 +263,7 @@ def _schur_fisher_and_score_jax(
     offsets_opt: jnp.ndarray,
     marginalize_bg: bool,
     aperture_radius: float,
+    marginalize_centroid: bool = True,
 ):
     """Exact per-star Schur-complement Fisher F_s (N, M, M) and score h_s (N, M)."""
     N, H, W = vignets.shape
@@ -270,14 +274,14 @@ def _schur_fisher_and_score_jax(
 
     r = (vignets - f_hat[:, None, None] * s0) / f_hat[:, None, None]
 
-    dS_ddx, dS_ddy, _, _, _ = stamp_lie_derivatives(s0, offsets_opt)
+    nuis_list = [s0]
+    if marginalize_centroid:
+        dS_ddx, dS_ddy, _, _, _ = stamp_lie_derivatives(s0, offsets_opt)
+        nuis_list.extend([dS_ddx, dS_ddy])
     if marginalize_bg:
-        ones = jnp.ones_like(s0)
-        U = jnp.stack([s0, dS_ddx, dS_ddy, ones], axis=-1).reshape(N, H * W, 4)
-        k_nuis = 4
-    else:
-        U = jnp.stack([s0, dS_ddx, dS_ddy], axis=-1).reshape(N, H * W, 3)
-        k_nuis = 3
+        nuis_list.append(jnp.ones_like(s0))
+    k_nuis = len(nuis_list)
+    U = jnp.stack(nuis_list, axis=-1).reshape(N, H * W, k_nuis)
 
     J = jnp.transpose(basis_stamps, (0, 2, 3, 1)).reshape(N, H * W, M)
     wf = w_pix.reshape(N, H * W)
@@ -522,6 +526,7 @@ def _fit_eb_gp_and_noise(
     include_poly: bool = True,
     fit_signal: bool = True,
     fit_noise: bool = True,
+    fit_ccd_jumps: bool = True,
     prior_sigma: float = 0.9,
     maxiter: int = 35,
 ):
@@ -537,13 +542,16 @@ def _fit_eb_gp_and_noise(
 
     free_idx = []
     if fit_signal:
-        free_idx += [0, 1, 2, 3, 4, 5, 6] if aniso else [0, 1, 2, 3, 4]
+        if fit_ccd_jumps:
+            free_idx += [0, 1, 2, 3, 4, 5, 6] if aniso else [0, 1, 2, 3, 4]
+        else:
+            free_idx += [3, 4, 5, 6] if aniso else [3, 4]
     if fit_noise:
         free_idx += [7, 8]
     if not free_idx:
         return init_params.copy(), float(init_c_noise), float(init_floor)
 
-    prior_w = jnp.array([1.0, 1.0, 1.0, 0.4, 0.5, 1.5, 1.5, 0.5, 0.5], dtype=jnp.float64) / (prior_sigma**2)
+    prior_w = jnp.array([2.5, 2.5, 4.0, 0.5, 0.6, 1.5, 1.5, 0.5, 0.5], dtype=jnp.float64) / (prior_sigma**2)
     free_idx_j = jnp.array(free_idx)
 
     @jax.jit
@@ -619,15 +627,27 @@ def fit_rung1_exposure(
     if precomp is None:
         precomp = render_base_and_rc2_stamps(exp, held_out=True)
 
-    base_model = precomp["base_model"]
+    base_model = precomp["base_model"].copy()
     sampling = float(precomp["sampling"])
-    mean_model = precomp["mean_model"]
+    mean_model = precomp["mean_model"].copy()
     base_theta = precomp["base_theta"]
     n_nat = exp.stamp_size
     n_mod = base_model.shape[-1]
 
     tr_mask = (~exp.reserve) & exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
     te_idx = np.flatnonzero(exp.reserve)
+
+    # Seeing-adaptive aperture radius (if configured) from exposure-mean PSF sigma
+    r_ap = float(cfg.aperture_radius)
+    if cfg.aperture_sigma_mult > 0.0:
+        mean_nat0 = np.asarray(
+            render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), sampling, n_nat, 3)[0]
+        )
+        yy0, xx0 = np.mgrid[:n_nat, :n_nat]
+        r2_0 = (xx0 - n_nat // 2) ** 2 + (yy0 - n_nat // 2) ** 2
+        w0 = np.maximum(mean_nat0, 0.0) * (r2_0 < 36.0)
+        sig_psf = np.sqrt(max(float(np.sum(w0 * r2_0) / max(np.sum(w0), 1e-12)) / 2.0, 0.8))
+        r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0))
 
     # Step 1: Per-star (f, dx, dy) optimization with exact header gain
     vig_j = jnp.asarray(exp.vignets, dtype=jnp.float64)
@@ -643,18 +663,50 @@ def fit_rung1_exposure(
         vig_j, msk_j, bm_j, off_j, sky_var_j, inv_gain_j, c_sys, sampling, cfg.n_centroid_iters
     )
 
+    # Optional Step 1b: Direct CG exposure-mean 2D pixel residual dP_0 BEFORE Fisher!
+    # Removes PSFEx's exposure-mean radial wing, kurtosis, and size bias up front so
+    # s0 matches the real star radial profile before (g1, g2, lnT) Fisher is accumulated,
+    # and never perturbs the post-GP ellipticity solution.
+    dP0_np = np.zeros((n_mod, n_mod), dtype=np.float64)
+    if cfg.fit_mean_pixel_resid:
+        yy, xx = np.mgrid[:n_nat, :n_nat]
+        ap_cg = (np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 18.0)
+        tr_cg0 = np.flatnonzero(tr_mask & (np.asarray(f_hat) > 100.0))
+        r2_0 = np.mean(
+            ((exp.vignets[tr_cg0] - np.asarray(f_hat[tr_cg0])[:, None, None] * np.asarray(s0[tr_cg0])) ** 2)
+            / np.asarray(var[tr_cg0]),
+            axis=(1, 2),
+        )
+        tr_cg = tr_cg0[r2_0 < np.percentile(r2_0, 92)]
+        w_tr_cg = (msk_j[tr_cg].astype(jnp.float64) * jnp.asarray(ap_cg)[None]) / var[tr_cg]
+        res_tr_cg = vig_j[tr_cg] - f_hat[tr_cg, None, None] * s0[tr_cg]
+        dP0 = solve_weighted_pixel_image_cg(
+            res_tr_cg, w_tr_cg, f_hat[tr_cg], offsets_opt[tr_cg],
+            lap_reg=2e-3, outer_reg=5e-2, n_mod=n_mod, sampling=sampling, a=3, maxiter=25,
+        )
+        dP0_nat_sum = float(
+            jnp.sum(render_lanczos_batch(dP0[None], jnp.zeros((1, 2)), sampling, n_nat, 3))
+        )
+        dP0_np = np.asarray(dP0) - dP0_nat_sum * mean_model
+        base_model = base_model + dP0_np[None, :, :]
+        mean_model = mean_model + dP0_np
+        bm_j = jnp.asarray(base_model, dtype=jnp.float64)
+        offsets_opt, f_hat, s0, var = _refine_centroids_and_flux_jax(
+            vig_j, msk_j, bm_j, off_j, sky_var_j, inv_gain_j, c_sys, sampling, cfg.n_centroid_iters
+        )
+
     # Step 2: Core 3 Lie derivatives + exact Schur-complement Fisher F_s, h_s
     _, _, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets_opt)
     basis_3_native = jnp.stack([dg1, dg2, dlnT], axis=1)
 
     ccd_deriv3_mod = {
-        c: np.asarray(model_basis_derivatives(jnp.asarray(info["L_glob"][0])))
+        c: np.asarray(model_basis_derivatives(jnp.asarray(info["L_glob"][0] + dP0_np)))
         for c, info in exp.ccd_info.items()
     }
 
     F3, h3, chi2_core = _schur_fisher_and_score_jax(
         vig_j, msk_j, s0, f_hat, var, basis_3_native, offsets_opt,
-        cfg.marginalize_bg, float(cfg.aperture_radius),
+        cfg.marginalize_bg, r_ap, cfg.marginalize_centroid,
     )
 
     F3_np = np.asarray(F3)
@@ -713,18 +765,20 @@ def fit_rung1_exposure(
         y3_tr_nobf = y3_tr_nobf - x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
 
     if cfg.fit_gp_hyper or cfg.fit_gp_noise:
+        fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
+        fit_ccd = cfg.gp_eb_mode == "full"
         p_shape, c_noise_g, floor_g = _fit_eb_gp_and_noise(
             geom_tr, jnp.asarray(y3_tr_nobf[:, :2]), jnp.asarray(fisher_var_g_tr),
             p_shape, init_c_noise=1.0, init_floor=cfg.shape_floor,
             kernel=cfg.kernel, aniso=aniso, include_poly=True,
-            fit_signal=cfg.fit_gp_hyper, fit_noise=cfg.fit_gp_noise,
+            fit_signal=fit_sig, fit_noise=cfg.fit_gp_noise, fit_ccd_jumps=fit_ccd,
         )
         p_size, c_noise_t, floor_t = _fit_eb_gp_and_noise(
             geom_tr, jnp.asarray(y3_tr_nobf[:, 2:3] - np.mean(y3_tr_nobf[:, 2:3])),
             jnp.asarray(fisher_var_t_tr),
             p_size, init_c_noise=1.0, init_floor=cfg.size_floor,
             kernel=cfg.kernel, aniso=aniso, include_poly=True,
-            fit_signal=cfg.fit_gp_hyper, fit_noise=cfg.fit_gp_noise,
+            fit_signal=fit_sig, fit_noise=cfg.fit_gp_noise, fit_ccd_jumps=fit_ccd,
         )
 
     # Step 4: Coupled 3-mode Fisher GP solve with Jacobi-scaled Cholesky + Huber IRLS
@@ -803,39 +857,6 @@ def fit_rung1_exposure(
             continue
         pred_model[sel] += np.tensordot(delta_3[sel], ccd_deriv3_mod[c], axes=(1, 0))
 
-    # Step 5: Optional direct exposure-mean 2D pixel residual correction dP_0 (CG on 0.7-px grid!)
-    if cfg.fit_mean_pixel_resid:
-        # Evaluate current model at training stars (with BF at star mag!)
-        delta_3_tr_eval = pred_tot_3[tr_idx] - base_theta[tr_idx]
-        if cfg.use_brighter_fatter:
-            delta_3_tr_eval = delta_3_tr_eval + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
-        pm_tr = base_model[tr_idx].copy()
-        for c in exp.ccd_info:
-            sel_c = exp.ccd[tr_idx] == c
-            if np.any(sel_c):
-                pm_tr[sel_c] += np.tensordot(delta_3_tr_eval[sel_c], ccd_deriv3_mod[c], axes=(1, 0))
-        s_tr_cur = render_lanczos_batch(jnp.asarray(pm_tr), offsets_opt[tr_idx], sampling, n_nat, 3)
-        yy, xx = np.mgrid[:n_nat, :n_nat]
-        ap_cg = (np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 18.0)
-        w_tr_cg = (msk_j[tr_idx].astype(jnp.float64) * jnp.asarray(ap_cg)[None] * rob_w[:, None, None]) / var[tr_idx]
-        # Refit optimal per-star flux against updated s_tr_cur so dP0 is pure profile/wing correction
-        f_cur = jnp.maximum(
-            jnp.sum(w_tr_cg * vig_j[tr_idx] * s_tr_cur, axis=(1, 2))
-            / jnp.maximum(jnp.sum(w_tr_cg * s_tr_cur * s_tr_cur, axis=(1, 2)), 1e-12),
-            1.0,
-        )
-        res_tr_cg = vig_j[tr_idx] - f_cur[:, None, None] * s_tr_cur
-        dP0 = solve_weighted_pixel_image_cg(
-            res_tr_cg, w_tr_cg, f_cur, offsets_opt[tr_idx],
-            lap_reg=2e-3, outer_reg=5e-2, n_mod=n_mod, sampling=sampling, a=3, maxiter=25,
-        )
-        # Keep native-rendered flux strictly preserved
-        dP0_nat_sum = float(
-            jnp.sum(render_lanczos_batch(dP0[None], jnp.zeros((1, 2)), sampling, n_nat, 3))
-        )
-        dP0_np = np.asarray(dP0) - dP0_nat_sum * mean_model
-        pred_model = pred_model + dP0_np[None, :, :]
-
     # Step 6: Optional higher-order modes (physical 4th-moment/wing + clean split-half/per-exp PCA)
     extra_modes_mod = []
     if cfg.use_phys_higher_modes:
@@ -882,7 +903,7 @@ def fit_rung1_exposure(
         full_basis = jnp.concatenate([jnp.stack([dg1_a, dg2_a, dlnT_a], axis=1), hi_nat], axis=1)
         F_full, h_full, _ = _schur_fisher_and_score_jax(
             vig_j, msk_j, s0_r1a_j, f_hat, var, full_basis, offsets_opt,
-            cfg.marginalize_bg, float(cfg.aperture_radius),
+            cfg.marginalize_bg, max(r_ap, 14.0), cfg.marginalize_centroid,
         )
         F_aa = F_full[:, :3, :3] + 1e-8 * jnp.eye(3)[None]
         F_ab = F_full[:, :3, 3:]
