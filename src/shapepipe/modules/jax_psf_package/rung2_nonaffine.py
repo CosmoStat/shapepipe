@@ -581,7 +581,7 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
             u_1_warm, valid_c2, n_v, sampling, a, cfg.n_pcg_pass2,
         )
     else:
-        dL_2, rel_res_2 = dL_1, rel_res_1
+        dL_2, rel_res_2 = u_1_warm * W_env[None, None, :, :], rel_res_1
 
     L_glob_40 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_2)
     piston_nat_2 = render_lanczos_batch(L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2)), sampling, n_nat, a)
@@ -617,6 +617,52 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
             t_s1=round(t_s1, 3),
         ),
     )
+
+
+def fit_2d_bf_stamp_stage1(
+    exp: ExposureData,
+    s1: dict,
+    pred_star_pad: jnp.ndarray,
+    f_hat: jnp.ndarray,
+    var: jnp.ndarray,
+    f_np: np.ndarray,
+    tr_idx: np.ndarray,
+    rob_w_tr: np.ndarray,
+    cfg: Rung2NonAffineConfig,
+) -> tuple[np.ndarray, float]:
+    """Fit the FWL-centered 2D pixel brighter-fatter residual stamp orthogonal to base 6.
+
+    Centers ``x_bf`` on the information-weighted Stage-1 mean ``x_bar`` absorbed into
+    ``L_glob_40`` so evaluating ``(x_eval - x_bar) * bf_2d_ortho`` recovers the exact
+    flux-linear higher-order shape correction at ``x_eval``.
+    """
+    N = exp.n_stars
+    N_pad = s1["N_pad"]
+    x_bf_all = flux_linear_bf_coord(exp.mag)
+    bf_fit_mask = (exp.mag[tr_idx] > 18.3) & (exp.mag[tr_idx] < 22.3)
+    bf_tr_idx = tr_idx[bf_fit_mask]
+    if len(bf_tr_idx) < 10:
+        return np.zeros((s1["n_mod"], s1["n_mod"]), dtype=np.float64), 0.0
+
+    val_bf = np.zeros(N_pad, dtype=np.float64)
+    val_bf[bf_tr_idx] = rob_w_tr[bf_fit_mask]
+    alpha_bf = 1.0 / (1.0 + (np.clip(exp.snr[bf_tr_idx], 1.0, 2000.0) * cfg.star_floor_s1) ** 2)
+    info_bf = rob_w_tr[bf_fit_mask] * alpha_bf * (f_np[bf_tr_idx] ** 2) / np.maximum(
+        exp.sky_std[bf_tr_idx] ** 2 * 60.0 + f_np[bf_tr_idx] / exp.gain[bf_tr_idx], 1.0
+    )
+    x_bar = float(np.sum(info_bf * x_bf_all[bf_tr_idx]) / max(float(np.sum(info_bf)), 1e-12))
+    xbf_pad = np.zeros(N_pad, dtype=np.float64)
+    xbf_pad[:N] = x_bf_all - x_bar
+    B_bf = solve_weighted_pixel_image_cg_with_mats(
+        s1["vig_j"] - f_hat[:, None, None] * pred_star_pad,
+        (s1["msk_j"].astype(jnp.float64) * s1["ap20"][None]) / var,
+        f_hat * jnp.asarray(xbf_pad),
+        s1["kx_all"], s1["ky_all"], jnp.asarray(val_bf),
+        cfg.lap_reg_p0 * 25.0, cfg.outer_reg_p0 * 10.0, s1["sampling"], 20,
+    )
+    mean_stage1_p0 = np.mean(np.asarray(s1["L_glob_40"])[:, 0], axis=0)
+    bf_2d_ortho = orthogonalize_against_base6(np.asarray(B_bf), mean_stage1_p0)
+    return bf_2d_ortho, x_bar
 
 
 def fit_rung2_nonaffine_exposure(
@@ -781,7 +827,6 @@ def fit_rung2_nonaffine_exposure(
     # Optional 2D pixel brighter-fatter residual stamp (orthogonalized against base 6)
     bf_2d_ortho = np.zeros((n_mod, n_mod), dtype=np.float64)
     if cfg.use_brighter_fatter and cfg.bf_2d_stage1:
-        bf_fit_mask = (exp.mag[tr_idx] > 18.3) & (exp.mag[tr_idx] < 22.3)
         if cfg.eval_bf_at_star_flux:
             pred_star_pad = pred_native_pad
         else:
@@ -794,26 +839,9 @@ def fit_rung2_nonaffine_exposure(
                 L_glob_40, ccd_deriv3_40, s1["ccd_j"], s1["psi_j"],
                 jnp.asarray(d3_star_pad), s1["kx_all"], s1["ky_all"],
             )
-        val_bf = np.zeros(N_pad, dtype=np.float64)
-        bf_tr_idx = tr_idx[bf_fit_mask]
-        val_bf[bf_tr_idx] = rob_w_tr[bf_fit_mask]
-        # Center x_bf by the information-weighted Stage-1 mean absorbed into L_glob_40
-        alpha_bf = 1.0 / (1.0 + (np.clip(exp.snr[bf_tr_idx], 1.0, 2000.0) * cfg.star_floor_s1) ** 2)
-        info_bf = rob_w_tr[bf_fit_mask] * alpha_bf * (f_np[bf_tr_idx] ** 2) / np.maximum(
-            exp.sky_std[bf_tr_idx] ** 2 * 60.0 + f_np[bf_tr_idx] / exp.gain[bf_tr_idx], 1.0
+        bf_2d_ortho, x_bar = fit_2d_bf_stamp_stage1(
+            exp, s1, pred_star_pad, f_hat, var, f_np, tr_idx, rob_w_tr, cfg
         )
-        x_bar = float(np.sum(info_bf * x_bf_all[bf_tr_idx]) / max(float(np.sum(info_bf)), 1e-12))
-        xbf_pad = np.zeros(N_pad, dtype=np.float64)
-        xbf_pad[:N] = x_bf_all - x_bar
-        B_bf = solve_weighted_pixel_image_cg_with_mats(
-            s1["vig_j"] - f_hat[:, None, None] * pred_star_pad,
-            (s1["msk_j"].astype(jnp.float64) * s1["ap20"][None]) / var,
-            f_hat * jnp.asarray(xbf_pad),
-            s1["kx_all"], s1["ky_all"], jnp.asarray(val_bf),
-            cfg.lap_reg_p0 * 25.0, cfg.outer_reg_p0 * 10.0, sampling, 20,
-        )
-        mean_stage1_p0 = np.mean(np.asarray(L_glob_40)[:, 0], axis=0)
-        bf_2d_ortho = orthogonalize_against_base6(np.asarray(B_bf), mean_stage1_p0)
         bf_nat_fp = np.asarray(
             render_single_stamp_with_mats(jnp.asarray(bf_2d_ortho), s1["kx_all"], s1["ky_all"])
         )[:N]

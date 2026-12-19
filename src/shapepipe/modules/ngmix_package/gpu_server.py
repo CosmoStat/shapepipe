@@ -102,7 +102,8 @@ class Server:
         except (EOFError, OSError):
             pass
         finally:
-            conn.close()
+            with send_lock:
+                conn.close()
 
     # Device ------------------------------------------------------------------
 

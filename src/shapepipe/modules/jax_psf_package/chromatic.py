@@ -42,6 +42,19 @@ from shapepipe.modules.jax_psf_package.render import (
     solve_weighted_pixel_image_cg,
     stamp_lie_derivatives,
 )
+from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+    LAM_REF_NM,
+    MEAN_STAR_BLN_644 as REF_BLN_MEAN_PSF_STAR,
+    MEAN_STAR_VDCR as REF_VDCR_MEAN_PSF_STAR,
+    PICKLES_BLN,
+    PICKLES_GR,
+    PICKLES_RI,
+    PICKLES_VDCR,
+    V_DCR_REF_ARCSEC2,
+    _PICKLES_GI,
+    _PICKLES_S,
+    star_spectral_moments,
+)
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 ARCMIN: float = 0.187 / 60.0
@@ -52,14 +65,7 @@ MAUNAKEA_PRESSURE_KPA: float = 61.5
 MAUNAKEA_TEMP_K: float = 275.0
 MAUNAKEA_H2O_KPA: float = 0.2
 
-# North UNIONS PSF-star reference spectral moments in MegaCam r.MP9602
-LAM_REF_NM: float = 644.20
 BPZ_TABLE_LAM0_NM: float = 640.0  # bpz_sed_table_calibrated.npz zero-point (sed_moments.py)
-V_DCR_REF_ARCSEC2: float = 47.86e-4  # arcsec^2 at z = 45 deg (tan^2 z = 1)
-# SNR^2-weighted mean UNIONS PSF star on the 644.20 nm scale (1.84M stars, 716 exposures);
-# used as JPSF_RBL / JPSF_RVD when exp_psf has no per-star colours attached.
-REF_BLN_MEAN_PSF_STAR: float = 0.003412
-REF_VDCR_MEAN_PSF_STAR: float = 0.004766
 
 # SVO / CFHT MegaCam r.MP9602 throughput (wavelength [nm], transmission)
 MEGACAM_R_LAM_NM = np.array(
@@ -101,46 +107,6 @@ PIVOT_G_NM: float = 475.0
 PIVOT_R_NM: float = 640.0
 PIVOT_I_NM: float = 770.0
 
-# 28-star Pickles stellar locus (A0V..M6V) through CFHT MegaCam g, r.MP9602, i
-PICKLES_GR = np.array(
-    [
-        -0.2566, -0.2274, -0.1566, -0.1034, -0.0217, 0.1045, 0.1909, 0.2574,
-        0.2904, 0.3642, 0.3875, 0.4580, 0.4904, 0.5783, 0.6284, 0.7791,
-        0.8658, 1.0099, 1.1742, 1.3268, 1.3236, 1.3265, 1.4352, 1.4793,
-        1.4967, 1.5738, 1.6740, 1.8527,
-    ],
-    dtype=np.float64,
-)
-PICKLES_RI = np.array(
-    [
-        -0.1840, -0.1671, -0.1496, -0.1135, -0.0869, -0.0228, 0.0190, 0.0242,
-        0.0611, 0.0778, 0.1181, 0.1303, 0.1391, 0.1601, 0.1798, 0.2063,
-        0.2712, 0.3282, 0.3674, 0.5034, 0.5993, 0.7561, 0.8238, 1.0016,
-        1.1641, 1.4260, 1.6903, 2.0668,
-    ],
-    dtype=np.float64,
-)
-PICKLES_BLN = np.array(
-    [
-        0.018164, 0.017739, 0.017248, 0.016605, 0.015808, 0.013989, 0.013009, 0.012771,
-        0.011931, 0.011254, 0.010783, 0.010209, 0.009897, 0.009014, 0.008090, 0.007506,
-        0.006091, 0.004564, 0.004832, 0.001991, 0.000299, -0.000444, -0.002853, -0.005276,
-        -0.008139, -0.014338, -0.014907, -0.020767,
-    ],
-    dtype=np.float64,
-)
-PICKLES_VDCR = np.array(
-    [
-        0.00501852, 0.00501390, 0.00500876, 0.00502731, 0.00499303, 0.00498399, 0.00495433, 0.00493094,
-        0.00495247, 0.00492539, 0.00493569, 0.00492480, 0.00490500, 0.00490470, 0.00486531, 0.00485141,
-        0.00485443, 0.00483259, 0.00476660, 0.00472875, 0.00474813, 0.00473238, 0.00459690, 0.00453790,
-        0.00456010, 0.00445287, 0.00437934, 0.00414563,
-    ],
-    dtype=np.float64,
-)
-_PICKLES_S = 0.5 * PICKLES_GR + PICKLES_RI
-_PICKLES_GI = PICKLES_GR + PICKLES_RI
-
 
 def spectral_moments_for_stars(
     r_i: Optional[np.ndarray] = None,
@@ -148,7 +114,7 @@ def spectral_moments_for_stars(
     g_i: Optional[np.ndarray] = None,
 ) -> dict[str, np.ndarray]:
     """Map stellar ``(g-r, r-i)`` photometry onto exact Pickles MegaCam r.MP9602
-    in-band spectral moments ``(lam_eff_nm, b_ln, v_dcr_45)``.
+    in-band spectral moments ``(lam_eff_nm, b_ln, v_dcr_45, valid)``.
     """
     c_ri = None if r_i is None else np.asarray(r_i, dtype=np.float64)
     c_gr = None if g_r is None else np.asarray(g_r, dtype=np.float64)
@@ -159,30 +125,19 @@ def spectral_moments_for_stars(
     ref_arr = c_ri if c_ri is not None else (c_gr if c_gr is not None else c_gi)
     shape = ref_arr.shape
     N = ref_arr.size
-    ri_f = np.full(N, np.nan) if c_ri is None else np.ravel(c_ri)
-    gr_f = np.full(N, np.nan) if c_gr is None else np.ravel(c_gr)
-    gi_f = np.full(N, np.nan) if c_gi is None else np.ravel(c_gi)
+    ri_f = None if c_ri is None else np.ravel(c_ri)
+    gr_f = None if c_gr is None else np.ravel(c_gr)
+    gi_f = None if c_gi is None else np.ravel(c_gi)
 
-    gr_f = np.where(np.isfinite(gr_f), gr_f, gi_f - ri_f)
-    ri_f = np.where(np.isfinite(ri_f), ri_f, gi_f - gr_f)
-    gi_f = np.where(np.isfinite(gi_f), gi_f, gr_f + ri_f)
-
-    ok_both = np.isfinite(gr_f) & np.isfinite(ri_f)
-    s_val = np.full(N, np.nan, dtype=np.float64)
-    s_val = np.where(ok_both, 0.5 * gr_f + ri_f, s_val)
-    s_val = np.where((~np.isfinite(s_val)) & np.isfinite(ri_f), np.interp(ri_f, PICKLES_RI, _PICKLES_S), s_val)
-    s_val = np.where((~np.isfinite(s_val)) & np.isfinite(gi_f), np.interp(gi_f, _PICKLES_GI, _PICKLES_S), s_val)
-    s_val = np.where((~np.isfinite(s_val)) & np.isfinite(gr_f), np.interp(gr_f, PICKLES_GR, _PICKLES_S), s_val)
-
-    valid = np.isfinite(s_val)
-    s_clip = np.clip(np.where(valid, s_val, _PICKLES_S[19]), _PICKLES_S[0], _PICKLES_S[-1])
-    b_ln = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_BLN), 0.0)
-    v_dcr = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_VDCR), V_DCR_REF_ARCSEC2)
+    b_raw, v_raw, valid = star_spectral_moments(r_i=ri_f, g_r=gr_f, g_i=gi_f)
+    b_ln = np.where(valid, b_raw, 0.0)
+    v_dcr = np.where(valid, v_raw, V_DCR_REF_ARCSEC2)
     lam_eff = LAM_REF_NM * np.exp(-b_ln)
     return dict(
         lam_eff_nm=lam_eff.reshape(shape),
         b_ln=b_ln.reshape(shape),
         v_dcr_45=v_dcr.reshape(shape),
+        valid=valid.reshape(shape),
     )
 
 
@@ -570,19 +525,49 @@ def exposure_geometry_from_header(hdr) -> dict[str, float]:
     (zero directional DCR ellipticity rather than assuming a meridian angle) while
     still computing ``tan2_z`` from ``AIRMASS`` when available.
     """
-    has_ha = ("HA" in hdr) or ("OBJCTHA" in hdr)
-    ha_raw = hdr.get("HA", hdr.get("OBJCTHA", 0.0))
+    ha_raw = hdr.get("HA", hdr.get("OBJCTHA", None))
+    has_ha = ha_raw is not None and (not isinstance(ha_raw, str) or bool(ha_raw.strip()))
+    ha_deg = 0.0
+    if has_ha:
+        try:
+            ha_deg = parse_sexagesimal(ha_raw, is_hours=isinstance(ha_raw, str) and ":" in ha_raw)
+            if not math.isfinite(ha_deg):
+                has_ha = False
+                ha_deg = 0.0
+        except (TypeError, ValueError):
+            has_ha = False
+            ha_deg = 0.0
+
     dec_raw = hdr.get("DEC", hdr.get("DEC_DEG", 45.0))
     ra_raw = hdr.get("RA", hdr.get("RA_DEG", 0.0))
-    ha_deg = parse_sexagesimal(ha_raw, is_hours=isinstance(ha_raw, str) and ":" in ha_raw)
-    dec_deg = parse_sexagesimal(dec_raw, is_hours=False)
-    ra_deg = parse_sexagesimal(ra_raw, is_hours=isinstance(ra_raw, str) and ":" in ra_raw)
-    airmass = hdr.get("AIRMASS", None)
-    g = observing_geometry(ha_deg, dec_deg, airmass=float(airmass) if airmass is not None else None)
+    try:
+        dec_deg = parse_sexagesimal(dec_raw, is_hours=False)
+        if not math.isfinite(dec_deg):
+            dec_deg = 45.0
+    except (TypeError, ValueError):
+        dec_deg = 45.0
+    try:
+        ra_deg = parse_sexagesimal(ra_raw, is_hours=isinstance(ra_raw, str) and ":" in ra_raw)
+        if not math.isfinite(ra_deg):
+            ra_deg = 0.0
+    except (TypeError, ValueError):
+        ra_deg = 0.0
+
+    airmass_raw = hdr.get("AIRMASS", None)
+    airmass_val: Optional[float] = None
+    if airmass_raw is not None and (not isinstance(airmass_raw, str) or bool(airmass_raw.strip())):
+        try:
+            am_f = float(airmass_raw)
+            if math.isfinite(am_f) and am_f >= 1.0:
+                airmass_val = am_f
+        except (TypeError, ValueError):
+            airmass_val = None
+
+    g = observing_geometry(ha_deg, dec_deg, airmass=airmass_val)
     if not has_ha:
         g["dcr_u1"] = 0.0
         g["dcr_u2"] = 0.0
-        if airmass is None:
+        if airmass_val is None:
             g["tan_z"] = 0.0
             g["tan2_z"] = 0.0
     g["ha_valid"] = bool(has_ha)
@@ -924,9 +909,15 @@ def evaluate_chromatic_from_header(
     b_ln_arr = np.asarray(b_ln, dtype=np.float64)
     v_dcr_arr = np.asarray(v_dcr_45, dtype=np.float64)
     N = len(b_ln_arr)
-    mode = str(hdr.get("JPSF_CM", "none")).strip()
-    if not mode or mode == "none" or N == 0:
+    mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
+    if mode in ("", "none") or N == 0:
         return np.zeros((N, 3), dtype=np.float64)
+
+    if "JPSF_RBL" not in hdr or "JPSF_RVD" not in hdr:
+        raise ValueError(
+            f"Chromatic PSF header sets JPSF_CM={mode!r} without required "
+            "reference cards JPSF_RBL and JPSF_RVD"
+        )
 
     pos = np.asarray(pos_ccd, dtype=np.float64)
     u_loc, v_loc = R.ccd_coordinates(pos)
@@ -949,8 +940,8 @@ def evaluate_chromatic_from_header(
         mode=mode,
         phys=params,
         fit_fp_wedge=False,
-        ref_b_ln=float(hdr.get("JPSF_RBL", 0.0)),
-        ref_v_dcr_45=float(hdr.get("JPSF_RVD", V_DCR_REF_ARCSEC2)),
+        ref_b_ln=float(hdr["JPSF_RBL"]),
+        ref_v_dcr_45=float(hdr["JPSF_RVD"]),
     )
     chrom_fit = dict(
         chrom_delta_coef=np.array(

@@ -341,10 +341,7 @@ def _assemble_exposure(
     train_only: bool = False,
     compute_wcs_jac: bool = True,
 ) -> ExposureData:
-    if train_only or not reserve_sources:
-        ccds = sorted(train_sources.keys())
-    else:
-        ccds = sorted(set(train_sources) & set(reserve_sources))
+    ccds = sorted(train_sources.keys())
     if require_psf and psf_bytes_by_ccd is not None:
         ccds = sorted(set(ccds) & set(psf_bytes_by_ccd))
 
@@ -504,17 +501,20 @@ def _finalize_exposure_colours(exp: ExposureData) -> ExposureData:
         spectral_moments_for_stars,
     )
 
-    valid = np.zeros(exp.n_stars, dtype=bool)
-    for arr in (exp.r_i, exp.g_r, exp.g_i):
-        if arr is not None:
-            valid |= np.isfinite(arr)
-    if np.any(valid):
+    has_any = any(
+        arr is not None and np.any(np.isfinite(arr))
+        for arr in (exp.r_i, exp.g_r, exp.g_i)
+    )
+    if has_any:
         moms = spectral_moments_for_stars(r_i=exp.r_i, g_r=exp.g_r, g_i=exp.g_i)
-        exp.b_ln = np.where(valid, moms["b_ln"], 0.0)
-        exp.v_dcr_45 = np.where(valid, moms["v_dcr_45"], V_DCR_REF_ARCSEC2)
-        exp.chrom_valid = valid
-    else:
-        exp.r_i = exp.g_r = exp.g_i = None
+        valid = np.asarray(moms["valid"], dtype=bool)
+        if np.any(valid):
+            exp.b_ln = np.where(valid, moms["b_ln"], 0.0)
+            exp.v_dcr_45 = np.where(valid, moms["v_dcr_45"], V_DCR_REF_ARCSEC2)
+            exp.chrom_valid = valid
+            return exp
+    exp.r_i = exp.g_r = exp.g_i = None
+    exp.b_ln = exp.v_dcr_45 = exp.chrom_valid = None
     return exp
 
 

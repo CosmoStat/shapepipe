@@ -429,3 +429,44 @@ def test_apply_chromatic_psf_shift_exact_moment_recovery():
     got_dlnT_diff = np.log((mb.moments_sigma / mr.moments_sigma) ** 2)
     assert abs(got_dlnT_diff - (pred_d3[0, 2] - pred_d3[1, 2])) < 5e-4
     assert abs((mb.observed_shape.g1 - mr.observed_shape.g1) - (pred_d3[0, 0] - pred_d3[1, 0])) < 3e-4
+
+
+def test_chromatic_header_guardrails_and_single_mean_star_source():
+    """Single mean-star source of truth, case-insensitive NONE, required JPSF_RBL/RVD,
+    and safe handling of empty/invalid HA and AIRMASS header cards."""
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        MEAN_STAR_BLN_644,
+        MEAN_STAR_VDCR,
+    )
+    from shapepipe.modules.jax_psf_package.chromatic import (
+        exposure_geometry_from_header,
+    )
+
+    assert REF_BLN_MEAN_PSF_STAR == MEAN_STAR_BLN_644
+    assert REF_VDCR_MEAN_PSF_STAR == MEAN_STAR_VDCR
+
+    pos = np.array([[1024.5, 2306.5]])
+    # Uppercase NONE is treated as inactive
+    d_none = evaluate_chromatic_from_header(
+        {"JPSF_CM": "NONE"}, np.array([0.01]), np.array([0.005]), ccd=22, pos_ccd=pos
+    )
+    np.testing.assert_array_equal(d_none, np.zeros((1, 3)))
+
+    # Active chromatic mode without JPSF_RBL / JPSF_RVD must raise ValueError
+    with pytest.raises(ValueError, match="JPSF_RBL"):
+        evaluate_chromatic_from_header(
+            {"JPSF_CM": "phys_prior"}, np.array([0.01]), np.array([0.005]), ccd=22, pos_ccd=pos
+        )
+
+    # Empty/invalid HA and AIRMASS must not crash or leak nonzero tan2_z
+    for hdr in (
+        {"HA": "", "AIRMASS": ""},
+        {"HA": None, "AIRMASS": 0.0},
+        {"AIRMASS": float("nan")},
+    ):
+        g = exposure_geometry_from_header(hdr)
+        assert g["ha_valid"] is False
+        assert g["dcr_u1"] == 0.0
+        assert g["dcr_u2"] == 0.0
+        assert g["tan2_z"] == 0.0
+

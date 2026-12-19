@@ -126,7 +126,10 @@ def serve(sock_path: str, stats_path: str):
                         "error": str(exc),
                         "traceback": traceback.format_exc(),
                     }
-                conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                try:
+                    conn.sendall((json.dumps(resp) + "\n").encode("utf-8"))
+                except OSError:
+                    pass
     finally:
         srv.close()
         sock_file.unlink(missing_ok=True)

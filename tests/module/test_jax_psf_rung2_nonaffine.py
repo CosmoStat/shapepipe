@@ -560,6 +560,13 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             assert hdr["JPSF_RBL"] == pytest.approx(0.0, abs=1e-6)
             assert np.isfinite(hdr["JPSF_TZ2"])
             assert "STAR_FIELD" in hdul and "STAR_FIELD_STAMPS" in hdul
+            from shapepipe.modules.jax_psf_package.gp_kernel import BF_X_FAINT
+
+            sf_data = np.asarray(hdul["STAR_FIELD"].data, dtype=np.float64)
+            sf_stamps = np.asarray(hdul["STAR_FIELD_STAMPS"].data, dtype=np.float64)
+            assert sf_data.shape == (2, 4, 19, 9)
+            assert sf_stamps.shape[0] == 4
+            np.testing.assert_allclose(sf_data[0, 3] - sf_data[1, 3], BF_X_FAINT, atol=1e-10)
 
         # Read directly through PSFExInterpolator.interpsfex!
         interp = PSFExInterpolator(

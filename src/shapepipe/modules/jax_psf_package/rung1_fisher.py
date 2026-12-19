@@ -28,8 +28,6 @@ from shapepipe.modules.jax_psf_package.chromatic import (
 from shapepipe.modules.jax_psf_package.data import ExposureData
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     BF_X_FAINT,
-    STAR_FIELD_SHAPE_PARAMS,
-    STAR_FIELD_SIZE_PARAMS,
     build_geometry_arrays,
     fit_eb_gp,
     flux_and_smooth_var_jax,

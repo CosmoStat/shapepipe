@@ -121,8 +121,8 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
     init = jnp.zeros((B, 6)).at[:, 4].set(0.25).at[:, 5:].set(init)
 
     ns = _fit_gal(mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma, init)
-    # Retry only failed noshear fits (skipping the entire pass when all lanes converged).
-    failed_ns = ns["flags"] != 0
+    # Retry only failed real noshear fits (padding lanes have zero weight and must not trigger retry).
+    failed_ns = (ns["flags"] != 0) & (jnp.sum(mw, axis=1) > 0)
 
     def _run_retry(_):
         retry = _fit_gal(

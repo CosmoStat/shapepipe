@@ -648,6 +648,87 @@ def test_flux_linear_bf_asymptote():
     assert abs(x[-1] - BF_X_FAINT) < 1e-3
 
 
+def test_coupled_fisher_gp_correlated_noise_loo_spd():
+    """Exact block-Woodbury LOO stays finite, SPD, and matches dense Cholesky even at r=0.7."""
+    from shapepipe.modules.jax_psf_package.gp_kernel import (
+        STAR_FIELD_SHAPE_PARAMS,
+        STAR_FIELD_SIZE_PARAMS,
+        build_geometry_arrays,
+        gp_covariance,
+        gp_predict_coupled_fisher,
+        solve_coupled_fisher_gp_padded,
+    )
+
+    rng = np.random.default_rng(77)
+    n_tr = 32
+    fx = rng.uniform(-10000.0, 10000.0, size=n_tr)
+    fy = rng.uniform(-10000.0, 10000.0, size=n_tr)
+    u = rng.uniform(-1.0, 1.0, size=n_tr)
+    v = rng.uniform(-1.0, 1.0, size=n_tr)
+    ccd = rng.integers(0, 4, size=n_tr).astype(np.int32)
+    xa, ya = fx * (0.187 / 60.0), fy * (0.187 / 60.0)
+    g_tr = build_geometry_arrays(fx, fy, u, v, ccd, xa, ya)
+
+    # Case 1: Single masked/CCD-edge star with strong r=0.70 noise correlation
+    # (where 1st-order Neumann blows up to 3e11, while block-Woodbury is exact to all orders!)
+    r = 0.70
+    R_diag = np.eye(3, dtype=np.float64) * 1e-2
+    R_corr = np.array([[1.0, r, r], [r, 1.0, r], [r, r, 1.0]], dtype=np.float64) * 1e-2
+    F_tr = np.broadcast_to(np.linalg.inv(R_diag)[None], (n_tr, 3, 3)).copy()
+    F_tr[0] = np.linalg.inv(R_corr)
+    theta_obs = rng.normal(0.0, 0.02, size=(n_tr, 3))
+    h_tr = np.einsum("nij,nj->ni", F_tr, theta_obs)
+    p_sh = np.asarray(STAR_FIELD_SHAPE_PARAMS, dtype=np.float64)
+    p_sz = np.asarray(STAR_FIELD_SIZE_PARAMS, dtype=np.float64)
+    floor_3 = np.array([1e-6, 1e-6, 1e-6], dtype=np.float64)
+    rob_w = np.ones(n_tr, dtype=np.float64)
+    c_noise = np.ones(3, dtype=np.float64)
+    valid = np.ones(n_tr, dtype=bool)
+    cov_idx = np.arange(4, dtype=np.int32)
+
+    _, _, loo_r, loo_c, _ = solve_coupled_fisher_gp_padded(
+        jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
+        jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
+        jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
+        jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
+        jnp.asarray(p_sh), jnp.asarray(p_sz), "matern52", True,
+        jnp.asarray(F_tr), jnp.asarray(h_tr), jnp.zeros((n_tr, 3)),
+        jnp.asarray(floor_3), jnp.asarray(rob_w), jnp.asarray(c_noise),
+        jnp.asarray(cov_idx), compute_cov=True, compute_loo=True,
+    )
+    K_sh = gp_covariance(g_tr, g_tr, p_sh, kernel="matern52", include_poly=True)
+    K_sz = gp_covariance(g_tr, g_tr, p_sz, kernel="matern52", include_poly=True)
+    K_m = jnp.stack([K_sh, K_sh, K_sz], axis=0)
+    ref = gp_predict_coupled_fisher(
+        K_m, K_m, jnp.diagonal(K_m, axis1=1, axis2=2),
+        jnp.asarray(F_tr), jnp.asarray(h_tr), jnp.asarray(floor_3), jnp.asarray(rob_w),
+        c_noise=jnp.asarray(c_noise), cov_idx=jnp.asarray(cov_idx),
+    )
+    # Exact to all orders on the correlated masked/edge star!
+    np.testing.assert_allclose(np.asarray(loo_r)[0], np.asarray(ref["loo_resid"])[0], rtol=1e-3, atol=1e-5)
+    np.testing.assert_allclose(np.asarray(loo_c)[0], np.asarray(ref["loo_psf_cov"])[0], rtol=1e-3, atol=1e-6)
+
+    # Case 2: Every star strongly correlated (r=0.70) stays strictly finite and PSD
+    F_all = np.broadcast_to(np.linalg.inv(R_corr)[None], (n_tr, 3, 3)).copy()
+    h_all = np.einsum("nij,nj->ni", F_all, theta_obs)
+    _, _, loo_r2, loo_c2, _ = solve_coupled_fisher_gp_padded(
+        jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
+        jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
+        jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
+        jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
+        jnp.asarray(p_sh), jnp.asarray(p_sz), "matern52", True,
+        jnp.asarray(F_all), jnp.asarray(h_all), jnp.zeros((n_tr, 3)),
+        jnp.asarray(floor_3), jnp.asarray(rob_w), jnp.asarray(c_noise),
+        jnp.asarray(cov_idx), compute_cov=True, compute_loo=True,
+    )
+    loo_r2_np, loo_c2_np = np.asarray(loo_r2), np.asarray(loo_c2)
+    assert np.all(np.isfinite(loo_r2_np)) and float(np.max(np.abs(loo_r2_np))) < 1.0
+    assert np.all(np.isfinite(loo_c2_np))
+    eigs = np.linalg.eigvalsh(0.5 * (loo_c2_np + np.swapaxes(loo_c2_np, -1, -2)))
+    assert float(np.min(eigs)) >= -1e-12
+
+
+
 def test_removed_jax_pixel_chromatic_raises_no_silent_noop():
     """Guard: removed Rung-1 jax_pixel_chromatic mode must fail loudly (never silently no-op)."""
     from shapepipe.modules.psfex_reg_package import psfex_reg as R

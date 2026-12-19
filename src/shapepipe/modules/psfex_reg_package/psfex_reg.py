@@ -675,8 +675,10 @@ def regularize_exposure_psfs(
     if prior_mode == "joint_stars":
         from shapepipe.modules.psfex_reg_package import star_field
 
+        if not star_paths or len(star_paths) < 2:
+            raise ValueError("prior_mode='joint_stars' requires star_paths=(train_paths, reserve_paths)")
         train, reserve = (
-            {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
+            {_ccd_id_from_path(p): p for p in paths} for paths in star_paths[:2]
         )
         star_grids = star_field.star_fields(
             {
@@ -685,19 +687,22 @@ def regularize_exposure_psfs(
                     "sampling": v["sampling"],
                     "accepted": v["accepted"],
                     "train": train[c],
-                    "reserve": reserve[c],
+                    "reserve": reserve.get(c),
                 }
                 for c, v in loaded.items()
+                if c in train
             },
             train_only=bool(norm_split),
         )
     elif is_jax_rung1:
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
 
+        if not star_paths or not star_paths[0]:
+            raise ValueError(f"prior_mode={prior_mode!r} requires star_paths with training catalogues")
         train = {_ccd_id_from_path(p): p for p in star_paths[0]}
         reserve = (
             {_ccd_id_from_path(p): p for p in star_paths[1]}
-            if len(star_paths) > 1
+            if len(star_paths) > 1 and star_paths[1]
             else {}
         )
         jax_grids = jax_pipe.jax_pixel_star_fields(

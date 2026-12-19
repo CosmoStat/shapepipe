@@ -73,6 +73,9 @@ PICKLES_VDCR = np.array(
 )
 _PICKLES_S = 0.5 * PICKLES_GR + PICKLES_RI
 _PICKLES_GI = PICKLES_GR + PICKLES_RI
+_PICKLES_GR_ORDER = np.argsort(PICKLES_GR)
+_PICKLES_GR_SORTED = PICKLES_GR[_PICKLES_GR_ORDER]
+_PICKLES_S_BY_GR = _PICKLES_S[_PICKLES_GR_ORDER]
 
 
 @dataclass(frozen=True)
@@ -140,7 +143,7 @@ def star_spectral_moments(
     s_val = np.where(both, 0.5 * gr + ri, s_val)
     s_val = np.where((~np.isfinite(s_val)) & ok_gi, np.interp(gi, _PICKLES_GI, _PICKLES_S), s_val)
     s_val = np.where((~np.isfinite(s_val)) & ok_ri, np.interp(ri, PICKLES_RI, _PICKLES_S), s_val)
-    s_val = np.where((~np.isfinite(s_val)) & ok_gr, np.interp(gr, PICKLES_GR, _PICKLES_S), s_val)
+    s_val = np.where((~np.isfinite(s_val)) & ok_gr, np.interp(gr, _PICKLES_GR_SORTED, _PICKLES_S_BY_GR), s_val)
 
     valid = np.isfinite(s_val)
     s_clip = np.clip(np.where(valid, s_val, _PICKLES_S[19]), _PICKLES_S[0], _PICKLES_S[-1])

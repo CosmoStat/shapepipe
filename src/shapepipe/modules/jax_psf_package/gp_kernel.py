@@ -609,12 +609,13 @@ def solve_coupled_fisher_gp_padded(
         q1 = jnp.sum((jax.scipy.linalg.solve_triangular(L1, I_n, lower=True) / d1[None, :]) ** 2, axis=0)
         q2 = jnp.sum((jax.scipy.linalg.solve_triangular(L2, I_n, lower=True) / d2[None, :]) ** 2, axis=0)
         q_vec = jnp.stack([q0, q1, q2], axis=1)
-        E_R = R_blocks - jnp.einsum("nm,mj->nmj", jnp.diagonal(R_blocks, axis1=1, axis2=2), eye_3)
-        Q_diag = jnp.einsum("nm,mj->nmj", q_vec, eye_3) - (q_vec[:, :, None] * E_R * q_vec[:, None, :])
-        w_q, V_q = jnp.linalg.eigh(0.5 * (Q_diag + jnp.swapaxes(Q_diag, -1, -2)))
-        Q_inv = jnp.einsum("nij,nj,nkj->nik", V_q, 1.0 / jnp.maximum(w_q, 1e-12), V_q)
+        # Exact all-orders block-Woodbury LOO inverse: Q_n^{-1} = R_n + diag(1/q_{n,m} - R_{n,mm})
+        loo_var_diag = jnp.maximum(
+            1.0 / jnp.maximum(q_vec, 1e-12) - jnp.diagonal(R_blocks, axis1=1, axis2=2), 0.0
+        )
+        loo_psf_cov = jnp.einsum("nm,mj->nmj", loo_var_diag, eye_3)
+        Q_inv = R_blocks + loo_psf_cov
         loo_resid = jnp.einsum("nij,nj->ni", Q_inv, alpha)
-        loo_psf_cov = Q_inv - R_blocks
     else:
         loo_resid = jnp.zeros((N_tr, 3), dtype=jnp.float64)
         loo_psf_cov = jnp.zeros((N_tr, 3, 3), dtype=jnp.float64)
@@ -853,6 +854,7 @@ def solve_stage2_fisher_gp(
     chrom_tr: Optional[dict] = None,
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
+    return_loo: bool = True,
 ) -> dict:
     """Unified Stage-2 Fisher GP solver (EB + IRLS + decoupled flux-linear BF + 12-param chromatic).
 
@@ -997,8 +999,8 @@ def solve_stage2_fisher_gp(
             h_adj_tr = h3_tr
         h_tr_pad[:n_tr] = h_adj_tr
 
-        # Skip target mean & Sigma_PSF computation on non-final IRLS passes!
-        need_loo = (not is_last) or use_brighter_fatter or use_chrom
+        # Skip target mean & Sigma_PSF on non-final passes; skip LOO on final pass unless requested.
+        need_loo = (not is_last) or bool(return_loo)
         pred_mean_pad, pred_cov_pad, loo_res_pad, loo_cov_pad, R_blk_pad = solve_coupled_fisher_gp_padded(
             geom_tr_pad["poly"], geom_tr_pad["modes"], geom_tr_pad["xy"], geom_tr_pad["ccd"], geom_tr_pad["valid"],
             geom_te_pad["poly"], geom_te_pad["modes"], geom_te_pad["xy"], geom_te_pad["ccd"], geom_te_pad["valid"],
@@ -1010,6 +1012,7 @@ def solve_stage2_fisher_gp(
         )
         if need_loo:
             loo_res = np.asarray(loo_res_pad)[:n_tr]
+        if not is_last:
             loo_var_tot = np.asarray(loo_cov_pad)[:n_tr] + np.asarray(R_blk_pad)[:n_tr]
             loo_tot_inv, _ = safe_batch_inv(loo_var_tot, min_eig=1e-12)
             z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
