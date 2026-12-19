@@ -62,7 +62,7 @@ def _weighted_mean(x, w):
     return jnp.sum(x * wx, axis=1) / wsum.reshape(wsum.shape + (1,) * (x.ndim - 2))
 
 
-def _fit_psf(psfs, jacs, psf_offsets, cen_sigma):
+def _fit_psf(psfs, jacs, psf_offsets, cen_sigma, active_mask=None):
     """Gaussian fit to each original PSF stamp, as the stock PSF runner does."""
     B, E, N, _ = psfs.shape
     M = B * E
@@ -79,19 +79,20 @@ def _fit_psf(psfs, jacs, psf_offsets, cen_sigma):
         images=ims, weights=wts, vs=vs, us=us, areas=areas,
         psf_irr=z, psf_irc=z, psf_icc=z,
         band_ids=jnp.zeros((1,), dtype=jnp.int32), n_bands=1,
-        init_pars=init, cen_sigma=jnp.repeat(cen_sigma, E), **LM_PARS,
+        init_pars=init, cen_sigma=jnp.repeat(cen_sigma, E),
+        active_mask=active_mask, **LM_PARS,
     )
     return {k: res[k].reshape((B, E) + res[k].shape[1:])
             for k in ("g", "g_err", "T", "T_err", "flags")}
 
 
-def _fit_gal(images, weights, vs, us, areas, psf_irr, cen_sigma, init):
+def _fit_gal(images, weights, vs, us, areas, psf_irr, cen_sigma, init, active_mask=None):
     z = jnp.zeros_like(psf_irr)
     return fit_gauss_lm_batch(
         images=images, weights=weights, vs=vs, us=us, areas=areas,
         psf_irr=psf_irr, psf_irc=z, psf_icc=psf_irr,
         band_ids=jnp.zeros((images.shape[1],), dtype=jnp.int32), n_bands=1,
-        init_pars=init, cen_sigma=cen_sigma, **LM_PARS,
+        init_pars=init, cen_sigma=cen_sigma, active_mask=active_mask, **LM_PARS,
     )
 
 
@@ -102,7 +103,7 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
     epoch_w = jnp.sum(weights, axis=(2, 3))  # (B, E); 0 on padding epochs
 
     # Original PSF, weight-averaged over epochs by the galaxy weight.
-    opsf = _fit_psf(psfs, jacs, psf_offsets, cen_sigma)
+    opsf = _fit_psf(psfs, jacs, psf_offsets, cen_sigma, active_mask=(epoch_w.reshape(B * E) > 0))
     ow = epoch_w * (opsf["flags"] == 0)
 
     # Metacal: (B, 5, E, N, N) images, (B, E, N, N) weights, (B, E) target sigma.
@@ -120,13 +121,20 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
     init = jnp.zeros((B, 6)).at[:, 4].set(0.25).at[:, 5:].set(init)
 
     ns = _fit_gal(mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma, init)
-    # Retry failed noshear fits once from a larger size guess.
-    retry = _fit_gal(mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma,
-                     init.at[:, 4].set(1.0))
-    use_retry = (ns["flags"] != 0) & (retry["flags"] == 0)
-    ns = jax.tree_util.tree_map(
-        lambda a, b: jnp.where(
-            use_retry.reshape((B,) + (1,) * (a.ndim - 1)), b, a), ns, retry)
+    # Retry only failed noshear fits (skipping the entire pass when all lanes converged).
+    failed_ns = ns["flags"] != 0
+
+    def _run_retry(_):
+        retry = _fit_gal(
+            mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma,
+            init.at[:, 4].set(1.0), active_mask=failed_ns,
+        )
+        use_retry = failed_ns & (retry["flags"] == 0)
+        return jax.tree_util.tree_map(
+            lambda a, b: jnp.where(
+                use_retry.reshape((B,) + (1,) * (a.ndim - 1)), b, a), ns, retry)
+
+    ns = jax.lax.cond(jnp.any(failed_ns), _run_retry, lambda _: ns, None)
 
     start = jnp.where((ns["flags"] == 0)[:, None], ns["pars"], init)
     rep = lambda x: jnp.broadcast_to(  # noqa: E731
@@ -161,7 +169,7 @@ class JaxEngine:
     Parameters
     ----------
     metacal_noise : {"fusion", "fusion_full", "fixnoise"}
-    metacal_psf : {"fitgauss"}
+    metacal_psf : {"fitgauss", "azgauss"}
     batch_size : int
         Objects per device call (the last call of a bucket is padded).
     fp32_metacal : bool

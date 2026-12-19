@@ -84,14 +84,14 @@ class Server:
         from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
 
         send_lock = threading.Lock()
-        settings = conn.recv()
-        with self.cond:
-            key = tuple(sorted(settings.items()))
-            if key not in self.engines:
-                self.engines[key] = JaxEngine(batch_size=self.batch, **settings)
-            engine = self.engines[key]
-            self.stats["clients"] += 1
         try:
+            settings = conn.recv()
+            with self.cond:
+                key = tuple(sorted(settings.items()))
+                if key not in self.engines:
+                    self.engines[key] = JaxEngine(batch_size=self.batch, **settings)
+                engine = self.engines[key]
+                self.stats["clients"] += 1
             while True:
                 rid, bucket, arrays, cen_sigmas = conn.recv()
                 req = Request(conn, send_lock, rid, engine, arrays, cen_sigmas)
@@ -99,8 +99,10 @@ class Server:
                     self.queues[(id(engine), bucket)].append(req)
                     self.stats["requests"] += 1
                     self.cond.notify()
-        except EOFError:
+        except (EOFError, OSError):
             pass
+        finally:
+            conn.close()
 
     # Device ------------------------------------------------------------------
 
@@ -147,6 +149,10 @@ class Server:
             cs = np.ones(self.batch)
             cs[:filled] = np.concatenate(
                 [req.cen_sigmas[s:s + c] for req, s, c in pieces])
+            # Release input buffers once a request's last slice has been copied
+            for req, _, _ in pieces:
+                if req.taken == req.n:
+                    req.arrays = req.cen_sigmas = None
             t0 = time.time()
             out = pieces[0][0].engine._fn(n)(*arrays, cs)
             self.inflight.put((t0, out, pieces))
@@ -214,9 +220,18 @@ class Server:
         stop = threading.Event()
         for sig in (signal.SIGTERM, signal.SIGINT):
             signal.signal(sig, lambda *_: stop.set())
-        while not stop.wait(60):
+        try:
+            while not stop.wait(60):
+                self.write_stats()
             self.write_stats()
-        self.write_stats()
+        finally:
+            listener.close()
+            for p in (self.path, self.path + ".turn"):
+                if os.path.exists(p):
+                    try:
+                        os.unlink(p)
+                    except OSError:
+                        pass
 
 
 class ServerClient:
@@ -245,9 +260,10 @@ class ServerClient:
         self._rid = 0
 
     def run(self, buckets):
-        """Fit packed buckets: {key: (arrays, cen_sigmas)} -> {key: out}."""
+        """Fit packed buckets: mapping or iterable of ``(key, (arrays, cs))`` -> ``{key: out}``."""
+        items = buckets.items() if hasattr(buckets, "items") else buckets
         sent = {}
-        for key, (arrays, cs) in buckets.items():
+        for key, (arrays, cs) in items:
             self._rid += 1
             sent[self._rid] = key
             self.conn.send((self._rid, key, arrays, cs))
@@ -264,8 +280,9 @@ def main():
     p.add_argument("stats")
     p.add_argument("--batch-size", type=int, default=512)
     a = p.parse_args()
-    # JAX falls back to the CPU when CUDA fails to initialise (a bad node);
-    # a server there would hold the GPU allocation at ~1% of the GPU's rate.
+    # Import jax_backend first so XLA_PYTHON_CLIENT_PREALLOCATE=false and
+    # jax_enable_x64 are configured before JAX initialises the CUDA backend.
+    import shapepipe.modules.ngmix_package.jax_backend  # noqa: F401
     import jax
     if jax.default_backend() != "gpu":
         raise SystemExit(f"gpu_server: JAX has no GPU (backend {jax.default_backend()!r})")

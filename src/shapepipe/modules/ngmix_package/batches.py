@@ -125,12 +125,18 @@ def unpack(out, j):
 def fit_remote(client, objects, cen_sigmas):
     """:meth:`JaxEngine.run` through a :class:`.gpu_server.ServerClient`."""
     groups = buckets(objects)
-    sent = {
-        key: (pack([objects[i] for i in idx], key[0], len(idx)),
-              np.asarray([cen_sigmas[i] for i in idx], dtype=float))
+    # Stream one packed bucket at a time so feeder RSS holds only one bucket's arrays
+    stream = (
+        (
+            key,
+            (
+                pack([objects[i] for i in idx], key[0], len(idx)),
+                np.asarray([cen_sigmas[i] for i in idx], dtype=float),
+            ),
+        )
         for key, idx in groups.items()
-    }
-    out = client.run(sent)
+    )
+    out = client.run(stream)
     results = [None] * len(objects)
     for key, idx in groups.items():
         for j, i in enumerate(idx):
