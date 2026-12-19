@@ -84,7 +84,7 @@ DET_OWN, DET_SHARED, DET_NEAR, DET_NEW = 1, 2, 3, 4
 _EIGHT = np.ones((3, 3), int)
 
 
-def assign_islands(seg, detected, min_sep=MIN_SEP):
+def assign_islands(seg, detected, min_sep=MIN_SEP, return_boxes=False):
     """Match the PSF-filtered run's islands to the round run's footprints.
 
     Parameters
@@ -95,6 +95,9 @@ def assign_islands(seg, detected, min_sep=MIN_SEP):
         Pixels detected by the PSF-filtered run
     min_sep : float
         An island closer than this to a footprint is not a new object
+    return_boxes : bool, optional
+        If True, also return ``ndimage.find_objects(islands)`` so callers can
+        reuse bounding boxes in :func:`island_peaks`.
 
     Returns
     -------
@@ -106,6 +109,8 @@ def assign_islands(seg, detected, min_sep=MIN_SEP):
         Island labels
     new : numpy.ndarray of int
         Islands that are new objects
+    boxes : list, optional
+        Returned only when ``return_boxes=True``
     """
     islands, n_isl = ndimage.label(detected, structure=_EIGHT)
     over = detected & (seg > 0)
@@ -120,33 +125,58 @@ def assign_islands(seg, detected, min_sep=MIN_SEP):
 
     boxes = ndimage.find_objects(islands)
     pad = int(np.ceil(min_sep))
+    min_sep2 = float(min_sep) ** 2
     new = []
     for isl in np.flatnonzero(n_obj[1:] == 0) + 1:
         box = tuple(
             slice(max(s.start - pad, 0), s.stop + pad) for s in boxes[isl - 1]
         )
-        near = np.argwhere(seg[box] > 0)
+        seg_box = seg[box]
+        near = np.argwhere(seg_box > 0)
         if len(near):
-            dist, idx = cKDTree(near).query(np.argwhere(islands[box] == isl))
-            k = int(np.argmin(dist))
-            if dist[k] < min_sep:
-                lab = int(seg[box][tuple(near[idx[k]])])
-                status.setdefault(lab, DET_NEAR)
-                continue
+            pts = np.argwhere(islands[box] == isl)
+            if len(pts) * len(near) <= 4096:
+                diff = pts[:, None, :] - near[None, :, :]
+                d2 = np.einsum("ijk,ijk->ij", diff, diff)
+                flat_k = int(np.argmin(d2))
+                _, j_near = divmod(flat_k, len(near))
+                if d2.flat[flat_k] < min_sep2:
+                    lab = int(seg_box[tuple(near[j_near])])
+                    status.setdefault(lab, DET_NEAR)
+                    continue
+            else:
+                dist, idx = cKDTree(near).query(pts)
+                k = int(np.argmin(dist))
+                if dist[k] < min_sep:
+                    lab = int(seg_box[tuple(near[idx[k]])])
+                    status.setdefault(lab, DET_NEAR)
+                    continue
         new.append(isl)
-    return status, islands, np.array(new, int)
+    new_arr = np.array(new, int)
+    if return_boxes:
+        return status, islands, new_arr, boxes
+    return status, islands, new_arr
 
 
-def island_peaks(image, islands, which):
+def island_peaks(image, islands, which, boxes=None):
     """0-based (x, y) of the maximum of ``image`` in each island of ``which``.
 
     Refined to a fraction of a pixel by a parabola along each axis.
     """
     if len(which) == 0:
         return np.zeros((0, 2))
-    iy, ix = np.array(
-        ndimage.maximum_position(image, islands, which), int
-    ).T
+    if boxes is None:
+        boxes = ndimage.find_objects(islands)
+    n_w = len(which)
+    iy = np.empty(n_w, dtype=int)
+    ix = np.empty(n_w, dtype=int)
+    for k, isl in enumerate(which):
+        sl_y, sl_x = boxes[int(isl) - 1]
+        mask = islands[sl_y, sl_x] == isl
+        vals = image[sl_y, sl_x][mask]
+        coords = np.argwhere(mask)[int(np.argmax(vals))]
+        iy[k] = sl_y.start + int(coords[0])
+        ix[k] = sl_x.start + int(coords[1])
     ny, nx = image.shape
 
     def refine(lo, mid, hi):
@@ -237,9 +267,8 @@ def _rewrite(path, hdus, table):
     ).writeto(path, overwrite=True)
 
 
-def append_rows(cat_path, rows, numbers):
-    """Append ``rows`` (same columns) to a catalogue, numbered ``numbers``."""
-    hdus = _objects(cat_path)
+def append_rows_in_memory(hdus, rows, numbers):
+    """Return ``hdus`` with ``rows`` appended to ``LDAC_OBJECTS``."""
     objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
     n_old = len(objects.data)
     new = fits.BinTableHDU.from_columns(
@@ -250,17 +279,18 @@ def append_rows(cat_path, rows, numbers):
         new.data[name][n_old:] = (
             numbers if name == "NUMBER" else rows[name]
         )
-    _rewrite(cat_path, hdus, new)
+    return [new if h is objects else h for h in hdus]
 
 
-def keep_detected(cat_path, status):
-    """Keep the rows in ``status`` and record it as the column ``PSF_DET``.
-
-    ``SEG_VIGNET`` labels of the rows that leave become
-    ``UNMATCHED_LABEL``; vignetmaker does the same with the full
-    segmentation, from ``SEG_LABEL``.
-    """
+def append_rows(cat_path, rows, numbers):
+    """Append ``rows`` (same columns) to a catalogue, numbered ``numbers``."""
     hdus = _objects(cat_path)
+    hdus = append_rows_in_memory(hdus, rows, numbers)
+    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
+
+
+def keep_detected_in_memory(hdus, status):
+    """Return ``hdus`` filtered to ``status`` with ``PSF_DET`` appended."""
     objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
     data = objects.data
     number = np.asarray(data["NUMBER"], np.int64)
@@ -277,9 +307,22 @@ def keep_detected(cat_path, status):
             array=array[keep],
         ))
     columns.append(fits.Column(name="PSF_DET", format="J", array=det[keep]))
-    _rewrite(cat_path, hdus, fits.BinTableHDU.from_columns(
+    new = fits.BinTableHDU.from_columns(
         columns, header=objects.header, name="LDAC_OBJECTS",
-    ))
+    )
+    return [new if h is objects else h for h in hdus]
+
+
+def keep_detected(cat_path, status):
+    """Keep the rows in ``status`` and record it as the column ``PSF_DET``.
+
+    ``SEG_VIGNET`` labels of the rows that leave become
+    ``UNMATCHED_LABEL``; vignetmaker does the same with the full
+    segmentation, from ``SEG_LABEL``.
+    """
+    hdus = _objects(cat_path)
+    hdus = keep_detected_in_memory(hdus, status)
+    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
 
 
 def _run(command, w_log):
@@ -290,63 +333,105 @@ def _run(command, w_log):
         raise RuntimeError(f"SExtractor failed: {command}\n{stderr}")
 
 
+def run_psf_detection(
+    image_path, weight_path, detect_path, exec_path, psf_dot_sex, dot_conv,
+    tmp_dir, num_str, w_log,
+):
+    """Run SExtractor Run 2 on the PSF-filtered image and return its seg path."""
+    os.makedirs(tmp_dir, exist_ok=True)
+    par = os.path.join(tmp_dir, "number.param")
+    with open(par, "w") as f:
+        f.write("NUMBER\n")
+    psf_run = ss.SExtractorCaller(
+        [image_path, weight_path, detect_path], tmp_dir, num_str,
+        psf_dot_sex, par, dot_conv, True, False, False, True, False,
+        False, False, check_image=["SEGMENTATION"], output_prefix="psf",
+    )
+    _run(psf_run.make_command_line(exec_path), w_log)
+    return psf_run.check_paths["SEGMENTATION"]
+
+
 def add_new_objects(
     cat_path, seg_path, image_path, weight_path, detect_path, exec_path,
     dot_sex, dot_param, dot_conv, psf_dot_sex, work_dir, num_str, w_log,
+    *,
+    run2_seg_path=None,
+    hdus=None,
+    return_state=False,
 ):
     """Runs 2 and 3: add the PSF-only objects to run 1's products.
 
     Rewrites the catalogue with the new rows appended (``NUMBER`` continuing
-    run 1's) and the SEGMENTATION check image with their discs.
+    run 1's) and the SEGMENTATION check image with their discs. When
+    ``hdus`` and ``return_state=True`` are given, updates ``hdus`` in memory
+    without rewriting ``cat_path`` and returns ``(status, hdus, seg, weight,
+    image, saturate)`` for downstream in-memory fusion.
 
     Returns
     -------
-    dict
-        Detection status of each detected ``NUMBER``, for
-        :func:`keep_detected` once ``SEG_VIGNET`` has been cut
+    dict or tuple
+        Detection status dict, or ``(status, hdus, seg, weight, image,
+        saturate)`` when ``return_state=True``.
     """
     tmp = os.path.join(work_dir, f"decouple{num_str}")
     os.makedirs(tmp, exist_ok=True)
     t_total = time.perf_counter()
     try:
-        # run 2: only its segmentation is used
+        # run 2: only its segmentation is used (may already have run concurrently)
         t_r2 = time.perf_counter()
-        par = os.path.join(tmp, "number.param")
-        with open(par, "w") as f:
-            f.write("NUMBER\n")
-        psf_run = ss.SExtractorCaller(
-            [image_path, weight_path, detect_path], tmp, num_str,
-            psf_dot_sex, par, dot_conv, True, False, False, True, False,
-            False, False, check_image=["SEGMENTATION"], output_prefix="psf",
-        )
-        _run(psf_run.make_command_line(exec_path), w_log)
-        run2_s = time.perf_counter() - t_r2
-        detected = fits.getdata(psf_run.check_paths["SEGMENTATION"]) > 0
+        if run2_seg_path is None:
+            run2_seg_path = run_psf_detection(
+                image_path, weight_path, detect_path, exec_path,
+                psf_dot_sex, dot_conv, tmp, num_str, w_log,
+            )
+            run2_s = time.perf_counter() - t_r2
+        else:
+            run2_s = 0.0
+        detected = fits.getdata(run2_seg_path) > 0
 
         t_asgn = time.perf_counter()
         with fits.open(seg_path) as hdul:
             seg, seg_hdr = np.array(hdul[0].data), hdul[0].header.copy()
-        status, islands, new = assign_islands(seg, detected)
-        peaks = island_peaks(fits.getdata(detect_path), islands, new)
-        del islands, detected
+        status, islands, new, boxes = assign_islands(
+            seg, detected, return_boxes=True
+        )
+        peaks = island_peaks(
+            fits.getdata(detect_path), islands, new, boxes=boxes
+        )
+        del islands, detected, boxes
         assign_s = time.perf_counter() - t_asgn
 
-        data = next(
-            h for h in _objects(cat_path) if h.name == "LDAC_OBJECTS"
-        ).data
+        write_cat = hdus is None
+        if hdus is None:
+            hdus = _objects(cat_path)
+        data = next(h for h in hdus if h.name == "LDAC_OBJECTS").data
         n_round = len(data)
         n_lost = 0
         run3_s = 0.0
+        weight = None
+        image = None
+        saturate = None
         if len(new):
             # run 3: the release configuration on the tile plus markers
             t_r3 = time.perf_counter()
-            image, hdr = fits.getdata(image_path, header=True)
+            with fits.open(image_path, memmap=False) as ihdul:
+                ihdu = ihdul[0] if ihdul[0].data is not None else ihdul[1]
+                image = ihdu.data
+                hdr = ihdu.header.copy()
+                if "SATURATE" in hdr:
+                    try:
+                        saturate = float(hdr["SATURATE"])
+                    except (TypeError, ValueError):
+                        saturate = None
+            weight = fits.getdata(weight_path)
             marked = os.path.join(tmp, "marked.fits")
-            thr = local_thresholds(peaks, fits.getdata(weight_path), data)
+            thr = local_thresholds(peaks, weight, data)
             fits.PrimaryHDU(
                 add_markers(image.astype(np.float32), peaks, thr), header=hdr,
             ).writeto(marked)
-            del image
+            if not return_state:
+                del image, weight
+                image = weight = None
             mark_run = ss.SExtractorCaller(
                 [image_path, weight_path, marked], tmp, num_str, dot_sex,
                 dot_param, dot_conv, True, False, False, True, False, False,
@@ -375,7 +460,9 @@ def add_new_objects(
                 max_num = int(np.max(data["NUMBER"])) if len(data) else 0
                 start = max(max_num, int(seg.max())) + 1
                 numbers = np.arange(start, start + len(idx))
-                append_rows(cat_path, rows[idx], numbers)
+                hdus = append_rows_in_memory(hdus, rows[idx], numbers)
+                if write_cat:
+                    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
                 draw_discs(seg, peaks, numbers)
                 fits.PrimaryHDU(seg, header=seg_hdr).writeto(
                     seg_path, overwrite=True
@@ -394,5 +481,7 @@ def add_new_objects(
             f"run3={run3_s:.2f}s total={total_s:.2f}s)"
         )
     finally:
-        shutil.rmtree(tmp)
+        shutil.rmtree(tmp, ignore_errors=True)
+    if return_state:
+        return status, hdus, seg, weight, image, saturate
     return status

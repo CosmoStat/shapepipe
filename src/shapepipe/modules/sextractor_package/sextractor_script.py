@@ -141,6 +141,100 @@ def seg_vignet_param_file(dot_param, output_path):
     return output_path
 
 
+def add_seg_vignet_in_memory(
+    hdus,
+    seg,
+    *,
+    keep_status=None,
+    cat_path="",
+    seg_path="",
+    w_log=None,
+):
+    """Add ``SEG_VIGNET`` and ``SEG_LABEL`` to ``LDAC_OBJECTS`` in memory.
+
+    When ``keep_status`` (a ``NUMBER -> PSF_DET`` mapping from
+    ``decouple_detection``) is provided, row filtering, dropped-label
+    remapping to ``UNMATCHED_LABEL``, and ``PSF_DET`` attachment are fused into
+    the same pass so stamps are cut only for kept rows.
+    """
+    objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
+    data = objects.data
+    missing = [name for name in DOUBLE_POSITIONS if name not in data.names]
+    if missing:
+        raise ValueError(
+            f"{cat_path} lacks {', '.join(missing)}, which SEG_VIGNET is"
+            + " centred on; run SExtractor with seg_vignet_param_file."
+        )
+    all_numbers = np.asarray(data["NUMBER"], dtype=np.int64)
+    if keep_status is not None:
+        from shapepipe.modules.sextractor_package.match_catalogue import (
+            UNMATCHED_LABEL,
+            relabel,
+        )
+        det = np.array(
+            [keep_status.get(int(n), 0) for n in all_numbers], dtype=np.int32
+        )
+        keep = det > 0
+        col = vignet_centre(data["X_IMAGE_DBL"][keep])
+        row = vignet_centre(data["Y_IMAGE_DBL"][keep])
+        size = data["VIGNET"].shape[1]
+        seg_vignets = cut_stamps(seg, col, row, size, 0)
+        seg_vignets = relabel(
+            seg_vignets,
+            all_numbers,
+            np.where(keep, all_numbers, UNMATCHED_LABEL),
+        )
+        kept_cols = [
+            fits.Column(
+                name=c.name,
+                format=c.format,
+                unit=c.unit,
+                dim=c.dim,
+                array=data[c.name][keep],
+            )
+            for c in objects.columns.columns
+            if c.name not in DOUBLE_POSITIONS
+        ]
+        kept_numbers = data["NUMBER"][keep]
+        extra_cols = [
+            seg_vignet_column(seg_vignets),
+            fits.Column(name="SEG_LABEL", format="J", array=kept_numbers),
+            fits.Column(name="PSF_DET", format="J", array=det[keep]),
+        ]
+    else:
+        col = vignet_centre(data["X_IMAGE_DBL"])
+        row = vignet_centre(data["Y_IMAGE_DBL"])
+        size = data["VIGNET"].shape[1]
+        seg_vignets = cut_stamps(seg, col, row, size, 0)
+        kept_cols = [
+            c for c in objects.columns.columns
+            if c.name not in DOUBLE_POSITIONS
+        ]
+        kept_numbers = data["NUMBER"]
+        extra_cols = [
+            seg_vignet_column(seg_vignets),
+            fits.Column(name="SEG_LABEL", format="J", array=kept_numbers),
+        ]
+
+    new = fits.BinTableHDU.from_columns(
+        kept_cols + extra_cols,
+        header=objects.header,
+        name="LDAC_OBJECTS",
+    )
+    if w_log:
+        centre = size // 2
+        own = (
+            np.mean(seg_vignets[:, centre, centre] == kept_numbers)
+            if len(col)
+            else np.nan
+        )
+        w_log.info(
+            f"SEG_VIGNET cut from {seg_path} for {len(col)} objects;"
+            + f" centre label = NUMBER for {own:.4f}"
+        )
+    return [new if h is objects else h for h in hdus]
+
+
 def add_seg_vignet(cat_path, seg_path, w_log=None):
     """Add the ``SEG_VIGNET`` column to a SExtractor catalogue.
 
@@ -172,39 +266,11 @@ def add_seg_vignet(cat_path, seg_path, w_log=None):
     """
     with fits.open(cat_path) as hdul:
         hdus = [hdu.copy() for hdu in hdul]
-    objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
-    data = objects.data
-    missing = [name for name in DOUBLE_POSITIONS if name not in data.names]
-    if missing:
-        raise ValueError(
-            f"{cat_path} lacks {', '.join(missing)}, which SEG_VIGNET is"
-            + " centred on; run SExtractor with seg_vignet_param_file."
-        )
-    col = vignet_centre(data["X_IMAGE_DBL"])
-    row = vignet_centre(data["Y_IMAGE_DBL"])
-    size = data["VIGNET"].shape[1]
-    seg_vignets = cut_stamps(fits.getdata(seg_path), col, row, size, 0)
-    kept = [c for c in objects.columns.columns
-            if c.name not in DOUBLE_POSITIONS]
-    new = fits.BinTableHDU.from_columns(
-        kept + [
-            seg_vignet_column(seg_vignets),
-            fits.Column(name="SEG_LABEL", format="J", array=data["NUMBER"]),
-        ],
-        header=objects.header,
-        name="LDAC_OBJECTS",
+    seg = fits.getdata(seg_path)
+    hdus = add_seg_vignet_in_memory(
+        hdus, seg, cat_path=cat_path, seg_path=seg_path, w_log=w_log,
     )
-    fits.HDUList(
-        [new if h is objects else h for h in hdus]
-    ).writeto(cat_path, overwrite=True)
-    if w_log:
-        centre = size // 2
-        own = (np.mean(seg_vignets[:, centre, centre] == data["NUMBER"])
-               if len(col) else np.nan)
-        w_log.info(
-            f"SEG_VIGNET cut from {seg_path} for {len(col)} objects;"
-            + f" centre label = NUMBER for {own:.4f}"
-        )
+    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
 
 
 def get_header_value(image_path, key):
@@ -239,7 +305,9 @@ def get_header_value(image_path, key):
     return val
 
 
-def ccd_candidate_mask(w, ra, dec, ccd_size, margin_frac=0.5):
+def ccd_candidate_mask(
+    w, ra, dec, ccd_size, margin_frac=0.5, *, _trig=None
+):
     """CCD Candidate Mask.
 
     Flag catalogue positions that lie near a CCD's sky footprint.
@@ -283,12 +351,12 @@ def ccd_candidate_mask(w, ra, dec, ccd_size, margin_frac=0.5):
     c_ra, c_dec = w.all_pix2world(corners_x, corners_y, 0)
 
     ra0, dec0 = np.radians(c_ra[-1]), np.radians(c_dec[-1])
-    ra_r, dec_r = np.radians(ra), np.radians(dec)
+    sin_d0, cos_d0 = np.sin(dec0), np.cos(dec0)
 
     def _sep(ra_a, dec_a):
         return np.arccos(np.clip(
-            np.sin(dec0) * np.sin(dec_a)
-            + np.cos(dec0) * np.cos(dec_a) * np.cos(ra_a - ra0),
+            sin_d0 * np.sin(dec_a)
+            + cos_d0 * np.cos(dec_a) * np.cos(ra_a - ra0),
             -1.0,
             1.0,
         ))
@@ -297,8 +365,113 @@ def ccd_candidate_mask(w, ra, dec, ccd_size, margin_frac=0.5):
         _sep(np.radians(c_ra[idx]), np.radians(c_dec[idx]))
         for idx in range(4)
     )
+    cos_thresh = np.cos(radius * (1.0 + margin_frac))
 
+    if _trig is not None:
+        ra_r, sin_dec, cos_dec = _trig
+        cos_sep = sin_d0 * sin_dec + cos_d0 * cos_dec * np.cos(ra_r - ra0)
+        return cos_sep > cos_thresh
+
+    ra_r, dec_r = np.radians(ra), np.radians(dec)
     return _sep(ra_r, dec_r) < radius * (1.0 + margin_frac)
+
+
+def make_post_process_in_memory(
+    hdus, f_wcs_path, pos_params, ccd_size, *, cat_path="", w_log=None
+):
+    """Append ``N_EPOCH`` and per-exposure ``EPOCH_*`` HDUs to ``hdus``."""
+    objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
+
+    # One lock-free read of the whole header log: merge_headers wrote and
+    # closed it in an earlier step, and keyed SqliteDict reads would take an
+    # NFS lock per access.
+    f_wcs = read_sqlitedict(f_wcs_path)
+    # Tile-level logs from merge_headers carry a "TILE_ID" metadata entry
+    # (inserted first); n_hdu must be derived from a real exposure entry,
+    # otherwise it measures the tile ID string and truncates the CCD scan.
+    exp_keys = [key for key in f_wcs if key != "TILE_ID"]
+    if len(exp_keys) == 0:
+        raise IOError(f"Could not read sql file '{f_wcs_path}'")
+    n_hdu = len(f_wcs[exp_keys[0]])
+
+    history = []
+    for idx in hdus[1].data[0][0]:
+        if re.split("HISTORY", idx)[0] == "":
+            history.append(idx)
+
+    exp_list = []
+    pattern = r"([0-9]+)p?\.(.*)"
+    for hist in history:
+        m = re.search(pattern, hist)
+        if m is None:
+            raise ValueError(
+                f"Could not parse exposure ID from HISTORY entry: '{hist}'"
+            )
+        exp_list.append(m.group(1))
+
+    exp_list = list(dict.fromkeys(exp_list))
+
+    obj_id = np.copy(objects.data["NUMBER"])
+
+    ra = np.copy(objects.data[pos_params[0]])
+    dec = np.copy(objects.data[pos_params[1]])
+    ra_r = np.radians(ra)
+    dec_r = np.radians(dec)
+    trig = (ra_r, np.sin(dec_r), np.cos(dec_r))
+
+    column = file_io.FITSCatalogue.fits_column
+    epochs = []
+    n_epoch = np.zeros(len(obj_id), dtype="int32")
+    xlo, xhi = int(ccd_size[0]), int(ccd_size[1])
+    ylo, yhi = int(ccd_size[2]), int(ccd_size[3])
+    for idx, exp in enumerate(exp_list):
+        if exp not in f_wcs:
+            raise KeyError(
+                f"Exposure {exp} used in image {cat_path} but not"
+                + f" found in header file {f_wcs_path}. Make sure this"
+                + " file is complete."
+            )
+        pos_tmp = np.full(len(obj_id), -1, dtype="int32")
+        exp_ccds = f_wcs[exp]
+        for idx_j in range(n_hdu):
+            w = exp_ccds[idx_j]["WCS"]
+            near = ccd_candidate_mask(w, ra, dec, ccd_size, _trig=trig)
+            if not near.any():
+                continue
+            try:
+                pix_near = w.all_world2pix(ra[near], dec[near], 0, quiet=True)
+            except InvalidCoordinateError:
+                if w_log is not None:
+                    w_log.info(
+                        f"WCS inversion diverged for {near.sum()} objects"
+                        + f" near exposure {exp} HDU {idx_j};"
+                        + " no epoch recorded for them"
+                    )
+                continue
+            ind_near = (
+                (pix_near[0] > xlo)
+                & (pix_near[0] < xhi)
+                & (pix_near[1] > ylo)
+                & (pix_near[1] < yhi)
+            )
+            hits = np.flatnonzero(near)[ind_near]
+            if len(hits):
+                pos_tmp[hits] = idx_j
+                n_epoch[hits] += 1
+        epochs.append(fits.BinTableHDU.from_columns(
+            [
+                column("NUMBER", obj_id),
+                column("EXP_NAME", np.full(len(obj_id), exp)),
+                column("CCD_N", pos_tmp),
+            ],
+            name=f"EPOCH_{idx}",
+        ))
+
+    new = fits.BinTableHDU.from_columns(
+        objects.data.columns + fits.ColDefs([column("N_EPOCH", n_epoch)]),
+        header=objects.header, name="LDAC_OBJECTS",
+    )
+    return [new if h is objects else h for h in hdus] + epochs
 
 
 def make_post_process(cat_path, f_wcs_path, pos_params, ccd_size, w_log=None):
@@ -347,101 +520,10 @@ def make_post_process(cat_path, f_wcs_path, pos_params, ccd_size, w_log=None):
     """
     with fits.open(cat_path) as hdul:
         hdus = [hdu.copy() for hdu in hdul]
-    objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
-
-    # One lock-free read of the whole header log: merge_headers wrote and
-    # closed it in an earlier step, and keyed SqliteDict reads would take an
-    # NFS lock per access.
-    f_wcs = read_sqlitedict(f_wcs_path)
-    # Tile-level logs from merge_headers carry a "TILE_ID" metadata entry
-    # (inserted first); n_hdu must be derived from a real exposure entry,
-    # otherwise it measures the tile ID string and truncates the CCD scan.
-    exp_keys = [key for key in f_wcs if key != "TILE_ID"]
-    if len(exp_keys) == 0:
-        raise IOError(f"Could not read sql file '{f_wcs_path}'")
-    n_hdu = len(f_wcs[exp_keys[0]])
-
-    history = []
-    for idx in hdus[1].data[0][0]:
-        if re.split("HISTORY", idx)[0] == "":
-            history.append(idx)
-
-    exp_list = []
-    pattern = r"([0-9]+)p?\.(.*)"
-    for hist in history:
-        m = re.search(pattern, hist)
-        if m is None:
-            raise ValueError(
-                f"Could not parse exposure ID from HISTORY entry: '{hist}'"
-            )
-        exp_list.append(m.group(1))
-
-    exp_list = list(dict.fromkeys(exp_list))
-
-    obj_id = np.copy(objects.data["NUMBER"])
-
-    ra = np.copy(objects.data[pos_params[0]])
-    dec = np.copy(objects.data[pos_params[1]])
-
-    column = file_io.FITSCatalogue.fits_column
-    epochs = []
-    n_epoch = np.zeros(len(obj_id), dtype="int32")
-    for idx, exp in enumerate(exp_list):
-        if exp not in f_wcs:
-            raise KeyError(
-                f"Exposure {exp} used in image {cat_path} but not"
-                + f" found in header file {f_wcs_path}. Make sure this"
-                + " file is complete."
-            )
-        pos_tmp = np.ones(len(obj_id), dtype="int32") * -1
-        for idx_j in range(n_hdu):
-            w = f_wcs[exp][idx_j]["WCS"]
-            # Only inverse-project objects near this CCD's footprint.
-            # Positions far outside the distortion domain make the
-            # iterative inversion in (all_)world2pix diverge with
-            # InvalidCoordinateError, killing the whole tile; they can
-            # never pass the CCD bounds test anyway.
-            near = ccd_candidate_mask(w, ra, dec, ccd_size)
-            if not near.any():
-                continue
-            try:
-                pix_near = w.all_world2pix(ra[near], dec[near], 0, quiet=True)
-            except InvalidCoordinateError:
-                if w_log is not None:
-                    w_log.info(
-                        f"WCS inversion diverged for {near.sum()} objects"
-                        + f" near exposure {exp} HDU {idx_j};"
-                        + " no epoch recorded for them"
-                    )
-                continue
-            ind_near = (
-                (pix_near[0] > int(ccd_size[0]))
-                & (pix_near[0] < int(ccd_size[1]))
-                & (pix_near[1] > int(ccd_size[2]))
-                & (pix_near[1] < int(ccd_size[3]))
-            )
-            ind = np.zeros(len(obj_id), dtype=bool)
-            ind[np.where(near)[0][ind_near]] = True
-            pos_tmp[ind] = idx_j
-            n_epoch[ind] += 1
-        epochs.append(fits.BinTableHDU.from_columns(
-            [
-                column("NUMBER", obj_id),
-                column("EXP_NAME", np.full(len(obj_id), exp)),
-                column("CCD_N", pos_tmp),
-            ],
-            name=f"EPOCH_{idx}",
-        ))
-
-    # One write of the whole catalogue: LDAC_OBJECTS with N_EPOCH appended
-    # (laid out as FITSCatalogue.add_col lays it out), then the EPOCH HDUs.
-    new = fits.BinTableHDU.from_columns(
-        objects.data.columns + fits.ColDefs([column("N_EPOCH", n_epoch)]),
-        header=objects.header, name="LDAC_OBJECTS",
+    hdus = make_post_process_in_memory(
+        hdus, f_wcs_path, pos_params, ccd_size, cat_path=cat_path, w_log=w_log,
     )
-    fits.HDUList(
-        [new if h is objects else h for h in hdus] + epochs
-    ).writeto(cat_path, overwrite=True)
+    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
 
 
 class SExtractorCaller:
