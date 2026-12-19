@@ -554,12 +554,28 @@ def observing_geometry(
 
 def exposure_geometry_from_header(hdr) -> dict[str, float]:
     """Extract observing geometry from a MegaCam LDAC_IMHEAD FITS header."""
-    ha_raw = hdr.get("HA", hdr.get("OBJCTHA", 0.0))
+    ha_raw = hdr.get("HA", hdr.get("OBJCTHA", None))
     dec_raw = hdr.get("DEC", 45.0)
     ra_raw = hdr.get("RA", 0.0)
-    ha_deg = parse_sexagesimal(ha_raw, is_hours=isinstance(ha_raw, str) and ":" in ha_raw)
     dec_deg = parse_sexagesimal(dec_raw, is_hours=False)
     ra_deg = parse_sexagesimal(ra_raw, is_hours=isinstance(ra_raw, str) and ":" in ra_raw)
+    if ha_raw is None:
+        return dict(
+            airmass=float(hdr.get("AIRMASS", 1.0)),
+            zenith_deg=0.0,
+            tan_z=0.0,
+            tan2_z=0.0,
+            parang_rad=0.0,
+            parang_deg=0.0,
+            dcr_u1=0.0,
+            dcr_u2=0.0,
+            ra_deg=float(ra_deg),
+            dec_deg=float(dec_deg),
+            ha_deg=float("nan"),
+            exptime=float(hdr.get("EXPTIME", 180.0)),
+            mjd=float(hdr.get("MJD-OBS", 0.0)),
+        )
+    ha_deg = parse_sexagesimal(ha_raw, is_hours=isinstance(ha_raw, str) and ":" in ha_raw)
     airmass = hdr.get("AIRMASS", None)
     airmass_f = float(airmass) if airmass is not None else None
     g = observing_geometry(ha_deg, dec_deg, airmass=airmass_f)
@@ -739,7 +755,7 @@ def fit_joint_bf_and_chromatic_3(
         idx_bf = -1
         if use_bf:
             idx_bf = len(cols)
-            cols.append(np.where(bf_mask, x_bf, 0.0))
+            cols.append(np.asarray(x_bf, dtype=np.float64))
             mu.append(0.0)
             prec.append(1e-4)
 
@@ -759,8 +775,14 @@ def fit_joint_bf_and_chromatic_3(
                 prec.append(1.0 / max(sig * sig, 1e-12))
 
         X_mat = np.column_stack(cols)
-        # Keep stars valid for either BF or chromatic fit
-        w_fit = np.where(bf_mask | chrom_valid, w_m, 0.0)
+        # Keep only stars valid for every active regressor (avoid zeroing x_bf on included stars)
+        if use_bf and do_chrom_m:
+            use_mask = bf_mask & chrom_valid if int(np.sum(bf_mask & chrom_valid)) >= 15 else bf_mask
+        elif use_bf:
+            use_mask = bf_mask
+        else:
+            use_mask = chrom_valid
+        w_fit = np.where(use_mask, w_m, 0.0)
         beta, _ = _weighted_ridge_huber(
             X_mat, y_m, w_fit, np.asarray(mu, dtype=np.float64), np.asarray(prec, dtype=np.float64)
         )

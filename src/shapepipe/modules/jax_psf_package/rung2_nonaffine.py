@@ -1210,6 +1210,7 @@ def fit_rung2_nonaffine_exposure(exp: ExposureData, cfg: Optional[Rung2NonAffine
         P0 = P0.at[v_start:v_end, v_start:v_end].add(dL1_mean0)
         p0_sum = float(jnp.sum(_render_lanczos_batch_safe(P0[None], jnp.zeros((1, 2)), sampling, n_nat, a)))
         P0 = P0 / max(p0_sum, 1e-12)
+        P0_np = np.asarray(P0)
         u_1_warm = u_1.at[:, 0].add(-u1_mean0[None])
         L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
         s0_p0 = _render_ccd_basis_only_native(L_p0, ccd_j, psi_j, off_j, sampling, n_nat, a)
@@ -1441,10 +1442,13 @@ def fit_rung2_nonaffine_exposure(exp: ExposureData, cfg: Optional[Rung2NonAffine
         res_bf = vig_j - f_hat[:, None, None] * pred_star_pad
         val_bf = np.zeros(N_pad, dtype=np.float64)
         val_bf[tr_idx[bf_fit_mask]] = rob_w_tr[bf_fit_mask]
-        xbf_pad = np.zeros(N_pad, dtype=np.float64)
-        xbf_pad[:N] = x_bf_all
-        scales_bf = f_hat * jnp.asarray(xbf_pad)
         w_bf = (msk_j.astype(jnp.float64) * ap20[None]) / var
+        # Center x_bf by the exact flux^2 * weight mean so B_bf is a pure slope (Frisch-Waugh-Lovell)
+        w_star_bf = np.asarray(jnp.sum(w_bf, axis=(1, 2)))[:N] * (f_np**2) * val_bf[:N]
+        x_bf_bar = float(np.sum(w_star_bf * x_bf_all) / max(float(np.sum(w_star_bf)), 1e-12))
+        xbf_pad = np.zeros(N_pad, dtype=np.float64)
+        xbf_pad[:N] = x_bf_all - x_bf_bar
+        scales_bf = f_hat * jnp.asarray(xbf_pad)
         B_bf = _solve_mean_p0_cg_padded(
             res_bf, w_bf, scales_bf, off_j, jnp.asarray(val_bf),
             cfg.lap_reg_p0 * 25.0, cfg.outer_reg_p0 * 10.0, n_mod, sampling, a, 20,
@@ -1465,7 +1469,7 @@ def fit_rung2_nonaffine_exposure(exp: ExposureData, cfg: Optional[Rung2NonAffine
         bf_nat_fp = np.asarray(
             _render_ccd_basis_only_native(L_bf, ccd_j, psi_j, off_j, sampling, n_nat, a)
         )[:N]
-        x_eval = x_bf_all if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, x_bf_faint)
+        x_eval = (x_bf_all - x_bf_bar) if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, x_bf_faint - x_bf_bar)
         pred_native_fp = pred_native_fp + x_eval[:, None, None] * bf_nat_fp
 
     t_tot = time.time() - t0
@@ -2092,10 +2096,12 @@ def fit_rung2_nonaffine_for_pipeline(
         bf_fit_f = (exp.mag[tr_idx_final] > 18.3) & (exp.mag[tr_idx_final] < 22.3)
         val_bf = np.zeros(N_pad, dtype=np.float64)
         val_bf[tr_idx_final[bf_fit_f]] = rob_w_final[bf_fit_f]
-        xbf_pad = np.zeros(N_pad, dtype=np.float64)
-        xbf_pad[:N] = x_bf_all
-        scales_bf = f_hat * jnp.asarray(xbf_pad)
         w_bf = (msk_j.astype(jnp.float64) * ap20[None]) / var
+        w_star_bf = np.asarray(jnp.sum(w_bf, axis=(1, 2)))[:N] * (f_np**2) * val_bf[:N]
+        x_bf_bar = float(np.sum(w_star_bf * x_bf_all) / max(float(np.sum(w_star_bf)), 1e-12))
+        xbf_pad = np.zeros(N_pad, dtype=np.float64)
+        xbf_pad[:N] = x_bf_all - x_bf_bar
+        scales_bf = f_hat * jnp.asarray(xbf_pad)
         B_bf = _solve_mean_p0_cg_padded(
             res_bf, w_bf, scales_bf, off_j, jnp.asarray(val_bf),
             cfg.lap_reg_p0 * 25.0, cfg.outer_reg_p0 * 10.0, n_mod, sampling, a, 20,
@@ -2109,6 +2115,9 @@ def fit_rung2_nonaffine_for_pipeline(
         )
         v_bf = np.asarray(B_bf).ravel()
         B_bf_ortho = (v_bf - Q_b6 @ (Q_b6.T @ v_bf)).reshape(n_mod, n_mod)
+        # Update slot-0 2D BF coefficient to exact (x_bf_faint - x_bf_bar) relative to weighted star mean
+        for c in node_ccds:
+            grids[c][0, 3] = x_bf_faint - x_bf_bar
 
     # Per-CCD robust quality metrics (for standard .psf header ACCEPTED/CHI2/PSF_FWHM)
     L_glob_np = np.asarray(L_glob_40)
