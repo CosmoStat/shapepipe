@@ -234,3 +234,151 @@ def test_jacobi_cholesky_extreme_conditioning_and_huber_and_datasec():
     assert not np.any(msk[0, :, :18])
     assert np.all(msk[0, :, 18:])
     assert np.all(msk[1])
+
+
+def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
+    """End-to-end ShapePipe roundtrip: psfex_reg(prior_mode='jax_pixel'/'jax_pixel_full')
+    -> .psf STAR_FIELD / STAR_FIELD_STAMPS -> psfex_interp.star_field_stamps
+    verifying exact shear recovery on both bottom (ccd=22) and top 180°-rotated (ccd=4) CCDs.
+    """
+    import galsim
+    from astropy.io import fits
+    from shapepipe.modules.psfex_interp_package.psfex_interp import (
+        native_psf_stamps,
+        star_field_stamps,
+    )
+    from shapepipe.modules.psfex_reg_package import psfex_reg as R
+
+    rng = np.random.default_rng(2026)
+    n_mod, n_nat, samp = 73, 51, 0.7
+    # Base PSFEx model: round Moffat on 0.7-px grid
+    base_mod = _make_moffat(n_mod, fwhm=4.0 / samp, beta=3.0, g1=0.0, g2=0.0)
+    base_mod = base_mod / float(
+        np.sum(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3))
+    )
+    # True sky-frame shear perturbation (+0.025, -0.015) and size (+0.05) across both CCDs
+    g1_true, g2_true, dlnT_true = 0.025, -0.015, 0.05
+    true_mod_fp = _make_moffat(
+        n_mod, fwhm=(4.0 * np.exp(0.5 * dlnT_true)) / samp, beta=3.0, g1=g1_true, g2=g2_true
+    )
+    true_mod_fp = true_mod_fp / float(
+        np.sum(render_lanczos_batch(jnp.asarray(true_mod_fp)[None], jnp.zeros((1, 2)), samp, n_nat, 3))
+    )
+
+    def _write_star_cat(path, x, y, vig, snr, mag):
+        imhead_cards = np.array(
+            ["SIMPLE  =                    T", "GAIN    =                1.585", "DATASEC = '[33:2080,1:4612]'   "],
+            dtype="S80",
+        )
+        h1 = fits.BinTableHDU.from_columns(
+            [fits.Column(name="Field Header Card", format="240A", dim="(80, 3)", array=[imhead_cards])],
+            name="LDAC_IMHEAD",
+        )
+        h2 = fits.BinTableHDU.from_columns(
+            [
+                fits.Column(name="XWIN_IMAGE", format="D", array=x),
+                fits.Column(name="YWIN_IMAGE", format="D", array=y),
+                fits.Column(name="X_IMAGE", format="D", array=x),
+                fits.Column(name="Y_IMAGE", format="D", array=y),
+                fits.Column(name="SNR_WIN", format="D", array=snr),
+                fits.Column(name="MAG_AUTO", format="D", array=mag),
+                fits.Column(name="FLUX_AUTO", format="D", array=np.full(len(x), 5e4)),
+                fits.Column(name="VIGNET", format=f"{n_nat*n_nat}E", dim=f"({n_nat},{n_nat})", array=vig.astype(np.float32)),
+            ],
+            name="LDAC_OBJECTS",
+        )
+        fits.HDUList([fits.PrimaryHDU(), h1, h2]).writeto(path, overwrite=True)
+
+    def _write_psf_and_cat(psf_path, cat_path, x_tr, y_tr):
+        B = np.zeros((6, n_mod, n_mod), dtype=np.float32)
+        B[0] = base_mod.astype(np.float32)
+        hdu_psf = fits.BinTableHDU.from_columns(
+            [fits.Column(name="PSF_MASK", format=f"{6*n_mod*n_mod}E", dim=f"({n_mod},{n_mod},6)", array=[B])],
+            name="PSF_DATA",
+        )
+        h = hdu_psf.header
+        h["POLDEG1"] = 2
+        h["ACCEPTED"] = len(x_tr)
+        h["CHI2"] = 1.05
+        h["PSF_SAMP"] = samp
+        h["POLZERO1"] = 1024.5
+        h["POLSCAL1"] = 1024.0
+        h["POLZERO2"] = 2306.5
+        h["POLSCAL2"] = 2306.0
+        fits.HDUList([fits.PrimaryHDU(), hdu_psf]).writeto(psf_path, overwrite=True)
+
+        vc = np.column_stack([x_tr, y_tr]).astype(np.float64)
+        hdu_cat = fits.BinTableHDU.from_columns(
+            [
+                fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc),
+                fits.Column(name="FLAGS_PSF", format="J", array=np.zeros(len(x_tr), dtype=np.int32)),
+                fits.Column(name="SNR_PSF", format="E", array=np.full(len(x_tr), 120.0, dtype=np.float32)),
+            ],
+            name="LDAC_OBJECTS",
+        )
+        fits.HDUList([fits.PrimaryHDU(), hdu_cat]).writeto(cat_path, overwrite=True)
+
+    for mode, expected_m in (("jax_pixel", 3), ("jax_pixel_full", 8)):
+        sub = tmp_path / mode
+        sub.mkdir()
+        psf_paths, cat_paths, train_paths, res_paths = [], [], [], []
+        for ccd in (4, 22):  # ccd=4 is top (180°-rotated), ccd=22 is bottom!
+            n_tr, n_te = 30, 8
+            x_all = rng.uniform(120.0, 1920.0, size=n_tr + n_te)
+            y_all = rng.uniform(120.0, 4480.0, size=n_tr + n_te)
+            off_ccd = x_all - 1.0 - np.floor(x_all - 1.0 + 0.49999)
+            off_y = y_all - 1.0 - np.floor(y_all - 1.0 + 0.49999)
+            offs_ccd = np.column_stack([off_ccd, off_y])
+            # Render true PSF in CCD-local frame (180°-rotated for top CCD!)
+            true_mod_loc = true_mod_fp[::-1, ::-1] if R.is_top_ccd(ccd) else true_mod_fp
+            stamps = np.asarray(
+                render_lanczos_batch(
+                    jnp.broadcast_to(jnp.asarray(true_mod_loc)[None], (n_tr + n_te, n_mod, n_mod)),
+                    jnp.asarray(offs_ccd), samp, n_nat, 3,
+                )
+            )
+            flux = 6e4
+            vig = flux * stamps + rng.normal(0.0, 8.0, size=stamps.shape)
+            snr = np.full(n_tr + n_te, 150.0)
+            mag = np.full(n_tr + n_te, 20.0)
+
+            p_psf = str(sub / f"star_split_ratio_90-0000001-{ccd}.psf")
+            p_cat = str(sub / f"psfex_cat-0000001-{ccd}.cat")
+            p_tr = str(sub / f"star_split_ratio_90-0000001-{ccd}.fits")
+            p_te = str(sub / f"star_split_ratio_10-0000001-{ccd}.fits")
+            _write_psf_and_cat(p_psf, p_cat, x_all[:n_tr], y_all[:n_tr])
+            _write_star_cat(p_tr, x_all[:n_tr], y_all[:n_tr], vig[:n_tr], snr[:n_tr], mag[:n_tr])
+            _write_star_cat(p_te, x_all[n_tr:], y_all[n_tr:], vig[n_tr:], snr[n_tr:], mag[n_tr:])
+            psf_paths.append(p_psf)
+            cat_paths.append(p_cat)
+            train_paths.append(p_tr)
+            res_paths.append(p_te)
+
+        summary = R.regularize_exposure_psfs(
+            psf_paths=psf_paths,
+            cat_paths=cat_paths,
+            prior_mode=mode,
+            star_paths=[train_paths, res_paths],
+        )
+        assert summary["status"] == "ok"
+        assert summary["n_regularized"] == 2
+
+        # Read back every .psf through psfex_interp.star_field_stamps and verify recovered (g1, g2)!
+        for ccd, p_psf in zip((4, 22), psf_paths):
+            with fits.open(p_psf) as hdul:
+                assert "STAR_FIELD" in hdul
+                assert "STAR_FIELD_STAMPS" in hdul
+                assert hdul["STAR_FIELD"].data.shape == (2, expected_m, 19, 9)
+                assert hdul["STAR_FIELD_STAMPS"].data.shape == (expected_m, n_mod, n_mod)
+                assert np.isfinite(hdul[1].header["JPSF_CNG"])
+                assert np.isfinite(hdul[1].header["JPSF_SG1"])
+
+                pos_test = np.array([[1024.5, 2306.5]])
+                B_reg = np.array(hdul[1].data["PSF_MASK"][0], dtype=np.float64)
+                # At CCD center, monomials = [1, 0, 0, 0, 0, 0]
+                psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, held_out=True)
+                psf_nat = native_psf_stamps(psf_mod, samp, np.zeros((1, 2)))[0]
+                m = galsim.hsm.FindAdaptiveMom(galsim.Image(psf_nat))
+                # Spin-2 (g1, g2) is invariant under 180° CCD rotation!
+                assert abs(m.observed_shape.g1 - g1_true) < 4e-3, f"mode={mode} ccd={ccd} g1={m.observed_shape.g1}"
+                assert abs(m.observed_shape.g2 - g2_true) < 4e-3, f"mode={mode} ccd={ccd} g2={m.observed_shape.g2}"

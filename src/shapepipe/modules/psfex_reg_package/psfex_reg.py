@@ -439,7 +439,7 @@ def regularize_exposure_psfs(
     training and reserve star catalogues, is needed by ``joint_stars`` only.
     """
     t0 = time.time()
-    joint = prior_mode in ("joint", "joint_stars")
+    joint = prior_mode in ("joint", "joint_stars", "jax_pixel", "jax_pixel_full")
     if not joint and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
             "status": "noop",
@@ -563,6 +563,7 @@ def regularize_exposure_psfs(
         priors = {c: np.zeros_like(v["L_glob"]) for c, v in loaded.items()}
 
     star_grids = {}
+    jax_entries = {}
     if prior_mode == "joint_stars":
         from shapepipe.modules.psfex_reg_package import star_field
 
@@ -580,6 +581,27 @@ def regularize_exposure_psfs(
                 }
                 for c, v in loaded.items()
             }
+        )
+    elif prior_mode in ("jax_pixel", "jax_pixel_full"):
+        from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+
+        train, reserve = (
+            {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
+        )
+        jax_entries = jax_pipe.jax_pixel_star_fields(
+            {
+                c: {
+                    "modes": local_to_global(priors[c], c),
+                    "sampling": v["sampling"],
+                    "accepted": v["accepted"],
+                    "train": train[c],
+                    "reserve": reserve[c],
+                }
+                for c, v in loaded.items()
+                if c in train and c in reserve
+            },
+            full_modes=(prior_mode == "jax_pixel_full"),
+            external_pca_npz=static_template_path or "",
         )
 
     q_ratios = []
@@ -618,6 +640,8 @@ def regularize_exposure_psfs(
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
             if ccd in star_grids:
                 star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
+            elif ccd in jax_entries:
+                jax_pipe.write_jax_star_field(hdul, jax_entries[ccd])
             hdul.writeto(tmp_path, overwrite=True)
         os.replace(tmp_path, psf_path)
 

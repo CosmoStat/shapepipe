@@ -1,0 +1,597 @@
+"""SHAPEPIPE PIPELINE INTEGRATION FOR JAX PIXEL PSF (RUNG 3).
+
+Drop-in replacement for ``psfex_reg_package.star_field`` selected via
+``psfex_reg_prior: jax_pixel`` or ``jax_pixel_full`` in ShapePipe's workflow
+config.
+
+Computes exact per-star Schur-complement pixel Fisher sufficient statistics
+once across all stars (train + reserve) on DATASEC-cleaned MegaCam vignets at
+the fixed SExtractor ``XWIN_IMAGE`` origin, fits the 40-CCD wind-anisotropic
+exponential GP with joint Empirical-Bayes noise calibration ``(c_noise, floor)``
+and Huber IRLS, and writes standard ``STAR_FIELD`` ``(2, M, 19, 9)`` and
+``STAR_FIELD_STAMPS`` ``(M, n_mod, n_mod)`` HDUs into each CCD's ``.psf`` file:
+- Index 0 (``held_out=False``): trained on all stars, with brighter-fatter
+  extrapolated to faint galaxy magnitudes (``mag = 23``) for ``tile_vignets`` /
+  ``ngmix``.
+- Index 1 (``held_out=True``): trained on training stars only, evaluated at
+  median star magnitude (``mag = 20``) for held-out reserve-star validation.
+
+Downstream ``psfex_interp``, ``tile_vignets``, ``ngmix_jax``, and scorecard
+consume the output transparently without any format changes.
+"""
+
+from pathlib import Path
+import os
+import time
+from typing import Dict, Optional
+
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from astropy.io import fits
+from scipy.spatial import cKDTree
+
+from shapepipe.modules.jax_psf_package.data import (
+    ARCMIN,
+    ExposureData,
+    _parse_datasec,
+    _robust_sky_std,
+    _vignet_valid_mask,
+)
+from shapepipe.modules.jax_psf_package.gp_kernel import (
+    build_geometry_arrays,
+    gp_covariance,
+    gp_predict_and_loo,
+    gp_predict_coupled_fisher,
+    safe_batch_inv,
+)
+from shapepipe.modules.jax_psf_package.render import (
+    model_basis_derivatives,
+    render_lanczos_batch,
+    stamp_lie_derivatives,
+)
+from shapepipe.modules.jax_psf_package.rung1_fisher import (
+    Rung1Config,
+    STAR_FIELD_SHAPE_PARAMS,
+    STAR_FIELD_SIZE_PARAMS,
+    _build_physical_higher_modes,
+    _fit_eb_gp_and_noise,
+    _huber_slope,
+    _load_external_pca_modes,
+    _refine_centroids_and_flux_jax,
+    _schur_fisher_and_score_jax,
+)
+from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    on_ccd_grid,
+    sextractor_vignet_offsets,
+)
+from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.modules.psfex_reg_package import star_field as sf
+
+jax.config.update("jax_enable_x64", True)
+
+
+def _read_star_fits_fast(path: str):
+    """Read star FITS catalogue directly from disk without WCS Jacobian overhead."""
+    with fits.open(path) as hdul:
+        imhead_cards = hdul["LDAC_IMHEAD"].data[0][0]
+        hdr = fits.Header.fromstring("\n".join(imhead_cards), sep="\n")
+        gain = float(hdr.get("GAIN", 1.585))
+        datasec = _parse_datasec(hdr)
+        d = hdul["LDAC_OBJECTS"].data
+        if len(d) == 0:
+            return None
+        vig = np.array(d["VIGNET"], dtype=np.float32)
+        pos = np.column_stack([d["XWIN_IMAGE"], d["YWIN_IMAGE"]]).astype(np.float64)
+        bary = np.column_stack([d["X_IMAGE"], d["Y_IMAGE"]]).astype(np.float64)
+        off = sextractor_vignet_offsets(pos, bary)
+        snr = np.asarray(d["SNR_WIN"], dtype=np.float64)
+        mag = np.asarray(d["MAG_AUTO"], dtype=np.float64) if "MAG_AUTO" in d.names else np.full(len(d), 20.0)
+        flux = np.asarray(d["FLUX_AUTO"], dtype=np.float64) if "FLUX_AUTO" in d.names else np.full(len(d), 1e4)
+    return dict(
+        vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
+        gain=gain, datasec=datasec,
+    )
+
+
+def _build_exposure_from_ccds(ccds: Dict[int, dict]) -> ExposureData:
+    """Assemble sky-aligned ExposureData from psfex_reg's per-CCD dict."""
+    ccd_info = {}
+    rows = []
+    for c in sorted(ccds):
+        item = ccds[c]
+        L_loc = np.asarray(item["modes"], dtype=np.float64)
+        L_glob = R.local_to_global(L_loc, c)
+        ccd_info[c] = dict(
+            L_loc=L_loc,
+            L_glob=L_glob,
+            sampling=float(item["sampling"]),
+        )
+        tr = _read_star_fits_fast(item["train"])
+        te = _read_star_fits_fast(item["reserve"]) if item.get("reserve") and os.path.exists(item["reserve"]) else None
+        if tr is None:
+            continue
+        tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
+        ccd_sky = _robust_sky_std(tr["vig"], tr_valid)
+        acc_xy = np.asarray(item["accepted"], dtype=np.float64) if item.get("accepted") is not None else None
+
+        top = R.is_top_ccd(c)
+        sign = -1.0 if top else 1.0
+        cx, cy = R.ccd_center_fp(c)
+
+        for is_res, cat in ((False, tr), (True, te)):
+            if cat is None:
+                continue
+            n = len(cat["pos"])
+            valid = _vignet_valid_mask(cat["vig"], cat["bary"], cat["datasec"])
+            vig = np.where(valid, cat["vig"], 0.0).astype(np.float32)
+            off_ccd = cat["off"]
+            if top:
+                vig = vig[:, ::-1, ::-1].copy()
+                valid = valid[:, ::-1, ::-1].copy()
+                off_fp = -off_ccd
+            else:
+                off_fp = off_ccd.copy()
+
+            u_loc, v_loc = R.ccd_coordinates(cat["pos"])
+            u_fp = sign * u_loc
+            v_fp = sign * v_loc
+            fx = cx + u_fp * R.LX
+            fy = cy + v_fp * R.LY
+
+            if is_res or acc_xy is None or len(acc_xy) == 0:
+                acc = np.ones(n, dtype=bool)
+            else:
+                d_acc, _ = cKDTree(acc_xy).query(cat["pos"])
+                acc = d_acc < 0.5
+
+            rows.append(dict(
+                vignets=vig, masks=valid,
+                sky_std=np.full(n, ccd_sky, dtype=np.float64),
+                gain=np.full(n, cat["gain"], dtype=np.float64),
+                offsets_fp=off_fp, offsets_ccd=off_ccd, pos_ccd=cat["pos"],
+                u_fp=u_fp, v_fp=v_fp, fx=fx, fy=fy,
+                xa=fx * ARCMIN, ya=fy * ARCMIN,
+                ccd=np.full(n, c, dtype=np.int32),
+                reserve=np.full(n, is_res, dtype=bool),
+                acc=acc, snr=cat["snr"], mag=cat["mag"], flux_auto=cat["flux"],
+                ra=np.zeros(n, dtype=np.float64),
+                dec=np.zeros(n, dtype=np.float64),
+                wcs_jac=np.zeros((n, 2, 2), dtype=np.float64),
+            ))
+
+    if not rows:
+        raise RuntimeError("No valid stars found across exposure CCDs")
+    cat_all = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
+    return ExposureData(eid=0, ccd_info=ccd_info, **cat_all)
+
+
+def default_pipeline_config(full_modes: bool = False, external_pca_npz: str = "") -> Rung1Config:
+    """Return the validated winning Rung 1 V3 configuration for ShapePipe production."""
+    return Rung1Config(
+        gain_scale=1.0,
+        c_sys=0.0,
+        n_centroid_iters=0,
+        marginalize_centroid=True,
+        aperture_radius=10.0,
+        aperture_sigma_mult=4.5,
+        fit_mean_pixel_resid=False,
+        use_phys_higher_modes=bool(full_modes),
+        n_pca_modes=0,
+        external_pca_npz=external_pca_npz if full_modes else "",
+        n_ext_pca=4 if (full_modes and external_pca_npz) else 0,
+        use_brighter_fatter=bool(full_modes),
+        kernel="aniso_exp",
+        fit_gp_hyper=True,
+        fit_gp_noise=True,
+        gp_eb_mode="atm_and_noise",
+        coupled_fisher=True,
+        n_irls=2,
+        huber_z=3.5,
+    )
+
+
+def jax_pixel_star_fields(
+    ccds: Dict[int, dict],
+    cfg: Optional[Rung1Config] = None,
+    full_modes: bool = False,
+    external_pca_npz: str = "",
+) -> Dict[int, dict]:
+    """Fit the JAX pixel-level Fisher PSF field across an exposure and return
+    per-CCD ``STAR_FIELD`` grids ``(2, M, GRID_NY, GRID_NX)`` and CCD-local
+    basis stamps ``(M, n_mod, n_mod)`` ready to write into ``.psf`` files.
+    """
+    t0 = time.time()
+    if cfg is None:
+        cfg = default_pipeline_config(full_modes=full_modes, external_pca_npz=external_pca_npz)
+
+    exp = _build_exposure_from_ccds(ccds)
+    valid_ccds = sorted(exp.ccd_info.keys())
+    if not valid_ccds:
+        return {}
+
+    sampling = float(exp.ccd_info[valid_ccds[0]]["sampling"])
+    n_mod = exp.ccd_info[valid_ccds[0]]["L_glob"].shape[-1]
+    n_nat = exp.stamp_size
+    mean_model = np.mean([exp.ccd_info[c]["L_glob"][0] for c in valid_ccds], axis=0)
+
+    # Build grid nodes (GRID_NY x GRID_NX) and base model moments at nodes for every valid CCD
+    u_g, v_g = sf.grid_nodes()
+    n_grid = len(u_g)
+    design_loc = R.ortho_design(u_g, v_g)
+    zero_off = jnp.zeros((n_grid + 1, 2), dtype=jnp.float64)
+    mean_j = jnp.asarray(mean_model)[None, :, :]
+
+    node_ccds = []
+    node_geom_parts = []
+    node_base_theta = {}
+    base_theta_stars = np.zeros((exp.n_stars, 3), dtype=np.float64)
+    base_model_stars = np.empty((exp.n_stars, n_mod, n_mod), dtype=np.float64)
+
+    for c in valid_ccds:
+        info = exp.ccd_info[c]
+        psfs_loc = np.tensordot(design_loc, info["L_loc"], axes=(1, 0))
+        psfs_fp = psfs_loc[:, ::-1, ::-1] if R.is_top_ccd(c) else psfs_loc
+        all_m = jnp.concatenate([jnp.asarray(psfs_fp), mean_j], axis=0)
+        nat = np.asarray(render_lanczos_batch(all_m, zero_off, sampling, n_nat, 3))
+        moms = sf.moments(nat)
+        rel = sf.relative(moms[:-1], moms[-1:])
+        rel[:, 2] = np.log1p(np.clip(rel[:, 2], -0.9, 5.0))
+        rel = sf.fill_failed(rel, design_loc)
+        if rel is None:
+            continue
+        node_ccds.append(c)
+        node_base_theta[c] = rel
+        node_geom_parts.append(sf.points(c, u_g, v_g))
+
+        sel = exp.ccd == c
+        if np.any(sel):
+            psi_fp = R.ortho_design(exp.u_fp[sel], exp.v_fp[sel])
+            base_model_stars[sel] = np.tensordot(psi_fp, info["L_glob"], axes=(1, 0))
+            grid_3 = rel.T.reshape(3, sf.GRID_NY, sf.GRID_NX)
+            base_theta_stars[sel] = on_ccd_grid(grid_3, exp.pos_ccd[sel])
+
+    if not node_ccds:
+        return {}
+
+    # Concatenate all CCD grid target geometries into one batch for vectorized GP prediction
+    geom_nodes = {
+        k: np.concatenate([g[k] for g in node_geom_parts], axis=0)
+        for k in node_geom_parts[0]
+    }
+    geom_nodes_j = {k: jnp.asarray(v) for k, v in geom_nodes.items()}
+
+    # Seeing-adaptive core aperture
+    r_ap = float(cfg.aperture_radius)
+    if cfg.aperture_sigma_mult > 0.0:
+        mean_nat0 = np.asarray(
+            render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), sampling, n_nat, 3)[0]
+        )
+        yy0, xx0 = np.mgrid[:n_nat, :n_nat]
+        r2_0 = (xx0 - n_nat // 2) ** 2 + (yy0 - n_nat // 2) ** 2
+        w0 = np.maximum(mean_nat0, 0.0) * (r2_0 < 36.0)
+        sig_psf = np.sqrt(max(float(np.sum(w0 * r2_0) / max(np.sum(w0), 1e-12)) / 2.0, 0.8))
+        r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0))
+
+    # Step 1 & 2: Compute exact per-star Schur-complement pixel Fisher ONCE across ALL stars
+    # (only stars belonging to node_ccds)
+    in_valid_ccd = np.isin(exp.ccd, node_ccds)
+    vig_j = jnp.asarray(exp.vignets, dtype=jnp.float64)
+    msk_j = jnp.asarray(exp.masks, dtype=jnp.bool_)
+    bm_j = jnp.asarray(base_model_stars, dtype=jnp.float64)
+    off_j = jnp.asarray(exp.offsets_fp, dtype=jnp.float64)
+    sky_var_j = jnp.asarray(exp.sky_std**2, dtype=jnp.float64)
+    inv_gain_j = jnp.asarray(cfg.gain_scale / exp.gain, dtype=jnp.float64)
+
+    offsets_opt, f_hat, s0, var = _refine_centroids_and_flux_jax(
+        vig_j, msk_j, bm_j, off_j, sky_var_j, inv_gain_j,
+        float(cfg.c_sys), sampling, int(cfg.n_centroid_iters),
+    )
+
+    _, _, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets_opt)
+    basis_3_native = jnp.stack([dg1, dg2, dlnT], axis=1)
+    F3, h3, chi2_core = _schur_fisher_and_score_jax(
+        vig_j, msk_j, s0, f_hat, var, basis_3_native, offsets_opt,
+        cfg.marginalize_bg, r_ap, cfg.marginalize_centroid,
+    )
+
+    F3_np = np.asarray(F3)
+    h3_np = np.asarray(h3)
+    chi2_np = np.asarray(chi2_core)
+    f_hat_np = np.asarray(f_hat)
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
+    F3_inv_diag = np.diagonal(F3_inv, axis1=1, axis2=2)
+    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
+
+    good_star = (
+        in_valid_ccd
+        & exp.acc
+        & f3_spd
+        & (exp.mag > 18.0)
+        & (exp.mag < 22.5)
+        & (exp.snr > 10.0)
+        & np.isfinite(chi2_np)
+        & (chi2_np < 15.0)
+        & (f_hat_np > 100.0)
+        & np.all(np.isfinite(theta3_mle), axis=1)
+        & (np.abs(theta3_mle[:, 0]) < 0.10)
+        & (np.abs(theta3_mle[:, 1]) < 0.10)
+        & (np.abs(theta3_mle[:, 2]) < 0.35)
+    )
+
+    # Optional higher-order basis stamps (in FP frame)
+    extra_modes_mod = []
+    if cfg.use_phys_higher_modes:
+        extra_modes_mod.append(_build_physical_higher_modes(mean_model, sampling))
+    if cfg.external_pca_npz and os.path.exists(cfg.external_pca_npz) and cfg.n_ext_pca > 0:
+        cur_extra = np.concatenate(extra_modes_mod, axis=0) if extra_modes_mod else None
+        extra_modes_mod.append(
+            _load_external_pca_modes(
+                cfg.external_pca_npz, cfg.n_ext_pca, mean_model, sampling, n_nat, extra_ortho_mod=cur_extra
+            )
+        )
+    hi_mod = np.concatenate(extra_modes_mod, axis=0) if extra_modes_mod else np.zeros((0, n_mod, n_mod))
+    K_hi = hi_mod.shape[0]
+    M_tot = 3 + K_hi
+
+    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
+    geom_all_j = {k: jnp.asarray(v) for k, v in geom_all.items()}
+    k_base = cfg.kernel.replace("aniso_", "")
+    aniso = cfg.kernel.startswith("aniso_")
+    x_bf_all = exp.mag - 20.0
+    x_bf_faint = 23.0 - 20.0
+
+    def _diag_k(geom, p):
+        c, l, q, amp = np.exp(p[:4])
+        rms2 = np.array([c**2, l**2, l**2, q**2, q**2, q**2])
+        return np.sum(geom["poly"] ** 2, axis=1) + np.sum((geom["modes"] ** 2) * rms2[None, :], axis=1) + amp**2
+
+    # Precompute higher-order Fisher blocks once if K_hi > 0 (relative to base; updated per split below)
+    hi_nat = None
+    if K_hi > 0:
+        hi_nat = jnp.stack([
+            render_lanczos_batch(
+                jnp.broadcast_to(jnp.asarray(hi_mod[k])[None], (exp.n_stars, n_mod, n_mod)),
+                offsets_opt, sampling, n_nat, 3,
+            )
+            for k in range(K_hi)
+        ], axis=1)
+
+    ccd_deriv3_fp = {
+        c: np.asarray(model_basis_derivatives(jnp.asarray(exp.ccd_info[c]["L_glob"][0])))
+        for c in node_ccds
+    }
+
+    grids = {c: np.zeros((2, M_tot, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
+    meta_by_ccd = {c: {} for c in node_ccds}
+
+    # Fit EB hyperparameters ONCE on training stars (shared cleanly across which=0,1 for speed & parity)
+    tr_only_idx = np.flatnonzero(good_star & (~exp.reserve))
+    if len(tr_only_idx) < 20:
+        return {}
+    geom_tr0 = {k: jnp.asarray(v[tr_only_idx]) for k, v in geom_all.items()}
+    fv_g0 = 0.5 * (F3_inv_diag[tr_only_idx, 0] + F3_inv_diag[tr_only_idx, 1])
+    fv_t0 = F3_inv_diag[tr_only_idx, 2]
+    y3_0 = theta3_mle[tr_only_idx] + base_theta_stars[tr_only_idx]
+
+    p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
+    p_size = STAR_FIELD_SIZE_PARAMS.copy()
+    c_noise_g, floor_g = 1.0, float(cfg.shape_floor)
+    c_noise_t, floor_t = 1.0, float(cfg.size_floor)
+    if cfg.fit_gp_hyper or cfg.fit_gp_noise:
+        fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
+        fit_ccd = cfg.gp_eb_mode == "full"
+        p_shape, c_noise_g, floor_g = _fit_eb_gp_and_noise(
+            geom_tr0, jnp.asarray(y3_0[:, :2]), jnp.asarray(fv_g0),
+            p_shape, init_c_noise=1.0, init_floor=cfg.shape_floor,
+            kernel=cfg.kernel, aniso=aniso, include_poly=True,
+            fit_signal=fit_sig, fit_noise=cfg.fit_gp_noise, fit_ccd_jumps=fit_ccd,
+        )
+        p_size, c_noise_t, floor_t = _fit_eb_gp_and_noise(
+            geom_tr0, jnp.asarray(y3_0[:, 2:3] - np.mean(y3_0[:, 2:3])),
+            jnp.asarray(fv_t0),
+            p_size, init_c_noise=1.0, init_floor=cfg.size_floor,
+            kernel=cfg.kernel, aniso=aniso, include_poly=True,
+            fit_signal=fit_sig, fit_noise=cfg.fit_gp_noise, fit_ccd_jumps=fit_ccd,
+        )
+
+    floor_3 = jnp.array([floor_g**2, floor_g**2, floor_t**2], dtype=jnp.float64)
+    c_noise_3 = jnp.array([c_noise_g, c_noise_g, c_noise_t], dtype=jnp.float64)
+    K_nodes_diag_3 = jnp.stack([
+        jnp.asarray(_diag_k(geom_nodes, p_shape)),
+        jnp.asarray(_diag_k(geom_nodes, p_shape)),
+        jnp.asarray(_diag_k(geom_nodes, p_size)),
+    ], axis=0)
+
+    # Run GP solve for which=0 (all stars -> galaxies) and which=1 (train only -> reserve validation)
+    for which, use_mask in enumerate((good_star, good_star & (~exp.reserve))):
+        tr_idx = np.flatnonzero(use_mask)
+        if len(tr_idx) < 20:
+            continue
+        geom_tr = {k: jnp.asarray(v[tr_idx]) for k, v in geom_all.items()}
+        bf_fit_mask = (exp.mag[tr_idx] > 18.3) & (exp.mag[tr_idx] < 22.3)
+        fv_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])
+        fv_t_tr = F3_inv_diag[tr_idx, 2]
+
+        bf_slopes_3 = np.zeros(3, dtype=np.float64)
+        if cfg.use_brighter_fatter:
+            for m_i, (cn, fv, fl) in (
+                (0, (c_noise_g, fv_g_tr, floor_g)),
+                (1, (c_noise_g, fv_g_tr, floor_g)),
+                (2, (c_noise_t, fv_t_tr, floor_t)),
+            ):
+                w_m = np.where(bf_fit_mask, 1.0 / (cn * fv + fl**2), 0.0)
+                bf_slopes_3[m_i] = _huber_slope(x_bf_all[tr_idx], theta3_mle[tr_idx, m_i], w_m)
+
+        K_g_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(p_shape), kernel=k_base, include_poly=True)
+        K_t_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(p_size), kernel=k_base, include_poly=True)
+        K_g_nodes = gp_covariance(geom_nodes_j, geom_tr, jnp.asarray(p_shape), kernel=k_base, include_poly=True)
+        K_t_nodes = gp_covariance(geom_nodes_j, geom_tr, jnp.asarray(p_size), kernel=k_base, include_poly=True)
+
+        K_modes_3 = jnp.stack([K_g_tr, K_g_tr, K_t_tr], axis=0)
+        K_te_3 = jnp.stack([K_g_nodes, K_g_nodes, K_t_nodes], axis=0)
+
+        chi2_w = jnp.minimum(1.0, 3.0 / jnp.maximum(jnp.asarray(chi2_np[tr_idx]), 1.0))
+        rob_w = chi2_w
+
+        # Predict at nodes; compute posterior cov on which=0 (for galaxy Sigma_PSF header diagnostics)
+        cov_idx_arg = jnp.arange(len(geom_nodes["ccd"]), dtype=jnp.int32) if which == 0 else jnp.zeros((1,), dtype=jnp.int32)
+        for _irls in range(max(1, cfg.n_irls)):
+            if cfg.use_brighter_fatter:
+                bf_shift = jnp.asarray(x_bf_all[tr_idx, None] * bf_slopes_3[None, :])
+                h3_tr_adj = h3[tr_idx] - jnp.einsum("nij,nj->ni", F3[tr_idx], bf_shift)
+            else:
+                h3_tr_adj = h3[tr_idx]
+            gp3 = gp_predict_coupled_fisher(
+                K_modes_3, K_te_3, K_nodes_diag_3,
+                F3[tr_idx], h3_tr_adj, floor_3, rob_w,
+                c_noise=c_noise_3, offset_tr=jnp.asarray(base_theta_stars[tr_idx]),
+                cov_idx=cov_idx_arg,
+            )
+            loo_res = np.asarray(gp3["loo_resid"])
+            loo_var_tot = np.asarray(gp3["loo_psf_cov"] + gp3["R_blocks"])
+            loo_tot_inv, _ = safe_batch_inv(loo_var_tot, min_eig=1e-12)
+            z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
+            rob_w = jnp.asarray(np.minimum(1.0, cfg.huber_z / np.sqrt(np.maximum(z2 / 3.0, 1e-12)))) * chi2_w
+
+            if cfg.use_brighter_fatter:
+                res_for_bf = loo_res + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
+                rw = np.asarray(rob_w)
+                for m_i, (cn, fv, fl) in (
+                    (0, (c_noise_g, fv_g_tr, floor_g)),
+                    (1, (c_noise_g, fv_g_tr, floor_g)),
+                    (2, (c_noise_t, fv_t_tr, floor_t)),
+                ):
+                    w_m = np.where(bf_fit_mask, rw / (cn * fv + fl**2), 0.0)
+                    bf_slopes_3[m_i] = _huber_slope(x_bf_all[tr_idx], res_for_bf[:, m_i], w_m)
+
+        pred_nodes_3 = np.asarray(gp3["pred_mean"])
+        pred_cov_nodes = np.asarray(gp3["pred_cov"]) if which == 0 else None
+
+        # Evaluate BF at faint galaxy magnitude for which=0, median star magnitude (0) for which=1
+        x_eval_grid = x_bf_faint if (which == 0 and cfg.use_brighter_fatter) else 0.0
+        for ci, c in enumerate(node_ccds):
+            sl = slice(ci * n_grid, (ci + 1) * n_grid)
+            delta_c = pred_nodes_3[sl] - node_base_theta[c] + x_eval_grid * bf_slopes_3[None, :]
+            grids[c][which, :3] = delta_c.T.reshape(3, sf.GRID_NY, sf.GRID_NX)
+            if which == 0 and pred_cov_nodes is not None:
+                sig_c = np.sqrt(np.maximum(np.diagonal(pred_cov_nodes[sl], axis1=1, axis2=2), 0.0))
+                meta_by_ccd[c] = dict(
+                    c_noise_g=float(c_noise_g),
+                    floor_g=float(floor_g),
+                    bf_g1=float(bf_slopes_3[0]),
+                    bf_g2=float(bf_slopes_3[1]),
+                    bf_t=float(bf_slopes_3[2]),
+                    sig_g1=float(np.median(sig_c[:, 0])),
+                    sig_g2=float(np.median(sig_c[:, 1])),
+                    sig_t=float(np.median(sig_c[:, 2])),
+                )
+
+        # Optional higher-order modes (physical 4th-moment/wing + clean split-half PCA)
+        if K_hi > 0:
+            # Evaluate updated model at training stars for clean higher-order residuals
+            pm_tr = base_model_stars[tr_idx].copy()
+            for ci, c in enumerate(node_ccds):
+                sel_c = exp.ccd[tr_idx] == c
+                if not np.any(sel_c):
+                    continue
+                vals_3 = on_ccd_grid(grids[c][which, :3], exp.pos_ccd[tr_idx[sel_c]])
+                if cfg.use_brighter_fatter:
+                    vals_3 = vals_3 + (x_bf_all[tr_idx[sel_c]] - x_eval_grid)[:, None] * bf_slopes_3[None, :]
+                pm_tr[sel_c] += np.tensordot(vals_3, ccd_deriv3_fp[c], axes=(1, 0))
+
+            s_tr_cur = render_lanczos_batch(jnp.asarray(pm_tr), offsets_opt[tr_idx], sampling, n_nat, 3)
+            _, _, dg1_a, dg2_a, dlnT_a = stamp_lie_derivatives(s_tr_cur, offsets_opt[tr_idx])
+            full_basis_tr = jnp.concatenate(
+                [jnp.stack([dg1_a, dg2_a, dlnT_a], axis=1), hi_nat[tr_idx]], axis=1
+            )
+            F_full, h_full, _ = _schur_fisher_and_score_jax(
+                vig_j[tr_idx], msk_j[tr_idx], s_tr_cur, f_hat[tr_idx], var[tr_idx],
+                full_basis_tr, offsets_opt[tr_idx], cfg.marginalize_bg, max(r_ap, 14.0),
+                cfg.marginalize_centroid,
+            )
+            F_aa = F_full[:, :3, :3] + 1e-8 * jnp.eye(3)[None]
+            F_ab = F_full[:, :3, 3:]
+            F_bb = F_full[:, 3:, 3:]
+            X_ab = jnp.linalg.solve(F_aa, F_ab)
+            u_a = jnp.linalg.solve(F_aa, h_full[:, :3, None])[..., 0]
+            F_hi_np = np.asarray(F_bb - jnp.einsum("nki,nkj->nij", F_ab, X_ab))
+            h_hi_np = np.asarray(h_full[:, 3:] - jnp.einsum("nki,nk->ni", F_ab, u_a))
+
+            F_hi_inv, _ = safe_batch_inv(F_hi_np, min_eig=1e-4)
+            c_hi_mle = np.einsum("nij,nj->ni", F_hi_inv, h_hi_np)
+            var_hi_diag = np.diagonal(F_hi_inv, axis1=1, axis2=2) + cfg.higher_floor**2
+            rw_np = np.asarray(rob_w)
+
+            pred_hi_nodes = np.zeros((len(geom_nodes["ccd"]), K_hi), dtype=np.float64)
+            p_hi_init = np.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.01), np.log(30.0), 0.0, 0.0])
+
+            for k in range(K_hi):
+                ck = np.where(np.isfinite(c_hi_mle[:, k]), c_hi_mle[:, k], 0.0)
+                med_k = float(np.median(ck))
+                mad_k = 1.4826 * float(np.median(np.abs(ck - med_k))) + 1e-6
+                in_k = np.isfinite(c_hi_mle[:, k]) & (np.abs(ck - med_k) < 5.0 * mad_k)
+                if not np.any(in_k):
+                    continue
+                wk_in = (rw_np / var_hi_diag[:, k]) * in_k
+                mean_k = float(np.average(ck, weights=np.maximum(wk_in, 1e-12)))
+                ck_cent = ck - mean_k
+                bf_hi_k = 0.0
+                if cfg.use_brighter_fatter:
+                    w_bf_k = np.where(bf_fit_mask & in_k, rw_np / var_hi_diag[:, k], 0.0)
+                    bf_hi_k = _huber_slope(x_bf_all[tr_idx], ck_cent, w_bf_k)
+                    ck_cent = ck_cent - x_bf_all[tr_idx] * bf_hi_k
+
+                noise_k = jnp.asarray(var_hi_diag[:, k] / np.maximum(rw_np * np.where(in_k, 1.0, 0.01), 1e-4))
+                red_chi2_k = float(np.mean((ck_cent[in_k] ** 2) / var_hi_diag[in_k, k]))
+                if red_chi2_k > 1.03:
+                    pk, cn_k, fl_k = _fit_eb_gp_and_noise(
+                        geom_tr, jnp.asarray(ck_cent[:, None]), noise_k,
+                        p_hi_init, init_c_noise=1.0, init_floor=cfg.higher_floor,
+                        kernel="exp", aniso=False, include_poly=False,
+                        fit_signal=True, fit_noise=True, prior_sigma=1.2, maxiter=25,
+                    )
+                    Kk_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(pk), kernel="exp", include_poly=False)
+                    Kk_nodes = gp_covariance(geom_nodes_j, geom_tr, jnp.asarray(pk), kernel="exp", include_poly=False)
+                    Kk_diag = jnp.full((len(geom_nodes["ccd"]),), float(np.exp(2 * pk[0]) + np.exp(2 * pk[3])))
+                    out_k = gp_predict_and_loo(
+                        Kk_tr, Kk_nodes, Kk_diag, jnp.asarray(ck_cent[:, None]), cn_k * noise_k + fl_k**2
+                    )
+                    spatial_k = np.asarray(out_k["pred_mean"][:, 0])
+                else:
+                    spatial_k = np.zeros(len(geom_nodes["ccd"]), dtype=np.float64)
+                pred_hi_nodes[:, k] = mean_k + spatial_k + x_eval_grid * bf_hi_k
+
+            for ci, c in enumerate(node_ccds):
+                sl = slice(ci * n_grid, (ci + 1) * n_grid)
+                grids[c][which, 3:] = pred_hi_nodes[sl].T.reshape(K_hi, sf.GRID_NY, sf.GRID_NX)
+
+    # Package per-CCD CCD-local basis stamps (rotating top-CCD stamps 180 deg back to CCD frame!)
+    out = {}
+    for c in node_ccds:
+        stamps_fp = np.concatenate([ccd_deriv3_fp[c], hi_mod], axis=0) if K_hi > 0 else ccd_deriv3_fp[c]
+        stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
+        out[c] = dict(
+            grid=grids[c],
+            stamps=stamps_loc,
+            meta=meta_by_ccd[c],
+            seconds=round(time.time() - t0, 3),
+        )
+    return out
+
+
+def write_jax_star_field(hdul, entry: dict):
+    """Append JAX pixel-level STAR_FIELD, STAR_FIELD_STAMPS, and metadata to open .psf HDUList."""
+    hdul.append(fits.ImageHDU(entry["grid"].astype(np.float32), name="STAR_FIELD"))
+    hdul.append(fits.ImageHDU(entry["stamps"].astype(np.float32), name="STAR_FIELD_STAMPS"))
+    hdr = hdul[1].header
+    m = entry.get("meta", {})
+    if m:
+        hdr["JPSF_CNG"] = (round(m["c_noise_g"], 4), "JAX pixel PSF EB shape noise scale")
+        hdr["JPSF_FLG"] = (round(m["floor_g"], 6), "JAX pixel PSF EB shape scatter floor")
+        hdr["JPSF_BFT"] = (round(m["bf_t"], 6), "JAX pixel PSF BF d(ln T)/dmag")
+        hdr["JPSF_BG1"] = (round(m["bf_g1"], 6), "JAX pixel PSF BF d(g1)/dmag")
+        hdr["JPSF_SG1"] = (round(m["sig_g1"], 6), "JAX pixel PSF median posterior sigma(g1)")
+        hdr["JPSF_ST"] = (round(m["sig_t"], 6), "JAX pixel PSF median posterior sigma(ln T)")
