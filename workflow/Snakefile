@@ -288,6 +288,16 @@ PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 
+# Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' = disabled).
+PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()
+if PSF_STAR_SPLIT not in ("", "A", "B"):
+    raise WorkflowError(
+        f"Invalid psf_star_split={PSF_STAR_SPLIT!r}; expected '', 'A', or 'B'.")
+PSF_STAR_THRESH = str(config.get("psf_star_thresh") or "")
+PSFEX_REG_STAR_THRESH = str(config.get("psfex_reg_star_thresh") or "")
+PSF_REUSE_PREP = bool(config.get("psf_reuse_prep", False))
+KEEP_TILE_LOCAL = bool(config.get("keep_tile_local", False))
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
 # or `survey` (delivered survey weight/flag images; default for image_sims).
@@ -335,6 +345,12 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_REG_FP_DEGREE",
         "SP_PSFEX_REG_STATIC_TEMPLATE",
         "SP_PSF_RESERVE_REF_N",
+        "SP_STAR_SPLIT_HALF",
+        "SP_PSF_STAR_THRESH",
+        "SP_PSFEX_REG_STAR_THRESH",
+        "SP_EXP_PSF_MODULES",
+        "SP_TILE_VIGNETS_MODULES",
+        "SP_ALLOW_EXISTING_RUN_DIR",
         "SP_GAIA_BINARY_CAT",
         "SP_STAR_SELECTION",
         "SP_STAR_TRAIN_RATIO",
@@ -1306,7 +1322,9 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
                   f"printf '%s\\n' '{exp_name or unit}' > \"{fe}/exp_numbers-000-000.txt\""]
 
     lines += list(pre_run)
-    lines += [f'rm -rf "$SP_RUN/output/{subdir}"', 'cd "$SP_RUN"']
+    if not (PSF_REUSE_PREP and stage == "exp_psf"):
+        lines.append(f'rm -rf "$SP_RUN/output/{subdir}"')
+    lines.append('cd "$SP_RUN"')
     return "\n".join(lines)
 
 

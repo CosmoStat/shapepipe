@@ -145,6 +145,18 @@ def _exp_psf_env():
         env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
     if float(PSF_RESERVE_REF_N) > 0:
         env["SP_PSF_RESERVE_REF_N"] = PSF_RESERVE_REF_N
+    if PSF_STAR_SPLIT:
+        env["SP_STAR_SPLIT_HALF"] = PSF_STAR_SPLIT
+    if PSF_STAR_THRESH:
+        env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
+    if PSFEX_REG_STAR_THRESH:
+        env["SP_PSFEX_REG_STAR_THRESH"] = PSFEX_REG_STAR_THRESH
+    if PSF_REUSE_PREP and PSF_MODEL == "psfex":
+        env["SP_EXP_PSF_MODULES"] = (
+            "setools_runner, star_colour_runner, psfex_runner, "
+            "psfex_reg_runner, psfex_interp_runner"
+        )
+        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None

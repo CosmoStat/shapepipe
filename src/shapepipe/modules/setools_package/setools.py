@@ -23,6 +23,52 @@ from shapepipe.pipeline.str_handler import StrInterpreter
 from shapepipe.utilities.file_system import mkdir
 
 
+def _stratified_half_split(x, y, seed):
+    """Split ``N`` 2D points into two disjoint, spatially-stratified halves.
+
+    Recursively bisects along the wider coordinate span with an even left
+    partition so every leaf has size 2 (plus at most one unpaired point when
+    ``N`` is odd). Each pair is assigned randomly to ``(A, B)`` or ``(B, A)``
+    with a deterministic ``RandomState(seed)``, giving ``|len(A) - len(B)| <= 1``,
+    exact 50/50 marginal symmetry per star, and balanced spatial coverage across
+    every region of the CCD.
+    """
+    n = len(x)
+    if n == 0:
+        empty = np.empty(0, dtype=int)
+        return empty, empty
+    rng = np.random.RandomState(seed)
+    idx_a, idx_b = [], []
+
+    def _split(indices):
+        m = len(indices)
+        if m == 1:
+            if rng.randint(2) == 0:
+                idx_a.append(int(indices[0]))
+            else:
+                idx_b.append(int(indices[0]))
+            return
+        if m == 2:
+            if rng.randint(2) == 0:
+                idx_a.append(int(indices[0]))
+                idx_b.append(int(indices[1]))
+            else:
+                idx_b.append(int(indices[0]))
+                idx_a.append(int(indices[1]))
+            return
+        coords = x[indices] if np.ptp(x[indices]) >= np.ptp(y[indices]) else y[indices]
+        order = np.argsort(coords, kind="mergesort")
+        ordered = indices[order]
+        # Keep the left child even so all leaves have size 2 except at most one
+        # singleton across the entire CCD when N is odd.
+        left_n = 2 if m == 3 else (m // 2) & ~1
+        _split(ordered[:left_n])
+        _split(ordered[left_n:])
+
+    _split(np.arange(n, dtype=int))
+    return np.sort(np.asarray(idx_a, dtype=int)), np.sort(np.asarray(idx_b, dtype=int))
+
+
 class SETools(object):
     """The SETools Class.
 
@@ -670,9 +716,24 @@ class SETools(object):
             seed = int(
                 re.sub(r"\D", "", self._file_number_string) or 0
             ) % (2 ** 32)
-            perm = np.random.RandomState(seed).permutation(cat_size)
-            mask_ratio = perm[:n_keep]
-            mask_left = np.sort(perm[n_keep:])
+            split_half = os.environ.get("SP_STAR_SPLIT_HALF", "").strip().upper()
+            if split_half:
+                if split_half not in ("A", "B"):
+                    raise ValueError(
+                        f"Unsupported SP_STAR_SPLIT_HALF={split_half!r}; "
+                        "expected 'A' or 'B'"
+                    )
+                x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
+                y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)
+                idx_a, idx_b = _stratified_half_split(x_sel, y_sel, seed)
+                if split_half == "A":
+                    mask_left, mask_ratio = idx_a, idx_b
+                else:
+                    mask_left, mask_ratio = idx_b, idx_a
+            else:
+                perm = np.random.RandomState(seed).permutation(cat_size)
+                mask_ratio = perm[:n_keep]
+                mask_left = np.sort(perm[n_keep:])
             self.rand_split[key]["mask"] = mask
             self.rand_split[key][f"ratio_{int(ratio * 100)}"] = mask_ratio
             self.rand_split[key][f"ratio_{100 - int(ratio * 100)}"] = mask_left

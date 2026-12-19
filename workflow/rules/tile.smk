@@ -440,6 +440,11 @@ def _tile_vignets_env():
         env["SP_STAMP_PHASE"] = "False"
     if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
+    if PSF_STAR_THRESH:
+        env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
+    if PSF_REUSE_PREP:
+        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
+        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     return env or None
@@ -469,8 +474,12 @@ rule tile_vignets:
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
             env=_tile_vignets_env(),
-            pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
-                     TILE_NGMIX_RANGES]),
+            pre_run=[
+                tile_local(wc.tile),
+                (f'rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi/{PSF_MODEL}_interp_runner"\n'
+                 if PSF_REUSE_PREP else TILE_VIGNET_FRESH),
+                TILE_NGMIX_RANGES,
+            ]),
         script_hash = SCRIPT_HASH,
         # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
         # it carries the splitter's fingerprint too. Same hash, same constant —
@@ -783,7 +792,7 @@ rule tile_make_cat:
         pre = lambda wc: unit_pre("tile_make_cat", wc.tile,
                                   env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
                                   pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
-                                           TILE_CLEAN]),
+                                           *([] if KEEP_TILE_LOCAL else [TILE_CLEAN])]),
         script_hash = SCRIPT_HASH
     threads: 8
     resources:

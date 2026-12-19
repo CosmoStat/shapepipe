@@ -99,8 +99,9 @@ NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "FPEB_NL", "FPEB_NQ", "FPEB_W1", "FPEB_W2", "FPEB_NCC",
-                   "REG_MODE", "REG_LAM", "REG_FP", "RSV_N", "RSV_DG",
-                   "RSV_DT", "RSV_OK")
+                   "REG_MODE", "REG_LAM", "REG_FP", "PSFREG_P",
+                   "PSFSPLIT", "SFTRNONY",
+                   "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
 # Left out of work_keep.tar: rebuilt by every job, or read by nothing from
@@ -190,14 +191,19 @@ def psf_headers(products):
     return dict(sorted(meta.items()))
 
 
-def psf_gate(headers, tile_ini):
+def psf_gate(headers, tile_ini, star_thresh=None):
     """The CCDs psfex_interp's multi-epoch gate declines, and its thresholds.
 
     A CCD is declined for too few accepted stars, a high chi2, or a failed
     reserve-star verdict (get_psf with reserve_verdict=True).
     """
     ini = tile_ini.read_text()
-    star = float(re.search(r"^STAR_THRESH\s*=\s*(\S+)", ini, re.M).group(1))
+    if star_thresh is not None and str(star_thresh).strip():
+        star = float(star_thresh)
+    else:
+        raw_star = re.search(r"^STAR_THRESH\s*=\s*(\S+)", ini, re.M).group(1)
+        m_def = re.match(r"^\$\{[^:}]+:-([^}]+)\}$", raw_star)
+        star = float(m_def.group(1) if m_def else raw_star)
     chi2 = float(re.search(r"^CHI2_THRESH\s*=\s*(\S+)", ini, re.M).group(1))
 
     def verdict(h):
@@ -232,7 +238,7 @@ def drop_keep(dest):
     keep.unlink(missing_ok=True)
 
 
-def publish(local, dest, status):
+def publish(local, dest, status, star_thresh=None):
     """Copy the compact products to dest, then STATUS, COMPLETE, the manifest."""
     products = local / "products"
     if products.is_dir():
@@ -244,7 +250,7 @@ def publish(local, dest, status):
             (dest / "psf_headers.json").write_text(json.dumps(headers, indent=1) + "\n")
             ini = REPO / "workflow" / "config" / "cfis" / "config_tile_PiViVi_psfex.ini"
             (dest / "psf_gate.json").write_text(
-                json.dumps(psf_gate(headers, ini), indent=1) + "\n")
+                json.dumps(psf_gate(headers, ini, star_thresh=star_thresh), indent=1) + "\n")
     (dest / "logs").mkdir(parents=True, exist_ok=True)
     if (local / "sp.log").exists():
         shutil.copy2(local / "sp.log", dest / "logs" / "sp.log")
@@ -261,6 +267,98 @@ def publish(local, dest, status):
     if complete:
         shutil.copy2(dest / "STATUS.json", dest / "COMPLETE.json")
     return complete
+
+
+def _reset_local_for_psf_pass(local):
+    """Clear only PSF, galaxy-PSF interp, ngmix and merge outputs inside ``local``.
+
+    Preserves the unpacked container image, split/weightmask exposures,
+    exposure SExtractor + mask_query outputs, tile detection/headers/forest,
+    galaxy vignette stores (``vignetmaker_runner``), and Numba JIT cache so a
+    subsequent star-split pass runs only PSF fitting + galaxy PSF interpolation
+    + ngmix/make_cat on the exact same galaxy stamps.
+    """
+    for exp_dir in (local / "work" / "exp").glob("*/*"):
+        for rel in ("manifests/exp_psf.json", "logs/exp_psf.json",
+                    "exp_psf.benchmark.tsv"):
+            (exp_dir / rel).unlink(missing_ok=True)
+        sx_psf = exp_dir / "output" / "run_sp_exp_SxSePsf"
+        for sub in ("setools_runner", "star_colour_runner", "psfex_runner",
+                    "psfex_reg_runner", "psfex_interp_runner", "logs", "tmp"):
+            shutil.rmtree(sx_psf / sub, ignore_errors=True)
+    for pexp in (local / "products" / "exp").glob("*/*"):
+        for sub in ("psf", "maps"):
+            shutil.rmtree(pexp / sub, ignore_errors=True)
+        for rel in ("manifests/exp_persist.json", "manifests/exp_maps.json"):
+            (pexp / rel).unlink(missing_ok=True)
+    for tdir in (local / "work" / "tiles").glob("*/*"):
+        for folder in ("manifests", "logs"):
+            d = tdir / folder
+            if d.is_dir():
+                for pat in ("tile_vignets.json", "tile_ngmix_*.json",
+                            "tile_ngmix_*.benchmark.tsv",
+                            "tile_merge_cats.json", "tile_make_cat.json"):
+                    for p in d.glob(pat):
+                        p.unlink(missing_ok=True)
+        out = tdir / "output"
+        if out.is_dir():
+            for pat in ("run_sp_tile_ngmix_*", "run_sp_tile_merge_sep_cats*",
+                        "run_sp_tile_Mc*"):
+                for p in out.glob(pat):
+                    shutil.rmtree(p, ignore_errors=True)
+        mods = tdir / "logs" / "modules"
+        if mods.is_dir():
+            for pat in ("run_sp_tile_PiViVi", "run_sp_tile_ngmix_*"):
+                for p in mods.glob(pat):
+                    shutil.rmtree(p, ignore_errors=True)
+    for store in (local / "tile-store").glob("sp-*-*"):
+        pv = store / "output" / "run_sp_tile_PiViVi"
+        for sub in ("psfex_interp_runner", "logs", "tmp"):
+            shutil.rmtree(pv / sub, ignore_errors=True)
+        (store / "ngmix_ranges.json").unlink(missing_ok=True)
+        os.utime(store)
+    products = local / "products"
+    for sub in ("tiles", "single_epoch"):
+        shutil.rmtree(products / sub, ignore_errors=True)
+    for pat in ("full_starcat_*.hdf5", "final_cat_*.hdf5",
+                "npoint_*.hsp", "ntaken_*.hsp", "nexp_*.hsp", "nflagged_*.hsp"):
+        for p in products.glob(pat):
+            p.unlink(missing_ok=True)
+    (products / "index" / "run_report.json").unlink(missing_ok=True)
+    shutil.rmtree(local / "state", ignore_errors=True)
+    (local / "state").mkdir(parents=True, exist_ok=True)
+
+
+def _run_snakemake_pass(local, env, cmd, status):
+    """Run one Snakemake invocation inside ``local`` with signal forwarding."""
+    start = time.time()
+    with open(local / "sp.log", "w") as log:
+        proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT,
+                                start_new_session=True)
+
+    def stop(signum, _frame):
+        print(f"sp: caught signal {signum}; stopping the campaign and publishing "
+              "what exists", flush=True)
+        status["partial"] = True
+        os.killpg(proc.pid, signal.SIGTERM)
+
+    signal.signal(signal.SIGTERM, stop)
+    signal.signal(signal.SIGINT, stop)
+    stopped_at = None
+    while (rc := proc.poll()) is None:
+        if status["partial"]:
+            stopped_at = stopped_at or time.time()
+            if time.time() - stopped_at > 60:
+                os.killpg(proc.pid, signal.SIGKILL)
+        time.sleep(2)
+    if status["partial"]:
+        rc = 143
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    snapshot = local / "state" / "code" / "snapshot.json"
+    code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
+    status.update(exit_code=rc, seconds=round(time.time() - start),
+                  head=code.get("head"), dirty=code.get("dirty"))
+    return rc
 
 
 def main():
@@ -348,6 +446,74 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
 
+    passes = raw.pop("star_split_passes", None)
+    if passes:
+        servers = []
+        if (cfg.get("ngmix_backend") == "jax" and split != "prep"
+                and not os.environ.get("SP_NGMIX_SERVER") and gpu_servers.gpus()):
+            servers, socks = gpu_servers.start(cfg, dest / "logs")
+            env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
+        timings = {}
+        overall_rc = 0
+        for idx, spec in enumerate(passes):
+            pname = spec["name"]
+            pdest = dest / pname
+            for name in PUBLISHED:
+                p = pdest / name
+                shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
+            pdest.mkdir(parents=True, exist_ok=True)
+            if idx > 0:
+                _reset_local_for_psf_pass(local)
+            pass_raw = dict(raw)
+            pass_raw["clean"] = False
+            pass_raw["clean_tiles"] = False
+            pass_raw["keep_tile_local"] = idx < len(passes) - 1
+            pass_raw["psf_reuse_prep"] = idx > 0
+            for k in ("psf_star_split", "psf_star_thresh", "psfex_reg_star_thresh"):
+                if k in spec:
+                    pass_raw[k] = spec[k]
+                else:
+                    pass_raw.pop(k, None)
+            (local / "run.yaml").write_text(yaml.safe_dump(pass_raw, sort_keys=False))
+            pstatus = {
+                "run": cfg["run"], "pass": pname, "split": split or None,
+                "psf_star_split": pass_raw.get("psf_star_split", ""),
+                "psf_reuse_prep": pass_raw["psf_reuse_prep"],
+                "exit_code": None, "partial": False,
+                "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
+                "node": socket.gethostname().split(".")[0],
+                "job": os.environ["SLURM_JOB_ID"], "machine": machine,
+                "image": image, "image_revision": container.image_revision(image),
+                "ngmix_backend": cfg.get("ngmix_backend") or "stock",
+            }
+            cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
+                   "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
+                   "--resources", f"mem_mb={mem_mb}", *PACKING,
+                   f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(cfg.get('ngmix_backend'), 14000)}*attempt",
+                   *extra]
+            print(f"sp: pass {pname} ({idx + 1}/{len(passes)}, reuse_prep={pass_raw['psf_reuse_prep']}) "
+                  f"in allocation {pstatus['job']} on {pstatus['node']}: {cores} cores, "
+                  f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
+            rc = _run_snakemake_pass(local, env, cmd, pstatus)
+            complete = publish(local, pdest, pstatus,
+                               star_thresh=pass_raw.get("psf_star_thresh"))
+            timings[pname] = {
+                "seconds": pstatus["seconds"], "exit_code": rc,
+                "complete": complete, "n_final_tiles": pstatus["n_final_tiles"],
+                "psf_reuse_prep": pass_raw["psf_reuse_prep"],
+                "ngmix_backend": pstatus["ngmix_backend"],
+            }
+            print(f"sp: pass {pname} exit {rc} in {pstatus['seconds']} s; "
+                  f"{pstatus['n_final_tiles']}/{len(tiles)} final catalogues; "
+                  f"{'complete' if complete else 'incomplete'} -> {pdest}", flush=True)
+            if rc != 0 or not complete:
+                overall_rc = rc or 1
+                break
+        gpu_servers.stop(servers)
+        (dest / "PASS_TIMINGS.json").write_text(json.dumps(timings, indent=1) + "\n")
+        shutil.rmtree(local, ignore_errors=True)
+        sys.exit(overall_rc)
+
     if split == "prep":
         extra = ["--omit-from", "tile_ngmix", *extra]
     servers = []
@@ -368,38 +534,9 @@ def main():
            *extra]
     print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
-    start = time.time()
-    with open(local / "sp.log", "w") as log:
-        proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT,
-                                start_new_session=True)
-
-    def stop(signum, _frame):
-        print(f"sp: caught signal {signum}; stopping the campaign and publishing "
-              "what exists", flush=True)
-        status["partial"] = True
-        os.killpg(proc.pid, signal.SIGTERM)
-
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGINT, stop)
-    # Slurm's TERM comes minutes before the KILL: give Snakemake one of them
-    # to stop its jobs, and keep the rest for publishing.
-    stopped_at = None
-    while (rc := proc.poll()) is None:
-        if status["partial"]:
-            stopped_at = stopped_at or time.time()
-            if time.time() - stopped_at > 60:
-                os.killpg(proc.pid, signal.SIGKILL)
-        time.sleep(2)
-    if status["partial"]:
-        rc = 143
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    rc = _run_snakemake_pass(local, env, cmd, status)
     gpu_servers.stop(servers)
-
-    snapshot = local / "state" / "code" / "snapshot.json"
-    code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
-    status.update(exit_code=rc, seconds=round(time.time() - start),
-                  head=code.get("head"), dirty=code.get("dirty"))
-    complete = publish(local, dest, status)
+    complete = publish(local, dest, status, star_thresh=cfg.get("psf_star_thresh"))
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
             else dest / "work_keep.tar"

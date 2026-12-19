@@ -430,6 +430,7 @@ def regularize_exposure_psfs(
     chi2_thresh=10.0,
     output_summary_path=None,
     star_paths=None,
+    star_split_half="",
 ):
     """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
 
@@ -580,7 +581,8 @@ def regularize_exposure_psfs(
                     "reserve": reserve[c],
                 }
                 for c, v in loaded.items()
-            }
+            },
+            train_only=bool(star_split_half),
         )
     elif prior_mode in ("jax_pixel", "jax_pixel_full"):
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
@@ -638,6 +640,15 @@ def regularize_exposure_psfs(
             hdr["PSFREG_1"] = (float(lambda_lin), "Gram-Ridge linear penalty")
             hdr["PSFREG_P"] = (prior_mode, "PSFEx regularization prior mode")
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
+            if star_split_half:
+                hdr["PSFSPLIT"] = (
+                    star_split_half,
+                    "Disjoint 50/50 star-split half (A or B)",
+                )
+                hdr["SFTRNONY"] = (
+                    True,
+                    "STAR_FIELD trained on training half only",
+                )
             if ccd in star_grids:
                 star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
             elif ccd in jax_entries:

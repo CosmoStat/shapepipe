@@ -189,7 +189,7 @@ def read_stars(path):
     return pos, sextractor_vignet_offsets(pos, bary), snr, np.where(masks, 0, vignets), masks
 
 
-def star_fields(ccds):
+def star_fields(ccds, train_only=False):
     """Correction grids of every CCD of an exposure.
 
     Parameters
@@ -199,6 +199,10 @@ def star_fields(ccds):
         ``sampling``, the model's pixel; ``train`` and ``reserve``, the paths of
         its star catalogues; ``accepted``, the positions of the training stars
         PSFEx kept.
+    train_only : bool, optional
+        If ``True``, read only ``train`` stars (never ``reserve``) and store the
+        training-only field in both slots of ``STAR_FIELD``. Guarantees strict
+        zero star overlap between disjoint star-split halves.
 
     Returns
     -------
@@ -224,7 +228,8 @@ def star_fields(ccds):
         if shapes is None:
             continue
         model[k], nodes[k] = shapes, points(k, u, v)
-        for is_reserve, path in ((False, c["train"]), (True, c["reserve"])):
+        sources = ((False, c["train"]),) if train_only else ((False, c["train"]), (True, c["reserve"]))
+        for is_reserve, path in sources:
             pos, offsets, snr, vignets, masks = read_stars(path)
             if not len(pos):
                 continue
@@ -248,12 +253,30 @@ def star_fields(ccds):
                 (geometry, value[keep], snr[keep], np.full(n, is_reserve), residual[keep, 2])
             )
 
+    if not stars:
+        return {}
     geometry = {q: np.concatenate([s[0][q] for s in stars]) for q in stars[0][0]}
     value, snr, is_reserve, size_residual = (
         np.concatenate([s[i] for s in stars]) for i in (1, 2, 3, 4)
     )
     weight = 1 / star_variance(snr, SCALES["size"])
     grids = {k: np.empty((2, 3, GRID_NY, GRID_NX)) for k in nodes}
+    if train_only:
+        use = np.ones(len(snr), dtype=bool)
+        mean_size = np.average(size_residual[use], weights=weight[use])
+        for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
+            fields = interpolate(
+                {q: g[use] for q, g in geometry.items()},
+                value[use, columns] - (mean_size if columns.start == 2 else 0),
+                snr[use],
+                nodes.values(),
+                scales,
+            )
+            for k, field in zip(nodes, fields):
+                delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
+                grids[k][0, columns] = delta
+                grids[k][1, columns] = delta
+        return grids
     for which, use in enumerate((np.ones(len(snr), dtype=bool), ~is_reserve)):
         mean_size = np.average(size_residual[use], weights=weight[use])
         for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
