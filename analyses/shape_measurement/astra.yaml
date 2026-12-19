@@ -20,6 +20,7 @@ outputs:
     - fit_priors
     - metacal_scheme
     - metacal_engine
+    - lm_max_iterations
     - centroid_source
     - epoch_flux_rescaling
     - psf_epoch_averaging
@@ -193,6 +194,45 @@ decisions:
           response scatter on real tiles drops from 0.74 to 0.42, so it and numba need their own
           image-sim shear calibration, apart from stock's. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
           (16-84%), stock's own LM-tolerance noise.
+      auto_jax_numba:
+        label: Allocation-aware JAX GPU / Numba CPU parity engine (ngmix_backend = auto)
+        description: >-
+          Selects batched JAX on GPU allocations and Numba on CPU allocations (#1057).
+          Verified equivalent across 1.45M production objects on fp-p124 shard_002 (median
+          relative difference ~5e-15, 99th pct ~1e-12; only 2 objects inside release cuts
+          differ by >1e-8; mean g1 difference 3e-8, mean R11 difference 3e-7), so GPU and CPU
+          shards share one catalogue and one image-sim shear calibration in v2.1.0-rc.2 and
+          stack-5.
+  lm_max_iterations:
+    label: Levenberg-Marquardt iteration cap and non-convergence handling (niter < 100)
+    rationale: >-
+      Both fast engines (jax_backend and numba_metacal) run Levenberg-Marquardt fits to
+      tight tolerance (ftol = xtol = 1e-9, accept_tol = 1e-5) with an explicit iteration
+      cap max_iter = 100 (batches.LM_PARS). An audit of 12 real tiles (103,829 selected
+      galaxies, unions/v2-1-0-run/residual-bmode-forensics) proved that uncapping max_iter
+      stalls GPU warps by 2-3x (uncapped cap-hitters have median niter = 123, 90th pct 192,
+      99th pct 307) without curing their intrinsic -3.3 sigma negative PSF leakage
+      (alpha_g = -2.12 +/- 0.63), because cap-hitters are intrinsically faint (median S/N =
+      12.0 vs 19.3), compact (size ratio 0.79 vs 1.12), and highly elliptical (|g| = 0.467
+      vs 0.259). Keeping max_iter = 100 and flagging/removing objects with niter >= 100 on
+      any of the 5 metacal images costs zero extra compute, drops only 0.81% of objects
+      (<0.1% of effective inverse-variance weight n_eff), and cleanly excises a -3.3 sigma
+      alpha = -5.6 / negative-R population. Values: LM_PARS[max_iter] = 100;
+      LM_PARS[ftol] = 1e-9; LM_PARS[xtol] = 1e-9; LM_PARS[accept_tol] = 1e-5.
+    options:
+      cap_100:
+        label: max_iter = 100, accept last step within accept_tol = 1e-5 (v2.1.0-rc.2)
+      cap_100_veto_downstream:
+        label: max_iter = 100 with niter < 100 quality cut on all 5 metacal branches (stack-5)
+        description: >-
+          Retains max_iter = 100 in ngmix_jax/numba for GPU warp efficiency while vetoing
+          niter >= 100 on any of the 5 metacal branches (0.81% of objects, <0.1% of n_eff)
+          to remove the -3.3 sigma negative-leakage / negative-R tail.
+      uncapped_500:
+        label: Raise max_iter to 500
+        excluded: >-
+          Stalls GPU warps 2-3x without curing the intrinsic -3.3 sigma negative PSF leakage
+          of faint, compact, high-ellipticity cap-hitters.
   centroid_source:
     label: Jacobian origin at the coadd centroid
     rationale: >-
@@ -528,9 +568,9 @@ decisions:
         label: Reject raw defect overlap with the own ISO footprint
       fixed_radii:
         label: Fixed radii, 13 px for noise-filled and 7 px for interpolated defects (run 1)
-        excluded: >-
-          Loses 2.2% of eligible epochs on 188.307 against 1.3% for D0 at comparable
-          catalogue-level bias (|m| ~ 2e-5 vs 1e-5).
+        description: >-
+          Run 1 setting; loses 2.2% of eligible epochs on 188.307 against 1.3% for D0 at
+          comparable catalogue-level bias (|m| ~ 2e-5 vs 1e-5).
       dilated_2px:
         label: Footprint dilated by 2 px (not implemented)
         description: >-
