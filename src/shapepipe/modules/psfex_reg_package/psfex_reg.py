@@ -418,6 +418,18 @@ def _load_stars_from_psfex_cat(cat_path, ccd):
         return psi, np.asarray(data["SNR_PSF"], dtype=np.float64), vc[:, :2]
 
 
+def _normalize_star_split_half(star_split_half):
+    """Normalize star_split_half to '', 'A', or 'B' ('full' maps to '')."""
+    val = str(star_split_half or "").strip().upper()
+    if val in ("", "FULL"):
+        return ""
+    if val in ("A", "B"):
+        return val
+    raise ValueError(
+        f"Unsupported star_split_half={star_split_half!r}; expected '', 'full', 'A', or 'B'"
+    )
+
+
 def regularize_exposure_psfs(
     psf_paths,
     cat_paths,
@@ -440,6 +452,7 @@ def regularize_exposure_psfs(
     training and reserve star catalogues, is needed by ``joint_stars`` only.
     """
     t0 = time.time()
+    star_split_half = _normalize_star_split_half(star_split_half)
     joint = prior_mode in ("joint", "joint_stars", "jax_pixel", "jax_pixel_full")
     if not joint and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
@@ -590,6 +603,7 @@ def regularize_exposure_psfs(
         train, reserve = (
             {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
         )
+        train_only = bool(star_split_half)
         jax_entries = jax_pipe.jax_pixel_star_fields(
             {
                 c: {
@@ -597,13 +611,15 @@ def regularize_exposure_psfs(
                     "sampling": v["sampling"],
                     "accepted": v["accepted"],
                     "train": train[c],
-                    "reserve": reserve[c],
+                    "reserve": None if train_only else reserve[c],
                 }
                 for c, v in loaded.items()
-                if c in train and c in reserve
+                if c in train and (train_only or c in reserve)
             },
             full_modes=(prior_mode == "jax_pixel_full"),
             external_pca_npz=static_template_path or "",
+            train_only=train_only,
+            star_split_half=star_split_half,
         )
 
     q_ratios = []
@@ -661,6 +677,7 @@ def regularize_exposure_psfs(
         "lambda_quad": -1.0 if math.isinf(lambda_quad) else float(lambda_quad),
         "lambda_lin": float(lambda_lin),
         "prior_mode": prior_mode,
+        "star_split_half": star_split_half or "full",
         "fp_degree": int(fp_degree),
         "n_regularized": len(loaded),
         "n_skipped": len(skipped),

@@ -110,6 +110,31 @@ def test_setools_rand_split_ab_complementary(tmp_path, monkeypatch):
     assert len(res_full["ratio_10"]) == int(np.ceil(n * 0.10))
     assert len(res_full["ratio_90"]) == n - len(res_full["ratio_10"])
 
+    # Explicit 'full' matches unset mode identically
+    res_full_explicit = run_half("full")
+    np.testing.assert_array_equal(res_full["ratio_90"], res_full_explicit["ratio_90"])
+    np.testing.assert_array_equal(res_full["ratio_10"], res_full_explicit["ratio_10"])
+
+
+def test_normalize_star_split_half_and_allocation_headers():
+    import sys
+
+    assert reg._normalize_star_split_half("") == ""
+    assert reg._normalize_star_split_half("full") == ""
+    assert reg._normalize_star_split_half("FULL") == ""
+    assert reg._normalize_star_split_half("a") == "A"
+    assert reg._normalize_star_split_half(" B ") == "B"
+    with pytest.raises(ValueError, match="Unsupported star_split_half"):
+        reg._normalize_star_split_half("C")
+
+    wf_scripts = str(Path(__file__).resolve().parents[2] / "workflow" / "scripts")
+    if wf_scripts not in sys.path:
+        sys.path.insert(0, wf_scripts)
+    import allocation
+
+    for key in ("PSFSPLIT", "SFTRNONY", "JPSF_CNG", "JPSF_SG1", "JPSF_ST"):
+        assert key in allocation.PSF_HEADER_KEYS
+
 
 def test_star_field_train_only_never_reads_reserve():
     """With train_only=True, reserve path is never read and slots 0 and 1 match."""

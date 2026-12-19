@@ -621,8 +621,15 @@ def fit_rung1_exposure(
     exp: ExposureData,
     cfg: Rung1Config,
     precomp: Optional[dict] = None,
+    train_subset: Optional[np.ndarray] = None,
 ) -> dict:
-    """Fit Rung 1 Fisher-optimal pixel-level PSF model on training stars of one exposure."""
+    """Fit Rung 1 Fisher-optimal pixel-level PSF model on training stars of one exposure.
+
+    If ``train_subset`` (boolean mask of length ``exp.n_stars``) is provided,
+    training is restricted to ``train_subset`` (e.g. a disjoint star-split half
+    A or B) while still predicting at all stars and returning posterior
+    covariances at ``exp.reserve``.
+    """
     t0 = time.time()
     if precomp is None:
         precomp = render_base_and_rc2_stamps(exp, held_out=True)
@@ -635,6 +642,8 @@ def fit_rung1_exposure(
     n_mod = base_model.shape[-1]
 
     tr_mask = (~exp.reserve) & exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
+    if train_subset is not None:
+        tr_mask = tr_mask & np.asarray(train_subset, dtype=bool)
     te_idx = np.flatnonzero(exp.reserve)
 
     # Seeing-adaptive aperture radius (if configured) from exposure-mean PSF sigma

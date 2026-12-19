@@ -26,7 +26,10 @@ import time
 from typing import Dict, Optional
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-if not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"):
+if (
+    os.environ.get("SP_NGMIX_SERVER")
+    or (not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"))
+):
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
     os.environ.setdefault(
         "XLA_FLAGS",
@@ -102,8 +105,13 @@ def _read_star_fits_fast(path: str):
     )
 
 
-def _build_exposure_from_ccds(ccds: Dict[int, dict]) -> ExposureData:
-    """Assemble sky-aligned ExposureData from psfex_reg's per-CCD dict."""
+def _build_exposure_from_ccds(ccds: Dict[int, dict], train_only: bool = False) -> ExposureData:
+    """Assemble sky-aligned ExposureData from psfex_reg's per-CCD dict.
+
+    When ``train_only=True``, the reserve star catalogue is never opened or
+    read, guaranteeing strict zero star overlap between disjoint star-split
+    halves ``A`` and ``B``.
+    """
     ccd_info = {}
     rows = []
     for c in sorted(ccds):
@@ -116,7 +124,15 @@ def _build_exposure_from_ccds(ccds: Dict[int, dict]) -> ExposureData:
             sampling=float(item["sampling"]),
         )
         tr = _read_star_fits_fast(item["train"])
-        te = _read_star_fits_fast(item["reserve"]) if item.get("reserve") and os.path.exists(item["reserve"]) else None
+        te = (
+            None
+            if train_only
+            else (
+                _read_star_fits_fast(item["reserve"])
+                if item.get("reserve") and os.path.exists(item["reserve"])
+                else None
+            )
+        )
         if tr is None:
             continue
         tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
@@ -204,16 +220,34 @@ def jax_pixel_star_fields(
     cfg: Optional[Rung1Config] = None,
     full_modes: bool = False,
     external_pca_npz: str = "",
+    train_only: bool = False,
+    star_split_half: str = "",
 ) -> Dict[int, dict]:
     """Fit the JAX pixel-level Fisher PSF field across an exposure and return
     per-CCD ``STAR_FIELD`` grids ``(2, M, GRID_NY, GRID_NX)`` and CCD-local
     basis stamps ``(M, n_mod, n_mod)`` ready to write into ``.psf`` files.
+
+    When ``train_only=True`` or ``star_split_half`` is ``"A"``/``"B"``, only
+    each CCD's ``train`` catalogue is ever read (never ``reserve``), one GP
+    solve is performed on that half alone, and both slots of ``STAR_FIELD``
+    come from that solve: slot 0 evaluates brighter-fatter at faint galaxy
+    magnitude (``mag = 23``) for ``tile_vignets`` / ``ngmix``, and slot 1 at
+    median star magnitude (``mag = 20``) for opposite-half validation.
     """
     t0 = time.time()
+    norm_half = str(star_split_half or "").strip().upper()
+    if norm_half in ("", "FULL"):
+        norm_half = ""
+    elif norm_half not in ("A", "B"):
+        raise ValueError(
+            f"Unsupported star_split_half={star_split_half!r}; expected '', 'full', 'A', or 'B'"
+        )
+    effective_train_only = bool(train_only or norm_half)
+
     if cfg is None:
         cfg = default_pipeline_config(full_modes=full_modes, external_pca_npz=external_pca_npz)
 
-    exp = _build_exposure_from_ccds(ccds)
+    exp = _build_exposure_from_ccds(ccds, train_only=effective_train_only)
     valid_ccds = sorted(exp.ccd_info.keys())
     if not valid_ccds:
         return {}
@@ -411,8 +445,15 @@ def jax_pixel_star_fields(
         jnp.asarray(_diag_k(geom_nodes, p_size)),
     ], axis=0)
 
-    # Run GP solve for which=0 (all stars -> galaxies) and which=1 (train only -> reserve validation)
-    for which, use_mask in enumerate((good_star, good_star & (~exp.reserve))):
+    # Run GP solve: in train_only (star-split A/B) mode, one solve on the training
+    # half populates both slot 0 (faint galaxy BF) and slot 1 (median-star validation);
+    # in full mode, slot 0 uses all stars and slot 1 holds out reserve stars.
+    passes = (
+        [(0, good_star)]
+        if effective_train_only
+        else [(0, good_star), (1, good_star & (~exp.reserve))]
+    )
+    for which, use_mask in passes:
         tr_idx = np.flatnonzero(use_mask)
         if len(tr_idx) < 20:
             continue
@@ -476,12 +517,15 @@ def jax_pixel_star_fields(
         pred_nodes_3 = np.asarray(gp3["pred_mean"])
         pred_cov_nodes = np.asarray(gp3["pred_cov"]) if which == 0 else None
 
-        # Evaluate BF at faint galaxy magnitude for which=0, median star magnitude (0) for which=1
+        # Evaluate BF at faint galaxy magnitude for slot 0, median star magnitude (0) for slot 1
         x_eval_grid = x_bf_faint if (which == 0 and cfg.use_brighter_fatter) else 0.0
         for ci, c in enumerate(node_ccds):
             sl = slice(ci * n_grid, (ci + 1) * n_grid)
-            delta_c = pred_nodes_3[sl] - node_base_theta[c] + x_eval_grid * bf_slopes_3[None, :]
+            base_delta = pred_nodes_3[sl] - node_base_theta[c]
+            delta_c = base_delta + x_eval_grid * bf_slopes_3[None, :]
             grids[c][which, :3] = delta_c.T.reshape(3, sf.GRID_NY, sf.GRID_NX)
+            if effective_train_only:
+                grids[c][1, :3] = base_delta.T.reshape(3, sf.GRID_NY, sf.GRID_NX)
             if which == 0 and pred_cov_nodes is not None:
                 sig_c = np.sqrt(np.maximum(np.diagonal(pred_cov_nodes[sl], axis1=1, axis2=2), 0.0))
                 meta_by_ccd[c] = dict(
@@ -532,6 +576,7 @@ def jax_pixel_star_fields(
             rw_np = np.asarray(rob_w)
 
             pred_hi_nodes = np.zeros((len(geom_nodes["ccd"]), K_hi), dtype=np.float64)
+            pred_hi_nodes_star = np.zeros((len(geom_nodes["ccd"]), K_hi), dtype=np.float64)
             p_hi_init = np.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.01), np.log(30.0), 0.0, 0.0])
 
             for k in range(K_hi):
@@ -568,11 +613,14 @@ def jax_pixel_star_fields(
                     spatial_k = np.asarray(out_k["pred_mean"][:, 0])
                 else:
                     spatial_k = np.zeros(len(geom_nodes["ccd"]), dtype=np.float64)
+                pred_hi_nodes_star[:, k] = mean_k + spatial_k
                 pred_hi_nodes[:, k] = mean_k + spatial_k + x_eval_grid * bf_hi_k
 
             for ci, c in enumerate(node_ccds):
                 sl = slice(ci * n_grid, (ci + 1) * n_grid)
                 grids[c][which, 3:] = pred_hi_nodes[sl].T.reshape(K_hi, sf.GRID_NY, sf.GRID_NX)
+                if effective_train_only:
+                    grids[c][1, 3:] = pred_hi_nodes_star[sl].T.reshape(K_hi, sf.GRID_NY, sf.GRID_NX)
 
     # Package per-CCD CCD-local basis stamps (rotating top-CCD stamps 180 deg back to CCD frame!)
     out = {}

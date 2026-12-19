@@ -383,3 +383,200 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
                 # Spin-2 (g1, g2) is invariant under 180° CCD rotation!
                 assert abs(m.observed_shape.g1 - g1_true) < 4e-3, f"mode={mode} ccd={ccd} g1={m.observed_shape.g1}"
                 assert abs(m.observed_shape.g2 - g2_true) < 4e-3, f"mode={mode} ccd={ccd} g2={m.observed_shape.g2}"
+
+
+def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
+    """Verify star_split_half ('A', 'B', 'full') across jax_pixel and jax_pixel_full:
+    - In 'A'/'B' modes, reserve star catalogues are NEVER opened or read.
+    - Half A and half B produce unbiased, distinct fits from disjoint star sets.
+    - For jax_pixel, slot 0 == slot 1 in star-split mode; for jax_pixel_full,
+      slot 0 carries faint-galaxy BF extrapolation while slot 1 stays at star mag=20.
+    - Headers carry PSFSPLIT, SFTRNONY, PSFREG_P, JPSF_CNG, JPSF_SG1, JPSF_ST.
+    """
+    from unittest import mock
+    import galsim
+    from astropy.io import fits
+    from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+    from shapepipe.modules.psfex_interp_package.psfex_interp import (
+        native_psf_stamps,
+        star_field_stamps,
+    )
+    from shapepipe.modules.psfex_reg_package import psfex_reg as R
+    from shapepipe.modules.setools_package.setools import _stratified_half_split
+
+    rng = np.random.default_rng(777)
+    n_mod, n_nat, samp = 73, 51, 0.7
+    base_mod = _make_moffat(n_mod, fwhm=4.0 / samp, beta=3.0, g1=0.0, g2=0.0)
+    base_mod /= float(
+        np.sum(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3))
+    )
+    g1_true, g2_true, dlnT_true = -0.022, 0.018, 0.04
+    true_mod_fp = _make_moffat(
+        n_mod, fwhm=(4.0 * np.exp(0.5 * dlnT_true)) / samp, beta=3.0, g1=g1_true, g2=g2_true
+    )
+    true_mod_fp /= float(
+        np.sum(render_lanczos_batch(jnp.asarray(true_mod_fp)[None], jnp.zeros((1, 2)), samp, n_nat, 3))
+    )
+
+    def _write_star_cat(path, x, y, vig, snr, mag):
+        imhead_cards = np.array(
+            ["SIMPLE  =                    T", "GAIN    =                1.585", "DATASEC = '[33:2080,1:4612]'   "],
+            dtype="S80",
+        )
+        h1 = fits.BinTableHDU.from_columns(
+            [fits.Column(name="Field Header Card", format="240A", dim="(80, 3)", array=[imhead_cards])],
+            name="LDAC_IMHEAD",
+        )
+        h2 = fits.BinTableHDU.from_columns(
+            [
+                fits.Column(name="XWIN_IMAGE", format="D", array=x),
+                fits.Column(name="YWIN_IMAGE", format="D", array=y),
+                fits.Column(name="X_IMAGE", format="D", array=x),
+                fits.Column(name="Y_IMAGE", format="D", array=y),
+                fits.Column(name="SNR_WIN", format="D", array=snr),
+                fits.Column(name="MAG_AUTO", format="D", array=mag),
+                fits.Column(name="FLUX_AUTO", format="D", array=np.full(len(x), 5e4)),
+                fits.Column(name="VIGNET", format=f"{n_nat*n_nat}E", dim=f"({n_nat},{n_nat})", array=vig.astype(np.float32)),
+            ],
+            name="LDAC_OBJECTS",
+        )
+        fits.HDUList([fits.PrimaryHDU(), h1, h2]).writeto(path, overwrite=True)
+
+    def _write_psf_and_cat(psf_path, cat_path, x_tr, y_tr):
+        B = np.zeros((6, n_mod, n_mod), dtype=np.float32)
+        B[0] = base_mod.astype(np.float32)
+        hdu_psf = fits.BinTableHDU.from_columns(
+            [fits.Column(name="PSF_MASK", format=f"{6*n_mod*n_mod}E", dim=f"({n_mod},{n_mod},6)", array=[B])],
+            name="PSF_DATA",
+        )
+        h = hdu_psf.header
+        h["POLDEG1"] = 2
+        h["ACCEPTED"] = len(x_tr)
+        h["CHI2"] = 1.05
+        h["PSF_SAMP"] = samp
+        h["POLZERO1"] = 1024.5
+        h["POLSCAL1"] = 1024.0
+        h["POLZERO2"] = 2306.5
+        h["POLSCAL2"] = 2306.0
+        fits.HDUList([fits.PrimaryHDU(), hdu_psf]).writeto(psf_path, overwrite=True)
+
+        vc = np.column_stack([x_tr, y_tr]).astype(np.float64)
+        hdu_cat = fits.BinTableHDU.from_columns(
+            [
+                fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc),
+                fits.Column(name="FLAGS_PSF", format="J", array=np.zeros(len(x_tr), dtype=np.int32)),
+                fits.Column(name="SNR_PSF", format="E", array=np.full(len(x_tr), 100.0, dtype=np.float32)),
+            ],
+            name="LDAC_OBJECTS",
+        )
+        fits.HDUList([fits.PrimaryHDU(), hdu_cat]).writeto(cat_path, overwrite=True)
+
+    # Pre-generate one shared star pool per CCD (4=top, 22=bottom) split 50/50 by KD-tree
+    pool = {}
+    for ccd in (4, 22):
+        n_tot = 44  # 22 per half (sparse-patch density!)
+        x_all = rng.uniform(120.0, 1920.0, size=n_tot)
+        y_all = rng.uniform(120.0, 4480.0, size=n_tot)
+        off_x = x_all - 1.0 - np.floor(x_all - 1.0 + 0.49999)
+        off_y = y_all - 1.0 - np.floor(y_all - 1.0 + 0.49999)
+        offs_ccd = np.column_stack([off_x, off_y])
+        mag = rng.uniform(18.6, 21.8, size=n_tot)
+        snr = 120.0 * 10.0 ** (-0.2 * (mag - 20.0))
+        true_mod_loc = true_mod_fp[::-1, ::-1] if R.is_top_ccd(ccd) else true_mod_fp
+        stamps = np.asarray(
+            render_lanczos_batch(
+                jnp.broadcast_to(jnp.asarray(true_mod_loc)[None], (n_tot, n_mod, n_mod)),
+                jnp.asarray(offs_ccd), samp, n_nat, 3,
+            )
+        )
+        vig = 4e4 * stamps + rng.normal(0.0, 25.0, size=stamps.shape)
+        idx_a, idx_b = _stratified_half_split(x_all, y_all, seed=100 + ccd)
+        assert set(idx_a.tolist()).isdisjoint(set(idx_b.tolist()))
+        pool[ccd] = dict(x=x_all, y=y_all, vig=vig, snr=snr, mag=mag, A=idx_a, B=idx_b)
+
+    orig_reader = jax_pipe._read_star_fits_fast
+
+    for mode, expected_m in (("jax_pixel", 3), ("jax_pixel_full", 8)):
+        grids_by_half = {}
+        for half in ("A", "B", "full"):
+            sub = tmp_path / f"{mode}_{half}"
+            sub.mkdir()
+            psf_paths, cat_paths, train_paths, res_paths = [], [], [], []
+            forbidden_paths = set()
+            for ccd in (4, 22):
+                p = pool[ccd]
+                if half == "A":
+                    tr_i, te_i = p["A"], p["B"]
+                elif half == "B":
+                    tr_i, te_i = p["B"], p["A"]
+                else:
+                    tr_i, te_i = np.arange(len(p["x"]) - 6), np.arange(len(p["x"]) - 6, len(p["x"]))
+
+                p_psf = str(sub / f"star_split_ratio_90-0000001-{ccd}.psf")
+                p_cat = str(sub / f"psfex_cat-0000001-{ccd}.cat")
+                p_tr = str(sub / f"star_split_ratio_90-0000001-{ccd}.fits")
+                p_te = str(sub / f"star_split_ratio_10-0000001-{ccd}.fits")
+                _write_psf_and_cat(p_psf, p_cat, p["x"][tr_i], p["y"][tr_i])
+                _write_star_cat(p_tr, p["x"][tr_i], p["y"][tr_i], p["vig"][tr_i], p["snr"][tr_i], p["mag"][tr_i])
+                _write_star_cat(p_te, p["x"][te_i], p["y"][te_i], p["vig"][te_i], p["snr"][te_i], p["mag"][te_i])
+                if half in ("A", "B"):
+                    forbidden_paths.add(p_te)
+                psf_paths.append(p_psf)
+                cat_paths.append(p_cat)
+                train_paths.append(p_tr)
+                res_paths.append(p_te)
+
+            def _guarded_reader(path, _forbidden=forbidden_paths):
+                if path in _forbidden:
+                    raise AssertionError(f"Reserve file {path} must NEVER be read in star-split mode!")
+                return orig_reader(path)
+
+            with mock.patch.object(jax_pipe, "_read_star_fits_fast", side_effect=_guarded_reader):
+                summary = R.regularize_exposure_psfs(
+                    psf_paths=psf_paths,
+                    cat_paths=cat_paths,
+                    lambda_quad=0.0,
+                    prior_mode=mode,
+                    star_thresh=11,
+                    star_paths=[train_paths, res_paths],
+                    star_split_half=half,
+                )
+
+            assert summary["status"] == "ok"
+            assert summary["n_regularized"] == 2
+            assert summary["star_split_half"] == half
+
+            grids_by_half[half] = {}
+            for ccd, p_psf in zip((4, 22), psf_paths):
+                with fits.open(p_psf) as hdul:
+                    sf_data = np.array(hdul["STAR_FIELD"].data, dtype=np.float64)
+                    grids_by_half[half][ccd] = sf_data
+                    assert sf_data.shape == (2, expected_m, 19, 9)
+                    assert hdul["STAR_FIELD_STAMPS"].data.shape == (expected_m, n_mod, n_mod)
+                    hdr = hdul[1].header
+                    assert hdr["PSFREG_P"] == mode
+                    assert np.isfinite(hdr["JPSF_CNG"])
+                    assert np.isfinite(hdr["JPSF_SG1"])
+                    assert np.isfinite(hdr["JPSF_ST"])
+                    if half in ("A", "B"):
+                        assert hdr["PSFSPLIT"] == half
+                        assert hdr["SFTRNONY"] is True
+                        if mode == "jax_pixel":
+                            np.testing.assert_array_equal(sf_data[0], sf_data[1])
+                    else:
+                        assert "PSFSPLIT" not in hdr
+
+                    pos_test = np.array([[1024.5, 2306.5]])
+                    B_reg = np.array(hdul[1].data["PSF_MASK"][0], dtype=np.float64)
+                    psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, held_out=True)
+                    psf_nat = native_psf_stamps(psf_mod, samp, np.zeros((1, 2)))[0]
+                    m = galsim.hsm.FindAdaptiveMom(galsim.Image(psf_nat))
+                    assert abs(m.observed_shape.g1 - g1_true) < 5e-3
+                    assert abs(m.observed_shape.g2 - g2_true) < 5e-3
+
+        # Disjoint halves must produce distinct realizations (non-identical grids)
+        for ccd in (4, 22):
+            assert not np.allclose(grids_by_half["A"][ccd][1], grids_by_half["B"][ccd][1])
+
+    with pytest.raises(ValueError, match="Unsupported star_split_half"):
+        jax_pipe.jax_pixel_star_fields({}, star_split_half="C")

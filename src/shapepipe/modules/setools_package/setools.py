@@ -717,11 +717,13 @@ class SETools(object):
                 re.sub(r"\D", "", self._file_number_string) or 0
             ) % (2 ** 32)
             split_half = os.environ.get("SP_STAR_SPLIT_HALF", "").strip().upper()
+            if split_half == "FULL":
+                split_half = ""
             if split_half:
                 if split_half not in ("A", "B"):
                     raise ValueError(
                         f"Unsupported SP_STAR_SPLIT_HALF={split_half!r}; "
-                        "expected 'A' or 'B'"
+                        "expected '', 'full', 'A', or 'B'"
                     )
                 x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
                 y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)

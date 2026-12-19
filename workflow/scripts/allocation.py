@@ -101,6 +101,7 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "FPEB_NL", "FPEB_NQ", "FPEB_W1", "FPEB_W2", "FPEB_NCC",
                    "REG_MODE", "REG_LAM", "REG_FP", "PSFREG_P",
                    "PSFSPLIT", "SFTRNONY",
+                   "JPSF_CNG", "JPSF_FLG", "JPSF_BFT", "JPSF_SG1", "JPSF_ST",
                    "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
@@ -474,6 +475,9 @@ def main():
                     pass_raw[k] = spec[k]
                 else:
                     pass_raw.pop(k, None)
+            for k in ("psfex_reg_prior", "psfex_reg_static_template"):
+                if k in spec:
+                    pass_raw[k] = spec[k]
             (local / "run.yaml").write_text(yaml.safe_dump(pass_raw, sort_keys=False))
             pstatus = {
                 "run": cfg["run"], "pass": pname, "split": split or None,

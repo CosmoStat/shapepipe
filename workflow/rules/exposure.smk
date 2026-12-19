@@ -127,8 +127,10 @@ def _exp_psf_env():
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
         if not STAMP_PHASE:
             env["SP_STAMP_PHASE"] = "False"
-        if PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
-            env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
+        _joint_prior = PSFEX_REG_PRIOR in ("joint", "joint_stars", "jax_pixel", "jax_pixel_full")
+        if _joint_prior or PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
+            if PSFEX_REG_LAMBDA not in ("0", "0.0"):
+                env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
             if PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
                 env["SP_PSFEX_REG_LAMBDA_LIN"] = PSFEX_REG_LAMBDA_LIN
             if PSFEX_REG_PRIOR != "zero":
