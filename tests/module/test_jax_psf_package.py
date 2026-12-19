@@ -383,3 +383,13 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
                 # Spin-2 (g1, g2) is invariant under 180° CCD rotation!
                 assert abs(m.observed_shape.g1 - g1_true) < 4e-3, f"mode={mode} ccd={ccd} g1={m.observed_shape.g1}"
                 assert abs(m.observed_shape.g2 - g2_true) < 4e-3, f"mode={mode} ccd={ccd} g2={m.observed_shape.g2}"
+
+
+def test_lanczos_boundary_no_blowup():
+    """Out-of-bounds Lanczos taps must not divide by a near-zero/negative side-lobe sum."""
+    # Nonzero border pixels + large sub-pixel shift on 0.5-px grid with a=5
+    mod = jnp.ones((1, 101, 101), dtype=jnp.float64) * 1e-4
+    offs = jnp.array([[0.49, -0.49]], dtype=jnp.float64)
+    out = np.asarray(render_lanczos_batch(mod, offs, 0.5, 51, a=5))
+    assert np.all(np.isfinite(out))
+    assert float(np.max(np.abs(out))) < 5e-4, f"Edge blowup: max={np.max(np.abs(out))}"

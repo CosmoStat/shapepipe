@@ -172,8 +172,10 @@ def render_warped_lanczos_batch(
 
         wx = _lanczos_kernel(fx[:, :, None] - taps[None, None, :], a=a)
         wy = _lanczos_kernel(fy[:, :, None] - taps[None, None, :], a=a)
-        wx = wx / jnp.maximum(jnp.sum(wx, axis=-1, keepdims=True), 1e-30)
-        wy = wy / jnp.maximum(jnp.sum(wy, axis=-1, keepdims=True), 1e-30)
+        sx = jnp.sum(wx, axis=-1, keepdims=True)
+        sy = jnp.sum(wy, axis=-1, keepdims=True)
+        wx = jnp.where(sx > 0.5, wx / jnp.maximum(sx, 0.5), wx)
+        wy = jnp.where(sy > 0.5, wy / jnp.maximum(sy, 0.5), wy)
 
         ix_idx = ix0[:, :, None] + taps.astype(jnp.int32)[None, None, :]
         iy_idx = iy0[:, :, None] + taps.astype(jnp.int32)[None, None, :]
