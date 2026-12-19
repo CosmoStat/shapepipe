@@ -296,5 +296,7 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
     with pytest.raises(ValueError, match="jax_pixel_chromatic"):
         R.regularize_exposure_psfs(
             psf_paths=[],
+            cat_paths=[],
+            lambda_quad=0.0,
             prior_mode="jax_pixel_chromatic",
         )
