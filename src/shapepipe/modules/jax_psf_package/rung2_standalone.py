@@ -54,13 +54,15 @@ from shapepipe.modules.jax_psf_package.render import (
     _resample_matrix_1d,
     fourier_shift_2d,
     render_lanczos_batch,
+    solve_weighted_pixel_image_cg,
     stamp_lie_derivatives,
 )
 from shapepipe.modules.jax_psf_package.rung1_fisher import (
     STAR_FIELD_SHAPE_PARAMS,
     STAR_FIELD_SIZE_PARAMS,
-    _calibrate_empirical_noise,
-    _fit_eb_gp_hyper,
+    _fit_eb_gp_and_noise,
+    _huber_slope,
+    _load_external_pca_modes,
     _schur_fisher_and_score_jax,
 )
 
@@ -78,16 +80,18 @@ OPTICAL_CUTOFF_CYC_PER_PIX = (MEGACAM_D_M / MEGACAM_LAMBDA_M) * (MEGACAM_PIX_ARC
 class Rung2PixelConfig:
     """Configuration for Architecture 2A: Standalone JaxPixelPSF (no PSFEx)."""
 
-    sampling: float = 0.5          # 0.5 px (101x101) or 1.0 px (51x51 Fourier)
-    lanczos_a: int = 5             # Lanczos-5 for 0.5-px grid
-    use_fourier_native: bool = False  # if True, use native 51x51 exact zero-padded FFT
+    sampling: float = 0.5          # 0.5 px (101x101) or 1.0 px (51x51)
+    lanczos_a: int = 7             # Lanczos-7 (Piff's real-sky winner) on 0.5-px grid
+    use_fourier_native: bool = False
     laplacian_reg: float = 5e-4    # gentle smoothness on 0.5-px sub-pixel grid
-    outer_reg: float = 5e-2        # gentle damping at r > 20 px
+    outer_reg: float = 5e-2        # gentle damping at r > 18 px
     n_cg_mean: int = 35            # CG iterations for exposure-mean P_0
     n_outer_passes: int = 2        # Gauss-Newton outer passes (re-linearize around nonlinear warp)
     use_phys_modes: bool = True    # 7 physical higher-order modes (rho4, M4, coma, trefoil)
-    n_pca_modes: int = 4           # additional data-driven weighted PCA pixel modes
-    use_bf_pixel: bool = True      # direct 2D pixel brighter-fatter stamp + moment BF
+    n_pca_modes: int = 0           # per-exposure weighted PCA pixel modes
+    external_pca_npz: str = ""     # clean split-half PCA modes .npz
+    n_ext_pca: int = 4
+    use_bf_pixel: bool = True      # Huber mag-linear BF + direct 2D pixel BF stamp
     kernel: str = "aniso_matern32" # cross-CCD atmospheric GP kernel
     fit_gp_hyper: bool = True      # Empirical-Bayes per-exposure GP hyperparameters
     coupled_fisher: bool = True
@@ -96,7 +100,7 @@ class Rung2PixelConfig:
     shape_floor: float = 0.0020
     size_floor: float = 0.0100
     higher_floor: float = 0.008
-    aperture_radius: float = 18.0
+    aperture_radius: float = 16.0
     eval_bf_at_star_flux: bool = True
 
 
@@ -182,64 +186,6 @@ def render_warped_lanczos_batch(
         return out * jnp.exp(-dlnT_i)
 
     return jax.vmap(_one)(g1, g2, dlnT, offsets)
-
-
-@partial(jax.jit, static_argnums=(6, 7, 8, 9))
-def _solve_weighted_pixel_image_cg(
-    residuals: jnp.ndarray,
-    weights: jnp.ndarray,
-    scales: jnp.ndarray,
-    offsets: jnp.ndarray,
-    lap_reg: float,
-    outer_reg: float,
-    n_mod: int,
-    sampling: float,
-    a: int,
-    maxiter: int,
-) -> jnp.ndarray:
-    """Solve min_P 0.5 sum_s ||w_s^{1/2} (res_s - scales_s * R_s P)||^2 + reg(P)
-    on the oversampled (n_mod, n_mod) grid via matrix-free Conjugate Gradient.
-    """
-    n_nat = residuals.shape[-1]
-
-    # Precompute separable 1D resampling matrices kx, ky for all N stars: (N, n_nat, n_mod)
-    kx = jax.vmap(lambda dx: _resample_matrix_1d(n_mod, n_nat, sampling, dx, a=a))(offsets[:, 0])
-    ky = jax.vmap(lambda dy: _resample_matrix_1d(n_mod, n_nat, sampling, dy, a=a))(offsets[:, 1])
-
-    # Precompute outer radial damping weight on model grid (only outside r > 18 native px)
-    yy, xx = jnp.mgrid[:n_mod, :n_mod]
-    rr_nat = jnp.hypot(xx - n_mod // 2, yy - n_mod // 2) * sampling
-    outer_w = jnp.where(rr_nat > 18.0, ((rr_nat - 18.0) / 5.0) ** 2, 0.0)
-
-    # Normalize weights by median total information so reg hyperparameters are dimensionless
-    eff_w = weights * (scales[:, None, None] ** 2)
-    info_scale = jnp.maximum(jnp.sum(eff_w) / (n_nat * n_nat), 1.0)
-    lam_lap = lap_reg * info_scale
-    lam_out = outer_reg * info_scale
-
-    # RHS b = sum_s R_s^T (w_s * scales_s * res_s)
-    rhs_nat = weights * scales[:, None, None] * residuals
-    b = jnp.einsum("nij,njk,nkl->il", jnp.swapaxes(ky, -1, -2), rhs_nat, kx)
-
-    def _laplacian(P):
-        up = jnp.pad(P[:-1, :], ((1, 0), (0, 0)), mode="edge")
-        dn = jnp.pad(P[1:, :], ((0, 1), (0, 0)), mode="edge")
-        lf = jnp.pad(P[:, :-1], ((0, 0), (1, 0)), mode="edge")
-        rt = jnp.pad(P[:, 1:], ((0, 0), (0, 1)), mode="edge")
-        return 4.0 * P - up - dn - lf - rt
-
-    def _matvec(P):
-        # Forward: R_s P = ky @ P @ kx^T
-        fwd = jnp.einsum("nij,jk,nlk->nil", ky, P, kx)
-        wf = eff_w * fwd
-        # Adjoint: sum_s ky^T @ wf @ kx
-        adj = jnp.einsum("nji,njk,nkl->il", ky, wf, kx)
-        # Biharmonic (L^T L) smoothness + outer damping + tiny ridge
-        lap = _laplacian(P)
-        return adj + lam_lap * _laplacian(lap) + lam_out * outer_w * P + 1e-8 * info_scale * P
-
-    P_sol, _ = jax.scipy.sparse.linalg.cg(_matvec, b, maxiter=maxiter, tol=1e-6)
-    return P_sol
 
 
 def _initial_mean_psf(exp: ExposureData, tr_sel: np.ndarray, sampling: float, n_mod: int, a: int) -> np.ndarray:
@@ -414,25 +360,19 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
     # Step 1: Robust initial exposure-mean PSF P0 directly from raw training vignets
     P0 = jnp.asarray(_initial_mean_psf(exp, tr_base, sampling, n_mod, a), dtype=jnp.float64)
     inv_g_eff = 1.0 / float(np.median(exp.gain))
-    c_sys = 0.008
+    c_sys = 0.0
 
-    # Initial flux & centroid refinement against P0
+    # Initial flux & centroid refinement against P0 (exact physical header gain, c_sys=0)
     zeros_N = jnp.zeros((exp.n_stars,), dtype=jnp.float64)
     offsets_opt, f_hat, s0, var = _refine_centroids_warped_jax(
         vig_j, msk_j, P0, zeros_N, zeros_N, zeros_N, off_j, sky_var_j,
         inv_g_eff, c_sys, sampling, a, 2,
     )
-    inv_g_eff, c_sys = _calibrate_empirical_noise(
-        exp.vignets, exp.masks, np.asarray(s0), np.asarray(f_hat),
-        exp.sky_std, exp.gain, tr_base,
-    )
 
     # Solve exact exposure-mean PSF P0 on oversampled grid via matrix-free CG
     yy, xx = np.mgrid[:n_nat, :n_nat]
-    ap_mask = (np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 22.0)
+    ap_mask = (np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 20.0)
     tr_init_idx = np.flatnonzero(tr_base & (np.asarray(f_hat) > 100.0))
-    w_cg = (msk_j[tr_init_idx].astype(jnp.float64) * jnp.asarray(ap_mask)[None]) / var[tr_init_idx]
-    # Clip extreme outlier stars before P0 solve
     r2_init = np.mean(
         ((exp.vignets[tr_init_idx] - np.asarray(f_hat[tr_init_idx])[:, None, None] * np.asarray(s0[tr_init_idx])) ** 2)
         / np.asarray(var[tr_init_idx]),
@@ -440,7 +380,7 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
     )
     clean_cg = r2_init < np.percentile(r2_init, 92)
     cg_idx = tr_init_idx[clean_cg]
-    P0 = _solve_weighted_pixel_image_cg(
+    P0 = solve_weighted_pixel_image_cg(
         vig_j[cg_idx],
         (msk_j[cg_idx].astype(jnp.float64) * jnp.asarray(ap_mask)[None]) / var[cg_idx],
         f_hat[cg_idx],
@@ -452,7 +392,6 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         a,
         cfg.n_cg_mean,
     )
-    # Normalize P0 so native-rendered centred stamp integrates to 1
     p0_nat_sum = float(jnp.sum(render_lanczos_batch(P0[None], jnp.zeros((1, 2)), sampling, n_nat, a)))
     P0 = P0 / max(p0_nat_sum, 1e-12)
 
@@ -468,6 +407,11 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
     p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
     p_size = STAR_FIELD_SIZE_PARAMS.copy()
+    c_noise_g, floor_g = 1.0, float(cfg.shape_floor)
+    c_noise_t, floor_t = 1.0, float(cfg.size_floor)
+
+    x_bf_all = exp.mag - 20.0
+    x_bf_zero = 23.0 - 20.0
 
     for outer in range(max(1, cfg.n_outer_passes)):
         offsets_opt, f_hat, s0, var = _refine_centroids_warped_jax(
@@ -475,11 +419,6 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
             jnp.asarray(pred_g1), jnp.asarray(pred_g2), jnp.asarray(pred_dlnT),
             offsets_opt, sky_var_j, inv_g_eff, c_sys, sampling, a, 2 if outer == 0 else 1,
         )
-        if outer == 1:
-            inv_g_eff, c_sys = _calibrate_empirical_noise(
-                exp.vignets, exp.masks, np.asarray(s0), np.asarray(f_hat),
-                exp.sky_std, exp.gain, tr_base,
-            )
 
         # Compute exact Schur-complement Fisher (F3, h3) around current nonlinear warped stamp s0!
         _, _, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets_opt)
@@ -505,31 +444,31 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
             & (chi2_np < 15.0)
             & (f_hat_np > 100.0)
             & np.all(np.isfinite(tot_theta3_mle), axis=1)
-            & (np.abs(dtheta3_mle[:, 0]) < 0.12)
-            & (np.abs(dtheta3_mle[:, 1]) < 0.12)
-            & (np.abs(dtheta3_mle[:, 2]) < 0.40)
+            & (np.abs(dtheta3_mle[:, 0]) < 0.10)
+            & (np.abs(dtheta3_mle[:, 1]) < 0.10)
+            & (np.abs(dtheta3_mle[:, 2]) < 0.35)
         )
         tr_idx = np.flatnonzero(tr_ok)
         geom_tr = {k: jnp.asarray(v[tr_idx]) for k, v in geom_all.items()}
+        bf_fit_mask = (exp.mag[tr_idx] > 18.3) & (exp.mag[tr_idx] < 22.3)
 
-        peak_scale = float(np.max(np.asarray(s0[tr_idx]).mean(axis=0)))
-        peak_flux = f_hat_np * peak_scale
-        peak_ref = float(np.median(peak_flux[tr_idx]))
-        x_bf_all = (peak_flux - peak_ref) / 10000.0
-        x_bf_zero = (0.0 - peak_ref) / 10000.0
+        fisher_var_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])
+        fisher_var_t_tr = F3_inv_diag[tr_idx, 2]
 
-        var_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1]) + cfg.shape_floor**2
-        var_t_tr = F3_inv_diag[tr_idx, 2] + cfg.size_floor**2
-
-        if cfg.fit_gp_hyper and outer == cfg.n_outer_passes - 1:
+        if cfg.fit_gp_hyper:
             y_eb = tot_theta3_mle[tr_idx] - (x_bf_all[tr_idx, None] * bf_slopes_3[None, :] if cfg.use_bf_pixel else 0.0)
-            p_shape = _fit_eb_gp_hyper(
-                geom_tr, jnp.asarray(y_eb[:, :2]), jnp.asarray(var_g_tr),
-                p_shape, kernel=cfg.kernel, aniso=aniso, include_poly=True,
+            p_shape, c_noise_g, floor_g = _fit_eb_gp_and_noise(
+                geom_tr, jnp.asarray(y_eb[:, :2]), jnp.asarray(fisher_var_g_tr),
+                p_shape, init_c_noise=c_noise_g, init_floor=floor_g,
+                kernel=cfg.kernel, aniso=aniso, include_poly=True,
+                fit_signal=True, fit_noise=True,
             )
-            p_size = _fit_eb_gp_hyper(
-                geom_tr, jnp.asarray(y_eb[:, 2:3] - np.mean(y_eb[:, 2:3])), jnp.asarray(var_t_tr),
-                p_size, kernel=cfg.kernel, aniso=aniso, include_poly=True,
+            p_size, c_noise_t, floor_t = _fit_eb_gp_and_noise(
+                geom_tr, jnp.asarray(y_eb[:, 2:3] - np.mean(y_eb[:, 2:3])),
+                jnp.asarray(fisher_var_t_tr),
+                p_size, init_c_noise=c_noise_t, init_floor=floor_t,
+                kernel=cfg.kernel, aniso=aniso, include_poly=True,
+                fit_signal=True, fit_noise=True,
             )
 
         K_g_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(p_shape), kernel=k_base, include_poly=True)
@@ -547,7 +486,8 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         K_diag_3 = jnp.stack([jnp.asarray(_diag_k(geom_all, p_shape)),
                               jnp.asarray(_diag_k(geom_all, p_shape)),
                               jnp.asarray(_diag_k(geom_all, p_size))], axis=0)
-        floor_3 = jnp.array([cfg.shape_floor**2, cfg.shape_floor**2, cfg.size_floor**2])
+        floor_3 = jnp.array([floor_g**2, floor_g**2, floor_t**2])
+        c_noise_3 = jnp.array([c_noise_g, c_noise_g, c_noise_t])
         chi2_w = jnp.minimum(1.0, 3.0 / jnp.maximum(jnp.asarray(chi2_np[tr_idx]), 1.0))
         rob_w = chi2_w
 
@@ -560,7 +500,7 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
             gp3 = gp_predict_coupled_fisher(
                 K_modes_3, K_te_3, K_diag_3,
                 F3[tr_idx], h3_adj, floor_3, rob_w,
-                c_noise=1.0, offset_tr=jnp.asarray(cur_theta3[tr_idx]),
+                c_noise=c_noise_3, offset_tr=jnp.asarray(cur_theta3[tr_idx]),
                 cov_idx=jnp.asarray(te_idx),
             )
             loo_res = np.asarray(gp3["loo_resid"])
@@ -573,23 +513,19 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
             if cfg.use_bf_pixel:
                 res_for_bf = loo_res + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
                 rw = np.asarray(rob_w)
-                xb = x_bf_all[tr_idx]
-                for m_i, v_m in ((0, var_g_tr), (1, var_g_tr), (2, var_t_tr)):
-                    w_m = rw / v_m
-                    xb_bar = np.average(xb, weights=w_m)
-                    r_bar = np.average(res_for_bf[:, m_i], weights=w_m)
-                    bf_slopes_3[m_i] = float(
-                        np.sum(w_m * (xb - xb_bar) * (res_for_bf[:, m_i] - r_bar))
-                        / np.maximum(np.sum(w_m * (xb - xb_bar) ** 2), 1e-12)
-                    )
+                for m_i, (cn, fv, fl) in (
+                    (0, (c_noise_g, fisher_var_g_tr, floor_g)),
+                    (1, (c_noise_g, fisher_var_g_tr, floor_g)),
+                    (2, (c_noise_t, fisher_var_t_tr, floor_t)),
+                ):
+                    w_m = np.where(bf_fit_mask, rw / (cn * fv + fl**2), 0.0)
+                    bf_slopes_3[m_i] = _huber_slope(x_bf_all[tr_idx], res_for_bf[:, m_i], w_m)
 
         pred3_spatial = np.asarray(gp3["pred_mean"])
-        # Keep P0 centered in mean (g1, g2, dlnT) after Pass 0, and refine P0 from unwarped residuals!
         pred_g1 = pred3_spatial[:, 0]
         pred_g2 = pred3_spatial[:, 1]
         pred_dlnT = pred3_spatial[:, 2]
         if cfg.use_bf_pixel and outer == 0:
-            # Apply BF during Pass 0 -> Pass 1 so P0 residual is BF-free!
             pass_g1 = pred_g1 + x_bf_all * bf_slopes_3[0]
             pass_g2 = pred_g2 + x_bf_all * bf_slopes_3[1]
             pass_dlnT = pred_dlnT + x_bf_all * bf_slopes_3[2]
@@ -597,15 +533,13 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
             pass_g1, pass_g2, pass_dlnT = pred_g1, pred_g2, pred_dlnT
 
         if outer == 0 and cfg.n_outer_passes > 1:
-            # Refine P0 by solving CG on the residual (I - f * S_warped) -> removes the slight
-            # smearing of P0 caused by averaging stars of different sizes/ellipticities!
             s_cur = render_warped_lanczos_batch(
                 P0, jnp.asarray(pass_g1), jnp.asarray(pass_g2), jnp.asarray(pass_dlnT),
                 offsets_opt, sampling, n_nat, a,
             )
             res_p0 = vig_j[tr_idx] - f_hat[tr_idx, None, None] * s_cur[tr_idx]
             w_p0 = (msk_j[tr_idx].astype(jnp.float64) * jnp.asarray(ap_mask)[None] * rob_w[:, None, None]) / var[tr_idx]
-            dP0 = _solve_weighted_pixel_image_cg(
+            dP0 = solve_weighted_pixel_image_cg(
                 res_p0, w_p0, f_hat[tr_idx], offsets_opt[tr_idx],
                 cfg.laplacian_reg * 2.0, cfg.outer_reg, n_mod, sampling, a, 25,
             )
@@ -635,18 +569,14 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
     )
 
     # Step 3: Direct 2D pixel brighter-fatter residual stamp B_BF (captures kurtosis/wing BF!)
-    B_bf_mod = None
     if cfg.use_bf_pixel:
         res_bf = vig_j[tr_idx] - f_hat[tr_idx, None, None] * s_base_opt[tr_idx]
-        w_bf_cg = (msk_j[tr_idx].astype(jnp.float64) * jnp.asarray(ap_mask)[None] * rob_w[:, None, None]) / var[tr_idx]
+        w_bf_cg = (msk_j[tr_idx].astype(jnp.float64) * jnp.asarray(ap_mask)[None] * (rob_w * jnp.asarray(bf_fit_mask))[:, None, None]) / var[tr_idx]
         scales_bf = f_hat[tr_idx] * jnp.asarray(x_bf_all[tr_idx])
-        B_bf_mod = _solve_weighted_pixel_image_cg(
+        B_bf_mod = solve_weighted_pixel_image_cg(
             res_bf, w_bf_cg, scales_bf, offsets_opt[tr_idx],
-            cfg.laplacian_reg * 10.0, cfg.outer_reg * 5.0, n_mod, sampling, a, 20,
+            cfg.laplacian_reg * 20.0, cfg.outer_reg * 10.0, n_mod, sampling, a, 20,
         )
-        # Zero-sum so BF stamp strictly preserves flux
-        bf_nat_ref = render_lanczos_batch(B_bf_mod[None], jnp.zeros((1, 2)), sampling, n_nat, a)[0]
-        # Render BF residual at offsets_opt and offsets_fp
         bf_nat_opt = render_lanczos_batch(
             jnp.broadcast_to(B_bf_mod[None], (exp.n_stars, n_mod, n_mod)),
             offsets_opt, sampling, n_nat, a,
@@ -660,19 +590,27 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         s_base_opt = s_base_opt + jnp.asarray(x_bf_all)[:, None, None] * bf_nat_opt
         pred_native_fp = pred_native_fp + x_eval[:, None, None] * bf_nat_fp
 
-    # Step 4: Higher-order pixel modes (7 physical + K PCA) with EB cross-CCD GP!
+    # Step 4: Higher-order pixel modes (7 physical + optional external/per-exp PCA) with EB cross-CCD GP!
     extra_mod_list = []
     P0_np = np.asarray(P0)
     if cfg.use_phys_modes:
         extra_mod_list.append(_build_phys7_modes_oversampled(P0_np, sampling))
+    if cfg.external_pca_npz and os.path.exists(cfg.external_pca_npz) and cfg.n_ext_pca > 0:
+        cur_extra = np.concatenate(extra_mod_list, axis=0) if extra_mod_list else None
+        extra_mod_list.append(
+            _load_external_pca_modes(
+                cfg.external_pca_npz, cfg.n_ext_pca, P0_np, sampling, n_nat, extra_ortho_mod=cur_extra
+            )
+        )
     if cfg.n_pca_modes > 0:
         from shapepipe.modules.jax_psf_package.rung1_fisher import _extract_pca_higher_modes
         extra_nat = None
         if extra_mod_list:
+            em = np.concatenate(extra_mod_list, axis=0)
             extra_nat = np.asarray(
                 render_lanczos_batch(
-                    jnp.asarray(extra_mod_list[0]),
-                    jnp.zeros((len(extra_mod_list[0]), 2)), sampling, n_nat, a,
+                    jnp.asarray(em),
+                    jnp.zeros((len(em), 2)), sampling, n_nat, a,
                 )
             )
         pca_mod = _extract_pca_higher_modes(
@@ -713,25 +651,30 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
         pred_hi = np.zeros((exp.n_stars, K_hi), dtype=np.float64)
         p_hi_init = np.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.01), np.log(30.0), 0.0, 0.0])
         for k in range(K_hi):
-            ck = c_hi_mle[:, k]
+            ck = np.where(np.isfinite(c_hi_mle[:, k]), c_hi_mle[:, k], 0.0)
             med_k = float(np.median(ck))
             mad_k = 1.4826 * float(np.median(np.abs(ck - med_k))) + 1e-6
-            in_k = np.abs(ck - med_k) < 5.0 * mad_k
+            in_k = np.isfinite(c_hi_mle[:, k]) & (np.abs(ck - med_k) < 5.0 * mad_k)
+            if not np.any(in_k):
+                continue
             wk_in = (rw_np / var_hi_diag[:, k]) * in_k
             mean_k = float(np.average(ck, weights=np.maximum(wk_in, 1e-12)))
             ck_cent = ck - mean_k
             noise_k = jnp.asarray(var_hi_diag[:, k] / np.maximum(rw_np * np.where(in_k, 1.0, 0.01), 1e-4))
             red_chi2_k = float(np.mean((ck_cent[in_k] ** 2) / var_hi_diag[in_k, k]))
-            if red_chi2_k > 1.02:
-                pk = _fit_eb_gp_hyper(
+            if red_chi2_k > 1.03:
+                pk, cn_k, fl_k = _fit_eb_gp_and_noise(
                     geom_tr, jnp.asarray(ck_cent[:, None]), noise_k,
-                    p_hi_init, kernel="exp", aniso=False, include_poly=True,
-                    prior_sigma=1.2, maxiter=25,
+                    p_hi_init, init_c_noise=1.0, init_floor=cfg.higher_floor,
+                    kernel="exp", aniso=False, include_poly=True,
+                    fit_signal=True, fit_noise=True, prior_sigma=1.2, maxiter=25,
                 )
                 Kk_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(pk), kernel="exp", include_poly=True)
                 Kk_all = gp_covariance(geom_all_j, geom_tr, jnp.asarray(pk), kernel="exp", include_poly=True)
                 Kk_diag = jnp.full((exp.n_stars,), float(np.exp(2 * pk[0]) + np.exp(2 * pk[3]) + 0.01))
-                out_k = gp_predict_and_loo(Kk_tr, Kk_all, Kk_diag, jnp.asarray(ck_cent[:, None]), noise_k)
+                out_k = gp_predict_and_loo(
+                    Kk_tr, Kk_all, Kk_diag, jnp.asarray(ck_cent[:, None]), cn_k * noise_k + fl_k**2
+                )
                 spatial_k = np.asarray(out_k["pred_mean"][:, 0])
             else:
                 spatial_k = np.zeros(exp.n_stars, dtype=np.float64)
@@ -850,12 +793,9 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
     inv_g_eff = 1.0 / float(np.median(exp.gain))
     offsets_opt, f_hat, s0_init, var_init = _refine_centroids_warped_jax(
         vig_j, msk_j, jnp.asarray(P_init), zeros_N, zeros_N, zeros_N,
-        off_j, sky_var_j, inv_g_eff, 0.008, 1.0, 3, 2,
+        off_j, sky_var_j, inv_g_eff, 0.0, 1.0, 5, 2,
     )
-    inv_g_eff, c_sys = _calibrate_empirical_noise(
-        exp.vignets, exp.masks, np.asarray(s0_init), np.asarray(f_hat),
-        exp.sky_std, exp.gain, tr_base,
-    )
+    c_sys = 0.0
     tr_ok = tr_base & (np.asarray(f_hat) > 100.0)
     # Trim worst 5% outlier stars for clean optical wavefront fit
     r2_0 = np.mean(((exp.vignets - np.asarray(f_hat)[:, None, None] * np.asarray(s0_init)) ** 2) / np.asarray(var_init), axis=(1, 2))
@@ -899,12 +839,9 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
     b_w_j = jnp.asarray(b_w, dtype=jnp.float64)
     star_ccd_idx_j = jnp.asarray(star_ccd_idx, dtype=jnp.int32)
 
-    # Brighter-fatter peak regressor
-    f_hat_np = np.asarray(f_hat)
-    peak_scale = float(np.max(P_init))
-    peak_ref = float(np.median(f_hat_np[tr_opt_idx] * peak_scale))
-    x_bf_all = (f_hat_np * peak_scale - peak_ref) / 10000.0
-    x_bf_zero = (0.0 - peak_ref) / 10000.0
+    # Magnitude-linear brighter-fatter regressor (robust against saturated bright stars)
+    x_bf_all = np.clip(exp.mag - 20.0, -2.0, 3.0)
+    x_bf_zero = 3.0
 
     # Precompute star sub-pixel Lanczos-5 matrices on central 101x101 crop of 128x128 0.5-px grid
     n_crop = 101
@@ -1156,18 +1093,24 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
     # so it CANNOT overfit individual training stars -> zero in-sample overfitting bias!)
     k_base = cfg.kernel.replace("aniso_", "")
     aniso = cfg.kernel.startswith("aniso_")
-    var_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1]) + 0.0020**2
-    var_t_tr = F3_inv_diag[tr_idx, 2] + 0.0100**2
+    fisher_var_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])
+    fisher_var_t_tr = F3_inv_diag[tr_idx, 2]
     p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
     p_size = STAR_FIELD_SIZE_PARAMS.copy()
+    c_noise_g, floor_g = 1.0, 0.0020
+    c_noise_t, floor_t = 1.0, 0.0100
     if cfg.fit_gp_hyper:
-        p_shape = _fit_eb_gp_hyper(
-            geom_tr, jnp.asarray(theta3_res[tr_idx, :2]), jnp.asarray(var_g_tr),
-            p_shape, kernel=cfg.kernel, aniso=aniso, include_poly=True,
+        p_shape, c_noise_g, floor_g = _fit_eb_gp_and_noise(
+            geom_tr, jnp.asarray(theta3_res[tr_idx, :2]), jnp.asarray(fisher_var_g_tr),
+            p_shape, init_c_noise=1.0, init_floor=0.0020,
+            kernel=cfg.kernel, aniso=aniso, include_poly=True,
+            fit_signal=True, fit_noise=True,
         )
-        p_size = _fit_eb_gp_hyper(
-            geom_tr, jnp.asarray(theta3_res[tr_idx, 2:3]), jnp.asarray(var_t_tr),
-            p_size, kernel=cfg.kernel, aniso=aniso, include_poly=True,
+        p_size, c_noise_t, floor_t = _fit_eb_gp_and_noise(
+            geom_tr, jnp.asarray(theta3_res[tr_idx, 2:3]), jnp.asarray(fisher_var_t_tr),
+            p_size, init_c_noise=1.0, init_floor=0.0100,
+            kernel=cfg.kernel, aniso=aniso, include_poly=True,
+            fit_signal=True, fit_noise=True,
         )
 
     K_g_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(p_shape), kernel=k_base, include_poly=True)
@@ -1185,17 +1128,19 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
     K_diag_3 = jnp.stack([jnp.asarray(_diag_k(geom_all, p_shape)),
                           jnp.asarray(_diag_k(geom_all, p_shape)),
                           jnp.asarray(_diag_k(geom_all, p_size))], axis=0)
-    floor_3 = jnp.array([0.0020**2, 0.0020**2, 0.0100**2])
+    floor_3 = jnp.array([floor_g**2, floor_g**2, floor_t**2])
+    c_noise_3 = jnp.array([c_noise_g, c_noise_g, c_noise_t])
     chi2_w = jnp.minimum(1.0, 3.0 / jnp.maximum(jnp.asarray(chi2_np[tr_idx]), 1.0))
     rob_w = chi2_w
     for _ in range(2):
         gp3 = gp_predict_coupled_fisher(
             K_modes_3, K_te_3, K_diag_3, F3[tr_idx], h3[tr_idx], floor_3, rob_w,
-            c_noise=1.0, offset_tr=None, cov_idx=jnp.asarray(te_idx),
+            c_noise=c_noise_3, offset_tr=None, cov_idx=jnp.asarray(te_idx),
         )
         loo_res = np.asarray(gp3["loo_resid"])
         loo_var_tot = np.asarray(gp3["loo_psf_cov"] + gp3["R_blocks"])
-        z2 = np.einsum("ni,nij,nj->n", loo_res, np.linalg.inv(loo_var_tot + 1e-12 * np.eye(3)[None]), loo_res)
+        loo_tot_inv, _ = safe_batch_inv(loo_var_tot, min_eig=1e-12)
+        z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
         rob_w = jnp.asarray(np.minimum(1.0, 3.5 / np.sqrt(np.maximum(z2 / 3.0, 1e-12)))) * chi2_w
 
     delta_3 = np.asarray(gp3["pred_mean"])
@@ -1224,24 +1169,29 @@ def fit_rung2_optical_exposure(exp: ExposureData, cfg: Rung2OpticalConfig) -> di
         pred_hi = np.zeros((exp.n_stars, K_hi), dtype=np.float64)
         p_hi_init = np.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.01), np.log(30.0), 0.0, 0.0])
         for k in range(K_hi):
-            ck = c_hi[:, k]
+            ck = np.where(np.isfinite(c_hi[:, k]), c_hi[:, k], 0.0)
             med_k = float(np.median(ck))
             mad_k = 1.4826 * float(np.median(np.abs(ck - med_k))) + 1e-6
-            in_k = np.abs(ck - med_k) < 5.0 * mad_k
+            in_k = np.isfinite(c_hi[:, k]) & (np.abs(ck - med_k) < 5.0 * mad_k)
+            if not np.any(in_k):
+                continue
             wk_in = (rw_np / var_hi[:, k]) * in_k
             mean_k = float(np.average(ck, weights=np.maximum(wk_in, 1e-12)))
             ck_cent = ck - mean_k
             noise_k = jnp.asarray(var_hi[:, k] / np.maximum(rw_np * np.where(in_k, 1.0, 0.01), 1e-4))
-            if float(np.mean((ck_cent[in_k] ** 2) / var_hi[in_k, k])) > 1.02:
-                pk = _fit_eb_gp_hyper(
+            if float(np.mean((ck_cent[in_k] ** 2) / var_hi[in_k, k])) > 1.03:
+                pk, cn_k, fl_k = _fit_eb_gp_and_noise(
                     geom_tr, jnp.asarray(ck_cent[:, None]), noise_k,
-                    p_hi_init, kernel="exp", aniso=False, include_poly=True,
-                    prior_sigma=1.2, maxiter=20,
+                    p_hi_init, init_c_noise=1.0, init_floor=0.008,
+                    kernel="exp", aniso=False, include_poly=True,
+                    fit_signal=True, fit_noise=True, prior_sigma=1.2, maxiter=20,
                 )
                 Kk_tr = gp_covariance(geom_tr, geom_tr, jnp.asarray(pk), kernel="exp", include_poly=True)
                 Kk_all = gp_covariance(geom_all_j, geom_tr, jnp.asarray(pk), kernel="exp", include_poly=True)
                 Kk_diag = jnp.full((exp.n_stars,), float(np.exp(2 * pk[0]) + np.exp(2 * pk[3]) + 0.01))
-                out_k = gp_predict_and_loo(Kk_tr, Kk_all, Kk_diag, jnp.asarray(ck_cent[:, None]), noise_k)
+                out_k = gp_predict_and_loo(
+                    Kk_tr, Kk_all, Kk_diag, jnp.asarray(ck_cent[:, None]), cn_k * noise_k + fl_k**2
+                )
                 spatial_k = np.asarray(out_k["pred_mean"][:, 0])
             else:
                 spatial_k = np.zeros(exp.n_stars, dtype=np.float64)

@@ -193,3 +193,44 @@ def test_coupled_fisher_gp_exact_loo():
         cov_i = np.diag(K_modes[:, idx, idx]) - k_cross_f @ np.linalg.solve(C_sub_f, k_cross_f.T)
         assert np.allclose(loo_res[idx], th[idx] - mu_i, atol=1e-10)
         assert np.allclose(loo_cov[idx], cov_i, atol=1e-10)
+
+
+def test_jacobi_cholesky_extreme_conditioning_and_huber_and_datasec():
+    from shapepipe.modules.jax_psf_package.data import _vignet_valid_mask
+    from shapepipe.modules.jax_psf_package.rung1_fisher import _huber_slope
+
+    # Extreme conditioning (1e10 dynamic range between bright star and downweighted outlier)
+    rng = np.random.default_rng(99)
+    N = 20
+    X = rng.normal(size=(N, 2))
+    r = np.hypot(X[:, 0:1] - X[None, :, 0], X[:, 1:2] - X[None, :, 1])
+    K = 0.01**2 * np.exp(-r / 2.0)
+    noise = np.full(N, 1e-6)
+    noise[0] = 1e4  # heavily downweighted outlier!
+    y = rng.normal(0, 0.01, size=(N, 2))
+    y[0] = 5.0
+    out = gp_predict_and_loo(
+        jnp.asarray(K), jnp.asarray(K), jnp.asarray(np.diag(K)),
+        jnp.asarray(y), jnp.asarray(noise),
+    )
+    assert np.all(np.isfinite(np.asarray(out["pred_mean"])))
+    assert np.all(np.isfinite(np.asarray(out["loo_resid"])))
+    # Outlier with noise=1e4 must have virtually zero leverage on other stars
+    assert np.max(np.abs(np.asarray(out["pred_mean"])[1:])) < 0.05
+
+    # Huber slope immune to extreme outlier
+    xm = np.linspace(-2.0, 2.0, 200)
+    ym = -0.0014 * xm + rng.normal(0, 0.001, size=200)
+    ym[0] = 50.0
+    ym[1] = -30.0
+    slope = _huber_slope(xm, ym, np.ones_like(xm))
+    assert abs(slope - (-0.0014)) < 5e-4
+
+    # DATASEC mask flags MegaCam left overscan (x_0idx <= 31) cleanly
+    vig = np.zeros((2, 51, 51), dtype=np.float32)
+    bary = np.array([[40.0, 500.0], [500.0, 500.0]])  # star 0 touches left overscan
+    msk = _vignet_valid_mask(vig, bary, (32, 2080, 0, 4612))
+    # Star 0 center at x_0idx=39 -> columns 0..17 correspond to x_0idx = 14..31 -> masked!
+    assert not np.any(msk[0, :, :18])
+    assert np.all(msk[0, :, 18:])
+    assert np.all(msk[1])

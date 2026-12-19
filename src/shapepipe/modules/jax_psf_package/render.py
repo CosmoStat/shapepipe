@@ -170,3 +170,53 @@ def model_basis_derivatives(stamp_model: jnp.ndarray, pad: int = 16) -> jnp.ndar
         stamp_model, jnp.zeros((2,), dtype=jnp.float64), pad=pad
     )
     return jnp.stack([dg1, dg2, dlnT], axis=0)
+
+
+@partial(jax.jit, static_argnums=(6, 7, 8, 9))
+def solve_weighted_pixel_image_cg(
+    residuals: jnp.ndarray,
+    weights: jnp.ndarray,
+    scales: jnp.ndarray,
+    offsets: jnp.ndarray,
+    lap_reg: float,
+    outer_reg: float,
+    n_mod: int,
+    sampling: float,
+    a: int,
+    maxiter: int,
+) -> jnp.ndarray:
+    """Solve min_P 0.5 sum_s ||w_s^{1/2} (res_s - scales_s * R_s P)||^2 + reg(P)
+    on an oversampled ``(n_mod, n_mod)`` grid via matrix-free Conjugate Gradient.
+    """
+    n_nat = residuals.shape[-1]
+    kx = jax.vmap(lambda dx: _resample_matrix_1d(n_mod, n_nat, sampling, dx, a=a))(offsets[:, 0])
+    ky = jax.vmap(lambda dy: _resample_matrix_1d(n_mod, n_nat, sampling, dy, a=a))(offsets[:, 1])
+
+    yy, xx = jnp.mgrid[:n_mod, :n_mod]
+    rr_nat = jnp.hypot(xx - n_mod // 2, yy - n_mod // 2) * sampling
+    outer_w = jnp.where(rr_nat > 18.0, ((rr_nat - 18.0) / 5.0) ** 2, 0.0)
+
+    eff_w = weights * (scales[:, None, None] ** 2)
+    info_scale = jnp.maximum(jnp.sum(eff_w) / (n_nat * n_nat), 1.0)
+    lam_lap = lap_reg * info_scale
+    lam_out = outer_reg * info_scale
+
+    rhs_nat = weights * scales[:, None, None] * residuals
+    b = jnp.einsum("nij,njk,nkl->il", jnp.swapaxes(ky, -1, -2), rhs_nat, kx)
+
+    def _laplacian(P):
+        up = jnp.pad(P[:-1, :], ((1, 0), (0, 0)), mode="edge")
+        dn = jnp.pad(P[1:, :], ((0, 1), (0, 0)), mode="edge")
+        lf = jnp.pad(P[:, :-1], ((0, 0), (1, 0)), mode="edge")
+        rt = jnp.pad(P[:, 1:], ((0, 0), (0, 1)), mode="edge")
+        return 4.0 * P - up - dn - lf - rt
+
+    def _matvec(P):
+        fwd = jnp.einsum("nij,jk,nlk->nil", ky, P, kx)
+        wf = eff_w * fwd
+        adj = jnp.einsum("nji,njk,nkl->il", ky, wf, kx)
+        lap = _laplacian(P)
+        return adj + lam_lap * _laplacian(lap) + lam_out * outer_w * P + 1e-8 * info_scale * P
+
+    P_sol, _ = jax.scipy.sparse.linalg.cg(_matvec, b, maxiter=maxiter, tol=1e-6)
+    return P_sol

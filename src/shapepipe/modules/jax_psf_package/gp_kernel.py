@@ -99,18 +99,32 @@ def gp_covariance(
     return K + K_atm
 
 
+def _jacobi_cholesky(C: jnp.ndarray, jitter: float = 1e-11):
+    """Symmetric Jacobi-scaled Cholesky: C = D (L_sc L_sc^T) D with unit diagonal.
+
+    Eliminates float64 conditioning blowups when downweighted outliers (large R_s)
+    coexist with bright stars (tiny R_s), preventing silent cuSOLVER NaNs on GPU.
+    """
+    n = C.shape[0]
+    C_sym = 0.5 * (C + C.T)
+    d = jnp.sqrt(jnp.maximum(jnp.diag(C_sym), 1e-18))
+    C_sc = (C_sym / d[:, None]) / d[None, :]
+    C_sc = 0.5 * (C_sc + C_sc.T) + jitter * jnp.eye(n, dtype=jnp.float64)
+    L_sc = jnp.linalg.cholesky(C_sc)
+    return L_sc, d
+
+
 def gp_marginal_nll(
     K: jnp.ndarray,
     y: jnp.ndarray,
     noise_var: jnp.ndarray,
 ) -> jnp.ndarray:
     """Exact GP marginal negative log-likelihood for ``y`` ``(N, D)`` and diagonal ``noise_var`` ``(N,)``."""
-    N = K.shape[0]
-    C = K + jnp.diag(noise_var + 1e-12)
-    L = jnp.linalg.cholesky(C)
-    alpha = jax.scipy.linalg.cho_solve((L, True), y)
+    C = K + jnp.diag(jnp.maximum(noise_var, 1e-12))
+    L_sc, d = _jacobi_cholesky(C)
+    alpha = jax.scipy.linalg.cho_solve((L_sc, True), y / d[:, None]) / d[:, None]
     quad = 0.5 * jnp.sum(y * alpha)
-    logdet = y.shape[1] * jnp.sum(jnp.log(jnp.diag(L)))
+    logdet = y.shape[1] * (jnp.sum(jnp.log(jnp.diag(L_sc))) + jnp.sum(jnp.log(d)))
     return quad + logdet
 
 
@@ -121,34 +135,26 @@ def gp_predict_and_loo(
     y_tr: jnp.ndarray,
     noise_var_tr: jnp.ndarray,
 ):
-    """GP posterior mean & variance at targets PLUS exact closed-form LOO on training stars.
-
-    Returns dict with:
-      ``pred_mean``: (N_te, D)
-      ``pred_var``:  (N_te,) posterior variance of the latent PSF field
-      ``loo_resid``: (N_tr, D) exact leave-one-out residual (y_tr - mu_LOO)
-      ``loo_var``:   (N_tr,) exact LOO predictive variance (including noise_var_tr)
-      ``loo_psf_var``: (N_tr,) exact LOO latent PSF variance (loo_var - noise_var_tr)
-      ``nll``:       scalar marginal NLL
-    """
+    """GP posterior mean & variance at targets PLUS exact closed-form LOO on training stars."""
     N = K_tr_tr.shape[0]
-    C = K_tr_tr + jnp.diag(noise_var_tr + 1e-12)
-    L = jnp.linalg.cholesky(C)
-    alpha = jax.scipy.linalg.cho_solve((L, True), y_tr)
+    C = K_tr_tr + jnp.diag(jnp.maximum(noise_var_tr, 1e-12))
+    L_sc, d = _jacobi_cholesky(C)
+    alpha = jax.scipy.linalg.cho_solve((L_sc, True), y_tr / d[:, None]) / d[:, None]
     pred_mean = K_te_tr @ alpha
 
-    # Posterior variance at targets: diag(K_te_te - K_te_tr C^{-1} K_tr_te)
-    V = jax.scipy.linalg.solve_triangular(L, K_te_tr.T, lower=True)
+    V = jax.scipy.linalg.solve_triangular(L_sc, (K_te_tr / d[None, :]).T, lower=True)
     pred_var = jnp.maximum(K_te_te_diag - jnp.sum(V * V, axis=0), 0.0)
 
-    # Exact closed-form LOO: Q = C^{-1} = L^{-T} L^{-1}, diag(Q) = sum((L^{-1})^2, axis=0)
-    L_inv = jax.scipy.linalg.solve_triangular(L, jnp.eye(N, dtype=jnp.float64), lower=True)
-    q_diag = jnp.sum(L_inv * L_inv, axis=0)
+    L_sc_inv = jax.scipy.linalg.solve_triangular(L_sc, jnp.eye(N, dtype=jnp.float64), lower=True)
+    Z = L_sc_inv / d[None, :]
+    q_diag = jnp.sum(Z * Z, axis=0)
     loo_resid = alpha / q_diag[:, None]
     loo_var = 1.0 / q_diag
     loo_psf_var = jnp.maximum(loo_var - noise_var_tr, 0.0)
 
-    nll = 0.5 * jnp.sum(y_tr * alpha) + y_tr.shape[1] * jnp.sum(jnp.log(jnp.diag(L)))
+    nll = 0.5 * jnp.sum(y_tr * alpha) + y_tr.shape[1] * (
+        jnp.sum(jnp.log(jnp.diag(L_sc))) + jnp.sum(jnp.log(d))
+    )
     return dict(
         pred_mean=pred_mean,
         pred_var=pred_var,
@@ -229,21 +235,22 @@ def gp_predict_coupled_fisher(
     eye_M = jnp.eye(M, dtype=jnp.float64)
 
     # Regularize tiny/rank-deficient Fisher blocks safely via symmetric eigendecomposition.
-    # For a star with masked core, eigenvalues near 0 get huge variance -> effectively ignored!
-    F_sym = 0.5 * (F_tr + jnp.swapaxes(F_tr, -1, -2)) / c_noise
+    # Supports scalar or per-mode c_noise vector of shape (M,).
+    c_vec = jnp.broadcast_to(jnp.asarray(c_noise, dtype=jnp.float64), (M,))
+    c_sqrt = jnp.sqrt(jnp.maximum(c_vec, 1e-6))
+    F_sym = 0.5 * (F_tr + jnp.swapaxes(F_tr, -1, -2))
     w_f, V_f = jnp.linalg.eigh(F_sym)
     w_safe = jnp.maximum(w_f, 1e-4)
-    F_inv = jnp.einsum("nij,nj,nkj->nik", V_f, 1.0 / w_safe, V_f)
-    theta_hat = jnp.einsum("nij,nj->ni", F_inv, h_tr / c_noise)
+    F_inv_raw = jnp.einsum("nij,nj,nkj->nik", V_f, 1.0 / w_safe, V_f)
+    theta_hat = jnp.einsum("nij,nj->ni", F_inv_raw, h_tr)
     if offset_tr is not None:
         theta_hat = theta_hat + offset_tr
 
-    # Per-star observation covariance R_s = (c_noise * F_s^{-1} + diag(floor_var)) / rob_w_s
-    R_blocks = (F_inv + jnp.diag(floor_var)[None, :, :]) / jnp.maximum(rob_w, 1e-6)[:, None, None]
+    # Scale F_inv by per-mode noise variance multiplier: diag(sqrt(c)) @ F_inv @ diag(sqrt(c))
+    F_inv = F_inv_raw * (c_sqrt[None, :, None] * c_sqrt[None, None, :])
+    R_blocks = (F_inv + jnp.diag(floor_var)[None, :, :]) / jnp.maximum(rob_w, 1e-4)[:, None, None]
 
-    # Assemble full (N_tr * M, N_tr * M) system in star-major order [s0_m0..s0_mM, s1_m0..].
-    # K has block (s, t) = diag(K_modes[:, s, t]).
-    # Efficiently construct C of shape (N_tr, M, N_tr, M) -> reshape (N_tr*M, N_tr*M).
+    # Assemble full (N_tr * M, N_tr * M) system and solve via Jacobi-scaled Cholesky.
     C = jnp.zeros((N_tr, M, N_tr, M), dtype=jnp.float64)
     idx_m = jnp.arange(M)
     C = C.at[:, idx_m, :, idx_m].set(K_modes)
@@ -251,27 +258,20 @@ def gp_predict_coupled_fisher(
     C = C.at[idx_n, :, idx_n, :].add(R_blocks)
     C_flat = C.reshape(N_tr * M, N_tr * M)
 
-    L = jnp.linalg.cholesky(C_flat)
+    L_sc, d_sc = _jacobi_cholesky(C_flat)
     y_flat = theta_hat.reshape(N_tr * M)
-    alpha_flat = jax.scipy.linalg.cho_solve((L, True), y_flat)
+    alpha_flat = jax.scipy.linalg.cho_solve((L_sc, True), y_flat / d_sc) / d_sc
     alpha = alpha_flat.reshape(N_tr, M)
 
-    # Predictions at targets: for mode m, pred[:, m] = K_te_modes[m] @ alpha[:, m]
     pred_mean = jnp.einsum("mtn,nm->tm", K_te_modes, alpha)
 
-    # Posterior covariance at targets (N_te, M, M)
-    # Build K_te_flat of shape (N_te, M, N_tr, M) diagonal in M -> solve L V = K_te^T
-    # To keep memory light for large N_te, compute mode-block columns via vmap over M:
-    # Actually N_te <= 500 typically (reserve stars or 171 grid nodes/CCD), so compute diagonal
-    # variance cleanly and full (M, M) cov for N_te <= 1000.
     def _target_cov_chunk(K_te_chunk, K_diag_chunk):
         nt = K_te_chunk.shape[1]
         Kt = jnp.zeros((nt, M, N_tr, M), dtype=jnp.float64)
         Kt = Kt.at[:, idx_m, :, idx_m].set(K_te_chunk)
         Kt_flat = Kt.reshape(nt * M, N_tr * M)
-        V = jax.scipy.linalg.solve_triangular(L, Kt_flat.T, lower=True)  # (N_tr*M, nt*M)
+        V = jax.scipy.linalg.solve_triangular(L_sc, (Kt_flat / d_sc[None, :]).T, lower=True)
         V_blk = V.reshape(N_tr * M, nt, M)
-        # For each target t, reduction is V_blk[:, t, :].T @ V_blk[:, t, :] -> (nt, M, M)
         red = jnp.einsum("ktm,ktn->tmn", V_blk, V_blk)
         prior_blk = jnp.einsum("mt,mn->tmn", K_diag_chunk, eye_M)
         return prior_blk - red
@@ -281,13 +281,14 @@ def gp_predict_coupled_fisher(
     else:
         pred_cov = _target_cov_chunk(K_te_modes, K_te_diag_modes)
 
-    # Exact closed-form block LOO: Q = L^{-T} L^{-1}, diagonal M x M blocks Q_ss
-    L_inv = jax.scipy.linalg.solve_triangular(
-        L, jnp.eye(N_tr * M, dtype=jnp.float64), lower=True
+    # Exact closed-form block LOO: Z = L_sc^{-1} D^{-1}, Q = Z^T Z
+    L_sc_inv = jax.scipy.linalg.solve_triangular(
+        L_sc, jnp.eye(N_tr * M, dtype=jnp.float64), lower=True
     )
-    L_inv_blk = L_inv.reshape(N_tr * M, N_tr, M)
-    Q_diag = jnp.einsum("knm,knj->nmj", L_inv_blk, L_inv_blk)  # (N_tr, M, M)
-    Q_diag_inv = jnp.linalg.inv(Q_diag)
+    Z_blk = (L_sc_inv / d_sc[None, :]).reshape(N_tr * M, N_tr, M)
+    Q_diag = jnp.einsum("knm,knj->nmj", Z_blk, Z_blk)  # (N_tr, M, M)
+    w_q, V_q = jnp.linalg.eigh(0.5 * (Q_diag + jnp.swapaxes(Q_diag, -1, -2)))
+    Q_diag_inv = jnp.einsum("nij,nj,nkj->nik", V_q, 1.0 / jnp.maximum(w_q, 1e-12), V_q)
     loo_resid = jnp.einsum("nij,nj->ni", Q_diag_inv, alpha)
     loo_psf_cov = Q_diag_inv - R_blocks
 

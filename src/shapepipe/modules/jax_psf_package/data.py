@@ -109,11 +109,28 @@ def _robust_sky_std(vignets: np.ndarray, valid: np.ndarray, r_min: float = 20.0)
     return max(mad, 1e-3)
 
 
+def _parse_datasec(hdr) -> tuple[int, int, int, int]:
+    """Return 0-indexed active pixel bounds ``(x_lo, x_hi, y_lo, y_hi)`` from DATASEC.
+
+    MegaCam raw CCDs carry an unmasked 32-pixel left overscan (x_0idx <= 31,
+    ~-274 ADU) and right overscan (x_0idx >= 2080) that SExtractor VIGNETs do not
+    flag with -1e30. Masking pixels outside DATASEC eliminates overscan bleed
+    into edge stars cleanly.
+    """
+    raw = str(hdr.get("DATASEC", "[33:2080,1:4612]"))
+    m = re.search(r"\[\s*(\d+)\s*:\s*(\d+)\s*,\s*(\d+)\s*:\s*(\d+)\s*\]", raw)
+    if m is None:
+        return 32, 2080, 0, 4612
+    x1, x2, y1, y2 = (int(m.group(i)) for i in range(1, 5))
+    return x1 - 1, x2, y1 - 1, y2
+
+
 def _read_star_fits_bytes(raw_bytes: bytes):
     with fits.open(io.BytesIO(raw_bytes)) as hdul:
         imhead_cards = hdul["LDAC_IMHEAD"].data[0][0]
         hdr = fits.Header.fromstring("\n".join(imhead_cards), sep="\n")
         gain = float(hdr.get("GAIN", 1.585))
+        datasec = _parse_datasec(hdr)
         d = hdul["LDAC_OBJECTS"].data
         if len(d) == 0:
             return None
@@ -128,9 +145,23 @@ def _read_star_fits_bytes(raw_bytes: bytes):
         dec = np.asarray(d["YWIN_WORLD"], dtype=np.float64)
         jacs = _local_jacobians(imhead_cards, pos)
     return dict(
-        vig=vig, pos=pos, off=off, snr=snr, mag=mag, flux=flux,
-        ra=ra, dec=dec, jacs=jacs, gain=gain,
+        vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
+        ra=ra, dec=dec, jacs=jacs, gain=gain, datasec=datasec,
     )
+
+
+def _vignet_valid_mask(vig: np.ndarray, bary: np.ndarray, datasec: tuple[int, int, int, int]) -> np.ndarray:
+    """True for unmasked star vignet pixels lying strictly inside active CCD DATASEC."""
+    valid = vig > -1e29
+    _, H, W = vig.shape
+    x_lo, x_hi, y_lo, y_hi = datasec
+    xc = np.floor(bary[:, 0] - 1.0 + 0.49999).astype(np.int64)
+    yc = np.floor(bary[:, 1] - 1.0 + 0.49999).astype(np.int64)
+    col_x = xc[:, None] + (np.arange(W, dtype=np.int64) - W // 2)[None, :]
+    row_y = yc[:, None] + (np.arange(H, dtype=np.int64) - H // 2)[None, :]
+    in_x = (col_x >= x_lo) & (col_x < x_hi)
+    in_y = (row_y >= y_lo) & (row_y < y_hi)
+    return valid & in_y[:, :, None] & in_x[:, None, :]
 
 
 def _read_psf_bytes(raw_bytes: bytes, ccd: int):
@@ -210,8 +241,8 @@ def _assemble_exposure(
         if cat_bytes_by_ccd is not None and c in cat_bytes_by_ccd:
             acc_xy = _read_psfex_cat_bytes(cat_bytes_by_ccd[c])
 
-        # Compute CCD sky std from training stars' outer annulus.
-        tr_valid = tr["vig"] > -1e29
+        # Compute CCD sky std from clean interior (DATASEC) outer annulus of training stars.
+        tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
         ccd_sky = _robust_sky_std(tr["vig"], tr_valid)
 
         top = R.is_top_ccd(c)
@@ -222,7 +253,7 @@ def _assemble_exposure(
             if block is None:
                 continue
             k = len(block["snr"])
-            valid = block["vig"] > -1e29
+            valid = _vignet_valid_mask(block["vig"], block["bary"], block["datasec"])
             vig = np.where(valid, block["vig"], 0.0).astype(np.float32)
             off_ccd = block["off"]
             if top:
