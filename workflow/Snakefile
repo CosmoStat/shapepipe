@@ -867,6 +867,24 @@ WEIGHTMASK_STREAKS = (
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
+TRACTOR_PHOTOMETRY = flag(config.get("tractor_photometry", False))
+TRACTOR_CFG = config.get("tractor") or {}
+
+
+def tractor_phot(tile):
+    """Per-tile Stage 3 Tractor photometry Parquet under scratch."""
+    return (
+        f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+        f"tractor_phot-{tile.replace('.', '-')}.parquet"
+    )
+
+
+def tractor_targets():
+    return (
+        [tile_manifest(t, "tile_tractor") for t in TILES_READY]
+        if TRACTOR_PHOTOMETRY
+        else []
+    )
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not
@@ -1517,6 +1535,7 @@ localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist
 rule all:
     input:
         [final_cat(t) for t in TILES_READY],
+        tractor_targets(),
         persist_targets(),
         star_cat_targets(),
         exposure_maps_targets(),

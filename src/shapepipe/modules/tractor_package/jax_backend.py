@@ -1,0 +1,892 @@
+"""GPU/CPU BATCHED JAX TRACTOR BACKEND.
+
+Forward-model multi-band Sersic photometry and exact pixel-PSF GAaP baseline
+in JAX.
+
+Key optimizations over the initial prototype:
+- Analytic k-space derivatives of the bilinear Fourier-Hankel Sersic table
+  (eliminates ``jax.jacfwd`` graph overhead and redundant primal FFTs).
+- Zero-``fftshift`` stamp indexing (sources placed directly on ``[0:S, 0:S]``
+  of the periodic ``2S x 2S`` FFT grid with identical wrap-around margin).
+- Precomputed per-cell PSF spectra ``psf_k (C, B, F, F // 2 + 1)`` shared
+  across all scenes in a tile and reused by the GAaP estimator.
+- Exact Schur-complement shape-marginalized total-flux variance
+  (``flux_var_tot``) alongside fixed-shape marginal Fisher inverse variance
+  (``flux_ivar``) and fixed-shape sky significance (``skysig``).
+- Persistent XLA compilation cache via ``SP_JAX_CACHE_DIR`` and canonical
+  batch sizes per ``(S, K)`` bucket.
+
+"""
+
+from __future__ import annotations
+
+import os
+from functools import partial
+
+import numpy as np
+
+os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+
+import jax  # noqa: E402
+import jax.numpy as jnp  # noqa: E402
+
+jax.config.update("jax_enable_x64", True)
+# Disable TF32 truncation on Ampere/Hopper GPUs so normal-matrix contractions
+# (T^T W T and C^T W C) keep full IEEE float32 precision and match CPU parity.
+jax.config.update("jax_default_matmul_precision", "highest")
+if os.environ.get("SP_JAX_CACHE_DIR"):
+    jax.config.update(
+        "jax_compilation_cache_dir",
+        os.environ["SP_JAX_CACHE_DIR"],
+    )
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
+
+from .constants import (  # noqa: E402
+    DX_MAX_PIX,
+    G_MAX,
+    N_MAX,
+    N_MIN,
+    NPAR,
+    PRIOR_SIG,
+    RE_MAX_PIX,
+    RE_MIN_PIX,
+)
+from .hankel import (  # noqa: E402
+    HN_KNOTS,
+    HN_MAX,
+    HN_MIN,
+    LOGQ_MAX,
+    LOGQ_MIN,
+    Q_KNOTS,
+    ensure_hankel_table,
+)
+
+_INV_LN10 = np.float32(1.0 / np.log(10.0))
+_DN = np.float32((HN_MAX - HN_MIN) / (HN_KNOTS - 1))
+_DQ = np.float32((LOGQ_MAX - LOGQ_MIN) / (Q_KNOTS - 1))
+_Q_MIN = np.float32(10.0**LOGQ_MIN)
+_PRIOR_SIG = np.asarray(PRIOR_SIG, dtype=np.float32)
+
+_COMPILED_FIT: dict[tuple, object] = {}
+_COMPILED_GAAP: dict[tuple, object] = {}
+
+
+def fft_size(stamp_s: int) -> int:
+    """Return the padded FFT side ``F = 2 * S`` for stamp size ``S``."""
+    return 2 * int(stamp_s)
+
+
+def kgrid(fft_n: int) -> tuple[jax.Array, jax.Array]:
+    """Return ``(kx, ky)`` angular frequency grids for ``rfft2`` of size F."""
+    ky = 2.0 * jnp.pi * jnp.fft.fftfreq(fft_n)
+    kx = 2.0 * jnp.pi * jnp.fft.rfftfreq(fft_n)
+    ky_g, kx_g = jnp.meshgrid(ky, kx, indexing="ij")
+    return kx_g.astype(jnp.float32), ky_g.astype(jnp.float32)
+
+
+def precompute_psf_k(psf: np.ndarray, fft_n: int) -> jax.Array:
+    """Transform odd centred PSF stamps ``(..., P, P)`` to ``rfft2`` spectra.
+
+    The PSF centre ``(P - 1) // 2`` is mapped to array index ``(0, 0)`` so
+    that multiplying by ``exp(-i (kx * sx + ky * sy))`` and calling
+    ``irfft2`` places the convolved source directly at ``(sx, sy)`` inside
+    ``[0:S, 0:S]`` with no ``fftshift``.
+
+    Parameters
+    ----------
+    psf : numpy.ndarray
+        Unit-normalised (or positive) PSF stamps of shape ``(..., P, P)``.
+    fft_n : int
+        FFT grid side ``F``.
+
+    Returns
+    -------
+    jax.Array
+        Complex64 ``rfft2`` array of shape ``(..., F, F // 2 + 1)``.
+
+    """
+    p_arr = jnp.asarray(psf, dtype=jnp.float32)
+    p_size = p_arr.shape[-1]
+    p_arr = p_arr / jnp.maximum(
+        jnp.sum(p_arr, axis=(-2, -1), keepdims=True),
+        1e-30,
+    )
+    pad_lo = fft_n // 2 - p_size // 2
+    pad_hi = fft_n - p_size - pad_lo
+    pad_width = [(0, 0)] * (p_arr.ndim - 2) + [
+        (pad_lo, pad_hi),
+        (pad_lo, pad_hi),
+    ]
+    padded = jnp.pad(p_arr, pad_width)
+    return jnp.fft.rfft2(
+        jnp.fft.ifftshift(padded, axes=(-2, -1)),
+        axes=(-2, -1),
+    )
+
+
+def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
+    """Fourier amplitude and analytic derivatives in ``(logre, n, g1, g2)``."""
+    re = jnp.exp(logre)
+    g_sq = g1 * g1 + g2 * g2
+    denom = jnp.maximum(1.0 - g_sq, 1e-3)
+    inv = 1.0 / denom
+    mxx = ((1.0 + g1) ** 2 + g2 * g2) * inv
+    myy = ((1.0 - g1) ** 2 + g2 * g2) * inv
+    mxy = 2.0 * g2 * inv
+
+    kx2 = kx * kx
+    ky2 = ky * ky
+    two_kx_ky = 2.0 * kx * ky
+    u_raw = mxx * kx2 + mxy * two_kx_ky + myy * ky2
+    u_pos = jnp.maximum(u_raw, 0.0)
+    u_safe = u_pos + 1e-30
+    q = re * jnp.sqrt(u_safe)
+    logq = jnp.log10(jnp.maximum(q, _Q_MIN))
+
+    pn_raw = (n - HN_MIN) / _DN
+    pn = jnp.clip(pn_raw, 0.0, HN_KNOTS - 1.0001)
+    i0 = jnp.floor(pn).astype(jnp.int32)
+    fn = pn - i0.astype(jnp.float32)
+
+    pq_raw = (logq - LOGQ_MIN) / _DQ
+    pq = jnp.clip(pq_raw, 0.0, Q_KNOTS - 1.0001)
+    j0 = jnp.floor(pq).astype(jnp.int32)
+    fq = pq - j0.astype(jnp.float32)
+
+    v00 = tbl[i0, j0]
+    v01 = tbl[i0, j0 + 1]
+    v10 = tbl[i0 + 1, j0]
+    v11 = tbl[i0 + 1, j0 + 1]
+
+    val = (1.0 - fn) * ((1.0 - fq) * v00 + fq * v01) + fn * (
+        (1.0 - fq) * v10 + fq * v11
+    )
+    in_q = (q >= _Q_MIN) & (logq <= LOGQ_MAX)
+    in_n = (pn_raw >= 0.0) & (pn_raw <= HN_KNOTS - 1.0001)
+    amp_sersic = jnp.where(
+        q < _Q_MIN, 1.0, jnp.where(logq > LOGQ_MAX, 0.0, val)
+    )
+    amp = jnp.where(point, 1.0, amp_sersic)
+
+    damp_dn_raw = ((1.0 - fq) * (v10 - v00) + fq * (v11 - v01)) / _DN
+    damp_dq_raw = ((1.0 - fn) * (v01 - v00) + fn * (v11 - v10)) / _DQ
+    damp_dn = jnp.where((~point) & in_q & in_n, damp_dn_raw, 0.0)
+    damp_dlogq = jnp.where((~point) & in_q, damp_dq_raw, 0.0)
+
+    in_g = (1.0 - g_sq) > 1e-3
+    dmxx_dg1 = jnp.where(in_g, (2.0 * (1.0 + g1) + 2.0 * g1 * mxx) * inv, 0.0)
+    dmxx_dg2 = jnp.where(in_g, 2.0 * g2 * (1.0 + mxx) * inv, 0.0)
+    dmyy_dg1 = jnp.where(in_g, (-2.0 * (1.0 - g1) + 2.0 * g1 * myy) * inv, 0.0)
+    dmyy_dg2 = jnp.where(in_g, 2.0 * g2 * (1.0 + myy) * inv, 0.0)
+    dmxy_dg1 = jnp.where(in_g, 2.0 * g1 * mxy * inv, 0.0)
+    dmxy_dg2 = jnp.where(in_g, (2.0 + 2.0 * g2 * mxy) * inv, 0.0)
+
+    du_dg1 = dmxx_dg1 * kx2 + dmxy_dg1 * two_kx_ky + dmyy_dg1 * ky2
+    du_dg2 = dmxx_dg2 * kx2 + dmxy_dg2 * two_kx_ky + dmyy_dg2 * ky2
+    half_inv_ln10 = np.float32(0.5) * _INV_LN10
+    dlogq_dg1 = jnp.where(u_raw > 0.0, half_inv_ln10 * du_dg1 / u_safe, 0.0)
+    dlogq_dg2 = jnp.where(u_raw > 0.0, half_inv_ln10 * du_dg2 / u_safe, 0.0)
+
+    damp_dlogre = damp_dlogq * _INV_LN10
+    damp_dg1 = damp_dlogq * dlogq_dg1
+    damp_dg2 = damp_dlogq * dlogq_dg2
+    return amp, damp_dlogre, damp_dn, damp_dg1, damp_dg2
+
+
+def _template_only_one(
+    theta, x0, y0, point, psf_k, kx, ky, tbl, stamp_s, fft_n
+):
+    """Unit-flux PSF-convolved image ``(B, S, S)`` of one source."""
+    dx, dy, logre, n, g1, g2 = theta
+    amp, _, _, _, _ = _sersic_amp_and_grad(
+        kx, ky, logre, n, g1, g2, point, tbl
+    )
+    sx, sy = x0 + dx, y0 + dy
+    ph = kx * sx + ky * sy
+    phase = jnp.cos(ph) - 1j * jnp.sin(ph)
+    gk = amp * phase
+    im = jnp.fft.irfft2(
+        gk[None] * psf_k,
+        s=(fft_n, fft_n),
+        axes=(-2, -1),
+    )
+    return im[:, :stamp_s, :stamp_s]
+
+
+def _template_and_grad_one(
+    theta,
+    x0,
+    y0,
+    point,
+    psf_k,
+    kx,
+    ky,
+    tbl,
+    stamp_s,
+    fft_n,
+):
+    """Unit-flux image ``(B, S, S)`` and Jacobian ``(6, B, S, S)``."""
+    dx, dy, logre, n, g1, g2 = theta
+    amp, da_dl, da_dn, da_dg1, da_dg2 = _sersic_amp_and_grad(
+        kx, ky, logre, n, g1, g2, point, tbl
+    )
+    sx, sy = x0 + dx, y0 + dy
+    ph = kx * sx + ky * sy
+    phase = jnp.cos(ph) - 1j * jnp.sin(ph)
+    gk = amp * phase
+    all_k = jnp.stack(
+        [
+            gk,
+            (-1j * kx) * gk,
+            (-1j * ky) * gk,
+            da_dl * phase,
+            da_dn * phase,
+            da_dg1 * phase,
+            da_dg2 * phase,
+        ],
+        axis=0,
+    )
+    im = jnp.fft.irfft2(
+        all_k[:, None] * psf_k[None],
+        s=(fft_n, fft_n),
+        axes=(-2, -1),
+    )[:, :, :stamp_s, :stamp_s]
+    return im[0], im[1:]
+
+
+def _solve_fluxes(templates, data, ivar, active):
+    """Joint linear least-squares fluxes of K sources per band."""
+    tw = templates * ivar[None]
+    gram = jnp.einsum("kbp,lbp->bkl", tw, templates)
+    rhs = jnp.einsum("kbp,bp->bk", tw, data)
+    diag = jnp.diagonal(gram, axis1=1, axis2=2)
+    dead = (~active)[None, :] | (diag <= 0.0)
+    eye = jnp.eye(templates.shape[0], dtype=templates.dtype)
+    gram_reg = gram + eye[None] * jnp.where(dead, 1.0, 1e-6 * diag)[:, :, None]
+    flux = jnp.linalg.solve(
+        gram_reg.astype(jnp.float64),
+        rhs[..., None].astype(jnp.float64),
+    )[..., 0].astype(templates.dtype)
+    flux = jnp.where(dead, 0.0, flux)
+    resid = data - jnp.einsum("bk,kbp->bp", flux, templates)
+    chi2b = jnp.sum(ivar * resid * resid, axis=-1)
+    return flux, gram_reg, resid, chi2b
+
+
+def _augment_sky(templates_flat, active, sky: bool):
+    """Optionally append a unit constant sky template as source K."""
+    if not sky:
+        return templates_flat, active
+    ones_t = jnp.ones(
+        (1,) + templates_flat.shape[1:], dtype=templates_flat.dtype
+    )
+    ones_a = jnp.ones((1,), dtype=jnp.bool_)
+    return jnp.concatenate([templates_flat, ones_t], axis=0), jnp.concatenate(
+        [active, ones_a], axis=0
+    )
+
+
+def _clip_theta(theta):
+    """Project shape parameters onto the physical parameter box."""
+    lo = jnp.array(
+        [-DX_MAX_PIX, -DX_MAX_PIX, np.log(RE_MIN_PIX), N_MIN, -G_MAX, -G_MAX],
+        dtype=jnp.float32,
+    )
+    hi = jnp.array(
+        [DX_MAX_PIX, DX_MAX_PIX, np.log(RE_MAX_PIX), N_MAX, G_MAX, G_MAX],
+        dtype=jnp.float32,
+    )
+    clipped = jnp.clip(theta, lo, hi)
+    g_abs = jnp.sqrt(clipped[..., 4] ** 2 + clipped[..., 5] ** 2)
+    scale = jnp.where(g_abs > G_MAX, G_MAX / jnp.maximum(g_abs, 1e-6), 1.0)
+    return clipped.at[..., 4].multiply(scale).at[..., 5].multiply(scale)
+
+
+def _bound_hit_target(theta0):
+    """Return True if the target's shape sits on any parameter bound."""
+    dx, dy, logre, n, g1, g2 = theta0
+    g_abs = jnp.sqrt(g1 * g1 + g2 * g2)
+    return (
+        (jnp.abs(dx) >= DX_MAX_PIX - 1e-3)
+        | (jnp.abs(dy) >= DX_MAX_PIX - 1e-3)
+        | (logre <= np.log(RE_MIN_PIX) + 1e-3)
+        | (logre >= np.log(RE_MAX_PIX) - 1e-3)
+        | (n <= N_MIN + 1e-3)
+        | (n >= N_MAX - 1e-3)
+        | (g_abs >= G_MAX - 1e-3)
+    )
+
+
+def _eval_lm(
+    theta,
+    theta0,
+    x0,
+    y0,
+    point,
+    active,
+    free,
+    psf_k,
+    data,
+    ivar,
+    wm,
+    kx,
+    ky,
+    tbl,
+    stamp_s,
+    fft_n,
+    sky: bool,
+):
+    """Evaluate total chi2, variable-projection Hessian H, and gradient g."""
+    n_src = theta.shape[0]
+    fn_tg = lambda th, a, b, p: _template_and_grad_one(  # noqa: E731
+        th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+    )
+    t_img, dt_img = jax.vmap(fn_tg)(theta, x0, y0, point)
+    t_img = t_img * active[:, None, None, None]
+    n_bands = t_img.shape[1]
+    t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
+    ta, act = _augment_sky(t_flat, active, sky)
+    flux, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
+
+    psig = jnp.asarray(_PRIOR_SIG)
+    prior_res = (theta - theta0) / psig
+    chi2 = jnp.sum(chi2b * wm) + jnp.sum(prior_res * prior_res * free[:, None])
+
+    dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
+        active & free
+    )[:, None, None, None]
+    jac_c = (dt_flat * flux.T[:n_src, None, :, None]).reshape(
+        n_src * NPAR, n_bands, stamp_s * stamp_s
+    )
+    jac_cw = jac_c * (ivar * wm[:, None])[None]
+    hess = jnp.einsum("ibp,jbp->ij", jac_cw, jac_c)
+    cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta)
+    gi_cross = jnp.linalg.solve(
+        gram.astype(jnp.float64),
+        jnp.swapaxes(cross, 1, 2).astype(jnp.float64),
+    ).astype(hess.dtype)
+    hess = hess - jnp.einsum(
+        "bik,bkj->ij",
+        cross,
+        gi_cross / jnp.maximum(wm, 1e-12)[:, None, None],
+    )
+    grad = jnp.einsum("ibp,bp->i", jac_cw, resid)
+
+    pw = (free[:, None] / (psig * psig)[None, :]).reshape(-1)
+    hess = hess + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
+    grad = grad - pw * (theta - theta0).reshape(-1)
+    return chi2, hess, grad
+
+
+def _final_eval(
+    theta,
+    x0,
+    y0,
+    point,
+    active,
+    free,
+    psf_k,
+    data,
+    ivar,
+    kx,
+    ky,
+    tbl,
+    stamp_s,
+    fft_n,
+    sky: bool,
+    with_shape_cov: bool = True,
+    with_skysig: bool = True,
+):
+    """Evaluate final fluxes, Fisher errors, Schur shape covariance, flags."""
+    n_src = theta.shape[0]
+    if with_shape_cov:
+        fn_tg = lambda th, a, b, p: _template_and_grad_one(  # noqa: E731
+            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+        t_img, dt_img = jax.vmap(fn_tg)(theta, x0, y0, point)
+    else:
+        fn_t = lambda th, a, b, p: _template_only_one(  # noqa: E731
+            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+        t_img = jax.vmap(fn_t)(theta, x0, y0, point)
+        dt_img = None
+
+    t_img = t_img * active[:, None, None, None]
+    n_bands = t_img.shape[1]
+    t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
+    ta, act = _augment_sky(t_flat, active, sky)
+    flux_all, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
+
+    gram_f64 = gram.astype(jnp.float64)
+    cov_f64 = jnp.linalg.inv(gram_f64)
+    dcov_f64 = jnp.diagonal(cov_f64, axis1=1, axis2=2)
+    var_fixed = jnp.maximum(dcov_f64[:, 0], 1e-30)
+
+    if with_shape_cov and dt_img is not None:
+        psig = jnp.asarray(_PRIOR_SIG, dtype=jnp.float64)
+        pw = (
+            free[:, None].astype(jnp.float64) / (psig * psig)[None, :]
+        ).reshape(-1)
+        dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
+            active & free
+        )[:, None, None, None]
+        jac_c = (dt_flat * flux_all[:, :n_src].T[:, None, :, None]).reshape(
+            n_src * NPAR, n_bands, stamp_s * stamp_s
+        )
+        jac_cw = jac_c * ivar[None]
+        h_tt = jnp.einsum("ibp,jbp->ij", jac_cw, jac_c).astype(jnp.float64)
+        h_tt = h_tt + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
+        cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta).astype(jnp.float64)
+        x_mat = jnp.linalg.solve(gram_f64, jnp.swapaxes(cross, 1, 2))
+        s_theta = h_tt - jnp.einsum("bik,bkj->ij", cross, x_mat)
+        s_theta = 0.5 * (s_theta + s_theta.T) + 1e-12 * jnp.eye(
+            n_src * NPAR, dtype=jnp.float64
+        )
+        v_tgt = x_mat[:, 0, :]  # (B, 6K)
+        u_tgt = jnp.linalg.solve(s_theta, v_tgt.T)  # (6K, B)
+        var_shape = jnp.maximum(jnp.einsum("bi,ib->b", v_tgt, u_tgt), 0.0)
+        var_shape = jnp.where(jnp.isfinite(var_shape), var_shape, 0.0)
+        var_tot = var_fixed + var_shape
+    else:
+        var_tot = var_fixed
+
+    npix = jnp.sum(ivar > 0.0, axis=-1)
+    if with_skysig:
+        if sky:
+            sky_lvl = flux_all[:, n_src]
+            sky_var = jnp.maximum(dcov_f64[:, n_src], 1e-30)
+        else:
+            ta_s, act_s = _augment_sky(t_flat, active, True)
+            f_s, g_s, _, _ = _solve_fluxes(ta_s, data, ivar, act_s)
+            cov_s = jnp.linalg.inv(g_s.astype(jnp.float64))
+            sky_lvl = f_s[:, n_src]
+            sky_var = jnp.maximum(cov_s[:, n_src, n_src], 1e-30)
+        skysig = jnp.where(
+            npix > 0,
+            sky_lvl / jnp.sqrt(sky_var).astype(jnp.float32),
+            0.0,
+        ).astype(jnp.float32)
+    else:
+        skysig = jnp.zeros(n_bands, dtype=jnp.float32)
+
+    flux = flux_all[:, :n_src]
+    t0 = jnp.maximum(t_flat[0], 0.0)
+    norm = jnp.maximum(jnp.sum(t0, axis=-1), 1e-12)
+    others = jnp.einsum("bk,kbp->bp", flux.at[:, 0].set(0.0), t_flat)
+
+    return dict(
+        flux=flux[:, 0],
+        flux_ivar=(1.0 / var_fixed).astype(jnp.float32),
+        flux_var_tot=var_tot.astype(jnp.float32),
+        flux_ivar_iso=gram[:, 0, 0],
+        skysig=skysig,
+        chi2b=chi2b,
+        npix=npix,
+        rchisq=jnp.sum(t0 * ivar * resid * resid, axis=-1) / norm,
+        fracflux=jnp.sum(t0 * others, axis=-1)
+        / jnp.maximum(flux[:, 0] * jnp.sum(t0 * t0, axis=-1), 1e-30),
+        fracmasked=jnp.sum(t0 * (ivar <= 0.0), axis=-1) / norm,
+        fracin=jnp.sum(t0, axis=-1),
+        resid=resid.reshape(-1, stamp_s, stamp_s),
+        model=(data - resid).reshape(-1, stamp_s, stamp_s),
+    )
+
+
+def _fit_one(
+    theta0,
+    x0,
+    y0,
+    point,
+    active,
+    free,
+    psf_k,
+    data,
+    ivar,
+    wm,
+    kx,
+    ky,
+    tbl,
+    stamp_s,
+    fft_n,
+    n_iter: int,
+    sky: bool,
+):
+    """Run Levenberg-Marquardt variable projection on one scene."""
+    d_flat = data.reshape(data.shape[0], -1)
+    w_flat = ivar.reshape(ivar.shape[0], -1)
+    ev = partial(
+        _eval_lm,
+        theta0=theta0,
+        x0=x0,
+        y0=y0,
+        point=point,
+        active=active,
+        free=free,
+        psf_k=psf_k,
+        data=d_flat,
+        ivar=w_flat,
+        wm=wm,
+        kx=kx,
+        ky=ky,
+        tbl=tbl,
+        stamp_s=stamp_s,
+        fft_n=fft_n,
+        sky=sky,
+    )
+    chi2, hess, grad = ev(theta0)
+
+    def _step(state, _):
+        theta, c2, h_mat, g_vec, lam = state
+        dh = jnp.maximum(jnp.diag(h_mat), 1e-12)
+        step = jnp.linalg.solve(
+            (h_mat + jnp.diag(lam * dh)).astype(jnp.float64),
+            g_vec.astype(jnp.float64),
+        ).astype(theta.dtype).reshape(theta.shape)
+        step = jnp.where(jnp.isfinite(step), step, 0.0)
+        trial = _clip_theta(theta + step)
+        c2_new, h_new, g_new = ev(trial)
+        ok = jnp.isfinite(c2_new) & (c2_new < c2)
+        next_state = (
+            jnp.where(ok, trial, theta),
+            jnp.where(ok, c2_new, c2),
+            jnp.where(ok, h_new, h_mat),
+            jnp.where(ok, g_new, g_vec),
+            jnp.clip(jnp.where(ok, lam * 0.3, lam * 8.0), 1e-6, 1e8),
+        )
+        return next_state, ok
+
+    init_state = (theta0, chi2, hess, grad, jnp.float32(1e-2))
+    (theta, chi2, _, _, _), acc = jax.lax.scan(
+        _step,
+        init_state,
+        None,
+        length=n_iter,
+    )
+
+    out = _final_eval(
+        theta,
+        x0,
+        y0,
+        point,
+        active,
+        free,
+        psf_k,
+        d_flat,
+        w_flat,
+        kx,
+        ky,
+        tbl,
+        stamp_s,
+        fft_n,
+        sky=sky,
+        with_shape_cov=True,
+        with_skysig=True,
+    )
+    # Target as point source at converged neighbours for TRACTOR_DCHI2_PSF.
+    pout = _final_eval(
+        theta,
+        x0,
+        y0,
+        point.at[0].set(True),
+        active,
+        free,
+        psf_k,
+        d_flat,
+        w_flat,
+        kx,
+        ky,
+        tbl,
+        stamp_s,
+        fft_n,
+        sky=sky,
+        with_shape_cov=False,
+        with_skysig=False,
+    )
+    out.update(
+        theta=theta,
+        chi2=chi2,
+        n_acc=jnp.sum(acc),
+        bound_hit=_bound_hit_target(theta[0]),
+        psf_flux=pout["flux"],
+        psf_flux_ivar=pout["flux_ivar"],
+        psf_chi2=pout["chi2b"],
+        psf_rchisq=pout["rchisq"],
+    )
+    return out
+
+
+def chunk_for(
+    stamp_s: int,
+    n_src: int,
+    n_bands: int = 6,
+    budget: float | None = None,
+) -> int:
+    """Return canonical GPU/CPU batch size for a ``(S, K, B)`` bucket.
+
+    Uses powers of two bounded in ``[8, 1024]`` so persistent XLA cache hits
+    are maximised across tiles.
+
+    """
+    if budget is None:
+        default_budget = (
+            1.6e10 if jax.default_backend() == "gpu" else 1.5e9
+        )
+        budget = float(os.environ.get("SP_TRACTOR_BUDGET", default_budget))
+    fft_n = fft_size(stamp_s)
+    # Peak per-scene buffer holds K * (NPAR + 1) * B complex half-spectra plus
+    # spatial templates/derivatives.
+    per_scene = n_src * (NPAR + 1) * n_bands * fft_n * (fft_n // 2 + 1) * 8 * 5
+    exp_val = np.clip(np.floor(np.log2(max(budget / per_scene, 1.0))), 3, 10)
+    return int(2**exp_val)
+
+
+def fit_scenes(
+    data: np.ndarray,
+    ivar: np.ndarray,
+    psf_k: jax.Array,
+    psf_index: np.ndarray,
+    x0: np.ndarray,
+    y0: np.ndarray,
+    theta0: np.ndarray,
+    point: np.ndarray,
+    active: np.ndarray,
+    free: np.ndarray | None = None,
+    morph_bands: np.ndarray | None = None,
+    n_iter: int = 12,
+    chunk: int | None = None,
+    keep_images: bool = False,
+    sky: bool = False,
+) -> dict[str, np.ndarray]:
+    """Fit ``N`` multi-band scenes on GPU or CPU in compiled fixed batches.
+
+    Parameters
+    ----------
+    data, ivar : numpy.ndarray
+        Scene stamps of shape ``(N, B, S, S)`` float32.
+    psf_k : jax.Array
+        Precomputed PSF spectra ``(C, B, F, F // 2 + 1)`` from
+        :func:`precompute_psf_k`.
+    psf_index : numpy.ndarray
+        Cell index per scene into ``psf_k``, shape ``(N,)`` int.
+    x0, y0 : numpy.ndarray
+        Initial stamp positions ``(N, K)`` float32.
+    theta0 : numpy.ndarray
+        Initial shape vectors ``(N, K, 6)`` float32.
+    point, active : numpy.ndarray
+        Boolean masks ``(N, K)``.
+    free : numpy.ndarray, optional
+        Boolean mask ``(N, K)`` of sources whose shape is fitted; defaults to
+        ``active``.
+    morph_bands : numpy.ndarray, optional
+        Band weights ``(B,)`` in the shape fit; defaults to all ones.
+    n_iter : int, optional
+        Number of LM iterations, default ``12``.
+    chunk : int, optional
+        Batch size per device call; defaults to :func:`chunk_for`.
+    keep_images : bool, optional
+        If True, retain ``resid`` and ``model`` stamps in output.
+    sky : bool, optional
+        If True, fit a free constant sky per band jointly during LM.
+
+    Returns
+    -------
+    dict of str to numpy.ndarray
+        Target-indexed arrays of fluxes, errors, fit quality, and flags.
+
+    """
+    n_scenes, n_bands, stamp_s, _ = data.shape
+    n_src = x0.shape[1]
+    fft_n = fft_size(stamp_s)
+    if chunk is None:
+        chunk = chunk_for(stamp_s, n_src, n_bands)
+    if n_scenes <= max(chunk // 8, 8):
+        chunk = max(chunk // 8, 8)
+
+    wm = (
+        np.ones(n_bands, dtype=np.float32)
+        if morph_bands is None
+        else np.asarray(morph_bands, dtype=np.float32)
+    )
+    free_arr = active if free is None else free
+    key = (
+        stamp_s,
+        n_src,
+        n_bands,
+        n_iter,
+        tuple(wm.tolist()),
+        bool(sky),
+        chunk,
+    )
+    if key not in _COMPILED_FIT:
+        kx, ky = kgrid(fft_n)
+        tbl = jnp.asarray(ensure_hankel_table()["s_hat"], dtype=jnp.float32)
+        wm_j = jnp.asarray(wm, dtype=jnp.float32)
+
+        def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w):
+            psfk_batch = psfk_cells[pidx]
+            one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w: _fit_one(  # noqa: E731
+                _t0,
+                _a,
+                _b,
+                _p,
+                _ac,
+                _fr,
+                _pk,
+                _d,
+                _w,
+                wm_j,
+                kx,
+                ky,
+                tbl,
+                stamp_s,
+                fft_n,
+                n_iter,
+                bool(sky),
+            )
+            return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w)
+
+        _COMPILED_FIT[key] = jax.jit(_batch_fn)
+
+    fn = _COMPILED_FIT[key]
+    outs = []
+    for start in range(0, n_scenes, chunk):
+        sl = slice(start, min(start + chunk, n_scenes))
+        n_cur = sl.stop - sl.start
+
+        def _pad(arr):
+            sub = arr[sl]
+            if n_cur < chunk:
+                return np.concatenate(
+                    [sub, np.repeat(sub[-1:], chunk - n_cur, axis=0)],
+                    axis=0,
+                )
+            return sub
+
+        res = fn(
+            psf_k,
+            jnp.asarray(_pad(psf_index), dtype=jnp.int32),
+            jnp.asarray(_pad(theta0), dtype=jnp.float32),
+            jnp.asarray(_pad(x0), dtype=jnp.float32),
+            jnp.asarray(_pad(y0), dtype=jnp.float32),
+            jnp.asarray(_pad(point), dtype=jnp.bool_),
+            jnp.asarray(_pad(active), dtype=jnp.bool_),
+            jnp.asarray(_pad(free_arr), dtype=jnp.bool_),
+            jnp.asarray(_pad(data), dtype=jnp.float32),
+            jnp.asarray(_pad(ivar), dtype=jnp.float32),
+        )
+        outs.append(
+            {
+                k: np.asarray(v)[:n_cur]
+                for k, v in res.items()
+                if keep_images or k not in ("resid", "model")
+            }
+        )
+    return {k: np.concatenate([o[k] for o in outs], axis=0) for k in outs[0]}
+
+
+def _gaap_one(data, ivar, psf_k, x0, y0, sig_w, kx, ky, stamp_s, fft_n):
+    """Ideal pixel-PSF GAaP flux and variance on one scene (zero fftshift)."""
+    ph = kx * x0 + ky * y0
+    wk = (
+        2.0
+        * jnp.pi
+        * (sig_w * sig_w)
+        * jnp.exp(-0.5 * (sig_w * sig_w) * (kx * kx + ky * ky))
+        * (jnp.cos(ph) - 1j * jnp.sin(ph))
+    )
+    pk_ok = jnp.abs(psf_k) > 1e-12
+    pk_safe = jnp.where(pk_ok, psf_k, 1.0 + 0.0j)
+    ratio = jnp.where(pk_ok, wk[None] / pk_safe, 0.0 + 0.0j)
+    ker = jnp.fft.irfft2(ratio, s=(fft_n, fft_n), axes=(-2, -1))[
+        :, :stamp_s, :stamp_s
+    ]
+    gaap = jnp.sum(data * ker, axis=(-2, -1))
+    gaap_var = jnp.sum(
+        ker * ker / jnp.maximum(ivar, 1e-30) * (ivar > 0.0),
+        axis=(-2, -1),
+    )
+    return gaap, gaap_var
+
+
+def gaap_photometry(
+    data: np.ndarray,
+    ivar: np.ndarray,
+    psf_k: jax.Array,
+    psf_index: np.ndarray,
+    x0: np.ndarray,
+    y0: np.ndarray,
+    sig_w: np.ndarray,
+    chunk: int = 2048,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute ideal pixel-PSF GAaP fluxes and errors on the same stamps.
+
+    Parameters
+    ----------
+    data, ivar : numpy.ndarray
+        Scene stamps of shape ``(N, B, S, S)`` float32.
+    psf_k : jax.Array
+        Precomputed PSF spectra ``(C, B, F, F // 2 + 1)``.
+    psf_index : numpy.ndarray
+        Per-scene cell index ``(N,)``.
+    x0, y0 : numpy.ndarray
+        Target stamp positions ``(N,)`` float32.
+    sig_w : numpy.ndarray
+        Gaussian aperture sigma in pixels ``(N,)`` float32.
+    chunk : int, optional
+        Batch size per device call, default ``2048``.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(gaap_flux, gaap_err)``, each of shape ``(N, B)`` float32.
+
+    """
+    n_scenes, n_bands, stamp_s, _ = data.shape
+    fft_n = fft_size(stamp_s)
+    eff_chunk = chunk
+    if n_scenes <= max(chunk // 8, 8):
+        eff_chunk = max(chunk // 8, 8)
+
+    key = (stamp_s, n_bands, eff_chunk)
+    if key not in _COMPILED_GAAP:
+        kx, ky = kgrid(fft_n)
+
+        def _batch_gaap(psfk_cells, pidx, d, v, a, b, sw):
+            return jax.vmap(
+                lambda _d, _v, _pk, _a, _b, _sw: _gaap_one(
+                    _d, _v, _pk, _a, _b, _sw, kx, ky, stamp_s, fft_n
+                )
+            )(d, v, psfk_cells[pidx], a, b, sw)
+
+        _COMPILED_GAAP[key] = jax.jit(_batch_gaap)
+
+    fn = _COMPILED_GAAP[key]
+    flux_parts, var_parts = [], []
+    for start in range(0, n_scenes, eff_chunk):
+        sl = slice(start, min(start + eff_chunk, n_scenes))
+        n_cur = sl.stop - sl.start
+
+        def _pad(arr):
+            sub = arr[sl]
+            if n_cur < eff_chunk:
+                return np.concatenate(
+                    [sub, np.repeat(sub[-1:], eff_chunk - n_cur, axis=0)],
+                    axis=0,
+                )
+            return sub
+
+        gf, gv = fn(
+            psf_k,
+            jnp.asarray(_pad(psf_index), dtype=jnp.int32),
+            jnp.asarray(_pad(data), dtype=jnp.float32),
+            jnp.asarray(_pad(ivar), dtype=jnp.float32),
+            jnp.asarray(_pad(x0), dtype=jnp.float32),
+            jnp.asarray(_pad(y0), dtype=jnp.float32),
+            jnp.asarray(_pad(sig_w), dtype=jnp.float32),
+        )
+        flux_parts.append(np.asarray(gf)[:n_cur])
+        var_parts.append(np.asarray(gv)[:n_cur])
+    gaap_flux = np.concatenate(flux_parts, axis=0).astype(np.float32)
+    gaap_var = np.maximum(np.concatenate(var_parts, axis=0), 0.0)
+    gaap_err = np.sqrt(gaap_var).astype(np.float32)
+    return gaap_flux, gaap_err
