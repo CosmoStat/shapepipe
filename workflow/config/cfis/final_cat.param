@@ -233,7 +233,7 @@ NGMIX_T_PSF_RECONV_2M
 NGMIX_T_PSF_RECONV_2P
 NGMIX_T_PSF_RECONV_NOSHEAR
 
-# flux and error
+# flux, error, and matched-filter S/N
 NGMIX_FLUX_1M
 NGMIX_FLUX_1P
 NGMIX_FLUX_2M
@@ -244,6 +244,11 @@ NGMIX_FLUX_ERR_1P
 NGMIX_FLUX_ERR_2M
 NGMIX_FLUX_ERR_2P
 NGMIX_FLUX_ERR_NOSHEAR
+NGMIX_SNR_1M
+NGMIX_SNR_1P
+NGMIX_SNR_2M
+NGMIX_SNR_2P
+NGMIX_SNR_NOSHEAR
 
 # magnitudes
 # SExtractor detection columns, from the tile SExtractor run (tile_detect).
