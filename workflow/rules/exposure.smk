@@ -156,6 +156,7 @@ def _exp_psf_env():
             "setools_runner, star_colour_runner, psfex_runner, "
             "psfex_reg_runner, psfex_interp_runner"
         )
+        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     return env or None

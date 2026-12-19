@@ -98,7 +98,9 @@ class FileHandler(object):
     @run_dir.setter
     def run_dir(self, value):
 
-        self._run_dir = self.check_dir(value, check_exists=True)
+        self._run_dir = self.check_dir(
+            value, check_exists=not bool(os.environ.get("SP_ALLOW_EXISTING_RUN_DIR"))
+        )
 
     @property
     def _input_dir(self):
@@ -393,7 +395,10 @@ class FileHandler(object):
             self.run_dir,
         )
 
-        self.mkdir(self.run_dir)
+        if os.environ.get("SP_ALLOW_EXISTING_RUN_DIR"):
+            mkdir(self.run_dir)
+        else:
+            self.mkdir(self.run_dir)
         self.mkdir(self._log_dir)
         self.mkdir(self._tmp_dir)
 

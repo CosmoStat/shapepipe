@@ -444,6 +444,7 @@ def _tile_vignets_env():
         env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
     if PSF_REUSE_PREP:
         env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
+        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     return env or None

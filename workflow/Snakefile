@@ -350,6 +350,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_REG_STAR_THRESH",
         "SP_EXP_PSF_MODULES",
         "SP_TILE_VIGNETS_MODULES",
+        "SP_ALLOW_EXISTING_RUN_DIR",
         "SP_GAIA_BINARY_CAT",
         "SP_STAR_SELECTION",
         "SP_STAR_TRAIN_RATIO",
