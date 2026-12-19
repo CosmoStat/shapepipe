@@ -172,8 +172,10 @@ def render_warped_lanczos_batch(
 
         wx = _lanczos_kernel(fx[:, :, None] - taps[None, None, :], a=a)
         wy = _lanczos_kernel(fy[:, :, None] - taps[None, None, :], a=a)
-        wx = wx / jnp.maximum(jnp.sum(wx, axis=-1, keepdims=True), 1e-30)
-        wy = wy / jnp.maximum(jnp.sum(wy, axis=-1, keepdims=True), 1e-30)
+        sx = jnp.sum(wx, axis=-1, keepdims=True)
+        sy = jnp.sum(wy, axis=-1, keepdims=True)
+        wx = jnp.where(sx > 0.5, wx / jnp.maximum(sx, 0.5), wx)
+        wy = jnp.where(sy > 0.5, wy / jnp.maximum(sy, 0.5), wy)
 
         ix_idx = ix0[:, :, None] + taps.astype(jnp.int32)[None, None, :]
         iy_idx = iy0[:, :, None] + taps.astype(jnp.int32)[None, None, :]
@@ -423,8 +425,9 @@ def fit_rung2_pixel_exposure(exp: ExposureData, cfg: Rung2PixelConfig) -> dict:
     c_noise_g, floor_g = 1.0, float(cfg.shape_floor)
     c_noise_t, floor_t = 1.0, float(cfg.size_floor)
 
-    x_bf_all = exp.mag - 20.0
-    x_bf_zero = 23.0 - 20.0
+    bf_norm = 0.4 * np.log(10.0)
+    x_bf_all = (1.0 - np.power(10.0, -0.4 * np.clip(exp.mag - 20.0, -2.5, 10.0))) / bf_norm
+    x_bf_zero = 1.0 / bf_norm  # exact F -> 0 asymptote (+1.0857)
 
     for outer in range(max(1, cfg.n_outer_passes)):
         n_cit = int(cfg.n_centroid_iters) if outer == 0 else min(1, int(cfg.n_centroid_iters))

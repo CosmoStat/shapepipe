@@ -580,3 +580,23 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
 
     with pytest.raises(ValueError, match="Unsupported star_split_half"):
         jax_pipe.jax_pixel_star_fields({}, star_split_half="C")
+
+
+def test_lanczos_boundary_no_blowup():
+    """Out-of-bounds Lanczos taps must not divide by a near-zero/negative side-lobe sum."""
+    # Nonzero border pixels + large sub-pixel shift on 0.5-px grid with a=5
+    mod = jnp.ones((1, 101, 101), dtype=jnp.float64) * 1e-4
+    offs = jnp.array([[0.49, -0.49]], dtype=jnp.float64)
+    out = np.asarray(render_lanczos_batch(mod, offs, 0.5, 51, a=5))
+    assert np.all(np.isfinite(out))
+    assert float(np.max(np.abs(out))) < 5e-4, f"Edge blowup: max={np.max(np.abs(out))}"
+
+
+def test_flux_linear_bf_asymptote():
+    """Flux-linear brighter-fatter coordinate matches d/dmag=1 at mag=20 and bounds F->0 at +1.0857."""
+    bf_norm = 0.4 * np.log(10.0)
+    m = np.array([19.99, 20.0, 20.01, 25.0, 30.0])
+    x = (1.0 - np.power(10.0, -0.4 * np.clip(m - 20.0, -2.5, 10.0))) / bf_norm
+    assert abs(x[1]) < 1e-12
+    assert abs((x[2] - x[0]) / 0.02 - 1.0) < 1e-3
+    assert abs(x[-1] - 1.0 / bf_norm) < 1e-3

@@ -753,10 +753,14 @@ def fit_rung1_exposure(
     geom_tr = {k: jnp.asarray(v[tr_idx]) for k, v in geom_all.items()}
     geom_all_j = {k: jnp.asarray(v) for k, v in geom_all.items()}
 
-    # Magnitude-linear brighter-fatter regressor (centered at mag_ref = 20.0; Huber-robust!)
+    # Flux-linear brighter-fatter regressor normalized to per-mag slope units at mag_ref = 20.0:
+    #   x_bf(mag) = (1 - 10^{-0.4 * (mag - mag_ref)}) / (0.4 * ln 10)
+    # Near mag_ref, dx_bf/dmag = +1; as flux F -> 0 (faint galaxies), x_bf -> +1 / (0.4 ln 10) = +1.0857
+    # rather than diverging linearly in magnitude (which overshoots F -> 0 by ~2.8x at mag = 23).
     mag_ref = 20.0
-    x_bf_all = exp.mag - mag_ref
-    x_bf_faint = 23.0 - mag_ref
+    bf_norm = 0.4 * np.log(10.0)
+    x_bf_all = (1.0 - np.power(10.0, -0.4 * np.clip(exp.mag - mag_ref, -2.5, 10.0))) / bf_norm
+    x_bf_faint = 1.0 / bf_norm  # exact physical zero-flux (F -> 0) asymptote (+1.0857)
     bf_fit_mask = (exp.mag[tr_idx] > 18.3) & (exp.mag[tr_idx] < 22.3)
 
     fisher_var_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])

@@ -36,7 +36,8 @@ def _resample_matrix_1d(
     model_pos = (n_model // 2) + native / sampling
     idx = jnp.arange(n_model, dtype=jnp.float64)
     w = _lanczos_kernel(model_pos[:, None] - idx[None, :], a=a)
-    return w / jnp.maximum(jnp.sum(w, axis=1, keepdims=True), 1e-30)
+    s = jnp.sum(w, axis=1, keepdims=True)
+    return jnp.where(s > 0.5, w / jnp.maximum(s, 0.5), w)
 
 
 @partial(jax.jit, static_argnums=(2, 3, 4))
