@@ -346,8 +346,10 @@ def jax_pixel_star_fields(
     geom_all_j = {k: jnp.asarray(v) for k, v in geom_all.items()}
     k_base = cfg.kernel.replace("aniso_", "")
     aniso = cfg.kernel.startswith("aniso_")
-    x_bf_all = exp.mag - 20.0
-    x_bf_faint = 23.0 - 20.0
+    # Physical flux-linear BF regressor (normalized to per-mag slope at mag=20; exact F -> 0 asymptote)
+    bf_norm = 0.4 * np.log(10.0)
+    x_bf_all = (1.0 - np.power(10.0, -0.4 * np.clip(exp.mag - 20.0, -2.5, 10.0))) / bf_norm
+    x_bf_faint = 1.0 / bf_norm  # exact F -> 0 asymptote (+1.0857), avoiding linear-mag overshoot
 
     def _diag_k(geom, p):
         c, l, q, amp = np.exp(p[:4])

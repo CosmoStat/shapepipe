@@ -393,3 +393,13 @@ def test_lanczos_boundary_no_blowup():
     out = np.asarray(render_lanczos_batch(mod, offs, 0.5, 51, a=5))
     assert np.all(np.isfinite(out))
     assert float(np.max(np.abs(out))) < 5e-4, f"Edge blowup: max={np.max(np.abs(out))}"
+
+
+def test_flux_linear_bf_asymptote():
+    """Flux-linear brighter-fatter coordinate matches d/dmag=1 at mag=20 and bounds F->0 at +1.0857."""
+    bf_norm = 0.4 * np.log(10.0)
+    m = np.array([19.99, 20.0, 20.01, 25.0, 30.0])
+    x = (1.0 - np.power(10.0, -0.4 * np.clip(m - 20.0, -2.5, 10.0))) / bf_norm
+    assert abs(x[1]) < 1e-12
+    assert abs((x[2] - x[0]) / 0.02 - 1.0) < 1e-3
+    assert abs(x[-1] - 1.0 / bf_norm) < 1e-3
