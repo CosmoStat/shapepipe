@@ -181,7 +181,7 @@ def _run_save_ngmix(ngmix_path, obj_ids, cat_size_target=None):
 # stray ``_GAL_`` between COMPONENT and SHEAR cannot be absorbed by the
 # optional group (``GAL`` is not one of its alternatives) and there is no
 # other slot for it to land in.
-_COMPONENT = "G1|G2|T|SNR|FLUX|MAG|FLAGS"
+_COMPONENT = "G1|G2|T|SNR|FLUX|MAG|FLAGS|NFEV_FIT"
 _OBJECT = "PSF_ORIG|PSF_RECONV"
 _SHEAR = "NOSHEAR|1P|1M|2P|2M"
 GRAMMAR_RE = re.compile(
