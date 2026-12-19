@@ -1,5 +1,7 @@
 """Seeded property & physics invariant tests for the chromatic JAX pixel PSF layer."""
 
+import os
+
 import numpy as np
 import pytest
 
@@ -9,15 +11,21 @@ import jax.numpy as jnp
 jax.config.update("jax_enable_x64", True)
 
 from shapepipe.modules.jax_psf_package.chromatic import (
+    BPZ_TABLE_LAM0_NM,
     LAM_REF_NM,
+    MEGACAM_CALIBRATED_PHYS,
+    REF_BLN_MEAN_PSF_STAR,
+    REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
     ChromaticConfig,
     PhysicalChromaticParams,
-    evaluate_chromatic_3,
+    apply_chromatic_psf_shift,
+    evaluate_chromatic_from_header,
     fit_joint_bf_and_chromatic_3,
     maunakea_refraction_arcsec,
     observing_geometry,
     predict_physical_chromatic_moments,
+    spectral_moments_from_bpz,
     spectral_moments_from_colours,
     spectral_moments_from_powerlaw_gi,
     spectral_moments_from_sed,
@@ -55,12 +63,10 @@ def test_maunakea_refraction_matches_galsim_dcr():
             ) * (galsim.radians / galsim.arcsec)
             for l in lams
         ])
-        # Exact parity with GalSim DCR to machine precision (< 1e-11 arcsec)
         assert np.max(np.abs(got - ref)) < 1e-11
 
 
 def test_spectral_moments_powerlaw_and_two_color_sensitivity():
-    # Power-law SED f_lam ~ lam^beta must match direct SED integration
     wave = np.linspace(500.0, 780.0, 400)
     for gi in (0.2, 0.8, 1.5, 2.4):
         m_lut = spectral_moments_from_powerlaw_gi(gi)
@@ -70,32 +76,117 @@ def test_spectral_moments_powerlaw_and_two_color_sensitivity():
         assert abs(float(m_lut["b_ln"]) - m_sed["b_ln"]) < 1e-4
         assert abs(float(m_lut["v_dcr_45"]) - m_sed["v_dcr_45"]) < 5e-6
 
-    # Bluer objects have larger b_ln (>0) and larger V_DCR
     m_blue = spectral_moments_from_powerlaw_gi(0.4)
     m_red = spectral_moments_from_powerlaw_gi(2.0)
     assert float(m_blue["b_ln"]) > float(m_red["b_ln"])
     assert float(m_blue["v_dcr_45"]) > float(m_red["v_dcr_45"])
 
-    # Two-colour (g-r, r-i) distinguishes objects with IDENTICAL g-i=1.5 but different r-i
-    # (capturing both M-dwarf r-i steepening and galaxy 4000A break tilt!)
     m_2c = spectral_moments_from_colours(
         g_r=np.array([1.2, 0.6]),
         r_i=np.array([0.3, 0.9]),
     )
-    # Higher r-i at fixed g-i puts more flux in the red half of r -> larger lam_eff, smaller b_ln
     assert m_2c["lam_eff_nm"][1] > m_2c["lam_eff_nm"][0] + 1.2
     assert m_2c["b_ln"][1] < m_2c["b_ln"][0] - 0.002
 
 
+def test_bpz_zero_point_shift_and_mean_psf_star_zero_shift_invariant(tmp_path):
+    """Scientific invariant:
+    1. spectral_moments_from_bpz converts 640 nm table b_ln to chromatic.py's 644.20 nm
+       zero-point by adding +ln(644.20 / 640.0) = +0.006541.
+    2. evaluate_chromatic_from_header produces EXACT ZERO chromatic shift for an object
+       matching the stored PSF's reference spectral moments (JPSF_RBL, JPSF_RVD) — both
+       when star colours were attached (JPSF_RBL=0) and when no star colours were attached
+       (JPSF_RBL=REF_BLN_MEAN_PSF_STAR, JPSF_RVD=REF_VDCR_MEAN_PSF_STAR).
+    """
+    z_grid = np.linspace(0.0, 2.0, 21)
+    t_grid = np.linspace(1.0, 6.0, 11)
+    # Synthetic table where lam_eff == 644.20 nm everywhere -> b_ln_640 = ln(640/644.20)
+    expected_shift = np.log(LAM_REF_NM / BPZ_TABLE_LAM0_NM)
+    b_ln_640 = np.full((len(z_grid), len(t_grid)), -expected_shift, dtype=np.float64)
+    v_dcr_tab = np.full((len(z_grid), len(t_grid)), V_DCR_REF_ARCSEC2, dtype=np.float64)
+    lam_tab = np.full((len(z_grid), len(t_grid)), LAM_REF_NM, dtype=np.float64)
+    tab_path = tmp_path / "bpz_syn.npz"
+    np.savez(
+        tab_path,
+        z_grid=z_grid,
+        tb_grid=t_grid,
+        b_ln=b_ln_640,
+        V_dcr=v_dcr_tab,
+        lam_eff=lam_tab,
+    )
+
+    got = spectral_moments_from_bpz(
+        np.array([0.5, 1.2, np.nan]),
+        np.array([2.5, 4.0, 3.0]),
+        str(tab_path),
+    )
+    assert got["valid"][0] and got["valid"][1] and (not got["valid"][2])
+    # Converting 640 nm table to 644.20 nm brings lam_eff=644.20 nm to exact b_ln == 0.0!
+    np.testing.assert_allclose(got["b_ln"][:2], 0.0, atol=1e-12)
+    np.testing.assert_allclose(got["v_dcr_45"][:2], V_DCR_REF_ARCSEC2, atol=1e-12)
+
+    # Also verify against the real staged calibrated BPZ table when present on Narval
+    real_bpz = "/scratch/cdaley/jax-psf-pack/bpz_sed_table_calibrated.npz"
+    if os.path.exists(real_bpz):
+        raw = np.load(real_bpz)
+        out_real = spectral_moments_from_bpz(
+            np.array([0.55, 0.90]), np.array([2.5, 4.2]), real_bpz
+        )
+        assert np.all(out_real["valid"])
+        # Verify exact +ln(644.20 / 640.0) offset relative to raw table at exact grid node
+        iz = int(np.argmin(np.abs(raw["z_grid"] - 0.55)))
+        it = int(np.argmin(np.abs(raw["tb_grid"] - 2.5)))
+        out_node = spectral_moments_from_bpz(
+            np.array([float(raw["z_grid"][iz])]),
+            np.array([float(raw["tb_grid"][it])]),
+            real_bpz,
+        )
+        assert abs(float(out_node["b_ln"][0]) - (float(raw["b_ln"][iz, it]) + expected_shift)) < 1e-12
+
+    # Zero-shift invariant in evaluate_chromatic_from_header for both header modes
+    for rbl, rvd in (
+        (0.0, V_DCR_REF_ARCSEC2),
+        (REF_BLN_MEAN_PSF_STAR, REF_VDCR_MEAN_PSF_STAR),
+    ):
+        hdr = {
+            "JPSF_CM": "phys_prior",
+            "JPSF_TZ2": 0.45,
+            "JPSF_DU1": -0.7,
+            "JPSF_DU2": 0.714143,
+            "JPSF_TPS": 0.16,
+            "JPSF_CDT": 0.05,
+            "JPSF_CG1": -0.002,
+            "JPSF_CG2": 0.001,
+            "JPSF_RBL": rbl,
+            "JPSF_RVD": rvd,
+        }
+        pos_test = np.array([[400.0, 1200.0], [1024.5, 2306.5], [1700.0, 3800.0]])
+        d3_zero = evaluate_chromatic_from_header(
+            hdr,
+            b_ln=np.full(3, rbl),
+            v_dcr_45=np.full(3, rvd),
+            ccd=22,
+            pos_ccd=pos_test,
+        )
+        np.testing.assert_allclose(d3_zero, 0.0, atol=1e-14)
+
+        # A bluer galaxy (b_ln = rbl + 0.01) gets positive dlnT shift!
+        d3_blue = evaluate_chromatic_from_header(
+            hdr,
+            b_ln=np.array([rbl + 0.01]),
+            v_dcr_45=np.array([rvd + 5e-4]),
+            ccd=4,
+            pos_ccd=np.array([[1024.5, 2306.5]]),
+        )
+        assert float(d3_blue[0, 2]) > 0.004
+
+
 def test_observing_geometry_zenith_and_parallactic_parity():
-    # North of Maunakea (Dec = +50 deg > lat 19.8 deg) on meridian (HA = 0):
-    # Zenith is due South (q = pi), so DCR stretches along N-S -> dcr_u1 = -1, dcr_u2 = 0
     g0 = observing_geometry(ha_deg=0.0, dec_deg=50.0)
     assert abs(g0["zenith_deg"] - (50.0 - 19.825252)) < 1e-3
     assert abs(g0["dcr_u1"] - (-1.0)) < 1e-10
     assert abs(g0["dcr_u2"]) < 1e-10
 
-    # East/West HA symmetry: dcr_u1 is even in HA, dcr_u2 is odd in HA
     gp = observing_geometry(ha_deg=+30.0, dec_deg=50.0)
     gm = observing_geometry(ha_deg=-30.0, dec_deg=50.0)
     assert np.isclose(gp["tan2_z"], gm["tan2_z"], atol=1e-12)
@@ -107,7 +198,6 @@ def test_observing_geometry_zenith_and_parallactic_parity():
 def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
     rng = np.random.default_rng(12345)
     N = 1200
-    # Correlated magnitude and colour (realistic UNIONS M-dwarf correlation!)
     mag = rng.uniform(18.5, 22.0, size=N)
     x_bf = mag - 20.0
     gi = 1.4 + 0.55 * x_bf + rng.normal(0.0, 0.45, size=N)
@@ -122,7 +212,6 @@ def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
     T_psf = 0.16
     true_phys = PhysicalChromaticParams(p_see=0.625, dT_opt_arcsec2=0.02274, c_dcr_size=1.13, c_dcr_ellip=1.16)
     true_bf = np.array([1.1e-4, 0.0, -1.5e-3])
-    # Extra fixed-on-sky optical chromaticity on top of physical DCR (like real UNIONS!)
     true_opt_delta = np.array([-0.035, -0.018, +0.20])
 
     y_clean = (
@@ -134,7 +223,6 @@ def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
     )
     sig = np.array([0.0025, 0.0025, 0.008])
     y_obs = y_clean + rng.normal(0.0, sig[None, :], size=(N, 3))
-    # Inject 2% catastrophic outliers
     y_obs[:24] += rng.normal(0.0, 0.15, size=(24, 3))
 
     w = np.broadcast_to(1.0 / (sig**2), (N, 3)).copy()
@@ -146,15 +234,12 @@ def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
         use_bf=True, chrom_cfg=cfg, chrom_valid=np.ones(N, dtype=bool),
     )
 
-    # BF slopes recovered cleanly despite strong mag-colour correlation and outliers (within 3 sigma)
     assert abs(fit["bf_slopes_3"][2] - true_bf[2]) < 9.0e-4
     assert abs(fit["bf_slopes_3"][0] - true_bf[0]) < 2.0e-4
-    # Extra optical chromaticity recovered cleanly on top of physical DCR
     assert abs(fit["chrom_delta_coef"][0, 0] - true_opt_delta[0]) < 0.012
     assert abs(fit["chrom_delta_coef"][1, 0] - true_opt_delta[1]) < 0.012
     assert abs(fit["chrom_delta_coef"][2, 0] - true_opt_delta[2]) < 0.08
 
-    # EB shrinkage test: when true signal = 0 on sparse noisy stars (N=40), slopes shrink cleanly
     N_sp = 40
     y_null = rng.normal(0.0, sig[None, :] * 3.0, size=(N_sp, 3))
     w_sp = np.broadcast_to(1.0 / ((sig * 3.0) ** 2), (N_sp, 3)).copy()
@@ -170,21 +255,16 @@ def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
 
 
 def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
-    """End-to-end Rung 1 test on a 2-CCD (top + bottom) synthetic chromatic exposure:
-    1. chromatic.mode='none' is bit-for-bit identical to default achromatic Rung1Config.
-    2. phys_eb recovers injected chromatic seeing + DCR + fixed optical g1 + correlated BF
-       and extrapolates accurately to bluer galaxies (g-i = 0.55 vs star median 1.45).
-    """
+    """End-to-end Rung 1 test on a 2-CCD (top + bottom) synthetic chromatic exposure."""
     import galsim
 
     rng = np.random.default_rng(202612)
     n_mod, n_nat, samp = 73, 51, 0.7
-    fwhm_nat = 3.8  # ~0.71 arcsec
+    fwhm_nat = 3.8
     base_mod = _make_moffat(n_mod, fwhm=fwhm_nat / samp, beta=3.2)
     base_mod /= float(np.sum(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3)))
 
     geom = observing_geometry(ha_deg=20.0, dec_deg=55.0)
-    # Measure exact HSM T_psf of base_mod (Moffat beta=3.2 has larger sigma_HSM than Gaussian fwhm/2.355)
     base_nat0 = np.asarray(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3)[0])
     m_base0 = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(base_nat0)))
     T_psf = float(2.0 * (m_base0.moments_sigma * 0.187) ** 2)
@@ -197,7 +277,7 @@ def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
 
     rows = []
     ccd_info = {}
-    for ccd in (4, 22):  # top (180-deg rotated) + bottom CCD
+    for ccd in (4, 22):
         L_loc = np.zeros((6, n_mod, n_mod), dtype=np.float64)
         L_loc[0] = base_mod
         L_glob = R.local_to_global(L_loc, ccd)
@@ -212,10 +292,9 @@ def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
         pos = np.column_stack([x, y])
         off_fp = rng.uniform(-0.45, 0.45, size=(n_tot, 2))
         mag = rng.uniform(18.5, 21.8, size=n_tot)
-        # Stars have redder median g-i ~ 1.45; reserve targets include blue galaxy-like g-i ~ 0.55!
         gi = np.concatenate([
             rng.uniform(0.6, 2.3, size=n_tr),
-            rng.uniform(0.35, 0.75, size=n_te),  # blue galaxy extrapolation tail!
+            rng.uniform(0.35, 0.75, size=n_te),
         ])
         u_loc, v_loc = R.ccd_coordinates(pos)
         sign = -1.0 if R.is_top_ccd(ccd) else 1.0
@@ -231,7 +310,6 @@ def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
             xa_arcmin=xa, ya_arcmin=ya,
             params=true_phys,
         )
-        # Add correlated BF (-0.002 / mag in lnT)
         true_d3[:, 2] += -0.002 * (mag - 20.0)
 
         stamps = np.empty((n_tot, n_nat, n_nat), dtype=np.float64)
@@ -273,14 +351,12 @@ def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
     exp = ExposureData(eid=999999, ccd_info=ccd_info, obs_geom=geom, **merged)
 
-    # 1. Switch-off invariance: chromatic.mode='none' bit-for-bit identical
     cfg_base = Rung1Config(use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only")
     cfg_none = Rung1Config(use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only", chromatic=ChromaticConfig(mode="none"))
     r_base = fit_rung1_exposure(exp, cfg_base)
     r_none = fit_rung1_exposure(exp, cfg_none)
     assert np.array_equal(r_base["pred_native_fp"], r_none["pred_native_fp"])
 
-    # 2. Chromatic phys_prior & phys_eb (with calibrated optical chromatic tensor prior):
     cfg_prior = Rung1Config(
         use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only",
         chromatic=ChromaticConfig(mode="phys_prior", phys=true_phys),
@@ -297,6 +373,7 @@ def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
     r_ch = fit_rung1_exposure(exp, cfg_ch)
 
     te = np.flatnonzero(exp.reserve)
+
     def _mean_bias(pred_stamps):
         dg1, dT = [], []
         for idx in te:
@@ -312,25 +389,16 @@ def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
     dg1_pr, dT_pr = _mean_bias(r_prior["pred_native_fp"])
     dg1_chr, dT_chr = _mean_bias(r_ch["pred_native_fp"])
 
-    # Achromatic model has large systematic bias on blue galaxy-like targets (g-i ~ 0.55)
     assert abs(dT_ach) > 0.005
     assert abs(dg1_ach) > 3e-4
-    # Both phys_prior and phys_eb collapse BOTH size bias and g1 bias by > 80%!
     assert abs(dT_pr) < 0.15 * abs(dT_ach), f"phys_prior dT bias: {dT_ach:.5f} -> {dT_pr:.5f}"
     assert abs(dg1_pr) < 0.15 * abs(dg1_ach), f"phys_prior dg1 bias: {dg1_ach:.5e} -> {dg1_pr:.5e}"
     assert abs(dT_chr) < 0.20 * abs(dT_ach), f"phys_eb dT bias: {dT_ach:.5f} -> {dT_chr:.5f}"
     assert abs(dg1_chr) < 0.25 * abs(dg1_ach), f"phys_eb dg1 bias: {dg1_ach:.5e} -> {dg1_chr:.5e}"
 
 
-def test_apply_chromatic_psf_shift_and_pipeline_chromatic_headers(tmp_path):
-    """Verify apply_chromatic_psf_shift exact moment recovery, missing-colour fallback,
-    and jax_pixel_chromatic FITS header roundtrip in ShapePipe psfex_reg."""
+def test_apply_chromatic_psf_shift_exact_moment_recovery():
     import galsim
-    from astropy.io import fits
-    from shapepipe.modules.jax_psf_package.chromatic import (
-        MEGACAM_CALIBRATED_PHYS,
-        apply_chromatic_psf_shift,
-    )
 
     n_nat = 51
     base = _make_moffat(n_nat, fwhm=3.8, beta=3.2)
@@ -338,7 +406,6 @@ def test_apply_chromatic_psf_shift_and_pipeline_chromatic_headers(tmp_path):
     T_psf = float(2.0 * (m0.moments_sigma * 0.187) ** 2)
     geom = observing_geometry(ha_deg=25.0, dec_deg=53.0)
 
-    # 3 objects: blue galaxy, red star, and invalid/missing colour (must get exact 0 shift!)
     stamps = np.broadcast_to(base[None], (3, n_nat, n_nat)).copy()
     offs = np.zeros((3, 2))
     b_ln = np.array([+0.010, -0.010, np.nan])
@@ -351,13 +418,10 @@ def test_apply_chromatic_psf_shift_and_pipeline_chromatic_headers(tmp_path):
         stamps, offs, b_ln, v_dcr, xa, ya, geom, T_psf,
         params=MEGACAM_CALIBRATED_PHYS, chrom_valid=valid,
     )
-    # Missing-colour object must be bit-for-bit unchanged
     assert np.array_equal(shifted[2], stamps[2])
-    # Blue object (b_ln > 0) must be larger than red object (b_ln < 0)
     mb = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(shifted[0])))
     mr = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(shifted[1])))
     assert mb.moments_sigma > mr.moments_sigma
-    # Exact predicted delta(ln T) matches HSM to < 5e-4
     pred_d3 = predict_physical_chromatic_moments(
         b_ln[:2], v_dcr[:2], geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
         xa_arcmin=xa[:2], ya_arcmin=ya[:2], params=MEGACAM_CALIBRATED_PHYS,

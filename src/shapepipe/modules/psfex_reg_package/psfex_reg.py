@@ -27,6 +27,12 @@ polynomial plus a departure of each CCD from it, each CCD's raw fit weighted by
 the noise its stars' S/N implies. The variances are ``JOINT_SCALES``.
 ``prior_mode="joint_stars"`` adds to it a correction that follows the stars
 between them (:mod:`star_field`).
+``prior_mode="stack5"``, ``"rung2_nonaffine"``, ``"jax_nonaffine"``, and
+``"jax_nonaffine_chromatic"`` fit the standalone zero-PSFEx 40-CCD non-affine
+JAX pixel PSF model (:mod:`shapepipe.modules.jax_psf_package`) directly from
+the exposure star catalogues and emit standard PSFEx-compatible ``.psf`` files.
+``prior_mode="jax_pixel"`` and ``"jax_pixel_full"`` replace ``star_field`` with
+the Rung 1 JAX pixel-Fisher layer on top of PSFEx.
 """
 
 import json
@@ -38,6 +44,15 @@ from pathlib import Path
 
 import numpy as np
 from astropy.io import fits
+
+JAX_NONAFFINE_MODES = (
+    "stack5",
+    "rung2_nonaffine",
+    "jax_nonaffine",
+    "jax_nonaffine_chromatic",
+)
+JAX_RUNG1_MODES = ("jax_pixel", "jax_pixel_full")
+ALL_JAX_MODES = JAX_NONAFFINE_MODES + JAX_RUNG1_MODES
 
 CCD_NX = 2048.0
 CCD_NY = 4612.0
@@ -431,9 +446,9 @@ def _normalize_star_split_half(star_split_half):
 
 
 def regularize_exposure_psfs(
-    psf_paths,
-    cat_paths,
-    lambda_quad,
+    psf_paths=(),
+    cat_paths=(),
+    lambda_quad=0.0,
     lambda_lin=0.0,
     prior_mode="zero",
     fp_degree=1,
@@ -443,83 +458,32 @@ def regularize_exposure_psfs(
     output_summary_path=None,
     star_paths=None,
     star_split_half="",
-    bpz_dir="",
+    out_psf_dir=None,
     output_psf_dir=None,
+    bpz_dir="",
+    star_colours=None,
 ):
-    """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place,
-    or build standalone zero-PSFEx `.psf` files for ``rung2_nonaffine`` / ``stack5``.
+    """Regularize (or fit standalone JAX) `.psf` files of one exposure.
 
     Writes each updated `.psf` atomically and records ``PSFREG_L``, ``PSFREG_1``,
     ``PSFREG_P``, and ``PSFREG_D`` in its HDU header. Refuses to double-regularize
     a file that already carries ``PSFREG_L``. ``star_paths``, the pair of lists of
-    training and reserve star catalogues, is needed by ``joint_stars`` and JAX modes.
+    training and reserve star catalogues, is needed by ``joint_stars`` and all
+    ``jax_*`` / ``stack5`` / ``rung2_nonaffine`` modes.
     """
     t0 = time.time()
-    star_split_half = _normalize_star_split_half(star_split_half)
+    norm_split = _normalize_star_split_half(star_split_half)
+    is_jax_nonaffine = prior_mode in JAX_NONAFFINE_MODES
+    is_jax_rung1 = prior_mode in JAX_RUNG1_MODES
+    joint = prior_mode in ("joint", "joint_stars") or is_jax_rung1
+    if (
+        prior_mode not in ("zero", "focal_plane", "fp_global", "static")
+        and not joint
+        and not is_jax_nonaffine
+    ):
+        raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
 
-    if prior_mode in ("rung2_nonaffine", "stack5"):
-        train_paths = list(star_paths[0]) if star_paths and len(star_paths) >= 1 else []
-        reserve_paths = list(star_paths[1]) if star_paths and len(star_paths) >= 2 else []
-        out_dir = output_psf_dir
-        if not out_dir:
-            if psf_paths:
-                out_dir = os.path.dirname(psf_paths[0])
-            elif output_summary_path:
-                out_dir = str(
-                    Path(output_summary_path).resolve().parents[2]
-                    / "psfex_runner"
-                    / "output"
-                )
-            else:
-                raise ValueError(
-                    f"prior_mode={prior_mode!r} requires output_psf_dir or output_summary_path"
-                )
-        server_env = os.environ.get("SP_JAX_PSF_SERVER", "").strip()
-        if server_env:
-            from shapepipe.modules.jax_psf_package import gpu_server as jax_psf_srv
-
-            sock = jax_psf_srv._choose_socket(server_env)
-            summary = jax_psf_srv.submit_to_server(
-                sock,
-                {
-                    "train_paths": train_paths,
-                    "reserve_paths": reserve_paths,
-                    "out_psf_dir": str(out_dir),
-                    "prior_mode": prior_mode,
-                    "bpz_dir": str(bpz_dir or ""),
-                    "star_split_half": star_split_half,
-                },
-            )
-        else:
-            from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
-
-            summary = jax_pipe.run_standalone_rung2_exposure(
-                train_paths=train_paths,
-                reserve_paths=reserve_paths,
-                out_psf_dir=str(out_dir),
-                prior_mode=prior_mode,
-                bpz_dir=str(bpz_dir or ""),
-                star_split_half=star_split_half,
-            )
-        if output_summary_path:
-            Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
-        return summary
-
-    if prior_mode == "jax_pixel_chromatic":
-        raise ValueError(
-            "prior_mode='jax_pixel_chromatic' is disabled: PSFEx-anchored Rung-1 does not "
-            "ingest per-star colours or apply per-galaxy chromatic shifts. Use "
-            "prior_mode='stack5' (standalone rung2_nonaffine + 12-param chromatic + BPZ) "
-            "or 'jax_pixel_full'."
-        )
-
-    joint = prior_mode in (
-        "joint",
-        "joint_stars",
-        "jax_pixel",
-        "jax_pixel_full",
-    )
-    if not joint and lambda_quad <= 0.0 and lambda_lin <= 0.0:
+    if not joint and not is_jax_nonaffine and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
             "status": "noop",
             "lambda_quad": float(lambda_quad),
@@ -531,18 +495,83 @@ def regularize_exposure_psfs(
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
 
-    if prior_mode not in ("zero", "focal_plane", "fp_global", "static") and not joint:
-        raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
-
+    all_id_paths = list(psf_paths) + list(cat_paths)
+    if star_paths:
+        for group in star_paths:
+            all_id_paths.extend(group)
     exp_ids = {
         e
-        for p in (*psf_paths, *cat_paths)
+        for p in all_id_paths
         if (e := _exp_ccd_from_path(p)[0]) is not None
     }
     if len(exp_ids) > 1:
         raise ValueError(
             f"regularize_exposure_psfs expects one exposure, got {sorted(exp_ids)}"
         )
+
+    if is_jax_nonaffine:
+        if not star_paths or not star_paths[0]:
+            raise ValueError(
+                f"prior_mode={prior_mode!r} requires training star catalogues in star_paths"
+            )
+        train_paths = list(star_paths[0])
+        reserve_paths = list(star_paths[1]) if len(star_paths) > 1 else []
+        psf_by_ccd = {_ccd_id_from_path(p): p for p in psf_paths}
+        resolved_out_dir = output_psf_dir or out_psf_dir
+        if psf_by_ccd:
+            for psf_path in psf_by_ccd.values():
+                with fits.open(psf_path) as hdul:
+                    if "PSFREG_L" in hdul[1].header:
+                        raise RuntimeError(
+                            f"{psf_path} is already regularized "
+                            f"(PSFREG_L={hdul[1].header['PSFREG_L']})"
+                        )
+            if not resolved_out_dir:
+                resolved_out_dir = os.path.dirname(psf_paths[0])
+        elif not resolved_out_dir:
+            if output_summary_path:
+                resolved_out_dir = str(
+                    Path(output_summary_path).resolve().parents[2]
+                    / "psfex_runner"
+                    / "output"
+                )
+            else:
+                raise ValueError(
+                    f"prior_mode={prior_mode!r} requires existing psf_paths, output_psf_dir, or output_summary_path"
+                )
+
+        server_env = os.environ.get("SP_JAX_PSF_SERVER", "").strip()
+        if server_env and star_colours is None and not psf_by_ccd:
+            from shapepipe.modules.jax_psf_package import gpu_server as jax_psf_srv
+
+            sock = jax_psf_srv._choose_socket(server_env)
+            summary = jax_psf_srv.submit_to_server(
+                sock,
+                {
+                    "train_paths": train_paths,
+                    "reserve_paths": reserve_paths,
+                    "out_psf_dir": str(resolved_out_dir),
+                    "prior_mode": prior_mode,
+                    "bpz_dir": str(bpz_dir or ""),
+                    "star_split_half": norm_split,
+                },
+            )
+        else:
+            from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+
+            summary = jax_pipe.run_standalone_rung2_exposure(
+                train_paths=train_paths,
+                reserve_paths=reserve_paths,
+                out_psf_dir=str(resolved_out_dir),
+                prior_mode=prior_mode,
+                bpz_dir=str(bpz_dir or ""),
+                star_split_half=norm_split,
+                star_colours=star_colours,
+                out_psf_paths_by_ccd=psf_by_ccd or None,
+            )
+        if output_summary_path:
+            Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
+        return summary
 
     if joint:
         lambda_quad, lambda_lin, fp_degree = 0.0, 0.0, JOINT_FP_DEGREE
@@ -642,14 +671,13 @@ def regularize_exposure_psfs(
         priors = {c: np.zeros_like(v["L_glob"]) for c, v in loaded.items()}
 
     star_grids = {}
-    jax_entries = {}
+    jax_grids = {}
     if prior_mode == "joint_stars":
         from shapepipe.modules.psfex_reg_package import star_field
 
         train, reserve = (
             {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
         )
-        train_only = bool(star_split_half)
         star_grids = star_field.star_fields(
             {
                 c: {
@@ -657,37 +685,39 @@ def regularize_exposure_psfs(
                     "sampling": v["sampling"],
                     "accepted": v["accepted"],
                     "train": train[c],
-                    "reserve": None if train_only else reserve[c],
+                    "reserve": reserve[c],
                 }
                 for c, v in loaded.items()
-                if c in train and (train_only or c in reserve)
             },
-            train_only=train_only,
+            train_only=bool(norm_split),
         )
-    elif prior_mode in ("jax_pixel", "jax_pixel_full"):
+    elif is_jax_rung1:
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
 
-        train, reserve = (
-            {_ccd_id_from_path(p): p for p in paths} for paths in star_paths
+        train = {_ccd_id_from_path(p): p for p in star_paths[0]}
+        reserve = (
+            {_ccd_id_from_path(p): p for p in star_paths[1]}
+            if len(star_paths) > 1
+            else {}
         )
-        train_only = bool(star_split_half)
-        jax_entries = jax_pipe.jax_pixel_star_fields(
+        jax_grids = jax_pipe.jax_pixel_star_fields(
             {
                 c: {
                     "modes": local_to_global(priors[c], c),
                     "sampling": v["sampling"],
                     "accepted": v["accepted"],
                     "train": train[c],
-                    "reserve": None if train_only else reserve[c],
+                    "reserve": reserve.get(c),
                 }
                 for c, v in loaded.items()
-                if c in train and (train_only or c in reserve)
+                if c in train
             },
             full_modes=(prior_mode == "jax_pixel_full"),
             external_pca_npz=static_template_path or "",
-            train_only=train_only,
-            star_split_half=star_split_half,
+            star_colours=star_colours,
             chromatic_mode="none",
+            train_only=bool(norm_split),
+            star_split_half=norm_split,
         )
 
     q_ratios = []
@@ -724,9 +754,9 @@ def regularize_exposure_psfs(
             hdr["PSFREG_1"] = (float(lambda_lin), "Gram-Ridge linear penalty")
             hdr["PSFREG_P"] = (prior_mode, "PSFEx regularization prior mode")
             hdr["PSFREG_D"] = (int(fp_degree), "Focal-plane prior polynomial degree")
-            if star_split_half:
+            if norm_split:
                 hdr["PSFSPLIT"] = (
-                    star_split_half,
+                    norm_split,
                     "Disjoint 50/50 star-split half (A or B)",
                 )
                 hdr["SFTRNONY"] = (
@@ -735,8 +765,10 @@ def regularize_exposure_psfs(
                 )
             if ccd in star_grids:
                 star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
-            elif ccd in jax_entries:
-                jax_pipe.write_jax_star_field(hdul, jax_entries[ccd])
+            elif ccd in jax_grids:
+                from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+
+                jax_pipe.write_jax_star_field(hdul, jax_grids[ccd])
             hdul.writeto(tmp_path, overwrite=True)
         os.replace(tmp_path, psf_path)
 
@@ -745,8 +777,8 @@ def regularize_exposure_psfs(
         "lambda_quad": -1.0 if math.isinf(lambda_quad) else float(lambda_quad),
         "lambda_lin": float(lambda_lin),
         "prior_mode": prior_mode,
-        "star_split_half": star_split_half or "full",
         "fp_degree": int(fp_degree),
+        "star_split_half": norm_split or "full",
         "n_regularized": len(loaded),
         "n_skipped": len(skipped),
         "median_n_acc": float(np.median([v["n_acc"] for v in loaded.values()])),

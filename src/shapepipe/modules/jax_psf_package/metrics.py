@@ -1,23 +1,22 @@
 """PAIRED RESERVE-STAR EVALUATION SUITE FOR PIXEL-LEVEL PSF MODELS.
 
-Scores any PSF model producing native 51x51 CCD-frame stamps at reserve stars
-using the exact ShapePipe / guard_fit.py / score.py conventions:
+Scores any PSF model producing native CCD-frame stamps at reserve stars using
+the exact ShapePipe conventions:
 - Sky-coordinate HSM reduced shear (g1, g2, T = 2*sigma^2),
 - Sky-coordinate ShapePipe psfex_interp._fourth_moments (M4_1, M4_2, RHO4),
 - Two-point rho1 (same-CCD & cross-CCD 0.5-5'), rho2-rho5, rhoT, B/E band power
   (ell 1000-2048 & 2048-4096), per-star variance,
 - 4th-moment bias, variance, rho^(4)_1, and cross-correlation with g_PSF,
-- Radial profile residuals r=0..25 px and core/wing pixel reduced chi2/dof,
+- Vectorized radial profile residuals r=0..25 px and core/wing pixel reduced chi2/dof,
 - Brighter-fatter residual slope d(dT/T)/d(mag),
 - Exposure-jackknifed paired differences against rc.2.
 """
 
-import numpy as np
 import galsim
+import numpy as np
 
 from shapepipe.modules.psfex_interp_package.psfex_interp import _fourth_moments
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
-from shapepipe.modules.jax_psf_package.data import ExposureData
 
 ELL_BANDS = [(1000, 2048), (2048, 4096)]
 AM = np.pi / 180.0 / 60.0
@@ -64,14 +63,12 @@ def measure_hsm_and_m4(stamps_ccd: np.ndarray, wcs_jacs: np.ndarray, masks_ccd: 
     """Measure sky-coordinate HSM (g1, g2, T, M4_1, M4_2, RHO4, flag) on CCD-frame stamps."""
     n = len(stamps_ccd)
     out = np.full((n, 7), np.nan, dtype=np.float64)
-    out[:, 6] = 1.0  # flag=1 by default
+    out[:, 6] = 1.0
     for i in range(n):
         J = wcs_jacs[i]
         w = galsim.JacobianWCS(float(J[0, 0]), float(J[0, 1]), float(J[1, 0]), float(J[1, 1]))
         img = galsim.Image(np.ascontiguousarray(stamps_ccd[i], dtype=np.float64), wcs=w)
-        bad = None
-        if masks_ccd is not None:
-            bad = galsim.Image(np.ascontiguousarray(~masks_ccd[i], dtype=np.int32))
+        bad = galsim.Image(np.ascontiguousarray(~masks_ccd[i], dtype=np.int32)) if masks_ccd is not None else None
         m = galsim.hsm.FindAdaptiveMom(img, badpix=bad, strict=False, use_sky_coords=True)
         if not m.error_message:
             m4_1, m4_2, rho4 = _fourth_moments(stamps_ccd[i], m, wcs=w)
@@ -103,47 +100,49 @@ def pixel_chi2_and_radial(
     sky_std: np.ndarray,
     gain: np.ndarray,
 ):
-    """Per-star optimal flux fit -> core/wing reduced chi2 and radial profile residuals."""
-    n, H, W = star_vignets_fp.shape
+    """Vectorized per-star optimal flux fit -> core/wing reduced chi2 and radial profile residuals."""
+    v = np.asarray(star_vignets_fp, dtype=np.float64)
+    m = np.asarray(star_masks_fp, dtype=bool)
+    s0 = np.asarray(model_stamps_fp, dtype=np.float64)
+    n, H, W = v.shape
+    mf = m.astype(np.float64)
+
+    denom0 = np.sum(mf * s0 * s0, axis=(1, 2))
+    f0 = np.where(denom0 > 1e-12, np.sum(mf * v * s0, axis=(1, 2)) / np.maximum(denom0, 1e-12), 0.0)
+    sky_v = (np.asarray(sky_std, dtype=np.float64) ** 2)[:, None, None]
+    inv_g = (1.0 / np.asarray(gain, dtype=np.float64))[:, None, None]
+
+    var0 = sky_v + np.maximum(f0[:, None, None] * s0, 0.0) * inv_g
+    w0 = mf / np.maximum(var0, 1e-18)
+    f_hat = np.where(
+        f0 > 0.0,
+        np.sum(w0 * v * s0, axis=(1, 2)) / np.maximum(np.sum(w0 * s0 * s0, axis=(1, 2)), 1e-12),
+        0.0,
+    )
+    ok = (denom0 > 1e-12) & (f0 > 0.0) & (f_hat > 0.0)
+    var = sky_v + np.maximum(f_hat[:, None, None] * s0, 0.0) * inv_g
+    res = v - f_hat[:, None, None] * s0
+    r2 = (res * res) / np.maximum(var, 1e-18)
+
     yy, xx = np.mgrid[:H, :W]
     rr = np.hypot(xx - W // 2, yy - H // 2)
-    core_mask = rr < 6.0
-    wing_mask = (rr >= 6.0) & (rr < 18.0)
+    cm = (rr < 6.0)[None] & m
+    wm = ((rr >= 6.0) & (rr < 18.0))[None] & m
+    c_cnt = np.sum(cm, axis=(1, 2))
+    w_cnt = np.sum(wm, axis=(1, 2))
+    chi2_core = np.where(ok & (c_cnt > 5), np.sum(r2 * cm, axis=(1, 2)) / np.maximum(c_cnt, 1), np.nan)
+    chi2_wing = np.where(ok & (w_cnt > 10), np.sum(r2 * wm, axis=(1, 2)) / np.maximum(w_cnt, 1), np.nan)
 
-    chi2_core = np.full(n, np.nan)
-    chi2_wing = np.full(n, np.nan)
     n_rbins = len(RADIAL_BINS) - 1
-    rad_diff = np.full((n, n_rbins), np.nan)
-    rad_mod = np.full((n, n_rbins), np.nan)
-
-    for i in range(n):
-        m = star_masks_fp[i]
-        s0 = model_stamps_fp[i]
-        v = star_vignets_fp[i]
-        denom = np.sum(s0[m] ** 2)
-        if denom <= 1e-12:
-            continue
-        f0 = float(np.sum(v[m] * s0[m]) / denom)
-        if f0 <= 0:
-            continue
-        var = sky_std[i] ** 2 + np.maximum(f0 * s0, 0.0) / gain[i]
-        f_hat = float(np.sum(v[m] * s0[m] / var[m]) / np.maximum(np.sum(s0[m] ** 2 / var[m]), 1e-12))
-        if f_hat <= 0:
-            continue
-        var = sky_std[i] ** 2 + np.maximum(f_hat * s0, 0.0) / gain[i]
-        res = v - f_hat * s0
-        r2 = (res * res) / var
-        cm = core_mask & m
-        wm = wing_mask & m
-        if cm.sum() > 5:
-            chi2_core[i] = np.mean(r2[cm])
-        if wm.sum() > 10:
-            chi2_wing[i] = np.mean(r2[wm])
-        for b in range(n_rbins):
-            bm = (rr >= RADIAL_BINS[b]) & (rr < RADIAL_BINS[b + 1]) & m
-            if bm.any():
-                rad_diff[i, b] = np.mean(res[bm]) / f_hat
-                rad_mod[i, b] = np.mean(s0[bm])
+    rad_diff = np.full((n, n_rbins), np.nan, dtype=np.float64)
+    rad_mod = np.full((n, n_rbins), np.nan, dtype=np.float64)
+    f_safe = np.where(ok, f_hat, 1.0)
+    for b in range(n_rbins):
+        bm = ((rr >= RADIAL_BINS[b]) & (rr < RADIAL_BINS[b + 1]))[None] & m
+        bc = np.sum(bm, axis=(1, 2))
+        has_b = ok & (bc > 0)
+        rad_diff[:, b] = np.where(has_b, np.sum(res * bm, axis=(1, 2)) / np.maximum(bc, 1) / f_safe, np.nan)
+        rad_mod[:, b] = np.where(has_b, np.sum(s0 * bm, axis=(1, 2)) / np.maximum(bc, 1), np.nan)
     return chi2_core, chi2_wing, rad_diff, rad_mod
 
 
@@ -158,11 +157,7 @@ def exposure_score_sums(
     chi2_core: np.ndarray,
     chi2_wing: np.ndarray,
 ):
-    """Compute numerator and denominator sums for one exposure's reserve stars.
-
-    Expects arrays ALREADY filtered to the exact common valid reserve-star mask
-    across all compared arms so paired jackknife differences are 100% matched.
-    """
+    """Compute numerator and denominator sums for one exposure's reserve stars."""
     n = len(ccd)
     g_star = star_hsm[:, 0:2]
     g_psf = psf_hsm[:, 0:2]
@@ -180,8 +175,6 @@ def exposure_score_sums(
     g_dT = g_star * dT[:, None]
 
     N_list, D_list = [], []
-
-    # Pairwise 0.5 - 5 arcmin statistics
     r = np.hypot(xa[:, None] - xa[None, :], ya[:, None] - ya[None, :])
     iu = np.triu_indices(n, 1)
     near = (r[iu] > 0.5) & (r[iu] < 5.0)
@@ -194,7 +187,6 @@ def exposure_score_sums(
     N_list += [pe[ns].sum() * 1e6, pe[nc].sum() * 1e6, pt[ns].sum() * 1e6, pt[nc].sum() * 1e6]
     D_list += [ns.sum(), nc.sum(), ns.sum(), nc.sum()]
 
-    # rho2, rho3, rho4, rho5 (same-CCD 0.5-5', symmetrized pairs, x1e6)
     p2 = 0.5 * ((g_star @ dg.T) + (dg @ g_star.T))[iu]
     p3 = (g_dT @ g_dT.T)[iu]
     p4 = 0.5 * ((dg @ g_dT.T) + (g_dT @ dg.T))[iu]
@@ -202,7 +194,6 @@ def exposure_score_sums(
     N_list += [p2[ns].sum() * 1e6, p3[ns].sum() * 1e6, p4[ns].sum() * 1e6, p5[ns].sum() * 1e6]
     D_list += [ns.sum(), ns.sum(), ns.sum(), ns.sum()]
 
-    # B and E mode band power (exact score.py convention, x1e11)
     A = len(np.unique(ccd)) * 6.383 * 14.373 * AM**2
     s2 = 0.5 * (dg**2).sum()
     for lx, ly in _ELL_GRID:
@@ -218,11 +209,9 @@ def exposure_score_sums(
         ]
         D_list += [len(lx), len(lx)]
 
-    # Per-star variances & biases (var_e, var_T in 1e-6; mean_dT in %)
     N_list += [0.5 * (dg**2).sum() * 1e6, (dT**2).sum() * 1e6, dT.sum() * 100.0]
     D_list += [n, n, n]
 
-    # 4th-moment stats: var_m4 (per comp, x1e4), biases (x1e3), drho4 bias & var (x1e3 / x1e4)
     pm4 = (dm4 @ dm4.T)[iu]
     pg_m4 = 0.5 * ((g_psf @ dm4.T) + (dm4 @ g_psf.T))[iu]
     N_list += [
@@ -236,7 +225,6 @@ def exposure_score_sums(
     ]
     D_list += [n, n, n, n, n, ns.sum(), ns.sum()]
 
-    # Pixel chi2/dof (winsorized at 20 to avoid single cosmic-ray blowup)
     cc_ok = np.isfinite(chi2_core)
     cw_ok = np.isfinite(chi2_wing)
     N_list += [
@@ -245,22 +233,16 @@ def exposure_score_sums(
     ]
     D_list += [cc_ok.sum(), cw_ok.sum()]
 
-    # Brighter-fatter slope d(dT/T)/d(mag) in % per mag:
-    # ratio estimator: sum w_i (m_i - m_bar) dT_i / sum w_i (m_i - m_bar)^2
     w_bf = np.clip(snr, 5.0, 400.0) ** 2
-    m_bar = np.average(mag, weights=w_bf)
-    dm = mag - m_bar
-    N_list.append(float(np.sum(w_bf * dm * dT) * 100.0))  # % / mag
+    dm = mag - np.average(mag, weights=w_bf)
+    N_list.append(float(np.sum(w_bf * dm * dT) * 100.0))
     D_list.append(float(np.sum(w_bf * dm * dm)))
 
     return np.asarray(N_list, dtype=np.float64), np.asarray(D_list, dtype=np.float64)
 
 
 def jackknife_summary(arm_sums: dict, ref_arm: str = "rc2"):
-    """Compute jackknifed values and paired differences against ``ref_arm``.
-
-    ``arm_sums[arm]`` is ``(N_arr, D_arr)`` each of shape ``(n_exp, n_stats)``.
-    """
+    """Compute exposure-jackknifed values and paired differences against ``ref_arm``."""
     def _jk(N, D):
         val = N.sum(0) / np.maximum(D.sum(0), 1e-30)
         rep = (N.sum(0) - N) / np.maximum(D.sum(0) - D, 1e-30)
@@ -291,17 +273,13 @@ def format_leaderboard(summary: dict, ref_arm: str = "rc2", cols=None) -> str:
             "rho_same", "rho_cross", "BB1", "var_e", "var_T", "mean_dT",
             "var_m4", "mean_drho4", "chi2_core", "bf_slope_T",
         ]
-    lines = []
-    hdr = f"{'arm':18s}" + "".join(f"{c:>18s}" for c in cols)
-    lines.append(hdr)
+    lines = [f"{'arm':18s}" + "".join(f"{c:>18s}" for c in cols)]
     for a, d in summary.items():
-        row = f"{a:18s}" + "".join(f"{d[c][0]:9.3f}±{d[c][1]:<7.3f}" for c in cols)
-        lines.append(row)
+        lines.append(f"{a:18s}" + "".join(f"{d[c][0]:9.3f}±{d[c][1]:<7.3f}" for c in cols))
     lines.append(f"-- minus {ref_arm} (paired jackknife)")
     for a, d in summary.items():
         if a == ref_arm or ("minus_" + ref_arm) not in d:
             continue
         md = d["minus_" + ref_arm]
-        row = f"{a:18s}" + "".join(f"{md[c][0]:+9.3f}±{md[c][1]:<7.3f}" for c in cols)
-        lines.append(row)
+        lines.append(f"{a:18s}" + "".join(f"{md[c][0]:+9.3f}±{md[c][1]:<7.3f}" for c in cols))
     return "\n".join(lines)

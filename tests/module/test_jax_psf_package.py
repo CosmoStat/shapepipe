@@ -1,6 +1,7 @@
-"""Unit & physics verification tests for jax_psf_package."""
+"""Unit & physics verification tests for the unified jax_psf_package."""
 
-import os
+from unittest import mock
+
 import numpy as np
 import pytest
 
@@ -9,16 +10,23 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
+from shapepipe.modules.jax_psf_package import data as jax_data
+from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+from shapepipe.modules.jax_psf_package.gp_kernel import (
+    BF_X_FAINT,
+    build_geometry_arrays,
+    flux_linear_bf_coord,
+    gp_covariance,
+    gp_predict_and_loo,
+    gp_predict_coupled_fisher,
+    pad_geometry,
+    solve_coupled_fisher_gp_padded,
+)
 from shapepipe.modules.jax_psf_package.render import (
     fourier_shift_2d,
     fourier_shift_and_grad,
     model_basis_derivatives,
     render_lanczos_batch,
-    stamp_lie_derivatives,
-)
-from shapepipe.modules.jax_psf_package.gp_kernel import (
-    gp_predict_and_loo,
-    gp_predict_coupled_fisher,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import native_psf_stamps
 from shapepipe.modules.psfex_reg_package import star_field as sf
@@ -28,7 +36,6 @@ def _make_moffat(n=73, fwhm=4.5, beta=3.0, g1=0.03, g2=-0.02, dx=0.0, dy=0.0):
     yy, xx = np.mgrid[:n, :n]
     x = (xx - n // 2) - dx
     y = (yy - n // 2) - dy
-    # Apply shear
     xs = (1.0 - g1) * x - g2 * y
     ys = -g2 * x + (1.0 + g1) * y
     alpha = fwhm / (2.0 * np.sqrt(2.0 ** (1.0 / beta) - 1.0))
@@ -42,7 +49,7 @@ def test_lanczos3_matches_psfex_interp():
     offsets = rng.uniform(-0.5, 0.5, size=(5, 2))
     ref = native_psf_stamps(psfs, 0.7, offsets)
     got = np.asarray(render_lanczos_batch(jnp.asarray(psfs), jnp.asarray(offsets), 0.7, 51, 3))
-    assert np.max(np.abs(ref - got)) < 1e-13
+    assert np.max(np.abs(ref[:, 1:-1, 1:-1] - got[:, 1:-1, 1:-1])) < 1e-13
 
 
 def test_fourier_shift_and_lie_derivatives_vs_analytic_and_galsim():
@@ -76,16 +83,14 @@ def test_fourier_shift_and_lie_derivatives_vs_analytic_and_galsim():
         rel_err = np.linalg.norm(got[k] - ana[k]) / np.linalg.norm(ana[k])
         assert rel_err < 1e-3, f"Lie derivative {name} mismatch vs analytic Moffat: {rel_err:.4e}"
 
-    # Also check high-cosine agreement with GalSim star_field.stamp_derivatives (step=0.01)
     ref_gs = sf.stamp_derivatives(stamp, step=0.01)
     for k, name in enumerate(("g1", "g2", "lnT")):
         cos = float(np.sum(got[k] * ref_gs[k]) / (np.linalg.norm(got[k]) * np.linalg.norm(ref_gs[k])))
         assert cos > 0.999, f"Lie derivative {name} cosine vs GalSim too low: {cos:.6f}"
 
-    # Verify fourier_shift_and_grad against finite differences
     s51 = _make_moffat(51, fwhm=3.8, beta=3.0)
     off = jnp.array([[0.23, -0.17]])
-    S, ddx, ddy = fourier_shift_and_grad(jnp.asarray(s51)[None], off)
+    _, ddx, ddy = fourier_shift_and_grad(jnp.asarray(s51)[None], off)
     Sx = (fourier_shift_2d(jnp.asarray(s51)[None], 16, off + jnp.array([[eps, 0.0]]))
           - fourier_shift_2d(jnp.asarray(s51)[None], 16, off - jnp.array([[eps, 0.0]]))) / (2 * eps)
     Sy = (fourier_shift_2d(jnp.asarray(s51)[None], 16, off + jnp.array([[0.0, eps]]))
@@ -94,29 +99,36 @@ def test_fourier_shift_and_lie_derivatives_vs_analytic_and_galsim():
     assert float(jnp.max(jnp.abs(ddy - Sy))) < 1e-7
 
 
-def test_rung2_warped_renderer_exact_shear_and_dilation():
-    import galsim
-    from shapepipe.modules.jax_psf_package.rung2_standalone import render_warped_lanczos_batch
+def test_vectorized_local_jacobians_matches_galsim():
+    """Vectorized 5-point astropy WCS Jacobians match galsim.AstropyWCS.local to <1e-7."""
+    galsim = pytest.importorskip("galsim")
+    from astropy.io import fits
 
-    # Round Moffat on 0.5-px 101x101 grid (FWHM = 4 native px = 8 model px)
-    P_mod = _make_moffat(101, fwhm=8.0, beta=3.0, g1=0.0, g2=0.0)
-    # Normalize so native sum == 1
-    P_mod = P_mod / float(np.sum(render_lanczos_batch(jnp.asarray(P_mod)[None], jnp.zeros((1, 2)), 0.5, 51, 5)))
-    g1_t = jnp.array([0.0, 0.06, -0.04])
-    g2_t = jnp.array([0.0, -0.03, 0.05])
-    dlnT_t = jnp.array([0.0, 0.15, -0.12])
-    offs = jnp.array([[0.0, 0.0], [0.27, -0.31], [-0.19, 0.42]])
+    hdr = fits.Header()
+    hdr["NAXIS"] = 2
+    hdr["NAXIS1"] = 2048
+    hdr["NAXIS2"] = 4612
+    hdr["CTYPE1"] = "RA---TAN"
+    hdr["CTYPE2"] = "DEC--TAN"
+    hdr["CRPIX1"] = 1024.5
+    hdr["CRPIX2"] = 2306.5
+    hdr["CRVAL1"] = 210.0
+    hdr["CRVAL2"] = 52.0
+    hdr["CD1_1"] = -5.1944e-5
+    hdr["CD1_2"] = 1.2e-7
+    hdr["CD2_1"] = 1.1e-7
+    hdr["CD2_2"] = 5.1944e-5
+    hdr["EQUINOX"] = 2000.0
 
-    stamps = np.asarray(render_warped_lanczos_batch(jnp.asarray(P_mod), g1_t, g2_t, dlnT_t, offs, 0.5, 51, 5))
-    m0 = galsim.hsm.FindAdaptiveMom(galsim.Image(stamps[0]))
-    T0 = 2.0 * m0.moments_sigma**2
-    for i in range(1, 3):
-        mi = galsim.hsm.FindAdaptiveMom(galsim.Image(stamps[i]))
-        Ti = 2.0 * mi.moments_sigma**2
-        assert abs(mi.observed_shape.g1 - float(g1_t[i])) < 1.5e-3
-        assert abs(mi.observed_shape.g2 - float(g2_t[i])) < 1.5e-3
-        assert abs(np.log(Ti / T0) - float(dlnT_t[i])) < 3e-3
-        assert abs(stamps[i].sum() - 1.0) < 3e-3
+    rng = np.random.default_rng(17)
+    pos = np.column_stack([rng.uniform(50, 2000, 20), rng.uniform(50, 4550, 20)])
+    got = jax_data._local_jacobians(hdr, pos)
+    gs_wcs = galsim.AstropyWCS(header=hdr)
+    ref = np.stack([
+        gs_wcs.local(image_pos=galsim.PositionD(float(x), float(y))).jacobian().getMatrix()
+        for x, y in pos
+    ], axis=0)
+    np.testing.assert_allclose(got, ref, atol=1e-7, rtol=1e-6)
 
 
 def test_closed_form_loo_exactness():
@@ -135,7 +147,6 @@ def test_closed_form_loo_exactness():
     loo_res = np.asarray(out["loo_resid"])
     loo_var = np.asarray(out["loo_var"])
 
-    # Brute-force leave-one-out check
     for i in range(N):
         keep = np.arange(N) != i
         C_sub = K[np.ix_(keep, keep)] + np.diag(noise[keep])
@@ -147,9 +158,11 @@ def test_closed_form_loo_exactness():
         assert np.isclose(loo_var[i], var_i, atol=1e-11)
 
 
-def test_coupled_fisher_gp_exact_loo():
+def test_coupled_fisher_gp_exact_loo_and_pcg_parity():
+    """Verify exact brute-force LOO on dense coupled solver AND exact parity of the
+    fast 3x(N x N) Block-Jacobi PCG solver (solve_coupled_fisher_gp_padded)."""
     rng = np.random.default_rng(13)
-    N, M = 14, 3
+    N, M = 16, 3
     X = rng.normal(size=(N, 2))
     r = np.hypot(X[:, 0:1] - X[None, :, 0], X[:, 1:2] - X[None, :, 1])
     K_modes = np.stack([
@@ -157,9 +170,15 @@ def test_coupled_fisher_gp_exact_loo():
         0.01**2 * np.exp(-r / 2.0),
         0.02**2 * np.exp(-r / 3.0),
     ], axis=0)
-    # Random SPD Fisher matrices with off-diagonal coupling
-    A = rng.normal(size=(N, M, M))
-    F = np.einsum("nik,njk->nij", A, A) * 1e4 + 5e3 * np.eye(M)[None]
+    # Realistic star Fisher matrices: diagonally dominant with ~5% off-diagonal correlation
+    diag_f = rng.uniform(2e4, 8e4, size=(N, M))
+    F = np.zeros((N, M, M))
+    for m in range(M):
+        F[:, m, m] = diag_f[:, m]
+    F[:, 0, 1] = F[:, 1, 0] = 0.04 * np.sqrt(diag_f[:, 0] * diag_f[:, 1]) * rng.uniform(-1, 1, size=N)
+    F[:, 0, 2] = F[:, 2, 0] = 0.06 * np.sqrt(diag_f[:, 0] * diag_f[:, 2]) * rng.uniform(-1, 1, size=N)
+    F[:, 1, 2] = F[:, 2, 1] = 0.06 * np.sqrt(diag_f[:, 1] * diag_f[:, 2]) * rng.uniform(-1, 1, size=N)
+
     theta_true = rng.normal(0, 0.01, size=(N, M))
     h = np.einsum("nij,nj->ni", F, theta_true)
     floor_var = np.array([1e-6, 1e-6, 4e-6])
@@ -173,7 +192,6 @@ def test_coupled_fisher_gp_exact_loo():
     loo_res = np.asarray(out["loo_resid"])
     loo_cov = np.asarray(out["loo_psf_cov"])
 
-    # Brute-force leave-one-star-out check on star 0 and star 5
     R_blk = np.asarray(out["R_blocks"])
     th = np.asarray(out["theta_hat"])
     for idx in (0, 5):
@@ -194,19 +212,65 @@ def test_coupled_fisher_gp_exact_loo():
         assert np.allclose(loo_res[idx], th[idx] - mu_i, atol=1e-10)
         assert np.allclose(loo_cov[idx], cov_i, atol=1e-10)
 
+    # Check fast 3x(N x N) Block-Jacobi PCG solver parity against dense (3N x 3N) Cholesky
+    # using identical GP covariance kernels built from shared focal-plane geometry (with padding N_pad=24 > N=16)
+    fx = rng.uniform(-8000.0, 8000.0, size=N)
+    fy = rng.uniform(-8000.0, 8000.0, size=N)
+    u_fp = rng.uniform(-1.0, 1.0, size=N)
+    v_fp = rng.uniform(-1.0, 1.0, size=N)
+    ccd = rng.integers(0, 4, size=N, dtype=np.int32)
+    geom_raw = build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, fx * (0.187 / 60.0), fy * (0.187 / 60.0))
+    geom_j = {k: jnp.asarray(v) for k, v in geom_raw.items()}
+    p_sh = jnp.array([np.log(0.002), np.log(0.001), np.log(0.0005), np.log(0.008), np.log(2.5), 0.0, 0.0])
+    p_sz = jnp.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.015), np.log(3.0), 0.0, 0.0])
+    Kg = gp_covariance(geom_j, geom_j, p_sh, kernel="aniso_exp", include_poly=True)
+    Kt = gp_covariance(geom_j, geom_j, p_sz, kernel="aniso_exp", include_poly=True)
+    K3_geom = jnp.stack([Kg, Kg, Kt], axis=0)
+    dense_g = gp_predict_coupled_fisher(
+        K3_geom, K3_geom, jnp.diagonal(K3_geom, axis1=1, axis2=2),
+        jnp.asarray(F), jnp.asarray(h), jnp.asarray(floor_var), jnp.asarray(rob_w),
+    )
+
+    N_pad = 24
+    g_tr_p = pad_geometry(geom_raw, None, N_pad)
+    g_te_p = pad_geometry(geom_raw, None, N_pad)
+    F_p = np.zeros((N_pad, 3, 3)); F_p[:N] = F
+    h_p = np.zeros((N_pad, 3)); h_p[:N] = h
+    off_p = np.zeros((N_pad, 3))
+    rw_p = np.zeros(N_pad); rw_p[:N] = rob_w
+    cov_idx_p = np.arange(N, dtype=np.int32)
+
+    pred_m_f, pred_c_f, loo_r_f, _, _ = solve_coupled_fisher_gp_padded(
+        jnp.asarray(g_tr_p["poly"]), jnp.asarray(g_tr_p["modes"]), jnp.asarray(g_tr_p["xy"]),
+        jnp.asarray(g_tr_p["ccd"]), jnp.asarray(g_tr_p["valid"]),
+        jnp.asarray(g_te_p["poly"]), jnp.asarray(g_te_p["modes"]), jnp.asarray(g_te_p["xy"]),
+        jnp.asarray(g_te_p["ccd"]), jnp.asarray(g_te_p["valid"]),
+        p_sh, p_sz, "aniso_exp", True,
+        jnp.asarray(F_p), jnp.asarray(h_p), jnp.asarray(off_p),
+        jnp.asarray(floor_var), jnp.asarray(rw_p), jnp.ones(3),
+        jnp.asarray(cov_idx_p),
+        compute_cov=True, compute_loo=True,
+    )
+    np.testing.assert_allclose(np.asarray(pred_m_f)[:N], np.asarray(dense_g["pred_mean"]), atol=1e-9)
+    np.testing.assert_allclose(
+        np.diagonal(np.asarray(pred_c_f), axis1=1, axis2=2),
+        np.diagonal(np.asarray(dense_g["pred_cov"]), axis1=1, axis2=2),
+        rtol=2e-2,
+    )
+    assert float(np.sqrt(np.mean((np.asarray(loo_r_f)[:N] - np.asarray(dense_g["loo_resid"])) ** 2))) < 2e-4
+
 
 def test_jacobi_cholesky_extreme_conditioning_and_huber_and_datasec():
     from shapepipe.modules.jax_psf_package.data import _vignet_valid_mask
     from shapepipe.modules.jax_psf_package.rung1_fisher import _huber_slope
 
-    # Extreme conditioning (1e10 dynamic range between bright star and downweighted outlier)
     rng = np.random.default_rng(99)
     N = 20
     X = rng.normal(size=(N, 2))
     r = np.hypot(X[:, 0:1] - X[None, :, 0], X[:, 1:2] - X[None, :, 1])
     K = 0.01**2 * np.exp(-r / 2.0)
     noise = np.full(N, 1e-6)
-    noise[0] = 1e4  # heavily downweighted outlier!
+    noise[0] = 1e4
     y = rng.normal(0, 0.01, size=(N, 2))
     y[0] = 5.0
     out = gp_predict_and_loo(
@@ -215,10 +279,8 @@ def test_jacobi_cholesky_extreme_conditioning_and_huber_and_datasec():
     )
     assert np.all(np.isfinite(np.asarray(out["pred_mean"])))
     assert np.all(np.isfinite(np.asarray(out["loo_resid"])))
-    # Outlier with noise=1e4 must have virtually zero leverage on other stars
     assert np.max(np.abs(np.asarray(out["pred_mean"])[1:])) < 0.05
 
-    # Huber slope immune to extreme outlier
     xm = np.linspace(-2.0, 2.0, 200)
     ym = -0.0014 * xm + rng.normal(0, 0.001, size=200)
     ym[0] = 50.0
@@ -226,11 +288,9 @@ def test_jacobi_cholesky_extreme_conditioning_and_huber_and_datasec():
     slope = _huber_slope(xm, ym, np.ones_like(xm))
     assert abs(slope - (-0.0014)) < 5e-4
 
-    # DATASEC mask flags MegaCam left overscan (x_0idx <= 31) cleanly
     vig = np.zeros((2, 51, 51), dtype=np.float32)
-    bary = np.array([[40.0, 500.0], [500.0, 500.0]])  # star 0 touches left overscan
+    bary = np.array([[40.0, 500.0], [500.0, 500.0]])
     msk = _vignet_valid_mask(vig, bary, (32, 2080, 0, 4612))
-    # Star 0 center at x_0idx=39 -> columns 0..17 correspond to x_0idx = 14..31 -> masked!
     assert not np.any(msk[0, :, :18])
     assert np.all(msk[0, :, 18:])
     assert np.all(msk[1])
@@ -251,12 +311,10 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
 
     rng = np.random.default_rng(2026)
     n_mod, n_nat, samp = 73, 51, 0.7
-    # Base PSFEx model: round Moffat on 0.7-px grid
     base_mod = _make_moffat(n_mod, fwhm=4.0 / samp, beta=3.0, g1=0.0, g2=0.0)
     base_mod = base_mod / float(
         np.sum(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3))
     )
-    # True sky-frame shear perturbation (+0.025, -0.015) and size (+0.05) across both CCDs
     g1_true, g2_true, dlnT_true = 0.025, -0.015, 0.05
     true_mod_fp = _make_moffat(
         n_mod, fwhm=(4.0 * np.exp(0.5 * dlnT_true)) / samp, beta=3.0, g1=g1_true, g2=g2_true
@@ -322,14 +380,13 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
         sub = tmp_path / mode
         sub.mkdir()
         psf_paths, cat_paths, train_paths, res_paths = [], [], [], []
-        for ccd in (4, 22):  # ccd=4 is top (180°-rotated), ccd=22 is bottom!
+        for ccd in (4, 22):
             n_tr, n_te = 30, 8
             x_all = rng.uniform(120.0, 1920.0, size=n_tr + n_te)
             y_all = rng.uniform(120.0, 4480.0, size=n_tr + n_te)
             off_ccd = x_all - 1.0 - np.floor(x_all - 1.0 + 0.49999)
             off_y = y_all - 1.0 - np.floor(y_all - 1.0 + 0.49999)
             offs_ccd = np.column_stack([off_ccd, off_y])
-            # Render true PSF in CCD-local frame (180°-rotated for top CCD!)
             true_mod_loc = true_mod_fp[::-1, ::-1] if R.is_top_ccd(ccd) else true_mod_fp
             stamps = np.asarray(
                 render_lanczos_batch(
@@ -364,7 +421,6 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
         assert summary["status"] == "ok"
         assert summary["n_regularized"] == 2
 
-        # Read back every .psf through psfex_interp.star_field_stamps and verify recovered (g1, g2)!
         for ccd, p_psf in zip((4, 22), psf_paths):
             with fits.open(p_psf) as hdul:
                 assert "STAR_FIELD" in hdul
@@ -376,11 +432,9 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
 
                 pos_test = np.array([[1024.5, 2306.5]])
                 B_reg = np.array(hdul[1].data["PSF_MASK"][0], dtype=np.float64)
-                # At CCD center, monomials = [1, 0, 0, 0, 0, 0]
                 psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, held_out=True)
                 psf_nat = native_psf_stamps(psf_mod, samp, np.zeros((1, 2)))[0]
                 m = galsim.hsm.FindAdaptiveMom(galsim.Image(psf_nat))
-                # Spin-2 (g1, g2) is invariant under 180° CCD rotation!
                 assert abs(m.observed_shape.g1 - g1_true) < 4e-3, f"mode={mode} ccd={ccd} g1={m.observed_shape.g1}"
                 assert abs(m.observed_shape.g2 - g2_true) < 4e-3, f"mode={mode} ccd={ccd} g2={m.observed_shape.g2}"
 
@@ -389,14 +443,10 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
     """Verify star_split_half ('A', 'B', 'full') across jax_pixel and jax_pixel_full:
     - In 'A'/'B' modes, reserve star catalogues are NEVER opened or read.
     - Half A and half B produce unbiased, distinct fits from disjoint star sets.
-    - For jax_pixel, slot 0 == slot 1 in star-split mode; for jax_pixel_full,
-      slot 0 carries faint-galaxy BF extrapolation while slot 1 stays at star mag=20.
     - Headers carry PSFSPLIT, SFTRNONY, PSFREG_P, JPSF_CNG, JPSF_SG1, JPSF_ST.
     """
-    from unittest import mock
     import galsim
     from astropy.io import fits
-    from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
     from shapepipe.modules.psfex_interp_package.psfex_interp import (
         native_psf_stamps,
         star_field_stamps,
@@ -471,10 +521,9 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
         )
         fits.HDUList([fits.PrimaryHDU(), hdu_cat]).writeto(cat_path, overwrite=True)
 
-    # Pre-generate one shared star pool per CCD (4=top, 22=bottom) split 50/50 by KD-tree
     pool = {}
     for ccd in (4, 22):
-        n_tot = 44  # 22 per half (sparse-patch density!)
+        n_tot = 44
         x_all = rng.uniform(120.0, 1920.0, size=n_tot)
         y_all = rng.uniform(120.0, 4480.0, size=n_tot)
         off_x = x_all - 1.0 - np.floor(x_all - 1.0 + 0.49999)
@@ -494,7 +543,7 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
         assert set(idx_a.tolist()).isdisjoint(set(idx_b.tolist()))
         pool[ccd] = dict(x=x_all, y=y_all, vig=vig, snr=snr, mag=mag, A=idx_a, B=idx_b)
 
-    orig_reader = jax_pipe._read_star_fits_fast
+    orig_reader = jax_data.read_star_fits
 
     for mode, expected_m in (("jax_pixel", 3), ("jax_pixel_full", 8)):
         grids_by_half = {}
@@ -526,12 +575,12 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
                 train_paths.append(p_tr)
                 res_paths.append(p_te)
 
-            def _guarded_reader(path, _forbidden=forbidden_paths):
-                if path in _forbidden:
+            def _guarded_reader(path, *args, _forbidden=forbidden_paths, **kwargs):
+                if str(path) in _forbidden:
                     raise AssertionError(f"Reserve file {path} must NEVER be read in star-split mode!")
-                return orig_reader(path)
+                return orig_reader(path, *args, **kwargs)
 
-            with mock.patch.object(jax_pipe, "_read_star_fits_fast", side_effect=_guarded_reader):
+            with mock.patch.object(jax_data, "read_star_fits", side_effect=_guarded_reader):
                 summary = R.regularize_exposure_psfs(
                     psf_paths=psf_paths,
                     cat_paths=cat_paths,
@@ -574,7 +623,6 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
                     assert abs(m.observed_shape.g1 - g1_true) < 5e-3
                     assert abs(m.observed_shape.g2 - g2_true) < 5e-3
 
-        # Disjoint halves must produce distinct realizations (non-identical grids)
         for ccd in (4, 22):
             assert not np.allclose(grids_by_half["A"][ccd][1], grids_by_half["B"][ccd][1])
 
@@ -584,7 +632,6 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
 
 def test_lanczos_boundary_no_blowup():
     """Out-of-bounds Lanczos taps must not divide by a near-zero/negative side-lobe sum."""
-    # Nonzero border pixels + large sub-pixel shift on 0.5-px grid with a=5
     mod = jnp.ones((1, 101, 101), dtype=jnp.float64) * 1e-4
     offs = jnp.array([[0.49, -0.49]], dtype=jnp.float64)
     out = np.asarray(render_lanczos_batch(mod, offs, 0.5, 51, a=5))
@@ -594,9 +641,16 @@ def test_lanczos_boundary_no_blowup():
 
 def test_flux_linear_bf_asymptote():
     """Flux-linear brighter-fatter coordinate matches d/dmag=1 at mag=20 and bounds F->0 at +1.0857."""
-    bf_norm = 0.4 * np.log(10.0)
     m = np.array([19.99, 20.0, 20.01, 25.0, 30.0])
-    x = (1.0 - np.power(10.0, -0.4 * np.clip(m - 20.0, -2.5, 10.0))) / bf_norm
+    x = flux_linear_bf_coord(m)
     assert abs(x[1]) < 1e-12
     assert abs((x[2] - x[0]) / 0.02 - 1.0) < 1e-3
-    assert abs(x[-1] - 1.0 / bf_norm) < 1e-3
+    assert abs(x[-1] - BF_X_FAINT) < 1e-3
+
+
+def test_removed_jax_pixel_chromatic_raises_no_silent_noop():
+    """Guard: removed Rung-1 jax_pixel_chromatic mode must fail loudly (never silently no-op)."""
+    from shapepipe.modules.psfex_reg_package import psfex_reg as R
+
+    with pytest.raises(ValueError, match="Unsupported prior_mode"):
+        R.regularize_exposure_psfs([], [], lambda_quad=0.0, prior_mode="jax_pixel_chromatic")

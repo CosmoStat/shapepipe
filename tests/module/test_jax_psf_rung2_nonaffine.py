@@ -1,4 +1,7 @@
-"""Unit & physics invariant tests for standalone zero-PSFEx non-affine Rung 2 PSF."""
+"""Unit & physics invariant tests for unified standalone zero-PSFEx Rung 2 non-affine PSF."""
+
+import logging
+from unittest import mock
 
 import numpy as np
 import pytest
@@ -8,16 +11,29 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
+from shapepipe.modules.jax_psf_package import data as jax_data
+from shapepipe.modules.jax_psf_package.chromatic import (
+    MEGACAM_CALIBRATED_PHYS,
+    REF_BLN_MEAN_PSF_STAR,
+    ChromaticConfig,
+    observing_geometry,
+    predict_physical_chromatic_moments,
+    spectral_moments_from_powerlaw_gi,
+)
 from shapepipe.modules.jax_psf_package.data import ARCMIN, ExposureData
+from shapepipe.modules.jax_psf_package.render import (
+    jax_adaptive_moments,
+    render_lanczos_batch,
+)
 from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
     _ellipticity_part_jax,
-    _render_lanczos_batch_safe,
-    _resample_matrix_1d_safe,
     fit_rung2_nonaffine_exposure,
-    jax_adaptive_moments,
 )
-from shapepipe.modules.psfex_interp_package.psfex_interp import native_psf_stamps
+from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    PSFExInterpolator,
+    native_psf_stamps,
+)
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 
@@ -33,7 +49,6 @@ def _moffat_with_nonaffine(
     tref_1=0.0,
     kurt=0.0,
 ):
-    """Build a sharp-seeing oversampled Moffat stamp with non-affine coma/trefoil/kurtosis."""
     yy, xx = np.mgrid[:n, :n]
     x = (xx - n // 2) * sampling
     y = (yy - n // 2) * sampling
@@ -56,50 +71,39 @@ def _moffat_with_nonaffine(
     )
     img = base * (1.0 + pert)
     ren = np.asarray(
-        _render_lanczos_batch_safe(jnp.asarray(img)[None], jnp.zeros((1, 2)), sampling, 51, 7)[0]
+        render_lanczos_batch(jnp.asarray(img)[None], jnp.zeros((1, 2)), sampling, 51, 7)[0]
     )
     return img / float(ren.sum())
 
 
 def test_safe_lanczos_boundary_and_subpixel_shift_parity():
-    """Verify Lanczos-a boundary safety (no 1e10 negative-lobe blowup) and exact
-    sub-pixel shift parity vs psfex_interp (a=3) and analytic Fourier shift (a=7).
-    """
     rng = np.random.default_rng(2026)
 
-    # 1. Exact parity with psfex_interp at a=3 on interior stamps with zero border
     stamps_73 = np.stack([
         _moffat_with_nonaffine(73, 0.7, fwhm_nat=2.8 + 0.3 * i, g1=0.04 * (i - 2))
         for i in range(6)
     ], axis=0)
     offsets = rng.uniform(-0.5, 0.5, size=(6, 2))
     ref_l3 = native_psf_stamps(stamps_73, 0.7, offsets)
-    got_l3 = np.asarray(_render_lanczos_batch_safe(jnp.asarray(stamps_73), jnp.asarray(offsets), 0.7, 51, 3))
-    # Interior rows (where full Lanczos-3 support is in-bounds) match to machine precision
+    got_l3 = np.asarray(render_lanczos_batch(jnp.asarray(stamps_73), jnp.asarray(offsets), 0.7, 51, 3))
     assert np.max(np.abs(ref_l3[:, 1:-1, 1:-1] - got_l3[:, 1:-1, 1:-1])) < 1e-13
 
-    # 2. Boundary negative-lobe safety: nonzero border pixel at worst-case offset=-0.5
-    # must stay O(border_val), never blow up via 1e-30 clamping for any sampling/a.
     for samp, n_mod, a in ((0.7, 73, 3), (0.7, 73, 5), (0.7, 73, 7), (0.5, 101, 5), (0.5, 101, 7)):
         st = np.full((1, n_mod, n_mod), 1e-4, dtype=np.float64)
         st[0, n_mod // 2, n_mod // 2] = 0.1
         offs = jnp.array([[-0.499, 0.499], [0.499, -0.499], [-0.5, -0.5], [0.5, 0.5]])
-        out = np.asarray(_render_lanczos_batch_safe(jnp.broadcast_to(jnp.asarray(st), (4, n_mod, n_mod)), offs, samp, 51, a))
+        out = np.asarray(render_lanczos_batch(jnp.broadcast_to(jnp.asarray(st), (4, n_mod, n_mod)), offs, samp, 51, a))
         assert np.all(np.isfinite(out))
         assert np.max(np.abs(out)) < 0.25, f"Boundary blowup for samp={samp}, a={a}: max={np.max(np.abs(out))}"
 
-    # 3. Sub-pixel shift parity: shifting a sharp (0.46", FWHM=2.45 px) Moffat by random
-    # (dx, dy) via Lanczos-7 matches the exact analytically shifted Moffat evaluated at
-    # the same pixel phase (isolating resampling accuracy from native-grid aliasing).
     sharp_mod = _moffat_with_nonaffine(73, 0.7, fwhm_nat=2.45, beta=3.0, g1=0.05, g2=-0.03)
     rand_offs = rng.uniform(-0.5, 0.5, size=(12, 2))
     shifted = np.asarray(
-        _render_lanczos_batch_safe(
+        render_lanczos_batch(
             jnp.broadcast_to(jnp.asarray(sharp_mod)[None], (12, 73, 73)),
             jnp.asarray(rand_offs), 0.7, 51, 7,
         )
     )
-    # Build exact analytically shifted native stamps at the exact same (dx, dy) offsets
     yy, xx = np.mgrid[:51, :51]
     alpha = 2.45 / (2.0 * np.sqrt(2.0 ** (1.0 / 3.0) - 1.0))
     sc = 1.0 / np.sqrt(1.0 - (0.05**2 + 0.03**2))
@@ -122,7 +126,6 @@ def test_safe_lanczos_boundary_and_subpixel_shift_parity():
 
 
 def test_jax_adaptive_moments_matches_galsim_hsm_randomized():
-    """Seeded randomized parity test: pure-JAX adaptive moments match GalSim HSM."""
     import galsim
 
     rng = np.random.default_rng(1337)
@@ -136,7 +139,7 @@ def test_jax_adaptive_moments_matches_galsim_hsm_randomized():
             coma_x=rng.uniform(-0.08, 0.08), tref_1=rng.uniform(-0.05, 0.05),
         )
         off = rng.uniform(-0.4, 0.4, size=(1, 2))
-        st = np.asarray(_render_lanczos_batch_safe(jnp.asarray(mod)[None], jnp.asarray(off), 0.7, 51, 7)[0])
+        st = np.asarray(render_lanczos_batch(jnp.asarray(mod)[None], jnp.asarray(off), 0.7, 51, 7)[0])
         stamps.append(st)
     stamps = np.stack(stamps, axis=0)
     g1_j, g2_j, T_j = [np.asarray(x) for x in jax_adaptive_moments(jnp.asarray(stamps))]
@@ -158,26 +161,14 @@ def test_ellipticity_projection_orthogonal_and_idempotent():
 
 
 def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
-    """End-to-end synthetic sharp-seeing (FWHM=0.47") multi-CCD recovery test.
-
-    Injects spatially varying non-affine optical coma, trefoil, radial kurtosis,
-    and per-CCD focus-step jumps across both top (180°-rotated, ccd 0, 4, 12)
-    and bottom (ccd 22, 26, 31) MegaCam CCDs with realistic photon + sky noise,
-    and verifies standalone zero-PSFEx Rung 2 recovers BOTH 2nd moments AND
-    non-affine pixel structure far better than any single affine-warped template.
-    """
     rng = np.random.default_rng(42)
-    ccds = [0, 4, 12, 22, 26, 31]  # mix of top (180°-rotated) and bottom CCDs
+    ccds = [0, 4, 12, 22, 26, 31]
     n_tr_per_ccd = 55
     n_te_per_ccd = 12
     n_nat = 51
     samp = 0.7
 
-    # Construct true spatially varying non-affine PSF field in sky-aligned FP frame
-    P0_base = _moffat_with_nonaffine(73, samp, fwhm_nat=2.55, beta=3.0)
-
     def _true_mod_fp(fx, fy, ccd):
-        # Smooth focal-plane non-affine coma + trefoil + shear + per-CCD focus step
         xn = (fx - 1024.5) / 1e4
         yn = (fy + 200.0) / 1e4
         ccd_focus = 0.14 if ccd in (0, 26) else (-0.10 if ccd in (12, 31) else 0.0)
@@ -209,12 +200,10 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
         fx = cx + u_fp * R.LX
         fy = cy + v_fp * R.LY
 
-        # Render in CCD-local frame (rotating top CCDs 180 deg as real MegaCam does),
-        # then pass through the exact same top-CCD un-rotation convention as data.py!
         mods_fp = np.stack([_true_mod_fp(fx[i], fy[i], c) for i in range(nt)], axis=0)
         mods_loc = mods_fp[:, ::-1, ::-1] if top else mods_fp
         st_loc = np.asarray(
-            _render_lanczos_batch_safe(jnp.asarray(mods_loc), jnp.asarray(off_ccd), samp, n_nat, 7)
+            render_lanczos_batch(jnp.asarray(mods_loc), jnp.asarray(off_ccd), samp, n_nat, 7)
         )
         flux = rng.uniform(3e4, 1.5e5, size=nt)
         sky_std = 7.0
@@ -224,7 +213,6 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
         snr = flux / np.sqrt(np.sum(var_pix * (st_loc**2) / np.maximum(np.sum(st_loc**2, axis=(1, 2), keepdims=True), 1e-12), axis=(1, 2)))
         mag = 20.0 - 2.5 * np.log10(flux / 6e4)
 
-        # Rotate into unified sky-aligned FP frame (matching data.py)
         vig_fp = vig_loc[:, ::-1, ::-1].copy() if top else vig_loc.copy()
         off_fp = -off_ccd if top else off_ccd.copy()
         true_fp = st_loc[:, ::-1, ::-1].copy() if top else st_loc.copy()
@@ -277,10 +265,8 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
     pred_te = res["pred_native_fp"][te]
     assert np.all(np.isfinite(pred_te))
 
-    # 1. Verify exact pixel-level non-affine recovery (L2 error < 2.5% of PSF norm,
-    #    crushing exposure-mean baseline by >5x!) on BOTH top and bottom CCDs!
     p0_te = np.asarray(
-        _render_lanczos_batch_safe(
+        render_lanczos_batch(
             jnp.broadcast_to(jnp.asarray(res["P0_mod"])[None], (len(te), 73, 73)),
             jnp.asarray(exp.offsets_fp[te]), samp, n_nat, 7,
         )
@@ -294,23 +280,16 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
     assert float(np.median(l2_rel_pred)) < 0.025
     assert float(np.median(l2_rel_pred)) < 0.25 * float(np.median(l2_rel_p0))
 
-    # Verify parity between top (180°-rotated) and bottom CCDs separately!
     top_te = np.array([R.is_top_ccd(int(c)) for c in exp.ccd[te]])
     assert float(np.median(l2_rel_pred[top_te])) < 0.03
     assert float(np.median(l2_rel_pred[~top_te])) < 0.03
 
-    # 2. Verify accurate 2nd-moment (g1, g2, T) recovery & calibrated posterior covariance
     g1_t, g2_t, T_t = [np.asarray(x) for x in jax_adaptive_moments(jnp.asarray(true_te_fp))]
     g1_p, g2_p, T_p = [np.asarray(x) for x in jax_adaptive_moments(jnp.asarray(pred_te))]
     assert float(np.sqrt(np.mean((g1_p - g1_t) ** 2))) < 3e-3
     assert float(np.sqrt(np.mean((g2_p - g2_t) ** 2))) < 3e-3
     assert float(np.sqrt(np.mean(((T_p - T_t) / T_t) ** 2))) < 8e-3
 
-    # 3. Verify non-affine odd-parity coma recovery directly (antisymmetric part of stamp!)
-    # An affine warp of symmetric P0 has ZERO odd-parity signal; our model must recover >80%!
-    true_odd = 0.5 * (true_te_fp - true_te_fp[:, ::-1, ::-1])
-    pred_odd = 0.5 * (pred_te - pred_te[:, ::-1, ::-1])
-    # Measure centered odd part (remove tiny sub-pixel offset oddness by comparing centered stamps)
     true_odd_c = np.stack([
         0.5 * (_true_mod_fp(exp.fx[i], exp.fy[i], int(exp.ccd[i])) - _true_mod_fp(exp.fx[i], exp.fy[i], int(exp.ccd[i]))[::-1, ::-1])
         for i in te
@@ -324,16 +303,12 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
 
 
 def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
-    """Verify flux-linear BF recovery, exact F->0 galaxy asymptote, SPD Sigma_PSF,
-    exact LOO calibration, and zero-NaN interpolation across sparse & empty CCDs.
-    """
     rng = np.random.default_rng(108)
-    # 5 populated CCDs + 1 sparse CCD (3 training stars) + 1 empty training CCD (reserve only)
     ccd_specs = [(0, 45, 8), (1, 45, 8), (2, 3, 6), (10, 45, 8), (11, 0, 6), (22, 45, 8)]
     n_nat = 51
     samp = 0.7
     bf_norm = 0.4 * np.log(10.0)
-    bf_slope_true = -0.0045  # -0.45% per mag at mag=20 (realistic sharp-seeing MegaCam BF)
+    bf_slope_true = -0.0045
 
     rows = []
     true_te_zero_T = []
@@ -374,15 +349,15 @@ def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
             )
             mods_fp.append(m_star)
             if i >= n_tr:
-                st_z = _render_lanczos_batch_safe(jnp.asarray(m_zero)[None], jnp.zeros((1, 2)), samp, n_nat, 7)
-                st_s = _render_lanczos_batch_safe(jnp.asarray(m_star)[None], jnp.zeros((1, 2)), samp, n_nat, 7)
+                st_z = render_lanczos_batch(jnp.asarray(m_zero)[None], jnp.zeros((1, 2)), samp, n_nat, 7)
+                st_s = render_lanczos_batch(jnp.asarray(m_star)[None], jnp.zeros((1, 2)), samp, n_nat, 7)
                 t_zero_c.append(float(jax_adaptive_moments(st_z)[2][0]))
                 t_star_c.append(float(jax_adaptive_moments(st_s)[2][0]))
 
         mods_fp = np.stack(mods_fp, axis=0)
         mods_loc = mods_fp[:, ::-1, ::-1] if top else mods_fp
         st_loc = np.asarray(
-            _render_lanczos_batch_safe(jnp.asarray(mods_loc), jnp.asarray(off_ccd), samp, n_nat, 7)
+            render_lanczos_batch(jnp.asarray(mods_loc), jnp.asarray(off_ccd), samp, n_nat, 7)
         )
         sky_std = 6.0
         gain = 1.6
@@ -433,10 +408,8 @@ def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
     cfg_faint = Rung2NonAffineConfig(use_brighter_fatter=True, eval_bf_at_star_flux=False, bf_2d_stage1=False)
     res_faint = fit_rung2_nonaffine_exposure(exp, cfg_faint)
 
-    # 1. BF slope accurately recovered (flux-linear!)
     assert abs(res_star["bf_slopes_3"][2] - bf_slope_true) < 1.2e-3, f"bf_slope_T={res_star['bf_slopes_3'][2]}"
 
-    # 2. Both star-flux and F->0 galaxy predictions finite everywhere, including empty CCD 11 & sparse CCD 2!
     pred_s = res_star["pred_native_fp"][te]
     pred_f = res_faint["pred_native_fp"][te]
     assert np.all(np.isfinite(pred_s)) and np.all(np.isfinite(pred_f))
@@ -445,17 +418,191 @@ def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
     assert abs(float(np.median((T_pred_s - true_te_star_T) / true_te_star_T))) < 3e-3
     assert abs(float(np.median((T_pred_f - true_te_zero_T) / true_te_zero_T))) < 3e-3
 
-    # 3. Exact posterior covariance Sigma_PSF(x) is SPD for every reserve star (even on empty CCD 11!)
     cov = res_star["pred_theta_cov"]
     assert cov.shape == (len(te), 3, 3)
     assert np.all(np.isfinite(cov))
     eigs = np.linalg.eigvalsh(0.5 * (cov + np.swapaxes(cov, -1, -2)))
     assert float(np.min(eigs)) > 0.0
-    # Empty CCD 11 must have strictly larger posterior uncertainty than well-sampled CCD 10
     empty_mask = exp.ccd[te] == 11
     dense_mask = exp.ccd[te] == 10
     assert float(np.mean(np.trace(cov[empty_mask], axis1=1, axis2=2))) > float(
         np.mean(np.trace(cov[dense_mask], axis1=1, axis2=2))
     )
-    # Closed-form LOO residuals are finite
     assert np.all(np.isfinite(res_star["loo_resid"])) and np.all(np.isfinite(res_star["loo_psf_cov"]))
+
+
+def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_path):
+    """End-to-end Stack-5 unified verification:
+    1. Standalone zero-PSFEx psfex_reg(prior_mode='jax_nonaffine_chromatic', out_psf_dir=...)
+       reads star catalogues (including GI_COLOR), fits 40-CCD non-affine + 12-param chromatic,
+       and emits .psf files readable directly by PSFExInterpolator.interpsfex!
+    2. Star-split half='A'/'B' writes PSFSPLIT/SFTRNONY headers and NEVER opens reserve files.
+    3. Both star-colour-fitted (JPSF_RBL=0) and no-star-colour (JPSF_RBL=REF_BLN_MEAN_PSF_STAR)
+       header paths work cleanly.
+    """
+    import galsim
+    from astropy.io import fits
+
+    rng = np.random.default_rng(202619)
+    n_nat = 51
+    samp = 0.7
+    fwhm_nat = 3.6
+    g1_true, g2_true = 0.032, -0.021
+    geom = observing_geometry(ha_deg=18.0, dec_deg=52.0)
+
+    def _write_star_cat(path, x, y, vig, snr, mag, gi=None):
+        cards = [
+            "SIMPLE  =                    T",
+            "GAIN    =                1.585",
+            "DATASEC = '[33:2080,1:4612]'   ",
+            "HA      = '+01:12:00.0'        ",
+            "DEC_DEG =               52.000",
+        ]
+        imhead_cards = np.array(cards, dtype="S80")
+        h1 = fits.BinTableHDU.from_columns(
+            [fits.Column(name="Field Header Card", format=f"{80*len(cards)}A", dim=f"(80, {len(cards)})", array=[imhead_cards])],
+            name="LDAC_IMHEAD",
+        )
+        cols = [
+            fits.Column(name="XWIN_IMAGE", format="D", array=x),
+            fits.Column(name="YWIN_IMAGE", format="D", array=y),
+            fits.Column(name="X_IMAGE", format="D", array=x),
+            fits.Column(name="Y_IMAGE", format="D", array=y),
+            fits.Column(name="SNR_WIN", format="D", array=snr),
+            fits.Column(name="MAG_AUTO", format="D", array=mag),
+            fits.Column(name="FLUX_AUTO", format="D", array=np.full(len(x), 6e4)),
+            fits.Column(name="VIGNET", format=f"{n_nat*n_nat}E", dim=f"({n_nat},{n_nat})", array=vig.astype(np.float32)),
+        ]
+        if gi is not None:
+            cols.append(fits.Column(name="GI_COLOR", format="D", array=gi))
+        h2 = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
+        fits.HDUList([fits.PrimaryHDU(), h1, h2]).writeto(path, overwrite=True)
+
+    # Build 2 CCDs (top=4, bottom=22) with chromatic Moffat stars
+    base_nat0 = np.asarray(
+        render_lanczos_batch(
+            jnp.asarray(_moffat_with_nonaffine(73, samp, fwhm_nat=fwhm_nat, g1=g1_true, g2=g2_true))[None],
+            jnp.zeros((1, 2)), samp, n_nat, 4,
+        )[0]
+    )
+    m0 = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(base_nat0)))
+    T_psf = float(2.0 * (m0.moments_sigma * 0.187) ** 2)
+
+    train_paths, res_paths = [], []
+    train_paths_nocol = []
+    for ccd in (4, 22):
+        n_tr, n_te = 36, 10
+        nt = n_tr + n_te
+        top = R.is_top_ccd(ccd)
+        sign = -1.0 if top else 1.0
+        cx, cy = R.ccd_center_fp(ccd)
+        x = rng.uniform(140.0, 1900.0, size=nt)
+        y = rng.uniform(140.0, 4450.0, size=nt)
+        pos = np.column_stack([x, y])
+        off_x = x - 1.0 - np.floor(x - 1.0 + 0.49999)
+        off_y = y - 1.0 - np.floor(y - 1.0 + 0.49999)
+        offs_ccd = np.column_stack([off_x, off_y])
+        u_loc, v_loc = R.ccd_coordinates(pos)
+        fx, fy = cx + sign * u_loc * R.LX, cy + sign * v_loc * R.LY
+        gi = rng.uniform(0.5, 2.3, size=nt)
+        moms = spectral_moments_from_powerlaw_gi(gi)
+        d3 = predict_physical_chromatic_moments(
+            moms["b_ln"], moms["v_dcr_45"],
+            geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
+            xa_arcmin=fx * ARCMIN, ya_arcmin=fy * ARCMIN,
+            params=MEGACAM_CALIBRATED_PHYS,
+        )
+        mods_fp = np.stack([
+            _moffat_with_nonaffine(
+                73, samp, fwhm_nat=fwhm_nat * np.exp(0.5 * d3[i, 2]),
+                g1=g1_true + d3[i, 0], g2=g2_true + d3[i, 1],
+            )
+            for i in range(nt)
+        ], axis=0)
+        mods_loc = mods_fp[:, ::-1, ::-1] if top else mods_fp
+        st_loc = np.asarray(render_lanczos_batch(jnp.asarray(mods_loc), jnp.asarray(offs_ccd), samp, n_nat, 4))
+        vig = 6e4 * st_loc + rng.normal(0.0, 6.0, size=st_loc.shape)
+        snr = np.full(nt, 160.0)
+        mag = np.full(nt, 20.0)
+
+        p_tr = str(tmp_path / f"star_split_ratio_80-2236653-{ccd}.fits")
+        p_te = str(tmp_path / f"star_split_ratio_20-2236653-{ccd}.fits")
+        p_tr_nc = str(tmp_path / f"nocol/star_split_ratio_80-2236653-{ccd}.fits")
+        (tmp_path / "nocol").mkdir(exist_ok=True)
+        _write_star_cat(p_tr, x[:n_tr], y[:n_tr], vig[:n_tr], snr[:n_tr], mag[:n_tr], gi=gi[:n_tr])
+        _write_star_cat(p_te, x[n_tr:], y[n_tr:], vig[n_tr:], snr[n_tr:], mag[n_tr:], gi=gi[n_tr:])
+        _write_star_cat(p_tr_nc, x[:n_tr], y[:n_tr], vig[:n_tr], snr[:n_tr], mag[:n_tr], gi=None)
+        train_paths.append(p_tr)
+        res_paths.append(p_te)
+        train_paths_nocol.append(p_tr_nc)
+
+    # 1. Standalone zero-PSFEx run with star colours + chromatic headers + interpsfex roundtrip
+    out_dir = tmp_path / "psf_out"
+    out_dir.mkdir()
+    summary = R.regularize_exposure_psfs(
+        psf_paths=[],
+        cat_paths=[],
+        lambda_quad=0.0,
+        prior_mode="jax_nonaffine_chromatic",
+        star_paths=[train_paths, res_paths],
+        out_psf_dir=str(out_dir),
+    )
+    assert summary["status"] == "ok"
+    assert summary["n_regularized"] == 2
+
+    for ccd in (4, 22):
+        psf_path = str(out_dir / f"star_split_ratio_80-2236653-{ccd}.psf")
+        with fits.open(psf_path) as hdul:
+            hdr = hdul[1].header
+            assert hdr["PSFREG_P"] == "jax_nonaffine_chromatic"
+            assert hdr["JPSF_MOD"] == "rung2_nonaffine"
+            assert hdr["JPSF_CM"] == "phys_prior"
+            assert hdr["JPSF_RBL"] == pytest.approx(0.0, abs=1e-6)
+            assert np.isfinite(hdr["JPSF_TZ2"])
+            assert "STAR_FIELD" in hdul and "STAR_FIELD_STAMPS" in hdul
+
+        # Read directly through PSFExInterpolator.interpsfex!
+        interp = PSFExInterpolator(
+            dotpsf_path=psf_path,
+            galcat_path=train_paths[0],
+            output_path=str(out_dir),
+            img_number=f"-2236653-{ccd}",
+            w_log=logging.getLogger("test_nonaffine_rt"),
+            star_thresh=10,
+            chi2_thresh=10.0,
+        )
+        pos_test = np.array([[1024.5, 2306.5], [600.0, 1200.0]])
+        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), held_out=True)
+        assert isinstance(stamps_out, np.ndarray) and stamps_out.shape == (2, 51, 51)
+        m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(stamps_out[0])))
+        assert abs(m.observed_shape.g1 - g1_true) < 4e-3
+        assert abs(m.observed_shape.g2 - g2_true) < 4e-3
+
+    # 2. Star-split half='A' without star colours -> reserve NEVER opened, JPSF_RBL == REF_BLN_MEAN_PSF_STAR
+    out_split = tmp_path / "psf_split_A"
+    out_split.mkdir()
+    orig_reader = jax_data.read_star_fits
+    forbidden = set(res_paths)
+
+    def _guarded_reader(path, *args, **kwargs):
+        if str(path) in forbidden:
+            raise AssertionError(f"Reserve file {path} must NEVER be read in star-split mode!")
+        return orig_reader(path, *args, **kwargs)
+
+    with mock.patch.object(jax_data, "read_star_fits", side_effect=_guarded_reader):
+        sum_a = R.regularize_exposure_psfs(
+            psf_paths=[],
+            cat_paths=[],
+            lambda_quad=0.0,
+            prior_mode="jax_nonaffine_chromatic",
+            star_paths=[train_paths_nocol, res_paths],
+            star_split_half="A",
+            out_psf_dir=str(out_split),
+        )
+    assert sum_a["status"] == "ok" and sum_a["star_split_half"] == "A"
+    with fits.open(out_split / "star_split_ratio_80-2236653-22.psf") as hdul:
+        hdr = hdul[1].header
+        assert hdr["PSFSPLIT"] == "A"
+        assert hdr["SFTRNONY"] is True
+        assert hdr["JPSF_SPL"] == "A"
+        assert hdr["JPSF_RBL"] == pytest.approx(REF_BLN_MEAN_PSF_STAR, abs=1e-5)

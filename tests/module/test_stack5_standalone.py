@@ -25,12 +25,12 @@ def _write_synthetic_star_ldac(path: Path, ccd: int, rng: np.random.Generator, n
     n_nat = 51
     yy, xx = np.mgrid[:n_nat, :n_nat]
     c = n_nat // 2
-    xwin = rng.uniform(200.0, 1850.0, size=n_stars)
-    ywin = rng.uniform(300.0, 4300.0, size=n_stars)
+    x_img = rng.integers(200, 1850, size=n_stars).astype(np.float64)
+    y_img = rng.integers(300, 4300, size=n_stars).astype(np.float64)
     dx = rng.uniform(-0.4, 0.4, size=n_stars)
     dy = rng.uniform(-0.4, 0.4, size=n_stars)
-    x_img = np.floor(xwin) + 0.5 - dx
-    y_img = np.floor(ywin) + 0.5 - dy
+    xwin = x_img + dx
+    ywin = y_img + dy
 
     # Elliptical Gaussian PSF with mild focal-plane gradient + clean SNR=120 noise
     sig = 2.0
@@ -71,15 +71,9 @@ def _write_synthetic_star_ldac(path: Path, ccd: int, rng: np.random.Generator, n
         "CD2_2   =          -5.19444E-5" if ccd < 18 else "CD2_2   =           5.19444E-5",
         "END",
     ]
+    imhead_arr = np.array([f"{s:<80}" for s in hdr_cards], dtype="S80")
     imhead = fits.BinTableHDU.from_columns(
-        [
-            fits.Column(
-                name="Field Header Card",
-                format=f"{80 * len(hdr_cards)}A",
-                dim=f"(80,{len(hdr_cards)})",
-                array=np.array([[f"{s:<80}" for s in hdr_cards]], dtype="S80"),
-            )
-        ],
+        [fits.Column(name="Field Header Card", format=f"{80 * len(hdr_cards)}A", dim=f"(80,{len(hdr_cards)})", array=[imhead_arr])],
         name="LDAC_IMHEAD",
     )
     objs = fits.BinTableHDU.from_columns(

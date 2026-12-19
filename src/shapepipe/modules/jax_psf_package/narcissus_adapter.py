@@ -1,47 +1,26 @@
-"""NARCISSUS PIXEL-TWIN ADAPTER FOR JAX PIXEL PSF.
+"""NARCISSUS PIXEL-TWIN ADAPTER FOR UNIFIED JAX PIXEL PSF.
 
-Implements the exact ``fit_predict`` callable interface expected by
-``cailmdaley/narcissus`` (``feat/pixel-psf-loop``) so our winning standalone
-Rung 2A (``JaxPixelPSF``) and Rung 1 (``Rung1Config``) models can be verified
-directly against exact noiseless pixel-twin ground truth at galaxy positions
-and colours.
+Implements the ``fit_predict`` callable interface expected by
+``cailmdaley/narcissus`` so our standalone zero-PSFEx ``rung2_nonaffine`` model
+(with optional 12-parameter MegaCam chromatic WFC + DCR) can be verified
+directly against noiseless pixel-twin ground truth at galaxy positions and
+colours.
 """
 
 from typing import Optional
 
-import jax
-import jax.numpy as jnp
 import numpy as np
 
+from shapepipe.modules.jax_psf_package.chromatic import (
+    ChromaticConfig,
+    spectral_moments_from_powerlaw_gi,
+)
 from shapepipe.modules.jax_psf_package.data import ARCMIN, ExposureData
-from shapepipe.modules.jax_psf_package.gp_kernel import (
-    build_geometry_arrays,
-    gp_covariance,
-    gp_predict_coupled_fisher,
-    safe_batch_inv,
-)
-from shapepipe.modules.jax_psf_package.render import (
-    render_lanczos_batch,
-    solve_weighted_pixel_image_cg,
-    stamp_lie_derivatives,
-)
-from shapepipe.modules.jax_psf_package.rung1_fisher import (
-    STAR_FIELD_SHAPE_PARAMS,
-    STAR_FIELD_SIZE_PARAMS,
-    _fit_eb_gp_and_noise,
-    _huber_slope,
-    _schur_fisher_and_score_jax,
-)
-from shapepipe.modules.jax_psf_package.rung2_standalone import (
-    Rung2PixelConfig,
-    _build_phys7_modes_oversampled,
-    _initial_mean_psf,
-    _refine_centroids_warped_jax,
-    render_warped_lanczos_batch,
+from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
+    Rung2NonAffineConfig,
+    fit_rung2_nonaffine_exposure,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
-
-jax.config.update("jax_enable_x64", True)
 
 
 def _narcissus_exp_to_exposure_data(
@@ -52,15 +31,14 @@ def _narcissus_exp_to_exposure_data(
     target_dx_px: np.ndarray,
     target_dy_px: np.ndarray,
     train_mask: Optional[np.ndarray] = None,
+    target_gi: Optional[np.ndarray] = None,
 ) -> ExposureData:
-    """Convert a Narcissus simulated exposure + target galaxy/star positions into
-    a unified sky-aligned ExposureData (training stars + target placeholders).
-    """
+    """Convert a Narcissus simulated exposure and target coordinates into ``ExposureData``."""
     stamps_tr = np.asarray(sim_exp.stamps, dtype=np.float32)
     n_tr, H, W = stamps_tr.shape
     masks_tr = (
         np.asarray(sim_exp.masks, dtype=bool)
-        if hasattr(sim_exp, "masks") and sim_exp.masks is not None
+        if getattr(sim_exp, "masks", None) is not None
         else np.ones((n_tr, H, W), dtype=bool)
     )
     ccd_tr = np.asarray(sim_exp.ccd, dtype=np.int32)
@@ -72,12 +50,12 @@ def _narcissus_exp_to_exposure_data(
     gain_tr = np.full(n_tr, float(sim_exp.gain), dtype=np.float64)
     snr_tr = (
         np.asarray(sim_exp.snr, dtype=np.float64)
-        if hasattr(sim_exp, "snr") and sim_exp.snr is not None
+        if getattr(sim_exp, "snr", None) is not None
         else np.full(n_tr, 100.0)
     )
     mag_tr = (
         np.asarray(sim_exp.mag, dtype=np.float64)
-        if hasattr(sim_exp, "mag") and sim_exp.mag is not None
+        if getattr(sim_exp, "mag", None) is not None
         else np.full(n_tr, 20.0)
     )
     acc_tr = np.ones(n_tr, dtype=bool) if train_mask is None else np.asarray(train_mask, dtype=bool)
@@ -96,7 +74,6 @@ def _narcissus_exp_to_exposure_data(
     vignets[:n_tr] = np.where(masks_tr, stamps_tr, 0.0)
     masks[:n_tr] = masks_tr
 
-    # Rotate top-half CCDs into unified sky-aligned FP frame
     top = np.array([R.is_top_ccd(int(c)) for c in ccd_all], dtype=bool)
     sign = np.where(top, -1.0, 1.0)
     off_fp = off_ccd * sign[:, None]
@@ -113,6 +90,18 @@ def _narcissus_exp_to_exposure_data(
 
     reserve = np.zeros(n_tr + n_tgt, dtype=bool)
     reserve[n_tr:] = True
+
+    g_i = b_ln = v_dcr_45 = chrom_valid = None
+    tr_gi = getattr(sim_exp, "g_i", None)
+    if tr_gi is not None or target_gi is not None:
+        g_i = np.concatenate([
+            np.asarray(tr_gi, dtype=np.float64) if tr_gi is not None else np.full(n_tr, np.nan),
+            np.asarray(target_gi, dtype=np.float64) if target_gi is not None else np.full(n_tgt, np.nan),
+        ])
+        chrom_valid = np.isfinite(g_i)
+        moms = spectral_moments_from_powerlaw_gi(np.where(chrom_valid, g_i, 1.1))
+        b_ln = np.where(chrom_valid, moms["b_ln"], 0.0)
+        v_dcr_45 = np.where(chrom_valid, moms["v_dcr_45"], 47.86e-4)
 
     return ExposureData(
         eid=int(getattr(sim_exp, "eid", 0)),
@@ -138,6 +127,11 @@ def _narcissus_exp_to_exposure_data(
         ra=np.zeros(n_tr + n_tgt),
         dec=np.zeros(n_tr + n_tgt),
         wcs_jac=np.zeros((n_tr + n_tgt, 2, 2)),
+        obs_geom=dict(getattr(sim_exp, "obs_geom", {}) or {}),
+        g_i=g_i,
+        b_ln=b_ln,
+        v_dcr_45=v_dcr_45,
+        chrom_valid=chrom_valid,
     )
 
 
@@ -150,53 +144,31 @@ def fit_predict(
     target_dy_px,
     *,
     train_mask=None,
-    cfg: Optional[Rung2PixelConfig] = None,
+    target_gi=None,
+    cfg: Optional[Rung2NonAffineConfig] = None,
 ) -> dict:
-    """Narcissus pixel-twin ``fit_predict`` callable for standalone JaxPixelPSF (Rung 2A V3).
-
-    Returns
-    -------
-    dict with:
-      ``stamps`` : (N_tgt, H, W) float64 predicted PSF stamps in CCD frame,
-      ``post_var_tgt`` : (N_tgt, 3) float64 posterior variance of (g1, g2, ln T),
-      ``pred_theta_cov`` : (N_tgt, 3, 3) float64 full posterior covariance Sigma_PSF(x).
-    """
-    from shapepipe.modules.jax_psf_package.rung2_standalone import fit_rung2_pixel_exposure
-
+    """Narcissus pixel-twin ``fit_predict`` callable for standalone ``rung2_nonaffine``."""
     if cfg is None:
-        cfg = Rung2PixelConfig(
-            sampling=0.5,
-            lanczos_a=5,
-            n_outer_passes=2,
-            n_centroid_iters=0,
-            aperture_sigma_mult=4.5,
-            use_phys_modes=True,
-            n_pca_modes=0,
-            use_bf_pixel=True,
-            use_bf_2d_stamp=False,
-            kernel="aniso_exp",
-            fit_gp_hyper=True,
-            fit_ccd_jumps=False,
+        chrom_mode = "phys_prior" if (target_gi is not None or getattr(sim_exp, "g_i", None) is not None) else "none"
+        cfg = Rung2NonAffineConfig(
             eval_bf_at_star_flux=False,
+            chromatic=ChromaticConfig(mode=chrom_mode),
         )
 
     exp = _narcissus_exp_to_exposure_data(
         sim_exp, target_ccd, target_x_px, target_y_px, target_dx_px, target_dy_px,
-        train_mask=train_mask,
+        train_mask=train_mask, target_gi=target_gi,
     )
-    res = fit_rung2_pixel_exposure(exp, cfg)
+    res = fit_rung2_nonaffine_exposure(exp, cfg)
     te = np.flatnonzero(exp.reserve)
-    stamps_fp = res["pred_native_fp"][te]
-    # Rotate top-half CCD predictions back to CCD frame
-    stamps_ccd = stamps_fp.copy()
+    stamps_ccd = res["pred_native_fp"][te].copy()
     for i, c in enumerate(exp.ccd[te]):
         if R.is_top_ccd(int(c)):
             stamps_ccd[i] = stamps_ccd[i, ::-1, ::-1]
     cov = res["pred_theta_cov"]
-    post_var = np.diagonal(cov, axis1=1, axis2=2)
     return dict(
         stamps=stamps_ccd,
-        post_var_tgt=post_var,
+        post_var_tgt=np.diagonal(cov, axis1=1, axis2=2),
         pred_theta_cov=cov,
         seconds=res["seconds"],
     )

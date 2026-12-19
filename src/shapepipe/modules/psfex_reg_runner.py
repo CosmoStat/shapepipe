@@ -10,7 +10,11 @@ import os
 import re
 
 from shapepipe.modules.module_decorator import module_runner
-from shapepipe.modules.psfex_reg_package.psfex_reg import regularize_exposure_psfs
+from shapepipe.modules.psfex_reg_package.psfex_reg import (
+    JAX_NONAFFINE_MODES,
+    JAX_RUNG1_MODES,
+    regularize_exposure_psfs,
+)
 
 
 def _flatten_paths(items):
@@ -111,20 +115,45 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "OUTPUT_PSF_DIR")
         else ""
     ) or None
+    star_colours_path = (
+        config.getexpanded(module_config_sec, "STAR_COLOURS").strip()
+        if config.has_option(module_config_sec, "STAR_COLOURS")
+        else ""
+    ) or None
+    star_colours = None
+    if star_colours_path:
+        import numpy as np
+
+        if star_colours_path.endswith(".npz"):
+            star_colours = dict(np.load(star_colours_path, allow_pickle=False))
+        else:
+            import pandas as pd
+
+            star_colours = pd.read_parquet(star_colours_path)
 
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
     cat_paths = [p for p in all_paths if p.endswith(".cat")]
     star_paths = split_star_paths(all_paths)
-    if (
-        prior_mode not in ("rung2_nonaffine", "stack5")
-        and (lambda_quad > 0.0 or lambda_lin > 0.0)
-        and (not psf_paths or not cat_paths)
-    ):
-        raise RuntimeError(
-            f"psfex_reg_runner expected both .psf and .cat inputs, got "
-            f"{len(psf_paths)} .psf and {len(cat_paths)} .cat from {len(all_paths)} paths"
+
+    if prior_mode in JAX_NONAFFINE_MODES:
+        if not star_paths[0]:
+            raise RuntimeError(
+                f"psfex_reg_runner ({prior_mode}) expected training star catalogues, "
+                f"got 0 from {len(all_paths)} paths"
+            )
+    else:
+        needs_psf_inputs = (
+            lambda_quad > 0.0
+            or lambda_lin > 0.0
+            or prior_mode in ("joint", "joint_stars")
+            or prior_mode in JAX_RUNG1_MODES
         )
+        if needs_psf_inputs and (not psf_paths or not cat_paths):
+            raise RuntimeError(
+                f"psfex_reg_runner expected both .psf and .cat inputs, got "
+                f"{len(psf_paths)} .psf and {len(cat_paths)} .cat from {len(all_paths)} paths"
+            )
     summary_path = os.path.join(run_dirs["output"], "psfex_reg_summary.json")
 
     summary = regularize_exposure_psfs(
@@ -140,8 +169,9 @@ def psfex_reg_runner(
         output_summary_path=summary_path,
         star_paths=star_paths,
         star_split_half=star_split_half,
-        bpz_dir=bpz_dir,
         output_psf_dir=output_psf_dir,
+        bpz_dir=bpz_dir,
+        star_colours=star_colours,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None
