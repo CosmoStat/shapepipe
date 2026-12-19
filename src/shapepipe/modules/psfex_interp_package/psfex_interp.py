@@ -814,7 +814,10 @@ class PSFExInterpolator(object):
             coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
 
             # compute interpolated PSF
-            PSFs = np.tensordot(coeffs, PSF_basis, axes=(1, 0))
+            n_b = min(coeffs.shape[1], PSF_basis.shape[0])
+            PSFs = np.sum(
+                coeffs[:, :n_b, None, None] * PSF_basis[None, :n_b], axis=1
+            )
             if "STAR_FIELD" in hdu_list:
                 PSFs = PSFs + star_field_stamps(hdu_list, pos, held_out)
 

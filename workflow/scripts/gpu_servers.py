@@ -57,6 +57,7 @@ def start(cfg, logs):
     # Apptainer starts, and rebound by no profile (Nibi's binds a tile store
     # over /local/scratch, which hides $SLURM_TMPDIR's real path).
     args += ["--nv", "--env", f"PYTHONPATH={path}",
+             "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false",
              *shlex.split(cfg.get("apptainer_args") or "")]
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
@@ -104,6 +105,7 @@ def start_psf(cfg, logs):
                      profile[i + 1].startswith("PYTHONPATH="))]
     path = ":".join(p for p in (str(REPO / "src"), cfg.get("pythonpath")) if p)
     args += ["--nv", "--env", f"PYTHONPATH={path}",
+             "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false",
              *shlex.split(cfg.get("apptainer_args") or "")]
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)

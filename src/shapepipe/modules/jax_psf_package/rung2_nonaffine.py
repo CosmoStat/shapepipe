@@ -1710,30 +1710,37 @@ def fit_rung2_nonaffine_for_pipeline(
     t_s1 = time.time() - t0
 
     # Stage 2: Pure-JAX moments + pixel Fisher around non-affine Stage 1 base
-    f_hat, var, _ = _flux_and_smooth_var_jax(vig_j, msk_j, s0_s1, sky_var_j, inv_gain_j)
-    g1_b, g2_b, T_b = jax_adaptive_moments(s0_s1)
+    f_hat, var, chi2_s1 = _flux_and_smooth_var_jax(vig_j, msk_j, s0_s1, sky_var_j, inv_gain_j)
+    zero_off_pad = jnp.zeros((N_pad, 2), dtype=jnp.float64)
+    s0_centered = _render_ccd_basis_only_native(L_glob_40, ccd_j, psi_j, zero_off_pad, sampling, n_nat, a)
+    g1_b, g2_b, T_b = jax_adaptive_moments(s0_centered)
+    p0_nat_c = _render_lanczos_batch_safe(P0[None], jnp.zeros((1, 2)), sampling, n_nat, a)
+    g1_0_arr, g2_0_arr, T_0_arr = jax_adaptive_moments(p0_nat_c)
+    g1_0, g2_0, T_0 = float(g1_0_arr[0]), float(g2_0_arr[0]), max(float(T_0_arr[0]), 0.5)
     g1_b_np = np.asarray(g1_b)[:N]
     g2_b_np = np.asarray(g2_b)[:N]
     T_b_np = np.asarray(T_b)[:N]
-    T_med_pix = float(np.median(T_b_np[tr_s1_idx])) if len(tr_s1_idx) > 0 else T_p0_pix
+    T_med_pix = float(np.median(T_b_np[tr_s1_idx])) if len(tr_s1_idx) > 0 else T_0
     T_psf_arcsec2 = T_med_pix * (0.187**2)
-    base_theta_np = np.column_stack(
-        [g1_b_np, g2_b_np, np.log(np.maximum(T_b_np, 0.5) / max(T_med_pix, 0.5))]
-    )
+    base_theta_np = np.column_stack([
+        g1_b_np - g1_0,
+        g2_b_np - g2_0,
+        np.log(np.clip(T_b_np / T_0, 0.25, 4.0)),
+    ])
 
     r_ap = float(cfg.aperture_radius)
     if cfg.aperture_sigma_mult > 0.0:
-        sig_med = float(np.sqrt(max(T_med_pix / 2.0, 0.7)))
-        r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_med, 6.5, 16.0))
+        sig_psf = float(np.sqrt(max(T_0 / 2.0, 0.6)))
+        r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0))
     ap_core = jnp.asarray((np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= r_ap).astype(np.float64))
 
-    F3, h3, chi2_s2 = _schur_fisher_core3_padded(vig_j, msk_j, s0_s1, f_hat, var, off_j, ap_core)
+    F3, h3 = _schur_fisher_core3_padded(vig_j, msk_j, s0_s1, f_hat, var, off_j, r_ap, True)
     F3_np = np.asarray(F3)[:N]
     h3_np = np.asarray(h3)[:N]
-    chi2_np = np.asarray(chi2_s2)[:N]
+    chi2_np = np.asarray(chi2_s1)[:N]
     f_np = np.asarray(f_hat)[:N]
 
-    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-6)
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
     theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
     F3_inv_diag = np.diagonal(F3_inv, axis1=1, axis2=2)
 
@@ -1906,9 +1913,9 @@ def fit_rung2_nonaffine_for_pipeline(
     )
     ng1, ng2, nT = jax_adaptive_moments(s_nodes)
     node_base_theta = np.column_stack([
-        np.asarray(ng1)[:n_nodes],
-        np.asarray(ng2)[:n_nodes],
-        np.log(np.maximum(np.asarray(nT)[:n_nodes], 0.5) / max(T_med_pix, 0.5)),
+        np.asarray(ng1)[:n_nodes] - g1_0,
+        np.asarray(ng2)[:n_nodes] - g2_0,
+        np.log(np.clip(np.asarray(nT)[:n_nodes] / T_0, 0.25, 4.0)),
     ])
 
     # Representative 3 nodes per CCD for posterior sigma_PSF header diagnostics
@@ -2116,9 +2123,10 @@ def fit_rung2_nonaffine_for_pipeline(
         )
         v_bf = np.asarray(B_bf).ravel()
         B_bf_ortho = (v_bf - Q_b6 @ (Q_b6.T @ v_bf)).reshape(n_mod, n_mod)
-        # Update slot-0 2D BF coefficient to exact (x_bf_faint - x_bf_bar) relative to weighted star mean
+        # Update slot-0 (faint galaxy) and slot-1 (mag=20 star) 2D BF coefficients relative to weighted star mean
         for c in node_ccds:
             grids[c][0, 3] = x_bf_faint - x_bf_bar
+            grids[c][1, 3] = -x_bf_bar
 
     # Per-CCD robust quality metrics (for standard .psf header ACCEPTED/CHI2/PSF_FWHM)
     L_glob_np = np.asarray(L_glob_40)

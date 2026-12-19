@@ -72,7 +72,14 @@ def _write_synthetic_star_ldac(path: Path, ccd: int, rng: np.random.Generator, n
         "END",
     ]
     imhead = fits.BinTableHDU.from_columns(
-        [fits.Column(name="Field Header Card", format=f"{80 * len(hdr_cards)}A", dim=f"(80,{len(hdr_cards)})", array=["".join(f"{s:<80}" for s in hdr_cards)])],
+        [
+            fits.Column(
+                name="Field Header Card",
+                format=f"{80 * len(hdr_cards)}A",
+                dim=f"(80,{len(hdr_cards)})",
+                array=np.array([[f"{s:<80}" for s in hdr_cards]], dtype="S80"),
+            )
+        ],
         name="LDAC_IMHEAD",
     )
     objs = fits.BinTableHDU.from_columns(
