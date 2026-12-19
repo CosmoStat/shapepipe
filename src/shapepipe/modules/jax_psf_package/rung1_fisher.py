@@ -16,7 +16,7 @@ around the psfex_reg joint base stamp, with:
   PCA modes + Huber-robust magnitude-linear brighter-fatter (T, g1, g2, rho4).
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import partial
 import os
 import time
@@ -29,6 +29,15 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
+from shapepipe.modules.jax_psf_package.chromatic import (
+    V_DCR_REF_ARCSEC2,
+    ChromaticConfig,
+    evaluate_chromatic_3,
+    fit_chromatic_pixel_mode_cg,
+    fit_joint_bf_and_chromatic_3,
+    predict_physical_chromatic_moments,
+    spectral_moments_from_colours,
+)
 from shapepipe.modules.jax_psf_package.data import ExposureData
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     build_geometry_arrays,
@@ -97,6 +106,7 @@ class Rung1Config:
     size_floor: float = 0.0115      # initial per-star dT/T scatter floor
     higher_floor: float = 0.008     # per-star scatter floor for higher-order modes
     eval_bf_at_star_flux: bool = True  # True for reserve stars, False (mag_faint=23) for galaxies
+    chromatic: ChromaticConfig = field(default_factory=ChromaticConfig)
 
 
 def render_base_and_rc2_stamps(exp: ExposureData, held_out: bool = True):
@@ -617,6 +627,77 @@ def _fit_eb_gp_hyper(
     return params
 
 
+def _resolve_exposure_chromatic(
+    exp: ExposureData,
+    mean_model: np.ndarray,
+    sampling: float,
+    n_nat: int,
+    chrom_cfg: ChromaticConfig,
+) -> dict:
+    """Resolve per-star spectral moments ``(b_ln, v_dcr_45, chrom_valid)``, exposure
+    observing geometry ``(tan2_z, dcr_u1, dcr_u2)``, and median HSM ``T_psf_arcsec2``.
+    """
+    N = exp.n_stars
+    if exp.b_ln is not None and exp.v_dcr_45 is not None:
+        b_ln = np.asarray(exp.b_ln, dtype=np.float64)
+        v_dcr = np.asarray(exp.v_dcr_45, dtype=np.float64)
+        valid = (
+            np.asarray(exp.chrom_valid, dtype=bool)
+            if exp.chrom_valid is not None
+            else (np.isfinite(b_ln) & np.isfinite(v_dcr))
+        )
+    elif exp.r_i is not None or exp.g_r is not None or exp.g_i is not None:
+        moms = spectral_moments_from_colours(r_i=exp.r_i, g_r=exp.g_r, g_i=exp.g_i)
+        b_ln = moms["b_ln"]
+        v_dcr = moms["v_dcr_45"]
+        valid = np.zeros(N, dtype=bool)
+        for arr in (exp.r_i, exp.g_r, exp.g_i):
+            if arr is not None:
+                valid |= np.isfinite(arr)
+        if exp.chrom_valid is not None:
+            valid &= np.asarray(exp.chrom_valid, dtype=bool)
+    else:
+        b_ln = np.full(N, chrom_cfg.ref_b_ln, dtype=np.float64)
+        v_dcr = np.full(N, chrom_cfg.ref_v_dcr_45, dtype=np.float64)
+        valid = np.zeros(N, dtype=bool)
+
+    b_ln = np.where(valid, b_ln, chrom_cfg.ref_b_ln)
+    v_dcr = np.where(valid, v_dcr, chrom_cfg.ref_v_dcr_45)
+
+    # Exposure observing geometry (defaults to zenith=0 if unavailable)
+    geom = exp.obs_geom or {}
+    tan2_z = float(geom.get("tan2_z", 0.0))
+    dcr_u1 = float(geom.get("dcr_u1", 0.0))
+    dcr_u2 = float(geom.get("dcr_u2", 0.0))
+
+    # Measure exposure-mean HSM T_psf [arcsec^2] from mean_model
+    mean_nat = np.asarray(
+        render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), sampling, n_nat, 3)[0]
+    )
+    T_psf = 0.18
+    try:
+        import galsim
+        m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(mean_nat, dtype=np.float64)), strict=False)
+        if not m.error_message and np.isfinite(m.moments_sigma):
+            T_psf = float(2.0 * (m.moments_sigma * 0.187) ** 2)
+    except Exception:
+        yy0, xx0 = np.mgrid[:n_nat, :n_nat]
+        r2_0 = (xx0 - n_nat // 2) ** 2 + (yy0 - n_nat // 2) ** 2
+        w0 = np.maximum(mean_nat, 0.0) * (r2_0 < 36.0)
+        sig_px = np.sqrt(max(float(np.sum(w0 * r2_0) / max(np.sum(w0), 1e-12)) / 2.0, 0.8))
+        T_psf = float(2.0 * (sig_px * 0.187) ** 2)
+
+    return dict(
+        b_ln=b_ln,
+        v_dcr_45=v_dcr,
+        valid=valid,
+        tan2_z=tan2_z,
+        dcr_u1=dcr_u1,
+        dcr_u2=dcr_u2,
+        T_psf=max(T_psf, 0.03),
+    )
+
+
 def fit_rung1_exposure(
     exp: ExposureData,
     cfg: Rung1Config,
@@ -757,9 +838,36 @@ def fit_rung1_exposure(
     fisher_var_g_tr = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])
     fisher_var_t_tr = F3_inv_diag[tr_idx, 2]
 
-    # Initial Huber-robust BF slopes (in per-mag units)
+    use_chrom = cfg.chromatic.mode != "none"
+    chrom_ctx = (
+        _resolve_exposure_chromatic(exp, mean_model, sampling, n_nat, cfg.chromatic)
+        if use_chrom
+        else None
+    )
+    chrom_fit = dict(
+        bf_slopes_3=np.zeros(3, dtype=np.float64),
+        chrom_delta_coef=np.zeros((3, 3 if cfg.chromatic.fit_fp_wedge else 1), dtype=np.float64),
+        chrom_ccd_coef={},
+    )
+
+    # Initial Huber-robust BF (and optional joint chromatic) slopes
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
-    if cfg.use_brighter_fatter:
+    if use_chrom:
+        w3_init = np.column_stack([
+            1.0 / (fisher_var_g_tr + cfg.shape_floor**2),
+            1.0 / (fisher_var_g_tr + cfg.shape_floor**2),
+            1.0 / (fisher_var_t_tr + cfg.size_floor**2),
+        ])
+        chrom_fit = fit_joint_bf_and_chromatic_3(
+            theta3_mle[tr_idx], w3_init, x_bf_all[tr_idx], bf_fit_mask,
+            chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+            exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+            chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+            use_bf=cfg.use_brighter_fatter, chrom_cfg=cfg.chromatic,
+            chrom_valid=chrom_ctx["valid"][tr_idx],
+        )
+        bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
+    elif cfg.use_brighter_fatter:
         for m_i, fv in ((0, fisher_var_g_tr), (1, fisher_var_g_tr), (2, fisher_var_t_tr)):
             fl0 = cfg.shape_floor if m_i < 2 else cfg.size_floor
             w_m = np.where(bf_fit_mask, 1.0 / (fv + fl0**2), 0.0)
@@ -776,6 +884,14 @@ def fit_rung1_exposure(
     y3_tr_nobf = theta3_mle[tr_idx] + base_theta[tr_idx]
     if cfg.use_brighter_fatter:
         y3_tr_nobf = y3_tr_nobf - x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
+    if use_chrom:
+        chrom_tr_init = evaluate_chromatic_3(
+            chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+            exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+            chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+            chrom_fit, cfg.chromatic, chrom_valid=chrom_ctx["valid"][tr_idx],
+        )
+        y3_tr_nobf = y3_tr_nobf - chrom_tr_init
 
     if cfg.fit_gp_hyper or cfg.fit_gp_noise:
         fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
@@ -827,9 +943,19 @@ def fit_rung1_exposure(
     offset_tr_3[:, 2] -= size_anchor
 
     for _irls in range(max(1, cfg.n_irls)):
+        total_shift_np = np.zeros((len(tr_idx), 3), dtype=np.float64)
         if cfg.use_brighter_fatter:
-            bf_shift = jnp.asarray(x_bf_all[tr_idx, None] * bf_slopes_3[None, :])
-            h3_tr_adj = h3[tr_idx] - jnp.einsum("nij,nj->ni", F3[tr_idx], bf_shift)
+            total_shift_np = total_shift_np + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
+        if use_chrom:
+            chrom_shift_tr = evaluate_chromatic_3(
+                chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+                exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+                chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+                chrom_fit, cfg.chromatic, chrom_valid=chrom_ctx["valid"][tr_idx],
+            )
+            total_shift_np = total_shift_np + chrom_shift_tr
+        if cfg.use_brighter_fatter or use_chrom:
+            h3_tr_adj = h3[tr_idx] - jnp.einsum("nij,nj->ni", F3[tr_idx], jnp.asarray(total_shift_np))
         else:
             h3_tr_adj = h3[tr_idx]
 
@@ -846,7 +972,24 @@ def fit_rung1_exposure(
         z = np.sqrt(np.maximum(z2 / 3.0, 1e-12))
         rob_w = jnp.asarray(np.minimum(1.0, cfg.huber_z / np.maximum(z, 1e-6))) * chi2_w
 
-        if cfg.use_brighter_fatter:
+        if use_chrom:
+            res_for_joint = loo_res + total_shift_np
+            rw = np.asarray(rob_w)
+            w3_irls = np.column_stack([
+                rw / (c_noise_g * fisher_var_g_tr + floor_g**2),
+                rw / (c_noise_g * fisher_var_g_tr + floor_g**2),
+                rw / (c_noise_t * fisher_var_t_tr + floor_t**2),
+            ])
+            chrom_fit = fit_joint_bf_and_chromatic_3(
+                res_for_joint, w3_irls, x_bf_all[tr_idx], bf_fit_mask,
+                chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+                exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+                chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+                use_bf=cfg.use_brighter_fatter, chrom_cfg=cfg.chromatic,
+                chrom_valid=chrom_ctx["valid"][tr_idx],
+            )
+            bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
+        elif cfg.use_brighter_fatter:
             res_for_bf = loo_res + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
             rw = np.asarray(rob_w)
             for m_i, (cn, fv, fl) in (
@@ -862,6 +1005,14 @@ def fit_rung1_exposure(
     if cfg.use_brighter_fatter:
         x_eval = x_bf_all if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, x_bf_faint)
         delta_3 = delta_3 + x_eval[:, None] * bf_slopes_3[None, :]
+    if use_chrom:
+        delta_chrom_all = evaluate_chromatic_3(
+            chrom_ctx["b_ln"], chrom_ctx["v_dcr_45"],
+            exp.xa, exp.ya, exp.ccd,
+            chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+            chrom_fit, cfg.chromatic, chrom_valid=chrom_ctx["valid"],
+        )
+        delta_3 = delta_3 + delta_chrom_all
 
     pred_model = base_model.copy()
     for c in exp.ccd_info:
@@ -869,6 +1020,22 @@ def fit_rung1_exposure(
         if not np.any(sel):
             continue
         pred_model[sel] += np.tensordot(delta_3[sel], ccd_deriv3_mod[c], axes=(1, 0))
+
+    # Optional regularized 2D pixel-space chromatic basis mode dP/d(b_ln) (strictly orthogonalized!)
+    chrom_dP_dc = np.zeros((n_mod, n_mod), dtype=np.float64)
+    if use_chrom and (cfg.chromatic.mode == "phys_pixel" or cfg.chromatic.fit_pixel_mode):
+        s_cur_tr = np.asarray(
+            render_lanczos_batch(jnp.asarray(pred_model[tr_idx]), offsets_opt[tr_idx], sampling, n_nat, 3)
+        )
+        db_all = chrom_ctx["b_ln"] - cfg.chromatic.ref_b_ln
+        chrom_dP_dc = fit_chromatic_pixel_mode_cg(
+            exp.vignets[tr_idx], exp.masks[tr_idx], s_cur_tr,
+            f_hat_np[tr_idx], np.asarray(var[tr_idx]), np.asarray(offsets_opt[tr_idx]),
+            db_all[tr_idx], chrom_ctx["valid"][tr_idx],
+            mean_model, sampling, cfg.chromatic,
+        )
+        db_eff = np.where(chrom_ctx["valid"], db_all, 0.0)
+        pred_model = pred_model + db_eff[:, None, None] * chrom_dP_dc[None, :, :]
 
     # Step 6: Optional higher-order modes (physical 4th-moment/wing + clean split-half/per-exp PCA)
     extra_modes_mod = []
@@ -900,6 +1067,7 @@ def fit_rung1_exposure(
         )
 
     bf_slopes_hi = np.zeros(0, dtype=np.float64)
+    chrom_slopes_hi = np.zeros(0, dtype=np.float64)
     if extra_modes_mod:
         hi_mod = np.concatenate(extra_modes_mod, axis=0)
         K_hi = hi_mod.shape[0]
@@ -932,6 +1100,7 @@ def fit_rung1_exposure(
         rw_np = np.asarray(rob_w)
 
         bf_slopes_hi = np.zeros(K_hi, dtype=np.float64)
+        chrom_slopes_hi = np.zeros(K_hi, dtype=np.float64)
         pred_hi = np.zeros((exp.n_stars, K_hi), dtype=np.float64)
         p_hi_init = np.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.01), np.log(30.0), 0.0, 0.0])
 
@@ -950,6 +1119,15 @@ def fit_rung1_exposure(
                 w_bf_k = np.where(bf_fit_mask & in_k, rw_np / var_hi_diag[:, k], 0.0)
                 bf_slopes_hi[k] = _huber_slope(x_bf_all[tr_idx], ck_cent, w_bf_k)
                 ck_cent = ck_cent - x_bf_all[tr_idx] * bf_slopes_hi[k]
+
+            if use_chrom and cfg.chromatic.fit_higher_chrom:
+                db_tr_k = chrom_ctx["b_ln"][tr_idx] - cfg.chromatic.ref_b_ln
+                w_ch_k = np.where(chrom_ctx["valid"][tr_idx] & in_k, rw_np / var_hi_diag[:, k], 0.0)
+                # Regularized EB shrinkage on higher-mode chromatic slope (prior sigma = 0.25)
+                num_k = float(np.sum(w_ch_k * db_tr_k * ck_cent))
+                den_k = float(np.sum(w_ch_k * db_tr_k * db_tr_k)) + 1.0 / (0.25**2)
+                chrom_slopes_hi[k] = num_k / max(den_k, 1e-12)
+                ck_cent = ck_cent - np.where(chrom_ctx["valid"][tr_idx], db_tr_k, 0.0) * chrom_slopes_hi[k]
 
             noise_k = jnp.asarray(var_hi_diag[:, k] / np.maximum(rw_np * np.where(in_k, 1.0, 0.01), 1e-4))
             red_chi2_k = float(np.mean((ck_cent[in_k] ** 2) / var_hi_diag[in_k, k]))
@@ -974,6 +1152,9 @@ def fit_rung1_exposure(
             if cfg.use_brighter_fatter:
                 x_eval = x_bf_all if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, x_bf_faint)
                 pred_hi[:, k] += x_eval * bf_slopes_hi[k]
+            if use_chrom and cfg.chromatic.fit_higher_chrom:
+                db_eval = np.where(chrom_ctx["valid"], chrom_ctx["b_ln"] - cfg.chromatic.ref_b_ln, 0.0)
+                pred_hi[:, k] += db_eval * chrom_slopes_hi[k]
 
         pred_model = pred_model + np.tensordot(pred_hi, hi_mod, axes=(1, 0))
 
@@ -995,6 +1176,10 @@ def fit_rung1_exposure(
         reserve_idx=te_idx,
         bf_slopes_3=bf_slopes_3,
         bf_slopes_hi=bf_slopes_hi,
+        chrom_fit=chrom_fit,
+        chrom_dP_dc=chrom_dP_dc,
+        chrom_slopes_hi=chrom_slopes_hi,
+        chrom_T_psf=chrom_ctx["T_psf"] if chrom_ctx is not None else np.nan,
         inv_g_eff=inv_g_eff,
         c_sys=c_sys,
         eb_noise=dict(c_noise_g=c_noise_g, floor_g=floor_g, c_noise_t=c_noise_t, floor_t=floor_t),

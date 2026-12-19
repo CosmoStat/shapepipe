@@ -39,12 +39,20 @@ import numpy as np
 from astropy.io import fits
 from scipy.spatial import cKDTree
 
+from shapepipe.modules.jax_psf_package.chromatic import (
+    MEGACAM_CALIBRATED_PHYS,
+    ChromaticConfig,
+    PhysicalChromaticParams,
+    evaluate_chromatic_3,
+    fit_joint_bf_and_chromatic_3,
+)
 from shapepipe.modules.jax_psf_package.data import (
     ARCMIN,
     ExposureData,
     _parse_datasec,
     _robust_sky_std,
     _vignet_valid_mask,
+    attach_star_colours,
 )
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     build_geometry_arrays,
@@ -67,6 +75,7 @@ from shapepipe.modules.jax_psf_package.rung1_fisher import (
     _huber_slope,
     _load_external_pca_modes,
     _refine_centroids_and_flux_jax,
+    _resolve_exposure_chromatic,
     _schur_fisher_and_score_jax,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
@@ -96,15 +105,18 @@ def _read_star_fits_fast(path: str):
         snr = np.asarray(d["SNR_WIN"], dtype=np.float64)
         mag = np.asarray(d["MAG_AUTO"], dtype=np.float64) if "MAG_AUTO" in d.names else np.full(len(d), 20.0)
         flux = np.asarray(d["FLUX_AUTO"], dtype=np.float64) if "FLUX_AUTO" in d.names else np.full(len(d), 1e4)
+        from shapepipe.modules.jax_psf_package.chromatic import exposure_geometry_from_header
+        obs_geom = exposure_geometry_from_header(hdr)
     return dict(
         vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
-        gain=gain, datasec=datasec,
+        gain=gain, datasec=datasec, obs_geom=obs_geom,
     )
 
 
 def _build_exposure_from_ccds(ccds: Dict[int, dict]) -> ExposureData:
     """Assemble sky-aligned ExposureData from psfex_reg's per-CCD dict."""
     ccd_info = {}
+    obs_geom = {}
     rows = []
     for c in sorted(ccds):
         item = ccds[c]
@@ -119,6 +131,8 @@ def _build_exposure_from_ccds(ccds: Dict[int, dict]) -> ExposureData:
         te = _read_star_fits_fast(item["reserve"]) if item.get("reserve") and os.path.exists(item["reserve"]) else None
         if tr is None:
             continue
+        if not obs_geom and tr.get("obs_geom"):
+            obs_geom = tr["obs_geom"]
         tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
         ccd_sky = _robust_sky_std(tr["vig"], tr_valid)
         acc_xy = np.asarray(item["accepted"], dtype=np.float64) if item.get("accepted") is not None else None
@@ -171,11 +185,25 @@ def _build_exposure_from_ccds(ccds: Dict[int, dict]) -> ExposureData:
     if not rows:
         raise RuntimeError("No valid stars found across exposure CCDs")
     cat_all = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    return ExposureData(eid=0, ccd_info=ccd_info, **cat_all)
+    return ExposureData(eid=0, ccd_info=ccd_info, obs_geom=obs_geom, **cat_all)
 
 
-def default_pipeline_config(full_modes: bool = False, external_pca_npz: str = "") -> Rung1Config:
+def default_pipeline_config(
+    full_modes: bool = False,
+    external_pca_npz: str = "",
+    chromatic_mode: str = "none",
+    chromatic_params: Optional[PhysicalChromaticParams] = None,
+) -> Rung1Config:
     """Return the validated winning Rung 1 V3 configuration for ShapePipe production."""
+    chrom_cfg = ChromaticConfig(
+        mode=chromatic_mode,
+        phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
+        fit_size_slope=True,
+        fit_ellip_slopes=True,
+        fit_fp_wedge=False,
+        prior_sigma_p_see=0.15,
+        prior_sigma_g_slope=0.008,
+    )
     return Rung1Config(
         gain_scale=1.0,
         c_sys=0.0,
@@ -196,6 +224,7 @@ def default_pipeline_config(full_modes: bool = False, external_pca_npz: str = ""
         coupled_fisher=True,
         n_irls=2,
         huber_z=3.5,
+        chromatic=chrom_cfg,
     )
 
 
@@ -204,6 +233,8 @@ def jax_pixel_star_fields(
     cfg: Optional[Rung1Config] = None,
     full_modes: bool = False,
     external_pca_npz: str = "",
+    star_colours=None,
+    chromatic_mode: str = "none",
 ) -> Dict[int, dict]:
     """Fit the JAX pixel-level Fisher PSF field across an exposure and return
     per-CCD ``STAR_FIELD`` grids ``(2, M, GRID_NY, GRID_NX)`` and CCD-local
@@ -211,9 +242,15 @@ def jax_pixel_star_fields(
     """
     t0 = time.time()
     if cfg is None:
-        cfg = default_pipeline_config(full_modes=full_modes, external_pca_npz=external_pca_npz)
+        cfg = default_pipeline_config(
+            full_modes=full_modes,
+            external_pca_npz=external_pca_npz,
+            chromatic_mode=chromatic_mode,
+        )
 
     exp = _build_exposure_from_ccds(ccds)
+    if star_colours is not None:
+        attach_star_colours(exp, star_colours)
     valid_ccds = sorted(exp.ccd_info.keys())
     if not valid_ccds:
         return {}
@@ -379,10 +416,38 @@ def jax_pixel_star_fields(
     tr_only_idx = np.flatnonzero(good_star & (~exp.reserve))
     if len(tr_only_idx) < 20:
         return {}
+    use_chrom = cfg.chromatic.mode != "none"
+    chrom_ctx = (
+        _resolve_exposure_chromatic(exp, mean_model, sampling, n_nat, cfg.chromatic)
+        if use_chrom
+        else None
+    )
     geom_tr0 = {k: jnp.asarray(v[tr_only_idx]) for k, v in geom_all.items()}
     fv_g0 = 0.5 * (F3_inv_diag[tr_only_idx, 0] + F3_inv_diag[tr_only_idx, 1])
     fv_t0 = F3_inv_diag[tr_only_idx, 2]
     y3_0 = theta3_mle[tr_only_idx] + base_theta_stars[tr_only_idx]
+    if use_chrom:
+        w3_0 = np.column_stack([
+            1.0 / (fv_g0 + cfg.shape_floor**2),
+            1.0 / (fv_g0 + cfg.shape_floor**2),
+            1.0 / (fv_t0 + cfg.size_floor**2),
+        ])
+        bf_m0 = (exp.mag[tr_only_idx] > 18.3) & (exp.mag[tr_only_idx] < 22.3)
+        cfit_0 = fit_joint_bf_and_chromatic_3(
+            theta3_mle[tr_only_idx], w3_0, x_bf_all[tr_only_idx], bf_m0,
+            chrom_ctx["b_ln"][tr_only_idx], chrom_ctx["v_dcr_45"][tr_only_idx],
+            exp.xa[tr_only_idx], exp.ya[tr_only_idx], exp.ccd[tr_only_idx],
+            chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+            use_bf=cfg.use_brighter_fatter, chrom_cfg=cfg.chromatic,
+            chrom_valid=chrom_ctx["valid"][tr_only_idx],
+        )
+        c_tr0 = evaluate_chromatic_3(
+            chrom_ctx["b_ln"][tr_only_idx], chrom_ctx["v_dcr_45"][tr_only_idx],
+            exp.xa[tr_only_idx], exp.ya[tr_only_idx], exp.ccd[tr_only_idx],
+            chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+            cfit_0, cfg.chromatic, chrom_valid=chrom_ctx["valid"][tr_only_idx],
+        )
+        y3_0 = y3_0 - c_tr0
 
     p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
     p_size = STAR_FIELD_SIZE_PARAMS.copy()
@@ -424,7 +489,27 @@ def jax_pixel_star_fields(
         fv_t_tr = F3_inv_diag[tr_idx, 2]
 
         bf_slopes_3 = np.zeros(3, dtype=np.float64)
-        if cfg.use_brighter_fatter:
+        chrom_fit = dict(
+            bf_slopes_3=np.zeros(3, dtype=np.float64),
+            chrom_delta_coef=np.zeros((3, 3 if cfg.chromatic.fit_fp_wedge else 1), dtype=np.float64),
+            chrom_ccd_coef={},
+        )
+        if use_chrom:
+            w3_init = np.column_stack([
+                1.0 / (c_noise_g * fv_g_tr + floor_g**2),
+                1.0 / (c_noise_g * fv_g_tr + floor_g**2),
+                1.0 / (c_noise_t * fv_t_tr + floor_t**2),
+            ])
+            chrom_fit = fit_joint_bf_and_chromatic_3(
+                theta3_mle[tr_idx], w3_init, x_bf_all[tr_idx], bf_fit_mask,
+                chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+                exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+                chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+                use_bf=cfg.use_brighter_fatter, chrom_cfg=cfg.chromatic,
+                chrom_valid=chrom_ctx["valid"][tr_idx],
+            )
+            bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
+        elif cfg.use_brighter_fatter:
             for m_i, (cn, fv, fl) in (
                 (0, (c_noise_g, fv_g_tr, floor_g)),
                 (1, (c_noise_g, fv_g_tr, floor_g)),
@@ -447,9 +532,19 @@ def jax_pixel_star_fields(
         # Predict at nodes; compute posterior cov on which=0 (for galaxy Sigma_PSF header diagnostics)
         cov_idx_arg = jnp.arange(len(geom_nodes["ccd"]), dtype=jnp.int32) if which == 0 else jnp.zeros((1,), dtype=jnp.int32)
         for _irls in range(max(1, cfg.n_irls)):
+            total_shift_np = np.zeros((len(tr_idx), 3), dtype=np.float64)
             if cfg.use_brighter_fatter:
-                bf_shift = jnp.asarray(x_bf_all[tr_idx, None] * bf_slopes_3[None, :])
-                h3_tr_adj = h3[tr_idx] - jnp.einsum("nij,nj->ni", F3[tr_idx], bf_shift)
+                total_shift_np = total_shift_np + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
+            if use_chrom:
+                c_sh = evaluate_chromatic_3(
+                    chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+                    exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+                    chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+                    chrom_fit, cfg.chromatic, chrom_valid=chrom_ctx["valid"][tr_idx],
+                )
+                total_shift_np = total_shift_np + c_sh
+            if cfg.use_brighter_fatter or use_chrom:
+                h3_tr_adj = h3[tr_idx] - jnp.einsum("nij,nj->ni", F3[tr_idx], jnp.asarray(total_shift_np))
             else:
                 h3_tr_adj = h3[tr_idx]
             gp3 = gp_predict_coupled_fisher(
@@ -464,7 +559,24 @@ def jax_pixel_star_fields(
             z2 = np.einsum("ni,nij,nj->n", loo_res, loo_tot_inv, loo_res)
             rob_w = jnp.asarray(np.minimum(1.0, cfg.huber_z / np.sqrt(np.maximum(z2 / 3.0, 1e-12)))) * chi2_w
 
-            if cfg.use_brighter_fatter:
+            if use_chrom:
+                res_for_joint = loo_res + total_shift_np
+                rw = np.asarray(rob_w)
+                w3_irls = np.column_stack([
+                    rw / (c_noise_g * fv_g_tr + floor_g**2),
+                    rw / (c_noise_g * fv_g_tr + floor_g**2),
+                    rw / (c_noise_t * fv_t_tr + floor_t**2),
+                ])
+                chrom_fit = fit_joint_bf_and_chromatic_3(
+                    res_for_joint, w3_irls, x_bf_all[tr_idx], bf_fit_mask,
+                    chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
+                    exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
+                    chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
+                    use_bf=cfg.use_brighter_fatter, chrom_cfg=cfg.chromatic,
+                    chrom_valid=chrom_ctx["valid"][tr_idx],
+                )
+                bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
+            elif cfg.use_brighter_fatter:
                 res_for_bf = loo_res + x_bf_all[tr_idx, None] * bf_slopes_3[None, :]
                 rw = np.asarray(rob_w)
                 for m_i, (cn, fv, fl) in (
@@ -496,6 +608,17 @@ def jax_pixel_star_fields(
                     sig_g2=float(np.median(sig_c[:, 1])),
                     sig_t=float(np.median(sig_c[:, 2])),
                 )
+                if use_chrom and chrom_ctx is not None:
+                    meta_by_ccd[c].update(
+                        chrom_mode=str(cfg.chromatic.mode),
+                        tan2_z=float(chrom_ctx["tan2_z"]),
+                        dcr_u1=float(chrom_ctx["dcr_u1"]),
+                        dcr_u2=float(chrom_ctx["dcr_u2"]),
+                        T_psf=float(chrom_ctx["T_psf"]),
+                        chrom_dg1=float(chrom_fit["chrom_delta_coef"][0, 0]),
+                        chrom_dg2=float(chrom_fit["chrom_delta_coef"][1, 0]),
+                        chrom_dT=float(chrom_fit["chrom_delta_coef"][2, 0]),
+                    )
 
         # Optional higher-order modes (physical 4th-moment/wing + clean split-half PCA)
         if K_hi > 0:
@@ -603,3 +726,12 @@ def write_jax_star_field(hdul, entry: dict):
         hdr["JPSF_BG1"] = (round(m["bf_g1"], 6), "JAX pixel PSF BF d(g1)/dmag")
         hdr["JPSF_SG1"] = (round(m["sig_g1"], 6), "JAX pixel PSF median posterior sigma(g1)")
         hdr["JPSF_ST"] = (round(m["sig_t"], 6), "JAX pixel PSF median posterior sigma(ln T)")
+        if "chrom_mode" in m:
+            hdr["JPSF_CM"] = (m["chrom_mode"], "JAX pixel PSF chromatic mode")
+            hdr["JPSF_TZ2"] = (round(m["tan2_z"], 6), "Exposure tan^2(zenith) for DCR")
+            hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
+            hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
+            hdr["JPSF_TPS"] = (round(m["T_psf"], 6), "Exposure median HSM T_psf [arcsec^2]")
+            hdr["JPSF_CDT"] = (round(m["chrom_dT"], 5), "EB delta p_see per b_ln")
+            hdr["JPSF_CG1"] = (round(m["chrom_dg1"], 5), "EB delta dg1 per b_ln")
+            hdr["JPSF_CG2"] = (round(m["chrom_dg2"], 5), "EB delta dg2 per b_ln")
