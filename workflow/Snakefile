@@ -318,16 +318,17 @@ else:
             f"detect_kernel needs detect_thresh, a positive number; got {DETECT_THRESH!r}.")
     if PSF_MODEL != "psfex":
         raise WorkflowError("detect_kernel is implemented for psf_model psfex only.")
-    if TILE_DETECTION != "sextractor":
+    if TILE_DETECTION != "sextractor" and DETECT_SEGMENTATION != "round":
         raise WorkflowError(
-            "detect_kernel needs tile_detection: sextractor; the unions_catalogue "
-            "join would keep only objects the round-filtered UNIONS catalogue detected.")
+            "detect_kernel under tile_detection: unions_catalogue is allowed only "
+            "with detect_segmentation: round; otherwise use tile_detection: sextractor.")
 
 # Tile-mean counter-stretched SExtractor filter: replaces gauss_3.0_7x7.conv in
 # tile_detect with a 15x15 Gaussian stretched across the tile-mean coadd PSF so
-# PSF * filter is round (same det(Sigma) and noise norm). Can be combined with
-# detect_kernel: coadd_psf_map + detect_segmentation: round so PSF-matched
-# detection gates whole footprints of the counter-stretched segmentation.
+# PSF * filter is round (within ~1.5% of gauss_3.0_7x7.conv L2 noise norm).
+# Can be combined with detect_kernel: coadd_psf_map + detect_segmentation: round
+# so PSF-matched detection gates whole footprints of the counter-stretched
+# segmentation.
 _counter_psf_cfg = config.get("counter_psf_filter", False)
 if not isinstance(_counter_psf_cfg, bool):
     raise WorkflowError(
@@ -341,7 +342,37 @@ if _counter_psf_cfg and DETECT_KERNEL is not None and not (
     raise WorkflowError(
         "counter_psf_filter: true only combines with detect_kernel: coadd_psf_map "
         "and detect_segmentation: round.")
+if _counter_psf_cfg and TILE_DETECTION != "sextractor" and DETECT_SEGMENTATION != "round":
+    raise WorkflowError(
+        "counter_psf_filter: true under tile_detection: unions_catalogue is allowed "
+        "only with detect_segmentation: round; otherwise use tile_detection: sextractor.")
 COUNTER_PSF_FILTER = _counter_psf_cfg
+
+# MegaPipe catalogue join tolerances (tile_detection: unions_catalogue).
+# Defaults (1.0 px, 0.98) match config_tile_Sx.ini byte-identically when unset.
+UNIONS_MATCH_RADIUS = config.get("unions_match_radius", 1.0)
+if (
+    isinstance(UNIONS_MATCH_RADIUS, bool)
+    or not isinstance(UNIONS_MATCH_RADIUS, (int, float))
+    or not UNIONS_MATCH_RADIUS > 0
+):
+    raise WorkflowError(
+        f"unions_match_radius must be a positive number; got {UNIONS_MATCH_RADIUS!r}.")
+UNIONS_MATCH_MIN_FRACTION = config.get("unions_match_min_fraction", 0.98)
+if (
+    isinstance(UNIONS_MATCH_MIN_FRACTION, bool)
+    or not isinstance(UNIONS_MATCH_MIN_FRACTION, (int, float))
+    or not (0 < UNIONS_MATCH_MIN_FRACTION <= 1.0)
+):
+    raise WorkflowError(
+        "unions_match_min_fraction must be in (0, 1]; "
+        f"got {UNIONS_MATCH_MIN_FRACTION!r}.")
+if TILE_DETECTION != "unions_catalogue" and (
+    UNIONS_MATCH_RADIUS != 1.0 or UNIONS_MATCH_MIN_FRACTION != 0.98
+):
+    raise WorkflowError(
+        "unions_match_radius / unions_match_min_fraction require "
+        "tile_detection: unions_catalogue.")
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
@@ -705,6 +736,12 @@ def path_hash(path):
 # Epoch-count parsing/aggregation is part of the completeness contract too.
 SCRIPT_HASH = ":".join((script_hash("completeness.py"),
                         script_hash("epoch_cuts.py")))
+_detect_hashes = [SCRIPT_HASH]
+if DETECT_KERNEL:
+    _detect_hashes.append(script_hash("detect_kernel.py"))
+if COUNTER_PSF_FILTER:
+    _detect_hashes.append(script_hash("counter_psf_filter.py"))
+DETECT_SCRIPT_HASH = ":".join(_detect_hashes)
 FOREST_HASH = script_hash("build_forest.py")
 CLEAN_HASH  = script_hash("clean_exposure.py")
 CLEAN_TILE_HASH = ":".join((script_hash("clean_tile.py"),

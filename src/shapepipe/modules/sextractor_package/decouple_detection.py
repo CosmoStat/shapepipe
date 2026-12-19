@@ -21,8 +21,9 @@ Three SExtractor runs:
    detected pixels, so its deblending has no effect;
 3. the release's configuration again, in dual-image mode on the tile plus a
    compact round marker at each object only run 2 found, which gives those
-   objects rows measured on the tile like any other, with their neighbours
-   known to SExtractor. Only the marked rows are used.
+   objects rows measured on the tile with their neighbours known to
+   SExtractor (subject to SExtractor's dual-image background difference,
+   see sextractor_script.py). Only the marked rows are used.
 
 Rules (:func:`assign_islands`):
 
@@ -65,7 +66,7 @@ from shapepipe.pipeline.execute import execute
 MIN_SEP = 5.0
 
 # Footprint of a new object. Its 21 pixels exceed the 3 to 14 of the faintest
-# quarter of round footprints (tile 255.290), so neighbours mask it generously.
+# quarter of round footprints on real tiles, so neighbours mask it generously.
 DISC_RADIUS = 2.5
 
 # Marker: a Gaussian of the release filter's width (3 px FWHM), whose filtered
@@ -165,8 +166,10 @@ def add_markers(image, peaks, thresholds):
     """``image`` plus a round Gaussian at each peak.
 
     ``thresholds`` is the detection threshold at each peak, in the units of
-    the filtered image. The filter has the marker's width, which halves the
-    marker's peak; the amplitude makes up for it.
+    the filtered image. For a round 3-px filter of the marker's width, the
+    factor of 2 recovers a filtered peak of ``MARKER_PEAK`` times threshold
+    (still well above threshold, ~3.5x at maximum stretch, with a
+    counter-stretched filter).
     """
     out = image.copy()
     half = int(np.ceil(5 * MARKER_SIGMA))
@@ -186,17 +189,25 @@ def local_thresholds(peaks, weight, data):
     """Round-run detection threshold at each peak (image units).
 
     The nearest object's ``THRESHOLD``, scaled by the weights: SExtractor's
-    threshold goes as the noise, weight^(-1/2).
+    threshold goes as the noise, weight^(-1/2). If the round catalogue is
+    empty, falls back to ``weight^(-1/2)`` at each peak.
     """
-    xy = np.column_stack([data["X_IMAGE"] - 1.0, data["Y_IMAGE"] - 1.0])
-    _, idx = cKDTree(xy).query(peaks)
-
     def at(pos):
         col = np.clip(np.rint(pos[:, 0]).astype(int), 0, weight.shape[1] - 1)
         row = np.clip(np.rint(pos[:, 1]).astype(int), 0, weight.shape[0] - 1)
         return weight[row, col].astype(float)
 
-    w_obj, w_peak = at(xy[idx]), at(peaks)
+    w_peak = at(peaks)
+    if len(data) == 0:
+        return np.where(
+            w_peak > 0,
+            1.0 / np.sqrt(np.where(w_peak > 0, w_peak, 1.0)),
+            1.0,
+        )
+
+    xy = np.column_stack([data["X_IMAGE"] - 1.0, data["Y_IMAGE"] - 1.0])
+    _, idx = cKDTree(xy).query(peaks)
+    w_obj = at(xy[idx])
     ratio = np.where((w_obj > 0) & (w_peak > 0),
                      w_obj / np.where(w_peak > 0, w_peak, 1.0), 1.0)
     return data["THRESHOLD"][idx].astype(float) * np.sqrt(ratio)
@@ -294,7 +305,7 @@ def add_new_objects(
         :func:`keep_detected` once ``SEG_VIGNET`` has been cut
     """
     tmp = os.path.join(work_dir, f"decouple{num_str}")
-    os.makedirs(tmp)
+    os.makedirs(tmp, exist_ok=True)
     try:
         # run 2: only its segmentation is used
         par = os.path.join(tmp, "number.param")
@@ -338,23 +349,29 @@ def add_new_objects(
                 h for h in _objects(mark_run.path_output_file)
                 if h.name == "LDAC_OBJECTS"
             ).data
-            xy = np.column_stack(
-                [rows["X_IMAGE"] - 1.0, rows["Y_IMAGE"] - 1.0]
-            )
-            dist, idx = cKDTree(xy).query(peaks)
-            found = dist < MARKER_MATCH
-            _, first = np.unique(idx, return_index=True)
-            found &= np.isin(np.arange(len(idx)), first)
-            n_lost = int((~found).sum())
-            peaks, idx = peaks[found], idx[found]
-            start = max(int(np.max(data["NUMBER"])), int(seg.max())) + 1
-            numbers = np.arange(start, start + len(idx))
-            append_rows(cat_path, rows[idx], numbers)
-            draw_discs(seg, peaks, numbers)
-            fits.PrimaryHDU(seg, header=seg_hdr).writeto(
-                seg_path, overwrite=True
-            )
-            status.update({int(n): DET_NEW for n in numbers})
+            if len(rows):
+                xy = np.column_stack(
+                    [rows["X_IMAGE"] - 1.0, rows["Y_IMAGE"] - 1.0]
+                )
+                dist, idx = cKDTree(xy).query(peaks)
+                found = dist < MARKER_MATCH
+                _, first = np.unique(idx, return_index=True)
+                found &= np.isin(np.arange(len(idx)), first)
+                n_lost = int((~found).sum())
+                peaks, idx = peaks[found], idx[found]
+            else:
+                n_lost = len(peaks)
+                peaks, idx = peaks[:0], np.array([], dtype=int)
+            if len(idx):
+                max_num = int(np.max(data["NUMBER"])) if len(data) else 0
+                start = max(max_num, int(seg.max())) + 1
+                numbers = np.arange(start, start + len(idx))
+                append_rows(cat_path, rows[idx], numbers)
+                draw_discs(seg, peaks, numbers)
+                fits.PrimaryHDU(seg, header=seg_hdr).writeto(
+                    seg_path, overwrite=True
+                )
+                status.update({int(n): DET_NEW for n in numbers})
         count = np.bincount(list(status.values()), minlength=5)
         w_log.info(
             f"PSF-matched detection: {n_round} round objects, "

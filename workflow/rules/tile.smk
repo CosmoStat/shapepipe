@@ -402,6 +402,10 @@ def detect_env(tile):
     if TILE_DETECTION == "unions_catalogue":
         gic = f"{tile_dir(tile)}/output/run_sp_tile_Gic/get_images_runner/output"
         env["SP_MATCH_CATALOGUE"] = f"{gic}/CFIS_cat{unit_num(tile)}.cat"
+        if UNIONS_MATCH_RADIUS != 1.0:
+            env["SP_MATCH_RADIUS"] = str(UNIONS_MATCH_RADIUS)
+        if UNIONS_MATCH_MIN_FRACTION != 0.98:
+            env["SP_MATCH_MIN_FRACTION"] = str(UNIONS_MATCH_MIN_FRACTION)
     elif INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
     return env
@@ -536,7 +540,7 @@ rule tile_detect:
               if (DETECT_KERNEL or COUNTER_PSF_FILTER) else
               (lambda wc: unit_pre("tile_detect", wc.tile,
                                    env=detect_env(wc.tile))),
-        script_hash = SCRIPT_HASH
+        script_hash = DETECT_SCRIPT_HASH
     # One core: the container's SExtractor is built without threads
     # (NTHREADS 4 warns and runs in the same 36 s), default_tile.sex sets
     # NTHREADS 1, the join and the post-processing are serial Python, and

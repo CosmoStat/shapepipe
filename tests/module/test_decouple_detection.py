@@ -246,3 +246,14 @@ def test_real_sextractor_round_segmentation_psf_choice(tmp_path):
     for row in dec:
         stamp = row["SEG_VIGNET"]
         assert not gone & set(np.unique(stamp))
+
+
+def test_local_thresholds_empty_round_catalogue():
+    peaks = np.array([[5.0, 5.0], [10.0, 10.0]])
+    weight = np.full((20, 20), 4.0)
+    weight[10, 10] = 0.0
+    empty = np.zeros(
+        0, dtype=[("X_IMAGE", "f8"), ("Y_IMAGE", "f8"), ("THRESHOLD", "f8")]
+    )
+    thr = dd.local_thresholds(peaks, weight, empty)
+    np.testing.assert_allclose(thr, [0.5, 1.0])

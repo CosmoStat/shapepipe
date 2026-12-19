@@ -68,8 +68,8 @@ decisions:
       downstream. No external-only object gains a shape. PSF stars come from the exposure-level
       SExtractor run in both options. Image simulations, which have no UNIONS catalogue, keep
       SExtractor's own NUMBER. Values: input_types.data.tile_detection = unions_catalogue;
-      config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = 1.0; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
-      = 0.98; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
+      config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = ${SP_MATCH_RADIUS:-1.0}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
+      = ${SP_MATCH_MIN_FRACTION:-0.98}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
       = absent.
     options:
       unions_catalogue:
@@ -130,6 +130,16 @@ decisions:
           deblending and flags stay those of the round filter, because on
           the PSF-filtered image close pairs along the PSF axis merge.
           Opt-in, not yet validated on a full campaign.
+      counter_psf_filter:
+        label: >-
+          Tile-mean counter-stretched 15x15 Gaussian filter (run key
+          counter_psf_filter: true, psf_model: psfex) stretched across the
+          tile-mean coadd PSF so PSF * filter is isotropic while keeping
+          constant Gaussian determinant (within ~1.5% of gauss_3.0_7x7.conv
+          L2 noise norm). Rounds pair-merging anisotropy on close galaxy
+          pairs; combines with detect_kernel: coadd_psf_map and
+          detect_segmentation: round so PSF-matched detection gates whole
+          footprints of the counter-stretched segmentation. Opt-in.
   deblending_policy:
     label: Deblending contrast
     rationale: >-

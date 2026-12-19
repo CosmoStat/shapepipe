@@ -31,7 +31,7 @@ from tests.workflow.harness import REPO, Campaign
         ),
         (
             {"tile_detection": "unions_catalogue", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1},
-            "tile_detection: sextractor",
+            "detect_segmentation: round",
         ),
         (
             {"tile_detection": "sextractor", "detect_kernel": "coadd_psf", "detect_thresh": 1.0,

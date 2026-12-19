@@ -456,25 +456,34 @@ single_epoch: true
 # sigmas of that filtered image, not of the raw tile. A round filter selects
 # noise excesses that deconvolve anti-aligned with the PSF (faint-end PSF
 # leakage); a kernel carrying the PSF's anisotropy does not. Needs psf_model
-# psfex and tile_detection sextractor: the unions_catalogue join keeps only
-# objects the round-filtered UNIONS catalogue also detected, which restores the
-# selection.
+# psfex; under tile_detection: unions_catalogue only detect_segmentation: round
+# is permitted (coupled modes need tile_detection: sextractor).
 # detect_kernel: coadd_psf_map
-# detect_thresh: 4.1
+# detect_thresh: 4.0
 # detect_segmentation, with coadd_psf_map only: map (default) also takes the
 # footprints, deblending and UberSeg labels from the PSF-filtered image, which
 # merges close pairs along the PSF axis; round takes them from the unchanged
-# round run and only the choice of objects from the PSF-filtered image. Objects
-# only the latter finds get a small round footprint
+# round (or counter-stretched) run and only the choice of objects from the
+# PSF-filtered image. Objects only the latter finds get a small round footprint
 # (sextractor_package/decouple_detection.py).
 # detect_segmentation: round
+#
+# Tile-mean counter-stretched SExtractor filter (psf_model: psfex only).
+# Replaces gauss_3.0_7x7.conv with a 15x15 Gaussian stretched across the tile's
+# mean coadd PSF so PSF * filter is round (within ~1.5% of gauss_3.0_7x7.conv's
+# L2 noise norm). False (default) leaves tile_detect unchanged. Under
+# tile_detection: unions_catalogue requires detect_segmentation: round (or use
+# tile_detection: sextractor).
+counter_psf_filter: false
+#
+# MegaPipe catalogue join tolerances (tile_detection: unions_catalogue only;
+# defaults 1.0 px and 0.98 match config_tile_Sx.ini byte-identically when
+# unset). With counter_psf_filter + detect_segmentation: round, pairing against
+# MegaPipe needs a wider radius (e.g. 3.0 px) and relaxed min fraction (e.g.
+# 0.95) to avoid PSF-dependent 1-px cut bias on newly unmerged close pairs.
+# unions_match_radius: 1.0
+# unions_match_min_fraction: 0.98
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
-
-# Tile-mean counter-stretched SExtractor filter (psf_model: psfex only).
-# Replaces gauss_3.0_7x7.conv with a 15x15 Gaussian stretched across the tile's
-# mean coadd PSF so PSF * filter is round. False (default) leaves tile_detect
-# unchanged.
-counter_psf_filter: false

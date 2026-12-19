@@ -168,6 +168,8 @@ def sextractor_runner(
         stdout, stderr = ss_inst.parse_errors(stderr, stdout)
 
         if psf_dot_sex:
+            if stderr:
+                return stdout, stderr
             detected = dd.add_new_objects(
                 ss_inst.path_output_file,
                 ss_inst.check_paths["SEGMENTATION"],
@@ -208,9 +210,11 @@ def sextractor_runner(
             mc.match_catalogue(
                 ss_inst.path_output_file,
                 match_path,
-                radius=config.getfloat(module_config_sec, "MATCH_RADIUS"),
-                min_fraction=config.getfloat(
-                    module_config_sec, "MATCH_MIN_FRACTION"
+                radius=float(
+                    config.getexpanded(module_config_sec, "MATCH_RADIUS")
+                ),
+                min_fraction=float(
+                    config.getexpanded(module_config_sec, "MATCH_MIN_FRACTION")
                 ),
                 tolerated_unpaired=config.getint(
                     module_config_sec, "MATCH_TOLERATED_UNPAIRED"
