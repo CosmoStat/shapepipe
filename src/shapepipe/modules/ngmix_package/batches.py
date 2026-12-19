@@ -24,6 +24,7 @@ FIT_FAILED = 32
 # there biases the response low by ~1%); a fit still moving after max_iter
 # steps is accepted if its last step met the stock fits' tolerance (ngmix
 # DEFAULT_LM_PARS ftol and xtol).
+# @sc [decision:shape_measurement.lm_max_iterations]
 LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
            "accept_tol": 1.0e-5}
 
