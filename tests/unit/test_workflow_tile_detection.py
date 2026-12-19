@@ -56,8 +56,8 @@ def test_detection_joins_only_when_the_workflow_says_so():
     """MATCH_CATALOGUE is empty unless SP_MATCH_CATALOGUE is exported."""
     sx = _ini("config_tile_Sx.ini")["SEXTRACTOR_RUNNER"]
     assert sx["MATCH_CATALOGUE"].strip() == "${SP_MATCH_CATALOGUE:-}"
-    assert float(sx["MATCH_RADIUS"]) == 1.0
-    assert 0.9 < float(sx["MATCH_MIN_FRACTION"]) <= 1
+    assert sx["MATCH_RADIUS"].strip() == "${SP_MATCH_RADIUS:-1.0}"
+    assert sx["MATCH_MIN_FRACTION"].strip() == "${SP_MATCH_MIN_FRACTION:-0.98}"
     # The join renumbers before the post-processing keys epochs on NUMBER.
     assert sx["MAKE_POST_PROCESS"].strip() == "True"
 

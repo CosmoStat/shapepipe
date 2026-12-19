@@ -355,11 +355,40 @@ if TILE_DETECTION == "unions_catalogue":
             sp_shell("tile_get_catalogue", "config_tile_Gic.ini")
 
 
-# tile_detect's inputs: the catalogue manifest too when it joins one.
+# tile_detect's inputs: the catalogue manifest too when it joins one, and the
+# exposure PSFEx models when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest}
 if TILE_DETECTION == "unions_catalogue":
     DETECT_INPUTS["cat"] = rules.tile_get_catalogue.output.manifest
+if COUNTER_PSF_FILTER:
+    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
+    DETECT_INPUTS["psf"] = tile_exp_psf
+    DETECT_INPUTS["fe"] = f"{TILE_DIR}/manifests/tile_find_exposures.json"
+
+
+def counter_psf_filter_pre(tile, *, write_ini=True):
+    """Build the tile's counter-stretched .conv (and a node-local Sx ini when standalone)."""
+    n = unit_num(tile)
+    out = "$SP_RUN/output"
+    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
+           if STAR_TEST_RATIO != 20 else "")
+    cmd = f"""_cf="$SP_RUN/counter_psf_filter"
+rm -rf "$_cf"; mkdir -p "$_cf"
+python {SCRIPTS}/counter_psf_filter.py \\
+  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
+  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
+  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
+  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json" --strength {COUNTER_PSF_STRENGTH}{pat}
+"""
+    if not write_ini:
+        return cmd
+    return cmd + r"""
+sed 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_cf"'/counter.conv|' \
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_cf/config_tile_Sx.ini"
+[ "$(grep -c "^DOT_CONV_FILE = $_cf/counter.conv$" "$_cf/config_tile_Sx.ini")" = 1 ] \
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_cf/config_tile_Sx.ini" | grep -c '^[<>]')" = 2 ] || {
+  echo "tile_detect: counter_psf_filter could not rewrite DOT_CONV_FILE" >&2; exit 1; }"""
 
 
 def detect_env(tile):
@@ -375,8 +404,16 @@ def detect_env(tile):
     if TILE_DETECTION == "unions_catalogue":
         gic = f"{tile_dir(tile)}/output/run_sp_tile_Gic/get_images_runner/output"
         env["SP_MATCH_CATALOGUE"] = f"{gic}/CFIS_cat{unit_num(tile)}.cat"
+        if UNIONS_MATCH_RADIUS != 1.0:
+            env["SP_MATCH_RADIUS"] = str(UNIONS_MATCH_RADIUS)
+        if UNIONS_MATCH_MIN_FRACTION != 0.98:
+            env["SP_MATCH_MIN_FRACTION"] = str(UNIONS_MATCH_MIN_FRACTION)
     elif INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
+    if NATIVE_DETECTION_COLS:
+        env["SP_NATIVE_DETECTION_COLS"] = "True"
+    if GAIA_STAR_CAT:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     return env
 
 
@@ -390,6 +427,104 @@ def detect_env(tile):
 DETECT_SEG_MEM_MB = 3000
 
 
+# `detect_kernel` (Snakefile DETECT_KERNEL): tile_detect first writes the
+# tile's detection kernel from its exposures' PSFEx models (through the
+# forest, $SP_EXP; regularized in place when psfex_reg_* is active) and WCSs
+# (the merged headers), then runs SExtractor through node-local copies of
+# config_tile_Sx.ini (DOT_CONV_FILE, DOT_SEX_FILE) and default_tile.sex
+# (DETECT_THRESH = detect_thresh). Each copy fails the job unless exactly its
+# lines changed. The kernel's summary, with the coadd PSF's shape across the
+# tile, goes to logs/detect_kernel.json. Unset, none of this reaches the rule:
+# its inputs, params and shell are as before.
+def detect_kernel_pre(tile):
+    n = unit_num(tile)
+    out = "$SP_RUN/output"
+    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
+           if STAR_TEST_RATIO != 20 else "")
+    common = f"""_kd="$SP_RUN/detect_kernel"
+rm -rf "$_kd"; mkdir -p "$_kd"
+python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
+  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
+  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
+  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
+  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}"""
+    if DETECT_KERNEL != "coadd_psf_map":
+        return common + f"""
+sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
+sed -e 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_kd"'/detect.conv|' \\
+    -e 's|^DOT_SEX_FILE = \\$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \\
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 2 ] \\
+  && [ "$(grep -c "^DOT_CONV_FILE = $_kd/detect.conv$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(grep -c "^DOT_SEX_FILE = $_kd/default_tile.sex$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = 4 ] || {{
+  echo "tile_detect: detect_kernel could not set the kernel and threshold" >&2; exit 1; }}"""
+    # coadd_psf_map: the detection image goes node-local (detect_map_dir,
+    # removed after the run); SExtractor reads it as a fourth input in
+    # dual-image mode with FILTER N, the tile weight weighting both images.
+    dd = detect_map_dir(tile)
+    git = "$SP_RUN/output/run_sp_tile_Git/get_images_runner/output"
+    uz = "$SP_RUN/output/run_sp_tile_Uz/uncompress_fits_runner/output"
+    mh = "$SP_RUN/output/run_sp_tile_Mh_exp/merge_headers_runner/output"
+    # detect_segmentation: round keeps the round run (DETECTION_IMAGE False,
+    # default_tile.sex) for everything but the choice of objects, which the
+    # appended PSF_DETECTION_DOT_SEX hands to the PSF-filtered image.
+    conv_check = ""
+    if DETECT_SEGMENTATION == "round":
+        if COUNTER_PSF_FILTER:
+            ini_edits = r"""    -e 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$SP_RUN"'/counter_psf_filter/counter.conv|' \
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
+"""
+            ini_check, n_diff = "^DETECTION_IMAGE = False$", 10
+            conv_check = "\n  && [ \"$(grep -c '^DOT_CONV_FILE = '\"$SP_RUN\"'/counter_psf_filter/counter.conv$' \"$_kd/config_tile_Sx.ini\")\" = 1 ] \\"
+        else:
+            ini_edits = r"""    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
+"""
+            ini_check, n_diff = "^DETECTION_IMAGE = False$", 8
+    else:
+        ini_edits = r"""    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \
+    -e 's|^DOT_SEX_FILE = \$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \
+    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
+"""
+        ini_check, n_diff = "^DETECTION_IMAGE = True$", 10
+    return f"""rm -rf "{dd}"; mkdir -p "{dd}"
+""" + common + f""" \\
+  --weight "{uz}/CFIS_weight{n}.fits" --det-out "{dd}/CFIS_detect{n}.fits"
+sed -e 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' -e 's|^FILTER           Y .*$|FILTER           N|' \\
+    "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
+sed -e 's|^INPUT_DIR = {git}, {uz}, {mh}$|INPUT_DIR = {git}, {uz}, {dd}, {mh}|' \\
+    -e 's|^FILE_PATTERN = CFIS_image, CFIS_weight, log_exp_headers$|FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers|' \\
+    -e 's|^FILE_EXT = .fits, .fits, .sqlite$|FILE_EXT = .fits, .fits, .fits, .sqlite|' \\
+{ini_edits}[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
+  && [ "$(grep -c '^FILTER           N$' "$_kd/default_tile.sex")" = 1 ] \\
+  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 4 ] \\
+  && [ "$(grep -c '{ini_check}' "$_kd/config_tile_Sx.ini")" = 1 ] \\
+  && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\{conv_check}
+  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = {n_diff} ] || {{
+  echo "tile_detect: detect_kernel coadd_psf_map could not set up dual-image detection" >&2; exit 1; }}"""
+
+
+def detect_map_dir(tile):
+    """Node-local home of a tile's coadd_psf_map detection image."""
+    return f"/local/scratch/sp-detect-{LOCAL_TAG}{tile}"
+
+
+# coadd_psf_map's detection image: the tile as float64 twice and the float32
+# result, ~2.4 GB for a 10000 x 10000 tile, held before SExtractor starts.
+# detect_segmentation: round then holds, after it, two label images, the
+# PSF-filtered tile and a copy of the catalogue: as much again.
+DETECT_MAP_MEM_MB = 3000 if DETECT_KERNEL == "coadd_psf_map" else 0
+if DETECT_SEGMENTATION == "round":
+    DETECT_MAP_MEM_MB += 3000
+
+if DETECT_KERNEL:
+    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
+    DETECT_INPUTS["psf"] = tile_exp_psf
+
+
 # SExtractor object detection on the tile; under unions_catalogue joined to
 # the UNIONS catalogue (config_tile_Sx.ini, MATCH_CATALOGUE).
 rule tile_detect:
@@ -400,9 +535,20 @@ rule tile_detect:
     log:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
-        pre = lambda wc: unit_pre("tile_detect", wc.tile,
-                                  env=detect_env(wc.tile)),
-        script_hash = SCRIPT_HASH
+        pre = (lambda wc: unit_pre(
+                   "tile_detect", wc.tile,
+                   env=detect_env(wc.tile),
+                   forest=forest_dir(wc.tile),
+                   pre_run=(
+                       ([counter_psf_filter_pre(wc.tile, write_ini=not DETECT_KERNEL)]
+                        if COUNTER_PSF_FILTER else [])
+                       + ([detect_kernel_pre(wc.tile)] if DETECT_KERNEL else [])
+                   ),
+               ))
+              if (DETECT_KERNEL or COUNTER_PSF_FILTER) else
+              (lambda wc: unit_pre("tile_detect", wc.tile,
+                                   env=detect_env(wc.tile))),
+        script_hash = DETECT_SCRIPT_HASH
     # One core: the container's SExtractor is built without threads
     # (NTHREADS 4 warns and runs in the same 36 s), default_tile.sex sets
     # NTHREADS 1, the join and the post-processing are serial Python, and
@@ -429,10 +575,16 @@ rule tile_detect:
     threads: 1
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: (4000 + DETECT_SEG_MEM_MB) * attempt,
+        mem_mb = lambda wc, attempt: (4000 + DETECT_SEG_MEM_MB + DETECT_MAP_MEM_MB) * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
-        sp_shell("tile_detect", "config_tile_Sx.ini")
+        sp_shell("tile_detect", "config_tile_Sx.ini",
+                 config_dir=(
+                     "$SP_RUN/detect_kernel" if DETECT_KERNEL
+                     else ("$SP_RUN/counter_psf_filter" if COUNTER_PSF_FILTER else "$SP_CONFIG")
+                 ),
+                 post=('rm -rf "/local/scratch/sp-detect-' + LOCAL_TAG + '{wildcards.tile}"\n'
+                       if DETECT_KERNEL == "coadd_psf_map" else ""))
 
 def _tile_vignets_env():
     env = {}
@@ -898,7 +1050,13 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # A joint r + z run reads the HSC z columns after final_cat.param's.
-        + (f" --param-file <(cat '{{params.param_file}}' '{FINAL_CAT_HSC_Z_PARAM}')"
-           if HSC_Z_DIR else " --param-file '{params.param_file}'") +
+        # Append optional HSC z and Stage 2 native columns after final_cat.param.
+        + (
+            " --param-file <(cat '{params.param_file}'"
+            + (f" '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
+            + (f" '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
+            + ")"
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS)
+            else " --param-file '{params.param_file}'"
+        ) +
         " --snapshot-json '{params.snapshot}'"

@@ -2,8 +2,9 @@
 """Stage a campaign's DR6 inputs from the CADC vault for `retrieve: symlink`.
 
 `sp stage -c <run config>` runs this on a login node: it fetches every tile
-in the run's `tile_list` (image and weight into `inputs.tiles`, the UNIONS
-catalogue and segmentation map into `inputs.catalogues`), reads each tile
+in the run's `tile_list` (image and weight into `inputs.tiles`, and under
+`tile_detection: unions_catalogue` the UNIONS catalogue and segmentation map
+into `inputs.catalogues`), reads each tile
 header's HISTORY cards for the exposures it was stacked from, and fetches
 those (image, weight, flag) into `inputs.exposures`, one shard's worth at a
 time in `sp submit`'s order, so the first shards can run while the rest
@@ -34,10 +35,11 @@ from pathlib import Path
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
 # (suffix, vault directory, input root) per file of a tile and of an exposure.
-TILE_FILES = [(".fits", "tiles_DR6", "tiles"),
-              (".weight.fits.fz", "tiles_DR6", "tiles"),
-              (".cat", "tiles_DR6", "catalogues"),
-              (".seg.fits.fz", "tiles_DR6", "catalogues")]
+TILE_IMAGE_FILES = [(".fits", "tiles_DR6", "tiles"),
+                    (".weight.fits.fz", "tiles_DR6", "tiles")]
+TILE_CATALOGUE_FILES = [(".cat", "tiles_DR6", "catalogues"),
+                        (".seg.fits.fz", "tiles_DR6", "catalogues")]
+TILE_FILES = TILE_IMAGE_FILES + TILE_CATALOGUE_FILES
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
 MASKS_DIR = "weak_lensing/ShapePipe/masks"
@@ -50,8 +52,13 @@ def tile_ids(tile_list):
     return [line for line in lines if line]
 
 
-def tile_paths(tile, inputs):
-    return [Path(inputs[root]) / f"CFIS.{tile}.r{suf}" for suf, _, root in TILE_FILES]
+def tile_files(include_catalogues=True):
+    return TILE_FILES if include_catalogues else TILE_IMAGE_FILES
+
+
+def tile_paths(tile, inputs, include_catalogues=True):
+    return [Path(inputs[root]) / f"CFIS.{tile}.r{suf}"
+            for suf, _, root in tile_files(include_catalogues)]
 
 
 def exp_paths(exp, inputs):
@@ -74,11 +81,11 @@ def exposure_ids(tile_fits):
                     return sorted(ids)
 
 
-def staged(tiles, inputs):
+def staged(tiles, inputs, include_catalogues=True):
     """True when every file of the tiles and of their exposures is on disk."""
     exps = set()
     for t in tiles:
-        paths = tile_paths(t, inputs)
+        paths = tile_paths(t, inputs, include_catalogues=include_catalogues)
         if not all(p.is_file() for p in paths):
             return False
         exps.update(exposure_ids(paths[0]))
@@ -162,7 +169,8 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
     raise RuntimeError(f"failed to fetch {url}")
 
 
-def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
+def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
+          include_catalogues=True):
     """Fetch the tiles in shard order, each group's exposures before the next group.
 
     Tiles are taken in `sp submit`'s shard order (Dec index, then RA index)
@@ -174,7 +182,8 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
                     "-checkend", "21600"], check=True)
     # Partial downloads of a dead stager; a part touched within the hour may
     # belong to another stager writing to the same inputs.
-    for root in ("tiles", "catalogues", "exposures"):
+    roots = ("tiles", "catalogues", "exposures") if include_catalogues else ("tiles", "exposures")
+    for root in roots:
         for p in Path(inputs[root]).glob(".part.*"):
             try:
                 if time.time() - p.stat().st_mtime > 3600:
@@ -184,6 +193,7 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
     order = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
     groups = [order[i:i + group] for i in range(0, len(order), group)]
     t0, nbytes, exps, submitted = time.time(), 0, set(), set()
+    tfiles = tile_files(include_catalogues)
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
         futs = {}
 
@@ -194,14 +204,22 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
 
         def enqueue_group(k):
             for t in groups[k]:
-                for (suf, vault_dir, _), dest in zip(TILE_FILES, tile_paths(t, inputs)):
+                for (suf, vault_dir, _), dest in zip(
+                    tfiles, tile_paths(t, inputs, include_catalogues=include_catalogues)
+                ):
                     enqueue(f"{VAULT}/{vault_dir}/CFIS.{t}.r{suf}", dest)
 
         if masks:
             for name in MASK_NAMES:
                 enqueue(f"{VAULT}/{MASKS_DIR}/{name}", Path(inputs["masks"]) / name)
-        image_of = {tile_paths(t, inputs)[0]: t for t in tiles}
-        tile_files = [{p for t in g for p in tile_paths(t, inputs)} for g in groups]
+        image_of = {
+            tile_paths(t, inputs, include_catalogues=include_catalogues)[0]: t
+            for t in tiles
+        }
+        tile_files_by_group = [
+            {p for t in g for p in tile_paths(t, inputs, include_catalogues=include_catalogues)}
+            for g in groups
+        ]
         k = 0
         if groups:
             enqueue_group(0)
@@ -216,7 +234,7 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1):
                         exps.add(e)
                         for (suf, vault_dir), edest in zip(EXP_FILES, exp_paths(e, inputs)):
                             enqueue(f"{VAULT}/{vault_dir}/{e}p{suf}", edest)
-            while k + 1 < len(groups) and not tile_files[k] & set(futs.values()):
+            while k + 1 < len(groups) and not tile_files_by_group[k] & set(futs.values()):
                 k += 1
                 enqueue_group(k)
             print(f"[stage] group {k + 1}/{len(groups)}: {len(submitted) - len(futs)}/"
@@ -245,14 +263,16 @@ def main():
         sys.exit("sp stage: stages for `retrieve: symlink`; this run retrieves "
                  f"with {cfg.get('retrieve')!r}")
     inputs = dict(cfg["inputs"])
-    if str(inputs.get("catalogues", "")).startswith("vos:"):
+    include_catalogues = cfg.get("tile_detection", "unions_catalogue") == "unions_catalogue"
+    if include_catalogues and str(inputs.get("catalogues", "")).startswith("vos:"):
         sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
                  "directory to stage the catalogues into")
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     group = int(run_config.merge(
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
         cfg.get("shards") or {}).get("tiles") or 6)
-    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group, a.ranges)
+    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group,
+          a.ranges, include_catalogues=include_catalogues)
 
 
 if __name__ == "__main__":

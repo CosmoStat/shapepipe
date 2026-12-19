@@ -18,6 +18,7 @@ outputs:
     - root.unions_tile_catalogues
     decisions:
     - tile_detection
+    - native_detection_columns
     - detection_threshold_policy
     - deblending_policy
     - background_model
@@ -68,14 +69,31 @@ decisions:
       downstream. No external-only object gains a shape. PSF stars come from the exposure-level
       SExtractor run in both options. Image simulations, which have no UNIONS catalogue, keep
       SExtractor's own NUMBER. Values: input_types.data.tile_detection = unions_catalogue;
-      config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = 1.0; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
-      = 0.98; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
+      config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = ${SP_MATCH_RADIUS:-1.0}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
+      = ${SP_MATCH_MIN_FRACTION:-0.98}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
       = absent.
     options:
       unions_catalogue:
         label: Tile SExtractor joined to Gwyn's UNIONS per-tile catalogue
       sextractor:
         label: Tile SExtractor with its own NUMBER
+  native_detection_columns:
+    label: Self-contained Stage 2 columns written onto sexcat without MegaPipe
+    rationale: >-
+      Under tile_detection: sextractor with native_detection_cols: true,
+      sextractor_runner writes OBJECT_ID (= 10^12 + TILE_ID * 10^6 + NUMBER,
+      disjoint from MegaPipe-keyed TILE_UNIQUE_ID), PSF_DET (Option A status
+      1..4 or 0), BLEND_ID and N_BLEND (8-connected touching kept footprints
+      in SEGMENTATION), MASK_NATIVE (bits 1 Gaia DR3 star halo, 2 Gaia DR3
+      star body, 4 pixel defect/saturation, 8 no r-band data), and STAR_FLAG
+      (clean tile stellar locus for Tractor PSF stacking, not vetoed on star
+      body or halo bits). Powered by native_detection.py and exported to
+      final_cat via final_cat_native.param.
+    options:
+      disabled:
+        label: Standard sexcat schema (default; byte-identical switch-off parity)
+      enabled:
+        label: Write Stage 2 self-contained columns onto sexcat and final_cat
   detection_threshold_policy:
     label: Detection significance, minimum area, matched filter
     rationale: >-
@@ -114,6 +132,33 @@ decisions:
         excluded: >-
           Triggers spuriously on about 10% of grid-placed Sersic galaxies in image simulations,
           and does not match the MegaPipe tile catalogue.
+      psf_matched_tiles:
+        label: >-
+          Tile filter carrying the PSF's anisotropy (run key detect_kernel:
+          the tile-mean coadd PSF from the exposures' PSFEx models, or a
+          3 px Gaussian with its shape) at detect_thresh (under
+          tile_detection sextractor, or unions_catalogue with
+          detect_segmentation round). A round filter selects noise excesses
+          that deconvolve anti-aligned with the PSF, which metacal cannot
+          see; in simulation a PSF-shaped filter removes that faint-end
+          leakage. coadd_psf_map follows the PSF across the tile: detection
+          in SExtractor's dual-image mode on the tile cross-correlated with
+          the local coadd PSF (bilinear between 16x16 grid points), FILTER N,
+          measurement on the tile. With detect_segmentation round, that
+          image only decides which objects are detected; footprints,
+          deblending and flags stay those of the round filter, because on
+          the PSF-filtered image close pairs along the PSF axis merge.
+          Opt-in, not yet validated on a full campaign.
+      counter_psf_filter:
+        label: >-
+          Tile-mean counter-stretched 15x15 Gaussian filter (run key
+          counter_psf_filter: true, psf_model: psfex) stretched across the
+          tile-mean coadd PSF so PSF * filter is isotropic while keeping
+          constant Gaussian determinant (within ~1.5% of gauss_3.0_7x7.conv
+          L2 noise norm). Rounds pair-merging anisotropy on close galaxy
+          pairs; combines with detect_kernel: coadd_psf_map and
+          detect_segmentation: round so PSF-matched detection gates whole
+          footprints of the counter-stretched segmentation. Opt-in.
   deblending_policy:
     label: Deblending contrast
     rationale: >-

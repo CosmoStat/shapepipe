@@ -1,0 +1,168 @@
+"""Workflow DAG and staging tests for self-contained Stage 2 detection."""
+
+import importlib.util
+import sys
+
+import pytest
+from snakemake.exceptions import WorkflowError
+
+from tests.workflow.harness import REPO, Campaign
+
+
+def _make_campaign(path, mode="data", psf="psfex", **extra):
+    c = Campaign(path, mode, psf)
+    if extra:
+        c.config.update(extra)
+        c.write_config()
+    return c
+
+
+def test_native_detection_cols_off_leaves_dag_unchanged(
+    tmp_path, resolve_dag
+):
+    """Turning native_detection_cols off leaves the resolved DAG identical."""
+    c0 = _make_campaign(tmp_path / "off")
+    c1 = _make_campaign(tmp_path / "false", native_detection_cols=False)
+    with resolve_dag(c0) as r0:
+        d0 = r0.jobs_for("tile_detect")[0]
+        m0 = r0.jobs_for("final_cat_merge")[0]
+        snap0 = (
+            d0.shellcmd.replace(str(c0.root), "<ROOT>"),
+            d0.params.pre.replace(str(c0.root), "<ROOT>"),
+            m0.shellcmd.replace(str(c0.root), "<ROOT>"),
+            m0.params.script_hash,
+        )
+    with resolve_dag(c1) as r1:
+        d1 = r1.jobs_for("tile_detect")[0]
+        m1 = r1.jobs_for("final_cat_merge")[0]
+        snap1 = (
+            d1.shellcmd.replace(str(c1.root), "<ROOT>"),
+            d1.params.pre.replace(str(c1.root), "<ROOT>"),
+            m1.shellcmd.replace(str(c1.root), "<ROOT>"),
+            m1.params.script_hash,
+        )
+    assert snap0 == snap1
+    assert "SP_NATIVE_DETECTION_COLS" not in snap0[1]
+    assert "final_cat_native.param" not in snap0[2]
+
+
+def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
+    tmp_path, resolve_dag
+):
+    """Self-contained Option A wires Stage 2 knobs and drops MegaPipe."""
+    gaia = tmp_path / "gaia_stars.npz"
+    gaia.write_bytes(b"placeholder")
+    c = _make_campaign(
+        tmp_path / "selfdet",
+        mode="data",
+        tile_detection="sextractor",
+        detect_kernel="coadd_psf_map",
+        detect_thresh=4.0,
+        detect_segmentation="round",
+        counter_psf_filter=True,
+        native_detection_cols=True,
+        gaia_star_cat=str(gaia),
+    )
+    with resolve_dag(c) as r:
+        assert not r.jobs_for("tile_get_catalogue")
+        j = r.jobs_for("tile_detect")[0]
+        assert "cat" not in j.input.keys()
+        assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
+        assert "SP_NATIVE_DETECTION_COLS='True'" in j.params.pre
+        assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
+        # Default counter_psf_strength is 0.6 (Exp3C zero-crossing).
+        assert "--strength 0.6" in j.params.pre
+        assert "--pattern star_split_ratio_" not in j.params.pre
+        m = r.jobs_for("final_cat_merge")[0]
+        assert "final_cat_native.param" in m.shellcmd
+
+
+def test_star_test_ratio_passes_pattern_to_psf_scripts(
+    tmp_path, resolve_dag
+):
+    """star_selection_hsm_gaia_90 forwards --pattern to PSF scripts."""
+    gaia = tmp_path / "gaia_bin.npz"
+    gaia.write_bytes(b"placeholder")
+    c = _make_campaign(
+        tmp_path / "ratio10",
+        mode="data",
+        tile_detection="sextractor",
+        psf_star_selection="star_selection_hsm_gaia_90",
+        gaia_binary_cat=str(gaia),
+        detect_kernel="coadd_psf_map",
+        detect_thresh=4.0,
+        detect_segmentation="round",
+        counter_psf_filter=True,
+        native_detection_cols=True,
+    )
+    with resolve_dag(c) as r:
+        j = r.jobs_for("tile_detect")[0]
+        assert j.params.pre.count("--pattern star_split_ratio_90") == 2
+
+
+@pytest.mark.parametrize(
+    "overrides,match",
+    [
+        (
+            {"tile_detection": "unions_catalogue",
+             "native_detection_cols": True},
+            "requires tile_detection: sextractor",
+        ),
+        (
+            {"tile_detection": "sextractor", "native_detection_cols": "yes"},
+            "must be true or false",
+        ),
+        (
+            {"tile_detection": "sextractor",
+             "gaia_star_cat": "/nonexistent/gaia.npz"},
+            "does not exist on disk",
+        ),
+        (
+            {"tile_detection": "sextractor", "counter_psf_filter": False,
+             "counter_psf_strength": 0.6},
+            "requires counter_psf_filter: true",
+        ),
+        (
+            {"tile_detection": "sextractor", "counter_psf_filter": True,
+             "counter_psf_strength": 0.0},
+            "must be in",
+        ),
+    ],
+)
+def test_self_contained_validation_rejects_bad_configs(
+    overrides, match, tmp_path, resolve_dag
+):
+    """Parse-time guards reject invalid self-contained detection configs."""
+    c = _make_campaign(tmp_path / "bad", mode="data", **overrides)
+    with pytest.raises(WorkflowError, match=match):
+        with resolve_dag(c):
+            pass
+
+
+def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
+    """Verify stage_cadc omits MegaPipe catalogues when disabled."""
+    scripts = REPO / "workflow" / "scripts"
+    sys.path.insert(0, str(scripts))
+    try:
+        spec = importlib.util.spec_from_file_location(
+            "_stage_cadc", scripts / "stage_cadc.py"
+        )
+        sc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sc)
+    finally:
+        sys.path.remove(str(scripts))
+
+    inputs = {"tiles": str(tmp_path / "t"), "exposures": str(tmp_path / "e")}
+    paths = sc.tile_paths("255.290", inputs, include_catalogues=False)
+    assert [p.name for p in paths] == [
+        "CFIS.255.290.r.fits",
+        "CFIS.255.290.r.weight.fits.fz",
+    ]
+    full = sc.tile_paths(
+        "255.290",
+        {**inputs, "catalogues": str(tmp_path / "c")},
+        include_catalogues=True,
+    )
+    assert len(full) == 4
+    # staged() with include_catalogues=False must not require inputs.catalogues
+    assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
