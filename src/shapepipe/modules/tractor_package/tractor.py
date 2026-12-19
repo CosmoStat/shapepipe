@@ -35,23 +35,48 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _select_backend(backend: str):
-    """Resolve ``backend`` in ``{'auto', 'jax', 'cpu', 'numpy'}``."""
+    """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax', 'numpy'}``.
+
+    Returns ``(engine_module, label, jax_device_or_None)``.
+    """
     mode = backend.lower().strip()
-    if mode in ("numpy", "cpu"):
-        return cpu_backend, "numpy"
+    if mode == "numpy":
+        return cpu_backend, "numpy", None
+    if mode == "gpu":
+        from . import jax_backend
+
+        gpus = [d for d in jax_backend.jax.devices() if d.platform == "gpu"]
+        if not gpus:
+            raise RuntimeError(
+                "Tractor backend='gpu' requested, but no JAX GPU device is visible"
+            )
+        return jax_backend, "jax_gpu", gpus[0]
+    if mode == "cpu":
+        try:
+            from . import jax_backend
+
+            cpus = jax_backend.jax.devices("cpu")
+            return jax_backend, "jax_cpu", cpus[0]
+        except Exception:
+            return cpu_backend, "numpy", None
     if mode == "jax":
         from . import jax_backend
 
-        return jax_backend, f"jax_{jax_backend.jax.default_backend()}"
+        dev = jax_backend.jax.devices()[0]
+        return jax_backend, f"jax_{dev.platform}", dev
     if mode == "auto":
         try:
             from . import jax_backend
 
-            return jax_backend, f"jax_{jax_backend.jax.default_backend()}"
+            gpus = [d for d in jax_backend.jax.devices() if d.platform == "gpu"]
+            if gpus:
+                return jax_backend, "jax_gpu", gpus[0]
+            dev = jax_backend.jax.devices()[0]
+            return jax_backend, f"jax_{dev.platform}", dev
         except ImportError:
-            return cpu_backend, "numpy"
+            return cpu_backend, "numpy", None
     raise ValueError(
-        f"Unknown Tractor backend {backend!r}; expected auto, jax, or numpy"
+        f"Unknown Tractor backend {backend!r}; expected auto, gpu, cpu, jax, or numpy"
     )
 
 
@@ -194,18 +219,8 @@ def _fit_bucket_chunk_worker(args):
         n_iter=n_iter,
         chunk=chunk,
         sky=sky,
+        sig_w=sig_w,
     )
-    gf, ge = jax_backend.gaap_photometry(
-        data,
-        ivar,
-        psf_k,
-        psf_idx,
-        x0[:, 0],
-        y0[:, 0],
-        sig_w,
-    )
-    fit_out["gaap"] = gf
-    fit_out["gaap_err"] = ge
     return fit_out
 
 
@@ -333,7 +348,7 @@ def fit_tile_arrays(
         blend_id=blend_id,
         re_pix=fr_clean,
     )
-    eng, eng_name = _select_backend(backend)
+    eng, eng_name, jax_dev = _select_backend(backend)
     use_mp = (
         n_workers > 1
         and eng_name == "jax_cpu"
@@ -357,7 +372,10 @@ def fit_tile_arrays(
     def _get_psfk(stamp_s: int):
         if stamp_s not in psf_k_cache:
             fft_n = eng.fft_size(stamp_s)
-            psf_k_cache[stamp_s] = eng.precompute_psf_k(psf, fft_n)
+            pk = eng.precompute_psf_k(psf, fft_n)
+            if jax_dev is not None:
+                pk = eng.jax.device_put(pk, jax_dev)
+            psf_k_cache[stamp_s] = pk
         return psf_k_cache[stamp_s]
 
     def _store(idx, res, gf, ge, bucket: scenes.SceneBucket, dropped_sub):
@@ -494,30 +512,51 @@ def fit_tile_arrays(
                     img, ivar, bucket.corner[sl], bucket.S
                 )
                 th0_sub = scenes.start_params(bucket.nbr[sl], re0)
-                res = eng.fit_scenes(
-                    d_sub,
-                    v_sub,
-                    psf_k,
-                    cells[idx_sub],
-                    bucket.x0[sl],
-                    bucket.y0[sl],
-                    th0_sub,
-                    np.zeros_like(bucket.active[sl]),
-                    bucket.active[sl],
-                    free=bucket.free[sl],
-                    n_iter=n_iter,
-                    chunk=chunk_sz,
-                    sky=sky,
-                )
-                gf, ge = eng.gaap_photometry(
-                    d_sub,
-                    v_sub,
-                    psf_k,
-                    cells[idx_sub],
-                    bucket.x0[sl, 0],
-                    bucket.y0[sl, 0],
-                    sig_w_all[sl],
-                )
+                if eng_name.startswith("jax"):
+                    res = eng.fit_scenes(
+                        d_sub,
+                        v_sub,
+                        psf_k,
+                        cells[idx_sub],
+                        bucket.x0[sl],
+                        bucket.y0[sl],
+                        th0_sub,
+                        np.zeros_like(bucket.active[sl]),
+                        bucket.active[sl],
+                        free=bucket.free[sl],
+                        n_iter=n_iter,
+                        chunk=chunk_sz,
+                        sky=sky,
+                        sig_w=sig_w_all[sl],
+                        device=jax_dev,
+                    )
+                    gf = res.pop("gaap")
+                    ge = res.pop("gaap_err")
+                else:
+                    res = eng.fit_scenes(
+                        d_sub,
+                        v_sub,
+                        psf_k,
+                        cells[idx_sub],
+                        bucket.x0[sl],
+                        bucket.y0[sl],
+                        th0_sub,
+                        np.zeros_like(bucket.active[sl]),
+                        bucket.active[sl],
+                        free=bucket.free[sl],
+                        n_iter=n_iter,
+                        chunk=chunk_sz,
+                        sky=sky,
+                    )
+                    gf, ge = eng.gaap_photometry(
+                        d_sub,
+                        v_sub,
+                        psf_k,
+                        cells[idx_sub],
+                        bucket.x0[sl, 0],
+                        bucket.y0[sl, 0],
+                        sig_w_all[sl],
+                    )
                 _store(idx_sub, res, gf, ge, bucket, bucket.dropped[sl])
 
             sec = time.perf_counter() - t_start
@@ -604,6 +643,14 @@ def fit_tile_arrays(
                 if eng_name.startswith("jax")
                 else None
             )
+            fit_kwargs = dict(
+                free=bucket.free[loc],
+                n_iter=n_iter,
+                chunk=chunk_sz,
+                sky=True,
+            )
+            if eng_name.startswith("jax"):
+                fit_kwargs["device"] = jax_dev
             res = eng.fit_scenes(
                 d_sub,
                 v_sub,
@@ -614,10 +661,7 @@ def fit_tile_arrays(
                 th0_sub,
                 np.zeros_like(bucket.active[loc]),
                 bucket.active[loc],
-                free=bucket.free[loc],
-                n_iter=n_iter,
-                chunk=chunk_sz,
-                sky=True,
+                **fit_kwargs,
             )
             _store(
                 idx_sub,
@@ -715,6 +759,9 @@ class TractorPhotometry:
         min_psf_stars: int = 12,
         n_workers: int = 1,
         max_targets: int = 0,
+        frostz_bundle_path: str | Path | None = None,
+        frostz_output_path: str | Path | None = None,
+        frostz_backend: str | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -734,6 +781,13 @@ class TractorPhotometry:
         self.min_psf_stars = int(min_psf_stars)
         self.n_workers = int(n_workers)
         self.max_targets = int(max_targets)
+        self.frostz_bundle_path = (
+            None if not frostz_bundle_path else Path(frostz_bundle_path)
+        )
+        self.frostz_output_path = (
+            None if not frostz_output_path else Path(frostz_output_path)
+        )
+        self.frostz_backend = frostz_backend
         self.w_log = LOGGER if w_log is None else w_log
 
     def process(
@@ -742,6 +796,11 @@ class TractorPhotometry:
         zpcorr_override: dict[str, float] | None = None,
     ) -> dict[str, Any]:
         """Run tile calibration, PSF stacking, Tractor fit, and Parquet I/O.
+
+        When ``frostz_bundle_path`` is configured, also runs Stage 4 ``frostz``
+        directly on the in-memory photometry columns (eliminating the Parquet
+        round-trip and second process/JAX cold-start) and writes
+        ``frostz_sed-XXX-YYY.parquet``.
 
         Returns
         -------
@@ -755,56 +814,51 @@ class TractorPhotometry:
         dec = cat["YWIN_WORLD"]
         n_cat = len(ra)
 
+        # Locate present bands first (pure metadata) so we pre-allocate one
+        # contiguous (B, H, W) stack instead of holding 3x copies in host RAM.
+        avail_bands = []
+        for b in self.bands:
+            if tile.find_band_files(self.tile_id, b, self.band_dirs) is None:
+                self.w_log.info("tractor: band %s not found; skipping", b)
+            else:
+                avail_bands.append(b)
+        if not avail_bands:
+            raise FileNotFoundError(
+                f"No multi-band tile images found for tile {self.tile_id} "
+                f"in {[str(d) for d in self.band_dirs]}"
+            )
+
         bands_loaded: list[str] = []
-        imgs: list[np.ndarray] = []
-        ivars: list[np.ndarray] = []
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
         hdr0 = None
         x_pix = y_pix = None
         stars = None
         fr_star = 2.0
+        img_stack = None
+        ivar_stack = None
 
-        def _load_one(band_name: str):
-            return band_name, tile.load_band_image(
+        # Load and calibrate band 0 first to establish WCS grid, star mask,
+        # and exact stack shape, then stream remaining bands with bounded
+        # 2-way concurrency so host RSS stays ~1.3x stack size (~6-7 GB).
+        def _load_and_prep(band_name: str, check_grid: bool):
+            loaded = tile.load_band_image(
                 self.tile_id, band_name, self.band_dirs
             )
-
-        with ThreadPoolExecutor(
-            max_workers=min(max(len(self.bands), 1), 6)
-        ) as io_pool:
-            raw_bands = list(io_pool.map(_load_one, self.bands))
-
-        present_raw = []
-        for b, loaded in raw_bands:
             if loaded is None:
-                self.w_log.info("tractor: band %s not found; skipping", b)
-                continue
+                return None
             img_b, iv_b, hdr_b, good_b = loaded
-            if hdr0 is None:
-                hdr0 = hdr_b
-                x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
-                stars, fr_star = tile.select_stars(
-                    cat["MAG_AUTO"],
-                    cat["FLUX_RADIUS"],
-                    cat["FLAGS"],
-                    star_flag=cat.get("STAR_FLAG"),
-                )
-            elif not tile.same_grid(hdr0, hdr_b):
+            if check_grid and not tile.same_grid(hdr0, hdr_b):
                 raise ValueError(
-                    f"Band {b} WCS grid differs from {present_raw[0][0]}"
+                    f"Band {band_name} WCS grid differs from {avail_bands[0]}"
                 )
-            present_raw.append((b, img_b, iv_b, good_b))
-
-        if not present_raw or hdr0 is None or x_pix is None or y_pix is None:
-            raise FileNotFoundError(
-                f"No multi-band tile images found for tile {self.tile_id} "
-                f"in {[str(d) for d in self.band_dirs]}"
+            img_c, iv_c, inf = tile.calibrate_band(
+                img_b, iv_b, good_b, inplace=True
             )
+            del good_b
+            return band_name, img_c, iv_c, hdr_b, inf
 
-        def _prep_one(item):
-            b, img_b, iv_b, good_b = item
-            img_c, iv_c, inf = tile.calibrate_band(img_b, iv_b, good_b)
+        def _build_psf_for_band(b, img_c, iv_c, inf):
             if psf_override is not None and b in psf_override:
                 psf_b = np.asarray(psf_override[b], dtype=np.float32)
                 fw = np.array(
@@ -829,26 +883,53 @@ class TractorPhotometry:
                 )
             inf["psf_fwhm_med"] = float(np.median(fw))
             inf["coverage"] = float((iv_c > 0.0).mean())
-            return b, img_c, iv_c, psf_b, inf
+            return psf_b
 
-        with ThreadPoolExecutor(
-            max_workers=min(len(present_raw), 6)
-        ) as prep_pool:
-            prepped = list(prep_pool.map(_prep_one, present_raw))
-        del present_raw
+        first = _load_and_prep(avail_bands[0], check_grid=False)
+        assert first is not None
+        b0, img0, iv0, hdr0, inf0 = first
+        x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
+        stars, fr_star = tile.select_stars(
+            cat["MAG_AUTO"],
+            cat["FLUX_RADIUS"],
+            cat["FLAGS"],
+            star_flag=cat.get("STAR_FLAG"),
+        )
+        n_avail = len(avail_bands)
+        height, width = img0.shape
+        img_stack = np.empty((n_avail, height, width), dtype=np.float32)
+        ivar_stack = np.empty((n_avail, height, width), dtype=np.float32)
 
-        for b, img_c, iv_c, psf_b, inf in prepped:
-            band_info[b] = inf
-            bands_loaded.append(b)
-            imgs.append(img_c)
-            ivars.append(iv_c)
-            psfs.append(psf_b)
-        del prepped
+        psf0 = _build_psf_for_band(b0, img0, iv0, inf0)
+        img_stack[0] = img0
+        ivar_stack[0] = iv0
+        del img0, iv0
+        bands_loaded.append(b0)
+        band_info[b0] = inf0
+        psfs.append(psf0)
 
-        img_stack = np.stack(imgs, axis=0)
-        ivar_stack = np.stack(ivars, axis=0)
+        if n_avail > 1:
+            def _load_prep_psf(band_name: str):
+                item = _load_and_prep(band_name, check_grid=True)
+                assert item is not None
+                bn, ic, ivc, _, infb = item
+                psfb = _build_psf_for_band(bn, ic, ivc, infb)
+                return bn, ic, ivc, psfb, infb
+
+            with ThreadPoolExecutor(max_workers=min(2, n_avail - 1)) as pool:
+                for slot, result in enumerate(
+                    pool.map(_load_prep_psf, avail_bands[1:]), start=1
+                ):
+                    bn, ic, ivc, psfb, infb = result
+                    img_stack[slot] = ic
+                    ivar_stack[slot] = ivc
+                    del ic, ivc
+                    bands_loaded.append(bn)
+                    band_info[bn] = infb
+                    psfs.append(psfb)
+
         psf_stack = np.stack(psfs, axis=1)
-        del imgs, ivars, psfs
+        del psfs
         load_sec = time.perf_counter() - t_all
 
         if self.dust_map_path is not None:
@@ -956,6 +1037,34 @@ class TractorPhotometry:
         calibration.write_tractor_parquet(
             self.output_path, columns, metadata=metadata
         )
+
+        # Optional Stage 3 -> Stage 4 in-memory fusion (zero Parquet round-trip
+        # and zero second JAX/CUDA cold-start).
+        if self.frostz_bundle_path is not None:
+            from shapepipe.modules.frostz_package.frostz import load_bundle
+
+            t_fz = time.perf_counter()
+            if self.frostz_output_path is not None:
+                fz_out = self.frostz_output_path
+            else:
+                tdash = tile.tile_name_dash(self.tile_id)
+                fz_out = self.output_path.parent / f"frostz_sed-{tdash}.parquet"
+            fz_be = self.frostz_backend
+            if not fz_be:
+                fz_be = "gpu" if eng_name == "jax_gpu" else "cpu"
+            fz_res = load_bundle(self.frostz_bundle_path).fit_catalogue(
+                columns,
+                output_path=fz_out,
+                n_workers=self.n_workers,
+                backend=fz_be,
+            )
+            fz_sec = time.perf_counter() - t_fz
+            metadata["frostz_sec"] = float(fz_sec)
+            metadata["frostz_backend"] = str(fz_be)
+            metadata["frostz_output"] = str(fz_out)
+            metadata["frostz_n_valid"] = int(fz_res["CHROM_VALID"].sum())
+            metadata["total_sec"] = float(time.perf_counter() - t_all)
+
         self.w_log.info(
             "tractor: tile %s (%s) fitted %d/%d objects in %.2fs (%s) -> %s",
             metadata["tile"],

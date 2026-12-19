@@ -26,6 +26,8 @@ from functools import partial
 import numpy as np
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+if not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"):
+    os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
@@ -396,6 +398,8 @@ def _final_eval(
     sky: bool,
     with_shape_cov: bool = True,
     with_skysig: bool = True,
+    keep_images: bool = False,
+    return_templates: bool = False,
 ):
     """Evaluate final fluxes, Fisher errors, Schur shape covariance, flags."""
     n_src = theta.shape[0]
@@ -474,7 +478,7 @@ def _final_eval(
     norm = jnp.maximum(jnp.sum(t0, axis=-1), 1e-12)
     others = jnp.einsum("bk,kbp->bp", flux.at[:, 0].set(0.0), t_flat)
 
-    return dict(
+    res = dict(
         flux=flux[:, 0],
         flux_ivar=(1.0 / var_fixed).astype(jnp.float32),
         flux_var_tot=var_tot.astype(jnp.float32),
@@ -487,8 +491,48 @@ def _final_eval(
         / jnp.maximum(flux[:, 0] * jnp.sum(t0 * t0, axis=-1), 1e-30),
         fracmasked=jnp.sum(t0 * (ivar <= 0.0), axis=-1) / norm,
         fracin=jnp.sum(t0, axis=-1),
-        resid=resid.reshape(-1, stamp_s, stamp_s),
-        model=(data - resid).reshape(-1, stamp_s, stamp_s),
+    )
+    if keep_images:
+        res["resid"] = resid.reshape(-1, stamp_s, stamp_s)
+        res["model"] = (data - resid).reshape(-1, stamp_s, stamp_s)
+    if return_templates:
+        return res, t_flat
+    return res
+
+
+def _psf_eval_from_templates(
+    t_flat,
+    theta0,
+    x0_0,
+    y0_0,
+    active,
+    psf_k,
+    data,
+    ivar,
+    kx,
+    ky,
+    tbl,
+    stamp_s,
+    fft_n,
+    sky: bool,
+):
+    """Point-source target fit reusing already-rendered neighbour templates."""
+    t0_pt = _template_only_one(
+        theta0, x0_0, y0_0, jnp.bool_(True), psf_k, kx, ky, tbl, stamp_s, fft_n
+    )
+    t0_pt = (t0_pt * active[0]).reshape(t_flat.shape[1], stamp_s * stamp_s)
+    t_pt = t_flat.at[0].set(t0_pt)
+    ta, act = _augment_sky(t_pt, active, sky)
+    flux_all, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
+    cov_f64 = jnp.linalg.inv(gram.astype(jnp.float64))
+    var_fixed = jnp.maximum(cov_f64[:, 0, 0], 1e-30)
+    t0 = jnp.maximum(t0_pt, 0.0)
+    norm = jnp.maximum(jnp.sum(t0, axis=-1), 1e-12)
+    return dict(
+        flux=flux_all[:, 0],
+        flux_ivar=(1.0 / var_fixed).astype(jnp.float32),
+        chi2b=chi2b,
+        rchisq=jnp.sum(t0 * ivar * resid * resid, axis=-1) / norm,
     )
 
 
@@ -510,6 +554,8 @@ def _fit_one(
     fft_n,
     n_iter: int,
     sky: bool,
+    keep_images: bool = False,
+    sig_w=None,
 ):
     """Run Levenberg-Marquardt variable projection on one scene."""
     d_flat = data.reshape(data.shape[0], -1)
@@ -563,7 +609,7 @@ def _fit_one(
         length=n_iter,
     )
 
-    out = _final_eval(
+    out, t_flat = _final_eval(
         theta,
         x0,
         y0,
@@ -581,15 +627,16 @@ def _fit_one(
         sky=sky,
         with_shape_cov=True,
         with_skysig=True,
+        keep_images=keep_images,
+        return_templates=True,
     )
-    # Target as point source at converged neighbours for TRACTOR_DCHI2_PSF.
-    pout = _final_eval(
-        theta,
-        x0,
-        y0,
-        point.at[0].set(True),
+    # Target as point source at converged neighbours (reuses neighbours' t_flat[1:]).
+    pout = _psf_eval_from_templates(
+        t_flat,
+        theta[0],
+        x0[0],
+        y0[0],
         active,
-        free,
         psf_k,
         d_flat,
         w_flat,
@@ -599,8 +646,6 @@ def _fit_one(
         stamp_s,
         fft_n,
         sky=sky,
-        with_shape_cov=False,
-        with_skysig=False,
     )
     out.update(
         theta=theta,
@@ -612,6 +657,12 @@ def _fit_one(
         psf_chi2=pout["chi2b"],
         psf_rchisq=pout["rchisq"],
     )
+    if sig_w is not None:
+        gf, gv = _gaap_one(
+            data, ivar, psf_k, x0[0], y0[0], sig_w, kx, ky, stamp_s, fft_n
+        )
+        out["gaap"] = gf
+        out["gaap_var"] = gv
     return out
 
 
@@ -656,43 +707,13 @@ def fit_scenes(
     chunk: int | None = None,
     keep_images: bool = False,
     sky: bool = False,
+    sig_w: np.ndarray | None = None,
+    device=None,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes on GPU or CPU in compiled fixed batches.
 
-    Parameters
-    ----------
-    data, ivar : numpy.ndarray
-        Scene stamps of shape ``(N, B, S, S)`` float32.
-    psf_k : jax.Array
-        Precomputed PSF spectra ``(C, B, F, F // 2 + 1)`` from
-        :func:`precompute_psf_k`.
-    psf_index : numpy.ndarray
-        Cell index per scene into ``psf_k``, shape ``(N,)`` int.
-    x0, y0 : numpy.ndarray
-        Initial stamp positions ``(N, K)`` float32.
-    theta0 : numpy.ndarray
-        Initial shape vectors ``(N, K, 6)`` float32.
-    point, active : numpy.ndarray
-        Boolean masks ``(N, K)``.
-    free : numpy.ndarray, optional
-        Boolean mask ``(N, K)`` of sources whose shape is fitted; defaults to
-        ``active``.
-    morph_bands : numpy.ndarray, optional
-        Band weights ``(B,)`` in the shape fit; defaults to all ones.
-    n_iter : int, optional
-        Number of LM iterations, default ``12``.
-    chunk : int, optional
-        Batch size per device call; defaults to :func:`chunk_for`.
-    keep_images : bool, optional
-        If True, retain ``resid`` and ``model`` stamps in output.
-    sky : bool, optional
-        If True, fit a free constant sky per band jointly during LM.
-
-    Returns
-    -------
-    dict of str to numpy.ndarray
-        Target-indexed arrays of fluxes, errors, fit quality, and flags.
-
+    When ``sig_w`` is provided, ideal pixel-PSF GAaP photometry is fused into
+    the same device pass (avoiding a second host-to-device copy of stamps).
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
     n_src = x0.shape[1]
@@ -708,80 +729,101 @@ def fit_scenes(
         else np.asarray(morph_bands, dtype=np.float32)
     )
     free_arr = active if free is None else free
+    with_gaap = sig_w is not None
+    dev = device if device is not None else jax.devices()[0]
+    psf_k_dev = jax.device_put(psf_k, dev)
     key = (
+        str(dev),
         stamp_s,
         n_src,
         n_bands,
         n_iter,
         tuple(wm.tolist()),
         bool(sky),
+        bool(keep_images),
+        bool(with_gaap),
         chunk,
     )
     if key not in _COMPILED_FIT:
         kx, ky = kgrid(fft_n)
-        tbl = jnp.asarray(ensure_hankel_table()["s_hat"], dtype=jnp.float32)
-        wm_j = jnp.asarray(wm, dtype=jnp.float32)
+        kx = jax.device_put(kx, dev)
+        ky = jax.device_put(ky, dev)
+        tbl = jax.device_put(
+            jnp.asarray(ensure_hankel_table()["s_hat"], dtype=jnp.float32),
+            dev,
+        )
+        wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
 
-        def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w):
-            psfk_batch = psfk_cells[pidx]
-            one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w: _fit_one(  # noqa: E731
-                _t0,
-                _a,
-                _b,
-                _p,
-                _ac,
-                _fr,
-                _pk,
-                _d,
-                _w,
-                wm_j,
-                kx,
-                ky,
-                tbl,
-                stamp_s,
-                fft_n,
-                n_iter,
-                bool(sky),
-            )
-            return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w)
+        if with_gaap:
+            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sw):
+                psfk_batch = psfk_cells[pidx]
+                one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, _sw: _fit_one(  # noqa: E731
+                    _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, wm_j,
+                    kx, ky, tbl, stamp_s, fft_n, n_iter, bool(sky),
+                    keep_images=bool(keep_images), sig_w=_sw,
+                )
+                return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w, sw)
+        else:
+            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w):
+                psfk_batch = psfk_cells[pidx]
+                one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w: _fit_one(  # noqa: E731
+                    _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, wm_j,
+                    kx, ky, tbl, stamp_s, fft_n, n_iter, bool(sky),
+                    keep_images=bool(keep_images), sig_w=None,
+                )
+                return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w)
 
         _COMPILED_FIT[key] = jax.jit(_batch_fn)
 
     fn = _COMPILED_FIT[key]
     outs = []
+    inflight = None
+
+    def _pad(arr, sl, n_cur):
+        sub = arr[sl]
+        if n_cur < chunk:
+            return np.concatenate(
+                [sub, np.repeat(sub[-1:], chunk - n_cur, axis=0)],
+                axis=0,
+            )
+        return sub
+
     for start in range(0, n_scenes, chunk):
         sl = slice(start, min(start + chunk, n_scenes))
         n_cur = sl.stop - sl.start
+        args = [
+            psf_k_dev,
+            jax.device_put(np.asarray(_pad(psf_index, sl, n_cur), dtype=np.int32), dev),
+            jax.device_put(np.asarray(_pad(theta0, sl, n_cur), dtype=np.float32), dev),
+            jax.device_put(np.asarray(_pad(x0, sl, n_cur), dtype=np.float32), dev),
+            jax.device_put(np.asarray(_pad(y0, sl, n_cur), dtype=np.float32), dev),
+            jax.device_put(np.asarray(_pad(point, sl, n_cur), dtype=np.bool_), dev),
+            jax.device_put(np.asarray(_pad(active, sl, n_cur), dtype=np.bool_), dev),
+            jax.device_put(np.asarray(_pad(free_arr, sl, n_cur), dtype=np.bool_), dev),
+            jax.device_put(np.asarray(_pad(data, sl, n_cur), dtype=np.float32), dev),
+            jax.device_put(np.asarray(_pad(ivar, sl, n_cur), dtype=np.float32), dev),
+        ]
+        if with_gaap:
+            args.append(
+                jax.device_put(np.asarray(_pad(sig_w, sl, n_cur), dtype=np.float32), dev)
+            )
+        res_dev = fn(*args)
+        if inflight is not None:
+            prev_n, prev_dev = inflight
+            prev_host = jax.device_get(prev_dev)
+            outs.append({k: np.asarray(v)[:prev_n] for k, v in prev_host.items()})
+        inflight = (n_cur, res_dev)
 
-        def _pad(arr):
-            sub = arr[sl]
-            if n_cur < chunk:
-                return np.concatenate(
-                    [sub, np.repeat(sub[-1:], chunk - n_cur, axis=0)],
-                    axis=0,
-                )
-            return sub
+    if inflight is not None:
+        prev_n, prev_dev = inflight
+        prev_host = jax.device_get(prev_dev)
+        outs.append({k: np.asarray(v)[:prev_n] for k, v in prev_host.items()})
 
-        res = fn(
-            psf_k,
-            jnp.asarray(_pad(psf_index), dtype=jnp.int32),
-            jnp.asarray(_pad(theta0), dtype=jnp.float32),
-            jnp.asarray(_pad(x0), dtype=jnp.float32),
-            jnp.asarray(_pad(y0), dtype=jnp.float32),
-            jnp.asarray(_pad(point), dtype=jnp.bool_),
-            jnp.asarray(_pad(active), dtype=jnp.bool_),
-            jnp.asarray(_pad(free_arr), dtype=jnp.bool_),
-            jnp.asarray(_pad(data), dtype=jnp.float32),
-            jnp.asarray(_pad(ivar), dtype=jnp.float32),
-        )
-        outs.append(
-            {
-                k: np.asarray(v)[:n_cur]
-                for k, v in res.items()
-                if keep_images or k not in ("resid", "model")
-            }
-        )
-    return {k: np.concatenate([o[k] for o in outs], axis=0) for k in outs[0]}
+    merged = {k: np.concatenate([o[k] for o in outs], axis=0) for k in outs[0]}
+    if with_gaap and "gaap_var" in merged:
+        gv = np.maximum(merged.pop("gaap_var"), 0.0)
+        merged["gaap_err"] = np.sqrt(gv).astype(np.float32)
+    return merged
 
 
 def _gaap_one(data, ivar, psf_k, x0, y0, sig_w, kx, ky, stamp_s, fft_n):

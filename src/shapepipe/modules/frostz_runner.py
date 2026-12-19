@@ -5,7 +5,8 @@ moments from the Tractor photometry of a tile.
 
 Config ([FROSTZ_RUNNER]):
     BUNDLE_PATH    trained weights, from ``frostz_package.bundle``
-    N_WORKERS      threads (default 1)
+    N_WORKERS      threads for CPU execution (default 1)
+    BACKEND        ``auto`` (default), ``gpu``, ``cpu``, ``jax``, ``numba``, or ``numpy``
 
 """
 
@@ -37,11 +38,20 @@ def frostz_runner(
         if config.has_option(module_config_sec, "N_WORKERS")
         else 1
     )
+    backend = (
+        config.getexpanded(module_config_sec, "BACKEND")
+        if config.has_option(module_config_sec, "BACKEND")
+        else "auto"
+    )
     output_path = (
         Path(run_dirs["output"]) / f"frostz_sed{file_number_string}.parquet"
     )
     res = FrostzPhotoz(
-        input_file_list[0], bundle_path, output_path, n_workers
+        input_file_list[0],
+        bundle_path,
+        output_path,
+        n_workers=n_workers,
+        backend=backend,
     ).process()
     w_log.info(
         f"frostz: {int(res['CHROM_VALID'].sum())} of {len(res['NBAND'])}"

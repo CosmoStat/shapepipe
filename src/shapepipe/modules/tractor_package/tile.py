@@ -156,9 +156,9 @@ def find_band_files(
                     stem = name[:-5] if name.endswith(".fits") else name
                     for wdir in dirs:
                         for suffix in (
-                            ".weight.fits.fz",
                             ".weight.fits",
                             ".wt.fits",
+                            ".weight.fits.fz",
                         ):
                             cand = wdir / (stem + suffix)
                             if cand.exists():
@@ -381,6 +381,7 @@ def calibrate_band(
     ivar: np.ndarray | None,
     good: np.ndarray,
     cell: int = 200,
+    inplace: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float | str]]:
     """Subtract smooth mesh background and rescale inverse variance.
 
@@ -398,6 +399,9 @@ def calibrate_band(
         2D boolean mask of usable pixels.
     cell : int, optional
         Mesh cell size in pixels, default is ``200``.
+    inplace : bool, optional
+        When ``True`` and inputs are float32, subtract background and rescale
+        ``ivar`` in place to avoid duplicating full-tile arrays in host RAM.
 
     Returns
     -------
@@ -408,7 +412,13 @@ def calibrate_band(
     med, sig = mesh_stats(img, good, cell=cell)
     bkg = median_filter(_fill_nan(med), size=3)
     bkg_full = _upsample_bilinear(bkg, img.shape)
-    img_sub = np.where(good, img - bkg_full, 0.0).astype(np.float32)
+    if inplace and img.dtype == np.float32:
+        img -= bkg_full
+        img[~good] = 0.0
+        img_sub = img
+    else:
+        img_sub = np.where(good, img - bkg_full, 0.0).astype(np.float32)
+    del bkg_full
     info: dict[str, float | str] = {
         "bkg_med": float(np.nanmedian(med)),
         "sky_sigma": float(np.nanmedian(sig)),
@@ -451,7 +461,11 @@ def calibrate_band(
         scale = float(np.nanmedian(1.0 / (sig**2 * wm)) / (corr**2))
         if not np.isfinite(scale) or scale <= 0.0:
             scale = 1.0
-        iv_cal = (ivar * scale).astype(np.float32)
+        if inplace and ivar.dtype == np.float32:
+            ivar *= np.float32(scale)
+            iv_cal = ivar
+        else:
+            iv_cal = (ivar * scale).astype(np.float32)
         info["ivar"] = "weight_map"
         info["ivar_scale"] = scale
     return img_sub, iv_cal, info
