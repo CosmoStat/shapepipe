@@ -35,26 +35,32 @@ BAD_RESERVE = "Fail_reserve"
 FILE_NOT_FOUND = "File_not_found"
 
 
+def _lanczos(x, a=3):
+    """Lanczos-a kernel (a=3 matches PSFEx's ``INTERPF`` in ``vignet.h``)."""
+    return np.where(np.abs(x) < a, np.sinc(x) * np.sinc(x / a), 0.0)
+
+
 def _lanczos3(x):
     """Lanczos-3 kernel, as PSFEx's ``INTERPF`` (``vignet.h``)."""
-    return np.where(np.abs(x) < 3, np.sinc(x) * np.sinc(x / 3), 0.0)
+    return _lanczos(x, a=3)
 
 
-def _resample_matrix(n_model, n_native, sampling, offset):
-    """Separable Lanczos-3 resampling matrix, native rows x model columns.
+def _resample_matrix(n_model, n_native, sampling, offset, a=3):
+    """Separable Lanczos-a resampling matrix, native rows x model columns.
 
     Native pixel ``j`` sits at model coordinate
     ``n_model // 2 + (j - n_native // 2 - offset) / sampling``; each row holds
-    the Lanczos-3 weights of the model pixels around it, normalised to unit
-    sum as PSFEx's ``vignet_resample`` does.
+    the Lanczos-a weights of the model pixels around it, normalised to unit
+    sum where the in-bounds weight sum is positive (> 0.5).
     """
     native = np.arange(n_native) - n_native // 2 - offset
     model_pos = n_model // 2 + native / sampling
-    weights = _lanczos3(model_pos[:, None] - np.arange(n_model)[None, :])
-    return weights / weights.sum(axis=1, keepdims=True)
+    weights = _lanczos(model_pos[:, None] - np.arange(n_model)[None, :], a=a)
+    s = weights.sum(axis=1, keepdims=True)
+    return np.where(s > 0.5, weights / np.maximum(s, 0.5), weights)
 
 
-def native_psf_stamps(psfs, sampling, offsets=None):
+def native_psf_stamps(psfs, sampling, offsets=None, lanczos_a=3):
     """Native-Pixel PSF Stamps.
 
     Render PSFEx model stamps on the native pixel grid.
@@ -67,7 +73,8 @@ def native_psf_stamps(psfs, sampling, offsets=None):
     it onto each training star's vignet (``psf_refine``, ``vignet_resample``),
     so the image of a star the model predicts is that resampling. This
     function applies it with PSFEx's kernel and conventions: separable
-    Lanczos-3, weights normalised to unit sum per output pixel, the model
+    Lanczos-``a`` (default 3, or ``JPSF_LA`` when present), weights normalised
+    to unit sum per output pixel, the model
     centre ``n_model // 2`` placed on the native stamp centre
     ``n_native // 2`` shifted by ``offset``. A native stamp therefore carries
     the model's flux in native pixels (about 1), and no pixel response is
@@ -89,6 +96,8 @@ def native_psf_stamps(psfs, sampling, offsets=None):
     offsets : numpy.ndarray, optional
         ``(N, 2)`` sub-pixel ``(dx, dy)`` of each PSF centre from the native
         stamp centre, in native pixels. ``None`` centres every stamp.
+    lanczos_a : int, optional
+        Lanczos kernel half-width ``a`` (default 3).
 
     Returns
     -------
@@ -106,8 +115,8 @@ def native_psf_stamps(psfs, sampling, offsets=None):
 
     stamps = np.empty((len(psfs), n_native, n_native))
     for idx, (psf, (dx, dy)) in enumerate(zip(psfs, offsets)):
-        kx = _resample_matrix(n_model, n_native, sampling, dx)
-        ky = _resample_matrix(n_model, n_native, sampling, dy)
+        kx = _resample_matrix(n_model, n_native, sampling, dx, a=lanczos_a)
+        ky = _resample_matrix(n_model, n_native, sampling, dy, a=lanczos_a)
         stamps[idx] = ky @ psf @ kx.T
     return stamps
 
@@ -535,13 +544,16 @@ def evaluate_psfex(
         PSF_basis = np.array(PSF_model.data)[0][0]
         hdr = PSF_model.header
         sampling = hdr["PSF_SAMP"]
+        lanczos_a = int(hdr.get("JPSF_LA", 3))
         n_grp = hdr.get("POLNGRP", 1)
         degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
         if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
             # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
             base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
             PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
-            return native_psf_stamps(PSFs, sampling, offsets)
+            return native_psf_stamps(
+                PSFs, sampling, offsets, lanczos_a=lanczos_a
+            )
 
         n_dim = hdr.get("POLNAXIS", 2)
 
@@ -569,7 +581,8 @@ def evaluate_psfex(
         )
         coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
 
-        # compute interpolated PSF
+        # compute interpolated PSF (zip naturally caps at PSF_basis length for
+        # stack-5 chromatic models evaluated at reference colour)
         PSFs = np.array(
             [
                 np.sum(
@@ -585,7 +598,7 @@ def evaluate_psfex(
         if "STAR_FIELD" in hdu_list:
             PSFs += star_field_stamps(hdu_list, pos, held_out)
 
-    return native_psf_stamps(PSFs, sampling, offsets)
+    return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
 
 
 class PSFExInterpolator(object):

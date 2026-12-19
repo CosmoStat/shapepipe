@@ -47,6 +47,7 @@ PSF's shape into its neighbours' UberSeg masks. A disc favours no direction.
 
 import os
 import shutil
+import time
 
 import numpy as np
 from astropy.io import fits
@@ -306,8 +307,10 @@ def add_new_objects(
     """
     tmp = os.path.join(work_dir, f"decouple{num_str}")
     os.makedirs(tmp, exist_ok=True)
+    t_total = time.perf_counter()
     try:
         # run 2: only its segmentation is used
+        t_r2 = time.perf_counter()
         par = os.path.join(tmp, "number.param")
         with open(par, "w") as f:
             f.write("NUMBER\n")
@@ -317,21 +320,26 @@ def add_new_objects(
             False, False, check_image=["SEGMENTATION"], output_prefix="psf",
         )
         _run(psf_run.make_command_line(exec_path), w_log)
+        run2_s = time.perf_counter() - t_r2
         detected = fits.getdata(psf_run.check_paths["SEGMENTATION"]) > 0
 
+        t_asgn = time.perf_counter()
         with fits.open(seg_path) as hdul:
             seg, seg_hdr = np.array(hdul[0].data), hdul[0].header.copy()
         status, islands, new = assign_islands(seg, detected)
         peaks = island_peaks(fits.getdata(detect_path), islands, new)
         del islands, detected
+        assign_s = time.perf_counter() - t_asgn
 
         data = next(
             h for h in _objects(cat_path) if h.name == "LDAC_OBJECTS"
         ).data
         n_round = len(data)
         n_lost = 0
+        run3_s = 0.0
         if len(new):
             # run 3: the release configuration on the tile plus markers
+            t_r3 = time.perf_counter()
             image, hdr = fits.getdata(image_path, header=True)
             marked = os.path.join(tmp, "marked.fits")
             thr = local_thresholds(peaks, fits.getdata(weight_path), data)
@@ -373,13 +381,17 @@ def add_new_objects(
                     seg_path, overwrite=True
                 )
                 status.update({int(n): DET_NEW for n in numbers})
+            run3_s = time.perf_counter() - t_r3
+        total_s = time.perf_counter() - t_total
         count = np.bincount(np.fromiter(status.values(), dtype=int), minlength=5)
         w_log.info(
             f"PSF-matched detection: {n_round} round objects, "
             f"{n_round - count[1:4].sum()} not detected; "
             f"{count[DET_OWN]} alone in their island, {count[DET_SHARED]} "
             f"sharing one, {count[DET_NEAR]} by distance; {count[DET_NEW]} "
-            f"new, {n_lost} new peaks without a row"
+            f"new, {n_lost} new peaks without a row "
+            f"(timing: run2={run2_s:.2f}s assign={assign_s:.2f}s "
+            f"run3={run3_s:.2f}s total={total_s:.2f}s)"
         )
     finally:
         shutil.rmtree(tmp)

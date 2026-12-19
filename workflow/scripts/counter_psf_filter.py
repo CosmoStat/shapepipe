@@ -12,7 +12,9 @@ noise norm).
 import argparse
 import logging
 import os
+import resource
 import sys
+import time
 
 from astropy.io import fits
 from astropy.wcs import WCS
@@ -35,10 +37,12 @@ def main(argv=None):
     p.add_argument("--size", type=int, default=15)
     p.add_argument("--grid", type=int, default=16)
     p.add_argument("--default-colour", type=float, default=1.1)
+    p.add_argument("--strength", type=float, default=0.6)
     p.add_argument("--conv", required=True)
     p.add_argument("--summary", required=True)
     a = p.parse_args(argv)
 
+    t0 = time.perf_counter()
     with open(a.exp_numbers) as f:
         exp_ids = [ln.strip() for ln in f if ln.strip()]
     psf_dirs = get_exp_output_dirs(a.exp_dir, a.exp_numbers, "psfex_runner")
@@ -50,6 +54,7 @@ def main(argv=None):
     tile_wcs = WCS(hdr)
     tile_shape = (int(hdr["NAXIS2"]), int(hdr["NAXIS1"]))
 
+    t_grid = time.perf_counter()
     mean_psf, summary = cf.tile_mean_psf(
         tile_wcs,
         tile_shape,
@@ -58,11 +63,22 @@ def main(argv=None):
         size=max(25, a.size + 10),
         default_colour=a.default_colour,
     )
-    ker, kinfo = cf.counter_kernel(mean_psf, size=a.size)
+    psf_grid_s = time.perf_counter() - t_grid
+    t_ker = time.perf_counter()
+    ker, kinfo = cf.counter_kernel(mean_psf, size=a.size, strength=a.strength)
+    kernel_s = time.perf_counter() - t_ker
+    ru = resource.getrusage(resource.RUSAGE_SELF)
     summary.update(
         image=a.image,
         exposures=exp_ids,
         kernel=kinfo,
+        timing={
+            "psf_grid_s": float(psf_grid_s),
+            "kernel_s": float(kernel_s),
+            "total_s": float(time.perf_counter() - t0),
+            "cpu_s": float(ru.ru_utime + ru.ru_stime),
+            "peak_rss_mb": float(ru.ru_maxrss / 1024.0),
+        },
     )
     comment = f"counter_psf_filter for {os.path.basename(a.image)}"
     if not kinfo["fallback"]:

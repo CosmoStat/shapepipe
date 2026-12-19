@@ -371,13 +371,15 @@ def counter_psf_filter_pre(tile, *, write_ini=True):
     """Build the tile's counter-stretched .conv (and a node-local Sx ini when standalone)."""
     n = unit_num(tile)
     out = "$SP_RUN/output"
+    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
+           if STAR_TEST_RATIO != 20 else "")
     cmd = f"""_cf="$SP_RUN/counter_psf_filter"
 rm -rf "$_cf"; mkdir -p "$_cf"
 python {SCRIPTS}/counter_psf_filter.py \\
   --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
   --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
   --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json"
+  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json" --strength {COUNTER_PSF_STRENGTH}{pat}
 """
     if not write_ini:
         return cmd
@@ -408,6 +410,10 @@ def detect_env(tile):
             env["SP_MATCH_MIN_FRACTION"] = str(UNIONS_MATCH_MIN_FRACTION)
     elif INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
+    if NATIVE_DETECTION_COLS:
+        env["SP_NATIVE_DETECTION_COLS"] = "True"
+    if GAIA_STAR_CAT:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     return env
 
 
@@ -433,13 +439,15 @@ DETECT_SEG_MEM_MB = 3000
 def detect_kernel_pre(tile):
     n = unit_num(tile)
     out = "$SP_RUN/output"
+    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
+           if STAR_TEST_RATIO != 20 else "")
     common = f"""_kd="$SP_RUN/detect_kernel"
 rm -rf "$_kd"; mkdir -p "$_kd"
 python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
   --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
   --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
   --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\""""
+  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}"""
     if DETECT_KERNEL != "coadd_psf_map":
         return common + f"""
 sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
@@ -1027,7 +1035,13 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # A joint r + z run reads the HSC z columns after final_cat.param's.
-        + (f" --param-file <(cat '{{params.param_file}}' '{FINAL_CAT_HSC_Z_PARAM}')"
-           if HSC_Z_DIR else " --param-file '{params.param_file}'") +
+        # Append optional HSC z and Stage 2 native columns after final_cat.param.
+        + (
+            " --param-file <(cat '{params.param_file}'"
+            + (f" '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
+            + (f" '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
+            + ")"
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS)
+            else " --param-file '{params.param_file}'"
+        ) +
         " --snapshot-json '{params.snapshot}'"

@@ -1,0 +1,10 @@
+# Self-contained Stage 2 detection columns (run config native_detection_cols: true):
+# appended to final_cat.param when native_detection_cols is enabled under
+# tile_detection: sextractor.
+
+OBJECT_ID
+PSF_DET
+BLEND_ID
+N_BLEND
+MASK_NATIVE
+STAR_FLAG

@@ -23,7 +23,9 @@ between grid points. See shapepipe.modules.psfex_interp_package.detect_kernel.
 import argparse
 import logging
 import os
+import resource
 import sys
+import time
 
 import numpy as np
 from astropy.io import fits
@@ -56,6 +58,7 @@ def main(argv=None):
     p.add_argument("--summary", required=True)
     a = p.parse_args(argv)
 
+    t0 = time.perf_counter()
     with open(a.exp_numbers) as f:
         exp_ids = [ln.strip() for ln in f if ln.strip()]
     psf_dirs = get_exp_output_dirs(a.exp_dir, a.exp_numbers, "psfex_runner")
@@ -63,6 +66,7 @@ def main(argv=None):
     hdr = fits.getheader(a.image, 0)
     if "NAXIS1" not in hdr or hdr.get("NAXIS", 0) == 0:
         hdr = fits.getheader(a.image, 1)
+    t_grid = time.perf_counter()
     grid = dk.coadd_psf_grid(
         WCS(hdr),
         (int(hdr["NAXIS2"]), int(hdr["NAXIS1"])),
@@ -71,6 +75,7 @@ def main(argv=None):
         size=max(25, a.size + 10),
         default_colour=a.default_colour,
     )
+    psf_grid_s = time.perf_counter() - t_grid
     ker, summ = dk.make_kernel(grid, a.kind, a.size)
     n_used = int(grid["n_ccd_models"])
     n_reg = int(grid["n_ccd_regularized"])
@@ -88,14 +93,25 @@ def main(argv=None):
         f"tile-mean coadd PSF g1 {m['g1']:+.4f} g2 {m['g2']:+.4f} "
         f"sigma {m['sigma']:.3f} px over {summ['n_points']} grid points",
     )
+    det_img_s = 0.0
     if a.kind == "coadd_psf_map":
         if not (a.weight and a.det_out):
             p.error("coadd_psf_map needs --weight and --det-out")
+        t_det = time.perf_counter()
         img = fits.getdata(a.image).astype(np.float64)
         wt = fits.getdata(a.weight).astype(np.float64)
         det = dk.detection_image(img, wt, grid, size=a.size)
         fits.PrimaryHDU(det, header=hdr).writeto(a.det_out, overwrite=True)
+        det_img_s = time.perf_counter() - t_det
         summ["det_out"] = a.det_out
+    ru = resource.getrusage(resource.RUSAGE_SELF)
+    summ["timing"] = {
+        "psf_grid_s": float(psf_grid_s),
+        "detection_image_s": float(det_img_s),
+        "total_s": float(time.perf_counter() - t0),
+        "cpu_s": float(ru.ru_utime + ru.ru_stime),
+        "peak_rss_mb": float(ru.ru_maxrss / 1024.0),
+    }
     dk.write_summary(a.summary, summ)
     s = summ["spread"]
     reg_note = f" ({n_reg} regularized)" if n_reg else ""

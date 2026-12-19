@@ -149,6 +149,7 @@ def test_evaluate_psfex_gates_star_field_and_regularized_in_place(tmp_path):
     objs = fits.BinTableHDU.from_columns(
         [
             fits.Column(name="FLAGS_PSF", format="I", array=np.zeros(40, dtype=np.int16)),
+            fits.Column(name="SNR_PSF", format="E", array=np.full(40, 100.0, dtype=np.float32)),
             fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc),
         ],
         name="LDAC_OBJECTS",

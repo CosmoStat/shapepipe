@@ -118,25 +118,42 @@ def _eval_gaussian_cov(size, sigma_f, d1, d2):
     return ker
 
 
-def counter_kernel(psf_stamp, size=15, sigma_f=SIGMA_REF, max_iter=12, tol=1e-4):
-    """Gaussian filter stretched across ``psf_stamp`` so ``psf_stamp * G`` is round.
+def counter_kernel(
+    psf_stamp, size=15, sigma_f=SIGMA_REF, max_iter=12, tol=1e-4, strength=1.0
+):
+    """Gaussian filter stretched across ``psf_stamp`` to cancel PSF anisotropy.
 
     Covariance ``Sigma_G = [[a - d1, -d2], [-d2, a + d1]]`` with
     ``a = sqrt(sigma_f^4 + d1^2 + d2^2)`` has constant determinant ``sigma_f^4``
     (always positive-definite, within ~1.5% of ``gauss_3.0_7x7.conv``'s L2
-    noise norm). ``(d1, d2)`` is refined iteratively on ``psf_stamp * G`` until
-    its HSM ellipticity is below ``tol``. When ``psf_stamp`` is None, falls
-    back to the round ``size x size`` Gaussian of width ``sigma_f``.
+    noise norm). First solves ``(d1, d2)`` iteratively so ``psf_stamp * G`` is
+    round within ``tol``, then evaluates the kernel at
+    ``(strength * d1, strength * d2)`` (for ``strength = 1.0``, full rounding;
+    for ``strength = 0.0``, the round ``size x size`` Gaussian of width
+    ``sigma_f``; when ``psf_stamp`` is None, falls back to the round Gaussian).
     """
-    if psf_stamp is None:
+    strength = float(strength)
+    if not (0.0 <= strength <= 1.0):
+        raise ValueError(f"strength must be in [0, 1], got {strength}")
+
+    if psf_stamp is None or strength == 0.0:
         ker = _eval_gaussian_cov(size, sigma_f, 0.0, 0.0)
+        res_g1, res_g2 = 0.0, 0.0
+        if psf_stamp is not None:
+            psf = np.asarray(psf_stamp, dtype=np.float64)
+            if psf.sum() > 0:
+                psf = psf / psf.sum()
+            res_g1, res_g2, _ = measure_hsm(fftconvolve(psf, ker, mode="full"))
         return ker, {
             "g1": 0.0,
             "g2": 0.0,
             "sigma": float(sigma_f),
             "l2_norm": float(np.sqrt(np.sum(ker * ker))),
-            "residual_g": 0.0,
-            "fallback": True,
+            "residual_g1": res_g1,
+            "residual_g2": res_g2,
+            "residual_g": float(np.hypot(res_g1, res_g2)),
+            "strength": strength,
+            "fallback": psf_stamp is None,
         }
 
     psf = np.asarray(psf_stamp, dtype=np.float64)
@@ -144,7 +161,9 @@ def counter_kernel(psf_stamp, size=15, sigma_f=SIGMA_REF, max_iter=12, tol=1e-4)
     if tot > 0:
         psf = psf / tot
 
-    # Initial guess from Gaussian second-moment addition: Sigma_eff = Sigma_P + Sigma_G.
+    # Solve full counter-stretch (d1, d2) so PSF * G_full is round, then scale
+    # (d1, d2) by ``strength`` (matching narcissus Exp3C stretch_fraction:
+    # 1.0 = full Option A, 0.6 = close-pair zero-crossing at FWHM=3.0 px).
     pg1, pg2, psig = measure_hsm(psf)
     g2_norm = min(pg1 * pg1 + pg2 * pg2, 0.25)
     scale0 = (psig * psig) * 2.0 / (1.0 - g2_norm)
@@ -154,9 +173,7 @@ def counter_kernel(psf_stamp, size=15, sigma_f=SIGMA_REF, max_iter=12, tol=1e-4)
     # Cap stretch to keep the kernel well inside the stamp.
     d_cap = 3.0 * sigma_f * sigma_f
 
-    ker = _eval_gaussian_cov(size, sigma_f, d1, d2)
-    res_g1, res_g2, res_sig = 0.0, 0.0, sigma_f
-    for _ in range(max_iter):
+    for it in range(max_iter):
         r = np.hypot(d1, d2)
         if r > d_cap:
             d1 *= d_cap / r
@@ -164,12 +181,16 @@ def counter_kernel(psf_stamp, size=15, sigma_f=SIGMA_REF, max_iter=12, tol=1e-4)
         ker = _eval_gaussian_cov(size, sigma_f, d1, d2)
         conv = fftconvolve(psf, ker, mode="full")
         res_g1, res_g2, res_sig = measure_hsm(conv)
-        if np.hypot(res_g1, res_g2) < tol:
+        if np.hypot(res_g1, res_g2) < tol or it == max_iter - 1:
             break
         # Step d -> d + 2 * sigma_eff^2 * g_res (damped slightly for Moffat wings).
         step = 1.6 * res_sig * res_sig
         d1 += step * res_g1
         d2 += step * res_g2
+
+    if strength < 1.0:
+        ker = _eval_gaussian_cov(size, sigma_f, strength * d1, strength * d2)
+        res_g1, res_g2, _ = measure_hsm(fftconvolve(psf, ker, mode="full"))
 
     kg1, kg2, ksig = measure_hsm(ker)
     info = {
@@ -180,6 +201,7 @@ def counter_kernel(psf_stamp, size=15, sigma_f=SIGMA_REF, max_iter=12, tol=1e-4)
         "residual_g1": res_g1,
         "residual_g2": res_g2,
         "residual_g": float(np.hypot(res_g1, res_g2)),
+        "strength": strength,
         "fallback": False,
     }
     return ker, info

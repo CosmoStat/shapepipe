@@ -347,6 +347,39 @@ if _counter_psf_cfg and TILE_DETECTION != "sextractor" and DETECT_SEGMENTATION !
         "counter_psf_filter: true under tile_detection: unions_catalogue is allowed "
         "only with detect_segmentation: round; otherwise use tile_detection: sextractor.")
 COUNTER_PSF_FILTER = _counter_psf_cfg
+_cps_raw = config.get("counter_psf_strength")
+if _cps_raw is not None and not COUNTER_PSF_FILTER:
+    raise WorkflowError(
+        "counter_psf_strength requires counter_psf_filter: true.")
+COUNTER_PSF_STRENGTH = 0.6 if _cps_raw is None else _cps_raw
+if (
+    isinstance(COUNTER_PSF_STRENGTH, bool)
+    or not isinstance(COUNTER_PSF_STRENGTH, (int, float))
+    or not (0.0 < COUNTER_PSF_STRENGTH <= 1.0)
+):
+    raise WorkflowError(
+        f"counter_psf_strength must be in (0, 1]; got {COUNTER_PSF_STRENGTH!r}.")
+
+# Self-contained Stage 2 native columns (OBJECT_ID with 10^12 offset, PSF_DET,
+# BLEND_ID, N_BLEND, MASK_NATIVE, STAR_FLAG): requires tile_detection: sextractor.
+_native_det_cfg = config.get("native_detection_cols", False)
+if not isinstance(_native_det_cfg, bool):
+    raise WorkflowError(
+        f"native_detection_cols must be true or false, got {_native_det_cfg!r}.")
+if _native_det_cfg and TILE_DETECTION != "sextractor":
+    raise WorkflowError(
+        "native_detection_cols: true requires tile_detection: sextractor "
+        "(it replaces the MegaPipe catalogue join).")
+NATIVE_DETECTION_COLS = _native_det_cfg
+
+GAIA_STAR_CAT = str(config.get("gaia_star_cat") or "")
+if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
+    raise WorkflowError(
+        f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk; build one "
+        "with workflow/scripts/build_gaia_binaries.py --include-stars.")
+if GAIA_STAR_CAT and not NATIVE_DETECTION_COLS:
+    raise WorkflowError(
+        "gaia_star_cat requires native_detection_cols: true.")
 
 # MegaPipe catalogue join tolerances (tile_detection: unions_catalogue).
 # Defaults (1.0 px, 0.98) match config_tile_Sx.ini byte-identically when unset.
@@ -433,6 +466,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_WEIGHTMASK_FLAT_DIR",
         "SP_NGMIX_WEIGHT_SOURCE",
         "SP_HSC_Z_DIR",
+        "SP_NATIVE_DETECTION_COLS",
+        "SP_GAIA_STAR_CAT",
     ):
         os.environ.pop(_prefix + _name, None)
 
@@ -741,6 +776,10 @@ if DETECT_KERNEL:
     _detect_hashes.append(script_hash("detect_kernel.py"))
 if COUNTER_PSF_FILTER:
     _detect_hashes.append(script_hash("counter_psf_filter.py"))
+if NATIVE_DETECTION_COLS:
+    _detect_hashes.append(
+        path_hash(Path(workflow.basedir).parent / "src" / "shapepipe"
+                  / "modules" / "sextractor_package" / "native_detection.py"))
 DETECT_SCRIPT_HASH = ":".join(_detect_hashes)
 FOREST_HASH = script_hash("build_forest.py")
 CLEAN_HASH  = script_hash("clean_exposure.py")
@@ -752,15 +791,18 @@ MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
 MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
 # The HSC z columns a joint r + z run (hsc_z_dir) appends to final_cat.param.
 FINAL_CAT_HSC_Z_PARAM = CONFIG_DIR / "final_cat_hsc_z.param"
+# The Stage 2 native columns appended to final_cat.param when native_detection_cols is set.
+FINAL_CAT_NATIVE_PARAM = CONFIG_DIR / "final_cat_native.param"
 # Three files, one trigger: the rule's script, the column extraction it calls,
 # and the parameter file that says which columns (path_hash argues why), plus
-# the HSC z columns' file in a joint r + z run.
+# optional HSC z and native detection parameter files.
 MERGE_FINAL_HASH = ":".join((
     script_hash("merge_final_cat.py"),
     path_hash(Path(workflow.basedir).parent / "scripts" / "python"
               / "create_final_cat.py"),
     path_hash(CONFIG_DIR / "final_cat.param"),
-    *([path_hash(FINAL_CAT_HSC_Z_PARAM)] if HSC_Z_DIR else [])))
+    *([path_hash(FINAL_CAT_HSC_Z_PARAM)] if HSC_Z_DIR else []),
+    *([path_hash(FINAL_CAT_NATIVE_PARAM)] if NATIVE_DETECTION_COLS else [])))
 # Chunk ranges must remain one partition across attempts: mixing boundaries
 # can omit objects or measure them twice without a merge error. tile_vignets
 # writes the partition once; tile_ngmix only reads its row. Both carry this

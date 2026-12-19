@@ -22,10 +22,20 @@ def test_counter_psf_filter_off_leaves_tile_detect_unchanged(tmp_path, resolve_d
     c1 = _make_campaign(tmp_path / "false", counter_psf_filter=False)
     with resolve_dag(c0) as r0:
         j0 = r0.jobs_for("tile_detect")[0]
-        snap0 = (j0.shellcmd, j0.params.pre, j0.params.script_hash, list(j0.input.keys()))
+        snap0 = (
+            j0.shellcmd.replace(str(c0.root), "<ROOT>"),
+            j0.params.pre.replace(str(c0.root), "<ROOT>"),
+            j0.params.script_hash,
+            list(j0.input.keys()),
+        )
     with resolve_dag(c1) as r1:
         j1 = r1.jobs_for("tile_detect")[0]
-        snap1 = (j1.shellcmd, j1.params.pre, j1.params.script_hash, list(j1.input.keys()))
+        snap1 = (
+            j1.shellcmd.replace(str(c1.root), "<ROOT>"),
+            j1.params.pre.replace(str(c1.root), "<ROOT>"),
+            j1.params.script_hash,
+            list(j1.input.keys()),
+        )
     assert snap0 == snap1
     assert "counter_psf_filter" not in snap0[0]
     assert "counter_psf_filter" not in snap0[1]

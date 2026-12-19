@@ -475,6 +475,20 @@ single_epoch: true
 # tile_detection: unions_catalogue requires detect_segmentation: round (or use
 # tile_detection: sextractor).
 counter_psf_filter: false
+# Counter-stretch strength in (0, 1] when counter_psf_filter: true
+# (default 0.60 = close-pair alpha zero-crossing at FWHM=3.0 px; 1.0 = full Option A).
+# counter_psf_strength: 0.6
+#
+# Self-contained Stage 2 native columns (requires tile_detection: sextractor).
+# Adds OBJECT_ID (10^12 + TILE_ID * 10^6 + NUMBER), PSF_DET, BLEND_ID, N_BLEND,
+# MASK_NATIVE (bits 1 Gaia star halo, 2 Gaia star body, 4 pixel defect/sat,
+# 8 no r data), and STAR_FLAG (clean tile stellar locus for Tractor PSF stars)
+# directly onto sexcat (and final_cat via final_cat_native.param).
+native_detection_cols: false
+# Gaia DR3 star/binary catalogue (.npz from build_gaia_binaries.py --include-stars
+# or FITS with RA, DEC, PHOT_G_MEAN_MAG) for MASK_NATIVE bits 1/2 and STAR_FLAG
+# binary veto.
+# gaia_star_cat: /path/to/gaia_stars.npz
 #
 # MegaPipe catalogue join tolerances (tile_detection: unions_catalogue only;
 # defaults 1.0 px and 0.98 match config_tile_Sx.ini byte-identically when

@@ -71,7 +71,15 @@ WORLD_POSITION : list, optional
 CCD_SIZE : list, optional
     Accepted CCD pixel bounds ``[xmin, xmax, ymin, ymax]``, 0-based and
     compared strictly
+NATIVE_DETECTION_COLS : bool, optional
+    When ``True`` (under ``tile_detection: sextractor`` without
+    ``MATCH_CATALOGUE``), write native Stage 2 columns (``OBJECT_ID``,
+    ``PSF_DET``, ``BLEND_ID``, ``N_BLEND``, ``MASK_NATIVE``, ``STAR_FLAG``)
+    onto ``LDAC_OBJECTS``
+GAIA_STAR_CAT : str, optional
+    Path to Gaia DR3 star/binary catalogue (``.npz`` or FITS) used for
+    ``MASK_NATIVE`` bright-star halo/body bits and binary veto on ``STAR_FLAG``
 
 """
 
-__all__ = ["sextractor_script"]
+__all__ = ["sextractor_script", "native_detection"]
