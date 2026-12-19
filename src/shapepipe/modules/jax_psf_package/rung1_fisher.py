@@ -684,10 +684,19 @@ def fit_rung1_exposure(
             res_tr_cg, w_tr_cg, f_hat[tr_cg], offsets_opt[tr_cg],
             lap_reg=2e-3, outer_reg=5e-2, n_mod=n_mod, sampling=sampling, a=3, maxiter=25,
         )
-        dP0_nat_sum = float(
-            jnp.sum(render_lanczos_batch(dP0[None], jnp.zeros((1, 2)), sampling, n_nat, 3))
+        # Strictly orthogonalize dP0 against [mean_model, d/dx, d/dy, d/dg1, d/dg2, d/dlnT]
+        # so dP0 is pure radial-wing/higher-order profile correction with zero (flux, centroid, g1, g2, T) shift
+        d_dx0, d_dy0, d_g10, d_g20, d_T0 = stamp_lie_derivatives(
+            jnp.asarray(mean_model), jnp.zeros((2,), dtype=jnp.float64)
         )
-        dP0_np = np.asarray(dP0) - dP0_nat_sum * mean_model
+        Q_b6, _ = np.linalg.qr(
+            np.stack([
+                mean_model, np.asarray(d_dx0), np.asarray(d_dy0),
+                np.asarray(d_g10), np.asarray(d_g20), np.asarray(d_T0),
+            ], axis=0).reshape(6, -1).T
+        )
+        v_dp = np.asarray(dP0).ravel()
+        dP0_np = (v_dp - Q_b6 @ (Q_b6.T @ v_dp)).reshape(n_mod, n_mod)
         base_model = base_model + dP0_np[None, :, :]
         mean_model = mean_model + dP0_np
         bm_j = jnp.asarray(base_model, dtype=jnp.float64)
