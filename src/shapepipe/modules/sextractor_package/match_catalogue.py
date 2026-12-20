@@ -82,7 +82,7 @@ def mutual_nearest(x_a, y_a, x_b, y_b, radius):
     return idx_a[paired], nearest_b[paired], dist[paired]
 
 
-def relabel(seg_vignets, old_number, new_number):
+def relabel(seg_vignets, old_number, new_number, *, preserve_unmatched=False):
     """Map segmentation labels from one numbering to another.
 
     Parameters
@@ -94,6 +94,10 @@ def relabel(seg_vignets, old_number, new_number):
     new_number : array_like of int
         New label of each ``old_number``; ``UNMATCHED_LABEL`` for one that
         leaves the catalogue
+    preserve_unmatched : bool, optional
+        If ``True``, pre-existing ``UNMATCHED_LABEL`` pixels (e.g. from an
+        earlier decoupled-detection pass) stay ``UNMATCHED_LABEL`` while other
+        negative labels still raise ``ValueError``.
 
     Returns
     -------
@@ -108,13 +112,21 @@ def relabel(seg_vignets, old_number, new_number):
                     UNMATCHED_LABEL, np.int32)
     table[0] = 0
     table[old_number] = new_number
+    if preserve_unmatched:
+        unmatched = seg_vignets == UNMATCHED_LABEL
+        if np.any((seg_vignets < 0) & ~unmatched):
+            raise ValueError("Segmentation stamps hold negative labels.")
+        out = table[np.where(unmatched, 0, seg_vignets)]
+        out[unmatched] = UNMATCHED_LABEL
+        return out
     if seg_vignets.min(initial=0) < 0:
         raise ValueError("Segmentation stamps hold negative labels.")
     return table[seg_vignets]
 
 
 def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
-                    tolerated_unpaired=20, w_log=None):
+                    tolerated_unpaired=20, preserve_unmatched=False,
+                    w_log=None):
     """Take membership and ``NUMBER`` from an external catalogue.
 
     Each SExtractor row is paired with its mutual nearest neighbour in the
@@ -240,7 +252,8 @@ def match_catalogue(cat_path, ext_cat_path, radius=1.0, min_fraction=0.98,
             array = new_number[i_sex].astype(array.dtype)
         elif col.name == "SEG_VIGNET":
             array = relabel(np.asarray(data[col.name]), old_number,
-                            new_number)[i_sex]
+                            new_number,
+                            preserve_unmatched=preserve_unmatched)[i_sex]
         columns.append(fits.Column(
             name=col.name, format=col.format, unit=col.unit, dim=col.dim,
             array=array,

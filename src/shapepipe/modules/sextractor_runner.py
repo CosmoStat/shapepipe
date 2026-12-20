@@ -255,6 +255,7 @@ def sextractor_runner(
                 tolerated_unpaired=config.getint(
                     module_config_sec, "MATCH_TOLERATED_UNPAIRED"
                 ),
+                preserve_unmatched=bool(psf_dot_sex),
                 w_log=w_log,
             )
 
