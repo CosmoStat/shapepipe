@@ -241,11 +241,16 @@ def drop_keep(dest):
     keep.unlink(missing_ok=True)
 
 
-def publish(local, dest, status, star_thresh=None):
-    """Copy the compact products to dest, then STATUS, COMPLETE, the manifest."""
+def publish(local, dest, status, star_thresh=None, with_exp=False):
+    """Copy the compact products to dest, then STATUS, COMPLETE, the manifest.
+    `with_exp` copies the per-exposure trees too."""
     products = local / "products"
     if products.is_dir():
-        copy_tree(products, dest / "products", exclude=("exp", "single_epoch"))
+        copy_tree(
+            products,
+            dest / "products",
+            exclude=("single_epoch",) if with_exp else ("exp", "single_epoch"),
+        )
         if (products / "single_epoch").is_dir():
             copy_tree(products / "single_epoch", dest / "single_epoch")
         headers = psf_headers(products)
@@ -527,7 +532,8 @@ def main():
                   f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
             rc = _run_snakemake_pass(local, env, cmd, pstatus)
             complete = publish(local, pdest, pstatus,
-                               star_thresh=pass_raw.get("psf_star_thresh"))
+                               star_thresh=pass_raw.get("psf_star_thresh"),
+                               with_exp=bool(shards.get("publish_exp")))
             timings[pname] = {
                 "seconds": pstatus["seconds"], "exit_code": rc,
                 "complete": complete, "n_final_tiles": pstatus["n_final_tiles"],
@@ -569,7 +575,8 @@ def main():
     rc = _run_snakemake_pass(local, env, cmd, status)
     gpu_servers.stop(servers)
     gpu_servers.stop(psf_servers)
-    complete = publish(local, dest, status, star_thresh=cfg.get("psf_star_thresh"))
+    complete = publish(local, dest, status, star_thresh=cfg.get("psf_star_thresh"),
+                       with_exp=bool(shards.get("publish_exp")))
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
             else dest / "work_keep.tar"
