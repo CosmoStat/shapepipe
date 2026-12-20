@@ -101,6 +101,11 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "STAR_SPLIT_HALF")
         else ""
     )
+    star_field_eps = (
+        float(config.getexpanded(module_config_sec, "STAR_FIELD_EPS"))
+        if config.has_option(module_config_sec, "STAR_FIELD_EPS")
+        else 1.0
+    )
 
     all_paths = _flatten_paths(input_file_list)
     psf_paths = [p for p in all_paths if p.endswith(".psf")]
@@ -126,6 +131,7 @@ def psfex_reg_runner(
         output_summary_path=summary_path,
         star_paths=star_paths,
         star_split_half=star_split_half,
+        star_field_eps=star_field_eps,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None

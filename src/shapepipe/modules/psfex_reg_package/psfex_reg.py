@@ -431,6 +431,7 @@ def regularize_exposure_psfs(
     output_summary_path=None,
     star_paths=None,
     star_split_half="",
+    star_field_eps=1.0,
 ):
     """Regularize all valid degree-2 PSFEx `.psf` files of one exposure in place.
 
@@ -582,6 +583,7 @@ def regularize_exposure_psfs(
                 for c, v in loaded.items()
             },
             train_only=bool(star_split_half),
+            eps=star_field_eps,
         )
 
     q_ratios = []

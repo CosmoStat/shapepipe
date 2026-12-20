@@ -147,6 +147,10 @@ def _exp_psf_env():
         env["SP_PSF_RESERVE_REF_N"] = PSF_RESERVE_REF_N
     if PSF_STAR_SPLIT:
         env["SP_STAR_SPLIT_HALF"] = PSF_STAR_SPLIT
+        if PSF_STAR_SPLIT_MODE != "exposure":
+            env["SP_STAR_SPLIT_MODE"] = PSF_STAR_SPLIT_MODE
+    if float(PSF_STAR_FIELD_EPS) != 1.0:
+        env["SP_STAR_FIELD_EPS"] = PSF_STAR_FIELD_EPS
     if PSF_STAR_THRESH:
         env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
     if PSFEX_REG_STAR_THRESH:

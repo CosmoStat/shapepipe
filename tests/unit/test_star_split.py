@@ -260,3 +260,60 @@ def test_file_handler_allow_existing_run_dir(tmp_path, monkeypatch):
     assert (existing / "tmp").is_dir()
 
 
+
+
+def test_setools_sky_split_keeps_each_star_in_one_half(tmp_path, monkeypatch):
+    """In sky mode a star lands in the same half whatever exposure, order or
+    companions it comes with."""
+    rng = np.random.default_rng(5)
+    n = 400
+    ra = 150.0 + rng.uniform(0, 0.5, n)
+    dec = 30.0 + rng.uniform(0, 0.5, n)
+    dtype = np.dtype([("NUMBER", "i4"), ("XWIN_IMAGE", "f8"), ("YWIN_IMAGE", "f8"),
+                      ("XWIN_WORLD", "f8"), ("YWIN_WORLD", "f8"), ("FLAGS", "i4")])
+    cfg = tmp_path / "split.setools"
+    cfg.write_text(
+        "[MASK:stars]\nFLAGS == 0\n\n[RAND_SPLIT:star_split]\nRATIO = 10\nMASK = stars\n"
+    )
+    monkeypatch.setenv("SP_STAR_SPLIT_HALF", "A")
+    monkeypatch.setenv("SP_STAR_SPLIT_MODE", "sky")
+
+    def half_a(rows, file_number):
+        cat = np.zeros(len(rows), dtype=dtype)
+        cat["NUMBER"] = np.arange(1, len(rows) + 1)
+        cat["XWIN_IMAGE"] = rng.uniform(1, 2048, len(rows))
+        cat["YWIN_IMAGE"] = rng.uniform(1, 4612, len(rows))
+        cat["XWIN_WORLD"], cat["YWIN_WORLD"] = ra[rows], dec[rows]
+        se = SETools(cat, str(tmp_path), file_number, str(cfg), cat_file=False)
+        se.read()
+        se._make_mask()
+        se._make_rand_split()
+        return set(rows[se.rand_split["star_split"]["ratio_90"]].tolist())
+
+    first = rng.permutation(n)[:300]
+    second = rng.permutation(n)[:300]
+    in_a_1, in_a_2 = half_a(first, "-2575638-12"), half_a(second, "-2575999-3")
+    common = set(first.tolist()) & set(second.tolist())
+    assert in_a_1 & common == in_a_2 & common
+    assert 0.4 < len(in_a_1) / len(first) < 0.6
+
+
+def test_star_field_eps_scales_star_noise():
+    scales = star_field.SCALES["shape"]
+    snr = np.array([10.0, 50.0, 300.0])
+    np.testing.assert_allclose(
+        star_field.star_variance(snr, scales, 0.3),
+        0.3 * star_field.star_variance(snr, scales),
+    )
+
+
+def test_config_ini_star_field_eps(monkeypatch):
+    from shapepipe.pipeline.config import CustomParser
+
+    cfg_dir = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
+    monkeypatch.delenv("SP_STAR_FIELD_EPS", raising=False)
+    cfg = CustomParser()
+    cfg.read(cfg_dir / "config_exp_psfex.ini")
+    assert float(cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_FIELD_EPS")) == 1.0
+    monkeypatch.setenv("SP_STAR_FIELD_EPS", "0.3")
+    assert float(cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_FIELD_EPS")) == 0.3

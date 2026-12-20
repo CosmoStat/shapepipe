@@ -293,6 +293,14 @@ PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()
 if PSF_STAR_SPLIT not in ("", "A", "B"):
     raise WorkflowError(
         f"Invalid psf_star_split={PSF_STAR_SPLIT!r}; expected '', 'A', or 'B'.")
+# How the split assigns stars: per CCD-exposure ('exposure') or by sky
+# position, so a star keeps its half in every exposure ('sky').
+PSF_STAR_SPLIT_MODE = str(config.get("psf_star_split_mode") or "exposure").strip().lower()
+if PSF_STAR_SPLIT_MODE not in ("exposure", "sky"):
+    raise WorkflowError(
+        f"Invalid psf_star_split_mode={PSF_STAR_SPLIT_MODE!r}; expected 'exposure' or 'sky'.")
+# Factor on the star noise the joint_stars star field assumes (1 = fitted).
+PSF_STAR_FIELD_EPS = str(config.get("psf_star_field_eps") or "1")
 PSF_STAR_THRESH = str(config.get("psf_star_thresh") or "")
 PSFEX_REG_STAR_THRESH = str(config.get("psfex_reg_star_thresh") or "")
 PSF_REUSE_PREP = bool(config.get("psf_reuse_prep", False))
@@ -346,6 +354,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_REG_STATIC_TEMPLATE",
         "SP_PSF_RESERVE_REF_N",
         "SP_STAR_SPLIT_HALF",
+        "SP_STAR_SPLIT_MODE",
+        "SP_STAR_FIELD_EPS",
         "SP_PSF_STAR_THRESH",
         "SP_PSFEX_REG_STAR_THRESH",
         "SP_EXP_PSF_MODULES",

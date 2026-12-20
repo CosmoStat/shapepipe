@@ -23,6 +23,71 @@ from shapepipe.pipeline.str_handler import StrInterpreter
 from shapepipe.utilities.file_system import mkdir
 
 
+SKY_SPLIT_CELL_ARCSEC = 10.0
+
+_BALANCED_2X2 = np.array(
+    [
+        [0, 0, 1, 1],
+        [0, 1, 0, 1],
+        [0, 1, 1, 0],
+        [1, 0, 0, 1],
+        [1, 0, 1, 0],
+        [1, 1, 0, 0],
+    ],
+    dtype=np.int8,
+)
+
+
+def _sky_half_split(ra, dec, cell_arcsec=SKY_SPLIT_CELL_ARCSEC):
+    """Split stars into two disjoint halves deterministically by sky position.
+
+    Assigns each star from its sky coordinate ``(ra, dec)`` alone (degrees),
+    with no dependence on exposure ID, CCD, catalogue order, or neighbouring
+    stars, so the same physical star on the sky lands in the same half across
+    every overlapping exposure.
+
+    The sky is tiled into equal-width declination rings of height
+    ``cell_arcsec`` grouped into ``2x2`` blocks with an even number of
+    ``cos(dec)``-scaled RA cells per block. Each ``2x2`` block is hashed with
+    SplitMix64 to one of the six balanced 2-of-4 patterns, giving exact local
+    50/50 area balance without periodic checkerboard correlation.
+    """
+    ra_arr = np.asarray(ra, dtype=np.float64)
+    dec_arr = np.asarray(dec, dtype=np.float64)
+    if len(ra_arr) == 0:
+        empty = np.empty(0, dtype=int)
+        return empty, empty
+
+    cell_deg = float(cell_arcsec) / 3600.0
+    n_dec = max(2, 2 * int(round(90.0 / cell_deg)))
+    dec_clip = np.clip(dec_arr, -90.0, 90.0)
+    iy = np.clip(np.floor((dec_clip + 90.0) / cell_deg).astype(np.int64), 0, n_dec - 1)
+    by = iy // 2
+
+    dec_block = np.clip((2 * by + 1.0) * cell_deg - 90.0, -89.999, 89.999)
+    n_ra = np.maximum(
+        2,
+        2 * np.rint(180.0 * np.cos(np.deg2rad(dec_block)) / cell_deg).astype(np.int64),
+    )
+    ra_wrap = np.mod(ra_arr, 360.0)
+    ix = np.floor(ra_wrap * (n_ra / 360.0)).astype(np.int64) % n_ra
+    bx = ix // 2
+    loc = (iy & 1) * 2 + (ix & 1)
+
+    with np.errstate(over="ignore"):
+        h = (bx.astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)) ^ (
+            by.astype(np.uint64) * np.uint64(0xBF58476D1CE4E5B9)
+        )
+        h ^= h >> np.uint64(30)
+        h *= np.uint64(0xBF58476D1CE4E5B9)
+        h ^= h >> np.uint64(27)
+        h *= np.uint64(0x94D049BB133111EB)
+        h ^= h >> np.uint64(31)
+
+    half_bit = _BALANCED_2X2[(h % np.uint64(6)).astype(np.int64), loc]
+    return np.flatnonzero(half_bit == 0), np.flatnonzero(half_bit == 1)
+
+
 def _stratified_half_split(x, y, seed):
     """Split ``N`` 2D points into two disjoint, spatially-stratified halves.
 
@@ -723,9 +788,21 @@ class SETools(object):
                         f"Unsupported SP_STAR_SPLIT_HALF={split_half!r}; "
                         "expected 'A' or 'B'"
                     )
-                x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
-                y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)
-                idx_a, idx_b = _stratified_half_split(x_sel, y_sel, seed)
+                split_mode = os.environ.get("SP_STAR_SPLIT_MODE", "exposure").strip().lower()
+                if split_mode == "sky":
+                    idx_a, idx_b = _sky_half_split(
+                        np.asarray(self._data["XWIN_WORLD"][mask], dtype=float),
+                        np.asarray(self._data["YWIN_WORLD"][mask], dtype=float),
+                    )
+                elif split_mode == "exposure":
+                    x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
+                    y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)
+                    idx_a, idx_b = _stratified_half_split(x_sel, y_sel, seed)
+                else:
+                    raise ValueError(
+                        f"Unsupported SP_STAR_SPLIT_MODE={split_mode!r}; "
+                        "expected 'exposure' or 'sky'"
+                    )
                 if split_half == "A":
                     mask_left, mask_ratio = idx_a, idx_b
                 else:
