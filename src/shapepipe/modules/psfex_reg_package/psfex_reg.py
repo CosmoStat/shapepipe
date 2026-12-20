@@ -31,8 +31,8 @@ between them (:mod:`star_field`).
 ``"jax_nonaffine_chromatic"`` fit the standalone zero-PSFEx 40-CCD non-affine
 JAX pixel PSF model (:mod:`shapepipe.modules.jax_psf_package`) directly from
 the exposure star catalogues and emit standard PSFEx-compatible ``.psf`` files.
-``prior_mode="jax_pixel"`` and ``"jax_pixel_full"`` replace ``star_field`` with
-the Rung 1 JAX pixel-Fisher layer on top of PSFEx.
+``prior_mode="jax_pixel"`` replaces ``star_field`` with the Rung 1 3-parameter
+JAX pixel-Fisher layer on top of PSFEx.
 """
 
 import json
@@ -51,7 +51,7 @@ JAX_NONAFFINE_MODES = (
     "jax_nonaffine",
     "jax_nonaffine_chromatic",
 )
-JAX_RUNG1_MODES = ("jax_pixel", "jax_pixel_full")
+JAX_RUNG1_MODES = ("jax_pixel",)
 ALL_JAX_MODES = JAX_NONAFFINE_MODES + JAX_RUNG1_MODES
 
 CCD_NX = 2048.0
@@ -717,8 +717,6 @@ def regularize_exposure_psfs(
                 for c, v in loaded.items()
                 if c in train
             },
-            full_modes=(prior_mode == "jax_pixel_full"),
-            external_pca_npz=static_template_path or "",
             star_colours=star_colours,
             chromatic_mode="none",
             train_only=bool(norm_split),

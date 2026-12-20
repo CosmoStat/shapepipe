@@ -29,24 +29,18 @@ from shapepipe.modules.jax_psf_package.data import ExposureData
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     BF_X_FAINT,
     build_geometry_arrays,
-    fit_eb_gp,
     flux_and_smooth_var_jax,
     flux_linear_bf_coord,
-    gp_covariance,
-    gp_predict_mean_only,
     huber_slope,
     safe_batch_inv,
     schur_fisher_and_score_jax,
     solve_stage2_fisher_gp,
 )
 from shapepipe.modules.jax_psf_package.render import (
-    fourier_shift_2d,
     jax_adaptive_moments,
     model_basis_derivatives,
     orthogonalize_against_base6,
-    precompute_lanczos_1d,
     render_lanczos_batch,
-    render_modes_with_mats,
     solve_weighted_pixel_image_cg,
     stamp_lie_derivatives,
 )
@@ -75,10 +69,6 @@ class Rung1Config:
     aperture_sigma_mult: float = 0.0
 
     fit_mean_pixel_resid: bool = False
-    use_phys_higher_modes: bool = False
-    n_pca_modes: int = 0
-    external_pca_npz: str = ""
-    n_ext_pca: int = 4
     use_brighter_fatter: bool = False
 
     kernel: str = "exp"
@@ -92,7 +82,6 @@ class Rung1Config:
     anchor_mean_size: bool = False
     shape_floor: float = 0.0022
     size_floor: float = 0.0115
-    higher_floor: float = 0.008
     eval_bf_at_star_flux: bool = True
     chromatic: ChromaticConfig = field(default_factory=ChromaticConfig)
 
@@ -232,206 +221,6 @@ def _refine_centroids_and_flux_jax(
     s0 = render_lanczos_batch(base_model, offsets_opt, sampling, n_nat, 3)
     f_hat, var, _ = flux_and_smooth_var_jax(vignets, masks, s0, sky_var, inv_gain_eff, c_sys, 16.0)
     return offsets_opt, f_hat, s0, var
-
-
-def build_physical_higher_modes(mean_model: np.ndarray, sampling: float) -> np.ndarray:
-    """5 physical higher-order pixel templates ``(rho4, M4_1, M4_2, coma_x, coma_y)``,
-    strictly orthogonalized against the 6 base modes.
-    """
-    n_mod = mean_model.shape[-1]
-    yy, xx = np.mgrid[:n_mod, :n_mod]
-    x = (xx - n_mod // 2) * sampling
-    y = (yy - n_mod // 2) * sampling
-    r2 = x * x + y * y
-    w_pos = np.maximum(mean_model, 0.0) * (r2 < 100.0)
-    sig2 = max(float(np.sum(w_pos * r2) / max(np.sum(w_pos), 1e-12)) / 2.0, 1.0)
-    u, v = x / np.sqrt(sig2), y / np.sqrt(sig2)
-    rho2 = u * u + v * v
-    env = mean_model * np.exp(-0.02 * rho2)
-    raw = np.stack([
-        (rho2 * rho2) * env,
-        (u**4 - v**4) * env,
-        2.0 * (u**3 * v + u * v**3) * env,
-        (rho2 * u) * env,
-        (rho2 * v) * env,
-    ], axis=0)
-    return orthogonalize_against_base6(raw, mean_model, match_g1_norm=True)
-
-
-def load_external_pca_modes(
-    npz_path: str,
-    n_modes: int,
-    mean_model: np.ndarray,
-    sampling: float,
-    n_nat: int,
-    extra_ortho_mod: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Load split-half PCA modes from ``.npz``, lift to oversampled grid, and orthogonalize."""
-    with np.load(npz_path) as z:
-        key = "ccd_modes_top6" if "ccd_modes_top6" in z.files else "exp_modes_top6"
-        raw = np.asarray(z[key], dtype=np.float64)[:n_modes]
-    k_in, h0, w0 = raw.shape
-    pad_y, pad_x = (n_nat - h0) // 2, (n_nat - w0) // 2
-    modes_nat = np.zeros((k_in, n_nat, n_nat), dtype=np.float64)
-    modes_nat[:, pad_y : pad_y + h0, pad_x : pad_x + w0] = raw
-
-    n_mod = mean_model.shape[-1]
-    modes_mod = np.array(
-        render_lanczos_batch(jnp.asarray(modes_nat), jnp.zeros((k_in, 2)), 1.0 / float(sampling), n_mod, 3),
-        dtype=np.float64,
-        copy=True,
-    )
-    return orthogonalize_against_base6(modes_mod, mean_model, extra_ortho=extra_ortho_mod, match_g1_norm=True)
-
-
-def _extract_pca_higher_modes(
-    vignets: np.ndarray,
-    masks: np.ndarray,
-    s0_r1a: np.ndarray,
-    f_hat: np.ndarray,
-    offsets_opt: np.ndarray,
-    train_sel: np.ndarray,
-    mean_model: np.ndarray,
-    sampling: float,
-    n_pca: int,
-    extra_ortho_native: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Extract top-K weighted PCA residual pixel modes from clean training stars only."""
-    n_nat = vignets.shape[-1]
-    n_mod = mean_model.shape[-1]
-    res_tr = (vignets[train_sel] - f_hat[train_sel, None, None] * s0_r1a[train_sel]) / f_hat[train_sel, None, None]
-    yy, xx = np.mgrid[:n_nat, :n_nat]
-    rr = np.hypot(xx - n_nat // 2, yy - n_nat // 2)
-    win = np.exp(-0.5 * np.maximum(rr - 10.0, 0.0) ** 2 / 3.0**2) * (rr <= 16.0)
-    res_cen = np.asarray(
-        fourier_shift_2d(jnp.asarray(res_tr * masks[train_sel] * win[None]), 12, jnp.asarray(-offsets_opt[train_sel]))
-    )
-    star_w = np.clip(f_hat[train_sel] / np.median(f_hat[train_sel]), 0.1, 3.0)
-    rnorm = np.sqrt(np.mean(res_cen**2, axis=(1, 2)))
-    good = rnorm < np.percentile(rnorm, 95)
-    X = (res_cen[good] * star_w[good, None, None]).reshape(int(good.sum()), -1)
-
-    mean_nat = np.asarray(render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), float(sampling), n_nat, 3)[0])
-    d_dx, d_dy, d_g1, d_g2, d_T = stamp_lie_derivatives(jnp.asarray(mean_nat), jnp.zeros((2,), dtype=jnp.float64))
-    ortho_list = [mean_nat, np.asarray(d_dx), np.asarray(d_dy), np.asarray(d_g1), np.asarray(d_g2), np.asarray(d_T)]
-    if extra_ortho_native is not None:
-        ortho_list.extend(list(extra_ortho_native))
-    Q_base, _ = np.linalg.qr(np.stack(ortho_list, axis=0).reshape(len(ortho_list), -1).T)
-    X = X - (X @ Q_base) @ Q_base.T
-    _, _, Vt = np.linalg.svd(X, full_matrices=False)
-    modes_nat = Vt[:n_pca].reshape(n_pca, n_nat, n_nat)
-
-    modes_mod = np.array(
-        render_lanczos_batch(jnp.asarray(modes_nat), jnp.zeros((n_pca, 2)), 1.0 / float(sampling), n_mod, 3),
-        dtype=np.float64,
-        copy=True,
-    )
-    return orthogonalize_against_base6(modes_mod, mean_model, match_g1_norm=True)
-
-
-def fit_higher_order_modes(
-    *,
-    vig_tr_j: jnp.ndarray,
-    msk_tr_j: jnp.ndarray,
-    s_cur_tr_j: jnp.ndarray,
-    f_hat_tr_j: jnp.ndarray,
-    var_tr_j: jnp.ndarray,
-    off_tr_j: jnp.ndarray,
-    hi_nat_tr_j: jnp.ndarray,
-    geom_tr_raw: dict,
-    geom_te_raw: dict,
-    rob_w_tr: np.ndarray,
-    mag_tr: np.ndarray,
-    x_bf_eval: np.ndarray,
-    cfg: Rung1Config,
-    r_ap: float,
-    chrom_tr: Optional[dict] = None,
-    db_eval: Optional[np.ndarray] = None,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Fit spatial GP + BF + optional chromatic coefficients for ``K_hi`` higher-order modes.
-
-    Uses module-level JIT ``fit_eb_gp`` and fast ``gp_predict_mean_only`` (zero
-    XLA recompiles and zero wasted LOO matrix inversions).
-    """
-    K_hi = hi_nat_tr_j.shape[1]
-    n_te = len(geom_te_raw["ccd"])
-    _, _, dg1_a, dg2_a, dlnT_a = stamp_lie_derivatives(s_cur_tr_j, off_tr_j)
-    full_basis = jnp.concatenate([jnp.stack([dg1_a, dg2_a, dlnT_a], axis=1), hi_nat_tr_j], axis=1)
-    F_full, h_full, _ = schur_fisher_and_score_jax(
-        vig_tr_j, msk_tr_j, s_cur_tr_j, f_hat_tr_j, var_tr_j,
-        full_basis, off_tr_j, cfg.marginalize_bg, max(r_ap, 14.0), cfg.marginalize_centroid,
-    )
-    F_aa = F_full[:, :3, :3] + 1e-8 * jnp.eye(3)[None]
-    F_ab = F_full[:, :3, 3:]
-    X_ab = jnp.linalg.solve(F_aa, F_ab)
-    u_a = jnp.linalg.solve(F_aa, h_full[:, :3, None])[..., 0]
-    F_hi_np = np.asarray(F_full[:, 3:, 3:] - jnp.einsum("nki,nkj->nij", F_ab, X_ab))
-    h_hi_np = np.asarray(h_full[:, 3:] - jnp.einsum("nki,nk->ni", F_ab, u_a))
-
-    F_hi_inv, _ = safe_batch_inv(F_hi_np, min_eig=1e-4)
-    c_hi_mle = np.einsum("nij,nj->ni", F_hi_inv, h_hi_np)
-    var_hi_diag = np.diagonal(F_hi_inv, axis1=1, axis2=2) + cfg.higher_floor**2
-
-    x_bf_tr = flux_linear_bf_coord(mag_tr)
-    bf_fit_mask = (mag_tr > 18.3) & (mag_tr < 22.3)
-    geom_tr_j = {k: jnp.asarray(v) for k, v in geom_tr_raw.items()}
-    geom_te_j = {k: jnp.asarray(v) for k, v in geom_te_raw.items()}
-
-    bf_slopes_hi = np.zeros(K_hi, dtype=np.float64)
-    chrom_slopes_hi = np.zeros(K_hi, dtype=np.float64)
-    pred_hi = np.zeros((n_te, K_hi), dtype=np.float64)
-    p_hi_init = np.array([np.log(0.005), np.log(0.002), np.log(0.001), np.log(0.01), np.log(30.0), 0.0, 0.0])
-    use_chrom_hi = chrom_tr is not None and cfg.chromatic.mode != "none" and cfg.chromatic.fit_higher_chrom
-
-    for k in range(K_hi):
-        ck = np.where(np.isfinite(c_hi_mle[:, k]), c_hi_mle[:, k], 0.0)
-        med_k = float(np.median(ck))
-        mad_k = 1.4826 * float(np.median(np.abs(ck - med_k))) + 1e-6
-        in_k = np.isfinite(c_hi_mle[:, k]) & (np.abs(ck - med_k) < 5.0 * mad_k)
-        if not np.any(in_k):
-            continue
-        wk_in = (rob_w_tr / var_hi_diag[:, k]) * in_k
-        mean_k = float(np.average(ck, weights=np.maximum(wk_in, 1e-12)))
-        ck_cent = ck - mean_k
-
-        if cfg.use_brighter_fatter:
-            w_bf_k = np.where(bf_fit_mask & in_k, rob_w_tr / var_hi_diag[:, k], 0.0)
-            bf_slopes_hi[k] = huber_slope(x_bf_tr, ck_cent, w_bf_k)
-            ck_cent = ck_cent - x_bf_tr * bf_slopes_hi[k]
-
-        if use_chrom_hi:
-            db_tr_k = chrom_tr["b_ln"] - cfg.chromatic.ref_b_ln
-            w_ch_k = np.where(chrom_tr["valid"] & in_k, rob_w_tr / var_hi_diag[:, k], 0.0)
-            chrom_slopes_hi[k] = float(np.sum(w_ch_k * db_tr_k * ck_cent)) / max(
-                float(np.sum(w_ch_k * db_tr_k * db_tr_k)) + 1.0 / (0.25**2), 1e-12
-            )
-            ck_cent = ck_cent - np.where(chrom_tr["valid"], db_tr_k, 0.0) * chrom_slopes_hi[k]
-
-        noise_k_np = var_hi_diag[:, k] / np.maximum(rob_w_tr * np.where(in_k, 1.0, 0.01), 1e-4)
-        red_chi2_k = float(np.mean((ck_cent[in_k] ** 2) / var_hi_diag[in_k, k]))
-        if red_chi2_k > 1.03:
-            pk, cn_k, fl_k = fit_eb_gp(
-                geom_tr_raw, ck_cent[:, None], noise_k_np, p_hi_init,
-                init_c_noise=1.0, init_floor=cfg.higher_floor, kernel="exp",
-                include_poly=False, fit_signal=True, fit_noise=True,
-                fit_ccd_jumps=True, prior_sigma=1.2, maxiter=20,
-                eb_max_stars=cfg.eb_max_stars,
-            )
-            Kk_tr = gp_covariance(geom_tr_j, geom_tr_j, jnp.asarray(pk), kernel="exp", include_poly=False)
-            Kk_te = gp_covariance(geom_te_j, geom_tr_j, jnp.asarray(pk), kernel="exp", include_poly=False)
-            spatial_k = np.asarray(
-                gp_predict_mean_only(Kk_tr, Kk_te, jnp.asarray(ck_cent[:, None]), cn_k * jnp.asarray(noise_k_np) + fl_k**2)[:, 0]
-            )
-        else:
-            spatial_k = np.zeros(n_te, dtype=np.float64)
-
-        pred_hi[:, k] = mean_k + spatial_k
-        if cfg.use_brighter_fatter:
-            pred_hi[:, k] += x_bf_eval * bf_slopes_hi[k]
-        if use_chrom_hi and db_eval is not None:
-            pred_hi[:, k] += db_eval * chrom_slopes_hi[k]
-
-    return pred_hi, bf_slopes_hi, chrom_slopes_hi
 
 
 def fit_rung1_exposure(
@@ -604,62 +393,6 @@ def fit_rung1_exposure(
         )
         pred_model = pred_model + np.where(chrom_ctx["valid"], db_all, 0.0)[:, None, None] * chrom_dP_dc[None]
 
-    extra_modes_mod = []
-    if cfg.use_phys_higher_modes:
-        extra_modes_mod.append(build_physical_higher_modes(mean_model, sampling))
-    if cfg.external_pca_npz and os.path.exists(cfg.external_pca_npz) and cfg.n_ext_pca > 0:
-        cur_extra = np.concatenate(extra_modes_mod, axis=0) if extra_modes_mod else None
-        extra_modes_mod.append(
-            load_external_pca_modes(cfg.external_pca_npz, cfg.n_ext_pca, mean_model, sampling, n_nat, extra_ortho_mod=cur_extra)
-        )
-    s0_r1a_j = None
-    if cfg.n_pca_modes > 0:
-        s0_r1a_j = render_lanczos_batch(jnp.asarray(pred_model), offsets_opt, sampling, n_nat, 3)
-        extra_nat = (
-            np.asarray(render_lanczos_batch(jnp.asarray(np.concatenate(extra_modes_mod, axis=0)), jnp.zeros((sum(len(m) for m in extra_modes_mod), 2)), sampling, n_nat, 3))
-            if extra_modes_mod
-            else None
-        )
-        extra_modes_mod.append(
-            _extract_pca_higher_modes(
-                exp.vignets, exp.masks, np.asarray(s0_r1a_j), f_hat_np,
-                np.asarray(offsets_opt), tr_ok, mean_model, sampling,
-                cfg.n_pca_modes, extra_ortho_native=extra_nat,
-            )
-        )
-
-    bf_slopes_hi = np.zeros(0, dtype=np.float64)
-    chrom_slopes_hi = np.zeros(0, dtype=np.float64)
-    if extra_modes_mod:
-        hi_mod = np.concatenate(extra_modes_mod, axis=0)
-        kx_tr, ky_tr = precompute_lanczos_1d(offsets_opt[tr_idx], n_mod, n_nat, sampling, 3)
-        hi_nat_tr = render_modes_with_mats(jnp.asarray(hi_mod, dtype=jnp.float64), kx_tr, ky_tr)
-        s_cur_tr_j = (
-            s0_r1a_j[tr_idx]
-            if s0_r1a_j is not None
-            else render_lanczos_batch(jnp.asarray(pred_model[tr_idx]), offsets_opt[tr_idx], sampling, n_nat, 3)
-        )
-        db_eval = np.where(chrom_ctx["valid"], chrom_ctx["b_ln"] - cfg.chromatic.ref_b_ln, 0.0) if use_chrom else None
-        pred_hi, bf_slopes_hi, chrom_slopes_hi = fit_higher_order_modes(
-            vig_tr_j=vig_j[tr_idx],
-            msk_tr_j=msk_j[tr_idx],
-            s_cur_tr_j=s_cur_tr_j,
-            f_hat_tr_j=f_hat[tr_idx],
-            var_tr_j=var[tr_idx],
-            off_tr_j=offsets_opt[tr_idx],
-            hi_nat_tr_j=hi_nat_tr,
-            geom_tr_raw=geom_tr_raw,
-            geom_te_raw=geom_all,
-            rob_w_tr=s2["rob_w_tr"],
-            mag_tr=exp.mag[tr_idx],
-            x_bf_eval=x_eval,
-            cfg=cfg,
-            r_ap=r_ap,
-            chrom_tr=chrom_tr,
-            db_eval=db_eval,
-        )
-        pred_model = pred_model + np.tensordot(pred_hi, hi_mod, axes=(1, 0))
-
     pred_native_fp = np.asarray(render_lanczos_batch(jnp.asarray(pred_model), off_j, sampling, n_nat, 3))
     sf_var_g = (0.0022**2) + (0.985 / np.clip(exp.snr[tr_idx], 5.0, None)) ** 2
     fisher_var_g = 0.5 * (F3_inv_diag[tr_idx, 0] + F3_inv_diag[tr_idx, 1])
@@ -674,10 +407,8 @@ def fit_rung1_exposure(
         train_idx=tr_idx,
         reserve_idx=te_idx,
         bf_slopes_3=bf_slopes_3,
-        bf_slopes_hi=bf_slopes_hi,
         chrom_fit=chrom_fit,
         chrom_dP_dc=chrom_dP_dc,
-        chrom_slopes_hi=chrom_slopes_hi,
         chrom_T_psf=chrom_ctx["T_psf"] if chrom_ctx is not None else np.nan,
         inv_g_eff=float(np.median(cfg.gain_scale / exp.gain)),
         c_sys=c_sys,

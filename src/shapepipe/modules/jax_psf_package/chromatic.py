@@ -263,7 +263,6 @@ class ChromaticConfig:
     fit_ccd_slopes: bool = False
     fit_dcr_scale: bool = False
     fit_pixel_mode: bool = False
-    fit_higher_chrom: bool = False
 
     prior_sigma_p_see: float = 0.25
     prior_sigma_g_slope: float = 0.025

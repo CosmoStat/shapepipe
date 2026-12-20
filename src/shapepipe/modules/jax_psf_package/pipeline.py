@@ -6,9 +6,9 @@ writing for all JAX pixel PSF modes, selected via ``psfex_reg_prior``:
   zero-HSM 40-CCD non-affine pixel PSF (``rung2_nonaffine``) with Stage-2
   Fisher GP, flux-linear brighter-fatter, and optional 12-param MegaCam WFC
   chromatic optics + Maunakea DCR.
-- ``jax_pixel`` / ``jax_pixel_full``: Rung 1 pixel-Fisher layer on top of PSFEx.
+- ``jax_pixel``: Rung 1 3-parameter pixel-Fisher layer on top of PSFEx.
 
-All modes compose cleanly with disjoint 50/50 KD-tree star-split
+All modes compose cleanly with disjoint 50/50 per-sky star-split
 (``star_split_half`` in ``"", "full", "A", "B"``) and emit standard
 ``PSF_DATA``, ``STAR_FIELD``, ``STAR_FIELD_STAMPS``, and ``JPSF_*`` headers
 consumed transparently by ``psfex_interp``, ``tile_vignets``, and ``ngmix``.
@@ -65,10 +65,8 @@ from shapepipe.modules.jax_psf_package.render import (
     N_CCDS_FULL,
     jax_adaptive_moments,
     model_basis_derivatives,
-    precompute_lanczos_1d,
     render_ccd_basis_with_mats,
     render_lanczos_batch,
-    render_modes_with_mats,
     render_single_stamp_with_mats,
     render_stage2_with_mats,
     stamp_lie_derivatives,
@@ -76,10 +74,7 @@ from shapepipe.modules.jax_psf_package.render import (
 from shapepipe.modules.jax_psf_package.rung1_fisher import (
     Rung1Config,
     _refine_centroids_and_flux_jax,
-    build_physical_higher_modes,
     compute_base_theta_vs_mean,
-    fit_higher_order_modes,
-    load_external_pca_modes,
 )
 from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
@@ -111,12 +106,10 @@ def _normalize_half(star_split_half: str) -> str:
 
 
 def default_pipeline_config(
-    full_modes: bool = False,
-    external_pca_npz: str = "",
     chromatic_mode: str = "none",
     chromatic_params: Optional[PhysicalChromaticParams] = None,
 ) -> Rung1Config:
-    """Return the validated Rung 1 configuration for ShapePipe production."""
+    """Return the validated 3-parameter Rung 1 configuration for ShapePipe."""
     chrom_cfg = ChromaticConfig(
         mode=chromatic_mode,
         phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
@@ -134,11 +127,7 @@ def default_pipeline_config(
         aperture_radius=10.0,
         aperture_sigma_mult=4.5,
         fit_mean_pixel_resid=False,
-        use_phys_higher_modes=bool(full_modes),
-        n_pca_modes=0,
-        external_pca_npz=external_pca_npz if full_modes else "",
-        n_ext_pca=4 if (full_modes and external_pca_npz) else 0,
-        use_brighter_fatter=bool(full_modes),
+        use_brighter_fatter=False,
         kernel="aniso_exp",
         fit_gp_hyper=True,
         fit_gp_noise=True,
@@ -537,22 +526,18 @@ def jax_nonaffine_star_fields(
 def jax_pixel_star_fields(
     ccds: Dict[int, dict],
     cfg: Optional[Rung1Config] = None,
-    full_modes: bool = False,
-    external_pca_npz: str = "",
     star_colours=None,
     chromatic_mode: str = "none",
     train_only: bool = False,
     star_split_half: str = "",
 ) -> Dict[int, dict]:
-    """Fit Rung 1 JAX pixel-Fisher PSF grids on top of PSFEx and return per-CCD entries."""
+    """Fit Rung 1 3-parameter JAX pixel-Fisher PSF grids on top of PSFEx."""
     t0 = time.time()
     norm_half = _normalize_half(star_split_half)
     effective_train_only = bool(train_only or norm_half)
 
     if cfg is None:
         cfg = default_pipeline_config(
-            full_modes=full_modes,
-            external_pca_npz=external_pca_npz,
             chromatic_mode=chromatic_mode,
         )
 
@@ -628,23 +613,6 @@ def jax_pixel_star_fields(
         & (np.abs(theta3_mle[:, 2]) < 0.35)
     )
 
-    extra_modes_mod = []
-    if cfg.use_phys_higher_modes:
-        extra_modes_mod.append(build_physical_higher_modes(mean_model, sampling))
-    if cfg.external_pca_npz and os.path.exists(cfg.external_pca_npz) and cfg.n_ext_pca > 0:
-        cur_extra = np.concatenate(extra_modes_mod, axis=0) if extra_modes_mod else None
-        extra_modes_mod.append(
-            load_external_pca_modes(cfg.external_pca_npz, cfg.n_ext_pca, mean_model, sampling, n_nat, extra_ortho_mod=cur_extra)
-        )
-    hi_mod = np.concatenate(extra_modes_mod, axis=0) if extra_modes_mod else np.zeros((0, n_mod, n_mod))
-    K_hi = hi_mod.shape[0]
-    M_tot = 3 + K_hi
-
-    hi_nat = None
-    if K_hi > 0:
-        kx_all, ky_all = precompute_lanczos_1d(offsets_opt, n_mod, n_nat, sampling, 3)
-        hi_nat = render_modes_with_mats(jnp.asarray(hi_mod, dtype=jnp.float64), kx_all, ky_all)
-
     ccd_deriv3_fp = {c: np.asarray(model_basis_derivatives(jnp.asarray(exp.ccd_info[c]["L_glob"][0]))) for c in node_ccds}
     geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
     use_chrom = cfg.chromatic.mode != "none"
@@ -656,12 +624,11 @@ def jax_pixel_star_fields(
         for ci in range(len(node_ccds))
     ])
 
-    grids = {c: np.zeros((2, M_tot, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
+    grids = {c: np.zeros((2, 3, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
     meta_by_ccd = {}
     pre_hyper = None
     fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
     fit_ccd = cfg.gp_eb_mode == "full"
-    x_bf_all = flux_linear_bf_coord(exp.mag)
 
     # Fit strictly train-only slot 1 first so EB hyperparameters never leak reserve stars.
     passes = (
@@ -739,7 +706,7 @@ def jax_pixel_star_fields(
                 )
                 meta_by_ccd[c] = _build_ccd_meta(
                     s2, sig_c,
-                    model_name="jax_pixel_full" if K_hi > 0 else "jax_pixel",
+                    model_name="jax_pixel",
                     lanczos_a=3,
                     norm_half=norm_half,
                     n_train_ccd=int(np.sum((exp.ccd == c) & good_star & (~exp.reserve))),
@@ -748,44 +715,10 @@ def jax_pixel_star_fields(
                     chrom_ctx=chrom_ctx,
                 )
 
-        if K_hi > 0:
-            pm_tr = base_model_stars[tr_idx].copy()
-            x_ref_slot = slots[0][1]
-            for c in node_ccds:
-                sel_c = exp.ccd[tr_idx] == c
-                if not np.any(sel_c):
-                    continue
-                vals_3 = on_ccd_grid(grids[c][slots[0][0], :3], exp.pos_ccd[tr_idx[sel_c]])
-                if cfg.use_brighter_fatter:
-                    vals_3 = vals_3 + (x_bf_all[tr_idx[sel_c]] - x_ref_slot)[:, None] * bf3[None, :]
-                pm_tr[sel_c] += np.tensordot(vals_3, ccd_deriv3_fp[c], axes=(1, 0))
-            s_tr_cur = render_lanczos_batch(jnp.asarray(pm_tr), offsets_opt[tr_idx], sampling, n_nat, 3)
-            pred_hi_0, bf_hi, _ = fit_higher_order_modes(
-                vig_tr_j=vig_j[tr_idx],
-                msk_tr_j=msk_j[tr_idx],
-                s_cur_tr_j=s_tr_cur,
-                f_hat_tr_j=f_hat[tr_idx],
-                var_tr_j=var[tr_idx],
-                off_tr_j=offsets_opt[tr_idx],
-                hi_nat_tr_j=hi_nat[tr_idx],
-                geom_tr_raw={k: v[tr_idx] for k, v in geom_all.items()},
-                geom_te_raw=geom_nodes,
-                rob_w_tr=s2["rob_w_tr"],
-                mag_tr=exp.mag[tr_idx],
-                x_bf_eval=np.zeros(len(geom_nodes["ccd"]), dtype=np.float64),
-                cfg=cfg,
-                r_ap=r_ap,
-            )
-            for ci, c in enumerate(node_ccds):
-                sl = slice(ci * n_grid, (ci + 1) * n_grid)
-                for slot, x_ev in slots:
-                    vals_hi = pred_hi_0[sl] + x_ev * bf_hi[None, :]
-                    grids[c][slot, 3:] = vals_hi.T.reshape(K_hi, sf.GRID_NY, sf.GRID_NX)
-
     elapsed = round(time.time() - t0, 3)
     out = {}
     for c in node_ccds:
-        stamps_fp = np.concatenate([ccd_deriv3_fp[c], hi_mod], axis=0) if K_hi > 0 else ccd_deriv3_fp[c]
+        stamps_fp = ccd_deriv3_fp[c]
         stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
         out[c] = dict(grid=grids[c], stamps=stamps_loc, meta=meta_by_ccd.get(c, {}), seconds=elapsed)
     return out

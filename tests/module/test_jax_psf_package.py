@@ -297,7 +297,7 @@ def test_jacobi_cholesky_extreme_conditioning_and_huber_and_datasec():
 
 
 def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
-    """End-to-end ShapePipe roundtrip: psfex_reg(prior_mode='jax_pixel'/'jax_pixel_full')
+    """End-to-end ShapePipe roundtrip: psfex_reg(prior_mode='jax_pixel')
     -> .psf STAR_FIELD / STAR_FIELD_STAMPS -> psfex_interp.star_field_stamps
     verifying exact shear recovery on both bottom (ccd=22) and top 180°-rotated (ccd=4) CCDs.
     """
@@ -376,7 +376,7 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
         )
         fits.HDUList([fits.PrimaryHDU(), hdu_cat]).writeto(cat_path, overwrite=True)
 
-    for mode, expected_m in (("jax_pixel", 3), ("jax_pixel_full", 8)):
+    for mode, expected_m in (("jax_pixel", 3),):
         sub = tmp_path / mode
         sub.mkdir()
         psf_paths, cat_paths, train_paths, res_paths = [], [], [], []
@@ -440,7 +440,7 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
 
 
 def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
-    """Verify star_split_half ('A', 'B', 'full') across jax_pixel and jax_pixel_full:
+    """Verify star_split_half ('A', 'B', 'full') for jax_pixel:
     - In 'A'/'B' modes, reserve star catalogues are NEVER opened or read.
     - Half A and half B produce unbiased, distinct fits from disjoint star sets.
     - Headers carry PSFSPLIT, SFTRNONY, PSFREG_P, JPSF_CNG, JPSF_SG1, JPSF_ST.
@@ -545,7 +545,7 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
 
     orig_reader = jax_data.read_star_fits
 
-    for mode, expected_m in (("jax_pixel", 3), ("jax_pixel_full", 8)):
+    for mode, expected_m in (("jax_pixel", 3),):
         grids_by_half = {}
         for half in ("A", "B", "full"):
             sub = tmp_path / f"{mode}_{half}"
@@ -730,8 +730,9 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
 
 
 def test_removed_jax_pixel_chromatic_raises_no_silent_noop():
-    """Guard: removed Rung-1 jax_pixel_chromatic mode must fail loudly (never silently no-op)."""
+    """Guard: removed Rung-1 jax_pixel_chromatic and jax_pixel_full modes must fail loudly."""
     from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
-    with pytest.raises(ValueError, match="Unsupported prior_mode"):
-        R.regularize_exposure_psfs([], [], lambda_quad=0.0, prior_mode="jax_pixel_chromatic")
+    for removed_mode in ("jax_pixel_chromatic", "jax_pixel_full"):
+        with pytest.raises(ValueError, match="Unsupported prior_mode"):
+            R.regularize_exposure_psfs([], [], lambda_quad=0.0, prior_mode=removed_mode)

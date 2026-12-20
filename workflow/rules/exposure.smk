@@ -139,7 +139,6 @@ def _exp_psf_env():
             "joint",
             "joint_stars",
             "jax_pixel",
-            "jax_pixel_full",
             "rung2_nonaffine",
             "stack5",
             "jax_nonaffine",

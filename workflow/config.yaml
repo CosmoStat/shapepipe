@@ -407,10 +407,10 @@ psf_star_selection: star_selection
 # psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
 # (Run 1).
 # @sc [decision:star_selection_psf.psf_regularisation]
-# `jax_pixel` / `jax_pixel_full` replaces star_field's HSM moments with
-# pixel-level Schur-complement Fisher statistics and an empirical-Bayes
-# wind-anisotropic exponential GP in JAX.
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | jax_pixel_full | rung2_nonaffine | stack5
+# `jax_pixel` replaces star_field's HSM moments with pixel-level
+# Schur-complement Fisher statistics and an empirical-Bayes wind-anisotropic
+# exponential GP in JAX.
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | rung2_nonaffine | stack5
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
