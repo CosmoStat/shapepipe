@@ -9,7 +9,11 @@ import pytest
 
 from shapepipe.modules.psfex_reg_package import psfex_reg as reg
 from shapepipe.modules.psfex_reg_package import star_field
-from shapepipe.modules.setools_package.setools import SETools, _stratified_half_split
+from shapepipe.modules.setools_package.setools import (
+    SETools,
+    _sky_half_split,
+    _stratified_half_split,
+)
 
 
 def test_stratified_half_split_exact_partition_and_balance():
@@ -114,6 +118,126 @@ def test_setools_rand_split_ab_complementary(tmp_path, monkeypatch):
     res_full_explicit = run_half("full")
     np.testing.assert_array_equal(res_full["ratio_90"], res_full_explicit["ratio_90"])
     np.testing.assert_array_equal(res_full["ratio_10"], res_full_explicit["ratio_10"])
+
+
+def test_sky_half_split_cross_exposure_invariance_and_balance(tmp_path, monkeypatch):
+    """The same star on the sky always lands in the same half across exposures/CCDs,
+    while preserving ~50/50 spatial balance and exact A/B complementarity.
+    """
+    rng = np.random.default_rng(20261220)
+    n_shared = 120
+    # MegaCam CCD footprint (~0.106 x 0.239 deg) at mid-northern declination
+    ra_shared = 150.25 + rng.uniform(0.0, 0.11, size=n_shared)
+    dec_shared = 42.50 + rng.uniform(0.0, 0.24, size=n_shared)
+
+    # Exposure 1 (CCD 12): shared stars + 40 unique stars in one ordering
+    n_extra_1 = 40
+    ra_1 = np.concatenate([ra_shared, 150.25 + rng.uniform(0.0, 0.11, size=n_extra_1)])
+    dec_1 = np.concatenate([dec_shared, 42.50 + rng.uniform(0.0, 0.24, size=n_extra_1)])
+
+    # Exposure 2 (CCD 27, different exposure ID & seed, shuffled order, different neighbors)
+    n_extra_2 = 55
+    perm_shared = rng.permutation(n_shared)
+    ra_2 = np.concatenate([
+        150.25 + rng.uniform(0.0, 0.11, size=n_extra_2),
+        ra_shared[perm_shared],
+    ])
+    dec_2 = np.concatenate([
+        42.50 + rng.uniform(0.0, 0.24, size=n_extra_2),
+        dec_shared[perm_shared],
+    ])
+
+    dtype = np.dtype(
+        [
+            ("NUMBER", "i4"),
+            ("XWIN_IMAGE", "f8"),
+            ("YWIN_IMAGE", "f8"),
+            ("XWIN_WORLD", "f8"),
+            ("YWIN_WORLD", "f8"),
+            ("FLAGS", "i4"),
+        ]
+    )
+
+    def _make_cat(ra, dec):
+        c = np.zeros(len(ra), dtype=dtype)
+        c["NUMBER"] = np.arange(1, len(ra) + 1)
+        c["XWIN_IMAGE"] = rng.uniform(1.0, 2048.0, size=len(ra))
+        c["YWIN_IMAGE"] = rng.uniform(1.0, 4612.0, size=len(ra))
+        c["XWIN_WORLD"] = ra
+        c["YWIN_WORLD"] = dec
+        c["FLAGS"] = 0
+        return c
+
+    cat1 = _make_cat(ra_1, dec_1)
+    cat2 = _make_cat(ra_2, dec_2)
+    cfg = tmp_path / "split_sky.setools"
+    cfg.write_text(
+        "[MASK:stars]\nFLAGS == 0\n\n[RAND_SPLIT:star_split]\nRATIO = 10\nMASK = stars\n"
+    )
+
+    def run_split(cat, fnum, half):
+        monkeypatch.setenv("SP_STAR_SPLIT_HALF", half)
+        se = SETools(cat, str(tmp_path), fnum, str(cfg), cat_file=False)
+        se.read()
+        se._make_mask()
+        se._make_rand_split()
+        return se.rand_split["star_split"]
+
+    exp1_a = run_split(cat1, "-2575638-12", "A")
+    exp1_b = run_split(cat1, "-2575638-12", "B")
+    exp2_a = run_split(cat2, "-2611904-27", "A")
+    exp2_b = run_split(cat2, "-2611904-27", "B")
+
+    # Exact A/B complement on both exposures
+    np.testing.assert_array_equal(exp1_a["ratio_90"], exp1_b["ratio_10"])
+    np.testing.assert_array_equal(exp1_a["ratio_10"], exp1_b["ratio_90"])
+    np.testing.assert_array_equal(exp2_a["ratio_90"], exp2_b["ratio_10"])
+    np.testing.assert_array_equal(exp2_a["ratio_10"], exp2_b["ratio_90"])
+
+    # Every single shared star lands in the EXACT same half across exposures/CCDs!
+    in_a_exp1 = np.isin(np.arange(n_shared), exp1_a["ratio_90"])
+    in_a_exp2_at_perm = np.isin(n_extra_2 + np.arange(n_shared), exp2_a["ratio_90"])
+    in_a_exp2 = np.empty(n_shared, dtype=bool)
+    in_a_exp2[perm_shared] = in_a_exp2_at_perm
+    np.testing.assert_array_equal(in_a_exp1, in_a_exp2)
+
+    # With realistic 0.05" astrometric jitter between exposures, >98% stay in the same half
+    ra_big = rng.uniform(120.0, 220.0, size=2000)
+    dec_big = rng.uniform(30.0, 70.0, size=2000)
+    jitter_arcsec = 0.05
+    ddec = rng.normal(0.0, jitter_arcsec / 3600.0, size=len(ra_big))
+    dra = rng.normal(0.0, jitter_arcsec / 3600.0, size=len(ra_big)) / np.cos(np.deg2rad(dec_big))
+    a1, _ = _sky_half_split(ra_big, dec_big)
+    a2, _ = _sky_half_split(ra_big + dra, dec_big + ddec)
+    same_mask = np.isin(np.arange(len(ra_big)), a1) == np.isin(np.arange(len(ra_big)), a2)
+    assert np.mean(same_mask) > 0.98
+
+    # 50/50 global balance across mid and high declinations
+    frac_a = len(a1) / len(ra_big)
+    assert abs(frac_a - 0.5) < 0.03
+
+    # Exact RA = 0 / 360 wrap-around invariance
+    ra_wrap_1 = np.array([359.9995, 0.0005, 180.0])
+    ra_wrap_2 = np.array([-0.0005, 360.0005, 540.0])
+    dec_wrap = np.array([45.0, 65.0, 35.0])
+    aw1, bw1 = _sky_half_split(ra_wrap_1, dec_wrap)
+    aw2, bw2 = _sky_half_split(ra_wrap_2, dec_wrap)
+    np.testing.assert_array_equal(aw1, aw2)
+    np.testing.assert_array_equal(bw1, bw2)
+
+    # Empty and single-star edge cases
+    ae, be = _sky_half_split([], [])
+    assert len(ae) == 0 and len(be) == 0
+    a_single_1, b_single_1 = _sky_half_split([210.1234], [54.321])
+    a_single_2, b_single_2 = _sky_half_split([210.1234], [54.321])
+    np.testing.assert_array_equal(a_single_1, a_single_2)
+    np.testing.assert_array_equal(b_single_1, b_single_2)
+    assert len(a_single_1) + len(b_single_1) == 1
+
+    # Degenerate dummy all-zero XWIN_WORLD/YWIN_WORLD falls back safely to balanced split
+    cat_zero_sky = _make_cat(np.zeros(40), np.zeros(40))
+    res_z_a = run_split(cat_zero_sky, "-2575638-12", "A")
+    assert abs(len(res_z_a["ratio_90"]) - 20) <= 1
 
 
 def test_normalize_star_split_half_and_allocation_headers():
