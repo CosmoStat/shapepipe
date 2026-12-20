@@ -477,6 +477,11 @@ def measure_stamp_batches(
 ) -> dict[str, Any]:
     """Run un-dilated ``genshear`` across all objects in memory-bounded chunks."""
     ensure_galsim_odd_stamp_compat()
+    if os.environ.get("JAX_PLATFORMS", "").strip().lower() == "cpu":
+        os.environ.setdefault(
+            "XLA_FLAGS",
+            "--xla_cpu_multi_thread_eigen=true intra_op_parallelism_threads=4",
+        )
     from genshear.api import MIN_FOOTPRINT, Config, measure
     from genshear.interface import StampBatch
     from genshear.multiepoch import usable_epochs
