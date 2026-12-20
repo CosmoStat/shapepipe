@@ -60,7 +60,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1"/>
   <meta name="docsearch:language" content="en"/>
   <meta name="docsearch:version" content="1.1" />
-    <meta name="docbuild:last-update" content="18 Dec, 2026"/>
+    <meta name="docbuild:last-update" content="20 Dec, 2026"/>
   
     
     <script src="_static/searchtools.js"></script>
@@ -576,6 +576,8 @@
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#common-workflows">Common workflows</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build-choices">Build choices</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shadowing-a-pure-python-checkout-with-pythonpath">Shadowing a pure-Python checkout with <code class="docutils literal notranslate"><span class="pre">PYTHONPATH</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#testing-container-changes-build-remotely-pull-locally">Testing container changes: build remotely, pull locally</a></li>
 </ul>
             </nav>
         </div>
@@ -788,6 +790,47 @@ versioning). Don’t <code class="docutils literal notranslate"><span class="pre
 See <code class="docutils literal notranslate"><span class="pre">Dockerfile</span></code> for the source-built OpenMPI version and host-compatibility
 requirements.</p>
 </section>
+<section id="shadowing-a-pure-python-checkout-with-pythonpath">
+<h2>Shadowing a pure-Python checkout with <code class="docutils literal notranslate"><span class="pre">PYTHONPATH</span></code><a class="headerlink" href="#shadowing-a-pure-python-checkout-with-pythonpath" title="Link to this heading">#</a></h2>
+<p>When you need the container to run a different build of a pure-Python library
+than the one baked into <code class="docutils literal notranslate"><span class="pre">/app/.venv</span></code> — a feature worktree, an unreleased branch,
+or this repository’s own <code class="docutils literal notranslate"><span class="pre">src/</span></code> against an older image — prepend the host
+checkout to <code class="docutils literal notranslate"><span class="pre">PYTHONPATH</span></code>. Python resolves prepended paths first, so the on-disk
+checkout shadows <code class="docutils literal notranslate"><span class="pre">/app/.venv</span></code> without rebuilding the image:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>apptainer<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>--bind<span class="w"> </span>&lt;data-mounts&gt;<span class="w"> </span>&lt;image.sif&gt;<span class="w"> </span>bash<span class="w"> </span>-c<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span><span class="s2">"cd &lt;repo-worktree&gt; &amp;&amp; \</span>
+<span class="s2">   PYTHONPATH=/path/to/libfoo-checkout:&lt;repo-worktree&gt;/src \</span>
+<span class="s2">   python -m pytest &lt;targets&gt; -o addopts='' -q"</span>
+</pre></div>
+</div>
+<ul class="simple">
+<li><p>Pass the <strong>parent</strong> of the importable package directory (the directory
+containing <code class="docutils literal notranslate"><span class="pre">foo/</span></code>, not <code class="docutils literal notranslate"><span class="pre">foo/</span></code> itself); separate multiple paths with <code class="docutils literal notranslate"><span class="pre">:</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">-o</span> <span class="pre">addopts=''</span></code> clears <code class="docutils literal notranslate"><span class="pre">pyproject.toml</span></code>’s pytest defaults when an option’s
+plugin (such as <code class="docutils literal notranslate"><span class="pre">pytest-cov</span></code>) is not needed for a quick run.</p></li>
+<li><p>Use <code class="docutils literal notranslate"><span class="pre">PYTHONPATH</span></code> shadowing for local verification; land the real change in
+<code class="docutils literal notranslate"><span class="pre">pyproject.toml</span></code> and <code class="docutils literal notranslate"><span class="pre">uv.lock</span></code> so CI and the published image stay in sync.</p></li>
+</ul>
+</section>
+<section id="testing-container-changes-build-remotely-pull-locally">
+<h2>Testing container changes: build remotely, pull locally<a class="headerlink" href="#testing-container-changes-build-remotely-pull-locally" title="Link to this heading">#</a></h2>
+<p>Avoid running <code class="docutils literal notranslate"><span class="pre">apptainer</span> <span class="pre">build</span></code> on a quota-limited cluster — builds are slow
+and scratch usage is large. For changes to <code class="docutils literal notranslate"><span class="pre">Dockerfile</span></code>, <code class="docutils literal notranslate"><span class="pre">pyproject.toml</span></code>, or
+<code class="docutils literal notranslate"><span class="pre">uv.lock</span></code>:</p>
+<ol class="arabic">
+<li><p>Edit and push your branch.</p></li>
+<li><p>Let <code class="docutils literal notranslate"><span class="pre">.github/workflows/deploy-image.yml</span></code> build, test, and publish
+<code class="docutils literal notranslate"><span class="pre">ghcr.io/cosmostat/shapepipe:&lt;branch&gt;</span></code> (watch with <code class="docutils literal notranslate"><span class="pre">gh</span> <span class="pre">run</span> <span class="pre">watch</span></code> or
+<code class="docutils literal notranslate"><span class="pre">gh</span> <span class="pre">run</span> <span class="pre">list</span> <span class="pre">--branch</span> <span class="pre">&lt;branch&gt;</span></code>).</p></li>
+<li><p>Pull and test on the cluster:</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span>apptainer<span class="w"> </span>pull<span class="w"> </span>docker://ghcr.io/cosmostat/shapepipe:&lt;branch&gt;
+</pre></div>
+</div>
+</li>
+</ol>
+<p>On a quota-limited cluster, keep SIFs and Apptainer scratch off <code class="docutils literal notranslate"><span class="pre">$HOME</span></code> by
+setting <code class="docutils literal notranslate"><span class="pre">APPTAINER_TMPDIR</span></code> and <code class="docutils literal notranslate"><span class="pre">APPTAINER_CACHEDIR</span></code> to a roomy data partition.</p>
+</section>
 </section>
 
 
@@ -852,6 +895,8 @@ requirements.</p>
 </li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#common-workflows">Common workflows</a></li>
 <li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#build-choices">Build choices</a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#shadowing-a-pure-python-checkout-with-pythonpath">Shadowing a pure-Python checkout with <code class="docutils literal notranslate"><span class="pre">PYTHONPATH</span></code></a></li>
+<li class="toc-h2 nav-item toc-entry"><a class="reference internal nav-link" href="#testing-container-changes-build-remotely-pull-locally">Testing container changes: build remotely, pull locally</a></li>
 </ul>
   </nav></div>
 
@@ -885,7 +930,7 @@ By CosmoStat
   
   <div class="footer-item">
     <p class="last-updated">
-  Last updated on 18 Dec, 2026.
+  Last updated on 20 Dec, 2026.
   <br/>
 </p>
   </div>
