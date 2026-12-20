@@ -46,6 +46,7 @@ DEFAULT_SNR_HI: float = 500.0
 DEFAULT_SIZE_HI: float = 9.0
 DEFAULT_IV_SNR_KNEE: float = 18.0
 DEFAULT_CHUNK_SIZE: int = 4096
+EPOCH_MASKED_FRACTION_CUT: float = 0.50
 
 CENTROID_SOURCES: tuple[str, ...] = ("wcs", "hsm", "external")
 BLEND_HANDLINGS: tuple[str, ...] = (
@@ -966,6 +967,10 @@ class GenshearShapePipe:
             self.output_dir / f"{self.output_file_pattern}{self.file_number_string}.fits"
         )
         if n_obj == 0:
+            self.w_log.info(
+                "epoch cuts: considered=0 masked_fraction=0 "
+                "footprint_defect=0 failed=0 objects_emptied=0"
+            )
             empty_res = empty_genshear_result(
                 size_cuts=self.config.size_cuts,
                 iv_snr_knee=self.config.iv_snr_knee,
@@ -1004,6 +1009,10 @@ class GenshearShapePipe:
 
         header_cache: dict[str, Any] = {}
         wcs_cache: dict[str, galsim.BaseWCS | None] = {}
+        ep_considered = 0
+        ep_masked_fraction = 0
+        ep_failed = 0
+        obj_had_considered = np.zeros(n_obj, dtype=bool)
 
         with (
             open_vignet_store(self.image_vignet_path) as img_db,
@@ -1050,10 +1059,13 @@ class GenshearShapePipe:
                         key=_epoch_sort_key,
                     )
                     for ep_idx, expccd_name in enumerate(common_epochs):
+                        ep_considered += 1
+                        obj_had_considered[i] = True
                         epoch = img_obj[expccd_name]
                         psf_entry = psf_obj[expccd_name]
                         psf_arr, psf_off = _extract_psf_array_and_offset(psf_entry)
                         if psf_arr is None:
+                            ep_failed += 1
                             continue
 
                         gal = np.asarray(
@@ -1061,6 +1073,7 @@ class GenshearShapePipe:
                             dtype=np.float32,
                         )
                         if gal.ndim != 2 or np.all(gal == 0):
+                            ep_failed += 1
                             continue
                         if self.config.bkg_sub and expccd_name in bkg_obj:
                             bkg = np.asarray(bkg_obj[expccd_name]["VIGNET"], dtype=np.float32)
@@ -1106,6 +1119,9 @@ class GenshearShapePipe:
                         )
                         if self.config.mask_off_tile:
                             badmask |= off_tile
+                        if float(badmask.mean()) > EPOCH_MASKED_FRACTION_CUT:
+                            ep_masked_fraction += 1
+                            continue
 
                         nb_noisefill = np.zeros(gal.shape, dtype=bool)
                         if self.config.blend_handling == "hard_mask":
@@ -1129,6 +1145,7 @@ class GenshearShapePipe:
                         )
                         sig = _estimate_epoch_noise(gal, wgt, badmask | nb_noisefill, rms)
                         if not np.isfinite(sig) or sig <= 0.0:
+                            ep_failed += 1
                             continue
 
                         if np.any(nb_noisefill):
@@ -1244,6 +1261,15 @@ class GenshearShapePipe:
             obj_rel_centres=obj_rel_centres,
             obj_cen_src=cen_src_code,
             logger=self.w_log,
+        )
+        ep_footprint_defect = int(np.sum(result["n_ep_in"] - result["n_ep_used"]))
+        ep_objects_emptied = int(np.sum(obj_had_considered & (result["n_ep_used"] == 0)))
+        self.w_log.info(
+            f"epoch cuts: considered={ep_considered} "
+            f"masked_fraction={ep_masked_fraction} "
+            f"footprint_defect={ep_footprint_defect} "
+            f"failed={ep_failed} "
+            f"objects_emptied={ep_objects_emptied}"
         )
         write_genshear_fits(out_path, result)
         result["ra"] = ra

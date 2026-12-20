@@ -313,7 +313,7 @@ def _reset_local_for_psf_pass(local):
         out = tdir / "output"
         if out.is_dir():
             for pat in ("run_sp_tile_ngmix_*", "run_sp_tile_genshear_*",
-                        "run_sp_tile_merge_sep_cats*", "run_sp_tile_Mc*"):
+                        "run_sp_tile_Ms*", "run_sp_tile_merge_sep_cats*", "run_sp_tile_Mc*"):
                 for p in out.glob(pat):
                     shutil.rmtree(p, ignore_errors=True)
         mods = tdir / "logs" / "modules"

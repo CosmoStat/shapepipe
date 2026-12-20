@@ -72,14 +72,14 @@ def parse_epoch_cuts(text):
     return validate_counts(counts)
 
 
-def read_chunk_logs(run_root):
-    """Read ngmix worker logs only, not copies or ShapePipe's aggregate log."""
+def read_chunk_logs(run_root, runner="ngmix_runner"):
+    """Read shape worker logs only, not copies or ShapePipe's aggregate log."""
     paths = sorted(
-        (Path(run_root) / "ngmix_runner" / "logs").glob("process-*.log")
+        (Path(run_root) / runner / "logs").glob("process-*.log")
     )
     if len(paths) != 1:
         raise ValueError(
-            f"expected one ngmix worker log under {run_root}, "
+            f"expected one {runner} worker log under {run_root}, "
             f"found {len(paths)}"
         )
     return parse_epoch_cuts(paths[0].read_text())
@@ -113,12 +113,19 @@ def aggregate_chunks(chunks, n_chunks):
 
 def gather_manifests(tile_dir, n_chunks):
     """Gather successful chunk records after the merge DAG edge."""
+    mdir = Path(tile_dir) / "manifests"
+    stage_name = (
+        "tile_genshear"
+        if not (mdir / "tile_ngmix_1.json").exists()
+        and (mdir / "tile_genshear_1.json").exists()
+        else "tile_ngmix"
+    )
     chunks = {}
     for k in range(1, n_chunks + 1):
-        path = Path(tile_dir) / "manifests" / f"tile_ngmix_{k}.json"
+        path = mdir / f"{stage_name}_{k}.json"
         manifest = json.loads(path.read_text())
         if (
-            manifest.get("stage") != "tile_ngmix"
+            manifest.get("stage") != stage_name
             or manifest.get("unit") != Path(tile_dir).name
             or manifest.get("status") != "complete"
         ):

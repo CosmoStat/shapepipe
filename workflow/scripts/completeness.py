@@ -373,10 +373,11 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
 
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.
-    if ok and stage in ("tile_ngmix", "tile_make_cat"):
+    if ok and stage in ("tile_ngmix", "tile_genshear", "tile_make_cat"):
         try:
             manifest["epoch_cuts"] = (
-                read_chunk_logs(stage_dir) if stage == "tile_ngmix" else
+                read_chunk_logs(stage_dir, "ngmix_runner") if stage == "tile_ngmix" else
+                read_chunk_logs(stage_dir, "genshear_runner") if stage == "tile_genshear" else
                 gather_manifests(run_dir, int(os.environ["NGMIX_N_CHUNKS"]))
             )
         except (OSError, ValueError, KeyError) as exc:
