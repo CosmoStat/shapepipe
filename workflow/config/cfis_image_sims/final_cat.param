@@ -80,6 +80,13 @@ NGMIX_FLAGS_2M
 NGMIX_FLAGS_2P
 NGMIX_FLAGS_NOSHEAR
 
+# LM solver iteration / function-evaluation count (-1 when never fit)
+NGMIX_NFEV_FIT_1M
+NGMIX_NFEV_FIT_1P
+NGMIX_NFEV_FIT_2M
+NGMIX_NFEV_FIT_2P
+NGMIX_NFEV_FIT_NOSHEAR
+
 # size and error
 NGMIX_T_1M
 NGMIX_T_1P

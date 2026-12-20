@@ -1096,3 +1096,57 @@ def test_read_sextractor_data_refuses_number_beyond_id_range(tmp_path):
 
     with pytest.raises(cfis.CfisError):
         make_cat.read_sextractor_data(str(sexcat))
+
+
+def test_make_cat_persists_nfev_fit_and_final_cat_params_keep_it(tmp_path):
+    """NGMIX_NFEV_FIT_* carries per-shear solver iteration counts (-1 when unfitted)
+    and both shipped final_cat.param files keep all five columns for niter>=100 cuts.
+    """
+    from pathlib import Path
+
+    ngmix_path = tmp_path / "ngmix.fits"
+    rows = [_ngmix_row(10), _ngmix_row(20)]
+    rows[0]["nfev_fit"] = 18
+    rows[1]["nfev_fit"] = 100  # LM iteration cap hit
+    hdus = [fits.PrimaryHDU()]
+    for ext in SHEAR_EXTS:
+        cols = [
+            fits.Column(
+                name=key,
+                format="K" if key in (
+                    "id", "n_epoch_model", "n_epoch_failed",
+                    "mcal_types_fail", "imaflags_iso", "n_epoch_interp_iso",
+                    "n_epoch_interp", "nfev_fit", "flags", "mcal_flags",
+                ) else "D",
+                array=np.array([
+                    (100 if (ext == "1P" and r["id"] == 10) else r[key])
+                    if key == "nfev_fit" else r[key]
+                    for r in rows
+                ]),
+            )
+            for key in NGMIX_KEYS
+        ]
+        hdus.append(fits.BinTableHDU.from_columns(cols, name=ext))
+    fits.HDUList(hdus).writeto(ngmix_path, overwrite=True)
+
+    # Object 30 is absent from ngmix.fits -> must receive the -1 int64 sentinel.
+    out = _run_save_ngmix(ngmix_path, [10, 20, 30])
+    for ext in SHEAR_EXTS:
+        col = f"NGMIX_NFEV_FIT_{ext}"
+        assert col in out
+        assert out[col].dtype == np.int64
+        expected_10 = 100 if ext == "1P" else 18
+        npt.assert_array_equal(out[col], [expected_10, 100, -1])
+
+    root = Path(__file__).resolve().parents[2]
+    for cfg_name in ("cfis", "cfis_image_sims"):
+        param_lines = {
+            ln.strip()
+            for ln in (root / "workflow" / "config" / cfg_name / "final_cat.param")
+            .read_text()
+            .splitlines()
+            if ln.strip() and not ln.strip().startswith("#")
+        }
+        for ext in SHEAR_EXTS:
+            assert f"NGMIX_NFEV_FIT_{ext}" in param_lines
+            assert f"NGMIX_SNR_{ext}" in param_lines
