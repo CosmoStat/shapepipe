@@ -190,6 +190,9 @@ def cmd_submit(c, a):
             if not a.shards or int(s[len("shard_"):]) in {int(x) for x in a.shards.split(",")}]
     queued = c.queued()
     symlink = c.cfg.get("retrieve") == "symlink"
+    include_catalogues = (
+        c.cfg.get("tile_detection", "unions_catalogue") == "unions_catalogue"
+    )
     ngmix_job = c.spec.get("ngmix_job")
     todo = {"": [], "prep": [], "finish": []}
     for s in want:
@@ -201,7 +204,10 @@ def cmd_submit(c, a):
         if ngmix_job and c.kept(s):
             todo["finish"].append(s)
             continue
-        if symlink and not stage_cadc.staged(c.shards[s], c.cfg["inputs"]):
+        if symlink and not stage_cadc.staged(
+            c.shards[s], c.cfg["inputs"],
+            include_catalogues=include_catalogues,
+        ):
             print(f"[not staged] {s}")
             continue
         todo["prep" if ngmix_job else ""].append(s)

@@ -288,7 +288,18 @@ def _npy_bytes_1d(values, dtype_descr, fmt_char):
     return b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + payload
 
 
-def write_npz(path, ra_bin, dec_bin, *, epoch, gmax, pair_arcsec, n_tiles, n_gaia_total):
+def write_npz(
+    path,
+    ra_bin,
+    dec_bin,
+    *,
+    epoch,
+    gmax,
+    pair_arcsec,
+    n_tiles,
+    n_gaia_total,
+    stars=None,
+):
     """Write a compressed ``.npz`` readable by ``numpy.load()`` without requiring numpy."""
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -301,18 +312,37 @@ def write_npz(path, ra_bin, dec_bin, *, epoch, gmax, pair_arcsec, n_tiles, n_gai
         zf.writestr("n_tiles.npy", _npy_bytes_1d(int(n_tiles), "<i8", "q"))
         zf.writestr("n_gaia_total.npy", _npy_bytes_1d(int(n_gaia_total), "<i8", "q"))
         zf.writestr("n_binaries.npy", _npy_bytes_1d(int(len(ra_bin)), "<i8", "q"))
+        if stars is not None:
+            zf.writestr("star_ra.npy", _npy_bytes_1d(stars["ra"], "<f8", "d"))
+            zf.writestr("star_dec.npy", _npy_bytes_1d(stars["dec"], "<f8", "d"))
+            zf.writestr(
+                "phot_g_mean_mag.npy", _npy_bytes_1d(stars["gmag"], "<f8", "d")
+            )
+            zf.writestr("bp_rp.npy", _npy_bytes_1d(stars["bp_rp"], "<f8", "d"))
+            zf.writestr(
+                "is_binary.npy",
+                _npy_bytes_1d([1 if m else 0 for m in stars["is_binary"]], "<i1", "b"),
+            )
 
 
 def _parse_float(val):
     return float(val) if val else math.nan
 
 
-def query_gaia_box(box, gmax=DEFAULT_GMAX, tap_url=DEFAULT_TAP_URL, timeout=180, retries=3):
+def query_gaia_box(
+    box,
+    gmax=DEFAULT_GMAX,
+    tap_url=DEFAULT_TAP_URL,
+    timeout=180,
+    retries=3,
+    include_stars=False,
+):
     """Fetch Gaia DR3 sources inside one ``(ra0, ra1, dec0, dec1)`` box via TAP."""
     r0, r1, d0, d1 = box
+    extra_cols = ", phot_g_mean_mag, bp_rp" if include_stars else ""
     adql = (
         "SELECT source_id, ra, dec, pmra, pmdec, ruwe, "
-        "ipd_frac_multi_peak, non_single_star "
+        f"ipd_frac_multi_peak, non_single_star{extra_cols} "
         "FROM gaiadr3.gaia_source "
         f"WHERE ra BETWEEN {r0:.6f} AND {r1:.6f} "
         f"AND dec BETWEEN {d0:.6f} AND {d1:.6f} "
@@ -331,18 +361,22 @@ def query_gaia_box(box, gmax=DEFAULT_GMAX, tap_url=DEFAULT_TAP_URL, timeout=180,
             reader = csv.DictReader(io.StringIO(text))
             rows = []
             for row in reader:
-                rows.append(
-                    (
-                        int(row["source_id"]),
-                        _parse_float(row["ra"]),
-                        _parse_float(row["dec"]),
-                        _parse_float(row["pmra"]),
-                        _parse_float(row["pmdec"]),
-                        _parse_float(row["ruwe"]),
-                        _parse_float(row["ipd_frac_multi_peak"]),
-                        _parse_float(row["non_single_star"]),
-                    )
+                rec = (
+                    int(row["source_id"]),
+                    _parse_float(row["ra"]),
+                    _parse_float(row["dec"]),
+                    _parse_float(row["pmra"]),
+                    _parse_float(row["pmdec"]),
+                    _parse_float(row["ruwe"]),
+                    _parse_float(row["ipd_frac_multi_peak"]),
+                    _parse_float(row["non_single_star"]),
                 )
+                if include_stars:
+                    rec = rec + (
+                        _parse_float(row["phot_g_mean_mag"]),
+                        _parse_float(row["bp_rp"]),
+                    )
+                rows.append(rec)
             return rows
         except (urllib.error.URLError, TimeoutError, ValueError) as exc:
             last_err = exc
@@ -380,12 +414,15 @@ def build_catalogue(
     gmax=DEFAULT_GMAX,
     pair_arcsec=DEFAULT_PAIR_ARCSEC,
     tap_url=DEFAULT_TAP_URL,
+    include_stars=False,
 ):
     """Query Gaia DR3 for ``tiles``, classify binaries, and write ``output_path``."""
     boxes = cluster_tile_boxes(tiles, pad_deg=pad_deg)
     by_id = {}
     for idx, box in enumerate(boxes, 1):
-        rows = query_gaia_box_complete(box, gmax=gmax, tap_url=tap_url)
+        rows = query_gaia_box_complete(
+            box, gmax=gmax, tap_url=tap_url, include_stars=include_stars
+        )
         for rec in rows:
             by_id[rec[0]] = rec
         print(
@@ -394,9 +431,10 @@ def build_catalogue(
             flush=True,
         )
 
+    stars = None
     if by_id:
         arr = list(by_id.values())
-        ra_bin, dec_bin, _ = classify_gaia_binaries(
+        ra_bin, dec_bin, bin_mask = classify_gaia_binaries(
             [r[1] for r in arr],
             [r[2] for r in arr],
             [r[3] for r in arr],
@@ -407,8 +445,25 @@ def build_catalogue(
             epoch=epoch,
             pair_arcsec=pair_arcsec,
         )
+        if include_stars:
+            ra_p, dec_p = propagate_positions(
+                [r[1] for r in arr],
+                [r[2] for r in arr],
+                [r[3] for r in arr],
+                [r[4] for r in arr],
+                epoch=epoch,
+            )
+            stars = {
+                "ra": ra_p,
+                "dec": dec_p,
+                "gmag": [r[8] for r in arr],
+                "bp_rp": [r[9] for r in arr],
+                "is_binary": bin_mask,
+            }
     else:
         ra_bin, dec_bin = [], []
+        if include_stars:
+            stars = {"ra": [], "dec": [], "gmag": [], "bp_rp": [], "is_binary": []}
 
     write_npz(
         output_path,
@@ -419,6 +474,7 @@ def build_catalogue(
         pair_arcsec=pair_arcsec,
         n_tiles=len(tiles),
         n_gaia_total=len(by_id),
+        stars=stars,
     )
     print(
         f"Wrote {output_path}: {len(ra_bin)} Gaia binaries out of {len(by_id)} sources "
@@ -439,6 +495,12 @@ def main(argv=None):
     parser.add_argument("--gmax", type=float, default=DEFAULT_GMAX, help="Maximum Gaia G magnitude")
     parser.add_argument("--pair-arcsec", type=float, default=DEFAULT_PAIR_ARCSEC, help="Close-pair radius (arcsec)")
     parser.add_argument("--tap-url", default=DEFAULT_TAP_URL, help="Gaia DR3 TAP sync endpoint")
+    parser.add_argument(
+        "--include-stars",
+        action="store_true",
+        help="Also store propagated positions, phot_g_mean_mag, bp_rp, and is_binary "
+        "for all fetched stars (used by Stage 2 native MASK_NATIVE and Stage 1 star colours)",
+    )
     args = parser.parse_args(argv)
 
     tiles = read_tiles(args.tile_list)
@@ -453,6 +515,7 @@ def main(argv=None):
         gmax=args.gmax,
         pair_arcsec=args.pair_arcsec,
         tap_url=args.tap_url,
+        include_stars=args.include_stars,
     )
     return 0
 

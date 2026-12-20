@@ -604,6 +604,10 @@ def get_tile_number_list(tile_name_list):
 # Radix of the object-ID encoding; see get_tile_unique_id.
 TILE_UNIQUE_ID_BASE = 10**6
 
+# Offset separating native ShapePipe object IDs (tile_detection: sextractor)
+# from MegaPipe-keyed TILE_UNIQUE_IDs so accidental cross-joins return empty.
+NATIVE_OBJECT_ID_OFFSET = 10**12
+
 
 def get_tile_id(tile_name):
     """Get Tile ID.
@@ -692,6 +696,59 @@ def split_tile_unique_id(unique_id):
     """
     unique_id = np.asarray(unique_id, dtype=np.int64)
     return np.divmod(unique_id, TILE_UNIQUE_ID_BASE)
+
+
+def get_native_object_id(tile_id, number):
+    """Return the native ShapePipe object ID ``10**12 + tile_id * 10**6 + number``.
+
+    Disjoint from :func:`get_tile_unique_id` (``< 10**12``), so native
+    self-contained detections cannot accidentally join to MegaPipe-keyed
+    external catalogues.
+
+    Parameters
+    ----------
+    tile_id : int
+        Tile ID from :func:`get_tile_id`
+    number : int or array_like
+        Object number in the tile's native SExtractor catalogue
+
+    Returns
+    -------
+    int or numpy.ndarray
+        Native object ID(s), int64
+
+    """
+    unique_id = get_tile_unique_id(tile_id, number)
+    out = np.int64(NATIVE_OBJECT_ID_OFFSET) + np.asarray(unique_id, dtype=np.int64)
+    return out[()] if out.ndim == 0 else out
+
+
+def split_native_object_id(object_id):
+    """Inverse of :func:`get_native_object_id`.
+
+    Parameters
+    ----------
+    object_id : int or array_like
+        Native object ID(s) with ``>= 10**12``
+
+    Raises
+    ------
+    CfisError
+        if any ``object_id`` lacks the ``10**12`` native offset
+
+    Returns
+    -------
+    tuple
+        tile ID(s) and object number(s)
+
+    """
+    oid = np.asarray(object_id, dtype=np.int64)
+    if oid.size and oid.min() < NATIVE_OBJECT_ID_OFFSET:
+        raise CfisError(
+            f"Native object ID must be >= {NATIVE_OBJECT_ID_OFFSET}; "
+            f"got min {oid.min()}"
+        )
+    return split_tile_unique_id(oid - np.int64(NATIVE_OBJECT_ID_OFFSET))
 
 
 def get_log_file(path, verbose=False):

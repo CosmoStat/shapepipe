@@ -47,3 +47,22 @@ def test_unique_id_rejects_number_out_of_range(number):
 def test_unique_id_rejects_tile_id_out_of_range():
     with pytest.raises(cfis.CfisError):
         cfis.get_tile_unique_id(10**6, 1)
+
+
+def test_native_object_id_round_trip_and_disjoint():
+    tile_id = 301279
+    number = np.array([1, 42, 999999])
+    oid = cfis.get_native_object_id(tile_id, number)
+    assert oid.dtype == np.int64
+    assert np.all(oid >= cfis.NATIVE_OBJECT_ID_OFFSET)
+    np.testing.assert_array_equal(oid, 10**12 + 301279 * 10**6 + number)
+    # Disjoint from every MegaPipe-keyed TILE_UNIQUE_ID
+    assert np.all(oid > cfis.get_tile_unique_id(999999, 999999))
+    t_back, n_back = cfis.split_native_object_id(oid)
+    np.testing.assert_array_equal(t_back, tile_id)
+    np.testing.assert_array_equal(n_back, number)
+
+
+def test_native_object_id_rejects_megapipe_id():
+    with pytest.raises(cfis.CfisError):
+        cfis.split_native_object_id(cfis.get_tile_unique_id(301279, 42))

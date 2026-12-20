@@ -45,6 +45,11 @@ DETECTION_IMAGE : bool
     Option to specify if detection images have been provided
 DETECTION_WEIGHT : bool
     Option to specify if detection weights have been provided
+PSF_DETECTION_DOT_SEX : str, optional
+    SExtractor configuration for detecting on the PSF-filtered image, given
+    as the last image input. It decides which objects are detected; the
+    segmentation, deblending and photometry stay those of the run without it
+    (``decouple_detection``). Unset, the module is unchanged
 ZP_FROM_HEADER : bool
     Option to to use magnitude zero points defined in the image headers
 ZP_KEY : str, optional
@@ -66,7 +71,15 @@ WORLD_POSITION : list, optional
 CCD_SIZE : list, optional
     Accepted CCD pixel bounds ``[xmin, xmax, ymin, ymax]``, 0-based and
     compared strictly
+NATIVE_DETECTION_COLS : bool, optional
+    When ``True`` (under ``tile_detection: sextractor`` without
+    ``MATCH_CATALOGUE``), write native Stage 2 columns (``OBJECT_ID``,
+    ``PSF_DET``, ``BLEND_ID``, ``N_BLEND``, ``MASK_NATIVE``, ``STAR_FLAG``)
+    onto ``LDAC_OBJECTS``
+GAIA_STAR_CAT : str, optional
+    Path to Gaia DR3 star/binary catalogue (``.npz`` or FITS) used for
+    ``MASK_NATIVE`` bright-star halo/body bits and binary veto on ``STAR_FLAG``
 
 """
 
-__all__ = ["sextractor_script"]
+__all__ = ["sextractor_script", "native_detection"]

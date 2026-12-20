@@ -447,6 +447,62 @@ single_epoch: true
 # metacal_noise fusion. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
+# Tile detection filter (tile_detect). Unset: config_tile_Sx.ini's round
+# gauss_3.0_7x7 at default_tile.sex's DETECT_THRESH, unchanged. Set, tile_detect
+# first builds a per-tile kernel from the tile's exposures' PSFEx models
+# (scripts/detect_kernel.py; psfex_interp_package/detect_kernel.py; regularized
+# in place when psfex_reg_* is active) and runs SExtractor with it at
+# detect_thresh (required with it, in sky sigmas as DETECT_THRESH): coadd_psf,
+# the tile-mean coadd PSF (15x15), or gauss3_psf_e, a 3-px Gaussian with the
+# tile-mean PSF's shape, or coadd_psf_map, which follows the PSF across the
+# tile: SExtractor detects (dual-image mode, FILTER N) on the tile
+# cross-correlated with the local coadd PSF, interpolated between the 16x16
+# grid points, and measures on the tile. For coadd_psf_map detect_thresh is in
+# sigmas of that filtered image, not of the raw tile. A round filter selects
+# noise excesses that deconvolve anti-aligned with the PSF (faint-end PSF
+# leakage); a kernel carrying the PSF's anisotropy does not. Needs psf_model
+# psfex; under tile_detection: unions_catalogue only detect_segmentation: round
+# is permitted (coupled modes need tile_detection: sextractor).
+# detect_kernel: coadd_psf_map
+# detect_thresh: 4.0
+# detect_segmentation, with coadd_psf_map only: map (default) also takes the
+# footprints, deblending and UberSeg labels from the PSF-filtered image, which
+# merges close pairs along the PSF axis; round takes them from the unchanged
+# round (or counter-stretched) run and only the choice of objects from the
+# PSF-filtered image. Objects only the latter finds get a small round footprint
+# (sextractor_package/decouple_detection.py).
+# detect_segmentation: round
+#
+# Tile-mean counter-stretched SExtractor filter (psf_model: psfex only).
+# Replaces gauss_3.0_7x7.conv with a 15x15 Gaussian stretched across the tile's
+# mean coadd PSF so PSF * filter is round (within ~1.5% of gauss_3.0_7x7.conv's
+# L2 noise norm). False (default) leaves tile_detect unchanged. Under
+# tile_detection: unions_catalogue requires detect_segmentation: round (or use
+# tile_detection: sextractor).
+counter_psf_filter: false
+# Counter-stretch strength in (0, 1] when counter_psf_filter: true
+# (default 0.60 = close-pair alpha zero-crossing at FWHM=3.0 px; 1.0 = full Option A).
+# counter_psf_strength: 0.6
+#
+# Self-contained Stage 2 native columns (requires tile_detection: sextractor).
+# Adds OBJECT_ID (10^12 + TILE_ID * 10^6 + NUMBER), PSF_DET, BLEND_ID, N_BLEND,
+# MASK_NATIVE (bits 1 Gaia star halo, 2 Gaia star body, 4 pixel defect/sat,
+# 8 no r data), and STAR_FLAG (clean tile stellar locus for Tractor PSF stars)
+# directly onto sexcat (and final_cat via final_cat_native.param).
+native_detection_cols: false
+# Gaia DR3 star/binary catalogue (.npz from build_gaia_binaries.py --include-stars
+# or FITS with RA, DEC, PHOT_G_MEAN_MAG) for MASK_NATIVE bits 1/2 and STAR_FLAG
+# binary veto.
+# gaia_star_cat: /path/to/gaia_stars.npz
+#
+# MegaPipe catalogue join tolerances (tile_detection: unions_catalogue only;
+# defaults 1.0 px and 0.98 match config_tile_Sx.ini byte-identically when
+# unset). With counter_psf_filter + detect_segmentation: round, pairing against
+# MegaPipe needs a wider radius (e.g. 3.0 px) and relaxed min fraction (e.g.
+# 0.95) to avoid PSF-dependent 1-px cut bias on newly unmerged close pairs.
+# unions_match_radius: 1.0
+# unions_match_min_fraction: 0.98
+
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore

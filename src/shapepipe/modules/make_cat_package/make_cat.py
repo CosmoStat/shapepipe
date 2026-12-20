@@ -104,20 +104,21 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     """
     sexcat_file = file_io.FITSCatalogue(sexcat_path, SEx_catalogue=True)
     sexcat_file.open()
-    data = np.copy(sexcat_file.get_data())
-    sexcat_file.close()
-
+    raw = sexcat_file.get_data()
+    skip = ("VIGNET", "SEG_VIGNET", "SEG_LABEL") if remove_vignet else ()
     columns = {
-        name: data[name]
-        for name in data.dtype.names
-        if not (remove_vignet and name in ("VIGNET", "SEG_VIGNET", "SEG_LABEL"))
+        name: np.array(raw[name], copy=True)
+        for name in raw.dtype.names
+        if name not in skip
     }
+    n_rows = len(raw)
+    sexcat_file.close()
 
     tile_name = os.path.basename(sexcat_path)
     nix, niy = cfis.get_tile_number(tile_name)
-    columns["TILE_ID"] = np.full(len(data), float(f"{nix}.{niy}"))
+    columns["TILE_ID"] = np.full(n_rows, float(f"{nix}.{niy}"))
     columns["TILE_UNIQUE_ID"] = cfis.get_tile_unique_id(
-        cfis.get_tile_id(tile_name), data["NUMBER"]
+        cfis.get_tile_id(tile_name), columns["NUMBER"]
     )
 
     return columns
