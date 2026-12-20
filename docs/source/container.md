@@ -167,3 +167,43 @@ The image uses plain Python and uv for Python dependencies, and Debian's
 `psfex` and `source-extractor` packages for the Astromatic binaries.
 See `Dockerfile` for the source-built OpenMPI version and host-compatibility
 requirements.
+
+## Shadowing a pure-Python checkout with `PYTHONPATH`
+
+When you need the container to run a different build of a pure-Python library
+than the one baked into `/app/.venv` — a feature worktree, an unreleased branch,
+or this repository's own `src/` against an older image — prepend the host
+checkout to `PYTHONPATH`. Python resolves prepended paths first, so the on-disk
+checkout shadows `/app/.venv` without rebuilding the image:
+
+```bash
+apptainer exec --bind <data-mounts> <image.sif> bash -c \
+  "cd <repo-worktree> && \
+   PYTHONPATH=/path/to/libfoo-checkout:<repo-worktree>/src \
+   python -m pytest <targets> -o addopts='' -q"
+```
+
+- Pass the **parent** of the importable package directory (the directory
+  containing `foo/`, not `foo/` itself); separate multiple paths with `:`.
+- `-o addopts=''` clears `pyproject.toml`'s pytest defaults when an option's
+  plugin (such as `pytest-cov`) is not needed for a quick run.
+- Use `PYTHONPATH` shadowing for local verification; land the real change in
+  `pyproject.toml` and `uv.lock` so CI and the published image stay in sync.
+
+## Testing container changes: build remotely, pull locally
+
+Avoid running `apptainer build` on a quota-limited cluster — builds are slow
+and scratch usage is large. For changes to `Dockerfile`, `pyproject.toml`, or
+`uv.lock`:
+
+1. Edit and push your branch.
+2. Let `.github/workflows/deploy-image.yml` build, test, and publish
+   `ghcr.io/cosmostat/shapepipe:<branch>` (watch with `gh run watch` or
+   `gh run list --branch <branch>`).
+3. Pull and test on the cluster:
+   ```bash
+   apptainer pull docker://ghcr.io/cosmostat/shapepipe:<branch>
+   ```
+
+On a quota-limited cluster, keep SIFs and Apptainer scratch off `$HOME` by
+setting `APPTAINER_TMPDIR` and `APPTAINER_CACHEDIR` to a roomy data partition.

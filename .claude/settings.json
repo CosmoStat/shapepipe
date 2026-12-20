@@ -1,0 +1,10 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(**/*.blind.json)",
+      "Read(**/blind/**)",
+      "Read(.env)",
+      "Read(.env.*)"
+    ]
+  }
+}
