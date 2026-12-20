@@ -54,6 +54,11 @@ TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
 # so a SExtractor run does not report the stage as not run.
 if os.environ.get("SP_TILE_DETECTION") == "unions_catalogue":
     TILE_STAGES.insert(TILE_STAGES.index("tile_detect"), "tile_get_catalogue")
+_sp_shape_est = os.environ.get("SP_SHAPE_ESTIMATOR", "metacal")
+if _sp_shape_est == "genshear":
+    TILE_STAGES[TILE_STAGES.index("tile_ngmix")] = "tile_genshear"
+elif _sp_shape_est == "both":
+    TILE_STAGES.insert(TILE_STAGES.index("tile_ngmix") + 1, "tile_genshear")
 EXP_STAGES = ["exp_get_images", "exp_split", "exp_psf"]
 if os.environ.get("SP_EXPOSURE_MASKING") == "weightmask":
     EXP_STAGES.insert(EXP_STAGES.index("exp_psf"), "exp_weightmask")

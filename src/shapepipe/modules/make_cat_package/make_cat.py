@@ -253,12 +253,14 @@ class SaveCatalogue:
         err_msg = None
         if mode == "ngmix":
             err_msg = self._save_ngmix_data(cat_path, moments)
+        elif mode == "genshear":
+            err_msg = self._save_genshear_data(cat_path)
         elif mode == "psf":
             self._save_psf_data(cat_path, n_epoch_slots, epoch_slots)
         else:
             err_msg = (
                 f"Invalid process mode ({mode}) for "
-                + '``make_cat.Savecatalogue``. Options are "ngmix" '
+                + '``make_cat.Savecatalogue``. Options are "ngmix", "genshear" '
                 + 'or "psf".'
             )
 
@@ -754,3 +756,61 @@ class SaveCatalogue:
         galaxy_psf_cat.close()
 
         self._output_dict = {"N_EPOCH": n_epoch, **self._output_dict}
+
+    def _save_genshear_data(self, genshear_cat_path):
+        """Save GENSHEAR Data into the final tile catalogue, matched by NUMBER."""
+        from astropy.io import fits
+        from shapepipe.modules.genshear_package.genshear_measure import (
+            DEFAULT_SIZE_CUTS,
+            genshear_column_defaults,
+        )
+
+        n_obj = len(self._obj_id)
+        self._w_log.info(f"writing genshear info for {n_obj} objects")
+        defaults = genshear_column_defaults(n_obj, size_cuts=DEFAULT_SIZE_CUTS)
+
+        with fits.open(genshear_cat_path) as hdul:
+            hdu = hdul["GENSHEAR"] if "GENSHEAR" in hdul else hdul[1]
+            data = hdu.data
+            names = list(data.names) if data is not None else []
+            for col in names:
+                if col != "NUMBER" and col not in defaults:
+                    dt = data[col].dtype
+                    fill = -1 if np.issubdtype(dt, np.integer) else 0.0
+                    defaults[col] = np.full(
+                        n_obj,
+                        fill,
+                        dtype=np.int32 if np.issubdtype(dt, np.integer) else np.float64,
+                    )
+
+            for col, arr in defaults.items():
+                self._add2dict(col, arr)
+
+            if data is None or len(data) == 0 or n_obj == 0:
+                return None
+
+            gs_num = np.asarray(data["NUMBER"], dtype=np.int64)
+            target_num = np.asarray(self._obj_id, dtype=np.int64)
+            if len(gs_num) == n_obj and np.array_equal(gs_num, target_num):
+                for col in names:
+                    if col == "NUMBER":
+                        continue
+                    self._output_dict[col][:] = np.asarray(data[col])
+                return None
+
+            id_map = {int(num): idx for idx, num in enumerate(target_num)}
+            src_rows = []
+            dst_rows = []
+            for s_idx, num in enumerate(gs_num):
+                d_idx = id_map.get(int(num))
+                if d_idx is not None:
+                    src_rows.append(s_idx)
+                    dst_rows.append(d_idx)
+            if dst_rows:
+                s_arr = np.asarray(src_rows, dtype=np.int64)
+                d_arr = np.asarray(dst_rows, dtype=np.int64)
+                for col in names:
+                    if col == "NUMBER":
+                        continue
+                    self._output_dict[col][d_arr] = np.asarray(data[col])[s_arr]
+        return None

@@ -317,8 +317,10 @@ rule tile_merge_headers:
 # ${SP_BLEND_HANDLING:-noisefill}), which reruns only tile_ngmix on a flip.
 BLEND_ENV = {
     "tile_detect": {"SP_SEG_VIGNET": "True"},
-    **({"tile_ngmix": {"SP_BLEND_HANDLING": "uberseg"}}
-       if BLEND_HANDLING == "uberseg" else {}),
+    **({"tile_ngmix": {"SP_BLEND_HANDLING": BLEND_HANDLING}}
+       if BLEND_HANDLING in ("uberseg", "uberseg_noisefill") else {}),
+    **({"tile_genshear": {"SP_BLEND_HANDLING": BLEND_HANDLING}}
+       if SHAPE_ESTIMATOR in ("genshear", "both") and BLEND_HANDLING in ("uberseg", "uberseg_noisefill") else {}),
 }
 
 
@@ -606,6 +608,21 @@ def _tile_vignets_env():
     return env or None
 
 
+def _genshear_vignets_ini():
+    if SHAPE_ESTIMATOR not in ("genshear", "both"):
+        return []
+    ini_name = f"config_tile_PiViVi_{PSF_MODEL}.ini"
+    copy_cmd = f'cp -f "$SP_CONFIG/{ini_name}" "$SP_LOCAL/{ini_name}"\n'
+    return [f'''{copy_cmd}python3 - "$SP_LOCAL/{ini_name}" << "PYGSSTAMP"
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+txt = p.read_text()
+assert "STAMP_SIZE = 51" in txt, f"expected STAMP_SIZE = 51 in {{p}}"
+p.write_text(txt.replace("STAMP_SIZE = 51", "STAMP_SIZE = {GENSHEAR_STAMP_SIZE}", 1))
+PYGSSTAMP''']
+
+
 # PSF interpolation and galaxy postage stamps: the last exposure-product reader.
 # The vignette store is node-local (see tile_local()).
 rule tile_vignets:
@@ -635,7 +652,7 @@ rule tile_vignets:
                 (f'rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi/{PSF_MODEL}_interp_runner"\n'
                  if PSF_REUSE_PREP else TILE_VIGNET_FRESH),
                 TILE_NGMIX_RANGES,
-            ]),
+            ] + _genshear_vignets_ini()),
         script_hash = SCRIPT_HASH,
         # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
         # it carries the splitter's fingerprint too. Same hash, same constant —
@@ -670,6 +687,7 @@ rule tile_vignets:
         # The completeness check is pointed at the node-local run root; see
         # sp_shell's check_args for what the two flags do.
         sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini",
+                 config_dir="$SP_LOCAL" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG",
                  check_args=' --run-dir "$SP_LOCAL" --unit {wildcards.tile}',
                  post=keep_module_logs("$NGMIX_VIGNET_DIR", "run_sp_tile_PiViVi"))
 
@@ -893,13 +911,105 @@ rule tile_ngmix:
                                        "run_sp_tile_ngmix_Ng{wildcards.chunk}u"))
 
 
+if SHAPE_ESTIMATOR in ("genshear", "both"):
+    rule tile_genshear:
+        group: TILE_GROUP
+        input:
+            vignets  = rules.tile_vignets.output.manifest,
+            sx       = rules.tile_detect.output.manifest,
+        output:
+            manifest = f"{TILE_DIR}/manifests/tile_genshear_{{chunk}}.json",
+            chunkdir = temp(directory(f"{TILE_DIR}/output/run_sp_tile_genshear_Gs{{chunk}}u")),
+        log:
+            f"{TILE_DIR}/logs/tile_genshear_{{chunk}}.json"
+        params:
+            pre = lambda wc: unit_pre(
+                "tile_genshear", wc.tile,
+                env={
+                    "SP_GENSHEAR_CHUNK": wc.chunk,
+                    "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                    "SP_GENSHEAR_ESTIMATOR": GENSHEAR_ESTIMATOR,
+                    "SP_GENSHEAR_IV_SNR_KNEE": GENSHEAR_IV_SNR_KNEE,
+                    "SP_GENSHEAR_CENTROID_SOURCE": GENSHEAR_CENTROID_SOURCE,
+                    "SP_GENSHEAR_SIZE_CUTS": GENSHEAR_SIZE_CUTS,
+                    **({"SP_GENSHEAR_EXTERNAL_CENTROIDS": GENSHEAR_EXTERNAL_CENTROIDS}
+                       if GENSHEAR_EXTERNAL_CENTROIDS else {}),
+                    **blend_env("tile_genshear"),
+                },
+                pre_run=[
+                    tile_local(wc.tile),
+                    TILE_VIGNET_REQUIRED,
+                    f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
+                    f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
+                    'eval "$ngmix_range_out"',
+                ],
+            ),
+            script_hash = SCRIPT_HASH,
+            range_hash = NGMIX_RANGE_HASH
+        threads: 1
+        retries: 2
+        benchmark:
+            f"{TILE_DIR}/manifests/tile_genshear_{{chunk}}.benchmark.tsv"
+        resources:
+            mem_mb = lambda wc, attempt: 4500 * attempt,
+            runtime = lambda wc, attempt: 45 * attempt,
+            slurm_extra = TILE_SLURM_EXTRA
+        shell:
+            sp_shell("tile_genshear", "config_tile_Gs_template.ini",
+                     post=keep_module_logs("{output.chunkdir}",
+                                           "run_sp_tile_genshear_Gs{wildcards.chunk}u"))
+
+
 def ngmix_manifests(wc):
-    return [f"{tile_dir(wc.tile)}/manifests/tile_ngmix_{k}.json"
-            for k in range(1, NGMIX_CHUNKS + 1)]
+    out = []
+    if SHAPE_ESTIMATOR in ("metacal", "both"):
+        out.extend(f"{tile_dir(wc.tile)}/manifests/tile_ngmix_{k}.json"
+                   for k in range(1, NGMIX_CHUNKS + 1))
+    if SHAPE_ESTIMATOR in ("genshear", "both"):
+        out.extend(f"{tile_dir(wc.tile)}/manifests/tile_genshear_{k}.json"
+                   for k in range(1, NGMIX_CHUNKS + 1))
+    return out
+
 
 def ngmix_chunkdirs(wc):
-    return [f"{tile_dir(wc.tile)}/output/run_sp_tile_ngmix_Ng{k}u"
-            for k in range(1, NGMIX_CHUNKS + 1)]
+    out = []
+    if SHAPE_ESTIMATOR in ("metacal", "both"):
+        out.extend(f"{tile_dir(wc.tile)}/output/run_sp_tile_ngmix_Ng{k}u"
+                   for k in range(1, NGMIX_CHUNKS + 1))
+    if SHAPE_ESTIMATOR in ("genshear", "both"):
+        out.extend(f"{tile_dir(wc.tile)}/output/run_sp_tile_genshear_Gs{k}u"
+                   for k in range(1, NGMIX_CHUNKS + 1))
+    return out
+
+
+def _merge_cats_pre():
+    if SHAPE_ESTIMATOR == "metacal":
+        return None
+    if SHAPE_ESTIMATOR == "genshear":
+        in_dir = "$SP_RUN/output/run_sp_tile_genshear_Gs1u/genshear_runner/output"
+        fpat = "genshear"
+        fext = ".fits"
+    else:
+        in_dir = "$SP_RUN/output/run_sp_tile_ngmix_Ng1u/ngmix_runner/output, $SP_RUN/output/run_sp_tile_genshear_Gs1u/genshear_runner/output"
+        fpat = "ngmix, genshear"
+        fext = ".fits, .fits"
+    return [
+        'mkdir -p "$SP_RUN/genshear_cfg"',
+        f'''python3 - "$SP_CONFIG/config_tile_Ms.ini" "$SP_RUN/genshear_cfg/config_tile_Ms.ini" << "PYMS"
+import sys
+from pathlib import Path
+txt = Path(sys.argv[1]).read_text()
+txt = txt.replace(
+    "INPUT_DIR = $SP_RUN/output/run_sp_tile_ngmix_Ng1u/ngmix_runner/output",
+    "INPUT_DIR = {in_dir}",
+    1,
+)
+txt = txt.replace("FILE_PATTERN = ngmix", "FILE_PATTERN = {fpat}", 1)
+txt = txt.replace("FILE_EXT = .fits", "FILE_EXT = {fext}", 1)
+Path(sys.argv[2]).write_text(txt)
+PYMS''',
+    ]
+
 
 # The gather: merge the N chunk catalogues. N_SPLIT_MAX comes from the workflow's
 # own chunk count via $NGMIX_N_CHUNKS (env-expanded by the module).
@@ -913,8 +1023,14 @@ rule tile_merge_cats:
     log:
         f"{TILE_DIR}/logs/tile_merge_cats.json"
     params:
-        pre = lambda wc: unit_pre("tile_merge_cats", wc.tile,
-                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}),
+        pre = (
+            (lambda wc: unit_pre("tile_merge_cats", wc.tile,
+                                 env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
+                                 pre_run=_merge_cats_pre()))
+            if SHAPE_ESTIMATOR in ("genshear", "both")
+            else (lambda wc: unit_pre("tile_merge_cats", wc.tile,
+                                      env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}))
+        ),
         script_hash = SCRIPT_HASH
     threads: 8
     resources:
@@ -923,7 +1039,8 @@ rule tile_merge_cats:
         runtime = 10,
         slurm_extra = TILE_SLURM_EXTRA
     shell:
-        sp_shell("tile_merge_cats", "config_tile_Ms.ini")
+        sp_shell("tile_merge_cats", "config_tile_Ms.ini",
+                 config_dir="$SP_RUN/genshear_cfg" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG")
 
 # The run's science product. make_cat also reads the vignette store's
 # configured PSF-interpolation output, so it — not ngmix — is the store's last reader.
@@ -945,10 +1062,35 @@ rule tile_make_cat:
     log:
         f"{TILE_DIR}/logs/tile_make_cat.json"
     params:
-        pre = lambda wc: unit_pre("tile_make_cat", wc.tile,
-                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
-                                  pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
-                                           *([] if KEEP_TILE_LOCAL else [TILE_CLEAN])]),
+        pre = lambda wc: unit_pre(
+            "tile_make_cat", wc.tile,
+            env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
+            pre_run=[
+                tile_local(wc.tile),
+                TILE_VIGNET_REQUIRED,
+                *([f'''cp -f "$SP_CONFIG/config_tile_Mc.ini" "$SP_LOCAL/config_tile_Mc.ini"
+python3 - "$SP_LOCAL/config_tile_Mc.ini" << "PYMC"
+import sys
+from pathlib import Path
+p = Path(sys.argv[1])
+txt = p.read_text()
+if "{SHAPE_ESTIMATOR}" == "genshear":
+    txt = txt.replace("FILE_PATTERN = sexcat, galaxy_psf, ngmix", "FILE_PATTERN = sexcat, galaxy_psf, genshear", 1)
+    txt = txt.replace("SHAPE_MEASUREMENT_TYPE = ngmix", "SHAPE_MEASUREMENT_TYPE = genshear", 1)
+else:
+    txt = txt.replace(
+        "$SP_RUN/output/run_sp_tile_Ms/merge_sep_cats_runner/output",
+        "$SP_RUN/output/run_sp_tile_Ms/merge_sep_cats_runner/output, $SP_RUN/output/run_sp_tile_Ms/merge_sep_cats_runner/output",
+        1,
+    )
+    txt = txt.replace("FILE_PATTERN = sexcat, galaxy_psf, ngmix", "FILE_PATTERN = sexcat, galaxy_psf, ngmix, genshear", 1)
+    txt = txt.replace("FILE_EXT = .fits, .sqlite, .fits", "FILE_EXT = .fits, .sqlite, .fits, .fits", 1)
+    txt = txt.replace("SHAPE_MEASUREMENT_TYPE = ngmix", "SHAPE_MEASUREMENT_TYPE = ngmix, genshear", 1)
+p.write_text(txt)
+PYMC'''] if SHAPE_ESTIMATOR in ("genshear", "both") else []),
+                *([] if KEEP_TILE_LOCAL else [TILE_CLEAN]),
+            ],
+        ),
         script_hash = SCRIPT_HASH
     threads: 8
     resources:
@@ -962,6 +1104,7 @@ rule tile_make_cat:
         # publish is guarded on rc, so a job whose shapepipe_run died never
         # publishes a catalogue for a manifest snakemake is about to delete.
         sp_shell("tile_make_cat", "config_tile_Mc.ini",
+                 config_dir="$SP_LOCAL" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG",
                  post="if [ $rc -eq 0 ]; then\n"
                       '  cp -f "$(ls -1 "$SP_RUN"/output/run_sp_tile_Mc/make_cat_runner'
                       '/output/final_cat*.hdf5 | head -1)" {output.final_cat}\n'
@@ -1048,13 +1191,18 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # Append optional HSC z and Stage 2 native columns after final_cat.param.
+        # Compose final_cat.param with the optional HSC z, Stage 2 native and genshear
+        # column files. genshear-only drops the ngmix shape columns but keeps the
+        # NGMIX_SNR_* / NGMIX_NFEV_FIT_* diagnostics the catalogue cuts read.
         + (
-            " --param-file <(cat '{params.param_file}'"
-            + (f" '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
-            + (f" '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
+            " --param-file <("
+            + (f"grep -v -E '^NGMIX_' '{{params.param_file}}'; grep -E '^NGMIX_(SNR|NFEV_FIT)_' '{{params.param_file}}'"
+               if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
+            + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
+            + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
+            + (f"; cat '{FINAL_CAT_GENSHEAR_PARAM}'" if SHAPE_ESTIMATOR in ("genshear", "both") else "")
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS)
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or SHAPE_ESTIMATOR in ("genshear", "both"))
             else " --param-file '{params.param_file}'"
         ) +
         " --snapshot-json '{params.snapshot}'"

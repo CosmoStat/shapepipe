@@ -60,7 +60,7 @@ _GMIX_LOW_DETVAL = _gmix_nb.GMIX_LOW_DETVAL
 ngmix.fitting.results.fill_fdiff = _fill_fdiff_checked
 
 # Neighbour treatments selectable with the BLEND_HANDLING option.
-BLEND_HANDLINGS = ("noisefill", "uberseg")
+BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 
 # How interpolated defects enter the image and the weight map, selectable
 # with the DEFECT_WEIGHTING option (see :func:`defect_weighting_masks`), and
@@ -1845,7 +1845,7 @@ class Ngmix(object):
 
         # Fail before the per-object loop, whose try/except would otherwise
         # drop every object one by one (shapepipe#776).
-        if self._blend_handling == "uberseg" and tile_cat.seg is None:
+        if self._blend_handling in ("uberseg", "uberseg_noisefill") and tile_cat.seg is None:
             raise ValueError(
                 "BLEND_HANDLING = uberseg needs the tile catalogue's"
                 + f" SEG_VIGNET column, which {self._tile_cat_path} lacks;"
@@ -2075,7 +2075,7 @@ class Ngmix(object):
             # and is used for both the uberseg mask and the neighbour flag.
             # NUMBER defines the target even if its tile-stamp centre
             # falls on sky or a neighbour. The central label is diagnostic.
-            if self._blend_handling == "uberseg":
+            if self._blend_handling in ("uberseg", "uberseg_noisefill"):
                 self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
             if hsc_z is not None:
                 stamp.z = hsc_z.stamp(i_tile, stamp, obj_id)
@@ -2985,7 +2985,7 @@ def prepare_ngmix_weights(
             f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
             + f" {WEIGHT_SOURCES}"
         )
-    if blend_handling == "uberseg" and (seg is None or object_number is None):
+    if blend_handling in ("uberseg", "uberseg_noisefill") and (seg is None or object_number is None):
         raise ValueError(
             "blend_handling='uberseg' requires a segmentation map and the"
             + " central object_number; none reached prepare_ngmix_weights."
@@ -3001,6 +3001,9 @@ def prepare_ngmix_weights(
         removed_neighbour = np.asarray(neighbour, dtype=bool)
     elif blend_handling == "uberseg":
         neighbour_side = uberseg_mask(seg, object_number, dilate_neighbour)
+    elif blend_handling == "uberseg_noisefill":
+        removed_neighbour = uberseg_mask(seg, object_number, dilate_neighbour)
+        neighbour_side = removed_neighbour
     # Pixels whose light the image keeps raw.
     clean = ~(defect | removed_neighbour)
     weighted = clean & ~neighbour_side

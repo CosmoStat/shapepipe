@@ -30,6 +30,16 @@ input_type: data
 # comparison needs its own `run:`.
 blend_handling: uberseg
 
+# Shape estimator selection: `metacal` (default, ngmix metacalibration),
+# `genshear` (optional Stein-calibrated genshear_runner), or `both`.
+shape_estimator: metacal
+genshear_estimator: moments
+genshear_stamp_size: 75
+genshear_iv_snr_knee: 18.0
+genshear_centroid_source: wcs
+genshear_external_centroids: null
+genshear_size_cuts: "0.4,0.707"
+
 # Default settings per input_type, can be overridden by a user-defined run config file.
 # - tile_detection: both run SExtractor on the tile. `unions_catalogue` (data)
 #   also fetches the UNIONS per-tile catalogue and joins the detections to it,

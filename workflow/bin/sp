@@ -390,6 +390,7 @@ case "$cmd" in
     shift
     SP_TILE_DETECTION="$(cfg tile_detection)" \
     SP_EXPOSURE_MASKING="$(cfg exposure_masking)" \
+    SP_SHAPE_ESTIMATOR="$(cfg shape_estimator)" \
     python "$(code_root)/workflow/scripts/run_report.py" \
       --run-dir "$RUN_DIR" --index "$INDEX_DB" \
       --status manual "$@"

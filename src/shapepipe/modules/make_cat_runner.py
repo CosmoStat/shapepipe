@@ -39,7 +39,9 @@ def make_cat_runner(
 
     @sc [decision:masking.sky_mask_application]
     """
-    tile_sexcat_path, galaxy_psf_path, shape1_cat_path = input_file_list
+    tile_sexcat_path = input_file_list[0]
+    galaxy_psf_path = input_file_list[1]
+    shape_cat_paths = list(input_file_list[2:])
 
     # Fetch shape measurement type
     shape_type_list = config.getlist(
@@ -47,8 +49,13 @@ def make_cat_runner(
         "SHAPE_MEASUREMENT_TYPE",
     )
     for shape_type in shape_type_list:
-        if shape_type.lower() != "ngmix":
-            raise ValueError("SHAPE_MEASUREMENT_TYPE must be [ngmix]")
+        if shape_type.lower() not in ("ngmix", "genshear"):
+            raise ValueError("SHAPE_MEASUREMENT_TYPE entries must be in [ngmix, genshear]")
+    if len(shape_cat_paths) < len(shape_type_list):
+        raise ValueError(
+            f"Expected {len(shape_type_list)} shape catalogue input(s) for "
+            f"SHAPE_MEASUREMENT_TYPE={shape_type_list}, got {len(shape_cat_paths)}"
+        )
 
     # Fetch PSF data option
     if config.has_option(module_config_sec, "SAVE_PSF_DATA"):
@@ -68,9 +75,9 @@ def make_cat_runner(
         final_cat, len(final_cat["NUMBER"]), w_log
     )
     w_log.info("Save shape measurement data")
-    for shape_type in shape_type_list:
+    for idx, shape_type in enumerate(shape_type_list):
         w_log.info(f"Save {shape_type.lower()} data")
-        err_msg = sc_inst.process(shape_type.lower(), shape1_cat_path)
+        err_msg = sc_inst.process(shape_type.lower(), shape_cat_paths[idx])
         # An incomplete catalogue is never written.
         if err_msg is not None:
             w_log.info(err_msg)
