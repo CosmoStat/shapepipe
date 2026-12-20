@@ -4,13 +4,7 @@
       "Read(**/*.blind.json)",
       "Read(**/blind/**)",
       "Read(.env)",
-      "Read(.env.*)",
-      "Bash(git * --hard*)",
-      "Bash(git checkout -- *)",
-      "Bash(git clean *)",
-      "Bash(git restore *)",
-      "Bash(git stash drop *)",
-      "Bash(git stash clear)"
+      "Read(.env.*)"
     ]
   }
 }
