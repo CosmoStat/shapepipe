@@ -4,6 +4,7 @@ Model selection, sky angles and the catalogue join run without JAX; the fits
 are tested against GalSim renderings, which share no code with the fitter.
 """
 
+import re
 from pathlib import Path
 
 import h5py
@@ -213,3 +214,15 @@ def test_growth_curve_quantities(fitted):
     assert (cols["MORPH_SPREAD_MODEL"][1:] > 0.005).all()
     i, j = names.index("n1"), names.index("n4")
     assert cols["CONC_82"][j] > cols["CONC_82"][i]
+
+
+@pytest.mark.parametrize("config", ["cfis", "cfis_image_sims"])
+def test_workflow_config_reads_the_detection_stage_s_catalogue(config):
+    """The runner matches files by prefix: its first pattern has to be the
+    suffix tile_detect gives the catalogue."""
+    root = CONFIG / config
+    suffix = re.search(r"^SUFFIX = (\w+)$",
+                       (root / "config_tile_Sx.ini").read_text(), re.M)[1]
+    pattern = re.search(r"^FILE_PATTERN = (\w+),",
+                        (root / "config_tile_Mo.ini").read_text(), re.M)[1]
+    assert pattern == suffix
