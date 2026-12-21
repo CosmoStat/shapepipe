@@ -1150,3 +1150,32 @@ def test_make_cat_persists_nfev_fit_and_final_cat_params_keep_it(tmp_path):
         for ext in SHEAR_EXTS:
             assert f"NGMIX_NFEV_FIT_{ext}" in param_lines
             assert f"NGMIX_SNR_{ext}" in param_lines
+
+
+def test_make_cat_accepts_ngmix_catalogue_without_nfev_fit(tmp_path):
+    """An ngmix catalogue older than ``nfev_fit`` still makes a catalogue.
+
+    The five ``NGMIX_NFEV_FIT_*`` columns are then absent, not filled with a
+    made-up count, and every other column is bit-identical to the run on the
+    same catalogue with ``nfev_fit``.
+    """
+    new_path, old_path = tmp_path / "new.fits", tmp_path / "old.fits"
+    _write_ngmix_cat(new_path, [10, 20])
+    with fits.open(new_path) as hdul:
+        for ext in SHEAR_EXTS:
+            table = hdul[ext]
+            table.columns.del_col("nfev_fit")
+            hdul[ext] = fits.BinTableHDU.from_columns(table.columns, name=ext)
+        hdul.writeto(old_path)
+    with fits.open(old_path) as hdul:
+        assert "nfev_fit" not in hdul["1P"].columns.names
+
+    # Object 30 was never fit, so the sentinels are compared too.
+    new = _run_save_ngmix(new_path, [10, 20, 30])
+    old = _run_save_ngmix(old_path, [10, 20, 30])
+
+    assert set(new) - set(old) == {f"NGMIX_NFEV_FIT_{e}" for e in SHEAR_EXTS}
+    assert set(old) <= set(new)
+    for name, values in old.items():
+        assert values.dtype == new[name].dtype, name
+        assert values.tobytes() == new[name].tobytes(), name

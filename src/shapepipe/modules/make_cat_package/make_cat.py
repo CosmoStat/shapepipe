@@ -337,6 +337,14 @@ class SaveCatalogue:
         see those functions for the definitions of each PSF family. The two
         families contain independent fits of different PSFs.
 
+        ``NGMIX_NFEV_FIT_<SHEAR>`` is the fit's iteration count, -1 where
+        ngmix did not fit the object. The numba and jax backends stop at 100
+        (``batches.LM_PARS``) and may still report ``FLAGS`` 0 there, so this
+        column is the only record of a fit that hit the cap. An ngmix
+        catalogue written without ``nfev_fit`` gives a final catalogue
+        without these columns; merging it needs a ``final_cat.param`` that
+        does not ask for them.
+
         Parameters
         ----------
         ngmix_cat_path : str
