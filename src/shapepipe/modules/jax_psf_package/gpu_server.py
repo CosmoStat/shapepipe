@@ -71,6 +71,7 @@ def _dispatch_request(req: dict) -> dict:
             own_star_cat=req.get("own_star_cat", ""),
             star_split_half=req.get("star_split_half", ""),
             chromatic_mode=req.get("chromatic_mode"),
+            optics_prior_path=req.get("optics_prior_path"),
         )
     if op == "tractor":
         from shapepipe.modules.tractor_package import TractorPhotometry

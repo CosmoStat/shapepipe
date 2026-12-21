@@ -464,7 +464,14 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
 
     passes = raw.pop("star_split_passes", None)
-    _standalone_modes = ("rung2_nonaffine", "stack5", "jax_nonaffine", "jax_nonaffine_chromatic")
+    _standalone_modes = (
+        "rung2_nonaffine",
+        "stack5",
+        "jax_nonaffine",
+        "jax_nonaffine_chromatic",
+        "jax_nonaffine_shared_optics",
+        "stack5_shared_optics",
+    )
     _psf_wants_gpu = (
         str(cfg.get("psf_backend") or "auto").strip().lower() != "cpu"
         and (

@@ -125,6 +125,8 @@ STANDALONE_JAX_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
     "stack5",
     "jax_nonaffine",
     "jax_nonaffine_chromatic",
+    "jax_nonaffine_shared_optics",
+    "stack5_shared_optics",
 )
 
 
@@ -143,6 +145,8 @@ def _exp_psf_env():
             "stack5",
             "jax_nonaffine",
             "jax_nonaffine_chromatic",
+            "jax_nonaffine_shared_optics",
+            "stack5_shared_optics",
         )
         if _joint_prior or PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
             if PSFEX_REG_LAMBDA not in ("0", "0.0"):

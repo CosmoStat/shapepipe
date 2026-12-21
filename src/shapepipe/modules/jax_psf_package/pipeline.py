@@ -63,6 +63,10 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     schur_fisher_core3_padded,
     solve_stage2_fisher_gp,
 )
+from shapepipe.modules.jax_psf_package.optics_prior import (
+    load_optics_prior,
+    prepare_stage2_optics_context,
+)
 from shapepipe.modules.jax_psf_package.render import (
     N_CCDS_FULL,
     jax_adaptive_moments,
@@ -147,6 +151,39 @@ def default_nonaffine_config(
 ) -> Rung2NonAffineConfig:
     """Return the validated standalone zero-PSFEx Rung 2 non-affine configuration."""
     return Rung2NonAffineConfig(
+        chromatic=ChromaticConfig(
+            mode=chromatic_mode,
+            phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
+            fit_fp_wedge=False,
+        ),
+    )
+
+
+def default_shared_optics_config(
+    chromatic_mode: str = "none",
+    optics_prior_path: Optional[str] = None,
+    chromatic_params: Optional[PhysicalChromaticParams] = None,
+) -> Rung2NonAffineConfig:
+    """Return the reduced-DOF shared-optics + Von Karman standalone non-affine configuration.
+
+    Tightens Stage 1 to degree-4 focal-plane and linear-only per-CCD non-affine terms
+    (suppressing spin-2 4th-moment fit noise) and replaces Stage 2's per-exposure
+    degree-8 polynomial and full CCD jumps with a scalable 40-CCD static optical surface,
+    16 coupled dynamic optical eigenmodes, a degree-4 global polynomial, shrunk linear-only
+    per-CCD residuals, and a wind-anisotropic Von Karman turbulence GP.
+    """
+    return Rung2NonAffineConfig(
+        fp_poly_deg_s1=4,
+        prior_scale_shape=0.5,
+        prior_scale_size=0.7,
+        ccd_rms_shape=(0.0020, 0.0006, 0.0),
+        ccd_rms_size=(0.020, 0.0040, 0.0),
+        kernel="aniso_vonkarman",
+        use_shared_optics=True,
+        optics_prior_path=optics_prior_path,
+        optics_k_dyn=16,
+        optics_poly_deg=4,
+        optics_ccd_res_scale=0.4,
         chromatic=ChromaticConfig(
             mode=chromatic_mode,
             phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
@@ -318,9 +355,19 @@ def jax_nonaffine_star_fields(
     n_nodes_tot = N_CCDS_FULL * n_grid
     node_ccd_arr = np.repeat(np.arange(N_CCDS_FULL, dtype=np.int32), n_grid)
     node_psi_fp = np.empty((n_nodes_tot, 6), dtype=np.float64)
+    node_u_fp = np.empty(n_nodes_tot, dtype=np.float64)
+    node_v_fp = np.empty(n_nodes_tot, dtype=np.float64)
+    node_fx = np.empty(n_nodes_tot, dtype=np.float64)
+    node_fy = np.empty(n_nodes_tot, dtype=np.float64)
     for c in node_ccds:
         sign = -1.0 if R.is_top_ccd(c) else 1.0
-        node_psi_fp[c * n_grid : (c + 1) * n_grid] = R.ortho_design(sign * u_g, sign * v_g)
+        cx, cy = R.ccd_center_fp(c)
+        uc, vc = sign * u_g, sign * v_g
+        sl = slice(c * n_grid, (c + 1) * n_grid)
+        node_u_fp[sl], node_v_fp[sl] = uc, vc
+        node_fx[sl], node_fy[sl] = cx + uc * R.LX, cy + vc * R.LY
+        node_psi_fp[sl] = R.ortho_design(uc, vc)
+    optics_prior = load_optics_prior(cfg.optics_prior_path) if cfg.use_shared_optics else None
     kx_zn = jnp.broadcast_to(s1["kx_zero"], (n_nodes_tot, n_nat, n_mod))
     ky_zn = jnp.broadcast_to(s1["ky_zero"], (n_nodes_tot, n_nat, n_mod))
     node_nat = render_ccd_basis_with_mats(
@@ -387,6 +434,19 @@ def jax_nonaffine_star_fields(
             if use_chrom
             else None
         )
+        optics_ctx = (
+            prepare_stage2_optics_context(
+                optics_prior,
+                ccd_tr=exp.ccd[tr_idx], u_tr=exp.u_fp[tr_idx], v_tr=exp.v_fp[tr_idx],
+                fx_tr=exp.fx[tr_idx], fy_tr=exp.fy[tr_idx],
+                ccd_te=node_ccd_arr, u_te=node_u_fp, v_te=node_v_fp,
+                fx_te=node_fx, fy_te=node_fy,
+                k_dyn=cfg.optics_k_dyn, poly_deg=cfg.optics_poly_deg,
+                ccd_res_scale=cfg.optics_ccd_res_scale,
+            )
+            if optics_prior is not None
+            else None
+        )
         s2 = solve_stage2_fisher_gp(
             geom_tr_raw={k: v[tr_idx] for k, v in geom_all.items()},
             geom_te_raw=geom_nodes,
@@ -413,6 +473,7 @@ def jax_nonaffine_star_fields(
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
             return_loo=False,
+            optics_ctx=optics_ctx,
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]
@@ -437,7 +498,7 @@ def jax_nonaffine_star_fields(
                 n_c_tr = int(np.sum((exp.ccd == c) & tr_base_s1))
                 meta_by_ccd[c] = _build_ccd_meta(
                     s2, sig_c,
-                    model_name="rung2_nonaffine",
+                    model_name="rung2_nonaffine_shared_optics" if cfg.use_shared_optics else "rung2_nonaffine",
                     lanczos_a=a,
                     norm_half=norm_half,
                     n_train_ccd=n_c_tr,
@@ -975,10 +1036,11 @@ def run_standalone_rung2_exposure(
     star_colours=None,
     out_psf_paths_by_ccd: Optional[Dict[int, str | Path]] = None,
     backend: str = "auto",
+    optics_prior_path: Optional[str] = None,
 ) -> dict:
     """Fit standalone zero-PSFEx ``rung2_nonaffine`` (+ optional 12-param chromatic
-    + star-split) across an exposure, write standard ``.psf`` files directly, and
-    return a structured JSON-ready summary dictionary.
+    + shared-optics reduced-DOF mode + star-split) across an exposure, write standard
+    ``.psf`` files directly, and return a structured JSON-ready summary dictionary.
     """
     t0 = time.time()
     resolved_backend, _ = resolve_jax_device(backend)
@@ -987,12 +1049,24 @@ def run_standalone_rung2_exposure(
     if not train_by_ccd:
         return {"status": "no_valid_ccds", "prior_mode": prior_mode, "n_regularized": 0}
 
+    use_shared_optics = prior_mode in (
+        "jax_nonaffine_shared_optics",
+        "stack5_shared_optics",
+    )
     if chromatic_mode is None:
         chromatic_mode = (
             "phys_prior"
-            if prior_mode in ("stack5", "jax_nonaffine_chromatic")
+            if prior_mode in ("stack5", "jax_nonaffine_chromatic", "stack5_shared_optics")
             else "none"
         )
+    cfg = (
+        default_shared_optics_config(
+            chromatic_mode=chromatic_mode,
+            optics_prior_path=optics_prior_path,
+        )
+        if use_shared_optics
+        else None
+    )
 
     if out_psf_paths_by_ccd is None:
         out_dir = Path(out_psf_dir)
@@ -1006,6 +1080,7 @@ def run_standalone_rung2_exposure(
         train_paths=train_paths,
         reserve_paths=reserve_paths,
         out_psf_paths_by_ccd=out_psf_paths_by_ccd,
+        cfg=cfg,
         chromatic_mode=chromatic_mode,
         star_colours=star_colours,
         bpz_dir=bpz_dir,

@@ -6,6 +6,7 @@ This module computes the PSFs from a PSFEx model at several galaxy positions.
 
 """
 
+import glob
 import os
 
 import numpy as np
@@ -533,6 +534,28 @@ def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT, ref_n=0):
         else 1.0
     )
     return bool(median_dg <= max_dg * scale and median_dT <= max_dT * scale)
+
+
+def true_psf_path(exp_name, ccd):
+    """The image simulation's input PSF model for one exposure and CCD.
+
+    Image-simulation diagnostic: with ``SP_TRUE_PSF_DIR`` set to a directory of
+    the simulation's input ``.psf`` files (``*-<exposure>-<ccd>.psf``), the
+    multi-epoch shape measurement renders each epoch's PSF from the input model
+    instead of the fitted one. The fitted model still decides which epochs are
+    kept, so both runs measure the same epochs. Returns ``None`` when the
+    variable is unset.
+    """
+    directory = os.environ.get("SP_TRUE_PSF_DIR")
+    if not directory:
+        return None
+    paths = glob.glob(f"{directory}/*-{exp_name}-{ccd}.psf")
+    if len(paths) != 1:
+        raise FileNotFoundError(
+            f"{len(paths)} input PSF models for exposure {exp_name}, CCD {ccd}"
+            f" in {directory}"
+        )
+    return paths[0]
 
 
 def evaluate_psfex(
@@ -1586,6 +1609,16 @@ class PSFExInterpolator(object):
             )
             if isinstance(psfs, str):
                 return (exp_name, ccd, dot_psf_path, psfs, None, None, None)
+            true_psf = true_psf_path(exp_name, ccd)
+            if true_psf is not None:
+                psfs = evaluate_psfex(
+                    true_psf,
+                    gal_pos,
+                    star_thresh=0,
+                    chi2_thresh=np.inf,
+                    offsets=stamp_off,
+                    w_log=self._w_log,
+                )
             shapes = (
                 _compute_psf_shapes_batch(
                     psfs, local_wcs_list(wcs_obj, gal_pos_wcs)

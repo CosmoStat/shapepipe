@@ -423,7 +423,12 @@ psf_star_selection: star_selection
 # `jax_pixel` replaces star_field's HSM moments with pixel-level
 # Schur-complement Fisher statistics and an empirical-Bayes wind-anisotropic
 # exponential GP in JAX.
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | rung2_nonaffine | stack5
+# `jax_nonaffine_shared_optics` and `stack5_shared_optics` (chromatic) tighten
+# Stage-1 non-affine spatial modes to degree-4 + linear-only CCD terms and
+# replace Stage-2 per-exposure degree-8 polynomial + CCD jumps with a shared
+# 40-CCD static+dynamic optical prior (override via psfex_reg_static_template)
+# and a wind-anisotropic Von Karman turbulence GP to suppress PSF fit noise.
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | rung2_nonaffine | stack5 | jax_nonaffine_shared_optics | stack5_shared_optics
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
