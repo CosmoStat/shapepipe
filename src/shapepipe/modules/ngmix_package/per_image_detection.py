@@ -552,3 +552,84 @@ class Coadder:
             self.grid.to_epoch(mask.astype(np.uint8), ep, shape).astype(bool)
             for ep in self.epochs
         ])
+
+
+# --------------------------------------------------------------------------- #
+# Shared by the numba and JAX engines
+# --------------------------------------------------------------------------- #
+
+def coadder_from_arrays(jac, offset, weight, nvf, tables, sigma_reconv):
+    """The :class:`Coadder` of one object from its epoch arrays.
+
+    Parameters
+    ----------
+    jac, offset, weight
+        As :func:`.batches.obs_arrays`: Jacobians, Jacobian origins as
+        ``(row, col)`` offsets from the stamp centre, input weights.
+    nvf, tables, sigma_reconv
+        Each epoch's metacalibration noise variance factor,
+        :func:`filtered_noise` table and reconvolution PSF sigma [arcsec].
+    """
+    shape = weight.shape[1:]
+    c = (shape[0] - 1) / 2.0
+    epochs = [Epoch(j, (o[0] + c, o[1] + c)) for j, o in zip(jac, offset)]
+    pixel_var = [1.0 / np.median(w[w > 0]) for w in weight]
+    return Coadder(epochs, pixel_var, nvf, tables, sigma_reconv, shape)
+
+
+def rows_to_fit(coadder, ims, candidate):
+    """Every row of an object's five images, with what its fit needs.
+
+    Parameters
+    ----------
+    ims : numpy.ndarray
+        ``(5, E, N, N)`` metacalibrated images in ``METACAL_TYPES`` order.
+
+    Returns
+    -------
+    list of (int, Segment, numpy.ndarray, numpy.ndarray)
+        Image index, segment, ``(E, N, N)`` neighbour masks on the epochs'
+        stamps, and ``(E, 2)`` the segment centre ``(row, col)`` on each
+        epoch's stamp (the fit's Jacobian origin).
+    """
+    shape = ims.shape[-2:]
+    out = []
+    for t in range(len(ims)):
+        for seg in coadder.segments(ims[t], candidate):
+            out.append((
+                t, seg, coadder.epoch_masks(seg["mask"], shape),
+                np.array([ep.pixel(seg["u"], seg["v"]) for ep in coadder.epochs]),
+            ))
+    return out
+
+
+def detection_columns(seg):
+    """A segment's catalogue entries."""
+    return {
+        "detected": 1,
+        "det_u": seg["u"],
+        "det_v": seg["v"],
+        "det_status": seg["status"],
+        "det_nu": seg["nu"],
+        "det_area": seg["area"],
+        "det_n_seg": seg["n_seg"],
+        "det_central": seg["central"],
+    }
+
+
+def slot_rows(per_type, types):
+    """Rows of an object's images numbered by slot.
+
+    ``per_type[t]`` lists image ``t``'s results nearest the tile position
+    first. Slot ``k`` holds the ``k``-th row of every image, and
+    ``{"detected": 0}`` for an image with fewer rows. The images' rows of
+    one slot are not one galaxy.
+    """
+    n_rows = max((len(f) for f in per_type), default=0)
+    return [
+        {
+            mtype: per_type[t][k] if k < len(per_type[t]) else {"detected": 0}
+            for t, mtype in enumerate(types)
+        }
+        for k in range(n_rows)
+    ]

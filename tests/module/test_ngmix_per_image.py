@@ -150,11 +150,12 @@ def test_rows_do_not_depend_on_where_the_tile_put_the_object(shift):
             assert _near(moved[t], u - shift[0], v - shift[1], tol=0.05) == 1, (t, u, v)
 
 
-def test_the_tile_segmentation_masks_nothing():
+def test_the_tile_segmentation_masks_nothing(tmp_path, monkeypatch):
     """With the switch on, the observations carry no neighbour treatment from
     the tile's segmentation: every mask comes from the image's own decisions."""
     from shapepipe.modules.ngmix_package import ngmix as sp
 
+    monkeypatch.chdir(tmp_path)
     ng = sp.Ngmix(
         ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
         "wcs", logging.getLogger("test"), blend_handling="uberseg", backend="numba",

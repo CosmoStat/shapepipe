@@ -36,8 +36,15 @@ from ngmix.gexceptions import BootPSFFailure
 from numba import njit
 from scipy import fft as sp_fft
 
-from .batches import FIT_FAILED, LM_PARS
-from .per_image_detection import Coadder, Epoch, filtered_noise
+from .batches import FIT_FAILED, LM_PARS, obs_arrays
+from .per_image_detection import (
+    NOISE_SIGMAS,
+    coadder_from_arrays,
+    detection_columns,
+    filtered_noise,
+    rows_to_fit,
+    slot_rows,
+)
 
 METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
 SHEAR_STEP = 0.01
@@ -1206,14 +1213,14 @@ def _jmat(jacobian):
     ])
 
 
-def _origin_grid(epoch, u, v, shape):
-    """Sky offsets ``(v, u)`` of every pixel from the point ``(u, v)`` [arcsec]."""
-    row0, col0 = epoch.pixel(u, v)
+def _origin_grid(jmat, row0, col0, shape):
+    """Sky offsets ``(v, u)`` [arcsec] of every pixel from pixel ``(row0, col0)``."""
     rows, cols = np.meshgrid(
         np.arange(shape[0]) - row0, np.arange(shape[1]) - col0, indexing="ij"
     )
-    j = epoch.jmat
-    return j[1, 1] * rows + j[1, 0] * cols, j[0, 1] * rows + j[0, 0] * cols
+    return (
+        jmat[1, 1] * rows + jmat[1, 0] * cols, jmat[0, 1] * rows + jmat[0, 0] * cols
+    )
 
 
 def fit_cold(images, weights, vs, us, areas, psf_T, prior):
@@ -1248,31 +1255,25 @@ def per_image_decisions(gal_obs_list, metacal_noise):
             "per-image detection needs the FusionFilter metacal noise"
             + f" (fusion or fusion_full), not {metacal_noise!r}"
         )
+    arrays = obs_arrays(gal_obs_list)
     n_epoch = len(gal_obs_list)
-    shape = gal_obs_list[0].image.shape
-    ims = np.empty((5, n_epoch) + shape)
-    wts = np.empty((n_epoch,) + shape)
+    ims = np.empty((5,) + arrays["image"].shape)
     sigma = np.empty(n_epoch)
     nvf = np.empty(n_epoch)
-    pixel_var = np.empty(n_epoch)
-    tables = []
-    epochs = []
-    for e, obs in enumerate(gal_obs_list):
-        jmat = _jmat(obs.jacobian)
-        ims[:, e], sigma[e], nvf[e], table = metacal_epoch(
-            np.asarray(obs.image, dtype=np.float64),
-            np.asarray(obs.noise, dtype=np.float64),
-            np.asarray(obs.psf.image, dtype=np.float64),
-            jmat,
+    tables = np.empty((n_epoch, len(NOISE_SIGMAS)))
+    for e in range(n_epoch):
+        ims[:, e], sigma[e], nvf[e], tables[e] = metacal_epoch(
+            arrays["image"][e].astype(np.float64),
+            arrays["noise"][e].astype(np.float64),
+            arrays["psf"][e].astype(np.float64),
+            arrays["jac"][e],
             mode=metacal_noise,
             noise_table=True,
         )
-        wts[e] = obs.weight / nvf[e]
-        w = obs.weight[obs.weight > 0]
-        pixel_var[e] = 1.0 / np.median(w)
-        tables.append(table)
-        epochs.append(Epoch(jmat, obs.jacobian.get_cen()))
-    coadder = Coadder(epochs, pixel_var, nvf, tables, sigma, shape)
+    coadder = coadder_from_arrays(
+        arrays["jac"], arrays["offset"], arrays["weight"], nvf, tables, sigma
+    )
+    wts = arrays["weight"] / nvf[:, None, None]
     return ims, wts, 2.0 * sigma * sigma, coadder
 
 
@@ -1292,35 +1293,27 @@ def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
     Returns
     -------
     rows : list of dict
-        One per slot: ``{mtype: result}`` where a detected type's result is
-        the fit's dict plus the :class:`~.per_image_detection.Segment` keys
-        (``det_*``), and an undetected type's is ``{"detected": 0}``.
+        One per slot (:func:`.per_image_detection.slot_rows`): ``{mtype:
+        result}`` where a detected type's result is the fit's dict plus
+        :func:`.per_image_detection.detection_columns`, and an undetected
+        type's is ``{"detected": 0}``.
     reconv_fits, orig_fits : list of (dict, float)
         As :func:`metacal_fit`.
     """
     ims, wts, psf_T, coadder = per_image_decisions(gal_obs_list, metacal_noise)
     shape = ims.shape[2:]
     areas = np.array([obs.jacobian.area for obs in gal_obs_list])
-    per_type = []
-    for t in range(5):
-        found = []
-        for seg in coadder.segments(ims[t], candidate):
-            masks = coadder.epoch_masks(seg["mask"], shape)
-            vu = [_origin_grid(ep, seg["u"], seg["v"], shape) for ep in coadder.epochs]
-            vs = np.array([a for a, _ in vu])
-            us = np.array([b for _, b in vu])
-            res = fit_cold(ims[t], wts * ~masks, vs, us, areas, psf_T, prior)
-            res.update(detection_columns(seg))
-            found.append(res)
-        per_type.append(found)
-    n_rows = max(len(f) for f in per_type)
-    rows = [
-        {
-            mtype: per_type[t][k] if k < len(per_type[t]) else {"detected": 0}
-            for t, mtype in enumerate(METACAL_TYPES)
-        }
-        for k in range(n_rows)
-    ]
+    per_type = [[] for _ in METACAL_TYPES]
+    for t, seg, masks, origins in rows_to_fit(coadder, ims, candidate):
+        vu = [
+            _origin_grid(ep.jmat, r, c, shape)
+            for ep, (r, c) in zip(coadder.epochs, origins)
+        ]
+        vs = np.array([a for a, _ in vu])
+        us = np.array([b for _, b in vu])
+        res = fit_cold(ims[t], wts * ~masks, vs, us, areas, psf_T, prior)
+        res.update(detection_columns(seg))
+        per_type[t].append(res)
     reconv_fits = [
         ({"flags": 0, "g": np.zeros(2), "g_err": np.zeros(2),
           "T": psf_T[e], "T_err": 0.0}, wts[e].sum())
@@ -1329,18 +1322,4 @@ def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
     orig_fits = [
         (fit_psf(obs.psf, prior), obs.weight.sum()) for obs in gal_obs_list
     ]
-    return rows, reconv_fits, orig_fits
-
-
-def detection_columns(seg):
-    """A segment's catalogue entries."""
-    return {
-        "detected": 1,
-        "det_u": seg["u"],
-        "det_v": seg["v"],
-        "det_status": seg["status"],
-        "det_nu": seg["nu"],
-        "det_area": seg["area"],
-        "det_n_seg": seg["n_seg"],
-        "det_central": seg["central"],
-    }
+    return slot_rows(per_type, METACAL_TYPES), reconv_fits, orig_fits
