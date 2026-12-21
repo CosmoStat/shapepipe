@@ -458,7 +458,7 @@ def fit_tile_arrays(
                 bucket.S / 6.0,
             ).astype(np.float32)
 
-            if pool is not None and n_b >= n_workers * 8:
+            if pool is not None and n_b >= n_workers:
                 chunk_mp = eng.chunk_for(
                     bucket.S, bucket.K, n_bands, budget=budget or 4.0e8
                 )
@@ -610,7 +610,7 @@ def fit_tile_arrays(
         # Optional second pass with sky=True only for SKYSIG-flagged targets.
         for bucket, loc in refit_records:
             idx_sub = bucket.idx[loc]
-            if pool is not None and len(loc) >= n_workers * 8:
+            if pool is not None and len(loc) >= n_workers:
                 chunk_mp = eng.chunk_for(
                     bucket.S, bucket.K, n_bands, budget=budget or 4.0e8
                 )
@@ -679,6 +679,14 @@ def fit_tile_arrays(
                 sig_floor=sw_sig_floor,
             )
             if eng_name.startswith("jax"):
+                sig_w_loc = np.minimum(
+                    np.sqrt(
+                        (fr_clean[idx_sub] / 1.1774) ** 2
+                        + (0.7 / PIX_SCALE) ** 2
+                    ),
+                    bucket.S / 6.0,
+                ).astype(np.float32)
+                fit_kwargs["sig_w"] = sig_w_loc
                 fit_kwargs["device"] = jax_dev
             res = eng.fit_scenes(
                 d_sub,
@@ -692,6 +700,8 @@ def fit_tile_arrays(
                 bucket.active[loc],
                 **fit_kwargs,
             )
+            res.pop("gaap", None)
+            res.pop("gaap_err", None)
             _store(
                 idx_sub,
                 res,
@@ -796,6 +806,7 @@ class TractorPhotometry:
         frostz_backend: str | None = None,
         frostz_flux_mode: str = "shape_weighted",
         frostz_min_bands: int = 2,
+        sp_run: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -803,6 +814,15 @@ class TractorPhotometry:
         self.band_dirs = [Path(d) for d in band_dirs if d]
         self.output_path = Path(output_path)
         self.bands = tuple(bands)
+        self.sp_run = (
+            Path(sp_run)
+            if sp_run
+            else (
+                Path(os.environ["SP_RUN"])
+                if os.environ.get("SP_RUN", "").strip()
+                else None
+            )
+        )
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -850,11 +870,16 @@ class TractorPhotometry:
         dec = cat["YWIN_WORLD"]
         n_cat = len(ra)
 
-        # Locate present bands first (pure metadata) so we pre-allocate one
-        # contiguous (B, H, W) stack instead of holding 3x copies in host RAM.
+        # Locate present bands first (pure metadata) so we allocate one
+        # contiguous (B, H, W) stack after loading the reference band.
         avail_bands = []
         for b in self.bands:
-            if tile.find_band_files(self.tile_id, b, self.band_dirs) is None:
+            if (
+                tile.find_band_files(
+                    self.tile_id, b, self.band_dirs, sp_run=self.sp_run
+                )
+                is None
+            ):
                 self.w_log.info("tractor: band %s not found; skipping", b)
             else:
                 avail_bands.append(b)
@@ -864,30 +889,17 @@ class TractorPhotometry:
                 f"in {[str(d) for d in self.band_dirs]}"
             )
 
-        bands_loaded: list[str] = []
+        bands_loaded: list[str] = list(avail_bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
-        hdr0 = None
-        x_pix = y_pix = None
-        stars = None
-        fr_star = 2.0
-        img_stack = None
-        ivar_stack = None
 
-        # Load and calibrate band 0 first to establish WCS grid, star mask,
-        # and exact stack shape, then stream remaining bands with bounded
-        # 2-way concurrency so host RSS stays ~1.3x stack size (~6-7 GB).
-        def _load_and_prep(band_name: str, check_grid: bool):
+        def _load_and_prep(band_name: str):
             loaded = tile.load_band_image(
-                self.tile_id, band_name, self.band_dirs
+                self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run
             )
             if loaded is None:
                 return None
             img_b, iv_b, hdr_b, good_b = loaded
-            if check_grid and not tile.same_grid(hdr0, hdr_b):
-                raise ValueError(
-                    f"Band {band_name} WCS grid differs from {avail_bands[0]}"
-                )
             img_c, iv_c, inf = tile.calibrate_band(
                 img_b, iv_b, good_b, inplace=True
             )
@@ -921,9 +933,43 @@ class TractorPhotometry:
             inf["coverage"] = float((iv_c > 0.0).mean())
             return psf_b
 
-        first = _load_and_prep(avail_bands[0], check_grid=False)
+        n_avail = len(avail_bands)
+        # Load band 0 first to determine tile dimensions and WCS grid, then
+        # allocate the contiguous stacks and fill remaining bands concurrently
+        # in place without holding a duplicate copy of every band in host RAM.
+        first = _load_and_prep(avail_bands[0])
         assert first is not None
-        b0, img0, iv0, hdr0, inf0 = first
+        _, img0, iv0, hdr0, inf0 = first
+        height, width = img0.shape
+        img_stack = np.empty((n_avail, height, width), dtype=np.float32)
+        ivar_stack = np.empty((n_avail, height, width), dtype=np.float32)
+        img_stack[0] = img0
+        ivar_stack[0] = iv0
+        band_info[avail_bands[0]] = inf0
+        del first, img0, iv0
+
+        def _load_into_slot(slot: int):
+            bn = avail_bands[slot]
+            item = _load_and_prep(bn)
+            assert item is not None
+            _, ic, ivc, hdr_b, infb = item
+            if not tile.same_grid(hdr0, hdr_b):
+                raise ValueError(
+                    f"Band {bn} WCS grid differs from {avail_bands[0]}"
+                )
+            img_stack[slot] = ic
+            ivar_stack[slot] = ivc
+            del ic, ivc
+            return bn, infb
+
+        n_io_workers = min(4, n_avail)
+        if n_avail > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(n_io_workers, n_avail - 1)
+            ) as pool:
+                for bn, infb in pool.map(_load_into_slot, range(1, n_avail)):
+                    band_info[bn] = infb
+
         x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
         stars, fr_star = tile.select_stars(
             cat["MAG_AUTO"],
@@ -931,38 +977,18 @@ class TractorPhotometry:
             cat["FLAGS"],
             star_flag=cat.get("STAR_FLAG"),
         )
-        n_avail = len(avail_bands)
-        height, width = img0.shape
-        img_stack = np.empty((n_avail, height, width), dtype=np.float32)
-        ivar_stack = np.empty((n_avail, height, width), dtype=np.float32)
 
-        psf0 = _build_psf_for_band(b0, img0, iv0, inf0)
-        img_stack[0] = img0
-        ivar_stack[0] = iv0
-        del img0, iv0
-        bands_loaded.append(b0)
-        band_info[b0] = inf0
-        psfs.append(psf0)
+        def _psf_slot(slot: int):
+            bn = bands_loaded[slot]
+            return _build_psf_for_band(
+                bn, img_stack[slot], ivar_stack[slot], band_info[bn]
+            )
 
-        if n_avail > 1:
-            def _load_prep_psf(band_name: str):
-                item = _load_and_prep(band_name, check_grid=True)
-                assert item is not None
-                bn, ic, ivc, _, infb = item
-                psfb = _build_psf_for_band(bn, ic, ivc, infb)
-                return bn, ic, ivc, psfb, infb
-
-            with ThreadPoolExecutor(max_workers=min(2, n_avail - 1)) as pool:
-                for slot, result in enumerate(
-                    pool.map(_load_prep_psf, avail_bands[1:]), start=1
-                ):
-                    bn, ic, ivc, psfb, infb = result
-                    img_stack[slot] = ic
-                    ivar_stack[slot] = ivc
-                    del ic, ivc
-                    bands_loaded.append(bn)
-                    band_info[bn] = infb
-                    psfs.append(psfb)
+        if n_io_workers > 1:
+            with ThreadPoolExecutor(max_workers=n_io_workers) as pool:
+                psfs = list(pool.map(_psf_slot, range(n_avail)))
+        else:
+            psfs = [_psf_slot(0)]
 
         psf_stack = np.stack(psfs, axis=1)
         del psfs
