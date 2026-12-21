@@ -405,7 +405,7 @@ def load_exposure_star_colours(
 def truth_sed_path() -> Optional[str]:
     """Image-simulation truth spectral moments, or ``None``.
 
-    With ``SP_TRUTH_SED`` set to a Parquet table of every simulated object
+    With ``SP_TRUTH_SED`` set to an ``.npz`` of every simulated object
     (``RA``, ``DEC``, ``MAG_R``, ``B_LN``, ``V_DCR``, as the twin simulation's
     colour-dependent PSF writes it), stars and galaxies take their spectral
     moments from it in place of catalogue photometry, so the colour-corrected
@@ -436,10 +436,8 @@ def load_truth_sed(
 
 @functools.lru_cache(maxsize=2)
 def _truth_sed(path: str):
-    import pyarrow.parquet as pq
-
-    t = pq.read_table(path, columns=["RA", "DEC", "MAG_R", "B_LN", "V_DCR"])
-    ra, dec, mag, b_ln, v_dcr = (t[c].to_numpy() for c in t.column_names)
+    with np.load(path) as t:
+        ra, dec, mag, b_ln, v_dcr = (t[c] for c in ("RA", "DEC", "MAG_R", "B_LN", "V_DCR"))
     return cKDTree(_unit_xyz(ra, dec)), mag, b_ln, v_dcr
 
 

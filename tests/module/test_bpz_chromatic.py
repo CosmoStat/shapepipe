@@ -301,25 +301,18 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
 
 
 def test_truth_sed_takes_brightest_object_within_an_arcsecond(tmp_path, monkeypatch):
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
     from shapepipe.modules.jax_psf_package import bpz_chromatic as B
 
     arcsec = 1.0 / 3600.0
-    pq.write_table(
-        pa.table(
-            {
-                "RA": [10.0, 10.0 + 0.5 * arcsec, 10.1],
-                "DEC": [0.0, 0.0, 0.0],
-                "MAG_R": [24.0, 22.0, 23.0],
-                "B_LN": [0.01, -0.02, 0.005],
-                "V_DCR": [0.0045, 0.0050, 0.0047],
-            }
-        ),
-        tmp_path / "truth_sed.parquet",
+    np.savez(
+        tmp_path / "truth_sed.npz",
+        RA=[10.0, 10.0 + 0.5 * arcsec, 10.1],
+        DEC=[0.0, 0.0, 0.0],
+        MAG_R=[24.0, 22.0, 23.0],
+        B_LN=[0.01, -0.02, 0.005],
+        V_DCR=[0.0045, 0.0050, 0.0047],
     )
-    monkeypatch.setenv("SP_TRUTH_SED", str(tmp_path / "truth_sed.parquet"))
+    monkeypatch.setenv("SP_TRUTH_SED", str(tmp_path / "truth_sed.npz"))
     b_ln, v_dcr, valid = B.load_truth_sed(
         B.truth_sed_path(), np.array([10.0, 10.1, 11.0]), np.array([0.0, 0.0, 0.0])
     )
