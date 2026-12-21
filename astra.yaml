@@ -1,6 +1,6 @@
 # ASTRA record of ShapePipe's scientific decisions: the choices embedded in
 # the code and the committed workflow configs (workflow/config/cfis/), why
-# they stand, and the alternatives. CLAUDE.md says when to amend it.
+# they stand, and the alternatives. AGENTS.md says when to amend it.
 # workflow/config/cfis_image_sims/ is not yet in scope: its symlinks into
 # cfis/ are governed there; its untagged overlays change input naming, the PSF
 # model and some governed values (config_tile_Fe.ini COLNUM/EXP_PREFIX,
