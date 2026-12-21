@@ -634,6 +634,7 @@ if TRACTOR_PHOTOMETRY:
             det = rules.tile_detect.output.manifest,
         output:
             manifest = f"{TILE_DIR}/manifests/tile_tractor.json",
+            phot = f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet",
         params:
             pre = lambda wc: unit_pre(
                 "tile_tractor", wc.tile, env=tractor_env()
@@ -649,7 +650,9 @@ if TRACTOR_PHOTOMETRY:
             "set -euo pipefail\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
             'test -s "{params.parquet}"\n'
-            'if [ -n "{params.frostz_pq}" ]; then test -s "{params.frostz_pq}"; fi\n'
+            'if [ -n "{params.frostz_pq}" ]; then test -s "{params.frostz_pq}"; '
+            'cp "{params.frostz_pq}" "$(dirname "{output.phot}")/frostz_sed-{wildcards.tile}.parquet"; fi\n'
+            'cp "{params.parquet}" "{output.phot}"\n'
             'mkdir -p "$(dirname "{output.manifest}")"\n'
             'printf \'{{"stage":"tile_tractor","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
@@ -679,6 +682,7 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             ),
         output:
             manifest = f"{TILE_DIR}/manifests/tile_frostz.json",
+            sed = f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet",
         params:
             pre = lambda wc: unit_pre(
                 "tile_frostz", wc.tile, env=frostz_env(wc.tile)
@@ -693,6 +697,7 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             "set -euo pipefail\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Frostz.ini" -b 1\n'
             'test -s "{params.parquet}"\n'
+            'cp "{params.parquet}" "{output.sed}"\n'
             'mkdir -p "$(dirname "{output.manifest}")"\n'
             'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
