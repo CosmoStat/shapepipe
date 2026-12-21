@@ -460,7 +460,14 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
 
     passes = raw.pop("star_split_passes", None)
-    _standalone_modes = ("rung2_nonaffine", "stack5", "jax_nonaffine", "jax_nonaffine_chromatic")
+    _standalone_modes = (
+        "rung2_nonaffine",
+        "stack5",
+        "jax_nonaffine",
+        "jax_nonaffine_chromatic",
+        "jax_nonaffine_shared_optics",
+        "stack5_shared_optics",
+    )
     needs_psf_gpu = (
         split != "finish"
         and not os.environ.get("SP_JAX_PSF_SERVER")

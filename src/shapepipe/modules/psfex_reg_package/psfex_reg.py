@@ -50,6 +50,8 @@ JAX_NONAFFINE_MODES = (
     "rung2_nonaffine",
     "jax_nonaffine",
     "jax_nonaffine_chromatic",
+    "jax_nonaffine_shared_optics",
+    "stack5_shared_optics",
 )
 JAX_RUNG1_MODES = ("jax_pixel",)
 ALL_JAX_MODES = JAX_NONAFFINE_MODES + JAX_RUNG1_MODES
@@ -576,6 +578,7 @@ def regularize_exposure_psfs(
                     "prior_mode": prior_mode,
                     "bpz_dir": str(bpz_dir or ""),
                     "star_split_half": norm_split,
+                    "optics_prior_path": static_template_path,
                 },
             )
         else:
@@ -590,6 +593,7 @@ def regularize_exposure_psfs(
                 star_split_half=norm_split,
                 star_colours=star_colours,
                 out_psf_paths_by_ccd=psf_by_ccd or None,
+                optics_prior_path=static_template_path,
             )
         if static_ccd_map_path:
             written = psf_by_ccd or {

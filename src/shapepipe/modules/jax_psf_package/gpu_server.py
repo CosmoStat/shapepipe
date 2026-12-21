@@ -113,6 +113,7 @@ def serve(sock_path: str, stats_path: str):
                         bpz_dir=req.get("bpz_dir", ""),
                         star_split_half=req.get("star_split_half", ""),
                         chromatic_mode=req.get("chromatic_mode"),
+                        optics_prior_path=req.get("optics_prior_path"),
                     )
                     dt = time.time() - t0
                     stats["exposures"] += 1
