@@ -731,6 +731,8 @@ def _tile_vignets_env(tile=None):
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+        env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
     return env or None
 
 

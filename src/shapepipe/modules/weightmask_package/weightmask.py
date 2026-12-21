@@ -248,7 +248,9 @@ def build_survey_badpix_mask(
     bad = None
     compact_cr = False
     if flag_path is not None:
-        flag_arr = np.asarray(fits.getdata(flag_path), dtype=np.int64)
+        flag_arr = np.asarray(fits.getdata(flag_path))
+        if not np.issubdtype(flag_arr.dtype, np.signedinteger):
+            flag_arr = flag_arr.astype(np.int32)
         if shape is not None and flag_arr.shape != shape:
             raise ValueError(
                 f"Survey flag shape {flag_arr.shape} does not match "
