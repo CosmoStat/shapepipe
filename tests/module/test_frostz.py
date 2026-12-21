@@ -263,3 +263,110 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     )
     np.testing.assert_allclose(got_pq[:2], [1.0, 1.7], atol=1e-6)
     assert np.isnan(got_pq[2])
+
+
+def test_frostz_flux_modes_partial_bands_and_make_cat_flag(tmp_path):
+    """FrostzPhotoz reads FLUX_SW in shape_weighted mode, handles 2-band
+    partial tiles, marks r-only rows CHROM_VALID=False, and make_cat records
+    PSF_COLOUR_OWN from frostz_sed."""
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from shapepipe.modules.frostz_package.frostz import BANDS, FrostzPhotoz
+    from shapepipe.modules.make_cat_package.make_cat import (
+        save_psf_colour_from_frostz,
+    )
+
+    bundle = tmp_path / "bundle.npz"
+    _write_bundle(bundle)
+
+    # 3 objects: (0) 5-band with distinct SW vs Tractor colour, (1) 2-band r+i,
+    # (2) r-only (single band -> CHROM_VALID=False, PSF_COLOUR_OWN=0).
+    oids = np.array(
+        [10**12 + 144300 * 10**6 + i for i in (1, 2, 3)], dtype=np.int64
+    )
+    cols = {"OBJECT_ID": oids}
+    tr_f = {
+        "u": [12.0, np.nan, np.nan],
+        "g": [25.0, np.nan, np.nan],
+        "r": [20.0, 18.0, 22.0],
+        "i": [10.0, 28.0, np.nan],
+        "z": [9.0, np.nan, np.nan],
+        "z2": [np.nan, np.nan, np.nan],
+    }
+    sw_f = {
+        "u": [3.0, np.nan, np.nan],
+        "g": [6.0, np.nan, np.nan],
+        "r": [15.0, 18.0, 22.0],
+        "i": [35.0, 28.0, np.nan],
+        "z": [42.0, np.nan, np.nan],
+        "z2": [np.nan, np.nan, np.nan],
+    }
+    for b in BANDS:
+        ok = np.isfinite(tr_f[b])
+        cols[f"FLUX_{b}"] = np.array(tr_f[b], dtype=np.float32)
+        cols[f"FLUXERR_{b}"] = np.where(ok, 0.5, np.nan).astype(np.float32)
+        cols[f"FLUX_GAAP_{b}"] = np.array(tr_f[b], dtype=np.float32)
+        cols[f"FLUXERR_GAAP_{b}"] = np.where(ok, 0.5, np.nan).astype(np.float32)
+        cols[f"FLUX_SW_{b}"] = np.array(sw_f[b], dtype=np.float32)
+        cols[f"FLUXERR_SW_{b}"] = np.where(ok, 0.5, np.nan).astype(np.float32)
+        cols[f"OK_{b}"] = ok
+
+    phot_path = tmp_path / "tractor_phot-144-300.parquet"
+    pq.write_table(pa.table(cols), phot_path)
+
+    sw_out = tmp_path / "frostz_sw.parquet"
+    tr_out = tmp_path / "frostz_tr.parquet"
+    res_sw = FrostzPhotoz(
+        phot_path, bundle, sw_out, flux_mode="shape_weighted"
+    ).process()
+    res_tr = FrostzPhotoz(
+        phot_path, bundle, tr_out, flux_mode="tractor"
+    ).process()
+
+    np.testing.assert_array_equal(res_sw["CHROM_VALID"], [True, True, False])
+    np.testing.assert_array_equal(res_sw["NBAND"], [5, 2, 1])
+    assert np.isnan(res_sw["B_LN"][2]) and np.isnan(res_sw["V_DCR"][2])
+    assert res_sw["B_LN"][0] < res_tr["B_LN"][0]
+
+    import logging
+
+    final_cat = {"NUMBER": np.array([1, 2, 3], dtype=np.int64)}
+    save_psf_colour_from_frostz(
+        final_cat, str(sw_out), "-144-300", logging.getLogger("test")
+    )
+    np.testing.assert_array_equal(final_cat["PSF_COLOUR_OWN"], [1, 1, 0])
+
+
+def test_load_exposure_own_star_colours(tmp_path):
+    """Read own multi-band star fluxes and map to (r-i, g-r, g-i)."""
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        load_exposure_own_star_colours,
+    )
+
+    ra = np.array([210.0, 210.1])
+    dec = np.array([50.0, 50.1])
+    f_r = np.array([10 ** ((23.9 - 20.0) / 2.5), 10 ** ((23.9 - 19.0) / 2.5)])
+    f_i = np.array([10 ** ((23.9 - 19.0) / 2.5), 10 ** ((23.9 - 18.5) / 2.5)])
+    f_g = np.array([10 ** ((23.9 - 21.5) / 2.5), 10 ** ((23.9 - 20.0) / 2.5)])
+    pq_path = tmp_path / "own_stars.parquet"
+    pq.write_table(
+        pa.table(
+            {
+                "RA": ra,
+                "DEC": dec,
+                "FLUX_SW_g": f_g,
+                "FLUX_SW_r": f_r,
+                "FLUX_SW_i": f_i,
+            }
+        ),
+        pq_path,
+    )
+    q_ra = np.array([210.0, 210.1, 210.5])
+    q_dec = np.array([50.0, 50.1, 50.5])
+    got = load_exposure_own_star_colours(pq_path, q_ra, q_dec)
+    np.testing.assert_allclose(got["r_i"][:2], [1.0, 0.5], atol=1e-5)
+    np.testing.assert_allclose(got["g_r"][:2], [1.5, 1.0], atol=1e-5)
+    np.testing.assert_allclose(got["g_i"][:2], [2.5, 1.5], atol=1e-5)
+    assert np.isnan(got["r_i"][2])

@@ -201,6 +201,7 @@ def _fit_bucket_chunk_worker(args):
         n_iter,
         sky,
         chunk,
+        sig_floor,
     ) = args
     stamp_s = data.shape[-1]
     fft_n = jax_backend.fft_size(stamp_s)
@@ -220,6 +221,7 @@ def _fit_bucket_chunk_worker(args):
         chunk=chunk,
         sky=sky,
         sig_w=sig_w,
+        sig_floor=sig_floor,
     )
     return fit_out
 
@@ -243,6 +245,7 @@ def fit_tile_arrays(
     sky_refit_sigma: float | None = None,
     n_workers: int = 1,
     budget: float | None = None,
+    sig_floor: float | None = None,
 ) -> tuple[dict[str, np.ndarray], list[dict[str, Any]], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
@@ -299,6 +302,23 @@ def fit_tile_arrays(
     re0 = np.sqrt(np.maximum(fr_clean**2 - fr_star**2, 0.4**2))
     s_sizes = scenes.stamp_size(rm_clean, fr_clean)
 
+    # Dynamic minimum PSF-matching floor across all loaded bands so
+    # shape-weighted Fourier deconvolution stays strictly damped.
+    if sig_floor is None or sig_floor <= 0.0:
+        band_sig_med = []
+        for bi in range(n_bands):
+            fwhms = [
+                tile.psf_fwhm_pix(psf[ci, bi])
+                for ci in range(psf.shape[0])
+            ]
+            fwhms = [f for f in fwhms if np.isfinite(f) and f > 0.0]
+            if fwhms:
+                band_sig_med.append(float(np.median(fwhms)) / 2.35482005)
+        sig_psf_max = max(band_sig_med) if band_sig_med else (0.7 / PIX_SCALE)
+        sw_sig_floor = float(max(1.15 * sig_psf_max, 0.5 / PIX_SCALE))
+    else:
+        sw_sig_floor = float(sig_floor)
+
     if targets is None:
         inside = (
             np.isfinite(x)
@@ -322,6 +342,8 @@ def fit_tile_arrays(
         "psf_ferr": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
         "gaap": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
         "gaap_err": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
+        "sw": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
+        "sw_err": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
         "rchisq": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
         "fracflux": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
         "fracmasked": np.full((n_cat, n_bands), np.nan, dtype=np.float32),
@@ -395,6 +417,8 @@ def fit_tile_arrays(
         )
         out["gaap"][idx] = gf
         out["gaap_err"][idx] = ge
+        out["sw"][idx] = res["sw_flux"]
+        out["sw_err"][idx] = np.sqrt(np.maximum(res["sw_var"], 0.0))
         out["rchisq"][idx] = res["rchisq"]
         out["fracflux"][idx] = res["fracflux"]
         out["fracmasked"][idx] = res["fracmasked"]
@@ -460,6 +484,7 @@ def fit_tile_arrays(
                             n_iter,
                             sky,
                             chunk_mp,
+                            sw_sig_floor,
                         )
                     )
                 parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
@@ -529,6 +554,7 @@ def fit_tile_arrays(
                         sky=sky,
                         sig_w=sig_w_all[sl],
                         device=jax_dev,
+                        sig_floor=sw_sig_floor,
                     )
                     gf = res.pop("gaap")
                     ge = res.pop("gaap_err")
@@ -547,6 +573,7 @@ def fit_tile_arrays(
                         n_iter=n_iter,
                         chunk=chunk_sz,
                         sky=sky,
+                        sig_floor=sw_sig_floor,
                     )
                     gf, ge = eng.gaap_photometry(
                         d_sub,
@@ -616,6 +643,7 @@ def fit_tile_arrays(
                             n_iter,
                             True,
                             chunk_mp,
+                            sw_sig_floor,
                         )
                     )
                 parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
@@ -648,6 +676,7 @@ def fit_tile_arrays(
                 n_iter=n_iter,
                 chunk=chunk_sz,
                 sky=True,
+                sig_floor=sw_sig_floor,
             )
             if eng_name.startswith("jax"):
                 fit_kwargs["device"] = jax_dev
@@ -692,6 +721,8 @@ def fit_tile_arrays(
         "ferr_iso",
         "gaap",
         "gaap_err",
+        "sw",
+        "sw_err",
         "rchisq",
         "fracflux",
         "fracmasked",
@@ -699,6 +730,7 @@ def fit_tile_arrays(
     ):
         out[k] = np.where(ok_mask, out[k], np.nan).astype(np.float32)
 
+    out["sw_sig_floor_arcsec"] = np.float32(sw_sig_floor * PIX_SCALE)
     return out, timing, eng_name
 
 
@@ -762,6 +794,8 @@ class TractorPhotometry:
         frostz_bundle_path: str | Path | None = None,
         frostz_output_path: str | Path | None = None,
         frostz_backend: str | None = None,
+        frostz_flux_mode: str = "shape_weighted",
+        frostz_min_bands: int = 2,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -788,6 +822,8 @@ class TractorPhotometry:
             None if not frostz_output_path else Path(frostz_output_path)
         )
         self.frostz_backend = frostz_backend
+        self.frostz_flux_mode = str(frostz_flux_mode or "shape_weighted")
+        self.frostz_min_bands = int(frostz_min_bands)
         self.w_log = LOGGER if w_log is None else w_log
 
     def process(
@@ -1025,6 +1061,9 @@ class TractorPhotometry:
             "fr_star_pix": float(fr_star),
             "sky": self.sky,
             "sky_refit_sigma": self.sky_refit_sigma,
+            "sw_sig_floor_arcsec": float(
+                raw_fit.get("sw_sig_floor_arcsec", np.nan)
+            ),
             "load_sec": float(load_sec),
             "fit_sec": float(fit_sec),
             "total_sec": float(time.perf_counter() - t_all),
@@ -1057,6 +1096,8 @@ class TractorPhotometry:
                 output_path=fz_out,
                 n_workers=self.n_workers,
                 backend=fz_be,
+                flux_mode=self.frostz_flux_mode,
+                min_bands=self.frostz_min_bands,
             )
             fz_sec = time.perf_counter() - t_fz
             metadata["frostz_sec"] = float(fz_sec)

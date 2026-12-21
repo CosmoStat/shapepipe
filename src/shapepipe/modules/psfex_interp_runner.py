@@ -65,6 +65,11 @@ def psfex_interp_runner(
         if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
         else ""
     ) or None
+    own_star_cat = (
+        config.getexpanded(module_config_sec, "OWN_STAR_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "OWN_STAR_COLOUR_CAT")
+        else ""
+    ) or None
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":
@@ -190,6 +195,7 @@ def psfex_interp_runner(
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
             gaia_cat=gaia_cat,
+            own_star_cat=own_star_cat,
         )
 
         # Process inputs validation

@@ -112,6 +112,8 @@ def expected_columns() -> list[str]:
                 f"FLUXERR_ISO_{b}",
                 f"FLUX_GAAP_{b}",
                 f"FLUXERR_GAAP_{b}",
+                f"FLUX_SW_{b}",
+                f"FLUXERR_SW_{b}",
                 f"RCHISQ_{b}",
                 f"FRACFLUX_{b}",
                 f"FRACMASKED_{b}",
@@ -214,6 +216,12 @@ def build_photometry_columns(
             cols[f"FLUXERR_ISO_{b}"] = _scale("ferr_iso")
             cols[f"FLUX_GAAP_{b}"] = _scale("gaap")
             cols[f"FLUXERR_GAAP_{b}"] = _scale("gaap_err")
+            cols[f"FLUX_SW_{b}"] = (
+                _scale("sw") if "sw" in raw_fit else nan_f32.copy()
+            )
+            cols[f"FLUXERR_SW_{b}"] = (
+                _scale("sw_err") if "sw_err" in raw_fit else nan_f32.copy()
+            )
             cols[f"RCHISQ_{b}"] = _diag("rchisq")
             cols[f"FRACFLUX_{b}"] = _diag("fracflux")
             cols[f"FRACMASKED_{b}"] = _diag("fracmasked")
@@ -227,6 +235,8 @@ def build_photometry_columns(
             cols[f"FLUXERR_ISO_{b}"] = nan_f32.copy()
             cols[f"FLUX_GAAP_{b}"] = nan_f32.copy()
             cols[f"FLUXERR_GAAP_{b}"] = nan_f32.copy()
+            cols[f"FLUX_SW_{b}"] = nan_f32.copy()
+            cols[f"FLUXERR_SW_{b}"] = nan_f32.copy()
             cols[f"RCHISQ_{b}"] = nan_f32.copy()
             cols[f"FRACFLUX_{b}"] = nan_f32.copy()
             cols[f"FRACMASKED_{b}"] = nan_f32.copy()

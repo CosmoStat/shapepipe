@@ -380,6 +380,112 @@ def _eval_lm(
     return chi2, hess, grad
 
 
+def _shape_weighted_one(
+    theta0_tgt,
+    x0_tgt,
+    y0_tgt,
+    is_point,
+    psf_k,
+    resid,
+    flux_tgt,
+    t0_flat,
+    ta,
+    act,
+    cov_f64,
+    ivar,
+    kx,
+    ky,
+    stamp_s: int,
+    fft_n: int,
+    sig_floor: float,
+):
+    """Deblended elliptical shape-weighted PSF-matched flux and exact variance.
+
+    Applies the pre-seeing 2D elliptical Gaussian aperture matched to the
+    target's shape ``(re, g1, g2)`` plus minimum PSF-matching floor
+    ``sig_floor`` to the neighbour-subtracted stamp, propagating both pixel
+    noise and neighbour/sky subtraction covariance through the inverted Gram
+    matrix ``cov_f64``.
+    """
+    n_bands = psf_k.shape[0]
+    xc = x0_tgt + theta0_tgt[0]
+    yc = y0_tgt + theta0_tgt[1]
+    re_pix = jnp.where(is_point, jnp.float32(0.0), jnp.exp(theta0_tgt[2]))
+    sig_gal = re_pix / jnp.float32(1.17741002)
+    g1 = theta0_tgt[4]
+    g2 = theta0_tgt[5]
+    g_sq = g1 * g1 + g2 * g2
+    inv = jnp.float32(1.0) / jnp.maximum(
+        jnp.float32(1.0) - g_sq, jnp.float32(1e-3)
+    )
+    mxx = ((jnp.float32(1.0) + g1) ** 2 + g2 * g2) * inv
+    myy = ((jnp.float32(1.0) - g1) ** 2 + g2 * g2) * inv
+    mxy = jnp.float32(2.0) * g2 * inv
+
+    sf = jnp.asarray(sig_floor, dtype=jnp.float32)
+    sf2 = sf * sf
+    sg2 = sig_gal * sig_gal
+    cxx = sg2 * mxx + sf2
+    cyy = sg2 * myy + sf2
+    cxy = sg2 * mxy
+
+    tr = cxx + cyy
+    diff = cxx - cyy
+    lam_max = jnp.float32(0.5) * (
+        tr + jnp.sqrt(diff * diff + jnp.float32(4.0) * cxy * cxy)
+    )
+    sig_cap = jnp.float32(stamp_s / 5.5)
+    cap_scale = jnp.minimum(
+        jnp.float32(1.0),
+        (sig_cap * sig_cap) / jnp.maximum(lam_max, jnp.float32(1e-12)),
+    )
+    cxx = cxx * cap_scale
+    cyy = cyy * cap_scale
+    cxy = cxy * cap_scale
+    det_c = jnp.maximum(cxx * cyy - cxy * cxy, jnp.float32(1e-12))
+
+    ph = kx * xc + ky * yc
+    quad = (
+        cxx * (kx * kx)
+        + jnp.float32(2.0) * cxy * (kx * ky)
+        + cyy * (ky * ky)
+    )
+    wk = (
+        jnp.float32(2.0 * np.pi)
+        * jnp.sqrt(det_c)
+        * jnp.exp(-jnp.float32(0.5) * quad)
+        * (jnp.cos(ph) - 1j * jnp.sin(ph))
+    )
+    pk_ok = jnp.abs(psf_k) > jnp.float32(1e-3)
+    pk_conj_safe = jnp.where(pk_ok, jnp.conj(psf_k), 1.0 + 0.0j)
+    ratio = jnp.where(pk_ok, wk[None] / pk_conj_safe, 0.0 + 0.0j)
+    ker = jnp.fft.irfft2(ratio, s=(fft_n, fft_n), axes=(-2, -1))[
+        :, :stamp_s, :stamp_s
+    ]
+    ker_flat = ker.reshape(n_bands, -1)
+
+    # Neighbour-subtracted (and sky-subtracted when sky=True) target stamp,
+    # using the target's own fitted model on masked (ivar <= 0) pixels.
+    d_clean = jnp.where(ivar > 0.0, resid, 0.0) + flux_tgt[:, None] * t0_flat
+    sw_flux = jnp.sum(ker_flat * d_clean, axis=-1)
+
+    # Exact linear variance including neighbour/sky subtraction covariance.
+    c_nbr = jnp.einsum("bp,kbp->bk", ker_flat, ta).astype(jnp.float64)
+    nbr_mask = act.at[0].set(False)
+    c_nbr = jnp.where(nbr_mask[None, :], c_nbr, 0.0)
+    u_nbr = jnp.einsum("bkl,bl->bk", cov_f64, c_nbr).astype(jnp.float32)
+    corr_w = ivar * jnp.einsum("bk,kbp->bp", u_nbr, ta)
+    v_eff = jnp.where(ivar > 0.0, ker_flat - corr_w, 0.0)
+    sw_var = jnp.sum(
+        v_eff * v_eff / jnp.maximum(ivar, jnp.float32(1e-30)) * (ivar > 0.0),
+        axis=-1,
+    )
+    return (
+        sw_flux.astype(jnp.float32),
+        jnp.maximum(sw_var, 0.0).astype(jnp.float32),
+    )
+
+
 def _final_eval(
     theta,
     x0,
@@ -400,6 +506,7 @@ def _final_eval(
     with_skysig: bool = True,
     keep_images: bool = False,
     return_templates: bool = False,
+    sig_floor: float = 0.0,
 ):
     """Evaluate final fluxes, Fisher errors, Schur shape covariance, flags."""
     n_src = theta.shape[0]
@@ -495,6 +602,30 @@ def _final_eval(
     if keep_images:
         res["resid"] = resid.reshape(-1, stamp_s, stamp_s)
         res["model"] = (data - resid).reshape(-1, stamp_s, stamp_s)
+    if with_shape_cov:
+        sf_in = jnp.asarray(sig_floor, dtype=jnp.float32)
+        eff_floor = jnp.where(sf_in > 0.0, sf_in, jnp.float32(0.7 / 0.1857))
+        sw_flux, sw_var = _shape_weighted_one(
+            theta[0],
+            x0[0],
+            y0[0],
+            point[0],
+            psf_k,
+            resid,
+            flux[:, 0],
+            t_flat[0],
+            ta,
+            act,
+            cov_f64,
+            ivar,
+            kx,
+            ky,
+            stamp_s,
+            fft_n,
+            eff_floor,
+        )
+        res["sw_flux"] = sw_flux
+        res["sw_var"] = sw_var
     if return_templates:
         return res, t_flat
     return res
@@ -556,6 +687,7 @@ def _fit_one(
     sky: bool,
     keep_images: bool = False,
     sig_w=None,
+    sig_floor: float = 0.0,
 ):
     """Run Levenberg-Marquardt variable projection on one scene."""
     d_flat = data.reshape(data.shape[0], -1)
@@ -629,6 +761,7 @@ def _fit_one(
         with_skysig=True,
         keep_images=keep_images,
         return_templates=True,
+        sig_floor=sig_floor,
     )
     # Target as point source at converged neighbours (reuses neighbours' t_flat[1:]).
     pout = _psf_eval_from_templates(
@@ -709,6 +842,7 @@ def fit_scenes(
     sky: bool = False,
     sig_w: np.ndarray | None = None,
     device=None,
+    sig_floor: float = 0.0,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes on GPU or CPU in compiled fixed batches.
 
@@ -755,27 +889,28 @@ def fit_scenes(
         wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
 
         if with_gaap:
-            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sw):
+            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sw, sfl):
                 psfk_batch = psfk_cells[pidx]
                 one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, _sw: _fit_one(  # noqa: E731
                     _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, wm_j,
                     kx, ky, tbl, stamp_s, fft_n, n_iter, bool(sky),
-                    keep_images=bool(keep_images), sig_w=_sw,
+                    keep_images=bool(keep_images), sig_w=_sw, sig_floor=sfl,
                 )
                 return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w, sw)
         else:
-            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w):
+            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sfl):
                 psfk_batch = psfk_cells[pidx]
                 one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w: _fit_one(  # noqa: E731
                     _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, wm_j,
                     kx, ky, tbl, stamp_s, fft_n, n_iter, bool(sky),
-                    keep_images=bool(keep_images), sig_w=None,
+                    keep_images=bool(keep_images), sig_w=None, sig_floor=sfl,
                 )
                 return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w)
 
         _COMPILED_FIT[key] = jax.jit(_batch_fn)
 
     fn = _COMPILED_FIT[key]
+    sfl_dev = jax.device_put(np.float32(sig_floor), dev)
     outs = []
     inflight = None
 
@@ -807,6 +942,7 @@ def fit_scenes(
             args.append(
                 jax.device_put(np.asarray(_pad(sig_w, sl, n_cur), dtype=np.float32), dev)
             )
+        args.append(sfl_dev)
         res_dev = fn(*args)
         if inflight is not None:
             prev_n, prev_dev = inflight
@@ -836,8 +972,8 @@ def _gaap_one(data, ivar, psf_k, x0, y0, sig_w, kx, ky, stamp_s, fft_n):
         * jnp.exp(-0.5 * (sig_w * sig_w) * (kx * kx + ky * ky))
         * (jnp.cos(ph) - 1j * jnp.sin(ph))
     )
-    pk_ok = jnp.abs(psf_k) > 1e-12
-    pk_safe = jnp.where(pk_ok, psf_k, 1.0 + 0.0j)
+    pk_ok = jnp.abs(psf_k) > jnp.float32(1e-3)
+    pk_safe = jnp.where(pk_ok, jnp.conj(psf_k), 1.0 + 0.0j)
     ratio = jnp.where(pk_ok, wk[None] / pk_safe, 0.0 + 0.0j)
     ker = jnp.fft.irfft2(ratio, s=(fft_n, fft_n), axes=(-2, -1))[
         :, :stamp_s, :stamp_s

@@ -31,10 +31,11 @@ import numpy as np
 # z is Subaru HSC (WISHES), z2 is Pan-STARRS z.
 BANDS = ("u", "g", "r", "i", "z", "z2")
 BACKENDS = ("auto", "gpu", "cpu", "jax", "numba", "numpy")
+FLUX_MODES = ("shape_weighted", "tractor", "gaap")
 
 MAG_PIVOT = 22.0
 MAG_RANGE = (17.0, 26.5)
-MIN_BANDS = 3
+MIN_BANDS = 2
 ODDS_HALF_WIDTH = 0.06
 BATCH = 64
 JAX_BATCH = 256
@@ -733,8 +734,18 @@ class FrostzBundle:
                 out[name][prev_sl] = arr[:n_prev]
         return out
 
-    def fit(self, flux, err, ok, mag, seed=0, n_workers=1, backend="auto"):
-        """Fit every object; rows with fewer than ``MIN_BANDS`` bands are NaN.
+    def fit(
+        self,
+        flux,
+        err,
+        ok,
+        mag,
+        seed=0,
+        n_workers=1,
+        backend="auto",
+        min_bands=MIN_BANDS,
+    ):
+        """Fit every object; rows with fewer than ``min_bands`` bands are NaN.
 
         Parameters
         ----------
@@ -744,13 +755,16 @@ class FrostzBundle:
         ok : numpy.ndarray
             Usable bands, ``[n, 6]``.
         mag : numpy.ndarray
-            Dereddened GAaP r magnitude, for the prior.
+            Dereddened aperture r magnitude, for the prior.
         seed : int
             Seed of the random draw ``Z_MC``.
         n_workers : int
             CPU threads (used on ``cpu`` / ``numba`` / ``numpy`` backends).
         backend : {'auto', 'gpu', 'cpu', 'jax', 'numba', 'numpy'}
             Compute backend (default ``'auto'``).
+        min_bands : int
+            Minimum usable bands required to measure a colour (default 2).
+            Single-band (r-only) rows stay NaN with ``CHROM_VALID = False``.
 
         Returns
         -------
@@ -761,7 +775,7 @@ class FrostzBundle:
         ok = ok & np.isfinite(flux) & np.isfinite(err) & (err > 0)
         n_band = ok.sum(1)
         draw = np.random.default_rng(seed).random(len(flux))
-        rows = np.flatnonzero((n_band >= MIN_BANDS) & np.isfinite(mag))
+        rows = np.flatnonzero((n_band >= int(min_bands)) & np.isfinite(mag))
 
         names = (
             "Z_PHOT",
@@ -829,25 +843,43 @@ class FrostzBundle:
         output_path: str | Path | None = None,
         n_workers: int = 1,
         backend: str = "auto",
+        flux_mode: str = "shape_weighted",
+        min_bands: int = MIN_BANDS,
     ) -> dict[str, np.ndarray]:
         """Fit an in-memory Tractor photometry dict and optionally write Parquet.
 
         Used both by standalone :class:`FrostzPhotoz` and by fused Stage 3->4
         execution inside :class:`~shapepipe.modules.tractor_package.TractorPhotometry`.
         """
+        mode = str(flux_mode).strip().lower()
+        if mode not in FLUX_MODES:
+            raise ValueError(
+                f"Unknown flux_mode={flux_mode!r}; expected one of {FLUX_MODES}"
+            )
+        if mode == "shape_weighted":
+            if any(f"FLUX_SW_{b}" in cat for b in BANDS):
+                f_pref, e_pref = "FLUX_SW", "FLUXERR_SW"
+            else:
+                f_pref, e_pref = "FLUX", "FLUXERR"
+        elif mode == "gaap":
+            f_pref, e_pref = "FLUX_GAAP", "FLUXERR_GAAP"
+        else:
+            f_pref, e_pref = "FLUX", "FLUXERR"
+
         object_id = np.asarray(cat["OBJECT_ID"], dtype=np.int64)
 
         def stack(prefix):
             return np.stack([cat[f"{prefix}_{b}"] for b in BANDS], axis=1)
 
         res = self.fit(
-            stack("FLUX").astype(float),
-            stack("FLUXERR").astype(float),
+            stack(f_pref).astype(float),
+            stack(e_pref).astype(float),
             stack("OK").astype(bool),
             FrostzPhotoz.prior_magnitude(cat),
             seed=int(object_id[0]) if len(object_id) else 0,
             n_workers=n_workers,
             backend=backend,
+            min_bands=int(min_bands),
         )
         if output_path is not None:
             import pyarrow as pa
@@ -906,25 +938,38 @@ class FrostzPhotoz:
         output_path,
         n_workers=1,
         backend="auto",
+        flux_mode="shape_weighted",
+        min_bands=MIN_BANDS,
     ):
+        mode = str(flux_mode).strip().lower()
+        if mode not in FLUX_MODES:
+            raise ValueError(
+                f"Unknown flux_mode={flux_mode!r}; expected one of {FLUX_MODES}"
+            )
         self._phot_path = phot_path
         self._bundle_path = bundle_path
         self._output_path = Path(output_path)
         self._n_workers = n_workers
         self._backend = backend
+        self._flux_mode = mode
+        self._min_bands = int(min_bands)
 
     @staticmethod
     def prior_magnitude(cat):
-        """Return the dereddened GAaP magnitude in r, else i, else g.
+        """Return the dereddened aperture magnitude in r, else i, else g.
 
         The prior was trained on GAaP magnitudes. The likelihood sees only
         flux ratios, so this is the one place the flux scale enters.
         """
         mag = np.full(len(cat["OBJECT_ID"]), np.nan)
         for band in ("r", "i", "g"):
-            flux = cat[f"FLUX_GAAP_{band}"].astype(float)
-            use = np.isnan(mag) & cat[f"OK_{band}"] & (flux > 0)
-            mag[use] = 23.9 - 2.5 * np.log10(flux[use])
+            for prefix in ("FLUX_GAAP", "FLUX_SW", "FLUX"):
+                key = f"{prefix}_{band}"
+                if key not in cat:
+                    continue
+                flux = cat[key].astype(float)
+                use = np.isnan(mag) & cat[f"OK_{band}"] & (flux > 0)
+                mag[use] = 23.9 - 2.5 * np.log10(flux[use])
         return mag
 
     def process(self):
@@ -938,4 +983,6 @@ class FrostzPhotoz:
             output_path=self._output_path,
             n_workers=self._n_workers,
             backend=self._backend,
+            flux_mode=self._flux_mode,
+            min_bands=self._min_bands,
         )

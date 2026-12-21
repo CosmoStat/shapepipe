@@ -82,6 +82,8 @@ def tractor_runner(
     frostz_bundle = _opt("FROSTZ_BUNDLE_PATH", "") or None
     frostz_out_dir = _opt("FROSTZ_OUTPUT_DIR", "") or None
     frostz_backend = _opt("FROSTZ_BACKEND", "") or None
+    frostz_flux_mode = _opt("FROSTZ_FLUX_MODE", "shape_weighted") or "shape_weighted"
+    frostz_min_bands = int(_opt("FROSTZ_MIN_BANDS", "2") or "2")
 
     tile_dash = tile_name_dash(file_number_string)
     out_path = Path(run_dirs["output"]) / f"tractor_phot-{tile_dash}.parquet"
@@ -119,6 +121,8 @@ def tractor_runner(
             "frostz_bundle_path": str(frostz_bundle) if frostz_bundle else None,
             "frostz_output_path": str(frostz_out) if frostz_out else None,
             "frostz_backend": frostz_backend,
+            "frostz_flux_mode": frostz_flux_mode,
+            "frostz_min_bands": frostz_min_bands,
         }
         submit_to_server(sock, payload)
         return None, None
@@ -141,6 +145,8 @@ def tractor_runner(
         frostz_bundle_path=frostz_bundle,
         frostz_output_path=frostz_out,
         frostz_backend=frostz_backend,
+        frostz_flux_mode=frostz_flux_mode,
+        frostz_min_bands=frostz_min_bands,
         w_log=w_log,
     )
     inst.process()

@@ -161,6 +161,8 @@ def _exp_psf_env():
             env["SP_BPZ_DIR"] = BPZ_DIR
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
+        if OWN_STAR_COLOUR_CAT:
+            env["SP_OWN_STAR_COLOUR_CAT"] = OWN_STAR_COLOUR_CAT
     if PSF_STAR_SELECTION != "star_selection":
         env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT

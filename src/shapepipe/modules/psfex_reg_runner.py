@@ -115,6 +115,11 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
         else ""
     )
+    own_star_cat = (
+        config.getexpanded(module_config_sec, "OWN_STAR_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "OWN_STAR_COLOUR_CAT")
+        else ""
+    )
     output_psf_dir = (
         config.getexpanded(module_config_sec, "OUTPUT_PSF_DIR").strip()
         if config.has_option(module_config_sec, "OUTPUT_PSF_DIR")
@@ -192,6 +197,7 @@ def psfex_reg_runner(
         output_psf_dir=output_psf_dir,
         bpz_dir=bpz_dir,
         gaia_cat=gaia_cat,
+        own_star_cat=own_star_cat,
         star_colours=star_colours,
         star_field_eps=star_field_eps,
         static_ccd_map_path=static_ccd_map_path,

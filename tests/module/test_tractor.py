@@ -939,3 +939,192 @@ def test_psf_wing_correction_recovers_moffat_wings():
     ]
     f_fit = float(np.sum(sub * psf[0]) / np.sum(psf[0] ** 2))
     assert abs((f_fit * wing) / 1000.0 - 1.0) < 0.02
+
+
+def test_shape_weighted_asymmetric_shifted_psf_invariance():
+    """Shifted asymmetric PSFs recover exact point-source flux and zero colour bias."""
+    stamp_s = 48
+    fft_n = cpu_backend.fft_size(stamp_s)
+    p_size = 25
+    c = (p_size - 1) / 2.0
+    yy, xx = np.mgrid[0:p_size, 0:p_size]
+
+    # Deliberate sub-pixel astrometric shifts and different widths across bands
+    shifts = [(0.55, -0.40, 1.4), (-0.45, 0.50, 2.1), (0.20, 0.60, 1.7)]
+    psfs = []
+    for dx, dy, sig in shifts:
+        p = np.exp(-0.5 * ((xx - c - dx) ** 2 + (yy - c - dy) ** 2) / (sig * sig))
+        psfs.append((p / p.sum()).astype(np.float32))
+    psfs = np.stack(psfs, axis=0)
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    true_flux = np.array([120.0, 250.0, 180.0], dtype=np.float32)
+    x0 = np.array([[23.3]], dtype=np.float32)
+    y0 = np.array([[24.7]], dtype=np.float32)
+    kx, ky = cpu_backend.kgrid(fft_n)
+    ph = kx * x0[0, 0] + ky * y0[0, 0]
+    spec = psf_k[0] * (np.cos(ph) - 1j * np.sin(ph))[None]
+    unit = np.fft.irfft2(spec, s=(fft_n, fft_n), axes=(-2, -1))[
+        :, :stamp_s, :stamp_s
+    ]
+    data = (unit * true_flux[:, None, None])[None].astype(np.float32)
+    ivar = np.full_like(data, 100.0)
+
+    th0 = np.array([[[0.0, 0.0, np.log(0.4), 1.0, 0.0, 0.0]]], dtype=np.float32)
+    res = cpu_backend.fit_scenes(
+        data,
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0,
+        y0,
+        th0,
+        np.array([[True]]),
+        np.array([[True]]),
+        free=np.array([[False]]),
+        n_iter=1,
+        sig_floor=2.8,
+    )
+    np.testing.assert_allclose(res["sw_flux"][0], true_flux, rtol=5e-3)
+
+    gf, _ = cpu_backend.gaap_photometry(
+        data,
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0[:, 0],
+        y0[:, 0],
+        np.array([3.2], dtype=np.float32),
+    )
+    np.testing.assert_allclose(gf[0], true_flux, rtol=5e-3)
+
+
+def test_shape_weighted_colour_gradient_deblending_and_variance():
+    """Deblended elliptical shape-weighted photometry removes neighbour pull,
+    tracks the inner colour gradient, and has calibrated MC variance."""
+    stamp_s = 64
+    fft_n = cpu_backend.fft_size(stamp_s)
+    p_size = 25
+    c = (p_size - 1) / 2.0
+    yy, xx = np.mgrid[0:p_size, 0:p_size]
+    psfs = np.stack(
+        [
+            np.exp(-0.5 * ((xx - c) ** 2 + (yy - c) ** 2) / (sig * sig))
+            for sig in (1.5, 2.2)
+        ],
+        axis=0,
+    ).astype(np.float32)
+    psfs /= psfs.sum(axis=(-2, -1), keepdims=True)
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    # Target at (32, 32): compact red bulge (re=1.6, flux=[100, 300]) +
+    # extended blue disc (re=6.5, g1=0.35, flux=[250, 150]), plus a bright blue
+    # neighbour at (38.5, 32) (flux=[600, 120]).
+    th_bulge = np.array([0.0, 0.0, np.log(1.6), 1.0, 0.0, 0.0], dtype=np.float32)
+    th_disc = np.array([0.0, 0.0, np.log(6.5), 1.0, 0.35, 0.0], dtype=np.float32)
+    th_nbr = np.array([0.0, 0.0, np.log(2.0), 1.0, 0.0, 0.0], dtype=np.float32)
+    f_bulge = np.array([100.0, 300.0], dtype=np.float32)
+    f_disc = np.array([250.0, 150.0], dtype=np.float32)
+    f_nbr = np.array([600.0, 120.0], dtype=np.float32)
+
+    img_clean = _render_scene(
+        [th_bulge, th_disc, th_nbr],
+        [f_bulge, f_disc, f_nbr],
+        [32.0, 32.0, 38.5],
+        [32.0, 32.0, 32.0],
+        psf_k[0],
+        stamp_s,
+    )
+    ivar = np.full((1, 2, stamp_s, stamp_s), 25.0, dtype=np.float32)
+
+    th0 = np.array(
+        [
+            [
+                [0.0, 0.0, np.log(3.2), 1.0, 0.2, 0.0],
+                [0.0, 0.0, np.log(2.0), 1.0, 0.0, 0.0],
+            ]
+        ],
+        dtype=np.float32,
+    )
+    x0 = np.array([[32.0, 38.5]], dtype=np.float32)
+    y0 = np.array([[32.0, 32.0]], dtype=np.float32)
+    act = np.array([[True, True]])
+    pt = np.array([[False, False]])
+
+    res = cpu_backend.fit_scenes(
+        img_clean[None],
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0,
+        y0,
+        th0,
+        pt,
+        act,
+        n_iter=12,
+        sig_floor=2.6,
+    )
+    gf, _ = cpu_backend.gaap_photometry(
+        img_clean[None],
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0[:, 0],
+        y0[:, 0],
+        np.array([3.8], dtype=np.float32),
+    )
+
+    col_tot_true = -2.5 * np.log10(
+        (f_bulge[0] + f_disc[0]) / (f_bulge[1] + f_disc[1])
+    )
+    col_sw = float(-2.5 * np.log10(res["sw_flux"][0, 0] / res["sw_flux"][0, 1]))
+    col_tr = float(-2.5 * np.log10(res["flux"][0, 0] / res["flux"][0, 1]))
+    col_gaap = float(-2.5 * np.log10(gf[0, 0] / gf[0, 1]))
+    assert col_gaap < col_tot_true - 0.15
+    assert col_sw > col_tr + 0.08
+    assert col_sw > col_tot_true + 0.08
+
+    # Monte Carlo variance calibration at fixed converged shape
+    rng = np.random.default_rng(42)
+    n_mc = 48
+    noise = rng.normal(0.0, 0.2, size=(n_mc, 2, stamp_s, stamp_s)).astype(
+        np.float32
+    )
+    noisy = img_clean[None] + noise
+    mc_res = cpu_backend.fit_scenes(
+        noisy,
+        np.repeat(ivar, n_mc, axis=0),
+        psf_k,
+        np.zeros(n_mc, dtype=np.int32),
+        np.repeat(x0, n_mc, axis=0),
+        np.repeat(y0, n_mc, axis=0),
+        np.repeat(res["theta"], n_mc, axis=0),
+        np.repeat(pt, n_mc, axis=0),
+        np.repeat(act, n_mc, axis=0),
+        free=np.zeros((n_mc, 2), dtype=bool),
+        n_iter=0,
+        sig_floor=2.6,
+    )
+    pulls = (mc_res["sw_flux"] - res["sw_flux"]) / np.sqrt(mc_res["sw_var"])
+    pull_std = np.std(pulls, axis=0)
+    assert np.all((pull_std > 0.70) & (pull_std < 1.35))
+
+    # Single-band (r-only) tile runs cleanly through fit_tile_arrays
+    r_img = img_clean[:1]
+    r_ivar = ivar[0, :1]
+    raw_r, _, _ = fit_tile_arrays(
+        r_img,
+        r_ivar,
+        psfs[:1][None],
+        np.zeros(2, dtype=np.int32),
+        np.array([32.0, 38.5]),
+        np.array([32.0, 32.0]),
+        np.array([21.0, 20.0]),
+        np.array([3.2, 2.0]),
+        fr_star=1.8,
+        noise_corr=np.ones(1, dtype=np.float32),
+        targets=np.array([0]),
+        backend="numpy",
+    )
+    assert raw_r["ok"][0, 0]
+    assert np.isfinite(raw_r["sw"][0, 0]) and np.isfinite(raw_r["sw_err"][0, 0])
