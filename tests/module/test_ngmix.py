@@ -7,6 +7,7 @@ from astropy.wcs import WCS
 import galsim
 from hypothesis import given
 from hypothesis import strategies as st
+from hypothesis.extra import numpy as hnp
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -57,19 +58,19 @@ def test_ngmix_accepts_optional_background_rms_vignet(tmp_path):
     ngmix._vignet_cat.close()
 
 
+# Rectangular stamps up to 8 x 8 of finite values.
+STAMPS = hnp.arrays(
+    float,
+    hnp.array_shapes(min_dims=2, max_dims=2, max_side=8),
+    elements=st.floats(allow_nan=False, allow_infinity=False),
+)
+
+
 @given(
-    st.lists(
-        st.lists(
-            st.floats(allow_nan=False, allow_infinity=False), min_size=1, max_size=8
-        ),
-        min_size=1,
-        max_size=8,
-    ).filter(lambda rows: len({len(row) for row in rows}) == 1),
+    STAMPS,
     rotated_ccds,
 )
-def test_megacam_flip_preserves_shape_and_is_involution(rows, ccd_nb):
-
-    vign = np.array(rows, dtype=float)
+def test_megacam_flip_preserves_shape_and_is_involution(vign, ccd_nb):
     flipped = Ngmix.MegaCamFlip(vign, ccd_nb)
 
     assert flipped.shape == vign.shape
@@ -77,18 +78,10 @@ def test_megacam_flip_preserves_shape_and_is_involution(rows, ccd_nb):
 
 
 @given(
-    st.lists(
-        st.lists(
-            st.floats(allow_nan=False, allow_infinity=False), min_size=1, max_size=8
-        ),
-        min_size=1,
-        max_size=8,
-    ).filter(lambda rows: len({len(row) for row in rows}) == 1),
+    STAMPS,
     unrotated_ccds,
 )
-def test_megacam_flip_leaves_unrotated_ccds_unchanged(rows, ccd_nb):
-
-    vign = np.array(rows, dtype=float)
+def test_megacam_flip_leaves_unrotated_ccds_unchanged(vign, ccd_nb):
 
     npt.assert_allclose(Ngmix.MegaCamFlip(vign, ccd_nb), vign)
 
