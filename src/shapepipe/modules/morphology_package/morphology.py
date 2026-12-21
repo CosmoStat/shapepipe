@@ -9,15 +9,14 @@ from __future__ import annotations
 
 import json
 import logging
-import multiprocessing
 import os
 import time
-from concurrent.futures import ProcessPoolExecutor
 
 import h5py
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
+from joblib.externals.loky import ProcessPoolExecutor
 
 from shapepipe.modules.tractor_package import scenes, tile
 from shapepipe.modules.tractor_package.constants import BAND_ZP, PIX_SCALE
@@ -270,10 +269,9 @@ def fit_arrays(img, ivar, psf, psf_index, x, y, mag_auto, flux_radius,
             out[key][idx] = val
 
     if n_workers > 1:
-        with ProcessPoolExecutor(
-            n_workers, mp_context=multiprocessing.get_context("spawn"),
-            initializer=_init_worker,
-        ) as pool:
+        # ShapePipe calls this from a loky worker, where a plain "spawn" pool
+        # cannot start: its children do not know the start method they inherit.
+        with ProcessPoolExecutor(n_workers, initializer=_init_worker) as pool:
             jobs = [(i, d, pool.submit(_fit_chunk, t)) for i, d, t in tasks()]
             for idx, dropped, job in jobs:
                 store(idx, dropped, job.result())

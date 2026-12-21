@@ -12,6 +12,7 @@ import numpy as np
 import numpy.testing as npt
 import pytest
 from astropy.wcs import WCS
+from joblib import Parallel, delayed
 
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.morphology_package import morphology
@@ -133,8 +134,8 @@ def test_merge_columns_match_the_schema(survey):
 
 
 @pytest.fixture(scope="module")
-def fitted():
-    """High-S/N GalSim objects, one per 96 px cell: truth and columns."""
+def scene():
+    """High-S/N GalSim objects, one per 96 px cell: names and fit inputs."""
     pytest.importorskip("jax")
     galsim = pytest.importorskip("galsim")
     psf = galsim.Moffat(beta=3.5, fwhm=0.65)
@@ -167,20 +168,40 @@ def fitted():
     x = (np.arange(n) + 0.5) * cell - 0.5
     y = np.full(n, (cell - 1) / 2)
     stamp = psf.drawImage(nx=41, ny=41, scale=PIX, dtype=float).array
-    raw = morphology.fit_arrays(
+    return list(objects), (
         img.astype(np.float32),
         np.full(img.shape, sigma**-2, dtype=np.float32),
         stamp[None].astype(np.float32), np.zeros(n, dtype=int), x, y,
         30 - 2.5 * np.log10(flux), np.array(radius),
         morphology.half_light_radius(stamp),
     )
+
+
+@pytest.fixture(scope="module")
+def raw(scene):
+    """Fits of the scene in this process."""
+    return morphology.fit_arrays(*scene[1])
+
+
+@pytest.fixture(scope="module")
+def fitted(scene, raw):
+    """Names, output columns and true half-light radii of the scene."""
+    names, (*_, x, y, _, radius, _) = scene
     wcs = WCS(naxis=2)
     wcs.wcs.ctype = "RA---TAN", "DEC--TAN"
     wcs.wcs.cd = np.diag([-PIX, PIX]) / 3600
     wcs.wcs.crval, wcs.wcs.crpix = (150.0, 40.0), (240.0, 48.0)
-    number = np.arange(1, n + 1)
+    number = np.arange(1, len(names) + 1)
     cols = morphology.build_columns(raw, number, number, wcs, x, y, 1.0)
-    return list(objects), cols, np.array(radius)
+    return names, cols, radius
+
+
+def test_fit_workers_start_inside_a_shapepipe_job(scene, raw):
+    """A joblib (loky) worker, where modules run, can start the fit's own."""
+    job = delayed(morphology.fit_arrays)(*scene[1], n_workers=2)
+    nested = Parallel(n_jobs=2, backend="loky")([job])[0]
+    assert nested["fitted"].all()
+    npt.assert_allclose(nested["chi2"], raw["chi2"], rtol=1e-3)
 
 
 def test_fit_recovers_galsim_profiles(fitted):
@@ -218,8 +239,7 @@ def test_growth_curve_quantities(fitted):
 
 @pytest.mark.parametrize("config", ["cfis", "cfis_image_sims"])
 def test_workflow_config_reads_the_detection_stage_s_catalogue(config):
-    """The runner matches files by prefix: its first pattern has to be the
-    suffix tile_detect gives the catalogue."""
+    """Files match by prefix: tile_detect's suffix is the first pattern."""
     root = CONFIG / config
     suffix = re.search(r"^SUFFIX = (\w+)$",
                        (root / "config_tile_Sx.ini").read_text(), re.M)[1]

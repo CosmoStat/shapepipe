@@ -447,8 +447,7 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
 
 
 def test_morphology_reaches_only_make_cat_and_the_merge(tmp_path, resolve_dag):
-    """`morphology: true` adds one job per tile and changes no job of the
-    shape chain; only tile_make_cat and final_cat_merge learn of it."""
+    """`morphology: true` adds one job per tile and leaves the shapes alone."""
     off = Campaign(tmp_path / "campaign", "data", "psfex")
     off.write_config()
     with resolve_dag(off) as dag:
@@ -482,6 +481,7 @@ def test_morphology_reaches_only_make_cat_and_the_merge(tmp_path, resolve_dag):
 
 
 def test_morphology_psf_choice_is_checked(tmp_path, resolve_dag):
+    """An unknown `morphology_psf` stops at parse time."""
     campaign = Campaign(tmp_path / "bad", "data", "psfex")
     campaign.config.update(morphology=True, morphology_psf="gaussian")
     campaign.write_config()
