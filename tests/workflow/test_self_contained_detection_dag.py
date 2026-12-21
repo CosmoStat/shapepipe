@@ -70,8 +70,8 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
         assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
         assert "SP_NATIVE_DETECTION_COLS='True'" in j.params.pre
         assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
-        # Default counter_psf_strength is 0.6 (Exp3C zero-crossing).
-        assert "--strength 0.6" in j.params.pre
+        # Default counter_psf_strength is 0.6 (Exp3C zero-crossing), fused into detect_kernel.
+        assert "--counter-strength 0.6" in j.params.pre
         assert "--pattern star_split_ratio_" not in j.params.pre
         m = r.jobs_for("final_cat_merge")[0]
         assert "final_cat_native.param" in m.shellcmd
@@ -97,7 +97,8 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
     )
     with resolve_dag(c) as r:
         j = r.jobs_for("tile_detect")[0]
-        assert j.params.pre.count("--pattern star_split_ratio_90") == 2
+        assert j.params.pre.count("--pattern star_split_ratio_90") == 1
+        assert "--counter-conv" in j.params.pre
 
 
 @pytest.mark.parametrize(
@@ -166,3 +167,24 @@ def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
     assert len(full) == 4
     # staged() with include_catalogues=False must not require inputs.catalogues
     assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
+
+
+@pytest.mark.parametrize("frostz", [False, True])
+def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
+    """With Tractor on (alone or fused with frostz), `all` asks for the
+    published photometry, not the work-tree manifest clean_tile removes, and
+    clean_tile waits for Tractor."""
+    extra = dict(tractor_photometry=True)
+    if frostz:
+        extra.update(frostz_photoz=True, frostz={"fused_with_tractor": True})
+    c = _make_campaign(tmp_path / f"tractor-{frostz}", **extra)
+    with resolve_dag(c) as r:
+        targets = {str(f) for f in r.jobs_for("all")[0].input}
+        for job in r.jobs_for("tile_tractor"):
+            tile = job.wildcards.tile
+            phot = {str(f) for f in job.output if str(f).endswith(".parquet")}
+            assert phot and phot <= targets
+            assert str(c.tile_manifest(tile, "tile_tractor")) not in targets
+            clean = next(j for j in r.jobs_for("clean_tile")
+                         if j.wildcards.tile == tile)
+            assert phot <= {str(f) for f in clean.input}

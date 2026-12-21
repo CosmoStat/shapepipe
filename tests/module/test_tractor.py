@@ -1,0 +1,1180 @@
+"""Tests for ``shapepipe.modules.tractor_package`` and ``tractor_runner``."""
+
+from __future__ import annotations
+
+import configparser
+import logging
+from pathlib import Path
+
+import numpy as np
+import pytest
+from astropy.io import fits
+from astropy.wcs import WCS
+
+from shapepipe.modules.tractor_package import (
+    BAND_ZP,
+    BANDS,
+    EXT_COEFF,
+    OBJECT_ID_OFFSET,
+    PIX_SCALE,
+    calibration,
+    cpu_backend,
+    fit_tile_arrays,
+    hankel,
+    scenes,
+    tile,
+)
+from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
+from shapepipe.modules.tractor_runner import tractor_runner
+
+
+def _require_jax():
+    """Import JAX and ``jax_backend`` or skip cleanly on JAX-less hosts."""
+    jax = pytest.importorskip("jax", reason="JAX tests require JAX installed")
+    from shapepipe.modules.tractor_package import jax_backend
+
+    return jax, jax_backend
+
+
+def _gaussian_psf(
+    size: int = 21,
+    sigma: float = 2.0,
+    e1: float = 0.0,
+    e2: float = 0.0,
+) -> np.ndarray:
+    """Build a normalised elliptical Gaussian PSF stamp."""
+    yy, xx = np.mgrid[:size, :size] - (size - 1) / 2.0
+    inv = 1.0 / (1.0 - e1 * e1 - e2 * e2)
+    mxx = ((1.0 - e1) ** 2 + e2 * e2) * inv
+    myy = ((1.0 + e1) ** 2 + e2 * e2) * inv
+    mxy = -2.0 * e2 * inv
+    r2 = (mxx * xx * xx + 2.0 * mxy * xx * yy + myy * yy * yy) / (
+        sigma * sigma
+    )
+    psf = np.exp(-0.5 * r2).astype(np.float32)
+    return psf / psf.sum()
+
+
+def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
+    """Render a noise-free multi-band scene using the Hankel Sersic engine."""
+    fft_n = cpu_backend.fft_size(stamp_s)
+    kx, ky = cpu_backend.kgrid(fft_n)
+    tbl = hankel.ensure_hankel_table()["s_hat"].astype(np.float32)
+    n_src = len(thetas)
+    t_img, _ = cpu_backend._templates_and_grad(
+        np.asarray(thetas, dtype=np.float32),
+        np.asarray(x0, dtype=np.float32),
+        np.asarray(y0, dtype=np.float32),
+        np.zeros(n_src, dtype=bool),
+        np.ones(n_src, dtype=bool),
+        psf_k,
+        kx,
+        ky,
+        tbl,
+        stamp_s,
+        fft_n,
+        with_grad=False,
+    )
+    return np.einsum(
+        "kb,kbyx->byx",
+        np.asarray(fluxes, dtype=np.float32),
+        t_img,
+    )
+
+
+def test_analytic_kspace_derivatives_match_jax_jacfwd():
+    """Analytic k-space template Jacobian must match jax.jacfwd to 1e-4."""
+    jax, jax_backend = _require_jax()
+    import jax.numpy as jnp
+
+    rng = np.random.default_rng(42)
+    stamp_s = 32
+    fft_n = jax_backend.fft_size(stamp_s)
+    kx, ky = jax_backend.kgrid(fft_n)
+    tbl = jnp.asarray(
+        hankel.ensure_hankel_table()["s_hat"], dtype=jnp.float32
+    )
+    psfs = np.stack(
+        [_gaussian_psf(21, s, 0.05, -0.03) for s in (1.7, 2.2, 3.0)]
+    )
+    psf_k = jax_backend.precompute_psf_k(psfs, fft_n)
+
+    for trial in range(8):
+        point = trial == 0
+        theta = jnp.array(
+            [
+                rng.uniform(-1.5, 1.5),
+                rng.uniform(-1.5, 1.5),
+                np.log(rng.uniform(0.5, 6.0)),
+                rng.uniform(0.7, 4.5),
+                rng.uniform(-0.4, 0.4),
+                rng.uniform(-0.4, 0.4),
+            ],
+            dtype=jnp.float32,
+        )
+        x0 = jnp.float32(rng.uniform(8.0, 24.0))
+        y0 = jnp.float32(rng.uniform(8.0, 24.0))
+        t_an, dt_an = jax_backend._template_and_grad_one(
+            theta, x0, y0, jnp.bool_(point), psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+        fn = lambda th: jax_backend._template_only_one(  # noqa: E731
+            th, x0, y0, jnp.bool_(point), psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+        t_ref = fn(theta)
+        dt_ref = jnp.moveaxis(jax.jacfwd(fn)(theta), -1, 0)
+
+        np.testing.assert_allclose(
+            np.asarray(t_an), np.asarray(t_ref), atol=1e-6
+        )
+        np.testing.assert_allclose(
+            np.asarray(dt_an), np.asarray(dt_ref), atol=2e-5, rtol=1e-4
+        )
+
+
+def test_schur_shape_covariance_matches_full_block_inverse():
+    """FLUXERR_TOT variance must match the exact (6K + BK) block inverse."""
+    rng = np.random.default_rng(7)
+    stamp_s, n_bands, n_src = 32, 4, 2
+    fft_n = cpu_backend.fft_size(stamp_s)
+    kx, ky = cpu_backend.kgrid(fft_n)
+    tbl = hankel.ensure_hankel_table()["s_hat"].astype(np.float32)
+
+    psfs = np.stack([_gaussian_psf(21, s) for s in (1.6, 1.9, 2.2, 2.8)])
+    psf_k = cpu_backend.precompute_psf_k(psfs, fft_n)
+    theta = np.array(
+        [
+            [0.1, -0.2, np.log(2.5), 1.4, 0.15, -0.1],
+            [-0.1, 0.1, np.log(1.8), 2.2, -0.1, 0.2],
+        ],
+        dtype=np.float32,
+    )
+    x0 = np.array([15.3, 20.8], dtype=np.float32)
+    y0 = np.array([16.1, 14.5], dtype=np.float32)
+    flux_true = np.array(
+        [[500.0, 800.0, 1200.0, 1500.0], [300.0, 900.0, 600.0, 400.0]],
+        dtype=np.float32,
+    )
+    img = _render_scene(theta, flux_true, x0, y0, psf_k, stamp_s)
+    sigma = np.array([1.2, 1.0, 0.9, 1.5], dtype=np.float32)
+    noisy = img + (
+        sigma[:, None, None] * rng.standard_normal(img.shape)
+    ).astype(np.float32)
+    ivar = np.broadcast_to((1.0 / sigma**2)[:, None, None], img.shape).astype(
+        np.float32
+    )
+
+    active = np.ones(n_src, dtype=bool)
+    point = np.zeros(n_src, dtype=bool)
+    out = cpu_backend._final_eval(
+        theta,
+        x0,
+        y0,
+        point,
+        active,
+        active,
+        psf_k,
+        noisy.reshape(n_bands, -1),
+        ivar.reshape(n_bands, -1),
+        kx,
+        ky,
+        tbl,
+        stamp_s,
+        fft_n,
+        sky=False,
+        with_shape_cov=True,
+        with_skysig=True,
+    )
+
+    # Brute-force full normal matrix M of size (6K + B*K) x (6K + B*K).
+    t_img, dt_img = cpu_backend._templates_and_grad(
+        theta, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n, True
+    )
+    t_flat = t_img.reshape(n_src, n_bands, -1).astype(np.float64)
+    w_flat = ivar.reshape(n_bands, -1).astype(np.float64)
+    d_flat = noisy.reshape(n_bands, -1).astype(np.float64)
+    f_hat, gram, _, _ = cpu_backend._solve_fluxes(
+        t_flat.astype(np.float32),
+        d_flat.astype(np.float32),
+        w_flat.astype(np.float32),
+        active,
+    )
+    dim_th = n_src * NPAR
+    dim_f = n_bands * n_src
+    m_full = np.zeros((dim_th + dim_f, dim_th + dim_f), dtype=np.float64)
+    jac_c = (
+        dt_img.reshape(n_src, NPAR, n_bands, -1).astype(np.float64)
+        * f_hat.T[:, None, :, None].astype(np.float64)
+    ).reshape(dim_th, n_bands, -1)
+    jac_cw = jac_c * w_flat[None]
+    psig = np.asarray(PRIOR_SIG, dtype=np.float64)
+    pw = np.tile(1.0 / (psig * psig), n_src)
+    m_full[:dim_th, :dim_th] = np.einsum("ibp,jbp->ij", jac_cw, jac_c)
+    m_full[:dim_th, :dim_th] += np.diag(pw)
+    for b in range(n_bands):
+        sl = slice(dim_th + b * n_src, dim_th + (b + 1) * n_src)
+        m_full[sl, sl] = gram[b].astype(np.float64)
+        ab = np.einsum("ip,kp->ik", jac_cw[:, b, :], t_flat[:, b, :])
+        m_full[:dim_th, sl] = ab
+        m_full[sl, :dim_th] = ab.T
+
+    cov_full = np.linalg.inv(m_full)
+    expected_var_tot = np.array(
+        [
+            cov_full[dim_th + b * n_src, dim_th + b * n_src]
+            for b in range(n_bands)
+        ]
+    )
+    np.testing.assert_allclose(
+        out["flux_var_tot"], expected_var_tot, rtol=1e-4
+    )
+    var_fixed = 1.0 / out["flux_ivar"]
+    var_iso = 1.0 / out["flux_ivar_iso"]
+    assert np.all(out["flux_var_tot"] >= var_fixed - 1e-6)
+    assert np.all(var_fixed >= var_iso - 1e-6)
+
+
+@pytest.mark.parametrize("sky", [False, True])
+def test_jax_and_numpy_backends_exact_parity(sky):
+    """JAX backend and pure-NumPy CPU fallback must match closely."""
+    _, jax_backend = _require_jax()
+    rng = np.random.default_rng(123 if not sky else 456)
+    stamp_s, n_bands, n_src, n_scenes = 32, 3, 2, 4
+    fft_n = jax_backend.fft_size(stamp_s)
+    psfs = np.stack(
+        [_gaussian_psf(21, s, 0.04, -0.02) for s in (1.7, 2.1, 2.7)]
+    )
+    psf_k_np = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+    psf_k_jx = jax_backend.precompute_psf_k(psfs[None], fft_n)
+
+    data = np.zeros((n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32)
+    ivar = np.full_like(data, 1.0)
+    x0 = np.zeros((n_scenes, n_src), dtype=np.float32)
+    y0 = np.zeros((n_scenes, n_src), dtype=np.float32)
+    th0 = np.zeros((n_scenes, n_src, NPAR), dtype=np.float32)
+    active = np.ones((n_scenes, n_src), dtype=bool)
+    active[0, 1] = False
+
+    for i in range(n_scenes):
+        x0[i] = [
+            15.5 + rng.uniform(-0.5, 0.5),
+            21.2 + rng.uniform(-1.0, 1.0),
+        ]
+        y0[i] = [
+            16.2 + rng.uniform(-0.5, 0.5),
+            14.4 + rng.uniform(-1.0, 1.0),
+        ]
+        th_true = np.array(
+            [
+                [0.2, -0.15, np.log(2.2), 1.6, 0.12, -0.08],
+                [-0.1, 0.2, np.log(1.5), 1.0, -0.1, 0.1],
+            ],
+            dtype=np.float32,
+        )
+        fl = np.array(
+            [[400.0, 700.0, 900.0], [250.0, 180.0, 120.0]],
+            dtype=np.float32,
+        )
+        if not active[i, 1]:
+            fl[1] = 0.0
+        data[i] = _render_scene(
+            th_true, fl, x0[i], y0[i], psf_k_np[0], stamp_s
+        )
+        data[i] += rng.normal(0.0, 1.0, size=data[i].shape).astype(np.float32)
+        th0[i, :, 2] = np.log(1.8)
+        th0[i, :, 3] = 1.2
+    ivar[1, 2, :5, :5] = 0.0
+
+    pidx = np.zeros(n_scenes, dtype=np.int32)
+    point = np.zeros_like(active)
+    out_jx = jax_backend.fit_scenes(
+        data,
+        ivar,
+        psf_k_jx,
+        pidx,
+        x0,
+        y0,
+        th0,
+        point,
+        active,
+        n_iter=8,
+        sky=sky,
+    )
+    out_np = cpu_backend.fit_scenes(
+        data,
+        ivar,
+        psf_k_np,
+        pidx,
+        x0,
+        y0,
+        th0,
+        point,
+        active,
+        n_iter=8,
+        sky=sky,
+    )
+
+    for key in (
+        "flux",
+        "flux_ivar",
+        "flux_var_tot",
+        "flux_ivar_iso",
+        "skysig",
+        "rchisq",
+        "fracflux",
+        "fracmasked",
+        "psf_chi2",
+        "theta",
+    ):
+        np.testing.assert_allclose(
+            out_jx[key],
+            out_np[key],
+            rtol=2e-3,
+            atol=2e-3,
+            err_msg=f"key={key}",
+        )
+
+    sig_w = np.full(n_scenes, 4.0, dtype=np.float32)
+    gf_jx, ge_jx = jax_backend.gaap_photometry(
+        data, ivar, psf_k_jx, pidx, x0[:, 0], y0[:, 0], sig_w
+    )
+    gf_np, ge_np = cpu_backend.gaap_photometry(
+        data, ivar, psf_k_np, pidx, x0[:, 0], y0[:, 0], sig_w
+    )
+    np.testing.assert_allclose(gf_jx, gf_np, rtol=1e-4, atol=1e-3)
+    np.testing.assert_allclose(ge_jx, ge_np, rtol=1e-4, atol=1e-3)
+
+
+def test_90deg_rotation_invariance():
+    """Rotating images, PSFs, and positions by 90 deg preserves fluxes."""
+    rng = np.random.default_rng(2026)
+    stamp_s = 32
+    fft_n = cpu_backend.fft_size(stamp_s)
+    psfs = np.stack(
+        [_gaussian_psf(21, s, 0.06, -0.04) for s in (1.8, 2.2, 2.6)]
+    )
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    x0 = np.array([[15.3, 21.7]], dtype=np.float32)
+    y0 = np.array([[16.4, 13.8]], dtype=np.float32)
+    th_true = np.array(
+        [
+            [0.25, -0.35, np.log(2.4), 1.7, 0.22, -0.14],
+            [-0.1, 0.15, np.log(1.6), 1.1, -0.15, 0.18],
+        ],
+        dtype=np.float32,
+    )
+    fl_true = np.array(
+        [[600.0, 950.0, 1200.0], [450.0, 220.0, 150.0]], dtype=np.float32
+    )
+    img = _render_scene(th_true, fl_true, x0[0], y0[0], psf_k[0], stamp_s)
+    noise = rng.normal(0.0, 0.8, size=img.shape).astype(np.float32)
+    data = (img + noise)[None]
+    ivar = np.full_like(data, 1.0 / (0.8**2))
+    th0 = np.zeros((1, 2, NPAR), dtype=np.float32)
+    th0[..., 2] = np.log(2.0)
+    th0[..., 3] = 1.2
+    active = np.ones((1, 2), dtype=bool)
+    point = np.zeros_like(active)
+    pidx = np.zeros(1, dtype=np.int32)
+
+    out0 = cpu_backend.fit_scenes(
+        data, ivar, psf_k, pidx, x0, y0, th0, point, active, n_iter=12
+    )
+
+    data_rot = np.rot90(data, k=1, axes=(2, 3)).copy()
+    ivar_rot = np.rot90(ivar, k=1, axes=(2, 3)).copy()
+    psfs_rot = np.rot90(psfs, k=1, axes=(1, 2)).copy()
+    psf_k_rot = cpu_backend.precompute_psf_k(psfs_rot[None], fft_n)
+    x0_rot = y0.copy()
+    y0_rot = (stamp_s - 1.0 - x0).copy()
+
+    out90 = cpu_backend.fit_scenes(
+        data_rot,
+        ivar_rot,
+        psf_k_rot,
+        pidx,
+        x0_rot,
+        y0_rot,
+        th0,
+        point,
+        active,
+        n_iter=12,
+    )
+
+    np.testing.assert_allclose(out0["flux"], out90["flux"], rtol=2e-3)
+    np.testing.assert_allclose(
+        out0["flux_ivar"], out90["flux_ivar"], rtol=3e-3
+    )
+    np.testing.assert_allclose(
+        out0["flux_var_tot"], out90["flux_var_tot"], rtol=5e-3
+    )
+    np.testing.assert_allclose(out0["skysig"], out90["skysig"], atol=1e-2)
+    np.testing.assert_allclose(out0["rchisq"], out90["rchisq"], rtol=3e-3)
+    np.testing.assert_allclose(
+        out0["theta"][0, 0, 4:6], -out90["theta"][0, 0, 4:6], atol=5e-3
+    )
+
+
+def test_blended_unlike_colour_deblending_beats_gaap():
+    """Tractor removes >0.15 mag GAaP colour pull on a close unlike blend."""
+    rng = np.random.default_rng(99)
+    stamp_s = 32
+    fft_n = cpu_backend.fft_size(stamp_s)
+    sigmas = [s / 2.3548 / PIX_SCALE for s in (0.85, 0.75, 0.69, 1.15, 0.72)]
+    psfs = np.stack([_gaussian_psf(25, s) for s in sigmas])
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    x0 = np.array([[16.0, 22.5]], dtype=np.float32)
+    y0 = np.array([[16.0, 16.0]], dtype=np.float32)
+    th_true = np.array(
+        [
+            [0.0, 0.0, np.log(2.5), 2.0, 0.1, -0.05],
+            [0.0, 0.0, np.log(3.0), 1.0, -0.1, 0.1],
+        ],
+        dtype=np.float32,
+    )
+    f_tgt = np.array([120.0, 302.0, 1000.0, 1585.0, 2000.0], dtype=np.float32)
+    f_nbr = np.array(
+        [1500.0, 2080.0, 2500.0, 2600.0, 2650.0], dtype=np.float32
+    )
+    img = _render_scene(
+        th_true, np.vstack([f_tgt, f_nbr]), x0[0], y0[0], psf_k[0], stamp_s
+    )
+    noise = rng.normal(0.0, 0.25, size=img.shape).astype(np.float32)
+    data = (img + noise)[None]
+    ivar = np.full_like(data, 1.0 / (0.25**2))
+    th0 = np.zeros((1, 2, NPAR), dtype=np.float32)
+    th0[..., 2] = np.log(2.2)
+    th0[..., 3] = 1.2
+    active = np.ones((1, 2), dtype=bool)
+    pidx = np.zeros(1, dtype=np.int32)
+
+    res = cpu_backend.fit_scenes(
+        data,
+        ivar,
+        psf_k,
+        pidx,
+        x0,
+        y0,
+        th0,
+        np.zeros_like(active),
+        active,
+        n_iter=12,
+    )
+    sig_w = np.array([4.5], dtype=np.float32)
+    gf, _ = cpu_backend.gaap_photometry(
+        data, ivar, psf_k, pidx, x0[:, 0], y0[:, 0], sig_w
+    )
+
+    true_gr = -2.5 * np.log10(f_tgt[1] / f_tgt[2])
+    tr_gr = -2.5 * np.log10(res["flux"][0, 1] / res["flux"][0, 2])
+    gaap_gr = -2.5 * np.log10(gf[0, 1] / gf[0, 2])
+
+    assert abs(tr_gr - true_gr) < 0.03
+    assert abs(gaap_gr - true_gr) > 0.15
+
+
+def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
+    """Flat stray light triggers SKYSIG > 10 and sky refit recovers flux."""
+    rng = np.random.default_rng(77)
+    height, width, n_bands = 128, 128, 3
+    psfs = np.stack([_gaussian_psf(21, s) for s in (1.8, 2.0, 2.6)])
+    fft_n = cpu_backend.fft_size(32)
+    psf_k = cpu_backend.precompute_psf_k(psfs, fft_n)
+
+    img = rng.normal(0.0, 1.0, size=(n_bands, height, width)).astype(
+        np.float32
+    )
+    ivar = np.ones_like(img)
+    x = np.array([40.2, 88.6], dtype=np.float64)
+    y = np.array([64.1, 64.3], dtype=np.float64)
+    fl_true = np.array([400.0, 600.0, 500.0], dtype=np.float32)
+    th = np.array(
+        [[0.0, 0.0, np.log(2.0), 1.2, 0.05, -0.05]], dtype=np.float32
+    )
+    stamp = _render_scene(th, fl_true[None], [16.0], [16.0], psf_k, 32)
+    for xi, yi in zip(x, y):
+        ix, iy = int(round(xi)) - 16, int(round(yi)) - 16
+        img[:, iy : iy + 32, ix : ix + 32] += stamp
+
+    img[2, 40:88, 16:64] += 5.0
+
+    cells = np.zeros(2, dtype=np.int64)
+    rmag = np.array([21.5, 21.5], dtype=np.float64)
+    fr = np.array([2.5, 2.5], dtype=np.float64)
+    raw_flag, _, _ = fit_tile_arrays(
+        img,
+        ivar,
+        psfs[None],
+        cells,
+        x,
+        y,
+        rmag,
+        fr,
+        fr_star=1.8,
+        noise_corr=np.ones(n_bands, dtype=np.float32),
+        backend="numpy",
+        sky=False,
+        sky_refit_sigma=None,
+    )
+    assert raw_flag["skysig"][0, 2] > 10.0
+    assert abs(raw_flag["skysig"][1, 2]) < 3.5
+
+    raw_refit, _, _ = fit_tile_arrays(
+        img,
+        ivar,
+        psfs[None],
+        cells,
+        x,
+        y,
+        rmag,
+        fr,
+        fr_star=1.8,
+        noise_corr=np.ones(n_bands, dtype=np.float32),
+        backend="numpy",
+        sky=False,
+        sky_refit_sigma=5.0,
+    )
+    assert abs(raw_refit["flux"][0, 2] / fl_true[2] - 1.0) < 0.05
+    np.testing.assert_allclose(
+        raw_refit["flux"][1], raw_flag["flux"][1], rtol=1e-6
+    )
+
+
+def test_streaming_stamp_extraction_and_blend_priority():
+    """Chunked stamp extraction matches full-tile padding; BLEND_ID wins."""
+    rng = np.random.default_rng(11)
+    img = rng.standard_normal((2, 80, 90)).astype(np.float32)
+    ivar = np.abs(rng.standard_normal((2, 80, 90))).astype(np.float32) + 0.1
+    corners = np.array(
+        [[-5, -4], [0, 0], [30, 25], [70, 60]], dtype=np.int64
+    )
+    stamp_s = 32
+
+    d_stream, v_stream = scenes.extract_chunk_stamps(
+        img, ivar, corners, stamp_s
+    )
+    pad = stamp_s
+    ip = np.pad(img, ((0, 0), (pad, pad), (pad, pad)))
+    vp = np.pad(ivar, ((0, 0), (pad, pad), (pad, pad)))
+    for i, (xl, yl) in enumerate(corners):
+        sy = slice(yl + pad, yl + pad + stamp_s)
+        sx = slice(xl + pad, xl + pad + stamp_s)
+        np.testing.assert_array_equal(d_stream[i], ip[:, sy, sx])
+        np.testing.assert_array_equal(v_stream[i], vp[:, sy, sx])
+
+    x = np.full(21, 45.0) + rng.uniform(-5.0, 5.0, size=21)
+    y = np.full(21, 40.0) + rng.uniform(-5.0, 5.0, size=21)
+    x[0], y[0] = 45.0, 40.0
+    rmag = np.linspace(19.0, 25.0, 21)
+    rmag[0] = 22.0
+    blend_id = np.zeros(21, dtype=np.int64)
+    blend_id[0] = 77
+    blend_id[20] = 77
+    bks = scenes.plan_scenes(
+        x,
+        y,
+        rmag,
+        np.full(21, 32, dtype=np.int32),
+        targets=np.array([0]),
+        blend_id=blend_id,
+    )
+    assert len(bks) == 1
+    bk = bks[0]
+    assert bk.K == 16
+    assert bk.dropped[0]
+    assert 20 in bk.nbr[0]
+
+
+def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
+    """Run tractor_runner end-to-end on synthetic FITS tiles."""
+    pytest.importorskip("pyarrow")
+    rng = np.random.default_rng(55)
+    tile_dir = tmp_path / "tiles"
+    tile_dir.mkdir()
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+
+    size = 256
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [size / 2.0, size / 2.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array(
+        [[-PIX_SCALE / 3600.0, 0.0], [0.0, PIX_SCALE / 3600.0]]
+    )
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    hdr = wcs.to_header()
+
+    n_star, n_gal = 20, 6
+    n_tot = n_star + n_gal
+    xs = rng.uniform(30.0, size - 30.0, size=n_tot)
+    ys = rng.uniform(30.0, size - 30.0, size=n_tot)
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+
+    is_star = np.zeros(n_tot, dtype=bool)
+    is_star[:n_star] = True
+    mag_auto = np.where(is_star, rng.uniform(18.5, 20.5, size=n_tot), 21.5)
+    flux_rad = np.where(is_star, 2.0, 3.2)
+
+    for b, fname, sig in (
+        ("r", "CFIS.123.456.r.fits", 1.8),
+        ("i", "PSS.DR4gold.123.456.i.fits", 2.4),
+    ):
+        img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+        psf = _gaussian_psf(21, sig)
+        for idx in range(n_tot):
+            amp = 10.0 ** (-0.4 * (mag_auto[idx] - BAND_ZP[b]))
+            ix, iy = int(round(xs[idx])), int(round(ys[idx]))
+            stamp = (
+                psf * amp
+                if is_star[idx]
+                else _gaussian_psf(21, sig * 1.3) * amp
+            )
+            img[iy - 10 : iy + 11, ix - 10 : ix + 11] += stamp
+        fits.PrimaryHDU(data=img, header=hdr).writeto(tile_dir / fname)
+        wname = fname.replace(".fits", ".weight.fits")
+        fits.PrimaryHDU(data=np.ones_like(img), header=hdr).writeto(
+            tile_dir / wname
+        )
+
+    det_path = tmp_path / "sexcat-123-456.fits"
+    cols = [
+        fits.Column(name="NUMBER", format="J", array=np.arange(1, n_tot + 1)),
+        fits.Column(name="XWIN_WORLD", format="D", array=ra),
+        fits.Column(name="YWIN_WORLD", format="D", array=dec),
+        fits.Column(name="MAG_AUTO", format="E", array=mag_auto),
+        fits.Column(name="FLUX_RADIUS", format="E", array=flux_rad),
+        fits.Column(
+            name="FLAGS", format="I", array=np.zeros(n_tot, dtype=np.int16)
+        ),
+        fits.Column(name="STAR_FLAG", format="L", array=is_star),
+        fits.Column(
+            name="BLEND_ID", format="J", array=np.zeros(n_tot, dtype=np.int32)
+        ),
+    ]
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
+        ]
+    ).writeto(det_path)
+
+    class _Cfg(configparser.ConfigParser):
+        def getexpanded(self, sec, opt):
+            return self.get(sec, opt)
+
+    cfg = _Cfg()
+    cfg["TRACTOR_RUNNER"] = {
+        "BAND_DIRS": str(tile_dir),
+        "BACKEND": "numpy",
+        "N_ITER": "6",
+        "N_CELL": "2",
+        "MIN_PSF_STARS": "5",
+    }
+    tractor_runner(
+        [str(det_path)],
+        {"output": str(out_dir)},
+        "-123-456",
+        cfg,
+        "TRACTOR_RUNNER",
+        logging.getLogger("test_tractor"),
+    )
+
+    out_pq = out_dir / "tractor_phot-123-456.parquet"
+    assert out_pq.exists()
+    tbl, meta = calibration.read_tractor_parquet(out_pq)
+    assert list(tbl.keys()) == calibration.expected_columns()
+    assert len(tbl["OBJECT_ID"]) == n_tot
+    expected_ids = OBJECT_ID_OFFSET + 123456 * 10**6 + np.arange(1, n_tot + 1)
+    np.testing.assert_array_equal(tbl["OBJECT_ID"], expected_ids)
+    assert tbl["OK_r"].all() and tbl["OK_i"].all()
+    for missing_b in ("u", "g", "z", "z2"):
+        assert not tbl[f"OK_{missing_b}"].any()
+        assert np.isnan(tbl[f"FLUX_{missing_b}"]).all()
+    assert meta["bands_present"] == ["r", "i"]
+    assert 1.0 <= meta["ZPCORR_r"] <= 1.15
+    assert meta["ZPCORR_r"] == pytest.approx(
+        meta["band_info"]["r"]["psf_wing_corr"]
+    )
+
+
+def test_negative_failure_injections(tmp_path: Path):
+    """Mismatched WCS grid, empty BAND_DIRS, and missing columns must fail."""
+    h0 = fits.Header(
+        dict(
+            NAXIS1=100,
+            NAXIS2=100,
+            CRPIX1=50.0,
+            CRPIX2=50.0,
+            CRVAL1=10.0,
+            CRVAL2=20.0,
+            CD1_1=-5e-5,
+            CD2_2=5e-5,
+        )
+    )
+    h1 = h0.copy()
+    h1["CRVAL1"] = 10.1
+    assert tile.same_grid(h0, h0)
+    assert not tile.same_grid(h0, h1)
+
+    with pytest.raises(ValueError, match="Missing required Tractor columns"):
+        calibration.write_tractor_parquet(
+            tmp_path / "bad.parquet", {"OBJECT_ID": np.array([1])}
+        )
+
+    class _Cfg(configparser.ConfigParser):
+        def getexpanded(self, sec, opt):
+            return self.get(sec, opt)
+
+    cfg = _Cfg()
+    cfg["TRACTOR_RUNNER"] = {"BAND_DIRS": ""}
+    with pytest.raises(ValueError, match="BAND_DIRS"):
+        tractor_runner(
+            ["dummy.fits"],
+            {"output": str(tmp_path)},
+            "-123-456",
+            cfg,
+            "TRACTOR_RUNNER",
+            logging.getLogger("test_tractor"),
+        )
+
+
+def test_counts_to_ujy_and_extinction_coefficients():
+    """Verify exact AB zero-point and dereddening conversion."""
+    ext = np.array([0.0, 0.25], dtype=np.float32)
+    fac_r = calibration.counts_to_ujy_factor("r", ext, zpcorr=1.05)
+    np.testing.assert_allclose(
+        fac_r[0], 10.0 ** (-0.4 * (30.0 - 23.9)) * 1.05, rtol=1e-12
+    )
+    np.testing.assert_allclose(
+        fac_r[1] / fac_r[0], 10.0 ** (0.4 * 0.25), rtol=1e-6
+    )
+    assert BAND_ZP["g"] == 27.0
+    assert BAND_ZP["z"] == 27.0
+    assert BAND_ZP["z2"] == 30.0
+    ebv = np.array([0.05], dtype=np.float32)
+    ext_map = tile.extinction_per_band(ebv, BANDS)
+    for b in BANDS:
+        np.testing.assert_allclose(
+            ext_map[b][0], 0.05 * EXT_COEFF[b], rtol=1e-6
+        )
+
+
+def test_lookup_ebv_reads_healpix_table(tmp_path: Path):
+    """Verify HEALPix E(B-V) interpolation returns per-object shape (N,)."""
+    pytest.importorskip("hpgeom")
+    nside = 16
+    npix = 12 * nside * nside
+    # Pack into standard 1024-per-row HEALPix FITS table like sfd_ebv.fits.
+    vals = np.full(npix, 0.042, dtype=">f4").reshape(-1, 1024)
+    col = fits.Column(name="T", format="1024E", array=vals)
+    hdu = fits.BinTableHDU.from_columns([col])
+    hdu.header["NSIDE"] = nside
+    hdu.header["ORDERING"] = "RING"
+    dust_path = tmp_path / "const_ebv.fits"
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(dust_path)
+
+    ra = np.array([10.0, 120.5, 250.2, 315.7, 45.0, 200.0])
+    dec = np.array([25.0, 40.0, 55.0, 30.0, 15.0, 60.0])
+    ebv = tile.lookup_ebv(ra, dec, dust_path, scale=0.86)
+    assert ebv.shape == ra.shape
+    np.testing.assert_allclose(ebv, 0.86 * 0.042, rtol=1e-5)
+
+
+def test_hypothesis_streaming_stamps_and_counts_scaling():
+    """Seeded property check on stamp extraction and AB flux scaling."""
+    from hypothesis import given, settings
+    from hypothesis import strategies as st
+
+    @settings(max_examples=20, derandomize=True, deadline=None)
+    @given(
+        xl=st.integers(min_value=-20, max_value=70),
+        yl=st.integers(min_value=-20, max_value=70),
+        ext=st.floats(min_value=0.0, max_value=2.0),
+        zpc=st.floats(min_value=0.5, max_value=2.0),
+    )
+    def _prop(xl, yl, ext, zpc):
+        rng = np.random.default_rng(0)
+        img = rng.standard_normal((2, 64, 64)).astype(np.float32)
+        iv = np.ones_like(img)
+        s = 32
+        d_s, v_s = scenes.extract_chunk_stamps(
+            img, iv, np.array([[xl, yl]], dtype=np.int64), s
+        )
+        pad = s + 16
+        ip = np.pad(img, ((0, 0), (pad, pad), (pad, pad)))
+        vp = np.pad(iv, ((0, 0), (pad, pad), (pad, pad)))
+        sy = slice(yl + pad, yl + pad + s)
+        sx = slice(xl + pad, xl + pad + s)
+        np.testing.assert_array_equal(d_s[0], ip[:, sy, sx])
+        np.testing.assert_array_equal(v_s[0], vp[:, sy, sx])
+
+        f1 = calibration.counts_to_ujy_factor("r", np.array([ext]), zpcorr=zpc)
+        f0 = calibration.counts_to_ujy_factor("r", np.array([0.0]), zpcorr=1.0)
+        np.testing.assert_allclose(
+            f1 / f0, (10.0 ** (0.4 * ext)) * zpc, rtol=1e-6
+        )
+
+    _prop()
+
+
+def test_bright_bcg_buffer_recovers_faint_cluster_member():
+    """Bright BCG 56 px away promotes stamp to S=96 and fixes wing bias."""
+    n_bands = 2
+    size = 240
+    psfs = np.stack(
+        [_gaussian_psf(sigma=1.8), _gaussian_psf(sigma=2.2)], axis=0
+    )
+
+    # Target at (100, 120) (faint blue) and bright red BCG at (156, 120),
+    # 56 px (~10.4") away: well outside a default 32 px stamp.
+    x = np.array([100.0, 156.0], dtype=np.float64)
+    y = np.array([120.0, 120.0], dtype=np.float64)
+    rmag = np.array([23.2, 17.5], dtype=np.float64)
+    fr = np.array([2.5, 16.0], dtype=np.float64)
+
+    bks = scenes.plan_scenes(
+        x,
+        y,
+        rmag,
+        scenes.stamp_size(rmag, fr),
+        targets=np.array([0]),
+        re_pix=fr,
+    )
+    assert len(bks) == 1
+    bk = bks[0]
+    assert bk.S == 96
+    assert bk.K == 2
+    assert 1 in bk.nbr[0]
+    assert bk.free[0, 0]
+    assert bk.free[0, 1]
+
+    # Compact bright star (re=2 px) does NOT trigger S=96 promotion.
+    bks_star = scenes.plan_scenes(
+        x,
+        y,
+        rmag,
+        scenes.stamp_size(rmag, np.array([2.5, 2.0])),
+        targets=np.array([0]),
+        re_pix=np.array([2.5, 2.0]),
+    )
+    assert bks_star[0].S == 32
+
+    # Render target + extended n=4 BCG onto tile and recover target colour.
+    s_full = 96
+    fft_n = cpu_backend.fft_size(s_full)
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    th_t = np.array([0.0, 0.0, np.log(2.5), 1.0, 0.0, 0.0], dtype=np.float32)
+    th_b = np.array([0.0, 0.0, np.log(16.0), 4.0, 0.0, 0.0], dtype=np.float32)
+    f_tgt = np.array([80.0, 80.0], dtype=np.float32)
+    f_bcg = np.array([8000.0, 24000.0], dtype=np.float32)
+
+    img = np.zeros((n_bands, size, size), dtype=np.float32)
+    x_lo, y_lo = int(bk.corner[0, 0]), int(bk.corner[0, 1])
+    img[:, y_lo : y_lo + s_full, x_lo : x_lo + s_full] = _render_scene(
+        [th_t, th_b],
+        [f_tgt, f_bcg],
+        [48.0, 104.0],
+        [48.0, 48.0],
+        psf_k[0],
+        s_full,
+    )
+    ivar = np.full_like(img, 100.0)
+    cells = np.zeros(2, dtype=np.int32)
+
+    raw, _, _ = fit_tile_arrays(
+        img,
+        ivar,
+        psfs[None],
+        cells,
+        x,
+        y,
+        rmag,
+        fr,
+        fr_star=1.8,
+        noise_corr=np.ones(n_bands, dtype=np.float32),
+        targets=np.array([0]),
+        backend="numpy",
+    )
+    col_err = abs(
+        -2.5 * np.log10(raw["flux"][0, 0] / raw["flux"][0, 1])
+        - (-2.5 * np.log10(f_tgt[0] / f_tgt[1]))
+    )
+    assert col_err < 0.03
+
+
+def test_psf_wing_correction_recovers_moffat_wings():
+    """Outer sky ring + wing correction restores Moffat total star flux."""
+    size = 480
+    img = np.zeros((size, size), dtype=np.float32)
+    ivar = np.ones((size, size), dtype=np.float32)
+
+    # Broad Moffat (beta=2.5, FWHM~6.2 px = 1.15") matching Pan-STARRS i.
+    beta = 2.5
+    fwhm = 6.2
+    alpha = fwhm / (2.0 * np.sqrt(2.0 ** (1.0 / beta) - 1.0))
+    yy, xx = np.mgrid[0:size, 0:size]
+    xs, ys = [], []
+    for sx in (90.0, 190.0, 290.0, 390.0):
+        for sy in (90.0, 240.0, 390.0):
+            r2 = (xx - sx) ** 2 + (yy - sy) ** 2
+            prof = (1.0 + r2 / (alpha * alpha)) ** (-beta)
+            norm = np.pi * alpha * alpha / (beta - 1.0)
+            img += (1000.0 * prof / norm).astype(np.float32)
+            xs.append(sx)
+            ys.append(sy)
+
+    xs_a = np.array(xs, dtype=np.float64)
+    ys_a = np.array(ys, dtype=np.float64)
+    psf, _, _ = tile.build_empirical_psf(
+        img, ivar, xs_a, ys_a, ncell=1, min_stars=5
+    )
+    wing = tile.psf_wing_correction(img, ivar, xs_a, ys_a)
+    assert 1.01 < wing < 1.10
+    # Fitted star flux * wing_corr matches analytic infinite-aperture flux.
+    sub = img[
+        int(ys_a[0]) - 20 : int(ys_a[0]) + 21,
+        int(xs_a[0]) - 20 : int(xs_a[0]) + 21,
+    ]
+    f_fit = float(np.sum(sub * psf[0]) / np.sum(psf[0] ** 2))
+    assert abs((f_fit * wing) / 1000.0 - 1.0) < 0.02
+
+
+def test_shape_weighted_asymmetric_shifted_psf_invariance():
+    """Shifted asymmetric PSFs recover exact point-source flux and zero colour bias."""
+    stamp_s = 48
+    fft_n = cpu_backend.fft_size(stamp_s)
+    p_size = 25
+    c = (p_size - 1) / 2.0
+    yy, xx = np.mgrid[0:p_size, 0:p_size]
+
+    # Deliberate sub-pixel astrometric shifts and different widths across bands
+    shifts = [(0.55, -0.40, 1.4), (-0.45, 0.50, 2.1), (0.20, 0.60, 1.7)]
+    psfs = []
+    for dx, dy, sig in shifts:
+        p = np.exp(-0.5 * ((xx - c - dx) ** 2 + (yy - c - dy) ** 2) / (sig * sig))
+        psfs.append((p / p.sum()).astype(np.float32))
+    psfs = np.stack(psfs, axis=0)
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    true_flux = np.array([120.0, 250.0, 180.0], dtype=np.float32)
+    x0 = np.array([[23.3]], dtype=np.float32)
+    y0 = np.array([[24.7]], dtype=np.float32)
+    kx, ky = cpu_backend.kgrid(fft_n)
+    ph = kx * x0[0, 0] + ky * y0[0, 0]
+    spec = psf_k[0] * (np.cos(ph) - 1j * np.sin(ph))[None]
+    unit = np.fft.irfft2(spec, s=(fft_n, fft_n), axes=(-2, -1))[
+        :, :stamp_s, :stamp_s
+    ]
+    data = (unit * true_flux[:, None, None])[None].astype(np.float32)
+    ivar = np.full_like(data, 100.0)
+
+    th0 = np.array([[[0.0, 0.0, np.log(0.4), 1.0, 0.0, 0.0]]], dtype=np.float32)
+    res = cpu_backend.fit_scenes(
+        data,
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0,
+        y0,
+        th0,
+        np.array([[True]]),
+        np.array([[True]]),
+        free=np.array([[False]]),
+        n_iter=1,
+        sig_floor=2.8,
+    )
+    np.testing.assert_allclose(res["sw_flux"][0], true_flux, rtol=5e-3)
+
+    gf, _ = cpu_backend.gaap_photometry(
+        data,
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0[:, 0],
+        y0[:, 0],
+        np.array([3.2], dtype=np.float32),
+    )
+    np.testing.assert_allclose(gf[0], true_flux, rtol=5e-3)
+
+
+def test_shape_weighted_colour_gradient_deblending_and_variance():
+    """Deblended elliptical shape-weighted photometry removes neighbour pull,
+    tracks the inner colour gradient, and has calibrated MC variance."""
+    stamp_s = 64
+    fft_n = cpu_backend.fft_size(stamp_s)
+    p_size = 25
+    c = (p_size - 1) / 2.0
+    yy, xx = np.mgrid[0:p_size, 0:p_size]
+    psfs = np.stack(
+        [
+            np.exp(-0.5 * ((xx - c) ** 2 + (yy - c) ** 2) / (sig * sig))
+            for sig in (1.5, 2.2)
+        ],
+        axis=0,
+    ).astype(np.float32)
+    psfs /= psfs.sum(axis=(-2, -1), keepdims=True)
+    psf_k = cpu_backend.precompute_psf_k(psfs[None], fft_n)
+
+    # Target at (32, 32): compact red bulge (re=1.6, flux=[100, 300]) +
+    # extended blue disc (re=6.5, g1=0.35, flux=[250, 150]), plus a bright blue
+    # neighbour at (38.5, 32) (flux=[600, 120]).
+    th_bulge = np.array([0.0, 0.0, np.log(1.6), 1.0, 0.0, 0.0], dtype=np.float32)
+    th_disc = np.array([0.0, 0.0, np.log(6.5), 1.0, 0.35, 0.0], dtype=np.float32)
+    th_nbr = np.array([0.0, 0.0, np.log(2.0), 1.0, 0.0, 0.0], dtype=np.float32)
+    f_bulge = np.array([100.0, 300.0], dtype=np.float32)
+    f_disc = np.array([250.0, 150.0], dtype=np.float32)
+    f_nbr = np.array([600.0, 120.0], dtype=np.float32)
+
+    img_clean = _render_scene(
+        [th_bulge, th_disc, th_nbr],
+        [f_bulge, f_disc, f_nbr],
+        [32.0, 32.0, 38.5],
+        [32.0, 32.0, 32.0],
+        psf_k[0],
+        stamp_s,
+    )
+    ivar = np.full((1, 2, stamp_s, stamp_s), 25.0, dtype=np.float32)
+
+    th0 = np.array(
+        [
+            [
+                [0.0, 0.0, np.log(3.2), 1.0, 0.2, 0.0],
+                [0.0, 0.0, np.log(2.0), 1.0, 0.0, 0.0],
+            ]
+        ],
+        dtype=np.float32,
+    )
+    x0 = np.array([[32.0, 38.5]], dtype=np.float32)
+    y0 = np.array([[32.0, 32.0]], dtype=np.float32)
+    act = np.array([[True, True]])
+    pt = np.array([[False, False]])
+
+    res = cpu_backend.fit_scenes(
+        img_clean[None],
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0,
+        y0,
+        th0,
+        pt,
+        act,
+        n_iter=12,
+        sig_floor=2.6,
+    )
+    gf, _ = cpu_backend.gaap_photometry(
+        img_clean[None],
+        ivar,
+        psf_k,
+        np.array([0], dtype=np.int32),
+        x0[:, 0],
+        y0[:, 0],
+        np.array([3.8], dtype=np.float32),
+    )
+
+    col_tot_true = -2.5 * np.log10(
+        (f_bulge[0] + f_disc[0]) / (f_bulge[1] + f_disc[1])
+    )
+    col_sw = float(-2.5 * np.log10(res["sw_flux"][0, 0] / res["sw_flux"][0, 1]))
+    col_gaap = float(-2.5 * np.log10(gf[0, 0] / gf[0, 1]))
+    # Un-deblended GAaP is pulled blue by the bright blue neighbour, while
+    # deblended shape-weighted photometry removes the neighbour and up-weights
+    # the compact red bulge relative to total-flux colour.
+    assert col_gaap < col_tot_true - 0.15
+    assert col_sw > col_tot_true + 0.35
+
+    # Monte Carlo variance calibration at fixed converged shape
+    rng = np.random.default_rng(42)
+    n_mc = 48
+    noise = rng.normal(0.0, 0.2, size=(n_mc, 2, stamp_s, stamp_s)).astype(
+        np.float32
+    )
+    noisy = img_clean[None] + noise
+    mc_res = cpu_backend.fit_scenes(
+        noisy,
+        np.repeat(ivar, n_mc, axis=0),
+        psf_k,
+        np.zeros(n_mc, dtype=np.int32),
+        np.repeat(x0, n_mc, axis=0),
+        np.repeat(y0, n_mc, axis=0),
+        np.repeat(res["theta"], n_mc, axis=0),
+        np.repeat(pt, n_mc, axis=0),
+        np.repeat(act, n_mc, axis=0),
+        free=np.zeros((n_mc, 2), dtype=bool),
+        n_iter=0,
+        sig_floor=2.6,
+    )
+    pulls = (mc_res["sw_flux"] - res["sw_flux"]) / np.sqrt(mc_res["sw_var"])
+    pull_std = np.std(pulls, axis=0)
+    assert np.all((pull_std > 0.70) & (pull_std < 1.35))
+
+    # Single-band (r-only) tile runs cleanly through fit_tile_arrays
+    r_img = img_clean[:1]
+    r_ivar = ivar[0, :1]
+    raw_r, _, _ = fit_tile_arrays(
+        r_img,
+        r_ivar,
+        psfs[:1][None],
+        np.zeros(2, dtype=np.int32),
+        np.array([32.0, 38.5]),
+        np.array([32.0, 32.0]),
+        np.array([21.0, 20.0]),
+        np.array([3.2, 2.0]),
+        fr_star=1.8,
+        noise_corr=np.ones(1, dtype=np.float32),
+        targets=np.array([0]),
+        backend="numpy",
+    )
+    assert raw_r["ok"][0, 0]
+    assert np.isfinite(raw_r["sw"][0, 0]) and np.isfinite(raw_r["sw_err"][0, 0])
+
+
+def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
+    """tractor_runner invokes fused frostz once and preserves FROSTZ_FLUX_MODE."""
+    import logging
+
+    import shapepipe.modules.tractor_runner as tr_mod
+    from shapepipe.pipeline.config import CustomParser
+
+    seen = {}
+
+    class _FakeTractor:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+        def process(self):
+            seen["process_calls"] = seen.get("process_calls", 0) + 1
+            return {}
+
+    def _forbid_second_frostz(*args, **kwargs):
+        raise AssertionError("tractor_runner must not invoke FrostzPhotoz twice")
+
+    monkeypatch.setattr(tr_mod, "TractorPhotometry", _FakeTractor)
+    import shapepipe.modules.frostz_package.frostz as fz_mod
+
+    monkeypatch.setattr(fz_mod, "FrostzPhotoz", _forbid_second_frostz)
+
+    cfg = CustomParser()
+    cfg["TRACTOR_RUNNER"] = {
+        "BAND_DIRS": str(tmp_path),
+        "SKY": "False",
+        "FROSTZ_BUNDLE_PATH": str(tmp_path / "bundle.npz"),
+        "FROSTZ_FLUX_MODE": "tractor",
+        "FROSTZ_MIN_BANDS": "3",
+    }
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    tr_mod.tractor_runner(
+        [str(tmp_path / "sexcat-243-291.fits")],
+        {"output": str(out_dir)},
+        "243-291",
+        cfg,
+        "TRACTOR_RUNNER",
+        logging.getLogger("test"),
+    )
+    assert seen["process_calls"] == 1
+    assert seen["init"]["sky"] is False
+    assert seen["init"]["frostz_flux_mode"] == "tractor"
+    assert seen["init"]["frostz_min_bands"] == 3

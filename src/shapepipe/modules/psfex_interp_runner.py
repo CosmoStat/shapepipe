@@ -55,6 +55,21 @@ def psfex_interp_runner(
         if config.has_option(module_config_sec, "BPZ_TABLE")
         else ""
     ) or None
+    frostz_sed = (
+        config.getexpanded(module_config_sec, "FROSTZ_SED").strip()
+        if config.has_option(module_config_sec, "FROSTZ_SED")
+        else ""
+    ) or None
+    gaia_cat = (
+        config.getexpanded(module_config_sec, "GAIA_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
+        else ""
+    ) or None
+    own_star_cat = (
+        config.getexpanded(module_config_sec, "OWN_STAR_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "OWN_STAR_COLOUR_CAT")
+        else ""
+    ) or None
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":
@@ -130,6 +145,7 @@ def psfex_interp_runner(
             default_colour,
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
+            frostz_sed=frostz_sed,
         )
 
         # Process inputs multi-epoch
@@ -178,6 +194,8 @@ def psfex_interp_runner(
             reserve_gate,
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
+            gaia_cat=gaia_cat,
+            own_star_cat=own_star_cat,
         )
 
         # Process inputs validation

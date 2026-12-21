@@ -29,6 +29,7 @@ assembly is shared. The reconvolution-PSF columns hold the analytic kernel:
 """
 
 import math
+import os
 from functools import lru_cache
 
 import numpy as np
@@ -36,7 +37,13 @@ from ngmix.gexceptions import BootPSFFailure
 from numba import njit
 from scipy import fft as sp_fft
 
-from .batches import FIT_FAILED, LM_PARS, obs_arrays
+from .batches import (
+    FIT_FAILED,
+    LM_PARS,
+    SHEAR_STEP,
+    obs_arrays,
+    shear_matrices,
+)
 from .per_image_detection import (
     NOISE_SIGMAS,
     coadder_from_arrays,
@@ -47,7 +54,6 @@ from .per_image_detection import (
 )
 
 METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
-SHEAR_STEP = 0.01
 
 
 # Piecewise degree-5 coefficients of galsim.Quintic on [0, 3]: piece a
@@ -83,16 +89,6 @@ def default_pad_and_npix(dim):
     return npad, npix
 
 
-def _shear_matrices(step):
-    """``(5, 2, 2)`` reduced-shear matrices in ``METACAL_TYPES`` order."""
-    shears = [(0.0, 0.0), (step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)]
-    mats = np.empty((5, 2, 2), dtype=np.float64)
-    for i, (g1, g2) in enumerate(shears):
-        fac = 1.0 / np.sqrt(1.0 - g1 * g1 - g2 * g2)
-        mats[i] = fac * np.array([[1.0 + g1, g2], [g2, 1.0 - g1]])
-    return mats
-
-
 def _ring_mask_and_index_np(npad):
     """The k-table points GalSim's ``calculateMaxK`` checks, by ring."""
     no2 = npad // 2
@@ -113,7 +109,7 @@ def _ring_mask_and_index_np(npad):
     return mask, ring
 
 
-_SHEAR_MATS = _shear_matrices(SHEAR_STEP)
+_SHEAR_MATS = shear_matrices()
 
 
 @njit(cache=True)
@@ -1137,7 +1133,9 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
 
     The noshear fit starts from the PSF-template flux, ``T = 0.25``, round
     and centred, and is refit once from ``T = 1`` if it fails; the sheared
-    fits start from the noshear solution (or the same start if it failed).
+    fits start from the noshear solution (or the same start if it failed),
+    or, with SP_MCAL_COLD_START=1, each from its own image as the noshear
+    fit does.
 
     Parameters
     ----------
@@ -1198,8 +1196,18 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
     if noshear["flags"] == 0:
         start = noshear["pars"]
     resdict = {"noshear": noshear}
+    cold = os.environ.get("SP_MCAL_COLD_START") == "1"
     for i, mtype in enumerate(METACAL_TYPES[1:], start=1):
-        resdict[mtype] = fit_gauss(start, ims[i], *data)
+        if not cold:
+            resdict[mtype] = fit_gauss(start, ims[i], *data)
+            continue
+        own = _start(_template_flux(ims[i], wts, vs, us, areas, psf_T))
+        res = fit_gauss(own, ims[i], *data)
+        if res["flags"] != 0:
+            retry = fit_gauss(_start(own[5], T=1.0), ims[i], *data)
+            if retry["flags"] == 0:
+                res = retry
+        resdict[mtype] = res
     return resdict, reconv_fits, orig_fits
 
 

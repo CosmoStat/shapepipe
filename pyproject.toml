@@ -119,6 +119,9 @@ script-files = [
 [tool.setuptools.packages.find]
 where = ["src"]
 
+[tool.setuptools.package-data]
+"shapepipe.modules.jax_psf_package" = ["*.npz"]
+
 [tool.ruff]
 # Ruff handles linting and formatting: pycodestyle (E/W), Pyflakes (F),
 # import sorting (I), and numpydoc-style docstrings (D).

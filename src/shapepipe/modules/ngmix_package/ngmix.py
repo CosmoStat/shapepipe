@@ -13,9 +13,9 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import NamedTuple
 
+import galsim
 import ngmix
 import ngmix.fitting.results
-import galsim
 import numpy as np
 from astropy.io import fits
 from cs_util import size as cs_size
@@ -124,12 +124,38 @@ METACAL_PSF = "fitgauss"
 
 # Engine computing metacal and the Gaussian fits, selectable with
 # NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
-# "numba" runs the compiled engine in numba_metacal (fitgauss only), one
-# object at a time; "jax" runs batches of objects on a GPU (jax_backend).
-# numba and jax compute the same numbers.
-NGMIX_BACKENDS = ("stock", "numba", "jax")
+# "numba" (alias "cpu") runs the compiled engine in numba_metacal (fitgauss
+# only), one object at a time; "jax" (alias "gpu") runs batches of objects on a
+# GPU (jax_backend); "auto" selects "jax" when a GPU or SP_NGMIX_SERVER is
+# available and "numba" otherwise. numba and jax compute the same numbers.
+NGMIX_BACKENDS = ("stock", "numba", "jax", "auto", "gpu", "cpu")
 # @sc [decision:shape_measurement.metacal_engine]
 NGMIX_BACKEND = "stock"
+
+
+def resolve_ngmix_backend(backend):
+    """Resolve ``NGMIX_BACKEND`` (including ``auto``/``gpu``/``cpu``) to ``stock``, ``numba``, or ``jax``."""
+    norm = str(backend or NGMIX_BACKEND).strip().lower()
+    if norm not in NGMIX_BACKENDS:
+        raise ValueError(
+            f"Unknown NGMIX_BACKEND '{backend}'; expected one of {NGMIX_BACKENDS}"
+        )
+    if norm == "gpu":
+        return "jax"
+    if norm == "cpu":
+        return "numba"
+    if norm == "auto":
+        if os.environ.get("SP_NGMIX_SERVER", "").strip():
+            return "jax"
+        if os.environ.get("CUDA_VISIBLE_DEVICES", "").strip() not in ("", "-1") or os.path.exists("/dev/nvidia0"):
+            try:
+                import jax
+                if jax.devices("gpu"):
+                    return "jax"
+            except Exception:
+                pass
+        return "numba"
+    return norm
 # Objects sharing a position_seed box get their own streams (box_ranks).
 SEED_BOX_RANK = True
 
@@ -417,7 +443,8 @@ def per_image_entries(out, fit, row):
     """Append one image's ``PER_IMAGE_COLUMNS`` of one row to ``out``.
 
     ``ra`` and ``dec`` are the fitted centre, or the detection centre when
-    the fit failed; an image that detected nothing in this slot has
+    the fit failed, on the unsheared sky (metacalibration shears positions
+    about the tile position; a cut on position must not respond to it); an image that detected nothing in this slot has
     ``detected`` 0, -1 integer entries and NaN elsewhere.
     """
     out["slot"].append(row["slot"])
@@ -431,6 +458,7 @@ def per_image_entries(out, fit, row):
         u, v = fit["det_u"], fit["det_v"]
         if fit.get("flags", 1) == 0:
             u, v = u + fit["pars"][1], v + fit["pars"][0]
+        u, v = fit["det_unshear"] @ (u, v)
         dec0 = row["dec_tile"]
         ra = row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))
         dec = dec0 + v / 3600.0
@@ -1430,6 +1458,7 @@ class Ngmix(object):
                 f"Unknown NGMIX_BACKEND '{backend}'; expected one of"
                 + f" {NGMIX_BACKENDS}"
             )
+        backend = resolve_ngmix_backend(backend)
         if backend == "numba" and metacal_psf != "fitgauss":
             raise ValueError(
                 "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
@@ -3987,9 +4016,10 @@ def make_backend(name, per_image=False, **kwargs):
 
     ``per_image`` selects per-image detection (numba or jax).
     """
-    if name in ("stock", "numba"):
-        return StockBackend(backend=name, per_image=per_image, **kwargs)
-    if name == "jax":
+    resolved = resolve_ngmix_backend(name)
+    if resolved in ("stock", "numba"):
+        return StockBackend(backend=resolved, per_image=per_image, **kwargs)
+    if resolved == "jax":
         return JaxBackend(per_image=per_image, **kwargs)
     raise ValueError(
         f"Unknown NGMIX_BACKEND {name!r}; expected one of {NGMIX_BACKENDS}"

@@ -34,6 +34,40 @@ V_DCR_REF_ARCSEC2: float = 47.86e-4
 MEAN_STAR_BLN_644: float = 0.002638
 MEAN_STAR_VDCR: float = 47.52e-4
 
+# Calibrated Gaia DR3 BP-RP -> (b_ln, V_DCR) running-median locus on LAM_REF_NM=644.20
+# (132,957 unique UNIONS PSF stars across 716 exposures; held-out NMAD 0.0007-0.0008).
+GAIA_BPRP_KNOTS = np.array(
+    [
+        -0.2, 0.0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4,
+        1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.3, 3.6, 4.0,
+    ],
+    dtype=np.float64,
+)
+GAIA_BPRP_BLN = np.array(
+    [
+        0.018164, 0.018164, 0.017378, 0.015103, 0.013155, 0.012832, 0.011900, 0.010978,
+        0.009975, 0.007937, 0.006045, 0.004695, 0.003052, 0.000270, -0.000863, -0.003502,
+        -0.005198, -0.007356, -0.010032, -0.013735, -0.014675, -0.016287,
+    ],
+    dtype=np.float64,
+)
+GAIA_BPRP_VDCR = np.array(
+    [
+        0.005019, 0.005019, 0.005015, 0.004990, 0.004959, 0.004945, 0.004940, 0.004932,
+        0.004910, 0.004862, 0.004852, 0.004798, 0.004744, 0.004741, 0.004709, 0.004581,
+        0.004549, 0.004549, 0.004527, 0.004463, 0.004409, 0.004324,
+    ],
+    dtype=np.float64,
+)
+
+# Calibrated faint-star locus for PSF stars beyond Gaia DR3 completeness (r >= 19.5;
+# 1.38M star observations across 716 UNIONS exposures).
+FAINT_STAR_MAG_KNOTS = np.array([19.75, 20.25, 20.75, 21.25, 21.75, 22.25], dtype=np.float64)
+FAINT_STAR_MAG_BLN = np.array([0.003247, 0.002847, 0.002540, 0.002119, 0.001822, 0.001685], dtype=np.float64)
+FAINT_STAR_MAG_VDCR = np.array([0.004761, 0.004753, 0.004748, 0.004741, 0.004737, 0.004735], dtype=np.float64)
+FAINT_STAR_BLN_644: float = 0.002510
+FAINT_STAR_VDCR: float = 47.49e-4
+
 # 28-star Pickles stellar locus (A0V..M6V) through CFHT MegaCam g, r.MP9602, i
 PICKLES_GR = np.array(
     [
@@ -150,6 +184,323 @@ def star_spectral_moments(
     b_ln = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_BLN), MEAN_STAR_BLN_644)
     v_dcr = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_VDCR), MEAN_STAR_VDCR)
     return b_ln, v_dcr, valid
+
+
+def gaia_star_spectral_moments(
+    bp_rp: np.ndarray,
+    mag_r: Optional[np.ndarray] = None,
+    *,
+    faint_mag_cut: float = 19.5,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Map Gaia DR3 ``BP - RP`` onto MegaCam r.MP9602 ``(b_ln, v_dcr_45, valid)``.
+
+    Stars without a Gaia ``BP - RP`` match that are fainter than ``faint_mag_cut``
+    receive the calibrated magnitude-dependent faint-star mean so they do not
+    inherit the bluer mean of Gaia-bright stars.
+    """
+    col = np.asarray(bp_rp, dtype=np.float64)
+    has_gaia = np.isfinite(col) & (col > -1.0) & (col < 5.0)
+    col_c = np.clip(np.where(has_gaia, col, 1.5), GAIA_BPRP_KNOTS[0], GAIA_BPRP_KNOTS[-1])
+
+    b_ln = np.where(has_gaia, np.interp(col_c, GAIA_BPRP_KNOTS, GAIA_BPRP_BLN), MEAN_STAR_BLN_644)
+    v_dcr = np.where(has_gaia, np.interp(col_c, GAIA_BPRP_KNOTS, GAIA_BPRP_VDCR), MEAN_STAR_VDCR)
+    valid = has_gaia.copy()
+
+    if mag_r is not None:
+        mr = np.asarray(mag_r, dtype=np.float64)
+        faint = (~has_gaia) & np.isfinite(mr) & (mr >= float(faint_mag_cut))
+        if np.any(faint):
+            mr_c = np.clip(np.where(faint, mr, FAINT_STAR_MAG_KNOTS[0]), FAINT_STAR_MAG_KNOTS[0], FAINT_STAR_MAG_KNOTS[-1])
+            b_ln = np.where(faint, np.interp(mr_c, FAINT_STAR_MAG_KNOTS, FAINT_STAR_MAG_BLN), b_ln)
+            v_dcr = np.where(faint, np.interp(mr_c, FAINT_STAR_MAG_KNOTS, FAINT_STAR_MAG_VDCR), v_dcr)
+            valid = valid | faint
+
+    return b_ln, v_dcr, valid
+
+
+def _read_gaia_table(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read ``(ra, dec, bp_rp)`` arrays from a Gaia DR3 `.npz`, `.parquet`, `.fits`, or CSV file."""
+    suf = "".join(path.suffixes).lower()
+
+    def _extract(cols_map):
+        keys = {k.lower(): k for k in cols_map}
+        ra = np.asarray(cols_map[keys.get("ra") or keys["alpha_j2000"]], dtype=np.float64)
+        dec = np.asarray(cols_map[keys.get("dec") or keys["delta_j2000"]], dtype=np.float64)
+        if "bp_rp" in keys:
+            bprp = np.asarray(cols_map[keys["bp_rp"]], dtype=np.float64)
+        elif "bprp" in keys:
+            bprp = np.asarray(cols_map[keys["bprp"]], dtype=np.float64)
+        else:
+            bp = np.asarray(cols_map[keys["phot_bp_mean_mag"]], dtype=np.float64)
+            rp = np.asarray(cols_map[keys["phot_rp_mean_mag"]], dtype=np.float64)
+            bprp = bp - rp
+        return ra, dec, bprp
+
+    if suf.endswith(".npz"):
+        with np.load(path, allow_pickle=False) as z:
+            return _extract({k: z[k] for k in z.files})
+    if suf.endswith(".parquet"):
+        import pyarrow.parquet as pq
+
+        pf = pq.ParquetFile(path)
+        names = {n.lower(): n for n in pf.schema.names}
+        want = [names.get("ra") or names["alpha_j2000"], names.get("dec") or names["delta_j2000"]]
+        if "bp_rp" in names:
+            want.append(names["bp_rp"])
+        elif "bprp" in names:
+            want.append(names["bprp"])
+        else:
+            want.extend([names["phot_bp_mean_mag"], names["phot_rp_mean_mag"]])
+        tbl = pq.read_table(path, columns=want)
+        return _extract({c: tbl[c].to_numpy(zero_copy_only=False) for c in want})
+    if suf.endswith(".fits") or suf.endswith(".fit"):
+        from astropy.io import fits
+
+        with fits.open(path, memmap=True) as hdul:
+            data = hdul[1].data
+            return _extract({c: data[c] for c in data.names})
+    import pandas as pd
+
+    hdr = pd.read_csv(path, nrows=0)
+    names = {n.lower(): n for n in hdr.columns}
+    want = [names.get("ra") or names["alpha_j2000"], names.get("dec") or names["delta_j2000"]]
+    if "bp_rp" in names:
+        want.append(names["bp_rp"])
+    elif "bprp" in names:
+        want.append(names["bprp"])
+    else:
+        want.extend([names["phot_bp_mean_mag"], names["phot_rp_mean_mag"]])
+    df = pd.read_csv(path, usecols=want)
+    return _extract({c: df[c].to_numpy() for c in want})
+
+
+def load_exposure_gaia_colours(
+    gaia_cat: str | os.PathLike,
+    ra_deg: np.ndarray,
+    dec_deg: np.ndarray,
+    *,
+    match_radius_arcsec: float = 1.0,
+) -> np.ndarray:
+    """Match an exposure's stars to Gaia DR3 ``BP - RP`` within ``match_radius_arcsec``."""
+    n = len(ra_deg)
+    out = np.full(n, np.nan, dtype=np.float64)
+    if n == 0 or not gaia_cat:
+        return out
+    base = Path(gaia_cat)
+    if not base.exists():
+        return out
+
+    ra_q = np.asarray(ra_deg, dtype=np.float64)
+    dec_q = np.asarray(dec_deg, dtype=np.float64)
+    ok_q = np.isfinite(ra_q) & np.isfinite(dec_q)
+    if not np.any(ok_q):
+        return out
+
+    pad = 0.05  # deg (~3 arcmin margin around exposure stars)
+    dec_lo, dec_hi = float(dec_q[ok_q].min()) - pad, float(dec_q[ok_q].max()) + pad
+    q_xyz = _unit_xyz(ra_q[ok_q], dec_q[ok_q])
+    center = q_xyz.mean(axis=0)
+    center /= max(float(np.linalg.norm(center)), 1e-12)
+    max_cos = float((q_xyz @ center).min())
+    cos_cut = math.cos(min(math.acos(max(-1.0, min(1.0, max_cos))) + math.radians(pad), math.pi))
+
+    files = (
+        sorted(
+            p for p in base.iterdir()
+            if p.is_file() and (p.suffix in (".npz", ".parquet", ".fits", ".csv") or p.name.endswith(".csv.gz"))
+        )
+        if base.is_dir()
+        else [base]
+    )
+    g_xyz_parts, g_col_parts = [], []
+    for fpath in files:
+        gra, gdec, gbprp = _read_gaia_table(fpath)
+        sel = np.isfinite(gra) & np.isfinite(gdec) & np.isfinite(gbprp) & (gdec >= dec_lo) & (gdec <= dec_hi)
+        if not np.any(sel):
+            continue
+        xyz = _unit_xyz(gra[sel], gdec[sel])
+        in_cap = (xyz @ center) >= cos_cut
+        if np.any(in_cap):
+            g_xyz_parts.append(xyz[in_cap])
+            g_col_parts.append(gbprp[sel][in_cap])
+
+    if not g_xyz_parts:
+        return out
+
+    g_xyz = np.concatenate(g_xyz_parts, axis=0)
+    g_col = np.concatenate(g_col_parts, axis=0)
+    tree = cKDTree(g_xyz)
+    rad = 2.0 * math.sin(math.radians(float(match_radius_arcsec) / 3600.0) / 2.0)
+    dist, idx = tree.query(q_xyz, distance_upper_bound=rad)
+    matched = np.isfinite(dist)
+    safe = np.where(matched, idx, 0)
+    vals = np.where(matched, g_col[safe], np.nan)
+    out[ok_q] = vals
+    return out
+
+
+def _read_own_star_colour_table(
+    path: Path,
+    flux_prefix: str = "FLUX_SW",
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Read ``(ra, dec, r_i, g_r, g_i)`` from an own-photometry table.
+
+    Accepts ``.npz`` or ``.parquet`` tables holding either precomputed ``r_i``,
+    ``g_r``, ``g_i`` columns or dereddened fluxes (``FLUX_SW_{g,r,i}``,
+    ``FLUX_{g,r,i}``, or ``FLUX_GAAP_{g,r,i}``) with ``RA``/``DEC`` (or
+    ``XWIN_WORLD``/``YWIN_WORLD``).
+    """
+    suf = "".join(path.suffixes).lower()
+    if suf.endswith(".npz"):
+        with np.load(path, allow_pickle=False) as z:
+            cols_map = {k: np.asarray(z[k]) for k in z.files}
+    elif suf.endswith(".parquet"):
+        import pyarrow.parquet as pq
+
+        tbl = pq.read_table(path)
+        cols_map = {
+            c: tbl[c].to_numpy(zero_copy_only=False) for c in tbl.column_names
+        }
+    else:
+        raise ValueError(f"Unsupported own star-colour table format: {path}")
+
+    keys = {k.lower(): k for k in cols_map}
+    ra = np.asarray(
+        cols_map[keys.get("ra") or keys["xwin_world"]], dtype=np.float64
+    )
+    dec = np.asarray(
+        cols_map[keys.get("dec") or keys["ywin_world"]], dtype=np.float64
+    )
+    n = len(ra)
+
+    if "r_i" in keys or "g_r" in keys or "g_i" in keys:
+        r_i = (
+            np.asarray(cols_map[keys["r_i"]], dtype=np.float64)
+            if "r_i" in keys
+            else np.full(n, np.nan)
+        )
+        g_r = (
+            np.asarray(cols_map[keys["g_r"]], dtype=np.float64)
+            if "g_r" in keys
+            else np.full(n, np.nan)
+        )
+        g_i = (
+            np.asarray(cols_map[keys["g_i"]], dtype=np.float64)
+            if "g_i" in keys
+            else np.full(n, np.nan)
+        )
+        return ra, dec, r_i, g_r, g_i
+
+    def _band_mag(band: str) -> np.ndarray:
+        for pref in (flux_prefix, "FLUX_SW", "FLUX", "FLUX_GAAP"):
+            k = f"{pref}_{band}".lower()
+            if k in keys:
+                f = np.asarray(cols_map[keys[k]], dtype=np.float64)
+                ok_k = f"ok_{band}"
+                ok = (
+                    np.asarray(cols_map[keys[ok_k]], dtype=bool)
+                    if ok_k in keys
+                    else np.ones(n, dtype=bool)
+                )
+                pos = ok & np.isfinite(f) & (f > 0.0)
+                return np.where(
+                    pos,
+                    23.9 - 2.5 * np.log10(np.where(pos, f, 1.0)),
+                    np.nan,
+                )
+        return np.full(n, np.nan, dtype=np.float64)
+
+    mg, mr, mi = _band_mag("g"), _band_mag("r"), _band_mag("i")
+    return ra, dec, mr - mi, mg - mr, mg - mi
+
+
+def load_exposure_own_star_colours(
+    own_cat: str | os.PathLike,
+    ra_deg: np.ndarray,
+    dec_deg: np.ndarray,
+    *,
+    flux_prefix: str = "FLUX_SW",
+    match_radius_arcsec: float = 0.75,
+) -> dict[str, np.ndarray]:
+    """Match an exposure's stars to own multi-band photometry ``(r-i, g-r, g-i)``."""
+    n = len(ra_deg)
+    empty = {
+        "r_i": np.full(n, np.nan, dtype=np.float64),
+        "g_r": np.full(n, np.nan, dtype=np.float64),
+        "g_i": np.full(n, np.nan, dtype=np.float64),
+    }
+    if n == 0 or not own_cat:
+        return empty
+    base = Path(own_cat)
+    if not base.exists():
+        return empty
+
+    ra_q = np.asarray(ra_deg, dtype=np.float64)
+    dec_q = np.asarray(dec_deg, dtype=np.float64)
+    ok_q = np.isfinite(ra_q) & np.isfinite(dec_q)
+    if not np.any(ok_q):
+        return empty
+
+    pad = 0.05
+    dec_lo = float(dec_q[ok_q].min()) - pad
+    dec_hi = float(dec_q[ok_q].max()) + pad
+    q_xyz = _unit_xyz(ra_q[ok_q], dec_q[ok_q])
+    center = q_xyz.mean(axis=0)
+    center /= max(float(np.linalg.norm(center)), 1e-12)
+    max_cos = float((q_xyz @ center).min())
+    cos_cut = math.cos(
+        min(math.acos(max(-1.0, min(1.0, max_cos))) + math.radians(pad), math.pi)
+    )
+
+    files = (
+        sorted(
+            p
+            for p in base.iterdir()
+            if p.is_file() and p.suffix in (".npz", ".parquet")
+        )
+        if base.is_dir()
+        else [base]
+    )
+    xyz_parts, ri_parts, gr_parts, gi_parts = [], [], [], []
+    for fpath in files:
+        sra, sdec, sri, sgr, sgi = _read_own_star_colour_table(
+            fpath, flux_prefix=flux_prefix
+        )
+        has_col = np.isfinite(sri) | np.isfinite(sgr) | np.isfinite(sgi)
+        sel = (
+            np.isfinite(sra)
+            & np.isfinite(sdec)
+            & has_col
+            & (sdec >= dec_lo)
+            & (sdec <= dec_hi)
+        )
+        if not np.any(sel):
+            continue
+        xyz = _unit_xyz(sra[sel], sdec[sel])
+        in_cap = (xyz @ center) >= cos_cut
+        if np.any(in_cap):
+            xyz_parts.append(xyz[in_cap])
+            ri_parts.append(sri[sel][in_cap])
+            gr_parts.append(sgr[sel][in_cap])
+            gi_parts.append(sgi[sel][in_cap])
+
+    if not xyz_parts:
+        return empty
+
+    s_xyz = np.concatenate(xyz_parts, axis=0)
+    s_ri = np.concatenate(ri_parts, axis=0)
+    s_gr = np.concatenate(gr_parts, axis=0)
+    s_gi = np.concatenate(gi_parts, axis=0)
+    tree = cKDTree(s_xyz)
+    rad = 2.0 * math.sin(math.radians(float(match_radius_arcsec) / 3600.0) / 2.0)
+    dist, idx = tree.query(q_xyz, distance_upper_bound=rad)
+    matched = np.isfinite(dist)
+    safe = np.where(matched, idx, 0)
+    out = {k: v.copy() for k, v in empty.items()}
+    out["r_i"][ok_q] = np.where(matched, s_ri[safe], np.nan)
+    out["g_r"][ok_q] = np.where(matched, s_gr[safe], np.nan)
+    out["g_i"][ok_q] = np.where(matched, s_gi[safe], np.nan)
+    return out
 
 
 class BPZChromaticTable:

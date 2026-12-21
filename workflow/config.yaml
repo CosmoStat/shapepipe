@@ -423,7 +423,12 @@ psf_star_selection: star_selection
 # `jax_pixel` replaces star_field's HSM moments with pixel-level
 # Schur-complement Fisher statistics and an empirical-Bayes wind-anisotropic
 # exponential GP in JAX.
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | rung2_nonaffine | stack5
+# `jax_nonaffine_shared_optics` and `stack5_shared_optics` (chromatic) tighten
+# Stage-1 non-affine spatial modes to degree-4 + linear-only CCD terms and
+# replace Stage-2 per-exposure degree-8 polynomial + CCD jumps with a shared
+# 40-CCD static+dynamic optical prior (override via psfex_reg_static_template)
+# and a wind-anisotropic Von Karman turbulence GP to suppress PSF fit noise.
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | rung2_nonaffine | stack5 | jax_nonaffine_shared_optics | stack5_shared_optics
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
@@ -537,3 +542,44 @@ native_detection_cols: false
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
+
+# Multi-band GPU/CPU JAX Tractor forced photometry (tractor_runner,
+# config_tile_Tr.ini). Off by default; set true with tractor.band_dirs to emit
+# tractor_phot-<tile_dash>.parquet per tile after tile_detect.
+tractor_photometry: false
+# tractor:
+#   band_dirs: [/path/to/multiband_tiles, /path/to/r_tiles]
+#   bands: u,g,r,i,z,z2
+#   dust_map: /path/to/sfd_ebv.fits
+#   dust_scale: 1.0
+#   backend: auto        # auto | gpu | cpu | jax | numpy
+#   n_iter: 12
+#   sky: false
+#   sky_refit_sigma: ""
+#   n_workers: 1
+
+# Native frostz photo-z + chromatic r-band spectral moments (Stage 4).
+# When fused_with_tractor: true (default) and tractor_photometry: true, Stage 4
+# runs in memory directly on Tractor's photometry dict inside tile_tractor
+# without rereading tractor_phot-<tile>.parquet, and passes SP_FROSTZ_SED to
+# tile_vignets. Set fused_with_tractor: false to run standalone tile_frostz.
+frostz_photoz: false
+# frostz:
+#   bundle: /path/to/frostz_bundle.npz
+#   backend: auto        # auto | gpu | cpu | jax | numba | numpy
+#   n_workers: 8
+#   fused_with_tractor: true
+#   flux_mode: shape_weighted   # shape_weighted | tractor | gaap
+#   min_bands: 2
+#
+# Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
+# FLUX_SW_{g,r,i} or r_i/g_r/g_i) for chromatic PSF star fitting and
+# validation; takes precedence over gaia_colour_cat (with Gaia fallback).
+# own_star_colour_cat: /path/to/own_stars.parquet
+
+# Optional compute backend overrides for Stage 1 (JAX PSF) and Stage 2
+# (coadd_psf_map FFT detection map). Unset or `auto` uses GPU when present
+# (through the shared SP_JAX_SERVER daemon when running in an allocation) and
+# CPU otherwise; `gpu` fails loudly without a GPU; `cpu` forces CPU execution.
+# psf_backend: auto
+# detect_backend: auto

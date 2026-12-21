@@ -257,12 +257,15 @@ if GENSHEAR_CENTROID_SOURCE not in ("wcs", "hsm", "external"):
 GENSHEAR_EXTERNAL_CENTROIDS = str(config.get("genshear_external_centroids") or "").strip()
 GENSHEAR_SIZE_CUTS = str(config.get("genshear_size_cuts", "0.4,0.707") or "0.4,0.707").strip()
 
-# Preserve exact STAGE_DIR keys when shape_estimator == 'metacal' (switch-off pin parity).
-STAGE_DIR = (
-    dict(_ALL_STAGE_DIR)
-    if SHAPE_ESTIMATOR in ("genshear", "both")
-    else {k: v for k, v in _ALL_STAGE_DIR.items() if k != "tile_genshear"}
-)
+# Preserve exact STAGE_DIR keys when optional stages are off (switch-off pin parity).
+_OMIT_STAGES = set()
+if SHAPE_ESTIMATOR not in ("genshear", "both"):
+    _OMIT_STAGES.add("tile_genshear")
+if not config.get("tractor_photometry", False):
+    _OMIT_STAGES.add("tile_tractor")
+if not config.get("frostz_photoz", False):
+    _OMIT_STAGES.add("tile_frostz")
+STAGE_DIR = {k: v for k, v in _ALL_STAGE_DIR.items() if k not in _OMIT_STAGES}
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image, alone
 # or joined to the UNIONS per-tile catalogue (tile.smk). Both write
@@ -323,6 +326,8 @@ if PSF_STATIC_CCD_MAP:
     PSF_STATIC_CCD_MAP = str(Path(workflow.basedir) / PSF_STATIC_CCD_MAP)
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
+GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat", "") or "")
+OWN_STAR_COLOUR_CAT = str(config.get("own_star_colour_cat", "") or "")
 
 # Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' or 'full' = disabled).
 PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()
@@ -341,6 +346,16 @@ if PSF_STAR_SPLIT_MODE not in ("sky", "exposure"):
 PSF_STAR_FIELD_EPS = str(config.get("psf_star_field_eps") or "1")
 PSF_STAR_THRESH = str(config.get("psf_star_thresh") or "")
 PSFEX_REG_STAR_THRESH = str(config.get("psfex_reg_star_thresh") or "")
+PSF_BACKEND = str(config.get("psf_backend") or "").strip().lower()
+if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):
+    raise WorkflowError(
+        f"Invalid psf_backend={PSF_BACKEND!r}; expected auto, gpu, or cpu."
+    )
+DETECT_BACKEND = str(config.get("detect_backend") or "").strip().lower()
+if DETECT_BACKEND and DETECT_BACKEND not in ("auto", "gpu", "cpu"):
+    raise WorkflowError(
+        f"Invalid detect_backend={DETECT_BACKEND!r}; expected auto, gpu, or cpu."
+    )
 PSF_REUSE_PREP = bool(config.get("psf_reuse_prep", False))
 KEEP_TILE_LOCAL = bool(config.get("keep_tile_local", False))
 
@@ -541,6 +556,10 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_GENSHEAR_CENTROID_SOURCE",
         "SP_GENSHEAR_EXTERNAL_CENTROIDS",
         "SP_GENSHEAR_SIZE_CUTS",
+        "SP_GAIA_COLOUR_CAT",
+        "SP_OWN_STAR_COLOUR_CAT",
+        "SP_FROSTZ_FLUX_MODE",
+        "SP_FROSTZ_MIN_BANDS",
     ):
         os.environ.pop(_prefix + _name, None)
 
@@ -924,6 +943,54 @@ WEIGHTMASK_STREAKS = (
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
+TRACTOR_PHOTOMETRY = flag(config.get("tractor_photometry", False))
+TRACTOR_CFG = config.get("tractor") or {}
+FROSTZ_PHOTOZ = flag(config.get("frostz_photoz", False))
+FROSTZ_CFG = config.get("frostz") or {}
+FROSTZ_FUSED = (
+    TRACTOR_PHOTOMETRY
+    and FROSTZ_PHOTOZ
+    and flag(FROSTZ_CFG.get("fused_with_tractor", True), default=True)
+)
+
+
+def tractor_phot(tile):
+    """Per-tile Stage 3 Tractor photometry Parquet under scratch."""
+    return (
+        f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+        f"tractor_phot-{tile.replace('.', '-')}.parquet"
+    )
+
+
+def frostz_sed(tile):
+    """Per-tile Stage 4 frostz photo-z + chromatic SED Parquet under scratch."""
+    if FROSTZ_FUSED:
+        return (
+            f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+            f"frostz_sed-{tile.replace('.', '-')}.parquet"
+        )
+    return (
+        f"{tile_dir(tile)}/output/run_sp_tile_Frostz/frostz_runner/output/"
+        f"frostz_sed-{tile.replace('.', '-')}.parquet"
+    )
+
+
+def tractor_targets():
+    """Each tile's published Tractor photometry. The work-tree manifest is not
+    a target: clean_tile removes it once the final catalogue exists."""
+    if not TRACTOR_PHOTOMETRY:
+        return []
+    return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/tractor_phot-{t}.parquet"
+            for t in TILES_READY]
+
+
+def frostz_targets():
+    """Each tile's published frostz table, when frostz runs as its own stage
+    (fused, tile_tractor publishes it beside the photometry)."""
+    if not FROSTZ_PHOTOZ or FROSTZ_FUSED:
+        return []
+    return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
+            for t in TILES_READY]
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not
@@ -1574,6 +1641,8 @@ localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist
 rule all:
     input:
         [final_cat(t) for t in TILES_READY],
+        tractor_targets(),
+        frostz_targets(),
         persist_targets(),
         star_cat_targets(),
         exposure_maps_targets(),

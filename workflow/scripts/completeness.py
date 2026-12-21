@@ -139,6 +139,8 @@ COMPLETENESS = {
     # The fetched UNIONS catalogue.
     "tile_get_catalogue": {"get_images_runner":     dict(expect=1)},
     "tile_detect":        {"sextractor_runner":     dict(expect=2)},
+    "tile_tractor":       {"tractor_runner":        dict(expect=1)},
+    "tile_frostz":        {"frostz_runner":         dict(expect=1)},
     "tile_vignets": {
         "psfex": {
             "psfex_interp_runner": dict(expect=1),
@@ -237,6 +239,8 @@ STAGE_DIR = {
     "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
     "tile_get_catalogue":  ("tile", "run_sp_tile_Gic"),
     "tile_detect":         ("tile", "run_sp_tile_Sx"),
+    "tile_tractor":        ("tile", "run_sp_tile_Tr"),
+    "tile_frostz":         ("tile", "run_sp_tile_Frostz"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
     "tile_genshear":       ("tile", "run_sp_tile_genshear_Gs${SP_GENSHEAR_CHUNK}u"),

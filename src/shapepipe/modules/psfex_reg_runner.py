@@ -4,10 +4,10 @@ Serial per-exposure module runner for Gram-matrix Ridge / focal-plane
 regularization of PSFEx degree-2 models.
 """
 
-from collections.abc import Iterable
 import math
 import os
 import re
+from collections.abc import Iterable
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.psfex_reg_package.psfex_reg import (
@@ -110,6 +110,16 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "BPZ_DIR")
         else ""
     )
+    gaia_cat = (
+        config.getexpanded(module_config_sec, "GAIA_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
+        else ""
+    )
+    own_star_cat = (
+        config.getexpanded(module_config_sec, "OWN_STAR_COLOUR_CAT").strip()
+        if config.has_option(module_config_sec, "OWN_STAR_COLOUR_CAT")
+        else ""
+    )
     output_psf_dir = (
         config.getexpanded(module_config_sec, "OUTPUT_PSF_DIR").strip()
         if config.has_option(module_config_sec, "OUTPUT_PSF_DIR")
@@ -120,6 +130,11 @@ def psfex_reg_runner(
         if config.has_option(module_config_sec, "STAR_COLOURS")
         else ""
     ) or None
+    backend = (
+        config.getexpanded(module_config_sec, "BACKEND").strip()
+        if config.has_option(module_config_sec, "BACKEND")
+        else "auto"
+    ) or "auto"
     star_colours = None
     if star_colours_path:
         import numpy as np
@@ -181,9 +196,12 @@ def psfex_reg_runner(
         star_split_half=star_split_half,
         output_psf_dir=output_psf_dir,
         bpz_dir=bpz_dir,
+        gaia_cat=gaia_cat,
+        own_star_cat=own_star_cat,
         star_colours=star_colours,
         star_field_eps=star_field_eps,
         static_ccd_map_path=static_ccd_map_path,
+        backend=backend,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None

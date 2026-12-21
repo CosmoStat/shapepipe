@@ -201,3 +201,24 @@ def test_jax_engine_finds_and_fits_the_rows_numba_does():
                 assert np.allclose(rj[t]["g"], rn[t]["g"], atol=2e-3), t
                 assert rj[t]["T"] == pytest.approx(rn[t]["T"], rel=2e-3, abs=1e-3), t
         assert jr.reconv["T_psf"] > 0
+
+
+@pytest.mark.parametrize("axis", [(1.0, 0.0), (0.0, 1.0)])
+def test_the_cells_partition_the_sky_on_the_sheared_images(axis):
+    """An object 10 mas from the midpoint of two tile rows is a row of the
+    nearer one on every image. Metacalibration moves it by up to 20 mas from
+    that midpoint, in opposite senses in the two stamps."""
+    a = np.array(axis)
+    bright = (20000.0, 0.3, 0.0, 0.0)
+    for obj, near in ((1.99, "origin"), (2.01, "far")):
+        counts = {}
+        for name, centre in (("origin", 0.0 * a), ("far", 4.0 * a)):
+            other = 4.0 * a - 2.0 * centre
+            found = rows_of(
+                scene([tuple(obj * a) + bright], centre=tuple(centre), seed=5),
+                neighbours=[tuple(other)],
+            )
+            counts[name] = {t: _near(p, *(obj * a - centre)) for t, p in found.items()}
+        for t in nm.METACAL_TYPES:
+            assert counts[near][t] == 1, (t, obj, counts)
+            assert sum(c[t] for c in counts.values()) == 1, (t, obj, counts)

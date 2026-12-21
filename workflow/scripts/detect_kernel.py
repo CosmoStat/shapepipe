@@ -54,6 +54,11 @@ def main(argv=None):
     p.add_argument("--default-colour", type=float, default=1.1)
     p.add_argument("--weight", help="tile weight (coadd_psf_map)")
     p.add_argument("--det-out", help="detection image to write (coadd_psf_map)")
+    p.add_argument("--backend", default="auto", choices=dk.DETECT_BACKENDS)
+    p.add_argument("--workers", type=int, default=0)
+    p.add_argument("--counter-conv", help="also write counter-stretched .conv from the same PSF grid")
+    p.add_argument("--counter-summary", help="JSON summary for fused counter_psf_filter")
+    p.add_argument("--counter-strength", type=float, default=0.6)
     p.add_argument("--conv", required=True)
     p.add_argument("--summary", required=True)
     a = p.parse_args(argv)
@@ -93,17 +98,73 @@ def main(argv=None):
         f"tile-mean coadd PSF g1 {m['g1']:+.4f} g2 {m['g2']:+.4f} "
         f"sigma {m['sigma']:.3f} px over {summ['n_points']} grid points",
     )
+    if a.counter_conv:
+        from shapepipe.modules.psfex_interp_package import counter_filter as cf
+
+        t_cf = time.perf_counter()
+        valid = grid["n_exp"] > 0
+        mean_psf = None
+        cf_summ = {
+            "n_points": int(valid.sum()),
+            "n_ccd_models": n_used,
+            "n_ccd_regularized": n_reg,
+        }
+        if np.any(valid):
+            mean_psf = grid["psf"][valid].mean(axis=0)
+            tot = mean_psf.sum()
+            if tot > 0:
+                mean_psf /= tot
+            cf_summ["mean_psf"] = summ["mean_psf"]
+            cf_summ["spread"] = {
+                "g1_mean": summ["spread"]["g1_mean"],
+                "g1_std": summ["spread"]["g1_std"],
+                "g2_mean": summ["spread"]["g2_mean"],
+                "g2_std": summ["spread"]["g2_std"],
+            }
+        cker, kinfo = cf.counter_kernel(
+            mean_psf, size=a.size, strength=a.counter_strength
+        )
+        ccomment = f"counter_psf_filter for {os.path.basename(a.image)}"
+        if not kinfo["fallback"]:
+            ccomment += (
+                f"\ntile-mean coadd PSF g1 {m['g1']:+.4f} g2 {m['g2']:+.4f} "
+                f"sigma {m['sigma']:.3f} px over {cf_summ['n_points']} grid points"
+            )
+        dk.write_conv(a.counter_conv, cker, ccomment)
+        if a.counter_summary:
+            cf_summ.update(
+                image=a.image,
+                exposures=exp_ids,
+                kernel=kinfo,
+                timing={"fused_with_detect_kernel": True, "kernel_s": float(time.perf_counter() - t_cf)},
+            )
+            dk.write_summary(a.counter_summary, cf_summ)
+
     det_img_s = 0.0
     if a.kind == "coadd_psf_map":
         if not (a.weight and a.det_out):
             p.error("coadd_psf_map needs --weight and --det-out")
         t_det = time.perf_counter()
-        img = fits.getdata(a.image).astype(np.float64)
-        wt = fits.getdata(a.weight).astype(np.float64)
-        det = dk.detection_image(img, wt, grid, size=a.size)
+        # Keep float32 end-to-end and mask zero-weight pixels in place to bound peak RSS.
+        img = np.asarray(fits.getdata(a.image), dtype=np.float32)
+        wt = np.asarray(fits.getdata(a.weight), dtype=np.float32)
+        img[wt <= 0] = 0.0
+        del wt
+        n_workers = a.workers if a.workers > 0 else min(4, os.cpu_count() or 1)
+        det = dk.detection_image(
+            img,
+            None,
+            grid,
+            size=a.size,
+            backend=a.backend,
+            n_workers=n_workers,
+            inplace=True,
+        )
+        del img
         fits.PrimaryHDU(det, header=hdr).writeto(a.det_out, overwrite=True)
         det_img_s = time.perf_counter() - t_det
         summ["det_out"] = a.det_out
+        summ["backend"] = dk._resolve_detect_backend(a.backend)
     ru = resource.getrusage(resource.RUSAGE_SELF)
     summ["timing"] = {
         "psf_grid_s": float(psf_grid_s),

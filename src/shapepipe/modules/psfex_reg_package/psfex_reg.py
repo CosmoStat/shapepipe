@@ -50,6 +50,8 @@ JAX_NONAFFINE_MODES = (
     "rung2_nonaffine",
     "jax_nonaffine",
     "jax_nonaffine_chromatic",
+    "jax_nonaffine_shared_optics",
+    "stack5_shared_optics",
 )
 JAX_RUNG1_MODES = ("jax_pixel",)
 ALL_JAX_MODES = JAX_NONAFFINE_MODES + JAX_RUNG1_MODES
@@ -473,9 +475,12 @@ def regularize_exposure_psfs(
     out_psf_dir=None,
     output_psf_dir=None,
     bpz_dir="",
+    gaia_cat="",
+    own_star_cat="",
     star_colours=None,
     star_field_eps=1.0,
     static_ccd_map_path="",
+    backend="auto",
 ):
     """Regularize (or fit standalone JAX) `.psf` files of one exposure.
 
@@ -562,20 +567,34 @@ def regularize_exposure_psfs(
                     f"prior_mode={prior_mode!r} requires existing psf_paths, output_psf_dir, or output_summary_path"
                 )
 
-        server_env = os.environ.get("SP_JAX_PSF_SERVER", "").strip()
-        if server_env and star_colours is None and not psf_by_ccd:
-            from shapepipe.modules.jax_psf_package import gpu_server as jax_psf_srv
+        norm_backend = str(backend or "auto").strip().lower()
+        if norm_backend not in ("auto", "gpu", "cpu"):
+            raise ValueError(
+                f"Unsupported PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
+            )
+        server_env = (
+            os.environ.get("SP_JAX_PSF_SERVER", "").strip()
+            or os.environ.get("SP_JAX_SERVER", "").strip()
+        )
+        if norm_backend != "cpu" and server_env and star_colours is None and not psf_by_ccd:
+            from shapepipe.modules.jax_psf_package import (
+                gpu_server as jax_psf_srv,
+            )
 
             sock = jax_psf_srv._choose_socket(server_env)
             summary = jax_psf_srv.submit_to_server(
                 sock,
                 {
+                    "op": "psf",
                     "train_paths": train_paths,
                     "reserve_paths": reserve_paths,
                     "out_psf_dir": str(resolved_out_dir),
                     "prior_mode": prior_mode,
                     "bpz_dir": str(bpz_dir or ""),
+                    "gaia_cat": str(gaia_cat or ""),
+                    "own_star_cat": str(own_star_cat or ""),
                     "star_split_half": norm_split,
+                    "optics_prior_path": static_template_path,
                 },
             )
         else:
@@ -587,9 +606,13 @@ def regularize_exposure_psfs(
                 out_psf_dir=str(resolved_out_dir),
                 prior_mode=prior_mode,
                 bpz_dir=str(bpz_dir or ""),
+                gaia_cat=str(gaia_cat or ""),
+                own_star_cat=str(own_star_cat or ""),
                 star_split_half=norm_split,
                 star_colours=star_colours,
                 out_psf_paths_by_ccd=psf_by_ccd or None,
+                backend=norm_backend,
+                optics_prior_path=static_template_path,
             )
         if static_ccd_map_path:
             written = psf_by_ccd or {
@@ -804,7 +827,9 @@ def regularize_exposure_psfs(
             if ccd in star_grids:
                 star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
             elif ccd in jax_grids:
-                from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+                from shapepipe.modules.jax_psf_package import (
+                    pipeline as jax_pipe,
+                )
 
                 jax_pipe.write_jax_star_field(hdul, jax_grids[ccd])
             hdul.writeto(tmp_path, overwrite=True)

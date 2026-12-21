@@ -33,6 +33,9 @@ and one metacalibrated image:
    position than to any other tile row's (its Voronoi cell) becomes a row of
    the catalogue, whatever the tile detection made of it. A segment in
    another row's cell is left to that row, which finds it in its own stamp.
+   Metacalibration shears each stamp about its own tile position, so a
+   sheared image's centres are taken back to the unsheared sky before the
+   cells are compared: the cells are one partition of the sky for all stamps.
    So the first pass decides where stamps are cut, and nothing about which
    rows exist, how many, where they are centred or what they mask.
 4. Each row's fit uses that segment's centre as the Jacobian origin, and its
@@ -49,6 +52,8 @@ the difference of mean shapes over each sheared image's own selected rows.
 
 import numpy as np
 from scipy import ndimage
+
+from .batches import shear_matrices
 
 FWHM_TO_SIGMA = 1.0 / 2.3548200450309493
 
@@ -431,7 +436,9 @@ class Candidate:
 class Segment(dict):
     """A row on one image: its centre, its mask and how it was detected.
 
-    Keys: ``u``, ``v`` (centre [arcsec] from the tile position), ``row``,
+    Keys: ``u``, ``v`` (centre [arcsec] from the tile position, on the image
+    as it is, sheared or not), ``unshear`` (2 x 2, from the image's offsets
+    to the unsheared sky's), ``r2`` (squared unsheared offset), ``row``,
     ``col`` (centre on the common grid), ``label``, ``status``, ``nu``
     (existence-filter significance at the centre), ``area`` (footprint
     pixels), ``n_seg`` (detected footprints in the stamp), ``central``
@@ -511,7 +518,7 @@ class Coadder:
         labels, status = decide(f_out, self.sig_out, f_ex, self.sig_ex)
         return labels, status, f_ex / self.sig_ex, self.coadd(images)
 
-    def segments(self, images, candidate):
+    def segments(self, images, candidate, unshear):
         """The rows of one metacalibrated image: segments this candidate owns.
 
         Parameters
@@ -519,6 +526,8 @@ class Coadder:
         images : array_like
             ``(E, N, N)`` the epochs' stamps of one metacalibrated image.
         candidate : Candidate
+        unshear : numpy.ndarray
+            ``(2, 2)`` inverse of the shear metacalibration gave this image.
 
         Returns
         -------
@@ -531,19 +540,20 @@ class Coadder:
         for lab, st in status.items():
             cy, cx = centre(labels, lab, img)
             u, v = self.grid.sky(cy, cx)
-            if not candidate.owns(u, v):
+            sky = unshear @ (u, v)
+            if not candidate.owns(*sky):
                 continue
             iy = int(np.clip(np.rint(cy), 0, self.grid.n - 1))
             ix = int(np.clip(np.rint(cx), 0, self.grid.n - 1))
             rows.append(Segment(
-                u=u, v=v, row=cy, col=cx, label=lab, status=st,
+                u=u, v=v, unshear=unshear, r2=float(sky @ sky), row=cy, col=cx, label=lab, status=st,
                 nu=float(nu[iy, ix]),
                 area=int(np.count_nonzero(labels == lab)),
                 n_seg=len(status),
                 central=int(lab == central),
                 mask=neighbour_mask(labels, lab),
             ))
-        rows.sort(key=lambda s: s["u"] ** 2 + s["v"] ** 2)
+        rows.sort(key=lambda s: s["r2"])
         return rows
 
     def epoch_masks(self, mask, shape):
@@ -594,8 +604,8 @@ def rows_to_fit(coadder, ims, candidate):
     """
     shape = ims.shape[-2:]
     out = []
-    for t in range(len(ims)):
-        for seg in coadder.segments(ims[t], candidate):
+    for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
+        for seg in coadder.segments(ims[t], candidate, unshear):
             out.append((
                 t, seg, coadder.epoch_masks(seg["mask"], shape),
                 np.array([ep.pixel(seg["u"], seg["v"]) for ep in coadder.epochs]),
@@ -609,6 +619,7 @@ def detection_columns(seg):
         "detected": 1,
         "det_u": seg["u"],
         "det_v": seg["v"],
+        "det_unshear": seg["unshear"],
         "det_status": seg["status"],
         "det_nu": seg["nu"],
         "det_area": seg["area"],

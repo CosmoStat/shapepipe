@@ -22,6 +22,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .batches import SHEAR_STEP, shear_matrices
 from .per_image_detection import NOISE_SIGMAS
 
 # Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
@@ -37,7 +38,6 @@ _QUINTIC_COEFFS_NP = np.array(
 
 # Standard 5 MetaCal views: noshear, 1p, 1m, 2p, 2m
 METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
-SHEAR_STEP = 0.01
 
 # Lanczos-15 interpolant k-range in pixel units (pi * (1 + 1/15) ~ 3.4375; exact
 # value from galsim.InterpolatedImage(x_interpolant='lanczos15', calculate_maxk=False).maxk)
@@ -63,22 +63,6 @@ def default_pad_and_npix(dim: int) -> tuple[int, int]:
     npad = good_fft_size(4 * dim)
     npix = max(128, good_fft_size(2 * dim)) if dim > 64 else 128
     return npad, npix
-
-
-def shear_matrices_np(step: float = SHEAR_STEP) -> np.ndarray:
-    """Return (5, 2, 2) reduced-shear matrices for [noshear, 1p, 1m, 2p, 2m]."""
-    shears = [
-        (0.0, 0.0),
-        (step, 0.0),
-        (-step, 0.0),
-        (0.0, step),
-        (0.0, -step),
-    ]
-    mats = np.empty((5, 2, 2), dtype=np.float64)
-    for i, (g1, g2) in enumerate(shears):
-        fac = 1.0 / np.sqrt(1.0 - g1 * g1 - g2 * g2)
-        mats[i] = fac * np.array([[1.0 + g1, g2], [g2, 1.0 - g1]])
-    return mats
 
 
 def _ring_mask_and_index_np(npad: int) -> tuple[np.ndarray, np.ndarray]:
@@ -779,7 +763,7 @@ def make_batched_metacal_fn(
     ring_idx = jnp.asarray(ring_idx_np)
     qcoeffs64 = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float64)
     qcoeffs_run = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float32 if fp32 else jnp.float64)
-    shear_mats = jnp.asarray(shear_matrices_np(step), dtype=jnp.float64)
+    shear_mats = jnp.asarray(shear_matrices(step), dtype=jnp.float64)
 
     def _one_epoch(img, noi, psf, wt, jmat):
         if psf_mode == "fitgauss":

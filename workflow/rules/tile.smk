@@ -443,13 +443,26 @@ def detect_kernel_pre(tile):
     out = "$SP_RUN/output"
     pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
            if STAR_TEST_RATIO != 20 else "")
-    common = f"""_kd="$SP_RUN/detect_kernel"
+    b_arg = f" --backend {DETECT_BACKEND}" if DETECT_BACKEND else ""
+    cf_args = (
+        f' --counter-conv "$SP_RUN/counter_psf_filter/counter.conv"'
+        f' --counter-summary "$SP_RUN/logs/counter_psf_filter.json"'
+        f' --counter-strength {COUNTER_PSF_STRENGTH}'
+        if COUNTER_PSF_FILTER
+        else ""
+    )
+    cf_mkdir = (
+        'rm -rf "$SP_RUN/counter_psf_filter"; mkdir -p "$SP_RUN/counter_psf_filter"\n'
+        if COUNTER_PSF_FILTER
+        else ""
+    )
+    common = f"""{cf_mkdir}_kd="$SP_RUN/detect_kernel"
 rm -rf "$_kd"; mkdir -p "$_kd"
 python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
   --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
   --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
   --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}"""
+  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}{b_arg}{cf_args}"""
     if DETECT_KERNEL != "coadd_psf_map":
         return common + f"""
 sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
@@ -542,8 +555,8 @@ rule tile_detect:
                    env=detect_env(wc.tile),
                    forest=forest_dir(wc.tile),
                    pre_run=(
-                       ([counter_psf_filter_pre(wc.tile, write_ini=not DETECT_KERNEL)]
-                        if COUNTER_PSF_FILTER else [])
+                       ([counter_psf_filter_pre(wc.tile, write_ini=True)]
+                        if (COUNTER_PSF_FILTER and not DETECT_KERNEL) else [])
                        + ([detect_kernel_pre(wc.tile)] if DETECT_KERNEL else [])
                    ),
                ))
@@ -588,7 +601,116 @@ rule tile_detect:
                  post=('rm -rf "/local/scratch/sp-detect-' + LOCAL_TAG + '{wildcards.tile}"\n'
                        if DETECT_KERNEL == "coadd_psf_map" else ""))
 
-def _tile_vignets_env():
+
+if TRACTOR_PHOTOMETRY:
+
+    def tractor_env():
+        """Environment exports for config_tile_Tr.ini."""
+        bdirs = TRACTOR_CFG.get("band_dirs") or []
+        if isinstance(bdirs, (list, tuple)):
+            bdirs = ",".join(str(d) for d in bdirs)
+        env = {
+            "SP_TRACTOR_BAND_DIRS": str(bdirs),
+            "SP_TRACTOR_BANDS": str(TRACTOR_CFG.get("bands", "u,g,r,i,z,z2")),
+            "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map", "")),
+            "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
+            "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
+            "SP_TRACTOR_N_ITER": str(TRACTOR_CFG.get("n_iter", "12")),
+            "SP_TRACTOR_SKY": (
+                "True" if flag(TRACTOR_CFG.get("sky", False)) else "False"
+            ),
+            "SP_TRACTOR_SKY_REFIT_SIGMA": str(
+                TRACTOR_CFG.get("sky_refit_sigma", "")
+            ),
+            "SP_TRACTOR_N_WORKERS": str(TRACTOR_CFG.get("n_workers", "1")),
+        }
+        if FROSTZ_FUSED:
+            env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG.get("bundle", ""))
+            env["SP_FROSTZ_BACKEND"] = str(FROSTZ_CFG.get("backend", "auto"))
+            env["SP_FROSTZ_FLUX_MODE"] = str(
+                FROSTZ_CFG.get("flux_mode", "shape_weighted")
+            )
+            env["SP_FROSTZ_MIN_BANDS"] = str(FROSTZ_CFG.get("min_bands", "2"))
+        return env
+
+    rule tile_tractor:
+        input:
+            det = rules.tile_detect.output.manifest,
+        output:
+            manifest = f"{TILE_DIR}/manifests/tile_tractor.json",
+            phot = f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet",
+        params:
+            pre = lambda wc: unit_pre(
+                "tile_tractor", wc.tile, env=tractor_env()
+            ),
+            parquet = lambda wc: tractor_phot(wc.tile),
+            frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
+        threads: int(TRACTOR_CFG.get("n_workers", 1))
+        resources:
+            mem_mb = lambda wc, attempt: 16000 * attempt,
+            runtime = lambda wc, attempt: 30 * attempt,
+        shell:
+            "{params.pre}\n"
+            "set -euo pipefail\n"
+            'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
+            'test -s "{params.parquet}"\n'
+            'if [ -n "{params.frostz_pq}" ]; then test -s "{params.frostz_pq}"; '
+            'cp "{params.frostz_pq}" "$(dirname "{output.phot}")/frostz_sed-{wildcards.tile}.parquet"; fi\n'
+            'cp "{params.parquet}" "{output.phot}"\n'
+            'mkdir -p "$(dirname "{output.manifest}")"\n'
+            'printf \'{{"stage":"tile_tractor","status":"ok","parquet":"%s"}}\\n\' '
+            '"{params.parquet}" > "{output.manifest}"\n'
+
+
+if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
+
+    def frostz_env(tile):
+        tr_dir = (
+            f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output"
+            if TRACTOR_PHOTOMETRY
+            else str(FROSTZ_CFG.get("tractor_dir", ""))
+        )
+        return {
+            "SP_TRACTOR_DIR": tr_dir,
+            "SP_FROSTZ_BUNDLE": str(FROSTZ_CFG.get("bundle", "")),
+            "SP_FROSTZ_BACKEND": str(FROSTZ_CFG.get("backend", "auto")),
+            "SP_FROSTZ_WORKERS": str(FROSTZ_CFG.get("n_workers", "8")),
+            "SP_FROSTZ_FLUX_MODE": str(
+                FROSTZ_CFG.get("flux_mode", "shape_weighted")
+            ),
+            "SP_FROSTZ_MIN_BANDS": str(FROSTZ_CFG.get("min_bands", "2")),
+        }
+
+    rule tile_frostz:
+        input:
+            **(
+                {"tractor": rules.tile_tractor.output.manifest}
+                if TRACTOR_PHOTOMETRY
+                else {}
+            ),
+        output:
+            manifest = f"{TILE_DIR}/manifests/tile_frostz.json",
+            sed = f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet",
+        params:
+            pre = lambda wc: unit_pre(
+                "tile_frostz", wc.tile, env=frostz_env(wc.tile)
+            ),
+            parquet = lambda wc: frostz_sed(wc.tile),
+        threads: int(FROSTZ_CFG.get("n_workers", 8))
+        resources:
+            mem_mb = lambda wc, attempt: 8000 * attempt,
+            runtime = lambda wc, attempt: 15 * attempt,
+        shell:
+            "{params.pre}\n"
+            "set -euo pipefail\n"
+            'shapepipe_run -c "$SP_CONFIG/config_tile_Frostz.ini" -b 1\n'
+            'test -s "{params.parquet}"\n'
+            'cp "{params.parquet}" "{output.sed}"\n'
+            'mkdir -p "$(dirname "{output.manifest}")"\n'
+            'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
+            '"{params.parquet}" > "{output.manifest}"\n'
+
+def _tile_vignets_env(tile=None):
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
@@ -600,6 +722,10 @@ def _tile_vignets_env():
         env["SP_BPZ_DIR"] = BPZ_DIR
     if BPZ_TABLE:
         env["SP_BPZ_TABLE"] = BPZ_TABLE
+    if GAIA_COLOUR_CAT:
+        env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
+    if FROSTZ_PHOTOZ and tile is not None:
+        env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if PSF_REUSE_PREP:
         env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
@@ -635,6 +761,11 @@ rule tile_vignets:
         # config_tile_PiViVi_<psf_model>.ini reads run_sp_tile_Fe output — same reason as
         # tile_merge_headers above.
         fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
+        **(
+            {"frostz": (rules.tile_tractor.output.manifest if FROSTZ_FUSED
+                        else rules.tile_frostz.output.manifest)}
+            if FROSTZ_PHOTOZ else {}
+        ),
     output:
         # The manifest is the only declared output. The store is node-local,
         # all readers are in this group, and TILE_CLEAN reclaims it regardless
@@ -646,7 +777,7 @@ rule tile_vignets:
         pre = lambda wc: unit_pre(
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
-            env=_tile_vignets_env(),
+            env=_tile_vignets_env(wc.tile),
             pre_run=[
                 tile_local(wc.tile),
                 (f'rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi/{PSF_MODEL}_interp_runner"\n'
@@ -1068,6 +1199,7 @@ rule tile_make_cat:
         pre = lambda wc: unit_pre(
             "tile_make_cat", wc.tile,
             env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                 **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
                  **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
                     if BPZ_DIR and BPZ_TABLE else {})},
             pre_run=[
@@ -1138,6 +1270,11 @@ rule clean_tile:
         # off wildcards.exp alone.
         cat = lambda wc: final_cat(wc.tile),
         stats = rules.tile_make_cat.output.stats,
+        # Tractor reads the detection products cleanup removes; without frostz
+        # it is not upstream of the final catalogue, so order it here.
+        **({"tractor": rules.tile_tractor.output.phot} if TRACTOR_PHOTOMETRY else {}),
+        **({"frostz": rules.tile_frostz.output.sed}
+           if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
     output:
         tombstone = f"{TILE_DIR}/cleaned.json"
     params:
@@ -1205,10 +1342,10 @@ rule final_cat_merge:
                if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
             + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
             + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
-            + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if BPZ_DIR and BPZ_TABLE else "")
+            + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if (FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)) else "")
             + (f"; cat '{FINAL_CAT_GENSHEAR_PARAM}'" if SHAPE_ESTIMATOR in ("genshear", "both") else "")
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or (BPZ_DIR and BPZ_TABLE)
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)
                 or SHAPE_ESTIMATOR in ("genshear", "both"))
             else " --param-file '{params.param_file}'"
         ) +

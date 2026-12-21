@@ -192,8 +192,8 @@ def test_decoupled_counter_filter_combines_under_unions_catalogue_with_join_knob
         j = r.jobs_for("tile_detect")[0]
         assert {"forest", "psf", "fe", "cat"}.issubset(set(j.input.keys()))
         assert "detect_kernel/config_tile_Sx.ini" in j.shellcmd
-        assert "counter_psf_filter.py" in j.params.pre
         assert "detect_kernel.py" in j.params.pre
+        assert "--counter-conv" in j.params.pre
         assert "counter_psf_filter/counter.conv" in j.params.pre
         assert "PSF_DETECTION_DOT_SEX" in j.params.pre
         assert "SP_MATCH_RADIUS" in j.params.pre and "3.0" in j.params.pre

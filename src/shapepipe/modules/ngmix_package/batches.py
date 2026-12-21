@@ -26,6 +26,18 @@ FIT_FAILED = 32
 # @sc [decision:shape_measurement.lm_max_iterations]
 LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
            "accept_tol": 1.0e-5}
+# Shear applied to the four sheared metacalibrated images.
+SHEAR_STEP = 0.01
+
+
+def shear_matrices(step=SHEAR_STEP):
+    """``(5, 2, 2)`` reduced-shear matrices in ``TYPES`` order."""
+    shears = [(0.0, 0.0), (step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)]
+    mats = np.empty((5, 2, 2), dtype=np.float64)
+    for i, (g1, g2) in enumerate(shears):
+        fac = 1.0 / np.sqrt(1.0 - g1 * g1 - g2 * g2)
+        mats[i] = fac * np.array([[1.0 + g1, g2], [g2, 1.0 - g1]])
+    return mats
 
 
 def obs_arrays(gal_obs_list):

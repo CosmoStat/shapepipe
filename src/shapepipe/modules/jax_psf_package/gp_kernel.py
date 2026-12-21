@@ -155,6 +155,9 @@ def _atm_kernel(s: jnp.ndarray, amp: jnp.ndarray, kernel: str) -> jnp.ndarray:
     k = kernel.replace("aniso_", "")
     if k == "exp":
         return a2 * jnp.exp(-s)
+    if k == "vonkarman":
+        u = jnp.maximum(s, 0.0)
+        return a2 * jnp.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * jnp.exp(-0.5 * u)
     if k == "matern32":
         u = jnp.sqrt(3.0) * s
         return a2 * (1.0 + u) * jnp.exp(-u)
@@ -367,7 +370,10 @@ def _build_k_fixed_padded(poly, modes, ccd, valid, init_params, include_poly: bo
     same = (ccd[:, None] == ccd[None, :]).astype(jnp.float64)
     K = same * ((modes * rms2[None, :]) @ modes.T)
     if include_poly:
-        K = K + poly @ poly.T
+        if poly.ndim == 3:
+            K = K + jnp.mean(jnp.einsum("cni,cmi->cnm", poly, poly), axis=0)
+        else:
+            K = K + poly @ poly.T
     return K * (valid[:, None] * valid[None, :])
 
 
@@ -425,7 +431,19 @@ def fit_eb_gp(
     sub = stratified_subsample_indices(g_np["ccd"], eb_max_stars)
     n_sub = len(sub)
     n_pad = int(eb_max_stars) if (eb_max_stars > 0 and n_sub <= eb_max_stars) else next_bucket(n_sub, STAR_BUCKETS)
-    gp_pad = pad_geometry(g_np, sub, n_pad)
+    gp_pad = {}
+    for k, arr in g_np.items():
+        if k == "poly" and arr.ndim == 3:
+            buf = np.zeros((arr.shape[0], n_pad, arr.shape[2]), dtype=arr.dtype)
+            buf[:, :n_sub, :] = arr[:, sub, :]
+            gp_pad[k] = jnp.asarray(buf)
+        else:
+            buf = np.zeros((n_pad,) + arr.shape[1:], dtype=arr.dtype)
+            buf[:n_sub] = arr[sub]
+            gp_pad[k] = jnp.asarray(buf)
+    val = np.zeros(n_pad, dtype=np.float64)
+    val[:n_sub] = 1.0
+    gp_pad["valid"] = jnp.asarray(val)
 
     y_pad = np.zeros((n_pad, y_np.shape[1]), dtype=np.float64)
     y_pad[:n_sub] = y_np[sub]
@@ -505,18 +523,31 @@ def solve_coupled_fisher_gp_padded(
     factoring three N x N blocks cuts flops 9x and memory 3x versus a dense 3N x 3N
     Cholesky while converging to < 1e-12 relative residual on the full coupled system.
     """
-    N_tr = geom_tr_poly.shape[0]
-    N_te = geom_te_poly.shape[0]
+    N_tr = geom_tr_modes.shape[0]
+    N_te = geom_te_modes.shape[0]
     eye_3 = jnp.eye(3, dtype=jnp.float64)
+    per_comp_poly = geom_tr_poly.ndim == 3
 
-    K_g_tr = _gp_cov_padded(
-        geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-        geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+    p_tr_0 = geom_tr_poly[0] if per_comp_poly else geom_tr_poly
+    p_tr_1 = geom_tr_poly[1] if per_comp_poly else geom_tr_poly
+    p_tr_2 = geom_tr_poly[2] if per_comp_poly else geom_tr_poly
+
+    K_g0_tr = _gp_cov_padded(
+        p_tr_0, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+        p_tr_0, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
         p_shape, kernel=kernel, include_poly=include_poly,
     )
+    if per_comp_poly:
+        K_g1_tr = _gp_cov_padded(
+            p_tr_1, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+            p_tr_1, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+            p_shape, kernel=kernel, include_poly=include_poly,
+        )
+    else:
+        K_g1_tr = K_g0_tr
     K_t_tr = _gp_cov_padded(
-        geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-        geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+        p_tr_2, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+        p_tr_2, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
         p_size, kernel=kernel, include_poly=include_poly,
     )
 
@@ -530,8 +561,8 @@ def solve_coupled_fisher_gp_padded(
     R_real = (F_inv + jnp.diag(floor_3)[None, :, :]) / jnp.maximum(rob_w, 1e-4)[:, None, None]
     R_blocks = jnp.where(geom_tr_valid[:, None, None] > 0.5, R_real, eye_3[None, :, :])
 
-    L0, d0 = _jacobi_cholesky(K_g_tr + jnp.diag(R_blocks[:, 0, 0]))
-    L1, d1 = _jacobi_cholesky(K_g_tr + jnp.diag(R_blocks[:, 1, 1]))
+    L0, d0 = _jacobi_cholesky(K_g0_tr + jnp.diag(R_blocks[:, 0, 0]))
+    L1, d1 = _jacobi_cholesky(K_g1_tr + jnp.diag(R_blocks[:, 1, 1]))
     L2, d2 = _jacobi_cholesky(K_t_tr + jnp.diag(R_blocks[:, 2, 2]))
 
     def _apply_C0_inv(v):
@@ -543,7 +574,7 @@ def solve_coupled_fisher_gp_padded(
 
     def _apply_C(v):
         return jnp.stack([
-            K_g_tr @ v[:, 0], K_g_tr @ v[:, 1], K_t_tr @ v[:, 2],
+            K_g0_tr @ v[:, 0], K_g1_tr @ v[:, 1], K_t_tr @ v[:, 2],
         ], axis=1) + jnp.einsum("nij,nj->ni", R_blocks, v)
 
     x0 = _apply_C0_inv(theta_hat)
@@ -566,17 +597,29 @@ def solve_coupled_fisher_gp_padded(
     (alpha, _, _, _, _), _ = jax.lax.scan(_pcg, (x0, r0, z0, z0, rz0), None, length=8)
 
     if compute_cov:
-        K_g_te = _gp_cov_padded(
-            geom_te_poly, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
-            geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+        p_te_0 = geom_te_poly[0] if per_comp_poly else geom_te_poly
+        p_te_1 = geom_te_poly[1] if per_comp_poly else geom_te_poly
+        p_te_2 = geom_te_poly[2] if per_comp_poly else geom_te_poly
+
+        K_g0_te = _gp_cov_padded(
+            p_te_0, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
+            p_tr_0, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
             p_shape, kernel=kernel, include_poly=include_poly,
         )
+        if per_comp_poly:
+            K_g1_te = _gp_cov_padded(
+                p_te_1, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
+                p_tr_1, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+                p_shape, kernel=kernel, include_poly=include_poly,
+            )
+        else:
+            K_g1_te = K_g0_te
         K_t_te = _gp_cov_padded(
-            geom_te_poly, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
-            geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
+            p_te_2, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
+            p_tr_2, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
             p_size, kernel=kernel, include_poly=include_poly,
         )
-        pred_mean = jnp.stack([K_g_te @ alpha[:, 0], K_g_te @ alpha[:, 1], K_t_te @ alpha[:, 2]], axis=1)
+        pred_mean = jnp.stack([K_g0_te @ alpha[:, 0], K_g1_te @ alpha[:, 1], K_t_te @ alpha[:, 2]], axis=1)
 
         def _diag_k(poly, modes, p):
             c, l, q, amp = jnp.exp(p[:4])
@@ -586,16 +629,18 @@ def solve_coupled_fisher_gp_padded(
                 d = d + jnp.sum(poly * poly, axis=1)
             return d
 
-        Kg_sub = K_g_te[cov_idx_pad]
+        Kg0_sub = K_g0_te[cov_idx_pad]
+        Kg1_sub = K_g1_te[cov_idx_pad]
         Kt_sub = K_t_te[cov_idx_pad]
-        V0 = jax.scipy.linalg.solve_triangular(L0, (Kg_sub / d0[None, :]).T, lower=True)
-        V1 = jax.scipy.linalg.solve_triangular(L1, (Kg_sub / d1[None, :]).T, lower=True)
+        V0 = jax.scipy.linalg.solve_triangular(L0, (Kg0_sub / d0[None, :]).T, lower=True)
+        V1 = jax.scipy.linalg.solve_triangular(L1, (Kg1_sub / d1[None, :]).T, lower=True)
         V2 = jax.scipy.linalg.solve_triangular(L2, (Kt_sub / d2[None, :]).T, lower=True)
-        dg_sub = _diag_k(geom_te_poly, geom_te_modes, p_shape)[cov_idx_pad]
-        dt_sub = _diag_k(geom_te_poly, geom_te_modes, p_size)[cov_idx_pad]
+        dg0_sub = _diag_k(p_te_0, geom_te_modes, p_shape)[cov_idx_pad]
+        dg1_sub = _diag_k(p_te_1, geom_te_modes, p_shape)[cov_idx_pad]
+        dt_sub = _diag_k(p_te_2, geom_te_modes, p_size)[cov_idx_pad]
         pv = jnp.stack([
-            jnp.maximum(dg_sub - jnp.sum(V0 * V0, axis=0), 0.0),
-            jnp.maximum(dg_sub - jnp.sum(V1 * V1, axis=0), 0.0),
+            jnp.maximum(dg0_sub - jnp.sum(V0 * V0, axis=0), 0.0),
+            jnp.maximum(dg1_sub - jnp.sum(V1 * V1, axis=0), 0.0),
             jnp.maximum(dt_sub - jnp.sum(V2 * V2, axis=0), 0.0),
         ], axis=1)
         pred_cov = jnp.einsum("tm,mn->tmn", pv, eye_3)
@@ -855,6 +900,7 @@ def solve_stage2_fisher_gp(
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
+    optics_ctx: Optional[dict] = None,
 ) -> dict:
     """Unified Stage-2 Fisher GP solver (EB + IRLS + decoupled flux-linear BF + 12-param chromatic).
 
@@ -910,13 +956,27 @@ def solve_stage2_fisher_gp(
         c_noise_t = float(pre_hyper["c_noise_t"])
         floor_t = float(pre_hyper["floor_t"])
     else:
-        p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
-        p_size = STAR_FIELD_SIZE_PARAMS.copy()
+        if optics_ctx is not None:
+            sc_c, sc_l, sc_q = optics_ctx["ccd_rms_shape"]
+            sz_c, sz_l, sz_q = optics_ctx["ccd_rms_size"]
+            p_shape = np.array(
+                [np.log(sc_c), np.log(sc_l), np.log(sc_q), np.log(0.0033), np.log(6.0), 0.0, 0.0],
+                dtype=np.float64,
+            )
+            p_size = np.array(
+                [np.log(sz_c), np.log(sz_l), np.log(sz_q), np.log(0.015), np.log(6.0), 0.0, 0.0],
+                dtype=np.float64,
+            )
+        else:
+            p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
+            p_size = STAR_FIELD_SIZE_PARAMS.copy()
         c_noise_g, floor_g = 1.0, float(shape_floor)
         c_noise_t, floor_t = 1.0, float(size_floor)
 
         if fit_gp_hyper or fit_gp_noise:
             y3_nobf = theta3_mle + base_theta_tr
+            if optics_ctx is not None:
+                y3_nobf = y3_nobf - optics_ctx["static_tr"]
             if use_brighter_fatter:
                 y3_nobf = y3_nobf - x_bf_tr[:, None] * bf_slopes_3[None, :]
             if use_chrom:
@@ -926,14 +986,20 @@ def solve_stage2_fisher_gp(
                     chrom_fit, chrom_cfg, chrom_valid=chrom_tr["valid"],
                 )
                 y3_nobf = y3_nobf - c_init
+            if optics_ctx is not None:
+                geom_eb_sh = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][:2])
+                geom_eb_sz = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][2])
+            else:
+                geom_eb_sh = geom_tr_raw
+                geom_eb_sz = geom_tr_raw
             p_shape, c_noise_g, floor_g = fit_eb_gp(
-                geom_tr_raw, y3_nobf[:, :2], fv_g_tr, p_shape,
+                geom_eb_sh, y3_nobf[:, :2], fv_g_tr, p_shape,
                 init_c_noise=1.0, init_floor=shape_floor, kernel=kernel,
                 include_poly=True, fit_signal=fit_gp_hyper, fit_noise=fit_gp_noise,
                 fit_ccd_jumps=fit_ccd_jumps, eb_max_stars=eb_max_stars,
             )
             p_size, c_noise_t, floor_t = fit_eb_gp(
-                geom_tr_raw, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
+                geom_eb_sz, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
                 init_c_noise=1.0, init_floor=size_floor, kernel=kernel,
                 include_poly=True, fit_signal=fit_gp_hyper, fit_noise=fit_gp_noise,
                 fit_ccd_jumps=fit_ccd_jumps, eb_max_stars=eb_max_stars,
@@ -944,6 +1010,14 @@ def solve_stage2_fisher_gp(
     n_te_pad = next_bucket(max(n_te, 1), STAR_BUCKETS)
     geom_tr_pad = pad_geometry(geom_tr_raw, None, n_tr_pad)
     geom_te_pad = pad_geometry(geom_te_raw, None, n_te_pad)
+    if optics_ctx is not None:
+        m_opt = optics_ctx["phi_tr"].shape[2]
+        p_tr_buf = np.zeros((3, n_tr_pad, m_opt), dtype=np.float64)
+        p_tr_buf[:, :n_tr, :] = optics_ctx["phi_tr"]
+        p_te_buf = np.zeros((3, n_te_pad, m_opt), dtype=np.float64)
+        p_te_buf[:, :n_te, :] = optics_ctx["phi_te"]
+        geom_tr_pad["poly"] = jnp.asarray(p_tr_buf)
+        geom_te_pad["poly"] = jnp.asarray(p_te_buf)
 
     size_anchor = 0.0
     if anchor_mean_size:
@@ -955,7 +1029,7 @@ def solve_stage2_fisher_gp(
     off_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
     chi2_w_pad = np.ones(n_tr_pad, dtype=np.float64)
     F_tr_pad[:n_tr] = F3_tr
-    off_tr_pad[:n_tr] = base_theta_tr
+    off_tr_pad[:n_tr] = base_theta_tr - optics_ctx["static_tr"] if optics_ctx is not None else base_theta_tr
     off_tr_pad[:n_tr, 2] -= size_anchor
     chi2_w_tr = np.minimum(1.0, 3.0 / np.maximum(chi2_tr, 1.0))
     chi2_w_pad[:n_tr] = chi2_w_tr
@@ -1044,8 +1118,12 @@ def solve_stage2_fisher_gp(
                     w_m = np.where(bf_fit_mask, rob_w_tr / (cn * fv + fl**2), 0.0)
                     bf_slopes_3[m_i] = huber_slope(x_bf_tr, res_for_bf[:, m_i], w_m)
 
+    pred_mean_out = np.asarray(pred_mean_pad)[:n_te]
+    if optics_ctx is not None:
+        pred_mean_out = pred_mean_out + optics_ctx["static_te"]
+
     return dict(
-        pred_mean=np.asarray(pred_mean_pad)[:n_te],
+        pred_mean=pred_mean_out,
         pred_cov=np.asarray(pred_cov_pad)[:n_cov],
         loo_resid=loo_res,
         loo_psf_cov=np.asarray(loo_cov_pad)[:n_tr],
