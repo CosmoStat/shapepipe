@@ -143,17 +143,18 @@ def covariance(a, b, scales):
     )
 
 
-def star_variance(snr, scales):
-    """Variance of a star's moments about the PSF's."""
+def star_variance(snr, scales, eps=1.0):
+    """Variance of a star's moments about the PSF's, scaled by ``eps``."""
     floor, a = scales["star"]
-    return floor**2 + (a / snr) ** 2
+    return eps * (floor**2 + (a / snr) ** 2)
 
 
-def interpolate(stars, values, snr, targets, scales):
+def interpolate(stars, values, snr, targets, scales, eps=1.0):
     """Best linear estimate at each set of ``targets`` of the field whose noisy
-    ``values`` ``(n, k)`` are measured at ``stars``."""
+    ``values`` ``(n, k)`` are measured at ``stars``, assuming ``eps`` times the
+    fitted star noise."""
     cov = covariance(stars, stars, scales)
-    cov[np.diag_indices(len(snr))] += star_variance(snr, scales)
+    cov[np.diag_indices(len(snr))] += star_variance(snr, scales, eps)
     weights = cho_solve(cho_factor(cov, lower=True, overwrite_a=True), values)
     return [covariance(t, stars, scales) @ weights for t in targets]
 
@@ -189,7 +190,7 @@ def read_stars(path):
     return pos, sextractor_vignet_offsets(pos, bary), snr, np.where(masks, 0, vignets), masks
 
 
-def star_fields(ccds, train_only=False):
+def star_fields(ccds, train_only=False, eps=1.0):
     """Correction grids of every CCD of an exposure.
 
     Parameters
@@ -203,6 +204,9 @@ def star_fields(ccds, train_only=False):
         If ``True``, read only ``train`` stars (never ``reserve``) and store the
         training-only field in both slots of ``STAR_FIELD``. Guarantees strict
         zero star overlap between disjoint star-split halves.
+    eps : float, optional
+        Factor on the star noise the interpolation assumes; below 1 the field
+        follows the stars more closely.
 
     Returns
     -------
@@ -271,6 +275,7 @@ def star_fields(ccds, train_only=False):
                 snr[use],
                 nodes.values(),
                 scales,
+                eps,
             )
             for k, field in zip(nodes, fields):
                 delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
@@ -286,6 +291,7 @@ def star_fields(ccds, train_only=False):
                 snr[use],
                 nodes.values(),
                 scales,
+                eps,
             )
             for k, field in zip(nodes, fields):
                 delta = field - model[k][:, columns]

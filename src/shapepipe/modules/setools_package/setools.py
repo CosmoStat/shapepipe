@@ -796,34 +796,31 @@ class SETools(object):
                         f"Unsupported SP_STAR_SPLIT_HALF={split_half!r}; "
                         "expected '', 'full', 'A', or 'B'"
                     )
-                names = getattr(self._data.dtype, "names", None) or ()
-                sky_pair = next(
-                    (
-                        pair
-                        for pair in _SKY_COORD_PAIRS
-                        if pair[0] in names and pair[1] in names
-                    ),
-                    None,
-                )
-                use_sky = False
-                if sky_pair is not None:
-                    ra_sel = np.asarray(self._data[sky_pair[0]][mask], dtype=float)
-                    dec_sel = np.asarray(self._data[sky_pair[1]][mask], dtype=float)
-                    use_sky = (
-                        np.all(np.isfinite(ra_sel))
-                        and np.all(np.isfinite(dec_sel))
-                        and (
-                            len(ra_sel) <= 1
-                            or np.ptp(ra_sel) > 0.0
-                            or np.ptp(dec_sel) > 0.0
-                        )
+                split_mode = os.environ.get("SP_STAR_SPLIT_MODE", "sky").strip().lower()
+                if split_mode == "sky":
+                    names = self._data.dtype.names
+                    sky_pair = next(
+                        (p for p in _SKY_COORD_PAIRS if p[0] in names and p[1] in names),
+                        None,
                     )
-                if use_sky:
-                    idx_a, idx_b = _sky_half_split(ra_sel, dec_sel)
-                else:
+                    if sky_pair is None:
+                        raise ValueError(
+                            "SP_STAR_SPLIT_MODE=sky needs sky coordinates, one of "
+                            f"{_SKY_COORD_PAIRS}"
+                        )
+                    idx_a, idx_b = _sky_half_split(
+                        np.asarray(self._data[sky_pair[0]][mask], dtype=float),
+                        np.asarray(self._data[sky_pair[1]][mask], dtype=float),
+                    )
+                elif split_mode == "exposure":
                     x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
                     y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)
                     idx_a, idx_b = _stratified_half_split(x_sel, y_sel, seed)
+                else:
+                    raise ValueError(
+                        f"Unsupported SP_STAR_SPLIT_MODE={split_mode!r}; "
+                        "expected 'sky' or 'exposure'"
+                    )
                 if split_half == "A":
                     mask_left, mask_ratio = idx_a, idx_b
                 else:

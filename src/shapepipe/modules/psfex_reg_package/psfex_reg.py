@@ -462,6 +462,7 @@ def regularize_exposure_psfs(
     output_psf_dir=None,
     bpz_dir="",
     star_colours=None,
+    star_field_eps=1.0,
 ):
     """Regularize (or fit standalone JAX) `.psf` files of one exposure.
 
@@ -693,6 +694,7 @@ def regularize_exposure_psfs(
                 if c in train
             },
             train_only=bool(norm_split),
+            eps=star_field_eps,
         )
     elif is_jax_rung1:
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe

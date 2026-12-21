@@ -502,7 +502,8 @@ def main():
             pass_raw["clean_tiles"] = False
             pass_raw["keep_tile_local"] = idx < len(passes) - 1
             pass_raw["psf_reuse_prep"] = idx > 0
-            for k in ("psf_star_split", "psf_star_thresh", "psfex_reg_star_thresh"):
+            for k in ("psf_star_split", "psf_star_split_mode", "psf_star_field_eps",
+                      "psf_star_thresh", "psfex_reg_star_thresh"):
                 if k in spec:
                     pass_raw[k] = spec[k]
                 else:
@@ -514,6 +515,8 @@ def main():
             pstatus = {
                 "run": cfg["run"], "pass": pname, "split": split or None,
                 "psf_star_split": pass_raw.get("psf_star_split", ""),
+                "psf_star_split_mode": pass_raw.get("psf_star_split_mode", "sky"),
+                "psf_star_field_eps": pass_raw.get("psf_star_field_eps", 1),
                 "psf_reuse_prep": pass_raw["psf_reuse_prep"],
                 "exit_code": None, "partial": False,
                 "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
