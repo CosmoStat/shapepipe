@@ -29,6 +29,7 @@ assembly is shared. The reconvolution-PSF columns hold the analytic kernel:
 """
 
 import math
+import os
 from functools import lru_cache
 
 import numpy as np
@@ -1119,7 +1120,9 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
 
     The noshear fit starts from the PSF-template flux, ``T = 0.25``, round
     and centred, and is refit once from ``T = 1`` if it fails; the sheared
-    fits start from the noshear solution (or the same start if it failed).
+    fits start from the noshear solution (or the same start if it failed),
+    or, with SP_MCAL_COLD_START=1, each from its own image as the noshear
+    fit does.
 
     Parameters
     ----------
@@ -1180,6 +1183,16 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
     if noshear["flags"] == 0:
         start = noshear["pars"]
     resdict = {"noshear": noshear}
+    cold = os.environ.get("SP_MCAL_COLD_START") == "1"
     for i, mtype in enumerate(METACAL_TYPES[1:], start=1):
-        resdict[mtype] = fit_gauss(start, ims[i], *data)
+        if not cold:
+            resdict[mtype] = fit_gauss(start, ims[i], *data)
+            continue
+        own = _start(_template_flux(ims[i], wts, vs, us, areas, psf_T))
+        res = fit_gauss(own, ims[i], *data)
+        if res["flags"] != 0:
+            retry = fit_gauss(_start(own[5], T=1.0), ims[i], *data)
+            if retry["flags"] == 0:
+                res = retry
+        resdict[mtype] = res
     return resdict, reconv_fits, orig_fits

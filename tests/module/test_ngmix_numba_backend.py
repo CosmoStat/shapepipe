@@ -58,8 +58,10 @@ def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise):
         assert np.abs(ims[i] - ref[t]).max() < 1e-5 * np.abs(ref[t]).max(), t
 
 
+@pytest.mark.parametrize("cold", ["0", "1"])
 @pytest.mark.parametrize("seed", [1000, 1001, 1002])
-def test_numba_fit_matches_converged_stock(seed):
+def test_numba_fit_matches_converged_stock(seed, cold, monkeypatch):
+    monkeypatch.setenv("SP_MCAL_COLD_START", cold)
     stamp, _ = parity.make_object(seed)
     stock = parity.run(stamp, "stock_tight", seed, "fusion")
     numba = parity.run(stamp, "numba", seed, "fusion")
