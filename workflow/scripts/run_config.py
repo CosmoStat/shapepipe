@@ -31,7 +31,8 @@ REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
 # ngmix's BLEND_HANDLING values, which `blend_handling` takes. A copy, because
 # the Snakefile validates it outside the container; tests/unit holds it equal
 # to ngmix_package.ngmix.BLEND_HANDLINGS.
-BLEND_HANDLINGS = ("noisefill", "uberseg")
+BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
+SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
 
 
 def merge(base, over):

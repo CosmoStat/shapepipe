@@ -434,7 +434,9 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
         for job in dag.jobs_for("tile_ngmix"):
             assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
         (merge,) = dag.jobs_for("final_cat_merge")
-        assert re.search(r"final_cat\.param' '\S*final_cat_hsc_z\.param'",
+        # The z columns follow final_cat.param in the composed list, however
+        # the composition is spelled (cat a b, or cat a; cat b).
+        assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
                          merge.shellcmd)
 
     jax = Campaign(tmp_path / "rz-jax", "data", "psfex")

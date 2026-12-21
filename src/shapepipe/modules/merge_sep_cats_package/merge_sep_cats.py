@@ -127,14 +127,16 @@ class MergeSep(object):
             cat0.open()
             list_ext_name = cat0.get_ext_name()
 
-            # Require all five shear HDUs (1M, 1P, 2M, 2P, NOSHEAR).
-            if len(list_ext_name) < 6:
+            # Require all five shear HDUs (1M, 1P, 2M, 2P, NOSHEAR) for ngmix,
+            # or 2 HDUs (PRIMARY + GENSHEAR) for single-pass Stein genshear.
+            min_hdus = 2 if "GENSHEAR" in list_ext_name else 6
+            if len(list_ext_name) < min_hdus:
                 raise IndexError(
                     f"Input ngmix catalogue {input_file} has only"
-                    + f" {len(list_ext_name)} HDUs, required are 6"
+                    + f" {len(list_ext_name)} HDUs, required are {min_hdus}"
                 )
 
-            list_col_name = cat0.get_col_names()
+            list_col_name = cat0.get_col_names(hdu_no=1) if min_hdus == 2 else cat0.get_col_names()
 
             # Appending repeated results can leave extra HDUs. Read only the
             # primary HDU and the first five shear tables.
@@ -162,10 +164,10 @@ class MergeSep(object):
                     cat.open()
 
                     list_ext_name_n = cat.get_ext_name()
-                    if len(list_ext_name_n) < 6:
+                    if len(list_ext_name_n) < min_hdus:
                         raise IndexError(
                             f"Input ngmix catalogue {cat_path} has only"
-                            + f" {len(list_ext_name_n)} HDUs, required are 6"
+                            + f" {len(list_ext_name_n)} HDUs, required are {min_hdus}"
                         )
                     for hdu_ind, ext_name in enumerate(list_ext_name):
                         if ext_name == "PRIMARY":

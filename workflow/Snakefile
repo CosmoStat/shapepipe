@@ -233,7 +233,36 @@ SNAPSHOT_JSON = Path(workflow.basedir).parent / "snapshot.json"
 
 sys.path.insert(0, str(SCRIPTS))
 import build_index                                     # noqa: E402
-from completeness import STAGE_DIR, TILE_DETECTIONS  # noqa: E402
+from completeness import STAGE_DIR as _ALL_STAGE_DIR, TILE_DETECTIONS  # noqa: E402
+
+SHAPE_ESTIMATOR = str(config.get("shape_estimator", "metacal") or "metacal").strip().lower()
+if SHAPE_ESTIMATOR not in run_config.SHAPE_ESTIMATORS:
+    raise WorkflowError(
+        f"Invalid shape_estimator={SHAPE_ESTIMATOR!r}; expected one of "
+        f"{sorted(run_config.SHAPE_ESTIMATORS)}.")
+GENSHEAR_ESTIMATOR = str(config.get("genshear_estimator", "moments") or "moments").strip().lower()
+if GENSHEAR_ESTIMATOR not in ("moments", "gaussfit"):
+    raise WorkflowError(
+        f"Invalid genshear_estimator={GENSHEAR_ESTIMATOR!r}; expected moments or gaussfit.")
+GENSHEAR_STAMP_SIZE = int(config.get("genshear_stamp_size", 75) or 75)
+if GENSHEAR_STAMP_SIZE < 21 or GENSHEAR_STAMP_SIZE % 2 != 1:
+    raise WorkflowError(
+        f"Invalid genshear_stamp_size={GENSHEAR_STAMP_SIZE!r}; expected an odd integer >= 21.")
+GENSHEAR_IV_SNR_KNEE = str(float(config.get("genshear_iv_snr_knee", 18.0) or 18.0))
+GENSHEAR_SNR_LO = str(float(config.get("genshear_snr_lo", 10.0) or 10.0))
+GENSHEAR_CENTROID_SOURCE = str(config.get("genshear_centroid_source", "wcs") or "wcs").strip().lower()
+if GENSHEAR_CENTROID_SOURCE not in ("wcs", "hsm", "external"):
+    raise WorkflowError(
+        f"Invalid genshear_centroid_source={GENSHEAR_CENTROID_SOURCE!r}; expected wcs, hsm, or external.")
+GENSHEAR_EXTERNAL_CENTROIDS = str(config.get("genshear_external_centroids") or "").strip()
+GENSHEAR_SIZE_CUTS = str(config.get("genshear_size_cuts", "0.4,0.707") or "0.4,0.707").strip()
+
+# Preserve exact STAGE_DIR keys when shape_estimator == 'metacal' (switch-off pin parity).
+STAGE_DIR = (
+    dict(_ALL_STAGE_DIR)
+    if SHAPE_ESTIMATOR in ("genshear", "both")
+    else {k: v for k, v in _ALL_STAGE_DIR.items() if k != "tile_genshear"}
+)
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image, alone
 # or joined to the UNIONS per-tile catalogue (tile.smk). Both write
@@ -506,6 +535,12 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BPZ_TABLE",
         "SP_NATIVE_DETECTION_COLS",
         "SP_GAIA_STAR_CAT",
+        "SP_GENSHEAR_ESTIMATOR",
+        "SP_GENSHEAR_IV_SNR_KNEE",
+        "SP_GENSHEAR_SNR_LO",
+        "SP_GENSHEAR_CENTROID_SOURCE",
+        "SP_GENSHEAR_EXTERNAL_CENTROIDS",
+        "SP_GENSHEAR_SIZE_CUTS",
     ):
         os.environ.pop(_prefix + _name, None)
 
@@ -840,13 +875,15 @@ FINAL_CAT_COLOUR_PARAM = CONFIG_DIR / "final_cat_colour.param"
 # Three files, one trigger: the rule's script, the column extraction it calls,
 # and the parameter file that says which columns (path_hash argues why), plus
 # optional HSC z and native detection parameter files.
+FINAL_CAT_GENSHEAR_PARAM = CONFIG_DIR / "final_cat_genshear.param"
 MERGE_FINAL_HASH = ":".join((
     script_hash("merge_final_cat.py"),
     path_hash(Path(workflow.basedir).parent / "scripts" / "python"
               / "create_final_cat.py"),
     path_hash(CONFIG_DIR / "final_cat.param"),
     *([path_hash(FINAL_CAT_HSC_Z_PARAM)] if HSC_Z_DIR else []),
-    *([path_hash(FINAL_CAT_NATIVE_PARAM)] if NATIVE_DETECTION_COLS else [])))
+    *([path_hash(FINAL_CAT_NATIVE_PARAM)] if NATIVE_DETECTION_COLS else []),
+    *([path_hash(FINAL_CAT_GENSHEAR_PARAM)] if SHAPE_ESTIMATOR in ("genshear", "both") else [])))
 # Chunk ranges must remain one partition across attempts: mixing boundaries
 # can omit objects or measure them twice without a merge error. tile_vignets
 # writes the partition once; tile_ngmix only reads its row. Both carry this
@@ -1557,6 +1594,7 @@ rule prepare_all_tiles:
 def _report(status):
     shell(f"SP_TILE_DETECTION='{TILE_DETECTION}' "
           f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
+          f"SP_SHAPE_ESTIMATOR='{SHAPE_ESTIMATOR}' "
           f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
           f"--index {INDEX_DB} --status {status} || true")
 

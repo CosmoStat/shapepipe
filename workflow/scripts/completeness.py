@@ -161,6 +161,7 @@ COMPLETENESS = {
     # One check runs inside run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u per chunk,
     # so expect=1 is the correct per-chunk count.
     "tile_ngmix":     {"ngmix_runner":          dict(expect=1)},
+    "tile_genshear":  {"genshear_runner":       dict(expect=1)},
     "tile_merge_cats": {"merge_sep_cats_runner": dict(expect=1)},
     "tile_make_cat":  {"make_cat_runner":       dict(expect=1)},
 }
@@ -238,6 +239,7 @@ STAGE_DIR = {
     "tile_detect":         ("tile", "run_sp_tile_Sx"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
+    "tile_genshear":       ("tile", "run_sp_tile_genshear_Gs${SP_GENSHEAR_CHUNK}u"),
     "tile_merge_cats":     ("tile", "run_sp_tile_Ms"),
     "tile_make_cat":       ("tile", "run_sp_tile_Mc"),
 }
@@ -371,10 +373,11 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
 
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.
-    if ok and stage in ("tile_ngmix", "tile_make_cat"):
+    if ok and stage in ("tile_ngmix", "tile_genshear", "tile_make_cat"):
         try:
             manifest["epoch_cuts"] = (
-                read_chunk_logs(stage_dir) if stage == "tile_ngmix" else
+                read_chunk_logs(stage_dir, "ngmix_runner") if stage == "tile_ngmix" else
+                read_chunk_logs(stage_dir, "genshear_runner") if stage == "tile_genshear" else
                 gather_manifests(run_dir, int(os.environ["NGMIX_N_CHUNKS"]))
             )
         except (OSError, ValueError, KeyError) as exc:

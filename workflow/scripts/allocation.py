@@ -305,18 +305,20 @@ def _reset_local_for_psf_pass(local):
             if d.is_dir():
                 for pat in ("tile_vignets.json", "tile_ngmix_*.json",
                             "tile_ngmix_*.benchmark.tsv",
+                            "tile_genshear_*.json",
+                            "tile_genshear_*.benchmark.tsv",
                             "tile_merge_cats.json", "tile_make_cat.json"):
                     for p in d.glob(pat):
                         p.unlink(missing_ok=True)
         out = tdir / "output"
         if out.is_dir():
-            for pat in ("run_sp_tile_ngmix_*", "run_sp_tile_merge_sep_cats*",
-                        "run_sp_tile_Mc*"):
+            for pat in ("run_sp_tile_ngmix_*", "run_sp_tile_genshear_*",
+                        "run_sp_tile_Ms*", "run_sp_tile_merge_sep_cats*", "run_sp_tile_Mc*"):
                 for p in out.glob(pat):
                     shutil.rmtree(p, ignore_errors=True)
         mods = tdir / "logs" / "modules"
         if mods.is_dir():
-            for pat in ("run_sp_tile_PiViVi", "run_sp_tile_ngmix_*"):
+            for pat in ("run_sp_tile_PiViVi", "run_sp_tile_ngmix_*", "run_sp_tile_genshear_*"):
                 for p in mods.glob(pat):
                     shutil.rmtree(p, ignore_errors=True)
     for store in (local / "tile-store").glob("sp-*-*"):
