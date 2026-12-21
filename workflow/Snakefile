@@ -257,12 +257,15 @@ if GENSHEAR_CENTROID_SOURCE not in ("wcs", "hsm", "external"):
 GENSHEAR_EXTERNAL_CENTROIDS = str(config.get("genshear_external_centroids") or "").strip()
 GENSHEAR_SIZE_CUTS = str(config.get("genshear_size_cuts", "0.4,0.707") or "0.4,0.707").strip()
 
-# Preserve exact STAGE_DIR keys when shape_estimator == 'metacal' (switch-off pin parity).
-STAGE_DIR = (
-    dict(_ALL_STAGE_DIR)
-    if SHAPE_ESTIMATOR in ("genshear", "both")
-    else {k: v for k, v in _ALL_STAGE_DIR.items() if k != "tile_genshear"}
-)
+# Preserve exact STAGE_DIR keys when optional stages are off (switch-off pin parity).
+_OMIT_STAGES = set()
+if SHAPE_ESTIMATOR not in ("genshear", "both"):
+    _OMIT_STAGES.add("tile_genshear")
+if not config.get("tractor_photometry", False):
+    _OMIT_STAGES.add("tile_tractor")
+if not config.get("frostz_photoz", False):
+    _OMIT_STAGES.add("tile_frostz")
+STAGE_DIR = {k: v for k, v in _ALL_STAGE_DIR.items() if k not in _OMIT_STAGES}
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image, alone
 # or joined to the UNIONS per-tile catalogue (tile.smk). Both write
