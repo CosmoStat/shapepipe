@@ -155,7 +155,8 @@ def _write_ngmix_cat(path, rows):
 def _run_save_ngmix(ngmix_path, obj_ids, cat_size_target=None):
     """Drive _save_ngmix_data and return its populated output dict."""
     inst = object.__new__(SaveCatalogue)
-    inst._obj_id = np.asarray(obj_ids)
+    inst._final_cat = {"NUMBER": np.asarray(obj_ids)}
+    inst._obj_id = inst._final_cat["NUMBER"]
     inst._output_dict = {}
     inst._cat_size_target = (
         len(inst._obj_id) if cat_size_target is None else cat_size_target

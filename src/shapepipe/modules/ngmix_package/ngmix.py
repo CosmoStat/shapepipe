@@ -163,18 +163,19 @@ SEED_BOX_RANK = True
 # the row's slot within its tile row, whether the image detected it, how,
 # its existence significance, footprint area, the detected footprints in
 # its stamp, whether it is the footprint at the tile position, and the sky
-# position of the fitted centre.
-PER_IMAGE_COLUMNS = [
-    'slot',
-    'detected',
-    'det_status',
-    'det_nu',
-    'det_area',
-    'det_n_seg',
-    'det_central',
-    'ra',
-    'dec',
-]
+# position of the fitted centre. Each with its value where the image detected
+# nothing, and the final catalogue's type.
+PER_IMAGE_COLUMNS = {
+    'slot': (-1, 'int16'),
+    'detected': (0, 'int8'),
+    'det_status': (-1, 'int8'),
+    'det_nu': (np.nan, 'float32'),
+    'det_area': (-1, 'int16'),
+    'det_n_seg': (-1, 'int16'),
+    'det_central': (-1, 'int8'),
+    'ra': (np.nan, 'float64'),
+    'dec': (np.nan, 'float64'),
+}
 
 # Tile rows farther than this [arcsec] from an object cannot bound its
 # Voronoi cell inside its 51-pixel stamp.
@@ -434,7 +435,7 @@ def empty_metacal_output(hsc_z=False, per_image=False):
         'T_psf_reconv',
         'T_err_psf_reconv',
     ] + (HSC_Z_COLUMNS if hsc_z else []) + (
-        PER_IMAGE_COLUMNS if per_image else []
+        list(PER_IMAGE_COLUMNS) if per_image else []
     )
     return {k: {kk: [] for kk in names2} for k in names}
 
@@ -444,8 +445,9 @@ def per_image_entries(out, fit, row):
 
     ``ra`` and ``dec`` are the fitted centre, or the detection centre when
     the fit failed, on the unsheared sky (metacalibration shears positions
-    about the tile position; a cut on position must not respond to it); an image that detected nothing in this slot has
-    ``detected`` 0, -1 integer entries and NaN elsewhere.
+    about the tile position; a cut on position must not respond to it). An
+    image that detected nothing in this slot takes the fill values of
+    ``PER_IMAGE_COLUMNS``.
     """
     out["slot"].append(row["slot"])
     detected = int(fit.get("detected", 0))
@@ -501,6 +503,7 @@ def write_ngmix_fits(output_path, output_dict):
 
 def write_empty_tile_output(
     output_dir, file_number_string, w_log, count, hsc_z=False,
+    per_image=False,
 ):
     """Write Empty Tile Output.
 
@@ -528,11 +531,15 @@ def write_empty_tile_output(
         for these guards, the number of entries in the empty store.
     hsc_z : bool, optional
         Carry the HSC z columns, as a joint r + z run's catalogue does.
+    per_image : bool, optional
+        Carry ``PER_IMAGE_COLUMNS``, as per-image detection's catalogue does.
     """
     log_run_health(w_log, count, n_fitted=0, n_flagged=0)
     output_path = f"{output_dir}/ngmix{file_number_string}.fits"
     if not os.path.exists(output_path):
-        write_ngmix_fits(output_path, empty_metacal_output(hsc_z=hsc_z))
+        write_ngmix_fits(
+            output_path, empty_metacal_output(hsc_z=hsc_z, per_image=per_image)
+        )
 
 
 def check_wcs_centroid_offset(centroid_source, tile_cat, gal_vign_cat):

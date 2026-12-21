@@ -361,6 +361,7 @@ universes:
       detection.blend_photometry_mask_type: correct
       detection.saturation_level: header_saturate
       detection.native_detection_columns: disabled
+      detection.per_image_detection: tile
       detection.photometry_parameters: kron_25_35
       detection.detection_source_mode: sx_nomask_single_image
       detection.epoch_membership_ccd_bounds: trimmed_bounds_33_2080

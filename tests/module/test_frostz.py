@@ -337,6 +337,16 @@ def test_frostz_flux_modes_partial_bands_and_make_cat_flag(
     )
     np.testing.assert_array_equal(final_cat["PSF_COLOUR_OWN"], [1, 1, 0])
 
+    # Per-image detection repeats tile rows, one per slot.
+    slots = {
+        "NUMBER": np.array([1, 2, 2, 3, 3], dtype=np.int64),
+        "NGMIX_SLOT": np.array([0, 0, 1, 0, 1]),
+    }
+    save_psf_colour_from_frostz(
+        slots, str(sw_out), "-144-300", logging.getLogger("test")
+    )
+    np.testing.assert_array_equal(slots["PSF_COLOUR_OWN"], [1, 1, 1, 0, 0])
+
 
 def test_load_exposure_own_star_colours(tmp_path):
     """Read own multi-band star fluxes and map to (r-i, g-r, g-i)."""

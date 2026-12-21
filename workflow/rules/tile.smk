@@ -867,6 +867,8 @@ rule tile_ngmix:
                       SINGLE_EPOCH_METACAL_NOISE),
                      ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
                      ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
+                     ("SP_PER_IMAGE_DETECTION",
+                      PER_IMAGE_DETECTION and "True"),
                      ("SP_HSC_Z_DIR", HSC_Z_DIR),
                      # numba caches compiled kernels beside its source,
                      # read-only in the container: one cache per run.
@@ -1342,10 +1344,11 @@ rule final_cat_merge:
                if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
             + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
             + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
+            + (f"; cat '{FINAL_CAT_PER_IMAGE_PARAM}'" if PER_IMAGE_DETECTION else "")
             + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if (FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)) else "")
             + (f"; cat '{FINAL_CAT_GENSHEAR_PARAM}'" if SHAPE_ESTIMATOR in ("genshear", "both") else "")
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or PER_IMAGE_DETECTION or FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)
                 or SHAPE_ESTIMATOR in ("genshear", "both"))
             else " --param-file '{params.param_file}'"
         ) +

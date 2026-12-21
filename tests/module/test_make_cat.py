@@ -16,6 +16,7 @@ the pre-#749 code.
 
 import functools
 import operator
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -28,7 +29,7 @@ from sqlitedict import SqliteDict
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.make_cat_package.make_cat import SaveCatalogue
 from shapepipe.modules.make_cat_runner import make_cat_runner
-from shapepipe.modules.ngmix_package.ngmix import Ngmix
+from shapepipe.modules.ngmix_package.ngmix import PER_IMAGE_COLUMNS, Ngmix
 from shapepipe.pipeline.config import CustomParser
 from shapepipe.utilities import cfis
 
@@ -140,7 +141,8 @@ def _write_ngmix_cat(path, obj_ids):
 def _run_save_ngmix(ngmix_path, obj_id, cat_size_target=None, w_log=None):
     """Drive ``_save_ngmix_data`` and return its populated output dict."""
     inst = object.__new__(SaveCatalogue)
-    inst._obj_id = np.asarray(obj_id)
+    inst._final_cat = {"NUMBER": np.asarray(obj_id)}
+    inst._obj_id = inst._final_cat["NUMBER"]
     inst._output_dict = {}
     inst._cat_size_target = (
         len(inst._obj_id) if cat_size_target is None else cat_size_target
@@ -430,7 +432,8 @@ def _run_save_psf(
 ):
     """Drive ``_save_psf_data`` and return its populated output dict."""
     inst = object.__new__(SaveCatalogue)
-    inst._obj_id = np.asarray(obj_id)
+    inst._final_cat = {"NUMBER": np.asarray(obj_id)}
+    inst._obj_id = inst._final_cat["NUMBER"]
     inst._output_dict = {}
     inst._final_cat = {"N_EPOCH": np.asarray(n_overlap)}
 
@@ -633,6 +636,72 @@ def test_make_cat_runner_ships_every_detection_unclassified(tmp_path):
         assert not [name for name in cat if "SPREAD" in name]
         # No MASK_EXT_PATHS, no mask columns.
         assert not [name for name in cat if name.startswith("MASK_")]
+
+
+def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
+    """Each object per-image detection found is a row beside its tile row.
+
+    Tile row 1 has two slots, 2 none and 3 one. The 1P image found nothing in
+    row 1's second slot. The ngmix rows arrive in another order than the
+    tile's.
+    """
+    slots = [(3, 0), (1, 1), (1, 0)]
+    tile_sexcat_path = tmp_path / "tile_sexcat-350-100.fits"
+    sexcat = _numbered_data([1, 2, 3])
+    sexcat["X_IMAGE"] = [10.0, 20.0, 30.0]
+    _write_sex_like_cat(tile_sexcat_path, sexcat)
+    galaxy_psf_path = tmp_path / "galaxy_psf-350-100.sqlite"
+    _write_galaxy_psf_cat(galaxy_psf_path, dict.fromkeys([1, 2, 3], "empty"))
+
+    ngmix_path = tmp_path / "ngmix-350-100.fits"
+    _write_ngmix_cat(ngmix_path, [oid for oid, _ in slots])
+    with fits.open(ngmix_path) as hdus:
+        tables = [hdus[0].copy()]
+        for hdu in hdus[1:]:
+            seen = [int(not (hdu.name == "1P" and s == (1, 1))) for s in slots]
+            columns = {
+                name: np.full(len(slots), fill, dtype=dtype)
+                for name, (fill, dtype) in PER_IMAGE_COLUMNS.items()
+            }
+            columns["slot"][:] = [slot for _, slot in slots]
+            columns["detected"][:] = seen
+            columns["det_nu"][:] = np.where(seen, [30.0, 11.0, 10.0], np.nan)
+            hdu.data["g1"] = [0.3, 0.11, 0.1]
+            tables.append(fits.BinTableHDU.from_columns(
+                hdu.columns + fits.ColDefs([
+                    fits.Column(name=k, format=fits.column._convert_record2fits(v.dtype), array=v)
+                    for k, v in columns.items()
+                ]), name=hdu.name,
+            ))
+        fits.HDUList(tables).writeto(ngmix_path, overwrite=True)
+
+    config = CustomParser()
+    config.read_dict({"MAKE_CAT_RUNNER": {"SHAPE_MEASUREMENT_TYPE": "ngmix"}})
+    make_cat_runner(
+        [str(tile_sexcat_path), str(galaxy_psf_path), str(ngmix_path)],
+        {"output": str(tmp_path)}, "-350-100", config, "MAKE_CAT_RUNNER",
+        _NullLogger(),
+    )
+
+    with h5py.File(tmp_path / "final_cat-350-100.hdf5", "r") as cat:
+        npt.assert_array_equal(cat["NUMBER"][()], [1, 1, 2, 3])
+        npt.assert_array_equal(cat["X_IMAGE"][()], [10.0, 10.0, 20.0, 30.0])
+        npt.assert_array_equal(cat["NGMIX_SLOT"][()], [0, 1, 0, 0])
+        npt.assert_array_equal(cat["NGMIX_DETECTED_NOSHEAR"][()], [1, 1, 0, 1])
+        npt.assert_array_equal(cat["NGMIX_DETECTED_1P"][()], [1, 0, 0, 1])
+        npt.assert_allclose(cat["NGMIX_G1_NOSHEAR"][()], [0.1, 0.11, -10.0, 0.3])
+        npt.assert_allclose(cat["NGMIX_DET_NU_NOSHEAR"][()], [10.0, 11.0, np.nan, 30.0])
+        # Every column the merge asks for is there.
+        param = Path(__file__).parents[2] / "workflow/config/cfis/final_cat_per_image.param"
+        asked = {
+            line for line in param.read_text().split("\n")
+            if line and not line.startswith("#")
+        }
+        assert asked == {
+            name for name in cat
+            if name == "NGMIX_SLOT"
+            or name.startswith(("NGMIX_DET", "NGMIX_RA_", "NGMIX_DEC_"))
+        }
 
 
 def test_make_cat_runner_n_epoch_excludes_unvalidated_psf_epochs(tmp_path):

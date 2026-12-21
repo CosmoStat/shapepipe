@@ -325,7 +325,8 @@ def _write_ngmix_cat(path, obj_ids):
 
 def _run_save_ngmix(ngmix_path, obj_id):
     inst = object.__new__(SaveCatalogue)
-    inst._obj_id = np.asarray(obj_id)
+    inst._final_cat = {"NUMBER": np.asarray(obj_id)}
+    inst._obj_id = inst._final_cat["NUMBER"]
     inst._output_dict = {}
     inst._cat_size_target = len(inst._obj_id)
     inst._w_log = _NullLogger()
