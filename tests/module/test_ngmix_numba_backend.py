@@ -58,10 +58,8 @@ def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise):
         assert np.abs(ims[i] - ref[t]).max() < 1e-5 * np.abs(ref[t]).max(), t
 
 
-@pytest.mark.parametrize("cold", ["0", "1"])
 @pytest.mark.parametrize("seed", [1000, 1001, 1002])
-def test_numba_fit_matches_converged_stock(seed, cold, monkeypatch):
-    monkeypatch.setenv("SP_MCAL_COLD_START", cold)
+def test_numba_fit_matches_converged_stock(seed):
     stamp, _ = parity.make_object(seed)
     stock = parity.run(stamp, "stock_tight", seed, "fusion")
     numba = parity.run(stamp, "numba", seed, "fusion")
@@ -73,6 +71,19 @@ def test_numba_fit_matches_converged_stock(seed, cold, monkeypatch):
             assert abs(numba[f"{t}_{k}"] - stock[f"{t}_{k}"]) < 1e-3, (t, k)
         for k in ("T", "flux"):
             assert abs(numba[f"{t}_{k}"] / stock[f"{t}_{k}"] - 1) < 1e-3, (t, k)
+
+
+def test_every_fit_starts_from_its_own_image(monkeypatch):
+    """The start of each metacal type's fit depends on that type's image alone."""
+    starts, fit = [], nm.fit_gauss
+    monkeypatch.setattr(nm, "fit_gauss", lambda start, ims, *a: (
+        starts.append((np.array(start), ims)), fit(start, ims, *a))[1])
+    stamp, _ = parity.make_object(1000, snr=12.0)
+    parity.run(stamp, "numba", 1000, "fusion")
+    gal = [s for s in starts if len(s[1]) == len(stamp.gals) and s[0][4] == 0.25][-5:]
+    assert len(gal) == 5
+    assert all((s[0][:4] == 0).all() for s in gal)
+    assert len({s[0][5] for s in gal}) == 5
 
 
 def test_faint_elliptical_objects_converge():

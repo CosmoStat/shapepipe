@@ -16,10 +16,9 @@ What differs from the stock fit, by construction:
 * The metacal reconvolution PSF is the analytic round Gaussian the target
   defines; the stock path fits a Gaussian to a noisy rendering of it. Its
   ellipticity is written as 0 and its errors as 0.
-* Each galaxy fit starts from a deterministic guess (PSF-template flux,
-  ``T = 0.25``, round, centred), the sheared types from the converged
-  ``noshear`` fit, and runs Levenberg-Marquardt to a tight tolerance
-  (``LM_PARS``); the stock fit starts from a random draw of the prior and
+* Each galaxy fit, sheared or not, starts from a deterministic guess made from
+  its own image (PSF-template flux, ``T = 0.25``, round, centred), and runs
+  Levenberg-Marquardt to a tight tolerance (``LM_PARS``); the stock fit starts from a random draw of the prior and
   stops at ngmix's looser tolerance. Objects whose fit fails are refit once
   from a larger size guess.
 
@@ -112,43 +111,15 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
     mw = jnp.sum(mwts, axis=(2, 3))
 
     vs, us, areas = make_sky_coords(N, jacs, offsets)
-    init = jax.vmap(
-        lambda im, wt, v, u, a, pr: psf_template_flux_init(
-            im, wt, v, u, a, pr, jnp.zeros_like(pr), pr,
-            jnp.zeros((E,), dtype=jnp.int32), 1,
-        )
-    )(mims[:, 0], mwts, vs, us, areas, psf_irr)
-    init = jnp.zeros((B, 6)).at[:, 4].set(0.25).at[:, 5:].set(init)
-
-    ns = _fit_gal(mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma, init)
-    # Retry only failed real noshear fits (padding lanes have zero weight and must not trigger retry).
-    failed_ns = (ns["flags"] != 0) & (jnp.sum(mw, axis=1) > 0)
-
-    def _run_retry(_):
-        retry = _fit_gal(
-            mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma,
-            init.at[:, 4].set(1.0), active_mask=failed_ns,
-        )
-        use_retry = failed_ns & (retry["flags"] == 0)
-        return jax.tree_util.tree_map(
-            lambda a, b: jnp.where(
-                use_retry.reshape((B,) + (1,) * (a.ndim - 1)), b, a), ns, retry)
-
-    ns = jax.lax.cond(jnp.any(failed_ns), _run_retry, lambda _: ns, None)
-
-    start = jnp.where((ns["flags"] == 0)[:, None], ns["pars"], init)
+    # The five images are fitted alike, each from its own start.
     rep = lambda x: jnp.broadcast_to(  # noqa: E731
-        x[:, None], (B, 4) + x.shape[1:]).reshape((B * 4,) + x.shape[1:])
-    sh = _fit_gal(
-        mims[:, 1:].reshape((B * 4, E, N, N)), rep(mwts), rep(vs), rep(us),
-        rep(areas), rep(psf_irr), rep(cen_sigma), rep(start),
+        x[:, None], (B, 5) + x.shape[1:]).reshape((B * 5,) + x.shape[1:])
+    fits = _fit_cold(
+        mims.reshape((B * 5, E, N, N)), rep(mwts), rep(vs), rep(us),
+        rep(areas), rep(psf_irr), rep(cen_sigma),
     )
 
-    def cat(key):
-        a, b = ns[key], sh[key]
-        return jnp.concatenate([a[:, None], b.reshape((B, 4) + b.shape[1:])], axis=1)
-
-    out = {k: cat(k) for k in
+    out = {k: fits[k].reshape((B, 5) + fits[k].shape[1:]) for k in
            ("pars", "pars_cov", "s2n", "flags", "niter")}
     out.update({
         "T_psf_orig": _weighted_mean(opsf["T"], ow),
@@ -160,6 +131,36 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
         "n_epoch": jnp.sum(mw > 0, axis=1),
     })
     return out
+
+
+def _fit_cold(images, weights, vs, us, areas, psf_irr, cen_sigma):
+    """Fits of (M, E) stamps from the PSF-template flux, ``T = 0.25``, round
+    and centred, refit once from ``T = 1`` where they fail.
+    """
+    M, E = images.shape[:2]
+    init = jax.vmap(
+        lambda im, wt, v, u, a, pr: psf_template_flux_init(
+            im, wt, v, u, a, pr, jnp.zeros_like(pr), pr,
+            jnp.zeros((E,), dtype=jnp.int32), 1,
+        )
+    )(images, weights, vs, us, areas, psf_irr)
+    init = jnp.zeros((M, 6)).at[:, 4].set(0.25).at[:, 5:].set(init)
+
+    res = _fit_gal(images, weights, vs, us, areas, psf_irr, cen_sigma, init)
+    # Retry only failed real fits (padding lanes have zero weight and must not trigger retry).
+    failed = (res["flags"] != 0) & (jnp.sum(weights, axis=(1, 2, 3)) > 0)
+
+    def _run_retry(_):
+        retry = _fit_gal(
+            images, weights, vs, us, areas, psf_irr, cen_sigma,
+            init.at[:, 4].set(1.0), active_mask=failed,
+        )
+        use_retry = failed & (retry["flags"] == 0)
+        return jax.tree_util.tree_map(
+            lambda a, b: jnp.where(
+                use_retry.reshape((M,) + (1,) * (a.ndim - 1)), b, a), res, retry)
+
+    return jax.lax.cond(jnp.any(failed), _run_retry, lambda _: res, None)
 
 
 class JaxEngine:
