@@ -36,6 +36,9 @@ shape_estimator: metacal
 genshear_estimator: moments
 genshear_stamp_size: 75
 genshear_iv_snr_knee: 18.0
+# Lower edge of genshear's smooth S/N window, in genshear moments S/N
+# (exp(GS_LNSNR)), which runs ~1.65x below ngmix FLUX/FLUX_ERR.
+genshear_snr_lo: 10.0
 genshear_centroid_source: wcs
 genshear_external_centroids: null
 genshear_size_cuts: "0.4,0.707"

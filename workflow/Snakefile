@@ -249,6 +249,7 @@ if GENSHEAR_STAMP_SIZE < 21 or GENSHEAR_STAMP_SIZE % 2 != 1:
     raise WorkflowError(
         f"Invalid genshear_stamp_size={GENSHEAR_STAMP_SIZE!r}; expected an odd integer >= 21.")
 GENSHEAR_IV_SNR_KNEE = str(float(config.get("genshear_iv_snr_knee", 18.0) or 18.0))
+GENSHEAR_SNR_LO = str(float(config.get("genshear_snr_lo", 10.0) or 10.0))
 GENSHEAR_CENTROID_SOURCE = str(config.get("genshear_centroid_source", "wcs") or "wcs").strip().lower()
 if GENSHEAR_CENTROID_SOURCE not in ("wcs", "hsm", "external"):
     raise WorkflowError(
@@ -520,6 +521,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_GAIA_STAR_CAT",
         "SP_GENSHEAR_ESTIMATOR",
         "SP_GENSHEAR_IV_SNR_KNEE",
+        "SP_GENSHEAR_SNR_LO",
         "SP_GENSHEAR_CENTROID_SOURCE",
         "SP_GENSHEAR_EXTERNAL_CENTROIDS",
         "SP_GENSHEAR_SIZE_CUTS",
