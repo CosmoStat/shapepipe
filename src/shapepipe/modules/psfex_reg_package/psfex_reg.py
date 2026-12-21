@@ -420,6 +420,18 @@ def _ccd_id_from_path(path):
     return _exp_ccd_from_path(path)[1]
 
 
+def _add_static_ccd_map(psf_paths, map_path):
+    """Add the static per-CCD map at ``map_path`` to each ``.psf``'s STAR_FIELD."""
+    from shapepipe.modules.psfex_reg_package import star_field
+
+    ccd_map = star_field.static_ccd_map(map_path)
+    for psf_path in psf_paths:
+        star_field.add_static_ccd_map(
+            psf_path, _ccd_id_from_path(psf_path), ccd_map,
+            os.path.basename(map_path),
+        )
+
+
 def _load_stars_from_psfex_cat(cat_path, ccd):
     """Design ``(n, 6)`` in the focal-plane frame, S/N and pixel positions of the
     accepted stars."""
@@ -463,6 +475,7 @@ def regularize_exposure_psfs(
     bpz_dir="",
     star_colours=None,
     star_field_eps=1.0,
+    static_ccd_map_path="",
 ):
     """Regularize (or fit standalone JAX) `.psf` files of one exposure.
 
@@ -470,7 +483,9 @@ def regularize_exposure_psfs(
     ``PSFREG_P``, and ``PSFREG_D`` in its HDU header. Refuses to double-regularize
     a file that already carries ``PSFREG_L``. ``star_paths``, the pair of lists of
     training and reserve star catalogues, is needed by ``joint_stars`` and all
-    ``jax_*`` / ``stack5`` / ``rung2_nonaffine`` modes.
+    ``jax_*`` / ``stack5`` / ``rung2_nonaffine`` modes. ``static_ccd_map_path``,
+    for the modes that write a ``STAR_FIELD``, adds that static per-CCD map to it
+    (:func:`~shapepipe.modules.psfex_reg_package.star_field.add_static_ccd_map`).
     """
     t0 = time.time()
     norm_split = _normalize_star_split_half(star_split_half)
@@ -483,6 +498,12 @@ def regularize_exposure_psfs(
         and not is_jax_nonaffine
     ):
         raise ValueError(f"Unsupported prior_mode={prior_mode!r}")
+    if static_ccd_map_path and not (
+        prior_mode == "joint_stars" or is_jax_rung1 or is_jax_nonaffine
+    ):
+        raise ValueError(
+            f"prior_mode={prior_mode!r} writes no STAR_FIELD for a static CCD map"
+        )
 
     if not joint and not is_jax_nonaffine and lambda_quad <= 0.0 and lambda_lin <= 0.0:
         summary = {
@@ -570,6 +591,18 @@ def regularize_exposure_psfs(
                 star_colours=star_colours,
                 out_psf_paths_by_ccd=psf_by_ccd or None,
             )
+        if static_ccd_map_path:
+            written = psf_by_ccd or {
+                _ccd_id_from_path(p): os.path.join(
+                    resolved_out_dir, f"{Path(p).stem}.psf"
+                )
+                for p in train_paths
+            }
+            _add_static_ccd_map(
+                [p for p in written.values() if os.path.exists(p)],
+                static_ccd_map_path,
+            )
+            summary["static_ccd_map"] = os.path.basename(static_ccd_map_path)
         if output_summary_path:
             Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
         return summary
@@ -776,6 +809,12 @@ def regularize_exposure_psfs(
                 jax_pipe.write_jax_star_field(hdul, jax_grids[ccd])
             hdul.writeto(tmp_path, overwrite=True)
         os.replace(tmp_path, psf_path)
+    if static_ccd_map_path:
+        _add_static_ccd_map(
+            [item["psf_path"] for ccd, item in loaded.items()
+             if ccd in star_grids or ccd in jax_grids],
+            static_ccd_map_path,
+        )
 
     summary = {
         "status": "ok",
@@ -790,6 +829,8 @@ def regularize_exposure_psfs(
         "median_q_power_ratio": float(np.median(q_ratios)) if q_ratios else None,
         "seconds": round(time.time() - t0, 4),
     }
+    if static_ccd_map_path:
+        summary["static_ccd_map"] = os.path.basename(static_ccd_map_path)
     if output_summary_path:
         Path(output_summary_path).write_text(json.dumps(summary, indent=2) + "\n")
     return summary

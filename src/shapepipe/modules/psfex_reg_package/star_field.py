@@ -25,9 +25,16 @@ is the correction ``(dg1, dg2, dT/T)``, in the pixel frame.
     The derivative of the CCD's model stamp with respect to each of the three,
     ``(3, n_model, n_model)``.
 
+``add_static_ccd_map`` optionally adds a fixed per-CCD ``(dg1, dg2)`` surface,
+learnt on the reserve-star residuals of other exposures, to both slots of
+``STAR_FIELD`` after the interpolation: the camera's static structure finer
+than the PSF model, such as the ring 10.6 arcmin from the exposure centre.
+
 :func:`~shapepipe.modules.psfex_interp_package.psfex_interp.star_field_stamps`
 adds their product to the model stamps wherever the PSF is evaluated.
 """
+
+import os
 
 import numpy as np
 from astropy.io import fits
@@ -304,3 +311,46 @@ def write_star_field(hdul, grid, constant_stamp):
     hdul.append(fits.ImageHDU(grid.astype(np.float32), name="STAR_FIELD"))
     stamps = stamp_derivatives(constant_stamp).astype(np.float32)
     hdul.append(fits.ImageHDU(stamps, name="STAR_FIELD_STAMPS"))
+
+
+def static_ccd_map(path):
+    """``{ccd: (2, GRID_NY, GRID_NX)}`` ``(dg1, dg2)`` of a static per-CCD map
+    at the grid nodes.
+
+    ``path`` is an ``.npz`` with ``coef`` ``(n_ccd, n_terms, 2)`` and
+    ``degree``: per CCD, the coefficients of the Legendre products
+    ``P_i(u) P_j(v)``, ``i + j <= degree``, in the order of ``i`` then ``j``,
+    of the mean star minus PSF ellipticity, with ``(u, v)`` the pixel position
+    scaled to ``[-1, 1]`` across the CCD (:func:`grid_nodes`).
+    """
+    with np.load(path) as npz:
+        coef, degree = npz["coef"], int(npz["degree"])
+    u, v = grid_nodes()
+    eye = np.eye(degree + 1)
+    legval = np.polynomial.legendre.legval
+    design = np.column_stack(
+        [
+            legval(u, eye[i]) * legval(v, eye[j])
+            for i in range(degree + 1)
+            for j in range(degree + 1 - i)
+        ]
+    )
+    return {
+        c: (design @ coef[c]).T.reshape(2, GRID_NY, GRID_NX)
+        for c in range(len(coef))
+    }
+
+
+def add_static_ccd_map(psf_path, ccd, ccd_map, name):
+    """Add CCD ``ccd``'s static map to both slots of the ``STAR_FIELD`` of the
+    ``.psf`` file at ``psf_path``, recorded as ``SCCDMAP = name``."""
+    with fits.open(psf_path) as hdul:
+        if "SCCDMAP" in hdul["STAR_FIELD"].header:
+            raise RuntimeError(f"{psf_path} already carries a static CCD map")
+        grid = hdul["STAR_FIELD"].data.astype(np.float64)
+        grid[:, :2] += ccd_map[ccd]
+        hdul["STAR_FIELD"].data = grid.astype(np.float32)
+        hdul["STAR_FIELD"].header["SCCDMAP"] = (name, "static per-CCD map added")
+        tmp = f"{psf_path}.ccdmap.{os.getpid()}"
+        hdul.writeto(tmp, overwrite=True)
+    os.replace(tmp, psf_path)

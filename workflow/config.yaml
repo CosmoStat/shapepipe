@@ -424,6 +424,13 @@ bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .
 # the star noise the joint_stars star field assumes (1 = as fitted).
 psf_star_split_mode: sky
 psf_star_field_eps: 1
+# Static per-CCD map of the mean star-minus-PSF ellipticity, added to the
+# star-field grid of the joint_stars and pixel PSF models after their
+# interpolation (empty = off). config/cfis/psf/static_ccd_map_deg4.npz is a
+# degree-4 Legendre surface per CCD learnt on the v2.1.0-rc.2 reserve stars of
+# 77 units, without the exposures of fp-p170; on fp-p170 it takes the 10.6
+# arcmin star ring down by 17e-5 and lowers rho_2 and A_poly.
+psf_static_ccd_map: ""
 
 # The reserve-star gate's thresholds hold for a CCD with at least this many
 # reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most

@@ -287,6 +287,11 @@ PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
+# Static per-CCD (dg1, dg2) map added to the PSF's star-field grid (empty =
+# off); a relative path is under workflow/.
+PSF_STATIC_CCD_MAP = str(config.get("psf_static_ccd_map", "") or "")
+if PSF_STATIC_CCD_MAP:
+    PSF_STATIC_CCD_MAP = str(Path(workflow.basedir) / PSF_STATIC_CCD_MAP)
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
 
@@ -479,6 +484,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_STAR_SPLIT_HALF",
         "SP_STAR_SPLIT_MODE",
         "SP_STAR_FIELD_EPS",
+        "SP_PSF_STATIC_CCD_MAP",
         "SP_PSF_STAR_THRESH",
         "SP_PSFEX_REG_STAR_THRESH",
         "SP_EXP_PSF_MODULES",

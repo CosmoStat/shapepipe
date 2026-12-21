@@ -130,6 +130,11 @@ def psfex_reg_runner(
             import pandas as pd
 
             star_colours = pd.read_parquet(star_colours_path)
+    static_ccd_map_path = (
+        config.getexpanded(module_config_sec, "STATIC_CCD_MAP").strip()
+        if config.has_option(module_config_sec, "STATIC_CCD_MAP")
+        else ""
+    )
     star_field_eps = (
         float(config.getexpanded(module_config_sec, "STAR_FIELD_EPS"))
         if config.has_option(module_config_sec, "STAR_FIELD_EPS")
@@ -178,6 +183,7 @@ def psfex_reg_runner(
         bpz_dir=bpz_dir,
         star_colours=star_colours,
         star_field_eps=star_field_eps,
+        static_ccd_map_path=static_ccd_map_path,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
     return None, None

@@ -155,6 +155,8 @@ def _exp_psf_env():
                 env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
             if PSFEX_REG_STATIC_TEMPLATE:
                 env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
+            if PSF_STATIC_CCD_MAP:
+                env["SP_PSF_STATIC_CCD_MAP"] = PSF_STATIC_CCD_MAP
         if BPZ_DIR:
             env["SP_BPZ_DIR"] = BPZ_DIR
     if PSF_STAR_SELECTION != "star_selection":
