@@ -396,6 +396,10 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
     m = npix * npix
     kmag = np.empty(m, dtype=np.float64)
     theta = np.empty(m, dtype=np.float64)
+    c2_arr = np.empty(m, dtype=np.float64)
+    s2_arr = np.empty(m, dtype=np.float64)
+    c6_arr = np.empty(m, dtype=np.float64)
+    s6_arr = np.empty(m, dtype=np.float64)
     ibin = np.empty(m, dtype=np.int32)
     max_b = 0
     for iy in range(npix):
@@ -405,14 +409,31 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
             kx0 = k1[ix]
             kx = j_inv_t[0, 0] * kx0 + j_inv_t[0, 1] * ky0
             ky = j_inv_t[1, 0] * kx0 + j_inv_t[1, 1] * ky0
-            km = math.hypot(kx, ky)
+            km2 = kx * kx + ky * ky
+            km = math.sqrt(km2)
             th = math.atan2(ky, kx)
             b = int(round(km / dk))
             if b > max_b:
                 max_b = b
-            kmag[row_off + ix] = km
-            theta[row_off + ix] = th
-            ibin[row_off + ix] = b
+            idx = row_off + ix
+            kmag[idx] = km
+            theta[idx] = th
+            if km2 > 0.0:
+                inv_km2 = 1.0 / km2
+                cc2 = (kx * kx - ky * ky) * inv_km2
+                ss2 = (2.0 * kx * ky) * inv_km2
+                cc6 = cc2 * (4.0 * cc2 * cc2 - 3.0)
+                ss6 = ss2 * (3.0 - 4.0 * ss2 * ss2)
+            else:
+                cc2 = 1.0
+                ss2 = 0.0
+                cc6 = 1.0
+                ss6 = 0.0
+            c2_arr[idx] = cc2
+            s2_arr[idx] = ss2
+            c6_arr[idx] = cc6
+            s6_arr[idx] = ss6
+            ibin[idx] = b
 
     nb = max_b + 1
     wgrid = _trapz_weights_nb(theta, ibin, nb)
@@ -428,18 +449,24 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
         neg_y = (npix - iy) % npix
         row_off = iy * npix
         for ix in range(npix):
-            idx = row_off + ix
-            b = ibin[idx]
-            w = wgrid[idx]
-            th = theta[idx]
-            wc2 = w * math.cos(2.0 * th)
-            ws2 = w * math.sin(2.0 * th)
-            wc6 = w * math.cos(6.0 * th)
-            ws6 = w * math.sin(6.0 * th)
             if ix < nhalf:
                 sy, sx = iy, ix
             else:
                 sy, sx = neg_y, npix - ix
+            p0 = pts_h[0, sy, sx]
+            p1 = pts_h[1, sy, sx]
+            p2 = pts_h[2, sy, sx]
+            p3 = pts_h[3, sy, sx]
+            p4 = pts_h[4, sy, sx]
+            if p0 == 0.0 and p1 == 0.0 and p2 == 0.0 and p3 == 0.0 and p4 == 0.0:
+                continue
+            idx = row_off + ix
+            b = ibin[idx]
+            w = wgrid[idx]
+            wc2 = w * c2_arr[idx]
+            ws2 = w * s2_arr[idx]
+            wc6 = w * c6_arr[idx]
+            ws6 = w * s6_arr[idx]
             for t in range(5):
                 p = pts_h[t, sy, sx]
                 means[t, b] += w * p
@@ -509,10 +536,9 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 s6k = omf * s6[t, b0] + frac_b * s6[t, b1]
                 a6k = omf * camp6[b0] + frac_b * camp6[b1]
 
-                th = theta[idx]
                 padd = dm
-                padd += a2k - 2.0 * c2k * math.cos(2.0 * th) - 2.0 * s2k * math.sin(2.0 * th)
-                padd += a6k - 2.0 * c6k * math.cos(6.0 * th) - 2.0 * s6k * math.sin(6.0 * th)
+                padd += a2k - 2.0 * c2k * c2_arr[idx] - 2.0 * s2k * s2_arr[idx]
+                padd += a6k - 2.0 * c6k * c6_arr[idx] - 2.0 * s6k * s6_arr[idx]
                 if padd <= 0.0:
                     hfilt_h[t, iy, ix] = 0.0
                 else:
@@ -650,6 +676,17 @@ def _admom_psf_nb(psf_img, jmat):
     return math.sqrt(0.5 * T_out * dil) * (1.0 + 2.0 * SHEAR_STEP), True
 
 
+def _pad_shifted(src: np.ndarray, pad: np.ndarray, dim: int, r: int):
+    """Write ``src`` shifted by ``(-r, -r)`` mod ``pad.shape`` in place."""
+    pad.fill(0.0)
+    tail = dim - r
+    pad[:tail, :tail] = src[r:, r:]
+    pad[:tail, -r:] = src[r:, :r]
+    pad[-r:, :tail] = src[:r, r:]
+    pad[-r:, -r:] = src[:r, :r]
+    return pad
+
+
 def metacal_epoch(
     image: np.ndarray,
     noise: np.ndarray,
@@ -690,10 +727,9 @@ def metacal_epoch(
             raise BootPSFFailure("adaptive moments failed on the PSF stamp")
     psf_flux = float(psf.sum())
 
-    # Build padded k-tables via PocketFFT rfft2
+    # Build padded k-tables via PocketFFT rfft2 (shifted in place, no np.roll copy)
     pad = np.zeros((npad, npad), dtype=np.float64)
-    pad[:dim, :dim] = psf
-    t_psf = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+    t_psf = _mirror_rfft_nb(sp_fft.rfft2(_pad_shifted(psf, pad, dim, r)), npad)
     psf_maxk = _maxk_scan_nb(t_psf, psf_flux, npad, rm, ri, LANCZOS15_KRANGE_PIX)
     pk2 = psf_maxk * psf_maxk
 
@@ -703,9 +739,7 @@ def metacal_epoch(
     dc2 = dc * dc
     gauss_cut2 = 2.0 * math.log(1.0e5) / (sigma_target * sigma_target)
 
-    pad.fill(0.0)
-    pad[:dim, :dim] = image
-    t_img = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+    t_img = _mirror_rfft_nb(sp_fft.rfft2(_pad_shifted(image, pad, dim, r)), npad)
     kcut_img = min(_maxk_scan_nb(t_img, float(image.sum()), npad, rm, ri, LANCZOS15_KRANGE_PIX), psf_maxk)
 
     j_t = np.ascontiguousarray(jmat.T)
@@ -720,9 +754,7 @@ def metacal_epoch(
 
     if mode == "fixnoise":
         n_rot = np.rot90(noise, k=1)
-        pad.fill(0.0)
-        pad[:dim, :dim] = n_rot
-        t_noi = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+        t_noi = _mirror_rfft_nb(sp_fft.rfft2(_pad_shifted(n_rot, pad, dim, r)), npad)
         kcut_noi = min(_maxk_scan_nb(t_noi, float(n_rot.sum()), npad, rm, ri, LANCZOS15_KRANGE_PIX), psf_maxk)
         khs_noi = _gather_noise_fixnoise_nb(t_noi, fA, M_A, npad, npix, k1_y, k1_x, kcut_noi * kcut_noi, _QC)
         im_gal = sp_fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
@@ -733,9 +765,7 @@ def metacal_epoch(
     hfilt_h, nvf = _solve_fusion_filters_nb(
         pts_h, pts_rot_h, jmat, npix, full=(mode == "fusion_full")
     )
-    pad.fill(0.0)
-    pad[:dim, :dim] = noise
-    t_noi = _mirror_rfft_nb(sp_fft.rfft2(np.roll(pad, (-r, -r), axis=(0, 1))), npad)
+    t_noi = _mirror_rfft_nb(sp_fft.rfft2(_pad_shifted(noise, pad, dim, r)), npad)
     kcut_noi = min(_maxk_scan_nb(t_noi, float(noise.sum()), npad, rm, ri, LANCZOS15_KRANGE_PIX), psf_maxk)
     khs_tot = _add_noise_pass_fusion_nb(
         khs_gal, t_noi, fN, hfilt_h, M_pN, M_iN, npad, npix, k1_y, k1_x, kcut_noi * kcut_noi, _QC
@@ -803,8 +833,13 @@ def _data_cost(pars, images, ierrs, vs, us, areas, psf_T):
                 dv = vs[e, r, c] - cv
                 du = us[e, r, c] - cu
                 q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
-                res = (F * anorm * math.exp(-0.5 * min(max(q, 0.0), 200.0))
-                       - images[e, r, c]) * ie
+                if q > 80.0:
+                    res = -images[e, r, c] * ie
+                else:
+                    res = (
+                        F * anorm * math.exp(-0.5 * max(q, 0.0))
+                        - images[e, r, c]
+                    ) * ie
                 chi2 += res * res
     return chi2
 
@@ -847,7 +882,11 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
                 du = us[e, r, c] - cu
                 q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
                 im = images[e, r, c]
-                phi = anorm * math.exp(-0.5 * min(max(q, 0.0), 200.0))
+                if q > 80.0:
+                    res = -im * ie
+                    chi2 += res * res
+                    continue
+                phi = anorm * math.exp(-0.5 * max(q, 0.0))
                 m = F * phi
                 res = (m - im) * ie
                 chi2 += res * res
@@ -954,15 +993,19 @@ def _lm(
     the parameters by less than ``xtol`` (relative), or when no damping
     lowers the cost (converged if the gradient is below 1e-2 there). A fit
     still moving after ``max_iter`` steps is converged if its last accepted
-    step met ``accept_tol``. Returns ``(pars, converged, n_iter)``.
+    step met ``accept_tol``. Returns
+    ``(pars, converged, n_iter, chi2, H, s2n_num, s2n_den)``.
     """
     pars = init.copy()
+    H0 = np.zeros((6, 6))
     if not _det_ok(pars, psf_T):
-        return pars, False, 0
-    chi2, H, grad, _, _ = _data_normal(pars, images, ierrs, vs, us, areas, psf_T)
+        return pars, False, 0, 0.0, H0, 0.0, 0.0
+    chi2, H, grad, s2n_num, s2n_den = _data_normal(
+        pars, images, ierrs, vs, us, areas, psf_T
+    )
     cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
     if not math.isfinite(cost):
-        return pars, False, 0
+        return pars, False, 0, chi2, H, s2n_num, s2n_den
     lam = 1.0e-3
     loose = False
     A = np.empty((6, 6))
@@ -987,19 +1030,27 @@ def _lm(
                 math.sqrt(np.sum(pars * pars)), 1.0e-6
             )
             pars = trial
-            chi2, H, grad, _, _ = _data_normal(
+            chi2, H, grad, s2n_num, s2n_den = _data_normal(
                 pars, images, ierrs, vs, us, areas, psf_T
             )
             cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
             lam = max(lam * 0.3, 1.0e-10)
             loose = rel_df < accept_tol or rel_dx < accept_tol
             if rel_df < ftol or rel_dx < xtol:
-                return pars, True, it + 1
+                return pars, True, it + 1, chi2, H, s2n_num, s2n_den
         elif lam >= 1.0e9:
-            return pars, math.sqrt(np.sum(grad * grad)) < 1.0e-2, it + 1
+            return (
+                pars,
+                math.sqrt(np.sum(grad * grad)) < 1.0e-2,
+                it + 1,
+                chi2,
+                H,
+                s2n_num,
+                s2n_den,
+            )
         else:
             lam = min(lam * 5.0, 1.0e10)
-    return pars, loose, max_iter
+    return pars, loose, max_iter, chi2, H, s2n_num, s2n_den
 
 
 def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior):
@@ -1028,7 +1079,7 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior):
     cen_sigma = prior.cen_prior.sigma1
     g_sigma = prior.g_prior.sigma
     ierrs = np.sqrt(weights)
-    pars, converged, n_iter = _lm(
+    pars, converged, n_iter, chi2, H, s2n_num, s2n_den = _lm(
         np.asarray(init, dtype=np.float64), images, ierrs, vs, us, areas,
         psf_T, cen_sigma, g_sigma,
         prior.T_prior.minval, prior.T_prior.maxval,
@@ -1036,14 +1087,12 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior):
         LM_PARS["max_iter"], LM_PARS["ftol"], LM_PARS["xtol"],
         LM_PARS["accept_tol"],
     )
-    chi2, H, grad, s2n_num, s2n_den = _data_normal(
-        pars, images, ierrs, vs, us, areas, psf_T
-    )
-    _prior_normal(pars, cen_sigma, g_sigma, H, grad)
+    if not converged or not _det_ok(pars, psf_T):
+        return {"flags": FIT_FAILED, "nfev": n_iter}
     n_pix = int(np.count_nonzero(weights > 0))
     cov = np.linalg.inv(H + 1.0e-15 * np.eye(6)) * (chi2 / max(n_pix - 6, 1))
     if not (
-        converged and _det_ok(pars, psf_T) and n_pix > 6
+        n_pix > 6
         and np.all(np.isfinite(cov)) and np.all(np.diag(cov) > 0)
     ):
         return {"flags": FIT_FAILED, "nfev": n_iter}
