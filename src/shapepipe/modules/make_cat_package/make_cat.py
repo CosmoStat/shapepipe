@@ -124,6 +124,36 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     return columns
 
 
+def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
+    """Record which colour each object's PSF was evaluated at.
+
+    Adds ``PSF_COLOUR_OWN`` (int8): 1 where the object's PhotoPipe DR6 BPZ
+    match gives a valid colour, so the chromatic PSF correction used the
+    object's own colour; 0 where it has none (no PhotoPipe tile, no match
+    within 0.5", or too few filters), so its PSF is the model's
+    reference-colour PSF (the mean colour of the PSF stars). The match is
+    the one ``PSFExInterpolator`` makes at the same ``XWIN_WORLD``,
+    ``YWIN_WORLD`` positions with the same table.
+    """
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        BPZChromaticTable,
+        load_tile_bpz,
+    )
+
+    bpz = load_tile_bpz(
+        bpz_dir,
+        tile_token,
+        np.asarray(final_cat["XWIN_WORLD"], dtype=float),
+        np.asarray(final_cat["YWIN_WORLD"], dtype=float),
+        BPZChromaticTable(bpz_table),
+    )
+    final_cat["PSF_COLOUR_OWN"] = bpz["valid"].astype("int8")
+    w_log.info(
+        f"PSF colour: own {bpz['n_valid']}/{len(bpz['valid'])}, "
+        f"PhotoPipe tile found={bpz['tile_found']}"
+    )
+
+
 def parse_mask_ext_paths(paths_str):
     """Parse Mask Ext Paths.
 

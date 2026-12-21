@@ -815,6 +815,7 @@ MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
 FINAL_CAT_HSC_Z_PARAM = CONFIG_DIR / "final_cat_hsc_z.param"
 # The Stage 2 native columns appended to final_cat.param when native_detection_cols is set.
 FINAL_CAT_NATIVE_PARAM = CONFIG_DIR / "final_cat_native.param"
+FINAL_CAT_COLOUR_PARAM = CONFIG_DIR / "final_cat_colour.param"
 # Three files, one trigger: the rule's script, the column extraction it calls,
 # and the parameter file that says which columns (path_hash argues why), plus
 # optional HSC z and native detection parameter files.

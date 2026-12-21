@@ -946,7 +946,9 @@ rule tile_make_cat:
         f"{TILE_DIR}/logs/tile_make_cat.json"
     params:
         pre = lambda wc: unit_pre("tile_make_cat", wc.tile,
-                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
+                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                                       **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
+                                          if BPZ_DIR and BPZ_TABLE else {})},
                                   pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
                                            *([] if KEEP_TILE_LOCAL else [TILE_CLEAN])]),
         script_hash = SCRIPT_HASH
@@ -1048,13 +1050,14 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # Append optional HSC z and Stage 2 native columns after final_cat.param.
+        # Append optional HSC z, Stage 2 native and PSF-colour columns after final_cat.param.
         + (
             " --param-file <(cat '{params.param_file}'"
             + (f" '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
             + (f" '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
+            + (f" '{FINAL_CAT_COLOUR_PARAM}'" if BPZ_DIR and BPZ_TABLE else "")
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS)
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or (BPZ_DIR and BPZ_TABLE))
             else " --param-file '{params.param_file}'"
         ) +
         " --snapshot-json '{params.snapshot}'"
