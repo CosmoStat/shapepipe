@@ -147,14 +147,4 @@ def tractor_runner(
         w_log=w_log,
     )
     inst.process()
-    if frostz_out:
-        from shapepipe.modules.frostz_package.frostz import FrostzPhotoz
-
-        FrostzPhotoz(
-            out_path,
-            frostz_bundle,
-            frostz_out,
-            n_workers=n_workers,
-            backend=frostz_backend or "auto",
-        ).process()
     return None, None

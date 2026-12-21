@@ -1129,3 +1129,52 @@ def test_shape_weighted_colour_gradient_deblending_and_variance():
     )
     assert raw_r["ok"][0, 0]
     assert np.isfinite(raw_r["sw"][0, 0]) and np.isfinite(raw_r["sw_err"][0, 0])
+
+
+def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
+    """tractor_runner invokes fused frostz once and preserves FROSTZ_FLUX_MODE."""
+    import logging
+
+    import shapepipe.modules.tractor_runner as tr_mod
+    from shapepipe.pipeline.config import CustomParser
+
+    seen = {}
+
+    class _FakeTractor:
+        def __init__(self, **kwargs):
+            seen["init"] = kwargs
+
+        def process(self):
+            seen["process_calls"] = seen.get("process_calls", 0) + 1
+            return {}
+
+    def _forbid_second_frostz(*args, **kwargs):
+        raise AssertionError("tractor_runner must not invoke FrostzPhotoz twice")
+
+    monkeypatch.setattr(tr_mod, "TractorPhotometry", _FakeTractor)
+    import shapepipe.modules.frostz_package.frostz as fz_mod
+
+    monkeypatch.setattr(fz_mod, "FrostzPhotoz", _forbid_second_frostz)
+
+    cfg = CustomParser()
+    cfg["TRACTOR_RUNNER"] = {
+        "BAND_DIRS": str(tmp_path),
+        "SKY": "False",
+        "FROSTZ_BUNDLE_PATH": str(tmp_path / "bundle.npz"),
+        "FROSTZ_FLUX_MODE": "tractor",
+        "FROSTZ_MIN_BANDS": "3",
+    }
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    tr_mod.tractor_runner(
+        [str(tmp_path / "sexcat-243-291.fits")],
+        {"output": str(out_dir)},
+        "243-291",
+        cfg,
+        "TRACTOR_RUNNER",
+        logging.getLogger("test"),
+    )
+    assert seen["process_calls"] == 1
+    assert seen["init"]["sky"] is False
+    assert seen["init"]["frostz_flux_mode"] == "tractor"
+    assert seen["init"]["frostz_min_bands"] == 3
