@@ -378,6 +378,7 @@ universes:
       star_selection_psf.psf_regularisation: none
       star_selection_psf.psf_sampling: native
       star_selection_psf.psf_chromaticity: achromatic
+      star_selection_psf.psf_brighter_fatter: none
       star_selection_psf.psf_colour_purification: disabled
       star_selection_psf.psf_rendering: centred
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2
@@ -388,6 +389,7 @@ universes:
       shape_measurement.fit_priors: gpriorba04_flat
       shape_measurement.metacal_scheme: five_types_step001_fitgauss
       shape_measurement.metacal_engine: stock
+      shape_measurement.lm_max_iterations: cap_100
       shape_measurement.centroid_source: wcs
       shape_measurement.epoch_flux_rescaling: fscale
       shape_measurement.psf_epoch_averaging: galaxy_weight_sum
@@ -426,3 +428,42 @@ universes:
       star_selection_psf.psf_reserve_gate: median_residuals
       star_selection_psf.psf_regularisation: fp_global_deg6
       shape_measurement.metacal_scheme: fusion_filter
+  v2_1_0_rc2:
+    label: v2.1.0-rc.2 (stack-4)
+    description: >-
+      Production release candidate v2.1.0-rc.2 (git tag v2.1.0-rc.2 at commit 0bb1c1ca,
+      stack-4 of the v2.1.0 campaign, plus #1057 GPU/CPU engine parity): 0.7-px oversampled
+      phase-rendered PSFEx with adaptive-moment + Gaia DR3 binary-vetoed 90/10 star selection
+      (star_selection_hsm_gaia_90), star-by-star joint focal-plane PSF regularisation
+      (psfex_reg_prior: joint_stars), weightmask pixel masks and inverse-variance weights,
+      D0 own-footprint defect veto, FusionFilter metacalibration on allocation-aware
+      JAX GPU / Numba CPU parity engines (max_iter = 100), and single-epoch refits.
+    derived_from: committed
+    decisions:
+      star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
+      star_selection_psf.psf_train_validation_split: split_90_10_seeded
+      star_selection_psf.psf_regularisation: joint_stars
+      star_selection_psf.psf_sampling: oversampled_0p7
+      star_selection_psf.psf_rendering: stamp_phase
+      shape_measurement.metacal_engine: auto_jax_numba
+      shape_measurement.lm_max_iterations: cap_100
+  stack_5_candidate:
+    label: Stack-5 candidate (JAX non-affine chromatic pixel PSF + 50/50 star-split)
+    description: >-
+      Unified stack-5 breakthrough candidate built on v2.1.0-rc.2: standalone zero-PSFEx /
+      zero-HSM 40-CCD non-affine pixel-level JAX PSF (feat/jax-psf-rung2-nonaffine 24283272,
+      716/716 exposures, 0.87 s/exp H100), 12-parameter 7-year MegaCam WFC optical chromatic
+      tensor + Maunakea DCR + Pickles/BPZ galaxy evaluation (feat/jax-psf-chromatic 31b6f6e8),
+      electrostatic flux-linear F -> 0 brighter-fatter x_bf (8ce5413a), 50/50 spatial KD-tree
+      star-split e_A x e_B for exact PSF-fit-noise B-mode and E-bias cancellation
+      (feat/star-split-psf 251e07c7, 106.1 deg^2, 18.2 sigma B-mode null), FusionFilter
+      ngmix_jax/numba, D0 own-footprint defect veto, and niter < 100 quality veto.
+    derived_from: v2_1_0_rc2
+    decisions:
+      star_selection_psf.psf_modelling_software: jax_pixel_nonaffine
+      star_selection_psf.psf_model_complexity: nonaffine_40ccd_pixel_gp
+      star_selection_psf.psf_regularisation: pixel_fisher_gp
+      star_selection_psf.psf_chromaticity: wfc_tensor_dcr_bpz
+      star_selection_psf.psf_brighter_fatter: flux_linear_x_bf
+      star_selection_psf.psf_train_validation_split: kdtree_50_50_star_split
+      shape_measurement.lm_max_iterations: cap_100_veto_downstream

@@ -23,6 +23,7 @@ outputs:
     - psf_regularisation
     - psf_sampling
     - psf_chromaticity
+    - psf_brighter_fatter
     - psf_colour_purification
     - psf_rendering
     - psf_acceptance_thresholds
@@ -135,6 +136,23 @@ decisions:
         - guinot22_star_split
       split_90_10_seeded:
         label: 90% train / 10% validation (star_selection_hsm_gaia_90)
+      kdtree_50_50_star_split:
+        label: 50/50 spatial KD-tree disjoint star-split (e_A x e_B, feat/star-split-psf)
+        description: >-
+          Branch feat/star-split-psf (251e07c7; 291/291 tests). Splits each CCD's PSF
+          training stars into two spatially balanced disjoint halves A and B via a 50/50
+          KD-tree (0 overlapping stars across 19,280 CCDs), fits independent PSF models
+          and runs shared-prep multi-epoch shape passes e_A and e_B so two-point cross-correlations
+          e_A x e_B cancel PSF-fit-noise B-modes and equal E-mode bias (dE == dB) identically.
+          Verified on 106.1 deg^2 (427 tiles, 479 exposures, 6.52M matched galaxies, 20.2M
+          single-epoch fits across fp-p170 + fp-p168): cancels same-CCD high-S/N B-modes at
+          18.2 sigma (-0.168 +/- 0.009e-11 at ell 1000-2000; -16.3 sigma at 300-1000) and
+          joint-fit Delta xi_+ by -2.05 +/- 0.47, -1.18 +/- 0.27, and -0.67 +/- 0.16e-6
+          (-4.3 sigma each) below 4 arcmin (consistent with zero for theta >= 8.5 arcmin),
+          identifies +44.1% spin-2 fourth-moment dM4_PSF transfer (28.3 sigma), preserves
+          unbiased shear (blinded shear ratio 1.0057 +/- 0.0098; cailmdaley/narcissus#16
+          Delta m = +0.00007 +/- 0.00017) at 0.0843% two-point variance cost and +0.0272
+          H100 GPU-h/tile (shared-prep Pass B bitwise identical to independent Pass B).
       split_80_20_unseeded:
         label: Same split from an unseeded random draw
         excluded: Makes the PSF star sample, and every shape downstream of it, irreproducible
@@ -196,6 +214,33 @@ decisions:
           merging read MCCD products.
         insights:
         - farrens22_two_psf_methods
+      jax_pixel_r1:
+        label: Pixel-Fisher JAX PSF correction layer on top of PSFEx (feat/jax-pixel-psf)
+        description: >-
+          Branch feat/jax-pixel-psf (8ce5413a, 23/23 pytest green). Fits a 40-CCD pixel-level
+          Fisher-optimal residual model with QR-orthogonalized template mode dP0, smooth-Poisson
+          variance, Lanczos(7) sub-pixel shifts, and flux-linear brighter-fatter x_bf on top of
+          PSFEx. On 716 exposures (198,877 reserve stars): d var(e) = -0.201 +/- 0.040e-6 (-5.0 sigma),
+          d var(dT/T) = -16.59 +/- 0.70e-6 (-23.7 sigma), d <dT/T> = -0.194% (-54%), d rho5_same
+          = -5.13 +/- 0.17e-6 (-68%), and 73-96% wing-deficit reduction. Verified end-to-end on
+          2.88M real fp-p113 galaxies (51.54 deg^2): reserve-star <dT/T> 5.6x smaller (+0.209% ->
+          +0.037%), rho_5 nulled 1'-250', lower sigma_e in all 4 bins (0.3000 -> 0.2992), and
+          single-epoch intra-CCD poly_all -6.3%.
+      jax_pixel_nonaffine:
+        label: Standalone zero-PSFEx, zero-HSM 40-CCD non-affine JAX pixel PSF (feat/jax-psf-rung2-nonaffine)
+        description: >-
+          Branch feat/jax-psf-rung2-nonaffine (24283272, 14/14 pytest green; unified into
+          feat/stack5-unified-psf). Replaces PSFEx and HSM completely with a 40-CCD non-affine
+          pixel basis (P0 CG + Stage-1 40-CCD PCG + Stage-2 empirical-Bayes pixel-Fisher GP and
+          flux-linear brighter-fatter), fixed XWIN origin, smooth-Poisson variance, DATASEC
+          overscan masking, Lanczos rendering, and calibrated per-galaxy posterior covariance
+          Sigma_PSF(x). Verified across all 716/716 real exposures (199,210 reserve stars,
+          100.00% valid rate): beats both v2.1.0-rc.2 and PSFEx-based jax_pixel_r1 in every
+          seeing bin including sharp seeing < 0.60 arcsec (N=153 exposures: var_e -12.5 sigma
+          vs rc.2 and -12.2 sigma vs r1_full; all-716: var_e -13.2 sigma, var_T -30.0 sigma,
+          var_m4 -25.5 sigma, chi2_core 1.136 vs 1.648, chi2_wing 1.036 vs 1.180). Runs at
+          warm median 0.87 s/exp on H100 (1.045 s/exp profiled, 3.28 GB peak VRAM, 91% p90
+          GPU utilization; 1.13 s/exp on H100 MIG 3g.40gb).
   psf_model_complexity:
     label: PSFEx pixel basis with degree-2 spatial variation per CCD
     rationale: >-
@@ -219,6 +264,13 @@ decisions:
       deg3:
         label: Degree-3 spatial variation
         description: Needs more stars per CCD than the acceptance gate guarantees.
+      nonaffine_40ccd_pixel_gp:
+        label: Standalone 40-CCD non-affine pixel basis + cross-CCD wind-anisotropic GP (zero PSFEx/HSM)
+        description: >-
+          Per-CCD non-affine low-rank pixel modes + linear/quadratic spatial variations +
+          cross-CCD empirical-Bayes atmospheric GP + exact Lanczos sub-pixel rendering
+          (feat/jax-psf-rung2-nonaffine 24283272). Cures the single-template affine breakdown
+          below 0.60 arcsec seeing (pilot40 < 0.60": rho_same 36.16 -> 0.69, rho2_same 220.2 -> 7.03).
   psf_regularisation:
     label: Per-CCD PSFEx spatial modes shrunk toward an exposure-wide focal-plane fit
     rationale: >-
@@ -253,6 +305,17 @@ decisions:
         label: One linear estimate of all CCDs' modes from the stars' S/N (prior joint)
       joint_stars:
         label: joint, plus a correction that follows the PSF between the stars (prior joint_stars)
+        description: >-
+          Production PSF regulariser of v2.1.0-rc.2 (stack-4, tag v2.1.0-rc.2 at 0bb1c1ca, #1056):
+          psfex_reg_prior: joint_stars with 90/10 star split (star_selection_hsm_gaia_90) and
+          psf_reserve_ref_n: 12.
+      pixel_fisher_gp:
+        label: 40-CCD pixel-Fisher empirical-Bayes + cross-CCD GP regularisation (stack-5)
+        description: >-
+          Stage-2 empirical-Bayes pixel-Fisher GP regularisation in jax_psf_package
+          (feat/jax-psf-rung2-nonaffine 24283272 / feat/stack5-unified-psf), replacing
+          post-hoc PSFEx polynomial shrinkage with direct pixel-level joint 40-CCD inference
+          and calibrated per-target Sigma_PSF(x).
   psf_sampling:
     label: PSFEx model oversampled at 0.7 px by default; 1.0 px available for Run-1 reproduction
     rationale: >-
@@ -308,6 +371,53 @@ decisions:
           1,1,2, degrees 2,1) was tested on 80 exposures: it over-corrects the slope (to +0.08
           %/mag), leaves the model 0.38% too large at g−i = 1.1 against 0.05% achromatic,
           and raises the reserve ellipticity residual scatter by 6%.
+      wfc_tensor_dcr_bpz:
+        label: 12-param 7-year MegaCam WFC optical chromatic tensor + Maunakea DCR + Pickles/BPZ (feat/jax-psf-chromatic)
+        description: >-
+          Branch feat/jax-psf-chromatic (31b6f6e8, 29/29 pytest green; psfex_reg_prior:
+          jax_pixel_chromatic). Models the 7-year-stable (2017/2020/2024) fixed-quadrature
+          (1/T_PSF) MegaCam Wide-Field-Corrector optical chromatic tensor (12 parameters;
+          M1_x = +18.2 +/- 1.1 x 10^-3 arcsec^2, +15.9 sigma; 40-CCD chi2/dof 2.62 -> 1.03 in
+          dg1 and 4.10 -> 1.18 in dT/T; identical 2D pixel dipole sign on 180-deg-rotated
+          North/South CCDs ruling out CTE) plus exact unit-amplitude Maunakea parallactic DCR
+          (A_+ = +0.988 +/- 0.074, +13.4 sigma) on the 28-star Pickles locus (resolving 1.34x
+          M-dwarf TiO curvature inside r.MP9602). Across all 716 real exposures (193,528 stars)
+          in blind leave-one-patch-out validation with 0 extra per-exposure DOF: cuts
+          dT/d(r-i) -98.4% (-1.66% -> +0.03 +/- 0.02%), dg1/d(r-i) -91.1% (+5.38 -> +0.48 +/-
+          0.87 x 10^-4/mag), parallactic DCR A_+ -94.1% (+1.13 -> +0.07 +/- 0.07), var_T
+          -43.8 sigma, and var_e -6.4 sigma. For galaxies, PhotoPipe BPZ (Z_B, T_B) ->
+          (b_ln, V_DCR) via apply_chromatic_psf_shift closes the 4000 A break across all 4
+          tomographic bins to 0.00 x 10^-3 (where linear g-i fails in Bin 3 at +3.00 x 10^-3)
+          and cuts extreme blue-red Narcissus #16 galaxy size swing by 91.5% (+1.07% -> +0.09%).
+  psf_brighter_fatter:
+    label: Brighter-fatter flux-dependence in the PSF model
+    rationale: >-
+      PSFEx carries no flux or magnitude context key (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE),
+      leaving electrostatic charge deflection (brighter-fatter) unmodelled in the PSF:
+      bright PSF training stars appear slightly larger and slightly stretched along the CCD
+      serial axis (18.0 sigma dg1/dmag = +1.08 +/- 0.06e-4 gradient on 716 exposures) than
+      faint lensing galaxies at F -> 0. In jax_psf_package, evaluating the electrostatic
+      correction in the flux-linear coordinate x_bf(mag) proportional to 10^(-0.4 (mag - mag_0))
+      saturates smoothly as F -> 0; naive linear-magnitude extrapolation instead overshoots
+      F -> 0 by 2.76x at mag = 23, which the fp-p113 real-galaxy scorecard caught as
+      Delta c_1 = -5.7 +/- 0.2e-4 (CCD-axis only) and Delta alpha = +0.0025 +/- 0.0007.
+    options:
+      none:
+        label: No brighter-fatter term in the PSF model (Run 1, v2.1.0-rc.2)
+      flux_linear_x_bf:
+        label: Electrostatic flux-linear F -> 0 coordinate x_bf(mag) (feat/jax-pixel-psf 8ce5413a)
+        description: >-
+          Evaluates brighter-fatter linearly in star flux F so faint galaxies approach the
+          exact F -> 0 asymptote (x_bf = +1.0857 vs linear-mag Delta_mag = +3.0 at mag = 23).
+          Verified decoupled from chromaticity on pilot40 (bf_slope_T = -0.008 +/- 0.025 %/mag,
+          dT/d(r-i) = -0.02 +/- 0.07%, feat/jax-psf-chromatic 31b6f6e8 and
+          feat/jax-psf-rung2-nonaffine 24283272).
+      linear_mag:
+        label: Linear extrapolation in magnitude to mag = 23
+        excluded: >-
+          Overshoots the electrostatic F -> 0 asymptote by 2.76x at mag = 23, inducing
+          Delta c_1 = -5.7 +/- 0.2e-4 and Delta alpha = +0.0025 +/- 0.0007 on 2.88M real
+          fp-p113 galaxies.
   psf_colour_purification:
     label: External g−i and purity verdict for PSF stars; galaxies at g−i = 1.1
     rationale: >-

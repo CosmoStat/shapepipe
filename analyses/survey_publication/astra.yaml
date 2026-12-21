@@ -26,6 +26,8 @@ outputs:
     - pixel_completeness
     - row_partitioning
     - primary_overlap_flag
+    recipe:
+      command: python workflow/scripts/publish_hats.py --out {output}
 decisions:
   tile_universe:
     label: Dateline-redundant and polar-cap tiles are not in the catalogue

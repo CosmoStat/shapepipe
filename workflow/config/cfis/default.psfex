@@ -37,7 +37,7 @@ PHOTFLUXERR_KEY FLUXERR_AUTO # Catalogue parameter for photometric error
 
 #----------------------------- PSF variability -------------------------------
 
-# @sc [decision:preparation.object_position_columns,decision:star_selection_psf.psf_model_complexity,decision:star_selection_psf.psf_chromaticity]
+# @sc [decision:preparation.object_position_columns,decision:star_selection_psf.psf_model_complexity,decision:star_selection_psf.psf_chromaticity,decision:star_selection_psf.psf_brighter_fatter]
 PSFVAR_KEYS     XWIN_IMAGE,YWIN_IMAGE # Catalogue or FITS (preceded by :) params
 # @sc [decision:star_selection_psf.psf_model_complexity]
 PSFVAR_GROUPS   1,1             # Group tag for each context key
