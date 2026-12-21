@@ -119,10 +119,7 @@ decisions:
       native_grid_nearest:
         label: Nearest tile label at each exposure pixel centre, through both WCSs
       flip_only_overlay:
-        label: Tile stamp rotated for upside-down CCDs, laid on the exposure stamp
-        excluded: >-
-          Ignores the subpixel offsets and residual rotations between the tile and exposure
-          grids measured on 188.307.
+        label: Tile stamp rotated for upside-down CCDs, laid on the exposure stamp (run 1; ignores the subpixel offsets and residual rotations between the tile and exposure grids measured on 188.307)
   stamp_positioning_and_padding:
     label: Nearest-pixel stamp extraction with zero padding
     rationale: >-
