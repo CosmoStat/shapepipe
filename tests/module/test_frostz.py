@@ -265,7 +265,9 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     assert np.isnan(got_pq[2])
 
 
-def test_frostz_flux_modes_partial_bands_and_make_cat_flag(tmp_path):
+def test_frostz_flux_modes_partial_bands_and_make_cat_flag(
+    bundle_path, tmp_path
+):
     """FrostzPhotoz reads FLUX_SW in shape_weighted mode, handles 2-band
     partial tiles, marks r-only rows CHROM_VALID=False, and make_cat records
     PSF_COLOUR_OWN from frostz_sed."""
@@ -276,8 +278,7 @@ def test_frostz_flux_modes_partial_bands_and_make_cat_flag(tmp_path):
         save_psf_colour_from_frostz,
     )
 
-    bundle = tmp_path / "bundle.npz"
-    _write_bundle(bundle)
+    bundle = bundle_path
 
     # 3 objects: (0) 5-band with distinct SW vs Tractor colour, (1) 2-band r+i,
     # (2) r-only (single band -> CHROM_VALID=False, PSF_COLOUR_OWN=0).

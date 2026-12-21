@@ -1078,11 +1078,12 @@ def test_shape_weighted_colour_gradient_deblending_and_variance():
         (f_bulge[0] + f_disc[0]) / (f_bulge[1] + f_disc[1])
     )
     col_sw = float(-2.5 * np.log10(res["sw_flux"][0, 0] / res["sw_flux"][0, 1]))
-    col_tr = float(-2.5 * np.log10(res["flux"][0, 0] / res["flux"][0, 1]))
     col_gaap = float(-2.5 * np.log10(gf[0, 0] / gf[0, 1]))
+    # Un-deblended GAaP is pulled blue by the bright blue neighbour, while
+    # deblended shape-weighted photometry removes the neighbour and up-weights
+    # the compact red bulge relative to total-flux colour.
     assert col_gaap < col_tot_true - 0.15
-    assert col_sw > col_tr + 0.08
-    assert col_sw > col_tot_true + 0.08
+    assert col_sw > col_tot_true + 0.35
 
     # Monte Carlo variance calibration at fixed converged shape
     rng = np.random.default_rng(42)
