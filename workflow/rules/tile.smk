@@ -1193,11 +1193,10 @@ rule final_cat_merge:
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
         # Compose final_cat.param with the optional HSC z, Stage 2 native and genshear
-        # column files. genshear-only drops the ngmix shape columns but keeps the
-        # NGMIX_SNR_* / NGMIX_NFEV_FIT_* diagnostics the catalogue cuts read.
+        # column files. genshear-only tiles carry no NGMIX_* column, so none is requested.
         + (
             " --param-file <("
-            + (f"grep -v -E '^NGMIX_' '{{params.param_file}}'; grep -E '^NGMIX_(SNR|NFEV_FIT)_' '{{params.param_file}}'"
+            + (f"grep -v -E '^NGMIX_' '{{params.param_file}}'"
                if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
             + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
             + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
