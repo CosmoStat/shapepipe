@@ -9,7 +9,8 @@ Config ([MORPHOLOGY_RUNNER]):
     N_CELL           PSF cells per tile side for the star stack (default 5)
     MIN_PSF_STARS    stars a cell needs for its own stack (default 12)
     N_ITER           iterations per model (default 15)
-    N_WORKERS        CPU worker processes (default 1; ignored on a GPU)
+    N_WORKERS        CPU worker processes; 1 (default) fits in this process,
+                     on a GPU if JAX has one
 
 """
 

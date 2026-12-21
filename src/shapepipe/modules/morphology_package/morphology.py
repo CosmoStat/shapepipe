@@ -215,7 +215,7 @@ def fit_arrays(img, ivar, psf, psf_index, x, y, mag_auto, flux_radius,
     n_iter : int, optional
         Iterations per model
     n_workers : int, optional
-        CPU worker processes; ignored on a GPU
+        CPU worker processes; 1 fits in this process, on a GPU if JAX has one
 
     Returns
     -------
@@ -428,7 +428,7 @@ def measure_tile(det_cat_path, image_path, weight_path, tile_id, output_path,
     n_iter : int, optional
         Iterations per model
     n_workers : int, optional
-        CPU worker processes
+        CPU worker processes, see :func:`fit_arrays`
     w_log : logging.Logger, optional
         Logger
 

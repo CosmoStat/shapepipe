@@ -471,5 +471,6 @@ morphology: false
 # `exposure_models`, the coadd of the exposure PSFEx models (regularized ones
 # included) that the shapes use.
 morphology_psf: stars
-# CPU worker processes per tile.
+# CPU worker processes per tile. The rule asks for no GPU; to fit on one, set 1
+# and run the stage in a GPU job.
 morphology_workers: 8
