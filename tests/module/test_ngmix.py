@@ -5,7 +5,7 @@ from collections import Counter
 from astropy.io import fits
 from astropy.wcs import WCS
 import galsim
-from hypothesis import given
+from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 from hypothesis.extra import numpy as hnp
 import numpy as np
@@ -66,6 +66,7 @@ STAMPS = hnp.arrays(
 )
 
 
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(
     STAMPS,
     rotated_ccds,
@@ -77,6 +78,7 @@ def test_megacam_flip_preserves_shape_and_is_involution(vign, ccd_nb):
     npt.assert_allclose(Ngmix.MegaCamFlip(flipped, ccd_nb), vign)
 
 
+@settings(suppress_health_check=[HealthCheck.too_slow])
 @given(
     STAMPS,
     unrotated_ccds,
