@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Rebuild a HATS partition list from VOSpace's published leaf listing."""
+"""Rebuild VOSpace HATS partition lists and flat exposure metadata from published leaves."""
 
 import argparse
 import csv
@@ -37,6 +37,22 @@ def partitions(client, root):
     return sorted(pixels)
 
 
+def exposure_slices(client, root):
+    """List complete per-pixel exposure metadata leaves, ignoring temporary names."""
+    directory = root.rstrip('/') + '/exposures/by_pixel'
+    if not exists(client, directory):
+        return []
+    pixels = set()
+    for name in client.listdir(directory, force=True):
+        name = name.rsplit('/', 1)[-1]
+        leaf = re.fullmatch(r'Npix=(\d+)\.parquet', name)
+        if leaf:
+            pixel = int(leaf.group(1))
+            if 0 <= pixel < 12 * 4 ** 5:
+                pixels.add(pixel)
+    return sorted(pixels)
+
+
 def reindex(client, root):
     """Overwrite only partition_info.csv with the remote listing."""
     pixels = partitions(client, root)
@@ -50,12 +66,48 @@ def reindex(client, root):
     return pixels
 
 
+def rebuild_exposure_metadata(client, root):
+    """Concatenate and deduplicate per-pixel exposure slices into exposure_metadata.parquet."""
+    pixels = exposure_slices(client, root)
+    if not pixels:
+        return []
+
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    base = root.rstrip('/')
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        tables = []
+        for pixel in pixels:
+            local = tmp_dir / f'Npix={pixel}.parquet'
+            client.copy(f'{base}/exposures/by_pixel/Npix={pixel}.parquet', str(local))
+            tables.append(pq.read_table(local).replace_schema_metadata(None))
+        combined = pa.concat_tables(tables)
+        seen = set()
+        keep = []
+        for idx, exp_id in enumerate(combined['EXP_ID'].to_pylist()):
+            if exp_id not in seen:
+                seen.add(exp_id)
+                keep.append(idx)
+        deduped = combined.take(keep).sort_by([('EXP_ID', 'ascending')])
+        out = tmp_dir / 'exposure_metadata.parquet'
+        pq.write_table(deduped, out, compression='zstd')
+        client.copy(str(out), f'{base}/exposure_metadata.parquet', send_md5=True)
+    return deduped['EXP_ID'].to_pylist()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('root', help='VOSpace catalogue root')
+    parser.add_argument('root', help='VOSpace catalogue or release root')
+    parser.add_argument('--exposures', action='store_true',
+                        help='Rebuild <root>/exposure_metadata.parquet from exposures/by_pixel leaves')
     args = parser.parse_args()
     from vos import Client
-    reindex(Client(), args.root)
+    if args.exposures:
+        rebuild_exposure_metadata(Client(), args.root)
+    else:
+        reindex(Client(), args.root)
 
 
 if __name__ == '__main__':

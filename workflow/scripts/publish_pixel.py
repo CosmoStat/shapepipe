@@ -7,7 +7,7 @@ import tempfile
 
 import yaml
 
-from build_hats_pixel import build_pixel, write_catalogue_metadata
+from build_hats_pixel import build_exposure_metadata, build_pixel, write_catalogue_metadata
 from build_map_pixel import build_maps
 from index_vos import reindex
 from publish_vos import exists, upload_once
@@ -40,7 +40,7 @@ def require_owner(pixel, cluster, claims):
 
 
 def publish(client, args):
-    """Build, upload and index the catalogues, then publish the maps."""
+    """Build, upload and index the catalogues, per-pixel exposure metadata, and maps."""
     require_owner(args.pixel, args.cluster, args.claims)
     output = Path(args.output)
     root = args.root.rstrip('/')
@@ -50,7 +50,8 @@ def publish(client, args):
     ]:
         catalogue = output / name
         sample = build_pixel(args.pixel, kind, source, args.products_dir, args.run_dir,
-                             catalogue, args.sha, args.mask, schema_from=schema)
+                             catalogue, args.sha, args.mask, schema_from=schema,
+                             tile_source_list=args.tile_list)
         remote = root + '/' + name
         upload_once(client, sample, remote + '/' + sample.relative_to(catalogue).as_posix())
         with tempfile.TemporaryDirectory() as tmp:
@@ -60,6 +61,11 @@ def publish(client, args):
                 if not exists(client, uri):
                     upload_once(client, Path(tmp) / relative, uri)
         reindex(client, remote)
+    exp_slice = build_exposure_metadata(
+        args.pixel, args.exposure_list, args.products_dir, args.run_dir,
+        output, args.sha, args.mask,
+    )
+    upload_once(client, exp_slice, root + '/exposures/by_pixel/' + exp_slice.name)
     maps = build_maps(args.pixel, args.exposure_list, args.products_dir, args.run_dir,
                       output / 'maps', args.sha, args.mask)
     for name, path in maps.items():

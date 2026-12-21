@@ -37,6 +37,7 @@ def patch(tmp_path):
             f['XWIN_WORLD'] = [coords[n][0], coords[(n + 1) % 4][0]]
             f['YWIN_WORLD'] = [10., 10.]
             f['VALUE'] = [n * 2, n * 2 + 1]
+            f['TILE_UNIQUE_ID'] = np.array([(100 + n) * 10**9 + 1, (100 + n) * 10**9 + 2], dtype='i8')
         expected.extend([(n * 2, coords[n][0], 10.),
                          (n * 2 + 1, coords[(n + 1) % 4][0], 10.)])
     listing = tmp_path / 'pixel_tiles.csv'
@@ -152,6 +153,7 @@ def test_vector_columns_empty_and_nonempty(patch):
                 f['XWIN_WORLD'] = np.array([], dtype='f8')
                 f['YWIN_WORLD'] = np.array([], dtype='f8')
                 f['VALUE'] = np.array([], dtype='i8')
+                f['TILE_UNIQUE_ID'] = np.array([], dtype='i8')
             f['FLUX_APER'] = np.ones((0 if i == 0 else 2, 1), dtype='f4')
     mixed = builder.build_pixel(pixels[0], 'tiles', listing, products, root,
                                 root / 'mixed', 'abc', mask)
@@ -184,7 +186,7 @@ def test_multiple_mask_provenance(patch):
 
 
 def test_star_partition_and_unlisted_pixel(patch, monkeypatch):
-    root, products, mask, _, pixels, _ = patch
+    root, products, mask, tile_listing, pixels, _ = patch
     coords = np.array([10., 11., 12., 13.])
     sp = compute_spatial_index(coords, np.full(4, 10.)) >> 48
     import pyarrow as pa
@@ -198,14 +200,17 @@ def test_star_partition_and_unlisted_pixel(patch, monkeypatch):
     listing.write_text('pixel,exp_id\n' + ''.join(f'{p},123456\n' for p in pixels))
     collected = []
     for p in pixels:
-        path = builder.build_pixel(p, 'stars', listing, products, root, root / 'stars', 'abc', mask)
+        path = builder.build_pixel(p, 'stars', listing, products, root, root / 'stars', 'abc', mask,
+                                   tile_source_list=tile_listing)
         star_tab = pq.ParquetFile(path).read()
         assert 'PRIMARY' not in star_tab.schema.names
+        assert 'OBJECT_ID' in star_tab.schema.names
         collected.extend(star_tab['SOURCE_ORDINAL'].to_pylist())
     assert sorted(collected) == list(range(4))
     listing.write_text('pixel,exp_id\n' + ''.join(f'{p},123456\n' for p in pixels[:-1]))
     with pytest.raises(ValueError, match=f'123456.*{pixels[-1]}'):
-        builder.build_pixel(pixels[0], 'stars', listing, products, root, root / 'other', 'abc', mask)
+        builder.build_pixel(pixels[0], 'stars', listing, products, root, root / 'other', 'abc', mask,
+                            tile_source_list=tile_listing)
 
 
 @pytest.mark.parametrize('dtype', ['S6', 'U6'])
