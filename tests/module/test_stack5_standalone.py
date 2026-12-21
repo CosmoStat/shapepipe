@@ -154,10 +154,11 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
 
         val_out = tmp_path / f"val_{ccd}"
         val_out.mkdir()
+        val_prefix = val_out / "validation_psf"
         interp = PSFExInterpolator(
             str(psf_file),
             te_path,
-            str(val_out),
+            str(val_prefix),
             f"-2236653-{ccd}",
             logging.getLogger("test_stack5"),
             pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
