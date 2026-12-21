@@ -1270,6 +1270,11 @@ rule clean_tile:
         # off wildcards.exp alone.
         cat = lambda wc: final_cat(wc.tile),
         stats = rules.tile_make_cat.output.stats,
+        # Tractor reads the detection products cleanup removes; without frostz
+        # it is not upstream of the final catalogue, so order it here.
+        **({"tractor": rules.tile_tractor.output.phot} if TRACTOR_PHOTOMETRY else {}),
+        **({"frostz": rules.tile_frostz.output.sed}
+           if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
     output:
         tombstone = f"{TILE_DIR}/cleaned.json"
     params:

@@ -976,17 +976,21 @@ def frostz_sed(tile):
 
 
 def tractor_targets():
-    return (
-        [tile_manifest(t, "tile_tractor") for t in TILES_READY]
-        if TRACTOR_PHOTOMETRY
-        else []
-    )
+    """Each tile's published Tractor photometry. The work-tree manifest is not
+    a target: clean_tile removes it once the final catalogue exists."""
+    if not TRACTOR_PHOTOMETRY:
+        return []
+    return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/tractor_phot-{t}.parquet"
+            for t in TILES_READY]
 
 
 def frostz_targets():
+    """Each tile's published frostz table, when frostz runs as its own stage
+    (fused, tile_tractor publishes it beside the photometry)."""
     if not FROSTZ_PHOTOZ or FROSTZ_FUSED:
         return []
-    return [tile_manifest(t, "tile_frostz") for t in TILES_READY]
+    return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
+            for t in TILES_READY]
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not

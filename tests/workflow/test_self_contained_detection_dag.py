@@ -167,3 +167,24 @@ def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
     assert len(full) == 4
     # staged() with include_catalogues=False must not require inputs.catalogues
     assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
+
+
+@pytest.mark.parametrize("frostz", [False, True])
+def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
+    """With Tractor on (alone or fused with frostz), `all` asks for the
+    published photometry, not the work-tree manifest clean_tile removes, and
+    clean_tile waits for Tractor."""
+    extra = dict(tractor_photometry=True)
+    if frostz:
+        extra.update(frostz_photoz=True, frostz={"fused_with_tractor": True})
+    c = _make_campaign(tmp_path / f"tractor-{frostz}", **extra)
+    with resolve_dag(c) as r:
+        targets = {str(f) for f in r.jobs_for("all")[0].input}
+        for job in r.jobs_for("tile_tractor"):
+            tile = job.wildcards.tile
+            phot = {str(f) for f in job.output if str(f).endswith(".parquet")}
+            assert phot and phot <= targets
+            assert str(c.tile_manifest(tile, "tile_tractor")) not in targets
+            clean = next(j for j in r.jobs_for("clean_tile")
+                         if j.wildcards.tile == tile)
+            assert phot <= {str(f) for f in clean.input}
