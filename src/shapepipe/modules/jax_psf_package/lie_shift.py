@@ -13,38 +13,20 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from shapepipe.modules.jax_psf_package.render import (
-    _resample_matrix_1d,
-    stamp_lie_derivatives,
-)
+from shapepipe.modules.jax_psf_package.render import _resample_matrix_1d
 
 # Objects per compiled call. The last chunk of a CCD is padded to this size, so
 # every CCD of a tile reuses one compilation.
 CHUNK = 512
 
-# Zero padding of the derivative FFTs: 51 + 2 * 15 = 81 = 3**4. The renderer's
-# default of 16 gives 83, a prime length.
-DERIVATIVE_PAD = 15
 
-
-@partial(jax.jit, static_argnums=(6, 7, 8, 9))
+@partial(jax.jit, static_argnums=(6, 7, 8))
 def _render_chunk(
     coeffs, basis, delta3, derivatives, off_x, off_y,
-    sampling, n_native, lanczos_a, own_derivatives,
+    sampling, n_native, lanczos_a,
 ):
     stamps = jnp.tensordot(coeffs, basis, axes=(1, 0))
-    if own_derivatives:
-        _, _, dg1, dg2, dlnt = stamp_lie_derivatives(
-            stamps, jnp.zeros((len(stamps), 2)), DERIVATIVE_PAD
-        )
-        stamps = (
-            stamps
-            + delta3[:, 0, None, None] * dg1
-            + delta3[:, 1, None, None] * dg2
-            + delta3[:, 2, None, None] * dlnt
-        )
-    else:
-        stamps = stamps + jnp.tensordot(delta3, derivatives, axes=(1, 0))
+    stamps = stamps + jnp.tensordot(delta3, derivatives, axes=(1, 0))
 
     matrix = jax.vmap(
         lambda off: _resample_matrix_1d(
@@ -55,8 +37,7 @@ def _render_chunk(
 
 
 def chromatic_stamps(
-    coeffs, basis, delta3, derivatives, offsets, sampling, lanczos_a,
-    own_derivatives=False,
+    coeffs, basis, delta3, derivatives, offsets, sampling, lanczos_a
 ):
     """Native-pixel chromatic PSF stamps ``(N, n_native, n_native)``.
 
@@ -70,13 +51,13 @@ def chromatic_stamps(
         ``(N, 3)`` chromatic ``(dg1, dg2, dlnT)`` of each object
     derivatives : numpy.ndarray
         ``(3, n_model, n_model)`` CCD-mean derivatives of the model stamp with
-        respect to ``(g1, g2, ln T)``; unused with ``own_derivatives``
+        respect to ``(g1, g2, ln T)``, as in the numpy path. Each object's own
+        derivatives would be closer to the exact affine transform, but the
+        stamps would then depend on the backend.
     offsets : numpy.ndarray or None
         ``(N, 2)`` sub-pixel ``(dx, dy)`` of each PSF centre
     sampling, lanczos_a
         As for ``psfex_interp.native_psf_stamps``
-    own_derivatives : bool, optional
-        Differentiate each object's own stamp instead of using ``derivatives``
 
     """
     n = len(coeffs)
@@ -95,7 +76,7 @@ def chromatic_stamps(
             _render_chunk(
                 np.pad(coeffs[part], pad), basis, np.pad(delta3[part], pad),
                 derivatives, off[:, 0], off[:, 1],
-                float(sampling), n_native, int(lanczos_a), own_derivatives,
+                float(sampling), n_native, int(lanczos_a),
             )
         )
     for start, stamps in zip(range(0, n, CHUNK), pending):
