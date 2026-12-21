@@ -56,6 +56,9 @@ _FREE_BDF = np.array([1, 1, 1, 0, 1, 1, 1], dtype=bool)
 # fit cannot grow.
 _RE_START_MIN = 1.0
 
+# x64 is on, so untyped arrays would promote the fit to float64.
+_ZERO = np.zeros(1, dtype=np.float32)
+
 _COMPILED: dict[tuple, object] = {}
 
 
@@ -199,9 +202,11 @@ def _growth_radii(image, good, x, y, total, fractions, stamp_s):
     curve reaches the fraction. Masked pixels are filled with the mean of the
     good pixels in their annulus. NaN where the curve never gets there.
     """
-    yy, xx = jnp.mgrid[0:stamp_s, 0:stamp_s]
+    yy, xx = jnp.asarray(
+        np.mgrid[0:stamp_s, 0:stamp_s], dtype=jnp.float32
+    )
     r = jnp.sqrt((xx - x) ** 2 + (yy - y) ** 2).ravel()
-    edges = jnp.arange(0, 2 * stamp_s + 1) * 0.25
+    edges = 0.25 * jnp.arange(2 * stamp_s + 1, dtype=jnp.float32)
     # Pixel coverage of a circle, linear across the pixel it cuts.
     cover = jnp.clip(edges[:, None] + 0.5 - r[None, :], 0.0, 1.0)
     # A radius below half a pixel covers part of the central pixel only.
@@ -210,7 +215,7 @@ def _growth_radii(image, good, x, y, total, fractions, stamp_s):
     area = ring.sum(axis=1)
     seen = ring @ good
     flux = ring @ (image * good) * area / jnp.maximum(seen, 1e-6)
-    curve = jnp.concatenate([jnp.zeros(1), jnp.cumsum(flux)]) / total
+    curve = jnp.concatenate([_ZERO, jnp.cumsum(flux)]) / total
 
     def first(frac):
         above = curve[1:] >= frac
@@ -241,7 +246,7 @@ def _fit_target(theta, x0, y0, active, psf_k, psf_re, data, ivar, flux_auto,
     others = active.at[0].set(False)
 
     def neighbour(th, a, b):
-        par = jnp.concatenate([th, jnp.zeros(1)])
+        par = jnp.concatenate([th, _ZERO])
         amp, _ = _profile(par, kx, ky, tbl)
         return _image(amp * _phase(par, a, b, kx, ky), psf_k, stamp_s, fft_n)
 
@@ -249,9 +254,9 @@ def _fit_target(theta, x0, y0, active, psf_k, psf_re, data, ivar, flux_auto,
     coeff, project, dperp = _projector(nbr * sw, d * sw)
 
     x, y = x0[0], y0[0]
-    scene = jnp.concatenate([theta[0], jnp.zeros(1)])
-    logre = jnp.maximum(scene[2], np.log(_RE_START_MIN))
-    centre = jnp.zeros(NPAR).at[2].set(logre)
+    scene = jnp.concatenate([theta[0], _ZERO])
+    logre = jnp.maximum(scene[2], np.float32(np.log(_RE_START_MIN)))
+    centre = jnp.zeros(NPAR, jnp.float32).at[2].set(logre)
     base = scene.at[2].set(logre)
     start3 = jnp.stack([
         base.at[3].set(1.0).at[4:6].set(0.0),
@@ -290,7 +295,7 @@ def _fit_target(theta, x0, y0, active, psf_k, psf_re, data, ivar, flux_auto,
         flux = (t[0] @ dperp) / tt
         resid = dperp - flux * t[0]
         jac = flux * (t[1:] - ((t[1:] @ t[0]) / tt)[:, None] * t[0])
-        hess = jac @ jac.T + jnp.eye(2)
+        hess = jac @ jac.T + jnp.eye(2, dtype=jnp.float32)
         delta = jnp.linalg.solve(hess, jac @ resid - par[:2])
         return resid @ resid, delta
 
