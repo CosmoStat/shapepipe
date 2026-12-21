@@ -15,7 +15,6 @@ import numpy as np
 
 TYPES = ("noshear", "1p", "1m", "2p", "2m")
 EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
-KEYS = ("image", "weight", "noise", "psf", "jac", "offset", "psf_offset")
 # Flag written for a type whose fit did not converge (ngmix's MAXITER).
 FIT_FAILED = 32
 # Levenberg-Marquardt stopping rule of both fast engines (jax_backend,
@@ -70,14 +69,28 @@ def buckets(objects):
     return out
 
 
+def row_arrays(image, weight, jac, offset, psf_irr):
+    """One row of per-image detection as arrays, for the ``fit_rows`` program.
+
+    ``image`` and ``weight`` (E, N, N) are one metacalibrated image of an
+    object and its weight with the row's neighbour mask at zero; ``jac``
+    (E, 2, 2) as :func:`obs_arrays`; ``offset`` (E, 2) the row's centre on
+    each epoch's stamp, ``[row, col]`` from the stamp centre; ``psf_irr``
+    (E,) the reconvolution PSF's sigma squared [arcsec^2].
+    """
+    return {"image": image, "weight": weight, "jac": jac, "offset": offset,
+            "psf_irr": psf_irr}
+
+
 def pack(objs, n_e, batch):
-    """Stack objects into ``{key: (batch, n_e, ...)}`` arrays."""
+    """Stack objects into ``{key: (batch, n_e, ...)}`` arrays, keys in the
+    order of the first object's."""
     first = objs[0]
-    arrays = {k: np.zeros((batch, n_e) + first[k].shape[1:]) for k in KEYS}
+    arrays = {k: np.zeros((batch, n_e) + first[k].shape[1:]) for k in first}
     for b in range(batch):
         o = objs[b] if b < len(objs) else first
         e = len(o["image"])
-        for k in KEYS:
+        for k in first:
             arrays[k][b, :e] = o[k]
             arrays[k][b, e:] = o[k][0]
         arrays["weight"][b, e:] = 0.0
@@ -88,24 +101,12 @@ def pack(objs, n_e, batch):
 
 def unpack(out, j):
     """Object ``j`` of an engine result, as the stock fit's dicts."""
-    resdict = {}
-    for t, name in enumerate(TYPES):
-        pars = out["pars"][j, t]
-        cov = out["pars_cov"][j, t]
-        flags = int(out["flags"][j, t]) * FIT_FAILED
-        resdict[name] = {
-            "flags": flags,
-            "pars": pars,
-            "pars_cov": cov,
-            "g": pars[2:4],
-            "g_cov": cov[2:4, 2:4],
-            "T": pars[4],
-            "T_err": np.sqrt(cov[4, 4]),
-            "flux": pars[5],
-            "flux_err": np.sqrt(cov[5, 5]),
-            "s2n": out["s2n"][j, t],
-            "nfev": int(out["niter"][j, t]),
-        }
+    resdict = {name: fit_one(out, j, t) for t, name in enumerate(TYPES)}
+    return dict(psf_dicts(out, j), resdict=resdict)
+
+
+def psf_dicts(out, j):
+    """``reconv`` and ``orig``: object ``j``'s PSF dicts as the stock path's."""
     reconv = {
         "g_psf": np.zeros(2),
         "g_psf_err": np.zeros(2),
@@ -120,18 +121,51 @@ def unpack(out, j):
         "T_psf_err": out["T_err_psf_orig"][j],
         "n_epoch": int(out["n_psf_orig"][j]),
     }
-    return {"resdict": resdict, "reconv": reconv, "orig": orig}
+    return {"reconv": reconv, "orig": orig}
 
 
-def fit_remote(client, objects, cen_sigmas):
+def fit_one(out, j, t=None):
+    """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output."""
+    ix = (j,) if t is None else (j, t)
+    pars = out["pars"][ix]
+    cov = out["pars_cov"][ix]
+    return {
+        "flags": int(out["flags"][ix]) * FIT_FAILED,
+        "pars": pars,
+        "pars_cov": cov,
+        "g": pars[2:4],
+        "g_cov": cov[2:4, 2:4],
+        "T": pars[4],
+        "T_err": np.sqrt(cov[4, 4]),
+        "flux": pars[5],
+        "flux_err": np.sqrt(cov[5, 5]),
+        "s2n": out["s2n"][ix],
+        "nfev": int(out["niter"][ix]),
+    }
+
+
+def split(out, j, program="pipeline"):
+    """Object ``j`` of a JAX program's output.
+
+    ``pipeline``: :func:`unpack`. ``fit_rows``: :func:`fit_one`.
+    ``metacal``: ``{key: value of object j}``.
+    """
+    if program == "pipeline":
+        return unpack(out, j)
+    if program == "fit_rows":
+        return fit_one(out, j)
+    return {k: v[j] for k, v in out.items()}
+
+
+def fit_remote(client, objects, cen_sigmas, program="pipeline"):
     """:meth:`JaxEngine.run` through a :class:`.gpu_server.ServerClient`."""
-    groups = buckets(objects)
+    groups = {(program,) + key: idx for key, idx in buckets(objects).items()}
     # Stream one packed bucket at a time so feeder RSS holds only one bucket's arrays
     stream = (
         (
             key,
             (
-                pack([objects[i] for i in idx], key[0], len(idx)),
+                pack([objects[i] for i in idx], key[1], len(idx)),
                 np.asarray([cen_sigmas[i] for i in idx], dtype=float),
             ),
         )
@@ -141,5 +175,5 @@ def fit_remote(client, objects, cen_sigmas):
     results = [None] * len(objects)
     for key, idx in groups.items():
         for j, i in enumerate(idx):
-            results[i] = unpack(out[key], j)
+            results[i] = split(out[key], j, program)
     return results

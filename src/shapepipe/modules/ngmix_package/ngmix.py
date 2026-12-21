@@ -3882,7 +3882,9 @@ class JaxBackend(StockBackend):
             from shapepipe.modules.ngmix_package.gpu_server import ServerClient
 
             client = ServerClient(os.environ["SP_NGMIX_SERVER"], **engine)
-            self._run = lambda objs, cs: fit_remote(client, objs, cs)
+            self._run = lambda objs, cs, program="pipeline": fit_remote(
+                client, objs, cs, program
+            )
         else:
             from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
 
@@ -3905,9 +3907,61 @@ class JaxBackend(StockBackend):
             idx.append(k)
             objs.append(obs_arrays(obs))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
-        for k, r in zip(idx, self._run(objs, cen_sigmas)):
-            out[k] = MetacalResult(r["resdict"], r["reconv"], r["orig"])
+        if self._per_image:
+            results = self._fit_per_image(
+                [jobs[k].candidate for k in idx], objs, cen_sigmas
+            )
+        else:
+            results = [
+                MetacalResult(r["resdict"], r["reconv"], r["orig"])
+                for r in self._run(objs, cen_sigmas)
+            ]
+        for k, r in zip(idx, results):
+            out[k] = r
         return out
+
+    def _fit_per_image(self, candidates, objs, cen_sigmas):
+        """Per-image detection on the device: metacal of every object, the
+        decisions on the host, then the cold fits of every row.
+
+        @sc [decision:detection.per_image_detection]
+        """
+        from shapepipe.modules.ngmix_package import per_image_detection as pid
+        from shapepipe.modules.ngmix_package.batches import (
+            TYPES,
+            psf_dicts,
+            row_arrays,
+        )
+
+        mcal = self._run(objs, cen_sigmas, "metacal")
+        rows, row_cs, owners = [], [], []
+        for k, (cand, o, m) in enumerate(zip(candidates, objs, mcal)):
+            n_e, n = o["image"].shape[:2]
+            c = (n - 1) / 2.0
+            ims, wts = m["images"][:, :n_e], m["weights"][:n_e]
+            sigma = m["sigma"][:n_e]
+            coadder = pid.coadder_from_arrays(
+                o["jac"], o["offset"], o["weight"], m["nvf"][:n_e],
+                m["tables"][:n_e], sigma,
+            )
+            for t, seg, masks, origins in pid.rows_to_fit(coadder, ims, cand):
+                rows.append(row_arrays(
+                    ims[t], wts * ~masks, o["jac"], origins - c, sigma * sigma,
+                ))
+                row_cs.append(cen_sigmas[k])
+                owners.append((k, t, seg))
+        per_type = [[[] for _ in TYPES] for _ in objs]
+        for (k, t, seg), fit in zip(owners, self._run(rows, row_cs, "fit_rows")):
+            fit.update(pid.detection_columns(seg))
+            per_type[k][t].append(fit)
+        results = []
+        for k, m in enumerate(mcal):
+            psf = psf_dicts({key: [v] for key, v in m.items()}, 0)
+            results.append(PerImageResult(
+                rows=pid.slot_rows(per_type[k], TYPES),
+                reconv=psf["reconv"], orig=psf["orig"],
+            ))
+        return results
 
     def single_epoch(self, jobs):
         per_job = [

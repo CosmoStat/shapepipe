@@ -47,7 +47,7 @@ if os.environ.get("SP_JAX_CACHE_DIR"):
     jax.config.update("jax_compilation_cache_dir", os.environ["SP_JAX_CACHE_DIR"])
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
 
-from .batches import LM_PARS, buckets, pack, unpack  # noqa: E402
+from .batches import LM_PARS, buckets, pack, split  # noqa: E402
 from .jax_fitter import fit_gauss_lm_batch, make_sky_coords, psf_template_flux_init  # noqa: E402
 from .jax_metacal import SHEAR_STEP, make_batched_metacal_fn  # noqa: E402
 
@@ -112,29 +112,7 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
     mw = jnp.sum(mwts, axis=(2, 3))
 
     vs, us, areas = make_sky_coords(N, jacs, offsets)
-    init = jax.vmap(
-        lambda im, wt, v, u, a, pr: psf_template_flux_init(
-            im, wt, v, u, a, pr, jnp.zeros_like(pr), pr,
-            jnp.zeros((E,), dtype=jnp.int32), 1,
-        )
-    )(mims[:, 0], mwts, vs, us, areas, psf_irr)
-    init = jnp.zeros((B, 6)).at[:, 4].set(0.25).at[:, 5:].set(init)
-
-    ns = _fit_gal(mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma, init)
-    # Retry only failed real noshear fits (padding lanes have zero weight and must not trigger retry).
-    failed_ns = (ns["flags"] != 0) & (jnp.sum(mw, axis=1) > 0)
-
-    def _run_retry(_):
-        retry = _fit_gal(
-            mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma,
-            init.at[:, 4].set(1.0), active_mask=failed_ns,
-        )
-        use_retry = failed_ns & (retry["flags"] == 0)
-        return jax.tree_util.tree_map(
-            lambda a, b: jnp.where(
-                use_retry.reshape((B,) + (1,) * (a.ndim - 1)), b, a), ns, retry)
-
-    ns = jax.lax.cond(jnp.any(failed_ns), _run_retry, lambda _: ns, None)
+    ns, init = _fit_cold(mims[:, 0], mwts, vs, us, areas, psf_irr, cen_sigma)
 
     start = jnp.where((ns["flags"] == 0)[:, None], ns["pars"], init)
     rep = lambda x: jnp.broadcast_to(  # noqa: E731
@@ -150,7 +128,45 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
 
     out = {k: cat(k) for k in
            ("pars", "pars_cov", "s2n", "flags", "niter")}
-    out.update({
+    out.update(_psf_summary(opsf, ow, psf_irr, mw))
+    return out
+
+
+def _fit_cold(images, weights, vs, us, areas, psf_irr, cen_sigma):
+    """Fits of (B, E) stamps from the PSF-template flux, ``T = 0.25``, round
+    and centred, refit once from ``T = 1`` where they fail.
+
+    Returns the fit results and the start.
+    """
+    B, E = images.shape[:2]
+    init = jax.vmap(
+        lambda im, wt, v, u, a, pr: psf_template_flux_init(
+            im, wt, v, u, a, pr, jnp.zeros_like(pr), pr,
+            jnp.zeros((E,), dtype=jnp.int32), 1,
+        )
+    )(images, weights, vs, us, areas, psf_irr)
+    init = jnp.zeros((B, 6)).at[:, 4].set(0.25).at[:, 5:].set(init)
+
+    ns = _fit_gal(images, weights, vs, us, areas, psf_irr, cen_sigma, init)
+    # Retry only failed real fits (padding lanes have zero weight and must not trigger retry).
+    failed_ns = (ns["flags"] != 0) & (jnp.sum(weights, axis=(1, 2, 3)) > 0)
+
+    def _run_retry(_):
+        retry = _fit_gal(
+            images, weights, vs, us, areas, psf_irr, cen_sigma,
+            init.at[:, 4].set(1.0), active_mask=failed_ns,
+        )
+        use_retry = failed_ns & (retry["flags"] == 0)
+        return jax.tree_util.tree_map(
+            lambda a, b: jnp.where(
+                use_retry.reshape((B,) + (1,) * (a.ndim - 1)), b, a), ns, retry)
+
+    return jax.lax.cond(jnp.any(failed_ns), _run_retry, lambda _: ns, None), init
+
+
+def _psf_summary(opsf, ow, psf_irr, mw):
+    """Epoch-averaged original and reconvolution PSF columns."""
+    return {
         "T_psf_orig": _weighted_mean(opsf["T"], ow),
         "T_err_psf_orig": _weighted_mean(opsf["T_err"], ow),
         "g_psf_orig": _weighted_mean(opsf["g"], ow),
@@ -158,8 +174,37 @@ def _pipeline(mcal_fn, images, weights, noises, psfs, jacs, offsets,
         "n_psf_orig": jnp.sum(ow > 0, axis=1),
         "T_psf_reconv": _weighted_mean(2.0 * psf_irr, mw),
         "n_epoch": jnp.sum(mw > 0, axis=1),
-    })
+    }
+
+
+def _metacal_program(mcal_fn, images, weights, noises, psfs, jacs, offsets,
+                     psf_offsets, cen_sigma):
+    """Per-image detection, first half: metacal of a (B, E) batch.
+
+    Returns the metacalibrated images (B, 5, E, N, N), their weights
+    (B, E, N, N), reconvolution sigmas, noise variance factors and
+    filtered-noise tables (B, E, S) for the decisions the host takes, and
+    the PSF columns.
+    """
+    B, E = images.shape[:2]
+    epoch_w = jnp.sum(weights, axis=(2, 3))
+    opsf = _fit_psf(psfs, jacs, psf_offsets, cen_sigma, active_mask=(epoch_w.reshape(B * E) > 0))
+    ow = epoch_w * (opsf["flags"] == 0)
+    mims, mwts, sig, nvf, tables = mcal_fn(images, noises, psfs, weights, jacs)
+    out = {"images": mims, "weights": mwts, "sigma": sig, "nvf": nvf, "tables": tables}
+    out.update(_psf_summary(opsf, ow, sig * sig, jnp.sum(mwts, axis=(2, 3))))
     return out
+
+
+def _fit_rows_program(images, weights, jac, offset, psf_irr, cen_sigma):
+    """Per-image detection, second half: cold fits of (R, E) rows.
+
+    Each row is one image of one object with its own Jacobian origins
+    (the detected centre on each epoch) and its neighbour mask in the weight.
+    """
+    vs, us, areas = make_sky_coords(images.shape[-1], jac, offset)
+    res, _ = _fit_cold(images, weights, vs, us, areas, psf_irr, cen_sigma)
+    return {k: res[k] for k in ("pars", "pars_cov", "s2n", "flags", "niter")}
 
 
 class JaxEngine:
@@ -189,31 +234,41 @@ class JaxEngine:
         self.fp32 = fp32_metacal
         self._fns = {}
 
-    def _fn(self, n):
-        if n not in self._fns:
-            mcal = make_batched_metacal_fn(
-                stamp_size=n, mode=self.mode, psf_mode=self.psf_mode,
-                fp32=self.fp32, step=SHEAR_STEP,
-            )
-            self._fns[n] = jax.jit(partial(_pipeline, mcal))
-        return self._fns[n]
+    def _fn(self, n, program="pipeline"):
+        """The compiled ``program`` (one of ``PROGRAMS``) for stamps of ``n``."""
+        if (program, n) not in self._fns:
+            if program == "fit_rows":
+                fn = _fit_rows_program
+            else:
+                mcal = make_batched_metacal_fn(
+                    stamp_size=n, mode=self.mode, psf_mode=self.psf_mode,
+                    fp32=self.fp32, step=SHEAR_STEP,
+                    noise_table=program == "metacal",
+                )
+                fn = partial(PROGRAMS[program], mcal)
+            self._fns[program, n] = jax.jit(fn)
+        return self._fns[program, n]
 
-    def run(self, objects, cen_sigmas):
-        """Fit many objects.
+    def run(self, objects, cen_sigmas, program="pipeline"):
+        """Run ``program`` on many objects.
 
         Parameters
         ----------
         objects : list of dict
-            :func:`.batches.obs_arrays` of each object.
+            Each object's arrays: :func:`.batches.obs_arrays` for
+            ``pipeline`` and ``metacal``, :func:`.batches.row_arrays` for
+            ``fit_rows``.
         cen_sigmas : sequence of float
             Each object's centroid-prior width (its pixel scale, arcsec).
+        program : {"pipeline", "metacal", "fit_rows"}
+            ``pipeline``: metacal and fits on the tile's rows.
+            ``metacal`` and ``fit_rows``: the two halves of per-image
+            detection, with the decisions on the host between them.
 
         Returns
         -------
         list of dict
-            Per object: ``resdict`` (type -> fit dict with the keys the stock
-            fit results carry), ``reconv`` and ``orig`` (PSF dicts as
-            ``average_multiepoch_psf`` / ``average_original_psf`` return).
+            Per object, :func:`.batches.split` of the program's output.
         """
         results = [None] * len(objects)
         for (n_e, n), idx in sorted(buckets(objects).items()):
@@ -223,7 +278,14 @@ class JaxEngine:
                               self.batch_size)
                 cs = np.ones(self.batch_size)
                 cs[:len(chunk)] = [cen_sigmas[i] for i in chunk]
-                out = jax.device_get(self._fn(n)(*arrays.values(), cs))
+                out = jax.device_get(self._fn(n, program)(*arrays.values(), cs))
                 for j, i in enumerate(chunk):
-                    results[i] = unpack(out, j)
+                    results[i] = split(out, j, program)
         return results
+
+
+PROGRAMS = {
+    "pipeline": _pipeline,
+    "metacal": _metacal_program,
+    "fit_rows": _fit_rows_program,
+}
