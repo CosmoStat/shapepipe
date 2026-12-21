@@ -13,6 +13,7 @@ point ``(JPSF_RBL, JPSF_RVD)`` for exact star-to-galaxy cancellation.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import functools
 import json
 import math
 import os
@@ -399,6 +400,47 @@ def load_exposure_star_colours(
     r_m = np.where(matched, mr[safe], np.nan)
     i_m = np.where(matched, mi[safe], np.nan)
     return dict(r_i=r_m - i_m, g_r=g_m - r_m, g_i=g_m - i_m)
+
+
+def truth_sed_path() -> Optional[str]:
+    """Image-simulation truth spectral moments, or ``None``.
+
+    With ``SP_TRUTH_SED`` set to a Parquet table of every simulated object
+    (``RA``, ``DEC``, ``MAG_R``, ``B_LN``, ``V_DCR``, as the twin simulation's
+    colour-dependent PSF writes it), stars and galaxies take their spectral
+    moments from it in place of catalogue photometry, so the colour-corrected
+    PSF is evaluated at each object's true colour.
+    """
+    return os.environ.get("SP_TRUTH_SED") or None
+
+
+def load_truth_sed(
+    path: str | os.PathLike,
+    ra_deg: np.ndarray,
+    dec_deg: np.ndarray,
+    match_radius_arcsec: float = 1.0,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``(b_ln, v_dcr_45, valid)`` of the brightest truth object within
+    ``match_radius_arcsec`` of each position; unmatched positions are invalid."""
+    tree, mag, t_b_ln, t_v_dcr = _truth_sed(str(path))
+    q = _unit_xyz(np.asarray(ra_deg, dtype=np.float64), np.asarray(dec_deg, dtype=np.float64))
+    rad = 2.0 * math.sin(math.radians(match_radius_arcsec / 3600.0) / 2.0)
+    near = tree.query_ball_point(q, rad)
+    pick = np.array([min(n, key=mag.__getitem__) if n else -1 for n in near], dtype=np.int64)
+    valid = pick >= 0
+    safe = np.where(valid, pick, 0)
+    b_ln = np.where(valid, t_b_ln[safe], 0.0)
+    v_dcr = np.where(valid, t_v_dcr[safe], V_DCR_REF_ARCSEC2)
+    return b_ln, v_dcr, valid
+
+
+@functools.lru_cache(maxsize=2)
+def _truth_sed(path: str):
+    import pyarrow.parquet as pq
+
+    t = pq.read_table(path, columns=["RA", "DEC", "MAG_R", "B_LN", "V_DCR"])
+    ra, dec, mag, b_ln, v_dcr = (t[c].to_numpy() for c in t.column_names)
+    return cKDTree(_unit_xyz(ra, dec)), mag, b_ln, v_dcr
 
 
 def focal_plane_arcmin(ccd: int, pos_ccd: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

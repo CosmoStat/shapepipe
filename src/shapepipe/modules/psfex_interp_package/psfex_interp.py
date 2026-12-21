@@ -1046,7 +1046,24 @@ class PSFExInterpolator(object):
 
         if self.interp_PSFs is None:
             chrom_sed = None
-            if self._bpz_dir:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                truth_sed_path,
+            )
+
+            if truth_sed_path():
+                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                    load_truth_sed,
+                )
+
+                cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
+                cat_tmp.open()
+                chrom_sed = load_truth_sed(
+                    truth_sed_path(),
+                    np.copy(cat_tmp.get_data()["XWIN_WORLD"]),
+                    np.copy(cat_tmp.get_data()["YWIN_WORLD"]),
+                )
+                cat_tmp.close()
+            elif self._bpz_dir:
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                     load_exposure_star_colours,
                     star_spectral_moments,
@@ -1407,7 +1424,20 @@ class PSFExInterpolator(object):
         ]
 
         tile_bpz = None
-        if self._bpz_dir and self._bpz_table:
+        from shapepipe.modules.jax_psf_package.bpz_chromatic import truth_sed_path
+
+        if truth_sed_path():
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import load_truth_sed
+
+            b_ln, v_dcr, valid = load_truth_sed(
+                truth_sed_path(), self.gal_pos[:, 0], self.gal_pos[:, 1]
+            )
+            tile_bpz = dict(b_ln=b_ln, v_dcr_45=v_dcr, valid=valid)
+            self._w_log.info(
+                f"truth chromatic SED for tile {self._img_number}: "
+                f"matched={int(valid.sum())}/{len(all_id)}"
+            )
+        elif self._bpz_dir and self._bpz_table:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                 BPZChromaticTable,
                 load_tile_bpz,

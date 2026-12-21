@@ -849,7 +849,15 @@ def fit_and_write_nonaffine_exposure(
         compute_wcs_jac=False,
     )
     eff_cm = cfg.chromatic.mode if cfg is not None else chromatic_mode
-    if eff_cm != "none" and bpz_dir and star_colours is None:
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import truth_sed_path
+
+    if eff_cm != "none" and truth_sed_path() and star_colours is None:
+        from shapepipe.modules.jax_psf_package.bpz_chromatic import load_truth_sed
+
+        exp.b_ln, exp.v_dcr_45, exp.chrom_valid = load_truth_sed(
+            truth_sed_path(), exp.ra, exp.dec
+        )
+    elif eff_cm != "none" and bpz_dir and star_colours is None:
         from shapepipe.modules.jax_psf_package.bpz_chromatic import (
             load_exposure_star_colours,
         )
