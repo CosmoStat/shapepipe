@@ -714,6 +714,8 @@ rule tile_ngmix:
                      ("SP_METACAL_NOISE", METACAL_NOISE),
                      ("SP_METACAL_PSF", METACAL_PSF),
                      ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
+                     ("SP_SINGLE_EPOCH_METACAL_NOISE",
+                      SINGLE_EPOCH_METACAL_NOISE),
                      ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
                      ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
                      ("SP_HSC_Z_DIR", HSC_Z_DIR),
