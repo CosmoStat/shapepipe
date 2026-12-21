@@ -598,6 +598,8 @@ def _tile_vignets_env():
         env["SP_BPZ_DIR"] = BPZ_DIR
     if BPZ_TABLE:
         env["SP_BPZ_TABLE"] = BPZ_TABLE
+    if CHROMATIC_BACKEND != "numpy":
+        env["SP_CHROMATIC_BACKEND"] = CHROMATIC_BACKEND
     if PSF_REUSE_PREP:
         env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"

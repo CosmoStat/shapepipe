@@ -501,6 +501,62 @@ def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT, ref_n=0):
     return bool(median_dg <= max_dg * scale and median_dT <= max_dT * scale)
 
 
+def _chromatic_shift(hdu_list, dotpsfpath, pos, chrom_sed):
+    """Chromatic shift of each object and the stamps it multiplies.
+
+    Returns ``(dg1, dg2, dlnT)`` per object, ``(n, 3)``, and the CCD-mean
+    derivatives of the model stamp with respect to them, ``(3, n_model,
+    n_model)``.
+
+    Raises
+    ------
+    ValueError
+        If the ``.psf`` file carries no chromatic model
+
+    """
+    hdr = hdu_list[1].header
+    chrom_mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
+    if chrom_mode in ("", "none") or "STAR_FIELD_STAMPS" not in hdu_list:
+        raise ValueError(
+            f"Chromatic SED evaluation requested for {dotpsfpath}, "
+            f"but PSF lacks active chromaticity (JPSF_CM={hdr.get('JPSF_CM')!r}, "
+            f"has_stamps={'STAR_FIELD_STAMPS' in hdu_list})"
+        )
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        evaluate_chromatic_3_from_header,
+        focal_plane_arcmin,
+    )
+
+    b_ln, v_dcr, c_valid = chrom_sed
+    ccd_id = _ccd_id_from_path(dotpsfpath)
+    xa_arcmin, ya_arcmin = focal_plane_arcmin(ccd_id, pos)
+    delta3 = evaluate_chromatic_3_from_header(
+        hdr, b_ln, v_dcr, c_valid, xa_arcmin, ya_arcmin
+    )
+    return delta3, hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
+
+
+def _available_chromatic_backend(requested, w_log):
+    """Return ``requested``, or ``"numpy"`` where JAX is not installed.
+
+    JAX itself falls back to the CPU on a node without a GPU.
+    """
+    if requested not in ("numpy", "jax"):
+        raise ValueError(
+            f"CHROMATIC_BACKEND must be 'numpy' or 'jax', got {requested!r}"
+        )
+    if requested == "jax":
+        try:
+            # Imported before anything touches the GPU: it stops JAX from
+            # preallocating memory the shape measurement needs.
+            from shapepipe.modules.jax_psf_package.lie_shift import jax
+        except ImportError:
+            w_log.info("JAX is not installed: chromatic PSFs use numpy")
+            return "numpy"
+        w_log.info(f"Chromatic PSFs use JAX on {jax.default_backend()}")
+    return requested
+
+
 def evaluate_psfex(
     dotpsfpath,
     pos,
@@ -513,6 +569,7 @@ def evaluate_psfex(
     reserve_verdict=False,
     held_out=False,
     chrom_sed=None,
+    chromatic_backend="numpy",
     w_log=None,
 ):
     """PSFEx model stamps at CCD positions, or the sentinel of a declining gate.
@@ -520,7 +577,10 @@ def evaluate_psfex(
     The evaluation behind :meth:`PSFExInterpolator.interpsfex`, which documents
     the parameters and the gates; ``star_thresh``, ``chi2_thresh`` and
     ``default_colour`` are the interpolator's settings of the same name. ``pos``
-    are 1-indexed CCD pixels, as SExtractor's ``XWIN_IMAGE``.
+    are 1-indexed CCD pixels, as SExtractor's ``XWIN_IMAGE``. With
+    ``chrom_sed``, ``chromatic_backend`` ``"jax"`` renders the stamps in
+    :func:`~shapepipe.modules.jax_psf_package.lie_shift.chromatic_stamps`;
+    without it the backend is not consulted.
     """
     if not os.path.exists(dotpsfpath):
         return FILE_NOT_FOUND
@@ -594,6 +654,26 @@ def evaluate_psfex(
         # compute interpolated PSF (cap at PSF_basis length for stack-5
         # chromatic models evaluated at reference colour)
         n_b = min(coeffs.shape[1], PSF_basis.shape[0])
+
+        if chrom_sed is not None and chromatic_backend == "jax":
+            from shapepipe.modules.jax_psf_package.lie_shift import (
+                chromatic_stamps,
+            )
+
+            delta3, sf_deriv3 = _chromatic_shift(
+                hdu_list, dotpsfpath, pos, chrom_sed
+            )
+            coeffs, planes = coeffs[:, :n_b], PSF_basis[:n_b].astype(float)
+            if "STAR_FIELD" in hdu_list:
+                grid = hdu_list["STAR_FIELD"].data[int(held_out)].astype(float)
+                coeffs = np.hstack([coeffs, on_ccd_grid(grid, pos)])
+                planes = np.concatenate(
+                    [planes, hdu_list["STAR_FIELD_STAMPS"].data.astype(float)]
+                )
+            return chromatic_stamps(
+                coeffs, planes, delta3, sf_deriv3, offsets, sampling, lanczos_a
+            )
+
         PSFs = np.sum(
             coeffs[:, :n_b, None, None] * PSF_basis[None, :n_b], axis=1
         )
@@ -601,25 +681,9 @@ def evaluate_psfex(
             PSFs = PSFs + star_field_stamps(hdu_list, pos, held_out)
 
         if chrom_sed is not None:
-            chrom_mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
-            if chrom_mode in ("", "none") or "STAR_FIELD_STAMPS" not in hdu_list:
-                raise ValueError(
-                    f"Chromatic SED evaluation requested for {dotpsfpath}, "
-                    f"but PSF lacks active chromaticity (JPSF_CM={hdr.get('JPSF_CM')!r}, "
-                    f"has_stamps={'STAR_FIELD_STAMPS' in hdu_list})"
-                )
-            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                evaluate_chromatic_3_from_header,
-                focal_plane_arcmin,
+            delta3, sf_deriv3 = _chromatic_shift(
+                hdu_list, dotpsfpath, pos, chrom_sed
             )
-
-            b_ln, v_dcr, c_valid = chrom_sed
-            ccd_id = _ccd_id_from_path(dotpsfpath)
-            xa_arcmin, ya_arcmin = focal_plane_arcmin(ccd_id, pos)
-            delta3 = evaluate_chromatic_3_from_header(
-                hdr, b_ln, v_dcr, c_valid, xa_arcmin, ya_arcmin
-            )
-            sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
             PSFs = PSFs + np.einsum("ni,ijk->njk", delta3, sf_deriv3)
 
     return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
@@ -662,6 +726,11 @@ class PSFExInterpolator(object):
         arguments of :func:`reserve_gate_passes`, applied by the
         validation pass; ``None`` measures the reserve stars without judging
         the model. See :meth:`_judge_reserve`.
+    bpz_dir, bpz_table : str, optional
+        Photometric-redshift extracts and SED table of the chromatic PSF;
+        ``None`` leaves the PSF achromatic
+    chromatic_backend : str, optional
+        ``"numpy"`` (default) or ``"jax"``: what renders the chromatic stamps
 
     """
 
@@ -681,6 +750,7 @@ class PSFExInterpolator(object):
         reserve_gate=None,
         bpz_dir=None,
         bpz_table=None,
+        chromatic_backend="numpy",
     ):
 
         # Path to PSFEx output file
@@ -718,6 +788,10 @@ class PSFExInterpolator(object):
 
         # Logging
         self._w_log = w_log
+
+        self._chromatic_backend = _available_chromatic_backend(
+            chromatic_backend, w_log
+        )
 
         # handle provided, but empty pos_params (for use within
         # CosmoStat's ShapePipe)
@@ -891,6 +965,7 @@ class PSFExInterpolator(object):
             reserve_verdict=reserve_verdict,
             held_out=held_out,
             chrom_sed=chrom_sed,
+            chromatic_backend=self._chromatic_backend,
             w_log=self._w_log,
         )
 

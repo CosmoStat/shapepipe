@@ -289,6 +289,10 @@ PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
+CHROMATIC_BACKEND = str(config.get("chromatic_backend") or "numpy")
+if CHROMATIC_BACKEND not in ("numpy", "jax"):
+    raise WorkflowError(
+        f"chromatic_backend must be numpy or jax, got {CHROMATIC_BACKEND!r}.")
 
 # Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' or 'full' = disabled).
 PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()
@@ -488,6 +492,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_HSC_Z_DIR",
         "SP_BPZ_DIR",
         "SP_BPZ_TABLE",
+        "SP_CHROMATIC_BACKEND",
         "SP_NATIVE_DETECTION_COLS",
         "SP_GAIA_STAR_CAT",
     ):

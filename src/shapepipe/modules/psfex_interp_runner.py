@@ -55,6 +55,11 @@ def psfex_interp_runner(
         if config.has_option(module_config_sec, "BPZ_TABLE")
         else ""
     ) or None
+    chromatic_backend = (
+        config.getexpanded(module_config_sec, "CHROMATIC_BACKEND").strip()
+        if config.has_option(module_config_sec, "CHROMATIC_BACKEND")
+        else "numpy"
+    )
 
     # Run in CLASSIC mode
     if mode == "CLASSIC":
@@ -130,6 +135,7 @@ def psfex_interp_runner(
             default_colour,
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
+            chromatic_backend=chromatic_backend,
         )
 
         # Process inputs multi-epoch
@@ -178,6 +184,7 @@ def psfex_interp_runner(
             reserve_gate,
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
+            chromatic_backend=chromatic_backend,
         )
 
         # Process inputs validation

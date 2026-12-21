@@ -2,6 +2,7 @@
 
 import logging
 import math
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -298,3 +299,56 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
             psf_paths=[],
             prior_mode="jax_pixel_chromatic",
         )
+
+
+def _interpolator(psf_path, tmp_path, backend):
+    galcat = tmp_path / "dummy.fits"
+    galcat.write_bytes(b"")
+    return PSFExInterpolator(
+        str(psf_path), str(galcat), str(tmp_path), "-144-300",
+        logging.getLogger("test_chromatic_backend"), chromatic_backend=backend,
+    )
+
+
+@pytest.mark.parametrize("sampling, lanczos_a", [(0.7, 7), (1.0, 3)])
+def test_jax_backend_matches_numpy(tmp_path, sampling, lanczos_a):
+    """Both backends render the same stamps.
+
+    More objects than one compiled chunk, a varying star field, and objects
+    without a colour.
+    """
+    pytest.importorskip("jax")
+    path = tmp_path / "star_split_ratio_90-2236653-5.psf"
+    _write_synthetic_psf_fits(path, 5, sampling=sampling, lanczos_a=lanczos_a)
+    rng = np.random.default_rng(7)
+    with fits.open(path, mode="update") as hdul:
+        hdul["STAR_FIELD"].data = rng.normal(0, 0.02, (2, 3, 12, 6)).astype(np.float32)
+
+    n = 700
+    pos = np.column_stack([rng.uniform(1, 2048, n), rng.uniform(1, 4612, n)])
+    offsets = rng.uniform(-0.5, 0.5, (n, 2))
+    sed = (
+        MEAN_STAR_BLN_644 + rng.normal(0, 0.02, n),
+        MEAN_STAR_VDCR + rng.normal(0, 5e-4, n),
+        rng.random(n) > 0.2,
+    )
+    ref, new = (
+        _interpolator(path, tmp_path, backend).interpsfex(
+            str(path), pos, offsets=offsets, chrom_sed=sed
+        )
+        for backend in ("numpy", "jax")
+    )
+    assert new.shape == ref.shape
+    np.testing.assert_allclose(new, ref, rtol=0, atol=1e-12 * ref.max())
+
+
+def test_chromatic_backend_falls_back_without_jax(tmp_path, monkeypatch):
+    """Without JAX the numpy path runs; an unknown backend is an error."""
+    path = tmp_path / "star_split_ratio_90-2236653-5.psf"
+    _write_synthetic_psf_fits(path, 5)
+    monkeypatch.setitem(
+        sys.modules, "shapepipe.modules.jax_psf_package.lie_shift", None
+    )
+    assert _interpolator(path, tmp_path, "jax")._chromatic_backend == "numpy"
+    with pytest.raises(ValueError, match="CHROMATIC_BACKEND"):
+        _interpolator(path, tmp_path, "cupy")
