@@ -7,10 +7,8 @@ This module computes the PSFs from a PSFEx model at several galaxy positions.
 """
 
 import os
-import re
 
 import numpy as np
-import scipy.linalg as alg
 from astropy.io import fits
 from cs_util import size as cs_size
 from scipy.ndimage import map_coordinates
@@ -214,6 +212,42 @@ def local_wcs_list(wcs, positions):
     ]
 
 
+_MGRID_CACHE = {}
+
+
+def _cached_mgrid_1based(ny, nx):
+    key = (ny, nx)
+    val = _MGRID_CACHE.get(key)
+    if val is None:
+        val = np.mgrid[:ny, :nx] + 1.0
+        _MGRID_CACHE[key] = val
+    return val
+
+
+def _compute_psf_shapes_batch(stamps, wcs_list=None):
+    """Thread-safe HSM adaptive + fourth moments for a batch of PSF stamps."""
+    if import_fail:
+        raise ImportError("Galsim is required to get shapes information")
+    if wcs_list is not None:
+        psf_moms = [
+            hsm.FindAdaptiveMom(
+                Image(psf, wcs=wcs), strict=False, use_sky_coords=True
+            )
+            for psf, wcs in zip(stamps, wcs_list)
+        ]
+    else:
+        psf_moms = [
+            hsm.FindAdaptiveMom(Image(psf), strict=False) for psf in stamps
+        ]
+        wcs_list = [None] * len(stamps)
+    return np.array(
+        [
+            _hsm_row(psf, moms, wcs)
+            for psf, moms, wcs in zip(stamps, psf_moms, wcs_list)
+        ]
+    )
+
+
 def _fourth_moments(image, moms, wcs=None):
     r"""Fourth-Order Moments.
 
@@ -286,7 +320,7 @@ def _fourth_moments(image, moms, wcs=None):
 
     ny, nx = image.shape
     # 1-indexed pixel-centre coordinates (galsim Image origin is (1, 1)).
-    y_grid, x_grid = np.mgrid[:ny, :nx] + 1.0
+    y_grid, x_grid = _cached_mgrid_1based(ny, nx)
 
     # Second-moment matrix M with det(M) = sigma**4, built in the measurement
     # frame from the (distortion) ellipticity and size. In sky mode these are
@@ -662,6 +696,10 @@ class PSFExInterpolator(object):
         arguments of :func:`reserve_gate_passes`, applied by the
         validation pass; ``None`` measures the reserve stars without judging
         the model. See :meth:`_judge_reserve`.
+    frostz_sed : str, optional
+        The tile's ``frostz_sed`` file. Its ``B_LN`` and ``V_DCR`` set the
+        colour at which each galaxy's PSF is evaluated, in place of the
+        PhotoPipe BPZ lookup (``bpz_dir``, ``bpz_table``).
 
     """
 
@@ -681,6 +719,8 @@ class PSFExInterpolator(object):
         reserve_gate=None,
         bpz_dir=None,
         bpz_table=None,
+        frostz_sed=None,
+        gaia_cat=None,
     ):
 
         # Path to PSFEx output file
@@ -715,6 +755,8 @@ class PSFExInterpolator(object):
         self._reserve_gate = reserve_gate
         self._bpz_dir = bpz_dir or None
         self._bpz_table = bpz_table or None
+        self._frostz_sed = frostz_sed or None
+        self._gaia_cat = gaia_cat or None
 
         # Logging
         self._w_log = w_log
@@ -959,29 +1001,7 @@ class PSFExInterpolator(object):
         :func:`_fourth_moments`.
 
         """
-        if import_fail:
-            raise ImportError("Galsim is required to get shapes information")
-
-        if wcs_list is not None:
-            psf_moms = [
-                hsm.FindAdaptiveMom(
-                    Image(psf, wcs=wcs), strict=False, use_sky_coords=True
-                )
-                for psf, wcs in zip(self.interp_PSFs, wcs_list)
-            ]
-        else:
-            psf_moms = [
-                hsm.FindAdaptiveMom(Image(psf), strict=False)
-                for psf in self.interp_PSFs
-            ]
-            wcs_list = [None] * len(self.interp_PSFs)
-
-        self.psf_shapes = np.array(
-            [
-                _hsm_row(psf, moms, wcs)
-                for psf, moms, wcs in zip(self.interp_PSFs, psf_moms, wcs_list)
-            ]
-        )
+        self.psf_shapes = _compute_psf_shapes_batch(self.interp_PSFs, wcs_list)
 
     def _write_output(self):
         """Write Output.
@@ -1023,7 +1043,26 @@ class PSFExInterpolator(object):
 
         if self.interp_PSFs is None:
             chrom_sed = None
-            if self._bpz_dir:
+            if self._gaia_cat:
+                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                    gaia_star_spectral_moments,
+                    load_exposure_gaia_colours,
+                )
+
+                cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
+                cat_tmp.open()
+                data_tmp = cat_tmp.get_data()
+                ra_s = np.copy(data_tmp["XWIN_WORLD"])
+                dec_s = np.copy(data_tmp["YWIN_WORLD"])
+                mag_s = (
+                    np.copy(data_tmp["MAG_AUTO"])
+                    if "MAG_AUTO" in data_tmp.dtype.names
+                    else None
+                )
+                cat_tmp.close()
+                bp_rp = load_exposure_gaia_colours(self._gaia_cat, ra_s, dec_s)
+                chrom_sed = gaia_star_spectral_moments(bp_rp, mag_r=mag_s)
+            elif self._bpz_dir:
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                     load_exposure_star_colours,
                     star_spectral_moments,
@@ -1374,7 +1413,6 @@ class PSFExInterpolator(object):
                 + " PSF interpolation to multi-epoch data; run previous module"
                 + " (SExtractor) in multi-epoch mode"
             )
-        n_epoch = np.copy(cat.get_data()[key_ne])
 
         list_ext_name = cat.get_ext_name()
         hdu_ind = [
@@ -1383,15 +1421,25 @@ class PSFExInterpolator(object):
             if "EPOCH" in list_ext_name[idx]
         ]
 
-        tile_bpz = None
-        if self._bpz_dir and self._bpz_table:
+        tile_sed = None
+        if self._frostz_sed:
+            from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+
+            tile_sed = load_frostz_sed(
+                self._frostz_sed, cat.get_data(), self._img_number
+            )
+            self._w_log.info(
+                f"frostz chromatic SED for tile {self._img_number}: "
+                f"valid={int(tile_sed['valid'].sum())}/{len(all_id)}"
+            )
+        elif self._bpz_dir and self._bpz_table:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                 BPZChromaticTable,
                 load_tile_bpz,
             )
 
             bpz_tbl = BPZChromaticTable(self._bpz_table)
-            tile_bpz = load_tile_bpz(
+            tile_sed = load_tile_bpz(
                 self._bpz_dir,
                 self._img_number,
                 self.gal_pos[:, 0],
@@ -1400,19 +1448,20 @@ class PSFExInterpolator(object):
             )
             self._w_log.info(
                 f"BPZ chromatic SED for tile {self._img_number}: "
-                f"found={tile_bpz['tile_found']}, "
-                f"matched={tile_bpz['n_matched']}/{len(all_id)}, "
-                f"valid={tile_bpz['n_valid']}/{len(all_id)}"
+                f"found={tile_sed['tile_found']}, "
+                f"matched={tile_sed['n_matched']}/{len(all_id)}, "
+                f"valid={tile_sed['n_valid']}/{len(all_id)}"
             )
 
-        final_list = []
+        from concurrent.futures import ThreadPoolExecutor
+
+        output_dict = {id_tmp: {} for id_tmp in all_id}
+        ccd_tasks = []
+        exp_meta = {}
         for hdu_index in hdu_ind:
-            # MKDEBUG: The following should be done within file_io, or better
-            # yet use astropy.io.fits
-            # Instead, file_io raises unusable error message.
             try:
                 data = cat.get_data(hdu_index)
-            except:
+            except Exception:
                 msg = (
                     f"Error while rading file {self._galcat_path} at HDU "
                     + f" {hdu_index}. File might have been truncated."
@@ -1421,184 +1470,152 @@ class PSFExInterpolator(object):
                 self._w_log.info(msg)
                 raise
 
-            # Read exposure name. Since each input HDU corresponds to one
-            # exposure, they are identical in each colum.
             exp_names = data["EXP_NAME"]
-
-            # Continue if empty (no objected detected from this exposure)
             if len(exp_names) == 0:
                 self._w_log.info(
                     "No object detected from exp {exp_name}, hdu #{hdu_index}"
                 )
                 continue
 
-            exp_name = exp_names[0]
-            #exp_name = cat.get_data(hdu_index)["EXP_NAME"][0]
-            ccd_list = list(set(cat.get_data(hdu_index)["CCD_N"]))
-            array_psf = None
-            array_id = None
-            array_shape = None
-            array_exp_name = None
-            array_off = None
-            n_ccd_valid = 0
-            n_ccd_reserve = 0
-            n_ccd_total = sum(1 for c in ccd_list if c != -1)
+            exp_name = str(exp_names[0])
+            ccd_col = np.asarray(data["CCD_N"])
+            ccd_list = sorted(set(int(c) for c in ccd_col if int(c) != -1))
+            exp_meta[exp_name] = {
+                "n_ccd_total": len(ccd_list),
+                "n_ccd_valid": 0,
+                "n_ccd_reserve": 0,
+                "n_psf": 0,
+            }
             for ccd in ccd_list:
-                if ccd == -1:
-                    continue
-                found = False
+                dot_psf_path = None
                 for dot_psf_dir in self._dot_psf_dirs:
-                    dot_psf_path = (
+                    cand = (
                         f"{dot_psf_dir}/{self._dot_psf_pattern}-{exp_name}"
                         + f"-{ccd}.psf"
                     )
-                    if os.path.exists(dot_psf_path):
-                        found = True
+                    if os.path.exists(cand):
+                        dot_psf_path = cand
                         break
-                if not found:
+                if dot_psf_path is None:
                     self._w_log.info(
                         f"No .psf file found for exposure {exp_name} and"
                         + f" ccd {ccd}"
                     )
                     continue
+                ind_obj = np.flatnonzero(ccd_col == ccd)
+                wcs_obj = self._f_wcs_file[exp_name][ccd]["WCS"]
+                ccd_tasks.append((exp_name, ccd, dot_psf_path, ind_obj, wcs_obj))
 
-                ind_obj = np.where(cat.get_data(hdu_index)["CCD_N"] == ccd)[0]
-                obj_id = all_id[ind_obj]
-                gal_pos = np.array(
-                    self._f_wcs_file[exp_name][ccd]["WCS"].all_world2pix(
-                        self.gal_pos[:, 0][ind_obj],
-                        self.gal_pos[:, 1][ind_obj],
-                        0,
-                    )
-                ).T
-                # 1-indexed (FITS) positions for local_wcs_list, which wraps
-                # galsim.AstropyWCS; gal_pos (origin 0) stays for PSFEx interp.
-                gal_pos_wcs = np.array(
-                    self._f_wcs_file[exp_name][ccd]["WCS"].all_world2pix(
-                        self.gal_pos[:, 0][ind_obj],
-                        self.gal_pos[:, 1][ind_obj],
-                        1,
-                    )
-                ).T
+        self._f_wcs_file.close()
+        cat.close()
 
-                # Sub-pixel phase (x, y) of each object on this CCD. With
-                # ``stamp_phase`` the PSF is rendered there, and the phase is
-                # stored with the stamp so the shape measurement can register
-                # the galaxy against it (see ngmix.make_ngmix_observation).
-                stamp_off = (
-                    gal_pos - np.round(gal_pos) if self._stamp_phase else None
+        def _run_ccd(task):
+            exp_name, ccd, dot_psf_path, ind_obj, wcs_obj = task
+            obj_id = all_id[ind_obj]
+            gal_pos = np.array(
+                wcs_obj.all_world2pix(
+                    self.gal_pos[:, 0][ind_obj],
+                    self.gal_pos[:, 1][ind_obj],
+                    0,
                 )
-                chrom_sed = (
-                    (
-                        tile_bpz["b_ln"][ind_obj],
-                        tile_bpz["v_dcr_45"][ind_obj],
-                        tile_bpz["valid"][ind_obj],
-                    )
-                    if tile_bpz is not None
-                    else None
+            ).T
+            gal_pos_wcs = gal_pos + 1.0
+            stamp_off = (
+                gal_pos - np.round(gal_pos) if self._stamp_phase else None
+            )
+            chrom_sed = (
+                (
+                    tile_sed["b_ln"][ind_obj],
+                    tile_sed["v_dcr_45"][ind_obj],
+                    tile_sed["valid"][ind_obj],
                 )
-                self.interp_PSFs = self.interpsfex(
-                    dot_psf_path,
-                    gal_pos,
-                    stamp_off,
-                    reserve_verdict=True,
-                    chrom_sed=chrom_sed,
+                if tile_sed is not None
+                else None
+            )
+            psfs = evaluate_psfex(
+                dot_psf_path,
+                gal_pos,
+                star_thresh=self._star_thresh,
+                chi2_thresh=self._chi2_thresh,
+                default_colour=self._default_colour,
+                offsets=stamp_off,
+                reserve_verdict=True,
+                chrom_sed=chrom_sed,
+                w_log=self._w_log,
+            )
+            if isinstance(psfs, str):
+                return (exp_name, ccd, dot_psf_path, psfs, None, None, None)
+            shapes = (
+                _compute_psf_shapes_batch(
+                    psfs, local_wcs_list(wcs_obj, gal_pos_wcs)
                 )
+                if self._compute_shape
+                else None
+            )
+            off_rc = stamp_off[:, ::-1] if stamp_off is not None else None
+            return (exp_name, ccd, dot_psf_path, obj_id, psfs, shapes, off_rc)
 
-                if (
-                    isinstance(self.interp_PSFs, str)
-                    and self.interp_PSFs == NOT_ENOUGH_STARS
-                ):
+        n_workers = max(1, min(8, os.cpu_count() or 1))
+        env_w = os.environ.get("SP_PSF_INTERP_WORKERS")
+        if env_w:
+            try:
+                n_workers = max(1, int(env_w))
+            except ValueError:
+                pass
+        if n_workers > 1 and len(ccd_tasks) > 1:
+            with ThreadPoolExecutor(
+                max_workers=min(n_workers, len(ccd_tasks))
+            ) as pool:
+                results = list(pool.map(_run_ccd, ccd_tasks))
+        else:
+            results = [_run_ccd(t) for t in ccd_tasks]
+
+        for exp_name, ccd, dot_psf_path, obj_id, psfs, shapes, off_rc in results:
+            if isinstance(obj_id, str):
+                status = obj_id
+                if status == NOT_ENOUGH_STARS:
                     self._w_log.info(
                         f"Not enough stars found on ccd {ccd} of "
                         + f"exposure {exp_name}. Object inside this ccd will "
                         + "lose an epoch."
                     )
-                    continue
-                if isinstance(self.interp_PSFs, str) and self.interp_PSFs == BAD_CHI2:
+                elif status == BAD_CHI2:
                     self._w_log.info(
                         f"Bad chi2 for the psf model in the ccd {ccd} of the "
                         + f"exposure {exp_name}. Object inside this ccd will "
                         + "lose an epoch."
                     )
-                    continue
-                if (
-                    isinstance(self.interp_PSFs, str)
-                    and self.interp_PSFs == BAD_RESERVE
-                ):
+                elif status == BAD_RESERVE:
                     self._w_log.info(
                         f"Psf model in the ccd {ccd} of the exposure "
                         + f"{exp_name} failed the reserve-star gate. Object "
                         + "inside this ccd will lose an epoch."
                     )
-                    n_ccd_reserve += 1
-                    continue
-                if (
-                    isinstance(self.interp_PSFs, str)
-                    and self.interp_PSFs == FILE_NOT_FOUND
-                ):
+                    exp_meta[exp_name]["n_ccd_reserve"] += 1
+                elif status == FILE_NOT_FOUND:
                     self._w_log.info(
                         f"Psf model file {dot_psf_path} not found. "
                         + "Object inside this ccd will lose an epoch."
                     )
-                    continue
+                continue
 
-                if array_psf is None:
-                    array_psf = np.copy(self.interp_PSFs)
-                else:
-                    array_psf = np.concatenate((array_psf, np.copy(self.interp_PSFs)))
+            exp_meta[exp_name]["n_ccd_valid"] += 1
+            exp_meta[exp_name]["n_psf"] += len(obj_id)
+            key = f"{exp_name}-{ccd}"
+            for k in range(len(obj_id)):
+                entry = {"VIGNET": psfs[k]}
+                if off_rc is not None:
+                    entry["OFFSET"] = off_rc[k]
+                if shapes is not None:
+                    entry["SHAPES"] = _hsm_columns(shapes[k], "PSF")
+                output_dict[obj_id[k]][key] = entry
 
-                if array_id is None:
-                    array_id = np.copy(obj_id)
-                else:
-                    array_id = np.concatenate((array_id, np.copy(obj_id)))
-
-                if stamp_off is not None:
-                    # [row, col] = [dy, dx], the vignetmaker OFFSET convention
-                    off_rc = stamp_off[:, ::-1]
-                    if array_off is None:
-                        array_off = np.copy(off_rc)
-                    else:
-                        array_off = np.concatenate((array_off, off_rc))
-
-                if self._compute_shape:
-                    self._get_psfshapes(
-                        local_wcs_list(
-                            self._f_wcs_file[exp_name][ccd]["WCS"], gal_pos_wcs
-                        )
-                    )
-                    if array_shape is None:
-                        array_shape = np.copy(self.psf_shapes)
-                    else:
-                        array_shape = np.concatenate(
-                            (
-                                array_shape,
-                                np.copy(self.psf_shapes),
-                            )
-                        )
-                else:
-                    array_shape = None
-
-                exp_name_tmp = np.array(
-                    [exp_name + "-" + str(ccd) for _ in range(len(obj_id))]
-                )
-                if array_exp_name is None:
-                    array_exp_name = exp_name_tmp
-                else:
-                    array_exp_name = np.concatenate((array_exp_name, exp_name_tmp))
-
-                n_ccd_valid += 1
-
-            if array_id is not None:
-                n_psf = len(array_id)
+        for exp_name, m in exp_meta.items():
+            if m["n_psf"] > 0:
                 self._w_log.info(
-                    f"Exposure {exp_name}: {n_psf} PSFs from"
-                    + f" {n_ccd_valid}/{n_ccd_total} CCDs"
-                    + f" ({n_ccd_reserve} rejected by the reserve-star gate)"
-                )
-                final_list.append(
-                    [array_id, array_psf, array_shape, array_exp_name,
-                     array_off]
+                    f"Exposure {exp_name}: {m['n_psf']} PSFs from"
+                    + f" {m['n_ccd_valid']}/{m['n_ccd_total']} CCDs"
+                    + f" ({m['n_ccd_reserve']} rejected by the reserve-star gate)"
                 )
             else:
                 self._w_log.info(
@@ -1606,35 +1623,9 @@ class PSFExInterpolator(object):
                     + "(no valid PSF model); epoch excluded from output"
                 )
 
-        self._f_wcs_file.close()
-        cat.close()
-
-        output_dict = {}
         n_empty = 0
         for id_tmp in all_id:
-            output_dict[id_tmp] = {}
-            counter = 0
-            for j in range(len(final_list)):
-                where_res = np.where(final_list[j][0] == id_tmp)[0]
-                if len(where_res) != 0:
-                    output_dict[id_tmp][final_list[j][3][where_res[0]]] = {}
-                    output_dict[id_tmp][final_list[j][3][where_res[0]]][
-                        "VIGNET"
-                    ] = final_list[j][1][where_res[0]]
-                    if final_list[j][4] is not None:
-                        # Sub-pixel [row, col] position of the PSF in its
-                        # stamp, relative to the stamp centre. Present only
-                        # for phase-rendered stamps; its presence is what
-                        # tells ngmix to register the galaxy against it.
-                        output_dict[id_tmp][final_list[j][3][where_res[0]]][
-                            "OFFSET"
-                        ] = final_list[j][4][where_res[0]]
-                    if self._compute_shape:
-                        output_dict[id_tmp][final_list[j][3][where_res[0]]][
-                            "SHAPES"
-                        ] = _hsm_columns(final_list[j][2][where_res[0]], "PSF")
-                    counter += 1
-            if counter == 0:
+            if not output_dict[id_tmp]:
                 output_dict[id_tmp] = "empty"
                 n_empty += 1
 

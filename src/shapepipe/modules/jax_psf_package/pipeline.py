@@ -15,13 +15,15 @@ consumed transparently by ``psfex_interp``, ``tile_vignets``, and ``ngmix``.
 """
 
 import os
-from pathlib import Path
 import time
+from pathlib import Path
 from typing import Dict, Optional, Sequence
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
+_SP_PSF_BACKEND_ENV = os.environ.get("SP_PSF_BACKEND", "").strip().lower()
 if (
-    os.environ.get("SP_NGMIX_SERVER")
+    _SP_PSF_BACKEND_ENV == "cpu"
+    or os.environ.get("SP_NGMIX_SERVER")
     or (not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"))
 ):
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
@@ -823,6 +825,33 @@ def write_nonaffine_psf(
     return out_p
 
 
+def resolve_jax_device(backend: str = "auto"):
+    """Resolve ``backend`` (``auto``, ``gpu``, ``cpu``) to ``(name, jax.Device)``.
+
+    ``gpu`` fails loudly if no CUDA/GPU JAX device is visible; ``cpu`` selects
+    the host CPU device explicitly even on GPU nodes; ``auto`` uses GPU when
+    present and CPU otherwise.
+    """
+    norm = str(backend or "auto").strip().lower()
+    if norm not in ("auto", "gpu", "cpu"):
+        raise ValueError(
+            f"Unsupported JAX PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
+        )
+    if norm == "cpu":
+        return "cpu", jax.devices("cpu")[0]
+    try:
+        gpus = jax.devices("gpu")
+    except RuntimeError:
+        gpus = []
+    if gpus:
+        return "gpu", gpus[0]
+    if norm == "gpu":
+        raise RuntimeError(
+            "JAX PSF backend='gpu' requested, but no GPU device is available to JAX."
+        )
+    return "cpu", jax.devices("cpu")[0]
+
+
 def fit_and_write_nonaffine_exposure(
     train_paths: Sequence[str | Path],
     reserve_paths: Optional[Sequence[str | Path]],
@@ -832,13 +861,16 @@ def fit_and_write_nonaffine_exposure(
     chromatic_mode: str = "phys_prior",
     star_colours=None,
     bpz_dir: str = "",
+    gaia_cat: str = "",
     prior_mode: Optional[str] = None,
     star_split_half: str = "",
     train_only: bool = False,
+    backend: str = "auto",
 ) -> Dict[int, dict]:
     """Standalone zero-PSFEx entry point: load exposure star catalogues, fit 40-CCD
     non-affine JAX PSF (+ optional chromatic + star-split), and write ``.psf`` files.
     """
+    _, dev = resolve_jax_device(backend)
     norm_half = _normalize_half(star_split_half)
     effective_train_only = bool(train_only or norm_half)
     exp = load_exposure_from_files(
@@ -849,29 +881,45 @@ def fit_and_write_nonaffine_exposure(
         compute_wcs_jac=False,
     )
     eff_cm = cfg.chromatic.mode if cfg is not None else chromatic_mode
-    if eff_cm != "none" and bpz_dir and star_colours is None:
-        from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-            load_exposure_star_colours,
-        )
-
-        scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
-        for col in ("r_i", "g_r", "g_i"):
-            prev = getattr(exp, col)
-            new_arr = scols[col]
-            setattr(
-                exp,
-                col,
-                np.where(np.isfinite(new_arr), new_arr, prev) if prev is not None else new_arr,
+    if eff_cm != "none" and star_colours is None:
+        if gaia_cat:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                gaia_star_spectral_moments,
+                load_exposure_gaia_colours,
             )
-        from shapepipe.modules.jax_psf_package.data import _finalize_exposure_colours
 
-        _finalize_exposure_colours(exp)
+            bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
+            b_ln, v_dcr, valid = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
+            if np.any(valid):
+                exp.b_ln = b_ln
+                exp.v_dcr_45 = v_dcr
+                exp.chrom_valid = valid
+        elif bpz_dir:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                load_exposure_star_colours,
+            )
 
-    entries = jax_nonaffine_star_fields(
-        exp, cfg=cfg, chromatic_mode=eff_cm,
-        star_colours=star_colours, train_only=effective_train_only,
-        star_split_half=norm_half,
-    )
+            scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
+            for col in ("r_i", "g_r", "g_i"):
+                prev = getattr(exp, col)
+                new_arr = scols[col]
+                setattr(
+                    exp,
+                    col,
+                    np.where(np.isfinite(new_arr), new_arr, prev) if prev is not None else new_arr,
+                )
+            from shapepipe.modules.jax_psf_package.data import (
+                _finalize_exposure_colours,
+            )
+
+            _finalize_exposure_colours(exp)
+
+    with jax.default_device(dev):
+        entries = jax_nonaffine_star_fields(
+            exp, cfg=cfg, chromatic_mode=eff_cm,
+            star_colours=star_colours, train_only=effective_train_only,
+            star_split_half=norm_half,
+        )
     p_mode = prior_mode or ("jax_nonaffine_chromatic" if eff_cm != "none" else "jax_nonaffine")
     for c, out_path in out_psf_paths_by_ccd.items():
         if c in entries:
@@ -886,16 +934,19 @@ def run_standalone_rung2_exposure(
     *,
     prior_mode: str = "stack5",
     bpz_dir: str = "",
+    gaia_cat: str = "",
     star_split_half: str = "",
     chromatic_mode: Optional[str] = None,
     star_colours=None,
     out_psf_paths_by_ccd: Optional[Dict[int, str | Path]] = None,
+    backend: str = "auto",
 ) -> dict:
     """Fit standalone zero-PSFEx ``rung2_nonaffine`` (+ optional 12-param chromatic
     + star-split) across an exposure, write standard ``.psf`` files directly, and
     return a structured JSON-ready summary dictionary.
     """
     t0 = time.time()
+    resolved_backend, _ = resolve_jax_device(backend)
     norm_half = _normalize_half(star_split_half)
     train_by_ccd = {R._ccd_id_from_path(str(p)): str(p) for p in train_paths}
     if not train_by_ccd:
@@ -923,8 +974,10 @@ def run_standalone_rung2_exposure(
         chromatic_mode=chromatic_mode,
         star_colours=star_colours,
         bpz_dir=bpz_dir,
+        gaia_cat=gaia_cat,
         prior_mode=prior_mode,
         star_split_half=norm_half,
+        backend=resolved_backend,
     )
     written = [entries[c] for c in out_psf_paths_by_ccd if c in entries]
     if not written:
@@ -935,6 +988,7 @@ def run_standalone_rung2_exposure(
     n_chrom_valid = int(written[0].get("meta", {}).get("n_chrom_valid", 0))
     return {
         "status": "ok",
+        "backend": resolved_backend,
         "lambda_quad": 0.0,
         "lambda_lin": 0.0,
         "prior_mode": prior_mode,

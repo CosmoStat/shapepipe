@@ -564,26 +564,26 @@ def select_tile_stars(
     return star_flag, mode
 
 
-def add_native_detection_columns(
-    cat_path,
-    seg_path,
+def add_native_detection_columns_in_memory(
+    hdus,
     tile_id,
-    weight_path,
+    *,
+    seg=None,
+    seg_path=None,
+    weight=None,
+    weight_path=None,
+    image=None,
     image_path=None,
+    saturate=None,
     gaia_path=None,
     w_log=None,
 ):
-    """Add Stage 2 self-contained columns to a tile ``sexcat`` FITS-LDAC file.
+    """Add Stage 2 self-contained columns to ``hdus`` in memory.
 
-    Appends (or updates) ``OBJECT_ID``, ``PSF_DET`` (if absent), ``BLEND_ID``,
-    ``N_BLEND``, ``MASK_NATIVE``, and ``STAR_FLAG`` on ``LDAC_OBJECTS`` in one
-    rewrite. Returns a summary dict with counts and wall time.
-
-    @sc [decision:detection.native_detection_columns]
+    Accepts preloaded ``seg``, ``weight``, and ``image`` arrays so callers that
+    already hold them avoid redundant FITS reads. Returns ``(new_hdus, summary)``.
     """
     t0 = time.perf_counter()
-    with fits.open(cat_path) as hdul:
-        hdus = [hdu.copy() for hdu in hdul]
     objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
     data = objects.data
     n_obj = len(data)
@@ -599,15 +599,18 @@ def add_native_detection_columns(
         else np.full(n_obj, PSF_DET_UNFILTERED, dtype=np.int32)
     )
 
-    seg = fits.getdata(seg_path)
-    weight = fits.getdata(weight_path)
-    image = None
-    saturate = None
-    if image_path is not None:
+    loaded_seg = seg is None
+    if loaded_seg:
+        seg = fits.getdata(seg_path)
+    loaded_weight = weight is None
+    if loaded_weight:
+        weight = fits.getdata(weight_path)
+    loaded_image = image is None and image_path is not None
+    if loaded_image:
         with fits.open(image_path, memmap=False) as ihdul:
             ihdu = ihdul[0] if ihdul[0].data is not None else ihdul[1]
             image = ihdu.data
-            if "SATURATE" in ihdu.header:
+            if saturate is None and "SATURATE" in ihdu.header:
                 try:
                     saturate = float(ihdu.header["SATURATE"])
                 except (TypeError, ValueError):
@@ -631,8 +634,12 @@ def add_native_detection_columns(
         image=image,
         saturate=saturate,
     )
-    # Free full-tile 2D arrays (~1.2 GB on 10k x 10k tiles) before FITS rewrite
-    del seg, weight, image
+    if loaded_seg:
+        del seg
+    if loaded_weight:
+        del weight
+    if loaded_image:
+        del image
 
     bin_ra = bin_dec = None
     ra_col = "XWIN_WORLD" if "XWIN_WORLD" in col_names else "X_WORLD"
@@ -699,9 +706,7 @@ def add_native_detection_columns(
     new_table = fits.BinTableHDU.from_columns(
         cols, header=objects.header, name="LDAC_OBJECTS"
     )
-    fits.HDUList(
-        [new_table if h.name == "LDAC_OBJECTS" else h for h in hdus]
-    ).writeto(cat_path, overwrite=True)
+    new_hdus = [new_table if h is objects else h for h in hdus]
 
     elapsed_s = time.perf_counter() - t0
     summary = {
@@ -737,4 +742,36 @@ def add_native_detection_columns(
             summary["blend_s"],
             summary["mask_s"],
         )
+    return new_hdus, summary
+
+
+def add_native_detection_columns(
+    cat_path,
+    seg_path,
+    tile_id,
+    weight_path,
+    image_path=None,
+    gaia_path=None,
+    w_log=None,
+):
+    """Add Stage 2 self-contained columns to a tile ``sexcat`` FITS-LDAC file.
+
+    Appends (or updates) ``OBJECT_ID``, ``PSF_DET`` (if absent), ``BLEND_ID``,
+    ``N_BLEND``, ``MASK_NATIVE``, and ``STAR_FLAG`` on ``LDAC_OBJECTS`` in one
+    rewrite. Returns a summary dict with counts and wall time.
+
+    @sc [decision:detection.native_detection_columns]
+    """
+    with fits.open(cat_path) as hdul:
+        hdus = [hdu.copy() for hdu in hdul]
+    hdus, summary = add_native_detection_columns_in_memory(
+        hdus,
+        tile_id,
+        seg_path=seg_path,
+        weight_path=weight_path,
+        image_path=image_path,
+        gaia_path=gaia_path,
+        w_log=w_log,
+    )
+    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
     return summary

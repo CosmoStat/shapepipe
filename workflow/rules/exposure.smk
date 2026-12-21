@@ -159,6 +159,8 @@ def _exp_psf_env():
                 env["SP_PSF_STATIC_CCD_MAP"] = PSF_STATIC_CCD_MAP
         if BPZ_DIR:
             env["SP_BPZ_DIR"] = BPZ_DIR
+        if GAIA_COLOUR_CAT:
+            env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
     if PSF_STAR_SELECTION != "star_selection":
         env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
@@ -176,6 +178,8 @@ def _exp_psf_env():
         env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
     if PSFEX_REG_STAR_THRESH:
         env["SP_PSFEX_REG_STAR_THRESH"] = PSFEX_REG_STAR_THRESH
+    if PSF_BACKEND:
+        env["SP_PSF_BACKEND"] = PSF_BACKEND
     if PSF_REUSE_PREP and PSF_MODEL == "psfex":
         if STANDALONE_JAX_PSF:
             env["SP_EXP_PSF_MODULES"] = (
