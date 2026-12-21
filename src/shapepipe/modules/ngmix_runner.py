@@ -280,6 +280,15 @@ def ngmix_runner(
     )
     w_log.info(f"SEED_BOX_RANK = {seed_box_rank}")
 
+    # PER_IMAGE_DETECTION (optional, environment-expanded boolean): decide
+    # each object's existence, outline and centre again on each of its five
+    # metacalibrated images (ngmix_package.per_image_detection). Absent is
+    # False: the tile catalogue's rows, centres and masks.
+    per_image_detection = config.getexpandedboolean(
+        module_config_sec, "PER_IMAGE_DETECTION", fallback=False
+    )
+    w_log.info(f"PER_IMAGE_DETECTION = {per_image_detection}")
+
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -303,6 +312,7 @@ def ngmix_runner(
         backend=backend,
         seed_box_rank=seed_box_rank,
         hsc_z_path=hsc_z_path,
+        per_image_detection=per_image_detection,
     )
 
     # Process ngmix shape measurement and metacalibration
