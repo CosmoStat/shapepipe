@@ -460,3 +460,16 @@ tractor_photometry: false
 #   sky: false
 #   sky_refit_sigma: ""
 #   n_workers: 1
+
+# PSF-deconvolved r-band morphology (morphology_runner, config_tile_Mo.ini):
+# Sersic index, bulge fraction (FRACDEV), model class, radii and
+# concentrations, added to final_cat by make_cat. Off by default. It changes
+# no detection or shape column. Needs JAX: name a site directory in
+# `pythonpath` where the image has none.
+morphology: false
+# The PSF of the fit: `stars`, a stack of the tile's own stars, or
+# `exposure_models`, the coadd of the exposure PSFEx models (regularized ones
+# included) that the shapes use.
+morphology_psf: stars
+# CPU worker processes per tile.
+morphology_workers: 8

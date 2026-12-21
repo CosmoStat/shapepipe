@@ -325,6 +325,9 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
     for _name in (
         "SP_SEG_VIGNET",
         "SP_BLEND_HANDLING",
+        "SP_MORPHOLOGY_DIR",
+        "SP_MORPHOLOGY_PSF_GRID",
+        "SP_MORPHOLOGY_WORKERS",
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
         "SP_NGMIX_BACKEND",
@@ -709,6 +712,29 @@ WEIGHTMASK_STREAKS = (
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
+# Optional morphology measurement (rules/tile.smk's tile_morphology): a tile
+# stage of its own whose columns make_cat adds to the finished catalogue. Off,
+# no rule, prologue or merge column changes.
+MORPHOLOGY = flag(config.get("morphology", False))
+MORPHOLOGY_PSF = config.get("morphology_psf", "stars")
+MORPHOLOGY_WORKERS = int(config.get("morphology_workers", 8))
+FINAL_CAT_MORPHOLOGY_PARAM = CONFIG_DIR / "final_cat_morphology.param"
+if MORPHOLOGY_PSF not in ("stars", "exposure_models"):
+    raise WorkflowError(
+        f"Invalid morphology_psf={MORPHOLOGY_PSF!r}; expected stars or "
+        "exposure_models.")
+if MORPHOLOGY and MORPHOLOGY_PSF == "exposure_models":
+    if PSF_MODEL != "psfex":
+        raise WorkflowError(
+            "morphology_psf: exposure_models needs psf_model psfex.")
+    if not (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
+            / "psfex_interp_package" / "detect_kernel.py").is_file():
+        raise WorkflowError(
+            "morphology_psf: exposure_models needs psfex_interp_package's "
+            "detect_kernel module, which this checkout does not have.")
+if MORPHOLOGY:
+    MERGE_FINAL_HASH += ":" + path_hash(FINAL_CAT_MORPHOLOGY_PARAM)
+
 TRACTOR_PHOTOMETRY = flag(config.get("tractor_photometry", False))
 TRACTOR_CFG = config.get("tractor") or {}
 
@@ -1394,6 +1420,7 @@ rule prepare_all_tiles:
 # success and error hooks invoke it; `sp report` also runs it independently.
 def _report(status):
     shell(f"SP_TILE_DETECTION='{TILE_DETECTION}' "
+          f"SP_MORPHOLOGY='{MORPHOLOGY}' "
           f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
           f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
           f"--index {INDEX_DB} --status {status} || true")

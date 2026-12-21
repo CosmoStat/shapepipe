@@ -444,3 +444,47 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
         with resolve_dag(jax):
             pytest.fail("a joint r + z fit on jax must fail at parse time")
+
+
+def test_morphology_reaches_only_make_cat_and_the_merge(tmp_path, resolve_dag):
+    """`morphology: true` adds one job per tile and changes no job of the
+    shape chain; only tile_make_cat and final_cat_merge learn of it."""
+    off = Campaign(tmp_path / "campaign", "data", "psfex")
+    off.write_config()
+    with resolve_dag(off) as dag:
+        assert "tile_morphology" not in dag.rule_names
+        before = _jobs(dag, off)
+    assert "MORPHOLOGY" not in "".join(
+        f"{pre}{shell}" for pre, shell, _ in before.values())
+
+    off.config["morphology"] = True
+    off.write_config()
+    with resolve_dag(off) as dag:
+        after = _jobs(dag, off)
+        jobs = dag.jobs_for("tile_morphology")
+        assert len(jobs) == len(dag.jobs_for("tile_make_cat"))
+        for job in jobs:
+            assert "config_tile_Mo.ini" in job.shellcmd
+        for job in dag.jobs_for("tile_make_cat"):
+            assert "export SP_MORPHOLOGY_DIR=" in job.params.pre
+            assert any(str(f).endswith("tile_morphology.json")
+                       for f in job.input)
+        for rule in ("tile_detect", "tile_vignets", "tile_ngmix",
+                     "tile_merge_cats"):
+            for job in dag.jobs_for(rule):
+                assert not any("morphology" in Path(str(f)).name
+                               for f in job.input)
+        (merge,) = dag.jobs_for("final_cat_merge")
+        assert "final_cat_morphology.param" in merge.shellcmd
+    changed = {k[0] for k in before if before[k] != after[k]}
+    assert changed == {"tile_make_cat", "final_cat_merge"}
+    assert {k[0] for k in set(after) - set(before)} == {"tile_morphology"}
+
+
+def test_morphology_psf_choice_is_checked(tmp_path, resolve_dag):
+    campaign = Campaign(tmp_path / "bad", "data", "psfex")
+    campaign.config.update(morphology=True, morphology_psf="gaussian")
+    campaign.write_config()
+    with pytest.raises(WorkflowError, match="morphology_psf"):
+        with resolve_dag(campaign):
+            pytest.fail("an unknown morphology PSF must fail at parse time")

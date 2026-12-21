@@ -112,6 +112,8 @@ def main() -> None:
     p.add_argument("--index-db", required=True, type=Path,
                    help="the campaign's run index (config outputs.index_db)")
     p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--morphology-param-file", type=Path, default=None,
+                   help="morphology columns to append to --param-file's")
     p.add_argument("--campaign", required=True,
                    help="names the campaign's group in the output file")
     p.add_argument("--param-file", required=True, type=Path,
@@ -125,6 +127,9 @@ def main() -> None:
     param_list = cfc.read_param_file(str(args.param_file), verbose=False)
     if not param_list:
         sys.exit(f"merge_final_cat: no columns read from {args.param_file}")
+    if args.morphology_param_file:
+        param_list += cfc.read_param_file(
+            str(args.morphology_param_file), verbose=False)
     # read_data/copy_data read their knobs out of this dict, exactly as
     # create_final_cat.py's own main() builds it.
     params = {"param_list": param_list, "verbose": False}

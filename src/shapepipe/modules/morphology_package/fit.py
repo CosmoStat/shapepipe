@@ -15,6 +15,8 @@ spheroids towards discs here.
 
 from __future__ import annotations
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 
 from shapepipe.modules.tractor_package import jax_backend as tractor_jax
@@ -27,9 +29,6 @@ from shapepipe.modules.tractor_package.constants import (
     RE_MIN_PIX,
 )
 from shapepipe.modules.tractor_package.hankel import ensure_hankel_table
-
-import jax  # noqa: E402  (tractor_jax sets the JAX configuration)
-import jax.numpy as jnp  # noqa: E402
 
 # Target parameters: (dx, dy, log r_e [pix], n, g1, g2, fracdev).
 NPAR = 7
@@ -150,7 +149,8 @@ def _fit_model(start, free, x0, y0, centre, psf_k, sw, dperp, project, grid,
 
     def restrict(par, hess, grad):
         """Freeze fixed parameters and those pushed against a bound."""
-        held = (~free) | ((par <= lo) & (grad < 0)) | ((par >= hi) & (grad > 0))
+        low = (par <= lo) & (grad < 0)
+        held = (~free) | low | ((par >= hi) & (grad > 0))
         keep = ~held
         hess = jnp.where(keep[:, None] & keep[None, :], hess, 0.0)
         return hess + jnp.diag(held.astype(hess.dtype)), jnp.where(
@@ -190,7 +190,7 @@ def _sigma(hess, free, idx):
 
 
 def _pick(a, b):
-    """The lower-cost of two fits of the same model."""
+    """Return the lower-cost of two fits of the same model."""
     return jax.tree.map(lambda x, y: jnp.where(a["cost"] <= b["cost"], x, y),
                         a, b)
 

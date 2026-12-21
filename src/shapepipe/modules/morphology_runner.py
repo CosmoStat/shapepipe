@@ -1,10 +1,9 @@
 """MORPHOLOGY RUNNER.
 
 Module runner for ``morphology``: PSF-deconvolved morphology of the tile's
-detections, written to ``morphology-XXX-YYY.parquet``.
+detections, written to ``morphology-XXX-YYY.hdf5``.
 
 Config ([MORPHOLOGY_RUNNER]):
-    TILE_DIRS        comma-separated directories with the r-band tile and weight
     PSF_GRID         optional coadd PSF lattice (.npz) from the exposure PSF
                      models; default is a stack of the tile's own stars
     N_CELL           PSF cells per tile side for the star stack (default 5)
@@ -18,15 +17,18 @@ from pathlib import Path
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.morphology_package.morphology import measure_tile
-from shapepipe.modules.tractor_package.tile import tile_name_dash
 
 
 @module_runner(
     version="1.0",
-    input_module="sextractor_runner",
-    file_pattern="tile_sexcat",
-    file_ext=".fits",
-    depends=["numpy", "scipy", "astropy", "jax", "pyarrow"],
+    input_module=[
+        "sextractor_runner",
+        "get_images_runner",
+        "uncompress_fits_runner",
+    ],
+    file_pattern=["tile_sexcat", "CFIS_image", "CFIS_weight"],
+    file_ext=[".fits", ".fits", ".fits"],
+    depends=["numpy", "scipy", "astropy", "h5py", "jax"],
 )
 def morphology_runner(
     input_file_list,
@@ -43,16 +45,13 @@ def morphology_runner(
             return config.getexpanded(module_config_sec, key)
         return default
 
-    tile_dirs = [
-        d.strip()
-        for d in config.getexpanded(module_config_sec, "TILE_DIRS").split(",")
-    ]
-    name = f"morphology-{tile_name_dash(file_number_string)}.parquet"
+    det_cat_path, image_path, weight_path = input_file_list
     measure_tile(
-        input_file_list[0],
+        det_cat_path,
+        image_path,
+        weight_path,
         file_number_string,
-        tile_dirs,
-        Path(run_dirs["output"]) / name,
+        Path(run_dirs["output"]) / f"morphology{file_number_string}.hdf5",
         psf_grid_path=opt("PSF_GRID", "") or None,
         n_cell=int(opt("N_CELL", "5")),
         min_psf_stars=int(opt("MIN_PSF_STARS", "12")),

@@ -193,6 +193,39 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
         final_cat[f"MASK_{band}"] = mask_query.query_map(path, ra, dec)
 
 
+def save_morphology_data(final_cat, path):
+    """Save Morphology Data.
+
+    Add the ``morphology`` module's columns to the finished catalogue. The
+    rows must be the catalogue's own detections in the same order, and no
+    existing column may be replaced, so the shape columns cannot change.
+
+    Parameters
+    ----------
+    final_cat : dict
+        Final catalogue columns, updated in place
+    path : str
+        ``morphology-XXX-YYY.hdf5``
+
+    Raises
+    ------
+    ValueError
+        If the detections differ or a column already exists
+
+    """
+    with h5py.File(path, "r") as cat:
+        if not np.array_equal(cat["NUMBER"][()], final_cat["NUMBER"]):
+            raise ValueError(
+                f"{path} does not hold this catalogue's detections"
+            )
+        names = [n for n in cat if n not in ("OBJECT_ID", "NUMBER")]
+        clash = sorted(set(names) & set(final_cat))
+        if clash:
+            raise ValueError(f"{path} would replace the columns {clash}")
+        for name in names:
+            final_cat[name] = cat[name][()]
+
+
 class SaveCatalogue:
     """Save Catalogue.
 

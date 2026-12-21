@@ -95,6 +95,15 @@ def make_cat_runner(
         w_log.info("Save external mask data")
         make_cat.save_mask_ext_data(final_cat, band_paths, w_log)
 
+    # Optional morphology columns, joined last to the assembled catalogue.
+    if config.has_option(module_config_sec, "MORPHOLOGY_DIR"):
+        morph_dir = config.getexpanded(module_config_sec, "MORPHOLOGY_DIR")
+        if morph_dir:
+            w_log.info("Save morphology data")
+            make_cat.save_morphology_data(
+                final_cat, f"{morph_dir}/morphology{file_number_string}.hdf5"
+            )
+
     make_cat.write_final_cat(
         make_cat.get_output_name(run_dirs["output"], file_number_string),
         final_cat,

@@ -482,6 +482,78 @@ if TRACTOR_PHOTOMETRY:
             'printf \'{{"stage":"tile_tractor","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
 
+
+# PSF-deconvolved r-band morphology of the tile's detections (config.yaml
+# `morphology`). It reads tile_detect's catalogue and the tile image and
+# writes its own file; nothing in the shape chain reads that file. Only
+# tile_make_cat does, to add the columns to the finished catalogue.
+if MORPHOLOGY:
+
+    MORPHOLOGY_INPUTS = {
+        "det": rules.tile_detect.output.manifest,
+        "git": f"{TILE_DIR}/manifests/tile_get_images.json",
+        "uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
+    }
+    if MORPHOLOGY_PSF == "exposure_models":
+        MORPHOLOGY_INPUTS.update(
+            forest=rules.tile_exp_forest.output.forest, psf=tile_exp_psf,
+            mh=rules.tile_merge_headers.output.manifest,
+            fe=f"{TILE_DIR}/manifests/tile_find_exposures.json")
+
+    def morphology_pre(wc):
+        env = {"SP_MORPHOLOGY_WORKERS": MORPHOLOGY_WORKERS}
+        if MORPHOLOGY_PSF == "stars":
+            return unit_pre("tile_morphology", wc.tile, env=env)
+        n, out = unit_num(wc.tile), "$SP_RUN/output"
+        pattern = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
+                   if STAR_TEST_RATIO != 20 else "")
+        # Double quotes: $SP_RUN is expanded here, and unit_pre's env exports
+        # are single-quoted.
+        grid = f"""export SP_MORPHOLOGY_PSF_GRID="$SP_RUN/morphology_psf_grid.npz"
+python {SCRIPTS}/morphology_psf_grid.py \\
+  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
+  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
+  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
+  --exp-dir "$SP_EXP" --output "$SP_MORPHOLOGY_PSF_GRID"{pattern}"""
+        return unit_pre("tile_morphology", wc.tile, env=env,
+                        forest=forest_dir(wc.tile), pre_run=[grid])
+
+    rule tile_morphology:
+        input:
+            **MORPHOLOGY_INPUTS
+        output:
+            manifest = f"{TILE_DIR}/manifests/tile_morphology.json"
+        log:
+            f"{TILE_DIR}/logs/tile_morphology.json"
+        params:
+            pre = morphology_pre,
+            script_hash = SCRIPT_HASH
+        # The runner's worker processes, not SMP file sets.
+        threads: MORPHOLOGY_WORKERS
+        retries: 1
+        resources:
+            mem_mb = lambda wc, attempt: (8000 + 2500 * MORPHOLOGY_WORKERS) * attempt,
+            runtime = lambda wc, attempt: 90 * attempt
+        shell:
+            sp_shell("tile_morphology", "config_tile_Mo.ini")
+
+
+# tile_make_cat joins the columns, so it waits for them. With the exposure PSF
+# models, tile_vignets waits too: its manifest is what lets clean_exposure
+# delete those models.
+MAKE_CAT_MORPHOLOGY = (
+    {"morphology": f"{TILE_DIR}/manifests/tile_morphology.json"}
+    if MORPHOLOGY else {})
+VIGNETS_MORPHOLOGY = (
+    MAKE_CAT_MORPHOLOGY if MORPHOLOGY_PSF == "exposure_models" else {})
+
+
+def morphology_env(tile):
+    """tile_make_cat's export: where the tile's morphology file is, if any."""
+    return {"SP_MORPHOLOGY_DIR": f"{tile_dir(tile)}/output/run_sp_tile_Mo/"
+                                 "morphology_runner/output"} if MORPHOLOGY else {}
+
+
 def _tile_vignets_env():
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
@@ -505,6 +577,7 @@ rule tile_vignets:
         # config_tile_PiViVi_<psf_model>.ini reads run_sp_tile_Fe output — same reason as
         # tile_merge_headers above.
         fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
+        **VIGNETS_MORPHOLOGY
     output:
         # The manifest is the only declared output. The store is node-local,
         # all readers are in this group, and TILE_CLEAN reclaims it regardless
@@ -821,6 +894,7 @@ rule tile_make_cat:
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
+        **MAKE_CAT_MORPHOLOGY
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",
@@ -829,7 +903,8 @@ rule tile_make_cat:
         f"{TILE_DIR}/logs/tile_make_cat.json"
     params:
         pre = lambda wc: unit_pre("tile_make_cat", wc.tile,
-                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
+                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                                       **morphology_env(wc.tile)},
                                   pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
                                            TILE_CLEAN]),
         script_hash = SCRIPT_HASH
@@ -930,6 +1005,8 @@ rule final_cat_merge:
         " --products-dir '{params.products_dir}'"
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
+        + (f" --morphology-param-file '{FINAL_CAT_MORPHOLOGY_PARAM}'"
+           if MORPHOLOGY else "") +
         " --campaign '{params.campaign}'"
         # A joint r + z run reads the HSC z columns after final_cat.param's.
         + (f" --param-file <(cat '{{params.param_file}}' '{FINAL_CAT_HSC_Z_PARAM}')"

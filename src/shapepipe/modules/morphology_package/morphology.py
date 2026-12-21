@@ -1,7 +1,7 @@
 """TILE MORPHOLOGY.
 
 Runs the morphology fits of :mod:`.fit` over one tile's detections and writes
-one Parquet row per detection.
+one HDF5 row per detection.
 
 """
 
@@ -13,9 +13,10 @@ import multiprocessing
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor
-from pathlib import Path
 
+import h5py
 import numpy as np
+from astropy.io import fits
 from astropy.wcs import WCS
 
 from shapepipe.modules.tractor_package import scenes, tile
@@ -361,45 +362,61 @@ def build_columns(raw, object_id, number, wcs, x, y, noise_corr):
     return cols
 
 
-def write_parquet(path, columns, metadata):
-    """Write the catalogue with run metadata under the ``morphology`` key."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
+def write_catalogue(path, columns, metadata):
+    """Write one HDF5 dataset per column, as ``make_cat`` does.
 
-    table = pa.table({
-        k: v.astype(str) if v.dtype.kind == "S" else v
-        for k, v in columns.items()
-    })
-    table = table.replace_schema_metadata(
-        {"morphology": json.dumps(metadata)}
-    )
-    pq.write_table(table, path, compression="zstd")
+    The run metadata is a JSON string in the file's ``morphology`` attribute.
+    """
+    with h5py.File(path, "w", track_order=True) as cat:
+        for name, values in columns.items():
+            cat.create_dataset(name, data=values, compression="lzf")
+        cat.attrs["morphology"] = json.dumps(metadata)
 
 
-def read_parquet(path):
-    """Read :func:`write_parquet` output as a dict of arrays."""
-    import pyarrow.parquet as pq
-
-    table = pq.read_table(path)
-    return {
-        name: table[name].to_numpy().astype(dtype)
-        for name, dtype in SCHEMA.items()
-    }
+def read_catalogue(path):
+    """Read :func:`write_catalogue` output as a dict of arrays."""
+    with h5py.File(path, "r") as cat:
+        return {name: cat[name][()] for name in SCHEMA}
 
 
-def measure_tile(det_cat_path, tile_id, tile_dirs, output_path,
+def load_tile_image(image_path, weight_path):
+    """Read the tile image and weight.
+
+    Parameters
+    ----------
+    image_path, weight_path : path-like
+        FITS files; the image data may sit in either of the first two HDUs
+
+    Returns
+    -------
+    tuple
+        Image, raw inverse variance, header and good-pixel mask
+
+    """
+    with fits.open(image_path, memmap=False) as hdul:
+        hdu = hdul[0] if hdul[0].data is not None else hdul[1]
+        header = hdu.header.copy()
+        img = np.asarray(hdu.data, dtype=np.float32)
+    ivar = tile.read_weight_map(weight_path)
+    good = np.isfinite(img) & (img != 0.0)
+    img = np.where(good, img, 0.0).astype(np.float32)
+    ok = good & np.isfinite(ivar) & (ivar > 0.0)
+    return img, np.where(ok, ivar, 0.0).astype(np.float32), header, good
+
+
+def measure_tile(det_cat_path, image_path, weight_path, tile_id, output_path,
                  psf_grid_path=None, n_cell=5, min_psf_stars=12, n_iter=15,
                  n_workers=1, w_log=LOGGER):
-    """Measure one tile and write ``morphology-XXX-YYY.parquet``.
+    """Measure one tile and write its morphology catalogue.
 
     Parameters
     ----------
     det_cat_path : path-like
         Detection catalogue
+    image_path, weight_path : path-like
+        The r-band tile and weight the detections were made on
     tile_id : str
         Tile number, dotted or dashed
-    tile_dirs : list of path-like
-        Directories holding the r-band image and weight
     output_path : path-like
         Output file
     psf_grid_path : path-like, optional
@@ -425,12 +442,7 @@ def measure_tile(det_cat_path, tile_id, tile_dirs, output_path,
     """
     t0 = time.perf_counter()
     cat = load_detection_catalogue(det_cat_path, tile_id)
-    loaded = tile.load_band_image(tile_id, "r", tile_dirs)
-    if loaded is None:
-        raise FileNotFoundError(
-            f"No r-band image of tile {tile_id} in {tile_dirs}"
-        )
-    raw_img, raw_ivar, header, good = loaded
+    raw_img, raw_ivar, header, good = load_tile_image(image_path, weight_path)
     x, y = tile.pixel_xy(header, cat["XWIN_WORLD"], cat["YWIN_WORLD"])
     img, ivar, info = tile.calibrate_band(raw_img, raw_ivar, good)
     stars, fr_star = tile.select_stars(
@@ -478,7 +490,7 @@ def measure_tile(det_cat_path, tile_id, tile_dirs, output_path,
         "load_sec": t1 - t0,
         "fit_sec": t2 - t1,
     }
-    write_parquet(output_path, columns, metadata)
+    write_catalogue(output_path, columns, metadata)
     w_log.info(
         "morphology: tile %s, %d of %d objects in %.1f s (load %.1f s)",
         metadata["tile"], metadata["n_fit"], len(x), t2 - t1, t1 - t0,
