@@ -69,11 +69,7 @@ def tractor_runner(
     dust_scale = float(_opt("DUST_SCALE", "1.0"))
     backend = _opt("BACKEND", "auto")
     n_iter = int(_opt("N_ITER", "12"))
-    sky = (
-        config.getboolean(module_config_sec, "SKY")
-        if config.has_option(module_config_sec, "SKY")
-        else False
-    )
+    sky = _opt("SKY", "False").strip().lower() in ("true", "1", "yes")
     sky_refit_raw = _opt("SKY_REFIT_SIGMA", "")
     sky_refit_sigma = float(sky_refit_raw) if sky_refit_raw else None
     ncell = int(_opt("N_CELL", "5"))
@@ -86,8 +82,9 @@ def tractor_runner(
     tile_dash = tile_name_dash(file_number_string)
     out_path = Path(run_dirs["output"]) / f"tractor_phot-{tile_dash}.parquet"
     frostz_out = (
-        Path(frostz_out_dir) / f"frostz_sed-{tile_dash}.parquet"
-        if frostz_out_dir
+        Path(frostz_out_dir or run_dirs["output"])
+        / f"frostz_sed-{tile_dash}.parquet"
+        if frostz_bundle
         else None
     )
 
@@ -144,4 +141,14 @@ def tractor_runner(
         w_log=w_log,
     )
     inst.process()
+    if frostz_out:
+        from shapepipe.modules.frostz_package.frostz import FrostzPhotoz
+
+        FrostzPhotoz(
+            out_path,
+            frostz_bundle,
+            frostz_out,
+            n_workers=n_workers,
+            backend=frostz_backend or "auto",
+        ).process()
     return None, None
