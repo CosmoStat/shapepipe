@@ -67,7 +67,12 @@ def genshear_runner(
     ) or "moments"
     gamma_scale = config.getfloat(module_config_sec, "GAMMA_SCALE", fallback=1.25)
     symmetrise = config.getboolean(module_config_sec, "SYMMETRISE", fallback=True)
-    snr_lo = config.getfloat(module_config_sec, "SNR_LO", fallback=DEFAULT_SNR_LO)
+    snr_lo = (
+        float(config.getexpanded(module_config_sec, "SNR_LO"))
+        if config.has_option(module_config_sec, "SNR_LO")
+        and config.getexpanded(module_config_sec, "SNR_LO").strip()
+        else DEFAULT_SNR_LO
+    )
     snr_hi = config.getfloat(module_config_sec, "SNR_HI", fallback=DEFAULT_SNR_HI)
     size_hi = config.getfloat(module_config_sec, "SIZE_HI", fallback=DEFAULT_SIZE_HI)
     iv_snr_knee = (
