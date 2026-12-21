@@ -103,15 +103,24 @@ def make_cat_runner(
         make_cat.save_mask_ext_data(final_cat, band_paths, w_log)
 
     # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
-    # own PhotoPipe colour (1) or the reference colour (0). Absent config is a
-    # no-op.
+    # own colour (1) or the reference colour (0). Native FROSTZ_SED takes
+    # precedence over PhotoPipe BPZ when both are configured.
+    frostz_sed = (
+        config.getexpanded(module_config_sec, "FROSTZ_SED").strip()
+        if config.has_option(module_config_sec, "FROSTZ_SED")
+        else ""
+    )
     bpz = {
         key: config.getexpanded(module_config_sec, key).strip()
         if config.has_option(module_config_sec, key)
         else ""
         for key in ("BPZ_DIR", "BPZ_TABLE")
     }
-    if bpz["BPZ_DIR"] and bpz["BPZ_TABLE"]:
+    if frostz_sed:
+        make_cat.save_psf_colour_from_frostz(
+            final_cat, frostz_sed, file_number_string, w_log
+        )
+    elif bpz["BPZ_DIR"] and bpz["BPZ_TABLE"]:
         make_cat.save_psf_colour(
             final_cat, bpz["BPZ_DIR"], bpz["BPZ_TABLE"], file_number_string, w_log
         )

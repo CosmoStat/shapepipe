@@ -342,6 +342,92 @@ def _eval_lm(
     return chi2, hess, grad
 
 
+def _shape_weighted_one(
+    theta0_tgt,
+    x0_tgt,
+    y0_tgt,
+    is_point,
+    psf_k,
+    resid,
+    flux_tgt,
+    t0_flat,
+    ta,
+    act,
+    cov_f64,
+    ivar,
+    kx,
+    ky,
+    stamp_s: int,
+    fft_n: int,
+    sig_floor: float,
+):
+    """Deblended elliptical shape-weighted PSF-matched flux and exact variance."""
+    n_bands = psf_k.shape[0]
+    xc = float(x0_tgt + theta0_tgt[0])
+    yc = float(y0_tgt + theta0_tgt[1])
+    re_pix = 0.0 if bool(is_point) else float(np.exp(theta0_tgt[2]))
+    sig_gal = re_pix / 1.17741002
+    g1 = float(theta0_tgt[4])
+    g2 = float(theta0_tgt[5])
+    g_sq = g1 * g1 + g2 * g2
+    inv = 1.0 / max(1.0 - g_sq, 1e-3)
+    mxx = ((1.0 + g1) ** 2 + g2 * g2) * inv
+    myy = ((1.0 - g1) ** 2 + g2 * g2) * inv
+    mxy = 2.0 * g2 * inv
+
+    sf2 = float(sig_floor) ** 2
+    sg2 = sig_gal * sig_gal
+    cxx = sg2 * mxx + sf2
+    cyy = sg2 * myy + sf2
+    cxy = sg2 * mxy
+
+    tr = cxx + cyy
+    diff = cxx - cyy
+    lam_max = 0.5 * (tr + np.sqrt(diff * diff + 4.0 * cxy * cxy))
+    sig_cap = stamp_s / 5.5
+    cap_scale = min(1.0, (sig_cap * sig_cap) / max(lam_max, 1e-12))
+    cxx *= cap_scale
+    cyy *= cap_scale
+    cxy *= cap_scale
+    det_c = max(cxx * cyy - cxy * cxy, 1e-12)
+
+    ph = kx * xc + ky * yc
+    quad = cxx * (kx * kx) + 2.0 * cxy * (kx * ky) + cyy * (ky * ky)
+    wk = (
+        2.0
+        * np.pi
+        * np.sqrt(det_c)
+        * np.exp(-0.5 * quad)
+        * (np.cos(ph) - 1j * np.sin(ph))
+    )
+    pk_ok = np.abs(psf_k) > 1e-3
+    pk_conj_safe = np.where(pk_ok, np.conj(psf_k), 1.0 + 0.0j)
+    ratio = np.where(pk_ok, wk[None] / pk_conj_safe, 0.0 + 0.0j)
+    ker = np.fft.irfft2(ratio, s=(fft_n, fft_n), axes=(-2, -1))[
+        :, :stamp_s, :stamp_s
+    ].astype(np.float32)
+    ker_flat = ker.reshape(n_bands, -1)
+
+    d_clean = np.where(ivar > 0.0, resid, 0.0) + flux_tgt[:, None] * t0_flat
+    sw_flux = np.sum(ker_flat * d_clean, axis=-1)
+
+    c_nbr = np.einsum("bp,kbp->bk", ker_flat, ta).astype(np.float64)
+    nbr_mask = act.copy()
+    nbr_mask[0] = False
+    c_nbr = np.where(nbr_mask[None, :], c_nbr, 0.0)
+    u_nbr = np.einsum("bkl,bl->bk", cov_f64, c_nbr).astype(np.float32)
+    corr_w = ivar * np.einsum("bk,kbp->bp", u_nbr, ta)
+    v_eff = np.where(ivar > 0.0, ker_flat - corr_w, 0.0)
+    sw_var = np.sum(
+        v_eff * v_eff / np.maximum(ivar, 1e-30) * (ivar > 0.0),
+        axis=-1,
+    )
+    return (
+        sw_flux.astype(np.float32),
+        np.maximum(sw_var, 0.0).astype(np.float32),
+    )
+
+
 def _final_eval(
     theta,
     x0,
@@ -360,6 +446,7 @@ def _final_eval(
     sky: bool,
     with_shape_cov: bool = True,
     with_skysig: bool = True,
+    sig_floor: float = 0.0,
 ):
     n_src = theta.shape[0]
     t_img, dt_img = _templates_and_grad(
@@ -440,7 +527,7 @@ def _final_eval(
     flux_others[:, 0] = 0.0
     others = np.einsum("bk,kbp->bp", flux_others, t_flat)
 
-    return dict(
+    res = dict(
         flux=flux[:, 0].astype(np.float32),
         flux_ivar=(1.0 / var_fixed).astype(np.float32),
         flux_var_tot=var_tot.astype(np.float32),
@@ -462,6 +549,30 @@ def _final_eval(
         resid=resid.reshape(-1, stamp_s, stamp_s).astype(np.float32),
         model=(data - resid).reshape(-1, stamp_s, stamp_s).astype(np.float32),
     )
+    if with_shape_cov:
+        eff_floor = float(sig_floor) if sig_floor > 0.0 else (0.7 / 0.1857)
+        sw_flux, sw_var = _shape_weighted_one(
+            theta[0],
+            x0[0],
+            y0[0],
+            point[0],
+            psf_k,
+            resid,
+            flux[:, 0],
+            t_flat[0],
+            ta,
+            act,
+            cov_f64,
+            ivar,
+            kx,
+            ky,
+            stamp_s,
+            fft_n,
+            eff_floor,
+        )
+        res["sw_flux"] = sw_flux
+        res["sw_var"] = sw_var
+    return res
 
 
 def fit_scenes(
@@ -480,6 +591,7 @@ def fit_scenes(
     chunk: int | None = None,
     keep_images: bool = False,
     sky: bool = False,
+    sig_floor: float = 0.0,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes in pure NumPy (exact CPU fallback)."""
     del chunk
@@ -536,6 +648,7 @@ def fit_scenes(
         out = _final_eval(
             theta, xa, ya, pt, ac, fr, pk, d_flat, w_flat, kx, ky, tbl,
             stamp_s, fft_n, sky=sky, with_shape_cov=True, with_skysig=True,
+            sig_floor=sig_floor,
         )
         pt_psf = pt.copy()
         pt_psf[0] = True
@@ -592,8 +705,8 @@ def gaap_photometry(
             * (np.cos(ph) - 1j * np.sin(ph))
         )
         pk = psfk_np[int(psf_index[idx])]
-        pk_ok = np.abs(pk) > 1e-12
-        pk_safe = np.where(pk_ok, pk, 1.0 + 0.0j)
+        pk_ok = np.abs(pk) > 1e-3
+        pk_safe = np.where(pk_ok, np.conj(pk), 1.0 + 0.0j)
         ratio = np.where(pk_ok, wk[None] / pk_safe, 0.0 + 0.0j)
         ker = np.fft.irfft2(ratio, s=(fft_n, fft_n), axes=(-2, -1))[
             :, :stamp_s, :stamp_s

@@ -564,6 +564,13 @@ frostz_photoz: false
 #   backend: auto        # auto | gpu | cpu | jax | numba | numpy
 #   n_workers: 8
 #   fused_with_tractor: true
+#   flux_mode: shape_weighted   # shape_weighted | tractor | gaap
+#   min_bands: 2
+#
+# Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
+# FLUX_SW_{g,r,i} or r_i/g_r/g_i) for chromatic PSF star fitting and
+# validation; takes precedence over gaia_colour_cat (with Gaia fallback).
+# own_star_colour_cat: /path/to/own_stars.parquet
 
 # Optional compute backend overrides for Stage 1 (JAX PSF) and Stage 2
 # (coadd_psf_map FFT detection map). Unset or `auto` uses GPU when present

@@ -721,6 +721,7 @@ class PSFExInterpolator(object):
         bpz_table=None,
         frostz_sed=None,
         gaia_cat=None,
+        own_star_cat=None,
     ):
 
         # Path to PSFEx output file
@@ -757,6 +758,7 @@ class PSFExInterpolator(object):
         self._bpz_table = bpz_table or None
         self._frostz_sed = frostz_sed or None
         self._gaia_cat = gaia_cat or None
+        self._own_star_cat = own_star_cat or None
 
         # Logging
         self._w_log = w_log
@@ -1043,7 +1045,46 @@ class PSFExInterpolator(object):
 
         if self.interp_PSFs is None:
             chrom_sed = None
-            if self._gaia_cat:
+            if self._own_star_cat:
+                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                    gaia_star_spectral_moments,
+                    load_exposure_gaia_colours,
+                    load_exposure_own_star_colours,
+                    star_spectral_moments,
+                )
+
+                cat_tmp = file_io.FITSCatalogue(
+                    self._galcat_path, SEx_catalogue=True
+                )
+                cat_tmp.open()
+                data_tmp = cat_tmp.get_data()
+                ra_s = np.copy(data_tmp["XWIN_WORLD"])
+                dec_s = np.copy(data_tmp["YWIN_WORLD"])
+                mag_s = (
+                    np.copy(data_tmp["MAG_AUTO"])
+                    if "MAG_AUTO" in data_tmp.dtype.names
+                    else None
+                )
+                cat_tmp.close()
+                scols = load_exposure_own_star_colours(
+                    self._own_star_cat, ra_s, dec_s
+                )
+                b_ln, v_dcr, valid = star_spectral_moments(
+                    r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
+                )
+                if self._gaia_cat and not np.all(valid):
+                    bp_rp = load_exposure_gaia_colours(
+                        self._gaia_cat, ra_s, dec_s
+                    )
+                    gb, gv, gok = gaia_star_spectral_moments(
+                        bp_rp, mag_r=mag_s
+                    )
+                    fill = (~valid) & gok
+                    b_ln = np.where(fill, gb, b_ln)
+                    v_dcr = np.where(fill, gv, v_dcr)
+                    valid = valid | fill
+                chrom_sed = (b_ln, v_dcr, valid)
+            elif self._gaia_cat:
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                     gaia_star_spectral_moments,
                     load_exposure_gaia_colours,

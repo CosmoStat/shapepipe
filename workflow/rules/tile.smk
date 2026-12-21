@@ -627,6 +627,10 @@ if TRACTOR_PHOTOMETRY:
         if FROSTZ_FUSED:
             env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG.get("bundle", ""))
             env["SP_FROSTZ_BACKEND"] = str(FROSTZ_CFG.get("backend", "auto"))
+            env["SP_FROSTZ_FLUX_MODE"] = str(
+                FROSTZ_CFG.get("flux_mode", "shape_weighted")
+            )
+            env["SP_FROSTZ_MIN_BANDS"] = str(FROSTZ_CFG.get("min_bands", "2"))
         return env
 
     rule tile_tractor:
@@ -671,6 +675,10 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             "SP_FROSTZ_BUNDLE": str(FROSTZ_CFG.get("bundle", "")),
             "SP_FROSTZ_BACKEND": str(FROSTZ_CFG.get("backend", "auto")),
             "SP_FROSTZ_WORKERS": str(FROSTZ_CFG.get("n_workers", "8")),
+            "SP_FROSTZ_FLUX_MODE": str(
+                FROSTZ_CFG.get("flux_mode", "shape_weighted")
+            ),
+            "SP_FROSTZ_MIN_BANDS": str(FROSTZ_CFG.get("min_bands", "2")),
         }
 
     rule tile_frostz:
@@ -1191,6 +1199,7 @@ rule tile_make_cat:
         pre = lambda wc: unit_pre(
             "tile_make_cat", wc.tile,
             env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                 **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
                  **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
                     if BPZ_DIR and BPZ_TABLE else {})},
             pre_run=[
@@ -1328,10 +1337,10 @@ rule final_cat_merge:
                if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
             + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
             + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
-            + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if BPZ_DIR and BPZ_TABLE else "")
+            + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if (FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)) else "")
             + (f"; cat '{FINAL_CAT_GENSHEAR_PARAM}'" if SHAPE_ESTIMATOR in ("genshear", "both") else "")
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or (BPZ_DIR and BPZ_TABLE)
+            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)
                 or SHAPE_ESTIMATOR in ("genshear", "both"))
             else " --param-file '{params.param_file}'"
         ) +

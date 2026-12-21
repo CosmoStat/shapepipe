@@ -808,10 +808,17 @@ class SETools(object):
                             "SP_STAR_SPLIT_MODE=sky needs sky coordinates, one of "
                             f"{_SKY_COORD_PAIRS}"
                         )
-                    idx_a, idx_b = _sky_half_split(
-                        np.asarray(self._data[sky_pair[0]][mask], dtype=float),
-                        np.asarray(self._data[sky_pair[1]][mask], dtype=float),
+                    ra_sel = np.asarray(self._data[sky_pair[0]][mask], dtype=float)
+                    dec_sel = np.asarray(self._data[sky_pair[1]][mask], dtype=float)
+                    # Catalogues whose sky coordinates are placeholders (all
+                    # equal, or not finite) have no sky position to split by.
+                    placeholder = len(ra_sel) > 1 and (
+                        not (np.isfinite(ra_sel).all() and np.isfinite(dec_sel).all())
+                        or (np.ptp(ra_sel) == 0.0 and np.ptp(dec_sel) == 0.0)
                     )
+                    split_mode = "exposure" if placeholder else "sky"
+                if split_mode == "sky":
+                    idx_a, idx_b = _sky_half_split(ra_sel, dec_sel)
                 elif split_mode == "exposure":
                     x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
                     y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)

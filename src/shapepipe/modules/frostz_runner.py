@@ -7,6 +7,8 @@ Config ([FROSTZ_RUNNER]):
     BUNDLE_PATH    trained weights, from ``frostz_package.bundle``
     N_WORKERS      threads for CPU execution (default 1)
     BACKEND        ``auto`` (default), ``gpu``, ``cpu``, ``jax``, ``numba``, or ``numpy``
+    FLUX_MODE      ``shape_weighted`` (default), ``tractor``, or ``gaap``
+    MIN_BANDS      minimum usable bands for colour fit (default 2)
 
 """
 
@@ -43,6 +45,16 @@ def frostz_runner(
         if config.has_option(module_config_sec, "BACKEND")
         else "auto"
     )
+    flux_mode = (
+        config.getexpanded(module_config_sec, "FLUX_MODE").strip()
+        if config.has_option(module_config_sec, "FLUX_MODE")
+        else "shape_weighted"
+    ) or "shape_weighted"
+    min_bands = int(
+        config.getexpanded(module_config_sec, "MIN_BANDS").strip()
+        if config.has_option(module_config_sec, "MIN_BANDS")
+        else 2
+    )
     output_path = (
         Path(run_dirs["output"]) / f"frostz_sed{file_number_string}.parquet"
     )
@@ -52,6 +64,8 @@ def frostz_runner(
         output_path,
         n_workers=n_workers,
         backend=backend,
+        flux_mode=flux_mode,
+        min_bands=min_bands,
     ).process()
     w_log.info(
         f"frostz: {int(res['CHROM_VALID'].sum())} of {len(res['NBAND'])}"

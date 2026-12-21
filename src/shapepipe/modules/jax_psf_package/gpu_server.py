@@ -68,6 +68,7 @@ def _dispatch_request(req: dict) -> dict:
             prior_mode=req.get("prior_mode", "stack5"),
             bpz_dir=req.get("bpz_dir", ""),
             gaia_cat=req.get("gaia_cat", ""),
+            own_star_cat=req.get("own_star_cat", ""),
             star_split_half=req.get("star_split_half", ""),
             chromatic_mode=req.get("chromatic_mode"),
         )
@@ -92,6 +93,8 @@ def _dispatch_request(req: dict) -> dict:
             frostz_bundle_path=req.get("frostz_bundle_path"),
             frostz_output_path=req.get("frostz_output_path"),
             frostz_backend=req.get("frostz_backend"),
+            frostz_flux_mode=req.get("frostz_flux_mode", "shape_weighted"),
+            frostz_min_bands=int(req.get("frostz_min_bands", 2)),
         )
         return inst.process()
     if op == "frostz":
@@ -103,6 +106,8 @@ def _dispatch_request(req: dict) -> dict:
             req["output_path"],
             n_workers=int(req.get("n_workers", 1)),
             backend=req.get("backend", "gpu"),
+            flux_mode=req.get("flux_mode", "shape_weighted"),
+            min_bands=int(req.get("min_bands", 2)),
         ).process()
         return {
             "status": "ok",

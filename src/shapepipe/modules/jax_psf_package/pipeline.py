@@ -862,6 +862,7 @@ def fit_and_write_nonaffine_exposure(
     star_colours=None,
     bpz_dir: str = "",
     gaia_cat: str = "",
+    own_star_cat: str = "",
     prior_mode: Optional[str] = None,
     star_split_half: str = "",
     train_only: bool = False,
@@ -882,7 +883,40 @@ def fit_and_write_nonaffine_exposure(
     )
     eff_cm = cfg.chromatic.mode if cfg is not None else chromatic_mode
     if eff_cm != "none" and star_colours is None:
-        if gaia_cat:
+        if own_star_cat:
+            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                gaia_star_spectral_moments,
+                load_exposure_gaia_colours,
+                load_exposure_own_star_colours,
+                star_spectral_moments,
+            )
+
+            scols = load_exposure_own_star_colours(own_star_cat, exp.ra, exp.dec)
+            for col in ("r_i", "g_r", "g_i"):
+                prev = getattr(exp, col)
+                new_arr = scols[col]
+                setattr(
+                    exp,
+                    col,
+                    np.where(np.isfinite(new_arr), new_arr, prev)
+                    if prev is not None
+                    else new_arr,
+                )
+            b_ln, v_dcr, valid = star_spectral_moments(
+                r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
+            )
+            if gaia_cat and not np.all(valid):
+                bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
+                gb, gv, gok = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
+                fill = (~valid) & gok
+                b_ln = np.where(fill, gb, b_ln)
+                v_dcr = np.where(fill, gv, v_dcr)
+                valid = valid | fill
+            if np.any(valid):
+                exp.b_ln = b_ln
+                exp.v_dcr_45 = v_dcr
+                exp.chrom_valid = valid
+        elif gaia_cat:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                 gaia_star_spectral_moments,
                 load_exposure_gaia_colours,
@@ -935,6 +969,7 @@ def run_standalone_rung2_exposure(
     prior_mode: str = "stack5",
     bpz_dir: str = "",
     gaia_cat: str = "",
+    own_star_cat: str = "",
     star_split_half: str = "",
     chromatic_mode: Optional[str] = None,
     star_colours=None,
@@ -975,6 +1010,7 @@ def run_standalone_rung2_exposure(
         star_colours=star_colours,
         bpz_dir=bpz_dir,
         gaia_cat=gaia_cat,
+        own_star_cat=own_star_cat,
         prior_mode=prior_mode,
         star_split_half=norm_half,
         backend=resolved_backend,

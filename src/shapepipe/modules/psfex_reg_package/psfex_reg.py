@@ -474,6 +474,7 @@ def regularize_exposure_psfs(
     output_psf_dir=None,
     bpz_dir="",
     gaia_cat="",
+    own_star_cat="",
     star_colours=None,
     star_field_eps=1.0,
     static_ccd_map_path="",
@@ -589,6 +590,7 @@ def regularize_exposure_psfs(
                     "prior_mode": prior_mode,
                     "bpz_dir": str(bpz_dir or ""),
                     "gaia_cat": str(gaia_cat or ""),
+                    "own_star_cat": str(own_star_cat or ""),
                     "star_split_half": norm_split,
                 },
             )
@@ -602,6 +604,7 @@ def regularize_exposure_psfs(
                 prior_mode=prior_mode,
                 bpz_dir=str(bpz_dir or ""),
                 gaia_cat=str(gaia_cat or ""),
+                own_star_cat=str(own_star_cat or ""),
                 star_split_half=norm_split,
                 star_colours=star_colours,
                 out_psf_paths_by_ccd=psf_by_ccd or None,

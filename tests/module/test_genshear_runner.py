@@ -404,6 +404,7 @@ def test_galsim_compat_and_defaults():
 
 def test_genshear_completeness_and_epoch_cuts_lifecycle(tmp_path, monkeypatch):
     """Verify tile_genshear -> tile_make_cat completeness & PR #922 epoch_cuts lifecycle."""
+    pytest.importorskip("genshear")
     import json
     import logging
     import sys

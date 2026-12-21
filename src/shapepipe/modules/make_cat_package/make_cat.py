@@ -152,6 +152,32 @@ def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
     )
 
 
+def save_psf_colour_from_frostz(final_cat, frostz_sed_path, tile_token, w_log):
+    """Record ``PSF_COLOUR_OWN`` (int8) from native ``frostz_sed`` Parquet.
+
+    Sets ``1`` where the object had a valid multi-band SED fit
+    (``CHROM_VALID``) and ``0`` where it fell back to the reference colour
+    (e.g., single-band ``r``-only sky or masked photometry).
+    """
+    from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+
+    class _CatView:
+        def __init__(self, d):
+            self._d = d
+            self.dtype = type("_D", (), {"names": tuple(d.keys())})()
+
+        def __getitem__(self, k):
+            return self._d[k]
+
+    sed = load_frostz_sed(frostz_sed_path, _CatView(final_cat), tile_token)
+    valid = np.asarray(sed["valid"], dtype=bool)
+    final_cat["PSF_COLOUR_OWN"] = valid.astype("int8")
+    w_log.info(
+        f"PSF colour (frostz): own {int(valid.sum())}/{len(valid)} "
+        f"from {frostz_sed_path}"
+    )
+
+
 def parse_mask_ext_paths(paths_str):
     """Parse Mask Ext Paths.
 

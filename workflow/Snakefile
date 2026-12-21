@@ -257,12 +257,15 @@ if GENSHEAR_CENTROID_SOURCE not in ("wcs", "hsm", "external"):
 GENSHEAR_EXTERNAL_CENTROIDS = str(config.get("genshear_external_centroids") or "").strip()
 GENSHEAR_SIZE_CUTS = str(config.get("genshear_size_cuts", "0.4,0.707") or "0.4,0.707").strip()
 
-# Preserve exact STAGE_DIR keys when shape_estimator == 'metacal' (switch-off pin parity).
-STAGE_DIR = (
-    dict(_ALL_STAGE_DIR)
-    if SHAPE_ESTIMATOR in ("genshear", "both")
-    else {k: v for k, v in _ALL_STAGE_DIR.items() if k != "tile_genshear"}
-)
+# Preserve exact STAGE_DIR keys when optional stages are off (switch-off pin parity).
+_OMIT_STAGES = set()
+if SHAPE_ESTIMATOR not in ("genshear", "both"):
+    _OMIT_STAGES.add("tile_genshear")
+if not config.get("tractor_photometry", False):
+    _OMIT_STAGES.add("tile_tractor")
+if not config.get("frostz_photoz", False):
+    _OMIT_STAGES.add("tile_frostz")
+STAGE_DIR = {k: v for k, v in _ALL_STAGE_DIR.items() if k not in _OMIT_STAGES}
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image, alone
 # or joined to the UNIONS per-tile catalogue (tile.smk). Both write
@@ -324,6 +327,7 @@ if PSF_STATIC_CCD_MAP:
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
 GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat", "") or "")
+OWN_STAR_COLOUR_CAT = str(config.get("own_star_colour_cat", "") or "")
 
 # Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' or 'full' = disabled).
 PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()
@@ -553,6 +557,9 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_GENSHEAR_EXTERNAL_CENTROIDS",
         "SP_GENSHEAR_SIZE_CUTS",
         "SP_GAIA_COLOUR_CAT",
+        "SP_OWN_STAR_COLOUR_CAT",
+        "SP_FROSTZ_FLUX_MODE",
+        "SP_FROSTZ_MIN_BANDS",
     ):
         os.environ.pop(_prefix + _name, None)
 
