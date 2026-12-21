@@ -1,0 +1,163 @@
+"""Per-image detection decides rows on each metacalibrated image, never on the tile.
+
+The tile catalogue only says where stamps are cut. These tests render
+multi-epoch scenes with an elliptical PSF and check that each image's rows
+are the objects it detects, each found exactly once whatever the tile rows
+around it, and that the noise the thresholds use is the noise the filtered
+coadd carries.
+"""
+
+import logging
+
+import galsim
+import numpy as np
+import pytest
+from ngmix import Jacobian
+from ngmix.observation import Observation, ObsList
+
+from shapepipe.modules.ngmix_package import numba_metacal as nm
+from shapepipe.modules.ngmix_package.ngmix import get_prior
+from shapepipe.modules.ngmix_package import per_image_detection as pid
+
+DIM = 51
+SCALE = 0.187
+SIGMA_PIX = 1.0
+PSF = galsim.Moffat(beta=3.0, fwhm=0.7).shear(g1=0.08, g2=0.03)
+
+
+def _jacobians(n_epoch):
+    """Epoch Jacobians: rotated, slightly rescaled and flipped like MegaCam's."""
+    out = []
+    for e in range(n_epoch):
+        th = 0.4 * e
+        s = SCALE * (1.0 + 0.01 * e)
+        c, d = np.cos(th), np.sin(th)
+        out.append(galsim.JacobianWCS(-s * c, s * d, s * d, s * c))
+    return out
+
+
+def scene(objects, centre=(0.0, 0.0), seed=0, n_epoch=3):
+    """Observations of ``objects`` on stamps centred on ``centre``.
+
+    ``objects`` are ``(u, v, flux, hlr, g1, g2)`` with ``(u, v)`` [arcsec] on
+    the sky; ``centre`` is the tile row's sky position, the Jacobian origin
+    at the stamp centre.
+    """
+    rng = np.random.RandomState(seed)
+    cen = (DIM - 1) / 2.0
+    obs = ObsList()
+    for wcs in _jacobians(n_epoch):
+        img = rng.normal(scale=SIGMA_PIX, size=(DIM, DIM))
+        for u, v, f, h, g1, g2 in objects:
+            gal = galsim.Exponential(half_light_radius=h, flux=f).shear(g1=g1, g2=g2)
+            img += galsim.Convolve(gal.shift(u - centre[0], v - centre[1]), PSF).drawImage(
+                nx=DIM, ny=DIM, wcs=wcs
+            ).array
+        pim = PSF.drawImage(nx=DIM, ny=DIM, wcs=wcs).array
+        jac = Jacobian(row=cen, col=cen, wcs=wcs)
+        psf = Observation(pim, weight=np.full((DIM, DIM), 1e10), jacobian=jac)
+        obs.append(Observation(
+            img, weight=np.full((DIM, DIM), 1.0 / SIGMA_PIX ** 2), jacobian=jac,
+            psf=psf, noise=rng.normal(scale=SIGMA_PIX, size=img.shape),
+        ))
+    return obs
+
+
+def rows_of(obs, neighbours=None):
+    """Each image's rows as sky positions [arcsec] relative to the stamp centre."""
+    rows, _, _ = nm.metacal_fit_per_image(
+        obs, PRIOR, "fusion", pid.Candidate(neighbours)
+    )
+    for r in rows:
+        for t in nm.METACAL_TYPES:
+            assert not r[t].get("detected") or r[t]["flags"] == 0, (t, r[t])
+    return {
+        t: [
+            (r[t]["det_u"], r[t]["det_v"]) for r in rows if r[t].get("detected")
+        ]
+        for t in nm.METACAL_TYPES
+    }
+
+
+PRIOR = get_prior(SCALE, np.random.RandomState(1))
+PAIR = [(-1.0, 0.0, 1500.0, 0.3, 0.1, 0.0), (1.0, 0.0, 1200.0, 0.3, -0.1, 0.05)]
+
+
+def _near(found, u, v, tol=0.25):
+    return sum(np.hypot(a - u, b - v) < tol for a, b in found)
+
+
+def test_filtered_noise_is_the_noise_of_the_filtered_coadd():
+    """The thresholds' noise, from the metacalibration operator, is what a
+    filtered coadd of pure-noise epochs measures, and the same on all five
+    images."""
+    vals = {t: {"out": [], "ex": []} for t in range(5)}
+    coadder = None
+    for k in range(60):
+        obs = scene([], seed=100 + k)
+        ims, _, _, coadder = nm.per_image_decisions(obs, "fusion")
+        for t in range(5):
+            vals[t]["out"].append(coadder.coadd(ims[t], coadder.sigma_out)[10:-10, 10:-10])
+            vals[t]["ex"].append(coadder.coadd(ims[t], coadder.sigma_ex)[10:-10, 10:-10])
+    for t in range(5):
+        for key, sig in (("out", coadder.sig_out), ("ex", coadder.sig_ex)):
+            measured = np.std(np.array(vals[t][key]))
+            # 60 stamps of 31 x 31 correlated pixels: a few percent.
+            assert abs(measured / sig - 1.0) < 0.05, (t, key, measured, sig)
+
+
+def test_a_pair_the_tile_merged_gives_two_rows():
+    """One tile row at the pair's midpoint: each image finds both members."""
+    found = rows_of(scene(PAIR, seed=1))
+    for t, pos in found.items():
+        assert len(pos) == 2, (t, pos)
+        assert _near(pos, -1.0, 0.0) == 1 and _near(pos, 1.0, 0.0) == 1, (t, pos)
+
+
+def test_each_object_is_a_row_of_exactly_one_tile_row():
+    """Two tile rows on the pair: each member is a row of the row whose
+    Voronoi cell holds it, and of no other."""
+    a = rows_of(scene(PAIR, centre=(-1.0, 0.0), seed=2), neighbours=[(2.0, 0.0)])
+    b = rows_of(scene(PAIR, centre=(1.0, 0.0), seed=2), neighbours=[(-2.0, 0.0)])
+    for t in nm.METACAL_TYPES:
+        assert len(a[t]) == 1 and _near(a[t], 0.0, 0.0) == 1, (t, a[t])
+        assert len(b[t]) == 1 and _near(b[t], 0.0, 0.0) == 1, (t, b[t])
+
+
+def test_a_spurious_tile_row_changes_no_row():
+    """A tile row on empty sky beside an object owns nothing, and the
+    object's rows are those it has without that tile row."""
+    obs = scene([(0.0, 0.0) + PAIR[0][2:]], seed=3)
+    alone = rows_of(obs)
+    with_spurious = rows_of(obs, neighbours=[(4.0, 3.0)])
+    assert alone == with_spurious
+    spurious = rows_of(
+        scene([(0.0, 0.0) + PAIR[0][2:]], centre=(4.0, 3.0), seed=3),
+        neighbours=[(-4.0, -3.0)],
+    )
+    assert all(len(p) == 0 for p in spurious.values()), spurious
+
+
+@pytest.mark.parametrize("shift", [(0.4, 0.0), (0.0, -0.7), (0.5, 0.5)])
+def test_rows_do_not_depend_on_where_the_tile_put_the_object(shift):
+    """Moving the tile row (and so the stamp) leaves each image's rows where
+    they are on the sky."""
+    ref = rows_of(scene(PAIR, seed=4))
+    moved = rows_of(scene(PAIR, centre=shift, seed=4))
+    for t in nm.METACAL_TYPES:
+        assert len(moved[t]) == len(ref[t]) == 2, t
+        for u, v in ref[t]:
+            assert _near(moved[t], u - shift[0], v - shift[1], tol=0.05) == 1, (t, u, v)
+
+
+def test_the_tile_segmentation_masks_nothing():
+    """With the switch on, the observations carry no neighbour treatment from
+    the tile's segmentation: every mask comes from the image's own decisions."""
+    from shapepipe.modules.ngmix_package import ngmix as sp
+
+    ng = sp.Ngmix(
+        ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
+        "wcs", logging.getLogger("test"), blend_handling="uberseg", backend="numba",
+        metacal_noise="fusion", per_image_detection=True,
+    )
+    assert ng._blend_handling == "none"
