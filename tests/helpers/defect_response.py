@@ -2,6 +2,7 @@
 
 import galsim
 import numpy as np
+from scipy.ndimage import binary_dilation
 
 from shapepipe.modules.ngmix_package import ngmix as ngm
 from shapepipe.testing.simulate import make_data
@@ -42,7 +43,8 @@ def neighbour_scene(offset, shear, psf, psf_shear, hlr=0.5, flux_ratio=1.0,
 
 def defect_response(bad, hlr=0.5, psf=0.7, seeds=range(4),
                     psf_shear=(0.0, 0.0), options=None, known_rms=True,
-                    defect_value=1e3, neighbour=None):
+                    defect_value=1e3, neighbour=None,
+                    flag_value=1, edge_value=0.0):
     """Recover c and M = inverse(mean R) A - I with paired seed errors.
 
     Null pairs rotate the pixels by 90 degrees while pre-rotating the PSF
@@ -60,6 +62,10 @@ def defect_response(bad, hlr=0.5, psf=0.7, seeds=range(4),
     segmentation footprint is the stamp's neighbour mask under
     ``blend_handling="noisefill"``, and the segmentation map rides the stamp
     for ``"uberseg"`` (pass ``object_number=1`` in ``options``).
+
+    ``flag_value`` is the exposure flag on ``bad``. ``edge_value`` is added
+    to the pixels that touch ``bad`` and are not flagged, as beside a cosmic
+    ray (the galaxies peak at 9 to 24).
 
     The result also holds ``s2n``, the mean over arms of the no-shear fit's
     S/N, the price of the pixels a treatment drops.
@@ -90,7 +96,9 @@ def defect_response(bad, hlr=0.5, psf=0.7, seeds=range(4),
                     shear=shear, psf=psf, psf_shear=psf_shear, **neighbour)
                 data[0] = [a + light for a in data[0]]
             data[0] = [np.where(bad, defect_value, a) for a in data[0]]
-            data[4] = [bad.astype(np.int32)]
+            edge = binary_dilation(bad, np.ones((3, 3), dtype=bool)) & ~bad
+            data[0] = [np.where(edge, a + edge_value, a) for a in data[0]]
+            data[4] = [flag_value * bad.astype(np.int32)]
             stamp = build_stamp(data)
             stamp.offsets = [offset]
             if seg is not None:
