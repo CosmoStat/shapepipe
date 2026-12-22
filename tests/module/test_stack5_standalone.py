@@ -117,7 +117,9 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
 
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
     pytest.importorskip("jax")
-    from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
+    from shapepipe.modules.jax_psf_package.pipeline import (
+        run_standalone_rung2_exposure,
+    )
 
     rng = np.random.default_rng(7)
     train_paths, reserve_paths = [], []

@@ -30,13 +30,18 @@ _CHROMATIC_EXPORTS = frozenset(
 )
 
 
-def __getattr__(name: str):
-    """Lazily import JAX-backed chromatic helpers so pure-NumPy submodules work without JAX."""
+def __getattr__(name: str) -> object:
+    """Lazily load JAX chromatic helpers so pure-NumPy submodules work without JAX."""
     if name in _CHROMATIC_EXPORTS:
         from shapepipe.modules.jax_psf_package import chromatic
 
         return getattr(chromatic, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """List eagerly loaded and lazily exported public attributes."""
+    return sorted(set(globals()) | set(__all__))
 
 
 __all__ = [
