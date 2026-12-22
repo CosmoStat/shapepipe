@@ -189,7 +189,7 @@ decisions:
         description: >-
           Opt-in, fitgauss. Builds the same observations as stock, then runs metacal and the fits
           for batches of objects as JAX programs on a GPU, in-process or through one server per
-          GPU. Its sheared fits start from the converged noshear fit and its PSF fits from the
+          GPU. Each of its galaxy fits starts from its own image's flux and its PSF fits from the
           PSF stamp's flux, so it lacks stock's random-restart response outliers; per-object
           response scatter on real tiles drops from 0.74 to 0.42, so it and numba need their own
           image-sim shear calibration, apart from stock's. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma

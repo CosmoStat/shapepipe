@@ -18,9 +18,8 @@ EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
 # Flag written for a type whose fit did not converge (ngmix's MAXITER).
 FIT_FAILED = 32
 # Levenberg-Marquardt stopping rule of both fast engines (jax_backend,
-# numba_metacal). The fits run to a tight tolerance, so that a sheared fit
-# warm-started from the noshear solution does not stop near it (a loose stop
-# there biases the response low by ~1%); a fit still moving after max_iter
+# numba_metacal). The fits run to a tight tolerance, so that the response does
+# not carry where each fit happened to stop; a fit still moving after max_iter
 # steps is accepted if its last step met the stock fits' tolerance (ngmix
 # DEFAULT_LM_PARS ftol and xtol).
 # @sc [decision:shape_measurement.lm_max_iterations]

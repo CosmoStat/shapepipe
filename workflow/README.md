@@ -172,7 +172,7 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 
 `numba` and `jax` are one estimator: they fit the same model with the same
 rules (Gaussian evaluated on every pixel, deterministic starts, the stopping
-rule `LM_PARS` in `batches.py`, one retry of a failed noshear fit, the same
+rule `LM_PARS` in `batches.py`, one retry of a failed fit, the same
 covariance). On real tiles they agree object by object to rounding (worst
 |Δe| 3e-9 over 81k selected galaxies; iteration counts equal; whether a fit
 succeeds differs for 3 objects in 224k, none selected). Tiles from the two

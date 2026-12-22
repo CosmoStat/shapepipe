@@ -17,7 +17,7 @@ compiled code:
   Levenberg-Marquardt fit of the model, prior and likelihood of
   ``ngmix.fitting.Fitter(model='gauss')``, with the JAX engine's rules:
   the Gaussian evaluated on every pixel, deterministic starts, the stopping
-  rule ``LM_PARS``, one retry of a failed noshear fit, and the covariance
+  rule ``LM_PARS``, one retry of a failed fit, and the covariance
   from the same prior rows as the steps.
 
 Outputs keep the stock result keys (``flags``, ``g``, ``g_cov``, ``T``,
@@ -29,7 +29,6 @@ assembly is shared. The reconvolution-PSF columns hold the analytic kernel:
 """
 
 import math
-import os
 from functools import lru_cache
 
 import numpy as np
@@ -1128,14 +1127,27 @@ def fit_psf(psf_obs, prior):
     )
 
 
+def fit_cold(images, weights, vs, us, areas, psf_T, prior):
+    """Fit from the PSF-template start, and once more from ``T = 1`` if it fails."""
+    start = _start(_template_flux(images, weights, vs, us, areas, psf_T))
+    res = fit_gauss(start, images, weights, vs, us, areas, psf_T, prior)
+    if res["flags"] != 0:
+        retry = fit_gauss(
+            _start(start[5], T=1.0), images, weights, vs, us, areas, psf_T, prior
+        )
+        if retry["flags"] == 0:
+            res = retry
+    return res
+
+
 def metacal_fit(gal_obs_list, prior, metacal_noise):
     """Metacalibrate and fit one multi-epoch object.
 
-    The noshear fit starts from the PSF-template flux, ``T = 0.25``, round
-    and centred, and is refit once from ``T = 1`` if it fails; the sheared
-    fits start from the noshear solution (or the same start if it failed),
-    or, with SP_MCAL_COLD_START=1, each from its own image as the noshear
-    fit does.
+    Every fit, sheared or not, starts from its own image: the PSF-template
+    flux, ``T = 0.25``, round and centred, refit once from ``T = 1`` if it
+    fails. The shape is then a function of the image alone, as the metacal
+    response assumes; sheared fits started from the noshear solution
+    overstate the response of galaxies near the S/N cut.
 
     Parameters
     ----------
@@ -1186,28 +1198,10 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
         ))
         orig_fits.append((fit_psf(obs.psf, prior), obs.weight.sum()))
 
-    data = (wts, vs, us, areas, psf_T, prior)
-    start = _start(_template_flux(ims[0], wts, vs, us, areas, psf_T))
-    noshear = fit_gauss(start, ims[0], *data)
-    if noshear["flags"] != 0:
-        retry = fit_gauss(_start(start[5], T=1.0), ims[0], *data)
-        if retry["flags"] == 0:
-            noshear = retry
-    if noshear["flags"] == 0:
-        start = noshear["pars"]
-    resdict = {"noshear": noshear}
-    cold = os.environ.get("SP_MCAL_COLD_START") == "1"
-    for i, mtype in enumerate(METACAL_TYPES[1:], start=1):
-        if not cold:
-            resdict[mtype] = fit_gauss(start, ims[i], *data)
-            continue
-        own = _start(_template_flux(ims[i], wts, vs, us, areas, psf_T))
-        res = fit_gauss(own, ims[i], *data)
-        if res["flags"] != 0:
-            retry = fit_gauss(_start(own[5], T=1.0), ims[i], *data)
-            if retry["flags"] == 0:
-                res = retry
-        resdict[mtype] = res
+    resdict = {
+        mtype: fit_cold(ims[i], wts, vs, us, areas, psf_T, prior)
+        for i, mtype in enumerate(METACAL_TYPES)
+    }
     return resdict, reconv_fits, orig_fits
 
 
@@ -1229,19 +1223,6 @@ def _origin_grid(jmat, row0, col0, shape):
     return (
         jmat[1, 1] * rows + jmat[1, 0] * cols, jmat[0, 1] * rows + jmat[0, 0] * cols
     )
-
-
-def fit_cold(images, weights, vs, us, areas, psf_T, prior):
-    """Fit from the PSF-template start, and once more from ``T = 1`` if it fails."""
-    start = _start(_template_flux(images, weights, vs, us, areas, psf_T))
-    res = fit_gauss(start, images, weights, vs, us, areas, psf_T, prior)
-    if res["flags"] != 0:
-        retry = fit_gauss(
-            _start(start[5], T=1.0), images, weights, vs, us, areas, psf_T, prior
-        )
-        if retry["flags"] == 0:
-            res = retry
-    return res
 
 
 def per_image_decisions(gal_obs_list, metacal_noise):
