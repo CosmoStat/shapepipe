@@ -74,16 +74,25 @@ def test_numba_fit_matches_converged_stock(seed):
 
 
 def test_every_fit_starts_from_its_own_image(monkeypatch):
-    """The start of each metacal type's fit depends on that type's image alone."""
-    starts, fit = [], nm.fit_gauss
-    monkeypatch.setattr(nm, "fit_gauss", lambda start, ims, *a: (
-        starts.append((np.array(start), ims)), fit(start, ims, *a))[1])
-    stamp, _ = parity.make_object(1000, snr=12.0)
+    """Each metacal type's fit starts from that type's image alone, not from
+    another type's solution."""
+    calls, fit = [], nm.fit_gauss
+
+    def record(start, images, *args):
+        calls.append((np.array(start), images, args[:5]))
+        return fit(start, images, *args)
+
+    monkeypatch.setattr(nm, "fit_gauss", record)
+    stamp, _ = parity.make_object(1000, snr=30.0)
+    # Fluxes well above the start's floor of 1.
+    stamp.gals = [1e3 * g for g in stamp.gals]
+    stamp.weights = [1e-6 * w for w in stamp.weights]
     parity.run(stamp, "numba", 1000, "fusion")
-    gal = [s for s in starts if len(s[1]) == len(stamp.gals) and s[0][4] == 0.25][-5:]
-    assert len(gal) == 5
-    assert all((s[0][:4] == 0).all() for s in gal)
-    assert len({s[0][5] for s in gal}) == 5
+    gal = [c for c in calls if len(c[1]) == len(stamp.gals)]
+    assert len(gal) == len(nm.METACAL_TYPES)
+    for start, images, data in gal:
+        np.testing.assert_array_equal(start, nm._start(nm._template_flux(images, *data)))
+    assert len({start[5] for start, _, _ in gal}) == len(nm.METACAL_TYPES)
 
 
 def test_faint_elliptical_objects_converge():
