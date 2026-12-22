@@ -277,9 +277,16 @@ def test_adaptive_backend_resolution_contracts():
     with pytest.raises(ValueError):
         resolve_frostz_backend("bogus")
 
-    assert resolve_tractor_backend("cpu")[1] == "jax_cpu"
+    import importlib.util
+
+    has_jax = importlib.util.find_spec("jax") is not None
     assert resolve_tractor_backend("numpy")[1] == "numpy"
-    assert resolve_tractor_backend("auto")[1] in ("jax_gpu", "jax_cpu")
+    if has_jax:
+        assert resolve_tractor_backend("cpu")[1] == "jax_cpu"
+        assert resolve_tractor_backend("auto")[1] in ("jax_gpu", "jax_cpu")
+    else:
+        assert resolve_tractor_backend("cpu")[1] == "numpy"
+        assert resolve_tractor_backend("auto")[1] == "numpy"
     with pytest.raises(ValueError):
         resolve_tractor_backend("bogus")
 
