@@ -538,7 +538,6 @@ native_detection_cols: false
 # (NGMIX_SLOT) and each image's own detections (final_cat_per_image.param).
 # Unset, it follows native_detection_cols. Needs ngmix_backend numba, jax or
 # auto and metacal_noise fusion; makes no single-epoch refits.
-# @sc [decision:detection.per_image_detection]
 # per_image_detection: true
 #
 # MegaPipe catalogue join tolerances (tile_detection: unions_catalogue only;

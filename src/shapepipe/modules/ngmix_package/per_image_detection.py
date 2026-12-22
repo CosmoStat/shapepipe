@@ -25,6 +25,10 @@ and one metacalibrated image:
    and averaged with inverse-variance weights. The noise of the filtered
    coadd is known exactly from the metacalibration operator
    (:func:`filtered_noise`), and it is the same for the five images.
+   An epoch is left out wherever flagged pixels would supply more than
+   ``DEFECT_SHARE`` of a point source's light, so a cosmic ray is not an
+   object and a hole in one epoch does not dent or split a galaxy that the
+   others show; the noise there is that of the epochs that remain.
 2. :func:`decide` applies ShapePipe's two-filter rules
    (``sextractor_package.decouple_detection``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
@@ -44,7 +48,8 @@ and one metacalibrated image:
    that edge does not shear with the sky.
 4. Each row's fit uses that segment's centre as the Jacobian origin, and its
    UberSeg partition (every other footprint, detected or not, and the pixels
-   nearer to them) as zero weight, sampled onto each epoch's grid.
+   nearer to them) as zero weight, sampled onto each epoch's grid. An epoch
+   the coadd leaves out at that centre has no weight in the fit.
 
 Rows are numbered by ``slot`` within their tile row, nearest the tile
 position first, separately on each image. A row's five images are not the
@@ -83,6 +88,11 @@ DISC_RADIUS = 2.5
 # stamp's half-width: 3.6 arcsec on the 51-pixel stamp, which leaves 1.2
 # arcsec to its edge.
 REACH = 0.75
+
+# An epoch enters the detection coadd at a point where less than this share of
+# a point source's filtered light comes from its flagged pixels: the masked
+# fraction above which metadetection drops an object.
+DEFECT_SHARE = 0.1
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
@@ -232,6 +242,8 @@ def sample(image, rows, cols):
 def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_PX):
     """Threshold at ``nsig * sig`` and split footprints at genuine saddles.
 
+    ``sig`` is the noise of ``filt``: one number, or a map of it.
+
     A footprint with several local maxima is split between the peaks that
     rise far enough above the lowest point on the line to every stronger
     kept peak; each pixel goes to its nearest kept peak.
@@ -250,7 +262,7 @@ def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_P
     seg = np.zeros_like(raw)
     if n == 0:
         return seg
-    unit = nsig * sig
+    unit = np.broadcast_to(nsig * np.asarray(sig), filt.shape)
     loc_max = (
         (filt == ndimage.maximum_filter(filt, size=2 * min_sep_px + 1))
         & (raw > 0)
@@ -259,6 +271,7 @@ def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_P
     for comp, sl in enumerate(ndimage.find_objects(raw), start=1):
         mask_c = raw[sl] == comp
         fc = filt[sl]
+        uc = unit[sl]
         peaks = np.argwhere(loc_max[sl] & mask_c)
         kept = peaks[:1]
         if len(peaks) > 1:
@@ -268,7 +281,8 @@ def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_P
             kept = [peaks[0]]
             for pk, pv in zip(peaks[1:], pvals[1:]):
                 pv = float(pv)
-                if pv < max(1.5 * unit, 0.03 * float(pvals[0])):
+                unit_pk = float(uc[pk[0], pk[1]])
+                if pv < max(1.5 * unit_pk, 0.03 * float(pvals[0])):
                     continue
                 distinct = True
                 for kp in kept:
@@ -279,7 +293,7 @@ def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_P
                     n_samp = max(int(np.ceil(dist * 2.0)), 5)
                     ys = np.rint(np.linspace(kp[0], pk[0], n_samp)).astype(int)
                     xs = np.rint(np.linspace(kp[1], pk[1], n_samp)).astype(int)
-                    if (pv - float(np.min(fc[ys, xs]))) < max(unit, 0.15 * pv):
+                    if (pv - float(np.min(fc[ys, xs]))) < max(unit_pk, 0.15 * pv):
                         distinct = False
                         break
                 if distinct:
@@ -452,7 +466,8 @@ class Segment(dict):
     (existence-filter significance at the centre), ``area`` (footprint
     pixels), ``n_seg`` (detected footprints in the stamp), ``central``
     (whether it is the footprint at the tile position, :func:`central_label`),
-    ``mask`` (UberSeg mask on the common grid).
+    ``mask`` (UberSeg mask on the common grid), ``epochs`` (``(E,)`` bool,
+    the epochs whose light the coadd holds at the centre).
     """
 
 
@@ -472,9 +487,20 @@ class Coadder:
         Each epoch's reconvolution PSF sigma [arcsec].
     shape : tuple
         Stamp shape.
+    defects : numpy.ndarray of bool, optional
+        ``(E, N, N)`` flagged pixels of each epoch.
+
+    Attributes
+    ----------
+    wmap : numpy.ndarray
+        ``(E, n, n)`` each epoch's weight at each grid pixel, summing to 1
+        over the epochs that see it and 0 where none does.
+    sig_out, sig_ex : numpy.ndarray
+        ``(n, n)`` noise of the outline- and existence-filtered coadds.
     """
 
-    def __init__(self, epochs, pixel_var, nvf, noise_tables, sigma_reconv, shape):
+    def __init__(self, epochs, pixel_var, nvf, noise_tables, sigma_reconv,
+                 shape, defects=None):
         self.epochs = epochs
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
@@ -485,22 +511,30 @@ class Coadder:
         self.weights = a / a.sum()
         self.sigma_out = OUTLINE_FWHM_PX * FWHM_TO_SIGMA * scale
         self.sigma_ex = float(np.dot(self.weights, sigma_reconv))
-        w2 = self.weights ** 2 * pixel_var
-        self.sig_out = float(np.sqrt(sum(
-            w * noise_at(t, self.sigma_out) for w, t in zip(w2, noise_tables)
-        )))
-        self.sig_ex = float(np.sqrt(sum(
-            w * noise_at(t, self.sigma_ex) for w, t in zip(w2, noise_tables)
-        )))
         self.coords = [self.grid.coords_in(e) for e in epochs]
-        # Weight of each epoch at each grid pixel: 0 where the pixel falls
-        # off its stamp, renormalised so the coadd is an average.
-        cover = np.array([
+        # An epoch counts at the grid pixels on its stamp and away from its
+        # flagged pixels; the weights are renormalised so the coadd is an
+        # average.
+        seen = np.array([
             (r >= -0.5) & (r <= shape[0] - 0.5) & (c >= -0.5) & (c <= shape[1] - 0.5)
             for r, c in self.coords
-        ], dtype=float)
-        wmap = self.weights[:, None, None] * cover
+        ])
+        if defects is not None:
+            # A point source on the filtered image: reconvolution PSF and
+            # existence filter, both of sigma_ex.
+            point = np.sqrt(2.0) * self.sigma_ex
+            for e in np.flatnonzero(defects.any(axis=(1, 2))):
+                share = gauss_filter(defects[e].astype(float), epochs[e], point)
+                seen[e] &= sample(share, *self.coords[e]) < DEFECT_SHARE
+        wmap = self.weights[:, None, None] * seen
         self.wmap = wmap / np.maximum(wmap.sum(axis=0), 1e-300)
+        self.sig_out, self.sig_ex = (
+            np.sqrt(np.tensordot(
+                pixel_var * [noise_at(t, s) for t in noise_tables],
+                self.wmap ** 2, axes=1,
+            ))
+            for s in (self.sigma_out, self.sigma_ex)
+        )
 
     def coadd(self, images, sigma=None):
         """Weighted coadd on the grid, of the images filtered by ``sigma`` [arcsec]."""
@@ -526,7 +560,8 @@ class Coadder:
         f_out = self.coadd(images, self.sigma_out)
         f_ex = self.coadd(images, self.sigma_ex)
         labels, status = decide(f_out, self.sig_out, f_ex, self.sig_ex)
-        return labels, status, f_ex / self.sig_ex, self.coadd(images)
+        nu = f_ex / np.where(self.sig_ex > 0, self.sig_ex, np.inf)
+        return labels, status, nu, self.coadd(images)
 
     def segments(self, images, candidate, unshear):
         """The rows of one metacalibrated image: segments within reach that this candidate owns.
@@ -555,6 +590,9 @@ class Coadder:
                 continue
             iy = int(np.clip(np.rint(cy), 0, self.grid.n - 1))
             ix = int(np.clip(np.rint(cx), 0, self.grid.n - 1))
+            epochs = self.wmap[:, iy, ix] > 0
+            if not epochs.any():
+                continue
             rows.append(Segment(
                 u=u, v=v, unshear=unshear, r2=float(sky @ sky), row=cy, col=cx, label=lab, status=st,
                 nu=float(nu[iy, ix]),
@@ -562,15 +600,18 @@ class Coadder:
                 n_seg=len(status),
                 central=int(lab == central),
                 mask=neighbour_mask(labels, lab),
+                epochs=epochs,
             ))
         rows.sort(key=lambda s: s["r2"])
         return rows
 
-    def epoch_masks(self, mask, shape):
-        """A grid mask on each epoch's stamp."""
+    def epoch_masks(self, seg, shape):
+        """The pixels a segment's fit leaves out, on each epoch's stamp: its
+        neighbour mask, and every pixel of an epoch that does not see it."""
         return np.array([
-            self.grid.to_epoch(mask.astype(np.uint8), ep, shape).astype(bool)
-            for ep in self.epochs
+            self.grid.to_epoch(seg["mask"].astype(np.uint8), ep, shape).astype(bool)
+            | (not sees)
+            for ep, sees in zip(self.epochs, seg["epochs"])
         ])
 
 
@@ -578,7 +619,15 @@ class Coadder:
 # Shared by the numba and JAX engines
 # --------------------------------------------------------------------------- #
 
-def coadder_from_arrays(jac, offset, weight, nvf, tables, sigma_reconv):
+def flagged_pixels(gal_obs_list):
+    """``(E, N, N)`` bool: the pixels each epoch's observation marks as defects."""
+    return np.array([
+        obs.bmask != 0 if obs.has_bmask() else np.zeros(obs.image.shape, bool)
+        for obs in gal_obs_list
+    ])
+
+
+def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv):
     """The :class:`Coadder` of one object from its epoch arrays.
 
     Parameters
@@ -586,6 +635,8 @@ def coadder_from_arrays(jac, offset, weight, nvf, tables, sigma_reconv):
     jac, offset, weight
         As :func:`.batches.obs_arrays`: Jacobians, Jacobian origins as
         ``(row, col)`` offsets from the stamp centre, input weights.
+    defects
+        :func:`flagged_pixels`.
     nvf, tables, sigma_reconv
         Each epoch's metacalibration noise variance factor,
         :func:`filtered_noise` table and reconvolution PSF sigma [arcsec].
@@ -594,7 +645,9 @@ def coadder_from_arrays(jac, offset, weight, nvf, tables, sigma_reconv):
     c = (shape[0] - 1) / 2.0
     epochs = [Epoch(j, (o[0] + c, o[1] + c)) for j, o in zip(jac, offset)]
     pixel_var = [1.0 / np.median(w[w > 0]) for w in weight]
-    return Coadder(epochs, pixel_var, nvf, tables, sigma_reconv, shape)
+    return Coadder(
+        epochs, pixel_var, nvf, tables, sigma_reconv, shape, defects=defects
+    )
 
 
 def rows_to_fit(coadder, ims, candidate):
@@ -608,8 +661,8 @@ def rows_to_fit(coadder, ims, candidate):
     Returns
     -------
     list of (int, Segment, numpy.ndarray, numpy.ndarray)
-        Image index, segment, ``(E, N, N)`` neighbour masks on the epochs'
-        stamps, and ``(E, 2)`` the segment centre ``(row, col)`` on each
+        Image index, segment, ``(E, N, N)`` pixels its fit leaves out
+        (:meth:`Coadder.epoch_masks`), and ``(E, 2)`` the segment centre ``(row, col)`` on each
         epoch's stamp (the fit's Jacobian origin).
     """
     shape = ims.shape[-2:]
@@ -617,7 +670,7 @@ def rows_to_fit(coadder, ims, candidate):
     for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
         for seg in coadder.segments(ims[t], candidate, unshear):
             out.append((
-                t, seg, coadder.epoch_masks(seg["mask"], shape),
+                t, seg, coadder.epoch_masks(seg, shape),
                 np.array([ep.pixel(seg["u"], seg["v"]) for ep in coadder.epochs]),
             ))
     return out

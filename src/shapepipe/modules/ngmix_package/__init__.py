@@ -53,7 +53,7 @@ PER_IMAGE_DETECTION : bool, optional
     catalogue then only says where to cut stamps (run its detection
     liberally); each image's rows are the footprints it detects, one per
     ``SLOT``, with its own ``DETECTED`` flag. Needs ``NGMIX_BACKEND`` numba
-    or jax and ``METACAL_NOISE`` fusion or fusion_full. Default ``False``.
+    or jax and ``METACAL_NOISE`` fusion. Default ``False``.
 BKG_RMS_VIGNET_PATH : str, optional
     Path to a ``background_rms_vignet*.sqlite`` file produced by
     ``vignetmaker_runner``. The string may contain

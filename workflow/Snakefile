@@ -695,12 +695,12 @@ if HSC_Z_DIR and (NGMIX_BACKEND not in ("", "stock")
 
 if PER_IMAGE_DETECTION and (
         NGMIX_BACKEND in ("", "stock")
-        or METACAL_NOISE not in ("fusion", "fusion_full")
+        or METACAL_NOISE != "fusion"
         or HSC_Z_DIR or SHAPE_ESTIMATOR != "metacal"):
     raise WorkflowError(
         "per_image_detection (on by default with native_detection_cols: true)"
-        " needs ngmix_backend: numba or jax, metacal_noise: fusion or"
-        " fusion_full, shape_estimator: metacal and no hsc_z_dir; got"
+        " needs ngmix_backend: numba or jax, metacal_noise: fusion,"
+        " shape_estimator: metacal and no hsc_z_dir; got"
         f" {NGMIX_BACKEND or 'stock'}, {METACAL_NOISE or 'fixnoise'},"
         f" {SHAPE_ESTIMATOR}, hsc_z_dir={HSC_Z_DIR!r}.")
 

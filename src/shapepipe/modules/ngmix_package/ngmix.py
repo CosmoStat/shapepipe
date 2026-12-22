@@ -59,10 +59,8 @@ def _fill_fdiff_checked(gmix, pixels, fdiff, start):
 _GMIX_LOW_DETVAL = _gmix_nb.GMIX_LOW_DETVAL
 ngmix.fitting.results.fill_fdiff = _fill_fdiff_checked
 
-# Neighbour treatments selectable with the BLEND_HANDLING option. "none"
-# keeps every pixel's light and weight; per-image detection builds its
-# observations so and masks neighbours on each metacalibrated image.
-BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill", "none")
+# Neighbour treatments selectable with the BLEND_HANDLING option.
+BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 
 # How interpolated defects enter the image and the weight map, selectable
 # with the DEFECT_WEIGHTING option (see :func:`defect_weighting_masks`), and
@@ -1362,7 +1360,7 @@ class Ngmix(object):
         neighbour mask, and the catalogue gains ``PER_IMAGE_COLUMNS``. The
         observations are built with no neighbour treatment
         (``blend_handling="none"``). Needs the numba or jax backend and the
-        FusionFilter (``fusion`` or ``fusion_full``). The default, ``False``,
+        minimal-power FusionFilter (``fusion``). The default, ``False``,
         is the tile catalogue's rows, centres and masks.
 
     Notes
@@ -1482,12 +1480,12 @@ class Ngmix(object):
 
         if per_image_detection and (
             backend not in ("numba", "jax")
-            or metacal_noise not in ("fusion", "fusion_full")
+            or metacal_noise != "fusion"
             or hsc_z_path is not None
         ):
             raise ValueError(
                 "PER_IMAGE_DETECTION needs NGMIX_BACKEND = numba or jax,"
-                + " METACAL_NOISE = fusion or fusion_full and no HSC z band,"
+                + " METACAL_NOISE = fusion and no HSC z band,"
                 + f" not {backend}, {metacal_noise}, hsc_z_path={hsc_z_path}"
             )
         if per_image_detection:
@@ -2845,6 +2843,18 @@ def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
     return defect
 
 
+def grown_defects(defect):
+    """``defect`` with every pixel that touches it, corners included.
+
+    @sc [decision:detection.per_image_detection] flags-miss-the-edge-of-cosmic-rays
+    The exposure flags cover the core of a cosmic ray and leave light in the
+    pixels around it (above 10 sigma next to 37% of cosmic rays, and not
+    above the field's own level one pixel further out). Interpolating the
+    core from those pixels puts the cosmic ray back into the stamp.
+    """
+    return binary_dilation(defect, structure=np.ones((3, 3), dtype=bool))
+
+
 def interpolated_defects(defect, neighbour, blend_handling,
                          defect_fill=DEFECT_FILL):
     """The defect pixels :func:`prepare_ngmix_weights` interpolates.
@@ -3123,7 +3133,9 @@ def prepare_ngmix_weights(
         selected (degenerate support, or non-finite image values in it).
     @sc [decision:masking.pixel_mask_source,decision:shape_measurement.blend_handling,decision:shape_measurement.defect_fill,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
     """
-    if blend_handling not in BLEND_HANDLINGS:
+    # "none" keeps every pixel's light and weight: per-image detection builds
+    # its observations so and masks neighbours on each metacalibrated image.
+    if blend_handling not in (*BLEND_HANDLINGS, "none"):
         raise ValueError(
             f"Unknown blend_handling '{blend_handling}'; expected one of"
             + f" {BLEND_HANDLINGS}"
@@ -3351,6 +3363,16 @@ def make_ngmix_observation(
         if jac.dudx * jac.dvdy - jac.dudy * jac.dvdx > 0:
             noise_rot_k = -1
 
+    bmask = None
+    if blend_handling == "none":
+        # Per-image detection looks for objects everywhere on the stamp, so
+        # no defect may leave light in it, and the coadd it detects on leaves
+        # the marked pixels out.
+        flag = grown_defects(
+            defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+        )
+        bmask = flag.astype(np.int32)
+
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
         blend_handling=blend_handling, seg=seg, object_number=object_number,
@@ -3409,6 +3431,7 @@ def make_ngmix_observation(
         jacobian=gal_jacob,
         psf=psf_obs,
         noise=noise_img,
+        bmask=bmask,
     )
 
 def _average_psf_fits(results_and_weights):
@@ -3928,9 +3951,12 @@ class JaxBackend(StockBackend):
 
     def fit(self, jobs):
         from shapepipe.modules.ngmix_package.batches import obs_arrays
+        from shapepipe.modules.ngmix_package.per_image_detection import (
+            flagged_pixels,
+        )
 
         out = [None] * len(jobs)
-        idx, objs, cen_sigmas = [], [], []
+        idx, objs, cen_sigmas, defects = [], [], [], []
         for k, job in enumerate(jobs):
             try:
                 obs = build_observations(
@@ -3942,10 +3968,12 @@ class JaxBackend(StockBackend):
                 continue
             idx.append(k)
             objs.append(obs_arrays(obs))
+            if self._per_image:
+                defects.append(flagged_pixels(obs))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
         if self._per_image:
             results = self._fit_per_image(
-                [jobs[k].candidate for k in idx], objs, cen_sigmas
+                [jobs[k].candidate for k in idx], objs, defects, cen_sigmas
             )
         else:
             results = [
@@ -3956,7 +3984,7 @@ class JaxBackend(StockBackend):
             out[k] = r
         return out
 
-    def _fit_per_image(self, candidates, objs, cen_sigmas):
+    def _fit_per_image(self, candidates, objs, defects, cen_sigmas):
         """Per-image detection on the device: metacal of every object, the
         decisions on the host, then the cold fits of every row.
 
@@ -3971,13 +3999,15 @@ class JaxBackend(StockBackend):
 
         mcal = self._run(objs, cen_sigmas, "metacal")
         rows, row_cs, owners = [], [], []
-        for k, (cand, o, m) in enumerate(zip(candidates, objs, mcal)):
+        for k, (cand, o, bad, m) in enumerate(
+            zip(candidates, objs, defects, mcal)
+        ):
             n_e, n = o["image"].shape[:2]
             c = (n - 1) / 2.0
             ims, wts = m["images"][:, :n_e], m["weights"][:n_e]
             sigma = m["sigma"][:n_e]
             coadder = pid.coadder_from_arrays(
-                o["jac"], o["offset"], o["weight"], m["nvf"][:n_e],
+                o["jac"], o["offset"], o["weight"], bad, m["nvf"][:n_e],
                 m["tables"][:n_e], sigma,
             )
             for t, seg, masks, origins in pid.rows_to_fit(coadder, ims, cand):

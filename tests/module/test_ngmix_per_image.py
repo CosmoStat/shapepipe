@@ -16,7 +16,10 @@ from ngmix import Jacobian
 from ngmix.observation import Observation, ObsList
 
 from shapepipe.modules.ngmix_package import numba_metacal as nm
-from shapepipe.modules.ngmix_package.ngmix import get_prior
+from shapepipe.modules.ngmix_package.ngmix import (
+    get_prior,
+    make_ngmix_observation,
+)
 from shapepipe.modules.ngmix_package import per_image_detection as pid
 
 DIM = 51
@@ -36,12 +39,14 @@ def _jacobians(n_epoch):
     return out
 
 
-def scene(objects, centre=(0.0, 0.0), seed=0, n_epoch=3):
+def scene(objects, centre=(0.0, 0.0), seed=0, n_epoch=3, streak=None):
     """Observations of ``objects`` on stamps centred on ``centre``.
 
     ``objects`` are ``(u, v, flux, hlr, g1, g2)`` with ``(u, v)`` [arcsec] on
     the sky; ``centre`` is the tile row's sky position, the Jacobian origin
-    at the stamp centre.
+    at the stamp centre. ``streak``, ``(row, col)``, puts a cosmic ray 13
+    pixels long there in the first epoch, whose flags miss the pixels at its
+    edge, and builds that epoch's observation as the module does.
     """
     rng = np.random.RandomState(seed)
     cen = (DIM - 1) / 2.0
@@ -56,6 +61,17 @@ def scene(objects, centre=(0.0, 0.0), seed=0, n_epoch=3):
         pim = PSF.drawImage(nx=DIM, ny=DIM, wcs=wcs).array
         jac = Jacobian(row=cen, col=cen, wcs=wcs)
         psf = Observation(pim, weight=np.full((DIM, DIM), 1e10), jacobian=jac)
+        if streak is not None and len(obs) == 0:
+            row, col = streak
+            flag = np.zeros((DIM, DIM), dtype=int)
+            flag[row, col - 6 : col + 7] = 1
+            img[row - 1 : row + 2, col - 7 : col + 8] += 300.0
+            obs.append(make_ngmix_observation(
+                img, np.ones_like(img), flag, pim, wcs, rng,
+                bkg_rms=np.full_like(img, SIGMA_PIX), offset=(0.0, 0.0),
+                blend_handling="none", metacal_noise="fusion",
+            ))
+            continue
         obs.append(Observation(
             img, weight=np.full((DIM, DIM), 1.0 / SIGMA_PIX ** 2), jacobian=jac,
             psf=psf, noise=rng.normal(scale=SIGMA_PIX, size=img.shape),
@@ -87,23 +103,52 @@ def _near(found, u, v, tol=0.25):
     return sum(np.hypot(a - u, b - v) < tol for a, b in found)
 
 
-def test_filtered_noise_is_the_noise_of_the_filtered_coadd():
+@pytest.mark.parametrize("streak", [None, (25, 25)])
+def test_filtered_noise_is_the_noise_of_the_filtered_coadd(streak):
     """The thresholds' noise, from the metacalibration operator, is what a
     filtered coadd of pure-noise epochs measures, and the same on all five
-    images."""
+    images, also where one epoch is left out."""
     vals = {t: {"out": [], "ex": []} for t in range(5)}
     coadder = None
     for k in range(60):
-        obs = scene([], seed=100 + k)
+        obs = scene([], seed=100 + k, streak=streak)
         ims, _, _, coadder = nm.per_image_decisions(obs, "fusion")
         for t in range(5):
-            vals[t]["out"].append(coadder.coadd(ims[t], coadder.sigma_out)[10:-10, 10:-10])
-            vals[t]["ex"].append(coadder.coadd(ims[t], coadder.sigma_ex)[10:-10, 10:-10])
+            vals[t]["out"].append((coadder.coadd(ims[t], coadder.sigma_out) / coadder.sig_out)[10:-10, 10:-10])
+            vals[t]["ex"].append((coadder.coadd(ims[t], coadder.sigma_ex) / coadder.sig_ex)[10:-10, 10:-10])
     for t in range(5):
-        for key, sig in (("out", coadder.sig_out), ("ex", coadder.sig_ex)):
+        for key in ("out", "ex"):
             measured = np.std(np.array(vals[t][key]))
             # 60 stamps of 31 x 31 correlated pixels: a few percent.
-            assert abs(measured / sig - 1.0) < 0.05, (t, key, measured, sig)
+            assert abs(measured - 1.0) < 0.05, (t, key, measured)
+    left_out = coadder.wmap[0] == 0
+    assert left_out[25, 25] == (streak is not None)
+
+
+def test_a_cosmic_ray_is_no_row():
+    """A cosmic ray of one epoch whose flags miss its edge gives no row, and
+    the galaxy beside it keeps its one row."""
+    galaxy = (0.0, 0.0) + PAIR[0][2:]
+    for t, pos in rows_of(scene([galaxy], seed=8, streak=(37, 25))).items():
+        assert len(pos) == 1 and _near(pos, 0.0, 0.0) == 1, (t, pos)
+
+
+def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs():
+    """A cosmic ray across a galaxy in one epoch neither splits it nor
+    enters its fit: the row and its shape are those of the other epochs."""
+    galaxy = (0.0, 0.0, 6000.0, 0.4, 0.2, 0.0)
+    hit = scene([galaxy], seed=9, streak=(25, 25))
+    clean = ObsList()
+    for o in hit[1:]:
+        clean.append(o)
+    got, want = (
+        nm.metacal_fit_per_image(o, PRIOR, "fusion", pid.Candidate())[0]
+        for o in (hit, clean)
+    )
+    assert len(got) == len(want) == 1
+    for t in nm.METACAL_TYPES:
+        assert np.allclose(got[0][t]["g"], want[0][t]["g"], atol=5e-3), t
+        assert got[0][t]["flux"] == pytest.approx(want[0][t]["flux"], rel=1e-2), t
 
 
 def test_a_pair_the_tile_merged_gives_two_rows():
@@ -184,6 +229,7 @@ def test_jax_engine_finds_and_fits_the_rows_numba_does():
         (scene(PAIR, seed=11), pid.Candidate()),
         (scene(PAIR, centre=(-1.0, 0.0), seed=12), pid.Candidate([(2.0, 0.0)])),
         (scene([(0.3, -0.2, 400.0, 0.4, 0.2, -0.1)], seed=13), pid.Candidate()),
+        (scene(PAIR, seed=14, streak=(25, 30)), pid.Candidate()),
     ]
     from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
 
@@ -194,7 +240,7 @@ def test_jax_engine_finds_and_fits_the_rows_numba_does():
     cen_sigma = PRIOR.cen_prior.sigma1
     jax_res = backend._fit_per_image(
         [c for _, c in scenes], [obs_arrays(o) for o, _ in scenes],
-        [cen_sigma] * len(scenes),
+        [pid.flagged_pixels(o) for o, _ in scenes], [cen_sigma] * len(scenes),
     )
     for (obs, cand), jr in zip(scenes, jax_res):
         rows, _, _ = nm.metacal_fit_per_image(obs, PRIOR, "fusion", cand)

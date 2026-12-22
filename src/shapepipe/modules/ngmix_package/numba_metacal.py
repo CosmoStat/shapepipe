@@ -48,6 +48,7 @@ from .per_image_detection import (
     coadder_from_arrays,
     detection_columns,
     filtered_noise,
+    flagged_pixels,
     rows_to_fit,
     slot_rows,
 )
@@ -1239,10 +1240,10 @@ def per_image_decisions(gal_obs_list, metacal_noise):
         ``(E,)`` reconvolution PSF size T [arcsec^2].
     coadder : per_image_detection.Coadder
     """
-    if metacal_noise not in ("fusion", "fusion_full"):
+    if metacal_noise != "fusion":
         raise ValueError(
-            "per-image detection needs the FusionFilter metacal noise"
-            + f" (fusion or fusion_full), not {metacal_noise!r}"
+            "per-image detection needs metacal_noise='fusion', whose noise is"
+            + f" the same on the five images, not {metacal_noise!r}"
         )
     arrays = obs_arrays(gal_obs_list)
     n_epoch = len(gal_obs_list)
@@ -1260,7 +1261,8 @@ def per_image_decisions(gal_obs_list, metacal_noise):
             noise_table=True,
         )
     coadder = coadder_from_arrays(
-        arrays["jac"], arrays["offset"], arrays["weight"], nvf, tables, sigma
+        arrays["jac"], arrays["offset"], arrays["weight"],
+        flagged_pixels(gal_obs_list), nvf, tables, sigma,
     )
     wts = arrays["weight"] / nvf[:, None, None]
     return ims, wts, 2.0 * sigma * sigma, coadder
@@ -1275,7 +1277,7 @@ def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
         The module's per-epoch observations, built with no neighbour
         treatment from the tile's segmentation.
     prior : ngmix.joint_prior.PriorSimpleSep
-    metacal_noise : {"fusion", "fusion_full"}
+    metacal_noise : {"fusion"}
     candidate : per_image_detection.Candidate
         This tile row's position and its neighbours, for the rows it owns.
 
