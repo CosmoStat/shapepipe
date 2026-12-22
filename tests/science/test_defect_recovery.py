@@ -115,8 +115,8 @@ def test_cosmic_ray_with_an_unflagged_edge(shape, hlr, fwhm):
     """A cosmic ray 7 px from the galaxy, whose one-pixel edge holds light no
     flag marks, leaves the shear within the bounds.
 
-    Failure modes: the core is interpolated from the edge (c up to 2e-3), or
-    the grown cosmic ray is noise-filled (m of 10 to 25%).
+    Failure modes: the core is interpolated from the edge, or the grown
+    cosmic ray is noise-filled (m of 10 to 25%).
     """
     core = np.zeros((N, N), dtype=bool)
     rows, cols = shape

@@ -81,10 +81,10 @@ DEFECT_FILL = "interpolate"
 # (weightmask.contract.QualityBit.COSMIC_RAY).
 COSMIC_RAY = 4
 
+# @sc [decision:shape_measurement.defect_fill] cosmic-ray-run
 # Longest row or column run of a cosmic ray's pixels, its unflagged edge
 # included, that is interpolated: a compact patch has kept pixels all around
 # it, unlike a bleed of the same width.
-# @sc [decision:shape_measurement.defect_fill] cosmic-ray-run
 MAX_COSMIC_RAY_RUN = 7
 
 # Where ngmix reads per-pixel inverse-variance weights from, selectable with

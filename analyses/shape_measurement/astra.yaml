@@ -343,9 +343,9 @@ decisions:
       before the fill (grown_cosmic_rays), wherever detection is decided, and interpolated in
       runs of up to MAX_COSMIC_RAY_RUN = 7 pixels; an interpolant drawn from that edge would put
       the cosmic ray back into the stamp. Other defects stay as flagged. Beside a cosmic ray
-      1 to 5 pixels wide, 7 or 9 pixels from a galaxy, the worst shear bias is 1.5% this way
-      (0.8% up to 3 pixels wide), up to 15% if only the flagged core is filled, and 10 to 25%
-      at 7 pixels if every defect is grown and runs beyond 3 pixels take noise
+      1 to 5 pixels wide, 7 or 9 pixels from a galaxy, the worst shear bias in one exposure is 1.5%
+      this way (0.8% up to 3 pixels wide) and 24% if the grown cosmic ray takes noise; filling
+      only the flagged core does not recover the shear
       (tests/science/test_defect_recovery.py). The epoch cuts read the defects as flagged. The footprint_defect_veto rejects
       either fill on the object's ISO footprint (D0). Under noise, defect_weighting has no
       interpolated pixel to act on. Interpolation is the default because it preserves more
