@@ -66,7 +66,7 @@ def code_provenance(snapshot_json) -> dict:
         return {"head": "unknown"}
     data = json.loads(Path(snapshot_json).read_text())
     out = {k: data[k] for k in ("head", "branch", "dirty", "taken_at")
-           if k in data}
+           if data.get(k) is not None}
     if data.get("dirty") and data.get("dirty_files"):
         out["dirty_files"] = data["dirty_files"]
     return out
