@@ -138,6 +138,15 @@ def test_a_spurious_tile_row_changes_no_row():
     assert all(len(p) == 0 for p in spurious.values()), spurious
 
 
+def test_light_cut_by_the_stamp_edge_is_no_row():
+    """A bright galaxy outside the stamp, in its own tile row's cell, shows a
+    wing at the stamp's edge that is nearer this tile row than its own: no
+    image makes a row of it."""
+    obs = scene([(0.0, 0.0) + PAIR[0][2:], (9.6, 0.0, 4e6, 1.5, 0.0, 0.0)], seed=6)
+    for t, pos in rows_of(obs, neighbours=[(9.6, 0.0)]).items():
+        assert len(pos) == 1 and _near(pos, 0.0, 0.0) == 1, (t, pos)
+
+
 @pytest.mark.parametrize("shift", [(0.4, 0.0), (0.0, -0.7), (0.5, 0.5)])
 def test_rows_do_not_depend_on_where_the_tile_put_the_object(shift):
     """Moving the tile row (and so the stamp) leaves each image's rows where

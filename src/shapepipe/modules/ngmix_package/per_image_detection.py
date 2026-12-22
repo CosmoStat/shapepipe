@@ -38,6 +38,10 @@ and one metacalibrated image:
    cells are compared: the cells are one partition of the sky for all stamps.
    So the first pass decides where stamps are cut, and nothing about which
    rows exist, how many, where they are centred or what they mask.
+   A cell ends at ``REACH`` of the stamp's half-width from the tile position,
+   a circle on the unsheared sky. Beyond it the stamp's square edge cuts an
+   object's light, or shows only the wing of a brighter object outside, and
+   that edge does not shear with the sky.
 4. Each row's fit uses that segment's centre as the Jacobian origin, and its
    UberSeg partition (every other footprint, detected or not, and the pixels
    nearer to them) as zero weight, sampled onto each epoch's grid.
@@ -74,6 +78,11 @@ MIN_SEP_PX = 2
 # Two-filter rules of ``decouple_detection``.
 ISLAND_SEP = 5.0
 DISC_RADIUS = 2.5
+
+# How far from the tile position a row's centre may lie, in units of the
+# stamp's half-width: 3.6 arcsec on the 51-pixel stamp, which leaves 1.2
+# arcsec to its edge.
+REACH = 0.75
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
@@ -470,6 +479,7 @@ class Coadder:
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
         self.grid = Grid(n, scale)
+        self.reach = REACH * n / 2.0 * scale
         pixel_var = np.asarray(pixel_var, dtype=float)
         a = 1.0 / (pixel_var * np.asarray(nvf, dtype=float))
         self.weights = a / a.sum()
@@ -519,7 +529,7 @@ class Coadder:
         return labels, status, f_ex / self.sig_ex, self.coadd(images)
 
     def segments(self, images, candidate, unshear):
-        """The rows of one metacalibrated image: segments this candidate owns.
+        """The rows of one metacalibrated image: segments within reach that this candidate owns.
 
         Parameters
         ----------
@@ -541,7 +551,7 @@ class Coadder:
             cy, cx = centre(labels, lab, img)
             u, v = self.grid.sky(cy, cx)
             sky = unshear @ (u, v)
-            if not candidate.owns(*sky):
+            if sky @ sky > self.reach ** 2 or not candidate.owns(*sky):
                 continue
             iy = int(np.clip(np.rint(cy), 0, self.grid.n - 1))
             ix = int(np.clip(np.rint(cx), 0, self.grid.n - 1))
