@@ -10,14 +10,6 @@ MegaCam CCDs directly inside ShapePipe:
   standard PSFEx-compatible ``.psf`` I/O (``pipeline``).
 """
 
-from shapepipe.modules.jax_psf_package.chromatic import (
-    MEGACAM_CALIBRATED_PHYS,
-    ChromaticConfig,
-    PhysicalChromaticParams,
-    apply_chromatic_psf_shift,
-    evaluate_chromatic_from_header,
-    spectral_moments_from_bpz,
-)
 from shapepipe.modules.jax_psf_package.data import (
     ExposureData,
     attach_star_colours,
@@ -25,6 +17,32 @@ from shapepipe.modules.jax_psf_package.data import (
     load_exposure_from_files,
     load_exposure_from_tar,
 )
+
+_CHROMATIC_EXPORTS = frozenset(
+    {
+        "ChromaticConfig",
+        "MEGACAM_CALIBRATED_PHYS",
+        "PhysicalChromaticParams",
+        "apply_chromatic_psf_shift",
+        "evaluate_chromatic_from_header",
+        "spectral_moments_from_bpz",
+    }
+)
+
+
+def __getattr__(name: str) -> object:
+    """Lazily load JAX chromatic helpers so pure-NumPy submodules work without JAX."""
+    if name in _CHROMATIC_EXPORTS:
+        from shapepipe.modules.jax_psf_package import chromatic
+
+        return getattr(chromatic, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """List eagerly loaded and lazily exported public attributes."""
+    return sorted(set(globals()) | set(__all__))
+
 
 __all__ = [
     "ChromaticConfig",
