@@ -473,6 +473,7 @@ ngmix_seed_box_rank: true
 # object>.fits). They leave the catalogue unchanged.
 # `single_epoch_metacal_noise` (one of metacal_noise's values) adds a second
 # set made with that noise correction, under single_epoch/<its name>/.
+# Per-image detection makes neither.
 single_epoch: true
 single_epoch_metacal_noise: ""
 
@@ -530,6 +531,14 @@ native_detection_cols: false
 # or FITS with RA, DEC, PHOT_G_MEAN_MAG) for MASK_NATIVE bits 1/2 and STAR_FLAG
 # binary veto.
 # gaia_star_cat: /path/to/gaia_stars.npz
+#
+# Detect, deblend, centre and mask neighbours again on each metacalibrated
+# image (ngmix PER_IMAGE_DETECTION); the tile's detections then only say where
+# to look. The catalogue holds one row per object found in a tile row's cell
+# (NGMIX_SLOT) and each image's own detections (final_cat_per_image.param).
+# Unset, it follows native_detection_cols. Needs ngmix_backend numba, jax or
+# auto and metacal_noise fusion; makes no single-epoch refits.
+# per_image_detection: true
 #
 # MegaPipe catalogue join tolerances (tile_detection: unions_catalogue only;
 # defaults 1.0 px and 0.98 match config_tile_Sx.ini byte-identically when

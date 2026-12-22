@@ -12,8 +12,12 @@ from shapepipe.modules.ngmix_runner import ngmix_runner
 from shapepipe.pipeline.config import CustomParser
 
 
-@pytest.mark.parametrize("empty_store", ["galaxy", "psf"])
-def test_empty_tile_cli_writes_catalogue_and_health_log(tmp_path, empty_store):
+@pytest.mark.parametrize(
+    "empty_store,per_image", [("galaxy", False), ("psf", False), ("psf", True)]
+)
+def test_empty_tile_cli_writes_catalogue_and_health_log(
+    tmp_path, empty_store, per_image
+):
     """Contract empty-tile-product through the shipped launcher.
 
     A successful exit without a catalogue fails the campaign's per-tile
@@ -74,6 +78,7 @@ TIMEOUT = 00:02:00
 MAG_ZP = 30
 ID_OBJ_MIN = -1
 ID_OBJ_MAX = -1
+PER_IMAGE_DETECTION = {per_image}
 """)
     run = subprocess.run(
         [sys.executable, "-m", "shapepipe.shapepipe_run", "-c", str(config)],
@@ -88,6 +93,8 @@ ID_OBJ_MAX = -1
             "NOSHEAR", "1P", "1M", "2P", "2M",
         }
         assert all(len(hdu.data) == 0 for hdu in hdul[1:])
+        # make_cat tells a per-image catalogue by its slot column.
+        assert all(("slot" in hdu.columns.names) == per_image for hdu in hdul[1:])
     log = "\n".join(path.read_text() for path in outputs.rglob("process*.log"))
     assert log.count("all 3 objects failed the metacal fit (0 fitted)") == 1
 

@@ -71,6 +71,10 @@ def make_cat_runner(
     w_log.info("Save SExtractor data")
     final_cat = make_cat.read_sextractor_data(tile_sexcat_path)
 
+    if "ngmix" in [s.lower() for s in shape_type_list]:
+        idx = [s.lower() for s in shape_type_list].index("ngmix")
+        make_cat.expand_slots(final_cat, shape_cat_paths[idx])
+
     sc_inst = make_cat.SaveCatalogue(
         final_cat, len(final_cat["NUMBER"]), w_log
     )

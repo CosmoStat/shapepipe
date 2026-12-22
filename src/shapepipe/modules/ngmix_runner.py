@@ -203,6 +203,15 @@ def ngmix_runner(
             hsc_z_path = os.path.join(hsc_z_dir, f"WISHES.{tile}.z.fits")
             w_log.info(f"HSC z coadd = {hsc_z_path}")
 
+    # PER_IMAGE_DETECTION (optional, environment-expanded boolean): decide
+    # each object's existence, outline and centre again on each of its five
+    # metacalibrated images (ngmix_package.per_image_detection). Absent is
+    # False: the tile catalogue's rows, centres and masks.
+    per_image_detection = config.getexpandedboolean(
+        module_config_sec, "PER_IMAGE_DETECTION", fallback=False
+    )
+    w_log.info(f"PER_IMAGE_DETECTION = {per_image_detection}")
+
     # Check PSF vignets first: if all are empty dicts {}, the exposures for this
     # tile are absent from the PSF dictionary and no shape measurement is possible.
     # This check must come before reading image vignets to avoid a C-level malloc
@@ -221,7 +230,7 @@ def ngmix_runner(
         )
         write_empty_tile_output(
             run_dirs["output"], file_number_string, w_log, len(psf_keys),
-            hsc_z=hsc_z_path is not None,
+            hsc_z=hsc_z_path is not None, per_image=per_image_detection,
         )
         return None, None
 
@@ -237,7 +246,7 @@ def ngmix_runner(
         )
         write_empty_tile_output(
             run_dirs["output"], file_number_string, w_log, len(keys),
-            hsc_z=hsc_z_path is not None,
+            hsc_z=hsc_z_path is not None, per_image=per_image_detection,
         )
         return None, None
 
@@ -303,6 +312,7 @@ def ngmix_runner(
         backend=backend,
         seed_box_rank=seed_box_rank,
         hsc_z_path=hsc_z_path,
+        per_image_detection=per_image_detection,
     )
 
     # Process ngmix shape measurement and metacalibration

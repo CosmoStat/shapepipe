@@ -45,6 +45,15 @@ ID_OBJ_MAX : int
     Last tile-catalogue row to process (1-based, inclusive); not used if
     set to ``-1`` (default). Environment variables are expanded, as for
     ``ID_OBJ_MIN``.
+PER_IMAGE_DETECTION : bool, optional
+    Decide each object's existence, outline and centre again on each of its
+    five metacalibrated images (``per_image_detection``), so that the
+    catalogue's selection response covers detection and deblending and its
+    rows carry no PSF direction from the tile's detection. The tile
+    catalogue then only says where to cut stamps (run its detection
+    liberally); each image's rows are the footprints it detects, one per
+    ``SLOT``, with its own ``DETECTED`` flag. Needs ``NGMIX_BACKEND`` numba
+    or jax and ``METACAL_NOISE`` fusion. Default ``False``.
 BKG_RMS_VIGNET_PATH : str, optional
     Path to a ``background_rms_vignet*.sqlite`` file produced by
     ``vignetmaker_runner``. The string may contain

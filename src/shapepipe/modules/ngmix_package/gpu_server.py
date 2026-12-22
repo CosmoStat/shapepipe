@@ -7,8 +7,9 @@ socket, or several colon-separated, one per GPU, which feeders take in turn).
 The ngmix processes stay the CPU feeders: each reads its stamps, builds the
 observations and writes its catalogue as for any backend, and sends each
 epoch-count bucket of objects here, packed to that bucket's epoch count
-(:func:`shapepipe.modules.ngmix_package.batches.pack`). The server holds
-one compiled program per (epoch bucket, stamp size), compiled once for the
+(:func:`shapepipe.modules.ngmix_package.batches.pack`) and named with the
+program to run (``jax_backend.PROGRAMS``). The server holds one compiled
+program per (program, epoch bucket, stamp size), compiled once for the
 life of the job, and fills fixed-size batches from whatever the feeders have
 sent, across chunks and tiles, so the device sees only full batches while work
 is queued. Results go back to each request when its last object is done.
@@ -43,7 +44,6 @@ from multiprocessing.connection import Client, Listener
 
 import numpy as np
 
-from shapepipe.modules.ngmix_package.batches import KEYS
 # How long a partly filled batch waits for more objects of its bucket while
 # nothing else is queued.
 LINGER_S = 0.05
@@ -136,10 +136,10 @@ class Server:
 
     def device_loop(self):
         while True:
-            (_, (n_e, n)), pieces = self.next_batch()
+            (_, (program, n_e, n)), pieces = self.next_batch()
             filled = sum(p[2] for p in pieces)
             arrays = []
-            for k in KEYS:
+            for k in pieces[0][0].arrays:
                 parts = [req.arrays[k][s:s + c] for req, s, c in pieces]
                 if filled < self.batch:
                     pad = np.repeat(parts[0][:1], self.batch - filled, axis=0)
@@ -155,7 +155,7 @@ class Server:
                 if req.taken == req.n:
                     req.arrays = req.cen_sigmas = None
             t0 = time.time()
-            out = pieces[0][0].engine._fn(n)(*arrays, cs)
+            out = pieces[0][0].engine._fn(n, program)(*arrays, cs)
             self.inflight.put((t0, out, pieces))
             self.stats["objects"] += filled
             self.stats["padded"] += self.batch - filled

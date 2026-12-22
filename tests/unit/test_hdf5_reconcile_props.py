@@ -458,6 +458,13 @@ def test_each_provenance_record_replaces_the_last(tmp_path):
     assert code == {"code_head": "unknown"}
 
 
+def test_a_launch_tree_without_git_has_an_unknown_head(tmp_path):
+    """``sp run`` from an unpacked tree writes null for what git would say."""
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text('{"head": null, "branch": null, "dirty": false}')
+    assert reconcile.code_provenance(snapshot) == {"dirty": False}
+
+
 def test_every_dataset_is_compressed_and_round_trips(tmp_path):
     """Units are written with the module's compression and read back exactly,
     through all three paths a dataset reaches the file by: a fresh build, an

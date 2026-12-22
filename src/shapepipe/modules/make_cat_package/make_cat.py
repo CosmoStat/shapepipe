@@ -8,6 +8,7 @@ This module contains a class to create a shear catalogue.
 
 import os
 import sqlite3
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import h5py
@@ -15,6 +16,7 @@ import numpy as np
 from sqlitedict import decode as _sqlite_decode
 
 from shapepipe.modules.ngmix_package.ngmix import (
+    PER_IMAGE_COLUMNS,
     get_mcal_flags,
     get_mcal_types_fail,
     get_type_flags,
@@ -122,6 +124,46 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     return columns
 
 
+def expand_slots(final_cat, ngmix_cat_path):
+    """Give every row of per-image detection its row of the final catalogue.
+
+    With ``PER_IMAGE_DETECTION`` ngmix returns zero, one or several rows per
+    tile row, numbered by ``slot``. Each tile row is repeated once per slot,
+    so its tile-level columns (position, photometry, masks) stand beside
+    every shape measured in its cell; a tile row without any keeps one row,
+    which no image detected. Adds ``NGMIX_SLOT``; the rows with slot 0 are
+    the tile catalogue in its own order.
+
+    A catalogue made from the tile's own detections has no ``slot`` column,
+    and ``final_cat`` is left as it is.
+
+    Parameters
+    ----------
+    final_cat : dict
+        Final catalogue columns, updated in place; must hold ``NUMBER``
+    ngmix_cat_path : str
+        Path to the ngmix catalogue
+
+    @sc [decision:detection.per_image_detection]
+    """
+    ngmix_cat = file_io.FITSCatalogue(ngmix_cat_path)
+    ngmix_cat.open()
+    data = ngmix_cat.get_data()
+    if "slot" not in data.dtype.names:
+        ngmix_cat.close()
+        return
+    counts = Counter(data["id"].tolist())
+    ngmix_cat.close()
+
+    repeats = [max(counts[number], 1) for number in final_cat["NUMBER"].tolist()]
+    for name, values in final_cat.items():
+        final_cat[name] = np.repeat(values, repeats, axis=0)
+    final_cat["NGMIX_SLOT"] = np.concatenate(
+        [np.arange(n, dtype=np.int16) for n in repeats]
+        or [np.zeros(0, dtype=np.int16)]
+    )
+
+
 def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
     """Record which colour each object's PSF was evaluated at.
 
@@ -169,8 +211,15 @@ def save_psf_colour_from_frostz(final_cat, frostz_sed_path, tile_token, w_log):
         def __getitem__(self, k):
             return self._d[k]
 
-    sed = load_frostz_sed(frostz_sed_path, _CatView(final_cat), tile_token)
-    valid = np.asarray(sed["valid"], dtype=bool)
+    # The SED file holds one row per tile row: the rows with slot 0.
+    slot = final_cat.get("NGMIX_SLOT", np.zeros(len(final_cat["NUMBER"])))
+    first = slot == 0
+    tile_rows = {
+        name: final_cat[name][first]
+        for name in ("OBJECT_ID", "NUMBER") if name in final_cat
+    }
+    sed = load_frostz_sed(frostz_sed_path, _CatView(tile_rows), tile_token)
+    valid = np.asarray(sed["valid"], dtype=bool)[np.cumsum(first) - 1]
     final_cat["PSF_COLOUR_OWN"] = valid.astype("int8")
     w_log.info(
         f"PSF colour (frostz): own {int(valid.sum())}/{len(valid)} "
@@ -420,6 +469,13 @@ class SaveCatalogue:
         never-fit row, and the -10 ellipticity, -1 flux/magnitude-error and
         1e30 size-error sentinels are out of range.
 
+        @sc [decision:detection.per_image_detection,label:schema] per-image-detection-columns
+        A catalogue with ``NGMIX_SLOT`` (:func:`expand_slots`) matches ngmix
+        rows on object and slot, and gains ``NGMIX_<COLUMN>_<SHEAR>`` for
+        ``PER_IMAGE_COLUMNS``: each metacalibrated image's own detection,
+        with ``NGMIX_DETECTED_<SHEAR>`` 0 where that image has no object in
+        the slot. The five images of one row need not be the same galaxy.
+
         """
         self._key_ends = ["1M", "1P", "2M", "2P", "NOSHEAR"]
 
@@ -546,12 +602,18 @@ class SaveCatalogue:
 
         # O(N) vectorized alignment of ngmix rows to catalogue order (first match
         # wins, matching np.where(id_tmp == ngmix_id)[0][0]).
+        per_image = "NGMIX_SLOT" in self._final_cat
+        ngmix_key, obj_key = ngmix_id.tolist(), self._obj_id.tolist()
+        if per_image:
+            ngmix_slot = ngmix_cat_file.get_data()["slot"]
+            ngmix_key = list(zip(ngmix_key, ngmix_slot.tolist()))
+            obj_key = list(zip(obj_key, self._final_cat["NGMIX_SLOT"].tolist()))
         row_by_id = {}
-        for row_i, nid in enumerate(ngmix_id.tolist()):
+        for row_i, nid in enumerate(ngmix_key):
             if nid not in row_by_id:
                 row_by_id[nid] = row_i
         match = np.fromiter(
-            (row_by_id.get(i, -1) for i in self._obj_id.tolist()),
+            (row_by_id.get(i, -1) for i in obj_key),
             dtype=np.int64,
             count=n_obj,
         )
@@ -618,6 +680,16 @@ class SaveCatalogue:
                 )
                 for out, values in ngmix_defects.items():
                     self._output_dict[out][found] = values[src_idx]
+
+        if per_image and not moments:
+            for key in self._key_ends:
+                data = ngmix_cat_file.get_data(key)
+                for col, (fill, dtype) in PER_IMAGE_COLUMNS.items():
+                    if col == "slot":
+                        continue
+                    values = np.full(n_obj, fill, dtype=dtype)
+                    values[found] = data[col][src_idx]
+                    self._add2dict(f"NGMIX_{col.upper()}_{key}", values)
 
         # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
         # r + z run: object-level NGMIX_HSC_Z and z PSF columns from the

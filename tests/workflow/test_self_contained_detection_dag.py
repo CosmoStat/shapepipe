@@ -61,6 +61,7 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
         detect_segmentation="round",
         counter_psf_filter=True,
         native_detection_cols=True,
+        ngmix_backend="numba",
         gaia_star_cat=str(gaia),
     )
     with resolve_dag(c) as r:
@@ -75,6 +76,29 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
         assert "--pattern star_split_ratio_" not in j.params.pre
         m = r.jobs_for("final_cat_merge")[0]
         assert "final_cat_native.param" in m.shellcmd
+        # Detection repeated on each metacalibrated image comes with it.
+        assert "final_cat_per_image.param" in m.shellcmd
+        for ng in r.jobs_for("tile_ngmix"):
+            assert "SP_PER_IMAGE_DETECTION='True'" in ng.params.pre
+            assert "SP_SINGLE_EPOCH_DIR" not in ng.params.pre
+
+
+def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
+    """The catalogue-dependent configuration's jobs do not know the switch."""
+    c = _make_campaign(tmp_path)
+    snaps = []
+    for switch in ({}, {"per_image_detection": False}):
+        c.config.update(switch)
+        c.write_config()
+        with resolve_dag(c) as r:
+            jobs = r.jobs_for("tile_ngmix") + r.jobs_for("final_cat_merge")
+            snaps.append(sorted(
+                (j.params.get("pre") or "") + j.shellcmd for j in jobs
+            ))
+    assert snaps[0] == snaps[1]
+    assert not any(
+        "SP_PER_IMAGE" in s or "final_cat_per_image" in s for s in snaps[0]
+    )
 
 
 def test_star_test_ratio_passes_pattern_to_psf_scripts(
@@ -94,6 +118,7 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
         detect_segmentation="round",
         counter_psf_filter=True,
         native_detection_cols=True,
+        ngmix_backend="numba",
     )
     with resolve_dag(c) as r:
         j = r.jobs_for("tile_detect")[0]
@@ -127,6 +152,15 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
             {"tile_detection": "sextractor", "counter_psf_filter": True,
              "counter_psf_strength": 0.0},
             "must be in",
+        ),
+        (
+            {"tile_detection": "sextractor", "native_detection_cols": True},
+            "per_image_detection .* needs ngmix_backend",
+        ),
+        (
+            {"per_image_detection": True, "ngmix_backend": "numba",
+             "metacal_noise": "fixnoise"},
+            "per_image_detection .* needs ngmix_backend",
         ),
     ],
 )

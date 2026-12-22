@@ -157,6 +157,28 @@ def resolve_ngmix_backend(backend):
 # Objects sharing a position_seed box get their own streams (box_ranks).
 SEED_BOX_RANK = True
 
+# Columns per-image detection adds to every HDU (see per_image_detection):
+# the row's slot within its tile row, whether the image detected it, how,
+# its existence significance, footprint area, the detected footprints in
+# its stamp, whether it is the footprint at the tile position, and the sky
+# position of the fitted centre. Each with its value where the image detected
+# nothing, and the final catalogue's type.
+PER_IMAGE_COLUMNS = {
+    'slot': (-1, 'int16'),
+    'detected': (0, 'int8'),
+    'det_status': (-1, 'int8'),
+    'det_nu': (np.nan, 'float32'),
+    'det_area': (-1, 'int16'),
+    'det_n_seg': (-1, 'int16'),
+    'det_central': (-1, 'int8'),
+    'ra': (np.nan, 'float64'),
+    'dec': (np.nan, 'float64'),
+}
+
+# Tile rows farther than this [arcsec] from an object cannot bound its
+# Voronoi cell inside its 51-pixel stamp.
+PER_IMAGE_NEIGHBOUR_RADIUS = 15.0
+
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
 # 1e-5 is the value Axel Guinot's #749 reproduction used. The fit is driven
@@ -335,7 +357,7 @@ HSC_Z_COLUMNS = [
 ]
 
 
-def empty_metacal_output(hsc_z=False):
+def empty_metacal_output(hsc_z=False, per_image=False):
     """Empty Metacal Output.
 
     The five-HDU-shaped output dict :meth:`Ngmix.compile_results` returns
@@ -410,8 +432,38 @@ def empty_metacal_output(hsc_z=False):
         'g2_err_psf_reconv',
         'T_psf_reconv',
         'T_err_psf_reconv',
-    ] + (HSC_Z_COLUMNS if hsc_z else [])
+    ] + (HSC_Z_COLUMNS if hsc_z else []) + (
+        list(PER_IMAGE_COLUMNS) if per_image else []
+    )
     return {k: {kk: [] for kk in names2} for k in names}
+
+
+def per_image_entries(out, fit, row):
+    """Append one image's ``PER_IMAGE_COLUMNS`` of one row to ``out``.
+
+    ``ra`` and ``dec`` are the fitted centre, or the detection centre when
+    the fit failed, on the unsheared sky (metacalibration shears positions
+    about the tile position; a cut on position must not respond to it). An
+    image that detected nothing in this slot takes the fill values of
+    ``PER_IMAGE_COLUMNS``.
+    """
+    out["slot"].append(row["slot"])
+    detected = int(fit.get("detected", 0))
+    out["detected"].append(detected)
+    for key in ("status", "area", "n_seg", "central"):
+        out[f"det_{key}"].append(int(fit.get(f"det_{key}", -1)))
+    out["det_nu"].append(float(fit.get("det_nu", np.nan)))
+    ra = dec = np.nan
+    if detected:
+        u, v = fit["det_u"], fit["det_v"]
+        if fit.get("flags", 1) == 0:
+            u, v = u + fit["pars"][1], v + fit["pars"][0]
+        u, v = fit["det_unshear"] @ (u, v)
+        dec0 = row["dec_tile"]
+        ra = row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))
+        dec = dec0 + v / 3600.0
+    out["ra"].append(ra)
+    out["dec"].append(dec)
 
 
 def write_ngmix_fits(output_path, output_dict):
@@ -449,6 +501,7 @@ def write_ngmix_fits(output_path, output_dict):
 
 def write_empty_tile_output(
     output_dir, file_number_string, w_log, count, hsc_z=False,
+    per_image=False,
 ):
     """Write Empty Tile Output.
 
@@ -476,11 +529,15 @@ def write_empty_tile_output(
         for these guards, the number of entries in the empty store.
     hsc_z : bool, optional
         Carry the HSC z columns, as a joint r + z run's catalogue does.
+    per_image : bool, optional
+        Carry ``PER_IMAGE_COLUMNS``, as per-image detection's catalogue does.
     """
     log_run_health(w_log, count, n_fitted=0, n_flagged=0)
     output_path = f"{output_dir}/ngmix{file_number_string}.fits"
     if not os.path.exists(output_path):
-        write_ngmix_fits(output_path, empty_metacal_output(hsc_z=hsc_z))
+        write_ngmix_fits(
+            output_path, empty_metacal_output(hsc_z=hsc_z, per_image=per_image)
+        )
 
 
 def check_wcs_centroid_offset(centroid_source, tile_cat, gal_vign_cat):
@@ -1294,6 +1351,17 @@ class Ngmix(object):
         gives the z columns with every object fitted on its epochs. Needs
         the stock backend and fusion metacal noise. The default, ``None``,
         is the epochs-only fit and catalogue.
+    per_image_detection : bool, optional
+        Decide each object's existence, outline and centre again on each of
+        its five metacalibrated images (:mod:`.per_image_detection`). The
+        tile catalogue then only says where to cut stamps; each image's
+        rows are the footprints it detects in the tile row's Voronoi cell,
+        one row per ``slot``, each fitted with its own centre and
+        neighbour mask, and the catalogue gains ``PER_IMAGE_COLUMNS``. The
+        observations are built with no neighbour treatment
+        (``blend_handling="none"``). Needs the numba or jax backend and the
+        minimal-power FusionFilter (``fusion``). The default, ``False``,
+        is the tile catalogue's rows, centres and masks.
 
     Notes
     -----
@@ -1315,6 +1383,7 @@ class Ngmix(object):
     _backend = NGMIX_BACKEND
     _seed_box_rank = SEED_BOX_RANK
     _hsc_z_path = None
+    _per_image = False
 
     def __init__(
         self,
@@ -1339,6 +1408,7 @@ class Ngmix(object):
         backend=NGMIX_BACKEND,
         seed_box_rank=SEED_BOX_RANK,
         hsc_z_path=None,
+        per_image_detection=False,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -1408,6 +1478,19 @@ class Ngmix(object):
                 + f" = fusion or fusion_full, not {backend} and {metacal_noise}"
             )
 
+        if per_image_detection and (
+            backend not in ("numba", "jax")
+            or metacal_noise != "fusion"
+            or hsc_z_path is not None
+        ):
+            raise ValueError(
+                "PER_IMAGE_DETECTION needs NGMIX_BACKEND = numba or jax,"
+                + " METACAL_NOISE = fusion and no HSC z band,"
+                + f" not {backend}, {metacal_noise}, hsc_z_path={hsc_z_path}"
+            )
+        if per_image_detection:
+            blend_handling = "none"
+
         self._tile_cat_path = input_file_list[0]
         if bkg_sub:
             bkg_path, psf_path, weight_path, flag_path = (
@@ -1456,6 +1539,7 @@ class Ngmix(object):
         self._backend = backend
         self._seed_box_rank = seed_box_rank
         self._hsc_z_path = hsc_z_path
+        self._per_image = per_image_detection
 
         self._w_log = w_log
 
@@ -1526,7 +1610,9 @@ class Ngmix(object):
         # empty_metacal_output, shared with the runner's all-empty-store
         # guards so every zero-object catalogue has the identical shape.
         hsc_z = self._hsc_z_path is not None
-        output_dict = empty_metacal_output(hsc_z=hsc_z)
+        output_dict = empty_metacal_output(
+            hsc_z=hsc_z, per_image=self._per_image
+        )
         names = list(output_dict.keys())
         for idx in range(len(results)):
             # Object-level quality columns, derived from the same per-type
@@ -1628,6 +1714,11 @@ class Ngmix(object):
 
                 output_dict[name]["flags"].append(flags)
                 output_dict[name]["mcal_flags"].append(mcal_flags)
+
+                if self._per_image:
+                    per_image_entries(
+                        output_dict[name], fit, results[idx]
+                    )
 
                 if hsc_z:
                     output_dict[name]["flux_z"].append(flux_z)
@@ -1915,6 +2006,12 @@ class Ngmix(object):
         second_noise = os.environ.get("SP_SINGLE_EPOCH_METACAL_NOISE")
         # (backend, directory, rows) of each set of refits.
         single_epoch_sets = []
+        if self._per_image and single_epoch_dir:
+            raise ValueError(
+                "SP_SINGLE_EPOCH_DIR refits the tile's rows; per-image"
+                + " detection has none to refit"
+            )
+        cells = TileCells(tile_cat.ra, tile_cat.dec) if self._per_image else None
 
         count = 0
         n_empty_cat = 0
@@ -1960,65 +2057,73 @@ class Ngmix(object):
                     )
                     n_ngmix_fail += 1
                     continue
-                res, psf_res, psf_orig_res = result
-                res['obj_id'] = obj_id
-                # Neighbour flag: does the coadd seg stamp hold any non-central,
-                # non-zero label? Systematics-test hook (shapepipe#776); computed
-                # from the raw coadd seg, 0 when the seg is absent.
-                res['neighbour_flag'] = int(
-                    seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
-                    if getattr(tile_cat, "seg", None) is not None
-                    else 0
-                )
-                # epochs that survived the PSF fit and entered the model,
-                # not the number of epochs submitted (v1 contract)
-                res['n_epoch_model'] = psf_res['n_epoch']
-                res['n_epoch_failed'] = len(stamp.epoch_failures)
-                res.update(stamp.defect_diagnostics())
-                # The mcal flag columns are derived from the per-type results in
-                # compile_results; here they only feed the run-health count.
-                if get_mcal_flags(res) != 0:
-                    n_flagged += 1
-                # Two distinct PSF families (shapepipe#749), each carrying its own
-                # ellipticity AND size: the metacal reconvolution kernel (psf_res)
-                # and the original image PSF (psf_orig_res). Tag both into res from
-                # ONE template so the families stay symmetric — same quantities,
-                # parallel ``*_psf_{family}`` names — and cannot drift apart by a
-                # hand-edit to one and not the other.
-                for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
-                    res[f"g1_psf_{family}"] = psf["g_psf"][0]
-                    res[f"g2_psf_{family}"] = psf["g_psf"][1]
-                    res[f"g1_err_psf_{family}"] = psf["g_psf_err"][0]
-                    res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
-                    res[f"T_psf_{family}"] = psf["T_psf"]
-                    res[f"T_err_psf_{family}"] = psf["T_psf_err"]
-                if self._hsc_z_path is not None:
-                    psf_z = stamp.z_psf
-                    res["hsc_z"] = int(psf_z is not None)
-                    n_hsc_z += psf_z is not None
-                    for family in ("reconv", "orig"):
-                        psf = psf_z[family] if psf_z is not None else None
-                        g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
-                        res[f"g1_psf_{family}_z"] = g_psf[0]
-                        res[f"g2_psf_{family}_z"] = g_psf[1]
-                        res[f"T_psf_{family}_z"] = (
-                            psf["T_psf"] if psf else np.nan
-                        )
-                final_res.append(res)
+                if isinstance(result, PerImageResult):
+                    psf_res, psf_orig_res = result.reconv, result.orig
+                    rows = [
+                        dict(row, slot=k, ra_tile=stamp.ra[0],
+                             dec_tile=stamp.dec[0])
+                        for k, row in enumerate(result.rows)
+                    ]
+                else:
+                    res, psf_res, psf_orig_res = result
+                    rows = [res]
                 n_fitted += 1
                 fitted.append(job)
-                count_batch += 1
-
-                if self._save_batch > 0 and count_batch == self._save_batch:
-                    res_dict = self.compile_results(final_res)
-                    self.save_results(res_dict)
-                    saved_batch_cumul += count_batch
-                    self._w_log.info(
-                        f"Batch-saved {count_batch} objects,"
-                        + f" cumul={saved_batch_cumul}"
+                if rows and all(get_mcal_flags(r) != 0 for r in rows):
+                    n_flagged += 1
+                for res in rows:
+                    res['obj_id'] = obj_id
+                    # Neighbour flag: does the coadd seg stamp hold any non-central,
+                    # non-zero label? Systematics-test hook (shapepipe#776); computed
+                    # from the raw coadd seg, 0 when the seg is absent.
+                    res['neighbour_flag'] = int(
+                        seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
+                        if getattr(tile_cat, "seg", None) is not None
+                        else 0
                     )
-                    final_res = []
-                    count_batch = 0
+                    # epochs that survived the PSF fit and entered the model,
+                    # not the number of epochs submitted (v1 contract)
+                    res['n_epoch_model'] = psf_res['n_epoch']
+                    res['n_epoch_failed'] = len(stamp.epoch_failures)
+                    res.update(stamp.defect_diagnostics())
+                    # Two distinct PSF families (shapepipe#749), each carrying its own
+                    # ellipticity AND size: the metacal reconvolution kernel (psf_res)
+                    # and the original image PSF (psf_orig_res). Tag both into res from
+                    # ONE template so the families stay symmetric — same quantities,
+                    # parallel ``*_psf_{family}`` names — and cannot drift apart by a
+                    # hand-edit to one and not the other.
+                    for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
+                        res[f"g1_psf_{family}"] = psf["g_psf"][0]
+                        res[f"g2_psf_{family}"] = psf["g_psf"][1]
+                        res[f"g1_err_psf_{family}"] = psf["g_psf_err"][0]
+                        res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
+                        res[f"T_psf_{family}"] = psf["T_psf"]
+                        res[f"T_err_psf_{family}"] = psf["T_psf_err"]
+                    if self._hsc_z_path is not None:
+                        psf_z = stamp.z_psf
+                        res["hsc_z"] = int(psf_z is not None)
+                        n_hsc_z += psf_z is not None
+                        for family in ("reconv", "orig"):
+                            psf = psf_z[family] if psf_z is not None else None
+                            g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
+                            res[f"g1_psf_{family}_z"] = g_psf[0]
+                            res[f"g2_psf_{family}_z"] = g_psf[1]
+                            res[f"T_psf_{family}_z"] = (
+                                psf["T_psf"] if psf else np.nan
+                            )
+                    final_res.append(res)
+                    count_batch += 1
+
+                    if self._save_batch > 0 and count_batch == self._save_batch:
+                        res_dict = self.compile_results(final_res)
+                        self.save_results(res_dict)
+                        saved_batch_cumul += count_batch
+                        self._w_log.info(
+                            f"Batch-saved {count_batch} rows,"
+                            + f" cumul={saved_batch_cumul}"
+                        )
+                        final_res = []
+                        count_batch = 0
 
             for epoch_backend, _, epoch_rows in single_epoch_sets:
                 for rows in epoch_backend.single_epoch(fitted):
@@ -2052,7 +2157,9 @@ class Ngmix(object):
         # joint fits on r.
         backend = (
             JointRZBackend(**fit_options) if self._hsc_z_path is not None
-            else make_backend(self._backend, **fit_options)
+            else make_backend(
+                self._backend, per_image=self._per_image, **fit_options
+            )
         )
         if single_epoch_dir:
             single_epoch_sets.append((backend, single_epoch_dir, []))
@@ -2122,7 +2229,8 @@ class Ngmix(object):
             if hsc_z is not None:
                 stamp.z = hsc_z.stamp(i_tile, stamp, obj_id)
             pending.append(ObjectJob(
-                obj_id, i_tile, stamp, obj_prior, obj_rng
+                obj_id, i_tile, stamp, obj_prior, obj_rng,
+                cells.candidate(i_tile) if cells is not None else None,
             ))
             if len(pending) >= backend.batch_size:
                 finish(pending)
@@ -2735,6 +2843,18 @@ def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
     return defect
 
 
+def grown_defects(defect):
+    """``defect`` with every pixel that touches it, corners included.
+
+    @sc [decision:detection.per_image_detection] flags-miss-the-edge-of-cosmic-rays
+    The exposure flags cover the core of a cosmic ray and leave light in the
+    pixels around it (above 10 sigma next to 37% of cosmic rays, and not
+    above the field's own level one pixel further out). Interpolating the
+    core from those pixels puts the cosmic ray back into the stamp.
+    """
+    return binary_dilation(defect, structure=np.ones((3, 3), dtype=bool))
+
+
 def interpolated_defects(defect, neighbour, blend_handling,
                          defect_fill=DEFECT_FILL):
     """The defect pixels :func:`prepare_ngmix_weights` interpolates.
@@ -3013,7 +3133,9 @@ def prepare_ngmix_weights(
         selected (degenerate support, or non-finite image values in it).
     @sc [decision:masking.pixel_mask_source,decision:shape_measurement.blend_handling,decision:shape_measurement.defect_fill,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
     """
-    if blend_handling not in BLEND_HANDLINGS:
+    # "none" keeps every pixel's light and weight: per-image detection builds
+    # its observations so and masks neighbours on each metacalibrated image.
+    if blend_handling not in (*BLEND_HANDLINGS, "none"):
         raise ValueError(
             f"Unknown blend_handling '{blend_handling}'; expected one of"
             + f" {BLEND_HANDLINGS}"
@@ -3047,6 +3169,7 @@ def prepare_ngmix_weights(
     elif blend_handling == "uberseg_noisefill":
         removed_neighbour = uberseg_mask(seg, object_number, dilate_neighbour)
         neighbour_side = removed_neighbour
+    # "none": every pixel keeps its light and weight.
     # Pixels whose light the image keeps raw.
     clean = ~(defect | removed_neighbour)
     weighted = clean & ~neighbour_side
@@ -3240,6 +3363,16 @@ def make_ngmix_observation(
         if jac.dudx * jac.dvdy - jac.dudy * jac.dvdx > 0:
             noise_rot_k = -1
 
+    bmask = None
+    if blend_handling == "none":
+        # Per-image detection looks for objects everywhere on the stamp, so
+        # no defect may leave light in it, and the coadd it detects on leaves
+        # the marked pixels out.
+        flag = grown_defects(
+            defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+        )
+        bmask = flag.astype(np.int32)
+
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
         blend_handling=blend_handling, seg=seg, object_number=object_number,
@@ -3298,6 +3431,7 @@ def make_ngmix_observation(
         jacobian=gal_jacob,
         psf=psf_obs,
         noise=noise_img,
+        bmask=bmask,
     )
 
 def _average_psf_fits(results_and_weights):
@@ -3650,12 +3784,73 @@ def single_epoch_row(row, result):
 
 
 class ObjectJob(NamedTuple):
-    """One object queued for a backend: its stamps and per-object priors."""
+    """One object queued for a backend: its stamps and per-object priors.
+
+    ``candidate`` (per-image detection only) bounds the rows it owns.
+    """
     obj_id: int
     i_tile: int
     stamp: "Postage_stamp"
     prior: object
     rng: np.random.RandomState
+    candidate: object = None
+
+
+class PerImageResult(NamedTuple):
+    """Return of :func:`do_per_image_metacal`.
+
+    Attributes
+    ----------
+    rows : list of dict
+        One ``{metacal type: result}`` per slot (see
+        :func:`.numba_metacal.metacal_fit_per_image`).
+    reconv, orig : dict
+        As :class:`MetacalResult`.
+    """
+
+    rows: list
+    reconv: dict
+    orig: dict
+
+
+class TileCells:
+    """The tile rows' positions, for the Voronoi cell each row owns.
+
+    Parameters
+    ----------
+    ra, dec : numpy.ndarray
+        Every tile row's position [deg], whatever chunk is processed.
+    """
+
+    def __init__(self, ra, dec):
+        self.ra = np.asarray(ra, dtype=float)
+        self.dec = np.asarray(dec, dtype=float)
+        self._tree = cKDTree(_unit_vectors(self.ra, self.dec))
+
+    def candidate(self, i_tile, radius=PER_IMAGE_NEIGHBOUR_RADIUS):
+        """Row ``i_tile`` and the sky offsets ``(u, v)`` [arcsec] of its neighbours.
+
+        The offsets are in GalSim's local frame, the epochs' Jacobians':
+        ``u = -dRA cos(Dec)``, ``v = dDec``.
+        """
+        from shapepipe.modules.ngmix_package.per_image_detection import Candidate
+
+        ra0, dec0 = self.ra[i_tile], self.dec[i_tile]
+        idx = self._tree.query_ball_point(
+            _unit_vectors(ra0, dec0), 2.0 * np.sin(np.radians(radius / 3600.0) / 2.0)
+        )
+        idx = np.array([i for i in idx if i != i_tile], dtype=int)
+        dra = (self.ra[idx] - ra0 + 180.0) % 360.0 - 180.0
+        u = -dra * np.cos(np.radians(dec0)) * 3600.0
+        v = (self.dec[idx] - dec0) * 3600.0
+        return Candidate(np.column_stack([u, v]))
+
+
+def _unit_vectors(ra, dec):
+    ra, dec = np.radians(ra), np.radians(dec)
+    return np.stack([
+        np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)
+    ], axis=-1)
 
 
 class StockBackend:
@@ -3667,14 +3862,17 @@ class StockBackend:
 
     batch_size = 1
 
-    def __init__(self, **kwargs):
+    def __init__(self, per_image=False, **kwargs):
+        self._per_image = per_image
         self._kwargs = kwargs
 
     def _fit(self, job):
+        fit = do_per_image_metacal if self._per_image else do_ngmix_metacal
+        extra = {"candidate": job.candidate} if self._per_image else {}
         try:
-            return do_ngmix_metacal(
+            return fit(
                 job.stamp, job.prior, job.rng,
-                object_number=job.obj_id, **self._kwargs,
+                object_number=job.obj_id, **extra, **self._kwargs,
             )
         except Exception as err:
             return err
@@ -3728,8 +3926,9 @@ class JaxBackend(StockBackend):
 
     batch_size = 1024
 
-    def __init__(self, **kwargs):
+    def __init__(self, per_image=False, **kwargs):
         super().__init__(**kwargs)
+        self._per_image = per_image
         self._obs_kwargs = {
             k: v for k, v in kwargs.items() if k != "metacal_psf"
         }
@@ -3742,7 +3941,9 @@ class JaxBackend(StockBackend):
             from shapepipe.modules.ngmix_package.gpu_server import ServerClient
 
             client = ServerClient(os.environ["SP_NGMIX_SERVER"], **engine)
-            self._run = lambda objs, cs: fit_remote(client, objs, cs)
+            self._run = lambda objs, cs, program="pipeline": fit_remote(
+                client, objs, cs, program
+            )
         else:
             from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
 
@@ -3750,9 +3951,12 @@ class JaxBackend(StockBackend):
 
     def fit(self, jobs):
         from shapepipe.modules.ngmix_package.batches import obs_arrays
+        from shapepipe.modules.ngmix_package.per_image_detection import (
+            flagged_pixels,
+        )
 
         out = [None] * len(jobs)
-        idx, objs, cen_sigmas = [], [], []
+        idx, objs, cen_sigmas, defects = [], [], [], []
         for k, job in enumerate(jobs):
             try:
                 obs = build_observations(
@@ -3764,10 +3968,66 @@ class JaxBackend(StockBackend):
                 continue
             idx.append(k)
             objs.append(obs_arrays(obs))
+            if self._per_image:
+                defects.append(flagged_pixels(obs))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
-        for k, r in zip(idx, self._run(objs, cen_sigmas)):
-            out[k] = MetacalResult(r["resdict"], r["reconv"], r["orig"])
+        if self._per_image:
+            results = self._fit_per_image(
+                [jobs[k].candidate for k in idx], objs, defects, cen_sigmas
+            )
+        else:
+            results = [
+                MetacalResult(r["resdict"], r["reconv"], r["orig"])
+                for r in self._run(objs, cen_sigmas)
+            ]
+        for k, r in zip(idx, results):
+            out[k] = r
         return out
+
+    def _fit_per_image(self, candidates, objs, defects, cen_sigmas):
+        """Per-image detection on the device: metacal of every object, the
+        decisions on the host, then the cold fits of every row.
+
+        @sc [decision:detection.per_image_detection]
+        """
+        from shapepipe.modules.ngmix_package import per_image_detection as pid
+        from shapepipe.modules.ngmix_package.batches import (
+            TYPES,
+            psf_dicts,
+            row_arrays,
+        )
+
+        mcal = self._run(objs, cen_sigmas, "metacal")
+        rows, row_cs, owners = [], [], []
+        for k, (cand, o, bad, m) in enumerate(
+            zip(candidates, objs, defects, mcal)
+        ):
+            n_e, n = o["image"].shape[:2]
+            c = (n - 1) / 2.0
+            ims, wts = m["images"][:, :n_e], m["weights"][:n_e]
+            sigma = m["sigma"][:n_e]
+            coadder = pid.coadder_from_arrays(
+                o["jac"], o["offset"], o["weight"], bad, m["nvf"][:n_e],
+                m["tables"][:n_e], sigma,
+            )
+            for t, seg, masks, origins in pid.rows_to_fit(coadder, ims, cand):
+                rows.append(row_arrays(
+                    ims[t], wts * ~masks, o["jac"], origins - c, sigma * sigma,
+                ))
+                row_cs.append(cen_sigmas[k])
+                owners.append((k, t, seg))
+        per_type = [[[] for _ in TYPES] for _ in objs]
+        for (k, t, seg), fit in zip(owners, self._run(rows, row_cs, "fit_rows")):
+            fit.update(pid.detection_columns(seg))
+            per_type[k][t].append(fit)
+        results = []
+        for k, m in enumerate(mcal):
+            psf = psf_dicts({key: [v] for key, v in m.items()}, 0)
+            results.append(PerImageResult(
+                rows=pid.slot_rows(per_type[k], TYPES),
+                reconv=psf["reconv"], orig=psf["orig"],
+            ))
+        return results
 
     def single_epoch(self, jobs):
         per_job = [
@@ -3788,13 +4048,16 @@ def single_epoch_fits(stamp, obj_id, **kwargs):
     return StockBackend(**kwargs).single_epoch([job])[0]
 
 
-def make_backend(name, **kwargs):
-    """The ngmix backend called ``name`` (one of ``NGMIX_BACKENDS``)."""
+def make_backend(name, per_image=False, **kwargs):
+    """The ngmix backend called ``name`` (one of ``NGMIX_BACKENDS``).
+
+    ``per_image`` selects per-image detection (numba or jax).
+    """
     resolved = resolve_ngmix_backend(name)
     if resolved in ("stock", "numba"):
-        return StockBackend(backend=resolved, **kwargs)
+        return StockBackend(backend=resolved, per_image=per_image, **kwargs)
     if resolved == "jax":
-        return JaxBackend(**kwargs)
+        return JaxBackend(per_image=per_image, **kwargs)
     raise ValueError(
         f"Unknown NGMIX_BACKEND {name!r}; expected one of {NGMIX_BACKENDS}"
     )
@@ -3890,6 +4153,59 @@ def build_observations(
             f"all {n_epoch} epochs failed to build an observation"
         )
     return gal_obs_list
+
+
+def do_per_image_metacal(
+    stamp, prior, rng, candidate, centroid_source="wcs",
+    blend_handling="none", object_number=None, dilate_neighbour=0,
+    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
+    metacal_noise="fusion", backend="numba",
+):
+    """Metacalibrate one object and detect, mask and fit on each image.
+
+    The per-image detection counterpart of :func:`do_ngmix_metacal`, on the
+    numba engine (:func:`.numba_metacal.metacal_fit_per_image`). The
+    observations carry no neighbour treatment: the neighbours' light is
+    metacalibrated with the object's, and each image's rows mask the
+    neighbours that image detects.
+
+    Parameters
+    ----------
+    candidate : per_image_detection.Candidate
+        The tile row's neighbours, which bound the rows it owns.
+    The others
+        As :func:`do_ngmix_metacal`; ``blend_handling`` must be ``"none"``
+        and ``backend`` ``"numba"``.
+
+    Returns
+    -------
+    PerImageResult
+
+    @sc [decision:detection.per_image_detection]
+    """
+    from shapepipe.modules.ngmix_package import numba_metacal
+
+    if blend_handling != "none" or backend != "numba":
+        raise ValueError(
+            "per-image detection builds its observations with"
+            + " blend_handling='none' and fits with the numba engine here,"
+            + f" not {blend_handling!r} and {backend!r}"
+        )
+    gal_obs_list = build_observations(
+        stamp, rng, centroid_source=centroid_source, blend_handling="none",
+        object_number=object_number, defect_weighting=defect_weighting,
+        defect_fill=defect_fill, weight_source=weight_source,
+        metacal_noise=metacal_noise,
+    )
+    rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
+        gal_obs_list, prior, metacal_noise, candidate
+    )
+    return PerImageResult(
+        rows=rows,
+        reconv=_average_psf_fits(reconv_fits),
+        orig=_average_psf_fits(orig_fits),
+    )
 
 
 def do_ngmix_metacal(

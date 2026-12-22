@@ -22,6 +22,9 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .batches import SHEAR_STEP, shear_matrices
+from .per_image_detection import NOISE_SIGMAS
+
 # Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
 # Piece a in {0, 1, 2} evaluates sum_k c[a, k] * (|x| - a)^k.
 _QUINTIC_COEFFS_NP = np.array(
@@ -35,7 +38,6 @@ _QUINTIC_COEFFS_NP = np.array(
 
 # Standard 5 MetaCal views: noshear, 1p, 1m, 2p, 2m
 METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
-SHEAR_STEP = 0.01
 
 # Lanczos-15 interpolant k-range in pixel units (pi * (1 + 1/15) ~ 3.4375; exact
 # value from galsim.InterpolatedImage(x_interpolant='lanczos15', calculate_maxk=False).maxk)
@@ -61,22 +63,6 @@ def default_pad_and_npix(dim: int) -> tuple[int, int]:
     npad = good_fft_size(4 * dim)
     npix = max(128, good_fft_size(2 * dim)) if dim > 64 else 128
     return npad, npix
-
-
-def shear_matrices_np(step: float = SHEAR_STEP) -> np.ndarray:
-    """Return (5, 2, 2) reduced-shear matrices for [noshear, 1p, 1m, 2p, 2m]."""
-    shears = [
-        (0.0, 0.0),
-        (step, 0.0),
-        (-step, 0.0),
-        (0.0, step),
-        (0.0, -step),
-    ]
-    mats = np.empty((5, 2, 2), dtype=np.float64)
-    for i, (g1, g2) in enumerate(shears):
-        fac = 1.0 / np.sqrt(1.0 - g1 * g1 - g2 * g2)
-        mats[i] = fac * np.array([[1.0 + g1, g2], [g2, 1.0 - g1]])
-    return mats
 
 
 def _ring_mask_and_index_np(npad: int) -> tuple[np.ndarray, np.ndarray]:
@@ -556,8 +542,15 @@ def _metacal_single_epoch_impl(
     qcoeffs64: jax.Array,
     qcoeffs_run: jax.Array,
     shear_mats: jax.Array,  # (5, 2, 2)
+    noise_table: bool = False,
 ) -> tuple[jax.Array, jax.Array]:
-    """Core single-epoch MetaCal returning (images_5xNxN, noise_var_factor)."""
+    """Core single-epoch MetaCal returning (images_5xNxN, noise_var_factor).
+
+    With ``noise_table`` (FusionFilter only) a third entry: the ``noshear``
+    image's noise variance after round Gaussian filters of the widths
+    ``per_image_detection.NOISE_SIGMAS``, per unit input pixel variance
+    (:func:`filtered_noise_jax`).
+    """
     n = image.shape[0]
     nhalf = npix // 2 + 1
     lo = (npix - n) // 2
@@ -712,7 +705,25 @@ def _metacal_single_epoch_impl(
     khs_tot = khs_gal + gN * facN * (arg2_N <= kcut_noi2)
 
     ims = jnp.fft.irfft2(khs_tot, s=(npix, npix), axes=(-2, -1))
-    return ims[:, lo : lo + n, lo : lo + n].astype(jnp.float64), noise_var_factor
+    ims = ims[:, lo : lo + n, lo : lo + n].astype(jnp.float64)
+    if noise_table:
+        transfer = pts_half[0] + hfilt_half[0] ** 2 * pts_rot_half[0]
+        return ims, noise_var_factor, filtered_noise_jax(transfer, kxg, kyg, j_inv_t, npix)
+    return ims, noise_var_factor
+
+
+def filtered_noise_jax(transfer, kxg, kyg, j_inv_t, npix, sigmas=NOISE_SIGMAS):
+    """:func:`.per_image_detection.filtered_noise` in JAX, on the k grid ``(kxg, kyg)``."""
+    ksx = j_inv_t[0, 0] * kxg + j_inv_t[0, 1] * kyg
+    ksy = j_inv_t[1, 0] * kxg + j_inv_t[1, 1] * kyg
+    k2 = ksx * ksx + ksy * ksy
+    mult = np.full(transfer.shape[1], 2.0)
+    mult[0] = 1.0
+    if npix % 2 == 0:
+        mult[-1] = 1.0
+    t = transfer * mult[None, :]
+    s2 = jnp.asarray(sigmas) ** 2
+    return jnp.sum(t[None] * jnp.exp(-s2[:, None, None] * k2[None]), axis=(1, 2)) / (npix * npix)
 
 
 def make_batched_metacal_fn(
@@ -723,6 +734,7 @@ def make_batched_metacal_fn(
     step: float = SHEAR_STEP,
     npad: int | None = None,
     npix: int | None = None,
+    noise_table: bool = False,
 ):
     """Build a JIT-compiled batched MetaCal function for a stamp-size bucket.
 
@@ -738,6 +750,9 @@ def make_batched_metacal_fn(
       mcal_weights:  (B, E, N, N)     weight / noise_var_factor
       reconv_sigmas: (B, E)           dilated round Gaussian reconvolution PSF sigmas [arcsec]
       nvf:           (B, E)           per-epoch noise variance factor
+      tables:        (B, E, S)        with ``noise_table`` (FusionFilter): the
+                                      noshear noise after round Gaussian
+                                      filters (:func:`filtered_noise_jax`)
     """
     d_npad, d_npix = default_pad_and_npix(stamp_size)
     npad = d_npad if npad is None else int(npad)
@@ -748,7 +763,7 @@ def make_batched_metacal_fn(
     ring_idx = jnp.asarray(ring_idx_np)
     qcoeffs64 = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float64)
     qcoeffs_run = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float32 if fp32 else jnp.float64)
-    shear_mats = jnp.asarray(shear_matrices_np(step), dtype=jnp.float64)
+    shear_mats = jnp.asarray(shear_matrices(step), dtype=jnp.float64)
 
     def _one_epoch(img, noi, psf, wt, jmat):
         if psf_mode == "fitgauss":
@@ -758,7 +773,7 @@ def make_batched_metacal_fn(
         else:
             raise ValueError(f"Unsupported psf_mode={psf_mode!r}")
 
-        ims_5, nvf = _metacal_single_epoch_impl(
+        out = _metacal_single_epoch_impl(
             image=img,
             noise=noi,
             psf=psf,
@@ -774,9 +789,10 @@ def make_batched_metacal_fn(
             qcoeffs64=qcoeffs64,
             qcoeffs_run=qcoeffs_run,
             shear_mats=shear_mats,
+            noise_table=noise_table,
         )
-        wt_out = wt / nvf
-        return ims_5, wt_out, sig_t, nvf
+        ims_5, nvf = out[:2]
+        return (ims_5, wt / nvf, sig_t, nvf) + tuple(out[2:])
 
     # Micro-batch across epochs (chunk <= 256 epochs) so H100 SMs stay 100% saturated while
     # peak VRAM stays bounded (~4-8 GB) even at B=1024+ galaxies!
@@ -796,11 +812,10 @@ def make_batched_metacal_fn(
         )
         if BE > 256:
             mb = 256 if (BE % 256 == 0) else (128 if (BE % 128 == 0) else 64)
-            ims_flat, wt_flat, sig_flat, nvf_flat = jax.lax.map(
-                _one_epoch_packed, packed, batch_size=mb
-            )
+            flat = jax.lax.map(_one_epoch_packed, packed, batch_size=mb)
         else:
-            ims_flat, wt_flat, sig_flat, nvf_flat = jax.vmap(_one_epoch_packed)(packed)
+            flat = jax.vmap(_one_epoch_packed)(packed)
+        ims_flat, wt_flat, sig_flat, nvf_flat = flat[:4]
         # Reshape (B*E, 5, N, N) -> (B, 5, E, N, N)
         mcal_images = ims_flat.reshape(B, E, 5, N, N).transpose(0, 2, 1, 3, 4)
         return (
@@ -808,6 +823,6 @@ def make_batched_metacal_fn(
             wt_flat.reshape(B, E, N, N),
             sig_flat.reshape(B, E),
             nvf_flat.reshape(B, E),
-        )
+        ) + tuple(t.reshape(B, E, -1) for t in flat[4:])
 
     return run_batch
