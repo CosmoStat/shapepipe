@@ -338,7 +338,10 @@ decisions:
       deconvolves, shears and reconvolves the whole stamp, which spreads a zero-weight pixel's
       content into its weighted neighbours within about a PSF width; DES fills defects for
       the same reason. DEFECT_FILL (interpolated_defects; the workflow's `defect_fill`) selects
-      interpolate or noise, under every BLEND_HANDLING. The footprint_defect_veto rejects
+      interpolate or noise, under every BLEND_HANDLING. The exposure flags cover the core of
+      a cosmic ray and miss its edge, so every defect is grown by one pixel before the fill
+      (grown_defects), wherever detection is decided; an interpolant drawn from that edge
+      would put the cosmic ray back into the stamp. The epoch cuts read the defects as flagged. The footprint_defect_veto rejects
       either fill on the object's ISO footprint (D0). Under noise, defect_weighting has no
       interpolated pixel to act on. Interpolation is the default because it preserves more
       of the object's light near a defect: the PR #922 fixtures recover shear from 7 px for

@@ -1318,3 +1318,36 @@ def test_column_outside_footprint_is_kept_beside_noisefill_neighbour():
     npt.assert_array_equal(
         weights == 0.0, defect | neighbour | fourfold(interpolated)
     )
+
+
+# --- make_ngmix_observation: the edge the flags miss ------------------------
+
+@pytest.mark.parametrize("blend_handling", ["none", "noisefill", "uberseg"])
+def test_light_beside_a_flagged_cosmic_ray_does_not_reach_the_stamp(blend_handling):
+    """A cosmic ray whose core is flagged and whose edge is not leaves no
+    light in the image and no weight on its edge, wherever detection is
+    decided.
+
+    Failure mode: one blend handling fills the core from the unflagged edge,
+    so the tile's detection and per-image detection measure different stamps.
+    """
+    centre = N_STAMP // 2
+    gal = np.random.RandomState(1).normal(size=(N_STAMP, N_STAMP))
+    core = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
+    core[centre + 8, centre + 8] = 1
+    edge = slice(centre + 7, centre + 10)
+    gal[edge, edge] = 300.0
+    rows, cols = np.mgrid[:N_STAMP, :N_STAMP] - centre
+    psf = np.exp(-(rows ** 2 + cols ** 2) / 8.0)
+    kwargs = (
+        dict(seg=_uberseg_seg(N_STAMP), object_number=1)
+        if blend_handling == "uberseg" else {}
+    )
+    obs = make_ngmix_observation(
+        gal, np.ones((N_STAMP, N_STAMP)), core, psf / psf.sum(),
+        galsim.PixelScale(0.187).jacobian(),
+        np.random.RandomState(2), bkg_rms=np.ones((N_STAMP, N_STAMP)),
+        offset=np.zeros(2), blend_handling=blend_handling, **kwargs,
+    )
+    assert np.abs(obs.image[edge, edge]).max() < 10.0
+    assert np.all(obs.weight[edge, edge] == 0.0)

@@ -2846,11 +2846,12 @@ def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
 def grown_defects(defect):
     """``defect`` with every pixel that touches it, corners included.
 
-    @sc [decision:detection.per_image_detection] flags-miss-the-edge-of-cosmic-rays
+    @sc [decision:shape_measurement.defect_fill] flags-miss-the-edge-of-cosmic-rays
     The exposure flags cover the core of a cosmic ray and leave light in the
     pixels around it (above 10 sigma next to 37% of cosmic rays, and not
     above the field's own level one pixel further out). Interpolating the
     core from those pixels puts the cosmic ray back into the stamp.
+    The epoch cuts and the defect diagnostics read the defects as flagged.
     """
     return binary_dilation(defect, structure=np.ones((3, 3), dtype=bool))
 
@@ -2866,7 +2867,8 @@ def interpolated_defects(defect, neighbour, blend_handling,
     neighbour pixels' light is replaced, so they neither support the
     interpolant nor are interpolated (``removed=neighbour``); under
     ``"uberseg"`` their light stays and supports it. The image preparation
-    and the defect diagnostics use this same interpolation set.
+    applies this to :func:`grown_defects`, the defect diagnostics to the
+    defects as flagged.
     The footprint cut reads the entire defect set, independent of fill.
 
     Parameters
@@ -3363,15 +3365,12 @@ def make_ngmix_observation(
         if jac.dudx * jac.dvdy - jac.dudy * jac.dvdx > 0:
             noise_rot_k = -1
 
-    bmask = None
-    if blend_handling == "none":
-        # Per-image detection looks for objects everywhere on the stamp, so
-        # no defect may leave light in it, and the coadd it detects on leaves
-        # the marked pixels out.
-        flag = grown_defects(
-            defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
-        )
-        bmask = flag.astype(np.int32)
+    # No defect may leave light in the stamp, wherever detection is decided.
+    flag = grown_defects(
+        defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+    )
+    # The coadd that per-image detection runs on leaves the marked pixels out.
+    bmask = flag.astype(np.int32) if blend_handling == "none" else None
 
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
