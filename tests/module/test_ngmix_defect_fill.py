@@ -19,6 +19,7 @@ import re
 from pathlib import Path
 from types import SimpleNamespace
 
+import galsim
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -35,6 +36,7 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 from shapepipe.modules.ngmix_package.ngmix import (
+    COSMIC_RAY,
     DEFECT_WEIGHTINGS,
     EPOCH_MASKED_FRACTION_CUT,
     Ngmix,
@@ -1334,7 +1336,7 @@ def test_light_beside_a_flagged_cosmic_ray_does_not_reach_the_stamp(blend_handli
     centre = N_STAMP // 2
     gal = np.random.RandomState(1).normal(size=(N_STAMP, N_STAMP))
     core = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
-    core[centre + 8, centre + 8] = 1
+    core[centre + 8, centre + 8] = COSMIC_RAY
     edge = slice(centre + 7, centre + 10)
     gal[edge, edge] = 300.0
     rows, cols = np.mgrid[:N_STAMP, :N_STAMP] - centre
@@ -1351,3 +1353,18 @@ def test_light_beside_a_flagged_cosmic_ray_does_not_reach_the_stamp(blend_handli
     )
     assert np.abs(obs.image[edge, edge]).max() < 10.0
     assert np.all(obs.weight[edge, edge] == 0.0)
+
+
+def test_only_cosmic_rays_are_grown():
+    """A 3-px bleed keeps the clean pixels beside it.
+
+    Failure mode: every flag is grown, the bleed becomes too wide to
+    interpolate, and the noise-filled hole biases the shear.
+    """
+    flag = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
+    flag[:, 5:8] = 1
+    flag[20, 20] = COSMIC_RAY
+    grown = ngmix_module.grown_cosmic_rays(flag) != 0
+    expected = flag != 0
+    expected[19:22, 19:22] = True
+    npt.assert_array_equal(grown, expected)

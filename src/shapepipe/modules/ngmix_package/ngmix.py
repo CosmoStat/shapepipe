@@ -77,6 +77,16 @@ DEFECT_FILLS = ("interpolate", "noise")
 # @sc [decision:shape_measurement.defect_fill]
 DEFECT_FILL = "interpolate"
 
+# Cosmic-ray bit of the exposure flags weightmask writes
+# (weightmask.contract.QualityBit.COSMIC_RAY).
+COSMIC_RAY = 4
+
+# Longest row or column run of a cosmic ray's pixels, its unflagged edge
+# included, that is interpolated: a compact patch has kept pixels all around
+# it, unlike a bleed of the same width.
+# @sc [decision:shape_measurement.defect_fill] cosmic-ray-run
+MAX_COSMIC_RAY_RUN = 7
+
 # Where ngmix reads per-pixel inverse-variance weights from, selectable with
 # the WEIGHT_SOURCE option (see :func:`prepare_ngmix_weights`):
 #   "bkg_rms"         — 1 / bkg_rms**2 from BKG_RMS_VIGNET_PATH (or scalar
@@ -2431,7 +2441,7 @@ def prepare_postage_stamps(
             stamp.epoch_cuts["footprint_defect"] += 1
             continue
         interpolated = interpolated_defects(
-            defect, neighbour, blend_handling, defect_fill
+            defect, neighbour, blend_handling, defect_fill, flag_vign
         )
         stamp.record_defects(defect, interpolated)
         stamp.record_footprint_defects(flag_vign, interpolated, tile_seg, obj_id)
@@ -2843,32 +2853,40 @@ def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
     return defect
 
 
-def grown_defects(defect):
-    """``defect`` with every pixel that touches it, corners included.
+def grown_cosmic_rays(flag):
+    """``flag`` with every pixel that touches a cosmic ray, corners included,
+    marked as one.
 
     @sc [decision:shape_measurement.defect_fill] flags-miss-the-edge-of-cosmic-rays
     The exposure flags cover the core of a cosmic ray and leave light in the
     pixels around it (above 10 sigma next to 37% of cosmic rays, and not
     above the field's own level one pixel further out). Interpolating the
-    core from those pixels puts the cosmic ray back into the stamp.
-    The epoch cuts and the defect diagnostics read the defects as flagged.
+    core from those pixels puts the cosmic ray back into the stamp. Columns,
+    bleeds and edge bands stay as flagged: grown by a pixel, a 3-pixel bleed
+    is too wide to interpolate, and the hole it leaves biases the shear.
+    The epoch cuts and the defect diagnostics read the flags as delivered.
     """
-    return binary_dilation(defect, structure=np.ones((3, 3), dtype=bool))
+    flag = np.asarray(flag).astype(np.int64)
+    ray = binary_dilation(
+        (flag & COSMIC_RAY) != 0, structure=np.ones((3, 3), dtype=bool)
+    )
+    return flag | ray * COSMIC_RAY
 
 
 def interpolated_defects(defect, neighbour, blend_handling,
-                         defect_fill=DEFECT_FILL):
+                         defect_fill=DEFECT_FILL, flag=None):
     """The defect pixels :func:`prepare_ngmix_weights` interpolates.
 
     @sc [decision:shape_measurement.defect_fill] fill-option
     Under ``defect_fill="noise"`` no pixel is interpolated: every defect is
     noise-filled. Under ``"interpolate"``, the short bounded runs of
-    :func:`interpolable_defects` are. There, under ``"noisefill"`` the
+    :func:`interpolable_defects` are, up to ``MAX_COSMIC_RAY_RUN`` pixels
+    long on cosmic rays. There, under ``"noisefill"`` the
     neighbour pixels' light is replaced, so they neither support the
     interpolant nor are interpolated (``removed=neighbour``); under
     ``"uberseg"`` their light stays and supports it. The image preparation
-    applies this to :func:`grown_defects`, the defect diagnostics to the
-    defects as flagged.
+    (after :func:`grown_cosmic_rays`) and the defect diagnostics use this
+    same rule.
     The footprint cut reads the entire defect set, independent of fill.
 
     Parameters
@@ -2882,6 +2900,9 @@ def interpolated_defects(defect, neighbour, blend_handling,
         Neighbour treatment.
     defect_fill : str, optional
         One of ``DEFECT_FILLS``; the default is ``DEFECT_FILL``.
+    flag : numpy.ndarray, optional
+        Exposure flag stamp, which says where the cosmic rays are; ``None``
+        marks none.
 
     Returns
     -------
@@ -2902,7 +2923,13 @@ def interpolated_defects(defect, neighbour, blend_handling,
     if defect_fill == "noise":
         return np.zeros_like(np.asarray(defect, dtype=bool))
     removed = neighbour if blend_handling == "noisefill" else None
-    return interpolable_defects(defect, removed)
+    short = interpolable_defects(defect, removed)
+    if flag is None:
+        return short
+    ray = (np.asarray(flag).astype(np.int64) & COSMIC_RAY) != 0
+    return short | (
+        ray & interpolable_defects(defect, removed, MAX_COSMIC_RAY_RUN)
+    )
 
 
 def footprint_defect_vetoes(defect, seg, object_number):
@@ -3224,7 +3251,7 @@ def prepare_ngmix_weights(
     noise_img_gal = rng.standard_normal(gal.shape) * sig_noise
     gal_filled = np.where(clean, gal, noise_img_gal).astype(gal.dtype)
     interpolated = interpolated_defects(
-        defect, neighbour, blend_handling, defect_fill
+        defect, neighbour, blend_handling, defect_fill, flag
     )
     if interpolated.any():
         fill, restore, zero = defect_weighting_masks(
@@ -3365,12 +3392,13 @@ def make_ngmix_observation(
         if jac.dudx * jac.dvdy - jac.dudy * jac.dvdx > 0:
             noise_rot_k = -1
 
-    # No defect may leave light in the stamp, wherever detection is decided.
-    flag = grown_defects(
-        defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
-    )
+    flag = grown_cosmic_rays(flag)
     # The coadd that per-image detection runs on leaves the marked pixels out.
-    bmask = flag.astype(np.int32) if blend_handling == "none" else None
+    bmask = None
+    if blend_handling == "none":
+        bmask = defect_mask(
+            weight, flag, bkg_rms, weight_source=weight_source
+        ).astype(np.int32)
 
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,

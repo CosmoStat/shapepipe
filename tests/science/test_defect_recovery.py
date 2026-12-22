@@ -17,6 +17,7 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolable_defects,
 )
 from shapepipe.modules.ngmix_package.ngmix import (
+    COSMIC_RAY,
     defect_mask,
 )
 from tests.helpers.defect_response import defect_response
@@ -106,3 +107,22 @@ def test_close_bleed_breaks_the_bound(tmp_path):
     m, c, result = recover(bad, 0.3, 0.7, ROUND, tmp_path)
     assert c > 1e-3, result
     assert m > 0.015, result
+
+
+@pytest.mark.parametrize("hlr,fwhm", [(0.3, 0.7), (0.5, 0.7), (0.7, 0.9)])
+@pytest.mark.parametrize("shape", [(1, 1), (2, 2), (3, 3), (2, 8)])
+def test_cosmic_ray_with_an_unflagged_edge(shape, hlr, fwhm):
+    """A cosmic ray 7 px from the galaxy, whose one-pixel edge holds light no
+    flag marks, leaves the shear within the bounds.
+
+    Failure modes: the core is interpolated from the edge (c up to 2e-3), or
+    the grown cosmic ray is noise-filled (m of 10 to 25%).
+    """
+    core = np.zeros((N, N), dtype=bool)
+    rows, cols = shape
+    core[CENTRE - rows // 2:CENTRE - rows // 2 + rows,
+         CENTRE + RI:CENTRE + RI + cols] = True
+    result = defect_response(core, hlr=hlr, psf=fwhm, seeds=SEEDS,
+                             flag_value=COSMIC_RAY, edge_value=60.0)
+    assert np.abs(result["m"]).max() < 0.01, result
+    assert np.abs(result["c"]).max() < 5e-4, result

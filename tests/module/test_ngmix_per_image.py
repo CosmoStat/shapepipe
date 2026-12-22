@@ -17,6 +17,7 @@ from ngmix.observation import Observation, ObsList
 
 from shapepipe.modules.ngmix_package import numba_metacal as nm
 from shapepipe.modules.ngmix_package.ngmix import (
+    COSMIC_RAY,
     get_prior,
     make_ngmix_observation,
 )
@@ -64,7 +65,7 @@ def scene(objects, centre=(0.0, 0.0), seed=0, n_epoch=3, streak=None):
         if streak is not None and len(obs) == 0:
             row, col = streak
             flag = np.zeros((DIM, DIM), dtype=int)
-            flag[row, col - 6 : col + 7] = 1
+            flag[row, col - 6 : col + 7] = COSMIC_RAY
             img[row - 1 : row + 2, col - 7 : col + 8] += 300.0
             obs.append(make_ngmix_observation(
                 img, np.ones_like(img), flag, pim, wcs, rng,
