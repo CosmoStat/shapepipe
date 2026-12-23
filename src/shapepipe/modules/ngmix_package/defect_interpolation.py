@@ -6,8 +6,9 @@ Clough-Tocher interpolation of short defect runs before metacal (see
 """
 
 import numpy as np
+from numba import njit
 from scipy.interpolate import CloughTocher2DInterpolator
-from scipy.ndimage import binary_dilation, label
+from scipy.ndimage import binary_dilation
 from scipy.spatial import QhullError
 
 # Longest row or column run of defect pixels that is interpolated.
@@ -17,25 +18,54 @@ MAX_INTERPOLATED_RUN = 3
 # pixels support the interpolant.
 SUPPORT_RADIUS = 4
 
-_ROW_RUNS = np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0]])
+
+@njit(cache=True)
+def _interpolable_defects_nb(defect, has_removed, removed, max_run):
+    """Pixels of ``defect & ~removed`` in row or column runs of length at most
+    ``max_run`` whose neighbours beyond both ends lie on the stamp and outside
+    ``defect | removed``."""
+    ny, nx = defect.shape
+    out = np.zeros((ny, nx), dtype=np.bool_)
+    for r in range(ny):
+        c = 0
+        while c < nx:
+            if defect[r, c] and not (has_removed and removed[r, c]):
+                c0 = c
+                while c < nx and defect[r, c] and not (has_removed and removed[r, c]):
+                    c += 1
+                if (
+                    c - c0 <= max_run
+                    and c0 > 0
+                    and not (defect[r, c0 - 1] or (has_removed and removed[r, c0 - 1]))
+                    and c < nx
+                    and not (defect[r, c] or (has_removed and removed[r, c]))
+                ):
+                    for k in range(c0, c):
+                        out[r, k] = True
+            else:
+                c += 1
+    for c in range(nx):
+        r = 0
+        while r < ny:
+            if defect[r, c] and not (has_removed and removed[r, c]):
+                r0 = r
+                while r < ny and defect[r, c] and not (has_removed and removed[r, c]):
+                    r += 1
+                if (
+                    r - r0 <= max_run
+                    and r0 > 0
+                    and not (defect[r0 - 1, c] or (has_removed and removed[r0 - 1, c]))
+                    and r < ny
+                    and not (defect[r, c] or (has_removed and removed[r, c]))
+                ):
+                    for k in range(r0, r):
+                        out[k, c] = True
+            else:
+                r += 1
+    return out
 
 
-def _short_row_runs(run, blocked, max_run):
-    """Pixels of ``run`` in row runs of at most ``max_run`` pixels whose
-    neighbours beyond both ends lie on the stamp and outside ``blocked``."""
-    labels, n_runs = label(run, structure=_ROW_RUNS)
-    if n_runs == 0:
-        return np.zeros_like(run)
-    short = np.bincount(labels.ravel(), minlength=n_runs + 1) <= max_run
-    short[0] = False
-    # A run pixel's left (right) neighbour must be in the run or open.
-    in_run = np.pad(run, ((0, 0), (1, 1)))
-    is_open = np.pad(~blocked, ((0, 0), (1, 1)))
-    closed_end = run & ~(
-        (in_run[:, :-2] | is_open[:, :-2]) & (in_run[:, 2:] | is_open[:, 2:])
-    )
-    short[labels[closed_end]] = False
-    return short[labels]
+_EMPTY_BOOL = np.zeros((1, 1), dtype=np.bool_)
 
 
 def interpolable_defects(defect, removed=None, max_run=MAX_INTERPOLATED_RUN):
@@ -68,15 +98,13 @@ def interpolable_defects(defect, removed=None, max_run=MAX_INTERPOLATED_RUN):
     numpy.ndarray of bool
         ``True`` on the defect pixels to interpolate.
     """
-    defect = np.asarray(defect, dtype=bool)
-    removed = (
-        np.zeros_like(defect) if removed is None
-        else np.asarray(removed, dtype=bool)
-    )
-    run, blocked = defect & ~removed, defect | removed
-    return (
-        _short_row_runs(run, blocked, max_run)
-        | _short_row_runs(run.T, blocked.T, max_run).T
+    defect = np.ascontiguousarray(defect, dtype=np.bool_)
+    if not defect.any():
+        return np.zeros_like(defect)
+    if removed is None:
+        return _interpolable_defects_nb(defect, False, _EMPTY_BOOL, int(max_run))
+    return _interpolable_defects_nb(
+        defect, True, np.ascontiguousarray(removed, dtype=np.bool_), int(max_run)
     )
 
 

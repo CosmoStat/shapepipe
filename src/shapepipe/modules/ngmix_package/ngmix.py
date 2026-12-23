@@ -34,6 +34,7 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 from shapepipe.modules.ngmix_package.exposures import (
+    DOUBLE,
     N_PATCHES,
     PATCH_SIZE,
     PatchGrid,
@@ -994,6 +995,8 @@ class Postage_stamp():
         interpolated : numpy.ndarray of bool
             Its interpolated defect pixels (:func:`interpolated_defects`).
         """
+        if not defect.any():
+            return
         distance = centre_distance(defect.shape)
         noisefill = defect & ~interpolated
         if interpolated.any():
@@ -2315,12 +2318,12 @@ class Ngmix(object):
     def _patch_jobs(self, tile_cat, backend, tally):
         """An :class:`ObjectJob` for each stamp that per-image detection fits.
 
-        Searches this chunk's patches of the tile's grid and cuts a stamp of
-        its own for each half-arcsecond cell of the unsheared sky that holds
-        a row's centre. A job takes the ``NUMBER`` of the nearest tile object,
-        whose photometry stands beside its shapes in the final catalogue and
-        whose colour its PSF takes; nothing else of the tile's detection
-        enters.
+        Searches this chunk's patches of the tile's grid, groups detections
+        within :data:`.exposures.DOUBLE` across all five images into one stamp
+        per galaxy, and cuts a stamp at each group's mean position. A job takes
+        the ``NUMBER`` of the nearest tile object, whose photometry stands
+        beside its shapes in the final catalogue and whose colour its PSF
+        takes; nothing else of the tile's detection enters.
 
         @sc [decision:detection.per_image_detection]
         """
@@ -2344,7 +2347,7 @@ class Ngmix(object):
                 )
 
             found = backend.detect([stamps[k] for k in seen], [owner(k) for k in seen])
-            cells = {}
+            items = []
             for k, rows in zip(seen, found):
                 for name, err in stamps[k].epoch_failures:
                     self._w_log.warning(
@@ -2361,12 +2364,14 @@ class Ngmix(object):
                     tally["no_epoch"] += 1
                     continue
                 for row in rows:
-                    sky = offset_sky(ra[k], dec[k], *row["sky"])
-                    cell = tuple(np.rint(2 * grid.plane(*sky)[0]).astype(int))
-                    cells.setdefault(cell, []).append((row, sky))
-            if not cells:
+                    items.append((row, offset_sky(ra[k], dec[k], *row["sky"])))
+            if not items:
                 continue
-            xy = np.array(list(cells)) / 2.0
+            pts = grid.plane(
+                [sky[0] for _, sky in items], [sky[1] for _, sky in items]
+            )
+            groups = _group_detections(pts, DOUBLE)
+            xy = np.array([pts[g].mean(axis=0) for g in groups])
             ra_s, dec_s = grid.sky(xy)
             _, nearest = objects.query(xy)
             sed = self._sed and {k: v[nearest] for k, v in self._sed.items()}
@@ -2375,8 +2380,8 @@ class Ngmix(object):
                 ra_s, dec_s,
                 noise=lambda r, c: self._exposures.noise_at("z", r, c, STAMP_SIZE),
             )
-            for rows, stamp, z, i_tile, ra0, dec0 in zip(
-                cells.values(), fitted, z_stamps, nearest, ra_s, dec_s
+            for idx_group, stamp, z, i_tile, ra0, dec0 in zip(
+                groups, fitted, z_stamps, nearest, ra_s, dec_s
             ):
                 if not stamp.gals:
                     tally["no_epoch"] += 1
@@ -2391,12 +2396,57 @@ class Ngmix(object):
                     ))
                 # No tile footprint says which defects touch the galaxy.
                 stamp.imaflags_iso = stamp.n_epoch_interp_iso = -1
+                rows = [items[i] for i in idx_group]
                 for row, sky in rows:
                     place(row, *sky_offset(ra0, dec0, *sky))
                 yield ObjectJob(
                     tile_cat.obj_id[i_tile], i_tile, stamp, *object_prior(stamp),
                     [row for row, _ in rows],
                 )
+
+
+def _group_detections(pts, radius, max_offset=1.0):
+    """Group tangent-plane positions ``pts`` [arcsec] into one stamp per galaxy.
+
+    Connected components within ``radius`` treat all five metacalibrated
+    images alike; any component spanning more than ``max_offset`` from its
+    mean is split by half-arcsecond cells so every detection stays near its
+    stamp's centre.
+    """
+    n = len(pts)
+    parent = list(range(n))
+
+    def root(i):
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, j in cKDTree(pts).query_pairs(radius):
+        ri, rj = root(i), root(j)
+        if ri != rj:
+            if ri < rj:
+                parent[rj] = ri
+            else:
+                parent[ri] = rj
+
+    components = {}
+    for i in range(n):
+        components.setdefault(root(i), []).append(i)
+
+    groups = []
+    for comp in components.values():
+        if len(comp) > 1:
+            sub = pts[comp]
+            if np.max(np.hypot(*(sub - sub.mean(axis=0)).T)) > max_offset:
+                cells = {}
+                for i in comp:
+                    cell = tuple(np.rint(2 * pts[i]).astype(int))
+                    cells.setdefault(cell, []).append(i)
+                groups.extend(cells.values())
+                continue
+        groups.append(comp)
+    return groups
 
 
 def prepare_postage_stamps(
@@ -2993,9 +3043,10 @@ def grown_cosmic_rays(flag):
     The epoch cuts and the defect diagnostics read the flags as delivered.
     """
     flag = np.asarray(flag).astype(np.int64)
-    ray = binary_dilation(
-        (flag & COSMIC_RAY) != 0, structure=np.ones((3, 3), dtype=bool)
-    )
+    ray_src = (flag & COSMIC_RAY) != 0
+    if not ray_src.any():
+        return flag
+    ray = binary_dilation(ray_src, structure=np.ones((3, 3), dtype=bool))
     return flag | ray * COSMIC_RAY
 
 
@@ -3046,13 +3097,16 @@ def interpolated_defects(defect, neighbour, blend_handling,
             f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
             + f" {DEFECT_FILLS}"
         )
-    if defect_fill == "noise":
-        return np.zeros_like(np.asarray(defect, dtype=bool))
+    defect = np.asarray(defect, dtype=bool)
+    if defect_fill == "noise" or not defect.any():
+        return np.zeros_like(defect)
     removed = neighbour if blend_handling == "noisefill" else None
     short = interpolable_defects(defect, removed)
     if flag is None:
         return short
     ray = (np.asarray(flag).astype(np.int64) & COSMIC_RAY) != 0
+    if not (ray & defect).any():
+        return short
     return short | (
         ray & interpolable_defects(defect, removed, MAX_COSMIC_RAY_RUN)
     )
