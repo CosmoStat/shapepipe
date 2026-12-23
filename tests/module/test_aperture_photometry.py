@@ -1,0 +1,116 @@
+"""Tests of the apertures laid on a coadd for each metacalibrated image."""
+
+import galsim
+import numpy as np
+import pytest
+
+from shapepipe.modules.aperture_photometry_package import apertures
+from shapepipe.modules.ngmix_package.batches import shear_matrices
+
+PIXEL = 0.1857
+SIGMA = 0.65 / PIXEL
+SIDE = 161
+PSFS = {"u": (0.95, 0.04), "r": (0.72, -0.05), "i": (1.15, 0.03)}
+RED = {"u": 0.05, "r": 0.5, "i": 0.65}
+
+
+def psf(band):
+    fwhm, g = PSFS[band]
+    return galsim.Moffat(beta=3, fwhm=fwhm).shear(g1=g, g2=-g / 2)
+
+
+def flux(profile, band, xy, cov):
+    """The aperture flux of ``profile`` drawn at ``xy`` from the middle."""
+    image = galsim.Convolve(profile, psf(band)).drawImage(
+        nx=SIDE, ny=SIDE, scale=PIXEL, offset=tuple(xy), dtype=float
+    ).array
+    stamp = psf(band).drawImage(nx=41, ny=41, scale=PIXEL, dtype=float).array
+    psf_k = apertures.psf_transforms(stamp[None])
+    x, y = (SIDE - 1) / 2 + np.asarray(xy)[:, None]
+    return apertures.aperture_fluxes(
+        image, np.ones_like(image), x, y, np.zeros(1, int), psf_k,
+        apertures.weight_transforms(psf_k, cov),
+    )[0][0]
+
+
+def galaxy(band, gradient):
+    red = RED[band] if gradient else 0.4
+    disk = galsim.Exponential(half_light_radius=0.5).shear(g1=0.35, g2=0.1)
+    bulge = galsim.DeVaucouleurs(half_light_radius=0.25)
+    return disk * (1 - red) + bulge * red
+
+
+@pytest.mark.parametrize("gradient", [False, True])
+def test_opposite_aperture_is_a_sheared_sky(gradient):
+    """An aperture sheared the opposite way gives a sheared sky's fluxes, and
+    only a galaxy with a color gradient changes color."""
+    xy = np.array([0.31, -0.22])
+    mags = []
+    for matrix in shear_matrices():
+        here = [
+            flux(galaxy(b, gradient), b, xy,
+                 SIGMA**2 * np.linalg.inv(matrix.T @ matrix))
+            for b in PSFS
+        ]
+        sheared = [
+            flux(galaxy(b, gradient).transform(*matrix.ravel()), b,
+                 matrix @ xy, SIGMA**2 * np.eye(2))
+            for b in PSFS
+        ]
+        np.testing.assert_allclose(here, sheared, rtol=1e-6)
+        mags.append(-2.5 * np.log10(here))
+    color = np.array(mags)[:, 0] - np.array(mags)[:, 2]
+    change = np.abs(color - color[0]).max()
+    assert change > 1e-3 if gradient else change < 1e-5
+
+
+def test_neighbours_are_taken_out():
+    """Two Gaussian galaxies keep the fluxes they have alone, in every band."""
+    shapes = np.array([[[0.09, 0.02], [0.02, 0.04]], [[0.16, 0], [0, 0.25]]])
+    xy = np.array([[0.0, 0.0], [1.1, 0.4]]) / PIXEL
+    profiles = [
+        galsim.Gaussian(sigma=1).transform(*np.linalg.cholesky(q).ravel())
+        for q in shapes
+    ]
+    for band, ratio in (("u", 3.0), ("i", 0.5)):
+        light = [1.0, ratio]
+        alone = [
+            flux(p.withFlux(f), band, at, SIGMA**2 * np.eye(2))
+            for p, f, at in zip(profiles, light, xy)
+        ]
+        both = np.array([
+            sum(
+                flux(p.withFlux(f).shift(*(PIXEL * (q - at))), band, at,
+                     SIGMA**2 * np.eye(2))
+                for p, f, q in zip(profiles, light, xy)
+            )
+            for at in xy
+        ])
+        i, j, share = apertures.neighbours(
+            xy * PIXEL, shapes, SIGMA * PIXEL
+        )
+        own, var = apertures.separate(
+            both, np.ones(2), i, j, share, np.zeros(len(i))
+        )
+        np.testing.assert_allclose(own, alone, rtol=2e-4)
+        assert np.all(var > 1)
+
+
+def test_missing_light_and_noise():
+    """The share on missing pixels, and the error, are those of the weights."""
+    stamp = psf("r").drawImage(nx=41, ny=41, scale=PIXEL, dtype=float).array
+    psf_k = apertures.psf_transforms(stamp[None])
+    weight_k = apertures.weight_transforms(psf_k, SIGMA**2 * np.eye(2))
+    rng = np.random.default_rng(1)
+    noise = rng.normal(0, 2, (1000, 1000))
+    ivar = np.full_like(noise, 0.25)
+    x, y = rng.uniform(40, 960, (2, 3000))
+    x[0], y[0] = 499.5, 500.0
+    ivar[:, 500:] = 0
+    f, v, missing = apertures.aperture_fluxes(
+        noise, ivar, x, y, np.zeros(3000, int), psf_k, weight_k
+    )
+    assert missing[0] == pytest.approx(0.5, abs=0.01)
+    whole = x < 460
+    assert np.all(missing[whole] == 0) and np.all(missing[x > 540] > 0.999)
+    assert np.std(f[whole] / np.sqrt(v[whole])) == pytest.approx(1, abs=0.06)
