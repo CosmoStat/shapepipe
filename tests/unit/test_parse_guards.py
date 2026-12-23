@@ -96,31 +96,40 @@ def test_root_guard_runs_on_the_raw_flags():
 @pytest.mark.parametrize(
     "input_type, psf_model, n_users",
     [("data", "psfex", 2), ("data", "mccd", 2),
-     ("image_sims", "psfex", 1), ("image_sims", "mccd", 1),
+     ("image_sims", "psfex", 0), ("image_sims", "mccd", 0),
      ("image_sims", "fake", 0)],
 )
 def test_mask_users(input_type, psf_model, n_users):
     assert len(_lift("mask_users")(input_type, psf_model)) == n_users
 
 
-def test_sims_with_stars_without_masks_are_refused():
-    users = _lift("mask_users")("image_sims", "psfex")
+def test_data_without_masks_are_refused():
+    users = _lift("mask_users")("data", "psfex")
     with pytest.raises(WorkflowError) as exc:
         _lift("refuse_missing_masks")(users, None, "here")
     assert "config_exp_psfex.ini" in str(exc.value)
 
 
-def test_fake_psf_sims_need_no_masks():
-    users = _lift("mask_users")("image_sims", "fake")
+@pytest.mark.parametrize("psf_model", ["fake", "psfex"])
+def test_sims_need_no_masks(psf_model):
+    users = _lift("mask_users")("image_sims", psf_model)
     _lift("refuse_missing_masks")(users, None, "here")
 
 
+def test_star_mask_is_the_manual_map_or_none():
+    assert _lift("star_mask")(None) == "none"
+    assert _lift("star_mask")("/m") == "/m/mask_ugriz_nside131072_n8.hsp"
+
+
 def test_sims_share_the_masked_star_selection():
-    """The reason sims with stars need masks: they run the data star selection."""
+    """Sims with stars run the data star selection, whose MASK_EXT cuts need the
+    column: mask_query writes zeros when the workflow exports `none`."""
     sims = REPO_ROOT / "workflow/config/cfis_image_sims"
     data = REPO_ROOT / "workflow/config/cfis"
     for name in ("star_selection.setools", "config_exp_psfex.ini", "config_exp_mccd.ini"):
         assert (sims / name).resolve() == (data / name).resolve(), name
+        if name.endswith(".ini"):
+            assert "MASK_PATHS = $SP_STAR_MASK" in (data / name).read_text()
     assert "MASK_EXT == 0" in (data / "star_selection.setools").read_text()
 
 

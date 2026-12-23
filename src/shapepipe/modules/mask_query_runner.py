@@ -30,7 +30,8 @@ def mask_query_runner(
 
     @sc [decision:masking.psf_star_mask_veto,label:scope] mask-query-carries-not-cuts
     Without MASK_PATHS the catalogue passes through with no MASK_EXT column;
-    with it, MASK_EXT is written and nothing here removes a star. The PSF-star
+    with it, MASK_EXT is written and nothing here removes a star. With
+    ``MASK_PATHS = none`` no position is masked and MASK_EXT is 0. The PSF-star
     veto is the ``MASK_EXT == 0`` cut in star_selection.setools.
 
     """
@@ -51,11 +52,11 @@ def mask_query_runner(
     # passes the catalogue through, so enabling the query is a config edit and
     # disabling it never means editing the chain.
     if config.has_option(module_config_sec, "MASK_PATHS"):
-        mask_paths = mask_query_util.parse_map_paths(
-            config.getexpanded(module_config_sec, "MASK_PATHS")
-        )
+        value = config.getexpanded(module_config_sec, "MASK_PATHS")
     else:
-        mask_paths = []
+        value = ""
+    unmasked = value.strip().lower() == "none"
+    mask_paths = [] if unmasked else mask_query_util.parse_map_paths(value)
 
     # Any nonzero map value flags unless a bit selection is given
     if config.has_option(module_config_sec, "MASK_BITS"):
@@ -72,6 +73,7 @@ def mask_query_runner(
         output_path,
         mask_paths,
         bits=bits,
+        unmasked=unmasked,
         w_log=w_log,
     )
     n_flagged = mq_inst.process()

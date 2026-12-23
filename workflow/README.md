@@ -605,8 +605,7 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   ```
 - **External masks are wired.** `inputs.masks` is a third input root beside
   tiles and exposures, set per machine in the `machines:` table, required for
-  data runs and for any run that selects PSF stars (`psf_model` psfex or mccd,
-  simulations included), exported as `$SP_INPUT_MASKS` and
+  data runs (a simulation without it vetoes no PSF star), exported as `$SP_INPUT_MASKS` and
   pointing at the UNIONS DR6 ugriz bit ladder: one boolean healsparse map per
   bit, nside 131072, `True` = masked. `config_tile_Mc.ini` names all 11 of them
   in `MASK_EXT_PATHS` under a `<flag value>_<name>` label, so `make_cat`

@@ -11,7 +11,10 @@ Product names resolve to file-name globs, searched recursively beneath
 ``<exp-dir>/output/run_sp_exp_SxSePsf/*/output/``. Recursion includes setools'
 ``rand_split/``, ``new_cat/``, ``plot/`` and ``stat/`` subdirectories.
 An optional product with no matches produces a warning; missing
-``psf_validation`` fails before publication, while the scratch store remains.
+``psf_validation`` fails before publication, while the scratch store remains,
+unless the PSF stage's own verdict says that it accepted none of the CCDs. Such
+an exposure is packed without validation members, and its manifest gives the
+reasons in ``no_usable_psf``.
 An empty keep list still packs those mandatory star-catalogue inputs.
 
 One uncompressed tar per exposure limits inode use on /project: loose copies
@@ -206,6 +209,21 @@ def collect(exp_dir: Path, patterns: list) -> tuple:
     return found, empty
 
 
+def no_usable_psf(exp_dir: Path):
+    """Why no CCD of this exposure has a PSF, or None if some CCD does.
+
+    Read from the PSF stage's verdict (completeness.py): a stage that ran to its
+    end and found no validation catalogue rejected every CCD. A missing or
+    failed verdict says nothing about the PSF and raises or returns None.
+    """
+    verdict = json.loads((exp_dir / "manifests" / "exp_psf.json").read_text())
+    interp = verdict["runners"].get("psfex_interp_runner")
+    if verdict["status"] == "failed" or interp is None or interp["found"]:
+        return None
+    return next((f["reasons"] for f in verdict["failures"]
+                 if f["runner"] == "psfex_interp_runner"), [])
+
+
 def _parse_float(value, *, non_negative: bool = False):
     """Return a finite Python float, or None when missing or sentinel."""
     if value is None or isinstance(value, bool):
@@ -338,15 +356,18 @@ def main() -> None:
     # Require validation even when optional PSF products matched: publishing
     # without the merge's inputs would authorize cleanup and lose those stars.
     # See the module retention contract.
+    rejected = None
     if ALWAYS not in found:
+        try:
+            rejected = no_usable_psf(args.exp_dir)
+        except FileNotFoundError:
+            pass
+    if ALWAYS not in found and rejected is None:
         sys.exit(f"persist_exp: {args.exp}: nothing matched {ALWAYS} "
                  f"({resolve(ALWAYS)}) under {args.exp_dir}/output/{RUN_NAME}. "
                  f"That is the star catalogue's input and it is not optional — "
                  f"refusing to write a manifest that would let clean_exposure "
                  f"reclaim this store.")
-    if not found:
-        sys.exit(f"persist_exp: {args.exp}: no file matched any of "
-                 f"{entries} under {args.exp_dir}/output/{RUN_NAME}")
 
     args.dest.mkdir(parents=True, exist_ok=True)
     tar_path = args.dest / f"{args.exp}.tar"
@@ -458,6 +479,8 @@ def main() -> None:
         "files": files,
         "exposure_header": _read_header_metadata(args.exp_dir, args.exp),
     }
+    if rejected is not None:
+        body["no_usable_psf"] = rejected
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
     tmp = args.manifest.with_name(args.manifest.name + ".tmp")
     try:
@@ -473,6 +496,8 @@ def main() -> None:
             if empty else "")
     if carried:
         warn += f" ({len(carried)} member(s) carried from the existing tar)"
+    if rejected is not None:
+        warn += f" (no usable PSF on any CCD: {rejected})"
     print(f"[persist_exp] {args.exp}: {len(files)} file(s), "
           f"{body['bytes'] / 1e6:.1f} MB -> {tar_path}{warn}")
 

@@ -127,11 +127,13 @@ def mask_users(input_type, psf_model):
     vetoes candidates on the manual mask (MASK_PATHS in config_exp_psfex.ini and
     config_exp_mccd.ini, which the simulations share through symlinks, together
     with star_selection.setools). Only psf_model=fake runs neither.
+    A simulated sky has none of the defects the masks cover, so its PSF-star
+    selection needs them only if the run names them (star_mask).
     """
     users = []
     if input_type == "data":
         users.append("the tile chain (MASK_EXT_PATHS in config_tile_Mc.ini)")
-    if psf_model != "fake":
+    if input_type == "data" and psf_model != "fake":
         users.append(f"PSF-star selection (MASK_PATHS in config_exp_{psf_model}.ini)")
     return users
 
@@ -142,6 +144,11 @@ def refuse_missing_masks(users, masks, where):
         raise WorkflowError(
             f"inputs.masks is unset for {where}: {' and '.join(users)} "
             "query the UNIONS sky-fixed masks. Set it in the run config.")
+
+
+def star_mask(masks):
+    """The map PSF-star selection vetoes on ($SP_STAR_MASK), or "none"."""
+    return f"{masks}/mask_ugriz_nside131072_n8.hsp" if masks else "none"
 
 
 MASK_USERS = mask_users(INPUT_TYPE, PSF_MODEL)
@@ -903,7 +910,8 @@ if NATIVE_DETECTION_COLS:
         path_hash(Path(workflow.basedir).parent / "src" / "shapepipe"
                   / "modules" / "sextractor_package" / "native_detection.py"))
 DETECT_SCRIPT_HASH = ":".join(_detect_hashes)
-FOREST_HASH = script_hash("build_forest.py")
+FOREST_HASH = ":".join((script_hash("build_forest.py"),
+                        script_hash("persist_exp.py")))
 CLEAN_HASH  = script_hash("clean_exposure.py")
 CLEAN_TILE_HASH = ":".join((script_hash("clean_tile.py"),
                             script_hash("epoch_cuts.py")))
@@ -1600,6 +1608,7 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
         lines.append(f"export PSF_DICT='{PSF_DICT}'")
     if MASK_USERS:
         lines.append(f"export SP_INPUT_MASKS='{INPUTS['masks']}'")
+    lines.append(f"export SP_STAR_MASK='{star_mask(INPUTS.get('masks'))}'")
     if INPUTS.get("star_colours"):
         lines.append(f"export SP_STAR_COLOURS='{INPUTS['star_colours']}'")
     if forest:

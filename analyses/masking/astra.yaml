@@ -163,11 +163,13 @@ decisions:
       survey-wide (CosmoStat/shapepipe#993). Halo bits 0 and 1 stay out because a star inside
       another star's halo is not thereby a bad PSF sample. The veto acts on the sample and on
       locus placement: MASK_EXT is part of locus_nsigma's veto argument, so masked objects do
-      not place the locus (star_selection_psf.star_selection_box). Values: MASK:star_selection.IMAFLAGS_ISO
+      not place the locus (star_selection_psf.star_selection_box). The workflow sets
+      SP_STAR_MASK to the manual map under inputs.masks, or to none for a simulation run
+      without masks, whose sky has no such objects: MASK_EXT is then 0. Values: MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:flag.IMAFLAGS_ISO = "== 0"; MASK:star_selection.MASK_EXT
       = "== 0"; MASK:flag.MASK_EXT = "== 0"; config_exp_psfex.ini#MASK_QUERY_RUNNER.MASK_PATHS
-      = $SP_INPUT_MASKS/mask_ugriz_nside131072_n8.hsp; config_exp_mccd.ini#MASK_QUERY_RUNNER.MASK_PATHS
-      = $SP_INPUT_MASKS/mask_ugriz_nside131072_n8.hsp.
+      = $SP_STAR_MASK; config_exp_mccd.ini#MASK_QUERY_RUNNER.MASK_PATHS
+      = $SP_STAR_MASK.
     options:
       manual_mask_veto:
         label: IMAFLAGS_ISO == 0 and MASK_EXT == 0 on the manual mask (bit 8)
