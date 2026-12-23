@@ -5,6 +5,10 @@ import numpy as np
 import pytest
 
 from shapepipe.modules.aperture_photometry_package import apertures
+from shapepipe.modules.aperture_photometry_package.aperture_photometry import (
+    PSF_CELLS,
+    sky_level,
+)
 from shapepipe.modules.ngmix_package.batches import shear_matrices
 
 PIXEL = 0.1857
@@ -114,3 +118,20 @@ def test_missing_light_and_noise():
     whole = x < 460
     assert np.all(missing[whole] == 0) and np.all(missing[x > 540] > 0.999)
     assert np.std(f[whole] / np.sqrt(v[whole])) == pytest.approx(1, abs=0.06)
+
+
+def test_zero_is_read_between_the_galaxies():
+    """A flat sky under galaxies comes out as its light in the aperture."""
+    rng = np.random.default_rng(4)
+    side, level = 2000, 0.02
+    x, y = rng.uniform(100, side - 100, (2, 150))
+    yy, xx = np.mgrid[:side, :side]
+    image = level + 0.05 * rng.standard_normal((side, side))
+    for a, b in zip(x, y):
+        image += np.exp(-0.5 * ((xx - a) ** 2 + (yy - b) ** 2) / 3**2)
+    stamp = np.exp(-0.5 * (np.arange(-20, 21) ** 2) / 2**2)
+    psf_k = apertures.psf_transforms(np.outer(stamp, stamp)[None])
+    psf_k = np.repeat(psf_k, PSF_CELLS**2, axis=0)
+    sky = sky_level(image, np.full_like(image, 0.05**-2), x, y, psf_k)
+    expected = 2 * np.pi * SIGMA**2 * level
+    assert abs(sky / expected - 1) < 0.1

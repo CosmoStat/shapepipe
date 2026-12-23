@@ -18,6 +18,8 @@ from pathlib import Path
 import h5py
 import numpy as np
 
+from scipy.spatial import cKDTree
+
 from shapepipe.modules.frostz_package.frostz import load_bundle
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
 from shapepipe.modules.tractor_package import tile
@@ -38,6 +40,11 @@ SIGMA = 0.65
 MAX_MISSING = 0.5
 
 PSF_CELLS = 5
+
+# A coadd's zero is read on a grid of places this far apart [pixels], where no
+# row of the catalogue lies within EMPTY [arcsec].
+GRID = 100
+EMPTY = 6.0
 
 
 def source_shapes(cat, name):
@@ -68,6 +75,37 @@ def fitted_flux(cat, name):
         err = np.abs(flux) / cat[f"NGMIX_SNR_{name}"]
     fitted = (cat[f"NGMIX_FLAGS_{name}"] == 0) & (err > 0)
     return np.where(fitted, flux, np.nan), np.where(fitted, err**2, np.nan)
+
+
+def sky_level(image, ivar, x, y, psf_k):
+    """Median flux of the aperture at empty places of a coadd.
+
+    ``image`` has lost the clipped median of cells of 200 pixels, which counts
+    the light of faint galaxies as sky; the exposures behind the shapes have
+    lost SExtractor's mode, which does not. This is the difference, and it is
+    the same for the aperture of every shear.
+
+    Parameters
+    ----------
+    image, ivar, psf_k
+        As for :func:`.apertures.aperture_fluxes`.
+    x, y : numpy.ndarray
+        Pixel positions of the catalogue's rows.
+    """
+    px, py = (
+        g.ravel() for g in np.meshgrid(
+            *(np.arange(GRID / 2, side, GRID) for side in image.shape[::-1])
+        )
+    )
+    distance, _ = cKDTree(np.column_stack([x, y])).query(np.column_stack([px, py]))
+    empty = distance * PIX_SCALE > EMPTY
+    px, py = px[empty], py[empty]
+    flux, _, missing = apertures.aperture_fluxes(
+        image, ivar, px, py,
+        tile.cell_index(px, py, image.shape, ncell=PSF_CELLS), psf_k,
+        apertures.weight_transforms(psf_k, (SIGMA / PIX_SCALE) ** 2 * np.eye(2)),
+    )
+    return np.median(flux[missing < 0.01])
 
 
 class AperturePhotometry:
@@ -103,6 +141,7 @@ class AperturePhotometry:
         self.output_path = Path(output_path)
         self.bands = tuple(bands)
         self.n_workers = n_workers
+        self.sky = {}  # what each coadd's zero was moved by [counts]
 
     def process(self):
         """Measure, write the table, and return it as a dict of columns."""
@@ -167,6 +206,11 @@ class AperturePhotometry:
         )
         wings = tile.psf_wing_correction(image, ivar, x[stars], y[stars])
         psf_k = apertures.psf_transforms(psf)
+        found = cat["NGMIX_DETECTED_NOSHEAR"] == 1
+        sky = sky_level(image, ivar, *tile.pixel_xy(
+            header, cat["NGMIX_RA_NOSHEAR"][found], cat["NGMIX_DEC_NOSHEAR"][found]
+        ), psf_k)
+        self.sky[band] = sky * wings
 
         # GalSim's u grows to the west as x does, v to the north as y does.
         for name, shear in zip(TYPES, shear_matrices()):
@@ -186,7 +230,7 @@ class AperturePhotometry:
             f, v, missing = apertures.aperture_fluxes(
                 image, ivar, x, y, cell, psf_k, weight_k
             )
-            f = np.where(missing <= MAX_MISSING, f / (1 - missing), np.nan)
+            f = np.where(missing <= MAX_MISSING, f / (1 - missing), np.nan) - sky
             v = v / (1 - missing) ** 2
             i, j, share = apertures.neighbours(
                 np.column_stack([x, y]) @ shear.T * PIX_SCALE,
