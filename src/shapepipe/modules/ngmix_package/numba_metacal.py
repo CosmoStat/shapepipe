@@ -294,7 +294,7 @@ def _gather_point_nb(tab, npad, inv_dk, kx, ky):
 
 @njit(cache=True, fastmath=True)
 def _build_fusion_nb(
-    t_img, t_noi, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+    t_img, t_noi, t_psf, npad, npad_psf, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
     shear_mats, psf_flux, sigma_target, kcut_img2, kcut_noi2, pk2, dc2,
     frac, gauss_cut2, floor2,
 ):
@@ -302,6 +302,8 @@ def _build_fusion_nb(
     the same coordinates and Quintic weights), and rotated-PSF factors."""
     nhalf = npix // 2 + 1
     inv_dk = npad / (2.0 * math.pi)
+    inv_dk_psf = npad_psf / (2.0 * math.pi)
+    same_pad = npad_psf == npad
     sig2 = sigma_target * sigma_target
     exact_stride = npad // npix if (npad % npix == 0) else 0
 
@@ -352,14 +354,17 @@ def _build_fusion_nb(
                     a2A = kx * kx + ky * ky
                     tx = ix * exact_stride
                     if a2A <= pk2:
-                        denA = t_psf[ty, tx]
+                        if same_pad:
+                            denA = t_psf[ty, tx]
+                        else:
+                            denA = _gather_point_nb(t_psf, npad_psf, inv_dk_psf, kx, ky)
                         dmag2 = denA.real * denA.real + denA.imag * denA.imag
                         if dmag2 > 1e-60:
                             fa = tr_arr[iy, ix] * denA.conjugate() / (dmag2 + floor2)
                             if a2A <= dc2:
                                 pts_h[0, iy, ix] = fa.real * fa.real + fa.imag * fa.imag
                             if a2A <= kcut_img2:
-                                khs_gal[0, iy, ix] = t_img[ty, tx] * fa
+                                khs_gal[0, iy, ix] = np.complex64(t_img[ty, tx] * fa)
                     if in_gmask[iy, ix]:
                         kxp = p00 * kx + p01 * ky
                         kyp = p10 * kx + p11 * ky
@@ -391,7 +396,10 @@ def _build_fusion_nb(
                     wx0, wx1, wx2, wx3, wx4, wx5 = _quintic_weights_nb(fx - f0x)
                     wy0, wy1, wy2, wy3, wy4, wy5 = _quintic_weights_nb(fy - f0y)
                     if in_A:
-                        denA = _contract6x6_nb(t_psf, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                        if same_pad:
+                            denA = _contract6x6_nb(t_psf, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                        else:
+                            denA = _gather_point_nb(t_psf, npad_psf, inv_dk_psf, kxA, kyA)
                         dmag2 = denA.real * denA.real + denA.imag * denA.imag
                         if dmag2 > 1e-60:
                             fa = tr_arr[iy, ix] * denA.conjugate() / (dmag2 + floor2)
@@ -421,7 +429,7 @@ def _build_fusion_nb(
                 kyp = p10 * kx + p11 * ky
                 a2N = kxp * kxp + kyp * kyp
                 if a2N <= pk2:
-                    denN = _gather_point_nb(t_psf, npad, inv_dk, kxp, kyp)
+                    denN = _gather_point_nb(t_psf, npad_psf, inv_dk_psf, kxp, kyp)
                     dmag2 = denN.real * denN.real + denN.imag * denN.imag
                     if dmag2 > 1e-60:
                         tr = tr_arr[iy, ix]
@@ -1195,11 +1203,22 @@ def metacal_epoch(
             raise BootPSFFailure("adaptive moments failed on the PSF stamp")
     psf_flux = float(psf.sum())
 
-    # Build cyclic-padded k-tables via PocketFFT rfft2 (PSF in fp64, image/noise in fp32)
-    pad64 = np.zeros((npad, npad), dtype=np.float64)
-    h_psf = sp_fft.rfft2(_pad_shifted(psf, pad64, dim, r))
-    psf_maxk = _maxk_scan_half_nb(h_psf, psf_flux, npad, LANCZOS15_KRANGE_PIX)
-    t_psf = _mirror_rfft_pad_nb(h_psf, npad)
+    # Build cyclic-padded k-tables via PocketFFT rfft2 (PSF in fp64, image/noise in fp32).
+    # A patch's zero-padded PSF has compact support (51x51); crop it to a 256x256 k-table.
+    psf_src, psf_dim, psf_r, npad_psf = psf, dim, r, npad
+    if dim > 64 and dim % 2 == 1 and mode != "fixnoise":
+        h = 31
+        if not (
+            psf[:r - h].any() or psf[r + h + 1:].any()
+            or psf[r - h:r + h + 1, :r - h].any()
+            or psf[r - h:r + h + 1, r + h + 1:].any()
+        ):
+            psf_src = psf[r - h:r + h + 1, r - h:r + h + 1]
+            psf_dim, psf_r, npad_psf = 2 * h + 1, h, 256
+    pad_psf = np.zeros((npad_psf, npad_psf), dtype=np.float64)
+    h_psf = sp_fft.rfft2(_pad_shifted(psf_src, pad_psf, psf_dim, psf_r))
+    psf_maxk = _maxk_scan_half_nb(h_psf, psf_flux, npad_psf, LANCZOS15_KRANGE_PIX)
+    t_psf = _mirror_rfft_pad_nb(h_psf, npad_psf)
     pk2 = psf_maxk * psf_maxk
 
     pad32 = np.zeros((npad, npad), dtype=np.float32)
@@ -1237,7 +1256,7 @@ def metacal_epoch(
     t_noi = _mirror_rfft_pad_nb(h_noi, npad)
 
     khs_gal, gn_arr, fN, pts_h, pts_rot_h = _build_fusion_nb(
-        t_img, t_noi, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+        t_img, t_noi, t_psf, npad, npad_psf, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
         _SHEAR_MATS, psf_flux, sigma_target, kcut_img * kcut_img,
         kcut_noi * kcut_noi, pk2, dc2, frac, gauss_cut2, floor2,
     )
