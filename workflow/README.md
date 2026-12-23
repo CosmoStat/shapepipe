@@ -806,7 +806,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. Under `psf_galaxies_held_out: true`
   galaxies receive the fit without the held-out stars, so `PSF_GAL` equals `PSF`.
   With `SP_TRUE_PSF_DIR` both `PSF_GAL` sets are the simulation's input model, and
-  with `SP_GIVEN_PSF_DIR` all sets are the given model's; one that depends on flux
+  with `SP_GIVEN_PSF_DIR`, which needs a PSF option fitted without PSFEx, all sets
+  are the given model's; one that depends on flux
   and was written without the galaxies' model at the reference magnitude leaves
   `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. A validation file without the
   `PSF_GAL` columns gives its stars NaN and flag 1 in them; the merge requires the
