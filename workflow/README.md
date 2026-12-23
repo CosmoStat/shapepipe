@@ -183,7 +183,7 @@ its own m. `auto` is resolved by `sp run --in-allocation` from
 `CUDA_VISIBLE_DEVICES`, and STATUS.json records the engine that ran; it does
 not change the job's shape, so a whole-shard `auto` run asks for CPU jobs and
 a split one (`shards.ngmix_job`) for GPU finish jobs. Machine entries leave
-the backend at `stock`; a run config chooses another. Only `stock` fits two
+the backend at `stock`; a run config chooses another. Only `numba` fits two
 bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see `config.yaml`) refuses
 the others at parse time.
 

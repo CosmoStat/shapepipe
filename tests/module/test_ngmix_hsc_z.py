@@ -50,7 +50,7 @@ def _stamp_and_z(seed=3):
 
 
 FIT = dict(
-    metacal_psf="fitgauss", metacal_noise="fusion",
+    metacal_psf="fitgauss", metacal_noise="fusion", backend="numba",
     weight_source="exposure_weight", blend_handling="noisefill",
 )
 
@@ -70,6 +70,9 @@ def test_joint_fit_has_two_fluxes_and_the_z_psf():
     for t in sp_ngmix.METACAL_TYPES:
         assert res[t]["flags"] == 0
         assert np.shape(res[t]["flux"]) == (2,)
+        assert res[t]["hsc_z"] == 1
+        # Equal S/N in the two bands: the joint one is their sum in quadrature.
+        assert res[t]["s2n"] > 1.1 * res[t]["s2n_r"]
     assert stamp.z_psf is not None
     assert stamp.z_psf["orig"]["n_epoch"] == 1
     # The r PSF columns average the r epochs only.
@@ -80,6 +83,7 @@ def test_without_z_the_fit_is_r_only():
     stamp, _ = _stamp_and_z()
     res, psf, _ = _fit(stamp)
     assert np.ndim(res["noshear"]["flux"]) == 0
+    assert res["noshear"]["hsc_z"] == 0
     assert stamp.z_psf is None
     assert psf["n_epoch"] == 3
 
@@ -120,7 +124,7 @@ def test_failed_joint_fit_is_the_r_only_fit():
     stamp, z = _stamp_and_z()
     z["offset"] = None  # the wcs centroid needs it: the z observation raises
     stamp.z = z
-    backend = sp_ngmix.JointRZBackend(**FIT)
+    backend = sp_ngmix.make_backend("numba", **{k: v for k, v in FIT.items() if k != "backend"})
     prior, rng = sp_ngmix.object_prior(stamp)
     job = sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)
     res, psf, orig = backend.fit([job])[0]
@@ -139,15 +143,12 @@ def test_failed_joint_fit_is_the_r_only_fit():
             np.testing.assert_array_equal(a[key], b[key])
 
 
-@pytest.mark.parametrize(
-    "backend, noise", [("jax", "fusion"), ("numba", "fusion"),
-                       ("stock", "fixnoise")],
-)
-def test_hsc_z_needs_stock_and_fusion(backend, noise):
+@pytest.mark.parametrize("backend", ["jax", "stock"])
+def test_hsc_z_needs_numba(backend):
     with pytest.raises(ValueError, match="HSC z band needs"):
         sp_ngmix.Ngmix(
             ["x"] * 6, ".", "-1-1", 30.0, "x", None,
-            metacal_noise=noise, backend=backend, hsc_z_path="z.fits",
+            metacal_noise="fusion", backend=backend, hsc_z_path="z.fits",
         )
 
 
@@ -180,7 +181,7 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
         def __init__(self, *args):
             pass
 
-        def stamp(self, i_tile, stamp, obj_id):
+        def stamp(self, i_tile, stamp, obj_id, per_image=False):
             return zs[obj_id]
 
     tile = SimpleNamespace(obj_id=[1, 2], seg=None, rows=range(2))
@@ -207,7 +208,7 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
     inst._metacal_noise = "fusion"
-    inst._backend = "stock"
+    inst._backend = "numba"
     inst._weight_source = "exposure_weight"
     inst._defect_weighting = sp_ngmix.DEFECT_WEIGHTING
     inst._defect_fill = sp_ngmix.DEFECT_FILL
@@ -233,4 +234,143 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
         assert np.isnan(noshear["T_psf_reconv_z"][1])
     assert any("ID=2" in line and "refitted on r" in line
                for line in inst._w_log.lines)
-    assert "HSC z band: 1 of 2 fitted objects jointly" in inst._w_log.lines
+    assert any("1 unsheared fits joint with z" in line
+               for line in inst._w_log.lines)
+
+
+# --------------------------------------------------------------------------- #
+# With per-image detection
+# --------------------------------------------------------------------------- #
+
+R_PSF = galsim.Moffat(beta=3.0, fwhm=0.75).shear(g1=0.05, g2=0.02)
+Z_PSF = galsim.Moffat(beta=3.0, fwhm=0.6).shear(g1=-0.04, g2=0.03)
+
+
+def _scene(objects, seed=5, z_phase=(0.3, -0.4)):
+    """Two r epochs and a z stamp of ``(u, v, flux_r, flux_z, hlr, g1, g2)``.
+
+    The z PSF stamp carries the sub-pixel phase of the z stamp, as
+    ``HscZBand`` cuts them.
+    """
+    rng = np.random.RandomState(seed)
+
+    def draw(psf, wcs, band, phase=(0.0, 0.0)):
+        image = galsim.Image(N, N, wcs=wcs, init_value=0.0)
+        shift = image.true_center + galsim.PositionD(phase[1], phase[0])
+        for u, v, *flux, hlr, g1, g2 in objects:
+            gal = galsim.Exponential(half_light_radius=hlr, flux=flux[band])
+            prof = galsim.Convolve(gal.shear(g1=g1, g2=g2).shift(u, v), psf)
+            prof.drawImage(image, center=shift, add_to_image=True)
+        return image.array.astype(float) + rng.normal(0, 1, (N, N))
+
+    stamp = sp_ngmix.Postage_stamp()
+    stamp.ccd = 1
+    for k in range(2):
+        wcs = _jac(0.187, flip=(k == 0))
+        stamp.ra.append(150.0), stamp.dec.append(2.0)
+        stamp.gals.append(draw(R_PSF, wcs, 0))
+        stamp.weights.append(np.ones((N, N)))
+        stamp.flags.append(np.zeros((N, N), np.int32))
+        stamp.psfs.append(R_PSF.drawImage(nx=N, ny=N, wcs=wcs).array)
+        stamp.jacobs.append(wcs)
+        stamp.offsets.append(np.zeros(2))
+        stamp.psf_offsets.append(None)
+        stamp.neighbours.append(np.zeros((N, N), bool))
+        stamp.epoch_names.append(f"{k}-1")
+    wcs, phase = _jac(0.187, flip=True), np.array(z_phase)
+    psf = Z_PSF.drawImage(
+        nx=N, ny=N, wcs=wcs, offset=(phase[1], phase[0])
+    ).array
+    z = dict(
+        gal=draw(Z_PSF, wcs, 1, phase), weight=np.ones((N, N)),
+        flag=np.zeros((N, N), np.int32), psf=psf, wcs=wcs, offset=phase,
+        psf_offset=phase, seg=None, neighbour=None,
+    )
+    return stamp, z
+
+
+def _rows(stamp):
+    """Each image's detected rows, through the backend."""
+    from shapepipe.modules.ngmix_package.per_image_detection import Candidate
+
+    backend = sp_ngmix.make_backend(
+        "numba", per_image=True, metacal_noise="fusion",
+        weight_source="exposure_weight",
+    )
+    prior, rng = sp_ngmix.object_prior(stamp)
+    out = backend.fit([
+        sp_ngmix.ObjectJob(1, 0, stamp, prior, rng, Candidate())
+    ])[0]
+    assert isinstance(out, sp_ngmix.PerImageResult), out
+    return {
+        t: [r[t] for r in out.rows if r[t].get("detected")]
+        for t in sp_ngmix.METACAL_TYPES
+    }
+
+
+GALAXY = (0.3, -0.2, 4000.0, 6000.0, 0.5, 0.2, -0.1)
+RED_PAIR = [
+    (-1.0, 0.0, 2500.0, 7000.0, 0.3, 0.15, 0.0),
+    (1.1, 0.2, 2000.0, 1500.0, 0.3, -0.1, 0.1),
+]
+
+
+def test_z_changes_no_decision_and_joins_every_row():
+    stamp, z = _scene(RED_PAIR)
+    r_rows = _rows(stamp)
+    stamp, z = _scene(RED_PAIR)
+    stamp.z = z
+    rz_rows = _rows(stamp)
+    assert stamp.z_failure is None and stamp.z_psf["orig"]["n_epoch"] == 1
+    for t in sp_ngmix.METACAL_TYPES:
+        assert len(rz_rows[t]) == len(r_rows[t]) == 2
+        for a, b in zip(rz_rows[t], r_rows[t]):
+            for key in b:
+                if key.startswith("det"):
+                    np.testing.assert_array_equal(a[key], b[key])
+            assert a["hsc_z"] == 1 and b["hsc_z"] == 0
+            assert a["s2n"] > a["s2n_r"]
+            assert a["s2n_r"] == pytest.approx(b["s2n"], rel=0.05)
+            assert a["T_err"] < b["T_err"]
+
+
+def test_z_fluxes_shapes_and_centres_are_the_galaxies():
+    """Two blended galaxies of different colour: each row's z flux is its own
+    galaxy's, and its shape and centre are the galaxy's although the PSFs of
+    the two bands, and the phases of their stamps, differ."""
+    bright = [
+        (u, v, 30 * fr, 30 * fz, h, g1, g2)
+        for u, v, fr, fz, h, g1, g2 in RED_PAIR
+    ]
+    stamp, z = _scene(bright)
+    r_rows = _rows(stamp)["noshear"]
+    stamp, z = _scene(bright)
+    stamp.z = z
+    rows = _rows(stamp)["noshear"]
+    colour = {}
+    for row, r_row in zip(rows, r_rows):
+        truth = min(bright, key=lambda g: abs(g[0] - row["det_u"]))
+        colour[truth[0]] = row["flux"][1] / row["flux"][0]
+        assert colour[truth[0]] == pytest.approx(truth[3] / truth[2], rel=0.15)
+        np.testing.assert_allclose(row["g"], r_row["g"], atol=0.05)
+        # Fitted centre against the r-only one: 10 mas.
+        np.testing.assert_allclose(row["pars"][:2], r_row["pars"][:2], atol=0.01)
+    assert len(colour) == 2
+
+
+def test_a_z_defect_hides_only_the_rows_under_it():
+    stamp, z = _scene(RED_PAIR)
+    r_rows = _rows(stamp)
+    stamp, z = _scene(RED_PAIR)
+    epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
+    row, col = epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])
+    row, col = int(round(row)), int(round(col))
+    z["flag"][row - 1 : row + 2, col - 1 : col + 2] = 1
+    z["weight"][row - 1 : row + 2, col - 1 : col + 2] = 0
+    stamp.z = z
+    for t, rows in _rows(stamp).items():
+        for a, b in zip(rows, r_rows[t]):
+            hidden = a["det_u"] < 0
+            assert a["hsc_z"] == int(not hidden), (t, a["det_u"])
+            if hidden:
+                np.testing.assert_array_equal(a["pars"], b["pars"])

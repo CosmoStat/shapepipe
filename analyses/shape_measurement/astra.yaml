@@ -43,12 +43,15 @@ decisions:
       Empty in the committed config (the workflow's `hsc_z_dir`, exported to NGMIX_RUNNER.HSC_Z_DIR), so
       the fit is CFIS r only. Set, each object the tile's WISHES HSC z coadd covers is fitted
       on its r epochs and its z coadd stamp as one Gaussian with one flux per band, each band
-      metacalibrated with its own PSF under FusionFilter, so the response is the joint one.
-      The z stamp passes the epoch cuts, takes the first epoch's registered segmentation and
-      neighbour maps sampled onto its grid, is weighted by the sky inverse variance, and is
-      placed by a per-tile astrometric offset measured on galaxies (stars carry the CFIS-to-HSC
-      proper-motion step). Objects without a usable z stamp are fitted on r alone; NGMIX_HSC_Z
-      says which. The PSF columns stay r-band; the z PSF has its own columns. Values:
+      metacalibrated with its own PSF, so the response is the joint one. Detection is in r. Under
+      per-image detection each row's centre and neighbour mask, found on its own metacalibrated
+      image, are carried to the z stamp, and z is left out of a row whose centre its flagged pixels
+      hide. Otherwise the z stamp passes the epoch cuts and takes the first epoch's registered
+      segmentation and neighbour maps sampled onto its grid. It is weighted by the sky inverse
+      variance and placed by a per-tile astrometric offset measured on galaxies (stars carry the
+      CFIS-to-HSC proper-motion step). Fits without z are on r alone; NGMIX_HSC_Z_<TYPE> says
+      which. NGMIX_SNR_<TYPE> counts both bands and NGMIX_SNR_R_<TYPE> r alone. The PSF columns
+      stay r-band; the z PSF has its own columns. Values:
       NGMIX_RUNNER.HSC_Z_DIR = ${SP_HSC_Z_DIR:-}.
     options:
       r_only:

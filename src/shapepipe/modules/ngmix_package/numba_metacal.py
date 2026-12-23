@@ -45,6 +45,7 @@ from .batches import (
 )
 from .per_image_detection import (
     NOISE_SIGMAS,
+    SecondBand,
     coadder_from_arrays,
     detection_columns,
     filtered_noise,
@@ -762,9 +763,11 @@ def metacal_epoch(
 # Gaussian fits: the ngmix 'gauss' model with a round Gaussian PSF
 # --------------------------------------------------------------------------- #
 #
-# Parameters are ngmix's: [v, u, g1, g2, T, F] (v along rows). Each epoch e
-# sees the galaxy convolved with a round Gaussian PSF of size psf_T[e], point
-# sampled at pixel centres times the pixel area, as ngmix evaluates it. The
+# Parameters are ngmix's: [v, u, g1, g2, T, F] (v along rows), with one flux
+# per band after T when the epochs span several; ``band[e]`` is epoch e's.
+# Each epoch e sees the galaxy convolved with a round Gaussian PSF of size
+# psf_T[e], point sampled at pixel centres times the pixel area, as ngmix
+# evaluates it. The one-band
 # fit is the JAX engine's (jax_fitter.fit_gauss_lm_batch, jax_backend), rule
 # for rule, so the two engines return the same numbers: the Gaussian is
 # evaluated on every pixel, the cost is half chi2 plus -ln(prior), and the
@@ -798,12 +801,13 @@ def _det_ok(pars, psf_T):
 
 
 @njit(cache=True)
-def _data_cost(pars, images, ierrs, vs, us, areas, psf_T):
+def _data_cost(pars, images, ierrs, vs, us, areas, psf_T, band):
     """Chi2 of the data."""
-    cv, cu, F = pars[0], pars[1], pars[5]
+    cv, cu = pars[0], pars[1]
     chi2 = 0.0
     E, Ny, Nx = images.shape
     for e in range(E):
+        F = pars[5 + band[e]]
         irr, irc, icc = _moments(pars, psf_T, e)
         det = max(irr * icc - irc * irc, DET_MIN)
         idet = 1.0 / det
@@ -824,11 +828,13 @@ def _data_cost(pars, images, ierrs, vs, us, areas, psf_T):
 
 
 @njit(cache=True)
-def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
-    """Chi2 of the data, its Gauss-Newton normal matrix and gradient, and S/N sums."""
-    H = np.zeros((6, 6))
-    grad = np.zeros(6)
-    cv, cu, g1, g2, T, F = pars[0], pars[1], pars[2], pars[3], pars[4], pars[5]
+def _data_normal(pars, images, ierrs, vs, us, areas, psf_T, band):
+    """Chi2 of the data, its Gauss-Newton normal matrix and gradient, and each band's S/N sums."""
+    n_band = pars.shape[0] - 5
+    # Each band's sums over its own six parameters, assembled below.
+    H_band = np.zeros((n_band, 6, 6))
+    grad_band = np.zeros((n_band, 6))
+    cv, cu, g1, g2, T = pars[0], pars[1], pars[2], pars[3], pars[4]
     gsq = g1 * g1 + g2 * g2
     den = 1.0 + gsq
     e1 = 2.0 * g1 / den
@@ -838,11 +844,13 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
     de2_dg2 = 2.0 * (1.0 + g1 * g1 - g2 * g2) / (den * den)
 
     chi2 = 0.0
-    s2n_num = 0.0
-    s2n_den = 0.0
+    s2n_num = np.zeros(n_band)
+    s2n_den = np.zeros(n_band)
     jv = np.empty(6)
     E, Ny, Nx = images.shape
     for e in range(E):
+        k = band[e]
+        F = pars[5 + k]
         irr = 0.5 * T * (1.0 - e1) + 0.5 * psf_T[e]
         irc = 0.5 * T * e2
         icc = 0.5 * T * (1.0 + e1) + 0.5 * psf_T[e]
@@ -865,8 +873,8 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
                 m = F * phi
                 res = (m - im) * ie
                 chi2 += res * res
-                s2n_num += im * m * ie * ie
-                s2n_den += m * m * ie * ie
+                s2n_num[k] += im * m * ie * ie
+                s2n_den[k] += m * m * ie * ie
 
                 mi = m * ie
                 qv = dcc * dv - drc * du
@@ -886,11 +894,20 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
                 )
                 jv[5] = phi * ie
                 for a in range(6):
-                    grad[a] += jv[a] * res
+                    grad_band[k, a] += jv[a] * res
                     for b in range(a, 6):
-                        H[a, b] += jv[a] * jv[b]
-    for a in range(6):
-        for b in range(a + 1, 6):
+                        H_band[k, a, b] += jv[a] * jv[b]
+    H = np.zeros((5 + n_band, 5 + n_band))
+    grad = np.zeros(5 + n_band)
+    for k in range(n_band):
+        for a in range(6):
+            ia = a if a < 5 else 5 + k
+            grad[ia] += grad_band[k, a]
+            for b in range(a, 6):
+                ib = b if b < 5 else 5 + k
+                H[ia, ib] += H_band[k, a, b]
+    for a in range(5 + n_band):
+        for b in range(a + 1, 5 + n_band):
             H[b, a] = H[a, b]
     return chi2, H, grad, s2n_num, s2n_den
 
@@ -953,13 +970,13 @@ def _in_bounds(pars, T_min, T_max, F_min, F_max):
     return (
         gsq < G_MAX * G_MAX
         and T_min <= pars[4] <= T_max
-        and F_min <= pars[5] <= F_max
+        and np.all(pars[5:] >= F_min) and np.all(pars[5:] <= F_max)
     )
 
 
 @njit(cache=True)
 def _lm(
-    init, images, ierrs, vs, us, areas, psf_T, cen_sigma, g_sigma,
+    init, images, ierrs, vs, us, areas, psf_T, band, cen_sigma, g_sigma,
     T_min, T_max, F_min, F_max, max_iter, ftol, xtol, accept_tol,
 ):
     """Levenberg-Marquardt minimisation of chi2 / 2 - ln(prior).
@@ -973,16 +990,19 @@ def _lm(
     pars = init.copy()
     if not _det_ok(pars, psf_T):
         return pars, False, 0
-    chi2, H, grad, _, _ = _data_normal(pars, images, ierrs, vs, us, areas, psf_T)
+    chi2, H, grad, _, _ = _data_normal(
+        pars, images, ierrs, vs, us, areas, psf_T, band
+    )
     cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
     if not math.isfinite(cost):
         return pars, False, 0
     lam = 1.0e-3
     loose = False
-    A = np.empty((6, 6))
+    n_par = pars.shape[0]
+    A = np.empty((n_par, n_par))
     for it in range(max_iter):
-        for a in range(6):
-            for b in range(6):
+        for a in range(n_par):
+            for b in range(n_par):
                 A[a, b] = H[a, b]
             A[a, a] += lam * max(H[a, a], 1.0e-6) + 1.0e-12
         dp = np.linalg.solve(A, -grad)
@@ -992,7 +1012,7 @@ def _lm(
         tcost = np.inf
         if _in_bounds(trial, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T):
             tcost = 0.5 * (
-                _data_cost(trial, images, ierrs, vs, us, areas, psf_T)
+                _data_cost(trial, images, ierrs, vs, us, areas, psf_T, band)
                 + _prior_cost(trial, cen_sigma, g_sigma)
             )
         if tcost < cost:
@@ -1002,7 +1022,7 @@ def _lm(
             )
             pars = trial
             chi2, H, grad, _, _ = _data_normal(
-                pars, images, ierrs, vs, us, areas, psf_T
+                pars, images, ierrs, vs, us, areas, psf_T, band
             )
             cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
             lam = max(lam * 0.3, 1.0e-10)
@@ -1016,53 +1036,65 @@ def _lm(
     return pars, loose, max_iter
 
 
-def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior):
+def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
     """Fit the ngmix 'gauss' model; return an ngmix-style result dict.
 
     Parameters
     ----------
     init : numpy.ndarray
-        Starting ``[v, u, g1, g2, T, F]``.
+        Starting ``[v, u, g1, g2, T, F]``, one ``F`` per band.
     images, weights, vs, us : numpy.ndarray
         ``(E, N, N)`` pixel values, inverse variances and sky coordinates
         [arcsec] of each epoch.
     areas, psf_T : numpy.ndarray
         ``(E,)`` pixel area [arcsec^2] and round PSF size T [arcsec^2].
     prior : ngmix.joint_prior.PriorSimpleSep
-        Centroid, GPriorBA shape, and flat T and flux priors.
+        Centroid, GPriorBA shape, and flat T and flux priors; every band's
+        flux has the same prior.
+    band : numpy.ndarray of int, optional
+        ``(E,)`` index of each epoch's band; one band by default.
 
     Returns
     -------
     dict
         ``flags`` (0, or ``FIT_FAILED``) and ``nfev`` (LM iterations); on
         success also ``pars``, ``pars_cov``, ``g``, ``g_cov``, ``g_err``,
-        ``T``, ``T_err``, ``flux``, ``flux_err``, ``s2n``. The covariance
-        is ``inv(J^T J)`` with the prior rows, times chi2/dof.
+        ``T``, ``T_err``, ``flux``, ``flux_err``, ``s2n`` (matched filter,
+        over all bands). The covariance is ``inv(J^T J)`` with the prior
+        rows, times chi2/dof. A fit of several bands has one ``flux`` and
+        ``flux_err`` per band, and ``s2n_band``, the S/N of each band's
+        epochs alone through the same fitted profile.
     """
     cen_sigma = prior.cen_prior.sigma1
     g_sigma = prior.g_prior.sigma
     ierrs = np.sqrt(weights)
+    if band is None:
+        band = np.zeros(len(images), dtype=np.int64)
     pars, converged, n_iter = _lm(
         np.asarray(init, dtype=np.float64), images, ierrs, vs, us, areas,
-        psf_T, cen_sigma, g_sigma,
+        psf_T, band, cen_sigma, g_sigma,
         prior.T_prior.minval, prior.T_prior.maxval,
         prior.F_priors[0].minval, prior.F_priors[0].maxval,
         LM_PARS["max_iter"], LM_PARS["ftol"], LM_PARS["xtol"],
         LM_PARS["accept_tol"],
     )
     chi2, H, grad, s2n_num, s2n_den = _data_normal(
-        pars, images, ierrs, vs, us, areas, psf_T
+        pars, images, ierrs, vs, us, areas, psf_T, band
     )
     _prior_normal(pars, cen_sigma, g_sigma, H, grad)
     n_pix = int(np.count_nonzero(weights > 0))
-    cov = np.linalg.inv(H + 1.0e-15 * np.eye(6)) * (chi2 / max(n_pix - 6, 1))
+    n_par = len(pars)
+    cov = np.linalg.inv(H + 1.0e-15 * np.eye(n_par)) * (
+        chi2 / max(n_pix - n_par, 1)
+    )
     if not (
-        converged and _det_ok(pars, psf_T) and n_pix > 6
+        converged and _det_ok(pars, psf_T) and n_pix > n_par
         and np.all(np.isfinite(cov)) and np.all(np.diag(cov) > 0)
     ):
         return {"flags": FIT_FAILED, "nfev": n_iter}
     err = np.sqrt(np.diag(cov))
-    return {
+    num, den = s2n_num.sum(), s2n_den.sum()
+    res = {
         "flags": 0,
         "nfev": n_iter,
         "pars": pars,
@@ -1074,8 +1106,12 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior):
         "T_err": err[4],
         "flux": pars[5],
         "flux_err": err[5],
-        "s2n": s2n_num / math.sqrt(s2n_den) if s2n_den > 0 else 0.0,
+        "s2n": num / math.sqrt(den) if den > 0 else 0.0,
     }
+    if n_par > 6:
+        res["flux"], res["flux_err"] = pars[5:].copy(), err[5:].copy()
+        res["s2n_band"] = s2n_num / np.sqrt(np.maximum(s2n_den, 1.0e-300))
+    return res
 
 
 @njit(cache=True)
@@ -1109,8 +1145,8 @@ def _sky_grid(jacobian, shape):
 
 
 def _start(flux, T=0.25):
-    """Fit start: centred, round, size ``T``, the given flux."""
-    return np.array([0.0, 0.0, 0.0, 0.0, T, flux])
+    """Fit start: centred, round, size ``T``, the given flux of each band."""
+    return np.append([0.0, 0.0, 0.0, 0.0, T], flux)
 
 
 def fit_psf(psf_obs, prior):
@@ -1128,20 +1164,43 @@ def fit_psf(psf_obs, prior):
     )
 
 
-def fit_cold(images, weights, vs, us, areas, psf_T, prior):
+def fit_cold(images, weights, vs, us, areas, psf_T, prior, band=None):
     """Fit from the PSF-template start, and once more from ``T = 1`` if it fails."""
-    start = _start(_template_flux(images, weights, vs, us, areas, psf_T))
-    res = fit_gauss(start, images, weights, vs, us, areas, psf_T, prior)
+    if band is None:
+        band = np.zeros(len(images), dtype=np.int64)
+    flux = [
+        _template_flux(*(a[band == k] for a in (images, weights, vs, us, areas, psf_T)))
+        for k in range(band.max() + 1)
+    ]
+    start = _start(flux)
+    res = fit_gauss(start, images, weights, vs, us, areas, psf_T, prior, band)
     if res["flags"] != 0:
         retry = fit_gauss(
-            _start(start[5], T=1.0), images, weights, vs, us, areas, psf_T, prior
+            _start(flux, T=1.0), images, weights, vs, us, areas, psf_T, prior, band
         )
         if retry["flags"] == 0:
             res = retry
     return res
 
 
-def metacal_fit(gal_obs_list, prior, metacal_noise):
+def fit_bands(images, weights, vs, us, areas, psf_T, prior, joint):
+    """:func:`fit_cold`, with the last epoch as a second band if ``joint``.
+
+    The result says whether the fit was joint (``hsc_z``), and a joint one
+    carries the S/N of the first band alone (``s2n_r``) beside that of both
+    (``s2n``).
+    """
+    band = np.zeros(len(images), dtype=np.int64)
+    if joint:
+        band[-1] = 1
+    res = fit_cold(images, weights, vs, us, areas, psf_T, prior, band)
+    res["hsc_z"] = int(joint)
+    if "s2n_band" in res:
+        res["s2n_r"] = res.pop("s2n_band")[0]
+    return res
+
+
+def metacal_fit(gal_obs_list, prior, metacal_noise, z_obs=None):
     """Metacalibrate and fit one multi-epoch object.
 
     Every fit, sheared or not, starts from its own image: the PSF-template
@@ -1159,15 +1218,20 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
         The object's fit prior.
     metacal_noise : {"fusion", "fusion_full", "fixnoise"}
         The metacal noise correction.
+    z_obs : ngmix.observation.Observation, optional
+        The HSC z stamp, metacalibrated as an epoch and fitted as a second
+        band: one shape, size and centre, a flux of its own.
 
     Returns
     -------
     resdict : dict
-        One ngmix-style result dict per metacal type.
+        One result dict per metacal type (:func:`fit_bands`).
     reconv_fits, orig_fits : list of (dict, float)
         Per-epoch ``(PSF result, weight)`` for the reconvolution kernel and
-        for the original PSF, for the module's epoch averaging.
+        for the original PSF, for the module's epoch averaging; z's last.
     """
+    joint = z_obs is not None
+    gal_obs_list = list(gal_obs_list) + ([z_obs] if joint else [])
     n_epoch = len(gal_obs_list)
     shape = gal_obs_list[0].image.shape
     ims = np.empty((5, n_epoch) + shape)
@@ -1200,7 +1264,7 @@ def metacal_fit(gal_obs_list, prior, metacal_noise):
         orig_fits.append((fit_psf(obs.psf, prior), obs.weight.sum()))
 
     resdict = {
-        mtype: fit_cold(ims[i], wts, vs, us, areas, psf_T, prior)
+        mtype: fit_bands(ims[i], wts, vs, us, areas, psf_T, prior, joint)
         for i, mtype in enumerate(METACAL_TYPES)
     }
     return resdict, reconv_fits, orig_fits
@@ -1268,7 +1332,9 @@ def per_image_decisions(gal_obs_list, metacal_noise):
     return ims, wts, 2.0 * sigma * sigma, coadder
 
 
-def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
+def metacal_fit_per_image(
+    gal_obs_list, prior, metacal_noise, candidate, z_obs=None
+):
     """Metacalibrate one object, and detect and fit on each metacalibrated image.
 
     Parameters
@@ -1280,12 +1346,17 @@ def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
     metacal_noise : {"fusion"}
     candidate : per_image_detection.Candidate
         This tile row's position and its neighbours, for the rows it owns.
+    z_obs : ngmix.observation.Observation, optional
+        The HSC z stamp. It is metacalibrated as an epoch and takes no part
+        in the detection. A row whose centre its flagged pixels leave visible
+        (:class:`.per_image_detection.SecondBand`) is fitted on the epochs and
+        z together, with that row's centre and neighbour mask in both bands.
 
     Returns
     -------
     rows : list of dict
         One per slot (:func:`.per_image_detection.slot_rows`): ``{mtype:
-        result}`` where a detected type's result is the fit's dict plus
+        result}`` where a detected type's result is that of :func:`fit_bands` plus
         :func:`.per_image_detection.detection_columns`, and an undetected
         type's is ``{"detected": 0}``.
     reconv_fits, orig_fits : list of (dict, float)
@@ -1294,23 +1365,51 @@ def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
     ims, wts, psf_T, coadder = per_image_decisions(gal_obs_list, metacal_noise)
     shape = ims.shape[2:]
     areas = np.array([obs.jacobian.area for obs in gal_obs_list])
+    n_epoch = len(gal_obs_list)
+    all_obs = list(gal_obs_list)
+    frames = list(coadder.epochs)
+    if z_obs is not None:
+        z = obs_arrays([z_obs])
+        z_ims, z_sigma, z_nvf = metacal_epoch(
+            z["image"][0].astype(np.float64), z["noise"][0].astype(np.float64),
+            z["psf"][0].astype(np.float64), z["jac"][0], mode=metacal_noise,
+        )
+        second = SecondBand(
+            coadder.grid, z["jac"][0], z_obs.jacobian.get_cen(),
+            flagged_pixels([z_obs])[0], z_sigma,
+        )
+        ims = np.concatenate([ims, z_ims[:, None]], axis=1)
+        wts = np.concatenate([wts, z["weight"] / z_nvf])
+        psf_T = np.append(psf_T, 2.0 * z_sigma * z_sigma)
+        areas = np.append(areas, z_obs.jacobian.area)
+        all_obs.append(z_obs)
+        frames.append(second.epoch)
     per_type = [[] for _ in METACAL_TYPES]
-    for t, seg, masks, origins in rows_to_fit(coadder, ims, candidate):
+    for t, seg, masks, origins in rows_to_fit(
+        coadder, ims[:, :n_epoch], candidate
+    ):
+        joint = z_obs is not None and second.sees(seg)
+        if joint:
+            masks = np.concatenate([masks, second.mask(seg, shape)[None]])
+            origins = np.concatenate([origins, [second.origin(seg)]])
+        n = len(masks)
         vu = [
             _origin_grid(ep.jmat, r, c, shape)
-            for ep, (r, c) in zip(coadder.epochs, origins)
+            for ep, (r, c) in zip(frames, origins)
         ]
         vs = np.array([a for a, _ in vu])
         us = np.array([b for _, b in vu])
-        res = fit_cold(ims[t], wts * ~masks, vs, us, areas, psf_T, prior)
+        res = fit_bands(
+            ims[t, :n], wts[:n] * ~masks, vs, us, areas[:n], psf_T[:n], prior, joint
+        )
         res.update(detection_columns(seg))
         per_type[t].append(res)
     reconv_fits = [
         ({"flags": 0, "g": np.zeros(2), "g_err": np.zeros(2),
           "T": psf_T[e], "T_err": 0.0}, wts[e].sum())
-        for e in range(len(gal_obs_list))
+        for e in range(len(all_obs))
     ]
     orig_fits = [
-        (fit_psf(obs.psf, prior), obs.weight.sum()) for obs in gal_obs_list
+        (fit_psf(obs.psf, prior), obs.weight.sum()) for obs in all_obs
     ]
     return slot_rows(per_type, METACAL_TYPES), reconv_fits, orig_fits

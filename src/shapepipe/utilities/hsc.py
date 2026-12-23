@@ -976,7 +976,7 @@ class HscCoaddPsf:
         return stamps, valid
 
 
-def _slice_stamps(image, positions_rc, rad):
+def slice_stamps(image, positions_rc, rad):
     """Extract ``(2*rad+1)`` stamps with zero padding at image edges.
 
     Uses the same ``round`` centring convention as
@@ -1221,9 +1221,9 @@ class HscCoadd:
         pos_rc = np.column_stack((y_pix[idx], x_pix[idx]))
         weight, flag = self.weight_and_flag(bad_mask_planes=bad_mask_planes)
 
-        im_v, ip_rc, off_rc = _slice_stamps(self.image, pos_rc, rad)
-        wt_v, _, _ = _slice_stamps(weight, pos_rc, rad)
-        fl_v, _, _ = _slice_stamps(flag, pos_rc, rad)
+        im_v, ip_rc, off_rc = slice_stamps(self.image, pos_rc, rad)
+        wt_v, _, _ = slice_stamps(weight, pos_rc, rad)
+        fl_v, _, _ = slice_stamps(flag, pos_rc, rad)
 
         # Clean any non-finite pixels inside zero-padded science stamps
         bad_pix = ~np.isfinite(im_v) | (wt_v <= 0)
