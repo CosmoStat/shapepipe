@@ -713,10 +713,8 @@ def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
     )
 
 
-@pytest.mark.parametrize("n_objects", [0, 3])
-def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
-    """An empty or starless tile writes its rows with no photometry, so its
-    shapes still reach the final catalogue."""
+def _starless_tile(tmp_path, n_objects):
+    """One r-band tile and a catalogue of ``n_objects``, none of them a star."""
     wcs = WCS(naxis=2)
     wcs.wcs.crpix = [64.0, 64.0]
     wcs.wcs.crval = [180.0, 30.0]
@@ -733,6 +731,14 @@ def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
              YWIN_WORLD=dec, MAG_AUTO=np.full(n_objects, 23.0),
              FLUX_RADIUS=np.full(n_objects, 4.0),
              STAR_FLAG=np.zeros(n_objects, bool))
+    return det
+
+
+@pytest.mark.parametrize("n_objects", [0, 3])
+def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
+    """An empty or starless tile writes its rows with no photometry, so its
+    shapes still reach the final catalogue."""
+    det = _starless_tile(tmp_path, n_objects)
     out = tmp_path / "phot.parquet"
     TractorPhotometry(
         det, "123.456", [tmp_path], out, bands=("r",), backend="cpu"
@@ -741,6 +747,44 @@ def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
     assert len(table["OBJECT_ID"]) == n_objects
     assert not table["OK_r"].any()
     assert (table["TRACTOR_FLAGS"] == FLAG_NOT_FITTED).all()
+
+
+def _runner_config(**options):
+    class _Cfg(configparser.ConfigParser):
+        def getexpanded(self, sec, opt):
+            return self.get(sec, opt)
+
+    cfg = _Cfg()
+    cfg["TRACTOR_RUNNER"] = options
+    return cfg
+
+
+@pytest.mark.parametrize("backend", ["auto", "gpu"])
+def test_the_server_runs_tractor_where_the_run_asked(
+        tmp_path, monkeypatch, backend):
+    """Through the server as without it, auto runs on the CPU where JAX sees
+    no GPU, and gpu fails there."""
+    import jax
+
+    from shapepipe.modules.jax_psf_package import gpu_server
+
+    det = _starless_tile(tmp_path, 3)
+    monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+    monkeypatch.setattr(
+        gpu_server, "submit_to_server",
+        lambda _sock, req: gpu_server._dispatch_request(req))
+    run = lambda: tractor_runner(  # noqa: E731
+        [str(det)], {"output": str(tmp_path)}, "-123-456",
+        _runner_config(BAND_DIRS=str(tmp_path), BANDS="r", BACKEND=backend),
+        "TRACTOR_RUNNER", logging.getLogger("test_tractor"))
+    if backend == "gpu" and jax.default_backend() != "gpu":
+        with pytest.raises(RuntimeError, match="no JAX GPU device"):
+            run()
+        return
+    run()
+    _, meta = calibration.read_tractor_parquet(
+        tmp_path / "tractor_phot-123-456.parquet")
+    assert meta["backend"] == f"jax_{jax.default_backend()}"
 
 
 def test_negative_failure_injections(tmp_path: Path):

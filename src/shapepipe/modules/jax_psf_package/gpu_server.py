@@ -7,6 +7,9 @@ initialization, XLA recompilation, and duplicate CUDA contexts across:
 - ``op="tractor"``: Stage 3 multi-band Tractor photometry (plus optional fused
   Stage 4 ``frostz`` photo-z and chromatic moments in memory!)
 
+Each request carries its stage's backend: ``gpu`` fails where JAX sees no GPU,
+and ``auto`` then runs on the CPU, as they do without a server.
+
 Listens on a filesystem Unix domain socket (``/dev/shm/sp-jax-...sock``),
 which works cleanly inside offline ``unshare -n`` network namespaces.
 """
@@ -69,6 +72,7 @@ def _dispatch_request(req: dict) -> dict:
             own_star_cat=req.get("own_star_cat", ""),
             star_split_half=req.get("star_split_half", ""),
             chromatic_mode=req.get("chromatic_mode"),
+            backend=req["backend"],
             optics_prior_path=req.get("optics_prior_path"),
         )
     if op == "tractor":
@@ -82,7 +86,7 @@ def _dispatch_request(req: dict) -> dict:
             bands=req.get("bands", ("u", "g", "r", "i", "z", "z2")),
             dust_map_path=req.get("dust_map_path"),
             dust_scale=float(req.get("dust_scale", 1.0)),
-            backend=req.get("backend", "gpu"),
+            backend=req["backend"],
             n_iter=int(req.get("n_iter", 12)),
             sky=bool(req.get("sky", False)),
             sky_refit_sigma=req.get("sky_refit_sigma"),
@@ -116,6 +120,9 @@ def serve(sock_path: str, stats_path: str):
 
     devices = [str(d) for d in jax.devices()]
     print(f"jax gpu_server: starting on {sock_path} with devices={devices}", flush=True)
+    if jax.default_backend() != "gpu":
+        print("jax gpu_server: WARNING: JAX sees no GPU (is the CUDA plugin on the "
+              "PYTHONPATH?); backend auto runs on the CPU and gpu fails", flush=True)
 
     sock_file = Path(sock_path)
     sock_file.unlink(missing_ok=True)

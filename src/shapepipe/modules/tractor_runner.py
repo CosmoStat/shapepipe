@@ -109,7 +109,7 @@ def tractor_runner(
             "bands": list(bands),
             "dust_map_path": str(dust_map) if dust_map else None,
             "dust_scale": dust_scale,
-            "backend": "gpu",
+            "backend": backend,
             "n_iter": n_iter,
             "sky": sky,
             "sky_refit_sigma": sky_refit_sigma,

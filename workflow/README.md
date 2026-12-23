@@ -57,7 +57,8 @@ ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
 | catalogues | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | one catalogue per tile, then the campaign's | CPU |
 
 Every engine that can use a GPU also runs on a CPU from the image alone, and
-its `backend:` key in `config.yaml` chooses. `sp run --in-allocation` starts a
+its `backend:` key in `config.yaml` chooses: `auto` takes a GPU that JAX sees
+and the CPU otherwise, and `gpu` fails without one. `sp run --in-allocation` starts a
 JAX server on each of the job's GPUs for the pixel PSF fit and Tractor (photo-z
 included when fused with it), beside ngmix's own: one process holds the
 compiled programs, and the rules send it their exposures and tiles.

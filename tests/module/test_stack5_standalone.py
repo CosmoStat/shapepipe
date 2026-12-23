@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import numpy as np
+import pytest
 from astropy.io import fits
 
 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
@@ -114,6 +115,26 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
 
 
+@pytest.mark.parametrize("backend", ["auto", "gpu"])
+def test_the_psf_server_gets_the_backend_the_run_asked_for(
+        tmp_path, monkeypatch, backend):
+    from shapepipe.modules.jax_psf_package import gpu_server
+    from shapepipe.modules.psfex_reg_package.psfex_reg import (
+        regularize_exposure_psfs,
+    )
+
+    sent = []
+    monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+    monkeypatch.setattr(gpu_server, "submit_to_server",
+                        lambda _sock, req: sent.append(req) or {"status": "ok"})
+    regularize_exposure_psfs(
+        psf_paths=[], cat_paths=[], prior_mode="stack5", backend=backend,
+        star_paths=[["star_split_ratio_90-2236653-5.fits"], []],
+        output_psf_dir=str(tmp_path),
+    )
+    assert [req["backend"] for req in sent] == [backend]
+
+
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
     from shapepipe.modules.jax_psf_package.pipeline import (
         run_standalone_rung2_exposure,
@@ -208,13 +229,18 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
                 "reserve_paths": reserve_paths,
                 "out_psf_dir": str(srv_out),
                 "prior_mode": "stack5",
+                "backend": "auto",
             },
         )
         assert srv_summary["status"] == "ok"
+        # A server without a GPU refuses a stage that asks for one.
+        with pytest.raises(RuntimeError, match="no GPU device"):
+            submit_to_server(sock, {"train_paths": train_paths,
+                                    "out_psf_dir": str(srv_out), "backend": "gpu"})
         assert (srv_out / "star_split_ratio_90-2236653-5.psf").is_file()
     finally:
         proc.terminate()
         proc.wait(timeout=30)
     stats = json.loads(stats_file.read_text())
     assert stats["exposures"] == 1
-    assert stats["errors"] == 0
+    assert stats["errors"] == 1
