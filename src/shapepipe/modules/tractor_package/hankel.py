@@ -11,9 +11,7 @@ external runtime dependency.
 
 from __future__ import annotations
 
-import os
-import tempfile
-from pathlib import Path
+from functools import lru_cache
 
 import numpy as np
 from scipy.optimize import nnls
@@ -25,20 +23,6 @@ HN_KNOTS: int = 119  # dn = 0.05
 LOGQ_MIN: float = -4.0
 LOGQ_MAX: float = 3.0
 Q_KNOTS: int = 512
-
-_HANKEL_CACHE: dict[str, np.ndarray] | None = None
-
-
-def _default_cache_path() -> Path:
-    """Return the default disk path for the cached Hankel table."""
-    env = os.environ.get("SP_TRACTOR_HANKEL_TABLE")
-    if env:
-        return Path(env)
-    cache_dir = os.environ.get(
-        "SP_JAX_CACHE_DIR",
-        os.path.join(Path.home(), ".cache", "shapepipe"),
-    )
-    return Path(cache_dir) / "tractor_hankel_sersic_v1.npz"
 
 
 def _fit_mge_for_hankel(
@@ -104,15 +88,11 @@ def _fit_mge_for_hankel(
     return weights, sigmas * (0.5 * (lo + hi))
 
 
-def build_hankel_table(
-    path: Path | None = None,
-) -> dict[str, np.ndarray]:
+@lru_cache(maxsize=1)
+def hankel_table() -> dict[str, np.ndarray]:
     """Compute the 2D Hankel transform table ``S_hat(n, log10(q))``.
 
-    Parameters
-    ----------
-    path : pathlib.Path, optional
-        If provided, write the table atomically to this ``.npz`` file.
+    It takes under 0.1 s, once per process.
 
     Returns
     -------
@@ -132,56 +112,4 @@ def build_hankel_table(
             * np.exp(-0.5 * (sigmas[:, None] * q_grid[None, :]) ** 2),
             axis=0,
         )
-
-    table = {"n_grid": n_grid, "logq_grid": logq_grid, "s_hat": s_hat}
-    if path is not None:
-        try:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                dir=str(path.parent),
-                prefix=".hankel_",
-                suffix=".npz",
-            )
-            os.close(fd)
-            np.savez(tmp_name, **table)
-            os.replace(tmp_name, path)
-        except OSError:
-            pass
-    return table
-
-
-def ensure_hankel_table(
-    path: Path | str | None = None,
-) -> dict[str, np.ndarray]:
-    """Load or build the cached 2D Fourier-Hankel Sersic table.
-
-    Parameters
-    ----------
-    path : pathlib.Path or str, optional
-        Explicit table path; defaults to ``SP_TRACTOR_HANKEL_TABLE`` or
-        ``~/.cache/shapepipe/tractor_hankel_sersic_v1.npz``.
-
-    Returns
-    -------
-    dict
-        Mapping with ``n_grid``, ``logq_grid``, and ``s_hat`` float64 arrays.
-
-    """
-    global _HANKEL_CACHE
-    use_default = path is None
-    if use_default and _HANKEL_CACHE is not None:
-        return _HANKEL_CACHE
-
-    target = _default_cache_path() if use_default else Path(path)
-    if target.exists():
-        with np.load(target) as data:
-            table = {
-                k: np.asarray(data[k], dtype=np.float64)
-                for k in ("n_grid", "logq_grid", "s_hat")
-            }
-    else:
-        table = build_hankel_table(target)
-
-    if use_default:
-        _HANKEL_CACHE = table
-    return table
+    return {"n_grid": n_grid, "logq_grid": logq_grid, "s_hat": s_hat}

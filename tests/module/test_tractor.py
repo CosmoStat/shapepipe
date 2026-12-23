@@ -56,7 +56,7 @@ def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
     """Render a noise-free multi-band scene using the Hankel Sersic engine."""
     fft_n = cpu_backend.fft_size(stamp_s)
     kx, ky = cpu_backend.kgrid(fft_n)
-    tbl = hankel.ensure_hankel_table()["s_hat"].astype(np.float32)
+    tbl = hankel.hankel_table()["s_hat"].astype(np.float32)
     n_src = len(thetas)
     t_img, _ = cpu_backend._templates_and_grad(
         np.asarray(thetas, dtype=np.float32),
@@ -79,6 +79,23 @@ def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
     )
 
 
+def test_the_sersic_table_needs_no_file(tmp_path, monkeypatch):
+    """The table is computed, reading and writing nothing on disk, and its
+    n = 0.5 row is a Gaussian's transform."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SP_JAX_CACHE_DIR", str(tmp_path))
+    hankel.hankel_table.cache_clear()
+    table = hankel.hankel_table()
+    assert not list(tmp_path.iterdir())
+    row = int(np.argmin(np.abs(table["n_grid"] - 0.5)))
+    q = 10.0 ** table["logq_grid"]
+    np.testing.assert_allclose(
+        table["s_hat"][row], np.exp(-(q**2) / (4.0 * np.log(2.0))), atol=1e-10
+    )
+    np.testing.assert_allclose(table["s_hat"][:, 0], 1.0, atol=1e-6)
+    assert hankel.hankel_table() is table
+
+
 def test_analytic_kspace_derivatives_match_jax_jacfwd():
     """Analytic k-space template Jacobian must match jax.jacfwd to 1e-4."""
     import jax
@@ -91,7 +108,7 @@ def test_analytic_kspace_derivatives_match_jax_jacfwd():
     fft_n = jax_backend.fft_size(stamp_s)
     kx, ky = jax_backend.kgrid(fft_n)
     tbl = jnp.asarray(
-        hankel.ensure_hankel_table()["s_hat"], dtype=jnp.float32
+        hankel.hankel_table()["s_hat"], dtype=jnp.float32
     )
     psfs = np.stack(
         [_gaussian_psf(21, s, 0.05, -0.03) for s in (1.7, 2.2, 3.0)]
@@ -136,7 +153,7 @@ def test_schur_shape_covariance_matches_full_block_inverse():
     stamp_s, n_bands, n_src = 32, 4, 2
     fft_n = cpu_backend.fft_size(stamp_s)
     kx, ky = cpu_backend.kgrid(fft_n)
-    tbl = hankel.ensure_hankel_table()["s_hat"].astype(np.float32)
+    tbl = hankel.hankel_table()["s_hat"].astype(np.float32)
 
     psfs = np.stack([_gaussian_psf(21, s) for s in (1.6, 1.9, 2.2, 2.8)])
     psf_k = cpu_backend.precompute_psf_k(psfs, fft_n)

@@ -60,7 +60,7 @@ from .hankel import (  # noqa: E402
     LOGQ_MAX,
     LOGQ_MIN,
     Q_KNOTS,
-    ensure_hankel_table,
+    hankel_table,
 )
 
 _INV_LN10 = np.float32(1.0 / np.log(10.0))
@@ -893,7 +893,7 @@ def fit_scenes(
         kx = jax.device_put(kx, dev)
         ky = jax.device_put(ky, dev)
         tbl = jax.device_put(
-            jnp.asarray(ensure_hankel_table()["s_hat"], dtype=jnp.float32),
+            jnp.asarray(hankel_table()["s_hat"], dtype=jnp.float32),
             dev,
         )
         wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
