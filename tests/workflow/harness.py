@@ -23,7 +23,7 @@ from snakemake.settings.types import (
     WorkflowSettings,
 )
 from snakemake_interface_executor_plugins.settings import DeploymentMethod
-from workflow.scripts import build_index
+from workflow.scripts import build_index, stage_cadc
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLES = REPO / "workflow" / "examples"
@@ -100,6 +100,11 @@ class Campaign:
                 ),
             },
         }
+        # `sp stage` puts the sky masks where candide's entry says.
+        masks = self.root / "masks"
+        masks.mkdir()
+        for name in stage_cadc.MASKS:
+            (masks / name).touch()
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
         self.config = {

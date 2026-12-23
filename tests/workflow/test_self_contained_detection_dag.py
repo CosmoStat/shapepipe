@@ -330,3 +330,12 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
             assert (config_dir / name).is_file(), name
         for path in r.namespace["FINAL_CAT_EXTRA_PARAMS"]:
             assert path.is_file(), path
+
+
+def test_a_missing_mask_stops_the_run_before_any_job(tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "campaign")
+    mask = c.root / "masks" / "mask_ugriz_nside131072_n8.hsp"
+    mask.unlink()
+    with pytest.raises(WorkflowError, match=f"{mask} is missing; `sp stage` fetches"):
+        with resolve_dag(c):
+            pass

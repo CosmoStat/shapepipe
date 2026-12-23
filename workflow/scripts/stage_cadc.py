@@ -11,8 +11,8 @@ time in `sp submit`'s order, so the first shards can run while the rest
 stage. A run that masks Gaia stars itself (run_config.fetches_gaia) also gets
 each tile's stars from ESA's Gaia archive, into `inputs.gaia` where it is set,
 for compute nodes that cannot reach the archive; `sp submit` fetches those still
-missing. `--masks` also fetches
-the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
+missing. The files all tiles read (`shared_files`) come first, each checked
+against the md5 held here: the UNIONS sky masks, into `inputs.masks`.
 
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
 each file of 64 MB or more over `--ranges` byte ranges, default 4) authenticated
@@ -37,6 +37,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_gaia_binaries  # noqa: E402
@@ -60,8 +61,51 @@ CATALOGUE_FILES = ("tiles_DR6/CFIS.{x:03d}.{y:03d}.r.cat",
                    "tiles_DR6/CFIS.{x:03d}.{y:03d}.r.seg.fits.fz")
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
+# The UNIONS sky masks of 29 Sep 2026, one HealSparse map per bit: size and md5.
+# config_tile_Mc.ini reads all eleven.
 MASKS_DIR = "weak_lensing/ShapePipe/masks"
-MASK_NAMES = [f"mask_ugriz_nside131072_n{2 ** k}.hsp" for k in (*range(9), 10, 11)]
+MASKS = {f"mask_ugriz_nside131072_n{bit}.hsp": pin for bit, pin in {
+    1: (175841280, "50e10edff669ed8816e3531f34c62c0d"),
+    2: (131065920, "0a0d027280b9a41ac520af3380cc7ae5"),
+    4: (1079521920, "38561e312f45f0b64161cf3efcfbeb4a"),
+    8: (55033920, "e83a648a25887ff6c0a800192f36f463"),
+    16: (148337280, "f0afb879b426f49196756eceed7d2b17"),
+    32: (717229440, "35cb878a79bdc9f6dccf642efcaf4e81"),
+    64: (178367040, "ba2744ced7c5510d3893d5b2186c96b8"),
+    128: (16467840, "fb56700b14263cbcc75f805245ab2dd9"),
+    256: (1563269760, "3b35d2a532a1779b46fcd86841094bb1"),
+    1024: (906874560, "efcc4c9ad78e711bb7ece9ea3e87ec26"),
+    2048: (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
+}.items()}
+
+
+class SharedFile(NamedTuple):
+    """A file all tiles read, of known size and md5, in the vault or on a public
+    server."""
+
+    dest: Path
+    url: str
+    size: int
+    md5: str
+
+    @property
+    def in_vault(self):
+        return self.url.startswith(VAULT)
+
+
+def shared_files(cfg):
+    """The files `sp stage` fetches once for all tiles of a run."""
+    if cfg.get("input_type", "data") != "data":
+        return []
+    masks = Path(cfg["inputs"]["masks"])
+    return [SharedFile(masks / name, f"{VAULT}/{MASKS_DIR}/{name}", size, md5)
+            for name, (size, md5) in MASKS.items()]
+
+
+def missing_inputs(cfg):
+    """One line for each file all tiles read that is not on disk."""
+    return [f"{f.dest} is missing; `sp stage` fetches it."
+            for f in shared_files(cfg) if not f.dest.is_file()]
 
 
 def tile_ids(tile_list):
@@ -140,9 +184,13 @@ def staged(tiles, inputs, bands=("r",), include_catalogues=True):
     return all(p.is_file() for e in exps for p in exp_paths(e, inputs))
 
 
+def _with_cert(cert):
+    return ["-E", str(cert)] if cert else []
+
+
 def _curl(url, out, cert, byte_range=None):
     cmd = ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "15000",
-           "--speed-time", "90", "-E", str(cert), "-o", str(out)]
+           "--speed-time", "90", *_with_cert(cert), "-o", str(out)]
     if byte_range:
         cmd += ["-r", f"{byte_range[0]}-{byte_range[1]}"]
     return subprocess.run(cmd + [url], stdout=subprocess.DEVNULL,
@@ -150,8 +198,9 @@ def _curl(url, out, cert, byte_range=None):
 
 
 def _head(url, cert):
-    """(HTTP status, length, md5) of a vault file; status 0 without an answer."""
-    res = subprocess.run(["curl", "-sSIL", "--connect-timeout", "30", "-E", str(cert),
+    """(HTTP status, length, md5) of a file; status 0 without an answer, and the
+    md5 as the vault sends it, else None."""
+    res = subprocess.run(["curl", "-sSIL", "--connect-timeout", "30", *_with_cert(cert),
                           "-w", "\n%{http_code}", url], capture_output=True, text=True)
     sizes = re.findall(r"(?im)^content-length:\s*(\d+)", res.stdout)
     md5 = re.search(r"(?im)^digest:\s*md5=(\S+)", res.stdout)
@@ -204,10 +253,10 @@ def _fetch_ranged(url, part, cert, size, ranges):
             p.unlink(missing_ok=True)
 
 
-def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
-    """Fetch one vault file to dest atomically; a non-empty dest is kept.
+def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20, md5=None):
+    """Fetch one file to dest atomically; a non-empty dest is kept.
 
-    The file must have the md5 the archive gives for it. Files of at least
+    The file must have the given md5, by default the one the vault states. Files of at least
     `min_ranged` bytes come over `ranges` concurrent byte ranges when
     `ranges` > 1. Returns the bytes fetched (0 when dest was already there).
     """
@@ -216,16 +265,17 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".part.{dest.name}.{os.getpid()}.{threading.get_ident()}")
     for attempt in range(1, attempts + 1):
-        status, size, md5 = _head(url, cert)
-        if md5 is None:
+        status, size, stated = _head(url, cert)
+        want = md5 or stated
+        if want is None:
             ok, err = False, f"the archive gave no checksum (HTTP status {status})"
         elif ranges > 1 and size >= min_ranged:
             ok, err = _fetch_ranged(url, part, cert, size, ranges)
         else:
             res = _curl(url, part, cert)
             ok, err = res.returncode == 0 and part.is_file(), res.stderr
-        if ok and _md5(part) != md5:
-            ok, err = False, f"md5 differs from the archive's, {md5}"
+        if ok and _md5(part) != want:
+            ok, err = False, f"its md5 is not {want}"
         if ok:
             os.replace(part, dest)
             return dest.stat().st_size
@@ -242,7 +292,7 @@ def check_certificate(cert):
                     "-checkend", "21600"], check=True)
 
 
-def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
+def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
           include_catalogues=True, gaia=False, bands=("r",)):
     """Fetch the tiles in shard order, each group's exposures before the next group.
 
@@ -250,9 +300,15 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
     in groups of `group`; a group's exposures are queued as its tile images
     land, and the next group's tiles only once the group's own tile files are
     in, so shard 0 is staged first and can compute while the rest stage. It
-    stops before fetching anything if the archive lacks a file of a tile.
+    stops before fetching anything if the archive lacks a file of a tile, or a
+    `shared` file on disk is not the one this version of the code reads.
     """
     check_certificate(cert)
+    other = [f.dest for f in shared if f.dest.is_file() and f.dest.stat().st_size != f.size]
+    if other:
+        sys.exit("sp stage: these files are not the version this run reads:\n  "
+                 + "\n  ".join(map(str, other))
+                 + "\nMove them away, or name another directory, and run it again.")
     # Partial downloads of a dead stager; a part touched within the hour may
     # belong to another stager writing to the same inputs.
     roots = ["tiles", "exposures", *(["catalogues"] if include_catalogues else []),
@@ -278,10 +334,10 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
         futs = {}
 
-        def enqueue(url, dest):
+        def enqueue(url, dest, cert=cert, **kw):
             if dest not in submitted:
                 submitted.add(dest)
-                futs[ex.submit(fetch, url, dest, cert, ranges=ranges)] = dest
+                futs[ex.submit(fetch, url, dest, cert, ranges=ranges, **kw)] = dest
 
         def enqueue_group(k):
             for t in groups[k]:
@@ -292,9 +348,8 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
                     submitted.add(dest)
                     futs[ex.submit(fetch_gaia, t, dest)] = dest
 
-        if masks:
-            for name in MASK_NAMES:
-                enqueue(f"{VAULT}/{MASKS_DIR}/{name}", Path(inputs["masks"]) / name)
+        for f in shared:
+            enqueue(f.url, f.dest, cert if f.in_vault else None, md5=f.md5)
         tile_images = {next(iter(files[t])) for t in tiles}
         tile_files_by_group = [{p for t in g for p in files[t]} for g in groups]
         k = 0
@@ -330,8 +385,6 @@ def main():
     p.add_argument("--ranges", type=int, default=4,
                    help="concurrent byte ranges per file of 64 MB or more")
     p.add_argument("--cert", default=str(Path.home() / ".ssl" / "cadcproxy.pem"))
-    p.add_argument("--masks", action="store_true",
-                   help="also fetch the DR6 masks into inputs.masks")
     a = p.parse_args()
     import run_config
     cfg = run_config.load(a.config_yaml, a.run_config)
@@ -347,7 +400,7 @@ def main():
     group = int(run_config.merge(
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
         cfg.get("shards") or {}).get("tiles") or 6)
-    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group,
+    stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, shared_files(cfg), group,
           a.ranges, include_catalogues=include_catalogues,
           bands=run_config.fetched_bands(cfg),
           gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(cfg))

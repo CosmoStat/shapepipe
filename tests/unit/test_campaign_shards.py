@@ -261,7 +261,7 @@ def test_submit_fetches_the_gaia_stars_its_shards_lack(tmp_path, monkeypatch):
     monkeypatch.setenv("USER", "someone")
     monkeypatch.setenv("LOGNAME", "someone")
     candide = _campaign(tmp_path, monkeypatch, machine="candide")
-    assert candide.cfg["inputs"]["gaia"] == "/n23data1/someone/unions-pipeline/gaia"
+    assert candide.cfg["inputs"]["gaia"] == "/n23data1/someone/unions-pipeline/inputs/gaia"
 
     gaia = tmp_path / "gaia"
     c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1},
@@ -278,6 +278,7 @@ def test_submit_fetches_the_gaia_stars_its_shards_lack(tmp_path, monkeypatch):
         return "7\n"
 
     monkeypatch.setattr(shards.stage_cadc.build_gaia_binaries, "build_catalogue", build)
+    monkeypatch.setattr(shards.stage_cadc, "missing_inputs", lambda cfg: [])
     monkeypatch.setattr(shards.subprocess, "check_output", sbatch)
     shards.cmd_submit(c, Namespace(shards="", dry_run=True))
     assert not gaia.exists()

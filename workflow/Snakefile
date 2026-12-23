@@ -165,6 +165,16 @@ refuse_missing_masks(
     f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
 
+# Files every tile reads and no job makes: named here, before any job, when they
+# are not on disk. Direct commands (`sp --unlock`) do not need them.
+import stage_cadc                                      # noqa: E402
+
+if os.environ.get("SP_PHASE") in ("prepare", "compute") and workflow.is_main_process:
+    _missing = stage_cadc.missing_inputs(config)
+    if _missing:
+        raise WorkflowError("\n".join(["This run's inputs are not all on disk.", *_missing]))
+
+
 # PSF star selection, config/<input>/<psf_star_selection>.setools exported as
 # SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
 # `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the

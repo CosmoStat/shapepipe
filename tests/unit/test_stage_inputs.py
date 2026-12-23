@@ -5,6 +5,7 @@ import base64
 import hashlib
 import http.server
 import importlib.util
+import re
 import sys
 import threading
 from pathlib import Path
@@ -159,3 +160,59 @@ def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
     archive.sent.clear()
     stage_cadc.fetch(url, dest, "cert", ranges=ranges, min_ranged=1000)
     assert dest.read_bytes() == data
+
+
+def _data_config(tmp_path, **config):
+    """A data run whose inputs are under tmp_path."""
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "masks")}
+    return run_config.apply_defaults(
+        {"run": "r", "machine": "m", "tile_detection": "sextractor",
+         "inputs": inputs, **config})
+
+
+@pytest.fixture
+def small_masks(archive, monkeypatch):
+    """Two small masks in the archive, pinned as the real ones are."""
+    pins = {}
+    for bit in (4, 8):
+        name, data = f"mask_n{bit}.hsp", b"mask" * bit
+        archive.files[f"/{stage_cadc.MASKS_DIR}/{name}"] = data
+        pins[name] = (len(data), hashlib.md5(data).hexdigest())
+    monkeypatch.setattr(stage_cadc, "MASKS", pins)
+    return pins
+
+
+def test_a_data_run_gets_the_pinned_sky_masks(tmp_path, archive, small_masks):
+    cfg = _data_config(tmp_path)
+    missing = stage_cadc.missing_inputs(cfg)
+    assert len(missing) == 2 and all("`sp stage` fetches it" in m for m in missing)
+    for _ in range(2):
+        stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
+                         include_catalogues=False)
+    assert not stage_cadc.missing_inputs(cfg)
+    assert len(archive.asked) == 2
+    assert not stage_cadc.shared_files({**cfg, "input_type": "image_sims"})
+
+
+def test_another_version_of_the_masks_is_neither_kept_nor_overwritten(
+        tmp_path, archive, small_masks):
+    """On disk it stops the stage; in the archive it is not accepted."""
+    cfg = _data_config(tmp_path)
+    old = tmp_path / "masks" / "mask_n4.hsp"
+    old.parent.mkdir()
+    old.write_bytes(b"August")
+    with pytest.raises(SystemExit, match="not the version this run reads.*\n.*mask_n4"):
+        stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
+                         include_catalogues=False)
+    assert old.read_bytes() == b"August"
+    old.unlink()
+    archive.files[f"/{stage_cadc.MASKS_DIR}/mask_n4.hsp"] = b"next year's mask"
+    with pytest.raises(RuntimeError, match="failed to fetch"):
+        stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
+                         include_catalogues=False)
+    assert not old.exists()
+
+
+def test_the_masks_staged_are_those_the_catalogue_reads():
+    ini = (SCRIPTS.parent / "config/cfis/config_tile_Mc.ini").read_text()
+    assert set(stage_cadc.MASKS) == set(re.findall(r"mask_ugriz_\w+\.hsp", ini))

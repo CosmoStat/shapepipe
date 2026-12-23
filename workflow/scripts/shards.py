@@ -225,6 +225,8 @@ def cmd_submit(c, a):
             print(f"[not staged] {s}")
             continue
         todo["prep" if ngmix_job else ""].append(s)
+    if any(todo.values()) and not a.dry_run and (missing := stage_cadc.missing_inputs(c.cfg)):
+        sys.exit("sp submit: nothing submitted.\n  " + "\n  ".join(missing))
     if gaia and not a.dry_run:
         stage_cadc.fetch_gaia_stars(
             [t for s in todo[""] + todo["prep"] for t in c.shards[s]], c.cfg["inputs"])

@@ -117,7 +117,8 @@ input_types:
 #   per object -- never rasterized. Data tiles consume them through
 #   MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which carries the bit
 #   table; PSF-star selection vetoes the manual mask (bit 8) through MASK_PATHS
-#   in the exposure configs, which the simulations share. Required for data; a
+#   in the exposure configs, which the simulations share. Required for data,
+#   where `sp stage` fetches them (scripts/stage_cadc.py pins their version); a
 #   simulation without it vetoes no star (star_mask in the Snakefile).
 # - inputs.star_colours (optional): FITS table of RA, DEC, GI (dereddened
 #   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
@@ -136,10 +137,10 @@ input_types:
 # - outputs.index_db: path to bookkeeping index sqlite file
 # - container: image fallback; see workflow/scripts/container.py for resolution
 #
-# The five Alliance clusters share one data layout under base_dir, filled by
-# `sp stage` (tiles, exposures and, for a catalogue-joined run, catalogues from
-# the CADC vault, the Gaia stars from ESA, the masks with --masks):
-# inputs/{tiles,exposures,catalogues,gaia}/ and masks/. A campaign
+# Every cluster has one data layout under base_dir, filled by `sp stage` (tiles,
+# exposures, masks and, for a catalogue-joined run, catalogues from the CADC
+# vault, the Gaia stars from ESA): inputs/{tiles,exposures,catalogues,gaia}/ and
+# masks/. A campaign
 # is runs/<run>/: its tile list (tiles.txt, unless the run config names
 # another `tile_list:`) and its products.
 
@@ -282,9 +283,10 @@ machines:
     # node-local /scratch; comp nodes 24-48 cores and 128-386 GB. n17 serves
     # /n17data and has no /automnt/n17data, the path the login node resolves
     # it to; n36 is not for ShapePipe jobs. Compute nodes without internet
-    # (n34, n35) reach neither the CADC vault nor the Gaia archive: a shard needs
-    # its images on disk (`retrieve: symlink`), and `sp submit` fetches the stars.
-    base_dir: /n17data/UNIONS/WL
+    # (n34, n35) reach neither the CADC vault nor the Gaia archive, so runs read
+    # what `sp stage` fetched on the login node. /n23data1 has the bandwidth and
+    # the room; /n17data does not.
+    base_dir: /n23data1/$USER/unions-pipeline
     shards:
       tiles: 2
       per_job: 1
@@ -301,16 +303,18 @@ machines:
       mem_gb: 110
       accounts: [cusers]
     data:
-      retrieve: vos
+      tile_list: $base_dir/runs/$run/tiles.txt
+      retrieve: symlink
       inputs:
-        masks: $base_dir/masks/dr6-2026-08
-        catalogues: vos:cfis/tiles_DR6
-        gaia: /n23data1/$USER/unions-pipeline/gaia
-      # /n23data1 has the bandwidth and the room; /n17data does not.
+        tiles: $base_dir/inputs/tiles
+        exposures: $base_dir/inputs/exposures
+        catalogues: $base_dir/inputs/catalogues
+        gaia: $base_dir/inputs/gaia
+        masks: $base_dir/masks
       outputs: &candide_outputs
-        run_dir: /n23data1/$USER/unions-pipeline/work/$run
-        products_dir: /n23data1/$USER/unions-pipeline/runs/$run
-        index_db: /n23data1/$USER/unions-pipeline/runs/$run/index/run_index.sqlite
+        run_dir: $base_dir/work/$run
+        products_dir: $base_dir/runs/$run
+        index_db: $base_dir/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
     image_sims:
       retrieve: symlink
