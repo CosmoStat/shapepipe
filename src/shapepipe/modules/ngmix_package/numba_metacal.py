@@ -36,6 +36,8 @@ from ngmix.gexceptions import BootPSFFailure
 from numba import njit
 from scipy import fft as sp_fft
 
+from shapepipe.utilities.hsc import psf_wrong_at
+
 from .batches import (
     FIT_FAILED,
     LM_PARS,
@@ -1435,7 +1437,9 @@ def metacal_fit_per_image(
     for t, seg, masks, origins in rows_to_fit(
         coadder, ims[:, :n_epoch], candidate
     ):
-        joint = z_obs is not None and second.sees(seg)
+        joint = z_obs is not None and second.sees(seg) and not psf_wrong_at(
+            z_obs.meta["psf_wrong"], *second.origin(seg)
+        )
         if joint:
             masks = np.concatenate([masks, second.mask(seg, shape)[None]])
             origins = np.concatenate([origins, [second.origin(seg)]])
