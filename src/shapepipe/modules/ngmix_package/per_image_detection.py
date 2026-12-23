@@ -53,6 +53,10 @@ and one metacalibrated image:
    UberSeg partition (every other footprint, detected or not, and the pixels
    nearer to them) as zero weight, sampled onto each epoch's grid. An epoch
    the coadd leaves out at that centre has no weight in the fit.
+5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is
+   metacalibrated like an epoch and joins a row's fit with that row's centre
+   and mask, unless its own flagged pixels hide the centre
+   (:class:`SecondBand`).
 
 Rows are numbered by ``slot`` within their tile row, nearest the tile
 position first, separately on each image. A row's five images are not the
@@ -660,6 +664,45 @@ class Coadder:
             | (not sees)
             for ep, sees in zip(self.epochs, seg["epochs"])
         ])
+
+
+class SecondBand:
+    """A stamp in another band, fitted with the rows the epochs' coadd finds.
+
+    Parameters
+    ----------
+    grid : Grid
+        The common grid of the epochs' :class:`Coadder`.
+    jmat, cen
+        As :class:`Epoch`.
+    defects : numpy.ndarray of bool
+        ``(N, N)`` flagged pixels.
+    sigma_reconv : float
+        Reconvolution PSF sigma [arcsec].
+    """
+
+    def __init__(self, grid, jmat, cen, defects, sigma_reconv):
+        self.grid = grid
+        self.epoch = Epoch(jmat, cen)
+        # A point source on the filtered image, as in Coadder.
+        self._share = gauss_filter(
+            defects.astype(float), self.epoch, np.sqrt(2.0) * sigma_reconv
+        )
+
+    def origin(self, seg):
+        """``(row, col)`` of a segment's centre on the stamp."""
+        return np.array(self.epoch.pixel(seg["u"], seg["v"]))
+
+    def sees(self, seg):
+        """Whether flagged pixels hold less than ``DEFECT_SHARE`` of a point source at the centre."""
+        row, col = self.origin(seg)
+        return bool(sample(self._share, [row], [col])[0] < DEFECT_SHARE)
+
+    def mask(self, seg, shape):
+        """The segment's neighbour mask on the stamp."""
+        return self.grid.to_epoch(
+            seg["mask"].astype(np.uint8), self.epoch, shape
+        ).astype(bool)
 
 
 # --------------------------------------------------------------------------- #
