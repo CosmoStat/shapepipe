@@ -68,6 +68,24 @@ def test_pixel_rows_exact(patch):
         builder.write_catalogue_metadata(root / 'hats', path, 'tiles', 'test')
 
 
+def test_a_row_of_per_image_detection_is_placed_at_its_own_position(patch):
+    """``RA``, ``DEC`` decide its pixel, its overlap and the catalogue's
+    position columns, wherever its tile object is."""
+    root, products, mask, listing, pixels, _ = patch
+    for path in products.glob('tiles/*/*/final_cat-*.hdf5'):
+        with h5py.File(path, 'a') as f:
+            f['RA'], f['DEC'] = f['XWIN_WORLD'][()][::-1], f['YWIN_WORLD'][()]
+    for pixel in pixels:
+        path = builder.build_pixel(pixel, 'tiles', listing, products, root,
+                                   root / 'own', 'abc123', mask)
+        tab = pq.ParquetFile(path).read()
+        own = compute_spatial_index(tab['RA'].to_numpy(), tab['DEC'].to_numpy())
+        assert len(tab) and np.array_equal(own, tab['_healpix_29'].to_numpy())
+        assert np.all(own >> 48 == pixel)
+    builder.write_catalogue_metadata(root / 'own', path, 'tiles', 'test')
+    assert 'hats_col_ra=RA\n' in (root / 'own/properties').read_text()
+
+
 def test_primary_column_in_overlap_and_abandonment(tmp_path):
     """Overlap rows stay in the pixel, exact one copy is PRIMARY, and
     abandoning the owning tile never flips PRIMARY on the neighbour."""

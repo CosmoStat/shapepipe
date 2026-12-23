@@ -176,11 +176,10 @@ def resolve_ngmix_backend(backend):
 SEED_BOX_RANK = True
 
 # Columns per-image detection adds to every HDU (see per_image_detection):
-# the row's slot within its tile row, whether the image detected it, how,
-# its existence significance, footprint area, the detected footprints in
-# its stamp, whether it is the footprint at the tile position, and the sky
-# position of the fitted centre. Each with its value where the image detected
-# nothing, and the final catalogue's type.
+# whether the image detected something in the row's slot, how, its existence
+# significance, footprint area, and the sky position of the fitted centre.
+# Each with its value where the image detected nothing, and the final
+# catalogue's type.
 PER_IMAGE_COLUMNS = {
     'detected': (0, 'int8'),
     'det_status': (-1, 'int8'),
@@ -189,6 +188,9 @@ PER_IMAGE_COLUMNS = {
     'ra': (np.nan, 'float64'),
     'dec': (np.nan, 'float64'),
 }
+
+# The centre [deg] of the stamp a row's five images are fitted on.
+STAMP_COLUMNS = ('ra_stamp', 'dec_stamp')
 
 # Per-image detection: side [pixels] of the stamps its rows are fitted on, how
 # far [pixels] a patch's centre may lie off a CCD that still sees the patch's
@@ -451,7 +453,7 @@ def empty_metacal_output(hsc_z=False, per_image=False):
         'T_psf_reconv',
         'T_err_psf_reconv',
     ] + (HSC_Z_COLUMNS if hsc_z else []) + (
-        list(PER_IMAGE_COLUMNS) if per_image else []
+        [*PER_IMAGE_COLUMNS, *STAMP_COLUMNS] if per_image else []
     )
     return {k: {kk: [] for kk in names2} for k in names}
 
@@ -463,8 +465,10 @@ def per_image_entries(out, fit, row):
     the fit failed, on the unsheared sky (metacalibration shears positions
     about the stamp's centre; a cut on position must not respond to it). An
     image that detected nothing in this slot takes the fill values of
-    ``PER_IMAGE_COLUMNS``.
+    ``PER_IMAGE_COLUMNS``. ``STAMP_COLUMNS`` are the same for the five images.
     """
+    for key in STAMP_COLUMNS:
+        out[key].append(row[key])
     detected = int(fit.get("detected", 0))
     out["detected"].append(detected)
     for key in ("status", "area"):

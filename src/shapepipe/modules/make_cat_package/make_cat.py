@@ -140,12 +140,17 @@ def expand_slots(final_cat, ngmix_cat_path):
 
     With ``PER_IMAGE_DETECTION`` an ngmix row names the tile object nearest
     to it, which can have none, one or several. Each tile row is repeated once
-    per ngmix row, so its tile-level columns (position, photometry, masks)
-    stand beside every shape measured nearest to it; a tile row without any
-    keeps one row, which no image detected. The photometry is the galaxy's
-    own only where ``NGMIX_RA``, ``NGMIX_DEC`` fall on the tile object. Adds
-    ``NGMIX_SLOT`` (:func:`slots`); the rows with slot 0 are the tile
-    catalogue in its own order.
+    per ngmix row, so its photometry stands beside every shape measured
+    nearest to it; a tile row without any keeps one row, which no image
+    detected. The photometry is the galaxy's own only where ``RA``, ``DEC``
+    fall on the tile object. Adds
+
+    - ``NGMIX_SLOT`` (:func:`slots`); the rows with slot 0 are the tile
+      catalogue in its own order;
+    - ``RA``, ``DEC`` [deg]: the centre of the stamp the row's five images are
+      fitted on, within 0.4 arcsec of each image's own ``NGMIX_RA_<TYPE>``,
+      ``NGMIX_DEC_<TYPE>``; the tile object's where nothing was fitted. Sky
+      masks and tile overlaps are decided there.
 
     A catalogue made from the tile's own detections has no ``detected``
     column, and ``final_cat`` is left as it is.
@@ -165,13 +170,23 @@ def expand_slots(final_cat, ngmix_cat_path):
     if "detected" not in data.dtype.names:
         ngmix_cat.close()
         return
-    counts = Counter(data["id"].tolist())
+    numbers = data["id"].tolist()
+    counts = Counter(numbers)
+    stamps = dict(zip(
+        zip(numbers, slots(numbers).tolist()),
+        zip(data["ra_stamp"].tolist(), data["dec_stamp"].tolist()),
+    ))
     ngmix_cat.close()
 
     repeats = [max(counts[number], 1) for number in final_cat["NUMBER"].tolist()]
     for name, values in final_cat.items():
         final_cat[name] = np.repeat(values, repeats, axis=0)
     final_cat["NGMIX_SLOT"] = slots(final_cat["NUMBER"].tolist())
+    rows = zip(final_cat["NUMBER"].tolist(), final_cat["NGMIX_SLOT"].tolist())
+    tile = zip(final_cat["XWIN_WORLD"].tolist(), final_cat["YWIN_WORLD"].tolist())
+    final_cat["RA"], final_cat["DEC"] = np.array(
+        [stamps.get(row, sky) for row, sky in zip(rows, tile)], dtype=float
+    ).reshape(-1, 2).T
 
 
 def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
@@ -267,8 +282,9 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
 
     Query per-band external healsparse masks at each object's world position
     and write one ``MASK_<BAND>`` column per band into the final catalogue.
-    Object positions are read from the SExtractor windowed world coordinates
-    (``XWIN_WORLD`` = RA, ``YWIN_WORLD`` = Dec, both in degrees). Objects
+    Positions are the rows' own ``RA``, ``DEC`` in a catalogue of per-image
+    detection (:func:`expand_slots`), else the SExtractor windowed world
+    coordinates ``XWIN_WORLD``, ``YWIN_WORLD`` [deg]. Objects
     falling outside a map's coverage receive that map's sentinel value
     (``healsparse.HealSparseMap.get_values_pos`` returns the map's sentinel —
     ``-1`` for integer maps — verbatim), which is the documented off-map
@@ -278,8 +294,8 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
     shared with the ``mask_query`` module: one primitive, two consumers.
 
     @sc [decision:masking.sky_mask_application,label:scope] mask-columns-verbatim
-    Query ``XWIN_WORLD`` and ``YWIN_WORLD`` in catalogue order and pass the
-    ``query_map`` result to ``MASK_<BAND>`` unchanged.
+    Query the positions in catalogue order and pass the ``query_map`` result
+    to ``MASK_<BAND>`` unchanged.
 
     @sc [decision:masking.sky_mask_application,label:convention] mask-ext-ladder-columns
     The labels in ``MASK_EXT_PATHS`` are ``<flag value>_<name>`` for each map
@@ -299,8 +315,10 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
         Logging instance
 
     """
-    ra = final_cat["XWIN_WORLD"]
-    dec = final_cat["YWIN_WORLD"]
+    ra, dec = (
+        (final_cat["RA"], final_cat["DEC"]) if "RA" in final_cat
+        else (final_cat["XWIN_WORLD"], final_cat["YWIN_WORLD"])
+    )
     items = list(band_paths.items())
     for band, path in items:
         w_log.info(f"Query external mask for band {band}: {path}")

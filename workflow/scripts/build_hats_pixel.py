@@ -129,6 +129,13 @@ def alias_object_id(table):
     return table.rename_columns(['OBJECT_ID' if n == 'TILE_UNIQUE_ID' else n for n in names])
 
 
+def position_columns(kind, names):
+    """The columns holding a row's position: ``RA``, ``DEC`` of a star and of a
+    row of per-image detection, else the tile object's ``XWIN_WORLD``,
+    ``YWIN_WORLD``."""
+    return ('RA', 'DEC') if kind == 'stars' or 'RA' in names else ('XWIN_WORLD', 'YWIN_WORLD')
+
+
 def _sky_to_unit_xyz(ra_deg, dec_deg):
     """Convert right ascension and declination in degrees to 3D unit vectors."""
     ra = np.deg2rad(np.asarray(ra_deg, dtype=np.float64))
@@ -251,7 +258,6 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
         raise ValueError('tile_source_list is required when building stars')
     products = Path(products_dir)
     units = finished_sources(pixel, kind, source_list, products, run_dir)
-    ra, dec = ('XWIN_WORLD', 'YWIN_WORLD') if kind == 'tiles' else ('RA', 'DEC')
     pieces = []
     for unit in units:
         if kind == 'tiles':
@@ -259,6 +265,7 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
             table = alias_object_id(_array_table(read_final_cat(path, columns)))
         else:
             table = _star_rows(products, unit)
+        ra, dec = position_columns(kind, table.schema.names)
         spatial = compute_spatial_index(table[ra].to_numpy(), table[dec].to_numpy())
         if kind == 'stars':
             check_exposure_pixels(source_list, unit, np.unique(spatial >> 48))
@@ -403,8 +410,8 @@ def write_catalogue_metadata(root, sample, kind, name):
     """Write HATS properties and common schema once, without row counts."""
     if kind not in ('tiles', 'stars'):
         raise ValueError(kind)
-    ra, dec = ('XWIN_WORLD', 'YWIN_WORLD') if kind == 'tiles' else ('RA', 'DEC')
     schema = pq.read_schema(sample).remove_metadata()
+    ra, dec = position_columns(kind, schema.names)
     props = (f'#HATS catalog\nobs_collection={name}\ndataproduct_type=object\n'
              f'hats_col_ra={ra}\nhats_col_dec={dec}\nhats_col_healpix=_healpix_29\n'
              'hats_col_healpix_order=29\nhats_npix_suffix=.parquet\nhats_order=5\n')
