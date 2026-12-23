@@ -168,13 +168,17 @@ refuse_missing_masks(
 # PSF star selection, config/<input>/<psf_star_selection>.setools exported as
 # SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
 # `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
-# bright-star locus and vetoes Gaia DR3 binaries from `gaia_binary_cat`
-# (built with workflow/scripts/build_gaia_binaries.py).
+# bright-star locus and vetoes Gaia binaries from `gaia_binary_cat`;
+# `star_selection_hsm_gaia_90` is the same with a 90/10 split;
+# `star_selection_locus_gaia_dr4` takes the windowed-size stellar locus within
+# 4 sigma (18 < r < 22.5), excludes calibrated Gaia DR4 Cut A binaries from the
+# PSF fit and flags them (GAIA_BINARY = 1) in the validation star catalogue.
 # @sc [decision:star_selection_psf.star_selection_box]
 PSF_STAR_SELECTIONS = (
     "star_selection",
     "star_selection_hsm_gaia",
     "star_selection_hsm_gaia_90",
+    "star_selection_locus_gaia_dr4",
 )
 PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
 if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
@@ -182,7 +186,11 @@ if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
         f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
         f"{list(PSF_STAR_SELECTIONS)}.")
 # Percentage of the stars held out of the PSF fit, RATIO in the .setools file.
-STAR_TEST_RATIO = 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90" else 20
+STAR_TEST_RATIO = (
+    10
+    if PSF_STAR_SELECTION in ("star_selection_hsm_gaia_90", "star_selection_locus_gaia_dr4")
+    else 20
+)
 STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
 if STAR_TEST_RATIO != 20 and PSF_MODEL == "mccd":
     raise WorkflowError(

@@ -679,3 +679,35 @@ def test_config_expanded_reserve_and_me_psf_pattern(monkeypatch):
     monkeypatch.setenv("SP_PSF_RESERVE_REF_N", "12")
     assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_90"
     assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 12.0
+
+
+def test_judge_reserve_excludes_gaia_binaries(tmp_path):
+    """Vetoed Gaia binaries kept in the reserve catalogue do not trip the reserve gate."""
+    dotpsf = tmp_path / "model.psf"
+    _write_dotpsf(dotpsf, np.zeros((6, 11, 11)), 1.0)
+    interp = PSFExInterpolator(
+        dotpsf_path=str(dotpsf),
+        galcat_path=None,
+        output_path=str(tmp_path),
+        img_number="-2086537-0",
+        w_log=SimpleNamespace(info=lambda message: None),
+        reserve_gate={"max_dg": 0.04, "max_dT": 0.08},
+    )
+    # 3 clean reserve stars matching PSF + 4 severely elongated Gaia binaries
+    n_clean, n_bin = 3, 4
+    psf = np.zeros((n_clean + n_bin, 7), dtype=float)
+    psf[:, 2] = 2.0  # sigma
+    star = psf.copy()
+    star[n_clean:, 0] = 0.25  # huge |dg| on vetoed binaries
+    star[n_clean:, 2] = 2.6   # huge |dT/T| on vetoed binaries
+    interp.psf_shapes = psf
+    interp.star_shapes = star
+
+    gaia_binary = np.array([0] * n_clean + [1] * n_bin, dtype=np.int16)
+    # Without excluding binaries, the median would be dominated by the 4 binaries and fail
+    assert not interp._judge_reserve(None)
+    # Excluding GAIA_BINARY == 1 passes on the 3 clean stars
+    assert interp._judge_reserve(gaia_binary)
+    header = fits.getheader(dotpsf, 1)
+    assert header["RSV_N"] == n_clean
+    assert header["RSV_OK"] is True

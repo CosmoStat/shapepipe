@@ -10,9 +10,10 @@ from shapepipe.modules.setools_package.setools import SETools
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "workflow/config/cfis"
 CONFIG = CONFIG_DIR / "star_selection.setools"
 HSM_GAIA = CONFIG_DIR / "star_selection_hsm_gaia.setools"
+LOCUS_GAIA_DR4 = CONFIG_DIR / "star_selection_locus_gaia_dr4.setools"
 
 
-@pytest.fixture(params=[CONFIG, HSM_GAIA], ids=lambda p: p.stem)
+@pytest.fixture(params=[CONFIG, HSM_GAIA, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
 def selection(request):
     """Each committed PSF star selection keeps the stars on the locus."""
     return request.param
@@ -165,3 +166,45 @@ def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
     expected = np.ones(20, dtype=bool)
     expected[0] = False
     np.testing.assert_array_equal(selected, expected)
+
+
+def test_locus_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
+    tmp_path, monkeypatch
+):
+    """star_selection_locus_gaia_dr4 excludes Gaia binaries from training stars
+    while keeping and flagging them (GAIA_BINARY = 1) in the reserve catalogue."""
+    from astropy.io import fits
+
+    rng = np.random.default_rng(7)
+    catalogue, _ = _catalogue(np.full(40, 0.75), rng)
+    # Mark half the stars as Gaia binaries so binaries appear in BOTH splits
+    bin_idx = np.arange(0, 40, 2)
+    selected = _run(
+        catalogue,
+        tmp_path,
+        monkeypatch,
+        gaia_ra=catalogue["XWIN_WORLD"][bin_idx],
+        gaia_dec=catalogue["YWIN_WORLD"][bin_idx],
+        config=LOCUS_GAIA_DR4,
+    )
+    # All 40 stars pass star_selection (binaries are not dropped at mask stage)
+    assert selected.all()
+
+    train_fits = tmp_path / "rand_split/star_split_ratio_90.fits"
+    res_fits = tmp_path / "rand_split/star_split_ratio_10.fits"
+    assert train_fits.is_file() and res_fits.is_file()
+
+    with fits.open(train_fits) as h_tr, fits.open(res_fits) as h_res:
+        d_tr = h_tr[1].data
+        d_res = h_res[1].data
+        assert "GAIA_BINARY" in d_tr.names and "GAIA_BINARY" in d_res.names
+        # Zero binaries in training split
+        assert np.all(d_tr["GAIA_BINARY"] == 0)
+        # Reserve split retains all 4 (10% of 40) stars, including flagged binaries
+        assert len(d_res) == 4
+        assert np.any(d_res["GAIA_BINARY"] == 1)
+        assert np.any(d_res["GAIA_BINARY"] == 0)
+        # Training split holds only the non-vetoed stars of the 36-star training draw
+        n_clean_total = 20
+        n_clean_res = int(np.sum(d_res["GAIA_BINARY"] == 0))
+        assert len(d_tr) == n_clean_total - n_clean_res

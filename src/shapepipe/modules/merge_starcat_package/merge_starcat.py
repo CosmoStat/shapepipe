@@ -590,7 +590,7 @@ class MergeStarCatPSFEX(object):
     # files, are zero-filled.
     _OPTIONAL = (
         *((col, col) for col in _GALAXY_PSF_MISSING),
-        ("MAG", "MAG"), ("SNR", "SNR"),
+        ("MAG", "MAG"), ("SNR", "SNR"), ("GAIA_BINARY", "GAIA_BINARY"),
     )
 
     def _ccd_nb(self, path):

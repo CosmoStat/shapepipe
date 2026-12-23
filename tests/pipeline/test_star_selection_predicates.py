@@ -158,3 +158,48 @@ def test_build_gaia_binaries_write_npz_readable_by_gaia_binary(tmp_path, monkeyp
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(out))
     flags = gaia_binary(np.array([150.0, 152.0]), np.array([30.0, 30.0]))
     assert list(flags) == [1, 0]
+
+
+def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch):
+    """Offline HEALPix-indexed Gaia DR4 HDF5 lookup filters on veto_cut_a and propagates PM."""
+    h5py = pytest.importorskip("h5py")
+    hp = pytest.importorskip("healpy")
+
+    nside = 64
+    n_pix = 12 * nside * nside
+    # 3 sources:
+    # 0: clean single star at (185.0, 40.0) -> veto_cut_a = 0 (must NOT flag)
+    # 1: binary at (185.1, 40.0) with zero PM -> veto_cut_a = 1 (must flag)
+    # 2: high-PM binary at (185.2, 40.0) at 2017.5 moving +1000 mas/yr in Dec
+    #    -> at 2020.0 (dt=2.5 yr) sits at dec = 40.0 + 2.5"/3600
+    ra = np.array([185.0, 185.1, 185.2], dtype=np.float64)
+    dec = np.array([40.0, 40.0, 40.0], dtype=np.float64)
+    pmra = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+    pmdec = np.array([0.0, 0.0, 1000.0], dtype=np.float32)
+    veto = np.array([0, 1, 1], dtype=np.uint8)
+
+    pix = hp.ang2pix(nside, ra, dec, nest=True, lonlat=True)
+    order = np.argsort(pix, kind="mergesort")
+    pix = pix[order]
+    offsets = np.searchsorted(pix, np.arange(n_pix + 1, dtype=np.int64))
+
+    h5_path = tmp_path / "gaia_dr4_test.h5"
+    with h5py.File(h5_path, "w") as h:
+        h.attrs["healpix_nside"] = nside
+        h.attrs["ref_epoch"] = 2017.5
+        h.create_dataset("hpx6_offsets", data=offsets)
+        h.create_dataset("ra", data=ra[order])
+        h.create_dataset("dec", data=dec[order])
+        h.create_dataset("pmra", data=pmra[order])
+        h.create_dataset("pmdec", data=pmdec[order])
+        h.create_dataset("veto_cut_a", data=veto[order])
+
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(h5_path))
+    monkeypatch.setenv("SP_GAIA_EPOCH", "2020.0")
+
+    q_ra = np.array([185.0, 185.1, 185.2, 185.2, 10.0])
+    q_dec = np.array([40.0, 40.0, 40.0, 40.0 + 2.5 / 3600.0, 50.0])
+    flags = gaia_binary(q_ra, q_dec)
+    # 0: clean single -> 0; 1: binary -> 1; 2: old 2017.5 pos (2.5" away at 2020) -> 0;
+    # 3: propagated 2020.0 pos -> 1; 4: empty sky -> 0
+    assert list(flags) == [0, 1, 0, 1, 0]

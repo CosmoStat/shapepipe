@@ -478,12 +478,16 @@ ngmix_chunks: 8
 # PSF star selection (config/<input>/<psf_star_selection>.setools):
 # star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
-# locus, and no Gaia DR3 binary within 1 arcsec) or star_selection_hsm_gaia_90
-# (the same stars, with 10% held out of the PSF fit instead of 20%). The last two need
-# gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
-# on a login node with workflow/scripts/build_gaia_binaries.py.
+# locus, and no Gaia binary within 1 arcsec), star_selection_hsm_gaia_90
+# (the same stars, with 10% held out of the PSF fit instead of 20%), or
+# star_selection_locus_gaia_dr4 (windowed size within 4 sigma, 18 < r < 22.5,
+# calibrated Gaia DR4 Cut A binaries excluded from the PSF fit and kept with
+# GAIA_BINARY = 1 in the validation star catalogue, 90/10 split). Selections
+# with a Gaia veto need gaia_binary_cat (.h5 whole-UNIONS DR4 file built with
+# workflow/scripts/build_gaia_dr4_unions.py, or .npz / FITS with ra, dec in
+# degrees built with workflow/scripts/build_gaia_binaries.py).
 psf_star_selection: star_selection
-# gaia_binary_cat: /path/to/gaia_binaries.npz
+# gaia_binary_cat: /path/to/gaia_dr4_unions.h5
 
 # Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
 # each CCD's linear and quadratic modes are shrunk toward a degree-6

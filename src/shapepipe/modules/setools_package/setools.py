@@ -560,6 +560,9 @@ class SETools(object):
             raise ValueError("file_number path not provided")
 
         mask = rand_split.pop("mask")
+        veto_meta = getattr(self, "_rand_split_veto", {}).get(
+            os.path.basename(output_path).rstrip("_")
+        )
         data = self._data[mask]
 
         for idx in rand_split.keys():
@@ -568,11 +571,24 @@ class SETools(object):
                 open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
                 SEx_catalogue=(self._cat_filepath is not None),
             )
-            rand_split_file.save_as_fits(
-                data=data[rand_split[idx]],
-                ext_name=ext_name,
-                sex_cat_path=self._cat_filepath,
-            )
+            sub = data[rand_split[idx]]
+            if veto_meta is not None:
+                veto_col, veto_values = veto_meta
+                payload = {
+                    name: np.asarray(sub[name]) for name in sub.dtype.names
+                }
+                payload[veto_col] = veto_values[rand_split[idx]].astype(np.int16)
+                rand_split_file.save_as_fits(
+                    data=payload,
+                    ext_name=ext_name,
+                    sex_cat_path=self._cat_filepath,
+                )
+            else:
+                rand_split_file.save_as_fits(
+                    data=sub,
+                    ext_name=ext_name,
+                    sex_cat_path=self._cat_filepath,
+                )
 
     def save_stat(self, stat, output_path):
         """Save Statistics.
@@ -757,9 +773,12 @@ class SETools(object):
             return None
 
         self.rand_split = {}
+        self._rand_split_veto = {}
         mask = np.ones(self._cat_size, dtype=bool)
         for key in self._rand_split.keys():
             self.rand_split[key] = {}
+            veto_mask_name = None
+            veto_col = "GAIA_BINARY"
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
                 if len(s) != 2:
@@ -780,6 +799,12 @@ class SETools(object):
                             mask &= self.mask[k]
                         except Exception:
                             raise ValueError(f"mask {k} does not exist")
+                elif s[0] == "TRAIN_VETO":
+                    veto_mask_name = s[1].strip()
+                    if veto_mask_name not in self.mask:
+                        raise ValueError(f"mask {veto_mask_name} does not exist")
+                elif s[0] == "VETO_COL":
+                    veto_col = s[1].strip()
 
             cat_size = len(np.where(mask)[0])
             n_keep = int(np.ceil(cat_size * ratio))
@@ -837,6 +862,10 @@ class SETools(object):
                 mask_ratio = perm[:n_keep]
                 mask_left = np.sort(perm[n_keep:])
             self.rand_split[key]["mask"] = mask
+            if veto_mask_name is not None:
+                veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
+                mask_left = mask_left[~veto_sel[mask_left]]
+                self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
             self.rand_split[key][f"ratio_{int(ratio * 100)}"] = mask_ratio
             self.rand_split[key][f"ratio_{100 - int(ratio * 100)}"] = mask_left
 

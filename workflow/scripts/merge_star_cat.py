@@ -108,7 +108,7 @@ GALAXY_PSF_MISSING = {
 # exposure datasets can have incompatible structured dtypes at concatenation.
 OPTIONAL = {**{c: np.int64 if "FLAG" in c else np.float64
                for c in GALAXY_PSF_MISSING},
-            "MAG": np.float32, "SNR": np.float32}
+            "MAG": np.float32, "SNR": np.float32, "GAIA_BINARY": np.int16}
 CCD_COLUMN = "CCD_NB"
 ALL_COLUMNS = COLUMNS + tuple(OPTIONAL) + (CCD_COLUMN, "EXP_ID", "SOURCE_ORDINAL")
 
