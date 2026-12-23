@@ -325,7 +325,10 @@ def load_exposure_gaia_colours(
             g_col_parts.append(gbprp[sel][in_cap])
 
     if not g_xyz_parts:
-        return out
+        raise ValueError(
+            f"Gaia colour catalogue {str(gaia_cat)!r} has no rows inside the "
+            f"exposure footprint (dec [{dec_lo:.3f}, {dec_hi:.3f}] deg)."
+        )
 
     g_xyz = np.concatenate(g_xyz_parts, axis=0)
     g_col = np.concatenate(g_col_parts, axis=0)

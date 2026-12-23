@@ -380,7 +380,18 @@ def gaia_binary(ra, dec):
     xyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])
     rad_1as = np.deg2rad(1.0 / 3600.0)
     dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
-    out[ok] = (dist < rad_1as).astype(np.int8)
+    matched = dist < rad_1as
+    if not np.any(matched):
+        rad_1deg = 2.0 * np.sin(np.deg2rad(1.0) / 2.0)
+        d_cov, _ = tree.query(xyz, distance_upper_bound=rad_1deg)
+        if not np.any(np.isfinite(d_cov)):
+            raise ValueError(
+                f"SP_GAIA_BINARY_CAT={cat_path!r} has no entry within 1 deg of "
+                f"the queried positions (RA [{ra[ok].min():.3f}, "
+                f"{ra[ok].max():.3f}], Dec [{dec[ok].min():.3f}, "
+                f"{dec[ok].max():.3f}] deg)."
+            )
+    out[ok] = matched.astype(np.int8)
     return out
 
 
