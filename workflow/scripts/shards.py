@@ -168,7 +168,9 @@ class Campaign:
         lines = ["#!/bin/bash",
                  f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
                  f"export SP_PROFILE={shlex.quote(os.environ.get('SP_PROFILE', 'nibi'))}"
-                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}"]
+                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}",
+                 # The soft limit counts every thread of the user on the node.
+                 "ulimit -Su $(ulimit -Hu)"]
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
         # One set of ngmix GPU servers for all of the job's campaigns (a lone
