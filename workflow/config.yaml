@@ -423,7 +423,10 @@ clean_ignore_tiles: []
 # cap; it does not guarantee that the job fits in the capped memory.
 max_mem_mb: 750000
 
-# ngmix chunks per tile.
+# Single-core pieces a tile's shape fit is cut into (the catalogue does not
+# depend on it). Where the run config leaves it out, `sp run --in-allocation`
+# cuts one per core of the job, at most 48; this value holds elsewhere: for one
+# Slurm job per rule, split shards and the jax engine.
 ngmix_chunks: 8
 
 # How ngmix weights interpolated defects: des_y6, fourfold_zero, hole or full

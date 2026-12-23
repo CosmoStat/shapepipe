@@ -164,6 +164,22 @@ PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "l
 KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state", "./work/exp/*/*/output")
 
 
+def shaped_to_cores(raw, cfg, cores, split):
+    """The run config `raw` with the choices that follow the allocation's size,
+    where the run makes none of its own.
+
+    The shape fit of a tile is cut into one piece per core, so that a lone tile
+    fills the job: a piece costs about 13 CPU-s of its own, and 48 of them hold
+    about 55 CPU-s of fits each. Both jobs of a split shard read the pieces the
+    first one cut, and the jax engine batches its fits on the GPU, so those keep
+    config.yaml's number.
+    """
+    raw = dict(raw)
+    if not split and cfg.get("ngmix_backend") != "jax":
+        raw.setdefault("ngmix_chunks", min(cores, 48))
+    return raw
+
+
 def allocation_mem_mb():
     """The tightest cgroup memory limit above this process, in MB."""
     limits = []
@@ -524,6 +540,7 @@ def main():
                       "index_db": str(local / "products" / "index" / "run_index.sqlite")}
     store_root = tile_store_root(cfg, local, split)
     raw["tile_store_root"] = str(store_root)
+    raw = shaped_to_cores(raw, cfg, cores, split)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,

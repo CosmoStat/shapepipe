@@ -336,3 +336,14 @@ def test_a_pass_resets_only_its_own_stores_on_a_shared_root(tmp_path):
     assert allocation.own_stores(shared, local) == [own]
     allocation._reset_local_for_psf_pass(local, shared)
     assert not (own / psf).exists() and (other / psf).exists()
+
+
+@pytest.mark.parametrize("cores, run, split, chunks", [
+    (24, {}, "", 24), (4, {}, "", 4), (192, {}, "", 48),
+    (24, {"ngmix_chunks": 40}, "", 40),
+    (24, {}, "prep", None), (24, {}, "finish", None),
+    (24, {"ngmix_backend": "jax"}, "", None)])
+def test_the_shape_fit_is_cut_to_the_jobs_cores(cores, run, split, chunks):
+    """Unless the run says how, or the pieces are shared between two jobs."""
+    cfg = {"ngmix_backend": "numba", **run}
+    assert allocation.shaped_to_cores(run, cfg, cores, split).get("ngmix_chunks") == chunks
