@@ -89,9 +89,9 @@ COMPLETENESS = {
     "exp_get_images": {"get_images_runner": dict(expect=3)},
     "exp_split":      {"split_exp_runner":  dict(expect=121)},
     "exp_weightmask": {"weightmask_runner": dict(expect=80)},
-    # SExtractor writes three files per CCD (sexcat, background, background_rms),
-    # measured at 120 per exposure on nibi. mask_query writes one sexcat_ext
-    # per CCD by querying the healsparse map at the detections.
+    # SExtractor writes sexcat plus each configured checkimage per CCD (default
+    # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_SX_CHECKIMAGE
+    # selects BACKGROUND only). mask_query writes one sexcat_ext per CCD.
     "exp_psf": {
         "psfex": {
             "sextractor_runner":   dict(expect=120),
@@ -144,8 +144,8 @@ COMPLETENESS = {
     "tile_vignets": {
         "psfex": {
             "psfex_interp_runner": dict(expect=1),
-            # 5 sqlites/tile (image/weight/flag/background/background_rms);
-            # every vignette feeds ngmix, so the expected count is all-or-nothing.
+            # 5 sqlites/tile (image/weight/flag/background/background_rms), or
+            # 4 when SP_VIGNET_SKIP_BKG_RMS skips background_rms.
             "vignetmaker_runner": dict(expect=5),
         },
         # mccd_interp writes galaxy_psf from exposure-wide focal-plane models.
@@ -216,8 +216,25 @@ def check_counts(stage, run_dir):
     for runner, spec in table.items():
         n = count_products(run_dir, runner, spec)
         warn = spec.get("warn", False)
-        details.append((runner, n, spec["expect"], warn))
-        if not warn and n < spec["expect"]:
+        expect = spec["expect"]
+        if stage == "exp_psf" and runner == "sextractor_runner":
+            ci_env = os.environ.get("SP_EXP_SX_CHECKIMAGE", "").strip()
+            if ci_env:
+                n_ci = sum(
+                    1
+                    for tok in ci_env.split(",")
+                    if tok.strip() and tok.strip().upper() != "NONE"
+                )
+                expect = 40 * (1 + n_ci)
+        elif stage == "tile_vignets" and runner == "vignetmaker_runner":
+            if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            ):
+                expect = max(1, expect - 1)
+        details.append((runner, n, expect, warn))
+        if not warn and n < expect:
             ok = False
     return ok, details
 

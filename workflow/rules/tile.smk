@@ -742,6 +742,8 @@ def _tile_vignets_env(tile):
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if PER_IMAGE_DETECTION:
         env["SP_PER_IMAGE_DETECTION"] = "True"
+    elif NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+        env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
     return env
 
 

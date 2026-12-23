@@ -61,9 +61,9 @@ DEFAULT_CHI2_THRESH = 2.0
 
 def collect_ccds(headers_path, exp_ids, psf_dirs, pattern):
     """Collect exposure CCD metadata and PSFEx paths for one tile."""
-    from sqlitedict import SqliteDict
+    from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
 
-    store = SqliteDict(headers_path)
+    store = ImmutableSqliteDict(headers_path)
     out = []
     try:
         for exp_id, psf_dir in zip(exp_ids, psf_dirs):

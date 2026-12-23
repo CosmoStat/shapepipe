@@ -272,7 +272,7 @@ def jax_nonaffine_star_fields(
       - ``L_glob``: ``(6, n_mod, n_mod)`` sky-aligned Legendre basis,
       - ``L_loc``: ``(6, n_mod, n_mod)`` CCD-local Legendre basis,
       - ``B_loc``: ``(6, n_mod, n_mod)`` PSFEx degree-2 monomial basis,
-      - ``grid``: ``(2, 3, 19, 9)`` ``STAR_FIELD`` (slot 0: full + F->0 BF; slot 1: train-only + median star BF),
+      - ``grid``: ``(3, M, 19, 9)`` ``STAR_FIELD`` (slot 0: full + F->0 BF; slot 1: train-only at the BF reference magnitude; slot 2: full at that magnitude),
       - ``stamps``: ``(3, n_mod, n_mod)`` CCD-local ``STAR_FIELD_STAMPS``,
       - ``sampling``, ``lanczos_a``, ``n_train``, ``chi2``, ``meta``, ``seconds``.
     """
@@ -402,7 +402,7 @@ def jax_nonaffine_star_fields(
         for ci in range(len(node_ccds))
     ])
 
-    grids = {c: np.zeros((2, M_tot, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
+    grids = {c: np.zeros((3, M_tot, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
     meta_by_ccd = {}
     pre_hyper = None
 
@@ -482,9 +482,12 @@ def jax_nonaffine_star_fields(
         bf3 = s2["bf_slopes_3"]
         pred_cov_nodes = s2["pred_cov"] if which == 0 else None
 
-        slots = [(0, BF_X_FAINT if cfg.use_brighter_fatter else 0.0), (1, 0.0)] if effective_train_only else [
-            (which, BF_X_FAINT if (which == 0 and cfg.use_brighter_fatter) else 0.0)
-        ]
+        galaxy_slots = [(0, BF_X_FAINT if cfg.use_brighter_fatter else 0.0), (2, 0.0)]
+        slots = (
+            galaxy_slots + [(1, 0.0)] if effective_train_only
+            else galaxy_slots if which == 0
+            else [(1, 0.0)]
+        )
         for ci, c in enumerate(node_ccds):
             sl = slice(ci * n_grid, (ci + 1) * n_grid)
             base_c = node_base_theta_all[sl]
@@ -534,7 +537,7 @@ def jax_nonaffine_star_fields(
             )
             for c in node_ccds:
                 grids[c][0, 3, :, :] = BF_X_FAINT - x_bar
-                grids[c][1, 3, :, :] = -x_bar
+                grids[c][1:, 3, :, :] = -x_bar
 
     M_inv = np.linalg.inv(
         R.psfex_to_ortho_matrix(MEGACAM_POLZERO1, MEGACAM_POLSCAL1, MEGACAM_POLZERO2, MEGACAM_POLSCAL2)
@@ -687,7 +690,7 @@ def jax_pixel_star_fields(
         for ci in range(len(node_ccds))
     ])
 
-    grids = {c: np.zeros((2, 3, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
+    grids = {c: np.zeros((3, 3, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
     meta_by_ccd = {}
     pre_hyper = None
     fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
@@ -754,9 +757,12 @@ def jax_pixel_star_fields(
         pred_nodes_3 = s2["pred_mean"]
         bf3 = s2["bf_slopes_3"]
         pred_cov_nodes = s2["pred_cov"] if which == 0 else None
-        slots = [(0, BF_X_FAINT if cfg.use_brighter_fatter else 0.0), (1, 0.0)] if effective_train_only else [
-            (which, BF_X_FAINT if (which == 0 and cfg.use_brighter_fatter) else 0.0)
-        ]
+        galaxy_slots = [(0, BF_X_FAINT if cfg.use_brighter_fatter else 0.0), (2, 0.0)]
+        slots = (
+            galaxy_slots + [(1, 0.0)] if effective_train_only
+            else galaxy_slots if which == 0
+            else [(1, 0.0)]
+        )
 
         for ci, c in enumerate(node_ccds):
             sl = slice(ci * n_grid, (ci + 1) * n_grid)

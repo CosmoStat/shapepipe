@@ -12,10 +12,15 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
-from sqlitedict import SqliteDict
+from numpy.lib.stride_tricks import sliding_window_view
+from scipy.interpolate import RectBivariateSpline
 
 from shapepipe.modules.sextractor_package.match_catalogue import relabel
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.sqlite_store import (
+    ImmutableSqliteDict,
+    write_sqlitedict,
+)
 
 
 def _me_workers():
@@ -103,25 +108,29 @@ def get_stamps(image, positions, rad):
         & (cols < nx - rad)
     )
     stamps = np.zeros((n_obj, size, size), dtype=image.dtype)
-    if np.all(interior):
-        for i in range(n_obj):
-            r = rows[i]
-            c = cols[i]
-            stamps[i] = image[r - rad : r + rad + 1, c - rad : c + rad + 1]
+    if ny >= size and nx >= size:
+        windows = sliding_window_view(image, (size, size))
+        if np.all(interior):
+            stamps[:] = windows[rows - rad, cols - rad]
+            return stamps, int_pos, offsets
+        if np.any(interior):
+            stamps[interior] = windows[
+                rows[interior] - rad, cols[interior] - rad
+            ]
+        edge_idx = np.flatnonzero(~interior)
     else:
-        for i in range(n_obj):
-            r = int(rows[i])
-            c = int(cols[i])
-            if interior[i]:
-                stamps[i] = image[r - rad : r + rad + 1, c - rad : c + rad + 1]
-            else:
-                sy0, sy1 = max(r - rad, 0), min(r + rad + 1, ny)
-                sx0, sx1 = max(c - rad, 0), min(c + rad + 1, nx)
-                dy0 = sy0 - (r - rad)
-                dx0 = sx0 - (c - rad)
-                stamps[i, dy0 : dy0 + (sy1 - sy0), dx0 : dx0 + (sx1 - sx0)] = (
-                    image[sy0:sy1, sx0:sx1]
-                )
+        edge_idx = np.arange(n_obj)
+
+    for i in edge_idx:
+        r = int(rows[i])
+        c = int(cols[i])
+        sy0, sy1 = max(r - rad, 0), min(r + rad + 1, ny)
+        sx0, sx1 = max(c - rad, 0), min(c + rad + 1, nx)
+        dy0 = sy0 - (r - rad)
+        dx0 = sx0 - (c - rad)
+        stamps[i, dy0 : dy0 + (sy1 - sy0), dx0 : dx0 + (sx1 - sx0)] = image[
+            sy0:sy1, sx0:sx1
+        ]
 
     return stamps, int_pos, offsets
 
@@ -203,16 +212,58 @@ def register_categories_batch(
     centres = np.asarray(centres, dtype=float)
     out = [None] * n_obj
 
+    # Build a smooth bicubic spline of (exp_x, exp_y) -> (tile_x, tile_y) on a
+    # 32-px grid over the stamp bounding box, with exact WCSlib verification
+    # for any pixel within 5e-4 px of a half-integer rounding boundary so
+    # integer labels match direct WCSlib evaluation bit-for-bit.
+    spl_x = spl_y = None
+    if n_obj >= 4:
+        xmin = float(centres[:, 1].min()) - sh_x // 2 - 2.0
+        xmax = float(centres[:, 1].max()) + (sh_x - sh_x // 2) + 2.0
+        ymin = float(centres[:, 0].min()) - sh_y // 2 - 2.0
+        ymax = float(centres[:, 0].max()) + (sh_y - sh_y // 2) + 2.0
+        nx_g = max(8, int(np.ceil((xmax - xmin) / 32.0)) + 1)
+        ny_g = max(8, int(np.ceil((ymax - ymin) / 32.0)) + 1)
+        gx = np.linspace(xmin, xmax, nx_g)
+        gy = np.linspace(ymin, ymax, ny_g)
+        xx_g, yy_g = np.meshgrid(gx, gy)
+        w_g = epoch_wcs.all_pix2world(
+            np.column_stack((xx_g.ravel(), yy_g.ravel())), 0
+        )
+        t_g = tile_wcs.all_world2pix(w_g, 0).reshape(ny_g, nx_g, 2)
+        if np.all(np.isfinite(t_g)):
+            spl_x = RectBivariateSpline(gy, gx, t_g[..., 0], kx=3, ky=3)
+            spl_y = RectBivariateSpline(gy, gx, t_g[..., 1], kx=3, ky=3)
+
     for start in range(0, n_obj, chunk):
         stop = min(start + chunk, n_obj)
         m = stop - start
         c_sub = centres[start:stop]
         xs = (c_sub[:, 1:2] + dcol[None, :]).ravel()
         ys = (c_sub[:, 0:1] + drow[None, :]).ravel()
-        world = epoch_wcs.all_pix2world(np.column_stack((xs, ys)), 0)
-        tile_xy = tile_wcs.all_world2pix(world, 0).reshape(m, sh_y, sh_x, 2)
-        tx = np.floor(tile_xy[..., 0] + 0.5).astype(np.int64)
-        ty = np.floor(tile_xy[..., 1] + 0.5).astype(np.int64)
+        if spl_x is not None:
+            tx_f = spl_x.ev(ys, xs)
+            ty_f = spl_y.ev(ys, xs)
+            # Re-evaluate any pixel near a half-integer rounding boundary with
+            # exact WCSlib so floor(t + 0.5) is guaranteed bit-identical.
+            ambig = (
+                (np.abs((tx_f + 0.5) - np.round(tx_f + 0.5)) < 5e-4)
+                | (np.abs((ty_f + 0.5) - np.round(ty_f + 0.5)) < 5e-4)
+            )
+            if np.any(ambig):
+                w_a = epoch_wcs.all_pix2world(
+                    np.column_stack((xs[ambig], ys[ambig])), 0
+                )
+                t_a = tile_wcs.all_world2pix(w_a, 0)
+                tx_f[ambig] = t_a[:, 0]
+                ty_f[ambig] = t_a[:, 1]
+            tx = np.floor(tx_f + 0.5).astype(np.int64).reshape(m, sh_y, sh_x)
+            ty = np.floor(ty_f + 0.5).astype(np.int64).reshape(m, sh_y, sh_x)
+        else:
+            world = epoch_wcs.all_pix2world(np.column_stack((xs, ys)), 0)
+            tile_xy = tile_wcs.all_world2pix(world, 0).reshape(m, sh_y, sh_x, 2)
+            tx = np.floor(tile_xy[..., 0] + 0.5).astype(np.int64)
+            ty = np.floor(tile_xy[..., 1] + 0.5).astype(np.int64)
         inside = (tx >= 0) & (tx < seg_nx) & (ty >= 0) & (ty < seg_ny)
         segs = np.zeros((m, sh_y, sh_x), dtype=np.int32)
         segs[inside] = segmentation[ty[inside], tx[inside]]
@@ -640,7 +691,7 @@ class VignetMaker(object):
             the :func:`register_categories` maps.
 
         """
-        self._f_wcs_file = SqliteDict(f_wcs_path)
+        self._f_wcs_file = ImmutableSqliteDict(f_wcs_path)
         self._rad = rad
         self._segmentation_path = segmentation_path
         plan = self._prepare_me_plan()
@@ -667,7 +718,7 @@ class VignetMaker(object):
     def _save_vignet_me(self, output_dict, prefix):
         """Save vignet Multi-Epoch.
 
-        Save vignets for the multi-epoch case.
+        Save vignets for the multi-epoch case in bulk.
 
         Parameters
         ----------
@@ -678,13 +729,7 @@ class VignetMaker(object):
 
         """
         output_name = f"{self._output_dir}/{prefix}_vignet{self._image_num}"
-        output_file = SqliteDict(output_name + ".sqlite")
-
-        for _index in output_dict.keys():
-            output_file[str(_index)] = output_dict[_index]
-
-        output_file.commit()
-        output_file.close()
+        write_sqlitedict(output_name + ".sqlite", output_dict)
 
 
 def get_original_vignet(galcat_path):

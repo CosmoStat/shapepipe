@@ -240,12 +240,36 @@ machines:
     data: *alliance_data
 
   candide:
+    # pscomp nodes have 48-64 cores, 515 GB-1 TB and at least 0.9 TB of
+    # node-local /scratch; comp nodes 24-48 cores and 128-386 GB. n17 serves
+    # /n17data and has no /automnt/n17data, the path the login node resolves
+    # it to; n36 is not for ShapePipe jobs.
     base_dir: /n17data/UNIONS/WL
+    shards:
+      tiles: 2
+      per_job: 1
+      cpus: 48
+      mem_gb: 200
+      walltime: "12:00:00"
+      accounts: [cusers]
+      sbatch: --partition=comp,pscomp --exclude=n17,n36
+    # n03, whole: one RTX 8000 48 GB, 24 cores, 125 GB.
+    gpu:
+      sbatch: --partition=comp --gres=gpu:RTX8000:1
+      walltime: "12:00:00"
+      cpus: 24
+      mem_gb: 110
+      accounts: [cusers]
     data:
       retrieve: vos
       inputs:
         masks: $base_dir/masks/dr6-2026-08
         catalogues: vos:cfis/tiles_DR6
+      # /n23data1 has the bandwidth and the room; /n17data does not.
+      outputs: &candide_outputs
+        run_dir: /n23data1/cdaley/unions-pipeline/work/$run
+        products_dir: /n23data1/cdaley/unions-pipeline/runs/$run
+        index_db: /n23data1/cdaley/unions-pipeline/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/containers/shapepipe_develop-runtime-20260718.sif
     image_sims:
       retrieve: symlink
@@ -254,6 +278,7 @@ machines:
         # picks the grid by setting `run:` alone.
         tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
         exposures: /n09data/hervas/skills_out/$run/images/SP_exp
+      outputs: *candide_outputs
       # Dictionary of PSF model stamps, which psf_model: fake reads in place
       # of an exposure PSF fit.
       psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 

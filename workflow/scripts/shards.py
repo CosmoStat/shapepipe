@@ -189,7 +189,9 @@ def cmd_submit(c, a):
     want = [s for s in c.shards
             if not a.shards or int(s[len("shard_"):]) in {int(x) for x in a.shards.split(",")}]
     queued = c.queued()
-    symlink = c.cfg.get("retrieve") == "symlink"
+    # Image simulations are read where they are; `sp stage` names only survey files.
+    symlink = (c.cfg.get("retrieve") == "symlink"
+               and c.cfg.get("input_type") != "image_sims")
     include_catalogues = (
         c.cfg.get("tile_detection", "unions_catalogue") == "unions_catalogue"
     )

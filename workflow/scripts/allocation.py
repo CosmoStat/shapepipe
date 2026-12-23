@@ -88,14 +88,45 @@ import gpu_servers  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
-# Packing inside one node. Rules are sized for one SLURM job each; on a
-# shared node these keep the exposure chain narrow (PSFEx scales poorly past
-# two threads) and size ngmix chunks by what they use: a stock chunk ~14 GB, a
-# jax chunk (a feeder of the GPU server) ~1.4 GB and a numba chunk ~0.6 GB
-# resident on Fir.
-PACKING = ["--set-threads", "exp_split=4", "exp_psf=2", "tile_merge_headers=1",
-           "--set-resources", "exp_psf:mem_mb=8000*attempt"]
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
+STANDALONE_PSF_MODES = (
+    "rung2_nonaffine",
+    "stack5",
+    "jax_nonaffine",
+    "jax_nonaffine_chromatic",
+    "jax_nonaffine_shared_optics",
+    "stack5_shared_optics",
+)
+
+
+def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
+    """Build Snakemake thread and resource packing flags for one allocation."""
+    psf_backend = str(pass_cfg.get("psf_backend") or "auto").strip().lower()
+    standalone_psf_gpu = (
+        has_jax_gpu
+        and psf_backend != "cpu"
+        and (pass_cfg.get("psf_model") or "psfex") == "psfex"
+        and pass_cfg.get("psfex_reg_prior") in STANDALONE_PSF_MODES
+    )
+    # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
+    # persistent GPU server runs the PSF fit.
+    exp_psf_threads = min(4, cores) if standalone_psf_gpu else 2
+    set_threads = [
+        "exp_split=4",
+        f"exp_psf={exp_psf_threads}",
+        "tile_merge_headers=1",
+    ]
+    if has_jax_gpu and tr_wants_gpu:
+        # GPU Tractor/frostz executes inside the persistent server; reserve
+        # 2 CPU threads for concurrent band loading without locking the node.
+        set_threads.append("tile_tractor=2")
+    return [
+        "--set-threads",
+        *set_threads,
+        "--set-resources",
+        "exp_psf:mem_mb=8000*attempt",
+        f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
+    ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
@@ -398,6 +429,7 @@ def main():
     elif _nb == "cpu":
         cfg["ngmix_backend"] = raw["ngmix_backend"] = "numba"
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
+    os.environ.setdefault("SP_PROFILE", machine)
     entry = cfg.get("machines", {}).get(machine) or {}
     # Shaped as `sp submit` shaped the job (shards.Campaign): a GPU job takes the
     # machine's gpu entry over its shards entry, under the run's shards (a whole
@@ -473,14 +505,7 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
 
     passes = raw.pop("star_split_passes", None)
-    _standalone_modes = (
-        "rung2_nonaffine",
-        "stack5",
-        "jax_nonaffine",
-        "jax_nonaffine_chromatic",
-        "jax_nonaffine_shared_optics",
-        "stack5_shared_optics",
-    )
+    _standalone_modes = STANDALONE_PSF_MODES
     _psf_wants_gpu = (
         str(cfg.get("psf_backend") or "auto").strip().lower() != "cpu"
         and (
@@ -515,6 +540,14 @@ def main():
         and gpu_servers.gpus()
         and (_psf_wants_gpu or _det_wants_gpu or _tr_wants_gpu or _fz_wants_gpu)
     )
+    has_jax_gpu = needs_jax_gpu or bool(
+        os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER")
+    )
+
+    def _packing_args(pass_cfg):
+        return packing_args(
+            pass_cfg, cores, has_jax_gpu, tr_wants_gpu=_tr_wants_gpu
+        )
     psf_servers = []
     if needs_jax_gpu:
         psf_servers, psf_socks = gpu_servers.start_psf(cfg, dest / "logs")
@@ -572,8 +605,7 @@ def main():
             }
             cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
                    "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-                   "--resources", f"mem_mb={mem_mb}", *PACKING,
-                   f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(cfg.get('ngmix_backend'), 14000)}*attempt",
+                   "--resources", f"mem_mb={mem_mb}", *_packing_args(pass_raw),
                    *extra]
             print(f"sp: pass {pname} ({idx + 1}/{len(passes)}, reuse_prep={pass_raw['psf_reuse_prep']}) "
                   f"in allocation {pstatus['job']} on {pstatus['node']}: {cores} cores, "
@@ -615,8 +647,7 @@ def main():
               "ngmix_backend": cfg.get("ngmix_backend") or "stock"}
     cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
            "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-           "--resources", f"mem_mb={mem_mb}", *PACKING,
-           f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(cfg.get('ngmix_backend'), 14000)}*attempt",
+           "--resources", f"mem_mb={mem_mb}", *_packing_args(cfg),
            *extra]
     print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)

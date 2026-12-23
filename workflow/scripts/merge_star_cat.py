@@ -10,6 +10,12 @@ recording which CCD each row came from. It is the input to the rho/tau
 statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
+Each row is a held-out star with the HSM moments of the star (``HSM_*_STAR``),
+of the PSF model without the held-out stars' contribution (``HSM_*_PSF``), of
+the PSF model galaxies receive at the same reference magnitude
+(``HSM_*_PSF_GAL``) and of that model in the zero-flux limit galaxies receive it
+in (``HSM_*_PSF_GAL_ZEROFLUX``).
+
 ``psfex_stars/<exp>`` holds the stars PSFEx's fit accepted (``FLAGS_PSF == 0``
 in each CCD's ``psfex_cat``): position on the CCD, ``SNR_PSF``, SExtractor's
 ``SNR_WIN`` and ``MAG_AUTO``, and ``CCD_NB``. They set the noise of each CCD's PSF model. The group covers the exposures whose
@@ -87,7 +93,14 @@ COLUMNS = ("X", "Y", "RA", "DEC",
            "HSM_M4_1_PSF", "HSM_M4_2_PSF", "HSM_RHO4_PSF",
            "HSM_G1_STAR", "HSM_G2_STAR", "HSM_T_STAR",
            "HSM_M4_1_STAR", "HSM_M4_2_STAR", "HSM_RHO4_STAR",
-           "HSM_FLAG_PSF", "HSM_FLAG_STAR")
+           "HSM_FLAG_PSF", "HSM_FLAG_STAR",
+           "HSM_G1_PSF_GAL", "HSM_G2_PSF_GAL", "HSM_T_PSF_GAL",
+           "HSM_M4_1_PSF_GAL", "HSM_M4_2_PSF_GAL", "HSM_RHO4_PSF_GAL",
+           "HSM_FLAG_PSF_GAL",
+           "HSM_G1_PSF_GAL_ZEROFLUX", "HSM_G2_PSF_GAL_ZEROFLUX",
+           "HSM_T_PSF_GAL_ZEROFLUX", "HSM_M4_1_PSF_GAL_ZEROFLUX",
+           "HSM_M4_2_PSF_GAL_ZEROFLUX", "HSM_RHO4_PSF_GAL_ZEROFLUX",
+           "HSM_FLAG_PSF_GAL_ZEROFLUX")
 # @sc [label:schema] star-merge-optional-dtypes
 # Pin optional dtypes even when every member lacks these columns; otherwise
 # exposure datasets can have incompatible structured dtypes at concatenation.

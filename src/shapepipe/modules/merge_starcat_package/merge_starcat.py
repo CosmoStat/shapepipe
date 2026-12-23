@@ -575,6 +575,20 @@ class MergeStarCatPSFEX(object):
         ("HSM_M4_1_STAR", "HSM_M4_1_STAR"), ("HSM_M4_2_STAR", "HSM_M4_2_STAR"),
         ("HSM_RHO4_STAR", "HSM_RHO4_STAR"),
         ("HSM_FLAG_PSF", "HSM_FLAG_PSF"), ("HSM_FLAG_STAR", "HSM_FLAG_STAR"),
+        ("HSM_G1_PSF_GAL", "HSM_G1_PSF_GAL"),
+        ("HSM_G2_PSF_GAL", "HSM_G2_PSF_GAL"),
+        ("HSM_T_PSF_GAL", "HSM_T_PSF_GAL"),
+        ("HSM_M4_1_PSF_GAL", "HSM_M4_1_PSF_GAL"),
+        ("HSM_M4_2_PSF_GAL", "HSM_M4_2_PSF_GAL"),
+        ("HSM_RHO4_PSF_GAL", "HSM_RHO4_PSF_GAL"),
+        ("HSM_FLAG_PSF_GAL", "HSM_FLAG_PSF_GAL"),
+        ("HSM_G1_PSF_GAL_ZEROFLUX", "HSM_G1_PSF_GAL_ZEROFLUX"),
+        ("HSM_G2_PSF_GAL_ZEROFLUX", "HSM_G2_PSF_GAL_ZEROFLUX"),
+        ("HSM_T_PSF_GAL_ZEROFLUX", "HSM_T_PSF_GAL_ZEROFLUX"),
+        ("HSM_M4_1_PSF_GAL_ZEROFLUX", "HSM_M4_1_PSF_GAL_ZEROFLUX"),
+        ("HSM_M4_2_PSF_GAL_ZEROFLUX", "HSM_M4_2_PSF_GAL_ZEROFLUX"),
+        ("HSM_RHO4_PSF_GAL_ZEROFLUX", "HSM_RHO4_PSF_GAL_ZEROFLUX"),
+        ("HSM_FLAG_PSF_GAL_ZEROFLUX", "HSM_FLAG_PSF_GAL_ZEROFLUX"),
     )
     # Present in psfex_interp output, absent from pix2wcs-converted files;
     # zero-filled when missing rather than failing the merge.

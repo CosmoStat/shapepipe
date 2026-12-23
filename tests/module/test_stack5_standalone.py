@@ -8,6 +8,7 @@ import sys
 import time
 from pathlib import Path
 
+import galsim
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -18,6 +19,7 @@ from shapepipe.modules.jax_psf_package.bpz_chromatic import (
 )
 from shapepipe.modules.jax_psf_package.gpu_server import submit_to_server
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
+from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.pipeline.config import SetUpParser
 
 
@@ -115,6 +117,78 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
 
 
+def _validation_table(tmp_path, name, star_cat, star_field):
+    """Validation table of a sheared Gaussian model whose ``STAR_FIELD`` slots
+    are constant ``(dg1, dg2, dlnT)`` triplets; ``None`` writes no star field."""
+    n = 51
+    model = galsim.Gaussian(sigma=2.0).shear(g1=0.03, g2=-0.02).drawImage(
+        nx=n, ny=n, scale=1.0, method="no_pixel", dtype=float
+    ).array
+    basis = np.zeros((6, n, n))
+    basis[0] = model
+    table = fits.BinTableHDU.from_columns(
+        [fits.Column(name="PSF_MASK", format=f"{basis.size}E",
+                     dim=f"({n},{n},6)", array=basis[None])]
+    )
+    table.header.update(
+        POLDEG1=2, POLZERO1=1024.0, POLSCAL1=1024.0, POLZERO2=2306.0,
+        POLSCAL2=2306.0, PSF_SAMP=1.0, ACCEPTED=80, CHI2=1.0,
+    )
+    hdul = fits.HDUList([fits.PrimaryHDU(), table])
+    if star_field is not None:
+        grid = np.broadcast_to(
+            np.array(star_field)[:, :, None, None],
+            (3, 3, sf.GRID_NY, sf.GRID_NX),
+        )
+        sf.write_star_field(hdul, grid, model)
+    out = tmp_path / name
+    out.mkdir()
+    psf = out / "model-1234567-5.psf"
+    hdul.writeto(psf)
+    PSFExInterpolator(
+        str(psf), str(star_cat), str(out), "-1234567-5",
+        logging.getLogger("test_validation"),
+        pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
+    ).process_validation()
+    return fits.getdata(out / "validation_psf-1234567-5.fits", 2)
+
+
+def test_validation_records_the_galaxies_psf_at_held_out_stars(tmp_path):
+    """``HSM_*_PSF_GAL_ZEROFLUX``, ``HSM_*_PSF`` and ``HSM_*_PSF_GAL`` are the
+    moments of ``STAR_FIELD``'s slots 0 (every star, zero flux), 1 (without the
+    held-out stars) and 2 (every star, slot 1's magnitude), and all agree for a
+    model without a star field."""
+    star_cat = tmp_path / "star_split_ratio_10-1234567-5.fits"
+    _write_synthetic_star_ldac(star_cat, 5, np.random.default_rng(1), n_stars=6)
+    every_star, train_only = (0.01, 0.0, 0.03), (-0.01, 0.005, 0.0)
+    zero_flux = (0.01, -0.01, -0.02)
+
+    both = _validation_table(
+        tmp_path, "both", star_cat, (zero_flux, train_only, every_star)
+    )
+    galaxy = _validation_table(tmp_path, "galaxy", star_cat, (every_star,) * 3)
+    held_out = _validation_table(tmp_path, "held_out", star_cat, (train_only,) * 3)
+    faint = _validation_table(tmp_path, "faint", star_cat, (zero_flux,) * 3)
+    plain = _validation_table(tmp_path, "plain", star_cat, None)
+
+    for moment in ("G1", "G2", "T", "M4_1", "M4_2", "RHO4", "FLAG"):
+        psf, psf_gal = f"HSM_{moment}_PSF", f"HSM_{moment}_PSF_GAL"
+        np.testing.assert_array_equal(both[psf_gal], galaxy[psf])
+        np.testing.assert_array_equal(both[psf], held_out[psf])
+        np.testing.assert_array_equal(both[f"{psf_gal}_ZEROFLUX"], faint[psf])
+        np.testing.assert_array_equal(plain[psf_gal], plain[psf])
+        np.testing.assert_array_equal(plain[f"{psf_gal}_ZEROFLUX"], plain[psf])
+    assert (both["HSM_FLAG_PSF_GAL"] == 0).all()
+    dg = np.hypot(
+        both["HSM_G1_PSF_GAL"] - both["HSM_G1_PSF"],
+        both["HSM_G2_PSF_GAL"] - both["HSM_G2_PSF"],
+    )
+    np.testing.assert_allclose(dg, np.hypot(0.02, 0.005), rtol=0.05)
+    np.testing.assert_allclose(
+        both["HSM_T_PSF_GAL"] / both["HSM_T_PSF"], np.exp(0.03), atol=2e-3
+    )
+
+
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
     pytest.importorskip("jax")
     from shapepipe.modules.jax_psf_package.pipeline import (
@@ -171,7 +245,9 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
             reserve_gate={"max_dg": 0.04, "max_dT": 0.08, "ref_n": 12},
         )
         interp.process_validation(psfex_cat_path=None)
-        assert (val_out / f"validation_psf-2236653-{ccd}.fits").is_file()
+        val = fits.getdata(val_out / f"validation_psf-2236653-{ccd}.fits", 2)
+        assert (val["HSM_FLAG_PSF_GAL"] == 0).all()
+        assert not np.array_equal(val["HSM_G1_PSF_GAL"], val["HSM_G1_PSF"])
 
         # Chromatic shift works on the written standalone .psf
         pos = np.array([[1000.0, 2000.0], [1000.0, 2000.0]])
