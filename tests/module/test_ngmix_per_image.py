@@ -14,7 +14,6 @@ import numpy as np
 import pytest
 from ngmix import Jacobian
 from ngmix.observation import Observation, ObsList
-from sqlitedict import SqliteDict
 
 from shapepipe.modules.ngmix_package import numba_metacal as nm
 from shapepipe.modules.ngmix_package.ngmix import (
@@ -210,13 +209,14 @@ def test_the_tile_segmentation_masks_nothing(tmp_path, monkeypatch):
     """With the switch on, the observations carry no neighbour treatment from
     the tile's segmentation: every mask comes from the image's own decisions."""
     from shapepipe.modules.ngmix_package import ngmix as sp
+    from shapepipe.pipeline.sqlite_store import write_sqlitedict
 
     monkeypatch.chdir(tmp_path)
-    inputs = ["cat", "gal", "bkg", "psf", "wt", "flag"]
-    for store in (*inputs, "wcs"):
-        SqliteDict(store, autocommit=True).close()
+    # The vignette stores and the WCS log open read-only, so they must exist.
+    for store in ("gal", "bkg", "psf", "wt", "flag", "wcs"):
+        write_sqlitedict(store, {})
     ng = sp.Ngmix(
-        inputs, "out", "-000-000", 30.0,
+        ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
         "wcs", logging.getLogger("test"), blend_handling="uberseg", backend="numba",
         metacal_noise="fusion", per_image_detection=True,
     )
