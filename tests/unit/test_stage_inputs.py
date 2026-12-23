@@ -356,4 +356,4 @@ def test_the_stage_stops_without_the_photoz_weights_it_cannot_fetch(
 
 def test_the_masks_staged_are_those_the_catalogue_reads():
     ini = (SCRIPTS.parent / "config/cfis/config_tile_Mc.ini").read_text()
-    assert set(stage_cadc.MASKS) == set(re.findall(r"mask_ugriz_\w+\.hsp", ini))
+    assert set(stage_cadc.MASKS) == set(re.findall(r"mask_ugriz_[\w-]+\.hsp", ini))
