@@ -314,6 +314,8 @@ machines:
         products_dir: /n23data1/$USER/unions-pipeline/runs/$run
         index_db: /n23data1/$USER/unions-pipeline/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
+      # JAX for CPUs, which the PSF fit needs and neither of candide's images has.
+      pythonpath: &candide_jax /n23data1/cdaley/unions-pipeline/self-contained-default/jaxcpu
     image_sims:
       retrieve: symlink
       inputs:
@@ -326,6 +328,7 @@ machines:
       # of an exposure PSF fit.
       psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 
       container: /n17data/cdaley/containers/shapepipe_im_sims-runtime.sif
+      pythonpath: *candide_jax
 
 # Optional per-exposure retention, in addition to mandatory psf_validation.
 # Entries name products in workflow/scripts/persist_exp.py's PRODUCTS table;
