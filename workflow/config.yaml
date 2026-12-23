@@ -43,10 +43,13 @@ input_types:
     tile_detection: unions_catalogue
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: psfex
+    # @sc [decision:masking.pixel_mask_source]
+    exposure_masking: weightmask
   image_sims:
     tile_detection: sextractor
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fake
+    exposure_masking: survey
     # Epoch-membership CCD bounds (config_tile_Sx.ini CCD_SIZE, 0-based,
     # strict): the simulated CCDs are 2048x4612 with no overscan, so a stamp
     # centre rounds onto the image only for 0 < x < 2047, 0 < y < 4611. Data
@@ -54,18 +57,27 @@ input_types:
     # @sc [decision:detection.epoch_membership_ccd_bounds]
     ccd_size: 0,2047,0,4611
 
-# Entries per machine (SP_PROFILE, default nibi; implemented: nibi, candide)
-# and input_type. A run config may instead state `machine:`, which must
-# then agree with SP_PROFILE.
+# Entries per machine (SP_PROFILE, default nibi; implemented: fir, nibi,
+# narval, rorqual, trillium, candide) and input_type. A run config may instead
+# state `machine:`, which must then agree with SP_PROFILE.
 # - base_dir
+# - shards: how `sp submit` cuts a campaign into `sp run --in-allocation` jobs
+#   on this machine (workflow/scripts/shards.py documents each key); a run
+#   config's own `shards:` overrides it key by key
 # - tile_list: text file with tile IDs
 # - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
-# - inputs.masks (data only): the UNIONS sky-fixed masks, one boolean
-#   healsparse map per bit of the band-combined ugriz mask (nside 131072,
-#   True = masked), queried per object by make_cat -- never rasterized.
-#   Consumed by MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which
-#   carries the bit table. Required for input_type: data.
+# - inputs.masks: the UNIONS sky-fixed masks, one boolean healsparse map per
+#   bit of the band-combined ugriz mask (nside 131072, True = masked), queried
+#   per object -- never rasterized. Data tiles consume them through
+#   MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which carries the bit
+#   table; PSF-star selection vetoes the manual mask (bit 8) through MASK_PATHS
+#   in the exposure configs, which the simulations share. Required unless
+#   input_type: image_sims with psf_model: fake (mask_users in the Snakefile).
+# - inputs.star_colours (optional): FITS table of RA, DEC, GI (dereddened
+#   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
+#   star_colour_runner to drop impure PSF training stars and give each star
+#   GI_COLOR. Unset, the star splits pass through unchanged.
 # - inputs.catalogues: UNIONS per-tile catalogues, a local directory
 #   (symlinked in) or a vos: URL (tile_detection: unions_catalogue)
 # - psf_dict: simulation PSF stamps (psf_model: fake)
@@ -74,25 +86,145 @@ input_types:
 #   needs clean: false and clean_tiles: false)
 # - outputs.index_db: path to bookkeeping index sqlite file
 # - container: image fallback; see workflow/scripts/container.py for resolution
+#
+# The five Alliance clusters share one data layout under base_dir, filled by
+# `sp stage` (tiles, exposures and catalogues from the CADC vault; the masks
+# with --masks): inputs/{tiles,exposures,catalogues}/ and masks/. A campaign
+# is runs/<run>/: its tile list (tiles.txt, unless the run config names
+# another `tile_list:`) and its products.
 
 machines:
-  nibi:
-    base_dir: /project/def-mjhudson
-    data:
-      tile_list: $base_dir/cdaley/sp-products/$run/tiles.txt
+  fir:
+    # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
+    # Jobs bill max(cores, GB/4), and a 2-tile shard takes 2-3 h on 48 cores,
+    # so small shards start sooner under a spent fairshare.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 2
+      per_job: 1
+      cpus: 48
+      mem_gb: 200
+      walltime: "4:00:00"
+      accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
+      sbatch: --exclude=fc20632
+    # A GPU node: 4 H100 80 GB, 48 cores, 1125 GB, 7.8 TB NVMe. 12 cores
+    # (11 ngmix feeders) per H100 hold its server 89% busy, 32 tiles per GPU-h.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 12
+      mem_gb: 250
+      accounts: [def-mjhudson_gpu, rrg-kyi_gpu, def-waerbeke_gpu]
+    data: &alliance_data
+      tile_list: $base_dir/runs/$run/tiles.txt
       retrieve: symlink
       inputs:
-        tiles: $base_dir/unions-wl/tiles
-        exposures: $base_dir/unions-wl/exposures
-        masks: $base_dir/unions-wl/masks/dr6-2026-08
-        # UNIONS per-tile catalogues (CFIS.<tile>.r.cat), fetched by vcp in
-        # the job: needs network from compute nodes and ~/.ssl/cadcproxy.pem.
-        catalogues: vos:cfis/tiles_DR6
+        tiles: $base_dir/inputs/tiles
+        exposures: $base_dir/inputs/exposures
+        catalogues: $base_dir/inputs/catalogues
+        masks: $base_dir/masks
       outputs:
-        run_dir: /scratch/cdaley/shapepipe-output/$run
-        products_dir: $base_dir/cdaley/sp-products/$run
-        index_db: $base_dir/cdaley/sp-products/$run/index/run_index.sqlite
-      container: $base_dir/cdaley/containers/shapepipe-develop-runtime.sif
+        run_dir: $base_dir/work/$run
+        products_dir: $base_dir/runs/$run
+        index_db: $base_dir/runs/$run/index/run_index.sqlite
+      container: $base_dir/containers/shapepipe.sif
+
+  nibi:
+    # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
+    # internet. /scratch is over quota, so the campaign lives on /project.
+    # (/project/6001537/cdaley/shapepipe is a symlink to a home checkout, so not there.)
+    base_dir: /project/6001537/cdaley/v2-1-0-edge/sp
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "12:00:00"
+      accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
+    # A GPU node: 8 H100 80 GB, 112 cores, 2 TB, 11 TB NVMe; def-sfabbro_gpu
+    # has no group share.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 14
+      mem_gb: 250
+      accounts: [def-mjhudson_gpu, def-waerbeke_gpu]
+    data: *alliance_data
+
+  narval:
+    # 64-core nodes, 249 GB, ~800 GB at $SLURM_TMPDIR, 7-day cap. Memory sets
+    # the shard: one 6-tile shard takes a whole node.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 64
+      mem_gb:
+      walltime: "20:00:00"
+      accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
+      sbatch: --nodes=1 --mem=0
+    # A GPU node: 4 A100 40 GB, 48 cores, 498 GB, 3.84 TB SSD (a batch of
+    # 512 needs ~17 GB of device memory).
+    gpu:
+      sbatch: --gpus-per-node=a100:1
+      walltime: "3:00:00"
+      cpus: 12
+      mem_gb: 124
+      accounts: [def-mjhudson_gpu, def-waerbeke_gpu, def-sfabbro_gpu]
+    data: *alliance_data
+
+  rorqual:
+    # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
+    # have no internet. A stock 6-tile shard on 56 cores spends ~1 h before
+    # ngmix and ~3 h in it (48 chunks, 30 at a time at 14 GB each), peaking at
+    # ~260 GB RSS and ~160 GB of local disk, so ask for 8 h and reserve the disk.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "8:00:00"
+      sbatch: --tmp=300G
+      accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
+    # A GPU node: 4 H100 80 GB, 64 cores, 498 GB, 3.84 TB NVMe.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 16
+      mem_gb: 124
+      accounts: [def-sfabbro_gpu, def-waerbeke_gpu, def-mjhudson_gpu]
+    data: *alliance_data
+
+  trillium:
+    # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
+    # disk, so each shard holds tmp_reserve_gb of memory back for it. A 6-tile
+    # shard's tree peaks near 230 GB (~9 GB of intermediates per exposure plus
+    # the tile store), so one shard fills a node. Jobs write only to /scratch.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 192
+      mem_gb:
+      tmp_reserve_gb: 260
+      walltime: "24:00:00"
+      accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
+      sbatch: --nodes=1
+    # The GPU subcluster (submit from trig-login01): 4 H100 80 GB, 96 cores,
+    # 750 GB per node. A job takes one GPU (a quarter node: 24 cores, 187.5 GB)
+    # or whole nodes; $SLURM_TMPDIR is a RAM disk. A 6-tile shard's prep tree
+    # (~225 GB) does not fit a quarter node, so Trillium runs jax campaigns
+    # split (shards.ngmix_job): prep on a CPU node (~11 min per 6-tile shard on
+    # 192 cores), then the finish from the shard's kept work (~67 GB) on one GPU.
+    gpu:
+      sbatch: --gpus-per-node=1
+      walltime: "3:00:00"
+      cpus: 24
+      mem_gb:
+      tmp_reserve_gb: 90
+      accounts: [def-waerbeke, def-mjhudson]
+    data: *alliance_data
 
   candide:
     base_dir: /n17data/UNIONS/WL
@@ -109,6 +241,7 @@ machines:
         # picks the grid by setting `run:` alone.
         tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
         exposures: /n09data/hervas/skills_out/$run/images/SP_exp
+        masks: $base_dir/masks/dr6-2026-08
       # Dictionary of PSF model stamps, which psf_model: fake reads in place
       # of an exposure PSF fit.
       psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 
@@ -140,7 +273,7 @@ machines:
 #                       the PSFEx model itself. Keeping it means the PSF can be
 #                       re-interpolated at ANY position later without rebuilding the
 #                       exposure chain — the single most capability-adding entry here.
-#   psfex_cat       psfex_cat-*.cat             unmeasured
+#   psfex_cat       psfex_cat-*.cat             0.8 MB
 #                       PSFEx's own output catalogue (FITS_LDAC): the per-star FLAGS_PSF
 #                       and CHI2_PSF, i.e. WHICH stars outlier rejection clipped. Not
 #                       recoverable from anything else — the .psf header keeps only the
@@ -172,12 +305,12 @@ machines:
 # reruns the packing (seconds) and NOT exp_psf (four hours per exposure). That
 # separation is the whole reason exp_persist is a rule of its own.
 #
-# THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0):
+# THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0),
 # the model that lets the PSF be re-interpolated at any position later without
-# rebuilding the exposure chain from VOS, which is the single most
-# capability-adding thing an exposure can keep. Add psfex_cat for a production
-# run if you want to know which stars PSFEx clipped; the star_* products are for
-# selection studies and cost an order of magnitude more.
+# rebuilding the exposure chain from VOS, and psfex_cat (0.8 MB), which says
+# which stars each fit used: star_cat_merge writes their positions and S/N to
+# full_starcat's psfex_stars group. The star_* products are for selection
+# studies and cost an order of magnitude more.
 #
 # THIS LIST IS EXPOSURE-SIDE ONLY. Tile-side retention is not configurable: the
 # tile products that persist are final_cat and tile_make_cat.json, written by
@@ -189,6 +322,7 @@ machines:
 # otherwise cleanup deletes persistent products. The Snakefile enforces this.
 persist_exp:
   - psf_model
+  - psfex_cat
 
 # Per-exposure store reclamation once every tile reading it has its vignets.
 clean: true
@@ -220,15 +354,83 @@ ngmix_chunks: 8
 
 # What ngmix puts in defect pixels before metacal: interpolate (short bounded
 # runs interpolated, the rest noise-filled) or noise (every defect
-# noise-filled, vetoed at the noise-fill radius; defect_weighting then has
-# nothing to act on). Astra decision shape_measurement.defect_fill. Unset:
+# noise-filled; defect_weighting then has nothing to act on). D0 rejects
+# either fill on the object's ISO footprint. Astra decision
+# shape_measurement.defect_fill. Unset:
 # interpolate.
 # defect_fill: noise
 
 # PSFEx configuration file under workflow/config/<chain>/ (exp_psf).
-# Unset: default.psfex (Run 1: PSF_SAMPLING 1.0, PSF_SIZE 51,51).
-# Set default_0p7.psfex for Run 2 (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
-# psfex_config: default_0p7.psfex
+# Unset: default_0p7.psfex (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
+# Set default.psfex for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
+# psfex_config: default.psfex
+
+# PSFEx stamp phase rendering (exp_psf validation and tile_vignets galaxy path).
+# Unset (true for psf_model: psfex): renders each PSF stamp at the star VIGNET
+# or galaxy-epoch sub-pixel phase (with ngmix Jacobian registration).
+# Set false for centred Run-1 reproduction.
+# stamp_phase: false
+
+# Per-exposure weight map and defect mask source: `weightmask` (default for
+# real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
+# L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
+# delivered survey static bad pixels less compact value-8 CR islands) or
+# `survey` (delivered survey weight/flag images; default for image_sims).
+# Under `weightmask`, tile_ngmix defaults to `ngmix_weight_source: exposure_weight`
+# (feeding weightmask inverse-variance weights directly into ngmix); under
+# `survey`, ngmix defaults to `bkg_rms` (SExtractor 1/BACKGROUND_RMS^2).
+# exposure_masking: survey
+# ngmix_weight_source: exposure_weight
+# weightmask_config: /path/to/weightmask_overrides.yml
+# weightmask_streaks: false
+# weightmask_preserve_survey_mask: true
+# weightmask_flat_dir: /path/to/flats
+
+# PSF star selection (config/<input>/<psf_star_selection>.setools):
+# star_selection (windowed size within 4 sigma of the stellar locus) or
+# star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
+# locus, and no Gaia DR3 binary within 1 arcsec). The second needs
+# gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
+# on a login node with workflow/scripts/build_gaia_binaries.py.
+psf_star_selection: star_selection
+# gaia_binary_cat: /path/to/gaia_binaries.npz
+
+# Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
+# each CCD's linear and quadratic modes are shrunk toward a degree-6
+# polynomial across the whole focal plane, fitted to all of the exposure's
+# CCDs (fp_global), with penalties in effective training stars. Set
+# psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
+# (Run 1).
+# @sc [decision:star_selection_psf.psf_regularisation]
+psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static
+psfex_reg_fp_degree: 6            # focal-plane polynomial degree
+psfex_reg_lambda: 120             # quadratic penalty (0 = off)
+psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+
+# Metacalibration's noise correction and reconvolution kernel
+# (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
+# FusionFilter, which adds only the noise the shear anisotropy needs; ngmix's
+# own default is `fixnoise`.
+# @sc [decision:shape_measurement.metacal_scheme]
+metacal_noise: fusion
+metacal_psf: fitgauss
+
+# Objects sharing ngmix's 3-arcsec position-seed box get their own random
+# streams (their rank in the box enters the seed); false gives them the box's
+# one stream, hence identical metacal noise.
+ngmix_seed_box_rank: true
+
+# ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
+# table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
+# object>.fits). They leave the catalogue unchanged.
+single_epoch: true
+
+# Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
+# HSC z coadds, WISHES.<tile>.z.fits. Set, ngmix fits each object the tile's z
+# coadd covers on its r epochs and its z stamp, and the catalogue carries the
+# z columns (config/*/final_cat_hsc_z.param). Needs ngmix_backend stock and
+# metacal_noise fusion. Unset: r only.
+# hsc_z_dir: /path/to/wishes_hsc_z
 
 # Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
