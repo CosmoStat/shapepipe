@@ -28,14 +28,6 @@ from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
 from shapepipe.modules.tractor_runner import tractor_runner
 
 
-def _require_jax():
-    """Import JAX and ``jax_backend`` or skip cleanly on JAX-less hosts."""
-    jax = pytest.importorskip("jax", reason="JAX tests require JAX installed")
-    from shapepipe.modules.tractor_package import jax_backend
-
-    return jax, jax_backend
-
-
 def _gaussian_psf(
     size: int = 21,
     sigma: float = 2.0,
@@ -84,7 +76,9 @@ def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
 
 def test_analytic_kspace_derivatives_match_jax_jacfwd():
     """Analytic k-space template Jacobian must match jax.jacfwd to 1e-4."""
-    jax, jax_backend = _require_jax()
+    import jax
+
+    from shapepipe.modules.tractor_package import jax_backend
     import jax.numpy as jnp
 
     rng = np.random.default_rng(42)
@@ -236,7 +230,8 @@ def test_schur_shape_covariance_matches_full_block_inverse():
 @pytest.mark.parametrize("sky", [False, True])
 def test_jax_and_numpy_backends_exact_parity(sky):
     """JAX backend and pure-NumPy CPU fallback must match closely."""
-    _, jax_backend = _require_jax()
+    from shapepipe.modules.tractor_package import jax_backend
+
     rng = np.random.default_rng(123 if not sky else 456)
     stamp_s, n_bands, n_src, n_scenes = 32, 3, 2, 4
     fft_n = jax_backend.fft_size(stamp_s)

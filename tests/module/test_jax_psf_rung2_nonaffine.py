@@ -6,7 +6,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
-jax = pytest.importorskip("jax")
+import jax
 import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)

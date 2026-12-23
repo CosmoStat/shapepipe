@@ -286,7 +286,7 @@ def test_ngmix_jacobian_and_uberseg_parity():
 
 
 def test_tractor_jax_unified_sky_cache():
-    jax_backend = pytest.importorskip("shapepipe.modules.tractor_package.jax_backend")
+    from shapepipe.modules.tractor_package import jax_backend
     rng = np.random.default_rng(99)
     n_scenes, n_bands, s = 4, 2, 32
     yy, xx = np.mgrid[:21, :21] - 10.0

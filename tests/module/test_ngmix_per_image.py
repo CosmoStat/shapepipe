@@ -14,6 +14,7 @@ import numpy as np
 import pytest
 from ngmix import Jacobian
 from ngmix.observation import Observation, ObsList
+from sqlitedict import SqliteDict
 
 from shapepipe.modules.ngmix_package import numba_metacal as nm
 from shapepipe.modules.ngmix_package.ngmix import (
@@ -211,18 +212,21 @@ def test_the_tile_segmentation_masks_nothing(tmp_path, monkeypatch):
     from shapepipe.modules.ngmix_package import ngmix as sp
 
     monkeypatch.chdir(tmp_path)
+    inputs = ["cat", "gal", "bkg", "psf", "wt", "flag"]
+    for store in (*inputs, "wcs"):
+        SqliteDict(store, autocommit=True).close()
     ng = sp.Ngmix(
-        ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
+        inputs, "out", "-000-000", 30.0,
         "wcs", logging.getLogger("test"), blend_handling="uberseg", backend="numba",
         metacal_noise="fusion", per_image_detection=True,
     )
     assert ng._blend_handling == "none"
 
 
+@pytest.mark.usefixtures("small_jax_batches")
 def test_jax_engine_finds_and_fits_the_rows_numba_does():
     """The JAX engine's two programs and the host decisions between them give
     the numba engine's rows, and fits that agree to the fits' tolerance."""
-    pytest.importorskip("jax")
     from shapepipe.modules.ngmix_package.batches import obs_arrays
     from shapepipe.modules.ngmix_package.ngmix import JaxBackend
 
@@ -232,12 +236,9 @@ def test_jax_engine_finds_and_fits_the_rows_numba_does():
         (scene([(0.3, -0.2, 400.0, 0.4, 0.2, -0.1)], seed=13), pid.Candidate()),
         (scene(PAIR, seed=14, streak=(25, 30)), pid.Candidate()),
     ]
-    from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
-
     backend = JaxBackend(
         per_image=True, metacal_noise="fusion", metacal_psf="fitgauss"
     )
-    backend._run = JaxEngine(batch_size=4).run
     cen_sigma = PRIOR.cen_prior.sigma1
     jax_res = backend._fit_per_image(
         [c for _, c in scenes], [obs_arrays(o) for o, _ in scenes],

@@ -569,10 +569,7 @@ class FrostzBundle:
         import jax
         import jax.numpy as jnp
 
-        if platform == "gpu":
-            dev = next(d for d in jax.devices() if d.platform == "gpu")
-        else:
-            dev = jax.devices()[0]
+        dev = jax.devices(None if platform == "default" else platform)[0]
         state_key = str(dev)
         if state_key in self._jax_state:
             return self._jax_state[state_key], dev

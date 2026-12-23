@@ -131,7 +131,9 @@ RUN apt-get update -y --quiet && \
 # All extras pre-installed (dev = doc + jupyter + lint + release + test +
 # fitsio): the image is read-only once shipped (a SIF, or a non-`--writable`
 # sandbox), so a live `uv sync --extra X` there fails on the read-only
-# filesystem. Baking every extra in means nothing needs one.
+# filesystem. Baking every extra in means nothing needs one. The one extra left
+# out is `cuda`: JAX runs on the CPU here, and a cluster with GPUs puts the
+# ~6 GB CUDA build on the PYTHONPATH (workflow/README.md, "ngmix backends").
 RUN uv sync --frozen --no-install-project --extra dev
 
 COPY . /app/.
