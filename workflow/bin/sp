@@ -12,6 +12,24 @@
 #                      See workflow/Snakefile for index construction between phases.
 #                      ARGS (--jobs, -n, --forcerun, ...) pass through to both.
 #                      FILE overrides workflow/config.yaml (read automatically).
+#   sp run --in-allocation [-c FILE] [ARGS...]
+#                      the same campaign, run entirely inside the Slurm
+#                      allocation sp is called from, on node-local disk, then
+#                      published to outputs.products_dir
+#                      (workflow/scripts/allocation.py).
+#   sp submit [-c FILE] [--shards 0,3] [--dry-run]
+#                      run the campaign as shards, one `sp run --in-allocation`
+#                      Slurm job each; rerun to submit what is left.
+#   sp status [-c FILE] [-v]
+#                      per-shard state and cost (workflow/scripts/shards.py).
+#   sp serve -c FILE LOGS
+#                      inside an allocation, start one ngmix GPU server per GPU
+#                      and print the shell line that exports SP_NGMIX_SERVER
+#                      (workflow/scripts/gpu_servers.py).
+#   sp stage [-c FILE] [--masks] [--streams N]
+#                      fetch the campaign's tiles and exposures from the CADC
+#                      vault for `retrieve: symlink`; login node, resumable
+#                      (workflow/scripts/stage_cadc.py).
 #   sp report [ARGS...]  emit run_report.json (mid-run is fine).
 #   sp container VERB    manage the image every job runs inside: pull, status,
 #                      sandbox, exec, resolve. `sp container --help` documents
@@ -60,11 +78,14 @@ PROFILE="${SP_PROFILE:-nibi}"
 # Stop at -- or container exec so delegated commands keep their own -c.
 # Pass --config k=v through to Snakemake unchanged.
 RUN_CONFIG="${SP_RUN_CONFIG:-}"
+IN_ALLOCATION=0
 _sp_args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --)
       shift; _sp_args+=("$@"); break ;;
+    --in-allocation)
+      IN_ALLOCATION=1; shift ;;
     -c|--config-file)
       [ $# -ge 2 ] || { echo "sp: $1 needs a file" >&2; exit 2; }
       RUN_CONFIG="$2"; shift 2 ;;
@@ -107,6 +128,30 @@ elif ! command -v snakemake >/dev/null 2>&1; then
   echo "sp: no venv at $VENV and no snakemake on PATH (set SP_SNAKEMAKE_ENV)" >&2
   exit 2
 fi
+
+# Verbs that drive a campaign from outside it: each is one Python script on
+# the host, reading the same resolved run config.
+case "${1:-}" in
+  run)
+    if [ "$IN_ALLOCATION" = 1 ]; then
+      shift
+      [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: --in-allocation needs -c FILE" >&2; exit 2; }
+      exec python "$SCRIPTS/allocation.py" "$SP_RUN_CONFIG" "$@"
+    fi ;;
+  submit|status)
+    [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: $1 needs -c FILE" >&2; exit 2; }
+    verb="$1"; shift
+    exec python "$SCRIPTS/shards.py" "$verb" "$SP_RUN_CONFIG" "$@" ;;
+  serve)
+    [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: serve needs -c FILE" >&2; exit 2; }
+    shift
+    exec python "$SCRIPTS/gpu_servers.py" "$SP_RUN_CONFIG" "$@" ;;
+  stage)
+    [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: stage needs -c FILE" >&2; exit 2; }
+    shift
+    exec python "$SCRIPTS/stage_cadc.py" "$HERE/config.yaml" "$SP_RUN_CONFIG" "$@" ;;
+esac
+[ "$IN_ALLOCATION" = 0 ] || { echo "sp: --in-allocation applies to \`sp run\` only" >&2; exit 2; }
 
 # Resolved config value (config.yaml + run config + machine defaults), as the
 # Snakefile resolves it.
@@ -184,14 +229,21 @@ snapshot_code() {
 
   # Rewrite only PYTHONPATH in the generated profile; the checked-in profile
   # owns the flags. Variable expansion limits are documented in profiles/nibi.
-  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$SNAPSHOT/src" <<'PY'
+  # A run config may add to both: `pythonpath:` (colon-separated, after the
+  # snapshot's src/) and `apptainer_args:` (e.g. --nv for a GPU run).
+  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$SNAPSHOT/src" \
+    "$(cfg pythonpath)" "$(cfg apptainer_args)" <<'PY'
 import pathlib, re, sys
-f, src = pathlib.Path(sys.argv[1]), sys.argv[2]
-text, n = re.subn(r'(--env PYTHONPATH=)\S+', lambda m: m.group(1) + src,
+f, src, extra_path, extra_args = pathlib.Path(sys.argv[1]), *sys.argv[2:5]
+path = ":".join(p for p in (src, extra_path) if p)
+text, n = re.subn(r'(--env PYTHONPATH=)\S+', lambda m: m.group(1) + path,
                   f.read_text(), count=1)
 if not n:
     sys.exit("sp: no --env PYTHONPATH= found in the profile's apptainer-args; "
              "the snapshot would run against the live checkout's src/")
+if extra_args:
+    text = re.sub(r'(apptainer-args:\s*"[^"]*)"',
+                  lambda m: m.group(1) + " " + extra_args + '"', text, count=1)
 f.write_text(text)
 PY
 
@@ -199,9 +251,19 @@ PY
   # params changes invalidate finished tiles (workflow/CONTRACTS). This bind is
   # not a rerun trigger. Append it if the profile has no X:/local/scratch bind.
   # See workflow/config.yaml for tile_store_root's capacity/latency trade-off.
-  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$(cfg tile_store_root)" <<'PY'
+  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$(cfg tile_store_root)" "${SP_ALLOCATION_ROOT:-}" <<'PY'
 import os, pathlib, re, sys
-f, root = pathlib.Path(sys.argv[1]), sys.argv[2]
+f, root, alloc = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+if alloc:
+    # sp run --in-allocation: the campaign's node-local root (work, products,
+    # state) is a path the profile cannot name; bind it as itself.
+    text, n = re.subn(r'(apptainer-args:\s*"[^"]*)"',
+                      lambda m: m.group(1) + f" --bind {alloc}" + '"',
+                      f.read_text(), count=1)
+    if not n:
+        sys.exit("sp: the profile has no quoted apptainer-args to bind "
+                 f"{alloc} with")
+    f.write_text(text)
 if root:
     root = str(root)
     if not os.path.isabs(root):
@@ -327,6 +389,7 @@ case "$cmd" in
     # Use the same snapshot script as the campaign's automatic report hooks.
     shift
     SP_TILE_DETECTION="$(cfg tile_detection)" \
+    SP_EXPOSURE_MASKING="$(cfg exposure_masking)" \
     python "$(code_root)/workflow/scripts/run_report.py" \
       --run-dir "$RUN_DIR" --index "$INDEX_DB" \
       --status manual "$@"

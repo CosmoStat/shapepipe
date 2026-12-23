@@ -434,6 +434,15 @@ rule tile_detect:
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini")
 
+def _tile_vignets_env():
+    env = {}
+    if PSF_MODEL == "psfex" and not STAMP_PHASE:
+        env["SP_STAMP_PHASE"] = "False"
+    if EXPOSURE_MASKING == "weightmask":
+        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    return env or None
+
+
 # PSF interpolation and galaxy postage stamps: the last exposure-product reader.
 # The vignette store is node-local (see tile_local()).
 rule tile_vignets:
@@ -454,10 +463,12 @@ rule tile_vignets:
     log:
         f"{TILE_DIR}/logs/tile_vignets.json"
     params:
-        pre = lambda wc: unit_pre("tile_vignets", wc.tile,
-                                  forest=forest_dir(wc.tile),
-                                  pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
-                                           TILE_NGMIX_RANGES]),
+        pre = lambda wc: unit_pre(
+            "tile_vignets", wc.tile,
+            forest=forest_dir(wc.tile),
+            env=_tile_vignets_env(),
+            pre_run=[tile_local(wc.tile), TILE_VIGNET_FRESH,
+                     TILE_NGMIX_RANGES]),
         script_hash = SCRIPT_HASH,
         # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
         # it carries the splitter's fingerprint too. Same hash, same constant —
@@ -469,7 +480,10 @@ rule tile_vignets:
         # tile_vignets, never the chunks alone (see the mid-campaign deletion
         # note on tile_ngmix's range_hash).
         defect_fill = DEFECT_FILL,
-        defect_weighting = DEFECT_WEIGHTING
+        defect_weighting = DEFECT_WEIGHTING,
+        weight_source = NGMIX_WEIGHT_SOURCE,
+        metacal_noise = METACAL_NOISE,
+        metacal_psf = METACAL_PSF
     # 8, not 16, for the same reason tile_ngmix is 1: `-b {threads}` is SMP
     # batch size over input FILE SETS, and a tile is one set -- this run's own
     # log says "Batch size: 16 / Total number of processes: 1". 16 was the
@@ -526,6 +540,21 @@ rule tile_ngmix:
             env={"SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_DEFECT_FILL": DEFECT_FILL,
                  "SP_DEFECT_WEIGHTING": DEFECT_WEIGHTING,
+                 # Exported only when set, so a default campaign's
+                 # params.pre (a rerun trigger) is unchanged.
+                 **{k: v for k, v in (
+                     ("SP_NGMIX_WEIGHT_SOURCE", NGMIX_WEIGHT_SOURCE),
+                     ("SP_METACAL_NOISE", METACAL_NOISE),
+                     ("SP_METACAL_PSF", METACAL_PSF),
+                     ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
+                     ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
+                     ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
+                     ("SP_HSC_Z_DIR", HSC_Z_DIR),
+                     # numba caches compiled kernels beside its source,
+                     # read-only in the container: one cache per run.
+                     ("NUMBA_CACHE_DIR",
+                      NGMIX_BACKEND == "numba" and f"{RUN_DIR}/.numba-cache"))
+                     if v},
                  **blend_env("tile_ngmix")},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall
@@ -542,6 +571,7 @@ rule tile_ngmix:
             # something else. Capture, check, then eval — the lookup fails as
             # itself.
             pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
+                     *([f'mkdir -p "{SINGLE_EPOCH_DIR}"'] if SINGLE_EPOCH_DIR else []),
                      f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
                      f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
                      'eval "$ngmix_range_out"']),
@@ -851,5 +881,7 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        " --param-file '{params.param_file}'"
+        # A joint r + z run reads the HSC z columns after final_cat.param's.
+        + (f" --param-file <(cat '{{params.param_file}}' '{FINAL_CAT_HSC_Z_PARAM}')"
+           if HSC_Z_DIR else " --param-file '{params.param_file}'") +
         " --snapshot-json '{params.snapshot}'"
