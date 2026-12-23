@@ -5,6 +5,8 @@
 # per-rule executor would bill a whole node per rule.
 executor: slurm
 jobs: 50
+# Each Slurm job raises its soft limit on processes, as workflow/bin/sp does.
+precommand: "ulimit -Su hard"
 default-resources:
   mem_mb: 2000
   runtime: 120

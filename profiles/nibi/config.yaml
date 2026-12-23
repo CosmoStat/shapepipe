@@ -19,6 +19,8 @@ executor: slurm
 # Set to ~80% of that (1000) so this workflow never starves other submissions
 # under the same account. Re-query if the association limits change.
 jobs: 800
+# Each Slurm job raises its soft limit on processes, as workflow/bin/sp does.
+precommand: "ulimit -Su hard"
 
 default-resources:
   mem_mb: 2000

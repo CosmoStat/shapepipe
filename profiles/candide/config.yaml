@@ -8,6 +8,8 @@ slurm-logdir: .snakemake/slurm_logs
 # candide is a shared ~25-node cluster: cap concurrent submissions well below
 # what nibi takes.
 jobs: 150
+# Each Slurm job raises its soft limit on processes, as workflow/bin/sp does.
+precommand: "ulimit -Su hard"
 default-resources:
   mem_mb: 2000
   runtime: 120                   # minutes

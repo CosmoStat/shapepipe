@@ -123,6 +123,22 @@ def test_side_by_side_shards_share_their_ngmix_servers(
     assert (" serve -c " in script) is serves
 
 
+@pytest.mark.parametrize("group", [["shard_000"], ["shard_000", "shard_001"]])
+def test_a_job_raises_its_process_limit_before_anything_else(
+        tmp_path, monkeypatch, group):
+    """A job on a node full of the user's other threads can fork only then."""
+    c = _campaign(tmp_path, monkeypatch, ngmix_backend="auto")
+    commands = [line for line in c.job_script(group, "finish").splitlines()
+                if not line.startswith(("#", "export "))]
+    assert commands[0] == "ulimit -Su hard"
+
+
+def test_a_job_per_rule_raises_its_process_limit():
+    raised = {p.parent.name: yaml.safe_load(p.read_text()).get("precommand")
+              for p in (REPO_ROOT / "profiles").glob("*/config.yaml")}
+    assert "candide" in raised and set(raised.values()) == {"ulimit -Su hard"}
+
+
 def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
     """Two campaigns in one job each start a JAX server on the job's GPU: a
     shared path would be unlinked by the second as it starts, and by the first

@@ -13,6 +13,8 @@
 # and binds the in-allocation root and the tile store itself.
 executor: slurm
 jobs: 500
+# Each Slurm job raises its soft limit on processes, as workflow/bin/sp does.
+precommand: "ulimit -Su hard"
 default-resources:
   mem_mb: 2000
   runtime: 120
