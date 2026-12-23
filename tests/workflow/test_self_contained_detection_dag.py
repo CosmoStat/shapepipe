@@ -17,12 +17,13 @@ def _make_campaign(path, mode="data", psf="psfex", **extra):
     return c
 
 
-def test_native_detection_cols_off_leaves_dag_unchanged(
+def test_native_detection_cols_follow_the_detection_mode(
     tmp_path, resolve_dag
 ):
-    """Turning native_detection_cols off leaves the resolved DAG identical."""
-    c0 = _make_campaign(tmp_path / "off")
-    c1 = _make_campaign(tmp_path / "false", native_detection_cols=False)
+    """The catalogue join turns the native columns off, as setting them does."""
+    c0 = _make_campaign(tmp_path / "off", tile_detection="unions_catalogue")
+    c1 = _make_campaign(tmp_path / "false", tile_detection="unions_catalogue",
+                        native_detection_cols=False)
     with resolve_dag(c0) as r0:
         d0 = r0.jobs_for("tile_detect")[0]
         m0 = r0.jobs_for("final_cat_merge")[0]
@@ -85,7 +86,7 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
 
 def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
     """The catalogue-dependent configuration's jobs do not know the switch."""
-    c = _make_campaign(tmp_path)
+    c = _make_campaign(tmp_path, tile_detection="unions_catalogue")
     snaps = []
     for switch in ({}, {"per_image_detection": False}):
         c.config.update(switch)
@@ -154,7 +155,7 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
             "must be in",
         ),
         (
-            {"tile_detection": "sextractor", "native_detection_cols": True},
+            {"ngmix_backend": "stock"},
             "per_image_detection .* needs ngmix_backend",
         ),
         (
@@ -203,15 +204,64 @@ def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
     assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
 
 
+TRACTOR = {"band_dirs": ["/bands/ugiz"], "dust_map": "/dust/sfd.fits"}
+FROSTZ = {"bundle": "/frostz/bundle.npz"}
+
+
+@pytest.mark.parametrize("extra, rules", [
+    ({}, set()),
+    ({"tractor": {"dust_map": "/dust/sfd.fits"}}, set()),
+    ({"tractor": TRACTOR}, {"tile_tractor"}),
+    ({"tractor": TRACTOR, "tractor_photometry": False}, set()),
+    ({"tractor": TRACTOR, "frostz": FROSTZ}, {"tile_tractor"}),
+    ({"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False}},
+     {"tile_tractor", "tile_frostz"}),
+    ({"frostz": {**FROSTZ, "tractor_dir": "/tractor"}}, {"tile_frostz"}),
+])
+def test_photometry_and_photoz_follow_their_inputs(
+        tmp_path, resolve_dag, extra, rules):
+    """Naming tractor.band_dirs and frostz.bundle turns those stages on;
+    without them the campaign measures shapes alone."""
+    c = _make_campaign(tmp_path / "campaign", **extra)
+    with resolve_dag(c) as r:
+        assert r.rule_names & {"tile_tractor", "tile_frostz"} == rules
+        assert r.jobs_for("tile_make_cat")
+
+
+@pytest.mark.parametrize("extra, missing", [
+    ({"tractor_photometry": True}, r"needs tractor\.band_dirs"),
+    ({"frostz_photoz": True}, r"needs frostz\.bundle"),
+    ({"frostz": FROSTZ}, r"tractor\.band_dirs .*frostz\.tractor_dir"),
+    ({"tractor": {"band_dirs": ["/bands"]}, "frostz": FROSTZ},
+     r"needs tractor\.dust_map"),
+])
+def test_photometry_without_an_input_names_the_missing_key(
+        tmp_path, resolve_dag, extra, missing):
+    c = _make_campaign(tmp_path / "campaign", **extra)
+    with pytest.raises(WorkflowError, match=missing):
+        with resolve_dag(c):
+            pass
+
+
+def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
+    """n_cell and min_psf_stars are exported with the other Tractor options."""
+    c = _make_campaign(tmp_path / "campaign",
+                       tractor={**TRACTOR, "n_cell": 7, "min_psf_stars": 9})
+    with resolve_dag(c) as r:
+        for job in r.jobs_for("tile_tractor"):
+            lines = job.params.pre.split("\n")
+            assert "export SP_TRACTOR_BAND_DIRS='/bands/ugiz'" in lines
+            assert "export SP_TRACTOR_N_CELL='7'" in lines
+            assert "export SP_TRACTOR_MIN_PSF_STARS='9'" in lines
+
+
 @pytest.mark.parametrize("frostz", [False, True])
 def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     """With Tractor on (alone or fused with frostz), `all` asks for the
     published photometry, not the work-tree manifest clean_tile removes, and
     clean_tile waits for Tractor."""
-    extra = dict(tractor_photometry=True)
-    if frostz:
-        extra.update(frostz_photoz=True, frostz={"fused_with_tractor": True})
-    c = _make_campaign(tmp_path / f"tractor-{frostz}", **extra)
+    c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=TRACTOR,
+                       **({"frostz": FROSTZ} if frostz else {}))
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
         for job in r.jobs_for("tile_tractor"):

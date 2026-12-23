@@ -191,7 +191,7 @@ def cmd_submit(c, a):
     queued = c.queued()
     symlink = c.cfg.get("retrieve") == "symlink"
     include_catalogues = (
-        c.cfg.get("tile_detection", "unions_catalogue") == "unions_catalogue"
+        c.cfg["tile_detection"] == "unions_catalogue"
     )
     ngmix_job = c.spec.get("ngmix_job")
     todo = {"": [], "prep": [], "finish": []}

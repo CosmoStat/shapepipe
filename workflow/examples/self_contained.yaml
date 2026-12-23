@@ -1,0 +1,18 @@
+# The default configuration on real tiles: detection by ShapePipe's own
+# SExtractor run, repeated on each metacalibrated image, and shapes from the
+# numba engine on CPUs. A name and a tile list are the whole of it; paths come
+# from the machine's entry in workflow/config.yaml.
+run: my_campaign
+tile_list: /path/to/tiles.txt
+
+# On GPUs (README.md, "ngmix backends"):
+# ngmix_backend: jax
+
+# Multi-band photometry, once the other bands' tiles are on disk:
+# tractor:
+#   band_dirs: [/path/to/multiband_tiles]
+#   dust_map: /path/to/sfd_ebv.fits
+
+# Photo-z, from that photometry and trained weights:
+# frostz:
+#   bundle: /path/to/frostz_bundle.npz

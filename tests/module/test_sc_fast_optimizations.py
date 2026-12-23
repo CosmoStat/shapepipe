@@ -152,6 +152,23 @@ def test_tractor_find_band_files_prefers_uncompressed_r_weight(tmp_path, monkeyp
     assert got_wt2 == uncomp
 
 
+def test_tractor_reads_the_r_image_detection_ran_on(tmp_path):
+    """The tile's own r image comes before band_dirs, which need not hold it."""
+    own = (tmp_path / "output/run_sp_tile_Git/get_images_runner/output"
+           / "CFIS_image-254-289.fits")
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"img")
+    bands = tmp_path / "bands"
+    bands.mkdir()
+    (bands / "CFIS.254.289.r.fits").write_bytes(b"other")
+    (bands / "CFIS.254.289.u.fits").write_bytes(b"u")
+    for dirs in ([], [bands]):
+        assert tractor_tile.find_band_files(
+            "254.289", "r", dirs, sp_run=tmp_path)[0] == own
+    assert tractor_tile.find_band_files(
+        "254.289", "u", [bands], sp_run=tmp_path)[0].name == "CFIS.254.289.u.fits"
+
+
 def test_native_psf_stamps_vectorized_parity():
     rng = np.random.default_rng(7)
     n = 15

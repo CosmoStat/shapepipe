@@ -137,6 +137,9 @@ def find_band_files(
         One of ``u, g, r, i, z, z2``.
     search_dirs : iterable of path-like
         Directories searched in order.
+    sp_run : path-like, optional
+        The tile's work directory, default ``$SP_RUN``: its r image and
+        weight, the ones detection ran on, come before ``search_dirs``.
 
     Returns
     -------
@@ -149,46 +152,36 @@ def find_band_files(
     names = band_filenames(tile, band)
     kind = "hsc" if band in ("g", "z") else "megapipe"
     dirs = [Path(d) for d in search_dirs if d]
-    for directory in dirs:
-        for name in names:
-            img_path = directory / name
-            if img_path.exists():
-                weight_path = None
-                if kind != "hsc":
-                    stem = name[:-5] if name.endswith(".fits") else name
-                    if band == "r":
-                        run_root = (
-                            str(sp_run).strip()
-                            if sp_run is not None
-                            else os.environ.get("SP_RUN", "").strip()
-                        )
-                        if run_root:
-                            tdash = tile_name_dash(tile)
-                            uncomp = (
-                                Path(run_root)
-                                / "output"
-                                / "run_sp_tile_Uz"
-                                / "uncompress_fits_runner"
-                                / "output"
-                                / f"CFIS_weight-{tdash}.fits"
-                            )
-                            if uncomp.exists():
-                                weight_path = uncomp
-                    if weight_path is None:
-                        for wdir in dirs:
-                            for suffix in (
-                                ".weight.fits",
-                                ".wt.fits",
-                                ".weight.fits.fz",
-                            ):
-                                cand = wdir / (stem + suffix)
-                                if cand.exists():
-                                    weight_path = cand
-                                    break
-                            if weight_path is not None:
-                                break
-                return img_path, weight_path, kind
-    return None
+    images = [d / name for d in dirs for name in names]
+    weights = [
+        d / (name.removesuffix(".fits") + suffix)
+        for name in names
+        for d in dirs
+        for suffix in (".weight.fits", ".wt.fits", ".weight.fits.fz")
+    ]
+    if band == "r":
+        run_root = (
+            sp_run if sp_run is not None else os.environ.get("SP_RUN", "")
+        )
+        if str(run_root).strip():
+            out = Path(str(run_root).strip()) / "output"
+            tdash = tile_name_dash(tile)
+            images.insert(
+                0,
+                out / "run_sp_tile_Git/get_images_runner/output"
+                / f"CFIS_image-{tdash}.fits",
+            )
+            weights.insert(
+                0,
+                out / "run_sp_tile_Uz/uncompress_fits_runner/output"
+                / f"CFIS_weight-{tdash}.fits",
+            )
+    image = next((p for p in images if p.exists()), None)
+    if image is None:
+        return None
+    if kind == "hsc":
+        return image, None, kind
+    return image, next((p for p in weights if p.exists()), None), kind
 
 
 def read_weight_map(weight_path: Path | str) -> np.ndarray:

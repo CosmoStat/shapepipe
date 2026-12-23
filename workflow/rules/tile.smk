@@ -33,7 +33,7 @@ folding it in would add its runtime to a sum that has no room.
 tile_detect runs SExtractor on the tile image (sextractor_runner,
 config_tile_Sx.ini) for data and image simulations alike, so both get the same
 detection, windowed positions, VIGNET neighbour marking and columns.
-``tile_detection: unions_catalogue`` (config.yaml, the data default) adds one
+``tile_detection: unions_catalogue`` (config.yaml) adds one
 rule and one step: tile_get_catalogue fetches the UNIONS per-tile catalogue
 (get_images_runner, config_tile_Gic.ini), and tile_detect joins its SExtractor
 rows to it before the multi-epoch post-processing (MATCH_CATALOGUE, set
@@ -397,9 +397,8 @@ def detect_env(tile):
     """tile_detect's prologue exports: the catalogue to join, if any,
     SP_SEG_VIGNET, and for image simulations the epoch-membership CCD bounds.
 
-    SP_MATCH_CATALOGUE is empty under tile_detection: sextractor (image
-    simulations), so that no value left exported in the submitting shell
-    reaches the job. SP_CCD_SIZE is exported only for image simulations (their
+    SP_MATCH_CATALOGUE is empty under tile_detection: sextractor, so that no
+    value left exported in the submitting shell reaches the job. SP_CCD_SIZE is exported only for image simulations (their
     trimmed CCDs); data runs take config_tile_Sx.ini's default.
     """
     env = {"SP_MATCH_CATALOGUE": "", **blend_env("tile_detect")}
@@ -606,7 +605,7 @@ if TRACTOR_PHOTOMETRY:
 
     def tractor_env():
         """Environment exports for config_tile_Tr.ini."""
-        bdirs = TRACTOR_CFG.get("band_dirs") or []
+        bdirs = TRACTOR_CFG["band_dirs"]
         if isinstance(bdirs, (list, tuple)):
             bdirs = ",".join(str(d) for d in bdirs)
         env = {
@@ -621,6 +620,10 @@ if TRACTOR_PHOTOMETRY:
             ),
             "SP_TRACTOR_SKY_REFIT_SIGMA": str(
                 TRACTOR_CFG.get("sky_refit_sigma", "")
+            ),
+            "SP_TRACTOR_N_CELL": str(TRACTOR_CFG.get("n_cell", "5")),
+            "SP_TRACTOR_MIN_PSF_STARS": str(
+                TRACTOR_CFG.get("min_psf_stars", "12")
             ),
             "SP_TRACTOR_N_WORKERS": str(TRACTOR_CFG.get("n_workers", "1")),
         }
@@ -867,7 +870,8 @@ rule tile_ngmix:
                      ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
                      ("SP_SINGLE_EPOCH_METACAL_NOISE",
                       SINGLE_EPOCH_METACAL_NOISE),
-                     ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
+                     ("SP_NGMIX_BACKEND",
+                      NGMIX_BACKEND != "stock" and NGMIX_BACKEND),
                      ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
                      ("SP_PER_IMAGE_DETECTION",
                       PER_IMAGE_DETECTION and "True"),

@@ -1,0 +1,10 @@
+# SExtractor's detections joined to the UNIONS DR6 per-tile catalogue, whose
+# NUMBER they take, and shapes of the tile's own detections by stock ngmix.
+# These two keys on the defaults are the configuration of the whole-survey run:
+# a campaign of it resumes without rerunning anything
+# (tests/workflow/params_pin_catalogue_joined.json).
+run: my_campaign
+tile_list: /path/to/tiles.txt
+
+tile_detection: unions_catalogue
+ngmix_backend: stock

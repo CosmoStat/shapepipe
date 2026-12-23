@@ -263,7 +263,7 @@ def main():
         sys.exit("sp stage: stages for `retrieve: symlink`; this run retrieves "
                  f"with {cfg.get('retrieve')!r}")
     inputs = dict(cfg["inputs"])
-    include_catalogues = cfg.get("tile_detection", "unions_catalogue") == "unions_catalogue"
+    include_catalogues = cfg["tile_detection"] == "unions_catalogue"
     if include_catalogues and str(inputs.get("catalogues", "")).startswith("vos:"):
         sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
                  "directory to stage the catalogues into")

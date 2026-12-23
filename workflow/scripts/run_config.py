@@ -33,6 +33,8 @@ REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
 # to ngmix_package.ngmix.BLEND_HANDLINGS.
 BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
+# ngmix_backend values that name an engine by its hardware.
+NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 
 
 def merge(base, over):
@@ -69,6 +71,8 @@ def _expand(value, variables):
         )
     if isinstance(value, dict):
         return {k: _expand(v, variables) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand(v, variables) for v in value]
     return value
 
 
@@ -85,6 +89,12 @@ def apply_defaults(config):
     merge is per sub-key. Every resolved key then has `$name` / `${name}`
     expanded: `$base_dir` is machines[machine].base_dir, and any top-level
     scalar is a variable too (`$run` is the top-level `run:`).
+
+    Last, the switches that follow another key are filled where unset: native
+    detection columns follow `tile_detection: sextractor`, per-image detection
+    follows them where metacal alone measures shapes, Tractor photometry
+    follows `tractor.band_dirs`, and photo-z `frostz.bundle`. `ngmix_backend`
+    takes its engine's name (gpu is jax, cpu is numba).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -112,6 +122,19 @@ def apply_defaults(config):
     for key in config:
         if key not in TABLES:
             config[key] = _expand(config[key], variables)
+    backend = config.get("ngmix_backend")
+    if backend in NGMIX_BACKEND_ALIASES:
+        config["ngmix_backend"] = NGMIX_BACKEND_ALIASES[backend]
+    for key, value in (
+            ("native_detection_cols",
+             config.get("tile_detection") == "sextractor"),
+            ("tractor_photometry", bool(get(config, "tractor.band_dirs"))),
+            ("frostz_photoz", bool(get(config, "frostz.bundle")))):
+        config.setdefault(key, value)
+    config.setdefault(
+        "per_image_detection",
+        config["native_detection_cols"]
+        and (config.get("shape_estimator") or "metacal") == "metacal")
     return config
 
 
@@ -127,6 +150,8 @@ def _dollar_keys(value, prefix):
     if isinstance(value, dict):
         return [k for key, sub in value.items()
                 for k in _dollar_keys(sub, f"{prefix}.{key}")]
+    if isinstance(value, list):
+        return sorted({k for sub in value for k in _dollar_keys(sub, prefix)})
     return [prefix] if isinstance(value, str) and "$" in value else []
 
 
