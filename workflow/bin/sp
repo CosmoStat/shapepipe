@@ -251,14 +251,17 @@ PY
   # params changes invalidate finished tiles (workflow/CONTRACTS). This bind is
   # not a rerun trigger. Append it if the profile has no X:/local/scratch bind.
   # See workflow/config.yaml for tile_store_root's capacity/latency trade-off.
-  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$(cfg tile_store_root)" "${SP_ALLOCATION_ROOT:-}" <<'PY'
+  python - "$SNAPSHOT/profiles/$PROFILE/config.yaml" "$(cfg tile_store_root)" "${SP_ALLOCATION_ROOT:-}" \
+    "$(cfg inputs.tiles)" "$(cfg inputs.exposures)" <<'PY'
 import os, pathlib, re, sys
-f, root, alloc = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+f, root, alloc, inputs = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
 if alloc:
     # sp run --in-allocation: the campaign's node-local root (work, products,
-    # state) is a path the profile cannot name; bind it as itself.
+    # state) is a path the profile cannot name, and so are input images on the
+    # node's own disk; bind each as itself.
+    binds = "".join(f" --bind {d}" for d in [alloc, *filter(os.path.isdir, inputs)])
     text, n = re.subn(r'(apptainer-args:\s*"[^"]*)"',
-                      lambda m: m.group(1) + f" --bind {alloc}" + '"',
+                      lambda m: m.group(1) + binds + '"',
                       f.read_text(), count=1)
     if not n:
         sys.exit("sp: the profile has no quoted apptainer-args to bind "

@@ -93,6 +93,21 @@ def test_sp_run_dry_run_previews_live_checkout_without_refreshing_snapshot(tmp_p
             assert str(snapshot) not in line
 
 
+def test_sp_run_in_allocation_binds_input_directories(tmp_path):
+    """Input images on the node's own disk are visible in the container."""
+    env, cfg, state_dir, _ = _sp_env(tmp_path)
+    images, alloc = tmp_path / "images", tmp_path / "alloc"
+    images.mkdir(), alloc.mkdir()
+    cfg.write_text(cfg.read_text() + f"inputs:\n  tiles: {images}\n  exposures: {tmp_path / 'absent'}\n")
+    env["SP_ALLOCATION_ROOT"] = str(alloc)
+    proc = subprocess.run([str(SP_BIN), "run", "-c", str(cfg)], env=env, capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stderr
+    profile = (state_dir / "code/profiles/nibi/config.yaml").read_text()
+    args = next(line for line in profile.splitlines() if line.startswith("apptainer-args:"))
+    assert f"--bind {alloc} --bind {images}" in args
+    assert "absent" not in args
+
+
 def test_clean_exposure_preserves_prior_tombstone_manifests(tmp_path):
     """Re-cleaning an already reclaimed exposure merges into its prior tombstone."""
     exp_dir = tmp_path / "exp" / "2605805"

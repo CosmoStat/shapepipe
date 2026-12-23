@@ -22,7 +22,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .batches import SHEAR_STEP, shear_matrices
+from .batches import DECONV_FLOOR, SHEAR_STEP, shear_matrices
 from .per_image_detection import NOISE_SIGMAS
 
 # Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
@@ -607,13 +607,14 @@ def _metacal_single_epoch_impl(
     kx_A, ky_A = jax.vmap(coords_for_mat)(shear_mats)  # (5, npix, nhalf)
     arg2_A = kx_A * kx_A + ky_A * ky_A
 
+    floor2 = (DECONV_FLOOR * psf_flux) ** 2
+
     # PSF deconvolution factors for galaxy pass (fp64)
     # frac_img - frac_psf == 0 since image and psf share size N
     def psf_fac_A(kx_t, ky_t, a2_t):
         den = _quintic_gather_2d_padded(t_psf_pad, kx_t, ky_t, npad)
-        den_safe = jnp.where(jnp.abs(den) > 1e-30, den, 1.0 + 0.0j)
-        fA = tr / den_safe
-        return jnp.where((a2_t <= pk2) & (jnp.abs(den) > 1e-30), fA, 0.0 + 0.0j)
+        fA = tr * jnp.conj(den) / (jnp.abs(den) ** 2 + floor2)
+        return jnp.where(a2_t <= pk2, fA, 0.0 + 0.0j)
 
     fA64 = jax.vmap(psf_fac_A)(kx_A, ky_A, arg2_A)  # (5, npix, nhalf) complex128
 
@@ -675,9 +676,8 @@ def _metacal_single_epoch_impl(
 
     def psf_fac_N(kx_t, ky_t, a2_t, ph_t):
         den = _quintic_gather_2d_padded(t_psf_pad, kx_t, ky_t, npad)
-        den_safe = jnp.where(jnp.abs(den) > 1e-30, den, 1.0 + 0.0j)
-        fN = tr * ph_t * gmask / den_safe
-        return jnp.where((a2_t <= pk2) & (jnp.abs(den) > 1e-30), fN, 0.0 + 0.0j)
+        fN = tr * ph_t * gmask * jnp.conj(den) / (jnp.abs(den) ** 2 + floor2)
+        return jnp.where(a2_t <= pk2, fN, 0.0 + 0.0j)
 
     fN64 = jax.vmap(psf_fac_N)(kx_pN, ky_pN, arg2_N, phN)  # (5, npix, nhalf) complex128
 
