@@ -239,7 +239,8 @@ def test_photometry_without_an_input_names_the_missing_key(
 
 
 @pytest.mark.parametrize("tractor, dust", [
-    ({}, "{root}/inputs/aux/sfd_ebv.fits"), ({"dust_map": ""}, "")])
+    ({}, "{root}/inputs/aux/sfd_ebv.fits"), ({"dust_map": ""}, ""),
+    ({"dust_map": None}, "")])
 def test_photometry_reads_what_sp_stage_fetched(
         tmp_path, resolve_dag, tractor, dust):
     """The bands and the dust map, unless the run config asks for no map."""
