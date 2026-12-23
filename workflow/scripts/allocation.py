@@ -44,7 +44,9 @@ Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. SP_ALLOC_SHARE=k gives this run 1/k
 of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
-memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk.
+memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. A run config
+may name a `tile_store_root` on another disk: the postage stamps of ten
+star-rich tiles do not fit in the RAM beside 26 exposures.
 
 With ``ngmix_backend: jax`` the campaign's ngmix runs on the allocation's
 GPUs: one server per GPU starts before Snakemake and stops before
@@ -440,7 +442,9 @@ def main():
                       "run_dir": str(local / "work"),
                       "products_dir": str(local / "products"),
                       "index_db": str(local / "products" / "index" / "run_index.sqlite")}
-    raw["tile_store_root"] = str(local / "tile-store")
+    # A split run carries its tile store between jobs in work_keep.tar, so it stays under `local`.
+    if split or not raw.get("tile_store_root"):
+        raw["tile_store_root"] = str(local / "tile-store")
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,
