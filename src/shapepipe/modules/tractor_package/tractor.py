@@ -27,6 +27,7 @@ from .constants import (
     FLAG_BOUND_HIT,
     FLAG_NEIGHBOURS_DROPPED,
     FLAG_NOT_FITTED,
+    MAX_FRACMASKED,
     NPSF,
     OBJECT_ID_OFFSET,
     PIX_SCALE,
@@ -659,7 +660,7 @@ def fit_tile_arrays(
     out["rchisq"] *= corr2[None, :]
 
     ok_mask = (
-        (out["npix"] > 0)
+        (out["fracmasked"] <= MAX_FRACMASKED)
         & np.isfinite(out["flux"])
         & np.isfinite(out["ferr"])
         & ((out["flags"] & FLAG_NOT_FITTED)[:, None] == 0)

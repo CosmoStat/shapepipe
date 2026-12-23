@@ -26,6 +26,7 @@ from shapepipe.modules.tractor_package import (
 )
 from shapepipe.modules.tractor_package.constants import (
     FLAG_NOT_FITTED,
+    MAX_FRACMASKED,
     NPAR,
     PRIOR_SIG,
 )
@@ -587,6 +588,39 @@ def test_a_fitted_sky_leaves_the_gaap_fluxes(
         np.abs(fitted["gaap"] - truth["gaap"]), 3.0 * truth["gaap_err"])
     if not sky:
         np.testing.assert_array_equal(fitted["gaap"][2], truth["gaap"][2])
+
+
+@pytest.mark.parametrize("backend", ["numpy", "cpu"])
+def test_a_band_without_data_on_the_galaxy_is_not_measured(backend):
+    """A band is measured where it has data on most of the galaxy's light: a
+    hole over the centre, with the rim left, fails it; a hole beside it does
+    not, and the other band is unaffected."""
+    if backend == "cpu":
+        pytest.importorskip("jax")
+    psfs = np.stack([_gaussian_psf(21, s) for s in (1.8, 2.0)])
+    psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(32))
+    img = np.random.default_rng(5).normal(size=(2, 64, 200)).astype(np.float32)
+    ivar = np.ones_like(img)
+    x, y = np.array([32.0, 96.0, 160.0]), np.full(3, 32.0)
+    fluxes = np.array([400.0, 600.0], dtype=np.float32)
+    theta = np.array([[0.0, 0.0, np.log(2.0), 1.2, 0.05, -0.05]], np.float32)
+    stamp = _render_scene(theta, fluxes[None], [16.0], [16.0], psf_k, 32)
+    for xi in (32, 96, 160):
+        img[:, 16:48, xi - 16 : xi + 16] += stamp
+    ivar[1, 26:39, 26:39] = 0.0
+    ivar[1, 26:39, 100:113] = 0.0
+    img[ivar == 0] = 0.0
+
+    raw, _, _ = fit_tile_arrays(
+        img, ivar, psfs[None], np.zeros(3, dtype=np.int64), x, y,
+        np.full(3, 21.5), np.full(3, 2.5), fr_star=1.8,
+        noise_corr=np.ones(2, dtype=np.float32), backend=backend,
+    )
+    assert raw["npix"][0, 1] > 0
+    np.testing.assert_array_equal(
+        raw["ok"], [[True, False], [True, True], [True, True]])
+    assert 0.0 < raw["fracmasked"][1, 1] < MAX_FRACMASKED
+    assert np.isnan(raw["sw"][0, 1]) and np.isfinite(raw["sw"][0, 0])
 
 
 def test_streaming_stamp_extraction_and_blend_priority():

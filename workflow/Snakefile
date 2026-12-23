@@ -515,21 +515,15 @@ if TILE_DETECTION != "unions_catalogue" and (
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
-# or `survey` (delivered survey weight/flag images; default for image_sims).
+# or `survey` (delivered survey weight/flag images; default for image_sims,
+# whose images may have no sky level; weightmask reads the noise from the sky).
 # @sc [decision:masking.pixel_mask_source]
 EXPOSURE_MASKINGS = ("survey", "weightmask")
-_default_exposure_masking = (
-    "weightmask" if (CONFIG_DIR / "config_exp_Wm.ini").is_file() else "survey"
-)
-EXPOSURE_MASKING = config.get("exposure_masking") or _default_exposure_masking
+EXPOSURE_MASKING = config["exposure_masking"]
 if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
     raise WorkflowError(
         f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "
         f"{list(EXPOSURE_MASKINGS)}.")
-if EXPOSURE_MASKING == "weightmask" and not (CONFIG_DIR / "config_exp_Wm.ini").is_file():
-    raise WorkflowError(
-        f"exposure_masking='weightmask' requires {CONFIG_DIR / 'config_exp_Wm.ini'}, "
-        f"which is not provided for input_type={INPUT_TYPE!r}.")
 WEIGHTMASK_CONFIG = config.get("weightmask_config") or ""
 if WEIGHTMASK_CONFIG and not Path(WEIGHTMASK_CONFIG).is_file():
     raise WorkflowError(
@@ -677,11 +671,10 @@ for _key, _value, _allowed in (
     if _value and _value not in _allowed:
         raise WorkflowError(
             f"Invalid {_key}={_value!r}; expected one of {list(_allowed)}.")
-if HSC_Z_DIR and (NGMIX_BACKEND != "stock"
-                  or METACAL_NOISE not in ("fusion", "fusion_full")):
+if HSC_Z_DIR and NGMIX_BACKEND != "numba":
     raise WorkflowError(
-        "hsc_z_dir needs ngmix_backend: stock and metacal_noise: fusion or"
-        " fusion_full; only stock ngmix with esheldon/metacal fits two bands.")
+        "hsc_z_dir needs ngmix_backend: numba, the engine that fits two bands;"
+        f" got {NGMIX_BACKEND or 'stock'}.")
 
 # stock runs every kernel; auto may take either engine.
 _KERNELS = {"numba": ("fitgauss",), "jax": ("fitgauss", "azgauss"),
@@ -695,13 +688,13 @@ if METACAL_PSF and METACAL_PSF not in _KERNELS.get(NGMIX_BACKEND, METACAL_PSFS):
 if PER_IMAGE_DETECTION and (
         NGMIX_BACKEND == "stock"
         or METACAL_NOISE != "fusion"
-        or HSC_Z_DIR or SHAPE_ESTIMATOR != "metacal"):
+        or SHAPE_ESTIMATOR != "metacal"):
     raise WorkflowError(
         "per_image_detection (on by default under tile_detection: sextractor)"
-        " needs ngmix_backend: numba or jax, metacal_noise: fusion,"
-        " shape_estimator: metacal and no hsc_z_dir; got"
+        " needs ngmix_backend: numba or jax, metacal_noise: fusion and"
+        " shape_estimator: metacal; got"
         f" {NGMIX_BACKEND}, {METACAL_NOISE or 'fixnoise'},"
-        f" {SHAPE_ESTIMATOR}, hsc_z_dir={HSC_Z_DIR!r}. Change those, or set"
+        f" {SHAPE_ESTIMATOR}. Change those, or set"
         " per_image_detection: false to measure the tile's own detections.")
 
 # --- parse-time index build + load (D1) ------------------------------------
