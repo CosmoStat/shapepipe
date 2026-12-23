@@ -270,8 +270,8 @@ def _curl(url, out, cert, byte_range):
 def _head(url, cert):
     """(HTTP status, length, md5) of a file; status 0 without an answer, and the
     md5 as the vault sends it, else None."""
-    res = subprocess.run(["curl", "-sSIL", "--connect-timeout", "30", *_with_cert(cert),
-                          "-w", "\n%{http_code}", url], capture_output=True, text=True)
+    res = subprocess.run(["curl", "-sSIL", "--connect-timeout", "30", "--max-time", "120",
+                          *_with_cert(cert), "-w", "\n%{http_code}", url], capture_output=True, text=True)
     sizes = re.findall(r"(?im)^content-length:\s*(\d+)", res.stdout)
     md5 = re.search(r"(?im)^digest:\s*md5=(\S+)", res.stdout)
     return (int(res.stdout.rsplit("\n", 1)[-1] or 0), int(sizes[-1]) if sizes else 0,
@@ -290,8 +290,9 @@ def archive_names(folder, cert, attempts=5):
             ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "1000",
              "--speed-time", "120", *_with_cert(cert), f"{LISTINGS}/{folder}?detail=min"],
             capture_output=True, text=True)
-        if res.returncode == 0:
-            return set(re.findall(r'<vos:node uri="[^"]*/([^"/]+)"', res.stdout))
+        names = set(re.findall(r'<vos:node uri="[^"]*/([^"/]+)"', res.stdout))
+        if res.returncode == 0 and names:
+            return names
         print(f"[retry {attempt}] listing of {folder}: {res.stderr.strip()}", flush=True)
         time.sleep(3 * attempt)
     sys.exit(f"sp stage: the archive did not list {folder}; run it again.")

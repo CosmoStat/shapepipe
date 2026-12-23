@@ -197,6 +197,13 @@ def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive):
     assert archive.asked == [weight]
 
 
+def test_an_empty_listing_is_no_answer(tmp_path, archive):
+    """Not a proof that the archive has none of the files."""
+    with pytest.raises(SystemExit, match="did not list tiles_DR6"):
+        stage_cadc.absent_from_archive(
+            {tmp_path / "f": f"{stage_cadc.VAULT}/tiles_DR6/f"}, "cert")
+
+
 @pytest.mark.parametrize("ranges", [1, 4])
 def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
         tmp_path, archive, ranges):
