@@ -12,11 +12,14 @@ from collections import Counter
 from typing import NamedTuple
 
 import ngmix
+import ngmix.fitting.results
 import galsim
 import numpy as np
 from astropy.io import fits
 from cs_util import size as cs_size
 from modopt.math.stats import sigma_mad
+from ngmix.gexceptions import GMixRangeError
+from ngmix.gmix import gmix_nb as _gmix_nb
 from ngmix.observation import Observation, ObsList
 from scipy.ndimage import binary_dilation
 from scipy.spatial import cKDTree
@@ -28,6 +31,31 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 from shapepipe.pipeline import file_io
+
+
+def _fill_fdiff_checked(gmix, pixels, fdiff, start):
+    """ngmix ``fill_fdiff`` that never raises from inside numba.
+
+    A numba function that raises leaks one reference to every array it was
+    called with. ngmix's LM residual (``FitModel.calc_fdiff``) calls
+    ``fill_fdiff`` with the convolved mixture's norms unset, so a trial step
+    with a degenerate Gaussian raises ``GMixRangeError`` inside numba and
+    leaks that epoch's whole pixel array and the residual vector: 1-3 MB per
+    object on real tiles, 10-18 GB per stock chunk. This checks the
+    condition ``gauss2d_set_norm`` raises on, in Python, then sets the norms
+    with ngmix's own kernel; ``calc_fdiff`` catches the error exactly as
+    before (residual filled with LOWVAL), so fits are unchanged.
+    """
+    if gmix["norm_set"][0] == 0:
+        low = _GMIX_LOW_DETVAL
+        if (gmix["det"] < low).any() or (gmix["irr"] + gmix["icc"] <= low).any():
+            raise GMixRangeError("det or T too low")
+        _gmix_nb.gmix_set_norms(gmix)
+    _gmix_nb.fill_fdiff(gmix, pixels, fdiff, start)
+
+
+_GMIX_LOW_DETVAL = _gmix_nb.GMIX_LOW_DETVAL
+ngmix.fitting.results.fill_fdiff = _fill_fdiff_checked
 
 # Neighbour treatments selectable with the BLEND_HANDLING option.
 BLEND_HANDLINGS = ("noisefill", "uberseg")
