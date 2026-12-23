@@ -1352,6 +1352,46 @@ PYMC'''] if SHAPE_ESTIMATOR in ("genshear", "both") else []),
                       "fi\n")
 
 
+# --- photometry of each image -------------------------------------------------
+# Reads the finished catalogue and the coadds alone, so it can be added to a
+# finished campaign without touching a shape.
+if APERTURE_CFG:
+
+    def aperture_env():
+        def commas(value):
+            return value if isinstance(value, str) else ",".join(value)
+
+        return {
+            "SP_APERTURE_BAND_DIRS": commas(APERTURE_CFG["band_dirs"]),
+            "SP_APERTURE_BANDS": commas(APERTURE_CFG["bands"]),
+            "SP_APERTURE_DUST_MAP": str(APERTURE_CFG["dust_map"]),
+            "SP_APERTURE_BUNDLE": str(APERTURE_CFG["bundle"]),
+        }
+
+    rule tile_aperture:
+        input:
+            cat = lambda wc: final_cat(wc.tile),
+        output:
+            table = f"{PROD_TILE_DIR}/aperture_phot-{{tile}}.parquet",
+        params:
+            pre = lambda wc: unit_pre(
+                "tile_aperture", wc.tile, env=aperture_env()
+            ),
+        threads: int(APERTURE_CFG.get("n_workers", 1))
+        resources:
+            mem_mb = lambda wc, attempt: 8000 * attempt,
+            runtime = lambda wc, attempt: 40 * attempt,
+        shell:
+            "{params.pre}\n"
+            "set -euo pipefail\n"
+            "export SP_APERTURE_N_WORKERS={threads}\n"
+            'mkdir -p "$SP_RUN/aperture_input"\n'
+            'ln -sfn "{input.cat}" "$SP_RUN/aperture_input/final_cat$SP_UNIT_NUM.hdf5"\n'
+            'shapepipe_run -c "$SP_CONFIG/config_tile_Ap.ini" -b 1\n'
+            'cp "$SP_RUN/output/run_sp_tile_Ap/aperture_photometry_runner/output/'
+            'aperture_phot$SP_UNIT_NUM.parquet" "{output.table}"\n'
+
+
 # --- tile reclamation -----------------------------------------------------
 # Reclaim each ready tile after its persistent final_cat lands, keeping shared
 # scratch proportional to tiles in flight. The input is the tile-finished marker
@@ -1372,6 +1412,8 @@ rule clean_tile:
         # off wildcards.exp alone.
         cat = lambda wc: final_cat(wc.tile),
         stats = rules.tile_make_cat.output.stats,
+        # It works in the tile's directory, which this rule removes.
+        aperture = lambda wc: [aperture_phot(wc.tile)] if APERTURE_CFG else [],
     output:
         tombstone = f"{TILE_DIR}/cleaned.json"
     params:

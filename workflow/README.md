@@ -54,6 +54,7 @@ ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
 | photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
 | stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
 | shapes | `tile_ngmix` | metacalibration; on each of the five images, detect again and fit | either |
+| photometry of each image | `tile_aperture` | fluxes and photo-z of every row on its own five images, from the finished catalogue and the coadds, when `aperture_photometry` is set | CPU |
 | catalogues | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | one catalogue per tile, then the campaign's | CPU |
 
 Every engine that can use a GPU also runs on a CPU from the image alone, and
