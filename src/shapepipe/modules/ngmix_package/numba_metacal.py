@@ -1248,43 +1248,72 @@ def _det_ok(pars, psf_T):
     return True
 
 
-@njit(cache=True)
-def _data_cost(pars, images, ierrs, vs, us, areas, psf_T, band):
-    """Chi2 of the data."""
+@njit(cache=True, fastmath=True)
+def _pack_active(images, weights, vs, us):
+    """Pack pixels with positive weight into contiguous 1D arrays per epoch."""
+    E, Ny, Nx = images.shape
+    e_off = np.empty(E + 1, dtype=np.int32)
+    e_off[0] = 0
+    total = 0
+    for e in range(E):
+        for r in range(Ny):
+            for c in range(Nx):
+                if weights[e, r, c] > 0.0:
+                    total += 1
+        e_off[e + 1] = total
+    p_im = np.empty(total, dtype=np.float64)
+    p_ie = np.empty(total, dtype=np.float64)
+    p_v = np.empty(total, dtype=np.float64)
+    p_u = np.empty(total, dtype=np.float64)
+    idx = 0
+    for e in range(E):
+        for r in range(Ny):
+            for c in range(Nx):
+                w = weights[e, r, c]
+                if w > 0.0:
+                    p_im[idx] = images[e, r, c]
+                    p_ie[idx] = math.sqrt(w)
+                    p_v[idx] = vs[e, r, c]
+                    p_u[idx] = us[e, r, c]
+                    idx += 1
+    return p_im, p_ie, p_v, p_u, e_off, total
+
+
+@njit(cache=True, fastmath=True)
+def _data_cost(pars, p_im, p_ie, p_v, p_u, e_off, areas, psf_T, band):
+    """Chi2 of the data over packed active pixels."""
     cv, cu = pars[0], pars[1]
     chi2 = 0.0
-    E, Ny, Nx = images.shape
+    E = areas.shape[0]
     for e in range(E):
         F = pars[5 + band[e]]
         irr, irc, icc = _moments(pars, psf_T, e)
         det = max(irr * icc - irc * irc, DET_MIN)
         idet = 1.0 / det
         drr, drc, dcc = irr * idet, irc * idet, icc * idet
-        anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
-        for r in range(Ny):
-            for c in range(Nx):
-                ie = ierrs[e, r, c]
-                if ie <= 0.0:
-                    continue
-                dv = vs[e, r, c] - cv
-                du = us[e, r, c] - cu
-                q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
-                if q > 80.0:
-                    res = -images[e, r, c] * ie
-                else:
-                    res = (
-                        F * anorm * math.exp(-0.5 * max(q, 0.0))
-                        - images[e, r, c]
-                    ) * ie
-                chi2 += res * res
+        drc2 = 2.0 * drc
+        anorm_F = F * areas[e] / (2.0 * math.pi * math.sqrt(det))
+        s0, s1 = e_off[e], e_off[e + 1]
+        for i in range(s0, s1):
+            dv = p_v[i] - cv
+            du = p_u[i] - cu
+            q = dcc * dv * dv + drr * du * du - drc2 * dv * du
+            im = p_im[i]
+            ie = p_ie[i]
+            if q > 80.0:
+                res = -im * ie
+            else:
+                if q < 0.0:
+                    q = 0.0
+                res = (anorm_F * math.exp(-0.5 * q) - im) * ie
+            chi2 += res * res
     return chi2
 
 
-@njit(cache=True)
-def _data_normal(pars, images, ierrs, vs, us, areas, psf_T, band):
+@njit(cache=True, fastmath=True)
+def _data_normal(pars, p_im, p_ie, p_v, p_u, e_off, areas, psf_T, band):
     """Chi2 of the data, its Gauss-Newton normal matrix and gradient, and each band's S/N sums."""
     n_band = pars.shape[0] - 5
-    # Each band's sums over its own six parameters, assembled below.
     H_band = np.zeros((n_band, 6, 6))
     grad_band = np.zeros((n_band, 6))
     cv, cu, g1, g2, T = pars[0], pars[1], pars[2], pars[3], pars[4]
@@ -1292,68 +1321,101 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T, band):
     den = 1.0 + gsq
     e1 = 2.0 * g1 / den
     e2 = 2.0 * g2 / den
-    de1_dg1 = 2.0 * (1.0 - g1 * g1 + g2 * g2) / (den * den)
-    de1_dg2 = -4.0 * g1 * g2 / (den * den)
-    de2_dg2 = 2.0 * (1.0 + g1 * g1 - g2 * g2) / (den * den)
+    inv_den2 = 1.0 / (den * den)
+    de1_dg1 = 2.0 * (1.0 - g1 * g1 + g2 * g2) * inv_den2
+    de1_dg2 = -4.0 * g1 * g2 * inv_den2
+    de2_dg2 = 2.0 * (1.0 + g1 * g1 - g2 * g2) * inv_den2
+    c_irr = 0.5 * (1.0 - e1)
+    c_irc = 0.5 * e2
+    c_icc = 0.5 * (1.0 + e1)
+    half_T = 0.5 * T
 
     chi2 = 0.0
     s2n_num = np.zeros(n_band)
     s2n_den = np.zeros(n_band)
-    jv = np.empty(6)
-    E, Ny, Nx = images.shape
+    E = areas.shape[0]
     for e in range(E):
         k = band[e]
         F = pars[5 + k]
-        irr = 0.5 * T * (1.0 - e1) + 0.5 * psf_T[e]
-        irc = 0.5 * T * e2
-        icc = 0.5 * T * (1.0 + e1) + 0.5 * psf_T[e]
+        irr = c_irr * T + 0.5 * psf_T[e]
+        irc = c_irc * T
+        icc = c_icc * T + 0.5 * psf_T[e]
         det = max(irr * icc - irc * irc, DET_MIN)
         idet = 1.0 / det
         drr = irr * idet
         drc = irc * idet
         dcc = icc * idet
+        drc2 = 2.0 * drc
         anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
-        for r in range(Ny):
-            for c in range(Nx):
-                ie = ierrs[e, r, c]
-                if ie <= 0.0:
-                    continue
-                dv = vs[e, r, c] - cv
-                du = us[e, r, c] - cu
-                q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
-                im = images[e, r, c]
-                if q > 80.0:
-                    res = -im * ie
-                    chi2 += res * res
-                    continue
-                phi = anorm * math.exp(-0.5 * max(q, 0.0))
-                m = F * phi
-                res = (m - im) * ie
-                chi2 += res * res
-                s2n_num[k] += im * m * ie * ie
-                s2n_den[k] += m * m * ie * ie
 
-                mi = m * ie
-                qv = dcc * dv - drc * du
-                qu = drr * du - drc * dv
-                j_irr = 0.5 * mi * (qv * qv - dcc)
-                j_icc = 0.5 * mi * (qu * qu - drr)
-                j_irc = mi * (qv * qu + drc)
-                j_e1 = 0.5 * T * (j_icc - j_irr)
-                j_e2 = 0.5 * T * j_irc
-                jv[0] = mi * qv
-                jv[1] = mi * qu
-                jv[2] = j_e1 * de1_dg1 + j_e2 * de1_dg2
-                jv[3] = j_e1 * de1_dg2 + j_e2 * de2_dg2
-                jv[4] = (
-                    0.5 * (1.0 - e1) * j_irr + 0.5 * e2 * j_irc
-                    + 0.5 * (1.0 + e1) * j_icc
-                )
-                jv[5] = phi * ie
-                for a in range(6):
-                    grad_band[k, a] += jv[a] * res
-                    for b in range(a, 6):
-                        H_band[k, a, b] += jv[a] * jv[b]
+        # Scalar accumulators for one epoch's 6-param gradient and symmetric 6x6 Hessian.
+        gr0 = gr1 = gr2 = gr3 = gr4 = gr5 = 0.0
+        h00 = h01 = h02 = h03 = h04 = h05 = 0.0
+        h11 = h12 = h13 = h14 = h15 = 0.0
+        h22 = h23 = h24 = h25 = 0.0
+        h33 = h34 = h35 = 0.0
+        h44 = h45 = 0.0
+        h55 = 0.0
+        sn = sd = 0.0
+        s0, s1 = e_off[e], e_off[e + 1]
+        for i in range(s0, s1):
+            dv = p_v[i] - cv
+            du = p_u[i] - cu
+            q = dcc * dv * dv + drr * du * du - drc2 * dv * du
+            im = p_im[i]
+            ie = p_ie[i]
+            if q > 80.0:
+                res = -im * ie
+                chi2 += res * res
+                continue
+            if q < 0.0:
+                q = 0.0
+            phi = anorm * math.exp(-0.5 * q)
+            m = F * phi
+            res = (m - im) * ie
+            chi2 += res * res
+            mi = m * ie
+            sn += im * ie * mi
+            sd += mi * mi
+
+            qv = dcc * dv - drc * du
+            qu = drr * du - drc * dv
+            j_irr = 0.5 * mi * (qv * qv - dcc)
+            j_icc = 0.5 * mi * (qu * qu - drr)
+            j_irc = mi * (qv * qu + drc)
+            j_e1 = half_T * (j_icc - j_irr)
+            j_e2 = half_T * j_irc
+            j0 = mi * qv
+            j1 = mi * qu
+            j2 = j_e1 * de1_dg1 + j_e2 * de1_dg2
+            j3 = j_e1 * de1_dg2 + j_e2 * de2_dg2
+            j4 = c_irr * j_irr + c_irc * j_irc + c_icc * j_icc
+            j5 = phi * ie
+
+            gr0 += j0 * res
+            gr1 += j1 * res
+            gr2 += j2 * res
+            gr3 += j3 * res
+            gr4 += j4 * res
+            gr5 += j5 * res
+            h00 += j0 * j0; h01 += j0 * j1; h02 += j0 * j2; h03 += j0 * j3; h04 += j0 * j4; h05 += j0 * j5
+            h11 += j1 * j1; h12 += j1 * j2; h13 += j1 * j3; h14 += j1 * j4; h15 += j1 * j5
+            h22 += j2 * j2; h23 += j2 * j3; h24 += j2 * j4; h25 += j2 * j5
+            h33 += j3 * j3; h34 += j3 * j4; h35 += j3 * j5
+            h44 += j4 * j4; h45 += j4 * j5
+            h55 += j5 * j5
+
+        s2n_num[k] += sn
+        s2n_den[k] += sd
+        grad_band[k, 0] += gr0; grad_band[k, 1] += gr1; grad_band[k, 2] += gr2
+        grad_band[k, 3] += gr3; grad_band[k, 4] += gr4; grad_band[k, 5] += gr5
+        H_band[k, 0, 0] += h00; H_band[k, 0, 1] += h01; H_band[k, 0, 2] += h02; H_band[k, 0, 3] += h03; H_band[k, 0, 4] += h04; H_band[k, 0, 5] += h05
+        H_band[k, 1, 1] += h11; H_band[k, 1, 2] += h12; H_band[k, 1, 3] += h13; H_band[k, 1, 4] += h14; H_band[k, 1, 5] += h15
+        H_band[k, 2, 2] += h22; H_band[k, 2, 3] += h23; H_band[k, 2, 4] += h24; H_band[k, 2, 5] += h25
+        H_band[k, 3, 3] += h33; H_band[k, 3, 4] += h34; H_band[k, 3, 5] += h35
+        H_band[k, 4, 4] += h44; H_band[k, 4, 5] += h45
+        H_band[k, 5, 5] += h55
+
     H = np.zeros((5 + n_band, 5 + n_band))
     grad = np.zeros(5 + n_band)
     for k in range(n_band):
@@ -1433,7 +1495,7 @@ def _in_bounds(pars, T_min, T_max, F_min, F_max):
 
 @njit(cache=True)
 def _lm(
-    init, images, ierrs, vs, us, areas, psf_T, band, cen_sigma, g_sigma,
+    init, images, weights, vs, us, areas, psf_T, band, cen_sigma, g_sigma,
     T_min, T_max, F_min, F_max, max_iter, ftol, xtol, accept_tol,
 ):
     """Levenberg-Marquardt minimisation of chi2 / 2 - ln(prior).
@@ -1443,19 +1505,20 @@ def _lm(
     lowers the cost (converged if the gradient is below 1e-2 there). A fit
     still moving after ``max_iter`` steps is converged if its last accepted
     step met ``accept_tol``. Returns
-    ``(pars, converged, n_iter, chi2, H, s2n_num, s2n_den)``.
+    ``(pars, converged, n_iter, chi2, H, s2n_num, s2n_den, n_pix)``.
     """
     pars = init.copy()
     n_par = pars.shape[0]
     if not _det_ok(pars, psf_T):
         none = np.zeros(n_par - 5)
-        return pars, False, 0, 0.0, np.zeros((n_par, n_par)), none, none
+        return pars, False, 0, 0.0, np.zeros((n_par, n_par)), none, none, 0
+    p_im, p_ie, p_v, p_u, e_off, n_pix = _pack_active(images, weights, vs, us)
     chi2, H, grad, s2n_num, s2n_den = _data_normal(
-        pars, images, ierrs, vs, us, areas, psf_T, band
+        pars, p_im, p_ie, p_v, p_u, e_off, areas, psf_T, band
     )
     cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
     if not math.isfinite(cost):
-        return pars, False, 0, chi2, H, s2n_num, s2n_den
+        return pars, False, 0, chi2, H, s2n_num, s2n_den, n_pix
     lam = 1.0e-3
     loose = False
     A = np.empty((n_par, n_par))
@@ -1471,7 +1534,7 @@ def _lm(
         tcost = np.inf
         if _in_bounds(trial, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T):
             tcost = 0.5 * (
-                _data_cost(trial, images, ierrs, vs, us, areas, psf_T, band)
+                _data_cost(trial, p_im, p_ie, p_v, p_u, e_off, areas, psf_T, band)
                 + _prior_cost(trial, cen_sigma, g_sigma)
             )
         if tcost < cost:
@@ -1481,13 +1544,13 @@ def _lm(
             )
             pars = trial
             chi2, H, grad, s2n_num, s2n_den = _data_normal(
-                pars, images, ierrs, vs, us, areas, psf_T, band
+                pars, p_im, p_ie, p_v, p_u, e_off, areas, psf_T, band
             )
             cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
             lam = max(lam * 0.3, 1.0e-10)
             loose = rel_df < accept_tol or rel_dx < accept_tol
             if rel_df < ftol or rel_dx < xtol:
-                return pars, True, it + 1, chi2, H, s2n_num, s2n_den
+                return pars, True, it + 1, chi2, H, s2n_num, s2n_den, n_pix
         elif lam >= 1.0e9:
             return (
                 pars,
@@ -1497,10 +1560,11 @@ def _lm(
                 H,
                 s2n_num,
                 s2n_den,
+                n_pix,
             )
         else:
             lam = min(lam * 5.0, 1.0e10)
-    return pars, loose, max_iter, chi2, H, s2n_num, s2n_den
+    return pars, loose, max_iter, chi2, H, s2n_num, s2n_den, n_pix
 
 
 def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
@@ -1534,11 +1598,10 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
     """
     cen_sigma = prior.cen_prior.sigma1
     g_sigma = prior.g_prior.sigma
-    ierrs = np.sqrt(weights)
     if band is None:
         band = np.zeros(len(images), dtype=np.int64)
-    pars, converged, n_iter, chi2, H, s2n_num, s2n_den = _lm(
-        np.asarray(init, dtype=np.float64), images, ierrs, vs, us, areas,
+    pars, converged, n_iter, chi2, H, s2n_num, s2n_den, n_pix = _lm(
+        np.asarray(init, dtype=np.float64), images, weights, vs, us, areas,
         psf_T, band, cen_sigma, g_sigma,
         prior.T_prior.minval, prior.T_prior.maxval,
         prior.F_priors[0].minval, prior.F_priors[0].maxval,
@@ -1547,7 +1610,6 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
     )
     if not converged or not _det_ok(pars, psf_T):
         return {"flags": FIT_FAILED, "nfev": n_iter}
-    n_pix = int(np.count_nonzero(weights > 0))
     n_par = len(pars)
     try:
         cov = np.linalg.inv(H + 1.0e-15 * np.eye(n_par)) * (
@@ -1582,7 +1644,7 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
     return res
 
 
-@njit(cache=True)
+@njit(cache=True, fastmath=True)
 def _template_flux(images, weights, vs, us, areas, psf_T):
     """Least-squares flux of a PSF-shaped template at the origin, in [1, 1e8]."""
     xc = 0.0
@@ -1590,14 +1652,20 @@ def _template_flux(images, weights, vs, us, areas, psf_T):
     E, Ny, Nx = images.shape
     for e in range(E):
         s2 = max(0.5 * psf_T[e], math.sqrt(DET_MIN))
+        inv_s2 = 1.0 / s2
         anorm = areas[e] / (2.0 * math.pi * s2)
         for r in range(Ny):
             for c in range(Nx):
-                q = (vs[e, r, c] ** 2 + us[e, r, c] ** 2) / s2
-                tpl = anorm * math.exp(-0.5 * min(q, 200.0))
                 w = weights[e, r, c]
-                xc += tpl * images[e, r, c] * w
-                m2 += tpl * tpl * w
+                if w <= 0.0:
+                    continue
+                q = (vs[e, r, c] * vs[e, r, c] + us[e, r, c] * us[e, r, c]) * inv_s2
+                if q > 200.0:
+                    continue
+                tpl = anorm * math.exp(-0.5 * q)
+                tw = tpl * w
+                xc += tw * images[e, r, c]
+                m2 += tw * tpl
     return min(max(xc / max(m2, 1.0e-30), 1.0), 1.0e8)
 
 
@@ -1748,14 +1816,25 @@ def _jmat(jacobian):
     ])
 
 
-def _origin_grid(jmat, row0, col0, shape):
-    """Sky offsets ``(v, u)`` [arcsec] of every pixel from pixel ``(row0, col0)``."""
-    rows, cols = np.meshgrid(
-        np.arange(shape[0]) - row0, np.arange(shape[1]) - col0, indexing="ij"
-    )
-    return (
-        jmat[1, 1] * rows + jmat[1, 0] * cols, jmat[0, 1] * rows + jmat[0, 0] * cols
-    )
+@njit(cache=True, fastmath=True)
+def _origin_grids_nb(jacs, origins, ny, nx):
+    """Sky offsets ``(vs, us)`` [arcsec] of every pixel from each epoch's origin."""
+    E = origins.shape[0]
+    vs = np.empty((E, ny, nx), dtype=np.float64)
+    us = np.empty((E, ny, nx), dtype=np.float64)
+    for e in range(E):
+        j00, j01 = jacs[e, 0, 0], jacs[e, 0, 1]
+        j10, j11 = jacs[e, 1, 0], jacs[e, 1, 1]
+        r0, c0 = origins[e, 0], origins[e, 1]
+        for r in range(ny):
+            dr = r - r0
+            vr = j11 * dr
+            ur = j01 * dr
+            for c in range(nx):
+                dc = c - c0
+                vs[e, r, c] = vr + j10 * dc
+                us[e, r, c] = ur + j00 * dc
+    return vs, us
 
 
 def _metacal_epochs(arrays, noise_table):
@@ -1834,12 +1913,10 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
             row = dict(row, epochs=row["epochs"] | {"z"})
         n = len(epochs) - (z_obs is not None and not joint)
         masks, origins = row_on_stamp(row, epochs[:n], names, shape)
-        vu = [
-            _origin_grid(ep.jmat, r, c, shape) for ep, (r, c) in zip(epochs, origins)
-        ]
+        vs, us = _origin_grids_nb(arrays["jac"][:n], origins, shape[0], shape[1])
         res = fit_bands(
-            ims[row["type"], :n], wts[:n] * ~masks, np.array([a for a, _ in vu]),
-            np.array([b for _, b in vu]), areas[:n], psf_T[:n], prior, joint,
+            ims[row["type"], :n], wts[:n] * ~masks, vs, us,
+            areas[:n], psf_T[:n], prior, joint,
         )
         res.update(detection_columns(row))
         per_type[row["type"]].append(res)
