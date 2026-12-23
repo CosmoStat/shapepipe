@@ -384,6 +384,13 @@ ngmix_chunks: 8
 # Set false for centred Run-1 reproduction.
 # stamp_phase: false
 
+# Measure galaxies with the PSF fitted without the reserve stars, for
+# psfex_reg_prior joint_stars, whose galaxies otherwise get the fit to every
+# star. tau_2 (galaxy shapes against reserve-star residuals) sees errors of the
+# PSF model only with this set.
+# @sc [decision:star_selection_psf.psf_train_validation_split]
+# psf_galaxies_held_out: true
+
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
 # L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves

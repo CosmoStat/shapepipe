@@ -745,6 +745,7 @@ class PSFExInterpolator(object):
         frostz_sed=None,
         gaia_cat=None,
         own_star_cat=None,
+        galaxies_held_out=False,
     ):
 
         # Path to PSFEx output file
@@ -782,6 +783,7 @@ class PSFExInterpolator(object):
         self._frostz_sed = frostz_sed or None
         self._gaia_cat = gaia_cat or None
         self._own_star_cat = own_star_cat or None
+        self._galaxies_held_out = galaxies_held_out
 
         # Logging
         self._w_log = w_log
@@ -1604,6 +1606,7 @@ class PSFExInterpolator(object):
                 default_colour=self._default_colour,
                 offsets=stamp_off,
                 reserve_verdict=True,
+                held_out=self._galaxies_held_out,
                 chrom_sed=chrom_sed,
                 w_log=self._w_log,
             )

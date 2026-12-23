@@ -312,6 +312,12 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
+# Galaxies measured with the PSF fitted without the reserve stars (joint_stars
+# keeps both fits). Needed wherever galaxy shapes are correlated with the
+# reserve stars' residuals: a star that pulls the galaxies' PSF cancels its own
+# signal there.
+PSF_GALAXIES_HELD_OUT = bool(config.get("psf_galaxies_held_out", False))
+
 # PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
@@ -517,6 +523,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BLEND_HANDLING",
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
+        "SP_PSF_GALAXIES_HELD_OUT",
         "SP_NGMIX_BACKEND",
         "SP_SEED_BOX_RANK",
         "SP_PER_IMAGE_DETECTION",
