@@ -56,9 +56,10 @@ def _wcs(e):
     return w
 
 
-def draw(root, galaxies, n_exp=3, seed=0, ray=None):
+def draw(root, galaxies, n_exp=3, seed=0, ray=None, columns=NX):
     """Write ``n_exp`` one-CCD exposures and the WCS log. ``ray``: a galaxy's
-    index, across which the first exposure has a cosmic ray."""
+    index, across which the first exposure has a cosmic ray. ``columns``: how
+    many the first exposure's CCD has."""
     rng = np.random.RandomState(seed)
     root.mkdir()
     with SqliteDict(str(root / "wcs.sqlite")) as log:
@@ -84,6 +85,7 @@ def draw(root, galaxies, n_exp=3, seed=0, ray=None):
             planes = {"image": image.array, "flag": flag,
                       "weight": np.ones((NY, NX)), "background_rms": np.ones((NY, NX))}
             for kind, plane in planes.items():
+                plane = plane[:, :columns if e == 0 else NX]
                 fits.writeto(root / f"{kind}-20{e}-0.fits",
                              plane.astype(flag.dtype if kind == "flag" else np.float32), header)
             (root / f"model-20{e}-0.psf").touch()
@@ -271,6 +273,31 @@ def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):
     for t, rows in run(root, [(x, 0.0)], (k - ex.N_SIDE, k)).items():
         found = positions(rows)
         assert near(found, x, 0.0) == 1 and len(found) <= 2, (t, found)
+
+
+@pytest.mark.parametrize("hlr", [0.3, 0.8])
+def test_a_ccd_edge_beside_a_galaxy_leaves_its_shape(tmp_path, hlr):
+    """The first exposure's CCD ends 6 pixels from a galaxy measured almost
+    without noise. Metacalibration carries the missing light into the pixels
+    beside the edge; the fit leaves them out, so shapes and response are those
+    of a CCD that goes on."""
+    galaxy = [(0.0, 0.0, 1e6, hlr, 0.2, 0.1)]
+    x = _wcs(0).all_world2pix(*GRID.sky((0.0, 0.0)), 0)[0].item()
+    ends, goes_on = (
+        run(draw(tmp_path / name, galaxy, columns=n), [(0.0, 0.0)], (MID,))
+        for name, n in (("ends", round(x) + 6), ("goes_on", NX))
+    )
+
+    def shapes(cat):
+        g = {t: [cat[t][k][np.nanargmax(cat[t]["flux"])] for k in ("g1", "g2")]
+             for t in nm.METACAL_TYPES}
+        return np.array(g["noshear"]), np.array([
+            (g["1p"][0] - g["1m"][0]) / 0.02, (g["2p"][1] - g["2m"][1]) / 0.02,
+        ])
+
+    (g_a, r_a), (g_b, r_b) = shapes(ends), shapes(goes_on)
+    assert g_a == pytest.approx(g_b, abs=1e-3)
+    assert r_a == pytest.approx(r_b, abs=5e-3)
 
 
 @pytest.mark.parametrize("ray", [None, 0])

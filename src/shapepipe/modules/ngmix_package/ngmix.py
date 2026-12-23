@@ -96,6 +96,13 @@ COSMIC_RAY = 4
 # it, unlike a bleed of the same width.
 MAX_COSMIC_RAY_RUN = 7
 
+# How far [pixels] from missing light the fit reads no pixel.
+# @sc [decision:shape_measurement.defect_weighting] missing-light-reach
+# Metacalibration deconvolves the PSF and reconvolves with a round one, which
+# carries a hole into the pixels beside it: at 0.7 arcsec seeing the shear bias
+# is gone beyond 5 pixels, at 1 arcsec beyond 7.
+MISSING_LIGHT_REACH = 6
+
 # Where ngmix reads per-pixel inverse-variance weights from, selectable with
 # the WEIGHT_SOURCE option (see :func:`prepare_ngmix_weights`):
 #   "bkg_rms"         — 1 / bkg_rms**2 from BKG_RMS_VIGNET_PATH (or scalar
@@ -3166,6 +3173,13 @@ def prepare_ngmix_weights(
     background RMS. Metacal shears the whole image whatever the weights, so
     no raw defect value may reach it.
 
+    @sc [decision:shape_measurement.defect_weighting] missing-light-spreads
+    Off the CCD, in a noise-filled defect and beyond the stamp's border the
+    galaxy's light is missing, and metacal carries the lack into the pixels
+    beside it. Pixels within ``MISSING_LIGHT_REACH`` of missing light keep
+    what they hold and get weight 0. A stamp with no pixel farther off keeps
+    its weights, from which per-image detection reads its noise.
+
     @sc [decision:shape_measurement.blend_handling] noisefill-fills-footprints
     Under ``"noisefill"`` the ``neighbour`` pixels (registered foreign nonzero
     segmentation footprints) get weight 0 and noise. Their light is gone, so they
@@ -3384,6 +3398,13 @@ def prepare_ngmix_weights(
             1.0 / np.asarray(sig_noise) ** 2, gal.shape
         )[restore]
         weight_map[zero] = 0.0
+
+    missing = np.pad(defect & ~interpolated, 1, constant_values=True)
+    reached = (
+        distance_transform_edt(~missing)[1:-1, 1:-1] <= MISSING_LIGHT_REACH
+    )
+    if weight_map[~reached].any():
+        weight_map[reached] = 0.0
 
     return gal_filled, weight_map, noise_img
 
