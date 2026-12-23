@@ -892,6 +892,7 @@ class PSFExInterpolator(object):
         frostz_sed=None,
         gaia_cat=None,
         own_star_cat=None,
+        galaxies_held_out=False,
     ):
 
         # Path to PSFEx output file
@@ -929,6 +930,7 @@ class PSFExInterpolator(object):
         self._frostz_sed = frostz_sed or None
         self._gaia_cat = gaia_cat or None
         self._own_star_cat = own_star_cat or None
+        self._galaxies_held_out = galaxies_held_out
 
         # Logging
         self._w_log = w_log
@@ -1765,6 +1767,7 @@ class PSFExInterpolator(object):
             self._chi2_thresh,
             self._default_colour,
             self._compute_shape,
+            self._galaxies_held_out,
         )
 
         n_workers = max(1, min(8, os.cpu_count() or 1))
@@ -1926,6 +1929,7 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         chi2_thresh,
         default_colour,
         compute_shape,
+        galaxies_held_out,
     ) = ctx_data
     exp_name, ccd, dot_psf_path, ind_obj, wcs_obj = task
     obj_id = all_id[ind_obj]
@@ -1960,6 +1964,7 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         default_colour=default_colour,
         offsets=stamp_off,
         reserve_verdict=True,
+        star_field_slot=HELD_OUT_SLOT if galaxies_held_out else GALAXY_SLOT,
         chrom_sed=chrom_sed,
         w_log=logger,
     )

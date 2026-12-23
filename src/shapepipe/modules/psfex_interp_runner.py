@@ -146,6 +146,9 @@ def psfex_interp_runner(
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
             frostz_sed=frostz_sed,
+            galaxies_held_out=config.getexpandedboolean(
+                module_config_sec, "GALAXIES_HELD_OUT", fallback=False
+            ),
         )
 
         # Process inputs multi-epoch

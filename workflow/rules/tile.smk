@@ -792,6 +792,8 @@ def _tile_vignets_env(tile=None):
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
+    if PSF_GALAXIES_HELD_OUT:
+        env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
     if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if PSF_STAR_THRESH:
