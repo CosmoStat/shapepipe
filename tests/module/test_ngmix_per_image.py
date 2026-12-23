@@ -223,43 +223,6 @@ def test_the_tile_segmentation_masks_nothing(tmp_path, monkeypatch):
     assert ng._blend_handling == "none"
 
 
-@pytest.mark.usefixtures("small_jax_batches")
-def test_jax_engine_finds_and_fits_the_rows_numba_does():
-    """The JAX engine's two programs and the host decisions between them give
-    the numba engine's rows, and fits that agree to the fits' tolerance."""
-    from shapepipe.modules.ngmix_package.batches import obs_arrays
-    from shapepipe.modules.ngmix_package.ngmix import JaxBackend
-
-    scenes = [
-        (scene(PAIR, seed=11), pid.Candidate()),
-        (scene(PAIR, centre=(-1.0, 0.0), seed=12), pid.Candidate([(2.0, 0.0)])),
-        (scene([(0.3, -0.2, 400.0, 0.4, 0.2, -0.1)], seed=13), pid.Candidate()),
-        (scene(PAIR, seed=14, streak=(25, 30)), pid.Candidate()),
-    ]
-    backend = JaxBackend(
-        per_image=True, metacal_noise="fusion", metacal_psf="fitgauss"
-    )
-    cen_sigma = PRIOR.cen_prior.sigma1
-    jax_res = backend._fit_per_image(
-        [c for _, c in scenes], [obs_arrays(o) for o, _ in scenes],
-        [pid.flagged_pixels(o) for o, _ in scenes], [cen_sigma] * len(scenes),
-    )
-    for (obs, cand), jr in zip(scenes, jax_res):
-        rows, _, _ = nm.metacal_fit_per_image(obs, PRIOR, "fusion", cand)
-        assert len(jr.rows) == len(rows)
-        for rj, rn in zip(jr.rows, rows):
-            for t in nm.METACAL_TYPES:
-                assert rj[t]["detected"] == rn[t]["detected"], t
-                if not rn[t]["detected"]:
-                    continue
-                for key in ("det_u", "det_v", "det_area", "det_status"):
-                    assert rj[t][key] == pytest.approx(rn[t][key], abs=1e-6), (t, key)
-                assert rj[t]["flags"] == rn[t]["flags"] == 0, t
-                assert np.allclose(rj[t]["g"], rn[t]["g"], atol=2e-3), t
-                assert rj[t]["T"] == pytest.approx(rn[t]["T"], rel=2e-3, abs=1e-3), t
-        assert jr.reconv["T_psf"] > 0
-
-
 @pytest.mark.parametrize("axis", [(1.0, 0.0), (0.0, 1.0)])
 def test_the_cells_partition_the_sky_on_the_sheared_images(axis):
     """An object 10 mas from the midpoint of two tile rows is a row of the

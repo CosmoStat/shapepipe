@@ -25,6 +25,10 @@ import pytest
 
 from shapepipe.modules.frostz_package.frostz import FrostzBundle
 from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
+from shapepipe.modules.ngmix_package import numba_metacal
+from shapepipe.modules.ngmix_package import per_image_detection as pid
+from shapepipe.modules.ngmix_package.batches import obs_arrays
+from shapepipe.modules.ngmix_package.ngmix import METACAL_TYPES, make_backend
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
     cpu_backend,
@@ -32,6 +36,8 @@ from shapepipe.modules.tractor_package import (
     jax_backend,
 )
 from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
+from tests.module import test_ngmix_jax_backend as metacal_cases
+from tests.module import test_ngmix_per_image as per_image_cases
 from tests.module.test_frostz import bundle_path  # noqa: F401 - fixture
 from tests.module.test_stack5_standalone import _write_synthetic_star_ldac
 from tests.module.test_tractor import _gaussian_psf, _render_scene
@@ -505,3 +511,110 @@ def test_frostz(pair, monkeypatch, bundle_path):  # noqa: F811
         return bundle.fit(backend="jax", **galaxies)
 
     check_frostz(bundle, galaxies, *(stage(name) for name in pair))
+
+
+# --------------------------------------------------------------------------- #
+# ngmix metacalibration
+# --------------------------------------------------------------------------- #
+
+def _same_fits(a, b):
+    """Two lists of fit dicts: the same flags and steps, and the same values.
+
+    Everything is float64. The engines take the same number of steps from the
+    same start, so where each stops does not enter, and only rounding is
+    left: 2e-16 of a parameter, 1e-13 of its error at S/N 250, amplified by
+    the metacalibration's transforms and the fit's solves. Bound 1e-9 of the
+    error, and of the errors themselves.
+    """
+    assert len(a) == len(b)
+    for one, other in zip(a, b):
+        assert one["flags"] == other["flags"] == 0
+        assert one["nfev"] == other["nfev"]
+    pars, cov, s2n = (np.array([[fit[key] for fit in fits] for fits in zip(a, b)])
+                      for key in ("pars", "pars_cov", "s2n"))
+    err = np.sqrt(np.diagonal(cov, axis1=-2, axis2=-1))
+    _within("fit parameters, in their errors",
+            (pars[:, 1] - pars[:, 0]) / err[:, 0], 1e-9)
+    _within("fit errors, relative", err[:, 1] / err[:, 0] - 1, 1e-9)
+    _within("S/N, relative", s2n[:, 1] / s2n[:, 0] - 1, 1e-9)
+    print(f"  ellipticity: largest difference"
+          f" {np.abs(pars[:, 1, 2:4] - pars[:, 0, 2:4]).max():.2g},"
+          f" S/N {s2n.min():.0f} to {s2n.max():.0f}")
+
+
+def _same_psf(a, b):
+    """PSF columns, float64 averages over the epochs [1, arcsec^2]: to 1e-12."""
+    for key in ("g_psf", "g_psf_err", "T_psf", "T_psf_err"):
+        _within(key, np.subtract(b[key], a[key]), 1e-12)
+
+
+@functools.cache
+def _fits_on_the_tile_detections(engine, metacal_noise):
+    jobs = [metacal_cases._job(seed, (0.02, -0.01), 2 + seed % 2, noise)
+            for seed, noise in enumerate((3.0, 10.0, 10.0, 3.0) * 2)]
+    fit = make_backend(
+        "numba" if engine == "numba" else "jax", centroid_source="hsm",
+        metacal_noise=metacal_noise, metacal_psf="fitgauss").fit
+    if engine == "numba":
+        return fit(jobs)
+    with jax.default_device(_device(engine)):
+        return fit(jobs)
+
+
+@pytest.mark.parametrize("metacal_noise", ["fusion", "fixnoise"])
+@pairs("numba", "cpu", "gpu")
+def test_ngmix_on_the_tile_detections(pair, metacal_noise):
+    """Galaxies of two or three epochs at S/N 10 to 90, metacalibrated and fitted."""
+    a, b = (_fits_on_the_tile_detections(e, metacal_noise) for e in pair)
+    _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
+                 for results in (a, b)))
+    for one, other in zip(a, b):
+        _same_psf(one.orig, other.orig)
+        _same_psf(one.reconv, other.reconv)
+
+
+@functools.cache
+def _rows_detected_on_each_image(engine):
+    scene, pair = per_image_cases.scene, per_image_cases.PAIR
+    scenes = [
+        (scene(pair, seed=11), pid.Candidate()),
+        (scene(pair, centre=(-1.0, 0.0), seed=12), pid.Candidate([(2.0, 0.0)])),
+        (scene([(0.3, -0.2, 400.0, 0.4, 0.2, -0.1)], seed=13), pid.Candidate()),
+        (scene(pair, seed=14, streak=(25, 30)), pid.Candidate()),
+    ]
+    prior = per_image_cases.PRIOR
+    if engine == "numba":
+        return [numba_metacal.metacal_fit_per_image(
+            obs, prior, "fusion", candidate)[0] for obs, candidate in scenes]
+    with jax.default_device(_device(engine)):
+        backend = make_backend("jax", per_image=True, metacal_noise="fusion",
+                               metacal_psf="fitgauss")
+        return [r.rows for r in backend._fit_per_image(
+            [candidate for _, candidate in scenes],
+            [obs_arrays(obs) for obs, _ in scenes],
+            [pid.flagged_pixels(obs) for obs, _ in scenes],
+            [prior.cen_prior.sigma1] * len(scenes))]
+
+
+@pairs("numba", "cpu", "gpu")
+def test_ngmix_detecting_on_each_image(pair):
+    """Rows detected on each metacalibrated image: the same rows and fits.
+
+    A row's outline is a set of pixels above a threshold in units of the
+    noise, so it is identical unless a pixel lies within rounding, 1e-13, of
+    the threshold; its center is a float64 mean over them.
+    """
+    a, b = (_rows_detected_on_each_image(engine) for engine in pair)
+    assert [len(rows) for rows in a] == [len(rows) for rows in b] == [2, 1, 1, 2]
+    fits_a, fits_b = ([row[t] for rows in results for row in rows
+                       for t in METACAL_TYPES if row[t]["detected"]]
+                      for results in (a, b))
+    assert len(fits_a) == 5 * 6
+    for one, other in zip(fits_a, fits_b, strict=True):
+        for key in ("det_status", "det_area", "det_n_seg", "det_central"):
+            assert one[key] == other[key], key
+    for key in ("det_u", "det_v"):
+        _within(f"{key} [arcsec]",
+                [other[key] - one[key] for one, other in zip(fits_a, fits_b)],
+                1e-12)
+    _same_fits(fits_a, fits_b)

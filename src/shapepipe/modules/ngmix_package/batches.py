@@ -136,12 +136,19 @@ def psf_dicts(out, j):
 
 
 def fit_one(out, j, t=None):
-    """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output."""
+    """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output.
+
+    A fit that did not converge has ``flags`` and ``nfev`` and no values, as
+    ``numba_metacal.fit_gauss`` returns it.
+    """
     ix = (j,) if t is None else (j, t)
+    nfev = int(out["niter"][ix])
+    if out["flags"][ix]:
+        return {"flags": FIT_FAILED, "nfev": nfev}
     pars = out["pars"][ix]
     cov = out["pars_cov"][ix]
     return {
-        "flags": int(out["flags"][ix]) * FIT_FAILED,
+        "flags": 0,
         "pars": pars,
         "pars_cov": cov,
         "g": pars[2:4],
@@ -151,7 +158,7 @@ def fit_one(out, j, t=None):
         "flux": pars[5],
         "flux_err": np.sqrt(cov[5, 5]),
         "s2n": out["s2n"][ix],
-        "nfev": int(out["niter"][ix]),
+        "nfev": nfev,
     }
 
 
