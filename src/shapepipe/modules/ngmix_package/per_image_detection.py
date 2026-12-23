@@ -33,6 +33,9 @@ and one metacalibrated image:
    (``sextractor_package.decouple_detection``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
    existence from the existence filter at ``NSIG_EXIST``.
+   A detection whose epochs disagree about its flux is an asteroid, a piece of
+   a satellite or bleed trail, or what is left of a cosmic ray, and becomes no
+   row (:meth:`Coadder.disagree`). It stays a neighbour of the others.
 3. Each detected segment whose centre is closer to this object's tile
    position than to any other tile row's (its Voronoi cell) becomes a row of
    the catalogue, whatever the tile detection made of it. A segment in
@@ -61,6 +64,7 @@ the difference of mean shapes over each sheared image's own selected rows.
 
 import numpy as np
 from scipy import ndimage
+from scipy.special import chdtrc
 
 from .batches import shear_matrices
 
@@ -93,6 +97,12 @@ REACH = 0.75
 # a point source's filtered light comes from its flagged pixels: the masked
 # fraction above which metadetection drops an object.
 DEFECT_SHARE = 0.1
+
+# A detection is dropped when the chance that its epochs differ this much in
+# flux is below AGREE_P, allowing each a fractional error FLUX_TOL for zero
+# points, PSF models and variable sources.
+AGREE_P = 1e-3
+FLUX_TOL = 0.2
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
@@ -535,6 +545,13 @@ class Coadder:
             ))
             for s in (self.sigma_out, self.sigma_ex)
         )
+        # The reconvolution PSF differs between epochs. These filters bring
+        # every epoch to one PSF, on which a constant source has one flux.
+        sr2 = np.asarray(sigma_reconv, dtype=float) ** 2
+        self.sigma_same = np.sqrt(self.sigma_ex ** 2 + sr2.max() - sr2)
+        self.var_same = pixel_var * [
+            noise_at(t, s) for t, s in zip(noise_tables, self.sigma_same)
+        ]
 
     def coadd(self, images, sigma=None):
         """Weighted coadd on the grid, of the images filtered by ``sigma`` [arcsec]."""
@@ -545,8 +562,32 @@ class Coadder:
             out += self.wmap[e] * sample(img, *self.coords[e])
         return out
 
+    def disagree(self, images, rows, cols):
+        """Whether the epochs disagree about the flux at grid pixels ``(rows, cols)``.
+
+        Each epoch's flux is read from its image at one PSF
+        (``sigma_same``). Their scatter about the inverse-variance mean is a
+        chi-square of one less than the number of epochs seen there, so a
+        detection on a single epoch passes.
+        """
+        flux = np.array([
+            sample(gauss_filter(img, ep, s), r[rows, cols], c[rows, cols])
+            for img, ep, s, (r, c) in zip(
+                images, self.epochs, self.sigma_same, self.coords
+            )
+        ])
+        seen = self.wmap[:, rows, cols] > 0
+        var = self.var_same[:, None]
+        mean = (seen * flux / var).sum(axis=0) / (seen / var).sum(axis=0)
+        chi2 = (
+            seen * (flux - mean) ** 2 / (var + (FLUX_TOL * mean) ** 2)
+        ).sum(axis=0)
+        dof = seen.sum(axis=0) - 1
+        return chdtrc(np.maximum(dof, 1), chi2) < AGREE_P
+
     def decisions(self, images):
-        """Footprints of one metacalibrated image (:func:`decide` on its coadds).
+        """Footprints of one metacalibrated image: :func:`decide` on its coadds,
+        and :meth:`disagree` at each footprint's peak.
 
         Returns
         -------
@@ -561,6 +602,12 @@ class Coadder:
         f_ex = self.coadd(images, self.sigma_ex)
         labels, status = decide(f_out, self.sig_out, f_ex, self.sig_ex)
         nu = f_ex / np.where(self.sig_ex > 0, self.sig_ex, np.inf)
+        if status:
+            found = list(status)
+            peaks = np.array(ndimage.maximum_position(nu, labels, found))
+            for lab in np.array(found)[self.disagree(images, *peaks.T)]:
+                labels[labels == lab] = -lab
+                del status[int(lab)]
         return labels, status, nu, self.coadd(images)
 
     def segments(self, images, candidate, unshear):
