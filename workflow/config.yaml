@@ -453,7 +453,6 @@ ngmix_chunks: 8
 # tau_2 (galaxy shapes against reserve-star residuals) sees errors of the PSF model
 # only with this set. The star catalogue's HSM_*_PSF_GAL columns follow it; the
 # detection kernels (detect_kernel, counter_psf_filter) keep the fit to every star.
-# @sc [decision:star_selection_psf.psf_train_validation_split]
 # psf_galaxies_held_out: true
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
