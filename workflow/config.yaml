@@ -57,10 +57,13 @@ input_types:
     # @sc [decision:detection.epoch_membership_ccd_bounds]
     ccd_size: 0,2047,0,4611
 
-# Entries per machine (SP_PROFILE, default nibi; implemented: nibi, candide)
-# and input_type. A run config may instead state `machine:`, which must
-# then agree with SP_PROFILE.
+# Entries per machine (SP_PROFILE, default nibi; implemented: fir, nibi,
+# narval, rorqual, trillium, candide) and input_type. A run config may instead
+# state `machine:`, which must then agree with SP_PROFILE.
 # - base_dir
+# - shards: how `sp submit` cuts a campaign into `sp run --in-allocation` jobs
+#   on this machine (workflow/scripts/shards.py documents each key); a run
+#   config's own `shards:` overrides it key by key
 # - tile_list: text file with tile IDs
 # - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
@@ -83,25 +86,145 @@ input_types:
 #   needs clean: false and clean_tiles: false)
 # - outputs.index_db: path to bookkeeping index sqlite file
 # - container: image fallback; see workflow/scripts/container.py for resolution
+#
+# The five Alliance clusters share one data layout under base_dir, filled by
+# `sp stage` (tiles, exposures and catalogues from the CADC vault; the masks
+# with --masks): inputs/{tiles,exposures,catalogues}/ and masks/. A campaign
+# is runs/<run>/: its tile list (tiles.txt, unless the run config names
+# another `tile_list:`) and its products.
 
 machines:
-  nibi:
-    base_dir: /project/def-mjhudson
-    data:
-      tile_list: $base_dir/cdaley/sp-products/$run/tiles.txt
+  fir:
+    # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
+    # Jobs bill max(cores, GB/4), and a 2-tile shard takes 2-3 h on 48 cores,
+    # so small shards start sooner under a spent fairshare.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 2
+      per_job: 1
+      cpus: 48
+      mem_gb: 200
+      walltime: "4:00:00"
+      accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
+      sbatch: --exclude=fc20632
+    # A GPU node: 4 H100 80 GB, 48 cores, 1125 GB, 7.8 TB NVMe. 12 cores
+    # (11 ngmix feeders) per H100 hold its server 89% busy, 32 tiles per GPU-h.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 12
+      mem_gb: 250
+      accounts: [def-mjhudson_gpu, rrg-kyi_gpu, def-waerbeke_gpu]
+    data: &alliance_data
+      tile_list: $base_dir/runs/$run/tiles.txt
       retrieve: symlink
       inputs:
-        tiles: $base_dir/unions-wl/tiles
-        exposures: $base_dir/unions-wl/exposures
-        masks: $base_dir/unions-wl/masks/dr6-2026-08
-        # UNIONS per-tile catalogues (CFIS.<tile>.r.cat), fetched by vcp in
-        # the job: needs network from compute nodes and ~/.ssl/cadcproxy.pem.
-        catalogues: vos:cfis/tiles_DR6
+        tiles: $base_dir/inputs/tiles
+        exposures: $base_dir/inputs/exposures
+        catalogues: $base_dir/inputs/catalogues
+        masks: $base_dir/masks
       outputs:
-        run_dir: /scratch/cdaley/shapepipe-output/$run
-        products_dir: $base_dir/cdaley/sp-products/$run
-        index_db: $base_dir/cdaley/sp-products/$run/index/run_index.sqlite
-      container: $base_dir/cdaley/containers/shapepipe-develop-runtime.sif
+        run_dir: $base_dir/work/$run
+        products_dir: $base_dir/runs/$run
+        index_db: $base_dir/runs/$run/index/run_index.sqlite
+      container: $base_dir/containers/shapepipe.sif
+
+  nibi:
+    # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
+    # internet. /scratch is over quota, so the campaign lives on /project.
+    # (/project/6001537/cdaley/shapepipe is a symlink to a home checkout, so not there.)
+    base_dir: /project/6001537/cdaley/v2-1-0-edge/sp
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "12:00:00"
+      accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
+    # A GPU node: 8 H100 80 GB, 112 cores, 2 TB, 11 TB NVMe; def-sfabbro_gpu
+    # has no group share.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 14
+      mem_gb: 250
+      accounts: [def-mjhudson_gpu, def-waerbeke_gpu]
+    data: *alliance_data
+
+  narval:
+    # 64-core nodes, 249 GB, ~800 GB at $SLURM_TMPDIR, 7-day cap. Memory sets
+    # the shard: one 6-tile shard takes a whole node.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 64
+      mem_gb:
+      walltime: "20:00:00"
+      accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
+      sbatch: --nodes=1 --mem=0
+    # A GPU node: 4 A100 40 GB, 48 cores, 498 GB, 3.84 TB SSD (a batch of
+    # 512 needs ~17 GB of device memory).
+    gpu:
+      sbatch: --gpus-per-node=a100:1
+      walltime: "3:00:00"
+      cpus: 12
+      mem_gb: 124
+      accounts: [def-mjhudson_gpu, def-waerbeke_gpu, def-sfabbro_gpu]
+    data: *alliance_data
+
+  rorqual:
+    # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
+    # have no internet. A stock 6-tile shard on 56 cores spends ~1 h before
+    # ngmix and ~3 h in it (48 chunks, 30 at a time at 14 GB each), peaking at
+    # ~260 GB RSS and ~160 GB of local disk, so ask for 8 h and reserve the disk.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 56
+      mem_gb: 480
+      walltime: "8:00:00"
+      sbatch: --tmp=300G
+      accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
+    # A GPU node: 4 H100 80 GB, 64 cores, 498 GB, 3.84 TB NVMe.
+    gpu:
+      sbatch: --gpus-per-node=h100:1
+      walltime: "3:00:00"
+      cpus: 16
+      mem_gb: 124
+      accounts: [def-sfabbro_gpu, def-waerbeke_gpu, def-mjhudson_gpu]
+    data: *alliance_data
+
+  trillium:
+    # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
+    # disk, so each shard holds tmp_reserve_gb of memory back for it. A 6-tile
+    # shard's tree peaks near 230 GB (~9 GB of intermediates per exposure plus
+    # the tile store), so one shard fills a node. Jobs write only to /scratch.
+    base_dir: /scratch/cdaley/shapepipe
+    shards:
+      tiles: 6
+      per_job: 1
+      cpus: 192
+      mem_gb:
+      tmp_reserve_gb: 260
+      walltime: "24:00:00"
+      accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
+      sbatch: --nodes=1
+    # The GPU subcluster (submit from trig-login01): 4 H100 80 GB, 96 cores,
+    # 750 GB per node. A job takes one GPU (a quarter node: 24 cores, 187.5 GB)
+    # or whole nodes; $SLURM_TMPDIR is a RAM disk. A 6-tile shard's prep tree
+    # (~225 GB) does not fit a quarter node, so Trillium runs jax campaigns
+    # split (shards.ngmix_job): prep on a CPU node (~11 min per 6-tile shard on
+    # 192 cores), then the finish from the shard's kept work (~67 GB) on one GPU.
+    gpu:
+      sbatch: --gpus-per-node=1
+      walltime: "3:00:00"
+      cpus: 24
+      mem_gb:
+      tmp_reserve_gb: 90
+      accounts: [def-waerbeke, def-mjhudson]
+    data: *alliance_data
 
   candide:
     base_dir: /n17data/UNIONS/WL

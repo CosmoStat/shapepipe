@@ -21,7 +21,12 @@ unsupported: `sp` sets the state directory, the SLURM profile, and
 `SP_PHASE`, which the Snakefile needs to build the tile/exposure index at
 parse time. Running snakemake directly skips all of that.
 
-## Quick start (nibi)
+## Quick start: one run, each rule its own Slurm job (Nibi)
+
+A run can also send every rule to the queue through Snakemake's SLURM
+executor, which needs a filesystem with sub-second mtimes (Nibi's /project).
+Campaigns on the five Alliance clusters run as shards instead: see
+[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium).
 
 ```bash
 # One-time: a snakemake env on a SHARED filesystem (/project — NOT /tmp, which
@@ -62,9 +67,168 @@ Supported ranges: `snakemake>=9,<10`, `snakemake-executor-plugin-slurm>=2.7,<3`.
 The profiles use Snakemake 9's `--sdm` software deployment and executor plugins;
 see `profiles/` for the rerun triggers.
 
-Anything other than `run`, `report`, `container`, `cancel` passes straight through to
+Anything other than `run`, `report`, `container`, `cancel`, `stage`, `submit`,
+`status` passes straight through to
 snakemake with the workflow's profile and state dir — the direct command path for
 `sp --unlock`, `sp --dag`, `sp exp_psf ...`.
+
+## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium)
+
+On the Alliance clusters a campaign runs as **shards**: blocks of a few tiles
+contiguous on the sky, each run end to end inside one Slurm allocation by
+`sp run --in-allocation`, on the node's local disk. Three verbs drive it from
+a login node, all reading the same run config:
+
+```bash
+export SP_PROFILE=fir                          # the machine: profile + machines: entry
+workflow/bin/sp container pull --tag docker://ghcr.io/cosmostat/shapepipe:<tag>
+workflow/bin/sp stage  -c patch.yaml --masks   # tiles, exposures, catalogues, masks from CADC
+workflow/bin/sp submit -c patch.yaml           # one job per unfinished, staged shard
+workflow/bin/sp status -c patch.yaml           # per-shard state and cost
+```
+
+A run config for a patch needs only its name and tile list; the machine's
+`machines:` entry supplies the rest (`base_dir` holds `inputs/`, `masks/`,
+and each campaign's `runs/<run>/`):
+
+```yaml
+run: hscz-blitz
+tile_list: /path/to/tiles.txt
+```
+
+- **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
+  list and, from each tile header's HISTORY cards, its exposures, over
+  parallel HTTPS streams with the CADC proxy (`~/.ssl/cadcproxy.pem`); it
+  resumes from whatever is on disk, so run it under `nohup` and rerun it
+  freely. `--masks` adds the eleven DR6 HealSparse masks. Login node only:
+  compute nodes on most clusters have no internet.
+- **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
+  `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
+  shard's tile list and run config under `<products_dir>/shard_NNN/`, and
+  submits every shard that is not complete, not queued and fully staged,
+  round-robin over the machine's accounts. Rerun it as staging progresses or
+  after failures: a failed shard is resubmitted whole. The machine entry's
+  `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
+  job on whole-node clusters, sbatch flags); a run config's `shards:`
+  overrides it.
+- **`sp status`** reads each shard's published record and the queue, and the
+  cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
+  per tile, into `<products_dir>/status.json`.
+- **`sp run --in-allocation -c FILE`** (`scripts/allocation.py`) is one shard:
+  the work tree, products, Snakemake state, tile store and an unpacked copy of
+  the image all live under `$SLURM_TMPDIR`, the local executor runs with the
+  allocation's cores and memory, and at the end (or on the TERM Slurm sends
+  before the walltime) the compact products are published once to
+  `outputs.products_dir`: `products/` without the per-exposure trees,
+  `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `STATUS.json` (exit code,
+  seconds, cores, memory, node, job, code snapshot HEAD, image and its
+  revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
+  final catalogue. A shard starts clean and nothing resumes inside it.
+
+Node-local disk is not an optimisation here. Lustre (Fir, Narval, Rorqual)
+stores whole-second mtimes, which trip Snakemake's clock-skew check when
+products land on it (#971); many jobs reading one SIF through squashfuse
+livelock; and Trillium has no local disk and bills whole nodes, so two shards
+share a node and its RAM disk (`shards.tmp_reserve_gb`).
+
+Two runs of the same tiles, on two machines or two commits, are compared with
+`scripts/compare_runs.py`: `summarize` a run's products into a small JSON
+(row counts, a hash of every column, shape statistics, PSF headers), then
+`compare` two summaries for a verdict (bitwise-identical, shapes identical,
+statistically identical, or DIFFERENT, with the differing columns):
+
+```bash
+sp container exec python workflow/scripts/compare_runs.py summarize <products_dir> -o mine.json
+sp container exec python workflow/scripts/compare_runs.py compare reference.json mine.json
+```
+
+## ngmix backends
+
+`ngmix_backend:` in a run config picks the engine that computes metacal and
+the Gaussian fits. Every other rule is the same, and so are the catalogue's
+columns. It reaches the module as `SP_NGMIX_BACKEND` →
+`NGMIX_RUNNER.NGMIX_BACKEND`, and the choice is the
+`shape_measurement.metacal_engine` decision in `astra.yaml`.
+
+| value | runs | where |
+|---|---|---|
+| `stock` (default) | ngmix + esheldon/metacal, one object at a time | CPU |
+| `numba` | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
+| `jax` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+
+The three are different estimators in the tails: `jax` warm-starts the
+sheared fits from the unsheared one where stock restarts from random guesses,
+so a catalogue's backend needs its own image-sim m calibration. Machine
+entries leave the backend at `stock`; a run config chooses another.
+
+`stock` and `numba` need nothing beyond the image (numba caches its kernels in
+`<run_dir>/.numba-cache`). `jax` needs a GPU in the job, `--nv`, and a CUDA JAX
+on the PYTHONPATH, since the image carries none. Build that site once per
+cluster on a login node, with the container's Python so the ABI matches:
+
+```bash
+sp container exec python -m pip install --target $SITE/jaxsite "jax[cuda12]==0.12.1"   # ~6 GB
+```
+
+and name it in the run config:
+
+```yaml
+ngmix_backend: jax
+apptainer_args: --nv
+pythonpath: $SITE/jaxsite
+```
+
+**GPU servers.** A jax campaign runs one server per GPU
+(`ngmix_package/gpu_server.py`), which holds the compiled programs and fits
+every ngmix process's objects in fixed batches across chunks and tiles; the
+`tile_ngmix` jobs are CPU feeders that cut stamps, build observations and send
+them over a Unix socket. `sp run --in-allocation` starts one server per GPU it
+sees (`CUDA_VISIBLE_DEVICES`) before Snakemake and stops them before
+publishing; feeders take the servers named in `SP_NGMIX_SERVER`
+(colon-separated) in turn. A job script that runs several campaigns starts
+them itself with `eval "$(sp serve -c run.yaml <logdir>)"`. `ngmix_gpu_batch:`
+sets the batch (default 512, the optimum on an H100; use 256 on a 40 GB A100).
+
+**Job shapes.** Each machine's `machines.<m>.gpu:` entry (request flag, cores,
+memory, accounts, walltime per GPU) shapes jax jobs, so a run config needs no
+Slurm detail. The DAG has one clean cut, between `tile_vignets` (the last rule
+that reads the exposures' working files) and `tile_ngmix`, so exposures and
+tile prep always share a disk and a shard runs in one of two shapes:
+
+- **Whole** (no `shards.ngmix_job`): the shard runs end to end in one
+  allocation with its GPUs; exposures are processed once per shard. A wide
+  shard, up to a whole patch on one GPU node, keeps the duplicated exposure
+  work to the shard edges and lets ngmix overlap prep.
+- **Split** (`shards.ngmix_job:`): the shard's own job runs everything before
+  `tile_ngmix` on CPU and publishes `work_keep.tar`; once it is kept,
+  `sp submit` sends groups of `ngmix_job.per_job` shards to one GPU job that
+  runs `tile_ngmix` onward. Use it when CPU and GPU fair-share are separate
+  pools and prep dominates.
+
+```yaml
+shards:
+  tiles: 2
+  ngmix_job:
+    per_job: 6          # 12 tiles, 12 feeders, one H100
+```
+
+`shards.keep_work: true` publishes `work_keep.tar` for any shard, so its
+`tile_ngmix` can be rerun later with another backend. Kept work is ~12 GB per
+tile (mostly the vignet stores); `shards.keep_dir:` writes each shard's tar to
+another filesystem, linked from `work_keep.tar`.
+
+Wide prep shards repeat less exposure work: a tile list cut into contiguous
+shards processes each exposure once per shard it touches, so a 216-tile patch
+with 246 unique exposures costs 4.75x that at 2 tiles per shard, 3.15x at 6
+and 1.24x at 72. On Fir a patch runs as three ~71-tile shards, each prepped on
+a whole 192-core node in under an hour (1.5 core-hours per tile, 2.4 with the
+tar of its kept work), then each finished on one H100 with 12 feeders in about
+2.4 h (30 tiles per GPU-hour).
+
+On a Fir H100 with 12 feeder cores, jax fits 32 tiles per GPU-hour (89% of the
+device's own rate). `scripts/sh/ngmix_gpu_check.sh` checks a new cluster's GPU
+(nvidia-smi, the jax-vs-stock test, the device rate from
+`scripts/python/ngmix_jax_bench.py`).
 
 ## Run-2 publication planning
 
@@ -195,6 +359,16 @@ set `tile_store_root:` in the run config; `sp run` binds it to `/local/scratch`
 for that campaign. The store names carry a per-campaign hash, so all branches can
 share one root.
 
+Two run-config keys add to the profile's container flags for one campaign:
+`apptainer_args:` is appended to them (`--nv` for a GPU run), and
+`pythonpath:` (colon-separated) is appended to the container's PYTHONPATH after
+the snapshot's `src/`, for packages outside the image:
+
+```yaml
+apptainer_args: --nv
+pythonpath: /project/rrg-kyi/cdaley/unions/analyses/gpu-ngmix/jaxsite
+```
+
 ## The container image
 
 `sp container` owns which image the jobs run inside. Two layers, and the second
@@ -301,7 +475,7 @@ See `workflow/rules/prepare.smk`, `exposure.smk`, and `tile.smk` for their compo
 workflow/
   Snakefile              parse-time index load; global container:; onsuccess/onerror report hooks
   config.yaml            the run: tile list, input/output paths, container, chunk count
-  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel)
+  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/status)
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
     exposure.smk         per-exposure: get_images, split, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
@@ -321,7 +495,11 @@ workflow/
     exp_maps.py          ONE exposure's valid-PSF CCD footprints + flagged-pixel counts -> healsparse fragment (the exp_maps rule)
     merge_exposure_maps.py  ALL fragments -> nexp_<run>.hsp, nflagged_<run>.hsp (the exposure_maps rule)
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
-profiles/nibi/config.yaml  SLURM executor; apptainer SDM; per-user jobs cap; keep-going
+    allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
+    shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
+    stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault
+    compare_runs.py      summarize a run's products; compare two summaries
+profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trillium, candide): SLURM executor; apptainer SDM and binds
 ```
 
 ## Products and lifecycle
