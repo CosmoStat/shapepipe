@@ -842,6 +842,22 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   fitted star count (`SF_NSTAR`), the star-noise scale (`SF_EPS`), and the
   reference PSF size in arcsec² (`SF_TREF`).
 
+  The pixel PSF fitted without PSFEx has two stages, and pair-out residuals from
+  `STAR_FIT` leave the two stars out of the second only. Its rho statistics
+  therefore need a term for the first stage, measured once per version of the
+  PSF model on about 80 exposures:
+
+  ```bash
+  python -m shapepipe.modules.jax_psf_package.first_stage \
+      --prior stack5 --out DIR [--part K/N] EXPOSURE...
+  ```
+
+  It refits each exposure ten times without a tenth of its stars (3 to 10
+  minutes per exposure on 4 cores) and writes `DIR/first_stage.npz`, whose
+  `difference` is what to add to `rho_1` to `rho_5` of pairs left out, for two
+  stars in one exposure and in different exposures. `joint_stars` needs no such
+  term: its residuals equal full refits.
+
   The same HDF5 file holds every exposure's fitted stars at `psfex_stars/<exp>`:
   `X`, `Y` (CCD pixels), `RA`, `DEC` (degrees), `SNR_PSF` (from `psfex_cat`
   when present, NaN when fitted without PSFEx), `SNR_WIN`, `MAG_AUTO`,
