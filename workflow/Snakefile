@@ -411,7 +411,9 @@ METACAL_PSF = config.get("metacal_psf") or ""
 SINGLE_EPOCH_DIR = (str(PRODUCTS_DIR / "single_epoch")
                     if config.get("single_epoch", True) else "")
 # Metacal and fitting engine: stock, numba (CPU) or jax (batched on a GPU;
-# the job must see a GPU and a CUDA JAX). Unset takes ngmix's stock.
+# the job must see a GPU and a CUDA JAX); numba and jax compute the same
+# numbers. `auto` is resolved to jax or numba by `sp run --in-allocation`
+# from the allocation's GPUs. Unset takes ngmix's stock.
 NGMIX_BACKEND = config.get("ngmix_backend") or ""
 # Objects sharing a position-seed box get their own random streams unless
 # `ngmix_seed_box_rank: false`; exported only when off.

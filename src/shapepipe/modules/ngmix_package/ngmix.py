@@ -124,6 +124,7 @@ METACAL_PSF = "fitgauss"
 # NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
 # "numba" runs the compiled engine in numba_metacal (fitgauss only), one
 # object at a time; "jax" runs batches of objects on a GPU (jax_backend).
+# numba and jax compute the same numbers.
 NGMIX_BACKENDS = ("stock", "numba", "jax")
 # @sc [decision:shape_measurement.metacal_engine]
 NGMIX_BACKEND = "stock"
@@ -3950,7 +3951,7 @@ def do_ngmix_metacal(
         from shapepipe.modules.ngmix_package import numba_metacal
 
         resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
-            gal_obs_list, prior, rng, metacal_noise
+            gal_obs_list, prior, metacal_noise
         )
         return MetacalResult(
             resdict=resdict,

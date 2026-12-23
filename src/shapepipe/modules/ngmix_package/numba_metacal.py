@@ -1,11 +1,11 @@
 """Numba metacalibration backend for the ngmix module.
 
-Selected with ``NGMIX_BACKEND = numba``; the default ``stock`` backend runs
-ngmix and ``esheldon/metacal`` and stays the reference. This backend takes the
-same per-epoch ngmix Observations the module builds
-(:func:`~shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation`: masks,
-weights, noise images, Jacobian origins) and replaces three things with
-compiled code that computes the same quantities:
+Selected with ``NGMIX_BACKEND = numba``: the CPU twin of the JAX engine
+(``NGMIX_BACKEND = jax``, :mod:`.jax_backend`), computing the same numbers
+one object at a time. It takes the per-epoch ngmix Observations the module
+builds (:func:`~shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation`:
+masks, weights, noise images, Jacobian origins) and replaces stock ngmix with
+compiled code:
 
 * **Metacalibration** (:func:`metacal_epoch`): the FusionFilter (or fixnoise)
   metacal operator evaluated on a half-plane k grid with GalSim's Quintic
@@ -14,9 +14,11 @@ compiled code that computes the same quantities:
   known analytically (adaptive moments of the PSF stamp, dilated), so it is
   used as is rather than drawn, noised and refit for every type and epoch.
 * **Gaussian fits** (:func:`fit_gauss`): an analytic-Jacobian
-  Levenberg-Marquardt fit of the same model, prior and likelihood as
-  ``ngmix.fitting.Fitter(model='gauss')``, with ngmix's covariance
-  convention (prior residuals ``sqrt(-2 ln p)``, scaled by chi2/dof).
+  Levenberg-Marquardt fit of the model, prior and likelihood of
+  ``ngmix.fitting.Fitter(model='gauss')``, with the JAX engine's rules:
+  the Gaussian evaluated on every pixel, deterministic starts, the stopping
+  rule ``LM_PARS``, one retry of a failed noshear fit, and the covariance
+  from the same prior rows as the steps.
 
 Outputs keep the stock result keys (``flags``, ``g``, ``g_cov``, ``T``,
 ``T_err``, ``flux``, ``flux_err``, ``s2n``, ``nfev``), so catalogue
@@ -29,24 +31,16 @@ assembly is shared. The reconvolution-PSF columns hold the analytic kernel:
 import math
 from functools import lru_cache
 
-import ngmix
 import numpy as np
 from ngmix.gexceptions import BootPSFFailure
 from numba import njit
 from scipy import fft as sp_fft
 
+from .batches import FIT_FAILED, LM_PARS
+
 METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
 SHEAR_STEP = 0.01
 
-# Galaxy fits: one deterministic start, then up to NTRY - 1 randomised
-# restarts for a fit that did not converge (ngmix's Runner uses ntry=5).
-NTRY = 5
-# Cost evaluations an LM fit may spend, rejected steps included: ngmix's
-# leastsq maxfev. Faint, elliptical objects need 50-100; a smaller budget
-# fails them selectively, which biases the shear of the surviving sample.
-MAX_EVAL = 4000
-# ngmix evaluates a Gaussian only where chi2 < 25 (ngmix.fastexp_nb).
-MAX_CHI2 = 25.0
 
 # Piecewise degree-5 coefficients of galsim.Quintic on [0, 3]: piece a
 # evaluates sum_k c[a, k] * (|x| - a)^k.
@@ -756,7 +750,63 @@ def metacal_epoch(
 #
 # Parameters are ngmix's: [v, u, g1, g2, T, F] (v along rows). Each epoch e
 # sees the galaxy convolved with a round Gaussian PSF of size psf_T[e], point
-# sampled at pixel centres times the pixel area, as ngmix evaluates it.
+# sampled at pixel centres times the pixel area, as ngmix evaluates it. The
+# fit is the JAX engine's (jax_fitter.fit_gauss_lm_batch, jax_backend), rule
+# for rule, so the two engines return the same numbers: the Gaussian is
+# evaluated on every pixel, the cost is half chi2 plus -ln(prior), and the
+# Levenberg-Marquardt steps, stopping rule (LM_PARS), bounds, covariance and
+# failure handling are the same.
+
+# A fit's parameters are valid while |g| < G_MAX and every epoch's convolved
+# covariance is positive definite (det and trace above DET_MIN).
+G_MAX = 0.998
+DET_MIN = 1.0e-12
+
+
+@njit(cache=True)
+def _moments(pars, psf_T, e):
+    """Convolved covariance (irr, irc, icc) of epoch ``e``."""
+    g1, g2, T = pars[2], pars[3], pars[4]
+    den = 1.0 + min(g1 * g1 + g2 * g2, 0.999)
+    e1 = 2.0 * g1 / den
+    e2 = 2.0 * g2 / den
+    return (0.5 * T * (1.0 - e1) + 0.5 * psf_T[e], 0.5 * T * e2,
+            0.5 * T * (1.0 + e1) + 0.5 * psf_T[e])
+
+
+@njit(cache=True)
+def _det_ok(pars, psf_T):
+    for e in range(psf_T.shape[0]):
+        irr, irc, icc = _moments(pars, psf_T, e)
+        if not (irr * icc - irc * irc > DET_MIN and irr + icc > DET_MIN):
+            return False
+    return True
+
+
+@njit(cache=True)
+def _data_cost(pars, images, ierrs, vs, us, areas, psf_T):
+    """Chi2 of the data."""
+    cv, cu, F = pars[0], pars[1], pars[5]
+    chi2 = 0.0
+    E, Ny, Nx = images.shape
+    for e in range(E):
+        irr, irc, icc = _moments(pars, psf_T, e)
+        det = max(irr * icc - irc * irc, DET_MIN)
+        idet = 1.0 / det
+        drr, drc, dcc = irr * idet, irc * idet, icc * idet
+        anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
+        for r in range(Ny):
+            for c in range(Nx):
+                ie = ierrs[e, r, c]
+                if ie <= 0.0:
+                    continue
+                dv = vs[e, r, c] - cv
+                du = us[e, r, c] - cu
+                q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
+                res = (F * anorm * math.exp(-0.5 * min(max(q, 0.0), 200.0))
+                       - images[e, r, c]) * ie
+                chi2 += res * res
+    return chi2
 
 
 @njit(cache=True)
@@ -782,9 +832,7 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
         irr = 0.5 * T * (1.0 - e1) + 0.5 * psf_T[e]
         irc = 0.5 * T * e2
         icc = 0.5 * T * (1.0 + e1) + 0.5 * psf_T[e]
-        det = irr * icc - irc * irc
-        if det <= 1.0e-200:
-            return False, 0.0, H, grad, 0.0, 0.0
+        det = max(irr * icc - irc * irc, DET_MIN)
         idet = 1.0 / det
         drr = irr * idet
         drc = irc * idet
@@ -799,11 +847,7 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
                 du = us[e, r, c] - cu
                 q = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
                 im = images[e, r, c]
-                if q >= MAX_CHI2:
-                    res = -im * ie
-                    chi2 += res * res
-                    continue
-                phi = anorm * math.exp(-0.5 * q)
+                phi = anorm * math.exp(-0.5 * min(max(q, 0.0), 200.0))
                 m = F * phi
                 res = (m - im) * ie
                 chi2 += res * res
@@ -834,13 +878,13 @@ def _data_normal(pars, images, ierrs, vs, us, areas, psf_T):
     for a in range(6):
         for b in range(a + 1, 6):
             H[b, a] = H[a, b]
-    return True, chi2, H, grad, s2n_num, s2n_den
+    return chi2, H, grad, s2n_num, s2n_den
 
 
 @njit(cache=True)
 def _prior_cost(pars, cen_sigma, g_sigma):
     """-2 ln p of the centroid and GPriorBA shape priors (flat priors add 0)."""
-    gsq = pars[2] * pars[2] + pars[3] * pars[3]
+    gsq = min(pars[2] * pars[2] + pars[3] * pars[3], 0.9999)
     return (
         (pars[0] * pars[0] + pars[1] * pars[1]) / (cen_sigma * cen_sigma)
         + gsq / (g_sigma * g_sigma) - 4.0 * math.log1p(-gsq)
@@ -848,12 +892,12 @@ def _prior_cost(pars, cen_sigma, g_sigma):
 
 
 @njit(cache=True)
-def _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad):
-    """Add the priors to the LM system, as smooth residuals ``s(|g|) g_i``.
+def _prior_normal(pars, cen_sigma, g_sigma, H, grad):
+    """Add the priors to the LM system; return their -2 ln p.
 
-    Same cost as ngmix's single residual ``sqrt(-2 ln p)``, without its kink
-    at g = 0, so the iteration is well behaved; the covariance uses ngmix's
-    form (:func:`_prior_normal_ngmix`).
+    The shape prior enters as two smooth residuals ``s(|g|) g_i`` whose
+    squares sum to ngmix's -2 ln p(g), without the kink at g = 0 of ngmix's
+    single residual ``sqrt(-2 ln p)``. The covariance uses the same rows.
     """
     ics2 = 1.0 / (cen_sigma * cen_sigma)
     H[0, 0] += ics2
@@ -867,8 +911,9 @@ def _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad):
         ratio = 1.0 + gsq * (0.5 + gsq * (1.0 / 3.0 + 0.25 * gsq))
         dratio = 0.5 + gsq * (2.0 / 3.0 + gsq * 0.75)
     else:
-        ratio = -math.log1p(-gsq) / gsq
-        dratio = (1.0 / (1.0 - gsq) + math.log1p(-gsq) / gsq) / gsq
+        x = min(gsq, 0.999999)
+        ratio = -math.log1p(-x) / x
+        dratio = (1.0 / (1.0 - x) + math.log1p(-x) / x) / x
     s = math.sqrt(1.0 / (g_sigma * g_sigma) + 4.0 * ratio)
     ds = 2.0 * dratio / s
     r1 = s * g1
@@ -882,107 +927,82 @@ def _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad):
     H[3, 3] += j12 * j12 + j22 * j22
     grad[2] += j11 * r1 + j12 * r2
     grad[3] += j12 * r1 + j22 * r2
-
-
-@njit(cache=True)
-def _prior_normal_ngmix(pars, cen_sigma, g_sigma, H):
-    """Add the priors to J^T J as ngmix's LM does.
-
-    ngmix appends one residual ``sqrt(-2 ln p)`` per prior factor: ``|v|/s``,
-    ``|u|/s`` for the centroid and a single ``sqrt(-2 ln p(g))`` for the
-    shape, whose gradient is along ``g`` (rank one). This sets the parameter
-    covariance ngmix reports.
-    """
-    ics2 = 1.0 / (cen_sigma * cen_sigma)
-    H[0, 0] += ics2
-    H[1, 1] += ics2
-    g1 = pars[2]
-    g2 = pars[3]
-    gsq = g1 * g1 + g2 * g2
-    chi2 = gsq / (g_sigma * g_sigma) - 4.0 * math.log1p(-gsq)
-    if chi2 > 0.0:
-        r = math.sqrt(chi2)
-        fac = (1.0 / (g_sigma * g_sigma) + 4.0 / (1.0 - gsq)) / r
-        d1 = fac * g1
-        d2 = fac * g2
-        H[2, 2] += d1 * d1
-        H[2, 3] += d1 * d2
-        H[3, 2] += d1 * d2
-        H[3, 3] += d2 * d2
+    return (pars[0] * pars[0] + pars[1] * pars[1]) * ics2 + r1 * r1 + r2 * r2
 
 
 @njit(cache=True)
 def _in_bounds(pars, T_min, T_max, F_min, F_max):
     gsq = pars[2] * pars[2] + pars[3] * pars[3]
+    for p in pars:
+        if not math.isfinite(p):
+            return False
     return (
-        gsq < 1.0
+        gsq < G_MAX * G_MAX
         and T_min <= pars[4] <= T_max
         and F_min <= pars[5] <= F_max
-        and math.isfinite(pars[0]) and math.isfinite(pars[1])
     )
 
 
 @njit(cache=True)
 def _lm(
-    init, images, ierrs, vs, us, areas, psf_T,
-    cen_sigma, g_sigma, T_min, T_max, F_min, F_max, max_iter, tol,
+    init, images, ierrs, vs, us, areas, psf_T, cen_sigma, g_sigma,
+    T_min, T_max, F_min, F_max, max_iter, ftol, xtol, accept_tol,
 ):
-    """Levenberg-Marquardt minimisation of chi2 - 2 ln(prior).
+    """Levenberg-Marquardt minimisation of chi2 / 2 - ln(prior).
 
-    Returns ``(pars, converged, nfev)``.
+    Stops when an accepted step changes the cost by less than ``ftol`` or
+    the parameters by less than ``xtol`` (relative), or when no damping
+    lowers the cost (converged if the gradient is below 1e-2 there). A fit
+    still moving after ``max_iter`` steps is converged if its last accepted
+    step met ``accept_tol``. Returns ``(pars, converged, n_iter)``.
     """
     pars = init.copy()
-    nfev = 1
-    if not _in_bounds(pars, T_min, T_max, F_min, F_max):
-        return pars, False, nfev
-    ok, chi2, H, grad, _, _ = _data_normal(pars, images, ierrs, vs, us, areas, psf_T)
-    if not ok:
-        return pars, False, nfev
-    _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad)
-    cost = chi2 + _prior_cost(pars, cen_sigma, g_sigma)
+    if not _det_ok(pars, psf_T):
+        return pars, False, 0
+    chi2, H, grad, _, _ = _data_normal(pars, images, ierrs, vs, us, areas, psf_T)
+    cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
+    if not math.isfinite(cost):
+        return pars, False, 0
     lam = 1.0e-3
+    loose = False
     A = np.empty((6, 6))
-    for _ in range(max_iter):
+    for it in range(max_iter):
         for a in range(6):
             for b in range(6):
                 A[a, b] = H[a, b]
             A[a, a] += lam * max(H[a, a], 1.0e-6) + 1.0e-12
         dp = np.linalg.solve(A, -grad)
+        if not np.all(np.isfinite(dp)):
+            dp[:] = 0.0
         trial = pars + dp
-        nfev += 1
         tcost = np.inf
-        if _in_bounds(trial, T_min, T_max, F_min, F_max):
-            tok, tchi2, tH, tgrad, _, _ = _data_normal(
-                trial, images, ierrs, vs, us, areas, psf_T
+        if _in_bounds(trial, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T):
+            tcost = 0.5 * (
+                _data_cost(trial, images, ierrs, vs, us, areas, psf_T)
+                + _prior_cost(trial, cen_sigma, g_sigma)
             )
-            if tok:
-                tcost = tchi2 + _prior_cost(trial, cen_sigma, g_sigma)
         if tcost < cost:
-            rel_df = (cost - tcost) / max(cost, 1.0e-300)
+            rel_df = abs(cost - tcost) / max(cost, 1.0e-12)
             rel_dx = math.sqrt(np.sum(dp * dp)) / max(
-                math.sqrt(np.sum(pars * pars)), 1.0e-12
+                math.sqrt(np.sum(pars * pars)), 1.0e-6
             )
             pars = trial
-            cost = tcost
-            H = tH
-            grad = tgrad
-            _prior_normal_smooth(pars, cen_sigma, g_sigma, H, grad)
+            chi2, H, grad, _, _ = _data_normal(
+                pars, images, ierrs, vs, us, areas, psf_T
+            )
+            cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
             lam = max(lam * 0.3, 1.0e-10)
-            if rel_df < tol or rel_dx < tol:
-                return pars, True, nfev
+            loose = rel_df < accept_tol or rel_dx < accept_tol
+            if rel_df < ftol or rel_dx < xtol:
+                return pars, True, it + 1
+        elif lam >= 1.0e9:
+            return pars, math.sqrt(np.sum(grad * grad)) < 1.0e-2, it + 1
         else:
-            lam *= 5.0
-            if lam > 1.0e9:
-                # No step lowers the cost: at the minimum to machine precision
-                # if the gradient vanishes there, stuck otherwise.
-                gnorm = math.sqrt(np.sum(grad * grad))
-                return pars, gnorm < 1.0e-6 * max(cost, 1.0), nfev
-    return pars, False, nfev
+            lam = min(lam * 5.0, 1.0e10)
+    return pars, loose, max_iter
 
 
-def fit_gauss(
-    init, images, weights, vs, us, areas, psf_T, prior, max_iter=MAX_EVAL, tol=1.0e-9,
-):
+def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior):
     """Fit the ngmix 'gauss' model; return an ngmix-style result dict.
 
     Parameters
@@ -1000,53 +1020,37 @@ def fit_gauss(
     Returns
     -------
     dict
-        ``flags`` (ngmix bits; 0 on success) and ``nfev``; on success also
-        ``pars``, ``pars_cov``, ``g``, ``g_cov``, ``g_err``, ``T``,
-        ``T_err``, ``flux``, ``flux_err``, ``s2n``. The covariance is
-        ngmix's: ``inv(J^T J)`` with prior rows, times chi2/dof.
+        ``flags`` (0, or ``FIT_FAILED``) and ``nfev`` (LM iterations); on
+        success also ``pars``, ``pars_cov``, ``g``, ``g_cov``, ``g_err``,
+        ``T``, ``T_err``, ``flux``, ``flux_err``, ``s2n``. The covariance
+        is ``inv(J^T J)`` with the prior rows, times chi2/dof.
     """
     cen_sigma = prior.cen_prior.sigma1
     g_sigma = prior.g_prior.sigma
     ierrs = np.sqrt(weights)
-    try:
-        pars, converged, nfev = _lm(
-            np.asarray(init, dtype=np.float64), images, ierrs, vs, us, areas,
-            psf_T, cen_sigma, g_sigma,
-            prior.T_prior.minval, prior.T_prior.maxval,
-            prior.F_priors[0].minval, prior.F_priors[0].maxval,
-            max_iter, tol,
-        )
-    except np.linalg.LinAlgError:
-        return {"flags": ngmix.flags.LM_SINGULAR_MATRIX, "nfev": -1}
-    if not converged:
-        # ngmix's flag for an LM that ran out of iterations (ier = 5).
-        return {"flags": 1, "nfev": nfev}
-
-    ok, chi2, H, _, s2n_num, s2n_den = _data_normal(
+    pars, converged, n_iter = _lm(
+        np.asarray(init, dtype=np.float64), images, ierrs, vs, us, areas,
+        psf_T, cen_sigma, g_sigma,
+        prior.T_prior.minval, prior.T_prior.maxval,
+        prior.F_priors[0].minval, prior.F_priors[0].maxval,
+        LM_PARS["max_iter"], LM_PARS["ftol"], LM_PARS["xtol"],
+        LM_PARS["accept_tol"],
+    )
+    chi2, H, grad, s2n_num, s2n_den = _data_normal(
         pars, images, ierrs, vs, us, areas, psf_T
     )
-    if not ok or not np.isfinite(chi2):
-        return {"flags": ngmix.flags.LM_FUNC_NOTFINITE, "nfev": nfev}
-    _prior_normal_ngmix(pars, cen_sigma, g_sigma, H)
-    dof = int(np.count_nonzero(weights > 0)) - 6
-    if dof <= 0:
-        return {"flags": ngmix.flags.ZERO_DOF, "nfev": nfev}
-    try:
-        cov = np.linalg.inv(H) * (chi2 / dof)
-    except np.linalg.LinAlgError:
-        return {"flags": ngmix.flags.LM_SINGULAR_MATRIX, "nfev": nfev}
-    flags = 0
-    if np.any(np.linalg.eigvalsh(cov) < 0):
-        flags |= ngmix.flags.LM_NEG_COV_EIG
-    if np.any(np.diag(cov) < 0):
-        flags |= ngmix.flags.LM_NEG_COV_DIAG
-    if flags:
-        return {"flags": flags, "nfev": nfev}
-
+    _prior_normal(pars, cen_sigma, g_sigma, H, grad)
+    n_pix = int(np.count_nonzero(weights > 0))
+    cov = np.linalg.inv(H + 1.0e-15 * np.eye(6)) * (chi2 / max(n_pix - 6, 1))
+    if not (
+        converged and _det_ok(pars, psf_T) and n_pix > 6
+        and np.all(np.isfinite(cov)) and np.all(np.diag(cov) > 0)
+    ):
+        return {"flags": FIT_FAILED, "nfev": n_iter}
     err = np.sqrt(np.diag(cov))
     return {
         "flags": 0,
-        "nfev": nfev,
+        "nfev": n_iter,
         "pars": pars,
         "pars_cov": cov,
         "g": pars[2:4].copy(),
@@ -1062,25 +1066,21 @@ def fit_gauss(
 
 @njit(cache=True)
 def _template_flux(images, weights, vs, us, areas, psf_T):
-    """Least-squares flux of a PSF-shaped template at the origin (the start)."""
+    """Least-squares flux of a PSF-shaped template at the origin, in [1, 1e8]."""
     xc = 0.0
     m2 = 0.0
     E, Ny, Nx = images.shape
     for e in range(E):
-        s2 = max(0.5 * psf_T[e], 1.0e-12)
+        s2 = max(0.5 * psf_T[e], math.sqrt(DET_MIN))
         anorm = areas[e] / (2.0 * math.pi * s2)
         for r in range(Ny):
             for c in range(Nx):
-                w = weights[e, r, c]
-                if w <= 0.0:
-                    continue
                 q = (vs[e, r, c] ** 2 + us[e, r, c] ** 2) / s2
-                if q >= MAX_CHI2:
-                    continue
-                tpl = anorm * math.exp(-0.5 * q)
+                tpl = anorm * math.exp(-0.5 * min(q, 200.0))
+                w = weights[e, r, c]
                 xc += tpl * images[e, r, c] * w
                 m2 += tpl * tpl * w
-    return xc / m2 if m2 > 0.0 else 0.0
+    return min(max(xc / max(m2, 1.0e-30), 1.0), 1.0e8)
 
 
 def _sky_grid(jacobian, shape):
@@ -1094,21 +1094,12 @@ def _sky_grid(jacobian, shape):
     return v, u
 
 
-def _start(flux, rng=None, cen_sigma=0.0):
-    """Fit start ``[0, 0, 0, 0, 0.25, flux]``, or a randomised restart."""
-    if rng is None:
-        return np.array([0.0, 0.0, 0.0, 0.0, 0.25, flux])
-    return np.array([
-        rng.normal(scale=cen_sigma),
-        rng.normal(scale=cen_sigma),
-        rng.uniform(-0.1, 0.1),
-        rng.uniform(-0.1, 0.1),
-        0.25 * rng.uniform(0.9, 1.1),
-        flux * rng.uniform(0.9, 1.1),
-    ])
+def _start(flux, T=0.25):
+    """Fit start: centred, round, size ``T``, the given flux."""
+    return np.array([0.0, 0.0, 0.0, 0.0, T, flux])
 
 
-def fit_psf(psf_obs, prior, rng):
+def fit_psf(psf_obs, prior):
     """Fit a Gaussian to an (original) PSF observation, as ngmix's PSFRunner.
 
     Same model and prior as the galaxy fit, no PSF, the PSF stamp's own
@@ -1117,19 +1108,18 @@ def fit_psf(psf_obs, prior, rng):
     v, u = _sky_grid(psf_obs.jacobian, psf_obs.image.shape)
     image = np.asarray(psf_obs.image, dtype=np.float64)[None]
     weight = np.asarray(psf_obs.weight, dtype=np.float64)[None]
-    args = (
-        image, weight, v[None], u[None],
+    return fit_gauss(
+        _start(float(image.sum())), image, weight, v[None], u[None],
         np.array([psf_obs.jacobian.area]), np.zeros(1), prior,
     )
-    flux = float(image.sum())
-    res = fit_gauss(_start(flux), *args)
-    if res["flags"] != 0:
-        res = fit_gauss(_start(flux, rng, prior.cen_prior.sigma1), *args)
-    return res
 
 
-def metacal_fit(gal_obs_list, prior, rng, metacal_noise):
+def metacal_fit(gal_obs_list, prior, metacal_noise):
     """Metacalibrate and fit one multi-epoch object.
+
+    The noshear fit starts from the PSF-template flux, ``T = 0.25``, round
+    and centred, and is refit once from ``T = 1`` if it fails; the sheared
+    fits start from the noshear solution (or the same start if it failed).
 
     Parameters
     ----------
@@ -1138,8 +1128,6 @@ def metacal_fit(gal_obs_list, prior, rng, metacal_noise):
         ``.noise``.
     prior : ngmix.joint_prior.PriorSimpleSep
         The object's fit prior.
-    rng : numpy.random.RandomState
-        The object's random state (used only for restarts).
     metacal_noise : {"fusion", "fusion_full", "fixnoise"}
         The metacal noise correction.
 
@@ -1180,24 +1168,18 @@ def metacal_fit(gal_obs_list, prior, rng, metacal_noise):
              "T": psf_T[e], "T_err": 0.0},
             wts[e].sum(),
         ))
-        orig_fits.append((fit_psf(obs.psf, prior, rng), obs.weight.sum()))
+        orig_fits.append((fit_psf(obs.psf, prior), obs.weight.sum()))
 
     data = (wts, vs, us, areas, psf_T, prior)
-    flux0 = _template_flux(ims[0], wts, vs, us, areas, psf_T)
-    resdict = {}
-    for i, mtype in enumerate(METACAL_TYPES):
-        # The sheared types start from the noshear solution, 1% away.
-        start = (
-            resdict["noshear"]["pars"]
-            if i > 0 and resdict["noshear"]["flags"] == 0
-            else _start(flux0)
-        )
-        res = fit_gauss(start, ims[i], *data)
-        for _ in range(NTRY - 1):
-            if res["flags"] == 0:
-                break
-            res = fit_gauss(
-                _start(flux0, rng, prior.cen_prior.sigma1), ims[i], *data
-            )
-        resdict[mtype] = res
+    start = _start(_template_flux(ims[0], wts, vs, us, areas, psf_T))
+    noshear = fit_gauss(start, ims[0], *data)
+    if noshear["flags"] != 0:
+        retry = fit_gauss(_start(start[5], T=1.0), ims[0], *data)
+        if retry["flags"] == 0:
+            noshear = retry
+    if noshear["flags"] == 0:
+        start = noshear["pars"]
+    resdict = {"noshear": noshear}
+    for i, mtype in enumerate(METACAL_TYPES[1:], start=1):
+        resdict[mtype] = fit_gauss(start, ims[i], *data)
     return resdict, reconv_fits, orig_fits
