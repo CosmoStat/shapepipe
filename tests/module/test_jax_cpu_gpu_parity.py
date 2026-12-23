@@ -16,7 +16,12 @@ stopping points are in the fit's own objective.
 ``pytest -rP`` prints each comparison's largest difference and bound.
 """
 
+import contextlib
 import functools
+import os
+import tempfile
+import threading
+from multiprocessing.connection import Listener
 
 import galsim  # noqa: F401 - loaded before jax, as the runners do
 import jax
@@ -28,7 +33,12 @@ from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
 from shapepipe.modules.ngmix_package import numba_metacal
 from shapepipe.modules.ngmix_package import per_image_detection as pid
 from shapepipe.modules.ngmix_package.batches import obs_arrays
-from shapepipe.modules.ngmix_package.ngmix import METACAL_TYPES, make_backend
+from shapepipe.modules.ngmix_package.gpu_server import Server
+from shapepipe.modules.ngmix_package.ngmix import (
+    METACAL_TYPES,
+    _average_psf_fits,
+    make_backend,
+)
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
     cpu_backend,
@@ -548,15 +558,59 @@ def _same_psf(a, b):
         _within(key, np.subtract(b[key], a[key]), 1e-12)
 
 
+@contextlib.contextmanager
+def _ngmix_server():
+    """The server that fits every ngmix process's objects, in batches of 4 on
+    JAX's default device, its loops in this process."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "s")
+        server = Server(path, os.path.join(tmp, "stats"), 4)
+        with Listener(path, family="AF_UNIX") as listener:
+            for target, args in ((server.accept, (listener,)),
+                                 (server.device_loop, ()),
+                                 (server.result_loop, ())):
+                threading.Thread(target=target, args=args, daemon=True).start()
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setenv("SP_NGMIX_SERVER", path)
+                yield server
+
+
+def _from_two_processes(fit, objects):
+    """``fit`` of the first five ``objects`` and of the rest, sent at once by
+    two feeders, as two ngmix processes do."""
+    parts, out = (objects[:5], objects[5:]), [None, None]
+
+    def feed(i):
+        out[i] = fit(parts[i])
+
+    feeders = [threading.Thread(target=feed, args=(i,)) for i in (0, 1)]
+    for feeder in feeders:
+        feeder.start()
+    for feeder in feeders:
+        feeder.join()
+    return out[0] + out[1]
+
+
 @functools.cache
 def _fits_on_the_tile_detections(engine, metacal_noise):
-    jobs = [metacal_cases._job(seed, (0.02, -0.01), 2 + seed % 2, noise)
-            for seed, noise in enumerate((3.0, 10.0, 10.0, 3.0) * 2)]
-    fit = make_backend(
-        "numba" if engine == "numba" else "jax", centroid_source="hsm",
-        metacal_noise=metacal_noise, metacal_psf="fitgauss").fit
+    # Seven epochs are padded to eight; two and three are not padded.
+    jobs = [metacal_cases._job(seed, (0.02, -0.01), n_epoch, noise, (0.08, 0.03))
+            for seed, (n_epoch, noise) in enumerate(zip(
+                (2, 3, 2, 3, 7, 3, 2, 3), (3.0, 10.0, 10.0, 3.0) * 2))]
+
+    def fit(jobs):
+        return make_backend(
+            "numba" if engine == "numba" else "jax", centroid_source="hsm",
+            metacal_noise=metacal_noise, metacal_psf="fitgauss").fit(jobs)
+
     if engine == "numba":
         return fit(jobs)
+    if engine == "server":
+        with _ngmix_server() as server:
+            fits = _from_two_processes(fit, jobs)
+            assert server.stats["clients"] == 2
+            assert server.stats["objects"] == len(jobs)
+        return fits
     with jax.default_device(_device(engine)):
         return fit(jobs)
 
@@ -564,7 +618,8 @@ def _fits_on_the_tile_detections(engine, metacal_noise):
 @pytest.mark.parametrize("metacal_noise", ["fusion", "fixnoise"])
 @pairs("numba", "cpu", "gpu")
 def test_ngmix_on_the_tile_detections(pair, metacal_noise):
-    """Galaxies of two or three epochs at S/N 10 to 90, metacalibrated and fitted."""
+    """Galaxies of two to seven epochs at S/N 10 to 90 behind an elliptical PSF,
+    metacalibrated and fitted."""
     a, b = (_fits_on_the_tile_detections(e, metacal_noise) for e in pair)
     _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
                  for results in (a, b)))
@@ -575,6 +630,7 @@ def test_ngmix_on_the_tile_detections(pair, metacal_noise):
 
 @functools.cache
 def _rows_detected_on_each_image(engine):
+    """Each scene's rows, reconvolution PSF and original PSF."""
     scene, pair = per_image_cases.scene, per_image_cases.PAIR
     scenes = [
         (scene(pair, seed=11), pid.Candidate()),
@@ -584,27 +640,27 @@ def _rows_detected_on_each_image(engine):
     ]
     prior = per_image_cases.PRIOR
     if engine == "numba":
-        return [numba_metacal.metacal_fit_per_image(
-            obs, prior, "fusion", candidate)[0] for obs, candidate in scenes]
-    with jax.default_device(_device(engine)):
+        fits = [numba_metacal.metacal_fit_per_image(
+            obs, prior, "fusion", candidate) for obs, candidate in scenes]
+        return [(rows, _average_psf_fits(reconv), _average_psf_fits(orig))
+                for rows, reconv, orig in fits]
+    with (_ngmix_server() if engine == "server"
+          else jax.default_device(_device(engine))):
         backend = make_backend("jax", per_image=True, metacal_noise="fusion",
                                metacal_psf="fitgauss")
-        return [r.rows for r in backend._fit_per_image(
+        return [(r.rows, r.reconv, r.orig) for r in backend._fit_per_image(
             [candidate for _, candidate in scenes],
             [obs_arrays(obs) for obs, _ in scenes],
             [pid.flagged_pixels(obs) for obs, _ in scenes],
             [prior.cen_prior.sigma1] * len(scenes))]
 
 
-@pairs("numba", "cpu", "gpu")
-def test_ngmix_detecting_on_each_image(pair):
-    """Rows detected on each metacalibrated image: the same rows and fits.
-
-    A row's outline is a set of pixels above a threshold in units of the
-    noise, so it is identical unless a pixel lies within rounding, 1e-13, of
-    the threshold; its center is a float64 mean over them.
-    """
-    a, b = (_rows_detected_on_each_image(engine) for engine in pair)
+def _same_rows(a, b):
+    """The rows detected on each image, their fits, and the PSF columns."""
+    for (_, *psfs_a), (_, *psfs_b) in zip(a, b):
+        for one, other in zip(psfs_a, psfs_b):
+            _same_psf(one, other)
+    a, b = ([rows for rows, *_ in results] for results in (a, b))
     assert [len(rows) for rows in a] == [len(rows) for rows in b] == [2, 1, 1, 2]
     fits_a, fits_b = ([row[t] for rows in results for row in rows
                        for t in METACAL_TYPES if row[t]["detected"]]
@@ -618,3 +674,26 @@ def test_ngmix_detecting_on_each_image(pair):
                 [other[key] - one[key] for one, other in zip(fits_a, fits_b)],
                 1e-12)
     _same_fits(fits_a, fits_b)
+
+
+def test_ngmix_through_its_server():
+    """The path a job with GPUs takes: one server cuts the objects of several
+    ngmix processes into its own batches. Each object's numbers are those of
+    a direct fit, on whichever device JAX uses by default."""
+    device = jax.devices()[0].platform
+    a, b = (_fits_on_the_tile_detections(e, "fusion") for e in (device, "server"))
+    _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
+                 for results in (a, b)))
+    a, b = (_rows_detected_on_each_image(e) for e in (device, "server"))
+    _same_rows(a, b)
+
+
+@pairs("numba", "cpu", "gpu")
+def test_ngmix_detecting_on_each_image(pair):
+    """Rows detected on each metacalibrated image: the same rows and fits.
+
+    A row's outline is a set of pixels above a threshold in units of the
+    noise, so it is identical unless a pixel lies within rounding, 1e-13, of
+    the threshold; its center is a float64 mean over them.
+    """
+    _same_rows(*(_rows_detected_on_each_image(engine) for engine in pair))

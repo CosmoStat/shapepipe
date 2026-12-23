@@ -17,10 +17,10 @@ from shapepipe.testing.simulate import make_data
 pytestmark = pytest.mark.usefixtures("small_jax_batches")
 
 
-def _job(seed, shear, n_epochs, noise=1e-5):
+def _job(seed, shear, n_epochs, noise=1e-5, psf_shear=(0.0, 0.0)):
     gals, psfs, _, weights, flags, jacobs = make_data(
         rng=np.random.RandomState(seed), shear=shear, noise=noise,
-        n_epochs=n_epochs, img_size=51,
+        n_epochs=n_epochs, img_size=51, psf_shear=psf_shear,
     )
     stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
