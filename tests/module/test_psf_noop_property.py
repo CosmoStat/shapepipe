@@ -149,7 +149,7 @@ def test_average_original_psf_leaves_gal_obs_psf_pristine_property(
         for obs in gal_obs_list
     ]
 
-    runner, psf_runner = make_runners(prior, 1.0, rng)
+    runner, psf_runner = make_runners(prior, rng)
     psf_orig_res = average_original_psf(gal_obs_list, psf_runner)
 
     # The pre-fit actually did work (so the no-op is non-vacuous): at least one
