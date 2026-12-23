@@ -91,8 +91,7 @@ pipeline on every input:
    `config.yaml`.
 2. Read and check it in the `Snakefile`, so that a bad value stops the run
    before any job. In the stage's rule, export it as an `SP_` variable only when
-   it is not the default, and add that variable to the Snakefile's list of
-   names dropped from the launching shell.
+   it is not the default.
 3. Read it in the stage's ini as `OPTION = ${SP_MY_OPTION:-default}`, and in the
    module's runner.
 4. List new output columns in `config/cfis/final_cat_<name>.param`, and the file
@@ -484,7 +483,9 @@ otherwise with the work on the job's node-local disk. The store names carry a pe
 share one root.
 
 Two run-config keys add to the profile's container flags for one campaign:
-`apptainer_args:` is appended to them (`--nv` for a GPU run), and
+`apptainer_args:` is appended to them (`--nv` for a GPU run, `--env NAME=VALUE`
+for a variable a module reads and no key sets, such as `SP_GIVEN_PSF_DIR`; `sp`
+refuses one exported as `APPTAINERENV_NAME`, which no config would show), and
 `pythonpath:` (colon-separated) is appended to the container's PYTHONPATH after
 the snapshot's `src/`, for packages outside the image:
 

@@ -539,71 +539,22 @@ if WEIGHTMASK_FLAT_DIR and not Path(WEIGHTMASK_FLAT_DIR).is_dir():
     raise WorkflowError(
         f"Invalid weightmask_flat_dir={WEIGHTMASK_FLAT_DIR!r}: directory does not exist.")
 
-# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG,
-# SP_STAMP_PHASE, SP_PSFEX_REG_*, and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the
-# modules' own defaults, and only the owning rules export them. Drop any copy
-# the launching shell carries, bare or as the APPTAINERENV_/SINGULARITYENV_
-# forms that survive --cleanenv, so a job inherits none: the slurm executor
-# submits with --export=ALL from this
-# process's environment, and each job re-parses this file before its shell runs.
-for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
-    for _name in (
-        "SP_SEG_VIGNET",
-        "SP_BLEND_HANDLING",
-        "SP_PSFEX_CONFIG",
-        "SP_STAMP_PHASE",
-        "SP_PSF_GALAXIES_HELD_OUT",
-        "SP_NGMIX_BACKEND",
-        "SP_SEED_BOX_RANK",
-        "SP_PER_IMAGE_DETECTION",
-        "SP_PSFEX_REG_LAMBDA",
-        "SP_PSFEX_REG_LAMBDA_LIN",
-        "SP_PSFEX_REG_PRIOR",
-        "SP_PSFEX_REG_FP_DEGREE",
-        "SP_PSFEX_REG_STATIC_TEMPLATE",
-        "SP_PSF_RESERVE_REF_N",
-        "SP_STAR_SPLIT_HALF",
-        "SP_STAR_SPLIT_MODE",
-        "SP_STAR_FIELD_EPS",
-        "SP_PSF_STATIC_CCD_MAP",
-        "SP_PSF_STAR_THRESH",
-        "SP_PSFEX_REG_STAR_THRESH",
-        "SP_EXP_PSF_MODULES",
-        "SP_TILE_VIGNETS_MODULES",
-        "SP_ALLOW_EXISTING_RUN_DIR",
-        "SP_GAIA_BINARY_CAT",
-        "SP_STAR_SELECTION",
-        "SP_STAR_TRAIN_RATIO",
-        "SP_STAR_TEST_RATIO",
-        "SP_EXP_MASK_SUBDIR",
-        "SP_EXP_MASK_RUNNER",
-        "SP_WEIGHTMASK_CONFIG",
-        "SP_WEIGHTMASK_STREAKS",
-        "SP_WEIGHTMASK_PRESERVE_SURVEY",
-        "SP_WEIGHTMASK_FLAT_DIR",
-        "SP_NGMIX_WEIGHT_SOURCE",
-        "SP_EXP_SX_CHECKIMAGE",
-        "SP_VIGNET_SKIP_BKG_RMS",
-        "SP_HSC_Z_DIR",
-        "SP_BPZ_DIR",
-        "SP_BPZ_TABLE",
-        "SP_NATIVE_DETECTION_COLS",
-        "SP_GAIA_STAR_CAT",
-        "SP_GENSHEAR_ESTIMATOR",
-        "SP_GENSHEAR_IV_SNR_KNEE",
-        "SP_GENSHEAR_SNR_LO",
-        "SP_GENSHEAR_CENTROID_SOURCE",
-        "SP_GENSHEAR_EXTERNAL_CENTROIDS",
-        "SP_GENSHEAR_SIZE_CUTS",
-        "SP_GAIA_COLOUR_CAT",
-        "SP_OWN_STAR_COLOUR_CAT",
-        "SP_TRACTOR_PHOT",
-        "SP_CHROMATIC_PSF",
-        "SP_FROSTZ_SED",
-        "SP_FROSTZ_FLUX_MODE",
-        "SP_FROSTZ_MIN_BANDS",
-    ):
-        os.environ.pop(_prefix + _name, None)
+# A job takes its SP_* variables from the run config, through its rule's exports,
+# and nothing else: --cleanenv keeps the launching shell's own out of the
+# container. The APPTAINERENV_/SINGULARITYENV_ forms get past it, unseen in the
+# job's command, and would replace the run's PSF or options, so a run refuses
+# them, but for the GPU servers' addresses, which allocation.py and
+# gpu_servers.py set.
+_from_shell = sorted(
+    name for name in os.environ
+    if name.startswith(("APPTAINERENV_SP_", "SINGULARITYENV_SP_"))
+    and name.split("ENV_", 1)[1] not in (
+        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER"))
+if _from_shell:
+    raise WorkflowError(
+        f"The launching shell sets {', '.join(_from_shell)}, which every job would "
+        "read and the run config would not show. Unset them; a variable the run "
+        "needs goes in its config: `apptainer_args: --env NAME=VALUE`.")
 
 # SP_PHASE is set by bin/sp and NOWHERE else: `prepare`/`compute` on the two
 # invocations of `sp run`, `passthrough` on direct commands (`sp --unlock`, `sp
