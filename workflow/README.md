@@ -875,6 +875,12 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   | `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how it was found, its peak significance, and its outline's area [pixels] |
   | `TILE_OBJECT_DIST` | from (`RA`, `DEC`) to the nearest tile object [arcsec], at any distance: the object whose `NUMBER`, `OBJECT_ID`, `XWIN_WORLD`, photometry and photo-z the row carries |
 
+  With `aperture_photometry`, the merged catalogue adds each row's own photometry
+  on every image (`config/cfis/final_cat_aperture.param`): `FLUX_AP_<band>_<TYPE>`
+  and `FLUXERR_AP_<band>_<TYPE>` [uJy], NaN where the band has no data, and
+  `Z_PHOT_<TYPE>`. They stay in `aperture_phot-<tile>.parquet` beside each tile's
+  `final_cat`, which does not hold them.
+
   `TILE_OBJECT_DIST` is a diagnostic: **never cut or bin on it**. The rows far
   from a tile object are the galaxies the tile's one detection missed, so
   dropping them selects on that detection, which does not respond to shear, and

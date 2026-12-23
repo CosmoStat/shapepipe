@@ -1443,7 +1443,8 @@ rule clean_tile:
 # the full first build. Reconciliation reads only new or changed source catalogues.
 rule final_cat_merge:
     input:
-        lambda wc: [final_cat(t) for t in TILES_READY]
+        lambda wc: [final_cat(t) for t in TILES_READY],
+        aperture_targets(),
     output:
         merged = final_cat_hdf5()
     params:
@@ -1481,5 +1482,6 @@ rule final_cat_merge:
             + "".join(f"; cat '{path}'" for path in FINAL_CAT_EXTRA_PARAMS)
             + ")"
             if FINAL_CAT_EXTRA_PARAMS else " --param-file '{params.param_file}'"
-        ) +
+        )
+        + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_CFG else "") +
         " --snapshot-json '{params.snapshot}'"

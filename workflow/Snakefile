@@ -1059,6 +1059,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("frostz", FROSTZ_PHOTOZ),
         ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),
     ) if on]
+APERTURE_PARAM = CONFIG_DIR / "final_cat_aperture.param"
 # One trigger: the rule's script, the column extraction it calls, and the
 # parameter files that say which columns (path_hash argues why).
 MERGE_FINAL_HASH = ":".join((
@@ -1066,7 +1067,8 @@ MERGE_FINAL_HASH = ":".join((
     path_hash(Path(workflow.basedir).parent / "scripts" / "python"
               / "create_final_cat.py"),
     path_hash(CONFIG_DIR / "final_cat.param"),
-    *map(path_hash, FINAL_CAT_EXTRA_PARAMS)))
+    *map(path_hash, FINAL_CAT_EXTRA_PARAMS),
+    *([path_hash(APERTURE_PARAM)] if APERTURE_CFG else [])))
 
 
 def tractor_phot(tile):

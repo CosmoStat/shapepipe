@@ -25,7 +25,9 @@ def test_a_finished_campaign_gets_it_without_a_shape(tmp_path, resolve_dag):
     campaign.config["aperture_photometry"] = APERTURE
     campaign.write_config()
     with resolve_dag(campaign) as dag:
-        assert _needed(dag) - {"all"} == {"tile_aperture"}
+        assert _needed(dag) - {"all"} == {"tile_aperture", "final_cat_merge"}
+        merge, = dag.jobs_for("final_cat_merge")
+        assert "final_cat_aperture.param" in merge.shellcmd
         jobs = dag.jobs_for("tile_aperture")
         assert len(jobs) == len(campaign.ready)
         for job in jobs:

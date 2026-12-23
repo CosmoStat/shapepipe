@@ -7,6 +7,7 @@ import numpy as np
 
 from shapepipe.modules.frostz_package.frostz import FrostzBundle
 from shapepipe.modules.tractor_package.calibration import expected_columns
+from shapepipe.modules.tractor_package.constants import BANDS
 from tests.module.test_frostz import bundle_path  # noqa: F401 - fixture
 
 REPO = Path(__file__).resolve().parents[2]
@@ -33,6 +34,14 @@ def test_frostz_list_is_the_photoz_table(bundle_path):  # noqa: F811
         np.ones((n, 6)), np.full((n, 6), 0.1), np.ones((n, 6), bool),
         np.full(n, 21.0))
     assert set(_listed("final_cat_frostz.param")) == set(fitted)
+
+
+def test_aperture_list_is_every_image_and_band():
+    assert _listed("final_cat_aperture.param") == [
+        column for name in ("NOSHEAR", "1P", "1M", "2P", "2M") for column in (
+            f"Z_PHOT_{name}",
+            *(f"FLUX_AP_{band}_{name}" for band in BANDS),
+            *(f"FLUXERR_AP_{band}_{name}" for band in BANDS))]
 
 
 def test_no_two_lists_name_the_same_column():

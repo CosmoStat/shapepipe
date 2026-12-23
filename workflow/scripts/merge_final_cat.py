@@ -43,6 +43,11 @@ sentinel values (ellipticities `-10`, `T == 0`), `NGMIX_MCAL_FLAGS` nonzero
 (`LM_FUNC_NOTFINITE`) and `NGMIX_MCAL_TYPES_FAIL == 5`, so the consumer's
 `NGMIX_MCAL_FLAGS == 0` cut rejects them. The merge neither fills these rows
 nor drops them. Enforced by tests/unit/test_final_cat_merge_invariants.py.
+
+Under ``--aperture-param``, each tile's rows also carry the columns that file
+names from ``aperture_phot-<ID>.parquet`` beside its catalogue, which holds the
+same rows in the same order. That table is made from the catalogue, so it is
+the source whose change refreshes the tile.
 """
 
 import argparse
@@ -53,6 +58,7 @@ from pathlib import Path
 # Same directory; the rule invokes this file by path, so it is sys.path[0].
 import build_index
 import hdf5_reconcile
+import numpy as np
 
 # <repo>/scripts/python/create_final_cat.py, from <repo>/workflow/scripts/this.
 CFC_PATH = (Path(__file__).resolve().parents[2]
@@ -102,6 +108,24 @@ def catalogues(products_dir: Path, tile_list: Path, index_db: Path) -> list:
     return out
 
 
+def with_apertures(rows, path, columns):
+    """``rows`` of a tile's catalogue with ``columns`` of its table ``path``."""
+    import pyarrow.parquet as pq
+
+    keys = ["OBJECT_ID", "NGMIX_SLOT"]
+    table = pq.read_table(path, columns=[*keys, *columns])
+    for key in keys:
+        if not np.array_equal(table[key].to_numpy(), rows[key]):
+            sys.exit(f"merge_final_cat: {path} is not of the catalogue's rows")
+    out = np.empty(len(rows), rows.dtype.descr + [
+        (name, table[name].to_numpy().dtype) for name in columns])
+    for name in rows.dtype.names:
+        out[name] = rows[name]
+    for name in columns:
+        out[name] = table[name].to_numpy()
+    return out
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--products-dir", required=True, type=Path,
@@ -116,6 +140,9 @@ def main() -> None:
                    help="names the campaign's group in the output file")
     p.add_argument("--param-file", required=True, type=Path,
                    help="the input type's final_cat.param — the column list")
+    p.add_argument("--aperture-param", type=Path, default=None,
+                   help="the columns to take from each tile's aperture_phot "
+                        "table")
     p.add_argument("--snapshot-json", type=Path, default=None,
                    help="sp run's code snapshot (bin/sp's "
                         "$STATE_DIR/code/snapshot.json); absent outside sp run")
@@ -129,6 +156,9 @@ def main() -> None:
     # create_final_cat.py's own main() builds it.
     params = {"param_list": param_list, "verbose": False}
 
+    apertures = (cfc.read_param_file(str(args.aperture_param), verbose=False)
+                 if args.aperture_param else [])
+
     tiles = catalogues(args.products_dir, args.tile_list, args.index_db)
     if not tiles:
         # An empty hdf5 would satisfy every downstream existence check and
@@ -136,14 +166,20 @@ def main() -> None:
         sys.exit(f"merge_final_cat: no tile in {args.tile_list} is indexed in "
                  f"{args.index_db}, so there is nothing to merge")
 
+    if apertures:
+        tiles = [(tile, path.with_name(f"aperture_phot-{tile}.parquet"))
+                 for tile, path in tiles]
+
     args.output.parent.mkdir(parents=True, exist_ok=True)
     group_path = spval_group(args.campaign)
-    digest = hdf5_reconcile.schema_digest(param_list)
+    digest = hdf5_reconcile.schema_digest(param_list + apertures)
 
     def read_tile(tile, path):
         """One tile's requested columns, via create_final_cat.py's own reader."""
-        extracted, dtype = cfc.read_data(str(path), params)
-        return cfc.copy_data(params["param_list"], extracted, dtype)
+        cat = path.with_name(f"final_cat-{tile}.hdf5")
+        extracted, dtype = cfc.read_data(str(cat), params)
+        rows = cfc.copy_data(params["param_list"], extracted, dtype)
+        return with_apertures(rows, path, apertures) if apertures else rows
 
     todo = hdf5_reconcile.plan(args.output, group_path, tiles, digest)
     if todo.empty():
@@ -154,7 +190,7 @@ def main() -> None:
                          digest, "n_tiles",
                          hdf5_reconcile.code_provenance(args.snapshot_json))
     print(f"[merge_final_cat] {todo.describe()} -> {args.output} "
-          f"({len(tiles)} tile(s), {len(param_list)} column(s), "
+          f"({len(tiles)} tile(s), {len(param_list + apertures)} column(s), "
           f"group {group_path})")
 
 
