@@ -246,7 +246,7 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 | value | runs | where |
 |---|---|---|
 | `numba`, or `cpu` (default) | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
-| `jax`, or `gpu` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+| `jax`, or `gpu` | batched metacal and fits (`jax_backend.py`), fitgauss or azgauss | GPU |
 | `stock` | ngmix + esheldon/metacal, one object at a time, without per-image detection | CPU |
 | `auto` | `jax` in a job that has GPUs, `numba` in one that has none | either |
 
