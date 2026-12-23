@@ -11,8 +11,8 @@ and each feeder takes the next one in turn. JAX: one server per GPU does the
 PSF fits and the Tractor (with fused photo-z) tiles of a campaign in one CUDA
 context (src/shapepipe/modules/jax_psf_package/gpu_server.py), named by
 SP_JAX_SERVER. Sockets live in /dev/shm, which every container shares. Each
-server's statistics, its log, and every GPU's
-utilisation every 5 s go to the given logs directory:
+server's statistics, its log, and every GPU's utilisation every 5 s go to the
+given logs directory:
 
     gpu-server-<job>-<i>.json|.log, jax-psf-server-<job>-<i>.json|.log,
     gpu-util-<job>.csv

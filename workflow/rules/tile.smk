@@ -428,8 +428,9 @@ def detect_env(tile):
     SP_SEG_VIGNET, and for image simulations the epoch-membership CCD bounds.
 
     SP_MATCH_CATALOGUE is empty under tile_detection: sextractor, so that no
-    value left exported in the submitting shell reaches the job. SP_CCD_SIZE is exported only for image simulations (their
-    trimmed CCDs); data runs take config_tile_Sx.ini's default.
+    value left exported in the submitting shell reaches the job. SP_CCD_SIZE is
+    exported only for image simulations (their trimmed CCDs); data runs take
+    config_tile_Sx.ini's default.
     """
     env = {"SP_MATCH_CATALOGUE": "", **blend_env("tile_detect")}
     if TILE_DETECTION == "unions_catalogue":

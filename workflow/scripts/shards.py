@@ -45,9 +45,9 @@ a run config's own top-level `shards:` overrides key by key:
                      cores and memory shared by per_job shards) with this
                      block's keys over it
 
-With `ngmix_backend: jax` (or its other name, gpu) and no ngmix_job, the whole campaign of each shard
-runs in one job shaped by the machine's `gpu:` entry, under the run's
-`shards:` (e.g. a whole patch on a whole GPU node).
+With `ngmix_backend: jax` (or its other name, gpu) and no ngmix_job, the whole
+campaign of each shard runs in one job shaped by the machine's `gpu:` entry,
+under the run's `shards:` (e.g. a whole patch on a whole GPU node).
 
 `submit` sends each shard where it stands: a split shard with a kept work
 tree from a successful first job goes to an ngmix job, any other incomplete
