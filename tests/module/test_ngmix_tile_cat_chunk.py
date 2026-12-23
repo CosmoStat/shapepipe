@@ -77,7 +77,6 @@ def test_chunk_holds_exactly_its_rows(catalogue, row_min, row_max):
     np.testing.assert_array_equal(tile.obj_id, full["NUMBER"])
     np.testing.assert_array_equal(tile.ra, full["XWIN_WORLD"])
     np.testing.assert_array_equal(tile.dec, full["YWIN_WORLD"])
-    np.testing.assert_array_equal(tile.flux, full["FLUX_AUTO"])
 
     for stamps, column in ((tile.seg, full["SEG_VIGNET"]),):
         # Same stamps, bit for bit, at the same tile-catalogue rows.

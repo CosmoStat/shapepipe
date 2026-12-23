@@ -14,6 +14,11 @@ from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
     DEFECT_WEIGHTING,
+    METACAL_NOISE,
+    METACAL_PSF,
+    NGMIX_BACKEND,
+    WEIGHT_SOURCE,
+    WEIGHT_SOURCES,
     Ngmix,
     write_empty_tile_output,
 )
@@ -49,7 +54,7 @@ def ngmix_runner(
 ):
     """Define The Ngmix Runner.
 
-    @sc [decision:shape_measurement.blend_handling,decision:shape_measurement.centroid_source,decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
+    @sc [decision:shape_measurement.blend_handling,decision:shape_measurement.centroid_source,decision:shape_measurement.defect_fill,decision:shape_measurement.metacal_scheme,decision:shape_measurement.metacal_engine,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
 
     @sc [label:operations] empty-tile-product
     A tile whose PSF or galaxy vignette store is entirely empty never
@@ -76,9 +81,31 @@ def ngmix_runner(
     # Path to merged single-exposure single-HDU headers
     f_wcs_path = input_file_list[wcs_idx]
 
+    # WEIGHT_SOURCE (optional, environment-expanded): per-pixel inverse-
+    # variance weight source, one of WEIGHT_SOURCES ("bkg_rms" reads
+    # BKG_RMS_VIGNET_PATH for 1/RMS^2; "exposure_weight" reads weight_vignet
+    # directly with matching fixnoise sigma 1/sqrt(weight)). Absent or empty
+    # takes WEIGHT_SOURCE ("bkg_rms").
+    weight_source = WEIGHT_SOURCE
+    if config.has_option(module_config_sec, "WEIGHT_SOURCE"):
+        weight_source = (
+            config.getexpanded(module_config_sec, "WEIGHT_SOURCE").strip()
+            or WEIGHT_SOURCE
+        )
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
+    w_log.info(f"WEIGHT_SOURCE = {weight_source}")
+
     # Optional background-rms vignet -> ngmix inverse-variance weight map (#779);
-    # all-or-nothing. Appended as the final positional input after the wcs slice.
-    if config.has_option(module_config_sec, "BKG_RMS_VIGNET_PATH"):
+    # all-or-nothing under weight_source="bkg_rms". Appended as the final
+    # positional input after the wcs slice. Under "exposure_weight", ngmix
+    # reads weight_vignet directly and does not open the background-RMS store.
+    if weight_source == "bkg_rms" and config.has_option(
+        module_config_sec, "BKG_RMS_VIGNET_PATH"
+    ):
         bkg_rms_vignet_path = config.getexpanded(
             module_config_sec,
             "BKG_RMS_VIGNET_PATH",
@@ -199,14 +226,36 @@ def ngmix_runner(
         )
         return None, None
 
-    # Metacal reconvolution-kernel scheme (metacal_pars['psf']): "fitgauss"
-    # (default; fit a Gaussian to the PSF and round it), "gauss" (fixed round
-    # Gaussian sized from the PSF), "dilate" (dilate the original PSF), or
-    # "azgauss" (ngmix >= 2.4.1; noise-robust variant of "gauss").
+    # Metacal reconvolution-kernel scheme (optional, environment-expanded).
+    metacal_psf = METACAL_PSF
     if config.has_option(module_config_sec, "METACAL_PSF"):
-        metacal_psf = config.get(module_config_sec, "METACAL_PSF")
-    else:
-        metacal_psf = "fitgauss"
+        metacal_psf = (
+            config.getexpanded(module_config_sec, "METACAL_PSF").strip()
+            or METACAL_PSF
+        )
+    w_log.info(f"METACAL_PSF = {metacal_psf}")
+
+    # Metacal noise-correction scheme (optional, environment-expanded):
+    # "fixnoise" (default), "fusion", or "fusion_full".
+    metacal_noise = METACAL_NOISE
+    if config.has_option(module_config_sec, "METACAL_NOISE"):
+        metacal_noise = (
+            config.getexpanded(module_config_sec, "METACAL_NOISE").strip()
+            or METACAL_NOISE
+        )
+    w_log.info(f"METACAL_NOISE = {metacal_noise}")
+
+    # NGMIX_BACKEND (optional, environment-expanded): the engine computing
+    # metacal and the fits, one of NGMIX_BACKENDS (stock, numba). Absent
+    # or empty takes NGMIX_BACKEND; the workflow sets it from the run
+    # config's `ngmix_backend`.
+    backend = NGMIX_BACKEND
+    if config.has_option(module_config_sec, "NGMIX_BACKEND"):
+        backend = (
+            config.getexpanded(module_config_sec, "NGMIX_BACKEND").strip()
+            or NGMIX_BACKEND
+        )
+    w_log.info(f"NGMIX_BACKEND = {backend}")
 
     # Initialise class instance
     ngmix_inst = Ngmix(
@@ -224,8 +273,11 @@ def ngmix_runner(
         blend_handling=blend_handling,
         dilate_neighbour=dilate_neighbour,
         metacal_psf=metacal_psf,
+        metacal_noise=metacal_noise,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
+        weight_source=weight_source,
+        backend=backend,
     )
 
     # Process ngmix shape measurement and metacalibration
