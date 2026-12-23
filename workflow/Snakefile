@@ -1040,9 +1040,9 @@ def tractor_targets():
 
 
 def frostz_targets():
-    """Each tile's published frostz table, when frostz runs as its own stage
-    (fused, tile_tractor publishes it beside the photometry)."""
-    if not FROSTZ_PHOTOZ or FROSTZ_FUSED:
+    """Each tile's published frostz table, from tile_tractor (fused) or
+    tile_frostz."""
+    if not FROSTZ_PHOTOZ:
         return []
     return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
             for t in TILES_READY]
@@ -1651,7 +1651,7 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
 
 
 def sp_shell(stage, config_name, *, check_args="", post="",
-             config_dir="$SP_CONFIG"):
+             config_dir="$SP_CONFIG", batch="{threads}"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
     check_args supplies extra completeness flags; tile_vignets uses it to check
@@ -1659,7 +1659,8 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     bash after the check; tile_make_cat publishes final_cat there, guarded on rc.
 
     Format rule placeholders here, not inside params.pre (see unit_pre).
-    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request.
+    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request;
+    a stage whose module starts its own processes passes batch="1".
 
     Capture ShapePipe's exit status so completeness still runs after failure.
     Pass it as --job-rc to combine process status with product counts; see
@@ -1668,7 +1669,7 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     return (
         "{params.pre}\n"
         "rc=0\n"
-        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {{threads}} || rc=$?\n"
+        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {batch} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
         f"{check_args}"
         " --log {log} --job-rc \"$rc\" || rc=1\n"
@@ -1720,6 +1721,9 @@ def _report(status):
     shell(f"SP_TILE_DETECTION='{TILE_DETECTION}' "
           f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
           f"SP_SHAPE_ESTIMATOR='{SHAPE_ESTIMATOR}' "
+          f"SP_TRACTOR_PHOTOMETRY='{TRACTOR_PHOTOMETRY}' "
+          f"SP_FROSTZ_PHOTOZ='{FROSTZ_PHOTOZ}' "
+          f"SP_FROSTZ_FUSED='{FROSTZ_FUSED}' "
           f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
           f"--index {INDEX_DB} --status {status} || true")
 
