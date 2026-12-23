@@ -128,6 +128,7 @@ def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None):
         fits.Column("NUMBER", "K", array=np.arange(1, n + 1)),
         fits.Column("XWIN_WORLD", "D", array=ra), fits.Column("YWIN_WORLD", "D", array=dec),
         fits.Column("VIGNET", "2601E", dim="(51,51)", array=np.zeros((n, 51, 51))),
+        fits.Column("SEG_VIGNET", "2601J", dim="(51,51)", array=np.ones((n, 51, 51))),
         fits.Column("FLUX_AUTO", "D", array=np.ones(n)),
     ])
     fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns([]), table]).writeto(cat)

@@ -845,6 +845,8 @@ class Tile_cat():
         First and last catalogue row of the chunk (1-based, inclusive; see
         :func:`chunk_rows`). The default, ``-1``, is unbounded, so the whole
         catalogue.
+    seg : bool, optional
+        Whether to read ``SEG_VIGNET``; without, ``self.seg`` is ``None``.
 
     """
     def __init__(
@@ -852,10 +854,12 @@ class Tile_cat():
         cat_path,
         row_min=-1,
         row_max=-1,
+        seg=True,
     ):
         self.cat_path = cat_path
         self.row_min = row_min
         self.row_max = row_max
+        self._read_seg = seg
         if cat_path:
             self.get_data(cat_path)
 
@@ -880,7 +884,7 @@ class Tile_cat():
         # Per-epoch registered labels are read from the image vignette store.
         self.seg = (
             ChunkStamps(data['SEG_VIGNET'], self.rows)
-            if 'SEG_VIGNET' in cols
+            if self._read_seg and 'SEG_VIGNET' in cols
             else None
         )
 
@@ -1978,6 +1982,8 @@ class Ngmix(object):
             self._tile_cat_path,
             self._id_obj_min,
             self._id_obj_max,
+            # per-image detection's chunks are ranges of patches, not of rows
+            seg=not self._per_image,
         )
         if not self._seed_box_rank:
             tile_cat.box_rank = np.zeros(len(tile_cat.obj_id), dtype=int)
@@ -1991,7 +1997,7 @@ class Ngmix(object):
                 + f" SEG_VIGNET column, which {self._tile_cat_path} lacks;"
                 + " write it at tile detection (SEG_VIGNET = True)."
             )
-        if tile_cat.seg is None:
+        if tile_cat.seg is None and not self._per_image:
             self._w_log.warning(
                 f"{self._tile_cat_path} has no SEG_VIGNET column:"
                 + " catalogue-level neighbour_flag is unknown (written 0)."
@@ -2087,11 +2093,13 @@ class Ngmix(object):
                     res['obj_id'] = obj_id
                     # Neighbour flag: does the coadd seg stamp hold any non-central,
                     # non-zero label? Systematics-test hook (shapepipe#776); computed
-                    # from the raw coadd seg, 0 when the seg is absent.
-                    res['neighbour_flag'] = int(
-                        seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
-                        if getattr(tile_cat, "seg", None) is not None
-                        else 0
+                    # from the raw coadd seg, 0 when the seg is absent, -1 for a
+                    # row of per-image detection, which has no tile footprint.
+                    res['neighbour_flag'] = (
+                        -1 if self._per_image else int(
+                            getattr(tile_cat, "seg", None) is not None
+                            and seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
+                        )
                     )
                     # epochs that survived the PSF fit and entered the model,
                     # not the number of epochs submitted (v1 contract)
