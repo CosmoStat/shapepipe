@@ -53,6 +53,7 @@ DEFAULT_EPOCH = 2020.0
 DEFAULT_GMAX = 21.5
 DEFAULT_PAIR_ARCSEC = 2.0
 DEFAULT_PAD_DEG = 1.0  # covers full ~1 deg MegaCam exposures overlapping edge tiles
+TILE_PAD_DEG = 0.2  # one tile and the halos of the stars around it (up to 0.08 deg)
 
 RUWE_THRESHOLD = 1.4
 IPD_MULTI_PEAK_THRESHOLD = 2.0

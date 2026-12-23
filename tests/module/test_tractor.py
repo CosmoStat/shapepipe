@@ -24,16 +24,13 @@ from shapepipe.modules.tractor_package import (
     scenes,
     tile,
 )
-from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
+from shapepipe.modules.tractor_package.constants import (
+    FLAG_NOT_FITTED,
+    NPAR,
+    PRIOR_SIG,
+)
+from shapepipe.modules.tractor_package.tractor import TractorPhotometry
 from shapepipe.modules.tractor_runner import tractor_runner
-
-
-def _require_jax():
-    """Import JAX and ``jax_backend`` or skip cleanly on JAX-less hosts."""
-    jax = pytest.importorskip("jax", reason="JAX tests require JAX installed")
-    from shapepipe.modules.tractor_package import jax_backend
-
-    return jax, jax_backend
 
 
 def _gaussian_psf(
@@ -84,7 +81,9 @@ def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
 
 def test_analytic_kspace_derivatives_match_jax_jacfwd():
     """Analytic k-space template Jacobian must match jax.jacfwd to 1e-4."""
-    jax, jax_backend = _require_jax()
+    import jax
+
+    from shapepipe.modules.tractor_package import jax_backend
     import jax.numpy as jnp
 
     rng = np.random.default_rng(42)
@@ -236,7 +235,8 @@ def test_schur_shape_covariance_matches_full_block_inverse():
 @pytest.mark.parametrize("sky", [False, True])
 def test_jax_and_numpy_backends_exact_parity(sky):
     """JAX backend and pure-NumPy CPU fallback must match closely."""
-    _, jax_backend = _require_jax()
+    from shapepipe.modules.tractor_package import jax_backend
+
     rng = np.random.default_rng(123 if not sky else 456)
     stamp_s, n_bands, n_src, n_scenes = 32, 3, 2, 4
     fft_n = jax_backend.fft_size(stamp_s)
@@ -666,11 +666,26 @@ def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
     cfg = _Cfg()
     cfg["TRACTOR_RUNNER"] = {
         "BAND_DIRS": str(tile_dir),
+        "BANDS": "r,i",
         "BACKEND": "numpy",
         "N_ITER": "6",
         "N_CELL": "2",
         "MIN_PSF_STARS": "5",
     }
+
+    # A band the tile lacks stops it before anything is measured.
+    cfg["ALL_BANDS"] = {**cfg["TRACTOR_RUNNER"], "bands": "g,r,i"}
+    with pytest.raises(FileNotFoundError, match="123.456 has no g-band image"):
+        tractor_runner(
+            [str(det_path)],
+            {"output": str(out_dir)},
+            "-123-456",
+            cfg,
+            "ALL_BANDS",
+            logging.getLogger("test_tractor"),
+        )
+    assert not list(out_dir.iterdir())
+
     tractor_runner(
         [str(det_path)],
         {"output": str(out_dir)},
@@ -696,6 +711,105 @@ def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
     assert meta["ZPCORR_r"] == pytest.approx(
         meta["band_info"]["r"]["psf_wing_corr"]
     )
+
+
+def _starless_tile(tmp_path, n_objects):
+    """One r-band tile and a catalogue of ``n_objects``, none of them a star."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [64.0, 64.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-PIX_SCALE, 0.0], [0.0, PIX_SCALE]]) / 3600.0
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    img = np.random.default_rng(1).normal(size=(128, 128)).astype(np.float32)
+    for name, data in (("", img), (".weight", np.ones_like(img))):
+        fits.PrimaryHDU(data, wcs.to_header()).writeto(
+            tmp_path / f"CFIS.123.456.r{name}.fits")
+    xy = np.linspace(40.0, 90.0, n_objects)
+    ra, dec = wcs.all_pix2world(xy, xy, 0) if n_objects else (xy, xy)
+    det = tmp_path / "det.npz"
+    np.savez(det, NUMBER=np.arange(1, n_objects + 1), XWIN_WORLD=ra,
+             YWIN_WORLD=dec, MAG_AUTO=np.full(n_objects, 23.0),
+             FLUX_RADIUS=np.full(n_objects, 4.0),
+             STAR_FLAG=np.zeros(n_objects, bool))
+    return det
+
+
+@pytest.mark.parametrize("n_objects", [0, 3])
+def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
+    """An empty or starless tile writes its rows with no photometry, so its
+    shapes still reach the final catalogue."""
+    det = _starless_tile(tmp_path, n_objects)
+    out = tmp_path / "phot.parquet"
+    TractorPhotometry(
+        det, "123.456", [tmp_path], out, bands=("r",), backend="cpu"
+    ).process()
+    table, _ = calibration.read_tractor_parquet(out)
+    assert len(table["OBJECT_ID"]) == n_objects
+    assert not table["OK_r"].any()
+    assert (table["TRACTOR_FLAGS"] == FLAG_NOT_FITTED).all()
+
+
+def _runner_config(**options):
+    class _Cfg(configparser.ConfigParser):
+        def getexpanded(self, sec, opt):
+            return self.get(sec, opt)
+
+    cfg = _Cfg()
+    cfg["TRACTOR_RUNNER"] = options
+    return cfg
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_a_tile_without_psf_stars_warns_and_says_so_in_its_metadata(
+        tmp_path, monkeypatch, caplog, server):
+    from shapepipe.modules.jax_psf_package import gpu_server
+    from shapepipe.modules.make_cat_package.make_cat import save_tile_table
+
+    det = _starless_tile(tmp_path, 3)
+    if server:
+        monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+        monkeypatch.setattr(
+            gpu_server, "submit_to_server",
+            lambda _sock, req: gpu_server._dispatch_request(req))
+    log = logging.getLogger("test_tractor")
+    tractor_runner(
+        [str(det)], {"output": str(tmp_path)}, "-123-456",
+        _runner_config(BAND_DIRS=str(tmp_path), BANDS="r"),
+        "TRACTOR_RUNNER", log)
+    (warning,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "tile 123.456 has no PSF star" in warning.getMessage()
+    attrs = save_tile_table(
+        {"NUMBER": np.arange(1, 4)},
+        str(tmp_path / "tractor_phot-123-456.parquet"), "-123-456", log)
+    assert attrs == {"PHOTOMETRY_BANDS": "r", "PHOTOMETRY_PSF_STARS": 0}
+
+
+@pytest.mark.parametrize("backend", ["auto", "gpu"])
+def test_the_server_runs_tractor_where_the_run_asked(
+        tmp_path, monkeypatch, backend):
+    """Through the server as without it, auto runs on the CPU where JAX sees
+    no GPU, and gpu fails there."""
+    import jax
+
+    from shapepipe.modules.jax_psf_package import gpu_server
+
+    det = _starless_tile(tmp_path, 3)
+    monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+    monkeypatch.setattr(
+        gpu_server, "submit_to_server",
+        lambda _sock, req: gpu_server._dispatch_request(req))
+    run = lambda: tractor_runner(  # noqa: E731
+        [str(det)], {"output": str(tmp_path)}, "-123-456",
+        _runner_config(BAND_DIRS=str(tmp_path), BANDS="r", BACKEND=backend),
+        "TRACTOR_RUNNER", logging.getLogger("test_tractor"))
+    if backend == "gpu" and jax.default_backend() != "gpu":
+        with pytest.raises(RuntimeError, match="no JAX GPU device"):
+            run()
+        return
+    run()
+    _, meta = calibration.read_tractor_parquet(
+        tmp_path / "tractor_phot-123-456.parquet")
+    assert meta["backend"] == f"jax_{jax.default_backend()}"
 
 
 def test_negative_failure_injections(tmp_path: Path):
@@ -1146,7 +1260,7 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
 
         def process(self):
             seen["process_calls"] = seen.get("process_calls", 0) + 1
-            return {}
+            return {"n_psf_stars_sel": 30}
 
     def _forbid_second_frostz(*args, **kwargs):
         raise AssertionError("tractor_runner must not invoke FrostzPhotoz twice")

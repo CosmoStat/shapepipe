@@ -1,5 +1,8 @@
 """Tests of the frostz photo-z and spectral-moment module."""
 
+import logging
+
+import h5py
 import numpy as np
 import pytest
 
@@ -265,17 +268,18 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     assert np.isnan(got_pq[2])
 
 
-def test_frostz_flux_modes_partial_bands_and_make_cat_flag(
+def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     bundle_path, tmp_path
 ):
     """FrostzPhotoz reads FLUX_SW in shape_weighted mode, handles 2-band
-    partial tiles, marks r-only rows CHROM_VALID=False, and make_cat records
-    PSF_COLOUR_OWN from frostz_sed."""
+    partial tiles, marks r-only rows CHROM_VALID=False, and make_cat carries
+    its columns and Tractor's into the final catalogue, row for row."""
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     from shapepipe.modules.frostz_package.frostz import BANDS, FrostzPhotoz
     from shapepipe.modules.make_cat_package.make_cat import (
-        save_psf_colour_from_frostz,
+        save_tile_table,
+        write_final_cat,
     )
 
     bundle = bundle_path
@@ -313,7 +317,13 @@ def test_frostz_flux_modes_partial_bands_and_make_cat_flag(
         cols[f"OK_{b}"] = ok
 
     phot_path = tmp_path / "tractor_phot-144-300.parquet"
-    pq.write_table(pa.table(cols), phot_path)
+    pq.write_table(
+        pa.table(cols).replace_schema_metadata(
+            {"shapepipe_tractor":
+             '{"bands_present": ["r", "i"], "n_psf_stars_sel": 41}'}
+        ),
+        phot_path,
+    )
 
     sw_out = tmp_path / "frostz_sw.parquet"
     tr_out = tmp_path / "frostz_tr.parquet"
@@ -329,23 +339,31 @@ def test_frostz_flux_modes_partial_bands_and_make_cat_flag(
     assert np.isnan(res_sw["B_LN"][2]) and np.isnan(res_sw["V_DCR"][2])
     assert res_sw["B_LN"][0] < res_tr["B_LN"][0]
 
-    import logging
-
+    log = logging.getLogger("test")
     final_cat = {"NUMBER": np.array([1, 2, 3], dtype=np.int64)}
-    save_psf_colour_from_frostz(
-        final_cat, str(sw_out), "-144-300", logging.getLogger("test")
-    )
-    np.testing.assert_array_equal(final_cat["PSF_COLOUR_OWN"], [1, 1, 0])
+    bands = save_tile_table(final_cat, str(phot_path), "-144-300", log)
+    assert bands == {"PHOTOMETRY_BANDS": "r,i", "PHOTOMETRY_PSF_STARS": 41}
+    assert save_tile_table(final_cat, str(sw_out), "-144-300", log) == {}
+    write_final_cat(tmp_path / "final_cat.hdf5", final_cat, bands)
+    with h5py.File(tmp_path / "final_cat.hdf5") as cat:
+        assert cat.attrs["PHOTOMETRY_BANDS"] == "r,i"
+    assert "OBJECT_ID" not in final_cat
+    np.testing.assert_array_equal(final_cat["CHROM_VALID"], [1, 1, 0])
+    np.testing.assert_array_equal(final_cat["Z_PHOT"], res_sw["Z_PHOT"])
+    np.testing.assert_array_equal(final_cat["FLUX_r"], cols["FLUX_r"])
 
     # Per-image detection repeats tile rows, one per slot.
     slots = {
         "NUMBER": np.array([1, 2, 2, 3, 3], dtype=np.int64),
         "NGMIX_SLOT": np.array([0, 0, 1, 0, 1]),
     }
-    save_psf_colour_from_frostz(
-        slots, str(sw_out), "-144-300", logging.getLogger("test")
-    )
-    np.testing.assert_array_equal(slots["PSF_COLOUR_OWN"], [1, 1, 1, 0, 0])
+    save_tile_table(slots, str(phot_path), "-144-300", log)
+    np.testing.assert_array_equal(
+        slots["FLUX_r"], cols["FLUX_r"][[0, 1, 1, 2, 2]])
+
+    with pytest.raises(ValueError, match="does not hold the objects"):
+        save_tile_table({"NUMBER": np.array([1, 3, 2])}, str(phot_path),
+                        "-144-300", log)
 
 
 def test_load_exposure_own_star_colours(tmp_path):

@@ -569,10 +569,7 @@ class FrostzBundle:
         import jax
         import jax.numpy as jnp
 
-        if platform == "gpu":
-            dev = next(d for d in jax.devices() if d.platform == "gpu")
-        else:
-            dev = jax.devices()[0]
+        dev = jax.devices(None if platform == "default" else platform)[0]
         state_key = str(dev)
         if state_key in self._jax_state:
             return self._jax_state[state_key], dev
@@ -894,9 +891,11 @@ class FrostzBundle:
 def object_ids(cat, tile_token):
     """Return the ``OBJECT_ID`` of every row of a tile catalogue.
 
-    Built from the tile and ``NUMBER`` where the catalogue has no such column.
+    ``cat`` is a structured array or a dict of columns. Built from the tile and
+    ``NUMBER`` where the catalogue has no such column.
     """
-    if "OBJECT_ID" in cat.dtype.names:
+    names = cat if isinstance(cat, dict) else cat.dtype.names
+    if "OBJECT_ID" in names:
         return np.asarray(cat["OBJECT_ID"], np.int64)
     ra, dec = (int(x) for x in re.findall(r"\d+", str(tile_token))[-2:])
     number = np.asarray(cat["NUMBER"], np.int64)
