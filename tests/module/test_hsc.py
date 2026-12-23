@@ -639,6 +639,16 @@ def test_coadd_psf_degree2_spatial_variation_and_header_filter(tmp_path):
     psf = coadd.psf
     assert psf.band == "z"
 
+    # Cropped to the sky around some positions, the coadd gives the same stamps.
+    pos = np.array([[60.2, 300.7], [90.9, 340.1], [2.0, 330.0]])
+    sky = coadd.wcs.all_pix2world(pos, 0).T
+    whole = coadd.extract_stamps(*sky)
+    coadd.crop(*sky, reach=40)
+    assert coadd.image.shape == (122, 132)
+    part = coadd.extract_stamps(*sky)
+    for key in ("image", "weight", "flag", "mask", "psf", "int_pos", "offsets"):
+        np.testing.assert_array_equal(getattr(whole, key), getattr(part, key))
+
     # Center (256, 256) -> (u, v) = (0, 0) -> g_base (round, sigma~2.2*scale)
     # Moving -x on coadd moves +x on CCD (+u) -> wider PSF
     # Moving +y on coadd moves +y on CCD (+v) -> elliptical PSF (e1 > 0)
@@ -743,12 +753,12 @@ def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
     coadd = hsc.HscCoadd(fits_path)
     assert coadd.band == "g"
 
-    # Verify _slice_stamps matches vignetmaker.get_stamps bit-for-bit,
+    # Verify slice_stamps matches vignetmaker.get_stamps bit-for-bit,
     # including zero-padded edge positions.
     from shapepipe.modules.vignetmaker_package.vignetmaker import get_stamps
 
     edge_pos = np.array([[2.3, 4.7], [100.3, 110.7], [253.8, 251.2]])
-    s1, ip1, off1 = hsc._slice_stamps(img, edge_pos, 16)
+    s1, ip1, off1 = hsc.slice_stamps(img, edge_pos, 16)
     s2, ip2, off2 = get_stamps(img, edge_pos, 16)
     np.testing.assert_array_equal(s1, s2)
     np.testing.assert_array_equal(ip1, ip2)

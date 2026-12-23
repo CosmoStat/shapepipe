@@ -18,6 +18,7 @@ from sqlitedict import decode as _sqlite_decode
 
 from shapepipe.modules.ngmix_package.exposures import doubles
 from shapepipe.modules.ngmix_package.ngmix import (
+    HSC_Z_COLUMNS,
     PER_IMAGE_COLUMNS,
     get_mcal_flags,
     get_mcal_types_fail,
@@ -775,27 +776,26 @@ class SaveCatalogue:
                     self._add2dict(f"NGMIX_{col.upper()}_{key}", values)
 
         # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
-        # r + z run: object-level NGMIX_HSC_Z and z PSF columns from the
-        # noshear table, NGMIX_FLUX[_ERR]_Z_<TYPE> per metacal type. Objects
+        # r + z run: NGMIX_HSC_Z, NGMIX_SNR_R and NGMIX_FLUX[_ERR]_Z per
+        # metacal type, and the object's z PSF from the noshear table. Rows
         # ngmix never fit get HSC_Z 0 and NaN elsewhere.
         if "hsc_z" in ngmix_cat_file.get_data().dtype.names:
-            row = {i: k for k, i in enumerate(ngmix_id)}
-            match = np.array([row.get(i, -1) for i in self._obj_id])
-            found = match >= 0
             for key in self._key_ends:
                 data = ngmix_cat_file.get_data(key)
-                cols = ["flux_z", "flux_err_z"]
+                cols = {
+                    f"HSC_Z_{key}": "hsc_z", f"SNR_R_{key}": "s2n_r",
+                    f"FLUX_Z_{key}": "flux_z",
+                    f"FLUX_ERR_Z_{key}": "flux_err_z",
+                }
                 if key == "NOSHEAR":
-                    cols += [
-                        "hsc_z", "g1_psf_orig_z", "g2_psf_orig_z",
-                        "T_psf_orig_z", "g1_psf_reconv_z",
-                        "g2_psf_reconv_z", "T_psf_reconv_z",
-                    ]
-                for col in cols:
+                    cols.update({
+                        c.upper(): c for c in HSC_Z_COLUMNS
+                        if c.endswith(("orig_z", "reconv_z"))
+                    })
+                for out, col in cols.items():
                     values = np.full(n_obj, 0 if col == "hsc_z" else np.nan)
-                    values[found] = data[col][match[found]]
-                    suffix = f"_{key}" if col.startswith("flux") else ""
-                    self._add2dict(f"NGMIX_{col.upper()}{suffix}", values)
+                    values[found] = data[col][src_idx]
+                    self._add2dict(f"NGMIX_{out}", values)
 
         ngmix_cat_file.close()
 

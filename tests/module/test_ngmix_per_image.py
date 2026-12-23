@@ -120,7 +120,7 @@ def exposures(root, psfs=None):
     )
 
 
-def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None):
+def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None, z=None):
     """Each image's catalogue of the module run on a range of patches."""
     ra, dec = GRID.sky(np.array(tile_rows, dtype=float))
     n = len(tile_rows)
@@ -137,7 +137,7 @@ def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None):
     module = sp.Ngmix(
         [str(cat)], str(out), TILE, 30.0, str(root / "wcs.sqlite"), LOG, bkg_sub=False,
         id_obj_min=patches[0] + 1, id_obj_max=patches[-1] + 1, backend=backend,
-        metacal_noise="fusion", exposures=exposures(root, psfs),
+        metacal_noise="fusion", exposures=exposures(root, psfs), hsc_z_path=z,
     )
     module.process()
     with fits.open(module.get_output_path(str(out))) as hdus:
@@ -369,11 +369,66 @@ def test_jax_engine_finds_and_fits_the_rows_numba_does(field):
         assert np.allclose(a[t]["T"][on], b[t]["T"][on], atol=2e-3), t
 
 
+def test_z_joins_every_row_where_it_is(field, monkeypatch):
+    """z stamps cut where the module asks for them hold each row's galaxy at
+    the row's centre: the rows stay, their centres and shapes too, and their z
+    fluxes are twice their r fluxes. Beyond the z coadd the fit is r's."""
+    wcs, z_psf = _wcs(1), galsim.Moffat(beta=3.0, fwhm=0.55).shear(g1=-0.05, g2=0.0)
+
+    class ZBand:
+        offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
+
+        def __init__(self, path, cat_path, ra, dec):
+            pass
+
+        def stamps(self, ra, dec, noise):
+            for a, d, (x, y) in zip(ra, dec, GRID.plane(ra, dec)):
+                if y > CELL / 2 + 5:
+                    yield None
+                    continue
+                pix = wcs.all_world2pix([[a, d]], 0)[0]
+                offset = (pix - np.round(pix))[::-1]
+                local = sp.get_galsim_jacobian(wcs, a, d)
+                draw = dict(wcs=local, offset=tuple(offset[::-1]))
+                image = galsim.ImageD(51, 51)
+                for gx, gy, flux, hlr, g1, g2 in FIELD:
+                    if np.hypot(gx - x, gy - y) < 12:
+                        gal = galsim.Exponential(half_light_radius=hlr, flux=2 * flux)
+                        gal = gal.shear(g1=g1, g2=g2).shift(gx - x, gy - y)
+                        galsim.Convolve(gal, z_psf).drawImage(image, add_to_image=True, **draw)
+                units = noise(*np.round(pix).astype(int)[::-1])
+                yield dict(
+                    gal=image.array, weight=np.ones((51, 51)),
+                    flag=np.zeros((51, 51), dtype=np.int32),
+                    psf=z_psf.drawImage(nx=51, ny=51, **draw).array, wcs=local,
+                    offset=offset, psf_offset=offset, unit_noise=units,
+                )
+
+    monkeypatch.setattr(sp, "HscZBand", ZBand)
+    tile = [g[:2] for g in FIELD]
+    r, rz = run(field, tile), run(field, tile, z=str(field / "wcs.sqlite"))
+    for t in nm.METACAL_TYPES:
+        a, b = r[t], rz[t]
+        for key in ("detected", "ra_stamp", "dec_stamp", "det_nu", "det_area", "id"):
+            np.testing.assert_array_equal(a[key], b[key])
+        on = b["detected"] == 1
+        joint = b["hsc_z"][on] == 1
+        assert np.array_equal(joint, GRID.plane(b["ra"][on], b["dec"][on])[:, 1] < CELL / 2 + 5)
+        assert joint.any() and not joint.all()
+        a, b, off = a[on][joint], b[on][joint], b[on][~joint]
+        assert np.allclose(b["flux_z"] / b["flux"], 2, rtol=0.1), t
+        for key, tol in (("g1", 0.06), ("g2", 0.06), ("ra", 5e-6), ("dec", 3e-6)):
+            assert np.allclose(a[key], b[key], rtol=0, atol=tol), (t, key)
+        assert np.all(b["s2n"] > b["s2n_r"])
+        assert np.array_equal(off["g1"], r[t]["g1"][on][~joint])
+        assert np.isnan(off["flux_z"]).all()
+
+
 def test_every_pixel_keeps_its_noise():
     """Overlapping stamps of any size see the same noise."""
     e = ex.Exposures.__new__(ex.Exposures)
     e._noise = np.random.default_rng(0).standard_normal((2, ex.NOISE_FIELD, ex.NOISE_FIELD))
-    big, small = e._noise_at("1-2", 300, 40, 255), e._noise_at("1-2", 310, 37, 51)
+    big, small = e.noise_at("1-2", 300, 40, 255), e.noise_at("1-2", 310, 37, 51)
     for b, s in zip(big, small):
         assert np.array_equal(b[112:163, 99:150], s)
 

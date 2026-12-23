@@ -50,6 +50,10 @@ and one metacalibrated image:
    and its UberSeg partition (every other footprint, detected or not, and the
    pixels nearer to them) as zero weight (:func:`row_on_stamp`). An epoch the
    coadd leaves out at that centre has no weight in the fit.
+5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is cut at the
+   same unsheared position as the row's stamp, metacalibrated like an epoch,
+   and joins the row's fit with that row's centre and mask, unless its own
+   flagged pixels hide the centre (:func:`visible`).
 
 Rows sharing a stamp are numbered by ``slot``, separately on each image. A
 row's five images need not be the same galaxy: nothing may match objects
@@ -488,6 +492,18 @@ class Coadder:
         labels, status = decide(f_out, self.sig_out, f_ex, self.sig_ex)
         nu = f_ex / np.where(self.sig_ex > 0, self.sig_ex, np.inf)
         return labels, status, nu, self.coadd(images)
+
+
+def visible(row, epoch, defects, sigma_reconv):
+    """Whether an epoch's flagged pixels leave a row's centre visible, as
+    :class:`Coadder` decides for the epochs it searches."""
+    if not defects.any():
+        return True
+    share = gauss_filter(
+        defects.astype(float), epoch, np.sqrt(2.0) * sigma_reconv
+    )
+    r, c = epoch.pixel(row["u"], row["v"])
+    return bool(sample(share, [r], [c])[0] < DEFECT_SHARE)
 
 
 # --------------------------------------------------------------------------- #

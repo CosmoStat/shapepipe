@@ -261,8 +261,8 @@ class Exposures:
             self._pixels[name] = planes
         return self._pixels[name]
 
-    def _noise_at(self, name, row, col, size):
-        """Two unit-variance noise stamps, fixed for each pixel of each CCD."""
+    def noise_at(self, name, row, col, size):
+        """Two unit-variance noise stamps, fixed for each pixel of each image ``name``."""
         start = np.random.default_rng(zlib.crc32(name.encode())).integers(
             0, NOISE_FIELD, (2, 2)
         )
@@ -365,7 +365,7 @@ class Exposures:
                     np.array([y - row, x - col])
                     if offsets is not None and self._psfs.phased else None
                 )
-                stamp.unit_noise.append(self._noise_at(name, row, col, size))
+                stamp.unit_noise.append(self.noise_at(name, row, col, size))
                 stamp.epoch_names.append(name)
                 stamp.ra.append(ra[i])
                 stamp.dec.append(dec[i])

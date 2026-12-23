@@ -265,7 +265,7 @@ tails (random restarts, ngmix's looser tolerance), so a stock catalogue needs
 its own m. `auto` is resolved by `sp run --in-allocation` from
 `CUDA_VISIBLE_DEVICES`, and STATUS.json records the engine that ran; it does
 not change the job's shape, so a whole-shard `auto` run asks for CPU jobs and
-a split one (`shards.ngmix_job`) for GPU finish jobs. Only `stock` fits two
+a split one (`shards.ngmix_job`) for GPU finish jobs. Only `numba` fits two
 bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see `config.yaml`) refuses
 the others at parse time.
 

@@ -554,8 +554,11 @@ single_epoch_metacal_noise: ""
 # Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
 # HSC z coadds, WISHES.<tile>.z.fits. Set, ngmix fits each object the tile's z
 # coadd covers on its r epochs and its z stamp, and the catalogue carries the
-# z columns (config/*/final_cat_hsc_z.param). Needs ngmix_backend stock and
-# metacal_noise fusion. Unset: r only.
+# z columns (config/*/final_cat_hsc_z.param). Detection stays in r; with
+# per_image_detection each row takes its centre and neighbour mask in z from
+# its own image's r detection. NGMIX_SNR_<TYPE> is then the S/N of both bands,
+# NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
+# limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
 # Tile detection filter (tile_detect). Unset: config_tile_Sx.ini's round
