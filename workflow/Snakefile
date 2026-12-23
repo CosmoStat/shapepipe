@@ -385,6 +385,22 @@ if _no_colour_term and PSF_MODEL == "psfex":
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
+if PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in run_config.PIXEL_PSF_PRIORS:
+    _psfex_only = []
+    if PSFEX_CONFIG != "default_0p7.psfex":
+        _psfex_only.append(f"psfex_config={PSFEX_CONFIG!r}")
+    if float(PSFEX_REG_LAMBDA) != 120.0:
+        _psfex_only.append(f"psfex_reg_lambda={PSFEX_REG_LAMBDA}")
+    if float(PSFEX_REG_LAMBDA_LIN) != 40.0:
+        _psfex_only.append(f"psfex_reg_lambda_lin={PSFEX_REG_LAMBDA_LIN}")
+    if int(PSFEX_REG_FP_DEGREE) != 6:
+        _psfex_only.append(f"psfex_reg_fp_degree={PSFEX_REG_FP_DEGREE}")
+    if _psfex_only:
+        raise WorkflowError(
+            f"{', '.join(_psfex_only)} apply to PSFEx models, not pixel PSF "
+            f"prior {PSFEX_REG_PRIOR!r}. Set psfex_reg_prior: fp_global to run "
+            f"PSFEx with those settings."
+        )
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 # Static per-CCD (dg1, dg2) map added to the PSF's star-field grid (empty =

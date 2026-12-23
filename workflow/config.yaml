@@ -446,7 +446,7 @@ ngmix_chunks: 8
 
 # PSFEx configuration file under workflow/config/<chain>/ (exp_psf).
 # Unset: default_0p7.psfex (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
-# Set default.psfex for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
+# Set default.psfex with psfex_reg_prior: fp_global for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
 # psfex_config: default.psfex
 
 # PSFEx stamp phase rendering (exp_psf validation and tile_vignets galaxy path).

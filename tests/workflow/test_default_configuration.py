@@ -240,3 +240,19 @@ def test_only_psfex_leaves_a_catalogue_of_its_stars_to_keep(plan):
     _, psfex, _ = plan(psfex_reg_prior="fp_global")
     assert "psfex_cat" not in pixel["exp_persist"].shellcmd
     assert "--pattern 'psfex_cat'" in psfex["exp_persist"].shellcmd
+
+
+@pytest.mark.parametrize("override, key", [
+    ({"psfex_config": "default.psfex"}, "psfex_config"),
+    ({"psfex_reg_lambda": 0}, "psfex_reg_lambda"),
+    ({"psfex_reg_lambda_lin": 0}, "psfex_reg_lambda_lin"),
+    ({"psfex_reg_fp_degree": 3}, "psfex_reg_fp_degree"),
+])
+def test_psfex_keys_without_psfex_prior_stop_and_name_fp_global(
+        plan, override, key):
+    """Setting PSFEx-only keys under the default pixel PSF stops and points to
+    psfex_reg_prior: fp_global, while setting fp_global lets them through."""
+    with pytest.raises(WorkflowError, match=f"{key}.*psfex_reg_prior: fp_global"):
+        plan(**override)
+    exports, _, _ = plan(psfex_reg_prior="fp_global", **override)
+    assert exports["exp_psf"].get("SP_PSFEX_REG_PRIOR") in (None, "fp_global")
