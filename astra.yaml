@@ -147,7 +147,8 @@ outputs:
     description: >-
       Source: vos:cfis/weak_lensing/ShapePipe/masks/ (ladder dr6-2026-09-29; Fir copy /project/def-waerbeke/cdaley/fir-assets/masks/dr6-2026-09-29/).
       Eleven boolean healsparse maps (nside 131072, True = masked), one per bit of the UNIONS
-      mask: 1 and 2 star halos, 4 star bodies, 8 manual, 1024 MaxiMask, and 16, 32, 64, 128,
+      mask: 1 and 2 star halos, 4 star bodies, 8 manual, 1024 MaxiMask without its
+      patches of up to 16 map pixels (scripts/python/drop_small_mask_patches.py), and 16, 32, 64, 128,
       256, 2048 for no u, g, r, i, Subaru z or Pan-STARRS z data. Made by the mask group (Mike
       Hudson) and declared final on 29 Sep 2026. make_cat queries them at each object's XWIN_WORLD/YWIN_WORLD
       into MASK_<bit>_<name> columns (config_tile_Mc.ini MASK_EXT_PATHS); nothing in ShapePipe
