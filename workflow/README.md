@@ -808,8 +808,9 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   With `SP_TRUE_PSF_DIR` both `PSF_GAL` sets are the simulation's input model, and
   with `SP_GIVEN_PSF_DIR` all sets are the given model's; one that depends on flux
   and was written without the galaxies' model at the reference magnitude leaves
-  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. The merge requires all these
-  columns in every validation file.
+  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. A validation file without the
+  `PSF_GAL` columns gives its stars NaN and flag 1 in them; the merge requires the
+  `PSF` and `STAR` columns.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
   SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
