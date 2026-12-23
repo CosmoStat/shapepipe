@@ -891,9 +891,11 @@ class FrostzBundle:
 def object_ids(cat, tile_token):
     """Return the ``OBJECT_ID`` of every row of a tile catalogue.
 
-    Built from the tile and ``NUMBER`` where the catalogue has no such column.
+    ``cat`` is a structured array or a dict of columns. Built from the tile and
+    ``NUMBER`` where the catalogue has no such column.
     """
-    if "OBJECT_ID" in cat.dtype.names:
+    names = cat if isinstance(cat, dict) else cat.dtype.names
+    if "OBJECT_ID" in names:
         return np.asarray(cat["OBJECT_ID"], np.int64)
     ra, dec = (int(x) for x in re.findall(r"\d+", str(tile_token))[-2:])
     number = np.asarray(cat["NUMBER"], np.int64)

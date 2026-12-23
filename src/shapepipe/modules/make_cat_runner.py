@@ -106,24 +106,27 @@ def make_cat_runner(
         w_log.info("Save external mask data")
         make_cat.save_mask_ext_data(final_cat, band_paths, w_log)
 
-    # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
-    # own colour (1) or the reference colour (0). Native FROSTZ_SED takes
-    # precedence over PhotoPipe BPZ when both are configured.
-    frostz_sed = (
-        config.getexpanded(module_config_sec, "FROSTZ_SED").strip()
-        if config.has_option(module_config_sec, "FROSTZ_SED")
+    # Tractor's photometry and frostz's photo-z, where those stages ran.
+    tables = {
+        key: config.getexpanded(module_config_sec, key).strip()
+        if config.has_option(module_config_sec, key)
         else ""
-    )
+        for key in ("TRACTOR_PHOT", "FROSTZ_SED")
+    }
+    for path in filter(None, tables.values()):
+        make_cat.save_tile_table(final_cat, path, file_number_string, w_log)
+
+    # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
+    # own colour (1) or the reference colour (0). frostz's colours take
+    # precedence over PhotoPipe BPZ's when both are configured.
     bpz = {
         key: config.getexpanded(module_config_sec, key).strip()
         if config.has_option(module_config_sec, key)
         else ""
         for key in ("BPZ_DIR", "BPZ_TABLE")
     }
-    if frostz_sed:
-        make_cat.save_psf_colour_from_frostz(
-            final_cat, frostz_sed, file_number_string, w_log
-        )
+    if tables["FROSTZ_SED"]:
+        final_cat["PSF_COLOUR_OWN"] = final_cat["CHROM_VALID"].astype("int8")
     elif bpz["BPZ_DIR"] and bpz["BPZ_TABLE"]:
         make_cat.save_psf_colour(
             final_cat, bpz["BPZ_DIR"], bpz["BPZ_TABLE"], file_number_string, w_log

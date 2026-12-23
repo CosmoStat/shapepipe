@@ -559,6 +559,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_GENSHEAR_SIZE_CUTS",
         "SP_GAIA_COLOUR_CAT",
         "SP_OWN_STAR_COLOUR_CAT",
+        "SP_TRACTOR_PHOT",
+        "SP_FROSTZ_SED",
         "SP_FROSTZ_FLUX_MODE",
         "SP_FROSTZ_MIN_BANDS",
     ):
@@ -910,26 +912,6 @@ PERSIST_HASH = script_hash("persist_exp.py")
 EXP_MAPS_HASH = script_hash("exp_maps.py")
 MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
 MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
-# The HSC z columns a joint r + z run (hsc_z_dir) appends to final_cat.param.
-FINAL_CAT_HSC_Z_PARAM = CONFIG_DIR / "final_cat_hsc_z.param"
-# The Stage 2 native columns appended to final_cat.param when native_detection_cols is set.
-FINAL_CAT_NATIVE_PARAM = CONFIG_DIR / "final_cat_native.param"
-FINAL_CAT_COLOUR_PARAM = CONFIG_DIR / "final_cat_colour.param"
-# Per-image detection's columns, appended when per_image_detection is on.
-FINAL_CAT_PER_IMAGE_PARAM = CONFIG_DIR / "final_cat_per_image.param"
-# Three files, one trigger: the rule's script, the column extraction it calls,
-# and the parameter file that says which columns (path_hash argues why), plus
-# optional HSC z and native detection parameter files.
-FINAL_CAT_GENSHEAR_PARAM = CONFIG_DIR / "final_cat_genshear.param"
-MERGE_FINAL_HASH = ":".join((
-    script_hash("merge_final_cat.py"),
-    path_hash(Path(workflow.basedir).parent / "scripts" / "python"
-              / "create_final_cat.py"),
-    path_hash(CONFIG_DIR / "final_cat.param"),
-    *([path_hash(FINAL_CAT_HSC_Z_PARAM)] if HSC_Z_DIR else []),
-    *([path_hash(FINAL_CAT_NATIVE_PARAM)] if NATIVE_DETECTION_COLS else []),
-    *([path_hash(FINAL_CAT_PER_IMAGE_PARAM)] if PER_IMAGE_DETECTION else []),
-    *([path_hash(FINAL_CAT_GENSHEAR_PARAM)] if SHAPE_ESTIMATOR in ("genshear", "both") else [])))
 # Chunk ranges must remain one partition across attempts: mixing boundaries
 # can omit objects or measure them twice without a merge error. tile_vignets
 # writes the partition once; tile_ngmix only reads its row. Both carry this
@@ -1001,6 +983,26 @@ if FROSTZ_PHOTOZ:
 if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
     logger.info("tractor.band_dirs is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
+
+# The column lists that optional stages append to final_cat.param, in order.
+FINAL_CAT_EXTRA_PARAMS = [
+    CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
+        ("hsc_z", HSC_Z_DIR),
+        ("native", NATIVE_DETECTION_COLS),
+        ("per_image", PER_IMAGE_DETECTION),
+        ("colour", FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)),
+        ("tractor", TRACTOR_PHOTOMETRY),
+        ("frostz", FROSTZ_PHOTOZ),
+        ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),
+    ) if on]
+# One trigger: the rule's script, the column extraction it calls, and the
+# parameter files that say which columns (path_hash argues why).
+MERGE_FINAL_HASH = ":".join((
+    script_hash("merge_final_cat.py"),
+    path_hash(Path(workflow.basedir).parent / "scripts" / "python"
+              / "create_final_cat.py"),
+    path_hash(CONFIG_DIR / "final_cat.param"),
+    *map(path_hash, FINAL_CAT_EXTRA_PARAMS)))
 
 
 def tractor_phot(tile):

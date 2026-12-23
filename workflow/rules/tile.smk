@@ -1197,6 +1197,9 @@ rule tile_make_cat:
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
+        # Photometry joins the catalogue; photo-z is upstream of the vignets.
+        **({"tractor": rules.tile_tractor.output.manifest}
+           if TRACTOR_PHOTOMETRY else {}),
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",
@@ -1207,6 +1210,8 @@ rule tile_make_cat:
         pre = lambda wc: unit_pre(
             "tile_make_cat", wc.tile,
             env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                 **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
+                    if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
                  **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
                     if BPZ_DIR and BPZ_TABLE else {})},
@@ -1278,11 +1283,6 @@ rule clean_tile:
         # off wildcards.exp alone.
         cat = lambda wc: final_cat(wc.tile),
         stats = rules.tile_make_cat.output.stats,
-        # Tractor reads the detection products cleanup removes; without frostz
-        # it is not upstream of the final catalogue, so order it here.
-        **({"tractor": rules.tile_tractor.output.phot} if TRACTOR_PHOTOMETRY else {}),
-        **({"frostz": rules.tile_frostz.output.sed}
-           if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
     output:
         tombstone = f"{TILE_DIR}/cleaned.json"
     params:
@@ -1341,21 +1341,14 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # Compose final_cat.param with the optional HSC z, Stage 2 native,
-        # PSF-colour and genshear column files. genshear-only tiles carry no
-        # NGMIX_* column, so none is requested.
+        # final_cat.param followed by the optional stages' lists. genshear-only
+        # tiles carry no NGMIX_* column, so none is requested.
         + (
             " --param-file <("
-            + (f"grep -v -E '^NGMIX_' '{{params.param_file}}'"
+            + ("grep -v -E '^NGMIX_' '{params.param_file}'"
                if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
-            + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
-            + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
-            + (f"; cat '{FINAL_CAT_PER_IMAGE_PARAM}'" if PER_IMAGE_DETECTION else "")
-            + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if (FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)) else "")
-            + (f"; cat '{FINAL_CAT_GENSHEAR_PARAM}'" if SHAPE_ESTIMATOR in ("genshear", "both") else "")
+            + "".join(f"; cat '{path}'" for path in FINAL_CAT_EXTRA_PARAMS)
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or PER_IMAGE_DETECTION or FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)
-                or SHAPE_ESTIMATOR in ("genshear", "both"))
-            else " --param-file '{params.param_file}'"
+            if FINAL_CAT_EXTRA_PARAMS else " --param-file '{params.param_file}'"
         ) +
         " --snapshot-json '{params.snapshot}'"

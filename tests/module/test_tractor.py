@@ -24,7 +24,12 @@ from shapepipe.modules.tractor_package import (
     scenes,
     tile,
 )
-from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
+from shapepipe.modules.tractor_package.constants import (
+    FLAG_NOT_FITTED,
+    NPAR,
+    PRIOR_SIG,
+)
+from shapepipe.modules.tractor_package.tractor import TractorPhotometry
 from shapepipe.modules.tractor_runner import tractor_runner
 
 
@@ -691,6 +696,34 @@ def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
     assert meta["ZPCORR_r"] == pytest.approx(
         meta["band_info"]["r"]["psf_wing_corr"]
     )
+
+
+@pytest.mark.parametrize("n_objects", [0, 3])
+def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
+    """An empty or starless tile writes its rows with no photometry, so its
+    shapes still reach the final catalogue."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [64.0, 64.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-PIX_SCALE, 0.0], [0.0, PIX_SCALE]]) / 3600.0
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    img = np.random.default_rng(1).normal(size=(128, 128)).astype(np.float32)
+    for name, data in (("", img), (".weight", np.ones_like(img))):
+        fits.PrimaryHDU(data, wcs.to_header()).writeto(
+            tmp_path / f"CFIS.123.456.r{name}.fits")
+    xy = np.linspace(40.0, 90.0, n_objects)
+    ra, dec = wcs.all_pix2world(xy, xy, 0) if n_objects else (xy, xy)
+    det = tmp_path / "det.npz"
+    np.savez(det, NUMBER=np.arange(1, n_objects + 1), XWIN_WORLD=ra,
+             YWIN_WORLD=dec, MAG_AUTO=np.full(n_objects, 23.0),
+             FLUX_RADIUS=np.full(n_objects, 4.0),
+             STAR_FLAG=np.zeros(n_objects, bool))
+    out = tmp_path / "phot.parquet"
+    TractorPhotometry(det, "123.456", [tmp_path], out, backend="cpu").process()
+    table, _ = calibration.read_tractor_parquet(out)
+    assert len(table["OBJECT_ID"]) == n_objects
+    assert not table["OK_r"].any()
+    assert (table["TRACTOR_FLAGS"] == FLAG_NOT_FITTED).all()
 
 
 def test_negative_failure_injections(tmp_path: Path):

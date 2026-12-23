@@ -27,6 +27,7 @@ from .constants import (
     FLAG_BOUND_HIT,
     FLAG_NEIGHBOURS_DROPPED,
     FLAG_NOT_FITTED,
+    NPSF,
     OBJECT_ID_OFFSET,
     PIX_SCALE,
 )
@@ -914,6 +915,10 @@ class TractorPhotometry:
                 )
                 inf["psf_source"] = "override"
                 inf["psf_wing_corr"] = 1.0
+            elif not np.any(stars):
+                psf_b = np.zeros((self.ncell**2, NPSF, NPSF), np.float32)
+                fw = np.array([np.nan])
+                inf["psf_source"] = "none"
             else:
                 psf_b, nst, fw = tile.build_empirical_psf(
                     img_c,
@@ -1021,6 +1026,9 @@ class TractorPhotometry:
             & (y_pix < height - 5.0)
             & np.isfinite(cat["MAG_AUTO"])
         )
+        if psf_override is None and not np.any(stars):
+            # No star gives the tile a PSF: its objects stay unfitted.
+            inside[:] = False
         targets = np.flatnonzero(inside)
         if self.max_targets > 0 and len(targets) > self.max_targets:
             rng = np.random.default_rng(0)

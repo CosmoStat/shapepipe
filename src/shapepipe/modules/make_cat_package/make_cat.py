@@ -194,37 +194,51 @@ def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
     )
 
 
-def save_psf_colour_from_frostz(final_cat, frostz_sed_path, tile_token, w_log):
-    """Record ``PSF_COLOUR_OWN`` (int8) from native ``frostz_sed`` Parquet.
+def save_tile_table(final_cat, path, tile_token, w_log):
+    """Carry a per-tile Parquet table into the final catalogue.
 
-    Sets ``1`` where the object had a valid multi-band SED fit
-    (``CHROM_VALID``) and ``0`` where it fell back to the reference colour
-    (e.g., single-band ``r``-only sky or masked photometry).
+    Tractor's photometry (``tractor_phot``) and frostz's photo-z
+    (``frostz_sed``) hold one row per tile detection, in the tile catalogue's
+    order, keyed by ``OBJECT_ID``. Every other column is added under its own
+    name; with per-image detection each row is repeated for the tile row's
+    slots (:func:`expand_slots`), like the other tile-level columns.
+
+    Parameters
+    ----------
+    final_cat : dict
+        Final catalogue columns, updated in place; must hold ``NUMBER``
+    path : str
+        Path to the Parquet table
+    tile_token : str
+        ShapePipe number string of the tile, e.g. ``-301-279``
+    w_log : logging.Logger
+        Logging instance
+
+    Raises
+    ------
+    ValueError
+        If the table does not hold the tile catalogue's objects in order
     """
-    from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+    import pyarrow.parquet as pq
 
-    class _CatView:
-        def __init__(self, d):
-            self._d = d
-            self.dtype = type("_D", (), {"names": tuple(d.keys())})()
+    from shapepipe.modules.frostz_package.frostz import object_ids
 
-        def __getitem__(self, k):
-            return self._d[k]
-
-    # The SED file holds one row per tile row: the rows with slot 0.
     slot = final_cat.get("NGMIX_SLOT", np.zeros(len(final_cat["NUMBER"])))
     first = slot == 0
+    tile_row = np.cumsum(first) - 1
     tile_rows = {
         name: final_cat[name][first]
         for name in ("OBJECT_ID", "NUMBER") if name in final_cat
     }
-    sed = load_frostz_sed(frostz_sed_path, _CatView(tile_rows), tile_token)
-    valid = np.asarray(sed["valid"], dtype=bool)[np.cumsum(first) - 1]
-    final_cat["PSF_COLOUR_OWN"] = valid.astype("int8")
-    w_log.info(
-        f"PSF colour (frostz): own {int(valid.sum())}/{len(valid)} "
-        f"from {frostz_sed_path}"
-    )
+    table = pq.read_table(path)
+    if not np.array_equal(
+        table["OBJECT_ID"].to_numpy(), object_ids(tile_rows, tile_token)
+    ):
+        raise ValueError(f"{path} does not hold the objects of {tile_token}")
+    names = [name for name in table.column_names if name != "OBJECT_ID"]
+    for name in names:
+        final_cat[name] = table[name].to_numpy()[tile_row]
+    w_log.info(f"{len(names)} columns from {path}")
 
 
 def parse_mask_ext_paths(paths_str):

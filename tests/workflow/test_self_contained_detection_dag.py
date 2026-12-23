@@ -1,12 +1,13 @@
 """Workflow DAG and staging tests for self-contained Stage 2 detection."""
 
 import importlib.util
+import re
 import sys
 
 import pytest
 from snakemake.exceptions import WorkflowError
 
-from tests.workflow.harness import REPO, Campaign
+from tests.workflow.harness import MODES, REPO, Campaign
 
 
 def _make_campaign(path, mode="data", psf="psfex", **extra):
@@ -259,7 +260,7 @@ def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
 def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     """With Tractor on (alone or fused with frostz), `all` asks for the
     published photometry, not the work-tree manifest clean_tile removes, and
-    clean_tile waits for Tractor."""
+    the catalogue clean_tile waits for reads Tractor's table."""
     c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=TRACTOR,
                        **({"frostz": FROSTZ} if frostz else {}))
     with resolve_dag(c) as r:
@@ -269,6 +270,33 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
             phot = {str(f) for f in job.output if str(f).endswith(".parquet")}
             assert phot and phot <= targets
             assert str(c.tile_manifest(tile, "tile_tractor")) not in targets
+            cat = next(j for j in r.jobs_for("tile_make_cat")
+                       if j.wildcards.tile == tile)
             clean = next(j for j in r.jobs_for("clean_tile")
                          if j.wildcards.tile == tile)
-            assert phot <= {str(f) for f in clean.input}
+            assert (str(c.tile_manifest(tile, "tile_tractor"))
+                    in {str(f) for f in cat.input})
+            assert {str(f) for f in cat.output} & {str(f) for f in clean.input}
+            exports = cat.params.pre
+            assert (f"export SP_TRACTOR_PHOT='{job.params.parquet}'" in exports)
+            assert ("export SP_FROSTZ_SED=" in exports) is frostz
+        (merge,) = r.jobs_for("final_cat_merge")
+        assert "final_cat_tractor.param" in merge.shellcmd
+        assert ("final_cat_frostz.param" in merge.shellcmd) is frostz
+
+
+@pytest.mark.parametrize("mode, psf", MODES)
+def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
+    """Photometry and photo-z have their configs and column lists for data and
+    simulations alike."""
+    c = _make_campaign(tmp_path / "campaign", mode, psf, tractor=TRACTOR,
+                       frostz={**FROSTZ, "fused_with_tractor": False})
+    with resolve_dag(c) as r:
+        config_dir = r.namespace["CONFIG_DIR"]
+        inis = {name for job in r.jobs if job.shellcmd
+                for name in re.findall(r'-c "\$SP_CONFIG/([^"]+)"', job.shellcmd)}
+        assert {"config_tile_Tr.ini", "config_tile_Frostz.ini"} <= inis
+        for name in inis:
+            assert (config_dir / name).is_file(), name
+        for path in r.namespace["FINAL_CAT_EXTRA_PARAMS"]:
+            assert path.is_file(), path
