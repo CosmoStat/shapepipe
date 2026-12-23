@@ -138,3 +138,20 @@ def test_the_five_images_are_equally_noisy_where_the_psf_transform_nearly_vanish
     monkeypatch.setattr(nm, "DECONV_FLOOR", 0.0)
     var = _noise_of_the_five_images(psf)
     assert np.ptp(var) > 0.1 * var.mean(), var
+
+
+def test_a_singular_fit_fails_its_own_row(monkeypatch):
+    """Without flux in z, size can shrink until the z model is a point and the
+    normal matrix has no inverse; such a fit is flagged and raises nothing."""
+    v, u = np.mgrid[-5:6, -5:6] * 0.187
+    images, weights = np.zeros((1, 11, 11)), np.ones((1, 11, 11))
+    start = np.array([0.0, 0.0, 0.0, 0.0, 0.25, 1.0])
+    monkeypatch.setattr(
+        nm, "_lm",
+        lambda *_: (start, True, 9, 100.0, np.full((6, 6), 1e20), np.ones(1), np.ones(1)),
+    )
+    res = nm.fit_gauss(
+        start, images, weights, v[None], u[None], np.array([0.035]),
+        np.array([0.3]), sp.get_prior(0.187, np.random.RandomState(1)),
+    )
+    assert res == {"flags": nm.FIT_FAILED, "nfev": 9}
