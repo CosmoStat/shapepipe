@@ -191,6 +191,18 @@ def ngmix_runner(
     else:
         dilate_neighbour = 1
 
+    # HSC_Z_DIR (optional, environment-expanded): directory of WISHES HSC z
+    # coadds named WISHES.<tile>.z.fits. Set, the tile is fitted jointly in
+    # CFIS r and HSC z wherever z covers an object, and its catalogue, empty
+    # or not, carries the z columns; absent or empty, r only.
+    hsc_z_path = None
+    if config.has_option(module_config_sec, "HSC_Z_DIR"):
+        hsc_z_dir = config.getexpanded(module_config_sec, "HSC_Z_DIR").strip()
+        if hsc_z_dir:
+            tile = file_number_string.strip("-").replace("-", ".")
+            hsc_z_path = os.path.join(hsc_z_dir, f"WISHES.{tile}.z.fits")
+            w_log.info(f"HSC z coadd = {hsc_z_path}")
+
     # Check PSF vignets first: if all are empty dicts {}, the exposures for this
     # tile are absent from the PSF dictionary and no shape measurement is possible.
     # This check must come before reading image vignets to avoid a C-level malloc
@@ -208,7 +220,8 @@ def ngmix_runner(
             f"{psf_vignet_path} — no PSF coverage for this tile. Skipping ngmix."
         )
         write_empty_tile_output(
-            run_dirs["output"], file_number_string, w_log, len(psf_keys)
+            run_dirs["output"], file_number_string, w_log, len(psf_keys),
+            hsc_z=hsc_z_path is not None,
         )
         return None, None
 
@@ -223,7 +236,8 @@ def ngmix_runner(
             "— no valid CCD coverage for this tile. Skipping ngmix."
         )
         write_empty_tile_output(
-            run_dirs["output"], file_number_string, w_log, len(keys)
+            run_dirs["output"], file_number_string, w_log, len(keys),
+            hsc_z=hsc_z_path is not None,
         )
         return None, None
 
@@ -288,6 +302,7 @@ def ngmix_runner(
         weight_source=weight_source,
         backend=backend,
         seed_box_rank=seed_box_rank,
+        hsc_z_path=hsc_z_path,
     )
 
     # Process ngmix shape measurement and metacalibration

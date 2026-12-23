@@ -1,0 +1,26 @@
+# Columns a joint CFIS r + WISHES HSC z run adds (run config hsc_z_dir): the
+# workflow appends this list to final_cat.param when hsc_z_dir is set.
+
+# 1 if ngmix fitted the object jointly on its r epochs and the HSC z coadd
+# @sc [decision:shape_measurement.hsc_z_band]
+NGMIX_HSC_Z
+
+# z flux per metacal type
+NGMIX_FLUX_Z_1M
+NGMIX_FLUX_Z_1P
+NGMIX_FLUX_Z_2M
+NGMIX_FLUX_Z_2P
+NGMIX_FLUX_Z_NOSHEAR
+NGMIX_FLUX_ERR_Z_1M
+NGMIX_FLUX_ERR_Z_1P
+NGMIX_FLUX_ERR_Z_2M
+NGMIX_FLUX_ERR_Z_2P
+NGMIX_FLUX_ERR_Z_NOSHEAR
+
+# z band PSF on the coadd and after reconvolution
+NGMIX_G1_PSF_ORIG_Z
+NGMIX_G2_PSF_ORIG_Z
+NGMIX_T_PSF_ORIG_Z
+NGMIX_G1_PSF_RECONV_Z
+NGMIX_G2_PSF_RECONV_Z
+NGMIX_T_PSF_RECONV_Z
