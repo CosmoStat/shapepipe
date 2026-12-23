@@ -375,11 +375,15 @@ case "$cmd" in
         exit 1
       fi
       snapshot_code
-      # One Slurm job per rule: every job inherits this shell's TMPDIR, so on
-      # candide it is a directory all nodes can create (see use_tmpdir).
+      # One Slurm job per rule: every job inherits this shell's TMPDIR and
+      # XDG_CACHE_HOME (Snakemake's source cache), so on candide both are
+      # directories all nodes can create (see use_tmpdir). SP_CACHE_DIR keeps
+      # the image cache where it is.
       if [ "$PROFILE" = candide ] && [ -z "${SP_ALLOCATION_ROOT:-}" ]; then
         mkdir -p "$STATE_DIR/tmp"
         use_tmpdir "$STATE_DIR/tmp"
+        export SP_CACHE_DIR="${SP_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/shapepipe}"
+        export XDG_CACHE_HOME="$STATE_DIR/tmp"
       fi
     fi
     # Continue after prepare failure so compute can apply SP_MISSING_THRESHOLD
