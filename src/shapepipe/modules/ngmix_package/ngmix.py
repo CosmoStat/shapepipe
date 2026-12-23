@@ -37,6 +37,7 @@ from shapepipe.modules.ngmix_package.exposures import (
     PATCH_SIZE,
     PatchGrid,
     offset_sky,
+    sky_offset,
 )
 from shapepipe.modules.ngmix_package.per_image_detection import place
 from shapepipe.pipeline import file_io
@@ -480,9 +481,7 @@ def per_image_entries(out, fit, row):
         if fit.get("flags", 1) == 0:
             u, v = u + fit["pars"][1], v + fit["pars"][0]
         u, v = fit["det_unshear"] @ (u, v)
-        dec0 = row["dec_stamp"]
-        ra = row["ra_stamp"] - u / 3600.0 / np.cos(np.radians(dec0))
-        dec = dec0 + v / 3600.0
+        ra, dec = offset_sky(row["ra_stamp"], row["dec_stamp"], u, v)
     out["ra"].append(ra)
     out["dec"].append(dec)
 
@@ -2363,11 +2362,8 @@ class Ngmix(object):
                     continue
                 # No tile footprint says which defects touch the galaxy.
                 stamp.imaflags_iso = stamp.n_epoch_interp_iso = -1
-                for row, (r, d) in rows:
-                    place(
-                        row, (ra0 - r) * 3600.0 * np.cos(np.radians(dec0)),
-                        (d - dec0) * 3600.0,
-                    )
+                for row, sky in rows:
+                    place(row, *sky_offset(ra0, dec0, *sky))
                 yield ObjectJob(
                     tile_cat.obj_id[i_tile], i_tile, stamp, *object_prior(stamp),
                     [row for row, _ in rows],

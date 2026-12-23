@@ -82,9 +82,15 @@ class PatchGrid:
 def offset_sky(ra0, dec0, u, v):
     """``(ra, dec)`` [deg] at GalSim offsets ``(u, v)`` [arcsec] from a position."""
     return (
-        ra0 - np.asarray(u) / 3600.0 / np.cos(np.radians(dec0)),
+        (ra0 - np.asarray(u) / 3600.0 / np.cos(np.radians(dec0))) % 360.0,
         dec0 + np.asarray(v) / 3600.0,
     )
+
+
+def sky_offset(ra0, dec0, ra, dec):
+    """The ``(u, v)`` that :func:`offset_sky` takes from ``(ra0, dec0)`` to ``(ra, dec)``."""
+    west = (ra0 - ra + 180.0) % 360.0 - 180.0
+    return west * 3600.0 * np.cos(np.radians(dec0)), (dec - dec0) * 3600.0
 
 
 def _image(path):

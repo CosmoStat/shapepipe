@@ -219,6 +219,20 @@ def test_rows_do_not_depend_on_the_tile_catalogue(field):
         assert b[t]["id"][pair_left].tolist() == [3]
 
 
+def test_right_ascension_wraps(tmp_path, monkeypatch):
+    """On a tile centred at right ascension 0, galaxies on either side and next
+    to the meridian have the shapes drawn, at positions between 0 and 360."""
+    monkeypatch.setattr(f"{__name__}.TILE", "-000-277")
+    monkeypatch.setattr(f"{__name__}.GRID", ex.PatchGrid("-000-277"))
+    galaxies = [(x, 0.0, 20000.0, 0.5, 0.2, 0.0) for x in (-7.0, 0.05, 7.0)]
+    root = draw(tmp_path / "meridian", galaxies)
+    for t, rows in run(root, [(-7.0, 0.0), (7.0, 0.0)], (MID,)).items():
+        found = positions(rows)
+        assert np.all((rows["ra"] >= 0) & (rows["ra"] < 360)), t
+        assert [near(found, x, y) for x, y, *_ in galaxies] == [1, 1, 1], (t, found)
+        assert np.allclose(rows["g1"], 0.2, atol=0.05), (t, rows["g1"])
+
+
 def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
     """A cosmic ray across a galaxy in one exposure, whose flags miss its
     edge, neither splits the galaxy nor enters its fit."""
