@@ -2187,8 +2187,8 @@ class PullWorker:
         if hasattr(os, "sched_getaffinity"):
             try:
                 host_cores = sorted(os.sched_getaffinity(0))
-                if len(host_cores) >= self.cpus:
-                    avail_core_ids = host_cores[: self.cpus]
+                if len(host_cores) == self.cpus:
+                    avail_core_ids = host_cores
             except OSError:
                 pass
         in_flight: dict[concurrent.futures.Future, tuple[ReadyTask, tuple[int, ...]]] = {}
