@@ -171,7 +171,8 @@ def detection_defaults(config):
     if config.get("detect_kernel") == "coadd_psf_map":
         config.setdefault("detect_thresh", 4.0)
         config.setdefault("detect_segmentation", "round")
-        if config["detect_segmentation"] == "round":
+        if (config["detect_segmentation"] == "round"
+                and config.get("tile_detection") == "sextractor"):
             config.setdefault("counter_psf_filter", True)
 
 

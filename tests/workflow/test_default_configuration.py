@@ -128,6 +128,21 @@ def test_the_joined_catalogue_is_detected_through_its_own_filter(plan):
     assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
 
 
+def test_the_joined_catalogue_with_psf_matched_detection_keeps_round_outlines(plan):
+    """Asking for coadd_psf_map + round segmentation under unions_catalogue does
+    not turn counter_psf_filter on behind the user's back."""
+    _, jobs, _ = plan(
+        tile_detection="unions_catalogue",
+        ngmix_backend="stock",
+        detect_kernel="coadd_psf_map",
+        detect_thresh=4.0,
+        detect_segmentation="round",
+    )
+    pre = jobs["tile_detect"].pre
+    assert "--kind coadd_psf_map" in pre
+    assert "--counter-conv" not in pre
+
+
 ROUND_RUN = "/default_tile.sex\" >> "       # PSF_DETECTION_DOT_SEX, appended for round
 
 
