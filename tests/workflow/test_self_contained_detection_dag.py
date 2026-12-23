@@ -1,13 +1,11 @@
 """Workflow DAG and staging tests for self-contained Stage 2 detection."""
 
-import importlib.util
 import re
-import sys
 
 import pytest
 from snakemake.exceptions import WorkflowError
 
-from tests.workflow.harness import MODES, REPO, Campaign
+from tests.workflow.harness import MODES, Campaign
 
 
 def _make_campaign(path, mode="data", psf="psfex", **extra):
@@ -176,35 +174,6 @@ def test_self_contained_validation_rejects_bad_configs(
             pass
 
 
-def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
-    """Verify stage_cadc omits MegaPipe catalogues when disabled."""
-    scripts = REPO / "workflow" / "scripts"
-    sys.path.insert(0, str(scripts))
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "_stage_cadc", scripts / "stage_cadc.py"
-        )
-        sc = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sc)
-    finally:
-        sys.path.remove(str(scripts))
-
-    inputs = {"tiles": str(tmp_path / "t"), "exposures": str(tmp_path / "e")}
-    paths = sc.tile_paths("255.290", inputs, include_catalogues=False)
-    assert [p.name for p in paths] == [
-        "CFIS.255.290.r.fits",
-        "CFIS.255.290.r.weight.fits.fz",
-    ]
-    full = sc.tile_paths(
-        "255.290",
-        {**inputs, "catalogues": str(tmp_path / "c")},
-        include_catalogues=True,
-    )
-    assert len(full) == 4
-    # staged() with include_catalogues=False must not require inputs.catalogues
-    assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
-
-
 def test_tile_detect_masks_the_stars_fetched_for_its_tile(
         tmp_path, resolve_dag):
     """Each tile's stars are fetched before it is detected on, unless one file
@@ -241,7 +210,7 @@ FROSTZ = {"bundle": "/frostz/bundle.npz"}
 ])
 def test_photometry_and_photoz_follow_their_inputs(
         tmp_path, resolve_dag, extra, rules):
-    """Naming tractor.band_dirs and frostz.bundle turns those stages on;
+    """Naming tractor.bands and frostz.bundle turns those stages on;
     without them the campaign measures shapes alone."""
     c = _make_campaign(tmp_path / "campaign", **extra)
     with resolve_dag(c) as r:
@@ -250,9 +219,11 @@ def test_photometry_and_photoz_follow_their_inputs(
 
 
 @pytest.mark.parametrize("extra, missing", [
-    ({"tractor_photometry": True}, r"needs tractor\.band_dirs"),
+    ({"tractor_photometry": True}, r"needs tractor\.bands"),
+    ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
+    ({"tractor": {"bands": "u,r"}, "retrieve": "vos"}, r"`sp stage`"),
     ({"frostz_photoz": True}, r"needs frostz\.bundle"),
-    ({"frostz": FROSTZ}, r"tractor\.band_dirs .*frostz\.tractor_dir"),
+    ({"frostz": FROSTZ}, r"tractor\.bands .*frostz\.tractor_dir"),
     ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
     ({"tractor": {"band_dirs": ["/bands"], "bands": "r,i"}, "frostz": FROSTZ},
      r"needs tractor\.dust_map"),
@@ -263,6 +234,14 @@ def test_photometry_without_an_input_names_the_missing_key(
     with pytest.raises(WorkflowError, match=missing):
         with resolve_dag(c):
             pass
+
+
+def test_the_bands_are_read_where_sp_stage_puts_them(tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"})
+    with resolve_dag(c) as r:
+        tiles = f"{c.root}/inputs/{c.name}/tiles"
+        for job in r.jobs_for("tile_tractor"):
+            assert f"export SP_TRACTOR_BAND_DIRS='{tiles}'" in job.params.pre
 
 
 def test_tractor_options_reach_the_module(tmp_path, resolve_dag):

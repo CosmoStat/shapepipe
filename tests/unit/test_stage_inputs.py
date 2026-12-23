@@ -1,0 +1,161 @@
+"""`sp stage` (workflow/scripts/stage_cadc.py) against a local HTTP server that
+answers as the archive does: a checksum header, byte ranges and 404s."""
+
+import base64
+import hashlib
+import http.server
+import importlib.util
+import sys
+import threading
+from pathlib import Path
+
+import pytest
+
+from shapepipe.modules.tractor_package.constants import BANDS
+from shapepipe.modules.tractor_package.tile import find_band_files
+
+SCRIPTS = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+
+def _load(name):
+    spec = importlib.util.spec_from_file_location(f"_{name}", SCRIPTS / f"{name}.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+stage_cadc = _load("stage_cadc")
+run_config = _load("run_config")
+
+
+@pytest.fixture
+def archive(monkeypatch):
+    """The served files, {path: content}; `sent` holds other content to send in
+    place of a file's, and `asked` the paths of the downloads."""
+    files, sent, asked = {}, {}, []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def _reply(self, body):
+            data = files.get(self.path)
+            if data is None:
+                self.send_error(404)
+                return
+            out, status = sent.get(self.path, data), 200
+            if self.headers.get("Range"):
+                a, b = self.headers["Range"].removeprefix("bytes=").split("-")
+                out, status = out[int(a):int(b) + 1], 206
+            self.send_response(status)
+            md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+            self.send_header("digest", f"md5={md5}")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            if body:
+                asked.append(self.path)
+                self.wfile.write(out)
+
+        def do_HEAD(self):
+            self._reply(False)
+
+        def do_GET(self):
+            self._reply(True)
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setattr(stage_cadc, "VAULT", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
+    monkeypatch.setattr(stage_cadc.time, "sleep", lambda s: None)
+    server.files, server.sent, server.asked = files, sent, asked
+    yield server
+    server.shutdown()
+    server.server_close()
+
+
+def _tile_header(*exposures):
+    """The start of a tile image whose HISTORY names its exposures."""
+    cards = [f"HISTORY   {e}p.fits" for e in exposures] + ["END"]
+    return "".join(c.ljust(80) for c in cards).ljust(2880).encode()
+
+
+def _serve_tile(archive, tile, bands, exposure="2113873"):
+    inputs = {"tiles": "t", "exposures": "e"}
+    for url in stage_cadc.tile_files(tile, inputs, bands, False).values():
+        path = url.removeprefix(stage_cadc.VAULT)
+        archive.files[path] = (_tile_header(exposure) if path.endswith(".r.fits")
+                               else path.encode())
+    for suffix, folder in stage_cadc.EXP_FILES:
+        archive.files[f"/{folder}/{exposure}p{suffix}"] = suffix.encode()
+
+
+@pytest.mark.parametrize("tile", ["254.289", "52.336"])
+def test_every_band_is_staged_under_the_name_photometry_reads(
+        tmp_path, archive, tile):
+    """Image and weight of all six bands; the archive pads the numbers of a tile
+    in some bands only."""
+    tile = "{:03d}.{:03d}".format(*map(int, tile.split(".")))
+    _serve_tile(archive, tile, BANDS)
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    stage_cadc.stage([tile], inputs, "cert", 4, include_catalogues=False, bands=BANDS)
+    for band in BANDS:
+        image, weight, kind = find_band_files(tile, band, [inputs["tiles"]])
+        assert (weight is None) is (kind == "hsc") is (band in ("g", "z"))
+        assert image.read_bytes()
+    assert (tmp_path / "exposures/2113873p.flag.fits.fz").is_file()
+    assert stage_cadc.staged([tile], inputs, BANDS, include_catalogues=False)
+
+    (image, _, _) = find_band_files(tile, "z", [inputs["tiles"]])
+    image.unlink()
+    assert not stage_cadc.staged([tile], inputs, BANDS, include_catalogues=False)
+    assert stage_cadc.staged([tile], inputs, ("r",), include_catalogues=False)
+    archive.asked.clear()
+    stage_cadc.stage([tile], inputs, "cert", 4, include_catalogues=False, bands=BANDS)
+    assert [Path(p).name for p in archive.asked] == [image.name]
+
+
+def test_the_archives_names_of_known_tiles():
+    """As the archive lists them, 23 Dec 2026."""
+    names = {b: [u.removeprefix(stage_cadc.VAULT + "/") for u in
+                 stage_cadc.tile_files("052.336", {"tiles": "t"}, (b,), False).values()]
+             for b in BANDS}
+    r = ["tiles_DR6/CFIS.052.336.r.fits", "tiles_DR6/CFIS.052.336.r.weight.fits.fz"]
+    assert names.pop("r") == r
+    assert names == {
+        "u": r + ["tiles_DR6/CFIS.052.336.u.fits",
+                  "tiles_DR6/CFIS.052.336.u.weight.fits.fz"],
+        "g": r + ["whigs/stack_images_CFIS_scheme/calexp-CFIS_52_336.fits"],
+        "i": r + ["panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.i.fits",
+                  "panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.i.weight.fits"],
+        "z": r + ["wishes_1/coadd_gold/WISHES.52.336.z.fits"],
+        "z2": r + ["panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.z.fits",
+                   "panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.z.weight.fits"]}
+    assert run_config.BANDS == tuple(BANDS)
+
+
+def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
+        tmp_path, archive):
+    bands = ("u", "r", "z")
+    for tile in ("254.289", "255.289"):
+        _serve_tile(archive, tile, bands)
+    del archive.files["/wishes_1/coadd_gold/WISHES.255.289.z.fits"]
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    with pytest.raises(SystemExit, match=r"WISHES\.255\.289\.z\.fits\n.*fewer bands"):
+        stage_cadc.stage(["254.289", "255.289"], inputs, "cert", 4,
+                         include_catalogues=False, bands=bands)
+    assert not archive.asked
+
+
+@pytest.mark.parametrize("ranges", [1, 4])
+def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
+        tmp_path, archive, ranges):
+    data = bytes(range(256)) * 40
+    archive.files["/f"], archive.sent["/f"] = data, data[:-1] + b"?"
+    url, dest = f"{stage_cadc.VAULT}/f", tmp_path / "in" / "f"
+    with pytest.raises(RuntimeError, match="failed to fetch"):
+        stage_cadc.fetch(url, dest, "cert", attempts=2, ranges=ranges, min_ranged=1000)
+    assert not list(dest.parent.iterdir())
+    archive.sent.clear()
+    stage_cadc.fetch(url, dest, "cert", ranges=ranges, min_ranged=1000)
+    assert dest.read_bytes() == data

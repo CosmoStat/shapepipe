@@ -23,6 +23,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     Ngmix,
     write_empty_tile_output,
 )
+from shapepipe.utilities.hsc import wishes_z_names
 
 
 @module_runner(
@@ -192,15 +193,18 @@ def ngmix_runner(
         dilate_neighbour = 1
 
     # HSC_Z_DIR (optional, environment-expanded): directory of WISHES HSC z
-    # coadds named WISHES.<tile>.z.fits. Set, the tile is fitted jointly in
+    # coadds, WISHES.<tile>.z.fits. Set, the tile is fitted jointly in
     # CFIS r and HSC z wherever z covers an object, and its catalogue, empty
     # or not, carries the z columns; absent or empty, r only.
     hsc_z_path = None
     if config.has_option(module_config_sec, "HSC_Z_DIR"):
         hsc_z_dir = config.getexpanded(module_config_sec, "HSC_Z_DIR").strip()
         if hsc_z_dir:
-            tile = file_number_string.strip("-").replace("-", ".")
-            hsc_z_path = os.path.join(hsc_z_dir, f"WISHES.{tile}.z.fits")
+            paths = [
+                os.path.join(hsc_z_dir, name)
+                for name in wishes_z_names(*file_number_string.strip("-").split("-"))
+            ]
+            hsc_z_path = next(filter(os.path.exists, paths), paths[0])
             w_log.info(f"HSC z coadd = {hsc_z_path}")
 
     # PER_IMAGE_DETECTION (optional, environment-expanded boolean): decide

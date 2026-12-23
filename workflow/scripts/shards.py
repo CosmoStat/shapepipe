@@ -219,7 +219,7 @@ def cmd_submit(c, a):
             todo["finish"].append(s)
             continue
         if symlink and not stage_cadc.staged(
-            c.shards[s], c.cfg["inputs"],
+            c.shards[s], c.cfg["inputs"], run_config.fetched_bands(c.cfg),
             include_catalogues=include_catalogues,
         ):
             print(f"[not staged] {s}")

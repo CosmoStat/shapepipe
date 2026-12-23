@@ -34,6 +34,8 @@ REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
 # to ngmix_package.ngmix.BLEND_HANDLINGS.
 BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
+# tractor_package.constants.BANDS, copied for the same reason.
+BANDS = ("u", "g", "r", "i", "z", "z2")
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 
@@ -94,8 +96,9 @@ def apply_defaults(config):
     Last, the switches that follow another key are filled where unset: native
     detection columns follow `tile_detection: sextractor`, per-image detection
     follows them where metacal alone measures shapes, Tractor photometry
-    follows `tractor.band_dirs`, and photo-z `frostz.bundle`. `ngmix_backend`
-    takes its engine's name (gpu is jax, cpu is numba).
+    follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
+    in `inputs.tiles` unless `tractor.band_dirs` names directories.
+    `ngmix_backend` takes its engine's name (gpu is jax, cpu is numba).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -130,9 +133,13 @@ def apply_defaults(config):
     for key, value in (
             ("native_detection_cols",
              config.get("tile_detection") == "sextractor"),
-            ("tractor_photometry", bool(get(config, "tractor.band_dirs"))),
+            ("tractor_photometry", bool(get(config, "tractor.bands")
+                                        or get(config, "tractor.band_dirs"))),
             ("frostz_photoz", bool(get(config, "frostz.bundle")))):
         config.setdefault(key, value)
+    if config["tractor_photometry"]:
+        tractor = config["tractor"] = config.get("tractor") or {}
+        tractor.setdefault("band_dirs", [get(config, "inputs.tiles")])
     config.setdefault(
         "per_image_detection",
         config["native_detection_cols"]
@@ -185,6 +192,25 @@ def catalogue_source(config):
             "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
             "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
     return source, "vos" if source.startswith("vos:") else "symlink"
+
+
+def photometry_bands(config):
+    """The bands `tractor.bands` lists, a comma-separated string or a list."""
+    bands = get(config, "tractor.bands") or ""
+    bands = [b.strip() for b in bands.split(",")] if isinstance(bands, str) else list(bands)
+    unknown = [b for b in bands if b and b not in BANDS]
+    if unknown:
+        raise ValueError(f"tractor.bands: unknown {', '.join(unknown)}; "
+                         f"expected some of {', '.join(BANDS)}.")
+    return [b for b in bands if b]
+
+
+def fetched_bands(config):
+    """The bands whose tiles `sp stage` puts in `inputs.tiles`: r and, unless
+    `tractor.band_dirs` says the others are elsewhere, those measured."""
+    here = (config.get("tractor_photometry")
+            and get(config, "tractor.band_dirs") == [get(config, "inputs.tiles")])
+    return photometry_bands(config) if here else ["r"]
 
 
 def fetches_gaia(config):

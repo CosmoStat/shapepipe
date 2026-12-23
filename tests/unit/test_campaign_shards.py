@@ -142,7 +142,7 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
     assert len(set(socks)) == 4
 
 
-BANDS = {"tractor_photometry": True, "tractor": {"band_dirs": ["/bands"]}}
+BANDS = {"tractor_photometry": True, "tractor": {"bands": "u,r"}}
 
 
 @pytest.mark.parametrize("config, starts", [
@@ -155,7 +155,7 @@ BANDS = {"tractor_photometry": True, "tractor": {"band_dirs": ["/bands"]}}
     ({"star_split_passes": [{"name": "A"},
                             {"name": "B", "psfex_reg_prior": "stack5"}]}, True),
     (BANDS, True),
-    ({**BANDS, "tractor": {"band_dirs": ["/bands"], "backend": "cpu"}}, False),
+    ({**BANDS, "tractor": {"bands": "u,r", "backend": "cpu"}}, False),
 ])
 def test_a_jax_server_starts_only_for_the_stages_that_call_it(config, starts):
     """Detection runs on the CPU unless told otherwise, and never through the
@@ -219,7 +219,8 @@ def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
 
     monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
     monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: [p.name[5:8] + "0000"])
-    monkeypatch.setattr(stage_cadc.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
+    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 1, "md5"))
     inputs = {k: str(tmp_path / k) for k in ("tiles", "catalogues", "exposures")}
     stage_cadc.stage(["202.273", "204.272", "203.273"], inputs, "cert", streams=1, group=1)
     assert order.index("2040000p.fits.fz") < order.index("CFIS.202.273.r.fits")
@@ -243,7 +244,8 @@ def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
     monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
     monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: ["2040000"])
     monkeypatch.setattr(stage_cadc.build_gaia_binaries, "build_catalogue", fake_build)
-    monkeypatch.setattr(stage_cadc.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
+    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 1, "md5"))
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "gaia")}
     tiles = ["202.273", "203.273"]
     for _ in range(2):

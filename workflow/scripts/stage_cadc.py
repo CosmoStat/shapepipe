@@ -2,9 +2,9 @@
 """Stage a campaign's DR6 inputs from the CADC vault for `retrieve: symlink`.
 
 `sp stage -c <run config>` runs this on a login node: it fetches every tile
-in the run's `tile_list` (image and weight into `inputs.tiles`, and under
-`tile_detection: unions_catalogue` the UNIONS catalogue and segmentation map
-into `inputs.catalogues`), reads each tile
+in the run's `tile_list` (image and weight in r and in each of `tractor.bands`
+into `inputs.tiles`, and under `tile_detection: unions_catalogue` the UNIONS
+catalogue and segmentation map into `inputs.catalogues`), reads each tile
 header's HISTORY cards for the exposures it was stacked from, and fetches
 those (image, weight, flag) into `inputs.exposures`, one shard's worth at a
 time in `sp submit`'s order, so the first shards can run while the rest
@@ -17,8 +17,8 @@ the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
 each file of 64 MB or more over `--ranges` byte ranges, default 4) authenticated
 with the CADC proxy certificate (`~/.ssl/cadcproxy.pem`, `--cert`). Each file
-lands under a temporary name and is renamed into place, so an interrupted run
-resumes from whatever exists. Shared by many campaigns: inputs are keyed by
+lands under a temporary name, is compared with the archive's md5 and is renamed
+into place, so an interrupted run resumes from whatever exists. Shared by many campaigns: inputs are keyed by
 tile and exposure id, never by campaign.
 
 The exposure list of a tile is the same one `tile_find_exposures` derives in
@@ -27,7 +27,9 @@ the host to decide which shards are staged.
 """
 
 import argparse
+import base64
 import concurrent.futures
+import hashlib
 import os
 import re
 import subprocess
@@ -40,12 +42,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_gaia_binaries  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
-# (suffix, vault directory, input root) per file of a tile and of an exposure.
-TILE_IMAGE_FILES = [(".fits", "tiles_DR6", "tiles"),
-                    (".weight.fits.fz", "tiles_DR6", "tiles")]
-TILE_CATALOGUE_FILES = [(".cat", "tiles_DR6", "catalogues"),
-                        (".seg.fits.fz", "tiles_DR6", "catalogues")]
-TILE_FILES = TILE_IMAGE_FILES + TILE_CATALOGUE_FILES
+# The files of tile XXX.YYY in each band, the image first: vault path, with the
+# tile's two numbers as x and y. The HSC images (g, z) hold their own variance;
+# the others come with a weight. In the archive z2 is called z.
+_PANSTARRS = "panstarrs/DR4gold/resamp/PSS.DR4gold.{x:03d}.{y:03d}"
+BAND_FILES = {
+    "u": ("tiles_DR6/CFIS.{x:03d}.{y:03d}.u.fits",
+          "tiles_DR6/CFIS.{x:03d}.{y:03d}.u.weight.fits.fz"),
+    "g": ("whigs/stack_images_CFIS_scheme/calexp-CFIS_{x}_{y}.fits",),
+    "r": ("tiles_DR6/CFIS.{x:03d}.{y:03d}.r.fits",
+          "tiles_DR6/CFIS.{x:03d}.{y:03d}.r.weight.fits.fz"),
+    "i": (_PANSTARRS + ".i.fits", _PANSTARRS + ".i.weight.fits"),
+    "z": ("wishes_1/coadd_gold/WISHES.{x}.{y:03d}.z.fits",),
+    "z2": (_PANSTARRS + ".z.fits", _PANSTARRS + ".z.weight.fits"),
+}
+CATALOGUE_FILES = ("tiles_DR6/CFIS.{x:03d}.{y:03d}.r.cat",
+                   "tiles_DR6/CFIS.{x:03d}.{y:03d}.r.seg.fits.fz")
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
 MASKS_DIR = "weak_lensing/ShapePipe/masks"
@@ -58,13 +70,16 @@ def tile_ids(tile_list):
     return [line for line in lines if line]
 
 
-def tile_files(include_catalogues=True):
-    return TILE_FILES if include_catalogues else TILE_IMAGE_FILES
-
-
-def tile_paths(tile, inputs, include_catalogues=True):
-    return [Path(inputs[root]) / f"CFIS.{tile}.r{suf}"
-            for suf, _, root in tile_files(include_catalogues)]
+def tile_files(tile, inputs, bands=("r",), include_catalogues=True):
+    """{path on disk: URL} of a tile's files, the r image first."""
+    x, y = map(int, tile.split("."))
+    wanted = [(path, "tiles") for band in dict.fromkeys(("r", *bands))
+              for path in BAND_FILES[band]]
+    if include_catalogues:
+        wanted += [(path, "catalogues") for path in CATALOGUE_FILES]
+    paths = [(path.format(x=x, y=y), root) for path, root in wanted]
+    return {Path(inputs[root]) / Path(path).name: f"{VAULT}/{path}"
+            for path, root in paths}
 
 
 def exp_paths(exp, inputs):
@@ -114,11 +129,11 @@ def exposure_ids(tile_fits):
                     return sorted(ids)
 
 
-def staged(tiles, inputs, include_catalogues=True):
+def staged(tiles, inputs, bands=("r",), include_catalogues=True):
     """True when every survey file of the tiles and of their exposures is on disk."""
     exps = set()
     for t in tiles:
-        paths = tile_paths(t, inputs, include_catalogues=include_catalogues)
+        paths = list(tile_files(t, inputs, bands, include_catalogues))
         if not all(p.is_file() for p in paths):
             return False
         exps.update(exposure_ids(paths[0]))
@@ -134,12 +149,27 @@ def _curl(url, out, cert, byte_range=None):
                           stderr=subprocess.PIPE, text=True)
 
 
-def _size(url, cert):
-    """Content length of a vault file (following its redirect), or None."""
-    res = subprocess.run(["curl", "-fsSIL", "--connect-timeout", "30", "-E", str(cert), url],
-                         capture_output=True, text=True)
+def _head(url, cert):
+    """(HTTP status, length, md5) of a vault file; status 0 without an answer."""
+    res = subprocess.run(["curl", "-sSIL", "--connect-timeout", "30", "-E", str(cert),
+                          "-w", "\n%{http_code}", url], capture_output=True, text=True)
     sizes = re.findall(r"(?im)^content-length:\s*(\d+)", res.stdout)
-    return int(sizes[-1]) if res.returncode == 0 and sizes else None
+    md5 = re.search(r"(?im)^digest:\s*md5=(\S+)", res.stdout)
+    return (int(res.stdout.rsplit("\n", 1)[-1] or 0), int(sizes[-1]) if sizes else 0,
+            base64.b64decode(md5.group(1)).hex() if md5 else None)
+
+
+def _md5(path):
+    with open(path, "rb") as f:
+        return hashlib.file_digest(f, "md5").hexdigest()
+
+
+def absent_from_archive(files, cert, streams):
+    """Those of {path: URL} that are neither on disk nor in the archive."""
+    todo = {dest: url for dest, url in files.items() if not dest.is_file()}
+    with concurrent.futures.ThreadPoolExecutor(streams) as ex:
+        status = ex.map(lambda url: _head(url, cert)[0], todo.values())
+        return [dest for dest, code in zip(todo, status) if code == 404]
 
 
 def _fetch_ranged(url, part, cert, size, ranges):
@@ -177,21 +207,25 @@ def _fetch_ranged(url, part, cert, size, ranges):
 def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
     """Fetch one vault file to dest atomically; a non-empty dest is kept.
 
-    Files of at least `min_ranged` bytes come over `ranges` concurrent byte
-    ranges when `ranges` > 1. Returns the bytes fetched (0 when dest was
-    already there).
+    The file must have the md5 the archive gives for it. Files of at least
+    `min_ranged` bytes come over `ranges` concurrent byte ranges when
+    `ranges` > 1. Returns the bytes fetched (0 when dest was already there).
     """
     if dest.is_file() and dest.stat().st_size > 0:
         return 0
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".part.{dest.name}.{os.getpid()}.{threading.get_ident()}")
     for attempt in range(1, attempts + 1):
-        size = _size(url, cert) if ranges > 1 else None
-        if size and size >= min_ranged:
+        status, size, md5 = _head(url, cert)
+        if md5 is None:
+            ok, err = False, f"the archive gave no checksum (HTTP status {status})"
+        elif ranges > 1 and size >= min_ranged:
             ok, err = _fetch_ranged(url, part, cert, size, ranges)
         else:
             res = _curl(url, part, cert)
-            ok, err = res.returncode == 0 and part.is_file() and part.stat().st_size > 0, res.stderr
+            ok, err = res.returncode == 0 and part.is_file(), res.stderr
+        if ok and _md5(part) != md5:
+            ok, err = False, f"md5 differs from the archive's, {md5}"
         if ok:
             os.replace(part, dest)
             return dest.stat().st_size
@@ -202,17 +236,23 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
     raise RuntimeError(f"failed to fetch {url}")
 
 
+def check_certificate(cert):
+    """Stop unless the proxy certificate is valid for six more hours."""
+    subprocess.run(["openssl", "x509", "-in", str(cert), "-noout",
+                    "-checkend", "21600"], check=True)
+
+
 def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
-          include_catalogues=True, gaia=False):
+          include_catalogues=True, gaia=False, bands=("r",)):
     """Fetch the tiles in shard order, each group's exposures before the next group.
 
     Tiles are taken in `sp submit`'s shard order (Dec index, then RA index)
     in groups of `group`; a group's exposures are queued as its tile images
     land, and the next group's tiles only once the group's own tile files are
-    in, so shard 0 is staged first and can compute while the rest stage.
+    in, so shard 0 is staged first and can compute while the rest stage. It
+    stops before fetching anything if the archive lacks a file of a tile.
     """
-    subprocess.run(["openssl", "x509", "-in", str(cert), "-noout",
-                    "-checkend", "21600"], check=True)
+    check_certificate(cert)
     # Partial downloads of a dead stager; a part touched within the hour may
     # belong to another stager writing to the same inputs.
     roots = ["tiles", "exposures", *(["catalogues"] if include_catalogues else []),
@@ -225,9 +265,16 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
             except FileNotFoundError:  # landed or removed meanwhile
                 pass
     order = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
+    files = {t: tile_files(t, inputs, bands, include_catalogues) for t in order}
+    absent = absent_from_archive(
+        {dest: url for t in order for dest, url in files[t].items()}, cert, streams)
+    if absent:
+        sys.exit("sp stage: the archive does not have\n  "
+                 + "\n  ".join(p.name for p in absent)
+                 + "\nNot every tile was observed in every band. Drop these tiles from"
+                 " the tile list, or list fewer bands (tractor.bands).")
     groups = [order[i:i + group] for i in range(0, len(order), group)]
     t0, nbytes, exps, submitted = time.time(), 0, set(), set()
-    tfiles = tile_files(include_catalogues)
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
         futs = {}
 
@@ -238,10 +285,8 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
 
         def enqueue_group(k):
             for t in groups[k]:
-                for (suf, vault_dir, _), dest in zip(
-                    tfiles, tile_paths(t, inputs, include_catalogues=include_catalogues)
-                ):
-                    enqueue(f"{VAULT}/{vault_dir}/CFIS.{t}.r{suf}", dest)
+                for dest, url in files[t].items():
+                    enqueue(url, dest)
                 if gaia:
                     dest = gaia_path(t, inputs)
                     submitted.add(dest)
@@ -250,14 +295,8 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
         if masks:
             for name in MASK_NAMES:
                 enqueue(f"{VAULT}/{MASKS_DIR}/{name}", Path(inputs["masks"]) / name)
-        image_of = {
-            tile_paths(t, inputs, include_catalogues=include_catalogues)[0]: t
-            for t in tiles
-        }
-        tile_files_by_group = [
-            {p for t in g for p in tile_paths(t, inputs, include_catalogues=include_catalogues)}
-            for g in groups
-        ]
+        tile_images = {next(iter(files[t])) for t in tiles}
+        tile_files_by_group = [{p for t in g for p in files[t]} for g in groups]
         k = 0
         if groups:
             enqueue_group(0)
@@ -267,7 +306,7 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
             for f in done:
                 dest = futs.pop(f)
                 nbytes += f.result()
-                if dest in image_of:
+                if dest in tile_images:
                     for e in exposure_ids(dest):
                         exps.add(e)
                         for (suf, vault_dir), edest in zip(EXP_FILES, exp_paths(e, inputs)):
@@ -310,6 +349,7 @@ def main():
         cfg.get("shards") or {}).get("tiles") or 6)
     stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group,
           a.ranges, include_catalogues=include_catalogues,
+          bands=run_config.fetched_bands(cfg),
           gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(cfg))
 
 

@@ -218,3 +218,30 @@ def test_psf_all_empty_guard_never_opens_galaxy_store(tmp_path):
         "all 3 objects failed the metacal fit (0 fitted)" in msg
         for msg in log.messages
     )
+
+
+@pytest.mark.parametrize("on_disk, expected", [
+    ("WISHES.52.336.z.fits", "WISHES.52.336.z.fits"),
+    ("WISHES.052.336.z.fits", "WISHES.052.336.z.fits"),
+    (None, "WISHES.52.336.z.fits"),
+])
+def test_the_hsc_z_coadd_is_found_under_the_archives_name(
+        tmp_path, monkeypatch, on_disk, expected):
+    """The archive does not pad a tile's first number; a padded copy is read."""
+    import importlib
+
+    runner = importlib.import_module("shapepipe.modules.ngmix_runner")
+    if on_disk:
+        (tmp_path / on_disk).touch()
+    psf = tmp_path / "galaxy_psf.sqlite"
+    with SqliteDict(str(psf)) as db:
+        db["1"] = {}
+        db.commit()
+    config = _runner_config()
+    config.set("NGMIX_RUNNER", "HSC_Z_DIR", str(tmp_path))
+    log = _RecordingLogger()
+    runner.ngmix_runner(
+        ["sexcat.fits", "image.sqlite", "background.sqlite", str(psf),
+         "weight.sqlite", "flag.sqlite", "headers.sqlite"],
+        {"output": str(tmp_path)}, "-052-336", config, "NGMIX_RUNNER", log)
+    assert f"HSC z coadd = {tmp_path / expected}" in log.messages

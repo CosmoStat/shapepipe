@@ -552,7 +552,7 @@ single_epoch: true
 single_epoch_metacal_noise: ""
 
 # Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
-# HSC z coadds, WISHES.<tile>.z.fits. Set, ngmix fits each object the tile's z
+# HSC z coadds, WISHES.<x>.<yyy>.z.fits. Set, ngmix fits each object the tile's z
 # coadd covers on its r epochs and its z stamp, and the catalogue carries the
 # z columns (config/*/final_cat_hsc_z.param). Needs ngmix_backend stock and
 # metacal_noise fusion. Unset: r only.
@@ -619,10 +619,11 @@ counter_psf_filter: false
 # tile_store_root: /n23data1/$USER/unions-pipeline/tilestore
 
 # Tractor forced photometry of every detection (tractor_runner,
-# config_tile_Tr.ini). Naming tractor.band_dirs turns it on; without it a run
+# config_tile_Tr.ini). Naming tractor.bands turns it on; without it a run
 # measures r-band shapes only. The r image is the one tile_detect ran on;
-# band_dirs holds the other bands' tiles. `bands`, required with it, are the
-# bands measured: a tile without an image or a weight in one of them fails,
+# `sp stage` fetches the other bands' tiles into inputs.tiles. band_dirs names
+# the directories that hold them instead, and `sp stage` then leaves them to
+# you. A tile without an image or a weight in one of the bands fails,
 # naming the files looked for, so that no tile is measured otherwise unnoticed.
 # For fewer bands, list fewer; for a band that comes without weights, list it in
 # weightless_bands too, and its noise is estimated from the sky (g and z hold
@@ -636,8 +637,8 @@ counter_psf_filter: false
 # change reruns the photometry and the shapes of every finished tile, which
 # reclaimed exposures make destructive, so it needs its own `run:`.
 # tractor:
-#   band_dirs: [/path/to/multiband_tiles]
 #   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
+#   band_dirs: [/path/to/multiband_tiles]
 #   weightless_bands: ""
 #   dust_map: /path/to/sfd_ebv.fits   # HEALPix E(B-V); unset, fluxes keep the
 #                                     # Galactic extinction (EXTINCTION_b = 0)
@@ -653,7 +654,7 @@ counter_psf_filter: false
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
 # model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
 # stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them. Naming frostz.bundle turns it on; it needs
-# tractor.band_dirs and tractor.dust_map. Its columns (final_cat_frostz.param)
+# tractor.bands and tractor.dust_map. Its columns (final_cat_frostz.param)
 # go into the final catalogue, and each tile's table to frostz_sed-<tile>.parquet.
 # With fused_with_tractor (default) it runs in memory inside tile_tractor;
 # false runs it as its own rule, tile_frostz. Without Tractor in the run,

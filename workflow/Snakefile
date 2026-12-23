@@ -1001,8 +1001,8 @@ WEIGHTMASK_STREAKS = (
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
-# Photometry and photo-z follow their inputs: on when tractor.band_dirs and
-# frostz.bundle are named, off otherwise (run_config.apply_defaults).
+# Photometry and photo-z follow what is named: on with tractor.bands and
+# frostz.bundle, off otherwise (run_config.apply_defaults).
 TRACTOR_PHOTOMETRY = flag(config["tractor_photometry"])
 TRACTOR_CFG = config.get("tractor") or {}
 FROSTZ_PHOTOZ = flag(config["frostz_photoz"])
@@ -1012,14 +1012,21 @@ FROSTZ_FUSED = (
     and FROSTZ_PHOTOZ
     and flag(FROSTZ_CFG.get("fused_with_tractor", True), default=True)
 )
-if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("band_dirs"):
+try:
+    TRACTOR_BANDS = run_config.photometry_bands(config)
+    FETCHED_BANDS = run_config.fetched_bands(config)
+except ValueError as err:
+    raise WorkflowError(str(err)) from None
+if TRACTOR_PHOTOMETRY and not TRACTOR_BANDS:
     raise WorkflowError(
-        "tractor_photometry: true needs tractor.band_dirs, the directories "
-        "holding the tiles' other bands.")
-if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("bands"):
+        "Photometry needs tractor.bands, the bands to measure, which every "
+        "tile must have (e.g. u,g,r,i,z).")
+if RETRIEVE_MODE == "vos" and set(FETCHED_BANDS) - {"r"}:
     raise WorkflowError(
-        "tractor.band_dirs needs tractor.bands, the bands to measure, which "
-        "every tile must have (e.g. u,g,r,i,z).")
+        f"tractor.bands {','.join(TRACTOR_BANDS)} with retrieve: vos: the run's "
+        "jobs download r tiles only. Set retrieve: symlink and fetch every band "
+        "with `sp stage`, or name the directories that hold the others in "
+        "tractor.band_dirs.")
 if FROSTZ_PHOTOZ:
     if not FROSTZ_CFG.get("bundle"):
         raise WorkflowError(
@@ -1031,10 +1038,10 @@ if FROSTZ_PHOTOZ:
             "dereddened fluxes.")
     if not TRACTOR_PHOTOMETRY and not FROSTZ_CFG.get("tractor_dir"):
         raise WorkflowError(
-            "frostz.bundle needs photometry: tractor.band_dirs to measure it "
+            "frostz.bundle needs photometry: tractor.bands to measure it "
             "in this run, or frostz.tractor_dir to read finished tables.")
 if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
-    logger.info("tractor.band_dirs is unset: shapes and r-band detection "
+    logger.info("tractor.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
 
 # The column lists that optional stages append to final_cat.param, in order.

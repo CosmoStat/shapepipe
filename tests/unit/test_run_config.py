@@ -213,9 +213,9 @@ def test_optional_path_with_an_unknown_variable_is_reported():
     ({"per_image_detection": False}, {"native_detection_cols"}),
     ({"shape_estimator": "genshear"}, {"native_detection_cols"}),
     ({"tile_detection": "unions_catalogue",
-      "tractor": {"band_dirs": ["/bands"]}}, {"tractor_photometry"}),
+      "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
     ({"tile_detection": "unions_catalogue",
-      "tractor": {"band_dirs": ["/bands"]},
+      "tractor": {"bands": "u,r"},
       "frostz": {"bundle": "/b.npz"}},
      {"tractor_photometry", "frostz_photoz"}),
 ])
@@ -232,3 +232,22 @@ def test_a_list_of_paths_expands_and_reports_unknown_variables():
         "/b", tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]}))
     assert cfg["tractor"]["band_dirs"] == ["/b/ugiz", "$nope/z2"]
     assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
+
+
+@pytest.mark.parametrize("tractor, band_dirs, fetched", [
+    ({}, None, ["r"]),
+    ({"bands": "u,g,r,i,z"}, ["/b/tiles"], ["u", "g", "r", "i", "z"]),
+    ({"bands": ["r", "z2"]}, ["/b/tiles"], ["r", "z2"]),
+    ({"bands": "u,r", "band_dirs": ["/elsewhere"]}, ["/elsewhere"], ["r"]),
+])
+def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(
+        tractor, band_dirs, fetched):
+    cfg = run_config.apply_defaults(_machine_config(
+        "/b", tractor=tractor, inputs={"tiles": "$base_dir/tiles"}))
+    assert (cfg["tractor"] or {}).get("band_dirs") == band_dirs
+    assert run_config.fetched_bands(cfg) == fetched
+
+
+def test_an_unknown_band_is_refused():
+    with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
+        run_config.photometry_bands({"tractor": {"bands": "r,y"}})

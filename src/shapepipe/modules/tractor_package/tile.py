@@ -25,6 +25,8 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from scipy.ndimage import median_filter
 
+from shapepipe.utilities.hsc import wishes_z_names
+
 from .constants import BANDS, EXT_COEFF, NPSF, PIX_SCALE
 
 HSC_BAD_PLANES: tuple[str, ...] = (
@@ -113,7 +115,7 @@ def band_filenames(
             f"calexp-CFIS_{xxx:03d}_{yyy:03d}.fits",
         ],
         "i": [f"PSS.DR4gold.{tdot}.i.fits"],
-        "z": [f"WISHES.{tdot}.z.fits"],
+        "z": wishes_z_names(xxx, yyy),
         "z2": [f"PSS.DR4gold.{tdot}.z.fits"],
     }
     if band not in candidates:
