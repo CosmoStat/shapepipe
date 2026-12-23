@@ -193,7 +193,9 @@ tile_list: /path/to/tiles.txt
 - **`sp run --in-allocation -c FILE`** (`scripts/allocation.py`) is one shard:
   the work tree, products, Snakemake state, tile store and an unpacked copy of
   the image all live under `$SLURM_TMPDIR`, the local executor runs with the
-  allocation's cores and memory, and at the end (or on the TERM Slurm sends
+  allocation's cores and memory, starting steps while the threads and memory
+  they declare fit, those of a tile near its end first (`priority:` in the
+  rules), and at the end (or on the TERM Slurm sends
   before the walltime) the compact products are published once to
   `outputs.products_dir`: `products/` without the per-exposure trees,
   `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `logs/steps.tsv` (the wall
@@ -586,7 +588,8 @@ never calls apptainer directly. Snakemake feeds the queue as jobs finish, so
 the full campaign's job count never needs to queue at once, and multi-node
 scaling is inherent. `jobs:` in the profile caps concurrent submissions at a
 fraction of the cluster's per-user submit limit (queried, not invented — see
-the comment in the profile file for the query and date).
+the comment in the profile file for the query and date). Inside an allocation it
+would switch Snakemake's core limit off, so `sp run --in-allocation` drops it.
 
 The profile intentionally sets no `set-resources` / `set-threads` overrides:
 those replace a rule's own values wholesale, which would kill the

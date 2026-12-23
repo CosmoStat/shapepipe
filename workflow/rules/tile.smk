@@ -18,15 +18,15 @@ component within a group label is one tile, so each group job covers one tile.
 See prepare.smk's docstring for Snakemake's group resource composition:
 
 * ``group: "tile_gather"`` — tile_exp_forest (2 GB, 20 min) and
-  tile_merge_headers (median 0:38; 8 GB, 4 threads, 120 min). The group asks max
-  mem_mb = 8000*attempt, max threads = 4, sum runtime = 140. tile_detect also
+  tile_merge_headers (median 0:38; 1 GB, 120 min). The group asks max
+  mem_mb = 2000*attempt, one thread, sum runtime = 140. tile_detect also
   consumes the forest, but that edge does not pull it into the group.
 * ``group: TILE_GROUP`` ("tile_shape") — tile_vignets -> 8 x tile_ngmix ->
   tile_merge_cats -> tile_make_cat in one allocation, so the vignette and WCS
   stores can stay node-local (see tile_local() below).
   First-attempt composition, verified against snakemake 9.23.1 and sbatch:
-  cpus = max over levels of summed siblings = max(8, 8x1, 8, 8) = 8;
-  mem_mb = max(32000, 8x5000, 16000, 16000) = 40000;
+  cpus = max over levels of summed siblings = max(8, 8x1, 1, 1) = 8;
+  mem_mb = max(8000, 8x5500, 1000, 1000) = 44000;
   runtime = sum of each level's maximum = 20 + 120 + 10 + 15 = 165 min.
   See tile_ngmix's resource notes for the measurements behind these budgets.
   The 165-minute total fits ``cpubase_bycore_b1``'s 180-minute ceiling.
@@ -278,6 +278,7 @@ rule tile_exp_forest:
                           f"--run-dir {RUN_DIR} --index {INDEX_DB}"),
         # build_forest.py's own content hash rides here and nowhere else.
         script_hash = FOREST_HASH
+    priority: 8
     threads: 1
     resources:
         mem_mb = 2000,
@@ -307,9 +308,10 @@ rule tile_merge_headers:
         pre = lambda wc: unit_pre("tile_merge_headers", wc.tile,
                                   forest=forest_dir(wc.tile)),
         script_hash = SCRIPT_HASH
-    threads: 4
+    priority: 8
+    threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 8000 * attempt,
+        mem_mb = lambda wc, attempt: 1000 * attempt,
         runtime = 120
     shell:
         sp_shell("tile_merge_headers", "config_tile_Mh_exp.ini")
@@ -354,6 +356,7 @@ if TILE_DETECTION == "unions_catalogue":
                 env={"SP_INPUT_CATALOGUES": CATALOGUES,
                      "SP_RETRIEVE_CATALOGUES": CATALOGUE_RETRIEVE}),
             script_hash = SCRIPT_HASH
+        priority: 8
         threads: 1
         retries: 2
         resources:
@@ -378,6 +381,7 @@ if FETCH_GAIA:
         params:
             staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.tile}.npz",
             script_hash = script_hash("build_gaia_binaries.py")
+        priority: 8
         threads: 1
         retries: 3
         resources:
@@ -458,9 +462,9 @@ def detect_env(tile):
 # VIGNET, which the join then holds twice. MEASURED on DR6 tile 202.301
 # (36,022 detections; sextractor_runner as tile_detect runs it, without the
 # post-processing): peak RSS 1.53 GiB without SEG_VIGNET, 2.93 GiB with it.
-# Scaled to the 1.84 GiB worst tile above, it needs ~3.5 GiB; 7000 MB is 2x
-# that.
-DETECT_SEG_MEM_MB = 3000
+# Scaled to the 1.84 GiB worst tile below, it needs ~3.5 GiB, the 4000 MB
+# that tile_detect asks for with it.
+DETECT_SEG_MEM_MB = 1500
 
 
 # `detect_kernel` (Snakefile DETECT_KERNEL): tile_detect first writes the
@@ -564,10 +568,9 @@ def detect_map_dir(tile):
 # coadd_psf_map's detection image: the tile as float64 twice and the float32
 # result, ~2.4 GB for a 10000 x 10000 tile, held before SExtractor starts.
 # detect_segmentation: round then holds, after it, two label images, the
-# PSF-filtered tile and a copy of the catalogue: as much again.
-DETECT_MAP_MEM_MB = 3000 if DETECT_KERNEL == "coadd_psf_map" else 0
-if DETECT_SEGMENTATION == "round":
-    DETECT_MAP_MEM_MB += 3000
+# PSF-filtered tile and a copy of the catalogue. All told the step peaks at
+# 3.9 GB for a tile of 48,500 detections.
+DETECT_MAP_MEM_MB = 1000 if DETECT_KERNEL == "coadd_psf_map" else 0
 
 if DETECT_KERNEL:
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
@@ -611,8 +614,8 @@ rule tile_detect:
     # <= 97 s), peak RSS 1.84 GiB, set by the join holding the ~430 MB
     # catalogue twice. Image simulations run the same step on tiles of the same
     # size (10000 x 10000 px); SExtractor alone on one takes 34 s and 0.74 GiB.
-    # 4000 MB is 2.1x the worst tile, and an OOM retries at 8000. The runtime
-    # is ~7x the slowest tile, for /scratch I/O on nibi (a 400 MB image and
+    # 2500 MB is 1.3x the worst tile, and an OOM retries with twice the
+    # memory. The runtime is ~7x the slowest tile, for /scratch I/O on nibi (a 400 MB image and
     # weight in, the catalogue and check images out). The SEG_VIGNET cut, the
     # join and the post-processing each rewrite the whole catalogue, so
     # config_tile_Sx.ini's WORK_DIR keeps them on node-local disk: MEASURED on
@@ -621,10 +624,11 @@ rule tile_detect:
     # on idle /scratch, and 36 s through WORK_DIR. nibi bills
     # max(cores, mem_GB/4), so the job bills 1 core-equivalent; plus
     # DETECT_SEG_MEM_MB above.
+    priority: 8
     threads: 1
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: (4000 + DETECT_SEG_MEM_MB + DETECT_MAP_MEM_MB) * attempt,
+        mem_mb = lambda wc, attempt: (2500 + DETECT_SEG_MEM_MB + DETECT_MAP_MEM_MB) * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini",
@@ -687,9 +691,11 @@ if TRACTOR_PHOTOMETRY:
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
+        priority: 6
         threads: int(TRACTOR_CFG.get("n_workers", 1))
         resources:
-            mem_mb = lambda wc, attempt: 16000 * attempt,
+            # 23 to 26 GB with eight processes.
+            mem_mb = lambda wc, attempt: 28000 * attempt,
             runtime = lambda wc, attempt: 30 * attempt,
         shell:
             THREADS_ENV + "{params.pre}\n"
@@ -738,6 +744,7 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
                 "tile_frostz", wc.tile, env=frostz_env(wc.tile)
             ),
             parquet = lambda wc: frostz_sed(wc.tile),
+        priority: 6
         threads: int(FROSTZ_CFG.get("n_workers", 8))
         resources:
             mem_mb = lambda wc, attempt: 8000 * attempt,
@@ -887,9 +894,10 @@ rule tile_vignets:
     # unchanged either way (nibi is MAX_TRES and the 112 GB memory term is
     # 28 core-equivalents, well above both), but the group now packs onto a
     # node in 8 cores instead of 16.
+    priority: 7
     threads: 8
     resources:
-        mem_mb = lambda wc, attempt: 32000 * attempt,
+        mem_mb = lambda wc, attempt: 8000 * attempt,
         # Measured median 3m29s, max 5:25. The 20-minute budget includes
         # margin and contributes to the group's summed runtime.
         runtime = 20,
@@ -1055,6 +1063,7 @@ rule tile_ngmix:
     # One core per chunk: ShapePipe's -b controls parallelism over input file
     # sets (pipeline/args.py), and a chunk is one catalogue. ngmix has no internal
     # worker pool; the prologue and profile pin OMP/BLAS to one thread.
+    priority: 5
     threads: 1
     retries: 2
     benchmark:
@@ -1087,13 +1096,6 @@ rule tile_ngmix:
         # bills 10. That is not a saving so much as a schedule: the account's
         # fairshare target is ~250 CE, which buys 9 tiles in flight at 28 and 25
         # at 10, and DR6's wall clock is (tiles / tiles-in-flight) x elapsed.
-        #
-        # 4000 is the current lower bound and is NOT recommended yet: it would take the group
-        # to 32000 MiB, where tile_vignets' own 32000 becomes the binding term
-        # and the group finally bills its 8 real cores — but that is a 1.14x
-        # margin over the worst tile measured, and the first thing to give would
-        # be the page cache holding the store. Take it only with a measurement
-        # of cache behaviour under pressure, not on the arithmetic alone.
         #
         # Each chunk also holds the tile's SEG_VIGNET column,
         # int32 and the size of VIGNET: NGMIX_SEG_MEM_MB below.
@@ -1163,6 +1165,7 @@ if SHAPE_ESTIMATOR in ("genshear", "both"):
             ),
             script_hash = SCRIPT_HASH,
             range_hash = NGMIX_RANGE_HASH
+        priority: 5
         threads: 1
         retries: 2
         benchmark:
@@ -1249,9 +1252,10 @@ rule tile_merge_cats:
                                       env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}))
         ),
         script_hash = SCRIPT_HASH
-    threads: 8
+    priority: 9
+    threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 16000 * attempt,
+        mem_mb = lambda wc, attempt: 1000 * attempt,
         # Measured median 0:15, max 0:42. A term in the group's runtime sum.
         runtime = 10,
         slurm_extra = TILE_SLURM_EXTRA
@@ -1316,9 +1320,10 @@ PYMC'''] if SHAPE_ESTIMATOR in ("genshear", "both") else []),
             ],
         ),
         script_hash = SCRIPT_HASH
-    threads: 8
+    priority: 9
+    threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 16000 * attempt,
+        mem_mb = lambda wc, attempt: 1000 * attempt,
         # Measured median 1:33, max 1:50. A term in the group's runtime sum.
         runtime = 15,
         slurm_extra = TILE_SLURM_EXTRA
@@ -1363,6 +1368,7 @@ rule clean_tile:
         # clean_tile.py is external to the shell string, so the `code`
         # rerun-trigger cannot see it — same reason SCRIPT_HASH exists.
         script_hash = CLEAN_TILE_HASH
+    priority: 9
     threads: 1
     resources:
         mem_mb = 2000,

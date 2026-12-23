@@ -112,6 +112,26 @@ def test_sp_run_in_allocation_binds_input_directories(tmp_path):
     assert "absent" not in args
 
 
+def test_the_cores_of_an_allocation_limit_what_runs_in_it(tmp_path):
+    """Snakemake ignores --cores where the profile sets `jobs:`, which caps the
+    submissions of a run of one Slurm job per rule."""
+    env, cfg, state_dir, _ = _sp_env(tmp_path)
+    alloc = tmp_path / "alloc"
+    alloc.mkdir()
+    cfg.write_text(cfg.read_text() + f"tile_store_root: {tmp_path / 'store'}\n")
+    for root, limited in (("", False), (str(alloc), True)):
+        env["SP_ALLOCATION_ROOT"] = root
+        for profile in (REPO_ROOT / "profiles").iterdir():
+            env["SP_PROFILE"] = profile.name
+            proc = subprocess.run([str(SP_BIN), "run", "-c", str(cfg)], env=env,
+                                  capture_output=True, text=True)
+            assert proc.returncode == 0, proc.stderr
+            ran = yaml.safe_load(
+                (state_dir / "code/profiles" / profile.name / "config.yaml").read_text())
+            assert ("jobs" not in ran) is limited
+            assert ran["keep-going"] is True
+
+
 def test_sp_on_candide_works_in_the_jobs_scratch(tmp_path):
     """In a candide job, SLURM_TMPDIR and TMPDIR are the job's own directory, or
     the one the caller names."""

@@ -97,7 +97,7 @@ import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 import step_usage  # noqa: E402
 
-NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
+NGMIX_MEM_MB = {"jax": 4000, "numba": 1000}
 STANDALONE_PSF_MODES = (
     "rung2_nonaffine",
     "stack5",
@@ -136,11 +136,7 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
     # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
     # persistent GPU server runs the PSF fit.
     exp_psf_threads = min(4, cores) if standalone_psf_gpu else 2
-    set_threads = [
-        "exp_split=4",
-        f"exp_psf={exp_psf_threads}",
-        "tile_merge_headers=1",
-    ]
+    set_threads = [f"exp_psf={exp_psf_threads}"]
     if has_jax_gpu and tr_wants_gpu:
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.
@@ -149,7 +145,6 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         "--set-threads",
         *set_threads,
         "--set-resources",
-        "exp_psf:mem_mb=8000*attempt",
         f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
     ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.

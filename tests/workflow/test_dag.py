@@ -272,7 +272,7 @@ def test_mccd_is_refused_during_parse(tmp_path, resolve_dag):
 
 # First-attempt memory of the stages that hold SEG_VIGNET, under every
 # blend_handling: the base plus the seg stamps' share.
-SEG_MEM_MB = {"tile_detect": 4000 + 3000, "tile_ngmix": 5000 + 500}
+SEG_MEM_MB = {"tile_detect": 2500 + 1500, "tile_ngmix": 5000 + 500}
 # The exports every blend_handling sets, and those uberseg adds.
 SEG_EXPORTS = {"tile_detect": {"SP_SEG_VIGNET": "True"}}
 BLEND_EXPORTS = {"tile_ngmix": {"SP_BLEND_HANDLING": "uberseg"}}
@@ -489,3 +489,17 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
         for job in steps:
             assert job.shellcmd.startswith(
                 f"export SP_THREADS={job.threads} NUMBA_NUM_THREADS={job.threads}\n")
+
+
+def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
+    """Of the steps ready at once, any of a tile's starts before any of an
+    exposure's, and masks before the PSF fits that need them."""
+    order = {job.rule.name: job.rule.priority for job in dag.jobs}
+    exposure = {r: p for r, p in order.items() if r.startswith("exp_")}
+    tile = {r: p for r, p in order.items() if r.startswith("tile_")
+            and r not in ("tile_get_images", "tile_uncompress", "tile_find_exposures")}
+    exposure.pop("exp_get_images")
+    assert min(tile.values()) > max(exposure.values())
+    chain = [exposure[r] for r in ("exp_split", "exp_psf", "exp_weightmask") if r in exposure]
+    assert chain == sorted(set(chain)) and chain[0] > 0
+    assert order["tile_make_cat"] == max(order.values())

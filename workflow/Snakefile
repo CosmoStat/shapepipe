@@ -1730,6 +1730,14 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     )
 
 
+# Start order. When more steps are ready than the cores can hold, the rule with the
+# higher `priority` starts first: exp_split 1, exp_psf 2, exp_weightmask 3, what
+# follows an exposure's PSF 4, tile_ngmix 5, tile_tractor 6, the stamps 7,
+# everything up to tile_detect 8, the last steps of a tile 9. A tile that can
+# finish does so before new exposures are opened, which frees its disk and leaves
+# no long chain for the end of a shard. Masking, the longest step of an exposure,
+# goes before the PSF fits: fits that overtake it leave a last round of masks
+# that cannot fill the cores.
 include: "rules/prepare.smk"
 include: "rules/exposure.smk"
 include: "rules/tile.smk"

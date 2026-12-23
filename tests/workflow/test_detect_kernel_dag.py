@@ -93,8 +93,8 @@ def test_detect_kernel_coadd_psf_map_wires_tile_detect(tmp_path, resolve_dag):
     assert set(base_det) == set(map_det) and len(base_det) == 2
     for tile in base_det:
         b, m = base_det[tile], map_det[tile]
-        assert b["mem_mb"] == 7000
-        assert m["mem_mb"] == b["mem_mb"] + 3000
+        assert b["mem_mb"] == 4000
+        assert m["mem_mb"] == b["mem_mb"] + 1000
         assert "forest" not in b["input_keys"]
         assert "forest" in m["input_keys"]
         assert "psf" in m["input_keys"]
@@ -116,7 +116,7 @@ def test_detect_kernel_coadd_psf_keeps_mem_and_wires_conv(tmp_path, resolve_dag)
         det = _detect_summary(dag)
     assert len(det) == 2
     for info in det.values():
-        assert info["mem_mb"] == 7000
+        assert info["mem_mb"] == 4000
         assert {"forest", "psf"}.issubset(info["input_keys"])
         assert "detect_kernel.py --kind coadd_psf" in info["pre"]
         assert "DOT_CONV_FILE =" in info["pre"]
