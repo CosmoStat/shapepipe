@@ -1208,7 +1208,7 @@ class PSFExInterpolator(object):
 
         """
         if os.environ.get("SP_GIVEN_PSF_DIR"):
-            return fits.getval(self._dotpsf_path, "RSV_OK", 1)
+            return fits.getheader(self._dotpsf_path, 1).get("RSV_OK", True)
         n, median_dg, median_dT = reserve_star_stats(
             self.star_shapes, self.psf_shapes
         )
