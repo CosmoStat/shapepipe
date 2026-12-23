@@ -386,8 +386,10 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20, md5=None):
 
 def check_certificate(cert):
     """Stop unless the proxy certificate is valid for six more hours."""
-    subprocess.run(["openssl", "x509", "-in", str(cert), "-noout",
-                    "-checkend", "21600"], check=True)
+    if subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-checkend", "21600"],
+                      capture_output=True).returncode:
+        sys.exit(f"sp stage: {cert} is missing or expires within six hours. Make a new "
+                 "CADC certificate with `cadc-get-cert -u <CADC user>`.")
 
 
 def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,

@@ -170,6 +170,12 @@ def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
     assert archive.listed == ["/tiles_DR6", "/wishes_1/coadd_gold"]
 
 
+def test_a_missing_certificate_is_named(tmp_path):
+    """Before anything else, with the command that makes one."""
+    with pytest.raises(SystemExit, match="none.pem is missing.*cadc-get-cert"):
+        stage_cadc.stage(["254.289"], {}, tmp_path / "none.pem", 1)
+
+
 def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive):
     """The stage ends by naming it, and the next one fetches it alone."""
     for tile in ("254.289", "255.289"):
