@@ -284,7 +284,8 @@ def fit_tile_arrays(
         Fit a free constant stamp sky jointly during LM, default ``False``.
     sky_refit_sigma : float or None, optional
         When ``sky=False``, refit targets whose ``max_b |SKYSIG_b|`` exceeds
-        this threshold with ``sky=True``, every flux of theirs included.
+        this threshold with ``sky=True``, every flux of theirs included save
+        the GAaP fluxes of objects the sky would leave below -3 sigma.
         Default ``None`` (flag only).
     n_workers : int, optional
         Number of single-threaded JAX-CPU worker processes when running on CPU
@@ -448,6 +449,21 @@ def fit_tile_arrays(
         )
         flg |= np.where(~any_valid, FLAG_NOT_FITTED, 0)
         out["flags"][idx] = flg
+
+    def _store_refit(idx, res, bucket: scenes.SceneBucket, dropped_sub):
+        # A sky that trades off against an extended model is far above the
+        # light on the stamp. It shows as a significantly negative GAaP flux;
+        # such an object keeps the fluxes measured without a sky, in every
+        # band so that its colours stay on one footing.
+        oversubtracted = np.any(
+            (res["fracmasked"] <= MAX_FRACMASKED)
+            & (res["gaap"] < -3.0 * res["gaap_err"]),
+            axis=1,
+        )
+        res["gaap"] = np.where(
+            oversubtracted[:, None], out["gaap"][idx], res["gaap"]
+        )
+        _store(idx, res, bucket, dropped_sub)
 
     try:
         for bucket in buckets:
@@ -613,7 +629,7 @@ def fit_tile_arrays(
                     )
                 parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
                 for sp, part in zip(splits, parts):
-                    _store(bucket.idx[sp], part, bucket, bucket.dropped[sp])
+                    _store_refit(bucket.idx[sp], part, bucket, bucket.dropped[sp])
                 continue
 
             psf_k = _get_psfk(bucket.S)
@@ -651,7 +667,7 @@ def fit_tile_arrays(
                 device=jax_dev,
                 sig_floor=sw_sig_floor,
             )
-            _store(idx_sub, res, bucket, bucket.dropped[loc])
+            _store_refit(idx_sub, res, bucket, bucket.dropped[loc])
     finally:
         if pool is not None:
             pool.shutdown(wait=True)

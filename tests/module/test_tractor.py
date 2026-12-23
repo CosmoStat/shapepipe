@@ -623,6 +623,43 @@ def test_a_band_without_data_on_the_galaxy_is_not_measured(backend):
     assert np.isnan(raw["sw"][0, 1]) and np.isfinite(raw["sw"][0, 0])
 
 
+@pytest.mark.parametrize("backend, n_workers", [("numpy", 1), ("cpu", 1), ("cpu", 2)])
+def test_a_sky_brighter_than_the_object_is_not_taken_off_gaap(backend, n_workers):
+    """Where the refit's sky would turn GAaP fluxes significantly negative, the
+    object keeps those of the first fit, in all bands."""
+    if backend == "cpu":
+        pytest.importorskip("jax")
+    rng = np.random.default_rng(79)
+    height, width, n_bands = 128, 128, 2
+    psfs = np.stack([_gaussian_psf(21, s) for s in (1.8, 2.6)])
+    psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(32))
+    img = rng.normal(0.0, 1.0, size=(n_bands, height, width)).astype(np.float32)
+    theta = np.array([[0.0, 0.0, np.log(2.0), 1.2, 0.05, -0.05]],
+                     dtype=np.float32)
+    stamp = _render_scene(theta, np.array([[400.0, 500.0]], dtype=np.float32),
+                          [16.0], [16.0], psf_k, 32)
+    x, y = np.array([40.2, 88.6]), np.array([64.1, 64.3])
+    for ix, iy in zip(np.round(x).astype(int) - 16, np.round(y).astype(int) - 16):
+        img[:, iy : iy + 32, ix : ix + 32] += stamp
+    # Stray light around the first object that leaves a hole at its place.
+    yy, xx = np.mgrid[:height, :width]
+    img[1, (np.hypot(xx - x[0], yy - y[0]) > 12.0) & (xx < 64)] += 20.0
+
+    def fit(**kwargs):
+        return fit_tile_arrays(
+            img, np.ones_like(img), psfs[None], np.zeros(2, dtype=np.int64),
+            x, y, np.full(2, 21.5), np.full(2, 2.5), fr_star=1.8,
+            noise_corr=np.ones(n_bands, dtype=np.float32), backend=backend,
+            n_workers=n_workers, **kwargs)[0]
+
+    first, refit = fit(), fit(sky_refit_sigma=5.0)
+    everywhere = fit(sky=True)
+    assert abs(first["skysig"][0, 1]) > 5.0
+    assert everywhere["gaap"][0, 1] < -3.0 * everywhere["gaap_err"][0, 1]
+    np.testing.assert_array_equal(refit["gaap"], first["gaap"])
+    assert not np.array_equal(refit["flux"][0], first["flux"][0])
+
+
 def test_streaming_stamp_extraction_and_blend_priority():
     """Chunked stamp extraction matches full-tile padding; BLEND_ID wins."""
     rng = np.random.default_rng(11)
