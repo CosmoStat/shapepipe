@@ -311,7 +311,7 @@ machines:
         run_dir: /n23data1/$USER/unions-pipeline/work/$run
         products_dir: /n23data1/$USER/unions-pipeline/runs/$run
         index_db: /n23data1/$USER/unions-pipeline/runs/$run/index/run_index.sqlite
-      container: /n17data/cdaley/containers/shapepipe_develop-runtime-20260718.sif
+      container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
     image_sims:
       retrieve: symlink
       inputs:
