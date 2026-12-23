@@ -1281,7 +1281,7 @@ class PullWorker:
 
         self.cpus = allocation_cpus(cpus)
         self.mem_gb = allocation_mem_gb(mem_gb)
-        self.gpus = int(gpus) if gpus is not None else gpu_servers.gpu_count()
+        self.gpus = int(gpus) if gpus is not None else len(gpu_servers.gpus())
         self.soft_exp_cap = soft_exp_cap
         self.max_active_tiles = max_active_tiles
         self.poll_seconds = poll_seconds
@@ -1467,12 +1467,15 @@ class PullWorker:
             gpu_env: dict[str, str] = {}
             log_dir = self.local_root / "gpu_logs"
             log_dir.mkdir(parents=True, exist_ok=True)
+            os.environ["SP_SANDBOX"] = str(sandbox)
             if "tile_ngmix" in self.gpu_stages:
-                socks, procs = gpu_servers.start(
-                    self.cfg, sandbox, log_dir, self.local_root / "sock"
-                )
+                procs, socks = gpu_servers.start(self.cfg, log_dir)
                 self._gpu_procs.extend(procs)
-                gpu_env["SP_NGMIX_SERVER"] = ",".join(str(s) for s in socks)
+                gpu_env["SP_NGMIX_SERVER"] = socks
+            if "tile_tractor" in self.gpu_stages or "exp_prep" in self.gpu_stages:
+                procs, jax_socks = gpu_servers.start_psf(self.cfg, log_dir)
+                self._gpu_procs.extend(procs)
+                gpu_env["SP_JAX_SERVER"] = jax_socks
             prof_gpu = prepare_code_snapshot(
                 snapshot,
                 self.machine,
