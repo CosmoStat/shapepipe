@@ -575,15 +575,19 @@ counter_psf_filter: false
 # node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
 # tile_store_root: /n23data1/<user>/shapepipe/tilestore
 
-# Tractor forced photometry of every detection in the bands found
-# (tractor_runner, config_tile_Tr.ini). Naming tractor.band_dirs turns it on;
-# without it a run measures r-band shapes only. The r image is the one
-# tile_detect ran on; band_dirs holds the other bands' tiles. Its columns
+# Tractor forced photometry of every detection (tractor_runner,
+# config_tile_Tr.ini). Naming tractor.band_dirs turns it on; without it a run
+# measures r-band shapes only. The r image is the one tile_detect ran on;
+# band_dirs holds the other bands' tiles. `bands`, required with it, are the
+# bands measured: a tile without an image in one of them fails, naming the
+# files looked for, so that no tile is measured in fewer bands unnoticed. For
+# fewer bands, list fewer. The tile's final catalogue records them
+# (PHOTOMETRY_BANDS). Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
 # to tractor_phot-<tile>.parquet. `tractor_photometry: false` turns it off.
 # tractor:
 #   band_dirs: [/path/to/multiband_tiles]
-#   bands: u,g,r,i,z,z2
+#   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
 #   dust_map: /path/to/sfd_ebv.fits   # HEALPix E(B-V); unset, fluxes keep the
 #                                     # Galactic extinction (EXTINCTION_b = 0)
 #   dust_scale: 1.0
@@ -595,8 +599,9 @@ counter_psf_filter: false
 #   min_psf_stars: 12    # stars for a cell to have its own PSF
 #   n_workers: 1
 
-# frostz photo-z and the r-band spectral moments of the chromatic PSF, from
-# Tractor's photometry. Naming frostz.bundle turns it on; it needs
+# frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
+# model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
+# stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them. Naming frostz.bundle turns it on; it needs
 # tractor.band_dirs and tractor.dust_map. Its columns (final_cat_frostz.param)
 # go into the final catalogue, and each tile's table to frostz_sed-<tile>.parquet.
 # With fused_with_tractor (default) it runs in memory inside tile_tractor;

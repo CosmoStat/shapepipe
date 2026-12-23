@@ -640,12 +640,12 @@ if TRACTOR_PHOTOMETRY:
 
     def tractor_env():
         """Environment exports for config_tile_Tr.ini."""
-        bdirs = TRACTOR_CFG["band_dirs"]
-        if isinstance(bdirs, (list, tuple)):
-            bdirs = ",".join(str(d) for d in bdirs)
+        def commas(value):
+            return value if isinstance(value, str) else ",".join(value)
+
         env = {
-            "SP_TRACTOR_BAND_DIRS": str(bdirs),
-            "SP_TRACTOR_BANDS": str(TRACTOR_CFG.get("bands", "u,g,r,i,z,z2")),
+            "SP_TRACTOR_BAND_DIRS": commas(TRACTOR_CFG["band_dirs"]),
+            "SP_TRACTOR_BANDS": commas(TRACTOR_CFG["bands"]),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map", "")),
             "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
             "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
@@ -762,7 +762,7 @@ def _tile_vignets_env(tile=None):
         env["SP_BPZ_TABLE"] = BPZ_TABLE
     if GAIA_COLOUR_CAT:
         env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
-    if FROSTZ_PHOTOZ and tile is not None:
+    if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if PSF_REUSE_PREP:
         env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
@@ -804,7 +804,7 @@ rule tile_vignets:
         **(
             {"frostz": (rules.tile_tractor.output.manifest if FROSTZ_FUSED
                         else rules.tile_frostz.output.manifest)}
-            if FROSTZ_PHOTOZ else {}
+            if FROSTZ_PHOTOZ and CHROMATIC_PSF else {}
         ),
     output:
         # The manifest is the only declared output. The store is node-local,
@@ -1232,9 +1232,11 @@ rule tile_make_cat:
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
-        # Photometry joins the catalogue; photo-z is upstream of the vignets.
+        # Photometry and photo-z join the catalogue.
         **({"tractor": rules.tile_tractor.output.manifest}
            if TRACTOR_PHOTOMETRY else {}),
+        **({"frostz": rules.tile_frostz.output.manifest}
+           if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",
@@ -1248,6 +1250,7 @@ rule tile_make_cat:
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
+                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
                  **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
                     if BPZ_DIR and BPZ_TABLE else {})},
             pre_run=[

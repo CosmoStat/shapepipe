@@ -2,6 +2,7 @@
 
 import logging
 
+import h5py
 import numpy as np
 import pytest
 
@@ -276,7 +277,10 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     from shapepipe.modules.frostz_package.frostz import BANDS, FrostzPhotoz
-    from shapepipe.modules.make_cat_package.make_cat import save_tile_table
+    from shapepipe.modules.make_cat_package.make_cat import (
+        save_tile_table,
+        write_final_cat,
+    )
 
     bundle = bundle_path
 
@@ -313,7 +317,12 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
         cols[f"OK_{b}"] = ok
 
     phot_path = tmp_path / "tractor_phot-144-300.parquet"
-    pq.write_table(pa.table(cols), phot_path)
+    pq.write_table(
+        pa.table(cols).replace_schema_metadata(
+            {"shapepipe_tractor": '{"bands_present": ["r", "i"]}'}
+        ),
+        phot_path,
+    )
 
     sw_out = tmp_path / "frostz_sw.parquet"
     tr_out = tmp_path / "frostz_tr.parquet"
@@ -331,8 +340,12 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
 
     log = logging.getLogger("test")
     final_cat = {"NUMBER": np.array([1, 2, 3], dtype=np.int64)}
-    save_tile_table(final_cat, str(phot_path), "-144-300", log)
-    save_tile_table(final_cat, str(sw_out), "-144-300", log)
+    bands = save_tile_table(final_cat, str(phot_path), "-144-300", log)
+    assert bands == {"PHOTOMETRY_BANDS": "r,i"}
+    assert save_tile_table(final_cat, str(sw_out), "-144-300", log) == {}
+    write_final_cat(tmp_path / "final_cat.hdf5", final_cat, bands)
+    with h5py.File(tmp_path / "final_cat.hdf5") as cat:
+        assert cat.attrs["PHOTOMETRY_BANDS"] == "r,i"
     assert "OBJECT_ID" not in final_cat
     np.testing.assert_array_equal(final_cat["CHROM_VALID"], [1, 1, 0])
     np.testing.assert_array_equal(final_cat["Z_PHOT"], res_sw["Z_PHOT"])

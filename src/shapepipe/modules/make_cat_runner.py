@@ -113,8 +113,11 @@ def make_cat_runner(
         else ""
         for key in ("TRACTOR_PHOT", "FROSTZ_SED")
     }
+    attrs = {}
     for path in filter(None, tables.values()):
-        make_cat.save_tile_table(final_cat, path, file_number_string, w_log)
+        attrs |= make_cat.save_tile_table(
+            final_cat, path, file_number_string, w_log
+        )
 
     # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
     # own colour (1) or the reference colour (0). frostz's colours take
@@ -125,7 +128,10 @@ def make_cat_runner(
         else ""
         for key in ("BPZ_DIR", "BPZ_TABLE")
     }
-    if tables["FROSTZ_SED"]:
+    chromatic = config.getexpandedboolean(
+        module_config_sec, "CHROMATIC_PSF", fallback=False
+    )
+    if chromatic and tables["FROSTZ_SED"]:
         final_cat["PSF_COLOUR_OWN"] = final_cat["CHROM_VALID"].astype("int8")
     elif bpz["BPZ_DIR"] and bpz["BPZ_TABLE"]:
         make_cat.save_psf_colour(
@@ -135,6 +141,7 @@ def make_cat_runner(
     make_cat.write_final_cat(
         make_cat.get_output_name(run_dirs["output"], file_number_string),
         final_cat,
+        attrs,
     )
 
     return None, None

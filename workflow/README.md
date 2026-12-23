@@ -50,7 +50,7 @@ ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
 | masking | `exp_split`, `exp_weightmask` | split each exposure by CCD; from its pixels, mask saturation, bleed trails and cosmic rays and make inverse-variance weights (`exposure_masking: survey` takes the delivered weights and flags) | CPU |
 | PSF | `exp_psf` | select stars and fit the PSF: PSFEx smoothed over the focal plane, or a fit to the pixels without PSFEx (`psfex_reg_prior: stack5`, `rung2_nonaffine`, ...) | PSFEx CPU; pixel fit either |
 | detection | `tile_detect` | SExtractor on the coadd, with object IDs, blend groups and star masks | CPU |
-| photometry | `tile_tractor` | Tractor fits of every detection in all bands, when `tractor.band_dirs` is set | either |
+| photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when `tractor.band_dirs` is set; a tile without one of the bands is an error | either |
 | photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
 | stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
 | shapes | `tile_ngmix` | metacalibration; on each of the five images, detect again and fit | either |
@@ -807,7 +807,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   | `OK_<band>` | whether the band was measured for the object |
   | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than `frostz.min_bands` bands |
 
-  They describe the tile detection. With per-image detection a detection has one
+  The bands measured are also the attribute `PHOTOMETRY_BANDS` of each tile's
+  `final_cat-<ID>.hdf5`. The columns describe the tile detection. With per-image detection a detection has one
   row per `NGMIX_SLOT`, which repeats them, so `OBJECT_ID` alone is not unique:
   `NGMIX_SLOT == 0` keeps each detection once, and (`OBJECT_ID`, `NGMIX_SLOT`)
   names a row.

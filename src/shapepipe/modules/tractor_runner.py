@@ -6,7 +6,8 @@ photometry on the shared 10,000 x 10,000 UNIONS TAN tile grid
 
 Config ([TRACTOR_RUNNER]):
     BAND_DIRS           comma-separated directories holding multi-band tile FITS
-    BANDS               comma-separated band list (default ``u,g,r,i,z,z2``)
+    BANDS               comma-separated bands to measure (default
+                        ``u,g,r,i,z,z2``); each must have an image
     DUST_MAP_PATH       optional HEALPix dust map FITS path for E(B-V)
     DUST_SCALE          multiplicative dust recalibration factor (default 1.0)
     BACKEND             ``auto`` (default), ``gpu``, ``cpu``, ``jax``, or ``numpy``

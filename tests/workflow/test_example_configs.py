@@ -49,7 +49,7 @@ def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
     assert "tile_tractor" in rules
     assert "export SP_NGMIX_BACKEND='numba'" in ngmix
     assert "export SP_PER_IMAGE_DETECTION='True'" in ngmix
-    for name in ("native", "per_image", "colour", "tractor", "frostz"):
+    for name in ("native", "per_image", "tractor", "frostz"):
         assert f"final_cat_{name}.param" in merge
 
 

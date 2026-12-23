@@ -666,11 +666,26 @@ def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
     cfg = _Cfg()
     cfg["TRACTOR_RUNNER"] = {
         "BAND_DIRS": str(tile_dir),
+        "BANDS": "r,i",
         "BACKEND": "numpy",
         "N_ITER": "6",
         "N_CELL": "2",
         "MIN_PSF_STARS": "5",
     }
+
+    # A band the tile lacks stops it before anything is measured.
+    cfg["ALL_BANDS"] = {**cfg["TRACTOR_RUNNER"], "bands": "g,r,i"}
+    with pytest.raises(FileNotFoundError, match="123.456 has no g-band image"):
+        tractor_runner(
+            [str(det_path)],
+            {"output": str(out_dir)},
+            "-123-456",
+            cfg,
+            "ALL_BANDS",
+            logging.getLogger("test_tractor"),
+        )
+    assert not list(out_dir.iterdir())
+
     tractor_runner(
         [str(det_path)],
         {"output": str(out_dir)},
@@ -719,7 +734,9 @@ def test_a_tile_without_psf_stars_keeps_its_rows_unfitted(tmp_path, n_objects):
              FLUX_RADIUS=np.full(n_objects, 4.0),
              STAR_FLAG=np.zeros(n_objects, bool))
     out = tmp_path / "phot.parquet"
-    TractorPhotometry(det, "123.456", [tmp_path], out, backend="cpu").process()
+    TractorPhotometry(
+        det, "123.456", [tmp_path], out, bands=("r",), backend="cpu"
+    ).process()
     table, _ = calibration.read_tractor_parquet(out)
     assert len(table["OBJECT_ID"]) == n_objects
     assert not table["OK_r"].any()

@@ -152,6 +152,17 @@ def test_tractor_find_band_files_prefers_uncompressed_r_weight(tmp_path, monkeyp
     assert got_wt2 == uncomp
 
 
+def test_a_band_without_a_file_is_an_error_naming_what_was_tried(tmp_path):
+    first, second = tmp_path / "a", tmp_path / "b"
+    with pytest.raises(FileNotFoundError) as err:
+        tractor_tile.find_band_files("254.289", "g", [first, second])
+    message = str(err.value)
+    assert "tile 254.289 has no g-band image" in message
+    for folder in (first, second):
+        assert str(folder / "calexp-CFIS_254_289.fits") in message
+    assert "tractor.bands" in message
+
+
 def test_tractor_reads_the_r_image_detection_ran_on(tmp_path):
     """The tile's own r image comes before band_dirs, which need not hold it."""
     own = (tmp_path / "output/run_sp_tile_Git/get_images_runner/output"

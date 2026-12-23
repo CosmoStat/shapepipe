@@ -224,7 +224,8 @@ def test_tile_detect_masks_the_stars_fetched_for_its_tile(
             assert "tile_gaia_stars" not in r.declared_rule_names
 
 
-TRACTOR = {"band_dirs": ["/bands/ugiz"], "dust_map": "/dust/sfd.fits"}
+TRACTOR = {"band_dirs": ["/bands/ugiz"], "bands": "u,g,r,i,z",
+           "dust_map": "/dust/sfd.fits"}
 FROSTZ = {"bundle": "/frostz/bundle.npz"}
 
 
@@ -252,7 +253,8 @@ def test_photometry_and_photoz_follow_their_inputs(
     ({"tractor_photometry": True}, r"needs tractor\.band_dirs"),
     ({"frostz_photoz": True}, r"needs frostz\.bundle"),
     ({"frostz": FROSTZ}, r"tractor\.band_dirs .*frostz\.tractor_dir"),
-    ({"tractor": {"band_dirs": ["/bands"]}, "frostz": FROSTZ},
+    ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
+    ({"tractor": {"band_dirs": ["/bands"], "bands": "r,i"}, "frostz": FROSTZ},
      r"needs tractor\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
@@ -271,8 +273,36 @@ def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
         for job in r.jobs_for("tile_tractor"):
             lines = job.params.pre.split("\n")
             assert "export SP_TRACTOR_BAND_DIRS='/bands/ugiz'" in lines
+            assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in lines
             assert "export SP_TRACTOR_N_CELL='7'" in lines
             assert "export SP_TRACTOR_MIN_PSF_STARS='9'" in lines
+
+
+@pytest.mark.parametrize("prior, chromatic", [
+    ("fp_global", False), ("joint_stars", False), ("rung2_nonaffine", False),
+    ("stack5", True)])
+@pytest.mark.parametrize("fused", [True, False])
+def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
+        tmp_path, resolve_dag, prior, chromatic, fused):
+    """psfex_interp refuses colours for a PSF without a colour term, so photo-z
+    reach tile_vignets only for one that has it, and the catalogue always."""
+    c = _make_campaign(tmp_path / "campaign", psfex_reg_prior=prior,
+                       tractor=TRACTOR,
+                       frostz={**FROSTZ, "fused_with_tractor": fused})
+    with resolve_dag(c) as r:
+        photoz = "tile_tractor" if fused else "tile_frostz"
+        for job in r.jobs_for("tile_vignets"):
+            table = str(c.tile_manifest(job.wildcards.tile, photoz))
+            assert ("SP_FROSTZ_SED" in job.params.pre) is chromatic
+            assert (table in map(str, job.input)) is chromatic
+        for job in r.jobs_for("tile_make_cat"):
+            table = str(c.tile_manifest(job.wildcards.tile, photoz))
+            assert "export SP_FROSTZ_SED=" in job.params.pre
+            assert table in map(str, job.input)
+            assert ("SP_CHROMATIC_PSF" in job.params.pre) is chromatic
+        (merge,) = r.jobs_for("final_cat_merge")
+        assert ("final_cat_colour.param" in merge.shellcmd) is chromatic
+        assert "final_cat_frostz.param" in merge.shellcmd
 
 
 @pytest.mark.parametrize("frostz", [False, True])

@@ -759,7 +759,8 @@ class TractorPhotometry:
     output_path : path-like
         Output Parquet path (``tractor_phot-XXX-YYY.parquet``).
     bands : iterable of str, optional
-        Bands to attempt loading, default ``BANDS`` (``u, g, r, i, z, z2``).
+        Bands to measure, default ``BANDS`` (``u, g, r, i, z, z2``). Each must
+        have an image.
     dust_map_path : path-like or None, optional
         HEALPix FITS dust map for ``E(B-V)`` lookup (e.g. ``sfd_ebv.fits``).
     dust_scale : float, optional
@@ -871,26 +872,13 @@ class TractorPhotometry:
         dec = cat["YWIN_WORLD"]
         n_cat = len(ra)
 
-        # Locate present bands first (pure metadata) so we allocate one
-        # contiguous (B, H, W) stack after loading the reference band.
-        avail_bands = []
+        # Every band is located before any is read (a missing one raises), and
+        # one contiguous (B, H, W) stack allocated after the first is loaded.
         for b in self.bands:
-            if (
-                tile.find_band_files(
-                    self.tile_id, b, self.band_dirs, sp_run=self.sp_run
-                )
-                is None
-            ):
-                self.w_log.info("tractor: band %s not found; skipping", b)
-            else:
-                avail_bands.append(b)
-        if not avail_bands:
-            raise FileNotFoundError(
-                f"No multi-band tile images found for tile {self.tile_id} "
-                f"in {[str(d) for d in self.band_dirs]}"
+            tile.find_band_files(
+                self.tile_id, b, self.band_dirs, sp_run=self.sp_run
             )
-
-        bands_loaded: list[str] = list(avail_bands)
+        bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
 
@@ -898,8 +886,6 @@ class TractorPhotometry:
             loaded = tile.load_band_image(
                 self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run
             )
-            if loaded is None:
-                return None
             img_b, iv_b, hdr_b, good_b = loaded
             img_c, iv_c, inf = tile.calibrate_band(
                 img_b, iv_b, good_b, inplace=True
@@ -938,29 +924,27 @@ class TractorPhotometry:
             inf["coverage"] = float((iv_c > 0.0).mean())
             return psf_b
 
-        n_avail = len(avail_bands)
+        n_avail = len(bands_loaded)
         # Load band 0 first to determine tile dimensions and WCS grid, then
         # allocate the contiguous stacks and fill remaining bands concurrently
         # in place without holding a duplicate copy of every band in host RAM.
-        first = _load_and_prep(avail_bands[0])
-        assert first is not None
+        first = _load_and_prep(bands_loaded[0])
         _, img0, iv0, hdr0, inf0 = first
         height, width = img0.shape
         img_stack = np.empty((n_avail, height, width), dtype=np.float32)
         ivar_stack = np.empty((n_avail, height, width), dtype=np.float32)
         img_stack[0] = img0
         ivar_stack[0] = iv0
-        band_info[avail_bands[0]] = inf0
+        band_info[bands_loaded[0]] = inf0
         del first, img0, iv0
 
         def _load_into_slot(slot: int):
-            bn = avail_bands[slot]
+            bn = bands_loaded[slot]
             item = _load_and_prep(bn)
-            assert item is not None
             _, ic, ivc, hdr_b, infb = item
             if not tile.same_grid(hdr0, hdr_b):
                 raise ValueError(
-                    f"Band {bn} WCS grid differs from {avail_bands[0]}"
+                    f"Band {bn} WCS grid differs from {bands_loaded[0]}"
                 )
             img_stack[slot] = ic
             ivar_stack[slot] = ivc

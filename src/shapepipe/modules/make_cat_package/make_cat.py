@@ -6,6 +6,7 @@ This module contains a class to create a shear catalogue.
 
 """
 
+import json
 import os
 import sqlite3
 from collections import Counter
@@ -46,7 +47,7 @@ def get_output_name(output_dir, file_number_string):
     return f"{output_dir}/final_cat{file_number_string}.hdf5"
 
 
-def write_final_cat(output_path, columns):
+def write_final_cat(output_path, columns, attrs=None):
     """Write Final Catalogue.
 
     Write the assembled catalogue to HDF5 in one pass: one dataset per
@@ -59,9 +60,12 @@ def write_final_cat(output_path, columns):
         Output file path; an existing file is replaced
     columns : dict
         Column name to array, every array with one entry per object
+    attrs : dict, optional
+        The catalogue's metadata, written as the file's attributes
 
     """
     with h5py.File(output_path, "w", track_order=True) as cat:
+        cat.attrs.update(attrs or {})
         for name, values in columns.items():
             values = np.asarray(values)
             cat.create_dataset(
@@ -214,6 +218,12 @@ def save_tile_table(final_cat, path, tile_token, w_log):
     w_log : logging.Logger
         Logging instance
 
+    Returns
+    -------
+    dict
+        The catalogue's metadata from the table: ``PHOTOMETRY_BANDS``, the
+        comma-separated bands Tractor measured, from its photometry
+
     Raises
     ------
     ValueError
@@ -239,6 +249,10 @@ def save_tile_table(final_cat, path, tile_token, w_log):
     for name in names:
         final_cat[name] = table[name].to_numpy()[tile_row]
     w_log.info(f"{len(names)} columns from {path}")
+    meta = json.loads((table.schema.metadata or {}).get(b"shapepipe_tractor", "{}"))
+    return (
+        {"PHOTOMETRY_BANDS": ",".join(meta["bands_present"])} if meta else {}
+    )
 
 
 def parse_mask_ext_paths(paths_str):

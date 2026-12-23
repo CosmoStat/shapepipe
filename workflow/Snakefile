@@ -324,6 +324,10 @@ PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 PSF_STATIC_CCD_MAP = str(config.get("psf_static_ccd_map", "") or "")
 if PSF_STATIC_CCD_MAP:
     PSF_STATIC_CCD_MAP = str(Path(workflow.basedir) / PSF_STATIC_CCD_MAP)
+# Whether the PSF model has a colour term, so that tile_vignets evaluates it at
+# each galaxy's own colour (the models jax_psf_package fits with one).
+CHROMATIC_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
+    "stack5", "jax_nonaffine_chromatic", "stack5_shared_optics")
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
 GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat", "") or "")
@@ -562,6 +566,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_GAIA_COLOUR_CAT",
         "SP_OWN_STAR_COLOUR_CAT",
         "SP_TRACTOR_PHOT",
+        "SP_CHROMATIC_PSF",
         "SP_FROSTZ_SED",
         "SP_FROSTZ_FLUX_MODE",
         "SP_FROSTZ_MIN_BANDS",
@@ -969,6 +974,10 @@ if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("band_dirs"):
     raise WorkflowError(
         "tractor_photometry: true needs tractor.band_dirs, the directories "
         "holding the tiles' other bands.")
+if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("bands"):
+    raise WorkflowError(
+        "tractor.band_dirs needs tractor.bands, the bands to measure, which "
+        "every tile must have (e.g. u,g,r,i,z).")
 if FROSTZ_PHOTOZ:
     if not FROSTZ_CFG.get("bundle"):
         raise WorkflowError(
@@ -992,7 +1001,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("hsc_z", HSC_Z_DIR),
         ("native", NATIVE_DETECTION_COLS),
         ("per_image", PER_IMAGE_DETECTION),
-        ("colour", FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)),
+        ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
         ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),

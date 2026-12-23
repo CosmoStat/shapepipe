@@ -121,34 +121,9 @@ def band_filenames(
     return candidates[band]
 
 
-def find_band_files(
-    tile: str | float | tuple[int, int],
-    band: str,
-    search_dirs: Iterable[str | Path],
-    sp_run: str | Path | None = None,
-) -> tuple[Path, Path | None, str] | None:
-    """Locate the image and optional weight file for one band of a tile.
-
-    Parameters
-    ----------
-    tile : str, float, or tuple of (int, int)
-        UNIONS tile identifier.
-    band : str
-        One of ``u, g, r, i, z, z2``.
-    search_dirs : iterable of path-like
-        Directories searched in order.
-    sp_run : path-like, optional
-        The tile's work directory, default ``$SP_RUN``: its r image and
-        weight, the ones detection ran on, come before ``search_dirs``.
-
-    Returns
-    -------
-    tuple of (Path, Path or None, str) or None
-        ``(image_path, weight_path, kind)`` where ``kind`` is ``'hsc'`` for
-        ``g`` and ``z`` calexps and ``'megapipe'`` otherwise, or ``None`` if
-        no file is present.
-
-    """
+def _band_candidates(tile, band, search_dirs, sp_run=None):
+    """Return ``(images, weights, kind)``: where one band of a tile may be, in
+    the order :func:`find_band_files` looks."""
     names = band_filenames(tile, band)
     kind = "hsc" if band in ("g", "z") else "megapipe"
     dirs = [Path(d) for d in search_dirs if d]
@@ -176,9 +151,50 @@ def find_band_files(
                 out / "run_sp_tile_Uz/uncompress_fits_runner/output"
                 / f"CFIS_weight-{tdash}.fits",
             )
+    return images, weights, kind
+
+
+def find_band_files(
+    tile: str | float | tuple[int, int],
+    band: str,
+    search_dirs: Iterable[str | Path],
+    sp_run: str | Path | None = None,
+) -> tuple[Path, Path | None, str]:
+    """Locate the image and optional weight file for one band of a tile.
+
+    Parameters
+    ----------
+    tile : str, float, or tuple of (int, int)
+        UNIONS tile identifier.
+    band : str
+        One of ``u, g, r, i, z, z2``.
+    search_dirs : iterable of path-like
+        Directories searched in order.
+    sp_run : path-like, optional
+        The tile's work directory, default ``$SP_RUN``: its r image and
+        weight, the ones detection ran on, come before ``search_dirs``.
+
+    Returns
+    -------
+    tuple of (Path, Path or None, str)
+        ``(image_path, weight_path, kind)`` where ``kind`` is ``'hsc'`` for
+        ``g`` and ``z`` calexps and ``'megapipe'`` otherwise.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the band has no image: a tile measured in fewer bands than its
+        neighbours would change its photo-z and PSF colours unnoticed.
+
+    """
+    images, weights, kind = _band_candidates(tile, band, search_dirs, sp_run)
     image = next((p for p in images if p.exists()), None)
     if image is None:
-        return None
+        raise FileNotFoundError(
+            f"tile {tile_name_dot(tile)} has no {band}-band image; tried "
+            + ", ".join(map(str, images))
+            + ". To measure fewer bands, list fewer (tractor.bands)."
+        )
     if kind == "hsc":
         return image, None, kind
     return image, next((p for p in weights if p.exists()), None), kind
@@ -235,7 +251,7 @@ def load_band_image(
     band: str,
     search_dirs: Iterable[str | Path],
     sp_run: str | Path | None = None,
-) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray] | None:
+) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray]:
     """Load one band's image, raw inverse variance, header, and good mask.
 
     Parameters
@@ -249,14 +265,13 @@ def load_band_image(
 
     Returns
     -------
-    tuple or None
-        ``(img, ivar, header, good)`` or ``None`` when the band is missing.
+    tuple
+        ``(img, ivar, header, good)``.
 
     """
-    found = find_band_files(tile, band, search_dirs, sp_run=sp_run)
-    if found is None:
-        return None
-    img_path, weight_path, kind = found
+    img_path, weight_path, kind = find_band_files(
+        tile, band, search_dirs, sp_run=sp_run
+    )
     with fits.open(img_path, memmap=False) as hdul:
         if kind == "hsc":
             hdr = hdul[1].header.copy()

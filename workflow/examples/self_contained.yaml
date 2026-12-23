@@ -25,13 +25,14 @@ outputs:
 # Gaia archive. Without it the run fetches each tile's.
 gaia_star_cat: $staged/scratch/cdaley/self-contained-e2e/aux/gaia_dr3_200tiles.npz
 
-# Photometry in r and every band whose tile is found.
+# Photometry. Every tile must have every band listed.
 tractor:
-  band_dirs: [$staged/project/6000225/cmurray/unions_multiband_tiles_holiday]
-  dust_map: $staged/project/6001537/cmurray/dust_in_our_universe_data/mw_dust/sfd_ebv.fits
+  band_dirs: [/n23data1/cdaley/unions-real-sky/tiles]
+  bands: u,g,r,i,z
+  dust_map: /n23data1/cdaley/unions-pipeline/aux/lambda_sfd_ebv.fits
   n_workers: 8
 
-# Photo-z, and with it each galaxy's own colour for a chromatic PSF.
+# Photo-z from that photometry.
 frostz:
   bundle: $staged/scratch/cdaley/self-contained-e2e/aux/frostz_bundle.npz
 
