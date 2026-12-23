@@ -2024,6 +2024,8 @@ class PullWorker:
             if self.exposure_masking == "weightmask":
                 rules.insert(2, "exp_weightmask")
                 set_t["exp_weightmask"] = task.cpus
+            if run_config.fetches_exposure_gaia(self.cfg):
+                rules.append("exp_gaia_stars")
             if self.persists_psf:
                 targets += [
                     str(eprod / "manifests" / "exp_persist.json"),
@@ -2071,11 +2073,7 @@ class PullWorker:
             ]
             if str(self.cfg.get("tile_detection") or "") == "unions_catalogue":
                 det_rules.append("tile_get_catalogue")
-            if (
-                flag(self.cfg.get("native_detection_cols"), False)
-                and not self.cfg.get("gaia_star_cat")
-                and str(self.cfg.get("input_type") or "data") == "data"
-            ):
+            if run_config.fetches_gaia(self.cfg):
                 det_rules.append("tile_gaia_stars")
             rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
                 task.task_id,

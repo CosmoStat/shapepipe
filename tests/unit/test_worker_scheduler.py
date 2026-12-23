@@ -665,3 +665,20 @@ def test_exp_persist_manifest_relocates_local_tar_path_to_shared_products(tmp_pa
     assert pers["tar"] == str(prod_dir / "exp" / "20" / "2086585" / "psf" / "2086585.tar")
     assert maps["fragment"] == str(prod_dir / "exp" / "20" / "2086585" / "maps" / "maps-2086585.hsp")
     assert Path(pers["tar"]).is_file() and Path(maps["fragment"]).is_file()
+
+
+@pytest.mark.parametrize("selection", ["star_selection", "star_selection_hsm_gaia_all"])
+def test_an_exposure_unit_may_fetch_the_gaia_stars_its_psf_fit_reads(tmp_path, selection):
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n")
+    index_db = tmp_path / "prod" / "index" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["2086268"]})
+    cfg_path = _base_cfg(tmp_path, tile_list, tmp_path / "run", tmp_path / "prod", index_db,
+                         psf_star_selection=selection)
+    ref: list[wk.PullWorker] = []
+    runner = FakeSnakemakeRunner(ref)
+    ref.append(wk.PullWorker(cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "l",
+                             poll_seconds=0.02, runner=runner, worker_id="w"))
+    assert ref[0].run() == 0
+    rules = dict(runner.calls)["exp_prep:2086268"]
+    assert ("exp_gaia_stars" in rules) is (selection != "star_selection")
