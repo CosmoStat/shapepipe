@@ -414,6 +414,7 @@ universes:
       masking.psf_star_mask_veto: manual_mask_veto
       preparation.categorical_registration: native_grid_nearest
       shape_measurement.defect_flagging: footprint_or_and_interp_epochs
+      shape_measurement.fit_initialisation: psf_stamp_flux_t025_ntry5_2
       shape_measurement.footprint_defect_veto: d0
       shape_measurement.galaxy_pixel_weights: exposure_weight
       star_selection_psf.psf_colour_purification: purify_and_colour

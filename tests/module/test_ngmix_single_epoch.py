@@ -31,7 +31,7 @@ def test_single_epoch_fits_recover_shear(tmp_path, noise):
     stamp.epoch_names = ["2000001-4", "2000002-11", "2000003-30"]
     stamp.xy = [np.array([100.0 * k, 200.0 * k]) for k in (1, 2, 3)]
 
-    rows = single_epoch_fits(stamp, 7, 1.0, centroid_source="hsm", **noise)
+    rows = single_epoch_fits(stamp, 7, centroid_source="hsm", **noise)
 
     assert [(r["exp"], r["ccd"]) for r in rows] == [
         (2000001, 4), (2000002, 11), (2000003, 30)
