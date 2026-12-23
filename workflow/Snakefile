@@ -515,21 +515,15 @@ if TILE_DETECTION != "unions_catalogue" and (
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
-# or `survey` (delivered survey weight/flag images; default for image_sims).
+# or `survey` (delivered survey weight/flag images; default for image_sims,
+# whose images may have no sky level; weightmask reads the noise from the sky).
 # @sc [decision:masking.pixel_mask_source]
 EXPOSURE_MASKINGS = ("survey", "weightmask")
-_default_exposure_masking = (
-    "weightmask" if (CONFIG_DIR / "config_exp_Wm.ini").is_file() else "survey"
-)
-EXPOSURE_MASKING = config.get("exposure_masking") or _default_exposure_masking
+EXPOSURE_MASKING = config["exposure_masking"]
 if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
     raise WorkflowError(
         f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "
         f"{list(EXPOSURE_MASKINGS)}.")
-if EXPOSURE_MASKING == "weightmask" and not (CONFIG_DIR / "config_exp_Wm.ini").is_file():
-    raise WorkflowError(
-        f"exposure_masking='weightmask' requires {CONFIG_DIR / 'config_exp_Wm.ini'}, "
-        f"which is not provided for input_type={INPUT_TYPE!r}.")
 WEIGHTMASK_CONFIG = config.get("weightmask_config") or ""
 if WEIGHTMASK_CONFIG and not Path(WEIGHTMASK_CONFIG).is_file():
     raise WorkflowError(
