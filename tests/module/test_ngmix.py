@@ -687,7 +687,7 @@ def test_process_counts_flagged_fits_across_batches(tmp_path, monkeypatch, flags
         result["1p"]["flags"] = flag
         results.append((result, psf, psf))
     fits_to_return = iter(results)
-    monkeypatch.setattr(module, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(module, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(
         module, "prepare_postage_stamps", lambda *args, **kwargs: stamp,
     )
@@ -786,7 +786,7 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
         seen[kwargs["object_number"]] = (stamp, prior, rng)
         raise RuntimeError("captured")
 
-    monkeypatch.setattr(module, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(module, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(
         module, "prepare_postage_stamps",
         lambda vignet, obj_id, *args, **kwargs: stamps[obj_id],
@@ -1199,7 +1199,7 @@ def test_rescale_epoch_fluxes_scales_background_rms_like_image_counts():
     npt.assert_allclose(bkg_rms_scaled, 6.0)
 
 
-def test_spatially_varying_rms_survives_rescale_to_observation():
+def test_spatially_varying_rms_survives_rescale_to_observation(monkeypatch):
     """A spatially-varying RMS map reaches the Observation as exact per-pixel
     inverse variance through the full rescale -> prepare -> Observation chain.
 
@@ -1215,6 +1215,10 @@ def test_spatially_varying_rms_survives_rescale_to_observation():
     )
     from shapepipe.testing.simulate import make_data
 
+    # Zero weight beside missing light has its own test.
+    monkeypatch.setattr(
+        "shapepipe.modules.ngmix_package.ngmix.MISSING_LIGHT_REACH", 0
+    )
     img_size = 51
     yy, xx = np.mgrid[:img_size, :img_size]
     rms = 1e-3 * (1.0 + 1.5 * xx / (img_size - 1) + 0.5 * yy / (img_size - 1))
@@ -1387,7 +1391,7 @@ def test_process_logs_and_counts_failed_epochs(tmp_path, monkeypatch):
         stamp.epoch_failures.append(("2000002-1", RuntimeError("poisoned")))
         return _fake_metacal_result(.18, .02, .09, .001), psf, psf
 
-    monkeypatch.setattr(module, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(module, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(
         module, "prepare_postage_stamps", lambda *args, **kwargs: stamp,
     )

@@ -13,6 +13,10 @@ masked-fraction cut counts it, and the footprint cut rejects any overlap
 with the object's own ISO footprint, independent of fill. The tile VIGNET's -1e30 neighbour markers are not defects: noisefill
 zero-weights and noise-fills them, uberseg ignores them, and the epoch cuts
 never count them.
+
+Pixels beside missing light also lose their weight
+(``MISSING_LIGHT_REACH``); one test covers that, and the others switch it off
+to see the defect set alone.
 """
 
 import re
@@ -46,6 +50,42 @@ from shapepipe.modules.ngmix_package.ngmix import (
     prepare_postage_stamps,
     uberseg_mask,
 )
+
+
+@pytest.fixture(autouse=True, scope="module")
+def no_reach():
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(ngmix_module, "MISSING_LIGHT_REACH", 0)
+        yield
+
+
+# --- prepare_ngmix_weights: no weight beside missing light ------------------
+
+def test_pixels_beside_missing_light_have_no_weight(monkeypatch):
+    """The weight is zero within the reach of the stamp's border, of the CCD's
+    edge and of a noise-filled hole, whose pixels keep their light. A column
+    that is interpolated loses its own weight only."""
+    reach, n = 6, 51
+    monkeypatch.setattr(ngmix_module, "MISSING_LIGHT_REACH", reach)
+    gal = np.random.default_rng(3).normal(size=(n, n))
+    weight, flag = np.ones((n, n)), np.zeros((n, n), dtype=np.int32)
+    weight[:, 44:] = 0.0
+    flag[12:19, 12:19] = 1
+    flag[:, 30] = 1
+    gal_out, w_out, _ = prepare_ngmix_weights(
+        gal, weight, flag, np.random.RandomState(0), bkg_rms=np.ones((n, n)),
+        blend_handling="none", defect_weighting="hole",
+    )
+    rows, cols = np.indices((n, n))
+    border = np.minimum.reduce([rows, cols, n - 1 - rows, n - 1 - cols]) + 1
+    hole = np.hypot(
+        np.maximum(np.maximum(12 - rows, rows - 18), 0),
+        np.maximum(np.maximum(12 - cols, cols - 18), 0),
+    )
+    zero = np.minimum.reduce([border, 44 - cols, hole]) <= reach
+    npt.assert_array_equal(w_out == 0.0, zero | (cols == 30))
+    beside = zero & (weight > 0) & (flag == 0)
+    npt.assert_array_equal(gal_out[beside], gal[beside])
 
 
 # --- prepare_ngmix_weights: the filled set is the defect set ---------------

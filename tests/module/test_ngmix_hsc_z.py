@@ -184,7 +184,7 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
             return zs[obj_id]
 
     tile = SimpleNamespace(obj_id=[1, 2], seg=None, rows=range(2))
-    monkeypatch.setattr(sp_ngmix, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(sp_ngmix, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(sp_ngmix, "HscZBand", FakeZBand)
     monkeypatch.setattr(
         sp_ngmix, "prepare_postage_stamps",
