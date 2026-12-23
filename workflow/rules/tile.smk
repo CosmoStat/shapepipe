@@ -689,7 +689,7 @@ if TRACTOR_PHOTOMETRY:
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
-        threads: int(TRACTOR_CFG.get("n_workers", 1))
+        threads: int(TRACTOR_CFG["n_workers"])
         resources:
             mem_mb = lambda wc, attempt: 16000 * attempt,
             runtime = lambda wc, attempt: 30 * attempt,

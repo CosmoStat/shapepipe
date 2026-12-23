@@ -48,24 +48,13 @@ def test_native_detection_cols_follow_the_detection_mode(
     assert "final_cat_native.param" not in snap0[2]
 
 
-def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
-    tmp_path, resolve_dag
-):
-    """Self-contained Option A wires Stage 2 knobs and drops MegaPipe."""
+def test_default_detection_reads_the_psf_and_no_catalogue(tmp_path, resolve_dag):
+    """By default objects are chosen on the PSF-filtered tile and outlined through
+    the counter-stretched filter, with the native columns and detection on each
+    metacalibrated image, and no UNIONS catalogue."""
     gaia = tmp_path / "gaia_stars.npz"
     gaia.write_bytes(b"placeholder")
-    c = _make_campaign(
-        tmp_path / "selfdet",
-        mode="data",
-        tile_detection="sextractor",
-        detect_kernel="coadd_psf_map",
-        detect_thresh=4.0,
-        detect_segmentation="round",
-        counter_psf_filter=True,
-        native_detection_cols=True,
-        ngmix_backend="numba",
-        gaia_star_cat=str(gaia),
-    )
+    c = _make_campaign(tmp_path / "selfdet", gaia_star_cat=str(gaia))
     with resolve_dag(c) as r:
         assert not r.jobs_for("tile_get_catalogue")
         j = r.jobs_for("tile_detect")[0]
@@ -73,9 +62,11 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
         assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
         assert "SP_NATIVE_DETECTION_COLS='True'" in j.params.pre
         assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
-        # Default counter_psf_strength is 0.6 (Exp3C zero-crossing), fused into detect_kernel.
+        assert "detect_kernel.py --kind coadd_psf_map" in j.params.pre
+        assert "DETECT_THRESH    4.0" in j.params.pre
+        assert "PSF_DETECTION_DOT_SEX" in j.params.pre
         assert "--counter-strength 0.6" in j.params.pre
-        assert "--pattern star_split_ratio_" not in j.params.pre
+        assert j.resources["mem_mb"] == 13000
         m = r.jobs_for("final_cat_merge")[0]
         assert "final_cat_native.param" in m.shellcmd
         # Detection repeated on each metacalibrated image comes with it.
@@ -103,29 +94,23 @@ def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
     )
 
 
-def test_star_test_ratio_passes_pattern_to_psf_scripts(
-    tmp_path, resolve_dag
-):
-    """star_selection_hsm_gaia_90 forwards --pattern to PSF scripts."""
-    gaia = tmp_path / "gaia_bin.npz"
-    gaia.write_bytes(b"placeholder")
-    c = _make_campaign(
-        tmp_path / "ratio10",
-        mode="data",
-        tile_detection="sextractor",
-        psf_star_selection="star_selection_hsm_gaia_90",
-        gaia_binary_cat=str(gaia),
-        detect_kernel="coadd_psf_map",
-        detect_thresh=4.0,
-        detect_segmentation="round",
-        counter_psf_filter=True,
-        native_detection_cols=True,
-        ngmix_backend="numba",
-    )
+@pytest.mark.parametrize("extra, args", [
+    ({}, ["--pattern star_split_ratio_90"]),
+    ({"psf_star_selection": "star_selection_hsm_gaia"}, []),
+    ({"psf_star_thresh": 12}, ["--pattern star_split_ratio_90", "--star-thresh 12"]),
+])
+@pytest.mark.parametrize("kernel", ["coadd_psf_map", None])
+def test_detection_takes_the_psf_models_the_shapes_take(
+        tmp_path, resolve_dag, extra, args, kernel):
+    """The detection scripts are told how the PSF files are named, which follows
+    the held-out fraction, and the fewest stars a model may rest on."""
+    c = _make_campaign(tmp_path / "campaign", detect_kernel=kernel,
+                       counter_psf_filter=True, **extra)
     with resolve_dag(c) as r:
-        j = r.jobs_for("tile_detect")[0]
-        assert j.params.pre.count("--pattern star_split_ratio_90") == 1
-        assert "--counter-conv" in j.params.pre
+        pre = r.jobs_for("tile_detect")[0].params.pre
+    for option in ("--pattern", "--star-thresh"):
+        assert pre.count(option) == sum(a.startswith(option) for a in args)
+    assert all(a in pre for a in args)
 
 
 @pytest.mark.parametrize(

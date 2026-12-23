@@ -110,7 +110,8 @@ def apply_defaults(config):
     detection columns follow `tile_detection: sextractor`, per-image detection
     follows them where metacal alone measures shapes, Tractor photometry
     follows `tractor.band_dirs`, and photo-z `frostz.bundle`. `ngmix_backend`
-    takes its engine's name (gpu is jax, cpu is numba).
+    takes its engine's name (gpu is jax, cpu is numba). A tile's own detections
+    follow a PSF fitted to its exposures (detection_defaults).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -152,7 +153,26 @@ def apply_defaults(config):
         "per_image_detection",
         config["native_detection_cols"]
         and (config.get("shape_estimator") or "metacal") == "metacal")
+    detection_defaults(config)
     return config
+
+
+def detection_defaults(config):
+    """Fill the unset detection keys, in place, each from the one before it, so
+    that a run config can change or switch off one of them alone.
+
+    Two kinds of run keep SExtractor's round filter: one with the simulations'
+    known PSF, since the kernel is made from fitted PSF models, and one joined to
+    the UNIONS catalogue, whose detections were made through that filter.
+    """
+    if (config.get("tile_detection") == "sextractor"
+            and config.get("psf_model") == "psfex"):
+        config.setdefault("detect_kernel", "coadd_psf_map")
+    if config.get("detect_kernel") == "coadd_psf_map":
+        config.setdefault("detect_thresh", 4.0)
+        config.setdefault("detect_segmentation", "round")
+        if config["detect_segmentation"] == "round":
+            config.setdefault("counter_psf_filter", True)
 
 
 def get(config, dotted):

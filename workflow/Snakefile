@@ -434,14 +434,18 @@ if DETECT_BACKEND and DETECT_BACKEND not in ("auto", "gpu", "cpu"):
 PSF_REUSE_PREP = bool(config.get("psf_reuse_prep", False))
 KEEP_TILE_LOCAL = bool(config.get("keep_tile_local", False))
 
-# Tile detection filter (config.yaml detect_kernel / detect_thresh): null,
-# SExtractor detects through the
+# Tile detection filter (config.yaml detect_kernel / detect_thresh; unset keys are
+# filled by run_config.detection_defaults): null, SExtractor detects through the
 # committed round gauss_3.0_7x7; set, tile.smk's detect_kernel_pre builds the
 # tile's kernel from its exposures' PSF models and runs SExtractor through
 # node-local copies of the Sx ini and default_tile.sex with the kernel and the
 # threshold.
 # @sc [decision:detection.detection_threshold_policy]
 DETECT_KERNEL = config.get("detect_kernel")
+if (PSF_MODEL == "fake" and TILE_DETECTION == "sextractor"
+        and "detect_kernel" not in config):
+    note("psf_model: fake fits no PSF to make a detection kernel from: the tile is "
+         "detected through SExtractor's round filter.")
 DETECT_THRESH = config.get("detect_thresh")
 # detect_segmentation: `map` also segments and deblends on coadd_psf_map's image;
 # `round` takes only the choice of objects from it.

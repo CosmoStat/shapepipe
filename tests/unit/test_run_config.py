@@ -234,6 +234,26 @@ def test_a_list_of_paths_expands_and_reports_unknown_variables():
     assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
 
 
+FITTED = {"tile_detection": "sextractor", "psf_model": "psfex"}
+ALL_FOUR = {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
+            "detect_segmentation": "round", "counter_psf_filter": True}
+
+
+@pytest.mark.parametrize("over, detection", [
+    (FITTED, ALL_FOUR),
+    ({**FITTED, "psf_model": "fake"}, {}),
+    ({**FITTED, "tile_detection": "unions_catalogue"}, {}),
+    ({**FITTED, "detect_kernel": None}, {"detect_kernel": None}),
+    ({**FITTED, "detect_segmentation": "map"},
+     {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
+      "detect_segmentation": "map"}),
+    ({**FITTED, "counter_psf_filter": False}, {**ALL_FOUR, "counter_psf_filter": False}),
+])
+def test_each_detection_key_follows_the_one_before_it(over, detection):
+    cfg = run_config.apply_defaults(_machine_config("/b", **over))
+    assert {k: cfg[k] for k in ALL_FOUR if k in cfg} == detection
+
+
 COLOURS = {"frostz": {"bundle": "/b.npz"}}
 
 
