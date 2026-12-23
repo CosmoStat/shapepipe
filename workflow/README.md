@@ -796,6 +796,21 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   written here, because that script's own discovery walks a directory layout
   this workflow does not have. The run config's `run:` names both files and the
   group.
+  Each optional stage of the run appends its own list, `final_cat_<stage>.param`.
+  **sp_validation's redshift bins read these columns by name, so their names and
+  meanings are fixed:**
+
+  | column | meaning |
+  |---|---|
+  | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER (native detection columns) |
+  | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction where `tractor.dust_map` is set; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
+  | `OK_<band>` | whether the band was measured for the object |
+  | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than `frostz.min_bands` bands |
+
+  They describe the tile detection. With per-image detection a detection has one
+  row per `NGMIX_SLOT`, which repeats them, so `OBJECT_ID` alone is not unique:
+  `NGMIX_SLOT == 0` keeps each detection once, and (`OBJECT_ID`, `NGMIX_SLOT`)
+  names a row.
   Both reconcile through one shared module (`hdf5_reconcile.py`) so the
   campaign's two products cannot disagree about what an output owes its inputs.
   Each adds the units that have no dataset, drops datasets whose unit left the

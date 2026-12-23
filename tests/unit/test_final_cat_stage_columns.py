@@ -39,3 +39,14 @@ def test_no_two_lists_name_the_same_column():
     names = [c for path in CONFIG.glob("final_cat*.param")
              for c in _listed(path.name)]
     assert len(names) == len(set(names))
+
+
+def test_the_columns_sp_validation_reads_are_listed():
+    """Their names are an interface (workflow/README.md): renaming one breaks
+    sp_validation's redshift bins."""
+    assert "OBJECT_ID" in _listed("final_cat_native.param")
+    assert "NGMIX_SLOT" in _listed("final_cat_per_image.param")
+    assert "Z_PHOT" in _listed("final_cat_frostz.param")
+    photometry = _listed("final_cat_tractor.param")
+    for band in ("u", "g", "r", "i", "z", "z2"):
+        assert {f"FLUX_SW_{band}", f"OK_{band}"} <= set(photometry)
