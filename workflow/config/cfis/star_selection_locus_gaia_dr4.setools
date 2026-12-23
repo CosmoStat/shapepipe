@@ -42,6 +42,7 @@ NO_SAVE
 # in the reserve star catalogue.
 [RAND_SPLIT:star_split]
 RATIO = 10
+MAX_TRAIN = 200
 MASK = star_selection
 TRAIN_VETO = gaia_binary_veto
 VETO_COL = GAIA_BINARY

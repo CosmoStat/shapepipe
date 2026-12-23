@@ -804,6 +804,7 @@ class SETools(object):
             self.rand_split[key] = {}
             veto_mask_name = None
             veto_col = "GAIA_BINARY"
+            max_train = 0
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
                 if len(s) != 2:
@@ -817,6 +818,11 @@ class SETools(object):
                         raise ValueError("RATIO is not a number")
                     if ratio >= 1:
                         ratio /= 100.0
+                elif s[0] == "MAX_TRAIN":
+                    try:
+                        max_train = int(s[1])
+                    except Exception:
+                        raise ValueError("MAX_TRAIN is not an integer")
                 elif s[0] == "MASK":
                     ss = re.split(",", s[1])
                     for k in ss:
@@ -882,17 +888,34 @@ class SETools(object):
                     mask_left, mask_ratio = idx_a, idx_b
                 else:
                     mask_left, mask_ratio = idx_b, idx_a
+                if veto_mask_name is not None:
+                    veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
+                    mask_left = mask_left[~veto_sel[mask_left]]
+                    self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
+                mask_dropped = np.array([], dtype=int)
+                if max_train > 0 and len(mask_left) > max_train:
+                    perm_cap = np.random.RandomState(seed).permutation(len(mask_left))
+                    mask_dropped = np.sort(mask_left[perm_cap[max_train:]])
+                    mask_left = np.sort(mask_left[perm_cap[:max_train]])
             else:
                 perm = np.random.RandomState(seed).permutation(cat_size)
                 mask_ratio = perm[:n_keep]
-                mask_left = np.sort(perm[n_keep:])
+                rest = perm[n_keep:]
+                if veto_mask_name is not None:
+                    veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
+                    rest = rest[~veto_sel[rest]]
+                    self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
+                if max_train > 0 and len(rest) > max_train:
+                    mask_left = np.sort(rest[:max_train])
+                    mask_dropped = np.sort(rest[max_train:])
+                else:
+                    mask_left = np.sort(rest)
+                    mask_dropped = np.array([], dtype=int)
             self.rand_split[key]["mask"] = mask
-            if veto_mask_name is not None:
-                veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
-                mask_left = mask_left[~veto_sel[mask_left]]
-                self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
             self.rand_split[key][f"ratio_{int(ratio * 100)}"] = mask_ratio
             self.rand_split[key][f"ratio_{100 - int(ratio * 100)}"] = mask_left
+            if len(mask_dropped) > 0:
+                self.rand_split[key]["dropped"] = mask_dropped
 
     def _make_stat(self):
         """Make Statistics.
