@@ -21,7 +21,7 @@ class MaskQuery(object):
     catalogue and write the result as a single ``MASK_EXT`` column into a copy
     of that catalogue.
 
-    With no maps configured this is a strict no-op: the input catalogue is
+    With no maps configured and ``unmasked`` false this is a strict no-op: the input catalogue is
     copied through unchanged, with no ``MASK_EXT`` column, matching
     ``make_cat``'s ``MASK_EXT_PATHS`` contract (absent key, nothing happens).
     The copy is what keeps the module in the chain — ``setools`` reads this
@@ -39,6 +39,8 @@ class MaskQuery(object):
     bits : int, optional
         Bit mask applied to integer maps; default ``None`` flags any nonzero
         value
+    unmasked : bool, optional
+        Write ``MASK_EXT = 0`` for every detection when there are no maps
     w_log : logging.Logger, optional
         Logging instance
 
@@ -50,6 +52,7 @@ class MaskQuery(object):
         output_path,
         mask_paths,
         bits=None,
+        unmasked=False,
         w_log=None,
     ):
 
@@ -57,6 +60,7 @@ class MaskQuery(object):
         self._output_path = output_path
         self._mask_paths = mask_paths
         self._bits = bits
+        self._unmasked = unmasked
         self._w_log = w_log
 
     def process(self):
@@ -70,7 +74,7 @@ class MaskQuery(object):
             Number of flagged objects
 
         """
-        if not self._mask_paths:
+        if not self._mask_paths and not self._unmasked:
             # No maps configured: copy the catalogue through byte-for-byte.
             # A rewrite through FITSCatalogue would round-trip the LDAC HDUs
             # for no reason; this way an unconfigured run is provably

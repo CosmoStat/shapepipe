@@ -392,6 +392,10 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
             if record is not None:
                 manifest["catalogue_match"] = record
 
+        without = run_dir / "exp_forest" / "exposures_without_psf.json"
+        if without.exists():
+            manifest["exposures_without_psf"] = json.loads(without.read_text())
+
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.
     if ok and stage in ("tile_ngmix", "tile_genshear", "tile_make_cat"):

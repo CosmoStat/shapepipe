@@ -85,8 +85,8 @@ input_types:
 #   per object -- never rasterized. Data tiles consume them through
 #   MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which carries the bit
 #   table; PSF-star selection vetoes the manual mask (bit 8) through MASK_PATHS
-#   in the exposure configs, which the simulations share. Required unless
-#   input_type: image_sims with psf_model: fake (mask_users in the Snakefile).
+#   in the exposure configs, which the simulations share. Required for data; a
+#   simulation without it vetoes no star (star_mask in the Snakefile).
 # - inputs.star_colours (optional): FITS table of RA, DEC, GI (dereddened
 #   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
 #   star_colour_runner to drop impure PSF training stars and give each star
@@ -278,7 +278,6 @@ machines:
         # picks the grid by setting `run:` alone.
         tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
         exposures: /n09data/hervas/skills_out/$run/images/SP_exp
-        masks: $base_dir/masks/dr6-2026-08
       outputs: *candide_outputs
       # Dictionary of PSF model stamps, which psf_model: fake reads in place
       # of an exposure PSF fit.
