@@ -163,6 +163,26 @@ def test_a_band_without_a_file_is_an_error_naming_what_was_tried(tmp_path):
     assert "tractor.bands" in message
 
 
+def test_a_band_without_a_weight_is_an_error_unless_declared_weightless(
+        tmp_path):
+    image = tmp_path / "CFIS.254.289.u.fits"
+    image.write_bytes(b"img")
+    with pytest.raises(FileNotFoundError) as err:
+        tractor_tile.find_band_files("254.289", "u", [tmp_path])
+    message = str(err.value)
+    assert "tile 254.289 has no u-band weight" in message
+    assert str(tmp_path / "CFIS.254.289.u.weight.fits.fz") in message
+    assert "tractor.weightless_bands" in message
+    assert tractor_tile.find_band_files(
+        "254.289", "u", [tmp_path], weightless=("u",)
+    ) == (image, None, "megapipe")
+    # An HSC calexp holds its own variance.
+    calexp = tmp_path / "calexp-CFIS_254_289.fits"
+    calexp.write_bytes(b"img")
+    assert tractor_tile.find_band_files(
+        "254.289", "g", [tmp_path]) == (calexp, None, "hsc")
+
+
 def test_tractor_reads_the_r_image_detection_ran_on(tmp_path):
     """The tile's own r image comes before band_dirs, which need not hold it."""
     own = (tmp_path / "output/run_sp_tile_Git/get_images_runner/output"
@@ -173,6 +193,12 @@ def test_tractor_reads_the_r_image_detection_ran_on(tmp_path):
     bands.mkdir()
     (bands / "CFIS.254.289.r.fits").write_bytes(b"other")
     (bands / "CFIS.254.289.u.fits").write_bytes(b"u")
+    for name in ("r", "u"):
+        (bands / f"CFIS.254.289.{name}.weight.fits").write_bytes(b"wt")
+    weight = (tmp_path / "output/run_sp_tile_Uz/uncompress_fits_runner/output"
+              / "CFIS_weight-254-289.fits")
+    weight.parent.mkdir(parents=True)
+    weight.write_bytes(b"wt")
     for dirs in ([], [bands]):
         assert tractor_tile.find_band_files(
             "254.289", "r", dirs, sp_run=tmp_path)[0] == own

@@ -221,8 +221,9 @@ def save_tile_table(final_cat, path, tile_token, w_log):
     Returns
     -------
     dict
-        The catalogue's metadata from the table: ``PHOTOMETRY_BANDS``, the
-        comma-separated bands Tractor measured, from its photometry
+        The catalogue's metadata from Tractor's table: ``PHOTOMETRY_BANDS``,
+        the comma-separated bands it measured, and ``PHOTOMETRY_PSF_STARS``,
+        the stars its PSFs were made from; 0 leaves the tile unmeasured
 
     Raises
     ------
@@ -250,9 +251,10 @@ def save_tile_table(final_cat, path, tile_token, w_log):
         final_cat[name] = table[name].to_numpy()[tile_row]
     w_log.info(f"{len(names)} columns from {path}")
     meta = json.loads((table.schema.metadata or {}).get(b"shapepipe_tractor", "{}"))
-    return (
-        {"PHOTOMETRY_BANDS": ",".join(meta["bands_present"])} if meta else {}
-    )
+    return {
+        "PHOTOMETRY_BANDS": ",".join(meta["bands_present"]),
+        "PHOTOMETRY_PSF_STARS": meta["n_psf_stars_sel"],
+    } if meta else {}
 
 
 def parse_mask_ext_paths(paths_str):

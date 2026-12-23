@@ -582,15 +582,20 @@ counter_psf_filter: false
 # config_tile_Tr.ini). Naming tractor.band_dirs turns it on; without it a run
 # measures r-band shapes only. The r image is the one tile_detect ran on;
 # band_dirs holds the other bands' tiles. `bands`, required with it, are the
-# bands measured: a tile without an image in one of them fails, naming the
-# files looked for, so that no tile is measured in fewer bands unnoticed. For
-# fewer bands, list fewer. The tile's final catalogue records them
-# (PHOTOMETRY_BANDS). Its columns
+# bands measured: a tile without an image or a weight in one of them fails,
+# naming the files looked for, so that no tile is measured otherwise unnoticed.
+# For fewer bands, list fewer; for a band that comes without weights, list it in
+# weightless_bands too, and its noise is estimated from the sky (g and z hold
+# their own variance). The tile's final catalogue records the bands
+# (PHOTOMETRY_BANDS) and the stars its PSFs were made from
+# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and its log warns).
+# Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
 # to tractor_phot-<tile>.parquet. `tractor_photometry: false` turns it off.
 # tractor:
 #   band_dirs: [/path/to/multiband_tiles]
 #   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
+#   weightless_bands: ""
 #   dust_map: /path/to/sfd_ebv.fits   # HEALPix E(B-V); unset, fluxes keep the
 #                                     # Galactic extinction (EXTINCTION_b = 0)
 #   dust_scale: 1.0

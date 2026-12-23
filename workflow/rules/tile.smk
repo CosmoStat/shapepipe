@@ -646,6 +646,9 @@ if TRACTOR_PHOTOMETRY:
         env = {
             "SP_TRACTOR_BAND_DIRS": commas(TRACTOR_CFG["band_dirs"]),
             "SP_TRACTOR_BANDS": commas(TRACTOR_CFG["bands"]),
+            "SP_TRACTOR_WEIGHTLESS_BANDS": commas(
+                TRACTOR_CFG.get("weightless_bands", "")
+            ),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map", "")),
             "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
             "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),

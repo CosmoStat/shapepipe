@@ -760,7 +760,9 @@ class TractorPhotometry:
         Output Parquet path (``tractor_phot-XXX-YYY.parquet``).
     bands : iterable of str, optional
         Bands to measure, default ``BANDS`` (``u, g, r, i, z, z2``). Each must
-        have an image.
+        have an image and a weight.
+    weightless_bands : iterable of str, optional
+        Bands without weights, whose noise is estimated from the sky.
     dust_map_path : path-like or None, optional
         HEALPix FITS dust map for ``E(B-V)`` lookup (e.g. ``sfd_ebv.fits``).
     dust_scale : float, optional
@@ -793,6 +795,7 @@ class TractorPhotometry:
         band_dirs: Iterable[str | Path],
         output_path: str | Path,
         bands: Iterable[str] = BANDS,
+        weightless_bands: Iterable[str] = (),
         dust_map_path: str | Path | None = None,
         dust_scale: float = 1.0,
         backend: str = "auto",
@@ -816,6 +819,7 @@ class TractorPhotometry:
         self.band_dirs = [Path(d) for d in band_dirs if d]
         self.output_path = Path(output_path)
         self.bands = tuple(bands)
+        self.weightless_bands = tuple(weightless_bands)
         self.sp_run = (
             Path(sp_run)
             if sp_run
@@ -876,7 +880,8 @@ class TractorPhotometry:
         # one contiguous (B, H, W) stack allocated after the first is loaded.
         for b in self.bands:
             tile.find_band_files(
-                self.tile_id, b, self.band_dirs, sp_run=self.sp_run
+                self.tile_id, b, self.band_dirs, sp_run=self.sp_run,
+                weightless=self.weightless_bands,
             )
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
@@ -884,7 +889,8 @@ class TractorPhotometry:
 
         def _load_and_prep(band_name: str):
             loaded = tile.load_band_image(
-                self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run
+                self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run,
+                weightless=self.weightless_bands,
             )
             img_b, iv_b, hdr_b, good_b = loaded
             img_c, iv_c, inf = tile.calibrate_band(

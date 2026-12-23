@@ -759,6 +759,31 @@ def _runner_config(**options):
     return cfg
 
 
+@pytest.mark.parametrize("server", [False, True])
+def test_a_tile_without_psf_stars_warns_and_says_so_in_its_metadata(
+        tmp_path, monkeypatch, caplog, server):
+    from shapepipe.modules.jax_psf_package import gpu_server
+    from shapepipe.modules.make_cat_package.make_cat import save_tile_table
+
+    det = _starless_tile(tmp_path, 3)
+    if server:
+        monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+        monkeypatch.setattr(
+            gpu_server, "submit_to_server",
+            lambda _sock, req: gpu_server._dispatch_request(req))
+    log = logging.getLogger("test_tractor")
+    tractor_runner(
+        [str(det)], {"output": str(tmp_path)}, "-123-456",
+        _runner_config(BAND_DIRS=str(tmp_path), BANDS="r"),
+        "TRACTOR_RUNNER", log)
+    (warning,) = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert "tile 123.456 has no PSF star" in warning.getMessage()
+    attrs = save_tile_table(
+        {"NUMBER": np.arange(1, 4)},
+        str(tmp_path / "tractor_phot-123-456.parquet"), "-123-456", log)
+    assert attrs == {"PHOTOMETRY_BANDS": "r", "PHOTOMETRY_PSF_STARS": 0}
+
+
 @pytest.mark.parametrize("backend", ["auto", "gpu"])
 def test_the_server_runs_tractor_where_the_run_asked(
         tmp_path, monkeypatch, backend):
@@ -1235,7 +1260,7 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
 
         def process(self):
             seen["process_calls"] = seen.get("process_calls", 0) + 1
-            return {}
+            return {"n_psf_stars_sel": 30}
 
     def _forbid_second_frostz(*args, **kwargs):
         raise AssertionError("tractor_runner must not invoke FrostzPhotoz twice")

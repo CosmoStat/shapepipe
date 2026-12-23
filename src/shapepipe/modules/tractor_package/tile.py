@@ -159,8 +159,9 @@ def find_band_files(
     band: str,
     search_dirs: Iterable[str | Path],
     sp_run: str | Path | None = None,
+    weightless: Iterable[str] = (),
 ) -> tuple[Path, Path | None, str]:
-    """Locate the image and optional weight file for one band of a tile.
+    """Locate the image and weight file for one band of a tile.
 
     Parameters
     ----------
@@ -173,18 +174,25 @@ def find_band_files(
     sp_run : path-like, optional
         The tile's work directory, default ``$SP_RUN``: its r image and
         weight, the ones detection ran on, come before ``search_dirs``.
+    weightless : iterable of str, optional
+        Bands whose images come without weights; their noise is estimated
+        from the sky.
 
     Returns
     -------
     tuple of (Path, Path or None, str)
         ``(image_path, weight_path, kind)`` where ``kind`` is ``'hsc'`` for
-        ``g`` and ``z`` calexps and ``'megapipe'`` otherwise.
+        ``g`` and ``z`` calexps, which hold their own variance, and
+        ``'megapipe'`` otherwise. The weight is ``None`` for an ``'hsc'`` or
+        ``weightless`` band.
 
     Raises
     ------
     FileNotFoundError
-        If the band has no image: a tile measured in fewer bands than its
-        neighbours would change its photo-z and PSF colours unnoticed.
+        If the band has no image, or no weight and is not ``weightless``: a
+        tile measured in fewer bands than its neighbours, or with errors
+        estimated otherwise, would change its photo-z and PSF colours
+        unnoticed.
 
     """
     images, weights, kind = _band_candidates(tile, band, search_dirs, sp_run)
@@ -195,9 +203,16 @@ def find_band_files(
             + ", ".join(map(str, images))
             + ". To measure fewer bands, list fewer (tractor.bands)."
         )
-    if kind == "hsc":
+    if kind == "hsc" or band in weightless:
         return image, None, kind
-    return image, next((p for p in weights if p.exists()), None), kind
+    weight = next((p for p in weights if p.exists()), None)
+    if weight is None:
+        raise FileNotFoundError(
+            f"tile {tile_name_dot(tile)} has no {band}-band weight for {image};"
+            f" tried {', '.join(map(str, weights))}. For a band that comes"
+            " without weights, list it in tractor.weightless_bands."
+        )
+    return image, weight, kind
 
 
 def read_weight_map(weight_path: Path | str) -> np.ndarray:
@@ -251,6 +266,7 @@ def load_band_image(
     band: str,
     search_dirs: Iterable[str | Path],
     sp_run: str | Path | None = None,
+    weightless: Iterable[str] = (),
 ) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray]:
     """Load one band's image, raw inverse variance, header, and good mask.
 
@@ -270,7 +286,7 @@ def load_band_image(
 
     """
     img_path, weight_path, kind = find_band_files(
-        tile, band, search_dirs, sp_run=sp_run
+        tile, band, search_dirs, sp_run=sp_run, weightless=weightless
     )
     with fits.open(img_path, memmap=False) as hdul:
         if kind == "hsc":

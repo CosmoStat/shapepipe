@@ -319,7 +319,8 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     phot_path = tmp_path / "tractor_phot-144-300.parquet"
     pq.write_table(
         pa.table(cols).replace_schema_metadata(
-            {"shapepipe_tractor": '{"bands_present": ["r", "i"]}'}
+            {"shapepipe_tractor":
+             '{"bands_present": ["r", "i"], "n_psf_stars_sel": 41}'}
         ),
         phot_path,
     )
@@ -341,7 +342,7 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     log = logging.getLogger("test")
     final_cat = {"NUMBER": np.array([1, 2, 3], dtype=np.int64)}
     bands = save_tile_table(final_cat, str(phot_path), "-144-300", log)
-    assert bands == {"PHOTOMETRY_BANDS": "r,i"}
+    assert bands == {"PHOTOMETRY_BANDS": "r,i", "PHOTOMETRY_PSF_STARS": 41}
     assert save_tile_table(final_cat, str(sw_out), "-144-300", log) == {}
     write_final_cat(tmp_path / "final_cat.hdf5", final_cat, bands)
     with h5py.File(tmp_path / "final_cat.hdf5") as cat:

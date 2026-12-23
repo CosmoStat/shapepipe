@@ -268,12 +268,14 @@ def test_photometry_without_an_input_names_the_missing_key(
 def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
     """n_cell and min_psf_stars are exported with the other Tractor options."""
     c = _make_campaign(tmp_path / "campaign",
-                       tractor={**TRACTOR, "n_cell": 7, "min_psf_stars": 9})
+                       tractor={**TRACTOR, "n_cell": 7, "min_psf_stars": 9,
+                                "weightless_bands": "i"})
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_tractor"):
             lines = job.params.pre.split("\n")
             assert "export SP_TRACTOR_BAND_DIRS='/bands/ugiz'" in lines
             assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in lines
+            assert "export SP_TRACTOR_WEIGHTLESS_BANDS='i'" in lines
             assert "export SP_TRACTOR_N_CELL='7'" in lines
             assert "export SP_TRACTOR_MIN_PSF_STARS='9'" in lines
 
