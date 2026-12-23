@@ -25,7 +25,7 @@ outputs:
 # Gaia archive. Without it the run fetches each tile's.
 gaia_star_cat: $staged/scratch/cdaley/self-contained-e2e/aux/gaia_dr3_200tiles.npz
 
-# Photometry in u, g, r, i and z.
+# Photometry in r and every band whose tile is found.
 tractor:
   band_dirs: [$staged/project/6000225/cmurray/unions_multiband_tiles_holiday]
   dust_map: $staged/project/6001537/cmurray/dust_in_our_universe_data/mw_dust/sfd_ebv.fits

@@ -68,13 +68,13 @@ compiled programs, and the rules send it their exposures and tiles.
 | input | key | why |
 |---|---|---|
 | UNIONS sky masks (11 HealSparse maps) | `inputs.masks` | the hand-drawn map keeps stars in M33 and other large objects out of the PSF model, and no pixel rule makes it; all eleven become `MASK_*` columns. Required |
-| dust map | `tractor.dust_map` | public (SFD E(B−V)), but read from disk: photo-z are fitted to dereddened colours. Required for photo-z |
+| dust map | `tractor.dust_map` | public (SFD E(B−V), e.g. LAMBDA's `lambda_sfd_ebv.fits`), but read from disk: photo-z are fitted to dereddened colours. Required for photo-z |
 | photo-z weights | `frostz.bundle` | template corrections and priors trained on spectroscopic redshifts; built once with `python -m shapepipe.modules.frostz_package.bundle` |
 | MegaCam optics and colour terms | in the code | the pixel PSF fit's prior on the focal plane and its response to colour, measured on UNIONS stars; used only by that fit |
 | UNIONS tile catalogues | `inputs.catalogues` | only for `tile_detection: unions_catalogue` |
 | simulated PSF stamps | `psf_dict` | only for `psf_model: fake` |
 
-Two inputs are pixels or public but are not fetched by the workflow: the other
+Two inputs are pixels or public but not fetched by the workflow: the other
 bands' tiles (`sp stage` fetches r), and the Gaia files of the options that
 need stars around whole exposures. `gaia_binary_cat`
 (`star_selection_hsm_gaia*`) comes from `scripts/build_gaia_binaries.py
