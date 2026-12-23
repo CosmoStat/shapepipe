@@ -7,9 +7,10 @@ from collections import Counter
 from pathlib import Path
 
 import pytest
+import yaml
 from snakemake.exceptions import WorkflowError
 
-from tests.workflow.harness import Campaign
+from tests.workflow.harness import REPO, Campaign
 
 BASE_RULES = {
     "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
@@ -396,35 +397,57 @@ def test_unknown_blend_handling_fails_during_parse(tmp_path, resolve_dag):
             pytest.fail("an unknown blend_handling must fail at parse time")
 
 
-INHERITED_BLEND_ENV = {
-    f"{prefix}{name}": value
-    for prefix in ("", "APPTAINERENV_", "SINGULARITYENV_")
-    for name, value in (("SP_SEG_VIGNET", "True"),
-                        ("SP_BLEND_HANDLING", "uberseg"))
-}
+STALE = {"SP_SEG_VIGNET": "True", "SP_BLEND_HANDLING": "uberseg",
+         "SP_EXP_MASK_RUNNER": "weightmask_runner",
+         "SP_NGMIX_WEIGHT_SOURCE": "exposure_weight",
+         "SP_GIVEN_PSF_DIR": "/psf", "SP_PSF_BACKEND": "cpu"}
 
 
-def test_noisefill_ignores_blend_variables_in_the_launch_shell(
+def test_plain_variables_of_the_launch_shell_change_nothing(
         tmp_path, resolve_dag):
-    """A noisefill campaign launched from a shell that still exports the
-    uberseg variables plans exactly the campaign launched from a clean one,
-    and the parse leaves none of them in the environment jobs inherit (the
-    slurm executor submits with --export=ALL from this process)."""
+    """A campaign launched from a shell that exports other options plans exactly
+    the campaign launched from a clean one, and every profile keeps the shell's
+    variables out of the container."""
     campaigns = {}
     for name in ("clean", "dirty"):
         campaigns[name] = Campaign(tmp_path / name, "data", "psfex")
-        campaigns[name].config["blend_handling"] = "noisefill"
+        campaigns[name].config.update(
+            blend_handling="noisefill", exposure_masking="survey")
         campaigns[name].write_config()
     clean, dirty = campaigns["clean"], campaigns["dirty"]
     _, clean_jobs = _surface(clean, resolve_dag)
-
-    with resolve_dag(dirty, launch_env=INHERITED_BLEND_ENV) as dag:
-        leaked = sorted(set(INHERITED_BLEND_ENV) & set(os.environ))
+    with resolve_dag(dirty, launch_env=STALE) as dag:
         dirty_jobs = _jobs(dag, dirty)
-    assert leaked == []
     assert dirty_jobs == clean_jobs
     for _, shell, _ in dirty_jobs.values():
         assert "SP_BLEND_HANDLING" not in (shell or "")
+    profiles = sorted((REPO / "profiles").glob("*/config.yaml"))
+    assert profiles
+    for profile in profiles:
+        args = yaml.safe_load(profile.read_text())["apptainer-args"]
+        assert "--cleanenv" in args.split(), profile
+
+
+@pytest.mark.parametrize("prefix", ["APPTAINERENV_", "SINGULARITYENV_"])
+@pytest.mark.parametrize("name", sorted(STALE))
+def test_variables_that_would_enter_the_container_are_refused(
+        tmp_path, resolve_dag, prefix, name):
+    """A PREFIX_SP_* variable passes --cleanenv into every job and shows in no
+    planned command, so the run stops and names it."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.write_config()
+    with pytest.raises(WorkflowError, match=f"{prefix}{name}.*apptainer_args"):
+        with resolve_dag(campaign, launch_env={prefix + name: STALE[name]}):
+            pytest.fail("the variable must fail at parse time")
+
+
+def test_the_gpu_servers_addresses_enter_the_container(tmp_path, resolve_dag):
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.write_config()
+    servers = {f"APPTAINERENV_{name}": "server.sock" for name in (
+        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER")}
+    with resolve_dag(campaign, launch_env=servers):
+        assert {name: os.environ.get(name) for name in servers} == servers
 
 
 @pytest.mark.parametrize("backend, kernel, runs", [
@@ -450,11 +473,11 @@ def test_a_metacal_kernel_the_engine_lacks_fails_during_parse(
 
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
-    to the merged catalogue's list; only stock ngmix with fusion noise takes
-    it."""
+    to the merged catalogue's list, with per-image detection too; only the
+    numba engine takes it."""
     campaign = Campaign(tmp_path / "rz", "data", "psfex")
     campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
-                           ngmix_backend="stock", per_image_detection=False)
+                           ngmix_backend="numba")
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         for job in dag.jobs_for("tile_ngmix"):

@@ -1,7 +1,6 @@
 """Resolved-DAG checks for exposure_masking=weightmask (default) and survey."""
 
 import hashlib
-import os
 
 import pytest
 from snakemake.exceptions import WorkflowError
@@ -72,6 +71,18 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
         assert "exp_weightmask" not in dag.rule_names
         for (_, _), (pre, _, _) in _jobs(dag, sims).items():
             assert "SP_NGMIX_WEIGHT_SOURCE" not in (pre or "")
+
+
+def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
+    """exposure_masking=weightmask masks and weights image_sims like data."""
+    sims = Campaign(tmp_path / "sims-weightmask", "image_sims", "psfex")
+    sims.config["exposure_masking"] = "weightmask"
+    sims.write_config()
+    with resolve_dag(sims) as dag:
+        assert "exp_weightmask" in dag.rule_names
+        pres = [pre or "" for pre, _, _ in _jobs(dag, sims).values()]
+        assert any("SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" in pre
+                   for pre in pres)
 
 
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
@@ -163,7 +174,7 @@ def test_weightmask_streaks_explicit_override_exports_bool(
 
 
 def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
-    """Invalid mode, image_sims, missing config, or missing flat dir fail."""
+    """Invalid mode, missing config, or missing flat dir fail."""
     bad_mode = Campaign(tmp_path / "bad-mode", "data", "psfex")
     bad_mode.config["exposure_masking"] = "bogus"
     bad_mode.write_config()
@@ -171,13 +182,6 @@ def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
         WorkflowError, match=r"Invalid exposure_masking='bogus'"
     ):
         with resolve_dag(bad_mode):
-            pass
-
-    sims = Campaign(tmp_path / "sims", "image_sims", "fake")
-    sims.config["exposure_masking"] = "weightmask"
-    sims.write_config()
-    with pytest.raises(WorkflowError, match=r"config_exp_Wm\.ini"):
-        with resolve_dag(sims):
             pass
 
     missing_cfg = Campaign(tmp_path / "missing-cfg", "data", "psfex")
@@ -232,40 +236,6 @@ def test_ngmix_weight_source_explicit_overrides(tmp_path, resolve_dag):
             )
         for job in dag.jobs_for("tile_vignets"):
             assert job.params.weight_source == "exposure_weight"
-
-
-INHERITED_WM_ENV = {
-    f"{prefix}{name}": value
-    for prefix in ("", "APPTAINERENV_", "SINGULARITYENV_")
-    for name, value in (
-        ("SP_EXP_MASK_SUBDIR", "run_sp_exp_Wm/weightmask_runner"),
-        ("SP_EXP_MASK_RUNNER", "weightmask_runner"),
-        ("SP_WEIGHTMASK_CONFIG", "/tmp/wm.yml"),
-        ("SP_WEIGHTMASK_STREAKS", "True"),
-        ("SP_WEIGHTMASK_PRESERVE_SURVEY", "False"),
-        ("SP_WEIGHTMASK_FLAT_DIR", "/tmp/flats"),
-        ("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight"),
-    )
-}
-
-
-def test_survey_strips_inherited_weightmask_env_vars(tmp_path, resolve_dag):
-    """Inherited SP_EXP_MASK_* / SP_WEIGHTMASK_* vars are stripped on parse."""
-    clean = Campaign(tmp_path / "clean", "data", "psfex")
-    clean.config["exposure_masking"] = "survey"
-    clean.write_config()
-    dirty = Campaign(tmp_path / "dirty", "data", "psfex")
-    dirty.config["exposure_masking"] = "survey"
-    dirty.write_config()
-    with resolve_dag(clean) as dag:
-        clean_jobs = _jobs(dag, clean)
-
-    with resolve_dag(dirty, launch_env=INHERITED_WM_ENV) as dag:
-        leaked = sorted(set(INHERITED_WM_ENV) & set(os.environ))
-        dirty_jobs = _jobs(dag, dirty)
-
-    assert leaked == []
-    assert dirty_jobs == clean_jobs
 
 
 def test_weightmask_exp_maps_reclaimed_when_wm_output_missing(

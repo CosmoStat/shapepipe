@@ -71,7 +71,14 @@ from pathlib import Path
 
 import yaml
 
-HERE = Path(__file__).resolve().parent
+
+def resolved(path):
+    """``path`` resolved, as a job can open it: Candide's /<disk> links into
+    /automnt, which holds a disk only once something has used the link."""
+    return Path(str(Path(path).resolve()).removeprefix("/automnt"))
+
+
+HERE = resolved(__file__).parent
 REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
@@ -98,7 +105,7 @@ def split(tiles, n):
 
 class Campaign:
     def __init__(self, run_cfg):
-        self.run_cfg = Path(run_cfg).resolve()
+        self.run_cfg = resolved(run_cfg)
         self.raw = yaml.safe_load(self.run_cfg.read_text()) or {}
         self.cfg = run_config.load(REPO / "workflow" / "config.yaml", str(self.run_cfg))
         self.machine = self.cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -171,7 +178,9 @@ class Campaign:
         lines = ["#!/bin/bash",
                  f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
                  f"export SP_PROFILE={shlex.quote(os.environ.get('SP_PROFILE', 'nibi'))}"
-                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}"]
+                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}",
+                 # As bin/sp does, before the forks that start several shards.
+                 "ulimit -Su hard"]
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
         # One set of ngmix GPU servers for all of the job's campaigns (a lone

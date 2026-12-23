@@ -595,6 +595,7 @@ def _final_eval(
         flux_ivar=(1.0 / var_fixed).astype(jnp.float32),
         flux_var_tot=var_tot.astype(jnp.float32),
         flux_ivar_iso=gram[:, 0, 0],
+        sky_level=flux_all[:, n_src],
         skysig=skysig,
         chi2b=chi2b,
         npix=npix,
@@ -796,8 +797,12 @@ def _fit_one(
         psf_rchisq=pout["rchisq"],
     )
     if sig_w is not None:
+        # GAaP sums every pixel that holds light, masked or not, so the fitted
+        # sky (zero unless `sky`) comes off those; blank pixels stay zero.
+        sky_stamp = out["sky_level"][:, None, None] * (data != 0.0)
         gf, gv = _gaap_one(
-            data, ivar, psf_k, x0[0], y0[0], sig_w, kx, ky, stamp_s, fft_n
+            data - sky_stamp, ivar, psf_k, x0[0], y0[0], sig_w,
+            kx, ky, stamp_s, fft_n,
         )
         out["gaap"] = gf
         out["gaap_var"] = gv
@@ -852,7 +857,8 @@ def fit_scenes(
     """Fit ``N`` multi-band scenes on GPU or CPU in compiled fixed batches.
 
     When ``sig_w`` is provided, ideal pixel-PSF GAaP photometry is fused into
-    the same device pass (avoiding a second host-to-device copy of stamps).
+    the same device pass (avoiding a second host-to-device copy of stamps),
+    on the stamp less the sky fitted under ``sky=True``.
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
     n_src = x0.shape[1]

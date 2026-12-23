@@ -66,20 +66,21 @@ CATALOGUE_FILES = ("tiles_DR6/CFIS.{x:03d}.{y:03d}.r.cat",
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
 # The UNIONS sky masks of 29 Sep 2026, one HealSparse map per bit: size and md5.
-# config_tile_Mc.ini reads all eleven.
+# config_tile_Mc.ini reads all eleven. The MaxiMask map (1024) is the one without
+# its small patches (scripts/python/drop_small_mask_patches.py).
 MASKS_DIR = "weak_lensing/ShapePipe/masks"
-MASKS = {f"mask_ugriz_nside131072_n{bit}.hsp": pin for bit, pin in {
-    1: (175841280, "50e10edff669ed8816e3531f34c62c0d"),
-    2: (131065920, "0a0d027280b9a41ac520af3380cc7ae5"),
-    4: (1079521920, "38561e312f45f0b64161cf3efcfbeb4a"),
-    8: (55033920, "e83a648a25887ff6c0a800192f36f463"),
-    16: (148337280, "f0afb879b426f49196756eceed7d2b17"),
-    32: (717229440, "35cb878a79bdc9f6dccf642efcaf4e81"),
-    64: (178367040, "ba2744ced7c5510d3893d5b2186c96b8"),
-    128: (16467840, "fb56700b14263cbcc75f805245ab2dd9"),
-    256: (1563269760, "3b35d2a532a1779b46fcd86841094bb1"),
-    1024: (906874560, "efcc4c9ad78e711bb7ece9ea3e87ec26"),
-    2048: (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
+MASKS = {f"mask_ugriz_nside131072_{name}.hsp": pin for name, pin in {
+    "n1": (175841280, "50e10edff669ed8816e3531f34c62c0d"),
+    "n2": (131065920, "0a0d027280b9a41ac520af3380cc7ae5"),
+    "n4": (1079521920, "38561e312f45f0b64161cf3efcfbeb4a"),
+    "n8": (55033920, "e83a648a25887ff6c0a800192f36f463"),
+    "n16": (148337280, "f0afb879b426f49196756eceed7d2b17"),
+    "n32": (717229440, "35cb878a79bdc9f6dccf642efcaf4e81"),
+    "n64": (178367040, "ba2744ced7c5510d3893d5b2186c96b8"),
+    "n128": (16467840, "fb56700b14263cbcc75f805245ab2dd9"),
+    "n256": (1563269760, "3b35d2a532a1779b46fcd86841094bb1"),
+    "patches-over-16px_n1024": (345741120, "3e4773527272f011e8526ebd0d035cec"),
+    "n2048": (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
 }.items()}
 # E(B-V) of Schlegel, Finkbeiner & Davis (1998) as a HEALPix map (NSIDE 2048),
 # from Chiang (2023), Zenodo record 8207175: address, size and md5.
