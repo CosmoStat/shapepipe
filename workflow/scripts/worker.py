@@ -77,7 +77,6 @@ import build_index  # noqa: E402
 import container as _container  # noqa: E402
 import gpu_servers  # noqa: E402
 import run_config  # noqa: E402
-from tile_universe import read_tiles  # noqa: E402
 
 SCHEMA_VERSION = 2
 
@@ -141,6 +140,18 @@ MAX_TASK_RETRIES = 2
 # ---------------------------------------------------------------------------
 # Filesystem & atomic POSIX primitives
 # ---------------------------------------------------------------------------
+
+
+def read_tiles(path: str | Path) -> list[str]:
+    """Read deduplicated tile IDs from ``path`` (stdlib-only, no numpy on host)."""
+    seen: set[str] = set()
+    tiles: list[str] = []
+    for raw in Path(path).read_text().splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if line and line not in seen:
+            seen.add(line)
+            tiles.append(line)
+    return tiles
 
 
 def now_iso() -> str:
