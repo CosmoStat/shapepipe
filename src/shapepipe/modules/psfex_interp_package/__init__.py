@@ -18,6 +18,11 @@ Description
 
 This module interpolates the PSFEx PSF model.
 
+In ``VALIDATION`` mode it writes, at each held-out star, the HSM moments
+(``G1``, ``G2``, ``T``, ``FLAG``, ``M4_1``, ``M4_2``, ``RHO4``) of the star
+(``HSM_*_STAR``), of the PSF model without the held-out stars' contribution
+(``HSM_*_PSF``) and of the PSF model galaxies receive (``HSM_*_PSF_GAL``).
+
 Module-specific config file entries
 ===================================
 

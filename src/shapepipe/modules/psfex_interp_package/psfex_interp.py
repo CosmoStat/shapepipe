@@ -543,7 +543,7 @@ def _hsm_columns(shapes, obj):
         Shape rows, ``(n_obj, len(_HSM_ROW))`` or a single ``(len(_HSM_ROW),)``
         row; a single row yields Python scalars.
     obj : str
-        Object token, ``"PSF"`` or ``"STAR"``.
+        Object token: ``"PSF"``, ``"PSF_GAL"`` or ``"STAR"``.
 
     Returns
     -------
@@ -940,6 +940,7 @@ class PSFExInterpolator(object):
         self.gal_pos = None
         self.gal_colour = None
         self.interp_PSFs = None
+        self.galaxy_PSFs = None
 
         self._img_number = img_number
 
@@ -1192,7 +1193,12 @@ class PSFExInterpolator(object):
     def process_validation(self, psfex_cat_path=None):
         """Process Validation.
 
-        Process validation steps.
+        Measure the held-out stars and two PSFs at each of them, rendered at
+        the star's position, sub-pixel phase and colour: ``interp_PSFs``, the
+        model without the held-out stars' contribution, which validates the
+        model and feeds the reserve-star gate, and ``galaxy_PSFs``, the model
+        :meth:`process_me` gives galaxies. The two are equal unless the
+        ``.psf`` file has a ``STAR_FIELD``.
 
         Parameters
         ----------
@@ -1281,6 +1287,8 @@ class PSFExInterpolator(object):
                 chrom_sed = star_spectral_moments(
                     r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
                 )
+            self._interpolate(held_out=False, chrom_sed=chrom_sed)
+            self.galaxy_PSFs = self.interp_PSFs
             self._interpolate(held_out=True, chrom_sed=chrom_sed)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
@@ -1320,6 +1328,9 @@ class PSFExInterpolator(object):
             )
 
             self._get_psfshapes(wcs_list)
+            self.galaxy_psf_shapes = _compute_psf_shapes_batch(
+                self.galaxy_PSFs, wcs_list
+            )
             self._get_starshapes(star_vign, wcs_list)
 
             if self._judge_reserve():
@@ -1497,9 +1508,11 @@ class PSFExInterpolator(object):
         test_validation_writer_emits_star_keys checks the emitter.
 
         @sc [label:schema] psfex-validation-hsm-columns
-        Writes ``_hsm_columns`` for both ``PSF`` and ``STAR`` — the exact
-        ``HSM_*`` set ``MergeStarCatPSFEX.process`` reads without fallback;
-        add or rename on both sides together (``test_hsm_column_seams``).
+        Writes ``_hsm_columns`` for ``PSF`` (the model without the held-out
+        stars), ``PSF_GAL`` (the model galaxies receive) and ``STAR``, the
+        exact ``HSM_*`` set ``MergeStarCatPSFEX.process`` reads without
+        fallback; add or rename on both sides together
+        (``test_hsm_column_seams``).
 
         Parameters
         ----------
@@ -1515,6 +1528,7 @@ class PSFExInterpolator(object):
 
         data = {
             **_hsm_columns(self.psf_shapes, "PSF"),
+            **_hsm_columns(self.galaxy_psf_shapes, "PSF_GAL"),
             **_hsm_columns(self.star_shapes, "STAR"),
             **star_dict,
         }

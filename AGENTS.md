@@ -18,7 +18,7 @@ See `tests/README.md`, `workflow/README.md`, and `docs/source/workflow.md` for d
 - **Completeness counts:** a stage's product count is checked against its `expect` in `workflow/scripts/completeness.py`; update both together. `tile_detect`'s catalogue-match record is read only when exactly one `sexcat*.fits` exists and is skipped without error otherwise.
 - **Live `workflow/bin/sp` safety:** bash reads `workflow/bin/sp` while running. While jobs run from a checkout, write a replacement beside it and atomically `mv` it into place; never edit it in place.
 - **Reclaimed scratch:** `tile_ngmix` chunk directories are Snakemake `temp()` outputs (logs are copied to `<tile>/logs/modules/<run name>/`), and production reclaims tile scratch (`clean_tile.py`) and split exposure products (`clean_exposure.py`). Stamp-level checks on a real tile need a private rebuild (see `scripts/validation/masked_pixels/tile_defect_flags.md`).
-- **PSF hold-out stars:** PSF validation catalogues (`validation_psf-*`, merged into `full_starcat_<run>.hdf5`) hold only the 20% hold-out stars, with the model fitted to the other 80% interpolated at them.
+- **PSF hold-out stars:** PSF validation catalogues (`validation_psf-*`, merged into `full_starcat_<run>.hdf5`) hold only the 20% hold-out stars, with the model fitted to the other 80% interpolated at them (`HSM_*_PSF`) and the model galaxies receive (`HSM_*_PSF_GAL`), which some `psfex_reg_prior` values also fit to the hold-out stars.
 
 ## Development workflow
 

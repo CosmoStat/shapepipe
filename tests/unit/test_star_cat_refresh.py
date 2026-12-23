@@ -74,7 +74,7 @@ def test_validation_writer_emits_star_keys(monkeypatch, tmp_path):
     writer._output_path_validation = str(tmp_path / "validation_psf")
     writer._img_number = "-02605805-12"
     writer._galcat_path = "input.fits"
-    writer.psf_shapes = writer.star_shapes = None
+    writer.psf_shapes = writer.galaxy_psf_shapes = writer.star_shapes = None
     writer._write_output_validation({"NUMBER": np.array([9, 20])})
     assert list(saved["EXP_ID"]) == ["02605805", "02605805"]
     assert list(saved["CCD_NB"]) == [12, 12]

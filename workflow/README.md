@@ -699,6 +699,14 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   and stores `CCD_NB` as an int. Every row also carries the ASCII exposure ID
   `EXP_ID` and zero-based `SOURCE_ORDINAL` within the CCD, including when
   the merge reads older validation files without those columns.
+  Each row is a held-out star. `HSM_*_STAR` are the star's moments; `HSM_*_PSF`
+  those of the PSF model without the held-out stars' contribution, for
+  validating the model; `HSM_*_PSF_GAL` those of the PSF model galaxies receive,
+  at the star's position and colour. `joint_stars`, `jax_pixel` and the pixel
+  PSF fitted without PSFEx fit the galaxies' model to the held-out stars too,
+  and the last evaluates it in the faint limit of the brighter-fatter effect;
+  for every other `psfex_reg_prior` the two PSFs are equal. The merge
+  requires the `HSM_*_PSF_GAL` columns in every validation file.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
   SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
