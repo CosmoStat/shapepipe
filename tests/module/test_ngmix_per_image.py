@@ -300,17 +300,19 @@ def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):
         assert near(found, x, 0.0) == 1 and len(found) <= 2, (t, found)
 
 
+@pytest.mark.parametrize("gap", [6, 14])
 @pytest.mark.parametrize("hlr", [0.3, 0.8])
-def test_a_ccd_edge_beside_a_galaxy_leaves_its_shape(tmp_path, hlr):
-    """The first exposure's CCD ends 6 pixels from a galaxy measured almost
+def test_a_ccd_edge_beside_a_galaxy_leaves_its_shape(tmp_path, hlr, gap):
+    """The first exposure's CCD ends ``gap`` pixels from a galaxy measured almost
     without noise. Metacalibration carries the missing light into the pixels
-    beside the edge; the fit leaves them out, so shapes and response are those
-    of a CCD that goes on."""
+    beside the edge: an exposure that ends 6 pixels away takes no part, and one
+    that ends 14 away does, so shapes and response are those of a CCD that
+    goes on."""
     galaxy = [(0.0, 0.0, 1e6, hlr, 0.2, 0.1)]
     x = _wcs(0).all_world2pix(*GRID.sky((0.0, 0.0)), 0)[0].item()
     ends, goes_on = (
         run(draw(tmp_path / name, galaxy, columns=n), [(0.0, 0.0)], (MID,))
-        for name, n in (("ends", round(x) + 6), ("goes_on", NX))
+        for name, n in (("ends", round(x) + gap), ("goes_on", NX))
     )
 
     def shapes(cat):
@@ -353,19 +355,21 @@ def test_filtered_noise_is_the_noise_of_the_filtered_coadd(tmp_path, ray):
         assert np.std(v) == pytest.approx(1.0, abs=0.03), key
 
 
-def test_an_epoch_is_left_out_at_the_same_sky_on_all_five_images():
-    """Metacalibration shears flagged pixels with the light around them: taken
-    back to the unsheared sky, the hole in an epoch's weights sits on them on
-    every image, also far from the patch's centre."""
+@pytest.mark.parametrize("kind, radius", [(pid.INTERPOLATED, 4), (pid.MISSING, 12.5)])
+def test_an_epoch_is_left_out_at_the_same_sky_on_all_five_images(kind, radius):
+    """Metacalibration shears an epoch's defects with the light around them:
+    taken back to the unsheared sky, the hole in its weights sits on them on
+    every image, also far from the patch's centre. Around missing light it
+    reaches ``MISSING_LIGHT_REACH`` from the defect's edge."""
     n, at = ex.PATCH_SIZE, (127 + 70, 127 - 66)
-    defects = np.zeros((2, n, n), dtype=bool)
-    defects[1, at[0] - 1:at[0] + 2, at[1] - 1:at[1] + 2] = True
+    bmasks = np.zeros((2, n, n), dtype=np.int32)
+    bmasks[1, at[0] - 1:at[0] + 2, at[1] - 1:at[1] + 2] = kind
     epochs = [pid.Epoch(np.eye(2) * SCALE, (127, 127))] * 2
     table = np.ones(len(pid.NOISE_SIGMAS))
-    coadder = pid.Coadder(epochs, [1, 1], [1, 1], [table] * 2, [0.3] * 2, (n, n), defects)
+    coadder = pid.Coadder(epochs, [1, 1], [1, 1], [table] * 2, [0.3] * 2, (n, n), bmasks)
     for wmap, unshear in zip(coadder.wmap, np.linalg.inv(pid.shear_matrices())):
         inside = np.argwhere(wmap[1, 5:-5, 5:-5] == 0) + 5
-        assert 10 < len(inside) < 200
+        assert np.sqrt(len(inside) / np.pi) == pytest.approx(radius, abs=1.5)
         v, u = (inside.mean(axis=0) - 127) * SCALE
         found = unshear @ (u, v) / SCALE + 127
         assert found[::-1] == pytest.approx(at, abs=0.35)

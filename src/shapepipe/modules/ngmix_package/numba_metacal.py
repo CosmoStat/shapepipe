@@ -50,7 +50,7 @@ from .per_image_detection import (
     coadder_from_arrays,
     detection_columns,
     filtered_noise,
-    flagged_pixels,
+    defect_masks,
     patch_rows,
     row_on_stamp,
     slot_rows,
@@ -1374,7 +1374,7 @@ def detect_patch(gal_obs_list, owns):
     ims, sigma, nvf, tables = _metacal_epochs(arrays, noise_table=True)
     coadder = coadder_from_arrays(
         arrays["jac"], arrays["offset"], arrays["weight"],
-        flagged_pixels(gal_obs_list), nvf, tables, sigma,
+        defect_masks(gal_obs_list), nvf, tables, sigma,
     )
     return patch_rows(coadder, ims, owns)
 
@@ -1392,8 +1392,8 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     rows : list of per_image_detection.Row
         The detections this stamp fits.
     z_obs : ngmix.observation.Observation, optional
-        The HSC z stamp, metacalibrated as an epoch. A row whose centre its
-        flagged pixels leave visible (:func:`.per_image_detection.visible`)
+        The HSC z stamp, metacalibrated as an epoch. A row whose centre it
+        shows (:func:`.per_image_detection.visible`)
         and whose z PSF is right (:func:`shapepipe.utilities.hsc.psf_wrong_at`)
         is fitted on the epochs and z together, with that row's centre and
         neighbour mask in both bands.
@@ -1420,7 +1420,7 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     per_type = [[] for _ in METACAL_TYPES]
     for row in rows:
         joint = z_obs is not None and visible(
-            row, epochs[-1], flagged_pixels([z_obs])[0], sigma[-1]
+            row, epochs[-1], defect_masks([z_obs])[0], sigma[-1]
         ) and not psf_wrong_at(
             z_obs.meta["psf_wrong"],
             *epochs[-1].pixel(*row["unshear"] @ (row["u"], row["v"])),

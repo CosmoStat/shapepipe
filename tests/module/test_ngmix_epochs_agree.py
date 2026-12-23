@@ -16,7 +16,7 @@ from shapepipe.modules.ngmix_package import numba_metacal as nm
 from shapepipe.modules.ngmix_package.batches import obs_arrays
 from shapepipe.modules.ngmix_package.per_image_detection import (
     coadder_from_arrays,
-    flagged_pixels,
+    defect_masks,
 )
 
 DIM = 51
@@ -52,7 +52,7 @@ def coadd_epochs(constant=(), once=(), seed=0, fwhm=FWHM):
     arrays = obs_arrays(obs)
     ims, sigma, nvf, tables = nm._metacal_epochs(arrays, noise_table=True)
     return ims, coadder_from_arrays(
-        arrays["jac"], arrays["offset"], arrays["weight"], flagged_pixels(obs),
+        arrays["jac"], arrays["offset"], arrays["weight"], defect_masks(obs),
         nvf, tables, sigma,
     )
 

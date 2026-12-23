@@ -26,8 +26,9 @@ and one metacalibrated image:
    and averaged with inverse-variance weights. The noise of the filtered
    coadd is known exactly from the metacalibration operator
    (:func:`filtered_noise`).
-   An epoch is left out wherever flagged pixels would supply more than
-   ``DEFECT_SHARE`` of a point source's light, so a cosmic ray is not an
+   An epoch is left out wherever interpolated pixels would supply more than
+   ``DEFECT_SHARE`` of a point source's light, or light is missing within
+   ``MISSING_LIGHT_REACH`` (:func:`sees`), so a cosmic ray is not an
    object and a hole in one epoch does not dent or split a galaxy that the
    others show; the noise there is that of the epochs that remain.
    Metacalibration shears an epoch's defects and edges with its light, so
@@ -58,7 +59,7 @@ and one metacalibrated image:
 5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is cut at the
    same unsheared position as the row's stamp, metacalibrated like an epoch,
    and joins the row's fit with that row's centre and mask, unless its own
-   flagged pixels hide the centre (:func:`visible`) or the coadd's PSF is
+   defects hide the centre (:func:`visible`) or the coadd's PSF is
    wrong there (:func:`shapepipe.utilities.hsc.psf_wrong_at`).
 
 Rows sharing a stamp are numbered by ``slot``, separately on each image. A
@@ -100,10 +101,25 @@ DISC_RADIUS = 2.5
 # the 51-pixel stamp's half-diagonal, and the centre's offset from its middle.
 MASK_HALF = 40
 
+# What an observation's ``bmask`` says of a defect: its pixels are interpolated
+# from those around it, or its light is missing (off the CCD, or a defect too
+# wide to interpolate, which holds noise).
+INTERPOLATED, MISSING = 1, 2
+
 # An epoch enters the detection coadd at a point where less than this share of
-# a point source's filtered light comes from its flagged pixels: the masked
-# fraction above which metadetection drops an object.
+# a point source's filtered light comes from its interpolated pixels: the
+# masked fraction above which metadetection drops an object.
 DEFECT_SHARE = 0.1
+
+# ... and where no light is missing within this distance [arcsec].
+# @sc [decision:shape_measurement.defect_weighting] missing-light-reach
+# Metacalibration deconvolves the PSF and reconvolves with a round one, which
+# carries a gap into the pixels beside it. 11 MegaCam pixels from a CCD's edge
+# the shear bias of one exposure is below 0.001 for galaxies of 0.3 and 0.5
+# arcsec half-light radius at 0.7 arcsec seeing, and 0.02 for 0.7 arcsec at 0.9.
+# Giving the pixels beside the gap no weight instead leaves a one-sided hole in
+# the fit, and an ellipticity of up to 0.1.
+MISSING_LIGHT_REACH = 2.1
 
 # A detection is dropped when the chance that its epochs differ this much in
 # flux is below AGREE_P, allowing each a fractional error FLUX_TOL for zero
@@ -453,6 +469,35 @@ def neighbour_mask(labels, lab):
 # One patch
 # --------------------------------------------------------------------------- #
 
+def sees(epoch, bmask, sigma):
+    """Where an epoch shows the sky: a function of pixel positions ``(rows, cols)``.
+
+    A place is seen where the epoch's interpolated pixels supply less than
+    ``DEFECT_SHARE`` of the light of a Gaussian of ``sigma`` [arcsec], and its
+    missing light is farther than ``MISSING_LIGHT_REACH``. Both read the
+    defects alone, not the galaxy.
+    """
+    interpolated, missing = bmask == INTERPOLATED, bmask == MISSING
+    share = away = None
+    if interpolated.any():
+        share, = gauss_filter(interpolated.astype(float), epoch, [sigma])
+    if missing.any():
+        away = ndimage.distance_transform_edt(~missing)
+        away *= np.sqrt(abs(np.linalg.det(epoch.jmat)))
+
+    def seen(rows, cols):
+        out = np.ones(np.shape(rows), dtype=bool)
+        if share is not None:
+            out &= Sampler(rows, cols)(share) < DEFECT_SHARE
+        if away is not None:
+            out &= ndimage.map_coordinates(
+                away, (rows, cols), order=1, mode="nearest"
+            ) > MISSING_LIGHT_REACH
+        return out
+
+    return seen
+
+
 class Coadder:
     """The filtered coadds of one patch's metacalibrated epochs.
 
@@ -469,8 +514,8 @@ class Coadder:
         Each epoch's reconvolution PSF sigma [arcsec].
     shape : tuple
         Stamp shape.
-    defects : numpy.ndarray of bool
-        ``(E, N, N)`` flagged pixels of each epoch.
+    bmasks : numpy.ndarray
+        ``(E, N, N)`` ``INTERPOLATED`` and ``MISSING`` pixels of each epoch.
 
     Attributes
     ----------
@@ -478,7 +523,7 @@ class Coadder:
         ``(5, E, n, n)``, for each metacalibrated image in ``METACAL_TYPES``
         order, each epoch's weight at each grid pixel, summing to 1 over the
         epochs that see it and 0 where none does. Metacalibration shears an
-        epoch's edge and flagged pixels with its light, about the stamp's
+        epoch's edge and defects with its light, about the stamp's
         centre, so what an epoch sees at a pixel is read at the unsheared
         position that the image shows there.
     sig_out, sig_ex : numpy.ndarray
@@ -486,7 +531,7 @@ class Coadder:
     """
 
     def __init__(self, epochs, pixel_var, nvf, noise_tables, sigma_reconv,
-                 shape, defects):
+                 shape, bmasks):
         self.epochs = epochs
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
@@ -500,10 +545,7 @@ class Coadder:
         # A point source on the filtered image: reconvolution PSF and
         # existence filter, both of sigma_ex.
         point = np.sqrt(2.0) * self.sigma_ex
-        share = [
-            gauss_filter(d.astype(float), e, [point])[0] if d.any() else None
-            for d, e in zip(defects, epochs)
-        ]
+        shows = [sees(e, b, point) for e, b in zip(epochs, bmasks)]
         # The weights are renormalised so the coadd is an average.
         self.wmap = np.zeros((5, len(epochs), n, n))
         for wmap, unshear in zip(self.wmap, np.linalg.inv(shear_matrices())):
@@ -511,9 +553,7 @@ class Coadder:
             for e, epoch in enumerate(epochs):
                 r, c = epoch.pixel(u, v)
                 seen = (r >= -0.5) & (r <= n - 0.5) & (c >= -0.5) & (c <= n - 0.5)
-                if share[e] is not None:
-                    seen &= Sampler(r, c)(share[e]) < DEFECT_SHARE
-                wmap[e] = self.weights[e] * seen
+                wmap[e] = self.weights[e] * (seen & shows[e](r, c))
             wmap /= np.maximum(wmap.sum(axis=0), 1e-300)
         self.sig_out, self.sig_ex = (
             np.sqrt(np.einsum(
@@ -588,29 +628,27 @@ class Coadder:
         return labels, status, nu, image
 
 
-def visible(row, epoch, defects, sigma_reconv):
-    """Whether an epoch's flagged pixels leave a row's centre visible, as
-    :class:`Coadder` decides for the epochs it searches."""
-    if not defects.any():
-        return True
-    share, = gauss_filter(defects.astype(float), epoch, [np.sqrt(2.0) * sigma_reconv])
+def visible(row, epoch, bmask, sigma_reconv):
+    """Whether an epoch shows a row's centre, as :class:`Coadder` decides for
+    the epochs it searches."""
     centre = row["unshear"] @ (row["u"], row["v"])
-    return bool(Sampler(*np.atleast_2d(epoch.pixel(*centre)).T)(share)[0] < DEFECT_SHARE)
+    at = np.atleast_2d(epoch.pixel(*centre)).T
+    return bool(sees(epoch, bmask, np.sqrt(2.0) * sigma_reconv)(*at)[0])
 
 
 # --------------------------------------------------------------------------- #
 # Shared by the numba and JAX engines
 # --------------------------------------------------------------------------- #
 
-def flagged_pixels(gal_obs_list):
-    """``(E, N, N)`` bool: the pixels each epoch's observation marks as defects."""
+def defect_masks(gal_obs_list):
+    """``(E, N, N)``: the ``bmask`` of each epoch's observation, 0 where it has none."""
     return np.array([
-        obs.bmask != 0 if obs.has_bmask() else np.zeros(obs.image.shape, bool)
+        obs.bmask if obs.has_bmask() else np.zeros(obs.image.shape, np.int32)
         for obs in gal_obs_list
     ])
 
 
-def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv):
+def coadder_from_arrays(jac, offset, weight, bmasks, nvf, tables, sigma_reconv):
     """The :class:`Coadder` of one patch from its epoch arrays.
 
     Parameters
@@ -618,8 +656,8 @@ def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv)
     jac, offset, weight
         As :func:`.batches.obs_arrays`: Jacobians, Jacobian origins as
         ``(row, col)`` offsets from the stamp centre, input weights.
-    defects
-        :func:`flagged_pixels`.
+    bmasks
+        :func:`defect_masks`.
     nvf, tables, sigma_reconv
         Each epoch's metacalibration noise variance factor,
         :func:`filtered_noise` table and reconvolution PSF sigma [arcsec].
@@ -628,7 +666,7 @@ def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv)
     epochs = stamp_epochs(jac, offset, shape)
     pixel_var = [1.0 / np.median(w[w > 0]) for w in weight]
     return Coadder(
-        epochs, pixel_var, nvf, tables, sigma_reconv, shape, defects
+        epochs, pixel_var, nvf, tables, sigma_reconv, shape, bmasks
     )
 
 
