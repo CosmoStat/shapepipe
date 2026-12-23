@@ -1927,7 +1927,7 @@ class PullWorker:
             eprod = self._exp_prod_local(exp)
             targets = [str(elocal / "manifests" / "exp_psf.json")]
             rules = ["exp_get_images", "exp_split", "exp_psf"]
-            set_t = {"exp_split": 1, "exp_psf": task.cpus}
+            set_t = {"exp_split": task.cpus, "exp_psf": task.cpus}
             if self.exposure_masking == "weightmask":
                 rules.insert(2, "exp_weightmask")
                 set_t["exp_weightmask"] = task.cpus
