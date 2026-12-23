@@ -46,7 +46,9 @@ def test_merge_starcat_reads_exactly_what_psfex_validation_writes():
     ``process`` reads every ``_COLUMNS`` source by name with no fallback (only
     ``_OPTIONAL`` is zero-filled), so the table is the read set.
     """
-    written = _written("PSF") | _written("STAR")
+    written = set().union(
+        *map(_written, ("PSF", "PSF_GAL", "PSF_GAL_ZEROFLUX", "STAR"))
+    )
     read = {
         col for _, col in MergeStarCatPSFEX._COLUMNS if col.startswith("HSM_")
     }

@@ -564,9 +564,15 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
 
             sf_data = np.asarray(hdul["STAR_FIELD"].data, dtype=np.float64)
             sf_stamps = np.asarray(hdul["STAR_FIELD_STAMPS"].data, dtype=np.float64)
-            assert sf_data.shape == (2, 4, 19, 9)
+            assert sf_data.shape == (3, 4, 19, 9)
             assert sf_stamps.shape[0] == 4
             np.testing.assert_allclose(sf_data[0, 3] - sf_data[1, 3], BF_X_FAINT, atol=1e-10)
+            # Slot 2 is slot 0 moved from zero flux to slot 1's magnitude
+            np.testing.assert_array_equal(sf_data[2, 3], sf_data[1, 3])
+            for row, card in ((0, "JPSF_BG1"), (2, "JPSF_BFT")):
+                np.testing.assert_allclose(
+                    sf_data[0, row] - sf_data[2, row], BF_X_FAINT * hdr[card], atol=2e-6
+                )
 
         # Read directly through PSFExInterpolator.interpsfex!
         interp = PSFExInterpolator(
@@ -579,7 +585,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             chi2_thresh=10.0,
         )
         pos_test = np.array([[1024.5, 2306.5], [600.0, 1200.0]])
-        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), held_out=True)
+        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), star_field_slot=1)
         assert isinstance(stamps_out, np.ndarray) and stamps_out.shape == (2, 51, 51)
         m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(stamps_out[0])))
         assert abs(m.observed_shape.g1 - g1_true) < 4e-3
@@ -774,7 +780,7 @@ def test_shared_optics_pipeline_roundtrip_and_override(tmp_path):
             chi2_thresh=10.0,
         )
         pos_test = np.array([[1024.5, 2306.5], [600.0, 1200.0]])
-        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), held_out=True)
+        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), star_field_slot=1)
         assert isinstance(stamps_out, np.ndarray) and stamps_out.shape == (2, 51, 51)
         m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(stamps_out[0])))
         assert abs(m.observed_shape.g1 - g1_true) < 8e-3
