@@ -515,4 +515,21 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
         tr_wants_gpu=False,
     )
     assert "exp_psf=2" in args_cpu
+    assert "exp_psf:mem_mb=12000*attempt" in args_cpu
     assert not any(a.startswith("tile_tractor=") for a in args_cpu)
+
+    args_psfex = allocation.packing_args(
+        {"psf_model": "psfex", "psfex_reg_prior": "fp_global", "psf_backend": "auto", "ngmix_backend": "numba"},
+        cores=16,
+        has_jax_gpu=False,
+        tr_wants_gpu=False,
+    )
+    assert "exp_psf:mem_mb=8000*attempt" in args_psfex
+
+    args_fake = allocation.packing_args(
+        {"psf_model": "fake", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "numba"},
+        cores=16,
+        has_jax_gpu=False,
+        tr_wants_gpu=False,
+    )
+    assert "exp_psf:mem_mb=8000*attempt" in args_fake

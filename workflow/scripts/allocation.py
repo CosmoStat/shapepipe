@@ -113,15 +113,17 @@ def tractor_uses_server(cfg):
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
     """Build Snakemake thread and resource packing flags for one allocation."""
     psf_backend = str(pass_cfg.get("psf_backend") or "auto").strip().lower()
-    standalone_psf_gpu = (
-        has_jax_gpu
-        and psf_backend != "cpu"
-        and (pass_cfg.get("psf_model") or "psfex") == "psfex"
+    pixel_psf = (
+        (pass_cfg.get("psf_model") or "psfex") == "psfex"
         and pass_cfg.get("psfex_reg_prior") in run_config.PIXEL_PSF_PRIORS
     )
+    standalone_psf_gpu = has_jax_gpu and psf_backend != "cpu" and pixel_psf
     # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
     # persistent GPU server runs the PSF fit.
     exp_psf_threads = min(4, cores) if standalone_psf_gpu else 2
+    # The pixel PSF solves all stars of an exposure together; budget 12 GB per
+    # attempt for it and keep 8 GB for per-CCD PSFEx fits.
+    exp_psf_mem_mb = 12000 if pixel_psf else 8000
     set_threads = [
         "exp_split=4",
         f"exp_psf={exp_psf_threads}",
@@ -135,7 +137,7 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         "--set-threads",
         *set_threads,
         "--set-resources",
-        "exp_psf:mem_mb=8000*attempt",
+        f"exp_psf:mem_mb={exp_psf_mem_mb}*attempt",
         f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
     ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.
