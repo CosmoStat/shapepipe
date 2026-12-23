@@ -183,6 +183,50 @@ def test_dynamic_gpu_routing_and_cpu_spillover():
     assert gpu_tasks[0].cpus == 2
 
 
+def test_soft_tile_ownership_prevents_sibling_vignet_rebuild_and_reaps_on_death(tmp_path):
+    """While Worker 1 holds soft tile ownership, Worker 2 leaves its ngmix chunks alone;
+    when Worker 1 dies, reap_stale clears ownership so Worker 2 takes over cleanly."""
+    q = wk.QueueStore(tmp_path / "queue", stale_seconds=0.1)
+    t2e = {"254.289": ["e1"]}
+    graph = wk.CampaignGraph(tiles=["254.289"], tile_to_exps=t2e, exp_names={"e1": "e1p"}, ngmix_chunks=2)
+    done = {"exp_prep:e1", "tile_detect:254.289", "tile_vignets:254.289"}
+
+    q.set_tile_owner("254.289", "worker-1")
+    owners = q.scan_owners()
+    assert owners == {"254.289": "worker-1"}
+
+    # Worker 1 sees its own ngmix chunks; Worker 2 does not steal them.
+    w1_tasks = wk.plan_ready_tasks(
+        graph, done, set(), {}, has_tractor=False, has_frostz_separate=False,
+        worker_cpus=8, worker_gpus=0, gpu_stages=set(), active_gpu_stages=set(),
+        local_exps={"e1"}, local_tiles_vignets={"254.289"},
+        worker_id="worker-1", tile_owners=owners,
+    )
+    w2_tasks = wk.plan_ready_tasks(
+        graph, done, set(), {}, has_tractor=False, has_frostz_separate=False,
+        worker_cpus=8, worker_gpus=0, gpu_stages=set(), active_gpu_stages=set(),
+        local_exps={"e1"}, local_tiles_vignets=set(),
+        worker_id="worker-2", tile_owners=owners,
+    )
+    assert len(w1_tasks) == 2
+    assert w2_tasks == []
+
+    # Simulate dead worker-1 on a remote host with expired heartbeat.
+    wk.atomic_write_json(
+        q.owners_dir / wk.task_filename("254.289"),
+        {"tile": "254.289", "worker_id": "worker-1", "host": "dead-node", "pid": 999999, "ts": time.time() - 500},
+    )
+    q.reap_stale("worker-2")
+    assert q.scan_owners() == {}
+    w2_after = wk.plan_ready_tasks(
+        graph, done, set(), {}, has_tractor=False, has_frostz_separate=False,
+        worker_cpus=8, worker_gpus=0, gpu_stages=set(), active_gpu_stages=set(),
+        local_exps={"e1"}, local_tiles_vignets=set(),
+        worker_id="worker-2", tile_owners=q.scan_owners(),
+    )
+    assert [t.task_id for t in w2_after] == ["tile_ngmix:254.289:1", "tile_ngmix:254.289:2"]
+
+
 class FakeSnakemakeRunner:
     """In-process stand-in for SnakemakeUnitRunner exercising PullWorker end-to-end."""
 

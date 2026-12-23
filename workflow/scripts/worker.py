@@ -129,8 +129,8 @@ UNIT_RULES: dict[str, tuple[str, ...]] = {
 }
 
 # Default exposure-cache and active-tile soft bounds.
-DEFAULT_SOFT_EXP_CAP = 24
-DEFAULT_MAX_ACTIVE_TILES = 10
+DEFAULT_SOFT_EXP_CAP = 36
+DEFAULT_MAX_ACTIVE_TILES = 16
 DEFAULT_STALE_SECONDS = 180.0
 DEFAULT_HEARTBEAT_SECONDS = 20.0
 DEFAULT_POLL_SECONDS = 1.5
@@ -559,6 +559,37 @@ class QueueStore:
     def scan_failures(self) -> dict[str, dict[str, Any]]:
         return self._scan_dir(self.failed_dir)
 
+    def scan_owners(self) -> dict[str, str]:
+        """Return ``{tile: worker_id}`` for live soft tile owners."""
+        owners: dict[str, str] = {}
+        for p in self.owners_dir.glob("*.json"):
+            if p.name.startswith("."):
+                continue
+            data = safe_read_json(p)
+            if isinstance(data, dict) and "tile" in data and "worker_id" in data:
+                owners[str(data["tile"])] = str(data["worker_id"])
+        return owners
+
+    def set_tile_owner(self, tile: str, worker_id: str) -> None:
+        atomic_write_json(
+            self.owners_dir / task_filename(tile),
+            {
+                "tile": tile,
+                "worker_id": worker_id,
+                "host": socket.gethostname(),
+                "pid": os.getpid(),
+                "ts": time.time(),
+            },
+        )
+
+    def release_tile_owner(self, tile: str, worker_id: str | None = None) -> None:
+        p = self.owners_dir / task_filename(tile)
+        if worker_id is not None:
+            data = safe_read_json(p)
+            if isinstance(data, dict) and data.get("worker_id") != worker_id:
+                return
+        p.unlink(missing_ok=True)
+
     # --- atomic claim / release / done / fail -------------------------------
 
     def try_claim(
@@ -688,6 +719,13 @@ class QueueStore:
                 if self._is_owner_dead(data):
                     p.unlink(missing_ok=True)
                     reaped.append(str(data.get("task_id") or p.stem))
+            # Release soft tile owners belonging to dead workers.
+            for p in list(self.owners_dir.glob("*.json")):
+                if p.name.startswith("."):
+                    continue
+                data = safe_read_json(p)
+                if isinstance(data, dict) and self._is_owner_dead(data):
+                    p.unlink(missing_ok=True)
             # Prune stale heartbeat files.
             now = time.time()
             for p in list(self.workers_dir.glob("*.json")):
@@ -748,6 +786,8 @@ def plan_ready_tasks(
     active_gpu_stages: set[str],
     local_exps: set[str],
     local_tiles_vignets: set[str],
+    worker_id: str = "",
+    tile_owners: dict[str, str] | None = None,
     soft_exp_cap: int = DEFAULT_SOFT_EXP_CAP,
     max_active_tiles: int = DEFAULT_MAX_ACTIVE_TILES,
     tractor_cpus: int = 8,
@@ -819,9 +859,19 @@ def plan_ready_tasks(
         vig_done = vig_id in done
         all_chunks = [f"tile_ngmix:{t}:{k}" for k in range(1, graph.ngmix_chunks + 1)]
         chunks_done = all(cid in done for cid in all_chunks)
+        owner = (tile_owners or {}).get(t)
+        owned_elsewhere = bool(owner and worker_id and owner != worker_id)
 
         # tile_finalize
-        if vig_done and chunks_done and tr_done and fin_id not in done and fin_id not in claimed and not blocked_by_fail(fin_id):
+        if (
+            vig_done
+            and chunks_done
+            and tr_done
+            and not owned_elsewhere
+            and fin_id not in done
+            and fin_id not in claimed
+            and not blocked_by_fail(fin_id)
+        ):
             c, m = _spec("tile_finalize")
             hot = 0 if t in local_tiles_vignets else 1
             ready.append(
@@ -830,7 +880,7 @@ def plan_ready_tasks(
             continue
 
         # tile_ngmix chunks
-        if vig_done and tr_done:
+        if vig_done and tr_done and not owned_elsewhere:
             hot = 0 if t in local_tiles_vignets else 1
             ngmix_on_gpu = "tile_ngmix" in gpu_stages and worker_gpus > 0
             # Spillover: if GPU workers actively serve tile_ngmix and this is a
@@ -1909,6 +1959,10 @@ class PullWorker:
                     self._tile_stamps_shared(tile),
                     replace_existing=True,
                 )
+            else:
+                # Keep CPU shape chunks pinned to this worker while it is alive
+                # so sibling CPU workers never duplicate tile_vignets.
+                self.queue.set_tile_owner(tile, self.worker_id)
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
 
@@ -2033,6 +2087,7 @@ class PullWorker:
             shutil.rmtree(self._tile_shared(tile), ignore_errors=True)
             shutil.rmtree(self._tile_stamps_shared(tile), ignore_errors=True)
             self._local_tiles_vignets.discard(tile)
+            self.queue.release_tile_owner(tile)
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
 
@@ -2258,6 +2313,7 @@ class PullWorker:
 
                     claims = set(self.queue.scan_claims())
                     failures = self.queue.scan_failures()
+                    tile_owners = self.queue.scan_owners()
                     candidates = plan_ready_tasks(
                         graph,
                         done_set,
@@ -2271,6 +2327,8 @@ class PullWorker:
                         active_gpu_stages=self.queue.active_gpu_stages(),
                         local_exps=set(self._local_exps),
                         local_tiles_vignets=set(self._local_tiles_vignets),
+                        worker_id=self.worker_id,
+                        tile_owners=tile_owners,
                         soft_exp_cap=self.soft_exp_cap,
                         max_active_tiles=self.max_active_tiles,
                         tractor_cpus=self.tractor_cpus,
@@ -2334,6 +2392,8 @@ class PullWorker:
         finally:
             for task, _ in list(in_flight.values()):
                 self.queue.release_claim(task.task_id, self.worker_id)
+            for t in list(self._local_tiles_vignets):
+                self.queue.release_tile_owner(t, self.worker_id)
             self.queue.remove_heartbeat(self.worker_id)
             if self._gpu_procs:
                 gpu_servers.stop(self._gpu_procs)
