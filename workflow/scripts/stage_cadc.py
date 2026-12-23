@@ -382,7 +382,9 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
     that does not come stops no other; those are named at the end.
     """
     check_certificate(cert)
-    other = [f.dest for f in shared if f.dest.is_file() and f.dest.stat().st_size != f.size]
+    # The size first: it spares reading a file that differs in it.
+    other = [f.dest for f in shared if f.dest.is_file()
+             and (f.dest.stat().st_size != f.size or _md5(f.dest) != f.md5)]
     if other:
         sys.exit("sp stage: these files are not the version this run reads:\n  "
                  + "\n  ".join(map(str, other))

@@ -91,7 +91,7 @@ A key names a file of your own instead: `tractor.band_dirs`, `tractor.dust_map`,
 `frostz.bundle`, `gaia_star_cat` (all tiles' stars), `gaia_binary_cat` and
 `gaia_colour_cat` (all exposures'). `frostz_package.bundle` makes a bundle of
 newly trained weights. The masks and the dust map change version with the code;
-the stage stops at a map of another size rather than reading or replacing it.
+the stage stops at another version of a map rather than using or replacing it.
 An image that the archive has replaced since it was staged is not noticed:
 delete it to fetch it again.
 

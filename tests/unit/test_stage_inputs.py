@@ -236,17 +236,19 @@ def test_a_data_run_gets_the_pinned_sky_masks(tmp_path, archive, small_masks):
     assert not stage_cadc.shared_files({**cfg, "input_type": "image_sims"})
 
 
+@pytest.mark.parametrize("august", [b"August", b"Aug!" * 4])
 def test_another_version_of_the_masks_is_neither_kept_nor_overwritten(
-        tmp_path, archive, small_masks):
-    """On disk it stops the stage; in the archive it is not accepted."""
+        tmp_path, archive, small_masks, august):
+    """On disk it stops the stage, though it has the size of the pinned one; in
+    the archive it is not accepted."""
     cfg = _data_config(tmp_path)
     old = tmp_path / "masks" / "mask_n4.hsp"
     old.parent.mkdir()
-    old.write_bytes(b"August")
+    old.write_bytes(august)
     with pytest.raises(SystemExit, match="not the version this run reads.*\n.*mask_n4"):
         stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
                          include_catalogues=False)
-    assert old.read_bytes() == b"August"
+    assert old.read_bytes() == august
     old.unlink()
     archive.files[f"/{stage_cadc.MASKS_DIR}/mask_n4.hsp"] = b"next year's mask"
     with pytest.raises(SystemExit, match="did not come: mask_n4.hsp"):
