@@ -397,7 +397,7 @@ def load_exposure_from_tar(
             if not member.isfile():
                 continue
             bn = Path(member.name).name
-            if bn.startswith("star_split_ratio_90-") and bn.endswith(".fits"):
+            if bn.startswith(("star_split_ratio_90-", "star_split_ratio_100-")) and bn.endswith(".fits"):
                 tr_b[_ccd_id(bn)] = tf.extractfile(member).read()
             elif (not train_only) and bn.startswith("star_split_ratio_10-") and bn.endswith(".fits"):
                 te_b[_ccd_id(bn)] = tf.extractfile(member).read()
@@ -443,6 +443,16 @@ def load_exposure_from_files(
         eid, tr_map, te_map, psf_b, cat_b,
         require_psf=require_psf, train_only=train_only, compute_wcs_jac=compute_wcs_jac,
     )
+
+
+def load_exposure(source: str | Path) -> ExposureData:
+    """Load an exposure's stars from a tar or a directory of ``star_split_ratio_*`` catalogues."""
+    source = Path(source)
+    if not source.is_dir():
+        return load_exposure_from_tar(source, require_psf=False, compute_wcs_jac=False)
+    fitted = [p for r in (90, 100) for p in sorted(source.glob(f"star_split_ratio_{r}-*.fits"))]
+    reserve = sorted(source.glob("star_split_ratio_10-*.fits"))
+    return load_exposure_from_files(fitted, reserve)
 
 
 def load_exposure_from_ccds(
