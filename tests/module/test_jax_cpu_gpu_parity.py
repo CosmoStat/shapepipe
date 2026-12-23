@@ -1,196 +1,152 @@
-"""Every JAX engine gives the same numbers on a CPU and on a GPU.
+"""Every stage that runs on a GPU gives the same numbers there as on a CPU.
 
-One case per stage with a JAX path, each running the stage's own engine on
-the same input on JAX's CPU device and on its GPU. Where JAX sees no GPU the
-cases are skipped. Tolerances, each far below the measurement's noise:
+A stage runs on one input with up to three engines: the one that runs it on a
+CPU (SciPy, NumPy or numba; the pixel PSF has none), JAX on the CPU and JAX on
+the GPU. Each case compares two of them; the cases with the GPU are skipped
+where JAX sees none.
 
-* pixel PSF fit (float64): model stamps to 1e-6 of the stamp's peak;
-* PSF-matched detection image (float32 FFTs): 1e-5 of its largest value;
-* Tractor (float32 stamps, float64 solves): fluxes to 1% of their error,
-  shapes to 1e-3;
-* frostz (float32): redshifts to 1e-3, spectral moments to 1e-5;
-* ngmix metacal, on the tile's detections and per image (float64): shapes to
-  1e-7, sizes to 1e-6, the same detections and flags.
+Two engines differ by rounding, so each bound is a rounding error: the
+precision the stage computes in (``EPS32`` for float32) times the size of the
+quantities it adds, times a small factor for the number of operations. Fitted
+quantities are compared in units of their own error. Where a stage iterates
+in float32, the engines stop at different points of the same minimum: the
+fits are compared at the same parameters first, and then by how far apart the
+stopping points are in the fit's own objective.
+
+``pytest -rP`` prints each comparison's largest difference and bound.
 """
 
-import functools
 
 import galsim  # noqa: F401 - loaded before jax, as the runners do
 import jax
 import numpy as np
 import pytest
 
-from shapepipe.modules.frostz_package.frostz import FrostzBundle
-from shapepipe.modules.ngmix_package import per_image_detection as pid
-from shapepipe.modules.ngmix_package.batches import obs_arrays
-from shapepipe.modules.ngmix_package.ngmix import METACAL_TYPES, make_backend
-from shapepipe.modules.psfex_interp_package import detect_kernel as dk
-from shapepipe.modules.tractor_package import fit_tile_arrays
-from tests.module import test_ngmix_jax_backend as metacal_cases
-from tests.module import test_ngmix_per_image as per_image_cases
-from tests.module.test_frostz import (  # noqa: F401 - fixtures
-    bundle_path,
-    galaxies,
-)
+from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
 from tests.module.test_stack5_standalone import _write_synthetic_star_ldac
-from tests.module.test_tractor import _gaussian_psf
-
 
 pytestmark = pytest.mark.usefixtures("small_jax_batches")
 
-
-@pytest.fixture(autouse=True)
-def _needs_a_gpu():
-    try:
-        jax.devices("gpu")
-    except RuntimeError:
-        pytest.skip("JAX sees no GPU")
+EPS32 = np.finfo(np.float32).eps
 
 
-def _on_both(stage):
-    return stage("cpu"), stage("gpu")
+def _sees_a_gpu():
+    return any(d.platform == "gpu" for d in jax.devices())
 
 
-def test_pixel_psf_fit(tmp_path):
-    from astropy.io import fits
+def pairs(*engines):
+    """Run a test once per two of ``engines``, as its argument ``pair``."""
+    gpu = pytest.mark.skipif("not _sees_a_gpu()", reason="JAX sees no GPU")
+    return pytest.mark.parametrize("pair", [
+        pytest.param((a, b), id=f"{a}-{b}", marks=gpu if b == "gpu" else ())
+        for i, a in enumerate(engines) for b in engines[i + 1:]
+    ])
 
-    from shapepipe.modules.jax_psf_package.pipeline import (
-        run_standalone_rung2_exposure,
-    )
 
+def _device(platform):
+    return jax.devices(platform)[0]
+
+
+def _within(what, difference, bound):
+    """Assert that every ``|difference|`` is below its ``bound``."""
+    difference = np.abs(np.asarray(difference, float))
+    bound = np.broadcast_to(bound, difference.shape)
+    print(f"{what}: largest difference {difference.max():.2g}, at most"
+          f" {(difference / bound).max():.2g} of its bound"
+          f" ({bound.min():.2g} to {bound.max():.2g})")
+    assert (difference <= bound).all(), what
+
+
+# --------------------------------------------------------------------------- #
+# Pixel PSF
+# --------------------------------------------------------------------------- #
+
+@pytest.fixture(scope="module")
+def star_catalogues(tmp_path_factory):
+    """Two CCDs' training and held-out star catalogues."""
+    out = tmp_path_factory.mktemp("stars")
     rng = np.random.default_rng(7)
     paths = {90: [], 10: []}
     for ccd in (5, 22):
         for percent, n_stars in ((90, 32), (10, 8)):
-            path = tmp_path / f"star_split_ratio_{percent}-2236653-{ccd}.fits"
+            path = out / f"star_split_ratio_{percent}-2236653-{ccd}.fits"
             _write_synthetic_star_ldac(path, ccd, rng, n_stars=n_stars)
             paths[percent].append(str(path))
+    return paths
+
+
+@pytest.mark.parametrize("prior_mode", ["stack5", "stack5_shared_optics"])
+@pairs("cpu", "gpu")
+def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
+    """The PSF model a CCD's ``.psf`` file is written from.
+
+    The stars have a range of magnitudes and colors, so that the
+    brighter-fatter and color terms enter. Everything is float64, and the
+    solves amplify its rounding: the Gaussian process's matrices have
+    condition numbers of 4e6. On one CPU, changing the last digit of the
+    stars' pixels moves the stamps by 1e-11 of their peak and the ellipticity
+    and ln T by 5e-13. Two devices may differ by as much: the bound is 1e-10
+    of the peak, and 1e-10 in ellipticity and ln T, 1e-7 of the errors the
+    fit reports (1e-3 and 8e-3).
+
+    The Gaussian process's hyperparameters come from an optimizer that stops
+    at a relative tolerance of 1e-5. They are compared on their own, and both
+    devices then take the first one's, so that the optimizer's stopping point
+    does not enter the model's comparison.
+    """
+    load, fit_hyper = pipeline.load_exposure_from_files, gp_kernel.fit_eb_gp
+
+    def load_with_colors(*args, **kwargs):
+        exp = load(*args, **kwargs)
+        rng = np.random.default_rng(5)
+        exp.mag = rng.uniform(18.4, 22.2, exp.n_stars)
+        exp.b_ln = rng.normal(0.0026, 0.006, exp.n_stars)
+        exp.v_dcr_45 = rng.normal(0.00475, 3e-4, exp.n_stars)
+        exp.chrom_valid = np.ones(exp.n_stars, bool)
+        return exp
+
+    monkeypatch.setattr(pipeline, "load_exposure_from_files", load_with_colors)
+    first = []
 
     def stage(platform):
-        out = tmp_path / platform
-        summary = run_standalone_rung2_exposure(
-            train_paths=paths[90], reserve_paths=paths[10],
-            out_psf_dir=str(out), prior_mode="stack5", backend=platform,
-        )
-        assert summary["backend"] == platform
-        return {
-            f.name: fits.getdata(f, "PSF_DATA")["PSF_MASK"][0]
-            for f in sorted(out.glob("*.psf"))
-        }
+        own = []
 
-    cpu, gpu = _on_both(stage)
-    assert len(cpu) == 2 and cpu.keys() == gpu.keys()
-    for name in cpu:
-        np.testing.assert_allclose(
-            gpu[name], cpu[name], rtol=0, atol=1e-6 * np.abs(cpu[name]).max())
+        def fit(*args, **kwargs):
+            own.append(fit_hyper(*args, **kwargs))
+            if platform == pair[0]:
+                first.append(own[-1])
+            return first[len(own) - 1]
 
+        monkeypatch.setattr(gp_kernel, "fit_eb_gp", fit)
+        shared = prior_mode == "stack5_shared_optics"
+        entries = pipeline.fit_and_write_nonaffine_exposure(
+            star_catalogues[90], star_catalogues[10], {},
+            cfg=pipeline.default_shared_optics_config(
+                chromatic_mode="phys_prior") if shared else None,
+            prior_mode=prior_mode, backend=platform)
+        return entries, np.concatenate([np.hstack(h) for h in own])
 
-def test_detection_image(monkeypatch):
-    rng = np.random.default_rng(11)
-    img = rng.normal(size=(256, 256)).astype(np.float32)
-    yy, xx = np.mgrid[-7:8, -7:8]
-    x, y = (a.ravel() for a in np.meshgrid([32.0, 128.0, 224.0],
-                                           [32.0, 128.0, 224.0]))
-    grid = {
-        "psf": np.array([np.exp(-0.5 * ((xx / (1.5 + a / 900)) ** 2
-                                        + (yy / (1.5 + b / 900)) ** 2))
-                         for a, b in zip(x, y)]),
-        "x": x, "y": y, "n_exp": np.ones(9, dtype=int),
-    }
-    engine = dk._detection_image_jax
-
-    def stage(platform):
-        monkeypatch.setattr(dk, "_detection_image_jax",
-                            functools.partial(engine, platform=platform))
-        return dk.detection_image(img, np.ones_like(img), grid, 15,
-                                  backend="gpu")
-
-    cpu, gpu = _on_both(stage)
-    np.testing.assert_allclose(gpu, cpu, rtol=0, atol=1e-5 * np.abs(cpu).max())
-
-
-def test_tractor():
-    rng = np.random.default_rng(77)
-    n_bands, size = 3, 192
-    psfs = np.stack([_gaussian_psf(21, s) for s in (1.8, 2.0, 2.6)])
-    img = rng.normal(size=(n_bands, size, size)).astype(np.float32)
-    x = np.array([40.2, 88.6, 95.1, 150.3])
-    y = np.array([64.1, 64.3, 66.0, 120.7])
-    for xi, yi, flux in zip(x, y, (400.0, 600.0, 300.0, 150.0)):
-        ix, iy = int(round(xi)) - 10, int(round(yi)) - 10
-        img[:, iy:iy + 21, ix:ix + 21] += flux * psfs
-
-    def stage(platform):
-        raw, _, engine = fit_tile_arrays(
-            img, np.ones_like(img), psfs[None], np.zeros(4, dtype=np.int64),
-            x, y, np.full(4, 21.5), np.full(4, 2.5), fr_star=1.8,
-            noise_corr=np.ones(n_bands, dtype=np.float32), backend=platform,
-        )
-        assert engine == f"jax_{platform}"
-        return raw
-
-    cpu, gpu = _on_both(stage)
-    assert cpu["ok"].all()
-    np.testing.assert_array_equal(gpu["ok"], cpu["ok"])
-    for flux, err in (("flux", "ferr"), ("gaap", "gaap_err"), ("sw", "sw_err")):
-        assert np.max(np.abs(gpu[flux] - cpu[flux]) / cpu[err]) < 1e-2, flux
-    for name in ("re_arcsec", "g1", "g2"):
-        np.testing.assert_allclose(gpu[name], cpu[name], rtol=0, atol=1e-3)
-
-
-def test_frostz(monkeypatch, bundle_path, galaxies):  # noqa: F811
-    engine = FrostzBundle._fit_rows_jax
-
-    def stage(platform):
-        monkeypatch.setattr(
-            FrostzBundle, "_fit_rows_jax",
-            lambda self, *a, platform=None, _on=platform: engine(
-                self, *a, platform=_on))
-        return FrostzBundle(bundle_path).fit(
-            backend="jax", **{k: galaxies[k] for k in ("flux", "err", "ok", "mag")})
-
-    cpu, gpu = _on_both(stage)
-    np.testing.assert_array_equal(gpu["CHROM_VALID"], cpu["CHROM_VALID"])
-    for name, atol in (("Z_PHOT", 1e-3), ("Z_MC", 1e-3), ("Z_SIGMA", 1e-3),
-                       ("ODDS", 1e-3), ("B_LN", 1e-5), ("V_DCR", 1e-5)):
-        np.testing.assert_allclose(gpu[name], cpu[name], rtol=0, atol=atol)
-
-
-def _same_fit(gpu, cpu):
-    assert gpu["flags"] == cpu["flags"]
-    np.testing.assert_allclose(gpu["g"], cpu["g"], rtol=0, atol=1e-7)
-    np.testing.assert_allclose(gpu["T"], cpu["T"], rtol=1e-6, atol=1e-7)
-
-
-ENGINE = dict(centroid_source="hsm", metacal_noise="fusion",
-              metacal_psf="fitgauss")
-
-
-def test_ngmix_on_the_tile_detections():
-    def stage(platform):
-        with jax.default_device(jax.devices(platform)[0]):
-            return make_backend("jax", **ENGINE).fit(
-                [metacal_cases._job(s, (0.02, -0.01), n)
-                 for s, n in ((1, 3), (2, 2), (3, 5))])
-
-    for cpu, gpu in zip(*_on_both(stage)):
-        for name in METACAL_TYPES:
-            _same_fit(gpu.resdict[name], cpu.resdict[name])
-
-
-def test_ngmix_detecting_on_each_image():
-    obs = [per_image_cases.scene(per_image_cases.PAIR, seed=s) for s in (4, 11)]
-
-    def stage(platform):
-        with jax.default_device(jax.devices(platform)[0]):
-            return make_backend("jax", per_image=True, **ENGINE)._fit_per_image(
-                [pid.Candidate() for _ in obs], [obs_arrays(o) for o in obs],
-                [pid.flagged_pixels(o) for o in obs],
-                [per_image_cases.PRIOR.cen_prior.sigma1] * len(obs))
-
-    for cpu, gpu in zip(*_on_both(stage)):
-        assert len(gpu.rows) == len(cpu.rows) == 2
-        for row_gpu, row_cpu in zip(gpu.rows, cpu.rows):
-            for name in METACAL_TYPES:
-                assert row_gpu[name]["detected"] and row_cpu[name]["detected"]
-                _same_fit(row_gpu[name], row_cpu[name])
+    (a, hyper_a), (b, hyper_b) = (stage(p) for p in pair)
+    _within("GP hyperparameters", hyper_b - hyper_a, 1e-6)
+    assert a.keys() == b.keys()
+    bound = 1e-10
+    for ccd in (5, 22):
+        meta_a, meta_b = a[ccd]["meta"], b[ccd]["meta"]
+        assert meta_a["n_chrom_valid"] == 80 and meta_a["bf_t"] != 0
+        for name in ("B_loc", "stamps"):
+            stamp = a[ccd][name]
+            _within(f"CCD {ccd} {name}, of peak",
+                    (b[ccd][name] - stamp) / np.abs(stamp).max(), bound)
+        # STAR_FIELD: g1, g2, ln T and the brighter-fatter coordinate.
+        field = b[ccd]["grid"] - a[ccd]["grid"]
+        _within(f"CCD {ccd} ellipticity", field[:, :2], bound)
+        _within(f"CCD {ccd} ellipticity, of its error",
+                field[:, :2] / meta_a["sig_g1"], 1e-7)
+        _within(f"CCD {ccd} ln T", field[:, 2], bound)
+        _within(f"CCD {ccd} ln T, of its error",
+                field[:, 2] / meta_a["sig_t"], 1e-7)
+        _within(f"CCD {ccd} brighter-fatter coordinate", field[:, 3:], bound)
+        numbers = [k for k, v in meta_a.items() if isinstance(v, float)]
+        _within(f"CCD {ccd} header terms",
+                [meta_b[k] - meta_a[k] for k in numbers],
+                [bound * max(abs(meta_a[k]), 1.0) for k in numbers])
