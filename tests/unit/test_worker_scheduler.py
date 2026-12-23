@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 import threading
@@ -626,3 +627,41 @@ def test_retry_failed_after_ngmix_waits_for_reclaimed_exposure(tmp_path):
     assert "exp_prep:e1" in call_ids and "tile_vignets:254.289" in call_ids
     assert call_ids.index("exp_prep:e1") < call_ids.index("tile_vignets:254.289")
     assert (prod_dir / "tiles" / "25" / "254.289" / "final_cat-254.289.hdf5").is_file()
+
+
+def test_exp_persist_manifest_relocates_local_tar_path_to_shared_products(tmp_path):
+    """Published exp_persist.json and exp_maps.json point to shared products_dir, not worker local_root."""
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n")
+    run_dir = tmp_path / "run_reloc"
+    prod_dir = tmp_path / "prod_reloc"
+    index_db = prod_dir / "index" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["2086585"]})
+    cfg_path = _base_cfg(tmp_path, tile_list, run_dir, prod_dir, index_db, ngmix_chunks=1)
+
+    w = wk.PullWorker(
+        cfg_path, cpus=4, mem_gb=32.0, gpus=0, local_root=tmp_path / "w1_scratch", worker_id="w1"
+    )
+    eprod = w._exp_prod_local("2086585")
+    (eprod / "manifests").mkdir(parents=True, exist_ok=True)
+    (eprod / "psf").mkdir(parents=True, exist_ok=True)
+    (eprod / "maps").mkdir(parents=True, exist_ok=True)
+    (eprod / "psf" / "2086585.tar").write_bytes(b"tar")
+    (eprod / "maps" / "maps-2086585.hsp").write_bytes(b"hsp")
+    wk.atomic_write_json(
+        eprod / "manifests" / "exp_persist.json",
+        {"stage": "exp_persist", "tar": str(eprod / "psf" / "2086585.tar")},
+    )
+    wk.atomic_write_json(
+        eprod / "manifests" / "exp_maps.json",
+        {"stage": "exp_maps", "fragment": str(eprod / "maps" / "maps-2086585.hsp")},
+    )
+
+    w._relocate_exp_product_manifests(eprod)
+    wk.publish_dir_atomic(eprod, w._exp_prod_shared("2086585"), replace_existing=True)
+
+    pers = json.loads((w._exp_prod_shared("2086585") / "manifests" / "exp_persist.json").read_text())
+    maps = json.loads((w._exp_prod_shared("2086585") / "manifests" / "exp_maps.json").read_text())
+    assert pers["tar"] == str(prod_dir / "exp" / "20" / "2086585" / "psf" / "2086585.tar")
+    assert maps["fragment"] == str(prod_dir / "exp" / "20" / "2086585" / "maps" / "maps-2086585.hsp")
+    assert Path(pers["tar"]).is_file() and Path(maps["fragment"]).is_file()

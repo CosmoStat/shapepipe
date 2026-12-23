@@ -1981,6 +1981,30 @@ class PullWorker:
                 rmtree_atomic(self._exp_local(e))
                 self._local_exps.discard(e)
 
+    def _relocate_exp_product_manifests(self, eprod: Path) -> None:
+        """Rewrite worker-local products_dir prefixes in exp manifests to shared_products_dir."""
+        man_dir = eprod / "manifests"
+        if not man_dir.is_dir():
+            return
+        local_prefix = str(self.local_products)
+        shared_prefix = str(self.shared_products_dir)
+        if local_prefix == shared_prefix:
+            return
+        for mf in man_dir.glob("*.json"):
+            data = safe_read_json(mf)
+            if not isinstance(data, dict):
+                continue
+            changed = False
+            for key in ("tar", "fragment"):
+                val = data.get(key)
+                if isinstance(val, str) and (
+                    val == local_prefix or val.startswith(local_prefix + os.sep)
+                ):
+                    data[key] = shared_prefix + val[len(local_prefix):]
+                    changed = True
+            if changed:
+                atomic_write_json(mf, data)
+
     # --- unit executors (all delegate to SnakemakeUnitRunner) ---------------
 
     def _execute_task(
@@ -2022,6 +2046,7 @@ class PullWorker:
             tc = time.monotonic()
             with self._exp_publish_sem:
                 if self.persists_psf and eprod.is_dir():
+                    self._relocate_exp_product_manifests(eprod)
                     publish_dir_atomic(eprod, self._exp_prod_shared(exp), replace_existing=True)
                 publish_dir_atomic(elocal, self._exp_cache_dir(exp), ignore=self._exp_cache_ignore)
             self._local_exps.add(exp)
@@ -2824,6 +2849,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--mem-gb", type=float, default=None)
     p.add_argument("--gpus", type=int, default=None)
     p.add_argument("--local-root", type=Path, default=None)
+    p.add_argument("--worker-id", type=str, default=None)
     p.add_argument("--soft-exp-cap", type=int, default=DEFAULT_SOFT_EXP_CAP)
     p.add_argument("--max-active-tiles", type=int, default=DEFAULT_MAX_ACTIVE_TILES)
     p.add_argument("--stale-seconds", type=float, default=DEFAULT_STALE_SECONDS)
@@ -2848,6 +2874,7 @@ def main(argv: list[str] | None = None) -> int:
         gpu_idle_exit=args.gpu_idle_exit,
         stage_stamps=args.stage_stamps,
         retry_failed=args.retry_failed,
+        worker_id=args.worker_id,
     )
     if args.status:
         return print_status(worker)
