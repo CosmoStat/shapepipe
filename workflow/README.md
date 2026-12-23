@@ -98,8 +98,9 @@ pipeline on every input:
    in `FINAL_CAT_EXTRA_PARAMS`. Give a new engine a case in
    `tests/module/test_jax_cpu_gpu_parity.py`.
 5. Test the plan in `tests/workflow/`. Unchanged pins there
-   (`params_pin*.json`) show that runs without the key rerun nothing. A science
-   choice also gets an option in `analyses/<stage>/astra.yaml`.
+   (`params_pin*.json`) show that runs without the key keep their commands, so
+   that the key makes no finished tile rerun (an edited workflow script or a new
+   image still can). A science choice also gets an option in `analyses/<stage>/astra.yaml`.
 
 ## Quick start: one run, each rule its own Slurm job (Nibi)
 
