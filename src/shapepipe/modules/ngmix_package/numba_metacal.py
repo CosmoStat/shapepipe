@@ -37,6 +37,7 @@ from numba import njit
 from scipy import fft as sp_fft
 
 from .batches import (
+    DECONV_FLOOR,
     FIT_FAILED,
     LM_PARS,
     SHEAR_STEP,
@@ -207,7 +208,7 @@ def _gather_point_nb(tab, npad, inv_dk, kx, ky, qc):
 def _build_mcal_factors_and_gal_nb(
     t_img, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
     shear_mats, psf_flux, sigma_target, kcut_img2, pk2, dc2, qc,
-    compute_fusion, frac, gauss_cut2,
+    compute_fusion, frac, gauss_cut2, floor2,
 ):
     """Fused single-pass half-plane gather for galaxy pass + PSF factors (A & N)."""
     nhalf = npix // 2 + 1
@@ -253,7 +254,7 @@ def _build_mcal_factors_and_gal_nb(
                     denA = _gather_point_nb(t_psf, npad, inv_dk, kxA, kyA, qc)
                     dmag2 = denA.real * denA.real + denA.imag * denA.imag
                     if dmag2 > 1e-60:
-                        fa = tr / denA
+                        fa = tr * denA.conjugate() / (dmag2 + floor2)
                         fA[t, iy, ix] = fa
                         if a2A <= dc2:
                             pts_h[t, iy, ix] = fa.real * fa.real + fa.imag * fa.imag
@@ -273,7 +274,7 @@ def _build_mcal_factors_and_gal_nb(
                             kyi = M_iN[t, 1, 0] * kx + M_iN[t, 1, 1] * ky
                             ang = ((kxi + kyi) - (kxp + kyp)) * frac
                             ph = complex(math.cos(ang), math.sin(ang))
-                            fn = (tr * ph) / denN
+                            fn = (tr * ph) * denN.conjugate() / (dmag2 + floor2)
                             fN[t, iy, ix] = fn
                             if a2N <= dc2:
                                 pts_rot_h[t, iy, ix] = fn.real * fn.real + fn.imag * fn.imag
@@ -725,7 +726,7 @@ def metacal_epoch(
     khs_gal, fA, fN, pts_h, pts_rot_h, M_A, M_pN, M_iN = _build_mcal_factors_and_gal_nb(
         t_img, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
         _SHEAR_MATS, psf_flux, sigma_target, kcut_img * kcut_img, pk2, dc2, _QC,
-        is_fusion, frac, gauss_cut2,
+        is_fusion, frac, gauss_cut2, (DECONV_FLOOR * psf_flux) ** 2,
     )
 
     if mode == "fixnoise":

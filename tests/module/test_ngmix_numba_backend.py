@@ -19,7 +19,9 @@ _spec.loader.exec_module(parity)
 
 
 @pytest.mark.parametrize("noise", ["fusion", "fixnoise"])
-def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise):
+def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise, monkeypatch):
+    """The operator is esheldon/metacal's, which has no ``DECONV_FLOOR``."""
+    monkeypatch.setattr(nm, "DECONV_FLOOR", 0.0)
     dim, scale = 51, 0.187
     wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale * 0.98)
     psf = galsim.Moffat(beta=2.5, fwhm=0.7).shear(g1=0.03, g2=-0.02)
@@ -111,3 +113,28 @@ def test_numba_backend_rejects_other_reconvolution_kernels():
             ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
             "wcs", None, metacal_psf="azgauss", backend="numba",
         )
+
+
+def _noise_of_the_five_images(psf, n=60):
+    """Pixel variance of each metacalibrated image of white noise."""
+    rng = np.random.default_rng(5)
+    jac = np.eye(2) * 0.187
+    images = [
+        nm.metacal_epoch(rng.normal(size=psf.shape), rng.normal(size=psf.shape), psf, jac)[0]
+        for _ in range(n)
+    ]
+    return np.var(images, axis=(0, 2, 3))
+
+
+def test_the_five_images_are_equally_noisy_where_the_psf_transform_nearly_vanishes(
+    monkeypatch,
+):
+    """A PSF model with pixel noise has a transform that passes close to zero.
+    Dividing by it as it is makes one image noisier than the others."""
+    psf = galsim.Moffat(beta=3.0, fwhm=0.75).drawImage(nx=51, ny=51, scale=0.187).array
+    psf = psf + 2.0e-4 * np.random.default_rng(11).normal(size=psf.shape)
+    var = _noise_of_the_five_images(psf)
+    assert np.ptp(var) < 0.03 * var.mean(), var
+    monkeypatch.setattr(nm, "DECONV_FLOOR", 0.0)
+    var = _noise_of_the_five_images(psf)
+    assert np.ptp(var) > 0.1 * var.mean(), var
