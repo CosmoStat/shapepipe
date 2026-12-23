@@ -743,12 +743,12 @@ def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
     coadd = hsc.HscCoadd(fits_path)
     assert coadd.band == "g"
 
-    # Verify _slice_stamps matches vignetmaker.get_stamps bit-for-bit,
+    # Verify slice_stamps matches vignetmaker.get_stamps bit-for-bit,
     # including zero-padded edge positions.
     from shapepipe.modules.vignetmaker_package.vignetmaker import get_stamps
 
     edge_pos = np.array([[2.3, 4.7], [100.3, 110.7], [253.8, 251.2]])
-    s1, ip1, off1 = hsc._slice_stamps(img, edge_pos, 16)
+    s1, ip1, off1 = hsc.slice_stamps(img, edge_pos, 16)
     s2, ip2, off2 = get_stamps(img, edge_pos, 16)
     np.testing.assert_array_equal(s1, s2)
     np.testing.assert_array_equal(ip1, ip2)

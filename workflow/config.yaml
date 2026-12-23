@@ -469,6 +469,8 @@ ngmix_chunks: 8
 # L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
 # delivered survey static bad pixels less compact value-8 CR islands) or
 # `survey` (delivered survey weight/flag images; default for image_sims).
+# Set `weightmask` for simulated exposures drawn with a sky level, whose photon
+# noise it needs for the weights.
 # Under `weightmask`, tile_ngmix defaults to `ngmix_weight_source: exposure_weight`
 # (feeding weightmask inverse-variance weights directly into ngmix); under
 # `survey`, ngmix defaults to `bkg_rms` (SExtractor 1/BACKGROUND_RMS^2).
@@ -581,8 +583,11 @@ single_epoch_metacal_noise: ""
 # Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
 # HSC z coadds, WISHES.<tile>.z.fits. Set, ngmix fits each object the tile's z
 # coadd covers on its r epochs and its z stamp, and the catalogue carries the
-# z columns (config/*/final_cat_hsc_z.param). Needs ngmix_backend stock and
-# metacal_noise fusion. Unset: r only.
+# z columns (config/*/final_cat_hsc_z.param). Detection stays in r; with
+# per_image_detection each row takes its centre and neighbour mask in z from
+# its own image's r detection. NGMIX_SNR_<TYPE> is then the S/N of both bands,
+# NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
+# limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
 # Tile detection (tile_detect). The defaults below apply where tile_detection is
