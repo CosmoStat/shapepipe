@@ -463,6 +463,8 @@ ngmix_chunks: 8
 # L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
 # delivered survey static bad pixels less compact value-8 CR islands) or
 # `survey` (delivered survey weight/flag images; default for image_sims).
+# Set `weightmask` for simulated exposures drawn with a sky level, whose photon
+# noise it needs for the weights.
 # Under `weightmask`, tile_ngmix defaults to `ngmix_weight_source: exposure_weight`
 # (feeding weightmask inverse-variance weights directly into ngmix); under
 # `survey`, ngmix defaults to `bkg_rms` (SExtractor 1/BACKGROUND_RMS^2).
