@@ -300,6 +300,15 @@ def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):
         assert near(found, x, 0.0) == 1 and len(found) <= 2, (t, found)
 
 
+@pytest.mark.parametrize("ra0, u, expected", [
+    (0.0001, 2.0, 359.9995), (359.9999, -2.0, 0.0005), (0.0, 1e-14, 0.0),
+])
+def test_right_ascension_stays_between_0_and_360(ra0, u, expected):
+    ra, _ = ex.offset_sky(ra0, 45.0, u, 0.0)
+    assert 0.0 <= ra < 360.0
+    assert abs((ra - expected + 180.0) % 360.0 - 180.0) < 1e-3
+
+
 def test_a_galaxy_whose_centre_no_exposure_shows_gives_no_row(tmp_path):
     """The only exposure ends 8 pixels from a bright galaxy: the part of its
     light that is still shown is brightest at the border of what is shown, and
