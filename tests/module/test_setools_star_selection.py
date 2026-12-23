@@ -10,10 +10,11 @@ from shapepipe.modules.setools_package.setools import SETools
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "workflow/config/cfis"
 CONFIG = CONFIG_DIR / "star_selection.setools"
 HSM_GAIA = CONFIG_DIR / "star_selection_hsm_gaia.setools"
+HSM_GAIA_DR4 = CONFIG_DIR / "star_selection_hsm_gaia_dr4.setools"
 LOCUS_GAIA_DR4 = CONFIG_DIR / "star_selection_locus_gaia_dr4.setools"
 
 
-@pytest.fixture(params=[CONFIG, HSM_GAIA, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
+@pytest.fixture(params=[CONFIG, HSM_GAIA, HSM_GAIA_DR4, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
 def selection(request):
     """Each committed PSF star selection keeps the stars on the locus."""
     return request.param
@@ -168,11 +169,12 @@ def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
     np.testing.assert_array_equal(selected, expected)
 
 
-def test_locus_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
-    tmp_path, monkeypatch
+@pytest.mark.parametrize("dr4_config", [HSM_GAIA_DR4, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
+def test_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
+    tmp_path, monkeypatch, dr4_config
 ):
-    """star_selection_locus_gaia_dr4 excludes Gaia binaries from training stars
-    while keeping and flagging them (GAIA_BINARY = 1) in the reserve catalogue."""
+    """DR4 selections exclude Gaia binaries from training stars while keeping
+    and flagging them (GAIA_BINARY = 1) in the reserve catalogue."""
     from astropy.io import fits
 
     rng = np.random.default_rng(7)
@@ -185,7 +187,7 @@ def test_locus_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
         monkeypatch,
         gaia_ra=catalogue["XWIN_WORLD"][bin_idx],
         gaia_dec=catalogue["YWIN_WORLD"][bin_idx],
-        config=LOCUS_GAIA_DR4,
+        config=dr4_config,
     )
     # All 40 stars pass star_selection (binaries are not dropped at mask stage)
     assert selected.all()

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import galsim
 from astropy.io import fits
+from astropy.wcs import WCS
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -14,6 +15,8 @@ from shapepipe.pipeline import file_io
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     BAD_RESERVE,
     PSFExInterpolator,
+    _eval_ccd_task,
+    evaluate_psfex,
     native_psf_stamps,
     reserve_gate_passes,
     sextractor_vignet_offsets,
@@ -626,6 +629,30 @@ def test_reserve_gate_verdict_reaches_multi_epoch(tmp_path):
             n_broken += 1
             assert not passed
     assert n_broken > 5
+
+
+def test_galaxies_get_the_psf_of_a_star_at_their_position(tmp_path):
+    """The PSF of a galaxy at a star's sky position is the one validation
+    evaluates at the star's XWIN_IMAGE, for a model that changes by a tenth of
+    its light from one pixel to the next."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crval, wcs.wcs.crpix = [200.0, 50.0], [1000.0, 2000.0]
+    wcs.wcs.cdelt = [-5e-5, 5e-5]
+    xwin = np.array([[1.0, 1.0], [1000.25, 2000.5], [2048.0, 4612.0]])
+    basis = np.zeros((6, 51, 51))
+    basis[0] = _model_grid(1.0, 51)
+    basis[1], basis[3] = 200.0 * basis[0], 400.0 * basis[0]
+    dotpsf = tmp_path / "model.psf"
+    _write_dotpsf(dotpsf, basis, 1.0)
+
+    ctx = (np.arange(3), np.column_stack(wcs.all_pix2world(*xwin.T, 1)), None,
+           False, 22, 2, None, False, False)
+    galaxies = _eval_ccd_task(("2086769", 22, str(dotpsf), np.arange(3), wcs), ctx)[4]
+    stars = evaluate_psfex(str(dotpsf), xwin, star_thresh=22, chi2_thresh=2)
+    npt.assert_allclose(galaxies, stars, rtol=1e-6, atol=1e-12)
+    one_off = evaluate_psfex(str(dotpsf), xwin - 1, star_thresh=22, chi2_thresh=2)
+    assert np.abs(one_off - stars).max() > 0.1 * np.abs(basis[0]).max()
 
 
 @pytest.mark.decision("star_selection_psf.psf_reserve_gate")

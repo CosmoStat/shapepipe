@@ -10,16 +10,25 @@ recording which CCD each row came from. It is the input to the rho/tau
 statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
-Each row is a held-out star with the HSM moments of the star (``HSM_*_STAR``),
-of the PSF model without the held-out stars' contribution (``HSM_*_PSF``), of
-the PSF model galaxies receive at the same reference magnitude
-(``HSM_*_PSF_GAL``) and of that model in the zero-flux limit galaxies receive it
-in (``HSM_*_PSF_GAL_ZEROFLUX``).
+Each row of ``exposures/<exp>`` is a validation star with the HSM moments of
+the star (``HSM_*_STAR``), of the PSF model without that star (``HSM_*_PSF``:
+without the held-out reserve when a reserve is used, or with the saved
+leave-one-out shift added before rendering when every star is fitted — do not
+correlate one-star-out residuals as if stars were independent, which gives
+``rho_1`` the wrong sign), of the PSF model galaxies receive at the same
+reference magnitude (``HSM_*_PSF_GAL``) and of that model in the zero-flux
+limit galaxies receive it in (``HSM_*_PSF_GAL_ZEROFLUX``).
 
-``psfex_stars/<exp>`` holds the stars PSFEx's fit accepted (``FLAGS_PSF == 0``
-in each CCD's ``psfex_cat``): position on the CCD, ``SNR_PSF``, SExtractor's
-``SNR_WIN`` and ``MAG_AUTO``, and ``CCD_NB``. They set the noise of each CCD's PSF model. The group covers the exposures whose
-tar holds ``psfex_cat`` members.
+``psfex_stars/<exp>`` holds every star used in the exposure's PSF fit: pixel
+position ``(X, Y)``, sky position ``(RA, DEC)``, ``SNR_PSF`` (when a PSFEx
+catalogue is present, NaN otherwise), ``SNR_WIN``, ``MAG_AUTO``, the
+second-stage fit values ``(Y_G1, Y_G2, Y_T)``, noise variances
+``(N_G1, N_G2, N_T)``, leave-one-out model shifts
+``(DG1_LOO, DG2_LOO, DT_LOO)``, and ``CCD_NB``. When ``.psf`` members carry a
+``STAR_FIT`` table, ``psfex_stars/<exp>`` reads it directly without requiring a
+PSFEx catalogue and attaches the exposure's kernel parameters as dataset
+attributes (``sf_*``); otherwise it falls back to ``psfex_cat`` (leaving the
+``STAR_FIT`` columns NaN).
 
 Per-exposure datasets bound memory to one exposure and allow incremental
 updates rather than restacking ~40 GB of members at DR6 scale to add ~2 MB.
@@ -79,12 +88,21 @@ MEMBER_PATTERN = persist_exp.resolve(MEMBER_PRODUCT)
 # Group holding the per-exposure datasets.
 GROUP = "exposures"
 
-# The stars PSFEx fitted, from its own output catalogues.
+# Fitted stars: read from STAR_FIT in *.psf when present (no PSFEx catalogue
+# required for standalone pixel-PSF runs), falling back to psfex_cat-*.cat.
 FIT_PATTERN = persist_exp.resolve("psfex_cat")
+PSF_PATTERN = persist_exp.resolve("psf_model")
 FIT_GROUP = "psfex_stars"
-FIT_DTYPE = np.dtype([("X", np.float32), ("Y", np.float32),
-                      ("SNR_PSF", np.float32), ("SNR_WIN", np.float32),
-                      ("MAG_AUTO", np.float32), ("CCD_NB", np.int32)])
+FIT_DTYPE = np.dtype([
+    ("X", np.float64), ("Y", np.float64),
+    ("RA", np.float64), ("DEC", np.float64),
+    ("SNR_PSF", np.float32), ("SNR_WIN", np.float32),
+    ("MAG_AUTO", np.float32),
+    ("Y_G1", np.float64), ("Y_G2", np.float64), ("Y_T", np.float64),
+    ("N_G1", np.float64), ("N_G2", np.float64), ("N_T", np.float64),
+    ("DG1_LOO", np.float64), ("DG2_LOO", np.float64), ("DT_LOO", np.float64),
+    ("CCD_NB", np.int32),
+])
 
 # psfex_interp writes a SExtractor-style file: empty primary, header-carrying
 # image extension, then the validation_psf table.
@@ -268,23 +286,132 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
     return data
 
 
-def read_fit_stars(exp: str, tar_path: Path) -> np.ndarray:
-    """The stars PSFEx accepted on every CCD of one exposure, stacked."""
-    rows = [np.empty(0, FIT_DTYPE)]
+def _star_fit_attrs_from_header(hdr) -> dict:
+    """Extract ``sf_*`` HDF5 attributes from a ``STAR_FIT`` FITS header."""
+    shared = bool(hdr.get("SF_OPT", False))
+    attrs = {
+        "sf_kernel": str(hdr["SF_KERN"]).strip(),
+        "sf_p_shape": np.array(
+            [float(hdr[f"SF_PS{i}"]) for i in range(7)], dtype=np.float64
+        ),
+        "sf_p_size": np.array(
+            [float(hdr[f"SF_PT{i}"]) for i in range(7)], dtype=np.float64
+        ),
+        "sf_shared_optics": shared,
+        "sf_has_reserve": bool(hdr.get("SF_RSV", True)),
+        "sf_n_stars": int(hdr.get("SF_NSTAR", 0)),
+        "sf_eps": float(hdr.get("SF_EPS", 1.0)),
+    }
+    if "SF_TREF" in hdr:
+        attrs["sf_t_ref"] = float(hdr["SF_TREF"])
+    if shared:
+        attrs["sf_k_dyn"] = int(hdr.get("SF_KDYN", 16))
+        attrs["sf_poly_deg"] = int(hdr.get("SF_PDEG", 4))
+        attrs["sf_optics_file"] = str(
+            hdr.get("SF_OFILE", "megacam_optics_prior.npz")
+        ).strip()
+    return attrs
+
+
+def read_fit_stars(exp: str, tar_path: Path) -> tuple[np.ndarray, dict]:
+    """The stars fitted on every CCD of one exposure, plus kernel attributes.
+
+    Prefers the ``STAR_FIT`` tables embedded in ``*.psf`` members (which carry
+    sky positions, second-stage values/variances, LOO shifts, and kernel
+    parameters and need no PSFEx catalogue). When ``psfex_cat`` is also present,
+    ``SNR_PSF`` is matched from it. Falls back to ``psfex_cat`` alone for
+    archives without ``STAR_FIT``.
+    """
     with tarfile.open(tar_path) as tf:
-        for name in sorted(n for n in tf.getnames() if fnmatch(n, FIT_PATTERN)):
+        all_names = sorted(tf.getnames())
+        psf_names = [n for n in all_names if fnmatch(n, PSF_PATTERN)]
+        cat_names = [n for n in all_names if fnmatch(n, FIT_PATTERN)]
+
+        sf_rows = []
+        kernel_attrs: dict = {}
+        for name in psf_names:
+            with fits.open(tf.extractfile(name), memmap=False) as hdul:
+                if "STAR_FIT" not in hdul:
+                    continue
+                hdu = hdul["STAR_FIT"]
+                if not kernel_attrs:
+                    kernel_attrs = _star_fit_attrs_from_header(hdu.header)
+                ccd = (
+                    int(hdu.header["SF_CCD"])
+                    if "SF_CCD" in hdu.header
+                    else ccd_number(name)
+                )
+                d = hdu.data
+                stars = np.empty(len(d), FIT_DTYPE)
+                stars["X"] = d["X"]
+                stars["Y"] = d["Y"]
+                stars["RA"] = d["RA"]
+                stars["DEC"] = d["DEC"]
+                stars["SNR_PSF"] = np.nan
+                stars["SNR_WIN"] = d["SNR"]
+                stars["MAG_AUTO"] = d["MAG"]
+                for col in (
+                    "Y_G1", "Y_G2", "Y_T",
+                    "N_G1", "N_G2", "N_T",
+                    "DG1_LOO", "DG2_LOO", "DT_LOO",
+                ):
+                    stars[col] = d[col]
+                stars["CCD_NB"] = ccd
+                sf_rows.append(stars)
+
+        if sf_rows or kernel_attrs:
+            out = (
+                np.concatenate(sf_rows)
+                if sf_rows
+                else np.empty(0, FIT_DTYPE)
+            )
+            if cat_names and len(out):
+                from scipy.spatial import cKDTree
+
+                for name in cat_names:
+                    ccd = ccd_number(name)
+                    sel = np.flatnonzero(out["CCD_NB"] == ccd)
+                    if not len(sel):
+                        continue
+                    with fits.open(tf.extractfile(name), memmap=False) as hdul:
+                        cat = hdul["LDAC_OBJECTS"].data
+                        cat = cat[cat["FLAGS_PSF"] == 0]
+                        if not len(cat):
+                            continue
+                        cat_xy = np.column_stack(
+                            [cat["X_IMAGE"], cat["Y_IMAGE"]]
+                        ).astype(np.float64)
+                        sf_xy = np.column_stack(
+                            [out["X"][sel], out["Y"][sel]]
+                        ).astype(np.float64)
+                        dist, idx = cKDTree(cat_xy).query(sf_xy)
+                        hit = dist < 1.0
+                        out["SNR_PSF"][sel[hit]] = cat["SNR_PSF"][idx[hit]]
+            return out, kernel_attrs
+
+        # Fallback for archives without STAR_FIT: read psfex_cat directly.
+        rows = [np.empty(0, FIT_DTYPE)]
+        for name in cat_names:
             with fits.open(tf.extractfile(name), memmap=False) as hdul:
                 cat = hdul["LDAC_OBJECTS"].data
                 cat = cat[cat["FLAGS_PSF"] == 0]
                 stars = np.empty(len(cat), FIT_DTYPE)
                 stars["X"], stars["Y"] = cat["X_IMAGE"], cat["Y_IMAGE"]
+                stars["RA"] = np.nan
+                stars["DEC"] = np.nan
                 stars["SNR_PSF"] = cat["SNR_PSF"]
                 # NaN where psfex_runner did not add the stars' photometry.
                 for col in ("SNR_WIN", "MAG_AUTO"):
                     stars[col] = cat[col] if col in cat.names else np.nan
+                for col in (
+                    "Y_G1", "Y_G2", "Y_T",
+                    "N_G1", "N_G2", "N_T",
+                    "DG1_LOO", "DG2_LOO", "DT_LOO",
+                ):
+                    stars[col] = np.nan
                 stars["CCD_NB"] = ccd_number(name)
                 rows.append(stars)
-    return np.concatenate(rows)
+        return np.concatenate(rows), {}
 
 
 def main() -> None:
@@ -320,9 +447,14 @@ def main() -> None:
               f"{' ...' if len(empty) > 5 else ''}")
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    fitted = {exp for exp, man in manifest_paths
-              if any(fnmatch(f["name"], FIT_PATTERN)
-                     for f in json.loads(man.read_text())["files"])}
+    fitted = {
+        exp
+        for exp, man in manifest_paths
+        if any(
+            fnmatch(f["name"], FIT_PATTERN) or fnmatch(f["name"], PSF_PATTERN)
+            for f in json.loads(man.read_text())["files"]
+        )
+    }
     with_fit = [(exp, tar) for exp, tar in chosen if exp in fitted]
     # One digest covers both groups, so both plans precede either write.
     digest = hdf5_reconcile.schema_digest(

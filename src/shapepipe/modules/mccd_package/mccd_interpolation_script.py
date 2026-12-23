@@ -41,7 +41,8 @@ def interp_MCCD(mccd_model_path, positions, ccd):
         Path to the correct MCCD model
     positions: numpy.ndarray
         Positions for the PSF recovery in local coordinates with respect to
-        the ``ccd``; array shape: ``(n_pos, 2)``
+        the ``ccd``, 1-indexed pixels as SExtractor's ``XWIN_IMAGE``; array
+        shape: ``(n_pos, 2)``
     ccd: int
         CCD from where the positions were taken
 
@@ -485,16 +486,10 @@ class MCCDinterpolator(object):
 
                 ind_obj = np.where(cat.get_data(hdu_index)["CCD_N"] == ccd)[0]
                 obj_id = all_id[ind_obj]
+                # 1-indexed (FITS) positions, for MCCD, which is fitted at
+                # SExtractor's XWIN_IMAGE, and for local_wcs_list, which wraps
+                # galsim.AstropyWCS.
                 gal_pos = np.array(
-                    self._f_wcs_file[exp_name][ccd]["WCS"].all_world2pix(
-                        self.gal_pos[:, 0][ind_obj],
-                        self.gal_pos[:, 1][ind_obj],
-                        0,
-                    )
-                ).T
-                # 1-indexed (FITS) positions for local_wcs_list, which wraps
-                # galsim.AstropyWCS; gal_pos (origin 0) stays for MCCD interp.
-                gal_pos_wcs = np.array(
                     self._f_wcs_file[exp_name][ccd]["WCS"].all_world2pix(
                         self.gal_pos[:, 0][ind_obj],
                         self.gal_pos[:, 1][ind_obj],
@@ -549,7 +544,7 @@ class MCCDinterpolator(object):
                 if self._compute_shape:
                     self._get_psfshapes(
                         local_wcs_list(
-                            self._f_wcs_file[exp_name][ccd]["WCS"], gal_pos_wcs
+                            self._f_wcs_file[exp_name][ccd]["WCS"], gal_pos
                         )
                     )
                     if array_shape is None:

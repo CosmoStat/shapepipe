@@ -249,6 +249,7 @@ class SETools(object):
                 for ratio in self.rand_split[sample_type].keys():
                     if (
                         not empty_found
+                        and ratio != "ratio_0"
                         and len(self.rand_split[sample_type][ratio]) == 0
                     ):
                         empty_found = True
