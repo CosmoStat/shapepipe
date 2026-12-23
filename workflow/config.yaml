@@ -265,6 +265,11 @@ machines:
       inputs:
         masks: $base_dir/masks/dr6-2026-08
         catalogues: vos:cfis/tiles_DR6
+      # /n23data1 has the bandwidth and the room; /n17data does not.
+      outputs: &candide_outputs
+        run_dir: /n23data1/cdaley/unions-pipeline/work/$run
+        products_dir: /n23data1/cdaley/unions-pipeline/runs/$run
+        index_db: /n23data1/cdaley/unions-pipeline/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/containers/shapepipe_develop-runtime-20260718.sif
     image_sims:
       retrieve: symlink
@@ -274,6 +279,7 @@ machines:
         tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
         exposures: /n09data/hervas/skills_out/$run/images/SP_exp
         masks: $base_dir/masks/dr6-2026-08
+      outputs: *candide_outputs
       # Dictionary of PSF model stamps, which psf_model: fake reads in place
       # of an exposure PSF fit.
       psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 

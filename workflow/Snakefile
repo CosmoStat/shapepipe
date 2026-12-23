@@ -84,6 +84,14 @@ if _unresolved:
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
         f"your run config (SP_RUN_CONFIG).")
 
+# candide: the working directory resolves to /automnt/<disk>, which is absent on
+# the node owning the disk, while /<disk> is reachable everywhere. The head process
+# derives the paths it hands to jobs from it (their working directory, Slurm log
+# and wait-for files), so spell it in the plain form before any of them is made.
+if MACHINE == "candide":
+    workflow._workdir_init = workflow._workdir_init.removeprefix("/automnt")
+    os.getcwd = lambda getcwd=os.getcwd: getcwd().removeprefix("/automnt")
+
 # The image every job runs in: this user's sandbox, else their cached SIF,
 # else the run config's `container:`. Checked at parse time, since an empty
 # container directive passes a dry run and only fails on a node.
