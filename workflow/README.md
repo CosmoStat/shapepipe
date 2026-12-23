@@ -33,12 +33,17 @@ frostz_photoz: true             # photo-z from it
 ```
 
 ```bash
+export SP_PROFILE=candide                      # the machine; the default is nibi
+export SP_SNAKEMAKE_ENV=/path/to/snakemake-env # made once: "Quick start" below
 workflow/bin/sp stage  -c my_run.yaml    # fetch its inputs, on a node with internet
 workflow/bin/sp submit -c my_run.yaml    # run it: "Campaigns as shards" below
 ```
 
-It ends in `<products_dir>/final_cat_<run>.hdf5` (shapes, photometry, photo-z)
-and `full_starcat_<run>.hdf5` (PSF stars). `workflow/examples/` holds complete run
+Each shard, a block of a few tiles in one Slurm job, ends in
+`<products_dir>/shard_NNN/products/`: `final_cat_<run>_shard_NNN.hdf5` (shapes,
+photometry, photo-z) and `full_starcat_<run>_shard_NNN.hdf5` (PSF stars). `sp run` and
+`sp work`, which do not cut the campaign, end in one `<products_dir>/final_cat_<run>.hdf5`
+and `full_starcat_<run>.hdf5`. `workflow/examples/` holds complete run
 configs: `self_contained.yaml` (all of the above on two real tiles),
 `catalogue_joined.yaml` (detections joined to the UNIONS catalogue and stock
 ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
@@ -68,7 +73,8 @@ compiled programs, and the rules send it their exposures and tiles.
 
 `sp stage` fetches everything below but the photo-z weights into the directories
 of the machine's entry in `config.yaml`, once for all campaigns. It needs a CADC
-certificate of a member of the collaboration (`cadc-get-cert`), and compares each
+certificate of a member of the collaboration in `~/.ssl/cadcproxy.pem`
+(`cadc-get-cert -u <CADC user>`, of the Python package cadcutils), and compares each
 file with the archive's md5 or with one held in `scripts/stage_cadc.py`. A run
 that lacks a file all its tiles read stops before any job and names it; `sp
 submit` holds back a shard whose images are not all there.
@@ -89,11 +95,12 @@ submit` holds back a shard whose images are not all there.
 
 A key names a file of your own instead: `tractor.band_dirs`, `tractor.dust_map`,
 `frostz.bundle`, `gaia_star_cat` (all tiles' stars), `gaia_binary_cat` and
-`gaia_colour_cat` (all exposures'). `frostz_package.bundle` makes a bundle of
-newly trained weights. The masks and the dust map change version with the code;
-the stage stops at another version of a map rather than using or replacing it.
-An image that the archive has replaced since it was staged is not noticed:
-delete it to fetch it again.
+`gaia_colour_cat` (all exposures'). `hsc_z_dir`, for shapes fitted in r and z, can
+name `inputs.tiles` when z is one of `tractor.bands`. `frostz_package.bundle`
+makes a bundle of newly trained weights. The masks and the dust map change version
+with the code; the stage stops at another version of a map rather than using or
+replacing it. An image that the archive has replaced since it was staged is not
+noticed: delete it to fetch it again.
 
 An image simulation fetches nothing. Where its PSF is fitted to stars selected
 with Gaia, it names `gaia_binary_cat`.
@@ -126,10 +133,12 @@ Campaigns on the five Alliance clusters run as shards instead: see
 [Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium-candide).
 
 ```bash
-# One-time: a snakemake env on a SHARED filesystem (/project — NOT /tmp, which
-# is node-local; the SLURM executor re-invokes this python inside every job).
-uv venv /project/def-mjhudson/cdaley/snakemake-env --python 3.12
-source /project/def-mjhudson/cdaley/snakemake-env/bin/activate
+# One-time per machine: a snakemake env on a SHARED filesystem (/project — NOT
+# /tmp, which is node-local; every job uses it). `sp` activates the one
+# SP_SNAKEMAKE_ENV names; unset, the one below, on Nibi.
+export SP_SNAKEMAKE_ENV=/project/def-mjhudson/cdaley/snakemake-env
+uv venv $SP_SNAKEMAKE_ENV --python 3.12
+source $SP_SNAKEMAKE_ENV/bin/activate
 uv pip install 'snakemake>=9,<10' 'snakemake-executor-plugin-slurm>=2.7,<3'
 
 # Write a run config (see Run configuration below) that sets at least `run:`,
@@ -145,6 +154,7 @@ uv pip install 'snakemake>=9,<10' 'snakemake-executor-plugin-slurm>=2.7,<3'
 # The committed launcher loads apptainer/1.4.5 + the /project venv, so a
 # fresh shell always has the right state.
 workflow/bin/sp run -c my_run.yaml      # bring products on disk up to date with the tile list
+workflow/bin/sp run -c my_run.yaml -n   # plan only; the first time, up to the exposure lists (it says how to go on)
 workflow/bin/sp report -c my_run.yaml   # emit run_report.json now (mid-run is fine)
 workflow/bin/sp cancel <run-name-substring>   # scancel this workflow's jobs
 workflow/bin/sp container status              # which image the jobs will run
@@ -186,8 +196,10 @@ tile_list: /path/to/tiles.txt
 - **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
   list, in each band the run measures, and, from each tile header's HISTORY
   cards, its exposures, over parallel HTTPS streams with the CADC proxy
-  (`~/.ssl/cadcproxy.pem`), with the other inputs of "What a run reads" above; it
-  resumes from whatever is on disk, so rerun it freely. Where it may run: see below.
+  (`~/.ssl/cadcproxy.pem`), with the other inputs of "What a run reads" above.
+  A cut connection goes on where it stopped; files that did not come are named at the
+  end, and a rerun fetches those alone. `--streams` sets how many files come at once
+  (8), `--ranges` the connections per large file (4). Where it may run: see below.
 - **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
   `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and

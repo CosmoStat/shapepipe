@@ -80,6 +80,9 @@ def test_sp_run_dry_run_previews_live_checkout_without_refreshing_snapshot(tmp_p
     (snapshot / "run_config.yaml").write_text("run: stale\n")
     sentinel = snapshot / "sentinel.txt"
     sentinel.write_text("untouched\n")
+    exposures = tmp_path / "run/tiles/25/254.289/output/exp_numbers-254-289.txt"
+    exposures.parent.mkdir(parents=True)
+    exposures.touch()
 
     for flag in ("-n", "--dry-run", "-np"):
         log.unlink(missing_ok=True)
@@ -95,6 +98,25 @@ def test_sp_run_dry_run_previews_live_checkout_without_refreshing_snapshot(tmp_p
             assert f"CFG={cfg.resolve()}" in line
             assert f"--snakefile {REPO_ROOT / 'workflow' / 'Snakefile'}" in line
             assert str(snapshot) not in line
+
+
+def test_a_dry_run_of_a_new_campaign_plans_what_can_be_known(tmp_path):
+    """Before any exposure list is written it plans the prepare phase, says why it
+    stops there, and succeeds; a real run goes on to the compute phase."""
+    env, cfg, _, log = _sp_env(tmp_path)
+
+    def run(*flags):
+        log.unlink(missing_ok=True)
+        proc = subprocess.run([str(SP_BIN), "run", "-c", str(cfg), *flags],
+                              env=env, capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stderr
+        return proc.stderr, log.read_text().splitlines()
+
+    said, calls = run("-n")
+    assert "--until tile_find_exposures" in said
+    assert len(calls) == 1 and "prepare_all_tiles" in calls[0]
+    said, calls = run()
+    assert len(calls) == 2 and "planned up to" not in said
 
 
 def test_sp_run_in_allocation_binds_input_directories(tmp_path):

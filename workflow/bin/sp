@@ -65,7 +65,9 @@
 #
 #   SP_PROFILE        profiles/<name> to use (default nibi); also selects the
 #                     machines: entry, and must match `machine:` if set
-#   SP_SNAKEMAKE_ENV  venv to activate; skipped if snakemake is on PATH
+#   SP_SNAKEMAKE_ENV  venv that holds snakemake (default: Nibi's), made once per
+#                     machine as in README.md, "Quick start"; without it, the
+#                     snakemake on PATH
 #   SP_RUN_CONFIG     same as -c, and what the jobs read; -c wins
 #   SP_STATE_DIR      snakemake state and code snapshot (default <run_dir>-state)
 #   SP_CONTAINER      image to use, before the config's container:
@@ -420,6 +422,15 @@ case "$cmd" in
       echo "## whether that is tolerable." >&2
       echo "############################################################" >&2
       echo "" >&2
+    fi
+    # The plan of the compute phase follows from the exposure lists of the
+    # prepare phase; a dry run writes none.
+    if [ "$USE_CHECKOUT" = 1 ] && [ "$prep_rc" -eq 0 ] &&
+       [ -z "$(find "$RUN_DIR/tiles" -name 'exp_numbers-*.txt' -print -quit 2>/dev/null)" ]; then
+      echo "sp: planned up to each tile's exposure list; the exposures, and so the rest of" \
+           "the run, are known once those are written: run once with" \
+           "\`--until tile_find_exposures\` instead of the dry run, then plan again." >&2
+      exit 0
     fi
 
     comp_rc=0
