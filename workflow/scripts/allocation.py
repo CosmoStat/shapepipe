@@ -70,7 +70,6 @@ import hashlib
 import json
 import os
 import re
-import resource
 import shutil
 import signal
 import socket
@@ -447,10 +446,6 @@ def main():
     if not (os.environ.get("SLURM_JOB_ID") and os.environ.get("SLURM_TMPDIR")):
         sys.exit("sp: --in-allocation runs every job on this machine; call it inside a "
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
-    # Slurm hands jobs the login shell's soft limit on processes, which counts
-    # threads, and a JAX process starts about a hundred.
-    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
-    resource.setrlimit(resource.RLIMIT_NPROC, (hard, hard))
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
     if cfg.get("ngmix_backend") == "auto":
