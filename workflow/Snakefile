@@ -439,15 +439,6 @@ for _key, _path in (("gaia_colour_cat", GAIA_COLOUR_CAT),
                     ("own_star_colour_cat", OWN_STAR_COLOUR_CAT)):
     if _path and not Path(_path).exists():
         raise WorkflowError(f"{_key}={_path!r} does not exist on disk.")
-if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
-                          or OWN_STAR_COLOUR_CAT or BPZ_DIR
-                          or INPUTS.get("star_colours")):
-    raise WorkflowError(
-        f"psfex_reg_prior={PSFEX_REG_PRIOR!r} fits a colour term, so "
-        "gaia_colour_cat must name a Gaia star-colour table on disk (or set "
-        "own_star_colour_cat, bpz_dir, or inputs.star_colours). Write "
-        "gaia_colour_cat: none to give every PSF star the mean UNIONS star's "
-        "colour.")
 
 # Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' or 'full' = disabled).
 PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()
@@ -1135,6 +1126,15 @@ if FROSTZ_PHOTOZ:
     if not TRACTOR_PHOTOMETRY and not Path(FROSTZ_CFG["tractor_dir"]).is_dir():
         raise WorkflowError(
             f"frostz.tractor_dir={FROSTZ_CFG['tractor_dir']!r} does not exist on disk.")
+if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
+                          or OWN_STAR_COLOUR_CAT or BPZ_DIR
+                          or INPUTS.get("star_colours")):
+    raise WorkflowError(
+        f"psfex_reg_prior={PSFEX_REG_PRIOR!r} fits a colour term, so "
+        "gaia_colour_cat must name a Gaia star-colour table on disk (or set "
+        "own_star_colour_cat, bpz_dir, or inputs.star_colours). Write "
+        "gaia_colour_cat: none to give every PSF star the mean UNIONS star's "
+        "colour.")
 if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
     logger.info("tractor.band_dirs is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
