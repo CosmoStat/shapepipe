@@ -34,7 +34,8 @@ run_config = _load("run_config")
 @pytest.fixture
 def archive(monkeypatch):
     """The served files, {path: content}; `sent` holds other content to send in
-    place of a file's, and `asked` the paths of the downloads."""
+    place of a file's, `asked` the paths of the downloads, and `cut` the bytes
+    after which it drops a connection."""
     files, sent, asked = {}, {}, []
 
     class Handler(http.server.BaseHTTPRequestHandler):
@@ -54,7 +55,7 @@ def archive(monkeypatch):
             self.end_headers()
             if body:
                 asked.append(self.path)
-                self.wfile.write(out)
+                self.wfile.write(out[:server.cut])
 
         def do_HEAD(self):
             self._reply(False)
@@ -70,7 +71,7 @@ def archive(monkeypatch):
     monkeypatch.setattr(stage_cadc, "VAULT", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
     monkeypatch.setattr(stage_cadc.time, "sleep", lambda s: None)
-    server.files, server.sent, server.asked = files, sent, asked
+    server.files, server.sent, server.asked, server.cut = files, sent, asked, None
     yield server
     server.shutdown()
     server.server_close()
@@ -161,6 +162,25 @@ def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
     archive.sent.clear()
     stage_cadc.fetch(url, dest, "cert", ranges=ranges, min_ranged=1000)
     assert dest.read_bytes() == data
+
+
+@pytest.mark.parametrize("ranges", [1, 4])
+def test_a_cut_connection_goes_on_where_it_stopped(tmp_path, archive, ranges):
+    data = bytes(range(256)) * 40
+    archive.files["/f"], archive.cut = data, 1000
+    dest = tmp_path / "in" / "f"
+    stage_cadc.fetch(f"{stage_cadc.VAULT}/f", dest, "cert", attempts=1, ranges=ranges,
+                     min_ranged=5000)
+    assert dest.read_bytes() == data
+    assert len(archive.asked) <= 12
+    assert list(dest.parent.iterdir()) == [dest]
+
+    dest.unlink()
+    archive.cut = 0
+    with pytest.raises(RuntimeError, match="0 of .* bytes came"):
+        stage_cadc.fetch(f"{stage_cadc.VAULT}/f", dest, "cert", attempts=1, ranges=ranges,
+                         min_ranged=5000)
+    assert not list(dest.parent.iterdir())
 
 
 def _data_config(tmp_path, **config):

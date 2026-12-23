@@ -35,6 +35,7 @@ import concurrent.futures
 import hashlib
 import os
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -257,13 +258,12 @@ def _with_cert(cert):
     return ["-E", str(cert)] if cert else []
 
 
-def _curl(url, out, cert, byte_range=None):
+def _curl(url, out, cert, byte_range):
+    """Append a byte range of a URL to the file `out`; curl's error message."""
     cmd = ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "15000",
-           "--speed-time", "90", *_with_cert(cert), "-o", str(out)]
-    if byte_range:
-        cmd += ["-r", f"{byte_range[0]}-{byte_range[1]}"]
-    return subprocess.run(cmd + [url], stdout=subprocess.DEVNULL,
-                          stderr=subprocess.PIPE, text=True)
+           "--speed-time", "90", *_with_cert(cert), "-r", "{}-{}".format(*byte_range), url]
+    with open(out, "ab") as f:
+        return subprocess.run(cmd, stdout=f, stderr=subprocess.PIPE, text=True).stderr
 
 
 def _head(url, cert):
@@ -290,35 +290,48 @@ def absent_from_archive(files, cert, streams):
         return [dest for dest, code in zip(todo, status) if code == 404]
 
 
-def _fetch_ranged(url, part, cert, size, ranges):
-    """Fetch one file as `ranges` concurrent byte ranges, concatenated into part.
+def _fetch_range(url, out, cert, start, end, stalls=5):
+    """Fetch bytes start to end of a URL into the new file `out`; an error
+    message, or "" when all are there.
+
+    The archive cuts long transfers: each request goes on where the last one
+    stopped, until `stalls` in a row bring nothing.
+    """
+    out.write_bytes(b"")
+    want, got, stalled, err = end - start + 1, 0, 0, ""
+    while got < want and stalled < stalls:
+        time.sleep(3 * stalled)
+        err = _curl(url, out, cert, (start + got, end))
+        stalled = 0 if out.stat().st_size > got else stalled + 1
+        got = out.stat().st_size
+    return "" if got == want else f"{got} of {want} bytes came: {err.strip()}"
+
+
+def _fetch_ranges(url, part, cert, size, ranges):
+    """Fetch one file into part as `ranges` concurrent byte ranges; an error
+    message, or "".
 
     CADC's per-connection rate varies by more than ten times between
     connections, so several connections per file finish far sooner than one.
     """
     chunk = -(-size // ranges)
-    spans = [(i * chunk, min(size, (i + 1) * chunk) - 1) for i in range(ranges)
-             if i * chunk < size]
-    pieces = [part.with_name(f"{part.name}.r{i}") for i in range(len(spans))]
-
-    def one(i):
-        res = _curl(url, pieces[i], cert, spans[i])
-        want = spans[i][1] - spans[i][0] + 1
-        ok = res.returncode == 0 and pieces[i].is_file() and pieces[i].stat().st_size == want
-        return ok, res.stderr
-    with concurrent.futures.ThreadPoolExecutor(len(spans)) as ex:
-        results = list(ex.map(one, range(len(spans))))
+    starts = range(0, size, chunk)
+    pieces = [part, *(part.with_name(f"{part.name}.r{i}") for i in range(1, len(starts)))]
     try:
-        if all(ok for ok, _ in results):
-            with open(part, "wb") as out:
-                for p in pieces:
-                    with open(p, "rb") as f:
-                        while buf := f.read(1 << 24):
-                            out.write(buf)
-            return part.stat().st_size == size, ""
-        return False, next(err for ok, err in results if not ok)
+        with concurrent.futures.ThreadPoolExecutor(len(pieces)) as ex:
+            errors = list(ex.map(
+                lambda piece, start: _fetch_range(url, piece, cert, start,
+                                                  min(size, start + chunk) - 1),
+                pieces, starts))
+        if any(errors):
+            return next(filter(None, errors))
+        with open(part, "ab") as out:
+            for p in pieces[1:]:
+                with open(p, "rb") as f:
+                    shutil.copyfileobj(f, out, 1 << 24)
+        return ""
     finally:
-        for p in pieces:
+        for p in pieces[1:]:
             p.unlink(missing_ok=True)
 
 
@@ -326,8 +339,8 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20, md5=None):
     """Fetch one file to dest atomically; a non-empty dest is kept.
 
     The file must have the given md5, by default the one the vault states. Files
-    of at least `min_ranged` bytes come over `ranges` concurrent byte ranges when
-    `ranges` > 1. Returns the bytes fetched (0 when dest was already there).
+    of at least `min_ranged` bytes come over `ranges` concurrent byte ranges.
+    Returns the bytes fetched (0 when dest was already there).
     """
     if dest.is_file() and dest.stat().st_size > 0:
         return 0
@@ -336,23 +349,18 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20, md5=None):
     for attempt in range(1, attempts + 1):
         status, size, stated = _head(url, cert)
         want = md5 or stated
-        if want is None:
-            ok, err = False, f"the archive gave no checksum (HTTP status {status})"
-        elif ranges > 1 and size >= min_ranged:
-            ok, err = _fetch_ranged(url, part, cert, size, ranges)
+        if not (want and size):
+            err = f"the archive gave no checksum and size (HTTP status {status})"
         else:
-            res = _curl(url, part, cert)
-            ok, err = res.returncode == 0 and part.is_file(), res.stderr
-        if ok and _md5(part) != want:
-            ok, err = False, f"its md5 is not {want}"
-        if ok:
-            os.replace(part, dest)
-            return dest.stat().st_size
+            err = _fetch_ranges(url, part, cert, size, ranges if size >= min_ranged else 1)
+            if not err and _md5(part) == want:
+                os.replace(part, dest)
+                return size
+            err = err or f"its md5 is not {want}"
         part.unlink(missing_ok=True)
-        err = (err or "").strip().splitlines()[-1:] or ["?"]
-        print(f"[retry {attempt}] {dest.name}: {err[0]}", flush=True)
+        print(f"[retry {attempt}] {dest.name}: {err}", flush=True)
         time.sleep(3 * attempt)
-    raise RuntimeError(f"failed to fetch {url}")
+    raise RuntimeError(f"failed to fetch {url}: {err}")
 
 
 def check_certificate(cert):
