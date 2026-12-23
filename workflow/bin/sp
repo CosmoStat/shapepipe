@@ -327,6 +327,7 @@ case "$cmd" in
     # Use the same snapshot script as the campaign's automatic report hooks.
     shift
     SP_TILE_DETECTION="$(cfg tile_detection)" \
+    SP_EXPOSURE_MASKING="$(cfg exposure_masking)" \
     python "$(code_root)/workflow/scripts/run_report.py" \
       --run-dir "$RUN_DIR" --index "$INDEX_DB" \
       --status manual "$@"
