@@ -23,6 +23,7 @@ import jax
 import numpy as np
 import pytest
 
+from shapepipe.modules.frostz_package.frostz import FrostzBundle
 from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
@@ -31,6 +32,7 @@ from shapepipe.modules.tractor_package import (
     jax_backend,
 )
 from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
+from tests.module.test_frostz import bundle_path  # noqa: F401 - fixture
 from tests.module.test_stack5_standalone import _write_synthetic_star_ldac
 from tests.module.test_tractor import _gaussian_psf, _render_scene
 
@@ -405,3 +407,101 @@ def test_tractor_on_a_tile(pair, monkeypatch):
         _within(f"{flux}, in its error", (b[flux] - a[flux]) / a[err], 1e-3)
         _within(f"{err}, relative", b[err] / a[err] - 1, 1e-5)
     _within("ferr_tot, relative", b["ferr_tot"] / a["ferr_tot"] - 1, 1e-4)
+
+
+# --------------------------------------------------------------------------- #
+# frostz photometric redshifts
+# --------------------------------------------------------------------------- #
+
+def noisy_galaxies(bundle, n=400, seed=3):
+    """Six-band fluxes of a bundle's templates at S/N 2 to 100, some missing."""
+    rng = np.random.default_rng(seed)
+    flux = bundle.flux[rng.integers(0, len(bundle.flux), n)].astype(float)
+    flux *= 10 ** rng.uniform(0, 2, n)[:, None] / flux[:, 2:3]
+    err = (flux[:, 2:3] / 10 ** rng.uniform(0.3, 2.0, n)[:, None]
+           * [1.5, 0.8, 1.0, 1.2, 2.0, 2.5])
+    flux += rng.normal(size=flux.shape) * err
+    return dict(flux=flux, err=err, ok=rng.random(flux.shape) > 0.05,
+                mag=np.clip(23.9 - 2.5 * np.log10(np.maximum(flux[:, 2], 0.3)),
+                            17, 26))
+
+
+def check_frostz(bundle, galaxies, a, b, seed=0):
+    """Assert that two engines' columns differ by the rounding of one posterior.
+
+    ln L is a float32 difference of terms as large as the galaxy's
+    ``sum(S/N^2)``, so it rounds by a few ``EPS32`` of that, and the
+    cumulative posterior sums ``nz`` cells: a probability is good to
+    ``delta = 2 EPS32 (sum(S/N^2) + nz)``. Every other bound follows:
+
+    * a redshift that is a quantile q of the posterior lies between its
+      quantiles ``q - delta`` and ``q + delta``, a wide interval where the
+      posterior has a gap at q;
+    * ODDS, a probability around the highest cell, is good to ``delta``,
+      except where the two highest cells tie to ``delta`` and either may win;
+    * B_LN and V_DCR, posterior means, move by ``delta`` times the posterior's
+      own scatter, and round as float32 numbers.
+    """
+    rows = np.flatnonzero(a["CHROM_VALID"])
+    np.testing.assert_array_equal(b["CHROM_VALID"], a["CHROM_VALID"])
+    g = {k: v[rows] for k, v in galaxies.items()}
+    n, nz = len(rows), bundle.nz
+    snr2 = bundle._prep_photometry(g["flux"], g["err"], g["ok"])[2].astype(float)
+    ln_post = (bundle.ln_likelihood(g["flux"], g["err"], g["ok"])
+               + bundle.ln_prior(g["mag"]).reshape(n, -1)).astype(float)
+    post = np.exp(ln_post - ln_post.max(1, keepdims=True)).reshape(n, nz, -1)
+    post *= bundle.z_weight[:, None]
+    post /= post.sum((1, 2), keepdims=True)
+    p_z = post.sum(2)
+    cdf = np.cumsum(p_z, 1) - 0.5 * p_z
+    delta = 2 * EPS32 * (snr2 + nz)
+
+    def width(q):
+        q = np.broadcast_to(q, n)
+        lo, hi = (np.array([np.interp(p, c, bundle.z_grid)
+                            for p, c in zip(q + s * delta, cdf)])
+                  for s in (-1, 1))
+        return hi - lo + 4 * EPS32 * hi
+
+    def difference(name):
+        return b[name][rows].astype(float) - a[name][rows]
+
+    draw = np.random.default_rng(seed).random(len(galaxies["mag"]))[rows]
+    for name, bound in (
+        ("Z_PHOT", width(0.5)), ("Z_MC", width(draw)),
+        ("Z_SIGMA", 0.5 * (width(0.16) + width(0.84))),
+    ):
+        _within(name, difference(name), bound)
+        print(f"  {name}, in Z_SIGMA: largest difference"
+              f" {np.max(np.abs(difference(name)) / a['Z_SIGMA'][rows]):.2g}")
+    density = np.sort(p_z / bundle.z_weight, axis=1)
+    tied = density[:, -2] > (1 - 2 * delta) * density[:, -1]
+    print(f"  {tied.sum()} of {n} galaxies have two highest cells")
+    assert tied.mean() < 0.05
+    _within("ODDS", difference("ODDS")[~tied], delta[~tied])
+    _within("CHI2_MIN", difference("CHI2_MIN"), 2 * delta)
+    for name, values in (("B_LN", bundle.b_ln), ("V_DCR", bundle.v_dcr)):
+        flat = post.reshape(n, -1)
+        mean = flat @ values
+        scatter = np.sqrt(np.maximum(flat @ values.astype(float) ** 2
+                                     - mean ** 2, 0))
+        _within(name, difference(name),
+                delta * scatter + 4 * EPS32 * np.abs(values).max())
+
+
+@pairs("numba", "cpu", "gpu")
+def test_frostz(pair, monkeypatch, bundle_path):  # noqa: F811
+    """Noisy galaxies: bounds in :func:`check_frostz`."""
+    bundle = FrostzBundle(bundle_path)
+    galaxies = noisy_galaxies(bundle)
+    engine = FrostzBundle._fit_rows_jax
+
+    def stage(name):
+        if name == "numba":
+            return bundle.fit(backend="numba", **galaxies)
+        monkeypatch.setattr(
+            FrostzBundle, "_fit_rows_jax",
+            lambda self, *args, platform: engine(self, *args, platform=name))
+        return bundle.fit(backend="jax", **galaxies)
+
+    check_frostz(bundle, galaxies, *(stage(name) for name in pair))

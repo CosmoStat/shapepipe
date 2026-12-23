@@ -42,7 +42,7 @@ JAX_BATCH = 256
 
 _BUNDLE_CACHE: dict[str, FrostzBundle] = {}
 _NUMBA_KERNEL = None
-_JAX_COMPILED: dict[tuple, object] = {}
+_JAX_KERNEL = None
 
 
 def _log_sum_exp(x, axis):
@@ -334,6 +334,82 @@ def _get_numba_kernel():
     return _NUMBA_KERNEL
 
 
+def _get_jax_kernel():
+    """Return the jitted posterior of one batch of galaxies.
+
+    Its first argument is a bundle's arrays (``FrostzBundle._get_jax_state``),
+    so one compiled program serves every bundle of one shape.
+    """
+    global _JAX_KERNEL
+    if _JAX_KERNEL is not None:
+        return _JAX_KERNEL
+
+    import jax
+    import jax.numpy as jnp
+
+    def _interp_q(cdf, q, zg):
+        # Exact piecewise-linear interpolation matching np.interp(q, cdf, zg)
+        idx = jnp.clip(jnp.sum(cdf < q[:, None], axis=1), 1, len(zg) - 1)
+        rows = jnp.arange(cdf.shape[0])
+        c0 = cdf[rows, idx - 1]
+        c1 = cdf[rows, idx]
+        frac = jnp.where(
+            c1 > c0,
+            (q - c0) / jnp.maximum(c1 - c0, 1e-30),
+            0.0,
+        )
+        val = zg[idx - 1] + frac * (zg[idx] - zg[idx - 1])
+        val = jnp.where(q <= cdf[:, 0], zg[0], val)
+        val = jnp.where(q >= cdf[:, -1], zg[-1], val)
+        return val
+
+    def _batch_fn(bundle, wf_b, iv_b, c0_b, gz0_b, gz1_b, dr_b):
+        nz, nk = bundle["b_ln"].shape
+        zg, zw, grp = bundle["z_grid"], bundle["z_weight"], bundle["group"]
+        num = (wf_b @ bundle["flux_t"]).reshape(-1, nz, nk)
+        den = jnp.maximum((iv_b @ bundle["flux2_t"]).reshape(-1, nz, nk), 1e-30)
+        sig_amp = jax.lax.rsqrt(den)
+        amp = jnp.maximum(num * sig_amp * sig_amp, sig_amp)
+        chi2 = c0_b[:, None, None] - 2.0 * amp * num + (amp * amp) * den
+        ln_like = -0.5 * chi2 + jnp.log(jnp.clip(sig_amp / amp, 1e-5, 1.0))
+        chi2_min = -2.0 * jnp.max(ln_like, axis=(1, 2))
+
+        t0 = gz0_b[:, :, grp] + bundle["ln_mem0"][None, None, :]
+        t1 = gz1_b[:, :, grp] + bundle["ln_mem1"][None, None, :]
+        post = ln_like + jnp.logaddexp(t0, t1)
+        post = post - jnp.max(post, axis=(1, 2), keepdims=True)
+        w = jnp.exp(post) * zw[None, :, None]
+
+        p_z_unnorm = jnp.sum(w, axis=2)  # (B, nz)
+        norm = jnp.sum(p_z_unnorm, axis=1)  # (B,)
+        b_ln_out = jnp.sum(w * bundle["b_ln"][None, :, :], axis=(1, 2)) / norm
+        v_dcr_out = jnp.sum(w * bundle["v_dcr"][None, :, :], axis=(1, 2)) / norm
+
+        p_z = p_z_unnorm / norm[:, None]
+        cdf = jnp.cumsum(p_z, axis=1) - 0.5 * p_z
+        z16, z50, z84 = (
+            _interp_q(cdf, jnp.full(len(wf_b), q, dtype=jnp.float32), zg)
+            for q in (0.16, 0.50, 0.84)
+        )
+        z_mc = _interp_q(cdf, dr_b, zg)
+
+        mode = zg[jnp.argmax(p_z / zw[None, :], axis=1)][:, None]
+        near = jnp.abs(zg[None, :] - mode) <= ODDS_HALF_WIDTH * (1.0 + mode)
+        odds = jnp.sum(p_z * near, axis=1)
+        return (
+            z50,
+            z_mc,
+            0.5 * (z84 - z16),
+            odds,
+            chi2_min,
+            b_ln_out,
+            v_dcr_out,
+        )
+
+    _JAX_KERNEL = jax.jit(_batch_fn)
+    return _JAX_KERNEL
+
+
 def load_bundle(path: str | Path) -> FrostzBundle:
     """Return a process-cached :class:`FrostzBundle` for ``path``."""
     key = str(Path(path).resolve())
@@ -586,102 +662,19 @@ class FrostzBundle:
             ln_mem1=put(self.priors[1]["ln_member"].astype(np.float32)),
             z_grid=put(self.z_grid.astype(np.float32)),
             z_weight=put(self.z_weight.astype(np.float32)),
-            nz=nz,
-            nk=nk,
         )
         self._jax_state[state_key] = state
         return state, dev
 
     def _fit_rows_jax(self, flux, err, ok, mag, draw, platform: str):
         import jax
-        import jax.numpy as jnp
 
         state, dev = self._get_jax_state(platform)
         wf, ivar, chi2_null = self._prep_photometry(flux, err, ok)
         ln_gz0, ln_gz1 = self._ln_prior_group(mag)
         n = len(wf)
         batch = JAX_BATCH if n >= JAX_BATCH else max(32, 1 << (n - 1).bit_length())
-        ckey = (str(dev), self.nz, self.n_template, batch)
-
-        if ckey not in _JAX_COMPILED:
-            nz = state["nz"]
-            nk = state["nk"]
-            flux_t = state["flux_t"]
-            flux2_t = state["flux2_t"]
-            b_ln_2d = state["b_ln"]
-            v_dcr_2d = state["v_dcr"]
-            grp = state["group"]
-            lm0 = state["ln_mem0"]
-            lm1 = state["ln_mem1"]
-            zg = state["z_grid"]
-            zw = state["z_weight"]
-
-            def _interp_q(cdf, q):
-                # Exact piecewise-linear interpolation matching np.interp(q, cdf, z_grid)
-                idx = jnp.clip(jnp.sum(cdf < q[:, None], axis=1), 1, nz - 1)
-                rows = jnp.arange(cdf.shape[0])
-                c0 = cdf[rows, idx - 1]
-                c1 = cdf[rows, idx]
-                frac = jnp.where(
-                    c1 > c0,
-                    (q - c0) / jnp.maximum(c1 - c0, 1e-30),
-                    0.0,
-                )
-                val = zg[idx - 1] + frac * (zg[idx] - zg[idx - 1])
-                val = jnp.where(q <= cdf[:, 0], zg[0], val)
-                val = jnp.where(q >= cdf[:, -1], zg[-1], val)
-                return val
-
-            def _batch_fn(wf_b, iv_b, c0_b, gz0_b, gz1_b, dr_b):
-                num = (wf_b @ flux_t).reshape(-1, nz, nk)
-                den = jnp.maximum((iv_b @ flux2_t).reshape(-1, nz, nk), 1e-30)
-                sig_amp = jax.lax.rsqrt(den)
-                amp = jnp.maximum(num * sig_amp * sig_amp, sig_amp)
-                chi2 = c0_b[:, None, None] - 2.0 * amp * num + (amp * amp) * den
-                ln_like = -0.5 * chi2 + jnp.log(
-                    jnp.clip(sig_amp / amp, 1e-5, 1.0)
-                )
-                chi2_min = -2.0 * jnp.max(ln_like, axis=(1, 2))
-
-                t0 = gz0_b[:, :, grp] + lm0[None, None, :]
-                t1 = gz1_b[:, :, grp] + lm1[None, None, :]
-                post = ln_like + jnp.logaddexp(t0, t1)
-                post = post - jnp.max(post, axis=(1, 2), keepdims=True)
-                w = jnp.exp(post) * zw[None, :, None]
-
-                p_z_unnorm = jnp.sum(w, axis=2)  # (B, nz)
-                norm = jnp.sum(p_z_unnorm, axis=1)  # (B,)
-                b_ln_out = jnp.sum(w * b_ln_2d[None, :, :], axis=(1, 2)) / norm
-                v_dcr_out = (
-                    jnp.sum(w * v_dcr_2d[None, :, :], axis=(1, 2)) / norm
-                )
-
-                p_z = p_z_unnorm / norm[:, None]
-                cdf = jnp.cumsum(p_z, axis=1) - 0.5 * p_z
-                b_sz = wf_b.shape[0]
-                z16 = _interp_q(cdf, jnp.full((b_sz,), 0.16, dtype=jnp.float32))
-                z50 = _interp_q(cdf, jnp.full((b_sz,), 0.50, dtype=jnp.float32))
-                z84 = _interp_q(cdf, jnp.full((b_sz,), 0.84, dtype=jnp.float32))
-                z_mc = _interp_q(cdf, dr_b)
-
-                mode = zg[jnp.argmax(p_z / zw[None, :], axis=1)][:, None]
-                near = jnp.abs(zg[None, :] - mode) <= ODDS_HALF_WIDTH * (
-                    1.0 + mode
-                )
-                odds = jnp.sum(p_z * near, axis=1)
-                return (
-                    z50,
-                    z_mc,
-                    0.5 * (z84 - z16),
-                    odds,
-                    chi2_min,
-                    b_ln_out,
-                    v_dcr_out,
-                )
-
-            _JAX_COMPILED[ckey] = jax.jit(_batch_fn, device=dev)
-
-        fn = _JAX_COMPILED[ckey]
+        fn = _get_jax_kernel()
         names = (
             "Z_PHOT",
             "Z_MC",
@@ -708,6 +701,7 @@ class FrostzBundle:
         for start in range(0, n, batch):
             sl = slice(start, min(start + batch, n))
             res_dev = fn(
+                state,
                 jax.device_put(_pad(wf, sl), dev),
                 jax.device_put(_pad(ivar, sl), dev),
                 jax.device_put(_pad(chi2_null, sl), dev),
