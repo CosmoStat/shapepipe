@@ -358,8 +358,8 @@ METACAL_PSF = config.get("metacal_psf") or ""
 # <products_dir>/single_epoch/. The multi-epoch fit is unchanged.
 SINGLE_EPOCH_DIR = (str(PRODUCTS_DIR / "single_epoch")
                     if config.get("single_epoch", True) else "")
-# Metacal and fitting engine: stock or numba (compiled, CPU). Unset takes
-# ngmix's stock.
+# Metacal and fitting engine: stock, numba (CPU) or jax (batched on a GPU;
+# the job must see a GPU and a CUDA JAX). Unset takes ngmix's stock.
 NGMIX_BACKEND = config.get("ngmix_backend") or ""
 _NGMIX_PY = (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
              / "ngmix_package" / "ngmix.py")
