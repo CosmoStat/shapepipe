@@ -293,7 +293,7 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
         [reg.local_to_global(c["modes"], k)[0] for k, c in ccds.items()], axis=0
     )
     u, v = grid_nodes()
-    nodes, model, stars, t_ref_pix = {}, {}, [], np.nan
+    nodes, model, stars, t_ref_pix, saw_reserve = {}, {}, [], np.nan, False
     for k, c in ccds.items():
         mean_loc = mean[::-1, ::-1] if reg.is_top_ccd(k) else mean
         design = reg.ortho_design(u, v)
@@ -317,6 +317,8 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
             pos, offsets, snr, vignets, masks = read_stars(path)
             if not len(pos):
                 continue
+            if is_reserve:
+                saw_reserve = True
             ra, dec, mag = (
                 _read_star_meta(path, len(pos))
                 if return_fit
@@ -364,7 +366,8 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
     )
     weight = 1 / star_variance(snr, SCALES["size"])
     grids = {k: np.empty((N_STAR_FIELD_SLOTS, 3, GRID_NY, GRID_NX)) for k in nodes}
-    has_reserve = bool(np.any(is_reserve)) and not train_only
+    has_reserve = saw_reserve and not train_only
+    have_kept_reserve = has_reserve and bool(np.any(is_reserve))
 
     # Galaxies' fit (every fitted star): compute fields and exact LOO shifts.
     all_use = np.ones(len(snr), dtype=bool)
@@ -375,7 +378,7 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
     loo_shift_all = np.empty((len(snr), 3), dtype=np.float64)
     all_slots = (
         slice(None)
-        if not has_reserve
+        if not have_kept_reserve
         else [GALAXY_SLOT, GALAXY_REFERENCE_FLUX_SLOT]
     )
     for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
@@ -393,7 +396,7 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
             delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
             grids[k][all_slots, columns] = delta
 
-    if has_reserve:
+    if have_kept_reserve:
         use = ~is_reserve
         mean_size = np.average(size_residual[use], weights=weight[use])
         for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):

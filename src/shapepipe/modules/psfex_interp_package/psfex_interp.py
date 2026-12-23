@@ -1109,17 +1109,16 @@ class PSFExInterpolator(object):
         galcat.open()
 
         try:
-            self.gal_pos = np.array(
-                [
-                    [x, y]
-                    for x, y in zip(
-                        galcat.get_data()[self._pos_params[0]],
-                        galcat.get_data()[self._pos_params[1]],
-                    )
-                ]
+            data = galcat.get_data()
+            x_col = data[self._pos_params[0]]
+            y_col = data[self._pos_params[1]]
+            self.gal_pos = (
+                np.column_stack([x_col, y_col]).astype(float)
+                if len(x_col) > 0
+                else np.empty((0, 2), dtype=float)
             )
-            if "GI_COLOR" in galcat.get_data().dtype.names:
-                self.gal_colour = np.array(galcat.get_data()["GI_COLOR"])
+            if "GI_COLOR" in data.dtype.names:
+                self.gal_colour = np.array(data["GI_COLOR"])
             self._w_log.info(
                 f"Read {self.gal_pos.shape[0]} positions from galaxy catalog"
             )
@@ -1390,7 +1389,7 @@ class PSFExInterpolator(object):
         if star_fit_rows is not None:
             if len(star_fit_rows) == 0 or len(self.gal_pos) == 0:
                 self._val_row_idx = np.empty(0, dtype=np.int64)
-                self.gal_pos = self.gal_pos[:0]
+                self.gal_pos = np.empty((0, 2), dtype=float)
                 if self.gal_colour is not None:
                     self.gal_colour = self.gal_colour[:0]
                 loo_shift = np.empty((0, 3), dtype=np.float64)
@@ -1641,6 +1640,10 @@ class PSFExInterpolator(object):
         """
         if import_fail:
             raise ImportError("Galsim is required to get shapes information")
+
+        if len(star_vign) == 0:
+            self.star_shapes = np.empty((0, len(_HSM_ROW)), dtype=float)
+            return
 
         masks = np.zeros_like(star_vign)
         masks[np.where(star_vign == -1e30)] = 1

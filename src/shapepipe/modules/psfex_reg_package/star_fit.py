@@ -351,7 +351,10 @@ def _resolve_optics_prior_path(
     cand = Path(optics_file)
     if cand.is_file():
         return cand
-    return DEFAULT_OPTICS_PRIOR_PATH
+    raise FileNotFoundError(
+        f"Custom optics prior file {optics_file!r} from STAR_FIT header not found; "
+        "pass optics_prior_path= explicitly."
+    )
 
 
 def _invert_covariance(C: np.ndarray, *, jitter: float) -> np.ndarray:
@@ -566,6 +569,9 @@ def load_exposure_fit(
             if cat_rows is None
             else np.asarray(cat_rows, dtype=np.int64)
         )
+        t_arr = np.asarray(cat_t_star, dtype=np.float64) if cat_t_star is not None else None
+        if t_arr is not None:
+            t_scale = np.full(n, np.nan, dtype=np.float64)
         for c in np.unique(ccd):
             sf_i = np.flatnonzero(ccd == c)
             cat_i = np.flatnonzero(c_ccd == c)
@@ -573,35 +579,15 @@ def load_exposure_fit(
                 continue
             dist, idx = cKDTree(c_xy[cat_i]).query(np.column_stack([x[sf_i], y[sf_i]]))
             hit = dist < match_tol_px
-            row[sf_i[hit]] = c_row_ids[cat_i[idx[hit]]]
-        if cat_t_star is not None:
-            t_arr = np.asarray(cat_t_star, dtype=np.float64)
-            t_scale = np.full(n, np.nan, dtype=np.float64)
-            matched = row >= 0
-            if np.any(matched):
-                if cat_rows is None:
-                    t_scale[matched] = t_arr[row[matched]]
-                else:
-                    # Map matched local indices when cat_rows holds global catalogue indices
-                    for c in np.unique(ccd):
-                        sf_i = np.flatnonzero(ccd == c)
-                        cat_i = np.flatnonzero(c_ccd == c)
-                        if len(cat_i) == 0:
-                            continue
-                        dist, idx = cKDTree(c_xy[cat_i]).query(
-                            np.column_stack([x[sf_i], y[sf_i]])
-                        )
-                        hit = dist < match_tol_px
-                        t_scale[sf_i[hit]] = t_arr[cat_i[idx[hit]]]
+            matched_cat = cat_i[idx[hit]]
+            row[sf_i[hit]] = c_row_ids[matched_cat]
+            if t_arr is not None:
+                t_scale[sf_i[hit]] = t_arr[matched_cat]
 
-    t_ref = float(kernel_meta.get("t_ref", np.nan))
-    use_t = (t_scale is not None and np.any(np.isfinite(t_scale) & (t_scale > 0))) or (
-        np.isfinite(t_ref) and t_ref > 0
-    )
     P, u = rebuild_exposure_precision(
         stars,
         kernel_meta,
-        size_units="T" if use_t else "relative",
+        size_units="T",
         t_scale=t_scale,
         optics_prior_path=optics_prior_path,
     )
@@ -610,9 +596,12 @@ def load_exposure_fit(
 
 def pair_out_residuals(P: np.ndarray, u: np.ndarray) -> np.ndarray:
     """Pair-out second-stage residuals ``E[c, i, j]`` with stars ``i`` and ``j``
-    both removed from the fit, for each component ``c``."""
+    both removed from the fit, for each component ``c`` (diagonal ``i == j``
+    equals the single-star leave-one-out residual ``u[c, i] / P[c, i, i]``)."""
     d = np.diagonal(P, axis1=1, axis2=2)
     det = d[:, :, None] * d[:, None, :] - P * P
     idx = np.arange(P.shape[1])
     det[:, idx, idx] = 1.0
-    return (d[:, None, :] * u[:, :, None] - P * u[:, None, :]) / det
+    E = (d[:, None, :] * u[:, :, None] - P * u[:, None, :]) / det
+    E[:, idx, idx] = u / d
+    return E
