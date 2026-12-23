@@ -45,7 +45,9 @@ Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. SP_ALLOC_SHARE=k gives this run 1/k
 of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
-memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk.
+memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. A run config,
+or the machine's entry, may name a `tile_store_root` on another disk: the
+postage stamps of ten star-rich tiles do not fit in the RAM beside 26 exposures.
 
 With ``ngmix_backend: jax`` the campaign's ngmix runs on the allocation's
 GPUs: one server per GPU starts before Snakemake and stops before
@@ -53,7 +55,8 @@ publishing, and the tile_ngmix jobs feed it (gpu_servers.py). A job of several c
 starts the servers once and names them in SP_NGMIX_SERVER, and its campaigns
 use those. With ``ngmix_backend: auto`` a job with GPUs does the same, and a
 job without them runs the numba engine on its CPUs, which computes the same
-numbers; STATUS.json records the engine that ran.
+numbers; STATUS.json records the engine that ran. Where the pixel PSF fit or
+Tractor runs and the job has GPUs, one JAX server per GPU does that work too.
 
 A split shard (`shards.ngmix_job`, see shards.py) runs in two jobs, named by
 SP_SPLIT. `prep` runs everything but tile_ngmix and its successors
@@ -68,6 +71,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import socket
@@ -97,6 +101,22 @@ STANDALONE_PSF_MODES = (
     "jax_nonaffine_shared_optics",
     "stack5_shared_optics",
 )
+
+
+def psf_uses_server(cfg):
+    """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
+    one: psfex_reg_runner sends each exposure to the JAX server."""
+    return cfg.get("psf_backend") != "cpu" and any(
+        (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
+        in STANDALONE_PSF_MODES
+        for spec in cfg.get("star_split_passes") or [{}])
+
+
+def tractor_uses_server(cfg):
+    """Whether tractor_runner sends its tiles to the JAX server if there is
+    one, photo-z included when frostz is fused with it."""
+    return bool(cfg["tractor_photometry"]) and (
+        cfg["tractor"].get("backend") or "auto") not in ("cpu", "numpy")
 
 
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
@@ -317,7 +337,26 @@ def publish(local, dest, status, star_thresh=None, with_exp=False):
     return complete
 
 
-def _reset_local_for_psf_pass(local):
+def tile_store_root(cfg, local, split):
+    """Where the campaign's tile stores go: the resolved `tile_store_root`, else
+    the campaign's node-local root. A split run carries its stores between jobs
+    in work_keep.tar, so they stay under ``local``."""
+    if split or not cfg.get("tile_store_root"):
+        return local / "tile-store"
+    return Path(cfg["tile_store_root"])
+
+
+def local_tag(local):
+    """tile.smk's LOCAL_TAG for the campaign's run dir under ``local``."""
+    return hashlib.sha1(str(local / "work").encode()).hexdigest()[:8]
+
+
+def own_stores(store_root, local):
+    """This campaign's stores under ``store_root``, which others may share."""
+    return list(store_root.glob(f"sp-*{local_tag(local)}-*"))
+
+
+def _reset_local_for_psf_pass(local, store_root):
     """Clear only PSF, galaxy-PSF interp, ngmix and merge outputs inside ``local``.
 
     Preserves the unpacked container image, split/weightmask exposures,
@@ -361,7 +400,7 @@ def _reset_local_for_psf_pass(local):
             for pat in ("run_sp_tile_PiViVi", "run_sp_tile_ngmix_*", "run_sp_tile_genshear_*"):
                 for p in mods.glob(pat):
                     shutil.rmtree(p, ignore_errors=True)
-    for store in (local / "tile-store").glob("sp-*-*"):
+    for store in own_stores(store_root, local):
         pv = store / "output" / "run_sp_tile_PiViVi"
         for sub in ("psfex_interp_runner", "logs", "tmp"):
             shutil.rmtree(pv / sub, ignore_errors=True)
@@ -417,17 +456,15 @@ def main():
     if not (os.environ.get("SLURM_JOB_ID") and os.environ.get("SLURM_TMPDIR")):
         sys.exit("sp: --in-allocation runs every job on this machine; call it inside a "
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
+    # Slurm hands jobs the login shell's soft limit on processes, which counts
+    # threads, and a JAX process starts about a hundred.
+    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+    resource.setrlimit(resource.RLIMIT_NPROC, (hard, hard))
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
-    # `ngmix_backend: auto|gpu|cpu` maps onto `jax` (GPU) or `numba` (CPU).
-    _nb = str(cfg.get("ngmix_backend") or "").strip().lower()
-    if _nb == "auto":
+    if cfg.get("ngmix_backend") == "auto":
         cfg["ngmix_backend"] = raw["ngmix_backend"] = (
             "jax" if gpu_servers.gpus() else "numba")
-    elif _nb == "gpu":
-        cfg["ngmix_backend"] = raw["ngmix_backend"] = "jax"
-    elif _nb == "cpu":
-        cfg["ngmix_backend"] = raw["ngmix_backend"] = "numba"
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     os.environ.setdefault("SP_PROFILE", machine)
     entry = cfg.get("machines", {}).get(machine) or {}
@@ -462,7 +499,7 @@ def main():
         # LOCAL_TAG), and the run dir is now under this job's root. tar restores
         # each store's mtime from the prep, and tile_local() removes stores older
         # than a day, so each is touched as it is renamed.
-        tag = hashlib.sha1(str(local / "work").encode()).hexdigest()[:8]
+        tag = local_tag(local)
         for d in (local / "tile-store").glob("sp-*-*"):
             store = d.with_name(f"sp-{tag}-{d.name.split('-', 2)[2]}")
             d.rename(store)
@@ -481,7 +518,8 @@ def main():
                       "run_dir": str(local / "work"),
                       "products_dir": str(local / "products"),
                       "index_db": str(local / "products" / "index" / "run_index.sqlite")}
-    raw["tile_store_root"] = str(local / "tile-store")
+    store_root = tile_store_root(cfg, local, split)
+    raw["tile_store_root"] = str(store_root)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,
@@ -505,40 +543,11 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
 
     passes = raw.pop("star_split_passes", None)
-    _standalone_modes = STANDALONE_PSF_MODES
-    _psf_wants_gpu = (
-        str(cfg.get("psf_backend") or "auto").strip().lower() != "cpu"
-        and (
-            cfg.get("psfex_reg_prior") in _standalone_modes
-            or (
-                passes
-                and any(
-                    (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
-                    in _standalone_modes
-                    for spec in passes
-                )
-            )
-        )
-    )
-    _det_wants_gpu = (
-        cfg.get("detect_kernel") == "coadd_psf_map"
-        and str(cfg.get("detect_backend") or "auto").strip().lower() != "cpu"
-    )
-    _tr_cfg = cfg.get("tractor") or {}
-    _tr_wants_gpu = (
-        bool(cfg.get("tractor_photometry", False))
-        and str(_tr_cfg.get("backend") or "auto").strip().lower() not in ("cpu", "numpy")
-    )
-    _fz_cfg = cfg.get("frostz") or {}
-    _fz_wants_gpu = (
-        bool(cfg.get("frostz_photoz", False))
-        and str(_fz_cfg.get("backend") or "auto").strip().lower() not in ("cpu", "numba", "numpy")
-    )
     needs_jax_gpu = (
         split != "finish"
         and not (os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER"))
         and gpu_servers.gpus()
-        and (_psf_wants_gpu or _det_wants_gpu or _tr_wants_gpu or _fz_wants_gpu)
+        and (psf_uses_server(cfg) or tractor_uses_server(cfg))
     )
     has_jax_gpu = needs_jax_gpu or bool(
         os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER")
@@ -546,7 +555,8 @@ def main():
 
     def _packing_args(pass_cfg):
         return packing_args(
-            pass_cfg, cores, has_jax_gpu, tr_wants_gpu=_tr_wants_gpu
+            pass_cfg, cores, has_jax_gpu,
+            tr_wants_gpu=tractor_uses_server(cfg)
         )
     psf_servers = []
     if needs_jax_gpu:
@@ -574,7 +584,7 @@ def main():
                 shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
             pdest.mkdir(parents=True, exist_ok=True)
             if idx > 0:
-                _reset_local_for_psf_pass(local)
+                _reset_local_for_psf_pass(local, store_root)
             pass_raw = dict(raw)
             pass_raw["clean"] = False
             pass_raw["clean_tiles"] = False
@@ -605,7 +615,7 @@ def main():
             }
             cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
                    "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-                   "--resources", f"mem_mb={mem_mb}", *_packing_args(pass_raw),
+                   "--resources", f"mem_mb={mem_mb}", *_packing_args({**cfg, **spec}),
                    *extra]
             print(f"sp: pass {pname} ({idx + 1}/{len(passes)}, reuse_prep={pass_raw['psf_reuse_prep']}) "
                   f"in allocation {pstatus['job']} on {pstatus['node']}: {cores} cores, "
@@ -629,7 +639,8 @@ def main():
         gpu_servers.stop(servers)
         gpu_servers.stop(psf_servers)
         (dest / "PASS_TIMINGS.json").write_text(json.dumps(timings, indent=1) + "\n")
-        shutil.rmtree(local, ignore_errors=True)
+        for root in (*own_stores(store_root, local), local):
+            shutil.rmtree(root, ignore_errors=True)
         sys.exit(overall_rc)
 
     if split == "prep":
@@ -668,7 +679,8 @@ def main():
             (dest / "work_keep.tar").symlink_to(tar)
     if split == "finish" and complete and not shards.get("keep_work"):
         drop_keep(dest)
-    shutil.rmtree(local, ignore_errors=True)
+    for root in (*own_stores(store_root, local), local):
+        shutil.rmtree(root, ignore_errors=True)
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
           f"{status['n_final_tiles']}/{len(tiles)} final catalogues; "
           f"{'complete' if complete else 'incomplete'} -> {dest}", flush=True)

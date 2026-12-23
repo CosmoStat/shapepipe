@@ -20,50 +20,55 @@ BASE_RULES = {
 }
 TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
-CATALOGUE_RULES = {"tile_get_catalogue"}
-WEIGHTMASK_RULES = {"exp_weightmask"}
+DATA_RULES = {"exp_weightmask", "tile_gaia_stars"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
     """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
-    data defaults to weightmask and UNIONS-catalogue detection adds its fetch."""
+    data defaults to weightmask and fetches the sky's Gaia stars."""
     expected = BASE_RULES.copy()
     if campaign.input_type == "data":
-        expected |= WEIGHTMASK_RULES
+        expected |= DATA_RULES
     if campaign.psf_model != "fake":
         expected |= PSF_RULES
-    if campaign.tile_detection == "unions_catalogue":
-        expected |= CATALOGUE_RULES
     assert dag.rule_names == expected
     assert "merge_final_cats" not in dag.declared_rule_names
 
 
-def test_tile_detect_joins_the_catalogue_iff_unions(campaign, dag):
-    """Data's tile_detect waits on the fetch and exports its catalogue as
-    SP_MATCH_CATALOGUE; the image-simulation prologue exports it empty."""
-    for job in dag.jobs_for("tile_detect"):
-        tile = job.wildcards.tile
-        inputs = {str(f) for f in job.input}
-        fetch = str(campaign.tile_manifest(tile, "tile_get_catalogue"))
-        if campaign.tile_detection == "unions_catalogue":
-            gic = (campaign.run_dir / "tiles" / tile[:2] / tile / "output"
-                   / "run_sp_tile_Gic" / "get_images_runner" / "output")
-            cat = gic / f"CFIS_cat-{tile.replace('.', '-')}.cat"
-            assert fetch in inputs
-            assert f"export SP_MATCH_CATALOGUE='{cat}'" in job.params.pre
-        else:
-            assert fetch not in inputs
-            assert "export SP_MATCH_CATALOGUE=''" in job.params.pre.split("\n")
+def test_tile_detect_joins_the_catalogue_iff_unions(
+        campaign, tmp_path, resolve_dag):
+    """Under unions_catalogue tile_detect waits on the fetch and exports its
+    catalogue as SP_MATCH_CATALOGUE; by default it exports it empty."""
+    joined = Campaign(tmp_path / "joined", "data", "psfex")
+    joined.apply_example("catalogue_joined")
+    for each in (campaign, joined):
+        with resolve_dag(each) as dag:
+            assert bool(dag.jobs_for("tile_get_catalogue")) is (each is joined)
+            for job in dag.jobs_for("tile_detect"):
+                tile = job.wildcards.tile
+                inputs = {str(f) for f in job.input}
+                fetch = str(each.tile_manifest(tile, "tile_get_catalogue"))
+                if each is joined:
+                    gic = (each.run_dir / "tiles" / tile[:2] / tile / "output"
+                           / "run_sp_tile_Gic" / "get_images_runner" / "output")
+                    cat = gic / f"CFIS_cat-{tile.replace('.', '-')}.cat"
+                    assert fetch in inputs
+                    assert f"export SP_MATCH_CATALOGUE='{cat}'" in job.params.pre
+                else:
+                    assert fetch not in inputs
+                    assert ("export SP_MATCH_CATALOGUE=''"
+                            in job.params.pre.split("\n"))
 
 
 def test_clean_exposure_waits_on_persist_iff_psf(campaign, dag):
-    """Reclamation waits for persistence and exactly its in-scope readers."""
+    """Reclamation waits for persistence and exactly its in-scope readers,
+    which read the exposures until their final catalogue exists."""
     jobs = dag.jobs_for("clean_exposure")
     assert {job.wildcards.exp for job in jobs} == set(campaign.exposures)
     for job in jobs:
         exp = job.wildcards.exp
         expected = [
-            campaign.tile_manifest(tile, "tile_vignets")
+            campaign.final_cat(tile)
             for tile, exposures in campaign.ready.items() if exp in exposures
         ]
         if campaign.psf_model != "fake":
@@ -332,7 +337,7 @@ def test_blend_handling_reaches_ngmix_only_under_uberseg(
     surfaces = {}
     for blend in (None, "noisefill", "uberseg"):
         campaign = Campaign(tmp_path / str(blend), "data", "psfex")
-        campaign.config["tile_detection"] = detection
+        campaign.config.update(tile_detection=detection, per_image_detection=False)
         if blend is not None:
             campaign.config["blend_handling"] = blend
         campaign.write_config()
@@ -428,7 +433,8 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     to the merged catalogue's list; only stock ngmix with fusion noise takes
     it."""
     campaign = Campaign(tmp_path / "rz", "data", "psfex")
-    campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion")
+    campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
+                           ngmix_backend="stock", per_image_detection=False)
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         for job in dag.jobs_for("tile_ngmix"):

@@ -128,7 +128,9 @@ decisions:
       RAND_SPLIT:star_split.RATIO = 20; PSFEX_RUNNER.FILE_PATTERN =
       star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}; PSFEX_INTERP_RUNNER.FILE_PATTERN =
       star_split_ratio_${SP_STAR_TRAIN_RATIO:-80},star_split_ratio_${SP_STAR_TEST_RATIO:-20},psfex_cat;
-      PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}.
+      PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80};
+      PSFEX_INTERP_RUNNER.GALAXIES_HELD_OUT = ${SP_PSF_GALAXIES_HELD_OUT:-False} (True: galaxies
+      get the PSF fitted without the reserve stars, which tau_2 needs).
     options:
       split_80_20_seeded:
         label: 80% train / 20% validation, seeded from the file number

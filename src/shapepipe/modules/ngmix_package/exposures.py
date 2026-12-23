@@ -19,10 +19,7 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from shapepipe.modules.psfex_interp_package.psfex_interp import (
-    evaluate_psfex,
-    true_psf_path,
-)
+from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_galaxy_psf
 from shapepipe.utilities import cfis
 
 # Side of a patch's cell [arcsec]: 144 MegaCam pixels.
@@ -134,8 +131,8 @@ class PsfexModels:
         Where the models are, as ``<pattern>-<exposure>-<ccd>.psf``.
     pattern : str
     options : dict
-        ``star_thresh``, ``chi2_thresh`` and ``default_colour`` of
-        :func:`.psfex_interp.evaluate_psfex`.
+        ``star_thresh``, ``chi2_thresh``, ``default_colour`` and ``held_out``
+        of :func:`.psfex_interp.evaluate_galaxy_psf`.
     w_log : logging.Logger
     """
 
@@ -156,17 +153,11 @@ class PsfexModels:
         """PSF stamps at 0-based ``(x, y)``, or the reason there are none."""
         chrom = None if sed is None else (sed["b_ln"], sed["v_dcr_45"], sed["valid"])
         pos = xy + 1.0  # the models' polynomials take SExtractor's 1-based pixels
-        out = evaluate_psfex(
-            self._path(name), pos, offsets=offsets, chrom_sed=chrom,
-            reserve_verdict=True, w_log=self._w_log, **self._options,
+        return evaluate_galaxy_psf(
+            self._path(name), *name.rsplit("-", 1), pos, offsets=offsets,
+            chrom_sed=chrom, reserve_verdict=True, w_log=self._w_log,
+            **self._options,
         )
-        true = None if isinstance(out, str) else true_psf_path(*name.rsplit("-", 1))
-        if true is not None:
-            out = evaluate_psfex(
-                true, pos, star_thresh=0, chi2_thresh=np.inf, offsets=offsets,
-                w_log=self._w_log,
-            )
-        return out
 
 
 class GivenPsfs:

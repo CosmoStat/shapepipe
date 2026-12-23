@@ -22,17 +22,17 @@ software-deployment-method: [apptainer]
 # tile.smk's /local/scratch (the tile store, ~5.6 GB per real-data tile) is
 # bound to a shared NFS directory. candide has no /local; node /tmp (~29 GB,
 # shared by every job on the node) must not be used; and the writable per-job
-# /scratch/$USER/$SLURM_JOB_ID cannot be named here (literal paths only, see
-# profiles/nibi/config.yaml; --cleanenv drops SLURM_JOB_ID). `sp run
-# --in-allocation` binds its own node-local store there instead. The source dir
-# must exist. Cost: ngmix reads the store over NFS. A run can move it with
+# /scratch/$USER/$SLURM_JOB_ID cannot be named here: `$USER` below is
+# expanded on the submitting host, before the job has an id. `sp run
+# --in-allocation` binds its own node-local store there instead. `sp run`
+# creates the source dir. Cost: ngmix reads the store over NFS. A run can move it with
 # tile_store_root (workflow/config.yaml). Stores left by killed jobs are only
 # swept after a day by a later tile job; check this dir after failed campaigns.
 # PYTHONPATH names a checkout's src/; workflow/bin/sp rewrites the launch copy.
 # /lib/firmware: the first process to open n03's GPU makes the driver load its
 # firmware, which this kernel looks up in that process's own mount namespace;
 # without the bind, CUDA in the container fails with cuInit 999.
-apptainer-args: "--cleanenv --env OMP_NUM_THREADS=1 --env MALLOC_ARENA_MAX=2 --env PYTHONPATH=/n17data/mkilbing/astro/repositories/github/shapepipe/src --bind /home,/automnt,/n17data,/n23data1,/n09data,/scratch,/lib/firmware --bind /n23data1/cdaley/unions-pipeline/tilestore:/local/scratch"
+apptainer-args: "--cleanenv --env OMP_NUM_THREADS=1 --env MALLOC_ARENA_MAX=2 --env PYTHONPATH=/n17data/mkilbing/astro/repositories/github/shapepipe/src --bind /home,/automnt,/n17data,/n23data1,/n09data,/scratch,/lib/firmware --bind /n23data1/$USER/unions-pipeline/tilestore:/local/scratch"
 latency-wait: 60                 # NFS: wait for outputs to appear after a job
 keep-going: true                 # a failed job poisons only its cone; siblings run on
 # Retry transient node failures, including measured process-slot exhaustion

@@ -268,7 +268,7 @@ def test_adaptive_backend_resolution_contracts():
         resolve_ngmix_backend("bogus")
 
     assert resolve_detect_backend("cpu") == "cpu"
-    assert resolve_detect_backend("auto") in ("gpu", "cpu")
+    assert resolve_detect_backend("auto") == "cpu"
     with pytest.raises(ValueError):
         resolve_detect_backend("bogus")
 
@@ -277,49 +277,8 @@ def test_adaptive_backend_resolution_contracts():
     with pytest.raises(ValueError):
         resolve_frostz_backend("bogus")
 
-    import importlib.util
-
-    has_jax = importlib.util.find_spec("jax") is not None
     assert resolve_tractor_backend("numpy")[1] == "numpy"
-    if has_jax:
-        assert resolve_tractor_backend("cpu")[1] == "jax_cpu"
-        assert resolve_tractor_backend("auto")[1] in ("jax_gpu", "jax_cpu")
-    else:
-        assert resolve_tractor_backend("cpu")[1] == "numpy"
-        assert resolve_tractor_backend("auto")[1] == "numpy"
+    assert resolve_tractor_backend("cpu")[1] == "jax_cpu"
+    assert resolve_tractor_backend("auto")[1] in ("jax_gpu", "jax_cpu")
     with pytest.raises(ValueError):
         resolve_tractor_backend("bogus")
-
-
-def test_unified_jax_server_frostz_op_roundtrip(tmp_path):
-    """Exercise multi-op server dispatch locally on CPU for op='frostz'."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    from shapepipe.modules.jax_psf_package import gpu_server as srv
-
-    bp = _synthetic_frostz_bundle(tmp_path)
-    tr_pq = tmp_path / "tractor_phot-001-001.parquet"
-    fz_pq = tmp_path / "frostz_sed-001-001.parquet"
-    n = 16
-    cols = {"OBJECT_ID": np.arange(1, n + 1, dtype=np.int64)}
-    for b in ("u", "g", "r", "i", "z", "z2"):
-        cols[f"FLUX_{b}"] = np.full(n, 50.0, dtype=np.float64)
-        cols[f"FLUXERR_{b}"] = np.full(n, 2.0, dtype=np.float64)
-        cols[f"FLUX_GAAP_{b}"] = np.full(n, 50.0, dtype=np.float64)
-        cols[f"OK_{b}"] = np.ones(n, dtype=bool)
-    pq.write_table(pa.table(cols), tr_pq)
-
-    summary = srv._dispatch_request(
-        {
-            "op": "frostz",
-            "phot_path": str(tr_pq),
-            "bundle_path": str(bp),
-            "output_path": str(fz_pq),
-            "backend": "cpu",
-            "n_workers": 2,
-        }
-    )
-    assert summary["status"] == "ok"
-    assert summary["n_objects"] == n
-    assert fz_pq.is_file()

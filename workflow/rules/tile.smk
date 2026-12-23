@@ -3,13 +3,17 @@
     tile_exp_forest
     tile_merge_headers -> tile_detect -> tile_vignets -> tile_ngmix x N
                                                       -> tile_merge_cats -> tile_make_cat
+    tile_gaia_stars ----> tile_detect -> tile_tractor (-> tile_frostz) -> tile_make_cat
+
+tile_gaia_stars runs with native detection columns on real data, tile_tractor and
+tile_frostz when their inputs are named (config.yaml).
 
 Exposure manifests, looked up through the index, provide the tile-to-exposure
 DAG edges. The per-tile exposure "forest" is a symlink view for ShapePipe's
 ``$SP_EXP`` globs, not the exposure dependency. See build_forest.py and
 ``exp_utils.get_exp_output_files`` for the required sharded layout.
 
-The post-chain uses shell rules with no mid-chain localrules. Each connected
+The post-chain uses shell rules, with no localrule after tile_detect. Each connected
 component within a group label is one tile, so each group job covers one tile.
 See prepare.smk's docstring for Snakemake's group resource composition:
 
@@ -33,7 +37,7 @@ folding it in would add its runtime to a sum that has no room.
 tile_detect runs SExtractor on the tile image (sextractor_runner,
 config_tile_Sx.ini) for data and image simulations alike, so both get the same
 detection, windowed positions, VIGNET neighbour marking and columns.
-``tile_detection: unions_catalogue`` (config.yaml, the data default) adds one
+``tile_detection: unions_catalogue`` (config.yaml) adds one
 rule and one step: tile_get_catalogue fetches the UNIONS per-tile catalogue
 (get_images_runner, config_tile_Gic.ini), and tile_detect joins its SExtractor
 rows to it before the multi-epoch post-processing (MATCH_CATALOGUE, set
@@ -62,6 +66,8 @@ instead: ``tile_make_cat``'s make_cat queries the configured healsparse maps at
 every object's (RA, Dec) and writes one ``MASK_<band>`` column per band, which
 is what downstream selections cut on.
 """
+
+from build_gaia_binaries import TILE_PAD_DEG
 
 # --- node-local tile stores -----------------------------------------------
 # The shape group writes its vignette store on one node and keeps every reader
@@ -359,12 +365,40 @@ if TILE_DETECTION == "unions_catalogue":
             sp_shell("tile_get_catalogue", "config_tile_Gic.ini")
 
 
+# The Gaia DR3 stars around the tile, for MASK_NATIVE's star halo and body bits
+# and STAR_FLAG's binary veto: one query of ESA's archive (~20 s, ~100 kB), or
+# the file `sp stage` put in inputs.gaia. No ShapePipe stage: no manifest.
+if FETCH_GAIA:
+
+    # Seconds of download, from the head process's node: it reaches the archive
+    # where compute nodes may not.
+    localrules: tile_gaia_stars
+
+    rule tile_gaia_stars:
+        output:
+            stars = f"{TILE_DIR}/gaia_stars.npz"
+        params:
+            staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.tile}.npz",
+            script_hash = script_hash("build_gaia_binaries.py")
+        threads: 1
+        retries: 3
+        resources:
+            mem_mb = 2000,
+            runtime = 30
+        shell:
+            "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
+            f"python {SCRIPTS}/build_gaia_binaries.py --tile-list <(echo {{wildcards.tile}})"
+            f" --pad-deg {TILE_PAD_DEG} --include-stars --output {{output.stars}}; fi"
+
+
 # tile_detect's inputs: the catalogue manifest too when it joins one, and the
 # exposure PSFEx models when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest}
 if TILE_DETECTION == "unions_catalogue":
     DETECT_INPUTS["cat"] = rules.tile_get_catalogue.output.manifest
+if FETCH_GAIA:
+    DETECT_INPUTS["gaia"] = rules.tile_gaia_stars.output.stars
 if COUNTER_PSF_FILTER:
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
@@ -399,10 +433,10 @@ def detect_env(tile):
     """tile_detect's prologue exports: the catalogue to join, if any,
     SP_SEG_VIGNET, and for image simulations the epoch-membership CCD bounds.
 
-    SP_MATCH_CATALOGUE is empty under tile_detection: sextractor (image
-    simulations), so that no value left exported in the submitting shell
-    reaches the job. SP_CCD_SIZE is exported only for image simulations (their
-    trimmed CCDs); data runs take config_tile_Sx.ini's default.
+    SP_MATCH_CATALOGUE is empty under tile_detection: sextractor, so that no
+    value left exported in the submitting shell reaches the job. SP_CCD_SIZE is
+    exported only for image simulations (their trimmed CCDs); data runs take
+    config_tile_Sx.ini's default.
     """
     env = {"SP_MATCH_CATALOGUE": "", **blend_env("tile_detect")}
     if TILE_DETECTION == "unions_catalogue":
@@ -416,8 +450,8 @@ def detect_env(tile):
         env["SP_CCD_SIZE"] = config["ccd_size"]
     if NATIVE_DETECTION_COLS:
         env["SP_NATIVE_DETECTION_COLS"] = "True"
-    if GAIA_STAR_CAT:
-        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
+    if GAIA_STAR_CAT or FETCH_GAIA:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT or f"{tile_dir(tile)}/gaia_stars.npz"
     return env
 
 
@@ -608,12 +642,15 @@ if TRACTOR_PHOTOMETRY:
 
     def tractor_env():
         """Environment exports for config_tile_Tr.ini."""
-        bdirs = TRACTOR_CFG.get("band_dirs") or []
-        if isinstance(bdirs, (list, tuple)):
-            bdirs = ",".join(str(d) for d in bdirs)
+        def commas(value):
+            return value if isinstance(value, str) else ",".join(value)
+
         env = {
-            "SP_TRACTOR_BAND_DIRS": str(bdirs),
-            "SP_TRACTOR_BANDS": str(TRACTOR_CFG.get("bands", "u,g,r,i,z,z2")),
+            "SP_TRACTOR_BAND_DIRS": commas(TRACTOR_CFG["band_dirs"]),
+            "SP_TRACTOR_BANDS": commas(TRACTOR_CFG["bands"]),
+            "SP_TRACTOR_WEIGHTLESS_BANDS": commas(
+                TRACTOR_CFG.get("weightless_bands", "")
+            ),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map", "")),
             "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
             "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
@@ -623,6 +660,10 @@ if TRACTOR_PHOTOMETRY:
             ),
             "SP_TRACTOR_SKY_REFIT_SIGMA": str(
                 TRACTOR_CFG.get("sky_refit_sigma", "")
+            ),
+            "SP_TRACTOR_N_CELL": str(TRACTOR_CFG.get("n_cell", "5")),
+            "SP_TRACTOR_MIN_PSF_STARS": str(
+                TRACTOR_CFG.get("min_psf_stars", "12")
             ),
             "SP_TRACTOR_N_WORKERS": str(TRACTOR_CFG.get("n_workers", "1")),
         }
@@ -712,11 +753,50 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
 
+# The tables tile_make_cat joins to the catalogue. tile_vignets waits for them
+# too, whether or not its PSF model reads their colours: tile_make_cat also
+# reads the node-local stamps, so whatever reruns photometry must rerun the
+# stamps with it. tile_make_cat alone would find none, fail, and take the
+# tile's existing final_cat with it.
+PHOTOMETRY_INPUTS = {
+    **({"tractor": rules.tile_tractor.output.manifest}
+       if TRACTOR_PHOTOMETRY else {}),
+    **({"frostz": rules.tile_frostz.output.manifest}
+       if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
+}
+
+
+def refuse_photometry_without_exposures():
+    """Refuse to add photometry to tiles that are finished without it when an
+    exposure their stamps are cut from is reclaimed: rebuilding the stamps
+    would fail, and the failure would delete the tiles' final_cat."""
+    tables = (("tractor_phot", TRACTOR_PHOTOMETRY), ("frostz_sed", FROSTZ_PHOTOZ))
+    stuck = [
+        t for t in TILES_READY
+        if tile_finished(t)
+        and any(on and not Path(final_cat(t)).with_name(f"{name}-{t}.parquet").exists()
+                for name, on in tables)
+        and any(exp_store_reclaimed(e) for e in tile_exposures(t))]
+    if stuck:
+        raise WorkflowError(
+            f"{len(stuck)} tile(s) are finished without the photometry this run "
+            f"asks for, and exposures they need are reclaimed: "
+            f"{', '.join(stuck[:5])}{', ...' if len(stuck) > 5 else ''}. Measure "
+            "photometry in a campaign of its own (`run:`), or delete these "
+            "tiles' final_cat-<tile>.hdf5 to rebuild them from the exposures.")
+
+
+if PHOTOMETRY_INPUTS and PHASE == "compute" and workflow.is_main_process:
+    refuse_photometry_without_exposures()
+
+
 def _exposure_reader_env(tile):
     """What a stage exports to read the exposures' images and PSF models."""
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
+    if PSF_GALAXIES_HELD_OUT:
+        env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
     if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if PSF_STAR_THRESH:
@@ -727,7 +807,7 @@ def _exposure_reader_env(tile):
         env["SP_BPZ_TABLE"] = BPZ_TABLE
     if GAIA_COLOUR_CAT:
         env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
-    if FROSTZ_PHOTOZ:
+    if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
@@ -776,11 +856,7 @@ rule tile_vignets:
         # config_tile_PiViVi_<psf_model>.ini reads run_sp_tile_Fe output — same reason as
         # tile_merge_headers above.
         fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
-        **(
-            {"frostz": (rules.tile_tractor.output.manifest if FROSTZ_FUSED
-                        else rules.tile_frostz.output.manifest)}
-            if FROSTZ_PHOTOZ else {}
-        ),
+        **PHOTOMETRY_INPUTS,
     output:
         # The manifest is the only declared output. The store is node-local,
         # all readers are in this group, and TILE_CLEAN reclaims it regardless
@@ -882,7 +958,8 @@ rule tile_ngmix:
                      ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
                      ("SP_SINGLE_EPOCH_METACAL_NOISE",
                       SINGLE_EPOCH_METACAL_NOISE),
-                     ("SP_NGMIX_BACKEND", NGMIX_BACKEND),
+                     ("SP_NGMIX_BACKEND",
+                      NGMIX_BACKEND != "stock" and NGMIX_BACKEND),
                      ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
                      ("SP_HSC_Z_DIR", HSC_Z_DIR),
                      # numba caches compiled kernels beside its source,
@@ -1208,6 +1285,7 @@ rule tile_make_cat:
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
+        **PHOTOMETRY_INPUTS,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",
@@ -1218,7 +1296,10 @@ rule tile_make_cat:
         pre = lambda wc: unit_pre(
             "tile_make_cat", wc.tile,
             env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                 **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
+                    if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
+                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
                  **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
                     if BPZ_DIR and BPZ_TABLE else {})},
             pre_run=[
@@ -1289,11 +1370,6 @@ rule clean_tile:
         # off wildcards.exp alone.
         cat = lambda wc: final_cat(wc.tile),
         stats = rules.tile_make_cat.output.stats,
-        # Tractor reads the detection products cleanup removes; without frostz
-        # it is not upstream of the final catalogue, so order it here.
-        **({"tractor": rules.tile_tractor.output.phot} if TRACTOR_PHOTOMETRY else {}),
-        **({"frostz": rules.tile_frostz.output.sed}
-           if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
     output:
         tombstone = f"{TILE_DIR}/cleaned.json"
     params:
@@ -1352,21 +1428,14 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # Compose final_cat.param with the optional HSC z, Stage 2 native,
-        # PSF-colour and genshear column files. genshear-only tiles carry no
-        # NGMIX_* column, so none is requested.
+        # final_cat.param followed by the optional stages' lists. genshear-only
+        # tiles carry no NGMIX_* column, so none is requested.
         + (
             " --param-file <("
-            + (f"grep -v -E '^NGMIX_' '{{params.param_file}}'"
+            + ("grep -v -E '^NGMIX_' '{params.param_file}'"
                if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
-            + (f"; cat '{FINAL_CAT_HSC_Z_PARAM}'" if HSC_Z_DIR else "")
-            + (f"; cat '{FINAL_CAT_NATIVE_PARAM}'" if NATIVE_DETECTION_COLS else "")
-            + (f"; cat '{FINAL_CAT_PER_IMAGE_PARAM}'" if PER_IMAGE_DETECTION else "")
-            + (f"; cat '{FINAL_CAT_COLOUR_PARAM}'" if (FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)) else "")
-            + (f"; cat '{FINAL_CAT_GENSHEAR_PARAM}'" if SHAPE_ESTIMATOR in ("genshear", "both") else "")
+            + "".join(f"; cat '{path}'" for path in FINAL_CAT_EXTRA_PARAMS)
             + ")"
-            if (HSC_Z_DIR or NATIVE_DETECTION_COLS or PER_IMAGE_DETECTION or FROSTZ_PHOTOZ or (BPZ_DIR and BPZ_TABLE)
-                or SHAPE_ESTIMATOR in ("genshear", "both"))
-            else " --param-file '{params.param_file}'"
+            if FINAL_CAT_EXTRA_PARAMS else " --param-file '{params.param_file}'"
         ) +
         " --snapshot-json '{params.snapshot}'"

@@ -96,15 +96,15 @@ def draw(root, galaxies, n_exp=3, seed=0, ray=None):
 @pytest.fixture(autouse=True)
 def true_psf(monkeypatch):
     """The PSF the exposures were drawn with, in place of a ``.psf`` model."""
-    def evaluate(path, pos, offsets=None, **_):
-        w = _wcs(int(str(path).rsplit("-", 2)[1]) - 200)
+    def evaluate(path, exp, ccd, pos, offsets=None, **_):
+        w = _wcs(int(exp) - 200)
         local = sp.get_galsim_jacobian(w, *w.wcs.crval)
         shift = np.zeros((len(pos), 2)) if offsets is None else offsets
         return np.stack([
             PSF.drawImage(nx=51, ny=51, wcs=local, offset=tuple(o)).array for o in shift
         ])
 
-    monkeypatch.setattr(ex, "evaluate_psfex", evaluate)
+    monkeypatch.setattr(ex, "evaluate_galaxy_psf", evaluate)
 
 
 def exposures(root, psfs=None):
@@ -223,7 +223,9 @@ def test_the_psf_model_is_given_one_based_pixels(field, monkeypatch):
     """A PSFEx model's polynomial is fitted at SExtractor's positions, on which
     a CCD's first pixel is (1, 1)."""
     seen = []
-    monkeypatch.setattr(ex, "evaluate_psfex", lambda path, pos, **_: seen.append(pos) or "stop")
+    monkeypatch.setattr(
+        ex, "evaluate_galaxy_psf", lambda path, exp, ccd, pos, **_: seen.append(pos) or "stop"
+    )
     exposures(field).stamps(*GRID.sky((3.0, 4.0)), 51)
     for e, pos in enumerate(seen):
         assert np.allclose(pos, _wcs(e).all_world2pix([np.ravel(GRID.sky((3.0, 4.0)))], 1))
@@ -295,12 +297,9 @@ def test_filtered_noise_is_the_noise_of_the_filtered_coadd(tmp_path, ray):
         assert np.std(v) == pytest.approx(1.0, abs=0.03), key
 
 
-def test_jax_engine_finds_and_fits_the_rows_numba_does(field, monkeypatch):
+@pytest.mark.usefixtures("small_jax_batches")
+def test_jax_engine_finds_and_fits_the_rows_numba_does(field):
     pytest.importorskip("jax")
-    from shapepipe.modules.ngmix_package import jax_backend
-
-    engine = jax_backend.JaxEngine
-    monkeypatch.setattr(jax_backend, "JaxEngine", lambda **k: engine(batch_size=8, **k))
     tile = [(0.0, 3.0), (9.0, -8.0)]
     a, b = run(field, tile), run(field, tile, backend="jax")
     for t in nm.METACAL_TYPES:

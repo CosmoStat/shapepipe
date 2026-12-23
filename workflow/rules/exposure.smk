@@ -137,6 +137,8 @@ def _exp_psf_env():
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
         if not STAMP_PHASE:
             env["SP_STAMP_PHASE"] = "False"
+        if PSF_GALAXIES_HELD_OUT:
+            env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
         _joint_prior = PSFEX_REG_PRIOR in (
             "joint",
             "joint_stars",

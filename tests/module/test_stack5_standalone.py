@@ -12,12 +12,14 @@ import galsim
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.wcs import WCS
 
 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
 )
 from shapepipe.modules.jax_psf_package.gpu_server import submit_to_server
+from shapepipe.modules.psfex_interp_package import psfex_interp
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.pipeline.config import SetUpParser
@@ -117,11 +119,11 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
 
 
-def _validation_table(tmp_path, name, star_cat, star_field):
-    """Validation table of a sheared Gaussian model whose ``STAR_FIELD`` slots
-    are constant ``(dg1, dg2, dlnT)`` triplets; ``None`` writes no star field."""
+def _write_model(path, star_field, g1=0.03, **cards):
+    """A sheared Gaussian model whose ``STAR_FIELD`` slots are constant
+    ``(dg1, dg2, dlnT)`` triplets; ``None`` writes no star field."""
     n = 51
-    model = galsim.Gaussian(sigma=2.0).shear(g1=0.03, g2=-0.02).drawImage(
+    model = galsim.Gaussian(sigma=2.0).shear(g1=g1, g2=-0.02).drawImage(
         nx=n, ny=n, scale=1.0, method="no_pixel", dtype=float
     ).array
     basis = np.zeros((6, n, n))
@@ -132,23 +134,29 @@ def _validation_table(tmp_path, name, star_cat, star_field):
     )
     table.header.update(
         POLDEG1=2, POLZERO1=1024.0, POLSCAL1=1024.0, POLZERO2=2306.0,
-        POLSCAL2=2306.0, PSF_SAMP=1.0, ACCEPTED=80, CHI2=1.0,
+        POLSCAL2=2306.0, PSF_SAMP=1.0, ACCEPTED=80, CHI2=1.0, **cards,
     )
     hdul = fits.HDUList([fits.PrimaryHDU(), table])
     if star_field is not None:
         grid = np.broadcast_to(
             np.array(star_field)[:, :, None, None],
-            (3, 3, sf.GRID_NY, sf.GRID_NX),
+            (len(star_field), 3, sf.GRID_NY, sf.GRID_NX),
         )
         sf.write_star_field(hdul, grid, model)
+    hdul.writeto(path)
+
+
+def _validation_table(tmp_path, name, star_cat, star_field, held_out=False, **cards):
+    """Validation table of :func:`_write_model`'s model."""
     out = tmp_path / name
     out.mkdir()
     psf = out / "model-1234567-5.psf"
-    hdul.writeto(psf)
+    _write_model(psf, star_field, **cards)
     PSFExInterpolator(
         str(psf), str(star_cat), str(out), "-1234567-5",
         logging.getLogger("test_validation"),
         pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
+        galaxies_held_out=held_out,
     ).process_validation()
     return fits.getdata(out / "validation_psf-1234567-5.fits", 2)
 
@@ -189,8 +197,103 @@ def test_validation_records_the_galaxies_psf_at_held_out_stars(tmp_path):
     )
 
 
+HSM_MOMENTS = ("G1", "G2", "T", "M4_1", "M4_2", "RHO4", "FLAG")
+# STAR_FIELD slots: every star at zero flux, without the held-out stars, every
+# star at the latter's magnitude, without the held-out stars at zero flux.
+FOUR_SLOTS = (
+    (0.01, -0.01, -0.02), (-0.01, 0.005, 0.0), (0.01, 0.0, 0.03), (-0.01, -0.005, -0.05)
+)
+
+
+@pytest.mark.parametrize("psf, held_out", [
+    ("fitted", False), ("fitted", True), ("true", False), ("true", True),
+    ("given", False), ("given", True),
+])
+def test_star_catalogue_records_the_psf_the_tiles_measure_with(
+        tmp_path, monkeypatch, psf, held_out):
+    """``HSM_*_PSF_GAL_ZEROFLUX`` are the moments of the stamps the multi-epoch
+    pass gives a galaxy at the star, whichever model galaxies receive."""
+    star_cat = tmp_path / "star_split_ratio_10-1234567-5.fits"
+    _write_synthetic_star_ldac(star_cat, 5, np.random.default_rng(1), n_stars=6)
+    if psf == "true":
+        truth = tmp_path / "truth"
+        truth.mkdir()
+        _write_model(truth / "input-1234567-5.psf", None, g1=0.05)
+        monkeypatch.setenv("SP_TRUE_PSF_DIR", str(truth))
+    if psf == "given":
+        monkeypatch.setenv("SP_GIVEN_PSF_DIR", str(tmp_path))
+    table = _validation_table(tmp_path, "model", star_cat, FOUR_SLOTS, held_out)
+
+    wcs = WCS(fits.Header.fromstring(
+        "\n".join(fits.getdata(star_cat, 1)[0][0]), sep="\n"))
+    sky = np.column_stack(wcs.all_pix2world(table["X"], table["Y"], 1))
+    ids = np.arange(len(table))
+    stamps, shapes = psfex_interp._eval_ccd_task(
+        ("1234567", 5, str(tmp_path / "model" / "model-1234567-5.psf"), ids, wcs),
+        (ids, sky, None, True, 20, 2, None, True, held_out),
+    )[4:6]
+    assert len(stamps) == 6
+    galaxy = psfex_interp._hsm_columns(shapes, "PSF")
+    for moment in HSM_MOMENTS:
+        np.testing.assert_allclose(
+            table[f"HSM_{moment}_PSF_GAL_ZEROFLUX"], galaxy[f"HSM_{moment}_PSF"],
+            atol=1e-5)
+    dg = table["HSM_G1_PSF_GAL_ZEROFLUX"] - table["HSM_G1_PSF"]
+    want = 0.03 if psf == "true" else 0.0 if held_out else 0.02
+    np.testing.assert_allclose(dg, want, atol=1e-3)
+    # At the reference magnitude, held-out stars alone separate the two models.
+    if held_out and psf != "true":
+        for moment in HSM_MOMENTS:
+            np.testing.assert_array_equal(
+                table[f"HSM_{moment}_PSF_GAL"], table[f"HSM_{moment}_PSF"])
+
+
+def test_a_given_model_without_every_slot(tmp_path):
+    """A model with the slots of every star at zero flux and without the held-out
+    stars at the reference magnitude alone serves every column if it has no flux
+    dependence. With one, the galaxies' model at the reference magnitude is
+    flagged, and galaxies cannot take the fit without the held-out stars."""
+    star_cat = tmp_path / "star_split_ratio_10-1234567-5.fits"
+    _write_synthetic_star_ldac(star_cat, 5, np.random.default_rng(1), n_stars=6)
+    a, b = FOUR_SLOTS[:2]
+    for held_out in (False, True):
+        two = _validation_table(tmp_path, f"two{held_out}", star_cat, (a, b), held_out)
+        four = _validation_table(
+            tmp_path, f"four{held_out}", star_cat, (a, b, a, b), held_out)
+        for moment in HSM_MOMENTS:
+            for model in ("PSF", "PSF_GAL", "PSF_GAL_ZEROFLUX"):
+                name = f"HSM_{moment}_{model}"
+                np.testing.assert_array_equal(two[name], four[name])
+
+    flux = _validation_table(tmp_path, "flux", star_cat, (a, b), JPSF_BFT=0.01)
+    assert (flux["HSM_FLAG_PSF_GAL"] == 1).all()
+    assert np.isnan(flux["HSM_G1_PSF_GAL"]).all()
+    assert (flux["HSM_FLAG_PSF_GAL_ZEROFLUX"] == 0).all()
+    with pytest.raises(psfex_interp.MissingStarFieldSlot, match="slot 3"):
+        _validation_table(tmp_path, "refused", star_cat, (a, b), True, JPSF_BFT=0.01)
+
+
+@pytest.mark.parametrize("backend", ["auto", "gpu"])
+def test_the_psf_server_gets_the_backend_the_run_asked_for(
+        tmp_path, monkeypatch, backend):
+    from shapepipe.modules.jax_psf_package import gpu_server
+    from shapepipe.modules.psfex_reg_package.psfex_reg import (
+        regularize_exposure_psfs,
+    )
+
+    sent = []
+    monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+    monkeypatch.setattr(gpu_server, "submit_to_server",
+                        lambda _sock, req: sent.append(req) or {"status": "ok"})
+    regularize_exposure_psfs(
+        psf_paths=[], cat_paths=[], prior_mode="stack5", backend=backend,
+        star_paths=[["star_split_ratio_90-2236653-5.fits"], []],
+        output_psf_dir=str(tmp_path),
+    )
+    assert [req["backend"] for req in sent] == [backend]
+
+
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
-    pytest.importorskip("jax")
     from shapepipe.modules.jax_psf_package.pipeline import (
         run_standalone_rung2_exposure,
     )
@@ -286,13 +389,18 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
                 "reserve_paths": reserve_paths,
                 "out_psf_dir": str(srv_out),
                 "prior_mode": "stack5",
+                "backend": "auto",
             },
         )
         assert srv_summary["status"] == "ok"
+        # A server without a GPU refuses a stage that asks for one.
+        with pytest.raises(RuntimeError, match="no GPU device"):
+            submit_to_server(sock, {"train_paths": train_paths,
+                                    "out_psf_dir": str(srv_out), "backend": "gpu"})
         assert (srv_out / "star_split_ratio_90-2236653-5.psf").is_file()
     finally:
         proc.terminate()
         proc.wait(timeout=30)
     stats = json.loads(stats_file.read_text())
     assert stats["exposures"] == 1
-    assert stats["errors"] == 0
+    assert stats["errors"] == 1

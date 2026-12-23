@@ -121,13 +121,47 @@ def band_filenames(
     return candidates[band]
 
 
+def _band_candidates(tile, band, search_dirs, sp_run=None):
+    """Return ``(images, weights, kind)``: where one band of a tile may be, in
+    the order :func:`find_band_files` looks."""
+    names = band_filenames(tile, band)
+    kind = "hsc" if band in ("g", "z") else "megapipe"
+    dirs = [Path(d) for d in search_dirs if d]
+    images = [d / name for d in dirs for name in names]
+    weights = [
+        d / (name.removesuffix(".fits") + suffix)
+        for name in names
+        for d in dirs
+        for suffix in (".weight.fits", ".wt.fits", ".weight.fits.fz")
+    ]
+    if band == "r":
+        run_root = (
+            sp_run if sp_run is not None else os.environ.get("SP_RUN", "")
+        )
+        if str(run_root).strip():
+            out = Path(str(run_root).strip()) / "output"
+            tdash = tile_name_dash(tile)
+            images.insert(
+                0,
+                out / "run_sp_tile_Git/get_images_runner/output"
+                / f"CFIS_image-{tdash}.fits",
+            )
+            weights.insert(
+                0,
+                out / "run_sp_tile_Uz/uncompress_fits_runner/output"
+                / f"CFIS_weight-{tdash}.fits",
+            )
+    return images, weights, kind
+
+
 def find_band_files(
     tile: str | float | tuple[int, int],
     band: str,
     search_dirs: Iterable[str | Path],
     sp_run: str | Path | None = None,
-) -> tuple[Path, Path | None, str] | None:
-    """Locate the image and optional weight file for one band of a tile.
+    weightless: Iterable[str] = (),
+) -> tuple[Path, Path | None, str]:
+    """Locate the image and weight file for one band of a tile.
 
     Parameters
     ----------
@@ -137,58 +171,48 @@ def find_band_files(
         One of ``u, g, r, i, z, z2``.
     search_dirs : iterable of path-like
         Directories searched in order.
+    sp_run : path-like, optional
+        The tile's work directory, default ``$SP_RUN``: its r image and
+        weight, the ones detection ran on, come before ``search_dirs``.
+    weightless : iterable of str, optional
+        Bands whose images come without weights; their noise is estimated
+        from the sky.
 
     Returns
     -------
-    tuple of (Path, Path or None, str) or None
+    tuple of (Path, Path or None, str)
         ``(image_path, weight_path, kind)`` where ``kind`` is ``'hsc'`` for
-        ``g`` and ``z`` calexps and ``'megapipe'`` otherwise, or ``None`` if
-        no file is present.
+        ``g`` and ``z`` calexps, which hold their own variance, and
+        ``'megapipe'`` otherwise. The weight is ``None`` for an ``'hsc'`` or
+        ``weightless`` band.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the band has no image, or no weight and is not ``weightless``: a
+        tile measured in fewer bands than its neighbours, or with errors
+        estimated otherwise, would change its photo-z and PSF colours
+        unnoticed.
 
     """
-    names = band_filenames(tile, band)
-    kind = "hsc" if band in ("g", "z") else "megapipe"
-    dirs = [Path(d) for d in search_dirs if d]
-    for directory in dirs:
-        for name in names:
-            img_path = directory / name
-            if img_path.exists():
-                weight_path = None
-                if kind != "hsc":
-                    stem = name[:-5] if name.endswith(".fits") else name
-                    if band == "r":
-                        run_root = (
-                            str(sp_run).strip()
-                            if sp_run is not None
-                            else os.environ.get("SP_RUN", "").strip()
-                        )
-                        if run_root:
-                            tdash = tile_name_dash(tile)
-                            uncomp = (
-                                Path(run_root)
-                                / "output"
-                                / "run_sp_tile_Uz"
-                                / "uncompress_fits_runner"
-                                / "output"
-                                / f"CFIS_weight-{tdash}.fits"
-                            )
-                            if uncomp.exists():
-                                weight_path = uncomp
-                    if weight_path is None:
-                        for wdir in dirs:
-                            for suffix in (
-                                ".weight.fits",
-                                ".wt.fits",
-                                ".weight.fits.fz",
-                            ):
-                                cand = wdir / (stem + suffix)
-                                if cand.exists():
-                                    weight_path = cand
-                                    break
-                            if weight_path is not None:
-                                break
-                return img_path, weight_path, kind
-    return None
+    images, weights, kind = _band_candidates(tile, band, search_dirs, sp_run)
+    image = next((p for p in images if p.exists()), None)
+    if image is None:
+        raise FileNotFoundError(
+            f"tile {tile_name_dot(tile)} has no {band}-band image; tried "
+            + ", ".join(map(str, images))
+            + ". To measure fewer bands, list fewer (tractor.bands)."
+        )
+    if kind == "hsc" or band in weightless:
+        return image, None, kind
+    weight = next((p for p in weights if p.exists()), None)
+    if weight is None:
+        raise FileNotFoundError(
+            f"tile {tile_name_dot(tile)} has no {band}-band weight for {image};"
+            f" tried {', '.join(map(str, weights))}. For a band that comes"
+            " without weights, list it in tractor.weightless_bands."
+        )
+    return image, weight, kind
 
 
 def read_weight_map(weight_path: Path | str) -> np.ndarray:
@@ -242,7 +266,8 @@ def load_band_image(
     band: str,
     search_dirs: Iterable[str | Path],
     sp_run: str | Path | None = None,
-) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray] | None:
+    weightless: Iterable[str] = (),
+) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray]:
     """Load one band's image, raw inverse variance, header, and good mask.
 
     Parameters
@@ -256,14 +281,13 @@ def load_band_image(
 
     Returns
     -------
-    tuple or None
-        ``(img, ivar, header, good)`` or ``None`` when the band is missing.
+    tuple
+        ``(img, ivar, header, good)``.
 
     """
-    found = find_band_files(tile, band, search_dirs, sp_run=sp_run)
-    if found is None:
-        return None
-    img_path, weight_path, kind = found
+    img_path, weight_path, kind = find_band_files(
+        tile, band, search_dirs, sp_run=sp_run, weightless=weightless
+    )
     with fits.open(img_path, memmap=False) as hdul:
         if kind == "hsc":
             hdr = hdul[1].header.copy()

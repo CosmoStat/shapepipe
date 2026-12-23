@@ -152,6 +152,60 @@ def test_tractor_find_band_files_prefers_uncompressed_r_weight(tmp_path, monkeyp
     assert got_wt2 == uncomp
 
 
+def test_a_band_without_a_file_is_an_error_naming_what_was_tried(tmp_path):
+    first, second = tmp_path / "a", tmp_path / "b"
+    with pytest.raises(FileNotFoundError) as err:
+        tractor_tile.find_band_files("254.289", "g", [first, second])
+    message = str(err.value)
+    assert "tile 254.289 has no g-band image" in message
+    for folder in (first, second):
+        assert str(folder / "calexp-CFIS_254_289.fits") in message
+    assert "tractor.bands" in message
+
+
+def test_a_band_without_a_weight_is_an_error_unless_declared_weightless(
+        tmp_path):
+    image = tmp_path / "CFIS.254.289.u.fits"
+    image.write_bytes(b"img")
+    with pytest.raises(FileNotFoundError) as err:
+        tractor_tile.find_band_files("254.289", "u", [tmp_path])
+    message = str(err.value)
+    assert "tile 254.289 has no u-band weight" in message
+    assert str(tmp_path / "CFIS.254.289.u.weight.fits.fz") in message
+    assert "tractor.weightless_bands" in message
+    assert tractor_tile.find_band_files(
+        "254.289", "u", [tmp_path], weightless=("u",)
+    ) == (image, None, "megapipe")
+    # An HSC calexp holds its own variance.
+    calexp = tmp_path / "calexp-CFIS_254_289.fits"
+    calexp.write_bytes(b"img")
+    assert tractor_tile.find_band_files(
+        "254.289", "g", [tmp_path]) == (calexp, None, "hsc")
+
+
+def test_tractor_reads_the_r_image_detection_ran_on(tmp_path):
+    """The tile's own r image comes before band_dirs, which need not hold it."""
+    own = (tmp_path / "output/run_sp_tile_Git/get_images_runner/output"
+           / "CFIS_image-254-289.fits")
+    own.parent.mkdir(parents=True)
+    own.write_bytes(b"img")
+    bands = tmp_path / "bands"
+    bands.mkdir()
+    (bands / "CFIS.254.289.r.fits").write_bytes(b"other")
+    (bands / "CFIS.254.289.u.fits").write_bytes(b"u")
+    for name in ("r", "u"):
+        (bands / f"CFIS.254.289.{name}.weight.fits").write_bytes(b"wt")
+    weight = (tmp_path / "output/run_sp_tile_Uz/uncompress_fits_runner/output"
+              / "CFIS_weight-254-289.fits")
+    weight.parent.mkdir(parents=True)
+    weight.write_bytes(b"wt")
+    for dirs in ([], [bands]):
+        assert tractor_tile.find_band_files(
+            "254.289", "r", dirs, sp_run=tmp_path)[0] == own
+    assert tractor_tile.find_band_files(
+        "254.289", "u", [bands], sp_run=tmp_path)[0].name == "CFIS.254.289.u.fits"
+
+
 def test_native_psf_stamps_vectorized_parity():
     rng = np.random.default_rng(7)
     n = 15
@@ -269,7 +323,7 @@ def test_ngmix_jacobian_and_uberseg_parity():
 
 
 def test_tractor_jax_unified_sky_cache():
-    jax_backend = pytest.importorskip("shapepipe.modules.tractor_package.jax_backend")
+    from shapepipe.modules.tractor_package import jax_backend
     rng = np.random.default_rng(99)
     n_scenes, n_bands, s = 4, 2, 32
     yy, xx = np.mgrid[:21, :21] - 10.0
@@ -363,7 +417,7 @@ def test_psfex_interp_fork_worker_matches_serial(tmp_path):
         ("exp1", 0, psf_paths[0], np.array([0, 1]), w0),
         ("exp1", 1, psf_paths[1], np.array([2, 3]), w1),
     ]
-    ctx_data = (all_id, gal_pos, None, True, 20, 2.0, 0.0, True)
+    ctx_data = (all_id, gal_pos, None, True, 20, 2.0, 0.0, True, False)
 
     serial = [pi._eval_ccd_task(t, ctx_data) for t in tasks]
     pi._ME_INTERP_CTX = ctx_data

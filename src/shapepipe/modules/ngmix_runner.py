@@ -77,6 +77,7 @@ def open_exposures(
                 star_thresh=float(config.getexpanded(section, "STAR_THRESH")),
                 chi2_thresh=config.getfloat(section, "CHI2_THRESH"),
                 default_colour=config.getfloat(section, "DEFAULT_COLOUR"),
+                held_out=config.getexpandedboolean(section, "GALAXIES_HELD_OUT"),
             ),
             w_log,
         )

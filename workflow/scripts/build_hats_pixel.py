@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import tempfile
 
+import h5py
 import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -115,18 +116,26 @@ def exposure_slice_path(root, pixel):
     return Path(root) / 'exposures' / 'by_pixel' / f'Npix={pixel}.parquet'
 
 
-def alias_object_id(table):
-    """Rename ``TILE_UNIQUE_ID`` to ``OBJECT_ID`` idempotently.
+def object_id_column(path):
+    """The column of a tile catalogue that is published as ``OBJECT_ID``.
 
-    @sc [label:schema] hats-object-id-alias
-    Published galaxy HATS rows unify ``TILE_UNIQUE_ID`` to ``OBJECT_ID``
-    idempotently so galaxies, stars, PhotoPipe, and spec-z share one key
-    without duplicating an 8-byte column.
+    @sc [label:schema] hats-object-id
+    Published galaxies and stars carry one key, ``OBJECT_ID``: the tile
+    catalogue's own ``OBJECT_ID`` (10^12 + TILE_ID * 10^6 + NUMBER) where it
+    has one, which its photometry and photo-z tables share, else its
+    ``TILE_UNIQUE_ID``, shared with PhotoPipe's. Galaxies take it as their key
+    (:func:`publish_object_id`) and stars from the galaxy they match
+    (:func:`_load_primary_tile_references`), so a join of the two is by it.
     """
-    names = table.schema.names
-    if 'TILE_UNIQUE_ID' not in names or 'OBJECT_ID' in names:
-        return table
-    return table.rename_columns(['OBJECT_ID' if n == 'TILE_UNIQUE_ID' else n for n in names])
+    with h5py.File(path, 'r') as cat:
+        return 'OBJECT_ID' if 'OBJECT_ID' in cat else 'TILE_UNIQUE_ID'
+
+
+def publish_object_id(table, key):
+    """Publish column ``key`` as ``OBJECT_ID``, and no second object key."""
+    if key == 'OBJECT_ID':
+        return table.select([n for n in table.schema.names if n != 'TILE_UNIQUE_ID'])
+    return table.rename_columns(['OBJECT_ID' if n == key else n for n in table.schema.names])
 
 
 def position_columns(kind, names):
@@ -193,7 +202,8 @@ def _load_primary_tile_references(pixel, tile_source_list, products, run_dir):
     ra_parts, dec_parts, id_parts = [], [], []
     for unit in tiles:
         path = products / 'tiles' / unit[:2] / unit / f'final_cat-{unit}.hdf5'
-        data = read_final_cat(path, ['XWIN_WORLD', 'YWIN_WORLD', 'TILE_UNIQUE_ID'])
+        key = object_id_column(path)
+        data = read_final_cat(path, ['XWIN_WORLD', 'YWIN_WORLD', key])
         if len(data) == 0:
             continue
         ra = np.asarray(data['XWIN_WORLD'], dtype=np.float64)
@@ -203,7 +213,7 @@ def _load_primary_tile_references(pixel, tile_source_list, products, run_dir):
             continue
         ra_parts.append(ra[keep])
         dec_parts.append(dec[keep])
-        id_parts.append(np.asarray(data['TILE_UNIQUE_ID'], dtype=np.int64)[keep])
+        id_parts.append(np.asarray(data[key], dtype=np.int64)[keep])
     if not ra_parts:
         return (np.empty(0, dtype=np.float64),
                 np.empty(0, dtype=np.float64),
@@ -262,7 +272,11 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
     for unit in units:
         if kind == 'tiles':
             path = products / 'tiles' / unit[:2] / unit / f'final_cat-{unit}.hdf5'
-            table = alias_object_id(_array_table(read_final_cat(path, columns)))
+            key = object_id_column(path)
+            # A column list may name either key; the published one is read.
+            wanted = columns and list(dict.fromkeys(
+                key if c in ('OBJECT_ID', 'TILE_UNIQUE_ID') else c for c in columns))
+            table = publish_object_id(_array_table(read_final_cat(path, wanted)), key)
         else:
             table = _star_rows(products, unit)
         ra, dec = position_columns(kind, table.schema.names)
