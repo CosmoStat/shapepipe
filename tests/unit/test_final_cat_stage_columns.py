@@ -49,4 +49,5 @@ def test_the_columns_sp_validation_reads_are_listed():
     assert "Z_PHOT" in _listed("final_cat_frostz.param")
     photometry = _listed("final_cat_tractor.param")
     for band in ("u", "g", "r", "i", "z", "z2"):
-        assert {f"FLUX_SW_{band}", f"OK_{band}"} <= set(photometry)
+        assert {f"FLUX_SW_{band}", f"FLUXERR_SW_{band}",
+                f"OK_{band}"} <= set(photometry)
