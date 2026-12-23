@@ -120,6 +120,7 @@ def tractor_runner(
             "frostz_backend": frostz_backend,
             "frostz_flux_mode": frostz_flux_mode,
             "frostz_min_bands": frostz_min_bands,
+            "sp_run": os.environ.get("SP_RUN", "").strip() or None,
         }
         submit_to_server(sock, payload)
         return None, None

@@ -7,7 +7,7 @@
     "exp_get_images": "a9e9eca0a99a348e43e0cd44d0c0aae0f890773d03e35007fb77f886b7d21f5f",
     "exp_maps": "e9afac33f827b81c93a828a24590dfb9ef08a3abf5a04c8add7414c6b3139d0d",
     "exp_persist": "520997156491f861447eba880f93725c90ef838565f796064ebab62840c4a76d",
-    "exp_psf": "d150be1a84204e6d9eb4f07b67a5383567570cfb217d01b664352681e470fb76",
+    "exp_psf": "7848c197a98266a7957a075cdc1a412bca1b3cfb69a5deb7868fae348de97c43",
     "exp_split": "8fc97dd48e76cd6c7fdf9ee388ba1c1a3dd63428cbe1961641fbebe76b05786e",
     "exp_weightmask": "a75618c69daafa6fb097a241c82a7b254af0481f9f94d887fd0d44f930099b3e",
     "exposure_maps": "da8d3af52e651793a1a158590b802f37cf03bf754e35afce4aab1030082737bf",
@@ -24,10 +24,10 @@
     "tile_merge_headers": "5f0fead525d5e99dd77b1bbccf4f097d8e8e5806dfa3108e815d34cf206ee35a",
     "tile_ngmix": "47ee2546c866ac0bee527b701dc42896996e282c714756570ba8774a846997c7",
     "tile_uncompress": "97cce231346e5b3ff38142ba3553cc84df264b1bd09a8277a66df089e53ac29b",
-    "tile_vignets": "81f570d6ce31154c867f459fe8e78d3e5041518b40bc80fb1de8adde455fc283"
+    "tile_vignets": "61514bd78bff17aa29a5a6ba05b13dc436ad6268724c0bcd3d0108b4ed6d24cf"
   },
   "schema": 1,
-  "sha256": "e2f8ec8c7c9ac19860c473efce40879fefe1549b7709a67d1c7b8a95f4e870ae",
+  "sha256": "9be477142086e1da9d0a8fc371975d54cda9f54c291d2935eabd2166721e2786",
   "unit_pre": {
     "exp_get_images": "dac6685a207dae3ea81d296ce53e9ba75d4636cf1f81e6399f2dda452680c992",
     "exp_psf": "87fc8ea1153a709ab7ba56542cfacc041f5f8b7f6cf2f38a9bc9d8004d1cecb4",

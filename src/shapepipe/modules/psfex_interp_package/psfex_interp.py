@@ -7,19 +7,25 @@ This module computes the PSFs from a PSFEx model at several galaxy positions.
 """
 
 import glob
+import multiprocessing
 import os
+import sys
+import threading
 
 import numpy as np
 from astropy.io import fits
 from cs_util import size as cs_size
 from scipy.ndimage import map_coordinates
-from sqlitedict import SqliteDict
 
 from shapepipe.modules.psfex_reg_package.psfex_reg import (
     _ccd_id_from_path,
     ccd_coordinates,
 )
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.sqlite_store import (
+    ImmutableSqliteDict,
+    write_sqlitedict,
+)
 
 try:
     import galsim
@@ -112,14 +118,41 @@ def native_psf_stamps(psfs, sampling, offsets=None, lanczos_a=3):
 
     n_model = psfs.shape[-1]
     n_native = int(n_model * sampling) | 1
+    n_stamps = len(psfs)
+    if n_stamps == 0:
+        return np.empty((0, n_native, n_native), dtype=float)
     if offsets is None:
-        offsets = np.zeros((len(psfs), 2))
+        kx = _resample_matrix(n_model, n_native, sampling, 0.0, a=lanczos_a)
+        # Same centred resampling kernel for every stamp in the batch.
+        return np.matmul(np.matmul(kx, psfs), kx.T)
 
-    stamps = np.empty((len(psfs), n_native, n_native))
-    for idx, (psf, (dx, dy)) in enumerate(zip(psfs, offsets)):
-        kx = _resample_matrix(n_model, n_native, sampling, dx, a=lanczos_a)
-        ky = _resample_matrix(n_model, n_native, sampling, dy, a=lanczos_a)
-        stamps[idx] = ky @ psf @ kx.T
+    offsets = np.asarray(offsets, dtype=float)
+    native_base = np.arange(n_native, dtype=float) - n_native // 2
+    model_idx = np.arange(n_model, dtype=float)
+    stamps = np.empty((n_stamps, n_native, n_native), dtype=float)
+
+    chunk = 512
+    inv_samp = 1.0 / sampling
+    half_m = n_model // 2
+    for start in range(0, n_stamps, chunk):
+        stop = min(start + chunk, n_stamps)
+        dx = offsets[start:stop, 0]
+        dy = offsets[start:stop, 1]
+
+        pos_x = half_m + (native_base[None, :] - dx[:, None]) * inv_samp
+        wx = _lanczos(pos_x[:, :, None] - model_idx[None, None, :], a=lanczos_a)
+        sx = wx.sum(axis=2, keepdims=True)
+        kx = np.where(sx > 0.5, wx / np.maximum(sx, 0.5), wx)
+
+        pos_y = half_m + (native_base[None, :] - dy[:, None]) * inv_samp
+        wy = _lanczos(pos_y[:, :, None] - model_idx[None, None, :], a=lanczos_a)
+        sy = wy.sum(axis=2, keepdims=True)
+        ky = np.where(sy > 0.5, wy / np.maximum(sy, 0.5), wy)
+
+        stamps[start:stop] = np.matmul(
+            np.matmul(ky, psfs[start:stop]),
+            np.swapaxes(kx, -1, -2),
+        )
     return stamps
 
 
@@ -207,6 +240,33 @@ def local_wcs_list(wcs, positions):
     """
     if not isinstance(wcs, galsim.BaseWCS):
         wcs = galsim.AstropyWCS(wcs=wcs)
+    positions = np.asarray(positions, dtype=float)
+    n_pos = len(positions)
+    if n_pos == 0:
+        return []
+    if isinstance(wcs, galsim.wcs.CelestialWCS):
+        # Vectorized equivalent of galsim.wcs.CelestialWCS._local (dx=dy=1 px).
+        x0 = positions[:, 0] - wcs.x0
+        y0 = positions[:, 1] - wcs.y0
+        x_all = np.concatenate((x0, x0 + 1.0, x0 - 1.0, x0, x0))
+        y_all = np.concatenate((y0, y0, y0, y0 + 1.0, y0 - 1.0))
+        ra, dec = wcs._radec(x_all, y_all, None)
+        ra = ra.reshape(5, n_pos)
+        dec = dec.reshape(5, n_pos)
+        ra0 = ra[0:1]
+        ra = np.where(ra < ra0 - np.pi, ra + 2.0 * np.pi, ra)
+        ra = np.where(ra > ra0 + np.pi, ra - 2.0 * np.pi, ra)
+        factor = galsim.radians / galsim.arcsec
+        cosdec = np.cos(dec[0])
+        dudx = -0.5 * (ra[1] - ra[2]) * cosdec * factor
+        dudy = -0.5 * (ra[3] - ra[4]) * cosdec * factor
+        dvdx = 0.5 * (dec[1] - dec[2]) * factor
+        dvdy = 0.5 * (dec[3] - dec[4]) * factor
+        jwc = galsim.JacobianWCS
+        return [
+            jwc(float(a), float(b), float(c), float(d))
+            for a, b, c, d in zip(dudx, dudy, dvdx, dvdy)
+        ]
     return [
         wcs.local(image_pos=galsim.PositionD(float(x), float(y)))
         for x, y in positions
@@ -226,9 +286,13 @@ def _cached_mgrid_1based(ny, nx):
 
 
 def _compute_psf_shapes_batch(stamps, wcs_list=None):
-    """Thread-safe HSM adaptive + fourth moments for a batch of PSF stamps."""
+    """HSM adaptive + vectorized fourth moments for a batch of PSF stamps."""
     if import_fail:
         raise ImportError("Galsim is required to get shapes information")
+    stamps = np.asarray(stamps)
+    n_obj = len(stamps)
+    if n_obj == 0:
+        return np.empty((0, len(_HSM_ROW)), dtype=float)
     if wcs_list is not None:
         psf_moms = [
             hsm.FindAdaptiveMom(
@@ -240,13 +304,89 @@ def _compute_psf_shapes_batch(stamps, wcs_list=None):
         psf_moms = [
             hsm.FindAdaptiveMom(Image(psf), strict=False) for psf in stamps
         ]
-        wcs_list = [None] * len(stamps)
-    return np.array(
-        [
-            _hsm_row(psf, moms, wcs)
-            for psf, moms, wcs in zip(stamps, psf_moms, wcs_list)
-        ]
-    )
+
+    out = np.zeros((n_obj, len(_HSM_ROW)), dtype=float)
+    valid_idx = []
+    for i, m in enumerate(psf_moms):
+        out[i, 0] = m.observed_shape.g1
+        out[i, 1] = m.observed_shape.g2
+        out[i, 2] = m.moments_sigma
+        out[i, 6] = m.moments_rho4
+        if m.error_message:
+            out[i, 3] = 1.0
+        else:
+            valid_idx.append(i)
+
+    if not valid_idx:
+        return out
+
+    ny, nx = stamps.shape[1], stamps.shape[2]
+    y_grid, x_grid = _cached_mgrid_1based(ny, nx)
+    x0 = 0.5 * (nx + 1)
+    y0 = 0.5 * (ny + 1)
+    dx_grid = x_grid - x0
+    dy_grid = y_grid - y0
+
+    valid_arr = np.asarray(valid_idx, dtype=np.int64)
+    chunk = 256
+    for start in range(0, len(valid_arr), chunk):
+        idx_sub = valid_arr[start : start + chunk]
+        m_sub = [psf_moms[i] for i in idx_sub]
+        e1 = np.fromiter((m.observed_shape.e1 for m in m_sub), float, len(m_sub))
+        e2 = np.fromiter((m.observed_shape.e2 for m in m_sub), float, len(m_sub))
+        sigma4 = np.fromiter((m.moments_sigma for m in m_sub), float, len(m_sub)) ** 4
+        cx = np.fromiter((m.moments_centroid.x for m in m_sub), float, len(m_sub))
+        cy = np.fromiter((m.moments_centroid.y for m in m_sub), float, len(m_sub))
+
+        c = (1.0 + e1) / (1.0 - e1)
+        m11 = np.sqrt(sigma4 / (c - 0.25 * e2 * e2 * (1.0 + c) ** 2))
+        m00 = c * m11
+        m01 = 0.5 * e2 * (m00 + m11)
+
+        det = m00 * m11 - m01 * m01
+        inv_a = m11 / det
+        inv_d = m00 / det
+        inv_b = -m01 / det
+        s = np.sqrt(1.0 / det)
+        norm_s = np.sqrt(inv_a + inv_d + 2.0 * s)
+        s00 = (inv_a + s) / norm_s
+        s01 = inv_b / norm_s
+        s11 = (inv_d + s) / norm_s
+
+        if wcs_list is not None:
+            jacs = np.array(
+                [wcs_list[i].jacobian().getMatrix() for i in idx_sub],
+                dtype=float,
+            )
+            u = (
+                jacs[:, 0, 0, None, None] * dx_grid[None]
+                + jacs[:, 0, 1, None, None] * dy_grid[None]
+                - cx[:, None, None]
+            )
+            v = (
+                jacs[:, 1, 0, None, None] * dx_grid[None]
+                + jacs[:, 1, 1, None, None] * dy_grid[None]
+                - cy[:, None, None]
+            )
+        else:
+            u = x_grid[None] - cx[:, None, None]
+            v = y_grid[None] - cy[:, None, None]
+
+        std_x = s00[:, None, None] * u + s01[:, None, None] * v
+        std_y = s01[:, None, None] * u + s11[:, None, None] * v
+        sx2 = std_x * std_x
+        sy2 = std_y * std_y
+        iw = np.exp(-0.5 * (sx2 + sy2)) * stamps[idx_sub]
+        iw_norm = np.sum(iw, axis=(1, 2))
+        m40_m04 = np.sum(iw * (sx2 * sx2 - sy2 * sy2), axis=(1, 2)) / iw_norm
+        m13_m31 = (
+            2.0
+            * np.sum(iw * (std_x * std_y * (sy2 + sx2)), axis=(1, 2))
+            / iw_norm
+        )
+        out[idx_sub, 4] = m40_m04
+        out[idx_sub, 5] = m13_m31
+    return out
 
 
 def _fourth_moments(image, moms, wcs=None):
@@ -1432,7 +1572,7 @@ class PSFExInterpolator(object):
         self._dot_psf_pattern = dot_psf_pattern
 
         if os.path.isfile(f_wcs_path):
-            self._f_wcs_file = SqliteDict(f_wcs_path)
+            self._f_wcs_file = ImmutableSqliteDict(f_wcs_path)
         else:
             raise ValueError(f"Cound not find file {f_wcs_path}.")
 
@@ -1517,7 +1657,7 @@ class PSFExInterpolator(object):
                 f"valid={tile_sed['n_valid']}/{len(all_id)}"
             )
 
-        from concurrent.futures import ThreadPoolExecutor
+        from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 
         output_dict = {id_tmp: {} for id_tmp in all_id}
         ccd_tasks = []
@@ -1573,61 +1713,16 @@ class PSFExInterpolator(object):
         self._f_wcs_file.close()
         cat.close()
 
-        def _run_ccd(task):
-            exp_name, ccd, dot_psf_path, ind_obj, wcs_obj = task
-            obj_id = all_id[ind_obj]
-            gal_pos = np.array(
-                wcs_obj.all_world2pix(
-                    self.gal_pos[:, 0][ind_obj],
-                    self.gal_pos[:, 1][ind_obj],
-                    0,
-                )
-            ).T
-            gal_pos_wcs = gal_pos + 1.0
-            stamp_off = (
-                gal_pos - np.round(gal_pos) if self._stamp_phase else None
-            )
-            chrom_sed = (
-                (
-                    tile_sed["b_ln"][ind_obj],
-                    tile_sed["v_dcr_45"][ind_obj],
-                    tile_sed["valid"][ind_obj],
-                )
-                if tile_sed is not None
-                else None
-            )
-            psfs = evaluate_psfex(
-                dot_psf_path,
-                gal_pos,
-                star_thresh=self._star_thresh,
-                chi2_thresh=self._chi2_thresh,
-                default_colour=self._default_colour,
-                offsets=stamp_off,
-                reserve_verdict=True,
-                chrom_sed=chrom_sed,
-                w_log=self._w_log,
-            )
-            if isinstance(psfs, str):
-                return (exp_name, ccd, dot_psf_path, psfs, None, None, None)
-            true_psf = true_psf_path(exp_name, ccd)
-            if true_psf is not None:
-                psfs = evaluate_psfex(
-                    true_psf,
-                    gal_pos,
-                    star_thresh=0,
-                    chi2_thresh=np.inf,
-                    offsets=stamp_off,
-                    w_log=self._w_log,
-                )
-            shapes = (
-                _compute_psf_shapes_batch(
-                    psfs, local_wcs_list(wcs_obj, gal_pos_wcs)
-                )
-                if self._compute_shape
-                else None
-            )
-            off_rc = stamp_off[:, ::-1] if stamp_off is not None else None
-            return (exp_name, ccd, dot_psf_path, obj_id, psfs, shapes, off_rc)
+        ctx_data = (
+            all_id,
+            self.gal_pos,
+            tile_sed,
+            self._stamp_phase,
+            self._star_thresh,
+            self._chi2_thresh,
+            self._default_colour,
+            self._compute_shape,
+        )
 
         n_workers = max(1, min(8, os.cpu_count() or 1))
         env_w = os.environ.get("SP_PSF_INTERP_WORKERS")
@@ -1637,14 +1732,48 @@ class PSFExInterpolator(object):
             except ValueError:
                 pass
         if n_workers > 1 and len(ccd_tasks) > 1:
-            with ThreadPoolExecutor(
-                max_workers=min(n_workers, len(ccd_tasks))
-            ) as pool:
-                results = list(pool.map(_run_ccd, ccd_tasks))
+            n_pool = min(n_workers, len(ccd_tasks))
+            # GalSim FindAdaptiveMom holds the Python GIL, so forked worker
+            # processes scale linearly across cores when single-threaded on Linux.
+            if sys.platform == "linux" and threading.active_count() == 1:
+                global _ME_INTERP_CTX
+                _ME_INTERP_CTX = ctx_data
+                try:
+                    ctx = multiprocessing.get_context("fork")
+                    with ProcessPoolExecutor(
+                        max_workers=n_pool, mp_context=ctx
+                    ) as pool:
+                        results = list(pool.map(_run_ccd_fork_worker, ccd_tasks))
+                finally:
+                    _ME_INTERP_CTX = None
+            else:
+                with ThreadPoolExecutor(max_workers=n_pool) as pool:
+                    results = list(
+                        pool.map(
+                            lambda t: _eval_ccd_task(
+                                t, ctx_data, w_log=self._w_log
+                            ),
+                            ccd_tasks,
+                        )
+                    )
         else:
-            results = [_run_ccd(t) for t in ccd_tasks]
+            results = [
+                _eval_ccd_task(t, ctx_data, w_log=self._w_log)
+                for t in ccd_tasks
+            ]
 
-        for exp_name, ccd, dot_psf_path, obj_id, psfs, shapes, off_rc in results:
+        for (
+            exp_name,
+            ccd,
+            dot_psf_path,
+            obj_id,
+            psfs,
+            shapes,
+            off_rc,
+            log_msgs,
+        ) in results:
+            for level, msg in log_msgs:
+                getattr(self._w_log, level)(msg)
             if isinstance(obj_id, str):
                 status = obj_id
                 if status == NOT_ENOUGH_STARS:
@@ -1710,7 +1839,7 @@ class PSFExInterpolator(object):
     def _write_output_me(self, output_dict):
         """Write Output Multi-Epoch.
 
-        Save computed PSFs to numpy object file for multi-epoch run.
+        Save computed PSFs to a SqliteDict-compatible SQLite store in bulk.
 
         Parameters
         ----------
@@ -1718,10 +1847,101 @@ class PSFExInterpolator(object):
             Dictionnary of outputs to save
 
         """
-        output_file = SqliteDict(
-            self._output_path + self._img_number + ".sqlite"
+        write_sqlitedict(
+            self._output_path + self._img_number + ".sqlite",
+            output_dict,
         )
-        for idx in output_dict.keys():
-            output_file[str(idx)] = output_dict[idx]
-        output_file.commit()
-        output_file.close()
+
+
+_ME_INTERP_CTX = None
+
+
+class _LogBuffer:
+    """Capture logger calls in a forked worker for replay in the parent."""
+
+    def __init__(self):
+        self.messages = []
+
+    def info(self, msg, *args):
+        self.messages.append(("info", msg % args if args else msg))
+
+    def warning(self, msg, *args):
+        self.messages.append(("warning", msg % args if args else msg))
+
+    def error(self, msg, *args):
+        self.messages.append(("error", msg % args if args else msg))
+
+
+def _eval_ccd_task(task, ctx_data, w_log=None):
+    """Evaluate one CCD's PSF stamps and optional HSM shapes."""
+    (
+        all_id,
+        gal_pos_all,
+        tile_sed,
+        stamp_phase,
+        star_thresh,
+        chi2_thresh,
+        default_colour,
+        compute_shape,
+    ) = ctx_data
+    exp_name, ccd, dot_psf_path, ind_obj, wcs_obj = task
+    obj_id = all_id[ind_obj]
+    gal_pos = np.array(
+        wcs_obj.all_world2pix(
+            gal_pos_all[:, 0][ind_obj],
+            gal_pos_all[:, 1][ind_obj],
+            0,
+        )
+    ).T
+    gal_pos_wcs = gal_pos + 1.0
+    stamp_off = gal_pos - np.round(gal_pos) if stamp_phase else None
+    chrom_sed = (
+        (
+            tile_sed["b_ln"][ind_obj],
+            tile_sed["v_dcr_45"][ind_obj],
+            tile_sed["valid"][ind_obj],
+        )
+        if tile_sed is not None
+        else None
+    )
+    buf = None
+    logger = w_log
+    if logger is None:
+        buf = _LogBuffer()
+        logger = buf
+    psfs = evaluate_psfex(
+        dot_psf_path,
+        gal_pos,
+        star_thresh=star_thresh,
+        chi2_thresh=chi2_thresh,
+        default_colour=default_colour,
+        offsets=stamp_off,
+        reserve_verdict=True,
+        chrom_sed=chrom_sed,
+        w_log=logger,
+    )
+    msgs = buf.messages if buf is not None else ()
+    if isinstance(psfs, str):
+        return (exp_name, ccd, dot_psf_path, psfs, None, None, None, msgs)
+    true_psf = true_psf_path(exp_name, ccd)
+    if true_psf is not None:
+        psfs = evaluate_psfex(
+            true_psf,
+            gal_pos,
+            star_thresh=0,
+            chi2_thresh=np.inf,
+            offsets=stamp_off,
+            w_log=logger,
+        )
+    shapes = (
+        _compute_psf_shapes_batch(psfs, local_wcs_list(wcs_obj, gal_pos_wcs))
+        if compute_shape
+        else None
+    )
+    off_rc = stamp_off[:, ::-1] if stamp_off is not None else None
+    return (exp_name, ccd, dot_psf_path, obj_id, psfs, shapes, off_rc, msgs)
+
+
+def _run_ccd_fork_worker(task):
+    """Fork-pool entry point delegating to :func:`_eval_ccd_task`."""
+    return _eval_ccd_task(task, _ME_INTERP_CTX, w_log=None)

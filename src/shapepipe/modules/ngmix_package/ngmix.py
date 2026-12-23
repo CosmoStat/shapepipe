@@ -23,9 +23,8 @@ from modopt.math.stats import sigma_mad
 from ngmix.gexceptions import GMixRangeError
 from ngmix.gmix import gmix_nb as _gmix_nb
 from ngmix.observation import MultiBandObsList, Observation, ObsList
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import binary_dilation, distance_transform_edt
 from scipy.spatial import cKDTree
-from sqlitedict import SqliteDict
 
 from shapepipe.modules.ngmix_package.defect_interpolation import (
     fourfold,
@@ -33,6 +32,7 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 from shapepipe.pipeline import file_io
+from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
 
 
 def _fill_fdiff_checked(gmix, pixels, fdiff, start):
@@ -1222,7 +1222,7 @@ class HscZBand():
 
 
 class ExposureWCSLog(dict):
-    """The exposure WCS log (SqliteDict), each exposure decoded once.
+    """The exposure WCS log (lock-free ImmutableSqliteDict), decoded once.
 
     An entry holds every CCD's pickled astropy WCS, so decoding one costs
     ~40 WCS constructions; objects share exposures, so each is decoded on
@@ -1231,7 +1231,7 @@ class ExposureWCSLog(dict):
 
     def __init__(self, path):
         super().__init__()
-        self._db = SqliteDict(path)
+        self._db = ImmutableSqliteDict(path)
 
     def __missing__(self, exp_name):
         self[exp_name] = self._db[exp_name]
@@ -1268,13 +1268,17 @@ class Vignet():
         bkg_rms_vignet_path=None,
     ):
         self.f_wcs_file = ExposureWCSLog(f_wcs_path)
-        self.gal_vign_cat = SqliteDict(gal_vignet_path)
-        self.bkg_vign_cat = SqliteDict(bkg_vignet_path) if bkg_vignet_path is not None else None
-        self.psf_vign_cat = SqliteDict(psf_vignet_path)
-        self.weight_vign_cat = SqliteDict(weight_vignet_path)
-        self.flag_vign_cat = SqliteDict(flag_vignet_path)
+        self.gal_vign_cat = ImmutableSqliteDict(gal_vignet_path)
+        self.bkg_vign_cat = (
+            ImmutableSqliteDict(bkg_vignet_path)
+            if bkg_vignet_path is not None
+            else None
+        )
+        self.psf_vign_cat = ImmutableSqliteDict(psf_vignet_path)
+        self.weight_vign_cat = ImmutableSqliteDict(weight_vignet_path)
+        self.flag_vign_cat = ImmutableSqliteDict(flag_vignet_path)
         self.bkg_rms_vign_cat = (
-            SqliteDict(bkg_rms_vignet_path)
+            ImmutableSqliteDict(bkg_rms_vignet_path)
             if bkg_rms_vignet_path is not None
             else None
         )
@@ -2449,10 +2453,18 @@ def prepare_postage_stamps(
         ccd_wcs = vignet.f_wcs_file[exp_name][int(ccd_n)]
 
         epoch_wcs = ccd_wcs['WCS']
+        galsim_wcs = ccd_wcs.get('_galsim_wcs')
+        if galsim_wcs is None:
+            galsim_wcs = galsim.fitswcs.AstropyWCS(wcs=epoch_wcs)
+            ccd_wcs['_galsim_wcs'] = galsim_wcs
+        xy_pix = np.ravel(epoch_wcs.all_world2pix(
+            tile_cat.ra[i_tile], tile_cat.dec[i_tile], 1
+        ))
         jacob = get_galsim_jacobian(
-            epoch_wcs,
+            galsim_wcs,
             tile_cat.ra[i_tile],
-            tile_cat.dec[i_tile]
+            tile_cat.dec[i_tile],
+            image_pos=xy_pix,
         )
 
         header = parse_header(ccd_wcs['header'])
@@ -2479,9 +2491,7 @@ def prepare_postage_stamps(
         stamp.epoch_names.append(expccd_name)
         stamp.segs.append(tile_seg)
         stamp.jacobs.append(jacob)
-        stamp.xy.append(np.ravel(epoch_wcs.all_world2pix(
-            tile_cat.ra[i_tile], tile_cat.dec[i_tile], 1
-        )))
+        stamp.xy.append(xy_pix)
         # Coadd-centroid offset the stamp extractor used, propagated on the
         # galaxy vignette. Consumed only by the "wcs" centroid source (see
         # make_ngmix_observation), which raises if it is missing; the "hsm"
@@ -2565,7 +2575,7 @@ def rescale_epoch_fluxes(gal, weight, header, bkg_rms=None):
 
     return gal_scaled, weight_scaled, bkg_rms_scaled
 
-def get_galsim_jacobian(wcs, ra, dec):
+def get_galsim_jacobian(wcs, ra, dec, image_pos=None):
     """Get local wcs.
     This produces a galsim jacobian at a point.  We call it local_wcs because we convert to a ngmix object to create the jacobian later.
     TO DO: can we do this within ngmix?
@@ -2578,6 +2588,9 @@ def get_galsim_jacobian(wcs, ra, dec):
         RA position of the center of the vignet (in degrees)
     dec : float
         Dec position of the center of the vignet (in degress)
+    image_pos : sequence of float, optional
+        Precomputed 1-indexed ``(x, y)`` pixel position of ``(ra, dec)`` in
+        ``wcs``; avoids a redundant ``all_world2pix`` call when supplied.
 
     Returns
     -------
@@ -2585,14 +2598,20 @@ def get_galsim_jacobian(wcs, ra, dec):
         Jacobian of the WCS at the required position
 
     """
-    g_wcs = galsim.fitswcs.AstropyWCS(wcs=wcs)
+    g_wcs = (
+        wcs
+        if isinstance(wcs, galsim.BaseWCS)
+        else galsim.fitswcs.AstropyWCS(wcs=wcs)
+    )
+    if image_pos is not None:
+        return g_wcs.jacobian(
+            image_pos=galsim.PositionD(float(image_pos[0]), float(image_pos[1]))
+        )
     world_pos = galsim.CelestialCoord(
         ra=ra * galsim.angle.degrees,
         dec=dec * galsim.angle.degrees,
     )
-    galsim_jacob = g_wcs.jacobian(world_pos=world_pos)
-
-    return galsim_jacob
+    return g_wcs.jacobian(world_pos=world_pos)
 
 
 def stamp_pixel_scale(jacobs):
@@ -2784,25 +2803,36 @@ def uberseg_mask(seg, object_number, dilate_neighbour=0):
     @sc [decision:shape_measurement.blend_handling]
     """
     seg = np.asarray(seg)
-    masked = np.zeros(seg.shape, dtype=bool)
-
-    obj_pix = np.argwhere(seg != 0)
-    labels = seg[seg != 0]
+    nonzero = seg != 0
+    nbr = nonzero & (seg != object_number)
     # No neighbour footprint on the stamp: nothing to mask (cf. MEDS' early
     # ``len(np.unique(seg)) == 2`` return).
-    if np.all(labels == object_number):
-        return masked
+    if not np.any(nbr):
+        return np.zeros(seg.shape, dtype=bool)
 
-    # Nearest segmentation pixel for every stamp pixel; mask wherever that
-    # nearest footprint belongs to a neighbour rather than to the central
-    # object.
-    grid = np.indices(seg.shape).reshape(2, -1).T
-    _, nearest = cKDTree(obj_pix).query(grid)
-    masked |= labels[nearest].reshape(seg.shape) != object_number
+    self_mask = seg == object_number
+    if not np.any(self_mask):
+        return np.ones(seg.shape, dtype=bool)
+
+    # Exact linear-time Euclidean distances to the target footprint vs any
+    # neighbour footprint. Strictly closer pixels resolve directly; the rare
+    # equidistant Voronoi-boundary ties fall back to cKDTree on those few
+    # pixels alone so the mask matches full cKDTree bit-for-bit with zero
+    # scan-line tie-break shear bias.
+    d_self = distance_transform_edt(~self_mask)
+    d_nbr = distance_transform_edt(~nbr)
+    masked = d_nbr < d_self
+    ties = np.abs(d_nbr - d_self) <= 1e-12
+    if np.any(ties):
+        obj_pix = np.argwhere(nonzero)
+        labels = seg[nonzero]
+        tie_pts = np.argwhere(ties)
+        _, nearest = cKDTree(obj_pix).query(tie_pts)
+        masked[ties] = labels[nearest] != object_number
 
     if dilate_neighbour > 0:
         masked |= binary_dilation(
-            (seg != 0) & (seg != object_number),
+            nbr,
             iterations=dilate_neighbour,
         )
 

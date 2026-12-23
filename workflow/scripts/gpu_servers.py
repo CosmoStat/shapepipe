@@ -47,7 +47,7 @@ def start(cfg, logs):
 
     Returns (processes, SP_NGMIX_SERVER value)."""
     image = os.environ.get("SP_SANDBOX") or container.resolve_image(cfg.get("container"))[0]
-    profile = container.profile_apptainer_args()
+    profile = container.profile_apptainer_args(cfg.get("machine"))
     args = [t for i, t in enumerate(profile)
             if not t.startswith("PYTHONPATH=")
             and not (t == "--env" and profile[i + 1:i + 2] and
@@ -98,7 +98,7 @@ def start_psf(cfg, logs):
     Returns (processes, SP_JAX_PSF_SERVER value).
     """
     image = os.environ.get("SP_SANDBOX") or container.resolve_image(cfg.get("container"))[0]
-    profile = container.profile_apptainer_args()
+    profile = container.profile_apptainer_args(cfg.get("machine"))
     args = [t for i, t in enumerate(profile)
             if not t.startswith("PYTHONPATH=")
             and not (t == "--env" and profile[i + 1:i + 2] and
