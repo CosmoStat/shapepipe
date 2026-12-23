@@ -70,6 +70,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -93,14 +94,47 @@ import stage_cadc  # noqa: E402
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
 
 
-def psf_uses_server(cfg):
-    """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
-    one: psfex_reg_runner sends each exposure to the JAX server."""
-    return (cfg.get("psf_backend") != "cpu"
-            and (cfg.get("psf_model") or "psfex") == "psfex"
+def uses_pixel_psf(cfg):
+    """Whether any pass of the campaign fits a pixel PSF without PSFEx."""
+    return ((cfg.get("psf_model") or "psfex") == "psfex"
             and any((spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
                     in run_config.PIXEL_PSF_PRIORS
                     for spec in cfg.get("star_split_passes") or [{}]))
+
+
+def psf_uses_server(cfg):
+    """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
+    one: psfex_reg_runner sends each exposure to the JAX server."""
+    return cfg.get("psf_backend") != "cpu" and uses_pixel_psf(cfg)
+
+
+def check_jax(cfg, sandbox, env):
+    """Verify that JAX imports inside ``sandbox`` (with any configured
+    ``pythonpath``), exiting with the pull command if it does not."""
+    profile = container.profile_apptainer_args(cfg.get("machine"))
+    args = [t for i, t in enumerate(profile)
+            if not t.startswith("PYTHONPATH=")
+            and not (t == "--env" and profile[i + 1:i + 2]
+                     and profile[i + 1].startswith("PYTHONPATH="))]
+    extra_path = cfg.get("pythonpath") or ""
+    if extra_path:
+        args += ["--env", f"PYTHONPATH={extra_path}"]
+    args += ["--env", "JAX_PLATFORMS=cpu",
+             *shlex.split(cfg.get("apptainer_args") or "")]
+    res = subprocess.run(
+        ["apptainer", "exec", *args, sandbox, "python", "-c", "import jax"],
+        env=env, capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip().splitlines()
+        tail = f"\n  {detail[-1]}" if detail else ""
+        sys.exit(
+            f"sp: the pixel PSF fit needs JAX, but `import jax` failed in "
+            f"{sandbox} (image: {cfg.get('container') or 'cached'}):{tail}\n"
+            "  Pull an image with JAX (`sp container pull --tag "
+            "docker://ghcr.io/cosmostat/shapepipe:edge`), set `pythonpath:` "
+            "to a JAX directory, or use `psfex_reg_prior: fp_global`."
+        )
 
 
 def tractor_uses_server(cfg):
@@ -522,6 +556,8 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
+    if split != "finish" and uses_pixel_psf(cfg):
+        check_jax(cfg, env["SP_SANDBOX"], env)
 
     passes = raw.pop("star_split_passes", None)
     needs_jax_gpu = (
