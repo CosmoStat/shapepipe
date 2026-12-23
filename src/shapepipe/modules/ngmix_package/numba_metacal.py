@@ -467,101 +467,106 @@ def _build_fixnoise_nb(
     return khs_gal, khs_noi
 
 
-@njit(cache=True)
-def _trapz_weights_nb(theta_flat, ibin_flat, nb):
-    """Compiled @njit exact Voronoi/trapezoidal azimuthal quadrature weights."""
-    m = theta_flat.size
-    # Bucket indices into bins in O(M) instead of O(nb * M) Python loop!
-    counts = np.zeros(nb, dtype=np.int32)
-    for i in range(m):
-        counts[ibin_flat[i]] += 1
-    offsets = np.zeros(nb + 1, dtype=np.int32)
-    for b in range(nb):
-        offsets[b + 1] = offsets[b] + counts[b]
-    pos = offsets[:-1].copy()
-    idx_by_bin = np.empty(m, dtype=np.int32)
-    for i in range(m):
-        b = ibin_flat[i]
-        idx_by_bin[pos[b]] = i
-        pos[b] += 1
-
-    w = np.zeros(m, dtype=np.float64)
-    two_pi = 2.0 * math.pi
-    for b in range(nb):
-        s0 = offsets[b]
-        s1 = offsets[b + 1]
-        n = s1 - s0
-        if n == 0:
+@njit(cache=True, inline="always")
+def _sort_pairs_nb(keys, vals, n):
+    """In-place iterative quicksort + insertion sort on (keys[:n], vals[:n])."""
+    if n <= 1:
+        return
+    # Small stack for iterative quicksort (n <= ~2000 -> depth <= 32)
+    lo_stk = np.empty(64, dtype=np.int32)
+    hi_stk = np.empty(64, dtype=np.int32)
+    top = 0
+    lo_stk[0] = 0
+    hi_stk[0] = n - 1
+    while top >= 0:
+        lo = lo_stk[top]
+        hi = hi_stk[top]
+        top -= 1
+        if hi - lo <= 16:
+            for i in range(lo + 1, hi + 1):
+                kv = keys[i]
+                vv = vals[i]
+                j = i - 1
+                while j >= lo and keys[j] > kv:
+                    keys[j + 1] = keys[j]
+                    vals[j + 1] = vals[j]
+                    j -= 1
+                keys[j + 1] = kv
+                vals[j + 1] = vv
             continue
-        if n <= 2:
-            val = 1.0 / n
-            for k in range(s0, s1):
-                w[idx_by_bin[k]] = val
-            continue
-        sel = idx_by_bin[s0:s1]
-        th = np.empty(n, dtype=np.float64)
-        for k in range(n):
-            th[k] = theta_flat[sel[k]]
-        order = np.argsort(th)
-        a = np.empty(n, dtype=np.float64)
-        for k in range(n):
-            a[k] = th[order[k]]
-        gap = np.empty(n, dtype=np.float64)
-        for k in range(n - 1):
-            gap[k] = a[k + 1] - a[k]
-        gap[n - 1] = a[0] + two_pi - a[n - 1]
-        csum = 0.0
-        cell = np.empty(n, dtype=np.float64)
-        for k in range(n):
-            prev = gap[n - 1] if k == 0 else gap[k - 1]
-            c = 0.5 * (gap[k] + prev)
-            cell[k] = c
-            csum += c
-        inv_s = 1.0 / csum
-        for k in range(n):
-            w[sel[order[k]]] = cell[k] * inv_s
-    return w
+        mid = (lo + hi) >> 1
+        pivot = keys[mid]
+        i = lo
+        j = hi
+        while i <= j:
+            while keys[i] < pivot:
+                i += 1
+            while keys[j] > pivot:
+                j -= 1
+            if i <= j:
+                tk = keys[i]
+                keys[i] = keys[j]
+                keys[j] = tk
+                tv = vals[i]
+                vals[i] = vals[j]
+                vals[j] = tv
+                i += 1
+                j -= 1
+        if lo < j:
+            top += 1
+            lo_stk[top] = lo
+            hi_stk[top] = j
+        if i < hi:
+            top += 1
+            lo_stk[top] = i
+            hi_stk[top] = hi
 
 
-@njit(cache=True)
+@njit(cache=True, fastmath=True)
 def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=False):
-    """Exact compiled FusionFilter harmonic deficit solve on arbitrary 2x2 WCS."""
-    nhalf = npix // 2 + 1
+    """Exact compiled FusionFilter harmonic deficit solve on arbitrary 2x2 WCS.
+
+    Exploits antipodal symmetry ``k -> -k`` on the half-plane ``(npix, npix//2+1)``
+    so non-Nyquist radial rings sort half as many angles on ``[0, pi)`` and
+    inactive outer rings are skipped entirely.
+    """
+    half_n = npix // 2
+    nhalf = half_n + 1
     det = jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0]
     scale = math.sqrt(abs(det))
     j_inv_t = np.linalg.inv(jmat).T
     dk_pix = 2.0 * math.pi / npix
     dk = 2.0 * math.pi / (npix * scale)
+    inv_dk = 1.0 / dk
 
     k1 = np.empty(npix, dtype=np.float64)
     for i in range(npix):
-        k1[i] = dk_pix * (i if i < npix // 2 else i - npix)
+        k1[i] = dk_pix * (i if i < half_n else i - npix)
 
-    m = npix * npix
-    kmag = np.empty(m, dtype=np.float64)
-    theta = np.empty(m, dtype=np.float64)
-    c2_arr = np.empty(m, dtype=np.float64)
-    s2_arr = np.empty(m, dtype=np.float64)
-    c6_arr = np.empty(m, dtype=np.float64)
-    s6_arr = np.empty(m, dtype=np.float64)
-    ibin = np.empty(m, dtype=np.int32)
+    # Half-plane geometry: kmag, ibin, and spin-2/6 harmonics.
+    kmag = np.empty((npix, nhalf), dtype=np.float64)
+    c2_arr = np.empty((npix, nhalf), dtype=np.float64)
+    s2_arr = np.empty((npix, nhalf), dtype=np.float64)
+    c6_arr = np.empty((npix, nhalf), dtype=np.float64)
+    s6_arr = np.empty((npix, nhalf), dtype=np.float64)
+    ibin = np.empty((npix, nhalf), dtype=np.int32)
+    j00, j01 = j_inv_t[0, 0], j_inv_t[0, 1]
+    j10, j11 = j_inv_t[1, 0], j_inv_t[1, 1]
+
     max_b = 0
     for iy in range(npix):
         ky0 = k1[iy]
-        row_off = iy * npix
-        for ix in range(npix):
+        for ix in range(nhalf):
             kx0 = k1[ix]
-            kx = j_inv_t[0, 0] * kx0 + j_inv_t[0, 1] * ky0
-            ky = j_inv_t[1, 0] * kx0 + j_inv_t[1, 1] * ky0
+            kx = j00 * kx0 + j01 * ky0
+            ky = j10 * kx0 + j11 * ky0
             km2 = kx * kx + ky * ky
             km = math.sqrt(km2)
-            th = math.atan2(ky, kx)
-            b = int(round(km / dk))
+            b = int(round(km * inv_dk))
             if b > max_b:
                 max_b = b
-            idx = row_off + ix
-            kmag[idx] = km
-            theta[idx] = th
+            kmag[iy, ix] = km
+            ibin[iy, ix] = b
             if km2 > 0.0:
                 inv_km2 = 1.0 / km2
                 cc2 = (kx * kx - ky * ky) * inv_km2
@@ -573,56 +578,320 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 ss2 = 0.0
                 cc6 = 1.0
                 ss6 = 0.0
-            c2_arr[idx] = cc2
-            s2_arr[idx] = ss2
-            c6_arr[idx] = cc6
-            s6_arr[idx] = ss6
-            ibin[idx] = b
+            c2_arr[iy, ix] = cc2
+            s2_arr[iy, ix] = ss2
+            c6_arr[iy, ix] = cc6
+            s6_arr[iy, ix] = ss6
+
+    # Extra Nyquist points on iy == half_n with ix > half_n (not antipodal to ix < half_n).
+    n_nyq_extra = half_n - 1
+    nyq_b = np.empty(n_nyq_extra, dtype=np.int32)
+    nyq_th = np.empty(n_nyq_extra, dtype=np.float64)
+    nyq_c2 = np.empty(n_nyq_extra, dtype=np.float64)
+    nyq_s2 = np.empty(n_nyq_extra, dtype=np.float64)
+    nyq_c6 = np.empty(n_nyq_extra, dtype=np.float64)
+    nyq_s6 = np.empty(n_nyq_extra, dtype=np.float64)
+    ky0_nyq = k1[half_n]
+    for k in range(n_nyq_extra):
+        ix_full = half_n + 1 + k
+        kx0 = k1[ix_full]
+        kx = j00 * kx0 + j01 * ky0_nyq
+        ky = j10 * kx0 + j11 * ky0_nyq
+        km2 = kx * kx + ky * ky
+        km = math.sqrt(km2)
+        b = int(round(km * inv_dk))
+        if b > max_b:
+            max_b = b
+        nyq_b[k] = b
+        nyq_th[k] = math.atan2(ky, kx)
+        inv_km2 = 1.0 / km2
+        cc2 = (kx * kx - ky * ky) * inv_km2
+        ss2 = (2.0 * kx * ky) * inv_km2
+        nyq_c2[k] = cc2
+        nyq_s2[k] = ss2
+        nyq_c6[k] = cc2 * (4.0 * cc2 * cc2 - 3.0)
+        nyq_s6[k] = ss2 * (3.0 - 4.0 * ss2 * ss2)
 
     nb = max_b + 1
-    wgrid = _trapz_weights_nb(theta, ibin, nb)
+    active = np.zeros(nb, dtype=np.uint8)
+    has_nyq = np.zeros(nb, dtype=np.uint8)
+    has_nyq[0] = 1  # (0, 0) is a singleton
 
-    # Mirror pts_h (5, npix, nhalf) -> flat projections using O(npix^2) pass
+    # Mark bins that hold any nonzero pts_h, and bins that contain any Nyquist point.
+    for iy in range(npix):
+        for ix in range(nhalf):
+            if (
+                pts_h[0, iy, ix] != 0.0
+                or pts_h[1, iy, ix] != 0.0
+                or pts_h[2, iy, ix] != 0.0
+                or pts_h[3, iy, ix] != 0.0
+                or pts_h[4, iy, ix] != 0.0
+            ):
+                active[ibin[iy, ix]] = 1
+    for ix in range(nhalf):
+        has_nyq[ibin[half_n, ix]] = 1
+    for iy in range(npix):
+        has_nyq[ibin[iy, half_n]] = 1
+    for k in range(n_nyq_extra):
+        b = nyq_b[k]
+        has_nyq[b] = 1
+        sx = half_n - 1 - k  # npix - (half_n + 1 + k)
+        if (
+            pts_h[0, half_n, sx] != 0.0
+            or pts_h[1, half_n, sx] != 0.0
+            or pts_h[2, half_n, sx] != 0.0
+            or pts_h[3, half_n, sx] != 0.0
+            or pts_h[4, half_n, sx] != 0.0
+        ):
+            active[b] = 1
+
+    # Count half-plane pair representatives in active bins.
+    pair_counts = np.zeros(nb, dtype=np.int32)
+    for iy in range(npix):
+        if iy == half_n:
+            continue
+        for ix in range(1, half_n):
+            b = ibin[iy, ix]
+            if active[b]:
+                pair_counts[b] += 1
+    for iy in range(1, half_n):
+        b = ibin[iy, 0]
+        if active[b]:
+            pair_counts[b] += 1
+
+    pair_off = np.zeros(nb + 1, dtype=np.int32)
+    max_bin_n = 0
+    for b in range(nb):
+        c = pair_counts[b]
+        if c > max_bin_n:
+            max_bin_n = c
+        pair_off[b + 1] = pair_off[b] + c
+    total_pairs = pair_off[nb]
+    pair_pos = pair_off[:-1].copy()
+    pair_idx = np.empty(total_pairs, dtype=np.int32)
+
+    for iy in range(npix):
+        if iy == half_n:
+            continue
+        row_off = iy * nhalf
+        for ix in range(1, half_n):
+            b = ibin[iy, ix]
+            if active[b]:
+                pair_idx[pair_pos[b]] = row_off + ix
+                pair_pos[b] += 1
+    for iy in range(1, half_n):
+        b = ibin[iy, 0]
+        if active[b]:
+            pair_idx[pair_pos[b]] = iy * nhalf
+            pair_pos[b] += 1
+
+    # Singletons in active bins that carry Nyquist points or (0, 0).
+    # Encoded as: >= 0 -> half-plane index (iy * nhalf + ix); < 0 -> extra nyq index (-1 - k).
+    sing_counts = np.zeros(nb, dtype=np.int32)
+    if active[0]:
+        sing_counts[0] += 1
+    for ix in range(nhalf):
+        b = ibin[half_n, ix]
+        if active[b]:
+            sing_counts[b] += 1
+    for iy in range(npix):
+        if iy == half_n:
+            continue
+        b = ibin[iy, half_n]
+        if active[b]:
+            sing_counts[b] += 1
+    for k in range(n_nyq_extra):
+        b = nyq_b[k]
+        if active[b]:
+            sing_counts[b] += 1
+
+    sing_off = np.zeros(nb + 1, dtype=np.int32)
+    max_full_n = 2 * max_bin_n
+    for b in range(nb):
+        c = sing_counts[b]
+        if has_nyq[b] and 2 * pair_counts[b] + c > max_full_n:
+            max_full_n = 2 * pair_counts[b] + c
+        sing_off[b + 1] = sing_off[b] + c
+    sing_pos = sing_off[:-1].copy()
+    sing_idx = np.empty(sing_off[nb], dtype=np.int32)
+    if active[0]:
+        sing_idx[sing_pos[0]] = 0
+        sing_pos[0] += 1
+    for ix in range(nhalf):
+        b = ibin[half_n, ix]
+        if active[b]:
+            sing_idx[sing_pos[b]] = half_n * nhalf + ix
+            sing_pos[b] += 1
+    for iy in range(npix):
+        if iy == half_n:
+            continue
+        b = ibin[iy, half_n]
+        if active[b]:
+            sing_idx[sing_pos[b]] = iy * nhalf + half_n
+            sing_pos[b] += 1
+    for k in range(n_nyq_extra):
+        b = nyq_b[k]
+        if active[b]:
+            sing_idx[sing_pos[b]] = -1 - k
+            sing_pos[b] += 1
+
+    # Azimuthal projections directly per active bin (no full-plane wgrid allocation).
     means = np.zeros((5, nb), dtype=np.float64)
     c2 = np.zeros((5, nb), dtype=np.float64)
     s2 = np.zeros((5, nb), dtype=np.float64)
     c6 = np.zeros((5, nb), dtype=np.float64)
     s6 = np.zeros((5, nb), dtype=np.float64)
 
-    for iy in range(npix):
-        neg_y = (npix - iy) % npix
-        row_off = iy * npix
-        for ix in range(npix):
-            if ix < nhalf:
-                sy, sx = iy, ix
-            else:
-                sy, sx = neg_y, npix - ix
-            p0 = pts_h[0, sy, sx]
-            p1 = pts_h[1, sy, sx]
-            p2 = pts_h[2, sy, sx]
-            p3 = pts_h[3, sy, sx]
-            p4 = pts_h[4, sy, sx]
-            if p0 == 0.0 and p1 == 0.0 and p2 == 0.0 and p3 == 0.0 and p4 == 0.0:
+    buf_sz = max(max_full_n, 4)
+    th_buf = np.empty(buf_sz, dtype=np.float64)
+    id_buf = np.empty(buf_sz, dtype=np.int32)
+    pi = math.pi
+    two_pi = 2.0 * math.pi
+
+    for b in range(nb):
+        if not active[b]:
+            continue
+        p0_i = pair_off[b]
+        p1_i = pair_off[b + 1]
+        npairs = p1_i - p0_i
+        if not has_nyq[b]:
+            if npairs == 0:
                 continue
-            idx = row_off + ix
-            b = ibin[idx]
-            w = wgrid[idx]
-            wc2 = w * c2_arr[idx]
-            ws2 = w * s2_arr[idx]
-            wc6 = w * c6_arr[idx]
-            ws6 = w * s6_arr[idx]
-            for t in range(5):
-                p = pts_h[t, sy, sx]
-                means[t, b] += w * p
-                c2[t, b] += wc2 * p
-                s2[t, b] += ws2 * p
-                c6[t, b] += wc6 * p
-                s6[t, b] += ws6 * p
+            if npairs == 1:
+                flat = pair_idx[p0_i]
+                iy = flat // nhalf
+                ix = flat - iy * nhalf
+                cc2, ss2 = c2_arr[iy, ix], s2_arr[iy, ix]
+                cc6, ss6 = c6_arr[iy, ix], s6_arr[iy, ix]
+                for t in range(5):
+                    p = pts_h[t, iy, ix]
+                    means[t, b] += p
+                    c2[t, b] += cc2 * p
+                    s2[t, b] += ss2 * p
+                    c6[t, b] += cc6 * p
+                    s6[t, b] += ss6 * p
+                continue
+            for k in range(npairs):
+                flat = pair_idx[p0_i + k]
+                iy = flat // nhalf
+                ix = flat - iy * nhalf
+                kx0, ky0 = k1[ix], k1[iy]
+                th = math.atan2(j10 * kx0 + j11 * ky0, j00 * kx0 + j01 * ky0)
+                if th < 0.0:
+                    th += pi
+                th_buf[k] = th
+                id_buf[k] = flat
+            _sort_pairs_nb(th_buf, id_buf, npairs)
+            inv_pi = 1.0 / pi
+            for k in range(npairs):
+                prev_a = th_buf[npairs - 1] - pi if k == 0 else th_buf[k - 1]
+                next_a = th_buf[0] + pi if k == npairs - 1 else th_buf[k + 1]
+                w = 0.5 * (next_a - prev_a) * inv_pi
+                flat = id_buf[k]
+                iy = flat // nhalf
+                ix = flat - iy * nhalf
+                p0 = pts_h[0, iy, ix]
+                p1 = pts_h[1, iy, ix]
+                p2 = pts_h[2, iy, ix]
+                p3 = pts_h[3, iy, ix]
+                p4 = pts_h[4, iy, ix]
+                if p0 == 0.0 and p1 == 0.0 and p2 == 0.0 and p3 == 0.0 and p4 == 0.0:
+                    continue
+                wc2 = w * c2_arr[iy, ix]
+                ws2 = w * s2_arr[iy, ix]
+                wc6 = w * c6_arr[iy, ix]
+                ws6 = w * s6_arr[iy, ix]
+                means[0, b] += w * p0
+                means[1, b] += w * p1
+                means[2, b] += w * p2
+                means[3, b] += w * p3
+                means[4, b] += w * p4
+                c2[0, b] += wc2 * p0
+                c2[1, b] += wc2 * p1
+                c2[2, b] += wc2 * p2
+                c2[3, b] += wc2 * p3
+                c2[4, b] += wc2 * p4
+                s2[0, b] += ws2 * p0
+                s2[1, b] += ws2 * p1
+                s2[2, b] += ws2 * p2
+                s2[3, b] += ws2 * p3
+                s2[4, b] += ws2 * p4
+                c6[0, b] += wc6 * p0
+                c6[1, b] += wc6 * p1
+                c6[2, b] += wc6 * p2
+                c6[3, b] += wc6 * p3
+                c6[4, b] += wc6 * p4
+                s6[0, b] += ws6 * p0
+                s6[1, b] += ws6 * p1
+                s6[2, b] += ws6 * p2
+                s6[3, b] += ws6 * p3
+                s6[4, b] += ws6 * p4
+        else:
+            # Bin with Nyquist points or (0, 0): full [−pi, pi) circle.
+            n = 0
+            for k in range(npairs):
+                flat = pair_idx[p0_i + k]
+                iy = flat // nhalf
+                ix = flat - iy * nhalf
+                kx0, ky0 = k1[ix], k1[iy]
+                th = math.atan2(j10 * kx0 + j11 * ky0, j00 * kx0 + j01 * ky0)
+                th_buf[n] = th
+                id_buf[n] = flat
+                n += 1
+                th_buf[n] = th - pi if th >= 0.0 else th + pi
+                id_buf[n] = flat
+                n += 1
+            for k in range(sing_off[b], sing_off[b + 1]):
+                code = sing_idx[k]
+                if code >= 0:
+                    iy = code // nhalf
+                    ix = code - iy * nhalf
+                    kx0, ky0 = k1[ix], k1[iy]
+                    th_buf[n] = math.atan2(j10 * kx0 + j11 * ky0, j00 * kx0 + j01 * ky0)
+                else:
+                    th_buf[n] = nyq_th[-1 - code]
+                id_buf[n] = code
+                n += 1
+            if n == 0:
+                continue
+            if n > 2:
+                _sort_pairs_nb(th_buf, id_buf, n)
+            inv_2pi = 1.0 / two_pi
+            for k in range(n):
+                if n <= 2:
+                    w = 1.0 / n
+                else:
+                    prev_a = th_buf[n - 1] - two_pi if k == 0 else th_buf[k - 1]
+                    next_a = th_buf[0] + two_pi if k == n - 1 else th_buf[k + 1]
+                    w = 0.5 * (next_a - prev_a) * inv_2pi
+                code = id_buf[k]
+                if code >= 0:
+                    iy = code // nhalf
+                    ix = code - iy * nhalf
+                    cc2, ss2 = c2_arr[iy, ix], s2_arr[iy, ix]
+                    cc6, ss6 = c6_arr[iy, ix], s6_arr[iy, ix]
+                else:
+                    ek = -1 - code
+                    iy = half_n
+                    ix = half_n - 1 - ek
+                    cc2, ss2 = nyq_c2[ek], nyq_s2[ek]
+                    cc6, ss6 = nyq_c6[ek], nyq_s6[ek]
+                wc2, ws2 = w * cc2, w * ss2
+                wc6, ws6 = w * cc6, w * ss6
+                for t in range(5):
+                    p = pts_h[t, iy, ix]
+                    means[t, b] += w * p
+                    c2[t, b] += wc2 * p
+                    s2[t, b] += ws2 * p
+                    c6[t, b] += wc6 * p
+                    s6[t, b] += ws6 * p
 
     cmean = np.zeros(nb, dtype=np.float64)
     camp2 = np.zeros(nb, dtype=np.float64)
     camp6 = np.zeros(nb, dtype=np.float64)
     for b in range(nb):
+        if not active[b]:
+            continue
         mm = 0.0
         a2 = 0.0
         a6 = 0.0
@@ -641,7 +910,7 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
 
     # Build half-plane H_t directly with linear interpolation on uniform grid kprof = b * dk
     hfilt_h = np.zeros((5, npix, nhalf), dtype=np.float64)
-    inv_dk = 1.0 / dk
+    dm_arr = np.empty(nb, dtype=np.float64)
     for t in range(5):
         pt_max = 0.0
         for iy in range(npix):
@@ -650,9 +919,10 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 if v > pt_max:
                     pt_max = v
         eps = ktol * pt_max
+        for b in range(nb):
+            dm_arr[b] = cmean[b] - means[t, b]
 
         for iy in range(npix):
-            row_off = iy * npix
             for ix in range(nhalf):
                 pt = pts_rot_h[t, iy, ix]
                 if pt <= 0.0:
@@ -661,8 +931,7 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 if full:
                     hfilt_h[t, iy, ix] = taper
                     continue
-                idx = row_off + ix
-                kf = kmag[idx] * inv_dk
+                kf = kmag[iy, ix] * inv_dk
                 b0 = int(kf)
                 if b0 >= nb - 1:
                     b0 = nb - 2
@@ -672,7 +941,7 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 b1 = b0 + 1
                 omf = 1.0 - frac_b
 
-                dm = omf * (cmean[b0] - means[t, b0]) + frac_b * (cmean[b1] - means[t, b1])
+                padd = omf * dm_arr[b0] + frac_b * dm_arr[b1]
                 c2k = omf * c2[t, b0] + frac_b * c2[t, b1]
                 s2k = omf * s2[t, b0] + frac_b * s2[t, b1]
                 a2k = omf * camp2[b0] + frac_b * camp2[b1]
@@ -680,9 +949,8 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 s6k = omf * s6[t, b0] + frac_b * s6[t, b1]
                 a6k = omf * camp6[b0] + frac_b * camp6[b1]
 
-                padd = dm
-                padd += a2k - 2.0 * c2k * c2_arr[idx] - 2.0 * s2k * s2_arr[idx]
-                padd += a6k - 2.0 * c6k * c6_arr[idx] - 2.0 * s6k * s6_arr[idx]
+                padd += a2k - 2.0 * c2k * c2_arr[iy, ix] - 2.0 * s2k * s2_arr[iy, ix]
+                padd += a6k - 2.0 * c6k * c6_arr[iy, ix] - 2.0 * s6k * s6_arr[iy, ix]
                 if padd <= 0.0:
                     hfilt_h[t, iy, ix] = 0.0
                 else:
