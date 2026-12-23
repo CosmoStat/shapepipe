@@ -13,33 +13,6 @@ completeness verdicts remain defined once in ``workflow/Snakefile`` and
 ``workflow/rules/*.smk``.  ``worker.py`` never restates stage commands; each
 claimed unit invokes Snakemake locally on ``$SLURM_TMPDIR`` with
 ``SP_PHASE=passthrough`` and ``--allowed-rules`` pinned to that unit's rules.
-
-Units of work and two-tier state
---------------------------------
-  1. ``exp_prep:<exp>``       exp_get_images -> exp_split -> [exp_weightmask]
-                              -> exp_psf -> [exp_persist -> exp_maps].
-                              Durable PSF/maps publish straight to products_dir;
-                              minimal pixel planes publish atomically to
-                              run_dir/exp_cache/ and stay warm locally until all
-                              consuming tiles finalize.
-  2. ``tile_detect:<tile>``   tile prepare + forest + merge_headers + detect.
-                              Publishes sexcat, segmentation, and WCS headers to
-                              run_dir/tiles/.
-  3. ``tile_tractor:<tile>``  multi-band Tractor photometry (+ fused or separate
-                              frostz).  Publishes durable Parquets straight to
-                              products_dir and syncs stage dirs to run_dir/tiles/.
-  4. ``tile_vignets:<tile>``  PSF interpolation + postage stamps + ngmix chunk
-                              split on $SLURM_TMPDIR/tile-store.  Stays purely
-                              node-local when CPU-only; stages stamps to
-                              run_dir/stamps/ only when GPU workers serve ngmix.
-  5. ``tile_ngmix:<t>:<k>``   one single-core CPU Numba chunk (or whole-tile GPU
-                              feeder via gpu_servers.py).  Publishes ~3 MB chunk
-                              dir + manifest durably to run_dir/tiles/.
-  6. ``tile_finalize:<tile>`` tile_merge_cats -> tile_make_cat.  Publishes
-                              durable final_cat-<tile>.hdf5 + tile_make_cat.json
-                              straight to products_dir, deletes tile
-                              intermediates, and reclaims finished exp_cache
-                              entries.
 """
 
 from __future__ import annotations
@@ -80,8 +53,8 @@ import run_config  # noqa: E402
 
 SCHEMA_VERSION = 2
 
-# Default per-unit resource claims on CPU (measured on Candide EPYC 9335 and
-# Alliance Fir/Nibi).  Threads stay capped to claimed cores.
+# Default per-unit CPU resource claims (measured on Candide EPYC 9335 and
+# Alliance Fir/Nibi).  tile_ngmix memory adapts to ngmix_backend via allocation.py.
 UNIT_SPECS: dict[str, tuple[int, float]] = {
     "exp_prep": (4, 6.0),
     "tile_detect": (2, 8.0),
@@ -91,7 +64,6 @@ UNIT_SPECS: dict[str, tuple[int, float]] = {
     "tile_finalize": (4, 8.0),
 }
 
-# Lower number = higher scheduling priority (drain finished tiles first).
 UNIT_PRIORITY: dict[str, int] = {
     "tile_finalize": 0,
     "tile_ngmix": 1,
@@ -101,40 +73,25 @@ UNIT_PRIORITY: dict[str, int] = {
     "exp_prep": 5,
 }
 
-# Rules each unit is allowed to execute inside workflow/Snakefile.
-UNIT_RULES: dict[str, tuple[str, ...]] = {
-    "exp_prep": (
-        "exp_get_images",
-        "exp_split",
-        "exp_weightmask",
-        "exp_psf",
-        "exp_persist",
-        "exp_maps",
-    ),
-    "tile_detect": (
-        "tile_get_images",
-        "tile_uncompress",
-        "tile_find_exposures",
-        "tile_exp_forest",
-        "tile_merge_headers",
-        "tile_gaia_stars",
-        "tile_get_catalogue",
-        "tile_detect",
-    ),
-    "tile_tractor": ("tile_tractor", "tile_frostz"),
-    "tile_vignets": ("tile_exp_forest", "tile_vignets"),
-    "tile_ngmix": ("tile_ngmix", "tile_genshear"),
-    "tile_finalize": ("tile_merge_cats", "tile_make_cat"),
-    "campaign_finalize": ("star_cat_merge", "exposure_maps", "final_cat_merge"),
-}
-
-# Default exposure-cache and active-tile soft bounds.
 DEFAULT_SOFT_EXP_CAP = 36
 DEFAULT_MAX_ACTIVE_TILES = 16
 DEFAULT_STALE_SECONDS = 180.0
 DEFAULT_HEARTBEAT_SECONDS = 20.0
 DEFAULT_POLL_SECONDS = 1.5
 MAX_TASK_RETRIES = 2
+
+# Runners inside run_sp_exp_SxSePsf never read by downstream tile stages.
+_EXP_PSF_CACHE_SKIP_DIRS = frozenset(
+    {
+        "mask_query_runner",
+        "setools_runner",
+        "star_colour_runner",
+        "psfex_reg_runner",
+        "psfex_interp_runner",
+        "logs",
+        "tmp",
+    }
+)
 
 
 # ---------------------------------------------------------------------------
@@ -161,8 +118,12 @@ def now_iso() -> str:
 def atomic_write_json(path: Path, data: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
-    os.replace(tmp, path)
+    try:
+        tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def safe_read_json(path: Path) -> Any | None:
@@ -176,8 +137,8 @@ def atomic_create_exclusive(path: Path, payload: bytes) -> bool:
     """Atomically create ``path`` containing ``payload`` iff it does not exist.
 
     Uses write-temp + ``os.link`` + ``os.unlink`` so concurrent readers on
-    NFSv3/v4 or Lustre never observe a half-written 0-byte claim file.  Falls
-    back to ``O_CREAT | O_EXCL`` only on filesystems without hard links.
+    NFSv3/v4 or Lustre never see a 0-byte claim file.  Checks ``st_nlink == 2``
+    on ``FileExistsError`` to handle lost NFSv4 LINK replies cleanly.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.parent / f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -187,14 +148,16 @@ def atomic_create_exclusive(path: Path, payload: bytes) -> bool:
             os.link(tmp, path)
             return True
         except FileExistsError:
-            return False
+            try:
+                return tmp.stat().st_nlink >= 2
+            except OSError:
+                return False
         except OSError as exc:
             if exc.errno not in (errno.EPERM, errno.EXDEV, errno.ENOTSUP, errno.EOPNOTSUPP):
                 raise
     finally:
         tmp.unlink(missing_ok=True)
 
-    # Hard-link fallback for exotic filesystems.
     try:
         fd = os.open(str(path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
     except FileExistsError:
@@ -213,6 +176,19 @@ def copy_file_atomic(src: Path, dst: Path) -> None:
     except Exception:
         tmp.unlink(missing_ok=True)
         raise
+
+
+def rmtree_atomic(path: Path) -> None:
+    """Move ``path`` to a hidden sibling before removing so readers never see partial deletes."""
+    if not path.exists():
+        return
+    trash = path.parent / f".reclaim.{path.name}.{os.getpid()}.{threading.get_ident()}"
+    try:
+        os.rename(path, trash)
+        target = trash
+    except OSError:
+        target = path
+    shutil.rmtree(target, ignore_errors=True)
 
 
 def publish_dir_atomic(
@@ -260,12 +236,15 @@ def publish_dir_atomic(
 
 
 def copy_tree_into(src: Path, dst: Path, *, ignore=None) -> None:
-    """Copy files from ``src`` into ``dst`` without removing unrelated siblings."""
+    """Copy non-hidden files from ``src`` into ``dst``, ignoring transient ``.tmp`` siblings."""
     if not src.exists():
         return
     dst.mkdir(parents=True, exist_ok=True)
     for root, dirs, files in os.walk(src):
         rel = Path(root).relative_to(src)
+        # Always skip hidden temporary directories/files published concurrently by sibling workers.
+        dirs[:] = [d for d in dirs if not d.startswith(".")]
+        files = [f for f in files if not f.startswith(".")]
         if ignore is not None:
             ignored = set(ignore(root, dirs + files))
             dirs[:] = [d for d in dirs if d not in ignored]
@@ -275,12 +254,15 @@ def copy_tree_into(src: Path, dst: Path, *, ignore=None) -> None:
         for fname in files:
             sfile = Path(root) / fname
             dfile = target_dir / fname
-            if sfile.is_symlink():
-                if dfile.is_symlink() or dfile.exists():
-                    dfile.unlink()
-                dfile.symlink_to(os.readlink(sfile))
-            elif not dfile.exists():
-                copy_file_atomic(sfile, dfile)
+            try:
+                if sfile.is_symlink():
+                    if dfile.is_symlink() or dfile.exists():
+                        dfile.unlink(missing_ok=True)
+                    dfile.symlink_to(os.readlink(sfile))
+                elif not dfile.exists():
+                    copy_file_atomic(sfile, dfile)
+            except FileNotFoundError:
+                continue
 
 
 def flag(value: Any, default: bool = False) -> bool:
@@ -294,13 +276,12 @@ def flag(value: Any, default: bool = False) -> bool:
 
 
 def normalize_monotonic_mtimes(paths: list[Path]) -> None:
-    """Ensure existing paths have non-decreasing mtimes along a stage chain."""
+    """Ensure existing paths have non-decreasing mtimes for cross-worker finalize."""
     prev = 0.0
     for p in paths:
         if not p.exists():
             continue
-        st = p.stat()
-        mtime = st.st_mtime
+        mtime = p.stat().st_mtime
         if mtime < prev:
             new_t = prev + 0.01
             os.utime(p, (new_t, new_t))
@@ -317,12 +298,7 @@ def normalize_monotonic_mtimes(paths: list[Path]) -> None:
 def wavefront_tile_order(
     tiles: list[str], tile_to_exps: dict[str, list[str]]
 ) -> list[str]:
-    """Order tiles to minimize live exposure cutwidth (greedy frontier).
-
-    Starts from the tile with the fewest exposures, then repeatedly picks the
-    unvisited tile adding the fewest unseen exposures (breaking ties by most
-    shared already-open exposures, then smallest exposure count).
-    """
+    """Order tiles greedily by minimum live exposure cutwidth."""
     if len(tiles) <= 1:
         return list(tiles)
     exp_sets = {t: set(tile_to_exps.get(t, ())) for t in tiles}
@@ -348,13 +324,7 @@ def wavefront_tile_order(
 
 
 def choose_ngmix_chunks(cfg: dict[str, Any], worker_cpus: int) -> int:
-    """Pick a stable campaign chunk count that saturates CPU workers.
-
-    Honors an explicit ``ngmix_chunks`` in the user's run config when provided
-    (otherwise scales with worker width, bounded to [12, 32] on CPU Numba so
-    both a single tile and multi-tile campaigns saturate cores with <4% JIT
-    overhead).
-    """
+    """Pick the campaign chunk count once during prepare."""
     explicit = cfg.get("_explicit_ngmix_chunks")
     if explicit is not None:
         return max(1, int(explicit))
@@ -433,39 +403,33 @@ class CampaignGraph:
         done_exps: set[str],
         claimed_exps: set[str],
         *,
+        failed_tiles: set[str] | None = None,
         soft_exp_cap: int = DEFAULT_SOFT_EXP_CAP,
         max_active_tiles: int = DEFAULT_MAX_ACTIVE_TILES,
     ) -> tuple[list[str], set[str]]:
-        """Deadlock-free wavefront admission.
-
-        Every already-started unfinished tile is always admitted together with
-        ALL of its exposures so no tile in flight can ever starve.  New tiles
-        are admitted in wavefront order while the live exposure footprint stays
-        within ``soft_exp_cap`` and active tiles stay within ``max_active_tiles``
-        (always admitting at least one unfinished tile when any remain).
-        """
+        """Deadlock-free wavefront admission that drops permanently failed tiles."""
+        terminal = done_tiles | (failed_tiles or set())
         admitted: list[str] = []
         admitted_set: set[str] = set()
         admitted_exps: set[str] = set()
 
-        # Live exposures already occupying cache for unfinished tiles.
         live_cached: set[str] = set()
         for e, consumers in self.exp_to_tiles.items():
             if (e in done_exps or e in claimed_exps) and any(
-                t not in done_tiles for t in consumers
+                t not in terminal for t in consumers
             ):
                 live_cached.add(e)
 
-        # 1. Always keep every started unfinished tile and all its exposures.
+        # 1. Always keep every started non-terminal tile and all of its exposures.
         for t in self.tiles:
-            if t not in done_tiles and t in started_tiles:
+            if t not in terminal and t in started_tiles:
                 admitted.append(t)
                 admitted_set.add(t)
                 admitted_exps.update(self.tile_to_exps.get(t, ()))
 
-        # 2. Admit new tiles in wavefront order within soft bounds.
+        # 2. Admit new non-terminal tiles in wavefront order within soft bounds.
         for t in self.tiles:
-            if t in done_tiles or t in admitted_set:
+            if t in terminal or t in admitted_set:
                 continue
             if len(admitted) >= max(1, max_active_tiles):
                 break
@@ -480,12 +444,19 @@ class CampaignGraph:
 
 
 # ---------------------------------------------------------------------------
-# Shared POSIX queue store (claims, done, failures, heartbeats, telemetry)
+# Shared POSIX queue store (bijective filenames, O(1) scans, race-free locks)
 # ---------------------------------------------------------------------------
 
 
 def task_filename(task_id: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_.-]+", "__", task_id) + ".json"
+    """Bijective filename for ``task_id`` (``:`` <-> ``__``)."""
+    return task_id.replace(":", "__") + ".json"
+
+
+def task_id_from_filename(fname: str) -> str | None:
+    if fname.startswith(".") or not fname.endswith(".json"):
+        return None
+    return fname[:-5].replace("__", ":")
 
 
 class QueueStore:
@@ -496,6 +467,7 @@ class QueueStore:
         self.claims_dir = queue_dir / "claims"
         self.done_dir = queue_dir / "done"
         self.failed_dir = queue_dir / "failed"
+        self.failed_logs_dir = queue_dir / "failed_logs"
         self.workers_dir = queue_dir / "workers"
         self.owners_dir = queue_dir / "owners"
         self.telemetry_path = queue_dir / "telemetry.jsonl"
@@ -505,6 +477,7 @@ class QueueStore:
             self.claims_dir,
             self.done_dir,
             self.failed_dir,
+            self.failed_logs_dir,
             self.workers_dir,
             self.owners_dir,
         ):
@@ -523,6 +496,8 @@ class QueueStore:
         now = time.time()
         live: dict[str, dict[str, Any]] = {}
         for p in self.workers_dir.glob("*.json"):
+            if p.name.startswith("."):
+                continue
             data = safe_read_json(p)
             if not isinstance(data, dict):
                 continue
@@ -538,11 +513,30 @@ class QueueStore:
                 stages.update(info.get("gpu_stages") or ())
         return stages
 
-    # --- scans --------------------------------------------------------------
+    # --- O(1) directory-listing scans (no per-file opens on hot path) -------
 
-    def _scan_dir(self, directory: Path) -> dict[str, dict[str, Any]]:
+    def _list_task_ids(self, directory: Path) -> set[str]:
+        out: set[str] = set()
+        try:
+            for entry in os.scandir(directory):
+                tid = task_id_from_filename(entry.name)
+                if tid is not None:
+                    out.add(tid)
+        except FileNotFoundError:
+            pass
+        return out
+
+    def scan_done(self) -> set[str]:
+        return self._list_task_ids(self.done_dir)
+
+    def scan_active_claims(self, done_set: set[str] | None = None) -> set[str]:
+        """Return currently active claims (excluding claims kept for done tasks)."""
+        done = self.scan_done() if done_set is None else done_set
+        return self._list_task_ids(self.claims_dir) - done
+
+    def scan_failures(self) -> dict[str, dict[str, Any]]:
         out: dict[str, dict[str, Any]] = {}
-        for p in directory.glob("*.json"):
+        for p in self.failed_dir.glob("*.json"):
             if p.name.startswith("."):
                 continue
             data = safe_read_json(p)
@@ -550,17 +544,14 @@ class QueueStore:
                 out[data["task_id"]] = data
         return out
 
-    def scan_done(self) -> set[str]:
-        return set(self._scan_dir(self.done_dir))
-
-    def scan_claims(self) -> dict[str, dict[str, Any]]:
-        return self._scan_dir(self.claims_dir)
-
-    def scan_failures(self) -> dict[str, dict[str, Any]]:
-        return self._scan_dir(self.failed_dir)
+    def clear_failures(self) -> int:
+        n = 0
+        for p in list(self.failed_dir.glob("*.json")):
+            p.unlink(missing_ok=True)
+            n += 1
+        return n
 
     def scan_owners(self) -> dict[str, str]:
-        """Return ``{tile: worker_id}`` for live soft tile owners."""
         owners: dict[str, str] = {}
         for p in self.owners_dir.glob("*.json"):
             if p.name.startswith("."):
@@ -595,8 +586,13 @@ class QueueStore:
     def try_claim(
         self, task_id: str, worker_id: str, extra: dict[str, Any] | None = None
     ) -> bool:
-        done_path = self.done_dir / task_filename(task_id)
-        if done_path.exists():
+        """Atomically claim ``task_id``.
+
+        Claims of finished tasks stay in place alongside ``done/<task>.json`` so
+        ``try_claim`` never races with ``mark_done``; only preemption, failure,
+        or stale-reaping unlinks an unfinished claim.
+        """
+        if (self.done_dir / task_filename(task_id)).exists():
             return False
         claim_path = self.claims_dir / task_filename(task_id)
         payload = json.dumps(
@@ -614,6 +610,8 @@ class QueueStore:
         return atomic_create_exclusive(claim_path, payload)
 
     def release_claim(self, task_id: str, worker_id: str | None = None) -> None:
+        if (self.done_dir / task_filename(task_id)).exists():
+            return
         claim_path = self.claims_dir / task_filename(task_id)
         if worker_id is not None:
             data = safe_read_json(claim_path)
@@ -624,6 +622,7 @@ class QueueStore:
     def mark_done(
         self, task_id: str, worker_id: str, meta: dict[str, Any] | None = None
     ) -> None:
+        """Write durable ``done`` marker and keep the claim file as a permanent guard."""
         atomic_write_json(
             self.done_dir / task_filename(task_id),
             {
@@ -634,12 +633,26 @@ class QueueStore:
                 **(meta or {}),
             },
         )
-        self.release_claim(task_id, worker_id)
 
-    def mark_failed(self, task_id: str, worker_id: str, error: str) -> int:
+    def clear_task_state(self, task_id: str) -> None:
+        """Clear both done marker and claim file (used when rescheduling lost local stamps)."""
+        (self.done_dir / task_filename(task_id)).unlink(missing_ok=True)
+        (self.claims_dir / task_filename(task_id)).unlink(missing_ok=True)
+
+    def mark_failed(
+        self, task_id: str, worker_id: str, error: str, log_path: Path | None = None
+    ) -> int:
         fail_path = self.failed_dir / task_filename(task_id)
         prev = safe_read_json(fail_path) or {}
         attempts = int(prev.get("attempts") or 0) + 1
+        saved_log = ""
+        if log_path is not None and log_path.is_file():
+            dst = self.failed_logs_dir / f"{task_filename(task_id)[:-5]}.attempt{attempts}.log"
+            try:
+                copy_file_atomic(log_path, dst)
+                saved_log = str(dst)
+            except OSError:
+                pass
         atomic_write_json(
             fail_path,
             {
@@ -647,6 +660,7 @@ class QueueStore:
                 "worker_id": worker_id,
                 "attempts": attempts,
                 "error": error[-2000:],
+                "log": saved_log,
                 "ts": time.time(),
                 "at": now_iso(),
             },
@@ -654,9 +668,9 @@ class QueueStore:
         self.release_claim(task_id, worker_id)
         return attempts
 
-    # --- short-lived atomic lock (used by prepare and race-free reaping) ----
+    # --- race-free short-lived atomic lock (rename-before-unlink takeover) --
 
-    def acquire_lock(self, name: str, worker_id: str, stale_s: float = 30.0) -> bool:
+    def acquire_lock(self, name: str, worker_id: str, stale_s: float = 120.0) -> bool:
         lock_path = self.root / f"{name}.lock"
         payload = json.dumps(
             {
@@ -671,7 +685,15 @@ class QueueStore:
             return True
         data = safe_read_json(lock_path)
         if isinstance(data, dict) and self._is_owner_dead(data, stale_s):
-            lock_path.unlink(missing_ok=True)
+            # Atomic rename-away takeover ensures at most one worker removes the stale lock.
+            stale_dst = self.root / f".{name}.stale.{os.getpid()}.{threading.get_ident()}"
+            try:
+                os.rename(lock_path, stale_dst)
+                stale_dst.unlink(missing_ok=True)
+            except FileNotFoundError:
+                pass
+            except OSError:
+                return False
             return atomic_create_exclusive(lock_path, payload)
         return False
 
@@ -697,7 +719,6 @@ class QueueStore:
                 if pid > 0 and not _pid_alive(pid):
                     return True
             return (now - hb_ts) > limit
-        # No heartbeat file: check same-host PID and record timestamp.
         if record.get("host") == socket.gethostname():
             pid = int(record.get("pid") or 0)
             if pid > 0 and not _pid_alive(pid):
@@ -705,38 +726,85 @@ class QueueStore:
         ts = float(record.get("ts") or 0.0)
         return (now - ts) > limit
 
-    def reap_stale(self, worker_id: str) -> list[str]:
-        if not self.acquire_lock("reap", worker_id, stale_s=15.0):
-            return []
+    def reap_stale(
+        self,
+        worker_id: str,
+        *,
+        shared_tiles_dir: Path | None = None,
+        shared_stamps_dir: Path | None = None,
+    ) -> tuple[list[str], list[str]]:
+        """Reap dead claims and dead CPU tile owners.
+
+        Returns ``(reaped_claims, reset_vignet_tiles)``.  When a CPU tile owner
+        dies before ``tile_finalize`` and stamps were not staged to shared disk,
+        resets ``tile_vignets:<tile>`` so a surviving worker reschedules it with
+        its full 4-core / 16 GB budget while keeping all finished ngmix chunks.
+        """
+        lock_stale = max(60.0, self.stale_seconds)
+        if not self.acquire_lock("reap", worker_id, stale_s=lock_stale):
+            return [], []
         reaped: list[str] = []
+        reset_vignets: list[str] = []
         try:
+            done_set = self.scan_done()
             for p in list(self.claims_dir.glob("*.json")):
-                if p.name.startswith("."):
+                tid = task_id_from_filename(p.name)
+                if tid is None or tid in done_set:
                     continue
                 data = safe_read_json(p)
                 if not isinstance(data, dict):
                     continue
                 if self._is_owner_dead(data):
                     p.unlink(missing_ok=True)
-                    reaped.append(str(data.get("task_id") or p.stem))
-            # Release soft tile owners belonging to dead workers.
+                    reaped.append(tid)
+
+            # Reap dead CPU tile owners AND any unfinished tile whose tile_vignets
+            # finished without staged stamps or a live owner (e.g. after preemption).
+            live_owners: set[str] = set()
             for p in list(self.owners_dir.glob("*.json")):
                 if p.name.startswith("."):
                     continue
                 data = safe_read_json(p)
-                if isinstance(data, dict) and self._is_owner_dead(data):
-                    p.unlink(missing_ok=True)
-            # Prune stale heartbeat files.
-            now = time.time()
-            for p in list(self.workers_dir.glob("*.json")):
-                data = safe_read_json(p)
                 if not isinstance(data, dict):
                     continue
-                if (now - float(data.get("ts") or 0.0)) > self.stale_seconds * 2:
+                tile = str(data.get("tile") or "")
+                if self._is_owner_dead(data):
+                    p.unlink(missing_ok=True)
+                elif tile:
+                    live_owners.add(tile)
+
+            for tid in list(done_set):
+                if not tid.startswith("tile_vignets:"):
+                    continue
+                tile = tid.split(":", 1)[1]
+                if f"tile_finalize:{tile}" in done_set or tile in live_owners:
+                    continue
+                has_staged = bool(
+                    shared_stamps_dir is not None
+                    and (shared_stamps_dir / tile[:2] / tile).is_dir()
+                )
+                if not has_staged:
+                    self.clear_task_state(tid)
+                    if shared_tiles_dir is not None:
+                        (
+                            shared_tiles_dir
+                            / tile[:2]
+                            / tile
+                            / "manifests"
+                            / "tile_vignets.json"
+                        ).unlink(missing_ok=True)
+                    reset_vignets.append(tile)
+
+            now = time.time()
+            for p in list(self.workers_dir.glob("*.json")):
+                if p.name.startswith("."):
+                    continue
+                data = safe_read_json(p)
+                if isinstance(data, dict) and (now - float(data.get("ts") or 0.0)) > self.stale_seconds * 2:
                     p.unlink(missing_ok=True)
         finally:
             self.release_lock("reap", worker_id)
-        return reaped
+        return reaped, reset_vignets
 
     def append_telemetry(self, record: dict[str, Any]) -> None:
         line = json.dumps(record, sort_keys=True) + "\n"
@@ -772,6 +840,35 @@ class ReadyTask:
     wants_gpu: bool = False
 
 
+def compute_failed_sets(
+    graph: CampaignGraph,
+    failures: dict[str, dict[str, Any]],
+    max_retries: int = MAX_TASK_RETRIES,
+) -> tuple[set[str], set[str]]:
+    """Return ``(failed_exps, failed_tiles)`` for tasks that exhausted retries."""
+    perm = {
+        tid
+        for tid, rec in failures.items()
+        if int((rec or {}).get("attempts") or 0) >= max_retries
+    }
+    failed_exps = {
+        e for e in graph.exp_to_tiles if f"exp_prep:{e}" in perm
+    }
+    failed_tiles: set[str] = set()
+    for t in graph.tiles:
+        if any(e in failed_exps for e in graph.tile_to_exps.get(t, ())):
+            failed_tiles.add(t)
+            continue
+        if any(
+            f"{st}:{t}" in perm
+            for st in ("tile_detect", "tile_tractor", "tile_vignets", "tile_finalize")
+        ) or any(
+            f"tile_ngmix:{t}:{k}" in perm for k in range(1, graph.ngmix_chunks + 1)
+        ):
+            failed_tiles.add(t)
+    return failed_exps, failed_tiles
+
+
 def plan_ready_tasks(
     graph: CampaignGraph,
     done: set[str],
@@ -788,6 +885,8 @@ def plan_ready_tasks(
     local_tiles_vignets: set[str],
     worker_id: str = "",
     tile_owners: dict[str, str] | None = None,
+    ngmix_backend: str = "numba",
+    ngmix_mem_gb: float | None = None,
     soft_exp_cap: int = DEFAULT_SOFT_EXP_CAP,
     max_active_tiles: int = DEFAULT_MAX_ACTIVE_TILES,
     tractor_cpus: int = 8,
@@ -798,19 +897,15 @@ def plan_ready_tasks(
     def blocked_by_fail(tid: str) -> bool:
         return int((failures.get(tid) or {}).get("attempts") or 0) >= max_retries
 
-    done_tiles = {
-        t for t in graph.tiles if f"tile_finalize:{t}" in done
-    }
-    done_exps = {
-        e for e in graph.exp_to_tiles if f"exp_prep:{e}" in done
-    }
-    claimed_exps = {
-        e for e in graph.exp_to_tiles if f"exp_prep:{e}" in claimed
-    }
+    done_tiles = {t for t in graph.tiles if f"tile_finalize:{t}" in done}
+    failed_exps, failed_tiles = compute_failed_sets(graph, failures, max_retries)
+    terminal_tiles = done_tiles | failed_tiles
+    done_exps = {e for e in graph.exp_to_tiles if f"exp_prep:{e}" in done}
+    claimed_exps = {e for e in graph.exp_to_tiles if f"exp_prep:{e}" in claimed}
 
     started_tiles: set[str] = set()
     for t in graph.tiles:
-        if t in done_tiles:
+        if t in terminal_tiles:
             continue
         prefixes = (
             f"tile_detect:{t}",
@@ -829,24 +924,32 @@ def plan_ready_tasks(
         started_tiles,
         done_exps,
         claimed_exps,
+        failed_tiles=failed_tiles,
         soft_exp_cap=soft_exp_cap,
         max_active_tiles=max_active_tiles,
     )
 
     ready: list[ReadyTask] = []
     need_phot = has_tractor or has_frostz_separate
+    default_ng_mem = (
+        ngmix_mem_gb
+        if ngmix_mem_gb is not None
+        else float(_alloc.NGMIX_MEM_MB.get(ngmix_backend, 14000)) / 1024.0
+    )
 
     def _spec(kind: str) -> tuple[int, float]:
         c, m = UNIT_SPECS[kind]
         if kind == "tile_tractor":
             c = max(1, min(int(tractor_cpus), int(worker_cpus)))
+        elif kind == "tile_ngmix":
+            c = 1
+            m = default_ng_mem
         else:
             c = max(1, min(c, int(worker_cpus)))
         return c, m
 
-    # 1. Tile stages for admitted tiles
     for rank, t in enumerate(admitted_tiles):
-        if t in done_tiles:
+        if t in terminal_tiles:
             continue
         texps = graph.tile_to_exps.get(t, ())
         exps_ready = all(e in done_exps for e in texps)
@@ -879,31 +982,31 @@ def plan_ready_tasks(
             )
             continue
 
-        # tile_ngmix chunks
+        # tile_ngmix chunks (skip on CPU-only workers if ngmix_backend is strictly 'jax')
         if vig_done and tr_done and not owned_elsewhere:
-            hot = 0 if t in local_tiles_vignets else 1
             ngmix_on_gpu = "tile_ngmix" in gpu_stages and worker_gpus > 0
-            # Spillover: if GPU workers actively serve tile_ngmix and this is a
-            # CPU-only worker, let GPU workers consume ngmix unless no other work
-            # exists (handled via lower priority rather than hard starvation).
-            gpu_defer = 1 if ("tile_ngmix" in active_gpu_stages and not ngmix_on_gpu) else 0
-            c, m = (min(2, worker_cpus), 4.0) if ngmix_on_gpu else _spec("tile_ngmix")
-            for k, cid in enumerate(all_chunks, start=1):
-                if cid in done or cid in claimed or blocked_by_fail(cid):
-                    continue
-                ready.append(
-                    ReadyTask(
-                        cid,
-                        "tile_ngmix",
-                        t,
-                        k,
-                        UNIT_PRIORITY["tile_ngmix"] + (3 if gpu_defer else 0),
-                        (1 + (3 if gpu_defer else 0), hot, rank, k),
-                        c,
-                        m,
-                        wants_gpu=ngmix_on_gpu,
+            if ngmix_backend == "jax" and not ngmix_on_gpu:
+                pass
+            else:
+                hot = 0 if t in local_tiles_vignets else 1
+                gpu_defer = 1 if ("tile_ngmix" in active_gpu_stages and not ngmix_on_gpu) else 0
+                c, m = (min(2, worker_cpus), 4.0) if ngmix_on_gpu else _spec("tile_ngmix")
+                for k, cid in enumerate(all_chunks, start=1):
+                    if cid in done or cid in claimed or blocked_by_fail(cid):
+                        continue
+                    ready.append(
+                        ReadyTask(
+                            cid,
+                            "tile_ngmix",
+                            t,
+                            k,
+                            UNIT_PRIORITY["tile_ngmix"] + (3 if gpu_defer else 0),
+                            (1 + (3 if gpu_defer else 0), hot, rank, k),
+                            c,
+                            m,
+                            wants_gpu=ngmix_on_gpu,
+                        )
                     )
-                )
 
         # tile_vignets
         if det_done and tr_done and not vig_done and vig_id not in claimed and not blocked_by_fail(vig_id):
@@ -913,7 +1016,7 @@ def plan_ready_tasks(
                 ReadyTask(vig_id, "tile_vignets", t, None, UNIT_PRIORITY["tile_vignets"], (2, missing_local, rank, t), c, m)
             )
 
-        # tile_tractor
+        # tile_tractor (and/or separate frostz)
         if need_phot and det_done and tr_id not in done and tr_id not in claimed and not blocked_by_fail(tr_id):
             tr_gpu = "tile_tractor" in gpu_stages and worker_gpus > 0
             gpu_defer = 1 if ("tile_tractor" in active_gpu_stages and not tr_gpu) else 0
@@ -940,24 +1043,27 @@ def plan_ready_tasks(
                 ReadyTask(det_id, "tile_detect", t, None, UNIT_PRIORITY["tile_detect"], (4, missing_local, rank, t), c, m)
             )
 
-    # 2. Exposures needed by admitted tiles, prioritized by earliest consuming tile
     c_exp, m_exp = _spec("exp_prep")
     exp_gpu = "exp_prep" in gpu_stages and worker_gpus > 0
     for e in sorted(admitted_exps):
         eid = f"exp_prep:{e}"
-        if e in done_exps or eid in claimed or blocked_by_fail(eid):
+        if e in done_exps or e in failed_exps or eid in claimed or blocked_by_fail(eid):
             continue
         unfinished_ranks = [
             graph.tile_rank[t]
             for t in graph.exp_to_tiles.get(e, ())
-            if t not in done_tiles
+            if t not in terminal_tiles
         ]
         earliest = min(unfinished_ranks) if unfinished_ranks else 10**9
-        remaining_for_earliest = sum(
-            1
-            for oe in graph.tile_to_exps.get(graph.tiles[earliest], ())
-            if oe not in done_exps
-        ) if unfinished_ranks else 10**9
+        remaining_for_earliest = (
+            sum(
+                1
+                for oe in graph.tile_to_exps.get(graph.tiles[earliest], ())
+                if oe not in done_exps
+            )
+            if unfinished_ranks
+            else 10**9
+        )
         ready.append(
             ReadyTask(
                 eid,
@@ -981,21 +1087,28 @@ def plan_ready_tasks(
 # ---------------------------------------------------------------------------
 
 
-def allocation_mem_gb(override_gb: float | None = None) -> float:
+def allocation_mem_gb(
+    cfg: dict[str, Any] | None = None, override_gb: float | None = None
+) -> float:
+    """Usable memory budget, matching ``allocation.py``'s 88% cap and tmp_reserve_gb."""
     if override_gb is not None and override_gb > 0:
-        return float(override_gb)
-    try:
-        return round(_alloc.allocation_mem_mb() / 1024.0, 2)
-    except SystemExit:
-        pass
-    try:
-        with open("/proc/meminfo") as fh:
-            for line in fh:
-                if line.startswith("MemTotal:"):
-                    return round(int(line.split()[1]) / (1024.0 * 1024.0) * 0.85, 2)
-    except OSError:
-        pass
-    return 64.0
+        raw_gb = float(override_gb)
+    else:
+        raw_gb = 64.0
+        try:
+            raw_gb = _alloc.allocation_mem_mb() / 1024.0
+        except SystemExit:
+            try:
+                with open("/proc/meminfo") as fh:
+                    for line in fh:
+                        if line.startswith("MemTotal:"):
+                            raw_gb = int(line.split()[1]) / (1024.0 * 1024.0)
+                            break
+            except OSError:
+                pass
+    tmp_reserve = float(((cfg or {}).get("shards") or {}).get("tmp_reserve_gb") or 0.0)
+    usable = max(8.0, (raw_gb - tmp_reserve) * float(_alloc.MEM_FRACTION))
+    return round(usable, 2)
 
 
 def allocation_cpus(override: int | None = None) -> int:
@@ -1042,7 +1155,6 @@ def prepare_code_snapshot(
     src_prof = REPO / "profiles" / profile / "config.yaml"
     text = src_prof.read_text()
 
-    # Patch PYTHONPATH -> snapshot/src + optional cfg['pythonpath'].
     extra_py = str(cfg.get("pythonpath") or "").strip()
     py_path = ":".join(p for p in (str(dest / "src"), extra_py) if p)
     text, n = re.subn(
@@ -1054,7 +1166,6 @@ def prepare_code_snapshot(
     if not n:
         raise RuntimeError(f"Profile {src_prof} has no --env PYTHONPATH= entry")
 
-    # Append cfg apptainer_args, thread caps, local/input binds, and GPU env.
     extra_parts: list[str] = []
     if cfg.get("apptainer_args"):
         extra_parts.append(str(cfg["apptainer_args"]).strip())
@@ -1124,8 +1235,8 @@ def prepare_code_snapshot(
     return prof_dir
 
 
-def unpack_image_sandbox(image_path: str, sandbox_dir: Path) -> Path:
-    """Unpack a SIF once onto node-local disk (or reuse an existing sandbox)."""
+def unpack_image_sandbox(image_path: str, sandbox_dir: Path, tmp_dir: Path) -> Path:
+    """Unpack a SIF once onto node-local disk using local temp space."""
     src = Path(image_path)
     if src.is_dir():
         return src
@@ -1135,9 +1246,12 @@ def unpack_image_sandbox(image_path: str, sandbox_dir: Path) -> Path:
     apptainer = shutil.which("apptainer") or shutil.which("singularity")
     if not apptainer:
         return src
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    env = dict(os.environ, TMPDIR=str(tmp_dir), APPTAINER_TMPDIR=str(tmp_dir))
     subprocess.run(
         [apptainer, "build", "--sandbox", str(sandbox_dir), str(src)],
         check=True,
+        env=env,
         stdout=subprocess.DEVNULL,
     )
     return sandbox_dir
@@ -1189,7 +1303,6 @@ def run_process_measured(
     else:
         rc = 1
     cpu_s = float(rusage.ru_utime + rusage.ru_stime)
-    # On Linux ru_maxrss is KiB.
     maxrss_gb = float(rusage.ru_maxrss) / (1024.0 * 1024.0)
     return rc, wall_s, cpu_s, maxrss_gb
 
@@ -1291,6 +1404,14 @@ class SnakemakeUnitRunner:
         return rc, wall_s, cpu_s, maxrss_gb, log_path
 
 
+class UnitExecutionError(RuntimeError):
+    """Carries the failing unit log path so it can be archived before cleanup."""
+
+    def __init__(self, message: str, log_path: Path | None = None):
+        super().__init__(message)
+        self.log_path = log_path
+
+
 # ---------------------------------------------------------------------------
 # PullWorker: shared queue + two-tier node-local/shared staging + slot pool
 # ---------------------------------------------------------------------------
@@ -1313,14 +1434,13 @@ class PullWorker:
         poll_seconds: float = DEFAULT_POLL_SECONDS,
         gpu_idle_exit: float | None = None,
         stage_stamps: bool = False,
+        retry_failed: bool = False,
         runner: SnakemakeUnitRunner | None = None,
         worker_id: str | None = None,
     ):
         self.config_path = config_path.resolve()
         self.raw_cfg = yaml.safe_load(self.config_path.read_text()) or {}
-        self.cfg = run_config.load(
-            WORKFLOW_DIR / "config.yaml", self.config_path
-        )
+        self.cfg = run_config.load(WORKFLOW_DIR / "config.yaml", self.config_path)
         self.machine = str(
             self.cfg.get("machine") or os.environ.get("SP_PROFILE") or "nibi"
         )
@@ -1330,13 +1450,14 @@ class PullWorker:
             self.cfg["_explicit_ngmix_chunks"] = int(self.raw_cfg["ngmix_chunks"])
 
         self.cpus = allocation_cpus(cpus)
-        self.mem_gb = allocation_mem_gb(mem_gb)
+        self.mem_gb = allocation_mem_gb(self.cfg, mem_gb)
         self.gpus = int(gpus) if gpus is not None else len(gpu_servers.gpus())
         self.soft_exp_cap = soft_exp_cap
         self.max_active_tiles = max_active_tiles
         self.poll_seconds = poll_seconds
         self.gpu_idle_exit = gpu_idle_exit
         self.stage_stamps = stage_stamps
+        self.retry_failed = retry_failed
 
         outputs = self.cfg["outputs"]
         self.shared_run_dir = Path(outputs["run_dir"])
@@ -1353,11 +1474,7 @@ class PullWorker:
         if local_root is not None:
             self.local_root = Path(local_root)
         else:
-            base = (
-                os.environ.get("SLURM_TMPDIR")
-                or os.environ.get("TMPDIR")
-                or "/tmp"
-            )
+            base = os.environ.get("SLURM_TMPDIR") or os.environ.get("TMPDIR") or "/tmp"
             self.local_root = Path(base) / f"sp-work-{self.worker_id}"
         self.local_work = self.local_root / "work"
         self.local_products = self.local_root / "products"
@@ -1365,11 +1482,13 @@ class PullWorker:
         self.local_index_db = self.local_root / "index.sqlite"
         self.local_tag = hashlib.sha1(str(self.local_work).encode()).hexdigest()[:8] + "-"
 
-        # Feature flags read straight from resolved run_config.
+        # Feature flags matching workflow/Snakefile defaults exactly.
         self.has_tractor = flag(self.cfg.get("tractor_photometry"), False)
         self.has_frostz = flag(self.cfg.get("frostz_photoz"), False)
-        self.frostz_fused = self.has_frostz and flag(
-            (self.cfg.get("frostz") or {}).get("fused_with_tractor"), False
+        self.frostz_fused = (
+            self.has_frostz
+            and self.has_tractor
+            and flag((self.cfg.get("frostz") or {}).get("fused_with_tractor"), True)
         )
         self.has_frostz_separate = self.has_frostz and not self.frostz_fused
         self.exposure_masking = str(self.cfg.get("exposure_masking") or "survey")
@@ -1377,11 +1496,12 @@ class PullWorker:
         self.persists_psf = self.psf_model == "psfex"
         self.tractor_cpus = int((self.cfg.get("tractor") or {}).get("n_workers") or 8)
         self.shape_estimator = str(self.cfg.get("shape_estimator") or "metacal").lower()
+        self.ngmix_backend = str(self.cfg.get("ngmix_backend") or "stock").lower()
+        self.ngmix_mem_gb = float(_alloc.NGMIX_MEM_MB.get(self.ngmix_backend, 14000)) / 1024.0
 
         self.gpu_stages: set[str] = set()
         if self.gpus > 0:
-            ng_be = str(self.cfg.get("ngmix_backend") or "stock").lower()
-            if ng_be in ("jax", "auto"):
+            if self.ngmix_backend in ("jax", "auto"):
                 self.gpu_stages.add("tile_ngmix")
             tr_be = str((self.cfg.get("tractor") or {}).get("backend") or "auto").lower()
             if self.has_tractor and tr_be not in ("cpu", "numpy"):
@@ -1394,12 +1514,18 @@ class PullWorker:
                 self.gpu_stages.add("exp_prep")
 
         self.runner = runner
+        self._sandbox: Path | None = None
+        self._snapshot: Path | None = None
+        self._prof_cpu: Path | None = None
         self._gpu_procs: list[Any] = []
         self._stop = threading.Event()
+        self._hb_stop = threading.Event()
         self._lock = threading.Lock()
         self._stage_locks: dict[str, threading.Lock] = {}
+        self._exp_publish_sem = threading.Semaphore(2)
         self._local_exps: set[str] = set()
         self._local_tiles_vignets: set[str] = set()
+        self._active_task_ids: list[str] = []
         self.graph: CampaignGraph | None = None
 
     def _get_lock(self, key: str) -> threading.Lock:
@@ -1482,15 +1608,17 @@ class PullWorker:
         dest.write_text(yaml.safe_dump(raw, sort_keys=False))
         return dest
 
-    def _init_runner(self, ngmix_chunks: int) -> None:
-        if self.runner is not None:
-            return
+    def _ensure_base_env(self) -> tuple[Path, Path, Path, str]:
+        """Unpack container sandbox and build local code snapshot (chunk-independent)."""
+        if self._sandbox is not None and self._snapshot is not None and self._prof_cpu is not None:
+            smk_bin = shutil.which("snakemake") or ""
+            return self._sandbox, self._snapshot, self._prof_cpu, smk_bin
         for d in (self.local_root, self.local_work, self.local_products, self.local_tile_store):
             d.mkdir(parents=True, exist_ok=True)
         img_str, _kind = _container.resolve_image(self.cfg.get("container"))
-        sandbox = unpack_image_sandbox(img_str, self.local_root / "image")
+        sandbox = unpack_image_sandbox(img_str, self.local_root / "image", self.local_root / "tmp")
+        os.environ["SP_SANDBOX"] = str(sandbox)
 
-        # Seed local Numba cache from shared campaign cache if available.
         shared_nb = self.shared_run_dir / ".numba-cache"
         local_nb = self.local_work / ".numba-cache"
         if shared_nb.is_dir() and not local_nb.exists():
@@ -1504,20 +1632,31 @@ class PullWorker:
             local_root=self.local_root,
             tile_store=self.local_tile_store,
         )
+        smk_bin = shutil.which("snakemake")
+        if not smk_bin:
+            raise RuntimeError("sp work: snakemake not found on PATH")
+        self._sandbox = sandbox
+        self._snapshot = snapshot
+        self._prof_cpu = prof_cpu
+        return sandbox, snapshot, prof_cpu, smk_bin
+
+    def _init_runner_for_graph(self, ngmix_chunks: int) -> None:
+        """Write unit configs pinned to the campaign's authoritative ``ngmix_chunks``."""
+        if self.runner is not None:
+            return
+        sandbox, snapshot, prof_cpu, smk_bin = self._ensure_base_env()
         cfg_cpu = self._write_unit_config(
             self.local_root / "unit_config_cpu.yaml",
             ngmix_chunks=ngmix_chunks,
             image=sandbox,
             gpu_mode=False,
         )
-
         prof_gpu: Path | None = None
         cfg_gpu: Path | None = None
         if self.gpus > 0 and self.gpu_stages:
             gpu_env: dict[str, str] = {}
             log_dir = self.local_root / "gpu_logs"
             log_dir.mkdir(parents=True, exist_ok=True)
-            os.environ["SP_SANDBOX"] = str(sandbox)
             if "tile_ngmix" in self.gpu_stages:
                 procs, socks = gpu_servers.start(self.cfg, log_dir)
                 self._gpu_procs.extend(procs)
@@ -1541,10 +1680,6 @@ class PullWorker:
                 image=sandbox,
                 gpu_mode=True,
             )
-
-        smk_bin = shutil.which("snakemake")
-        if not smk_bin:
-            raise RuntimeError("sp work: snakemake not found on PATH")
         self.runner = SnakemakeUnitRunner(
             snapshot=snapshot,
             profile_cpu=prof_cpu,
@@ -1555,58 +1690,101 @@ class PullWorker:
             local_root=self.local_root,
             snakemake_bin=smk_bin,
         )
-        self._sandbox = sandbox
 
     def prepare_campaign(self) -> CampaignGraph:
-        """Build or load ``queue/campaign.json`` and ``queue/index.sqlite``."""
+        """Build or load ``queue/campaign.json`` BEFORE writing unit configs.
+
+        Refuses a changed ``tile_list`` against an existing campaign so
+        reclaimed exposures and chunk partitions never drift.
+        """
         camp_path = self.queue.root / "campaign.json"
         q_index = self.queue.root / "index.sqlite"
         tiles = read_tiles(self.cfg["tile_list"])
-        chunks = choose_ngmix_chunks(self.cfg, self.cpus)
 
-        # Fast path: campaign already prepared.
-        existing = safe_read_json(camp_path)
-        if isinstance(existing, dict) and q_index.is_file() and set(existing.get("tiles", ())) == set(tiles):
-            graph = CampaignGraph.from_dict(existing)
-            self._init_runner(graph.ngmix_chunks)
+        def _load_existing() -> CampaignGraph | None:
+            existing = safe_read_json(camp_path)
+            if not isinstance(existing, dict) or not q_index.is_file():
+                return None
+            if set(existing.get("tiles", ())) != set(tiles):
+                raise ValueError(
+                    f"tile_list changed for existing campaign at {camp_path}: "
+                    f"existing has {len(existing.get('tiles', ()))} tiles, "
+                    f"config has {len(tiles)}. Use a fresh run_dir for a new tile set."
+                )
+            return CampaignGraph.from_dict(existing)
+
+        graph = _load_existing()
+        if graph is not None:
+            self._init_runner_for_graph(graph.ngmix_chunks)
+            self.local_index_db.parent.mkdir(parents=True, exist_ok=True)
             copy_file_atomic(q_index, self.local_index_db)
             self.graph = graph
             return graph
 
-        # Otherwise coordinate prepare under POSIX lock.
-        self._init_runner(chunks)
-        assert self.runner is not None
         while True:
-            existing = safe_read_json(camp_path)
-            if isinstance(existing, dict) and q_index.is_file() and set(existing.get("tiles", ())) == set(tiles):
-                graph = CampaignGraph.from_dict(existing)
+            graph = _load_existing()
+            if graph is not None:
+                self._init_runner_for_graph(graph.ngmix_chunks)
+                self.local_index_db.parent.mkdir(parents=True, exist_ok=True)
                 copy_file_atomic(q_index, self.local_index_db)
                 self.graph = graph
                 return graph
 
-            if self.queue.acquire_lock("prepare", self.worker_id, stale_s=300.0):
+            if self.queue.acquire_lock("prepare", self.worker_id, stale_s=max(300.0, self.queue.stale_seconds * 2)):
                 try:
-                    # If shared_index_db already exists with all tiles, reuse it.
+                    graph = _load_existing()
+                    if graph is not None:
+                        self._init_runner_for_graph(graph.ngmix_chunks)
+                        copy_file_atomic(q_index, self.local_index_db)
+                        self.graph = graph
+                        return graph
+
+                    chunks = choose_ngmix_chunks(self.cfg, self.cpus)
                     if self.shared_index_db.is_file():
                         g_try = CampaignGraph.from_index_db(tiles, self.shared_index_db, chunks)
                         if set(g_try.tiles) == set(tiles):
                             copy_file_atomic(self.shared_index_db, q_index)
-                            copy_file_atomic(q_index, self.local_index_db)
                             atomic_write_json(camp_path, g_try.to_dict())
+                            self._init_runner_for_graph(g_try.ngmix_chunks)
+                            self.local_index_db.parent.mkdir(parents=True, exist_ok=True)
+                            copy_file_atomic(q_index, self.local_index_db)
                             self.graph = g_try
                             return g_try
 
-                    rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
+                    # Run prepare_all_tiles using an injected runner (tests) or a prepare-only Snakemake runner.
+                    if self.runner is not None:
+                        prep_runner = self.runner
+                        prep_cfg = None
+                    else:
+                        sandbox, snapshot, prof_cpu, smk_bin = self._ensure_base_env()
+                        prep_cfg = self._write_unit_config(
+                            self.local_root / "prepare_config.yaml",
+                            ngmix_chunks=chunks,
+                            image=sandbox,
+                            gpu_mode=False,
+                        )
+                        prep_runner = SnakemakeUnitRunner(
+                            snapshot=snapshot,
+                            profile_cpu=prof_cpu,
+                            profile_gpu=None,
+                            unit_cfg_cpu=prep_cfg,
+                            unit_cfg_gpu=None,
+                            machine=self.machine,
+                            local_root=self.local_root,
+                            snakemake_bin=smk_bin,
+                        )
+                    rc, wall_s, cpu_s, rss, log_p = prep_runner.run_targets(
                         "campaign_prepare",
                         ["prepare_all_tiles"],
                         phase="prepare",
                         cores=self.cpus,
                         mem_gb=self.mem_gb,
+                        config_override=prep_cfg,
                         stop_event=self._stop,
                     )
                     if rc != 0:
                         tail = log_p.read_text(errors="replace")[-1500:]
-                        raise RuntimeError(f"prepare_all_tiles failed (rc={rc}):\n{tail}")
+                        raise UnitExecutionError(f"prepare_all_tiles failed (rc={rc}):\n{tail}", log_p)
 
                     build_index.build(
                         tiles,
@@ -1614,7 +1792,6 @@ class PullWorker:
                         self.local_index_db,
                         missing_threshold=float(os.environ.get("SP_MISSING_THRESHOLD", "0.0")),
                     )
-                    # Publish tile_find_exposures (tiny) for every tile.
                     for t in tiles:
                         fe_src = self._tile_local(t) / "output" / "run_sp_tile_Fe"
                         fe_man = self._tile_local(t) / "manifests" / "tile_find_exposures.json"
@@ -1628,6 +1805,7 @@ class PullWorker:
                     copy_file_atomic(self.local_index_db, q_index)
                     graph = CampaignGraph.from_index_db(tiles, self.local_index_db, chunks)
                     atomic_write_json(camp_path, graph.to_dict())
+                    self._init_runner_for_graph(graph.ngmix_chunks)
                     self.queue.append_telemetry(
                         {
                             "task_id": "campaign_prepare",
@@ -1650,19 +1828,21 @@ class PullWorker:
     # --- two-tier staging helpers -------------------------------------------
 
     def _exp_cache_ignore(self, directory: str, names: list[str]) -> set[str]:
-        """Exclude raw MEFs and unneeded weight/flag duplicates from exp_cache."""
+        """Keep only files read by downstream tile stages (cuts NFS file count ~70%)."""
         p = Path(directory)
-        ignored: set[str] = set()
+        ignored: set[str] = {n for n in names if n.startswith(".")}
         if p.name == "output" and "run_sp_exp_Gie" in names:
             ignored.add("run_sp_exp_Gie")
+        if p.name == "run_sp_exp_SxSePsf":
+            ignored.update(n for n in names if n in _EXP_PSF_CACHE_SKIP_DIRS)
+        if p.name == "output" and p.parent.name == "sextractor_runner":
+            ignored.update(n for n in names if not n.startswith("background"))
         if (
             self.exposure_masking == "weightmask"
             and p.name == "output"
             and p.parent.name == "split_exp_runner"
         ):
-            for n in names:
-                if n.startswith(("weight-", "flag-")):
-                    ignored.add(n)
+            ignored.update(n for n in names if n.startswith(("weight-", "flag-")))
         return ignored
 
     def _ensure_local_exp(self, exp: str) -> float:
@@ -1687,7 +1867,7 @@ class PullWorker:
             if src.is_dir():
                 def _ignore(d: str, names: list[str]) -> set[str]:
                     p = Path(d)
-                    out: set[str] = {"exp_forest"}
+                    out: set[str] = {"exp_forest", "exposures_without_psf.json"}
                     if not need_chunks and p.name == "output":
                         out.update(
                             n for n in names
@@ -1696,16 +1876,12 @@ class PullWorker:
                     return out
 
                 copy_tree_into(src, dst, ignore=_ignore)
-                wpsf_src = src / "exp_forest" / "exposures_without_psf.json"
-                wpsf_dst = dst / "exp_forest" / "exposures_without_psf.json"
-                if wpsf_src.is_file() and not wpsf_dst.exists():
-                    copy_file_atomic(wpsf_src, wpsf_dst)
         return time.monotonic() - t0
 
-    def _ensure_local_vignets(self, tile: str) -> float:
-        """Ensure node-local vignette store exists (pull from stamps/ or rebuild)."""
+    def _ensure_local_stamps(self, tile: str) -> float:
+        """Ensure node-local stamp store exists (already local on owner, else pull staged)."""
         t0 = time.monotonic()
-        with self._get_lock(f"vignets:{tile}"):
+        with self._get_lock(f"stamps:{tile}"):
             store = self._tile_stamps_local(tile)
             vdir = store / "output" / "run_sp_tile_PiViVi" / "vignetmaker_runner" / "output"
             if vdir.is_dir() and (store / "ngmix_ranges.json").is_file():
@@ -1716,36 +1892,11 @@ class PullWorker:
                 publish_dir_atomic(shared_stamps, store, replace_existing=True)
                 self._local_tiles_vignets.add(tile)
                 return time.monotonic() - t0
-
-            # CPU-only kill-resume fallback: regenerate local vignette store once
-            # from cached exposures + tile_detect + tile_tractor (deterministic
-            # ngmix_ranges.json, so completed chunks align byte-for-byte).
-            assert self.graph is not None and self.runner is not None
-            for e in self.graph.tile_to_exps.get(tile, ()):
-                self._ensure_local_exp(e)
-            self._ensure_local_tile_stage(tile, need_chunks=False)
-            tlocal = self._tile_local(tile)
-            (tlocal / "manifests" / "tile_vignets.json").unlink(missing_ok=True)
-            shutil.rmtree(tlocal / "exp_forest", ignore_errors=True)
-            vig_manifest = str(tlocal / "manifests" / "tile_vignets.json")
-            c_vig = min(UNIT_SPECS["tile_vignets"][0], self.cpus)
-            rc, _, _, _, log_p = self.runner.run_targets(
-                f"rebuild_vignets:{tile}",
-                [vig_manifest],
-                allowed_rules=UNIT_RULES["tile_vignets"],
-                cores=c_vig,
-                mem_gb=UNIT_SPECS["tile_vignets"][1],
-                set_threads={"tile_vignets": c_vig},
-                stop_event=self._stop,
+            raise FileNotFoundError(
+                f"Local vignette store missing for {tile} and no staged stamps at {shared_stamps}"
             )
-            if rc != 0:
-                tail = log_p.read_text(errors="replace")[-1200:]
-                raise RuntimeError(f"rebuild tile_vignets:{tile} failed (rc={rc}):\n{tail}")
-            self._local_tiles_vignets.add(tile)
-        return time.monotonic() - t0
 
     def _reconcile_durable_products(self) -> None:
-        """Mark already-published durable products done on resume."""
         assert self.graph is not None
         done = self.queue.scan_done()
         for t in self.graph.tiles:
@@ -1753,12 +1904,12 @@ class PullWorker:
             if fin_id not in done and (self._tile_prod_shared(t) / f"final_cat-{t}.hdf5").is_file():
                 self.queue.mark_done(fin_id, self.worker_id, {"reconciled": True})
 
-    def _reclaim_finished_exposures(self, done_tiles: set[str]) -> None:
+    def _reclaim_finished_exposures(self, terminal_tiles: set[str]) -> None:
         assert self.graph is not None
         for e, consumers in self.graph.exp_to_tiles.items():
-            if all(t in done_tiles for t in consumers):
-                shutil.rmtree(self._exp_cache_dir(e), ignore_errors=True)
-                shutil.rmtree(self._exp_local(e), ignore_errors=True)
+            if all(t in terminal_tiles for t in consumers):
+                rmtree_atomic(self._exp_cache_dir(e))
+                rmtree_atomic(self._exp_local(e))
                 self._local_exps.discard(e)
 
     # --- unit executors (all delegate to SnakemakeUnitRunner) ---------------
@@ -1766,10 +1917,6 @@ class PullWorker:
     def _execute_task(
         self, task: ReadyTask, cpu_ids: tuple[int, ...] | None = None
     ) -> tuple[float, float, float, float, float, float]:
-        """Run one claimed unit and publish its outputs.
-
-        Returns ``(wall_s, cpu_s, copy_s, maxrss_gb, t_start, t_end)``.
-        """
         assert self.runner is not None and self.graph is not None
         t_start = time.time()
         copy_s = 0.0
@@ -1802,11 +1949,12 @@ class PullWorker:
                 stop_event=self._stop,
             )
             if rc != 0:
-                raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
+                raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
-            if self.persists_psf and eprod.is_dir():
-                publish_dir_atomic(eprod, self._exp_prod_shared(exp), replace_existing=True)
-            publish_dir_atomic(elocal, self._exp_cache_dir(exp), ignore=self._exp_cache_ignore)
+            with self._exp_publish_sem:
+                if self.persists_psf and eprod.is_dir():
+                    publish_dir_atomic(eprod, self._exp_prod_shared(exp), replace_existing=True)
+                publish_dir_atomic(elocal, self._exp_cache_dir(exp), ignore=self._exp_cache_ignore)
             self._local_exps.add(exp)
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
@@ -1817,6 +1965,7 @@ class PullWorker:
                 copy_s += self._ensure_local_exp(e)
             copy_s += self._ensure_local_tile_stage(tile, need_chunks=False)
             tlocal = self._tile_local(tile)
+            shutil.rmtree(tlocal / "exp_forest", ignore_errors=True)
             targets = [str(tlocal / "manifests" / "tile_detect.json")]
             det_rules = [
                 "tile_get_images",
@@ -1845,7 +1994,7 @@ class PullWorker:
                 stop_event=self._stop,
             )
             if rc != 0:
-                raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
+                raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
             tshared = self._tile_shared(tile)
             for sub in ("run_sp_tile_Fe", "run_sp_tile_Mh_exp", "run_sp_tile_Sx"):
@@ -1856,10 +2005,12 @@ class PullWorker:
                 mf = tlocal / "manifests" / mname
                 if mf.is_file():
                     copy_file_atomic(mf, tshared / "manifests" / mname)
-            for aux in ("gaia_stars.npz", "exp_forest/exposures_without_psf.json"):
-                af = tlocal / aux
-                if af.is_file():
-                    copy_file_atomic(af, tshared / aux)
+            gaia_f = tlocal / "gaia_stars.npz"
+            if gaia_f.is_file():
+                copy_file_atomic(gaia_f, tshared / "gaia_stars.npz")
+            wpsf = tlocal / "exp_forest" / "exposures_without_psf.json"
+            if wpsf.is_file():
+                copy_file_atomic(wpsf, tshared / "exposures_without_psf.json")
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
 
@@ -1868,18 +2019,39 @@ class PullWorker:
             copy_s += self._ensure_local_tile_stage(tile, need_chunks=False)
             tlocal = self._tile_local(tile)
             tprod = self._tile_prod_local(tile)
-            targets = [
-                str(tlocal / "manifests" / "tile_tractor.json"),
-                str(tprod / f"tractor_phot-{tile}.parquet"),
-            ]
+
+            # If this tile detected on another worker, regenerate local r image/weight
+            # (~3 s) so Tractor always reads run_sp_tile_Git/Uz locally.
+            if self.has_tractor and not (tlocal / "manifests" / "tile_uncompress.json").is_file():
+                rc_u, _, _, _, log_u = self.runner.run_targets(
+                    f"tile_uz:{tile}",
+                    [str(tlocal / "manifests" / "tile_uncompress.json")],
+                    allowed_rules=("tile_get_images", "tile_uncompress"),
+                    cores=1,
+                    mem_gb=4.0,
+                    cpu_ids=cpu_ids[:1] if cpu_ids else None,
+                    stop_event=self._stop,
+                )
+                if rc_u != 0:
+                    raise UnitExecutionError(log_u.read_text(errors="replace")[-1500:], log_u)
+
+            targets: list[str] = []
+            tr_rules: list[str] = []
+            set_t: dict[str, int] = {}
+            if self.has_tractor:
+                (tlocal / "manifests" / "tile_tractor.json").unlink(missing_ok=True)
+                targets += [
+                    str(tlocal / "manifests" / "tile_tractor.json"),
+                    str(tprod / f"tractor_phot-{tile}.parquet"),
+                ]
+                tr_rules.append("tile_tractor")
+                set_t["tile_tractor"] = task.cpus
             if self.has_frostz_separate:
+                (tlocal / "manifests" / "tile_frostz.json").unlink(missing_ok=True)
                 targets += [
                     str(tlocal / "manifests" / "tile_frostz.json"),
                     str(tprod / f"frostz_sed-{tile}.parquet"),
                 ]
-            tr_rules = ["tile_tractor"]
-            set_t = {"tile_tractor": task.cpus}
-            if self.has_frostz_separate:
                 tr_rules.append("tile_frostz")
                 set_t["tile_frostz"] = task.cpus
             rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
@@ -1894,15 +2066,13 @@ class PullWorker:
                 stop_event=self._stop,
             )
             if rc != 0:
-                raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
+                raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
-            # Publish durable Parquets straight to shared products_dir.
             tprod_shared = self._tile_prod_shared(tile)
             for pq_name in (f"tractor_phot-{tile}.parquet", f"frostz_sed-{tile}.parquet"):
                 pq = tprod / pq_name
                 if pq.is_file():
                     copy_file_atomic(pq, tprod_shared / pq_name)
-            # Sync work outputs/manifests so any worker can run tile_vignets/make_cat.
             tshared = self._tile_shared(tile)
             for sub in ("run_sp_tile_Tr", "run_sp_tile_Frostz"):
                 sdir = tlocal / "output" / sub
@@ -1921,20 +2091,15 @@ class PullWorker:
                 copy_s += self._ensure_local_exp(e)
             copy_s += self._ensure_local_tile_stage(tile, need_chunks=False)
             tlocal = self._tile_local(tile)
-            normalize_monotonic_mtimes(
-                [
-                    tlocal / "manifests" / "tile_find_exposures.json",
-                    tlocal / "manifests" / "tile_merge_headers.json",
-                    tlocal / "manifests" / "tile_detect.json",
-                    tlocal / "manifests" / "tile_tractor.json",
-                    tlocal / "manifests" / "tile_frostz.json",
-                ]
-            )
+            # Always rebuild exp_forest against this worker's $SLURM_TMPDIR/work/exp/
+            # and clear any stale manifest left by a killed attempt.
+            shutil.rmtree(tlocal / "exp_forest", ignore_errors=True)
+            (tlocal / "manifests" / "tile_vignets.json").unlink(missing_ok=True)
             targets = [str(tlocal / "manifests" / "tile_vignets.json")]
             rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
                 task.task_id,
                 targets,
-                allowed_rules=UNIT_RULES["tile_vignets"],
+                allowed_rules=("tile_exp_forest", "tile_vignets"),
                 cores=task.cpus,
                 mem_gb=task.mem_gb,
                 set_threads={"tile_vignets": task.cpus},
@@ -1942,7 +2107,7 @@ class PullWorker:
                 stop_event=self._stop,
             )
             if rc != 0:
-                raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
+                raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
             tshared = self._tile_shared(tile)
             copy_file_atomic(
@@ -1951,7 +2116,7 @@ class PullWorker:
             )
             wpsf = tlocal / "exp_forest" / "exposures_without_psf.json"
             if wpsf.is_file():
-                copy_file_atomic(wpsf, tshared / "exp_forest" / "exposures_without_psf.json")
+                copy_file_atomic(wpsf, tshared / "exposures_without_psf.json")
             self._local_tiles_vignets.add(tile)
             if self.stage_stamps or ("tile_ngmix" in self.queue.active_gpu_stages()):
                 publish_dir_atomic(
@@ -1960,8 +2125,6 @@ class PullWorker:
                     replace_existing=True,
                 )
             else:
-                # Keep CPU shape chunks pinned to this worker while it is alive
-                # so sibling CPU workers never duplicate tile_vignets.
                 self.queue.set_tile_owner(tile, self.worker_id)
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
@@ -1970,22 +2133,21 @@ class PullWorker:
             tile = task.key
             k = int(task.chunk or 1)
             copy_s += self._ensure_local_tile_stage(tile, need_chunks=False)
-            copy_s += self._ensure_local_vignets(tile)
+            copy_s += self._ensure_local_stamps(tile)
             tlocal = self._tile_local(tile)
-            normalize_monotonic_mtimes(
-                [
-                    tlocal / "manifests" / "tile_detect.json",
-                    tlocal / "manifests" / "tile_vignets.json",
-                ]
-            )
-            targets: list[str] = []
+            targets = []
             ng_rules: list[str] = []
             ng_threads: dict[str, int] = {}
             if self.shape_estimator in ("metacal", "both"):
+                # Clear stale manifest/dir so a retry after an interrupted publish always runs.
+                (tlocal / "manifests" / f"tile_ngmix_{k}.json").unlink(missing_ok=True)
+                shutil.rmtree(tlocal / "output" / f"run_sp_tile_ngmix_Ng{k}u", ignore_errors=True)
                 targets.append(str(tlocal / "manifests" / f"tile_ngmix_{k}.json"))
                 ng_rules.append("tile_ngmix")
                 ng_threads["tile_ngmix"] = 1
             if self.shape_estimator in ("genshear", "both"):
+                (tlocal / "manifests" / f"tile_genshear_{k}.json").unlink(missing_ok=True)
+                shutil.rmtree(tlocal / "output" / f"run_sp_tile_genshear_Gs{k}u", ignore_errors=True)
                 targets.append(str(tlocal / "manifests" / f"tile_genshear_{k}.json"))
                 ng_rules.append("tile_genshear")
                 ng_threads["tile_genshear"] = 1
@@ -2001,7 +2163,7 @@ class PullWorker:
                 stop_event=self._stop,
             )
             if rc != 0:
-                raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
+                raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
             tshared = self._tile_shared(tile)
             if self.shape_estimator in ("metacal", "both"):
@@ -2026,24 +2188,31 @@ class PullWorker:
                     tlocal / "manifests" / f"tile_genshear_{k}.json",
                     tshared / "manifests" / f"tile_genshear_{k}.json",
                 )
-            # Persist single_epoch outputs if written.
             se_local = self.local_products / "single_epoch"
             if se_local.is_dir():
                 copy_tree_into(se_local, self.shared_products_dir / "single_epoch")
-            # Warm shared numba cache once.
             local_nb = self.local_work / ".numba-cache"
             shared_nb = self.shared_run_dir / ".numba-cache"
             if local_nb.is_dir() and not shared_nb.exists():
-                publish_dir_atomic(local_nb, shared_nb)
+                try:
+                    publish_dir_atomic(local_nb, shared_nb)
+                except OSError:
+                    pass
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
 
         if task.kind == "tile_finalize":
             tile = task.key
             copy_s += self._ensure_local_tile_stage(tile, need_chunks=True)
-            copy_s += self._ensure_local_vignets(tile)
+            copy_s += self._ensure_local_stamps(tile)
             tlocal = self._tile_local(tile)
             tprod = self._tile_prod_local(tile)
+            # Restore exposures_without_psf.json for completeness.py if exp_forest wasn't built locally.
+            wpsf_shared = self._tile_shared(tile) / "exposures_without_psf.json"
+            wpsf_local = tlocal / "exp_forest" / "exposures_without_psf.json"
+            if wpsf_shared.is_file() and not wpsf_local.is_file():
+                copy_file_atomic(wpsf_shared, wpsf_local)
+
             chain = [
                 tlocal / "manifests" / "tile_detect.json",
                 tlocal / "manifests" / "tile_tractor.json",
@@ -2055,6 +2224,7 @@ class PullWorker:
                 chain.append(tlocal / "output" / f"run_sp_tile_ngmix_Ng{k}u")
                 chain.append(tlocal / "manifests" / f"tile_genshear_{k}.json")
             normalize_monotonic_mtimes(chain)
+
             targets = [
                 str(tprod / f"final_cat-{tile}.hdf5"),
                 str(tprod / "tile_make_cat.json"),
@@ -2062,7 +2232,7 @@ class PullWorker:
             rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
                 task.task_id,
                 targets,
-                allowed_rules=UNIT_RULES["tile_finalize"],
+                allowed_rules=("tile_merge_cats", "tile_make_cat"),
                 cores=task.cpus,
                 mem_gb=task.mem_gb,
                 set_threads={"tile_merge_cats": task.cpus, "tile_make_cat": task.cpus},
@@ -2070,22 +2240,31 @@ class PullWorker:
                 stop_event=self._stop,
             )
             if rc != 0:
-                raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
+                raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
             tprod_shared = self._tile_prod_shared(tile)
-            copy_file_atomic(
-                tprod / f"final_cat-{tile}.hdf5",
-                tprod_shared / f"final_cat-{tile}.hdf5",
-            )
+            # Strict crash-safe order: stats first, final_cat second, mark_done third, cleanup last!
             copy_file_atomic(
                 tprod / "tile_make_cat.json",
                 tprod_shared / "tile_make_cat.json",
             )
-            # Clean local & shared tile intermediates immediately.
-            shutil.rmtree(tlocal, ignore_errors=True)
-            shutil.rmtree(self._tile_stamps_local(tile), ignore_errors=True)
-            shutil.rmtree(self._tile_shared(tile), ignore_errors=True)
-            shutil.rmtree(self._tile_stamps_shared(tile), ignore_errors=True)
+            copy_file_atomic(
+                tprod / f"final_cat-{tile}.hdf5",
+                tprod_shared / f"final_cat-{tile}.hdf5",
+            )
+            self.queue.mark_done(
+                task.task_id,
+                self.worker_id,
+                {
+                    "wall_s": round(wall_s, 2),
+                    "cpu_s": round(cpu_s, 2),
+                    "maxrss_gb": round(rss, 2),
+                },
+            )
+            rmtree_atomic(tlocal)
+            rmtree_atomic(self._tile_stamps_local(tile))
+            rmtree_atomic(self._tile_shared(tile))
+            rmtree_atomic(self._tile_stamps_shared(tile))
             self._local_tiles_vignets.discard(tile)
             self.queue.release_tile_owner(tile)
             copy_s += time.monotonic() - tc
@@ -2094,7 +2273,6 @@ class PullWorker:
         raise ValueError(f"Unknown task kind: {task.kind}")
 
     def _run_campaign_finalize(self) -> None:
-        """Merge campaign-wide catalogues/maps once all tiles are finalized."""
         assert self.graph is not None and self.runner is not None
         fin_id = "campaign_finalize:all"
         if fin_id in self.queue.scan_done():
@@ -2114,7 +2292,7 @@ class PullWorker:
                     for m in ("npoint", "ntaken", "nexp", "nflagged")
                 ]
             wall_s, cpu_s, rss = 0.0, 0.0, 0.0
-            if targets and hasattr(self, "_sandbox"):
+            if targets and self._sandbox is not None:
                 merge_cfg = self._write_unit_config(
                     self.local_root / "unit_config_merge.yaml",
                     ngmix_chunks=self.graph.ngmix_chunks,
@@ -2125,15 +2303,14 @@ class PullWorker:
                 rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
                     fin_id,
                     targets,
-                    allowed_rules=UNIT_RULES["campaign_finalize"],
+                    allowed_rules=("star_cat_merge", "exposure_maps", "final_cat_merge"),
                     cores=min(4, self.cpus),
                     mem_gb=min(16.0, self.mem_gb),
                     config_override=merge_cfg,
                     stop_event=self._stop,
                 )
                 if rc != 0:
-                    raise RuntimeError(log_p.read_text(errors="replace")[-1500:])
-            # Emit PSF header summary and gate verdicts via allocation.py.
+                    raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             if self.persists_psf:
                 headers = _alloc.psf_headers(self.shared_products_dir)
                 atomic_write_json(self.shared_products_dir / "psf_headers.json", headers)
@@ -2159,13 +2336,43 @@ class PullWorker:
                 }
             )
         except Exception as exc:
-            self.queue.mark_failed(fin_id, self.worker_id, str(exc))
-            raise
+            if self._stop.is_set():
+                self.queue.release_claim(fin_id, self.worker_id)
+            else:
+                self.queue.mark_failed(
+                    fin_id, self.worker_id, str(exc), getattr(exc, "log_path", None)
+                )
+                raise
+
+    # --- background heartbeat thread ----------------------------------------
+
+    def _start_heartbeat_thread(self) -> threading.Thread:
+        def _loop() -> None:
+            while not self._hb_stop.is_set():
+                try:
+                    self.queue.write_heartbeat(
+                        self.worker_id,
+                        {
+                            "host": socket.gethostname(),
+                            "pid": os.getpid(),
+                            "cpus": self.cpus,
+                            "mem_gb": self.mem_gb,
+                            "gpus": self.gpus,
+                            "gpu_stages": sorted(self.gpu_stages),
+                            "active_tasks": list(self._active_task_ids),
+                        },
+                    )
+                except OSError:
+                    pass
+                self._hb_stop.wait(DEFAULT_HEARTBEAT_SECONDS)
+
+        th = threading.Thread(target=_loop, name="sp-heartbeat", daemon=True)
+        th.start()
+        return th
 
     # --- main pull loop -----------------------------------------------------
 
     def run(self) -> int:
-        # Install graceful shutdown handlers (only valid on main thread).
         if threading.current_thread() is threading.main_thread():
             def _handle_stop(signum: int, _frame: Any) -> None:
                 print(f"[sp work] received signal {signum}; draining active units", flush=True)
@@ -2174,63 +2381,62 @@ class PullWorker:
             signal.signal(signal.SIGTERM, _handle_stop)
             signal.signal(signal.SIGINT, _handle_stop)
 
-        graph = self.prepare_campaign()
-        self._reconcile_durable_products()
-        last_hb = 0.0
-        last_reap = 0.0
-        idle_since: float | None = None
+        if self.retry_failed:
+            n_clr = self.queue.clear_failures()
+            if n_clr:
+                print(f"[sp work] cleared {n_clr} prior failure record(s)", flush=True)
 
-        free_cpus = self.cpus
-        free_mem = self.mem_gb
-        free_gpus = self.gpus
-        avail_core_ids: list[int] = []
-        if hasattr(os, "sched_getaffinity"):
-            try:
-                host_cores = sorted(os.sched_getaffinity(0))
-                if len(host_cores) == self.cpus:
-                    avail_core_ids = host_cores
-            except OSError:
-                pass
+        # Start background heartbeat BEFORE prepare_campaign so long prepares never expire.
+        hb_thread = self._start_heartbeat_thread()
+        exit_code = 0
         in_flight: dict[concurrent.futures.Future, tuple[ReadyTask, tuple[int, ...]]] = {}
 
-        def _hb(force: bool = False) -> None:
-            nonlocal last_hb
-            now = time.monotonic()
-            if force or (now - last_hb) >= DEFAULT_HEARTBEAT_SECONDS:
-                self.queue.write_heartbeat(
-                    self.worker_id,
-                    {
-                        "host": socket.gethostname(),
-                        "pid": os.getpid(),
-                        "cpus": self.cpus,
-                        "mem_gb": self.mem_gb,
-                        "gpus": self.gpus,
-                        "gpu_stages": sorted(self.gpu_stages),
-                        "active_tasks": [t.task_id for t, _ in in_flight.values()],
-                    },
-                )
-                last_hb = now
-
-        _hb(force=True)
-        exit_code = 0
-
         try:
+            graph = self.prepare_campaign()
+            self._reconcile_durable_products()
+            last_reap = 0.0
+            last_reconcile = time.monotonic()
+            idle_since: float | None = None
+            empty_polls = 0
+
+            free_cpus = self.cpus
+            free_mem = self.mem_gb
+            free_gpus = self.gpus
+            avail_core_ids: list[int] = []
+            if hasattr(os, "sched_getaffinity"):
+                try:
+                    host_cores = sorted(os.sched_getaffinity(0))
+                    if len(host_cores) == self.cpus:
+                        avail_core_ids = host_cores
+                except OSError:
+                    pass
+
             with concurrent.futures.ThreadPoolExecutor(
                 max_workers=max(4, self.cpus)
             ) as pool:
                 while True:
-                    _hb()
                     now = time.monotonic()
                     if (now - last_reap) >= 30.0:
-                        reaped = self.queue.reap_stale(self.worker_id)
-                        if reaped:
-                            print(f"[sp work] reaped {len(reaped)} stale claim(s)", flush=True)
+                        reaped, reset_vig = self.queue.reap_stale(
+                            self.worker_id,
+                            shared_tiles_dir=self.shared_tiles_dir,
+                            shared_stamps_dir=self.shared_stamps_dir,
+                        )
+                        if reaped or reset_vig:
+                            print(
+                                f"[sp work] reaped {len(reaped)} stale claim(s), "
+                                f"reset {len(reset_vig)} orphaned tile_vignets",
+                                flush=True,
+                            )
                         last_reap = now
+                    if (now - last_reconcile) >= 60.0:
+                        self._reconcile_durable_products()
+                        last_reconcile = now
 
-                    # Collect finished futures.
                     done_futs = [f for f in list(in_flight) if f.done()]
                     for fut in done_futs:
                         task, pinned = in_flight.pop(fut)
+                        self._active_task_ids = [t.task_id for t, _ in in_flight.values()]
                         free_cpus += task.cpus
                         if pinned:
                             avail_core_ids.extend(pinned)
@@ -2277,42 +2483,65 @@ class PullWorker:
                             )
                             if task.kind == "tile_finalize":
                                 d_now = self.queue.scan_done()
-                                done_tiles = {
+                                _, f_tiles = compute_failed_sets(graph, self.queue.scan_failures())
+                                term_tiles = {
                                     t for t in graph.tiles if f"tile_finalize:{t}" in d_now
-                                }
-                                self._reclaim_finished_exposures(done_tiles)
+                                } | f_tiles
+                                self._reclaim_finished_exposures(term_tiles)
                         except Exception as exc:
-                            attempts = self.queue.mark_failed(
-                                task.task_id, self.worker_id, str(exc)
-                            )
-                            print(
-                                f"[sp work] FAIL {task.task_id} (attempt {attempts}): "
-                                f"{str(exc)[-300:]}",
-                                file=sys.stderr,
-                                flush=True,
-                            )
+                            if self._stop.is_set():
+                                # Graceful preemption: release claim without counting a failure.
+                                self.queue.release_claim(task.task_id, self.worker_id)
+                                print(
+                                    f"[sp work] released {task.task_id} on preemption",
+                                    flush=True,
+                                )
+                            else:
+                                attempts = self.queue.mark_failed(
+                                    task.task_id,
+                                    self.worker_id,
+                                    str(exc),
+                                    getattr(exc, "log_path", None),
+                                )
+                                print(
+                                    f"[sp work] FAIL {task.task_id} (attempt {attempts}): "
+                                    f"{str(exc)[-300:]}",
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
 
                     if self._stop.is_set():
                         if not in_flight:
                             exit_code = 143
                             break
-                        time.sleep(0.5)
+                        time.sleep(0.3)
                         continue
 
                     done_set = self.queue.scan_done()
+                    failures = self.queue.scan_failures()
+                    _, failed_tiles = compute_failed_sets(graph, failures)
                     done_tiles = {
                         t for t in graph.tiles if f"tile_finalize:{t}" in done_set
                     }
-                    if len(done_tiles) == len(graph.tiles):
+                    if len(done_tiles | failed_tiles) == len(graph.tiles):
                         if not in_flight:
-                            self._reclaim_finished_exposures(done_tiles)
-                            self._run_campaign_finalize()
+                            self._reclaim_finished_exposures(done_tiles | failed_tiles)
+                            if not failed_tiles:
+                                self._run_campaign_finalize()
+                                exit_code = 0
+                            else:
+                                print(
+                                    f"[sp work] campaign finished with {len(failed_tiles)} "
+                                    f"failed tile(s): {sorted(failed_tiles)[:10]}",
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
+                                exit_code = 1
                             break
-                        time.sleep(0.5)
+                        time.sleep(0.3)
                         continue
 
-                    claims = set(self.queue.scan_claims())
-                    failures = self.queue.scan_failures()
+                    claims = self.queue.scan_active_claims(done_set)
                     tile_owners = self.queue.scan_owners()
                     candidates = plan_ready_tasks(
                         graph,
@@ -2329,6 +2558,8 @@ class PullWorker:
                         local_tiles_vignets=set(self._local_tiles_vignets),
                         worker_id=self.worker_id,
                         tile_owners=tile_owners,
+                        ngmix_backend=self.ngmix_backend,
+                        ngmix_mem_gb=self.ngmix_mem_gb,
                         soft_exp_cap=self.soft_exp_cap,
                         max_active_tiles=self.max_active_tiles,
                         tractor_cpus=self.tractor_cpus,
@@ -2358,8 +2589,10 @@ class PullWorker:
                             free_gpus -= 1
                         fut = pool.submit(self._execute_task, cand, pinned or None)
                         in_flight[fut] = (cand, pinned)
+                        self._active_task_ids = [t.task_id for t, _ in in_flight.values()]
                         launched += 1
                         idle_since = None
+                        empty_polls = 0
                         print(
                             f"[sp work] start {cand.task_id} "
                             f"({cand.cpus}c{' +gpu' if cand.wants_gpu else ''}, "
@@ -2368,17 +2601,20 @@ class PullWorker:
                         )
 
                     if not in_flight and launched == 0:
-                        if not candidates and not claims:
-                            # Nothing ready and nothing claimed -> permanently failed.
-                            print(
-                                f"[sp work] no claimable tasks left "
-                                f"({len(done_tiles)}/{len(graph.tiles)} tiles done, "
-                                f"{len(failures)} failed)",
-                                file=sys.stderr,
-                                flush=True,
-                            )
-                            exit_code = 1
-                            break
+                        if not candidates and not claims and not tile_owners:
+                            empty_polls += 1
+                            if empty_polls >= 3:
+                                print(
+                                    f"[sp work] no claimable tasks left "
+                                    f"({len(done_tiles)}/{len(graph.tiles)} tiles done, "
+                                    f"{len(failures)} failures)",
+                                    file=sys.stderr,
+                                    flush=True,
+                                )
+                                exit_code = 1
+                                break
+                        else:
+                            empty_polls = 0
                         if self.gpu_idle_exit is not None and self.gpus > 0:
                             if idle_since is None:
                                 idle_since = time.monotonic()
@@ -2390,10 +2626,20 @@ class PullWorker:
                                 break
                     time.sleep(self.poll_seconds if launched == 0 else 0.2)
         finally:
+            self._hb_stop.set()
+            hb_thread.join(timeout=2.0)
             for task, _ in list(in_flight.values()):
                 self.queue.release_claim(task.task_id, self.worker_id)
             for t in list(self._local_tiles_vignets):
                 self.queue.release_tile_owner(t, self.worker_id)
+                if (
+                    f"tile_finalize:{t}" not in self.queue.scan_done()
+                    and not self._tile_stamps_shared(t).is_dir()
+                ):
+                    self.queue.clear_task_state(f"tile_vignets:{t}")
+                    (self._tile_shared(t) / "manifests" / "tile_vignets.json").unlink(
+                        missing_ok=True
+                    )
             self.queue.remove_heartbeat(self.worker_id)
             if self._gpu_procs:
                 gpu_servers.stop(self._gpu_procs)
@@ -2414,7 +2660,7 @@ def print_status(worker: PullWorker) -> int:
         return 0
     graph = CampaignGraph.from_dict(camp)
     done = worker.queue.scan_done()
-    claims = worker.queue.scan_claims()
+    claims = worker.queue.scan_active_claims(done)
     fails = worker.queue.scan_failures()
     workers = worker.queue.live_workers()
 
@@ -2485,10 +2731,10 @@ def print_dry_run(worker: PullWorker) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    # Raise soft RLIMIT_NPROC if below hard limit (Candide defaults to 1,280).
+    # Raise soft RLIMIT_NPROC if it differs from hard (handles -1 / RLIM_INFINITY).
     try:
         soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
-        if soft < hard:
+        if soft != hard:
             resource.setrlimit(resource.RLIMIT_NPROC, (hard, hard))
     except (OSError, ValueError):
         pass
@@ -2508,6 +2754,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--poll-seconds", type=float, default=DEFAULT_POLL_SECONDS)
     p.add_argument("--gpu-idle-exit", type=float, default=None)
     p.add_argument("--stage-stamps", action="store_true")
+    p.add_argument("--retry-failed", action="store_true")
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--status", action="store_true")
     args = p.parse_args(argv)
@@ -2524,6 +2771,7 @@ def main(argv: list[str] | None = None) -> int:
         poll_seconds=args.poll_seconds,
         gpu_idle_exit=args.gpu_idle_exit,
         stage_stamps=args.stage_stamps,
+        retry_failed=args.retry_failed,
     )
     if args.status:
         return print_status(worker)

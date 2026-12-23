@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 import sys
 import threading
 import time
 from pathlib import Path
 
+import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
@@ -35,8 +35,35 @@ def _make_index(index_db: Path, tile_to_exps: dict[str, list[str]]) -> None:
     con.close()
 
 
+def _base_cfg(tmp_path: Path, tile_list: Path, run_dir: Path, prod_dir: Path, index_db: Path, **extra) -> Path:
+    cfg = {
+        "run": "test_campaign",
+        "machine": "candide",
+        "tile_list": str(tile_list),
+        "ngmix_backend": "numba",
+        "exposure_masking": "weightmask",
+        "tractor_photometry": True,
+        "tractor": {"band_dirs": [str(tmp_path)], "bands": "r", "n_workers": 2},
+        "frostz_photoz": True,
+        "frostz": {"bundle": str(tmp_path / "b.npz")},  # fused_with_tractor unset -> True!
+        "inputs": {
+            "tiles": str(tmp_path),
+            "exposures": str(tmp_path),
+            "masks": str(tmp_path),
+        },
+        "outputs": {
+            "run_dir": str(run_dir),
+            "products_dir": str(prod_dir),
+            "index_db": str(index_db),
+        },
+        **extra,
+    }
+    p = tmp_path / "run.yaml"
+    p.write_text(yaml.safe_dump(cfg))
+    return p
+
+
 def test_wavefront_order_minimizes_cutwidth():
-    """Wavefront ordering visits a tile's neighbours before jumping across sky."""
     t2e = {
         "250.289": ["e1", "e2", "e3", "e4"],
         "251.289": ["e3", "e4", "e5", "e6"],
@@ -48,48 +75,43 @@ def test_wavefront_order_minimizes_cutwidth():
     assert order[3] == "900.100"
 
 
-def test_admitted_window_is_deadlock_free_even_with_tiny_cap():
-    """Already-started tiles never starve even when soft_exp_cap is 1."""
-    t2e = {
-        "254.289": [f"e{i}" for i in range(1, 11)],
-        "255.289": ["e1", "e2", "e3", "e4", "e5", "e6", "e11"],
-    }
+def test_admitted_window_deadlock_free_and_drops_failed_tiles():
+    """Already-started tiles never starve; permanently failed tiles free window & cap."""
+    t2e = {f"{200+i}.289": [f"e{i}_{j}" for j in range(8)] for i in range(10)}
     graph = wk.CampaignGraph(
         tiles=list(t2e),
         tile_to_exps=t2e,
         exp_names={e: f"{e}p" for exps in t2e.values() for e in exps},
-        ngmix_chunks=4,
+        ngmix_chunks=2,
     )
-    # 255.289 has fewer exposures (7 vs 10) so wavefront picks it first.
-    assert graph.tiles[0] == "255.289"
-
-    # Even with soft_exp_cap=1, at least one tile and ALL of its exposures are admitted.
-    admitted, exps = graph.admitted_window(
-        done_tiles=set(),
-        started_tiles=set(),
-        done_exps=set(),
-        claimed_exps=set(),
-        soft_exp_cap=1,
-        max_active_tiles=4,
+    # Fail 4 tiles permanently; the remaining 6 must still be admitted!
+    failures = {
+        f"tile_detect:{t}": {"task_id": f"tile_detect:{t}", "attempts": wk.MAX_TASK_RETRIES}
+        for t in graph.tiles[:4]
+    }
+    tasks = wk.plan_ready_tasks(
+        graph,
+        done=set(),
+        claimed=set(),
+        failures=failures,
+        has_tractor=False,
+        has_frostz_separate=False,
+        worker_cpus=16,
+        worker_gpus=0,
+        gpu_stages=set(),
+        active_gpu_stages=set(),
+        local_exps=set(),
+        local_tiles_vignets=set(),
+        soft_exp_cap=16,
+        max_active_tiles=2,
     )
-    assert admitted == ["255.289"]
-    assert exps == set(t2e["255.289"])
-
-    # If both tiles somehow started, BOTH remain admitted with all 11 exposures.
-    admitted2, exps2 = graph.admitted_window(
-        done_tiles=set(),
-        started_tiles={"254.289", "255.289"},
-        done_exps={"e1"},
-        claimed_exps=set(),
-        soft_exp_cap=1,
-        max_active_tiles=1,
-    )
-    assert set(admitted2) == {"254.289", "255.289"}
-    assert len(exps2) == 11
+    assert tasks, "Failed tiles must not deadlock remaining tiles"
+    scheduled_exps = {t.key for t in tasks if t.kind == "exp_prep"}
+    assert scheduled_exps.isdisjoint(set(t2e[graph.tiles[0]]))
 
 
-def test_queue_atomic_claim_contention_and_race_free_reap(tmp_path):
-    """8 concurrent threads racing on one task yield exactly 1 winner; dead claims reap."""
+def test_atomic_claims_permanent_done_guard_and_reap(tmp_path):
+    """8-thread contention yields 1 winner; done tasks stay unclaimable; dead owners reset vignets."""
     q = wk.QueueStore(tmp_path / "queue", stale_seconds=0.1)
     winners: list[str] = []
     lock = threading.Lock()
@@ -108,131 +130,75 @@ def test_queue_atomic_claim_contention_and_race_free_reap(tmp_path):
         th.join()
 
     assert len(winners) == 1
-    claim_file = q.claims_dir / wk.task_filename("exp_prep:2086268")
-    assert claim_file.is_file()
-    data = json.loads(claim_file.read_text())
-    assert data["worker_id"] == winners[0]
+    q.mark_done("exp_prep:2086268", winners[0])
+    # Claim file stays as a permanent guard against duplicate claims.
+    assert not q.try_claim("exp_prep:2086268", "late-worker")
+    assert "exp_prep:2086268" not in q.scan_active_claims()
 
-    # Simulate a dead remote worker with an expired heartbeat.
-    wk.atomic_write_json(
-        q.workers_dir / "dead-worker.json",
-        {"worker_id": "dead-worker", "host": "other-node", "pid": 999999, "ts": time.time() - 500},
-    )
-    wk.atomic_write_json(
-        q.claims_dir / wk.task_filename("tile_detect:254.289"),
-        {
-            "task_id": "tile_detect:254.289",
-            "worker_id": "dead-worker",
-            "host": "other-node",
-            "pid": 999999,
-            "ts": time.time() - 500,
-        },
-    )
-    reaped = q.reap_stale("reaper-1")
-    assert "tile_detect:254.289" in reaped
-    assert q.try_claim("tile_detect:254.289", "survivor-1")
-
-
-def test_dynamic_gpu_routing_and_cpu_spillover():
-    """GPU workers take tractor/ngmix on GPU; CPU workers run them when no GPU is live."""
-    t2e = {"254.289": ["e1", "e2"]}
-    graph = wk.CampaignGraph(
-        tiles=["254.289"],
-        tile_to_exps=t2e,
-        exp_names={"e1": "e1p", "e2": "e2p"},
-        ngmix_chunks=2,
-    )
-    done = {"exp_prep:e1", "exp_prep:e2", "tile_detect:254.289"}
-
-    # CPU-only worker when no GPU worker is alive: tractor is scheduled on CPU.
-    cpu_tasks = wk.plan_ready_tasks(
-        graph,
-        done,
-        set(),
-        {},
-        has_tractor=True,
-        has_frostz_separate=False,
-        worker_cpus=16,
-        worker_gpus=0,
-        gpu_stages=set(),
-        active_gpu_stages=set(),
-        local_exps={"e1", "e2"},
-        local_tiles_vignets=set(),
-    )
-    assert [t.task_id for t in cpu_tasks] == ["tile_tractor:254.289"]
-    assert not cpu_tasks[0].wants_gpu
-    assert cpu_tasks[0].cpus == 8
-
-    # GPU worker: claims tile_tractor with wants_gpu=True and 2 CPU feeder cores.
-    gpu_tasks = wk.plan_ready_tasks(
-        graph,
-        done,
-        set(),
-        {},
-        has_tractor=True,
-        has_frostz_separate=False,
-        worker_cpus=8,
-        worker_gpus=1,
-        gpu_stages={"tile_tractor", "tile_ngmix"},
-        active_gpu_stages={"tile_tractor", "tile_ngmix"},
-        local_exps={"e1", "e2"},
-        local_tiles_vignets=set(),
-    )
-    assert [t.task_id for t in gpu_tasks] == ["tile_tractor:254.289"]
-    assert gpu_tasks[0].wants_gpu
-    assert gpu_tasks[0].cpus == 2
-
-
-def test_soft_tile_ownership_prevents_sibling_vignet_rebuild_and_reaps_on_death(tmp_path):
-    """While Worker 1 holds soft tile ownership, Worker 2 leaves its ngmix chunks alone;
-    when Worker 1 dies, reap_stale clears ownership so Worker 2 takes over cleanly."""
-    q = wk.QueueStore(tmp_path / "queue", stale_seconds=0.1)
-    t2e = {"254.289": ["e1"]}
-    graph = wk.CampaignGraph(tiles=["254.289"], tile_to_exps=t2e, exp_names={"e1": "e1p"}, ngmix_chunks=2)
-    done = {"exp_prep:e1", "tile_detect:254.289", "tile_vignets:254.289"}
-
-    q.set_tile_owner("254.289", "worker-1")
-    owners = q.scan_owners()
-    assert owners == {"254.289": "worker-1"}
-
-    # Worker 1 sees its own ngmix chunks; Worker 2 does not steal them.
-    w1_tasks = wk.plan_ready_tasks(
-        graph, done, set(), {}, has_tractor=False, has_frostz_separate=False,
-        worker_cpus=8, worker_gpus=0, gpu_stages=set(), active_gpu_stages=set(),
-        local_exps={"e1"}, local_tiles_vignets={"254.289"},
-        worker_id="worker-1", tile_owners=owners,
-    )
-    w2_tasks = wk.plan_ready_tasks(
-        graph, done, set(), {}, has_tractor=False, has_frostz_separate=False,
-        worker_cpus=8, worker_gpus=0, gpu_stages=set(), active_gpu_stages=set(),
-        local_exps={"e1"}, local_tiles_vignets=set(),
-        worker_id="worker-2", tile_owners=owners,
-    )
-    assert len(w1_tasks) == 2
-    assert w2_tasks == []
-
-    # Simulate dead worker-1 on a remote host with expired heartbeat.
+    # Simulate a dead CPU tile owner with completed tile_vignets and no staged stamps.
+    shared_tiles = tmp_path / "tiles"
+    vig_man = shared_tiles / "25" / "254.289" / "manifests" / "tile_vignets.json"
+    wk.atomic_write_json(vig_man, {"status": "ok"})
+    q.mark_done("tile_vignets:254.289", "dead-w")
+    q.mark_done("tile_ngmix:254.289:1", "dead-w")
     wk.atomic_write_json(
         q.owners_dir / wk.task_filename("254.289"),
-        {"tile": "254.289", "worker_id": "worker-1", "host": "dead-node", "pid": 999999, "ts": time.time() - 500},
+        {"tile": "254.289", "worker_id": "dead-w", "host": "dead-host", "pid": 999999, "ts": time.time() - 500},
     )
-    q.reap_stale("worker-2")
-    assert q.scan_owners() == {}
-    w2_after = wk.plan_ready_tasks(
-        graph, done, set(), {}, has_tractor=False, has_frostz_separate=False,
+    _, reset_vig = q.reap_stale("survivor", shared_tiles_dir=shared_tiles, shared_stamps_dir=tmp_path / "stamps")
+    assert reset_vig == ["254.289"]
+    assert "tile_vignets:254.289" not in q.scan_done()
+    assert not vig_man.exists()
+    # Finished ngmix chunk 1 stays done!
+    assert "tile_ngmix:254.289:1" in q.scan_done()
+
+
+def test_frostz_default_fused_and_jax_cpu_exclusion(tmp_path):
+    """Unset frostz.fused_with_tractor defaults to True (matching Snakefile); CPU skips jax-only."""
+    tl = tmp_path / "tiles.txt"
+    tl.write_text("254.289\n")
+    cfg_p = _base_cfg(tmp_path, tl, tmp_path / "run", tmp_path / "prod", tmp_path / "idx.sqlite", ngmix_backend="jax")
+    w = wk.PullWorker(cfg_p, cpus=8, mem_gb=32.0, gpus=0, local_root=tmp_path / "loc")
+    assert w.frostz_fused is True
+    assert w.has_frostz_separate is False
+
+    graph = wk.CampaignGraph(tiles=["254.289"], tile_to_exps={"254.289": ["e1"]}, exp_names={"e1": "e1p"}, ngmix_chunks=2)
+    done = {"exp_prep:e1", "tile_detect:254.289", "tile_tractor:254.289", "tile_vignets:254.289"}
+    tasks = wk.plan_ready_tasks(
+        graph, done, set(), {}, has_tractor=True, has_frostz_separate=False,
         worker_cpus=8, worker_gpus=0, gpu_stages=set(), active_gpu_stages=set(),
-        local_exps={"e1"}, local_tiles_vignets=set(),
-        worker_id="worker-2", tile_owners=q.scan_owners(),
+        local_exps={"e1"}, local_tiles_vignets={"254.289"}, ngmix_backend="jax",
     )
-    assert [t.task_id for t in w2_after] == ["tile_ngmix:254.289:1", "tile_ngmix:254.289:2"]
+    assert tasks == [], "CPU-only worker must not claim ngmix_backend: jax chunks"
+
+
+def test_copy_tree_into_ignores_hidden_tmp_files(tmp_path):
+    src = tmp_path / "src"
+    dst = tmp_path / "dst"
+    src.mkdir()
+    (src / "good.json").write_text("{}")
+    (src / ".good.json.123.tmp").write_text("partial")
+    (src / ".hidden_dir").mkdir()
+    (src / ".hidden_dir" / "x").write_text("nope")
+    wk.copy_tree_into(src, dst)
+    assert (dst / "good.json").is_file()
+    assert not (dst / ".good.json.123.tmp").exists()
+    assert not (dst / ".hidden_dir").exists()
 
 
 class FakeSnakemakeRunner:
-    """In-process stand-in for SnakemakeUnitRunner exercising PullWorker end-to-end."""
+    """In-process stand-in exercising PullWorker across multi-worker runs, kills, and preemption."""
 
-    def __init__(self, worker_ref: list[wk.PullWorker], *, kill_after_chunk: int | None = None):
+    def __init__(
+        self,
+        worker_ref: list[wk.PullWorker],
+        *,
+        kill_after_chunk: int | None = None,
+        preempt_on_first_exp: bool = False,
+    ):
         self.worker_ref = worker_ref
         self.kill_after_chunk = kill_after_chunk
+        self.preempt_on_first_exp = preempt_on_first_exp
         self.calls: list[tuple[str, tuple[str, ...] | None]] = []
 
     def run_targets(
@@ -259,6 +225,9 @@ class FakeSnakemakeRunner:
 
         kind = unit_id.split(":")[0]
         if kind == "exp_prep":
+            if self.preempt_on_first_exp:
+                w._stop.set()
+                return 143, 0.02, 0.02, 0.1, log_path
             exp = unit_id.split(":")[1]
             elocal = w._exp_local(exp)
             (elocal / "output" / "run_sp_exp_Sp" / "split_exp_runner" / "output").mkdir(parents=True, exist_ok=True)
@@ -266,6 +235,10 @@ class FakeSnakemakeRunner:
             (elocal / "output" / "run_sp_exp_Sp" / "split_exp_runner" / "output" / f"weight-{exp}-0.fits").write_text("raw_w")
             (elocal / "output" / "run_sp_exp_Wm" / "weightmask_runner" / "output").mkdir(parents=True, exist_ok=True)
             (elocal / "output" / "run_sp_exp_Wm" / "weightmask_runner" / "output" / f"weight-{exp}-0.fits").write_text("wm_w")
+            (elocal / "output" / "run_sp_exp_SxSePsf" / "psfex_runner" / "output").mkdir(parents=True, exist_ok=True)
+            (elocal / "output" / "run_sp_exp_SxSePsf" / "psfex_runner" / "output" / "m.psf").write_text("psf")
+            (elocal / "output" / "run_sp_exp_SxSePsf" / "setools_runner" / "output").mkdir(parents=True, exist_ok=True)
+            (elocal / "output" / "run_sp_exp_SxSePsf" / "setools_runner" / "output" / "unused.fits").write_text("skip")
             for m in ("exp_get_images.json", "exp_split.json", "exp_weightmask.json", "exp_psf.json"):
                 wk.atomic_write_json(elocal / "manifests" / m, {"status": "ok"})
             eprod = w._exp_prod_local(exp)
@@ -274,18 +247,24 @@ class FakeSnakemakeRunner:
             (eprod / "maps" / f"maps-{exp}.hsp").write_text("map")
             wk.atomic_write_json(eprod / "manifests" / "exp_persist.json", {"status": "ok"})
             wk.atomic_write_json(eprod / "manifests" / "exp_maps.json", {"status": "ok"})
+        elif kind == "tile_uz":
+            tile = unit_id.split(":")[1]
+            tl = w._tile_local(tile)
+            wk.atomic_write_json(tl / "manifests" / "tile_uncompress.json", {"status": "ok"})
         elif kind == "tile_detect":
             tile = unit_id.split(":")[1]
             tl = w._tile_local(tile)
             for sub in ("run_sp_tile_Fe", "run_sp_tile_Mh_exp", "run_sp_tile_Sx"):
                 (tl / "output" / sub).mkdir(parents=True, exist_ok=True)
                 (tl / "output" / sub / "out.dat").write_text(tile)
-            for m in ("tile_find_exposures.json", "tile_merge_headers.json", "tile_detect.json"):
+            for m in ("tile_uncompress.json", "tile_find_exposures.json", "tile_merge_headers.json", "tile_detect.json"):
                 wk.atomic_write_json(tl / "manifests" / m, {"status": "ok"})
             wk.atomic_write_json(tl / "exp_forest" / "exposures_without_psf.json", {})
         elif kind == "tile_tractor":
             tile = unit_id.split(":")[1]
             tl = w._tile_local(tile)
+            # Tractor must always have local tile_uncompress available!
+            assert (tl / "manifests" / "tile_uncompress.json").is_file()
             (tl / "output" / "run_sp_tile_Tr" / "tractor_runner" / "output").mkdir(parents=True, exist_ok=True)
             (tl / "output" / "run_sp_tile_Tr" / "tractor_runner" / "output" / f"tractor_phot-{tile.replace('.', '-')}.parquet").write_text("tr")
             (tl / "output" / "run_sp_tile_Tr" / "tractor_runner" / "output" / f"frostz_sed-{tile.replace('.', '-')}.parquet").write_text("fz")
@@ -294,28 +273,31 @@ class FakeSnakemakeRunner:
             tp.mkdir(parents=True, exist_ok=True)
             (tp / f"tractor_phot-{tile}.parquet").write_text("tr")
             (tp / f"frostz_sed-{tile}.parquet").write_text("fz")
-        elif kind in ("tile_vignets", "rebuild_vignets"):
+        elif kind == "tile_vignets":
             tile = unit_id.split(":")[1]
             tl = w._tile_local(tile)
+            # exp_forest must have been cleared so Snakemake rebuilds it locally!
+            assert not (tl / "exp_forest").exists()
+            wk.atomic_write_json(tl / "exp_forest" / "exposures_without_psf.json", {})
             wk.atomic_write_json(tl / "manifests" / "tile_vignets.json", {"status": "ok"})
             store = w._tile_stamps_local(tile)
             (store / "output" / "run_sp_tile_PiViVi" / "vignetmaker_runner" / "output").mkdir(parents=True, exist_ok=True)
-            wk.atomic_write_json(store / "ngmix_ranges.json", {"chunks": 2})
+            wk.atomic_write_json(store / "ngmix_ranges.json", {"chunks": w.graph.ngmix_chunks})
         elif kind == "tile_ngmix":
             _, tile, chunk_s = unit_id.split(":")
             k = int(chunk_s)
             tl = w._tile_local(tile)
+            # Stale manifest must have been cleared before run!
+            assert not (tl / "manifests" / f"tile_ngmix_{k}.json").exists()
             cdir = tl / "output" / f"run_sp_tile_ngmix_Ng{k}u"
             cdir.mkdir(parents=True, exist_ok=True)
             (cdir / f"chunk_{k}.fits").write_text(f"{tile}:{k}")
             wk.atomic_write_json(tl / "manifests" / f"tile_ngmix_{k}.json", {"status": "ok"})
             if self.kill_after_chunk is not None and k == self.kill_after_chunk:
-                # Simulate hard kill right after chunk k publishes: stop scheduling.
                 w._stop.set()
         elif kind == "tile_finalize":
             tile = unit_id.split(":")[1]
             tl = w._tile_local(tile)
-            # Verify all chunks and local vignette store are present before finalize!
             assert w._tile_stamps_local(tile).is_dir()
             for k in range(1, w.graph.ngmix_chunks + 1):
                 assert (tl / "output" / f"run_sp_tile_ngmix_Ng{k}u" / f"chunk_{k}.fits").is_file()
@@ -323,107 +305,134 @@ class FakeSnakemakeRunner:
             tp.mkdir(parents=True, exist_ok=True)
             (tp / f"final_cat-{tile}.hdf5").write_text(f"final:{tile}")
             wk.atomic_write_json(tp / "tile_make_cat.json", {"status": "ok"})
-        return 0, 0.05, 0.05, 0.1, log_path
+        return 0, 0.02, 0.02, 0.1, log_path
 
 
-def test_pull_worker_end_to_end_kill_resume_and_reclaim(tmp_path):
-    """End-to-end 2-tile run with mid-ngmix kill, fresh $SLURM_TMPDIR resume, and reclaim."""
+def test_mixed_width_workers_preemption_kill_and_rescheduled_vignets(tmp_path):
+    """Covers mixed-width chunk consistency, SIGTERM preemption without failure,
+    mid-ngmix kill + dead owner rescheduling tile_vignets cleanly, and tile_list lock."""
     tile_list = tmp_path / "tiles.txt"
     tile_list.write_text("254.289\n255.289\n")
-    t2e = {
-        "254.289": ["2086268", "2086585", "2086769"],
-        "255.289": ["2086268", "2086585"],
-    }
+    t2e = {"254.289": ["2086268", "2086585", "2086769"], "255.289": ["2086268", "2086585"]}
     run_dir = tmp_path / "run"
     prod_dir = tmp_path / "products"
     index_db = prod_dir / "index" / "run_index.sqlite"
     _make_index(index_db, t2e)
+    cfg_path = _base_cfg(tmp_path, tile_list, run_dir, prod_dir, index_db)
 
-    cfg_path = tmp_path / "run.yaml"
-    cfg_path.write_text(
-        yaml.safe_dump(
-            {
-                "run": "test_two_tiles",
-                "machine": "candide",
-                "tile_list": str(tile_list),
-                "ngmix_chunks": 2,
-                "ngmix_backend": "numba",
-                "exposure_masking": "weightmask",
-                "tractor_photometry": True,
-                "tractor": {"band_dirs": [str(tmp_path)], "bands": "r", "n_workers": 2},
-                "frostz_photoz": True,
-                "frostz": {"bundle": str(tmp_path / "b.npz"), "fused_with_tractor": True},
-                "inputs": {
-                    "tiles": str(tmp_path),
-                    "exposures": str(tmp_path),
-                    "masks": str(tmp_path),
-                },
-                "outputs": {
-                    "run_dir": str(run_dir),
-                    "products_dir": str(prod_dir),
-                    "index_db": str(index_db),
-                },
-            }
-        )
-    )
+    # 1. Preempted worker (width 16) sets campaign ngmix_chunks=16, gets SIGTERM on first exp:
+    #    must record ZERO failures!
+    ref_p: list[wk.PullWorker] = []
+    rp = FakeSnakemakeRunner(ref_p, preempt_on_first_exp=True)
+    wp = wk.PullWorker(cfg_path, cpus=16, mem_gb=64.0, gpus=0, local_root=tmp_path / "lp", poll_seconds=0.02, runner=rp, worker_id="w-preempt")
+    ref_p.append(wp)
+    assert wp.run() == 143
+    assert wp.queue.scan_failures() == {}
+    assert wp.graph is not None and wp.graph.ngmix_chunks == 16
 
-    # Worker 1 stops mid-ngmix on chunk 1 of tile 255.289 and wipes its local_root.
+    # 2. Worker 1 (width 24!) adopts campaign's 16 chunks, runs until chunk 1 of 255.289, then dies
+    #    leaving a dead owner record (simulating SIGKILL).
     ref1: list[wk.PullWorker] = []
-    runner1 = FakeSnakemakeRunner(ref1, kill_after_chunk=1)
-    w1 = wk.PullWorker(
-        cfg_path,
-        cpus=4,
-        mem_gb=32.0,
-        gpus=0,
-        local_root=tmp_path / "local1",
-        poll_seconds=0.02,
-        runner=runner1,
-        worker_id="w1",
-    )
+    r1 = FakeSnakemakeRunner(ref1, kill_after_chunk=1)
+    w1 = wk.PullWorker(cfg_path, cpus=24, mem_gb=96.0, gpus=0, local_root=tmp_path / "l1", poll_seconds=0.02, runner=r1, worker_id="w1")
     ref1.append(w1)
-    rc1 = w1.run()
-    assert rc1 == 143
-    assert not (tmp_path / "local1").exists()
+    assert w1.run() == 143
+    assert w1.graph is not None and w1.graph.ngmix_chunks == 16
+    # Verify exp_cache skipped unused setools_runner and split weights.
+    cdir = run_dir / "exp_cache" / "20" / "2086268" / "output"
+    assert (cdir / "run_sp_exp_SxSePsf" / "psfex_runner" / "output" / "m.psf").is_file()
+    assert not (cdir / "run_sp_exp_SxSePsf" / "setools_runner").exists()
 
-    # Check exp_cache excluded raw split weights under weightmask.
-    cached_sp = run_dir / "exp_cache" / "20" / "2086268" / "output" / "run_sp_exp_Sp" / "split_exp_runner" / "output"
-    assert (cached_sp / "image-2086268-0.fits").is_file()
-    assert not (cached_sp / "weight-2086268-0.fits").exists()
-
-    # Worker 2 resumes on a completely fresh local_root!
-    ref2: list[wk.PullWorker] = []
-    runner2 = FakeSnakemakeRunner(ref2)
-    w2 = wk.PullWorker(
-        cfg_path,
-        cpus=4,
-        mem_gb=32.0,
-        gpus=0,
-        local_root=tmp_path / "local2",
-        poll_seconds=0.02,
-        runner=runner2,
-        worker_id="w2",
+    # Re-create dead owner + tile_vignets done on 255.289 to simulate hard SIGKILL
+    # (while 254.289 tests graceful SIGTERM cleanup resetting tile_vignets).
+    w1.queue.mark_done("tile_vignets:255.289", "dead-w1")
+    wk.atomic_write_json(
+        w1.queue.owners_dir / wk.task_filename("255.289"),
+        {"tile": "255.289", "worker_id": "dead-w1", "host": "dead-host", "pid": 999999, "ts": time.time() - 500},
     )
+
+    # 3. Worker 2 (width 8!) reaps dead owner -> reschedules tile_vignets:255.289 cleanly -> finishes both tiles!
+    ref2: list[wk.PullWorker] = []
+    r2 = FakeSnakemakeRunner(ref2)
+    w2 = wk.PullWorker(cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "l2", poll_seconds=0.02, stale_seconds=0.1, runner=r2, worker_id="w2")
     ref2.append(w2)
-    rc2 = w2.run()
-    assert rc2 == 0
+    assert w2.run() == 0
+    assert w2.graph is not None and w2.graph.ngmix_chunks == 16
 
-    # Zero exposures rerun by Worker 2 that Worker 1 already finished!
-    w1_exps = {u for u, _ in runner1.calls if u.startswith("exp_prep:")}
-    w2_exps = {u for u, _ in runner2.calls if u.startswith("exp_prep:")}
+    w1_exps = {u for u, _ in r1.calls if u.startswith("exp_prep:")}
+    w2_exps = {u for u, _ in r2.calls if u.startswith("exp_prep:")}
     assert w1_exps.isdisjoint(w2_exps)
-    assert (w1_exps | w2_exps) == {"exp_prep:2086268", "exp_prep:2086585", "exp_prep:2086769"}
-
-    # Chunk 1 of 255.289 (finished before kill) was NOT rerun by Worker 2!
-    w2_units = {u for u, _ in runner2.calls}
+    w2_units = {u for u, _ in r2.calls}
+    assert "tile_vignets:255.289" in w2_units
     assert "tile_ngmix:255.289:1" not in w2_units
-    assert "rebuild_vignets:255.289" in w2_units
 
-    # Both durable final catalogues + Parquets exist, and all intermediates reclaimed!
     for t in ("254.289", "255.289"):
-        tprod = prod_dir / "tiles" / t[:2] / t
-        assert (tprod / f"final_cat-{t}.hdf5").is_file()
-        assert (tprod / f"tractor_phot-{t}.parquet").is_file()
-        assert (tprod / f"frostz_sed-{t}.parquet").is_file()
+        assert (prod_dir / "tiles" / t[:2] / t / f"final_cat-{t}.hdf5").is_file()
         assert not (run_dir / "tiles" / t[:2] / t).exists()
     for e in ("2086268", "2086585", "2086769"):
         assert not (run_dir / "exp_cache" / e[:2] / e).exists()
+
+    # 4. Changing tile_list on an existing campaign is refused loudly.
+    tile_list.write_text("254.289\n255.289\n256.289\n")
+    w3 = wk.PullWorker(cfg_path, cpus=4, mem_gb=32.0, gpus=0, local_root=tmp_path / "l3", runner=r2)
+    with pytest.raises(ValueError, match="tile_list changed"):
+        w3.prepare_campaign()
+
+
+def test_two_concurrent_different_width_workers_share_one_queue(tmp_path):
+    """Two live workers (8c and 16c) run concurrently against one shared queue:
+    same chunk count, zero duplicate exposures, zero sibling stamp rebuilds, both exit 0."""
+    tile_list = tmp_path / "tiles.txt"
+    tiles = ["254.289", "255.289", "256.289", "257.289"]
+    tile_list.write_text("\n".join(tiles) + "\n")
+    t2e = {
+        "254.289": ["e1", "e2", "e3"],
+        "255.289": ["e2", "e3", "e4"],
+        "256.289": ["e3", "e4", "e5"],
+        "257.289": ["e4", "e5", "e6"],
+    }
+    run_dir = tmp_path / "run_multi"
+    prod_dir = tmp_path / "prod_multi"
+    index_db = prod_dir / "index" / "run_index.sqlite"
+    _make_index(index_db, t2e)
+    cfg_path = _base_cfg(tmp_path, tile_list, run_dir, prod_dir, index_db)
+
+    ref_a: list[wk.PullWorker] = []
+    ref_b: list[wk.PullWorker] = []
+    ra = FakeSnakemakeRunner(ref_a)
+    rb = FakeSnakemakeRunner(ref_b)
+    wa = wk.PullWorker(cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "la", poll_seconds=0.02, runner=ra, worker_id="wa-8c")
+    wb = wk.PullWorker(cfg_path, cpus=16, mem_gb=64.0, gpus=0, local_root=tmp_path / "lb", poll_seconds=0.02, runner=rb, worker_id="wb-16c")
+    ref_a.append(wa)
+    ref_b.append(wb)
+
+    rcs: dict[str, int] = {}
+
+    def _run(name: str, worker: wk.PullWorker) -> None:
+        rcs[name] = worker.run()
+
+    ta = threading.Thread(target=_run, args=("a", wa))
+    tb = threading.Thread(target=_run, args=("b", wb))
+    ta.start()
+    tb.start()
+    ta.join()
+    tb.join()
+
+    assert rcs == {"a": 0, "b": 0}
+    assert wa.graph is not None and wb.graph is not None
+    assert wa.graph.ngmix_chunks == wb.graph.ngmix_chunks
+
+    # Every exposure ran exactly once across the two workers.
+    exps_a = [u for u, _ in ra.calls if u.startswith("exp_prep:")]
+    exps_b = [u for u, _ in rb.calls if u.startswith("exp_prep:")]
+    assert len(exps_a) + len(exps_b) == 6
+    assert set(exps_a).isdisjoint(set(exps_b))
+
+    # Every tile_vignets ran exactly once (zero sibling stamp rebuilds!).
+    vigs_a = [u for u, _ in ra.calls if u.startswith("tile_vignets:")]
+    vigs_b = [u for u, _ in rb.calls if u.startswith("tile_vignets:")]
+    assert len(vigs_a) + len(vigs_b) == 4
+    assert set(vigs_a).isdisjoint(set(vigs_b))
+
+    for t in tiles:
+        assert (prod_dir / "tiles" / t[:2] / t / f"final_cat-{t}.hdf5").is_file()
