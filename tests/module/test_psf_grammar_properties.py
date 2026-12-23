@@ -431,10 +431,10 @@ FROZEN_GRAMMAR_RE = re.compile(
     r"|NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH|NEIGHBOUR_FLAG"
     r"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL"
     r"|IMAFLAGS_ISO|N_EPOCH_INTERP_ISO)"
-    # HSM: g-type, explicit PSF/PSF_GAL/STAR object, singular FLAG; the
-    # multi-epoch sink in make_cat._save_psf_data appends a bare epoch index.
-    r"|HSM_(?:G1|G2|T|M4_1|M4_2|RHO4)_(?:PSF_GAL|PSF|STAR)(?:_\d+)?"
-    r"|HSM_FLAG_(?:PSF_GAL|PSF|STAR)(?:_\d+)?"
+    # HSM: g-type, explicit PSF/PSF_GAL/PSF_GAL_ZEROFLUX/STAR object,
+    # singular FLAG; the multi-epoch sink in make_cat._save_psf_data appends a bare epoch index.
+    r"|HSM_(?:G1|G2|T|M4_1|M4_2|RHO4)_(?:PSF_GAL_ZEROFLUX|PSF_GAL|PSF|STAR)(?:_\d+)?"
+    r"|HSM_FLAG_(?:PSF_GAL_ZEROFLUX|PSF_GAL|PSF|STAR)(?:_\d+)?"
     r")$"
 )
 
@@ -458,6 +458,7 @@ _GRAMMAR_VALID_EXAMPLES = [
     "HSM_RHO4_STAR",
     "HSM_M4_2_PSF_2",
     "HSM_G1_PSF_GAL",  # the galaxies' PSF model at a held-out star
+    "HSM_T_PSF_GAL_ZEROFLUX",
 ]
 
 # Pre-#761 / off-grammar columns the rename REMOVES — each violates exactly

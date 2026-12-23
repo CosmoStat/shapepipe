@@ -138,7 +138,7 @@ def _validation_table(tmp_path, name, star_cat, star_field):
     if star_field is not None:
         grid = np.broadcast_to(
             np.array(star_field)[:, :, None, None],
-            (2, 3, sf.GRID_NY, sf.GRID_NX),
+            (3, 3, sf.GRID_NY, sf.GRID_NX),
         )
         sf.write_star_field(hdul, grid, model)
     out = tmp_path / name
@@ -154,23 +154,30 @@ def _validation_table(tmp_path, name, star_cat, star_field):
 
 
 def test_validation_records_the_galaxies_psf_at_held_out_stars(tmp_path):
-    """``HSM_*_PSF_GAL`` are the moments of the all-star slot of ``STAR_FIELD``,
-    ``HSM_*_PSF`` those of the slot without the held-out stars, and the two
-    agree for a model without a star field."""
+    """``HSM_*_PSF_GAL_ZEROFLUX``, ``HSM_*_PSF`` and ``HSM_*_PSF_GAL`` are the
+    moments of ``STAR_FIELD``'s slots 0 (every star, zero flux), 1 (without the
+    held-out stars) and 2 (every star, slot 1's magnitude), and all agree for a
+    model without a star field."""
     star_cat = tmp_path / "star_split_ratio_10-1234567-5.fits"
     _write_synthetic_star_ldac(star_cat, 5, np.random.default_rng(1), n_stars=6)
     every_star, train_only = (0.01, 0.0, 0.03), (-0.01, 0.005, 0.0)
+    zero_flux = (0.01, -0.01, -0.02)
 
-    both = _validation_table(tmp_path, "both", star_cat, (every_star, train_only))
-    galaxy = _validation_table(tmp_path, "galaxy", star_cat, (every_star,) * 2)
-    held_out = _validation_table(tmp_path, "held_out", star_cat, (train_only,) * 2)
+    both = _validation_table(
+        tmp_path, "both", star_cat, (zero_flux, train_only, every_star)
+    )
+    galaxy = _validation_table(tmp_path, "galaxy", star_cat, (every_star,) * 3)
+    held_out = _validation_table(tmp_path, "held_out", star_cat, (train_only,) * 3)
+    faint = _validation_table(tmp_path, "faint", star_cat, (zero_flux,) * 3)
     plain = _validation_table(tmp_path, "plain", star_cat, None)
 
     for moment in ("G1", "G2", "T", "M4_1", "M4_2", "RHO4", "FLAG"):
         psf, psf_gal = f"HSM_{moment}_PSF", f"HSM_{moment}_PSF_GAL"
         np.testing.assert_array_equal(both[psf_gal], galaxy[psf])
         np.testing.assert_array_equal(both[psf], held_out[psf])
+        np.testing.assert_array_equal(both[f"{psf_gal}_ZEROFLUX"], faint[psf])
         np.testing.assert_array_equal(plain[psf_gal], plain[psf])
+        np.testing.assert_array_equal(plain[f"{psf_gal}_ZEROFLUX"], plain[psf])
     assert (both["HSM_FLAG_PSF_GAL"] == 0).all()
     dg = np.hypot(
         both["HSM_G1_PSF_GAL"] - both["HSM_G1_PSF"],

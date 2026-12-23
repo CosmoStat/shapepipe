@@ -42,6 +42,12 @@ BAD_CHI2 = "Fail_chi2"
 BAD_RESERVE = "Fail_reserve"
 FILE_NOT_FOUND = "File_not_found"
 
+# Slots of a ``.psf`` file's ``STAR_FIELD``: fitted to every star, in the
+# zero-flux limit of the brighter-fatter effect, which is the PSF galaxies
+# receive; fitted without the held-out stars, at the reference magnitude; and
+# fitted to every star, at that same reference magnitude.
+GALAXY_SLOT, HELD_OUT_SLOT, GALAXY_REFERENCE_FLUX_SLOT = 0, 1, 2
+
 
 def _lanczos(x, a=3):
     """Lanczos-a kernel (a=3 matches PSFEx's ``INTERPF`` in ``vignet.h``)."""
@@ -167,16 +173,16 @@ def on_ccd_grid(grid, pos):
     )
 
 
-def star_field_stamps(hdu_list, pos, held_out=False):
+def star_field_stamps(hdu_list, pos, slot=GALAXY_SLOT):
     """Star-field correction to the model stamps at ``pos``, ``(n, n_model,
     n_model)``.
 
     The ``.psf`` file holds the correction to the model's ``(g1, g2, ln T)`` on
-    a grid (``STAR_FIELD``, with every star and without the reserve stars) and
+    a grid (``STAR_FIELD``, one ``slot`` per ``*_SLOT`` constant) and
     the stamp's derivatives with respect to them (``STAR_FIELD_STAMPS``); see
     :mod:`~shapepipe.modules.psfex_reg_package.star_field`.
     """
-    grid = hdu_list["STAR_FIELD"].data[int(held_out)].astype(float)
+    grid = hdu_list["STAR_FIELD"].data[slot].astype(float)
     stamps = hdu_list["STAR_FIELD_STAMPS"].data.astype(float)
     return np.tensordot(on_ccd_grid(grid, pos), stamps, axes=(1, 0))
 
@@ -543,7 +549,8 @@ def _hsm_columns(shapes, obj):
         Shape rows, ``(n_obj, len(_HSM_ROW))`` or a single ``(len(_HSM_ROW),)``
         row; a single row yields Python scalars.
     obj : str
-        Object token: ``"PSF"``, ``"PSF_GAL"`` or ``"STAR"``.
+        Object token: ``"PSF"``, ``"PSF_GAL"``, ``"PSF_GAL_ZEROFLUX"`` or
+        ``"STAR"``.
 
     Returns
     -------
@@ -708,7 +715,7 @@ def evaluate_psfex(
     offsets=None,
     colour=None,
     reserve_verdict=False,
-    held_out=False,
+    star_field_slot=GALAXY_SLOT,
     chrom_sed=None,
     w_log=None,
 ):
@@ -795,7 +802,7 @@ def evaluate_psfex(
             coeffs[:, :n_b, None, None] * PSF_basis[None, :n_b], axis=1
         )
         if "STAR_FIELD" in hdu_list:
-            PSFs = PSFs + star_field_stamps(hdu_list, pos, held_out)
+            PSFs = PSFs + star_field_stamps(hdu_list, pos, star_field_slot)
 
         if chrom_sed is not None:
             chrom_mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
@@ -941,6 +948,7 @@ class PSFExInterpolator(object):
         self.gal_colour = None
         self.interp_PSFs = None
         self.galaxy_PSFs = None
+        self.galaxy_zeroflux_PSFs = None
 
         self._img_number = img_number
 
@@ -1039,7 +1047,7 @@ class PSFExInterpolator(object):
         offsets=None,
         colour=None,
         reserve_verdict=False,
-        held_out=False,
+        star_field_slot=GALAXY_SLOT,
         chrom_sed=None,
     ):
         """Interpolate PSFEx.
@@ -1076,10 +1084,11 @@ class PSFExInterpolator(object):
         reserve_verdict : bool, optional
             If ``True``, also decline a model whose header carries a failed
             reserve-star verdict (``RSV_OK = F``)
-        held_out : bool, optional
-            If ``True``, a model with a star field
-            (:mod:`~shapepipe.modules.psfex_reg_package.star_field`) is
-            evaluated without the reserve stars' contribution to it
+        star_field_slot : int, optional
+            For a model with a star field
+            (:mod:`~shapepipe.modules.psfex_reg_package.star_field`), which of
+            its slots to evaluate: ``GALAXY_SLOT`` (default),
+            ``HELD_OUT_SLOT`` or ``GALAXY_REFERENCE_FLUX_SLOT``
 
         Returns
         -------
@@ -1097,16 +1106,16 @@ class PSFExInterpolator(object):
             offsets=offsets,
             colour=colour,
             reserve_verdict=reserve_verdict,
-            held_out=held_out,
+            star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
             w_log=self._w_log,
         )
 
-    def _interpolate(self, held_out=False, chrom_sed=None):
+    def _interpolate(self, star_field_slot=GALAXY_SLOT, chrom_sed=None):
         """Interpolate.
 
         Run Sheldon and Rykoff's PSFEx interpolator method at the desired
-        positions. ``held_out`` is passed to :meth:`interpsfex`.
+        positions. ``star_field_slot`` is passed to :meth:`interpsfex`.
 
         """
         self.interp_PSFs = self.interpsfex(
@@ -1114,7 +1123,7 @@ class PSFExInterpolator(object):
             self.gal_pos,
             offsets=self._stamp_offsets() if self._stamp_phase else None,
             colour=self.gal_colour,
-            held_out=held_out,
+            star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
         )
 
@@ -1193,12 +1202,20 @@ class PSFExInterpolator(object):
     def process_validation(self, psfex_cat_path=None):
         """Process Validation.
 
-        Measure the held-out stars and two PSFs at each of them, rendered at
-        the star's position, sub-pixel phase and colour: ``interp_PSFs``, the
-        model without the held-out stars' contribution, which validates the
-        model and feeds the reserve-star gate, and ``galaxy_PSFs``, the model
-        :meth:`process_me` gives galaxies. The two are equal unless the
-        ``.psf`` file has a ``STAR_FIELD``.
+        Measure the held-out stars and three PSFs at each of them, rendered at
+        the star's position, sub-pixel phase and colour:
+
+        - ``interp_PSFs``, the model without the held-out stars' contribution,
+          which validates the model and feeds the reserve-star gate;
+        - ``galaxy_PSFs``, the model galaxies receive, at the reference
+          magnitude ``interp_PSFs`` is evaluated at, so that the two differ by
+          the pull of the held-out stars alone;
+        - ``galaxy_zeroflux_PSFs``, the model galaxies receive as
+          :meth:`process_me` evaluates it, in the zero-flux limit of the
+          brighter-fatter effect.
+
+        The last two are equal for a model without flux dependence, and all
+        three for a model without a ``STAR_FIELD``.
 
         Parameters
         ----------
@@ -1287,9 +1304,11 @@ class PSFExInterpolator(object):
                 chrom_sed = star_spectral_moments(
                     r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
                 )
-            self._interpolate(held_out=False, chrom_sed=chrom_sed)
+            self._interpolate(GALAXY_SLOT, chrom_sed)
+            self.galaxy_zeroflux_PSFs = self.interp_PSFs
+            self._interpolate(GALAXY_REFERENCE_FLUX_SLOT, chrom_sed)
             self.galaxy_PSFs = self.interp_PSFs
-            self._interpolate(held_out=True, chrom_sed=chrom_sed)
+            self._interpolate(HELD_OUT_SLOT, chrom_sed)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
             self._w_log.info(
@@ -1330,6 +1349,9 @@ class PSFExInterpolator(object):
             self._get_psfshapes(wcs_list)
             self.galaxy_psf_shapes = _compute_psf_shapes_batch(
                 self.galaxy_PSFs, wcs_list
+            )
+            self.galaxy_zeroflux_psf_shapes = _compute_psf_shapes_batch(
+                self.galaxy_zeroflux_PSFs, wcs_list
             )
             self._get_starshapes(star_vign, wcs_list)
 
@@ -1509,10 +1531,11 @@ class PSFExInterpolator(object):
 
         @sc [label:schema] psfex-validation-hsm-columns
         Writes ``_hsm_columns`` for ``PSF`` (the model without the held-out
-        stars), ``PSF_GAL`` (the model galaxies receive) and ``STAR``, the
-        exact ``HSM_*`` set ``MergeStarCatPSFEX.process`` reads without
-        fallback; add or rename on both sides together
-        (``test_hsm_column_seams``).
+        stars), ``PSF_GAL`` (the model galaxies receive, at the same reference
+        magnitude), ``PSF_GAL_ZEROFLUX`` (that model in the zero-flux limit
+        galaxies receive it in) and ``STAR``, the exact ``HSM_*`` set
+        ``MergeStarCatPSFEX.process`` reads without fallback; add or rename on
+        both sides together (``test_hsm_column_seams``).
 
         Parameters
         ----------
@@ -1529,6 +1552,9 @@ class PSFExInterpolator(object):
         data = {
             **_hsm_columns(self.psf_shapes, "PSF"),
             **_hsm_columns(self.galaxy_psf_shapes, "PSF_GAL"),
+            **_hsm_columns(
+                self.galaxy_zeroflux_psf_shapes, "PSF_GAL_ZEROFLUX"
+            ),
             **_hsm_columns(self.star_shapes, "STAR"),
             **star_dict,
         }

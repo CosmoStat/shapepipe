@@ -527,6 +527,7 @@ def test_write_output_validation_omits_accepted_column(tmp_path):
     n_stars = 3
     interp.psf_shapes = np.zeros((n_stars, 7), dtype=float)
     interp.galaxy_psf_shapes = np.zeros((n_stars, 7), dtype=float)
+    interp.galaxy_zeroflux_psf_shapes = np.zeros((n_stars, 7), dtype=float)
     interp.star_shapes = np.zeros((n_stars, 7), dtype=float)
     star_dict = {
         "NUMBER": np.arange(1, n_stars + 1, dtype=np.int32),

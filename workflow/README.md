@@ -702,11 +702,15 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   Each row is a held-out star. `HSM_*_STAR` are the star's moments; `HSM_*_PSF`
   those of the PSF model without the held-out stars' contribution, for
   validating the model; `HSM_*_PSF_GAL` those of the PSF model galaxies receive,
-  at the star's position and colour. `joint_stars`, `jax_pixel` and the pixel
-  PSF fitted without PSFEx fit the galaxies' model to the held-out stars too,
-  and the last evaluates it in the faint limit of the brighter-fatter effect;
-  for every other `psfex_reg_prior` the two PSFs are equal. The merge
-  requires the `HSM_*_PSF_GAL` columns in every validation file.
+  at the magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is
+  the pull of the held-out stars alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
+  galaxies' model in the zero-flux limit of the brighter-fatter effect, as
+  galaxies receive it. All are at the star's position and colour. `joint_stars`,
+  `jax_pixel` and the pixel PSF fitted without PSFEx fit the galaxies' model to
+  the held-out stars too; for every other `psfex_reg_prior` the three PSFs are
+  equal. Only the pixel PSF fitted without PSFEx depends on flux; for the
+  others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. The merge requires all these
+  columns in every validation file.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
   SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed

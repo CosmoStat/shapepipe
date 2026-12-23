@@ -18,15 +18,17 @@ is the correction ``(dg1, dg2, dT/T)``, in the pixel frame.
 ``write_star_field`` stores it in the ``.psf`` file:
 
 ``STAR_FIELD``
-    The correction on a grid spanning the CCD, ``(2, 3, GRID_NY, GRID_NX)``.
+    The correction on a grid spanning the CCD, ``(3, 3, GRID_NY, GRID_NX)``.
     Index 0 uses every star, index 1 leaves out the reserve stars, so their
-    residuals against it are those of stars the PSF has not seen.
+    residuals against it are those of stars the PSF has not seen. Index 2 is
+    index 0 at the magnitude index 1 is evaluated at; this field does not
+    depend on flux, so the two are equal.
 ``STAR_FIELD_STAMPS``
     The derivative of the CCD's model stamp with respect to each of the three,
     ``(3, n_model, n_model)``.
 
 ``add_static_ccd_map`` optionally adds a fixed per-CCD ``(dg1, dg2)`` surface,
-learnt on the reserve-star residuals of other exposures, to both slots of
+learnt on the reserve-star residuals of other exposures, to every slot of
 ``STAR_FIELD`` after the interpolation: the camera's static structure finer
 than the PSF model, such as the ring 10.6 arcmin from the exposure centre.
 
@@ -209,7 +211,7 @@ def star_fields(ccds, train_only=False, eps=1.0):
         PSFEx kept.
     train_only : bool, optional
         If ``True``, read only ``train`` stars (never ``reserve``) and store the
-        training-only field in both slots of ``STAR_FIELD``. Guarantees strict
+        training-only field in every slot of ``STAR_FIELD``. Guarantees strict
         zero star overlap between disjoint star-split halves.
     eps : float, optional
         Factor on the star noise the interpolation assumes; below 1 the field
@@ -218,7 +220,7 @@ def star_fields(ccds, train_only=False, eps=1.0):
     Returns
     -------
     dict
-        Per CCD, the ``(2, 3, GRID_NY, GRID_NX)`` grid. A CCD whose model has no
+        Per CCD, the ``(3, 3, GRID_NY, GRID_NX)`` grid. A CCD whose model has no
         measurable moments over most of its area has none and keeps its model.
 
     """
@@ -271,7 +273,7 @@ def star_fields(ccds, train_only=False, eps=1.0):
         np.concatenate([s[i] for s in stars]) for i in (1, 2, 3, 4)
     )
     weight = 1 / star_variance(snr, SCALES["size"])
-    grids = {k: np.empty((2, 3, GRID_NY, GRID_NX)) for k in nodes}
+    grids = {k: np.empty((3, 3, GRID_NY, GRID_NX)) for k in nodes}
     if train_only:
         use = np.ones(len(snr), dtype=bool)
         mean_size = np.average(size_residual[use], weights=weight[use])
@@ -286,10 +288,9 @@ def star_fields(ccds, train_only=False, eps=1.0):
             )
             for k, field in zip(nodes, fields):
                 delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
-                grids[k][0, columns] = delta
-                grids[k][1, columns] = delta
+                grids[k][:, columns] = delta
         return grids
-    for which, use in enumerate((np.ones(len(snr), dtype=bool), ~is_reserve)):
+    for slots, use in (([0, 2], np.ones(len(snr), dtype=bool)), ([1], ~is_reserve)):
         mean_size = np.average(size_residual[use], weights=weight[use])
         for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
             fields = interpolate(
@@ -302,7 +303,7 @@ def star_fields(ccds, train_only=False, eps=1.0):
             )
             for k, field in zip(nodes, fields):
                 delta = field - model[k][:, columns]
-                grids[k][which, columns] = delta.T.reshape(-1, GRID_NY, GRID_NX)
+                grids[k][slots, columns] = delta.T.reshape(-1, GRID_NY, GRID_NX)
     return grids
 
 
@@ -342,7 +343,7 @@ def static_ccd_map(path):
 
 
 def add_static_ccd_map(psf_path, ccd, ccd_map, name):
-    """Add CCD ``ccd``'s static map to both slots of the ``STAR_FIELD`` of the
+    """Add CCD ``ccd``'s static map to every slot of the ``STAR_FIELD`` of the
     ``.psf`` file at ``psf_path``, recorded as ``SCCDMAP = name``."""
     with fits.open(psf_path) as hdul:
         if "SCCDMAP" in hdul["STAR_FIELD"].header:

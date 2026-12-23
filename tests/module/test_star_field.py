@@ -135,13 +135,14 @@ def test_star_field_recovers_a_wave_the_model_lacks(tmp_path, ccd):
         }
         grids.append(sf.star_fields(ccds)[ccd])
     np.testing.assert_array_equal(grids[0][1], grids[1][1])
+    np.testing.assert_array_equal(grids[0][2], grids[0][0])
     assert np.abs(grids[0][0] - grids[1][0]).max() > 1e-3
 
     psf = fits.HDUList([fits.PrimaryHDU()])
     sf.write_star_field(psf, grids[0], modes[0])
     at = rng.uniform([200, 300], [1850, 4300], (40, 2))
-    for held_out in (False, True):
-        stamps = modes[0] + star_field_stamps(psf, at, held_out)
+    for slot in (0, 1):
+        stamps = modes[0] + star_field_stamps(psf, at, slot)
         g = sf.moments(_native(stamps))[:, :2]
         assert np.std(g - wave(at)) < 0.3 * np.std(wave(at))
     np.testing.assert_allclose(
