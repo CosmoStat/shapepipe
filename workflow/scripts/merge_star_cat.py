@@ -319,7 +319,7 @@ def read_fit_stars(exp: str, tar_path: Path) -> tuple[np.ndarray, dict]:
     Prefers the ``STAR_FIT`` tables embedded in ``*.psf`` members (which carry
     sky positions, second-stage values/variances, LOO shifts, and kernel
     parameters and need no PSFEx catalogue). When ``psfex_cat`` is also present,
-    ``SNR_PSF`` is matched from it. Falls back to ``psfex_cat`` alone for older
+    ``SNR_PSF`` is matched from it. Falls back to ``psfex_cat`` alone for
     archives without ``STAR_FIT``.
     """
     with tarfile.open(tar_path) as tf:
@@ -389,7 +389,7 @@ def read_fit_stars(exp: str, tar_path: Path) -> tuple[np.ndarray, dict]:
                         out["SNR_PSF"][sel[hit]] = cat["SNR_PSF"][idx[hit]]
             return out, kernel_attrs
 
-        # Fallback for older archives without STAR_FIT: read psfex_cat directly.
+        # Fallback for archives without STAR_FIT: read psfex_cat directly.
         rows = [np.empty(0, FIT_DTYPE)]
         for name in cat_names:
             with fits.open(tf.extractfile(name), memmap=False) as hdul:
