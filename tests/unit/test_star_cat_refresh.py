@@ -280,3 +280,84 @@ def test_accepted_psfex_stars_are_kept_beside_the_validation_rows(tmp_path):
     before = out.stat().st_mtime_ns
     merged()
     assert out.stat().st_mtime_ns == before, "an unchanged campaign rewrote the file"
+
+
+def test_star_fit_in_psf_merges_without_psfex_cat_and_rebuilds_precision(tmp_path):
+    """A standalone pixel-PSF tar with *.psf (carrying STAR_FIT) and no psfex_cat
+    populates psfex_stars/<exp> with sky coordinates, fit values, LOO shifts, and
+    sf_* kernel attributes sufficient to rebuild (P, u) directly from the HDF5."""
+    from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
+
+    tiles = tmp_path / "tiles.txt"
+    tiles.write_text("210.282\n")
+    db = tmp_path / "index.sqlite"
+    with sqlite3.connect(db) as con:
+        con.execute("CREATE TABLE tiles(tile_id TEXT PRIMARY KEY, "
+                    "ra_dir TEXT, n_exp INTEGER)")
+        con.execute("CREATE TABLE tile_exposures(tile_id TEXT, exp_id TEXT)")
+        con.execute("INSERT INTO tiles VALUES ('210.282', '210', 1)")
+        con.execute("INSERT INTO tile_exposures VALUES ('210.282', ?)", (EXP,))
+
+    run = tmp_path / "scratch" / EXP / "output" / persist.RUN_NAME
+    p_sh = np.array([-6.0, -7.0, -8.5, -4.6, np.log(20.0), 0.1, -0.05])
+    p_sz = np.array([-3.8, -9.2, -5.8, -3.1, np.log(25.0), 0.05, 0.02])
+    meta = sf_fit.make_kernel_meta(
+        kernel="aniso_exp",
+        p_shape=p_sh,
+        p_size=p_sz,
+        has_reserve=False,
+        n_stars=6,
+        shared_optics=False,
+    )
+    psf_paths = []
+    for ccd in (4, 22):
+        _validation(
+            run / "psfex_interp_runner/output" / f"validation_psf-{EXP}-{ccd}.fits",
+            0.5,
+        )
+        psf_p = run / "psfex_runner/output" / f"star_split_ratio_100-{EXP}-{ccd}.psf"
+        psf_p.parent.mkdir(parents=True, exist_ok=True)
+        tbl = sf_fit.make_star_fit_table(
+            x=np.array([400.0, 1000.0, 1600.0]),
+            y=np.array([800.0, 2300.0, 3800.0]),
+            ra=np.array([144.1, 144.2, 144.3]) + 0.01 * ccd,
+            dec=np.array([60.1, 60.2, 60.3]),
+            snr=np.array([80.0, 120.0, 200.0]),
+            mag=np.array([20.5, 19.8, 19.1]),
+            y_val=np.array([[0.01, -0.005, 0.02], [-0.01, 0.004, -0.01], [0.002, 0.008, 0.005]]),
+            n_var=np.full((3, 3), 1e-4),
+            loo_shift=np.array([[-0.002, 0.001, -0.003], [0.002, -0.001, 0.001], [0.0, -0.002, -0.001]]),
+        )
+        hdul = fits.HDUList([fits.PrimaryHDU()])
+        sf_fit.write_star_fit(hdul, tbl, meta, ccd)
+        hdul.writeto(psf_p, overwrite=True)
+        psf_paths.append(psf_p)
+
+    dest = tmp_path / "exp" / EXP[:2] / EXP / "psf"
+    _run("persist_exp", "--exp-dir", tmp_path / "scratch" / EXP, "--exp", EXP,
+         "--dest", dest, "--manifest", dest.parent / "manifests/exp_persist.json",
+         "--pattern", "psf_model")
+    out = tmp_path / "stars.h5"
+    _run("merge_star_cat", "--products-dir", tmp_path, "--tile-list", tiles,
+         "--index-db", db, "--output", out, "--campaign", "t")
+
+    with h5py.File(out, "r") as f:
+        dset = f[f"psfex_stars/{EXP}"]
+        rows = dset[:]
+        attrs = dict(dset.attrs)
+    assert len(rows) == 6
+    assert np.isnan(rows["SNR_PSF"]).all()
+    assert np.all(np.isfinite(rows["RA"])) and np.all(np.isfinite(rows["DEC"]))
+    assert attrs["sf_kernel"] == "aniso_exp"
+    np.testing.assert_allclose(attrs["sf_p_shape"], p_sh)
+    np.testing.assert_allclose(attrs["sf_p_size"], p_sz)
+    assert bool(attrs["sf_has_reserve"]) is False
+
+    # Rebuild (P, u) directly from HDF5 dataset + attrs and compare against .psf files.
+    P_h5, u_h5 = sf_fit.rebuild_exposure_precision(rows, attrs)
+    stars_psf, meta_psf = sf_fit.read_star_fit_exposure(psf_paths)
+    # Match order (merge sorts filenames lexicographically: 22 before 4; read_star_fit_exposure sorts by int CCD: 4 before 22).
+    order = np.argsort(rows["CCD_NB"], kind="stable")
+    P_psf, u_psf = sf_fit.rebuild_exposure_precision(stars_psf, meta_psf)
+    np.testing.assert_allclose(P_h5[:, order][:, :, order], P_psf, rtol=1e-14, atol=1e-14)
+    np.testing.assert_allclose(u_h5[:, order], u_psf, rtol=1e-14, atol=1e-14)

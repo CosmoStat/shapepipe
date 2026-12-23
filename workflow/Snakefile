@@ -175,6 +175,7 @@ PSF_STAR_SELECTIONS = (
     "star_selection",
     "star_selection_hsm_gaia",
     "star_selection_hsm_gaia_90",
+    "star_selection_hsm_gaia_all",
 )
 PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
 if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
@@ -182,11 +183,16 @@ if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
         f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
         f"{list(PSF_STAR_SELECTIONS)}.")
 # Percentage of the stars held out of the PSF fit, RATIO in the .setools file.
-STAR_TEST_RATIO = 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90" else 20
+STAR_TEST_RATIO = (
+    0 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_all"
+    else 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90"
+    else 20
+)
 STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
 if STAR_TEST_RATIO != 20 and PSF_MODEL == "mccd":
     raise WorkflowError(
-        f"psf_star_selection={PSF_STAR_SELECTION!r} splits the stars 90/10, and "
+        f"psf_star_selection={PSF_STAR_SELECTION!r} splits the stars "
+        f"{STAR_TRAIN_RATIO}/{STAR_TEST_RATIO}, and "
         "config_exp_mccd.ini reads the 80/20 split.")
 
 
@@ -348,6 +354,26 @@ PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
+_STAR_FIT_PRIORS = (
+    "joint_stars",
+    "jax_pixel",
+    "rung2_nonaffine",
+    "stack5",
+    "jax_nonaffine",
+    "jax_nonaffine_chromatic",
+    "jax_nonaffine_shared_optics",
+    "stack5_shared_optics",
+)
+if STAR_TEST_RATIO == 0:
+    if PSF_GALAXIES_HELD_OUT:
+        raise WorkflowError(
+            "psf_galaxies_held_out: true has no meaning when "
+            "psf_star_selection=star_selection_hsm_gaia_all holds no stars out.")
+    if PSF_MODEL == "psfex" and PSFEX_REG_PRIOR not in _STAR_FIT_PRIORS:
+        raise WorkflowError(
+            f"psf_star_selection=star_selection_hsm_gaia_all requires a "
+            f"psfex_reg_prior that writes STAR_FIT ({', '.join(_STAR_FIT_PRIORS)}); "
+            f"got {PSFEX_REG_PRIOR!r}.")
 # Static per-CCD (dg1, dg2) map added to the PSF's star-field grid (empty =
 # off); a relative path is under workflow/.
 PSF_STATIC_CCD_MAP = str(config.get("psf_static_ccd_map", "") or "")

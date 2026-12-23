@@ -97,6 +97,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_field as sf
+from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
 
 jax.config.update("jax_enable_x64", True)
 
@@ -304,10 +305,14 @@ def jax_nonaffine_star_fields(
     if star_colours is not None:
         attach_star_colours(exp, star_colours)
 
-    # In train_only (star-split A/B), Stage 1 + Stage 2 use only the loaded half;
-    # in full mode, Stage 1 fits all training stars (reserve held out of Stage 1).
+    # In train_only (star-split A/B) or when no reserve stars are present,
+    # both Stage 1 and Stage 2 fit every selected star in a single pass.
+    # With a reserve, Stage 1 leaves the reserve out and Stage 2 fits pass 1
+    # (train-only) then pass 0 (all stars for galaxies).
+    has_reserve = bool(np.any(exp.reserve)) and not effective_train_only
+    single_pass = effective_train_only or not has_reserve
     tr_base_all = exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
-    tr_base_s1 = tr_base_all if effective_train_only else (tr_base_all & (~exp.reserve))
+    tr_base_s1 = tr_base_all if single_pass else (tr_base_all & (~exp.reserve))
     if int(np.sum(tr_base_s1)) < 20:
         return {}
 
@@ -423,15 +428,17 @@ def jax_nonaffine_star_fields(
 
     grids = {c: np.zeros((N_STAR_FIELD_SLOTS, M_tot, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
     meta_by_ccd = {}
+    star_fit_by_ccd = {}
+    star_fit_meta = None
     pre_hyper = None
 
     # Fit strictly train-only slot 1 first so EB hyperparameters never leak reserve stars.
     passes = (
         [(0, good_star)]
-        if effective_train_only
+        if single_pass
         else [(1, good_star & (~exp.reserve)), (0, good_star)]
     )
-    bf_2d_pass = 0 if effective_train_only else 1
+    bf_2d_pass = 0 if single_pass else 1
     for which, use_mask in passes:
         tr_idx = np.flatnonzero(use_mask)
         if len(tr_idx) < 20:
@@ -491,7 +498,7 @@ def jax_nonaffine_star_fields(
             chrom_tr=chrom_tr,
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
-            return_loo=False,
+            return_loo=(which == 0),
             optics_ctx=optics_ctx,
         )
         if pre_hyper is None:
@@ -501,7 +508,37 @@ def jax_nonaffine_star_fields(
         bf3 = s2["bf_slopes_3"]
         pred_cov_nodes = s2["pred_cov"] if which == 0 else None
 
-        slots = _evaluated_slots(which, effective_train_only, cfg.use_brighter_fatter)
+        if which == 0:
+            r_diag = np.diagonal(s2["R_blocks"], axis1=1, axis2=2)
+            y_tr_all = s2["y_tr"]
+            loo_shift_all = s2["loo_shift"]
+            star_fit_meta = sf_fit.make_kernel_meta(
+                kernel=cfg.kernel,
+                p_shape=s2["hyper"]["p_shape"],
+                p_size=s2["hyper"]["p_size"],
+                has_reserve=has_reserve or effective_train_only,
+                n_stars=len(tr_idx),
+                shared_optics=cfg.use_shared_optics,
+                k_dyn=cfg.optics_k_dyn,
+                poly_deg=cfg.optics_poly_deg,
+                optics_file=str(cfg.optics_prior_path or ""),
+            )
+            for c in node_ccds:
+                sel_c = exp.ccd[tr_idx] == c
+                idx_c = tr_idx[sel_c]
+                star_fit_by_ccd[c] = sf_fit.make_star_fit_table(
+                    x=exp.pos_ccd[idx_c, 0],
+                    y=exp.pos_ccd[idx_c, 1],
+                    ra=exp.ra[idx_c],
+                    dec=exp.dec[idx_c],
+                    snr=exp.snr[idx_c],
+                    mag=exp.mag[idx_c],
+                    y_val=y_tr_all[sel_c],
+                    n_var=r_diag[sel_c],
+                    loo_shift=loo_shift_all[sel_c],
+                )
+
+        slots = _evaluated_slots(which, single_pass, cfg.use_brighter_fatter)
         for ci, c in enumerate(node_ccds):
             sl = slice(ci * n_grid, (ci + 1) * n_grid)
             base_c = node_base_theta_all[sl]
@@ -586,11 +623,14 @@ def jax_nonaffine_star_fields(
         ok_c = sel_c & np.isfinite(star_chi2_eff) & (f_np > 100.0)
         chi2_c = float(np.median(star_chi2_eff[ok_c])) if np.any(ok_c) else 1.0
         out[c] = dict(
+            ccd=c,
             L_glob=L_glob_c,
             L_loc=L_loc_c,
             B_loc=B_loc_c,
             grid=grids[c],
             stamps=stamps_loc,
+            star_fit=star_fit_by_ccd.get(c),
+            star_fit_meta=star_fit_meta,
             sampling=float(sampling),
             lanczos_a=int(a),
             fwhm_pix=fwhm_pix_ref,
@@ -706,14 +746,18 @@ def jax_pixel_star_fields(
 
     grids = {c: np.zeros((N_STAR_FIELD_SLOTS, 3, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
     meta_by_ccd = {}
+    star_fit_by_ccd = {}
+    star_fit_meta = None
     pre_hyper = None
     fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
     fit_ccd = cfg.gp_eb_mode == "full"
+    has_reserve = bool(np.any(exp.reserve)) and not effective_train_only
+    single_pass = effective_train_only or not has_reserve
 
     # Fit strictly train-only slot 1 first so EB hyperparameters never leak reserve stars.
     passes = (
         [(0, good_star)]
-        if effective_train_only
+        if single_pass
         else [(1, good_star & (~exp.reserve)), (0, good_star)]
     )
     for which, use_mask in passes:
@@ -763,7 +807,7 @@ def jax_pixel_star_fields(
             chrom_tr=chrom_tr,
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
-            return_loo=False,
+            return_loo=(which == 0),
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]
@@ -771,7 +815,33 @@ def jax_pixel_star_fields(
         pred_nodes_3 = s2["pred_mean"]
         bf3 = s2["bf_slopes_3"]
         pred_cov_nodes = s2["pred_cov"] if which == 0 else None
-        slots = _evaluated_slots(which, effective_train_only, cfg.use_brighter_fatter)
+        if which == 0:
+            r_diag = np.diagonal(s2["R_blocks"], axis1=1, axis2=2)
+            y_tr_all = s2["y_tr"]
+            loo_shift_all = s2["loo_shift"]
+            star_fit_meta = sf_fit.make_kernel_meta(
+                kernel=cfg.kernel,
+                p_shape=s2["hyper"]["p_shape"],
+                p_size=s2["hyper"]["p_size"],
+                has_reserve=has_reserve or effective_train_only,
+                n_stars=len(tr_idx),
+                shared_optics=False,
+            )
+            for c in node_ccds:
+                sel_c = exp.ccd[tr_idx] == c
+                idx_c = tr_idx[sel_c]
+                star_fit_by_ccd[c] = sf_fit.make_star_fit_table(
+                    x=exp.pos_ccd[idx_c, 0],
+                    y=exp.pos_ccd[idx_c, 1],
+                    ra=exp.ra[idx_c],
+                    dec=exp.dec[idx_c],
+                    snr=exp.snr[idx_c],
+                    mag=exp.mag[idx_c],
+                    y_val=y_tr_all[sel_c],
+                    n_var=r_diag[sel_c],
+                    loo_shift=loo_shift_all[sel_c],
+                )
+        slots = _evaluated_slots(which, single_pass, cfg.use_brighter_fatter)
 
         for ci, c in enumerate(node_ccds):
             sl = slice(ci * n_grid, (ci + 1) * n_grid)
@@ -798,7 +868,15 @@ def jax_pixel_star_fields(
     for c in node_ccds:
         stamps_fp = ccd_deriv3_fp[c]
         stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
-        out[c] = dict(grid=grids[c], stamps=stamps_loc, meta=meta_by_ccd.get(c, {}), seconds=elapsed)
+        out[c] = dict(
+            ccd=c,
+            grid=grids[c],
+            stamps=stamps_loc,
+            star_fit=star_fit_by_ccd.get(c),
+            star_fit_meta=star_fit_meta,
+            meta=meta_by_ccd.get(c, {}),
+            seconds=elapsed,
+        )
     return out
 
 
@@ -835,12 +913,14 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
 
 
 def write_jax_star_field(hdul, entry: dict) -> None:
-    """Append ``STAR_FIELD``, ``STAR_FIELD_STAMPS``, and ``JPSF_*`` headers to an open ``.psf`` HDUList."""
-    for name in ("STAR_FIELD", "STAR_FIELD_STAMPS"):
+    """Append ``STAR_FIELD``, ``STAR_FIELD_STAMPS``, ``STAR_FIT``, and ``JPSF_*`` headers to an open ``.psf`` HDUList."""
+    for name in ("STAR_FIELD", "STAR_FIELD_STAMPS", sf_fit.STAR_FIT_HDU):
         if name in hdul:
             del hdul[name]
     hdul.append(fits.ImageHDU(entry["grid"].astype(np.float32), name="STAR_FIELD"))
     hdul.append(fits.ImageHDU(entry["stamps"].astype(np.float32), name="STAR_FIELD_STAMPS"))
+    if entry.get("star_fit") is not None and entry.get("star_fit_meta") is not None:
+        sf_fit.write_star_fit(hdul, entry["star_fit"], entry["star_fit_meta"], entry["ccd"])
     _write_jpsf_headers(hdul[1].header, entry.get("meta", {}))
 
 

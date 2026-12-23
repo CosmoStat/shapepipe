@@ -42,7 +42,7 @@ import os
 
 import numpy as np
 from astropy.io import fits
-from scipy.linalg import cho_factor, cho_solve
+from scipy.linalg import cho_factor, cho_solve, solve_triangular
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
@@ -56,6 +56,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     sextractor_vignet_offsets,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as reg
+from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
 
 try:
     import galsim
@@ -194,19 +195,77 @@ def fill_failed(shapes, design):
     return np.where(ok[:, None], shapes, fit)
 
 
-def read_stars(path):
-    """Positions, vignet offsets, S/N, vignets and masks of a star catalogue."""
+def _interpolate_with_loo(stars, values, snr, targets, scales, eps=1.0):
+    """Like :func:`interpolate`, also returning exact LOO model shifts and
+    noise variances for the fitted stars."""
+    var = star_variance(snr, scales, eps)
+    cov = covariance(stars, stars, scales)
+    cov[np.diag_indices(len(snr))] += var
+    c_fac = cho_factor(cov, lower=True, overwrite_a=True)
+    weights = cho_solve(c_fac, values)
+    fields = [covariance(t, stars, scales) @ weights for t in targets]
+    l_inv = solve_triangular(
+        c_fac[0], np.eye(len(snr), dtype=np.float64), lower=True
+    )
+    p_diag = np.sum(l_inv * l_inv, axis=0)
+    loo_shift = -(1.0 / p_diag - var)[:, None] * weights
+    return fields, loo_shift, var
+
+
+def _scales_to_params(scales):
+    """Pack ``SCALES`` entry into the 7-element log-hyperparameter vector."""
+    const, lin, quad = scales["ccd"]
+    amp, length = scales["atmosphere"]
+    return np.array(
+        [np.log(const), np.log(lin), np.log(quad), np.log(amp), np.log(length), 0.0, 0.0],
+        dtype=np.float64,
+    )
+
+
+def _read_stars_with_meta(path):
+    """Positions, offsets, S/N, vignets, masks, RA, Dec and MAG of a star catalogue."""
     with fits.open(path) as hdul:
         data = hdul["LDAC_OBJECTS"].data
+        names = set(data.names or ())
+        n = len(data)
         pos = np.column_stack([data["XWIN_IMAGE"], data["YWIN_IMAGE"]]).astype(float)
         bary = np.column_stack([data["X_IMAGE"], data["Y_IMAGE"]]).astype(float)
         snr = np.asarray(data["SNR_WIN"], dtype=float)
         vignets = np.array(data["VIGNET"], dtype=float)
+        ra = (
+            np.asarray(data["XWIN_WORLD"], dtype=float)
+            if "XWIN_WORLD" in names
+            else np.full(n, np.nan, dtype=float)
+        )
+        dec = (
+            np.asarray(data["YWIN_WORLD"], dtype=float)
+            if "YWIN_WORLD" in names
+            else np.full(n, np.nan, dtype=float)
+        )
+        mag = (
+            np.asarray(data["MAG_AUTO"], dtype=float)
+            if "MAG_AUTO" in names
+            else np.full(n, np.nan, dtype=float)
+        )
     masks = vignets < -1e29
-    return pos, sextractor_vignet_offsets(pos, bary), snr, np.where(masks, 0, vignets), masks
+    return (
+        pos,
+        sextractor_vignet_offsets(pos, bary),
+        snr,
+        np.where(masks, 0, vignets),
+        masks,
+        ra,
+        dec,
+        mag,
+    )
 
 
-def star_fields(ccds, train_only=False, eps=1.0):
+def read_stars(path):
+    """Positions, vignet offsets, S/N, vignets and masks of a star catalogue."""
+    return _read_stars_with_meta(path)[:5]
+
+
+def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
     """Correction grids of every CCD of an exposure.
 
     Parameters
@@ -223,12 +282,16 @@ def star_fields(ccds, train_only=False, eps=1.0):
     eps : float, optional
         Factor on the star noise the interpolation assumes; below 1 the field
         follows the stars more closely.
+    return_fit : bool, optional
+        If ``True``, return ``(grids, star_fits)`` where ``star_fits`` maps each
+        CCD to ``(table, kernel_meta)`` for writing its ``STAR_FIT`` HDU.
 
     Returns
     -------
-    dict
-        Per CCD, the ``(4, 3, GRID_NY, GRID_NX)`` grid. A CCD whose model has no
-        measurable moments over most of its area has none and keeps its model.
+    dict or tuple
+        Per CCD, the ``(4, 3, GRID_NY, GRID_NX)`` grid (and per-CCD ``STAR_FIT``
+        data when ``return_fit=True``). A CCD whose model has no measurable
+        moments over most of its area has none and keeps its model.
 
     """
     mean = np.mean(
@@ -248,9 +311,13 @@ def star_fields(ccds, train_only=False, eps=1.0):
         if shapes is None:
             continue
         model[k], nodes[k] = shapes, points(k, u, v)
-        sources = ((False, c["train"]),) if train_only else ((False, c["train"]), (True, c["reserve"]))
+        sources = (
+            ((False, c["train"]),)
+            if (train_only or not c.get("reserve"))
+            else ((False, c["train"]), (True, c["reserve"]))
+        )
         for is_reserve, path in sources:
-            pos, offsets, snr, vignets, masks = read_stars(path)
+            pos, offsets, snr, vignets, masks, ra, dec, mag = _read_stars_with_meta(path)
             if not len(pos):
                 continue
             psfs = np.tensordot(
@@ -270,37 +337,58 @@ def star_fields(ccds, train_only=False, eps=1.0):
             geometry = {q: g[keep] for q, g in points(k, *reg.ccd_coordinates(pos)).items()}
             n = keep.sum()
             stars.append(
-                (geometry, value[keep], snr[keep], np.full(n, is_reserve), residual[keep, 2])
+                (
+                    geometry,
+                    value[keep],
+                    snr[keep],
+                    np.full(n, is_reserve),
+                    residual[keep, 2],
+                    pos[keep],
+                    ra[keep],
+                    dec[keep],
+                    mag[keep],
+                )
             )
 
     if not stars:
-        return {}
+        return ({}, {}) if return_fit else {}
     geometry = {q: np.concatenate([s[0][q] for s in stars]) for q in stars[0][0]}
-    value, snr, is_reserve, size_residual = (
-        np.concatenate([s[i] for s in stars]) for i in (1, 2, 3, 4)
+    value, snr, is_reserve, size_residual, pos_all, ra_all, dec_all, mag_all = (
+        np.concatenate([s[i] for s in stars]) for i in (1, 2, 3, 4, 5, 6, 7, 8)
     )
     weight = 1 / star_variance(snr, SCALES["size"])
     grids = {k: np.empty((N_STAR_FIELD_SLOTS, 3, GRID_NY, GRID_NX)) for k in nodes}
-    if train_only:
-        use = np.ones(len(snr), dtype=bool)
-        mean_size = np.average(size_residual[use], weights=weight[use])
-        for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
-            fields = interpolate(
-                {q: g[use] for q, g in geometry.items()},
-                value[use, columns] - (mean_size if columns.start == 2 else 0),
-                snr[use],
-                nodes.values(),
-                scales,
-                eps,
-            )
-            for k, field in zip(nodes, fields):
-                delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
-                grids[k][:, columns] = delta
-        return grids
-    for slots, use in (
-        ([GALAXY_SLOT, GALAXY_REFERENCE_FLUX_SLOT], np.ones(len(snr), dtype=bool)),
-        ([HELD_OUT_SLOT, HELD_OUT_ZERO_FLUX_SLOT], ~is_reserve),
-    ):
+    has_reserve = bool(np.any(is_reserve)) and not train_only
+
+    # Galaxies' fit (every fitted star): compute fields and exact LOO shifts.
+    all_use = np.ones(len(snr), dtype=bool)
+    mean_size_all = np.average(size_residual[all_use], weights=weight[all_use])
+    y_all = value.copy()
+    y_all[:, 2] -= mean_size_all
+    n_var_all = np.empty((len(snr), 3), dtype=np.float64)
+    loo_shift_all = np.empty((len(snr), 3), dtype=np.float64)
+    all_slots = (
+        slice(None)
+        if not has_reserve
+        else [GALAXY_SLOT, GALAXY_REFERENCE_FLUX_SLOT]
+    )
+    for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
+        fields, loo_sh, var = _interpolate_with_loo(
+            geometry,
+            y_all[:, columns],
+            snr,
+            nodes.values(),
+            scales,
+            eps,
+        )
+        loo_shift_all[:, columns] = loo_sh
+        n_var_all[:, columns] = var[:, None]
+        for k, field in zip(nodes, fields):
+            delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
+            grids[k][all_slots, columns] = delta
+
+    if has_reserve:
+        use = ~is_reserve
         mean_size = np.average(size_residual[use], weights=weight[use])
         for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
             fields = interpolate(
@@ -313,15 +401,49 @@ def star_fields(ccds, train_only=False, eps=1.0):
             )
             for k, field in zip(nodes, fields):
                 delta = field - model[k][:, columns]
-                grids[k][slots, columns] = delta.T.reshape(-1, GRID_NY, GRID_NX)
-    return grids
+                grids[k][[HELD_OUT_SLOT, HELD_OUT_ZERO_FLUX_SLOT], columns] = (
+                    delta.T.reshape(-1, GRID_NY, GRID_NX)
+                )
+
+    if not return_fit:
+        return grids
+
+    kernel_meta = sf_fit.make_kernel_meta(
+        kernel="exp",
+        p_shape=_scales_to_params(SCALES["shape"]),
+        p_size=_scales_to_params(SCALES["size"]),
+        has_reserve=has_reserve or bool(train_only),
+        n_stars=len(snr),
+        shared_optics=False,
+        eps=eps,
+    )
+    ccd_arr = geometry["ccd"]
+    star_fits = {}
+    for k in nodes:
+        sel = ccd_arr == k
+        table = sf_fit.make_star_fit_table(
+            x=pos_all[sel, 0],
+            y=pos_all[sel, 1],
+            ra=ra_all[sel],
+            dec=dec_all[sel],
+            snr=snr[sel],
+            mag=mag_all[sel],
+            y_val=y_all[sel],
+            n_var=n_var_all[sel],
+            loo_shift=loo_shift_all[sel],
+        )
+        star_fits[k] = (table, kernel_meta)
+    return grids, star_fits
 
 
-def write_star_field(hdul, grid, constant_stamp):
-    """Append a CCD's correction to its open ``.psf`` file."""
+def write_star_field(hdul, grid, constant_stamp, star_fit=None, ccd=None):
+    """Append a CCD's correction (and optional ``STAR_FIT`` table) to its open ``.psf`` file."""
     hdul.append(fits.ImageHDU(grid.astype(np.float32), name="STAR_FIELD"))
     stamps = stamp_derivatives(constant_stamp).astype(np.float32)
     hdul.append(fits.ImageHDU(stamps, name="STAR_FIELD_STAMPS"))
+    if star_fit is not None:
+        table, kernel_meta = star_fit
+        sf_fit.write_star_fit(hdul, table, kernel_meta, int(ccd))
 
 
 def static_ccd_map(path):
