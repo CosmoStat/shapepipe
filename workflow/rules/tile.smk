@@ -409,6 +409,7 @@ def counter_psf_filter_pre(tile, *, write_ini=True):
     out = "$SP_RUN/output"
     pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
            if STAR_TEST_RATIO != 20 else "")
+    pat += f" --star-thresh {PSF_STAR_THRESH}" if PSF_STAR_THRESH else ""
     cmd = f"""_cf="$SP_RUN/counter_psf_filter"
 rm -rf "$_cf"; mkdir -p "$_cf"
 python {SCRIPTS}/counter_psf_filter.py \\
@@ -470,13 +471,14 @@ DETECT_SEG_MEM_MB = 3000
 # config_tile_Sx.ini (DOT_CONV_FILE, DOT_SEX_FILE) and default_tile.sex
 # (DETECT_THRESH = detect_thresh). Each copy fails the job unless exactly its
 # lines changed. The kernel's summary, with the coadd PSF's shape across the
-# tile, goes to logs/detect_kernel.json. Unset, none of this reaches the rule:
-# its inputs, params and shell are as before.
+# tile, goes to logs/detect_kernel.json. `detect_kernel: null` leaves all of it
+# out of the rule's inputs, params and shell.
 def detect_kernel_pre(tile):
     n = unit_num(tile)
     out = "$SP_RUN/output"
     pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
            if STAR_TEST_RATIO != 20 else "")
+    pat += f" --star-thresh {PSF_STAR_THRESH}" if PSF_STAR_THRESH else ""
     b_arg = f" --backend {DETECT_BACKEND}" if DETECT_BACKEND else ""
     cf_args = (
         f' --counter-conv "$SP_RUN/counter_psf_filter/counter.conv"'
@@ -659,7 +661,7 @@ if TRACTOR_PHOTOMETRY:
                 "True" if flag(TRACTOR_CFG.get("sky", False)) else "False"
             ),
             "SP_TRACTOR_SKY_REFIT_SIGMA": str(
-                TRACTOR_CFG.get("sky_refit_sigma", "")
+                TRACTOR_CFG.get("sky_refit_sigma") or ""
             ),
             "SP_TRACTOR_N_CELL": str(TRACTOR_CFG.get("n_cell", "5")),
             "SP_TRACTOR_MIN_PSF_STARS": str(
@@ -804,8 +806,6 @@ def _tile_vignets_env(tile=None):
         env["SP_BPZ_DIR"] = BPZ_DIR
     if BPZ_TABLE:
         env["SP_BPZ_TABLE"] = BPZ_TABLE
-    if GAIA_COLOUR_CAT:
-        env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
     if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if PSF_REUSE_PREP:

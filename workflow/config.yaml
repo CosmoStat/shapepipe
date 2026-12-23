@@ -28,7 +28,8 @@ input_type: data
 tile_detection: sextractor
 
 # With tile_detection: sextractor the run is self-contained: two switches
-# follow it unless a run config sets them.
+# follow it unless a run config sets them, and so do the detection keys below
+# ("Tile detection").
 # - native_detection_cols (unset: true under sextractor, false under
 #   unions_catalogue): add OBJECT_ID (10^12 + TILE_ID * 10^6 + NUMBER),
 #   PSF_DET, BLEND_ID, N_BLEND, MASK_NATIVE (bits 1 Gaia star halo, 2 Gaia star
@@ -79,7 +80,8 @@ genshear_external_centroids: null
 genshear_size_cuts: "0.4,0.707"
 
 # Default settings per input_type, can be overridden by a user-defined run config file.
-# Detection, metacalibration and the fitting engine are the same for both, above.
+# Detection, metacalibration and the fitting engine are the same for both, but for
+# the detection filter where psf_model is fake ("Tile detection" below).
 # The shape fit's pixel weights are not: ngmix_weight_source follows
 # exposure_masking, so data weight by the exposure weight map (exposure_weight)
 # and image_sims by the background RMS (bkg_rms).
@@ -303,7 +305,7 @@ machines:
     data:
       retrieve: vos
       inputs:
-        masks: $base_dir/masks/dr6-2026-08
+        masks: /n17data/cdaley/unions/pipeline/inputs/project/6001537/unions-wl/masks/dr6-2026-09-29
         catalogues: vos:cfis/tiles_DR6
         gaia: /n23data1/$USER/unions-pipeline/gaia
       gaia_binary_cat: /n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5
@@ -313,6 +315,8 @@ machines:
         products_dir: /n23data1/$USER/unions-pipeline/runs/$run
         index_db: /n23data1/$USER/unions-pipeline/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
+      # JAX for CPUs, which the PSF fit needs and neither of candide's images has.
+      pythonpath: &candide_jax /n23data1/cdaley/unions-pipeline/self-contained-default/jaxcpu
     image_sims:
       retrieve: symlink
       inputs:
@@ -325,6 +329,7 @@ machines:
       # of an exposure PSF fit.
       psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 
       container: /n17data/cdaley/containers/shapepipe_im_sims-runtime.sif
+      pythonpath: *candide_jax
 
 # Optional per-exposure retention, in addition to mandatory psf_validation.
 # Entries name products in workflow/scripts/persist_exp.py's PRODUCTS table;
@@ -339,21 +344,22 @@ machines:
 #                       setools' PRE-SPLIT selection. The only file that answers which
 #                       stars the selection cuts rejected and why; the split samples have
 #                       already lost the rejects.
-#   star_train      star_split_ratio_80-*.fits  19.9 MB
-#                       the 80% TRAINING sample, the stars PSFEx actually fitted. Rows
-#                       duplicate star_selection.
-#   star_test       star_split_ratio_20-*.fits  7.1 MB
-#                       the 20% VALIDATION sample — the positions psf_validation's rows
-#                       correspond to. Rows duplicate star_selection.
+#   star_train      star_split_ratio_[89]0-*.fits  19.9 MB
+#                       the TRAINING sample (90% or 80%), the stars the PSF is fitted to.
+#                       Rows duplicate star_selection.
+#   star_test       star_split_ratio_[12]0-*.fits  7.1 MB
+#                       the VALIDATION sample (10% or 20%) — the positions psf_validation's
+#                       rows correspond to. Rows duplicate star_selection.
 #   star_stats      star_stat-*.txt             unmeasured
 #                       setools' per-CCD STAT block: star counts, FWHM mode and cuts.
 #                       The selection's summary without its catalogue.
 #   psf_model       *.psf                       2.8 MB
-#                       the PSFEx model itself. Keeping it means the PSF can be
+#                       the PSF model itself. Keeping it means the PSF can be
 #                       re-interpolated at ANY position later without rebuilding the
 #                       exposure chain — the single most capability-adding entry here.
 #   psfex_cat       psfex_cat-*.cat             0.8 MB
-#                       PSFEx's own output catalogue (FITS_LDAC): the per-star FLAGS_PSF
+#                       PSFEx's own output catalogue (FITS_LDAC), left out where the PSF
+#                       is fitted without PSFEx: the per-star FLAGS_PSF
 #                       and CHI2_PSF, i.e. WHICH stars outlier rejection clipped. Not
 #                       recoverable from anything else — the .psf header keeps only the
 #                       LOADED/ACCEPTED counts.
@@ -386,8 +392,8 @@ machines:
 #
 # THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0),
 # the model that lets the PSF be re-interpolated at any position later without
-# rebuilding the exposure chain from VOS, and psfex_cat (0.8 MB), which says
-# which stars each fit used: star_cat_merge writes their positions and S/N to
+# rebuilding the exposure chain from VOS, and, where PSFEx fits the PSF, psfex_cat
+# (0.8 MB), which says which stars each fit used: star_cat_merge writes their positions and S/N to
 # full_starcat's psfex_stars group. The star_* products are for selection
 # studies and cost an order of magnitude more.
 #
@@ -441,7 +447,7 @@ ngmix_chunks: 8
 
 # PSFEx configuration file under workflow/config/<chain>/ (exp_psf).
 # Unset: default_0p7.psfex (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
-# Set default.psfex for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
+# Set default.psfex with psfex_reg_prior: fp_global for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
 # psfex_config: default.psfex
 
 # PSFEx stamp phase rendering (exp_psf validation and tile_vignets galaxy path).
@@ -476,47 +482,51 @@ ngmix_chunks: 8
 # weightmask_preserve_survey_mask: true
 # weightmask_flat_dir: /path/to/flats
 
-# PSF star selection (config/<input>/<psf_star_selection>.setools):
-# star_selection (windowed size within 4 sigma of the stellar locus),
-# star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
-# locus, and no Gaia binary within 1 arcsec), star_selection_hsm_gaia_90
-# (the same stars, with 10% held out of the PSF fit instead of 20%),
-# star_selection_hsm_gaia_all (the same stars, every star fitted with no
-# reserve; validation covers every fitted star via the leave-one-out shift
-# saved in STAR_FIT), star_selection_hsm_gaia_dr4 (adaptive-moment size within
-# 12% of the bright-star locus, 18 < r < 22.5, calibrated Gaia DR4 Cut A
-# binaries excluded from the PSF fit and kept with GAIA_BINARY = 1 in the
-# validation star catalogue, 90/10 split), or star_selection_locus_gaia_dr4
-# (the same DR4 veto and flagging on the windowed-size 4-sigma stellar locus).
-# Selections with a Gaia veto need gaia_binary_cat (.h5 whole-UNIONS DR4 file
-# built with workflow/scripts/build_gaia_dr4_unions.py, or .npz / FITS with
-# ra, dec in degrees built with workflow/scripts/build_gaia_binaries.py).
-psf_star_selection: star_selection
-# gaia_binary_cat: /path/to/gaia_dr4_unions.h5
+# PSF star selection (config/<input>/<psf_star_selection>.setools), read where
+# psf_model is psfex (star_selection_hsm_gaia_90 is the default).
+# @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
+psf_star_selection: star_selection_hsm_gaia_90
+# gaia_binary_cat: /path/to/gaia_binaries.npz
 
-# Focal-plane regularization of the per-CCD PSFEx degree-2 basis modes:
-# each CCD's linear and quadratic modes are shrunk toward a degree-6
-# polynomial across the whole focal plane, fitted to all of the exposure's
-# CCDs (fp_global), with penalties in effective training stars. `joint`
-# estimates all modes of all CCDs together from the stars' S/N and fitted
-# variances, and uses neither the penalties nor the degree below;
-# `joint_stars` adds to `joint` a correction that follows the PSF between the
-# stars, reserve stars included (the validation catalogue leaves them out). Set
-# psfex_reg_lambda and psfex_reg_lambda_lin to 0 for unregularized PSFEx
-# (Run 1).
+# PSF model of each exposure, where psf_model is psfex. Two kinds:
+#
+# Fitted to the pixels of all 40 CCDs' stars together, without PSFEx, by JAX on a
+# GPU or the CPU (psf_backend). Assumes a smooth focal-plane PSF with MegaCam's
+# 180-degree top-CCD rotation; SKiLLS images with stars need psfex_reg_prior: fp_global:
+# - stack5, the default: pixel PSF plus a colour term, the response of the
+#   telescope and the atmosphere to an object's colour. Stars take their colours
+#   from gaia_colour_cat, galaxies from photo-z (frostz) or bpz_dir. Without
+#   galaxy colours (no photometry, or simulated images) the term is left out,
+#   which is rung2_nonaffine, and the log says so.
+# - rung2_nonaffine: the same pixel PSF without a colour term.
+#   (jax_nonaffine_chromatic and jax_nonaffine are other names for these two.)
+# - stack5_shared_optics, and jax_nonaffine_shared_optics without a colour term:
+#   the same with a prior on the optics learned from UNIONS exposures
+#   (psfex_reg_static_template names another), a stiffer first stage (degree 4
+#   across the focal plane) and a Von Karman atmosphere.
+#
+# Fitted by PSFEx on each CCD, then adjusted:
+# - fp_global: each CCD's linear and quadratic modes are shrunk toward one
+#   polynomial across the focal plane, with the degree and the penalties below, in
+#   effective training stars. It is there to reproduce older runs; with both
+#   penalties 0 it is PSFEx alone, as in Run 1.
+# - joint: all modes of all CCDs estimated together from the stars' S/N and fitted
+#   variances. joint_stars adds a correction that follows the PSF between the
+#   stars, reserve stars included (release v2.1.0-rc.2); jax_pixel makes that
+#   correction from pixels.
+# - zero, focal_plane, static: shrunk toward zero, toward the neighbouring CCDs,
+#   toward the template psfex_reg_static_template.
 # @sc [decision:star_selection_psf.psf_regularisation]
-# `jax_pixel` replaces star_field's HSM moments with pixel-level
-# Schur-complement Fisher statistics and an empirical-Bayes wind-anisotropic
-# exponential GP in JAX.
-# `jax_nonaffine_shared_optics` and `stack5_shared_optics` (chromatic) tighten
-# Stage-1 non-affine spatial modes to degree-4 + linear-only CCD terms and
-# replace Stage-2 per-exposure degree-8 polynomial + CCD jumps with a shared
-# 40-CCD static+dynamic optical prior (override via psfex_reg_static_template)
-# and a wind-anisotropic Von Karman turbulence GP to suppress PSF fit noise.
-psfex_reg_prior: fp_global        # zero | focal_plane | fp_global | static | joint | joint_stars | jax_pixel | rung2_nonaffine | stack5 | jax_nonaffine_shared_optics | stack5_shared_optics
+psfex_reg_prior: stack5
+# Read by the PSFs shrunk with a penalty: fp_global, focal_plane, zero, static.
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
+# Colours of the PSF stars, for a PSF with a colour term: a table (.npz, Parquet,
+# FITS or CSV) of ra, dec and bp_rp from Gaia, one row per star. Leaving it unset
+# when the colour term is active stops the run; write gaia_colour_cat: none to
+# give every star the mean UNIONS star's colour.
+# gaia_colour_cat: /path/to/gaia_colours.npz
 bpz_dir: ""                       # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
 bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
 
@@ -536,9 +546,10 @@ psf_star_field_eps: 1
 psf_static_ccd_map: ""
 
 # The reserve-star gate's thresholds hold for a CCD with at least this many
-# reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most
-# (0 = fixed thresholds). Use 12 with the 90/10 split.
-psf_reserve_ref_n: 0
+# reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most. 12 goes
+# with holding out 10% of the stars; 0, fixed thresholds, is there to reproduce
+# older runs, which held out 20%.
+psf_reserve_ref_n: 12
 
 # Metacalibration's noise correction and reconvolution kernel
 # (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
@@ -573,43 +584,41 @@ single_epoch_metacal_noise: ""
 # limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
-# Tile detection filter (tile_detect). Unset: config_tile_Sx.ini's round
-# gauss_3.0_7x7 at default_tile.sex's DETECT_THRESH, unchanged. Set, tile_detect
-# first builds a per-tile kernel from the tile's exposures' PSFEx models
-# (scripts/detect_kernel.py; psfex_interp_package/detect_kernel.py; regularized
-# in place when psfex_reg_* is active) and runs SExtractor with it at
-# detect_thresh (required with it, in sky sigmas as DETECT_THRESH): coadd_psf,
-# the tile-mean coadd PSF (15x15), or gauss3_psf_e, a 3-px Gaussian with the
-# tile-mean PSF's shape, or coadd_psf_map, which follows the PSF across the
-# tile: SExtractor detects (dual-image mode, FILTER N) on the tile
-# cross-correlated with the local coadd PSF, interpolated between the 16x16
-# grid points, and measures on the tile. For coadd_psf_map detect_thresh is in
-# sigmas of that filtered image, not of the raw tile. A round filter selects
-# noise excesses that deconvolve anti-aligned with the PSF (faint-end PSF
-# leakage); a kernel carrying the PSF's anisotropy does not. Needs psf_model
-# psfex; under tile_detection: unions_catalogue only detect_segmentation: round
-# is permitted (coupled modes need tile_detection: sextractor).
-# detect_kernel: coadd_psf_map
+# Tile detection (tile_detect). The defaults below apply where tile_detection is
+# sextractor and psf_model psfex, each following the one before it, so that a run
+# config can change or switch off one alone (run_config.detection_defaults). Runs
+# with the simulations' known PSF, and runs joined to the UNIONS catalogue, detect
+# through SExtractor's round 3-pixel filter at default_tile.sex's DETECT_THRESH.
+# They are not set here: a key set in this file would reach those runs too.
+#
+# detect_kernel, default coadd_psf_map: which objects exist is decided on the
+#   tile cross-correlated with its coadd PSF, which scripts/detect_kernel.py makes
+#   from the exposures' PSF models on a 16x16 grid. A round filter selects noise
+#   excesses that deconvolve anti-aligned with the PSF (faint-end PSF leakage); a
+#   kernel with the PSF's shape does not. coadd_psf is one tile-mean PSF as a
+#   SExtractor filter, gauss3_psf_e a 3-pixel Gaussian with that PSF's shape.
+#   null, the round filter alone, is there to reproduce older runs. Under
+#   unions_catalogue it needs detect_segmentation: round.
+# detect_thresh, default 4.0 with coadd_psf_map: SExtractor's DETECT_THRESH on
+#   that image, in sigmas of the filtered image, not of the raw tile. The other
+#   kernels need their own.
+# detect_segmentation, default round: outlines, deblending and measurements come
+#   from an ordinary SExtractor run on the tile, and only the choice of objects
+#   from the PSF-filtered image. Objects only the latter finds get a small round
+#   footprint (sextractor_package/decouple_detection.py). map takes outlines and
+#   neighbour labels from the PSF-filtered image too, which merges close pairs
+#   along the PSF axis.
+# counter_psf_filter, default true with detect_segmentation: round: that ordinary
+#   run filters with a Gaussian stretched across the tile-mean coadd PSF, so that
+#   close pairs merge equally in all directions. false, the round filter, is there
+#   to reproduce older runs. counter_psf_strength, in (0, 1] and 0.6 unless set,
+#   is the stretch: 1 makes PSF * filter round.
+# detect_kernel: null
 # detect_thresh: 4.0
-# detect_segmentation, with coadd_psf_map only: map (default) also takes the
-# footprints, deblending and UberSeg labels from the PSF-filtered image, which
-# merges close pairs along the PSF axis; round takes them from the unchanged
-# round (or counter-stretched) run and only the choice of objects from the
-# PSF-filtered image. Objects only the latter finds get a small round footprint
-# (sextractor_package/decouple_detection.py).
-# detect_segmentation: round
-#
-# Tile-mean counter-stretched SExtractor filter (psf_model: psfex only).
-# Replaces gauss_3.0_7x7.conv with a 15x15 Gaussian stretched across the tile's
-# mean coadd PSF so PSF * filter is round (within ~1.5% of gauss_3.0_7x7.conv's
-# L2 noise norm). False (default) leaves tile_detect unchanged. Under
-# tile_detection: unions_catalogue requires detect_segmentation: round (or use
-# tile_detection: sextractor).
-counter_psf_filter: false
-# Counter-stretch strength in (0, 1] when counter_psf_filter: true
-# (default 0.60 = close-pair alpha zero-crossing at FWHM=3.0 px; 1.0 = full Option A).
+# detect_segmentation: map
+# counter_psf_filter: false
 # counter_psf_strength: 0.6
-#
+
 # One Gaia DR3 star file (.npz from build_gaia_binaries.py --include-stars, or
 # FITS with RA, DEC, PHOT_G_MEAN_MAG) for MASK_NATIVE bits 1/2 and STAR_FLAG's
 # binary veto. Unset, a data run fetches each tile's stars from ESA's Gaia
@@ -650,7 +659,7 @@ counter_psf_filter: false
 # Every key but n_workers, here and under frostz, is part of the campaign: a
 # change reruns the photometry and the shapes of every finished tile, which
 # reclaimed exposures make destructive, so it needs its own `run:`.
-# tractor:
+tractor:
 #   band_dirs: [/path/to/multiband_tiles]
 #   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
 #   weightless_bands: ""
@@ -660,14 +669,17 @@ counter_psf_filter: false
 #   backend: auto        # auto | gpu | cpu | jax | numpy
 #   n_iter: 12
 #   sky: false
-#   sky_refit_sigma: ""
+  sky_refit_sigma: 5.0   # objects whose fitted sky is off by more than this many
+                         # sigma in a band are refitted with a free sky; "", off, is
+                         # there to reproduce older runs
 #   n_cell: 5            # PSF cells per tile side
 #   min_psf_stars: 12    # stars for a cell to have its own PSF
-#   n_workers: 1
+  n_workers: 8           # processes fitting one tile, photo-z's threads included
 
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
 # model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
-# stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them. Naming frostz.bundle turns it on; it needs
+# stack5_shared_optics) is evaluated at each galaxy's moments; others ignore
+# them. Naming frostz.bundle turns it on; it needs
 # tractor.band_dirs and tractor.dust_map. Its columns (final_cat_frostz.param)
 # go into the final catalogue, and each tile's table to frostz_sed-<tile>.parquet.
 # With fused_with_tractor (default) it runs in memory inside tile_tractor;
@@ -683,7 +695,7 @@ counter_psf_filter: false
 #   min_bands: 2
 
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
-# FLUX_SW_{g,r,i} or r_i/g_r/g_i) for chromatic PSF star fitting and
+# FLUX_SW_{g,r,i} or r_i/g_r/g_i) for a PSF with a colour term, its fit and its
 # validation; takes precedence over gaia_colour_cat (with Gaia fallback).
 # own_star_colour_cat: /path/to/own_stars.parquet
 

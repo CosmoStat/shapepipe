@@ -7,6 +7,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
 
 
@@ -41,6 +43,20 @@ def test_ccd_without_psf_stars_warns(tmp_path, monkeypatch):
     assert ok
     short = {r for r, n, expect, warn in details if n < expect}
     assert short == {"setools_runner", "star_colour_runner", "psfex_runner", "psfex_interp_runner"}
+
+
+@pytest.mark.parametrize("prior, short", [
+    ("stack5", set()), ("rung2_nonaffine", set()), ("fp_global", {"psfex_runner"})])
+def test_a_psf_fitted_without_psfex_leaves_one_file_per_ccd(
+        tmp_path, monkeypatch, prior, short):
+    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_PSFEX_REG_PRIOR", prior)
+    exp = _exposure(tmp_path, 40)
+    for i in range(40, 80):
+        (exp / "psfex_runner" / "output" / f"f{i}").unlink()
+    ok, details = _completeness().check_counts("exp_psf", exp)
+    assert ok
+    assert {r for r, n, expect, warn in details if n < expect} == short
 
 
 def test_exposure_without_regularised_psf_fails(tmp_path, monkeypatch):

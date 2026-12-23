@@ -97,6 +97,18 @@ def test_gaia_binary_handles_empty_catalogue(tmp_path, monkeypatch):
     assert list(flags) == [0, 0]
 
 
+def test_gaia_binary_fails_loudly_when_catalogue_is_off_sky(tmp_path, monkeypatch):
+    cat_file = tmp_path / "other_patch.npz"
+    np.savez(cat_file, ra=np.array([250.0, 250.2]), dec=np.array([40.0, 40.2]))
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(cat_file))
+    # Nearby CCD with no 1-arcsec binary match still passes.
+    flags = gaia_binary(np.array([250.5]), np.array([40.0]))
+    assert list(flags) == [0]
+    # Uncovered sky patch raises and names the file.
+    with pytest.raises(ValueError, match=r"other_patch\.npz.*within 1 deg"):
+        gaia_binary(np.array([150.0, 150.1]), np.array([30.0, 30.1]))
+
+
 def test_gaia_binary_fails_loudly_when_unset(monkeypatch):
     monkeypatch.delenv("SP_GAIA_BINARY_CAT", raising=False)
     with pytest.raises(ValueError, match="SP_GAIA_BINARY_CAT is not set"):

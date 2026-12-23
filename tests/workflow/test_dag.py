@@ -311,10 +311,11 @@ def _surface(campaign, resolve_dag):
 
 def _committed_value(shell, config_dir, option, env, monkeypatch):
     """``option`` of the module section of the ini ``shell`` runs, expanded
-    under ``env`` as ShapePipe expands it."""
+    under ``env`` as ShapePipe expands it. A rule that runs a node-local copy of
+    the ini (tile_detect, with a detection kernel) keeps its name and this option."""
     from shapepipe.pipeline.config import CustomParser
 
-    name = shell.split('shapepipe_run -c "$SP_CONFIG/')[1].split('"')[0]
+    name = shell.split('shapepipe_run -c "')[1].split('"')[0].rsplit("/", 1)[1]
     parser = CustomParser()
     parser.optionxform = str
     assert parser.read(config_dir / name)
@@ -377,7 +378,8 @@ def test_blend_handling_reaches_ngmix_only_under_uberseg(
                                     monkeypatch) == value
         assert mem == nf_mem, key
         if rule in SEG_MEM_MB:
-            assert mem == SEG_MEM_MB[rule], key
+            kernel = 6000 if (rule, detection) == ("tile_detect", "sextractor") else 0
+            assert mem == SEG_MEM_MB[rule] + kernel, key
         seg_exports = SEG_EXPORTS.get(rule, {})
         if seg_exports:
             assert {f"export {name}='{value}'"

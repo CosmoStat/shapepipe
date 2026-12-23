@@ -66,6 +66,7 @@ import re
 import sys
 from pathlib import Path
 
+import run_config
 from epoch_cuts import gather_manifests, read_chunk_logs
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image alone,
@@ -226,6 +227,10 @@ def check_counts(stage, run_dir):
                 expect = 40 * (1 + n_ci)
         elif stage == "tile_tractor":
             expect = 2 if os.environ.get("SP_FROSTZ_BUNDLE") else 1
+        elif stage == "exp_psf" and runner == "psfex_runner":
+            # A PSF fitted without PSFEx leaves a model per CCD and no psfex_cat.
+            if os.environ.get("SP_PSFEX_REG_PRIOR") in run_config.PIXEL_PSF_PRIORS:
+                expect = 40
         elif stage == "tile_vignets" and runner == "vignetmaker_runner":
             if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
                 "1",
@@ -276,7 +281,7 @@ STAGE_DIR = {
 # whitelist in this design — the count policy is the policy).
 _ERROR_RE = re.compile(
     r"traceback|exception|\berror\b|\bfailed\b|no such file|not found|"
-    r"killed|out of memory|oom|segmentation fault|bad chi2",
+    r"killed|out of memory|oom|segmentation fault|bad chi2|not enough stars",
     re.IGNORECASE)
 _TS_RE = re.compile(r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}\s*")
 _NOISE_RE = re.compile(r"A total of 0 errors were recorded")
