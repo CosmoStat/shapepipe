@@ -115,6 +115,72 @@ def _wrap_idx_nb(j, npad):
     return j
 
 
+@njit(cache=True, inline="always", fastmath=True)
+def _cubic4_weights_f32_nb(f):
+    """Branchless Catmull-Rom / GalSim Cubic weights in float32."""
+    f32 = np.float32(f)
+    u32 = np.float32(1.0) - f32
+    return (
+        np.float32(-0.5) * f32 * u32 * u32,
+        np.float32(1.0) + f32 * f32 * (np.float32(-2.5) + np.float32(1.5) * f32),
+        np.float32(1.0) + u32 * u32 * (np.float32(-2.5) + np.float32(1.5) * u32),
+        np.float32(-0.5) * u32 * f32 * f32,
+    )
+
+
+@njit(cache=True)
+def _mirror_rfft_pad_split_f32_nb(half, npad):
+    """Mirror (npad, npad//2+1) rfft2 table -> split (re, im) (npad+6, npad+6) float32 tables."""
+    nhalf = npad // 2 + 1
+    out_r = np.empty((npad + 6, npad + 6), dtype=np.float32)
+    out_i = np.empty((npad + 6, npad + 6), dtype=np.float32)
+    for iy in range(npad):
+        for ix in range(nhalf):
+            v = half[iy, ix]
+            out_r[iy, ix] = np.float32(v.real)
+            out_i[iy, ix] = np.float32(v.imag)
+        neg_y = (npad - iy) % npad
+        for ix in range(nhalf, npad):
+            v = half[neg_y, npad - ix]
+            out_r[iy, ix] = np.float32(v.real)
+            out_i[iy, ix] = np.float32(-v.imag)
+        for ix in range(6):
+            out_r[iy, npad + ix] = out_r[iy, ix]
+            out_i[iy, npad + ix] = out_i[iy, ix]
+    for iy in range(6):
+        for ix in range(npad + 6):
+            out_r[npad + iy, ix] = out_r[iy, ix]
+            out_i[npad + iy, ix] = out_i[iy, ix]
+    return out_r, out_i
+
+
+@njit(cache=True, inline="always", fastmath=True)
+def _contract4x4_split_f32_nb(tr, ti, jy, jx, x0, x1, x2, x3, y0, y1, y2, y3):
+    """Separable 4x4 dot product on cyclic-padded split float32 tables."""
+    ar = (tr[jy, jx] * x0 + tr[jy, jx + 1] * x1 + tr[jy, jx + 2] * x2 + tr[jy, jx + 3] * x3) * y0
+    ai = (ti[jy, jx] * x0 + ti[jy, jx + 1] * x1 + ti[jy, jx + 2] * x2 + ti[jy, jx + 3] * x3) * y0
+    ar += (tr[jy + 1, jx] * x0 + tr[jy + 1, jx + 1] * x1 + tr[jy + 1, jx + 2] * x2 + tr[jy + 1, jx + 3] * x3) * y1
+    ai += (ti[jy + 1, jx] * x0 + ti[jy + 1, jx + 1] * x1 + ti[jy + 1, jx + 2] * x2 + ti[jy + 1, jx + 3] * x3) * y1
+    ar += (tr[jy + 2, jx] * x0 + tr[jy + 2, jx + 1] * x1 + tr[jy + 2, jx + 2] * x2 + tr[jy + 2, jx + 3] * x3) * y2
+    ai += (ti[jy + 2, jx] * x0 + ti[jy + 2, jx + 1] * x1 + ti[jy + 2, jx + 2] * x2 + ti[jy + 2, jx + 3] * x3) * y2
+    ar += (tr[jy + 3, jx] * x0 + tr[jy + 3, jx + 1] * x1 + tr[jy + 3, jx + 2] * x2 + tr[jy + 3, jx + 3] * x3) * y3
+    ai += (ti[jy + 3, jx] * x0 + ti[jy + 3, jx + 1] * x1 + ti[jy + 3, jx + 2] * x2 + ti[jy + 3, jx + 3] * x3) * y3
+    return float(ar), float(ai)
+
+
+@njit(cache=True, inline="always", fastmath=True)
+def _gather_cubic4_split_nb(tr, ti, npad, inv_dk, kx, ky):
+    fx = kx * inv_dk
+    fy = ky * inv_dk
+    f0x = math.floor(fx)
+    f0y = math.floor(fy)
+    jx = _wrap_idx_nb(int(f0x) - 1, npad)
+    jy = _wrap_idx_nb(int(f0y) - 1, npad)
+    x0, x1, x2, x3 = _cubic4_weights_f32_nb(fx - f0x)
+    y0, y1, y2, y3 = _cubic4_weights_f32_nb(fy - f0y)
+    return _contract4x4_split_f32_nb(tr, ti, jy, jx, x0, x1, x2, x3, y0, y1, y2, y3)
+
+
 @njit(cache=True)
 def _mirror_rfft_pad_nb(half, npad):
     """Mirror (npad, npad//2+1) rfft2 table -> (npad+6, npad+6) cyclic-padded table."""
@@ -294,12 +360,12 @@ def _gather_point_nb(tab, npad, inv_dk, kx, ky):
 
 @njit(cache=True, fastmath=True)
 def _build_fusion_nb(
-    t_img, t_noi, t_psf, npad, npad_psf, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+    t_img, t_noi, psf_r, psf_i, npad, npad_psf, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
     shear_mats, psf_flux, sigma_target, kcut_img2, kcut_noi2, pk2, dc2,
     frac, gauss_cut2, floor2,
 ):
-    """Fused half-plane gather for FusionFilter: galaxy pass, noise gather (reusing
-    the same coordinates and Quintic weights), and rotated-PSF factors."""
+    """Fused half-plane gather for FusionFilter: 6x6 Quintic on image/noise,
+    4x4 Cubic on the smooth 5x-padded PSF k-table, and rotated-PSF factors."""
     nhalf = npix // 2 + 1
     inv_dk = npad / (2.0 * math.pi)
     inv_dk_psf = npad_psf / (2.0 * math.pi)
@@ -338,7 +404,7 @@ def _build_fusion_nb(
         M_pN[t] = j_t @ (S @ R90) @ j_inv_t
     swap = np.array([0, 2, 1, 4, 3], dtype=np.int32)
 
-    # Pass 1: gather t_psf, t_img, and t_noi (for type swap[t]) at M_A[t] @ k.
+    # Pass 1: gather PSF, t_img, and t_noi (for type swap[t]) at M_A[t] @ k.
     for t in range(5):
         ts = swap[t]
         a00, a01 = M_A[t, 0, 0], M_A[t, 0, 1]
@@ -355,16 +421,21 @@ def _build_fusion_nb(
                     tx = ix * exact_stride
                     if a2A <= pk2:
                         if same_pad:
-                            denA = t_psf[ty, tx]
+                            dr = float(psf_r[ty, tx])
+                            di = float(psf_i[ty, tx])
                         else:
-                            denA = _gather_point_nb(t_psf, npad_psf, inv_dk_psf, kx, ky)
-                        dmag2 = denA.real * denA.real + denA.imag * denA.imag
+                            dr, di = _gather_cubic4_split_nb(psf_r, psf_i, npad_psf, inv_dk_psf, kx, ky)
+                        dmag2 = dr * dr + di * di
                         if dmag2 > 1e-60:
-                            fa = tr_arr[iy, ix] * denA.conjugate() / (dmag2 + floor2)
+                            inv_d = 1.0 / (dmag2 + floor2)
+                            tr = tr_arr[iy, ix]
+                            far = (tr.real * dr + tr.imag * di) * inv_d
+                            fai = (tr.imag * dr - tr.real * di) * inv_d
                             if a2A <= dc2:
-                                pts_h[0, iy, ix] = fa.real * fa.real + fa.imag * fa.imag
+                                pts_h[0, iy, ix] = far * far + fai * fai
                             if a2A <= kcut_img2:
-                                khs_gal[0, iy, ix] = np.complex64(t_img[ty, tx] * fa)
+                                gi = t_img[ty, tx]
+                                khs_gal[0, iy, ix] = np.complex64(complex(gi.real * far - gi.imag * fai, gi.real * fai + gi.imag * far))
                     if in_gmask[iy, ix]:
                         kxp = p00 * kx + p01 * ky
                         kyp = p10 * kx + p11 * ky
@@ -397,17 +468,24 @@ def _build_fusion_nb(
                     wy0, wy1, wy2, wy3, wy4, wy5 = _quintic_weights_nb(fy - f0y)
                     if in_A:
                         if same_pad:
-                            denA = _contract6x6_nb(t_psf, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                            jx4 = _wrap_idx_nb(int(f0x) - 1, npad)
+                            jy4 = _wrap_idx_nb(int(f0y) - 1, npad)
+                            cx0, cx1, cx2, cx3 = _cubic4_weights_f32_nb(fx - f0x)
+                            cy0, cy1, cy2, cy3 = _cubic4_weights_f32_nb(fy - f0y)
+                            dr, di = _contract4x4_split_f32_nb(psf_r, psf_i, jy4, jx4, cx0, cx1, cx2, cx3, cy0, cy1, cy2, cy3)
                         else:
-                            denA = _gather_point_nb(t_psf, npad_psf, inv_dk_psf, kxA, kyA)
-                        dmag2 = denA.real * denA.real + denA.imag * denA.imag
+                            dr, di = _gather_cubic4_split_nb(psf_r, psf_i, npad_psf, inv_dk_psf, kxA, kyA)
+                        dmag2 = dr * dr + di * di
                         if dmag2 > 1e-60:
-                            fa = tr_arr[iy, ix] * denA.conjugate() / (dmag2 + floor2)
+                            inv_d = 1.0 / (dmag2 + floor2)
+                            tr = tr_arr[iy, ix]
+                            far = (tr.real * dr + tr.imag * di) * inv_d
+                            fai = (tr.imag * dr - tr.real * di) * inv_d
                             if a2A <= dc2:
-                                pts_h[t, iy, ix] = fa.real * fa.real + fa.imag * fa.imag
+                                pts_h[t, iy, ix] = far * far + fai * fai
                             if a2A <= kcut_img2:
                                 ga = _contract6x6_c64_nb(t_img, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
-                                khs_gal[t, iy, ix] = np.complex64(ga * fa)
+                                khs_gal[t, iy, ix] = np.complex64(complex(ga.real * far - ga.imag * fai, ga.real * fai + ga.imag * far))
                     if in_N:
                         gn_arr[t, iy, ix] = _contract6x6_c64_nb(t_noi, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
 
@@ -429,8 +507,8 @@ def _build_fusion_nb(
                 kyp = p10 * kx + p11 * ky
                 a2N = kxp * kxp + kyp * kyp
                 if a2N <= pk2:
-                    denN = _gather_point_nb(t_psf, npad_psf, inv_dk_psf, kxp, kyp)
-                    dmag2 = denN.real * denN.real + denN.imag * denN.imag
+                    dr, di = _gather_cubic4_split_nb(psf_r, psf_i, npad_psf, inv_dk_psf, kxp, kyp)
+                    dmag2 = dr * dr + di * di
                     if dmag2 > 1e-60:
                         tr = tr_arr[iy, ix]
                         if has_frac:
@@ -438,10 +516,12 @@ def _build_fusion_nb(
                             kyi = i10 * kx + i11 * ky
                             ang = ((kxi + kyi) - (kxp + kyp)) * frac
                             tr = tr * complex(math.cos(ang), math.sin(ang))
-                        fn = tr * denN.conjugate() / (dmag2 + floor2)
-                        fN[t, iy, ix] = fn
+                        inv_d = 1.0 / (dmag2 + floor2)
+                        fnr = (tr.real * dr + tr.imag * di) * inv_d
+                        fni = (tr.imag * dr - tr.real * di) * inv_d
+                        fN[t, iy, ix] = complex(fnr, fni)
                         if a2N <= dc2:
-                            pts_rot_h[t, iy, ix] = fn.real * fn.real + fn.imag * fn.imag
+                            pts_rot_h[t, iy, ix] = fnr * fnr + fni * fni
 
     return khs_gal, gn_arr, fN, pts_h, pts_rot_h
 
@@ -1218,7 +1298,6 @@ def metacal_epoch(
     pad_psf = np.zeros((npad_psf, npad_psf), dtype=np.float64)
     h_psf = sp_fft.rfft2(_pad_shifted(psf_src, pad_psf, psf_dim, psf_r))
     psf_maxk = _maxk_scan_half_nb(h_psf, psf_flux, npad_psf, LANCZOS15_KRANGE_PIX)
-    t_psf = _mirror_rfft_pad_nb(h_psf, npad_psf)
     pk2 = psf_maxk * psf_maxk
 
     pad32 = np.zeros((npad, npad), dtype=np.float32)
@@ -1231,6 +1310,7 @@ def metacal_epoch(
     floor2 = (DECONV_FLOOR * psf_flux) ** 2
 
     if mode == "fixnoise":
+        t_psf = _mirror_rfft_pad_nb(h_psf, npad)
         n_rot = np.rot90(noise, k=1)
         h_noi = sp_fft.rfft2(_pad_shifted(n_rot, pad32, dim, r))
         kcut_noi = min(_maxk_scan_half_nb(h_noi, float(n_rot.sum()), npad, LANCZOS15_KRANGE_PIX), psf_maxk)
@@ -1245,6 +1325,7 @@ def metacal_epoch(
         return (im_gal + np.rot90(im_noi, k=3, axes=(-2, -1))).astype(np.float64), sigma_target, 2.0
 
     # FusionFilter
+    psf_r, psf_i = _mirror_rfft_pad_split_f32_nb(h_psf, npad_psf)
     dk_pad = 2.0 * math.pi / npad
     max_ix_d = min(int(math.ceil(LANCZOS15_KRANGE_PIX / dk_pad)), npad // 2)
     dc = min((max_ix_d + 1) * dk_pad, psf_maxk)
@@ -1256,7 +1337,7 @@ def metacal_epoch(
     t_noi = _mirror_rfft_pad_nb(h_noi, npad)
 
     khs_gal, gn_arr, fN, pts_h, pts_rot_h = _build_fusion_nb(
-        t_img, t_noi, t_psf, npad, npad_psf, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+        t_img, t_noi, psf_r, psf_i, npad, npad_psf, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
         _SHEAR_MATS, psf_flux, sigma_target, kcut_img * kcut_img,
         kcut_noi * kcut_noi, pk2, dc2, frac, gauss_cut2, floor2,
     )
