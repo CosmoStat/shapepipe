@@ -39,7 +39,9 @@ and one metacalibrated image:
    existence from the existence filter at ``NSIG_EXIST``.
    A detection whose epochs disagree about its flux is an asteroid, a piece of
    a satellite or bleed trail, or what is left of a cosmic ray, and becomes no
-   row (:meth:`Coadder.disagree`). It stays a neighbour of the others.
+   row (:meth:`Coadder.disagree`). Neither does one that is brightest where it
+   meets sky no epoch shows: it is the rest of an object whose centre is hidden.
+   Both stay neighbours of the others.
 3. Each detected segment whose centre lies in the patch's cell becomes a row
    (:func:`patch_rows`). Metacalibration shears each patch about its own
    centre, so a sheared image's centres are taken back to the unsheared sky
@@ -604,7 +606,8 @@ class Coadder:
 
     def decisions(self, images, t):
         """Footprints of metacalibrated image ``t``: :func:`decide` on its coadds,
-        and :meth:`disagree` at each footprint's peak.
+        less those whose peak touches sky that no epoch shows, as the object may
+        peak beyond it, and those whose epochs :meth:`disagree` at the peak.
 
         Returns
         -------
@@ -622,7 +625,9 @@ class Coadder:
         if status:
             found = list(status)
             peaks = np.array(ndimage.maximum_position(nu, labels, found))
-            for lab in np.array(found)[self.disagree(images, t, *peaks.T)]:
+            unseen = ndimage.binary_dilation(self.wmap[t].sum(axis=0) == 0, _EIGHT)
+            drop = unseen[tuple(peaks.T)] | self.disagree(images, t, *peaks.T)
+            for lab in np.array(found)[drop]:
                 labels[labels == lab] = -lab
                 del status[int(lab)]
         return labels, status, nu, image

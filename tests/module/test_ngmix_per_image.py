@@ -300,6 +300,19 @@ def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):
         assert near(found, x, 0.0) == 1 and len(found) <= 2, (t, found)
 
 
+def test_a_galaxy_whose_centre_no_exposure_shows_gives_no_row(tmp_path):
+    """The only exposure ends 8 pixels from a bright galaxy: the part of its
+    light that is still shown is brightest at the border of what is shown, and
+    is no galaxy of its own."""
+    x = _wcs(0).all_world2pix(*GRID.sky((0.0, 0.0)), 0)[0].item()
+    for gap, n in ((8, 0), (20, 1)):
+        root = draw(tmp_path / str(gap), [(0.0, 0.0, 4000.0, 0.3, 0.0, 0.0)],
+                    n_exp=1, columns=round(x) + gap)
+        for t, rows in run(root, [(0.0, 0.0)], (MID,)).items():
+            found = positions(rows) if len(rows) else np.zeros((0, 2))
+            assert (np.hypot(*found.T) < 3).sum() == n, (gap, t, found)
+
+
 @pytest.mark.parametrize("gap", [6, 14])
 @pytest.mark.parametrize("hlr", [0.3, 0.8])
 def test_a_ccd_edge_beside_a_galaxy_leaves_its_shape(tmp_path, hlr, gap):
