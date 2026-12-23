@@ -17,9 +17,9 @@ inputs:
   exposures: $staged/project/6001537/unions-wl/exposures
   masks: $staged/project/6001537/unions-wl/masks/dr6-2026-09-29
 outputs:
-  run_dir: /n23data1/cdaley/unions-pipeline/two-tiles/work
-  products_dir: /n23data1/cdaley/unions-pipeline/two-tiles/products
-  index_db: /n23data1/cdaley/unions-pipeline/two-tiles/products/index/run_index.sqlite
+  run_dir: /n23data1/$USER/unions-pipeline/two-tiles/work
+  products_dir: /n23data1/$USER/unions-pipeline/two-tiles/products
+  index_db: /n23data1/$USER/unions-pipeline/two-tiles/products/index/run_index.sqlite
 
 # Gaia's stars around these tiles in one file, for nodes that cannot reach the
 # Gaia archive. Without it the run fetches each tile's.

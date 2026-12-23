@@ -105,7 +105,7 @@ input_types:
 # Entries per machine (SP_PROFILE, default nibi; implemented: fir, nibi,
 # narval, rorqual, trillium, candide) and input_type. A run config may instead
 # state `machine:`, which must then agree with SP_PROFILE.
-# - base_dir
+# - base_dir: available as `$base_dir` in the paths; `$USER` is whoever runs
 # - shards: how `sp submit` cuts a campaign into `sp run --in-allocation` jobs
 #   on this machine (workflow/scripts/shards.py documents each key); a run
 #   config's own `shards:` overrides it key by key
@@ -305,9 +305,9 @@ machines:
         catalogues: vos:cfis/tiles_DR6
       # /n23data1 has the bandwidth and the room; /n17data does not.
       outputs: &candide_outputs
-        run_dir: /n23data1/cdaley/unions-pipeline/work/$run
-        products_dir: /n23data1/cdaley/unions-pipeline/runs/$run
-        index_db: /n23data1/cdaley/unions-pipeline/runs/$run/index/run_index.sqlite
+        run_dir: /n23data1/$USER/unions-pipeline/work/$run
+        products_dir: /n23data1/$USER/unions-pipeline/runs/$run
+        index_db: /n23data1/$USER/unions-pipeline/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/containers/shapepipe_develop-runtime-20260718.sif
     image_sims:
       retrieve: symlink
@@ -608,9 +608,13 @@ counter_psf_filter: false
 # unions_match_radius: 1.0
 # unions_match_min_fraction: 0.98
 
-# Tile store (vignets, WCS). Unset: the profile's /local/scratch bind (nibi
-# node NVMe; candide a shared NFS directory, see profiles/candide/config.yaml).
-# tile_store_root: /n23data1/<user>/shapepipe/tilestore
+# Tile store (vignets, WCS). Unset, `sp run --in-allocation` keeps it with the
+# work on the job's node-local disk, and a run of one Slurm job per rule in the
+# profile's /local/scratch bind (nibi node NVMe; candide a shared NFS directory,
+# see profiles/candide/config.yaml). Set, here or in a machine's entry, both use
+# it, except that a split shard (shards.ngmix_job) keeps its store with the work
+# it carries from one job to the next.
+# tile_store_root: /n23data1/$USER/unions-pipeline/tilestore
 
 # Tractor forced photometry of every detection (tractor_runner,
 # config_tile_Tr.ini). Naming tractor.band_dirs turns it on; without it a run

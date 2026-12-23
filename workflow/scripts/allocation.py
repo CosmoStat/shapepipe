@@ -44,9 +44,9 @@ Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. SP_ALLOC_SHARE=k gives this run 1/k
 of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
-memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. A run config
-may name a `tile_store_root` on another disk: the postage stamps of ten
-star-rich tiles do not fit in the RAM beside 26 exposures.
+memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. A run config,
+or the machine's entry, may name a `tile_store_root` on another disk: the
+postage stamps of ten star-rich tiles do not fit in the RAM beside 26 exposures.
 
 With ``ngmix_backend: jax`` the campaign's ngmix runs on the allocation's
 GPUs: one server per GPU starts before Snakemake and stops before
@@ -328,7 +328,26 @@ def publish(local, dest, status, star_thresh=None, with_exp=False):
     return complete
 
 
-def _reset_local_for_psf_pass(local):
+def tile_store_root(cfg, local, split):
+    """Where the campaign's tile stores go: the resolved `tile_store_root`, else
+    the campaign's node-local root. A split run carries its stores between jobs
+    in work_keep.tar, so they stay under ``local``."""
+    if split or not cfg.get("tile_store_root"):
+        return local / "tile-store"
+    return Path(cfg["tile_store_root"])
+
+
+def local_tag(local):
+    """tile.smk's LOCAL_TAG for the campaign's run dir under ``local``."""
+    return hashlib.sha1(str(local / "work").encode()).hexdigest()[:8]
+
+
+def own_stores(store_root, local):
+    """This campaign's stores under ``store_root``, which others may share."""
+    return list(store_root.glob(f"sp-*{local_tag(local)}-*"))
+
+
+def _reset_local_for_psf_pass(local, store_root):
     """Clear only PSF, galaxy-PSF interp, ngmix and merge outputs inside ``local``.
 
     Preserves the unpacked container image, split/weightmask exposures,
@@ -372,7 +391,7 @@ def _reset_local_for_psf_pass(local):
             for pat in ("run_sp_tile_PiViVi", "run_sp_tile_ngmix_*", "run_sp_tile_genshear_*"):
                 for p in mods.glob(pat):
                     shutil.rmtree(p, ignore_errors=True)
-    for store in (local / "tile-store").glob("sp-*-*"):
+    for store in own_stores(store_root, local):
         pv = store / "output" / "run_sp_tile_PiViVi"
         for sub in ("psfex_interp_runner", "logs", "tmp"):
             shutil.rmtree(pv / sub, ignore_errors=True)
@@ -471,7 +490,7 @@ def main():
         # LOCAL_TAG), and the run dir is now under this job's root. tar restores
         # each store's mtime from the prep, and tile_local() removes stores older
         # than a day, so each is touched as it is renamed.
-        tag = hashlib.sha1(str(local / "work").encode()).hexdigest()[:8]
+        tag = local_tag(local)
         for d in (local / "tile-store").glob("sp-*-*"):
             store = d.with_name(f"sp-{tag}-{d.name.split('-', 2)[2]}")
             d.rename(store)
@@ -490,9 +509,8 @@ def main():
                       "run_dir": str(local / "work"),
                       "products_dir": str(local / "products"),
                       "index_db": str(local / "products" / "index" / "run_index.sqlite")}
-    # A split run carries its tile store between jobs in work_keep.tar, so it stays under `local`.
-    if split or not raw.get("tile_store_root"):
-        raw["tile_store_root"] = str(local / "tile-store")
+    store_root = tile_store_root(cfg, local, split)
+    raw["tile_store_root"] = str(store_root)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,
@@ -557,7 +575,7 @@ def main():
                 shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
             pdest.mkdir(parents=True, exist_ok=True)
             if idx > 0:
-                _reset_local_for_psf_pass(local)
+                _reset_local_for_psf_pass(local, store_root)
             pass_raw = dict(raw)
             pass_raw["clean"] = False
             pass_raw["clean_tiles"] = False
@@ -588,7 +606,7 @@ def main():
             }
             cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
                    "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-                   "--resources", f"mem_mb={mem_mb}", *_packing_args(pass_raw),
+                   "--resources", f"mem_mb={mem_mb}", *_packing_args({**cfg, **spec}),
                    *extra]
             print(f"sp: pass {pname} ({idx + 1}/{len(passes)}, reuse_prep={pass_raw['psf_reuse_prep']}) "
                   f"in allocation {pstatus['job']} on {pstatus['node']}: {cores} cores, "
@@ -612,7 +630,8 @@ def main():
         gpu_servers.stop(servers)
         gpu_servers.stop(psf_servers)
         (dest / "PASS_TIMINGS.json").write_text(json.dumps(timings, indent=1) + "\n")
-        shutil.rmtree(local, ignore_errors=True)
+        for root in (*own_stores(store_root, local), local):
+            shutil.rmtree(root, ignore_errors=True)
         sys.exit(overall_rc)
 
     if split == "prep":
@@ -649,7 +668,8 @@ def main():
             (dest / "work_keep.tar").symlink_to(tar)
     if split == "finish" and complete and not shards.get("keep_work"):
         drop_keep(dest)
-    shutil.rmtree(local, ignore_errors=True)
+    for root in (*own_stores(store_root, local), local):
+        shutil.rmtree(root, ignore_errors=True)
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
           f"{status['n_final_tiles']}/{len(tiles)} final catalogues; "
           f"{'complete' if complete else 'incomplete'} -> {dest}", flush=True)

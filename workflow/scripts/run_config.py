@@ -14,6 +14,7 @@ CLI (used by bin/sp): run_config.py CONFIG_YAML RUN_CONFIG KEY[.SUBKEY]
 prints the resolved value, or an empty line if unset. RUN_CONFIG may be "".
 """
 
+import getpass
 import os
 import re
 import sys
@@ -58,7 +59,7 @@ def _expand(value, variables):
     """Replace $name / ${name} for each set name in `variables`.
 
     Names come from every top-level scalar in the config plus `base_dir` from
-    the machines: entry, so a run config can name its own shorthands -- a long
+    the machines: entry and `USER`, whoever runs, so a run config can name its own shorthands -- a long
     output root written once and reused, rather than repeated per path. An
     unknown name is left as-is, which is what makes the "unresolved" check
     below able to see it.
@@ -87,8 +88,8 @@ def apply_defaults(config):
 
     A key already in `config` wins; for dict values (`inputs`, `outputs`) the
     merge is per sub-key. Every resolved key then has `$name` / `${name}`
-    expanded: `$base_dir` is machines[machine].base_dir, and any top-level
-    scalar is a variable too (`$run` is the top-level `run:`).
+    expanded: `$base_dir` is machines[machine].base_dir, `$USER` whoever runs,
+    and any top-level scalar is a variable too (`$run` is the top-level `run:`).
 
     Last, the switches that follow another key are filled where unset: native
     detection columns follow `tile_detection: sextractor`, per-image detection
@@ -108,6 +109,7 @@ def apply_defaults(config):
     variables = {k: v for k, v in config.items()
                  if isinstance(v, (str, int, float))}
     variables["base_dir"] = entry.get("base_dir")
+    variables["USER"] = getpass.getuser()
     for _ in range(10):
         resolved = {k: (_expand(v, variables) if isinstance(v, str) else v)
                     for k, v in variables.items()}

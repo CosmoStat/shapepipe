@@ -238,3 +238,35 @@ def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
     assert stage_cadc.staged(tiles, inputs, **options)
     stage_cadc.gaia_path("203.273", inputs).unlink()
     assert not stage_cadc.staged(tiles, inputs, **options)
+
+
+def test_tile_store_goes_where_the_run_config_then_the_machine_says(tmp_path):
+    """An allocation run's tile stores go to the resolved tile_store_root, else
+    with the work on the node; a split run's always stay with its work."""
+    local = tmp_path / "sp-run"
+
+    def root(machine, run, split=""):
+        cfg = allocation.run_config.apply_defaults(
+            {"run": "r1", "machine": "m", "machines": {"m": {"data": machine}}, **run})
+        return allocation.tile_store_root(cfg, local, split)
+
+    machine, run = {"tile_store_root": "/big/$run"}, {"tile_store_root": "/mine/$run"}
+    assert root({}, {}) == local / "tile-store"
+    assert root(machine, {}) == Path("/big/r1")
+    assert root(machine, run) == Path("/mine/r1")
+    assert root(machine, run, "prep") == local / "tile-store"
+
+
+def test_a_pass_resets_only_its_own_stores_on_a_shared_root(tmp_path):
+    """On a tile_store_root several campaigns share, a star-split pass clears the
+    PSF stamps of its own stores and leaves the others'."""
+    local, shared = tmp_path / "local", tmp_path / "shared"
+    local.mkdir()
+    own = shared / f"sp-{allocation.local_tag(local)}-202.273"
+    other = shared / "sp-01234567-202.273"
+    psf = Path("output/run_sp_tile_PiViVi/psfex_interp_runner")
+    for store in (own, other):
+        (store / psf).mkdir(parents=True)
+    assert allocation.own_stores(shared, local) == [own]
+    allocation._reset_local_for_psf_pass(local, shared)
+    assert not (own / psf).exists() and (other / psf).exists()

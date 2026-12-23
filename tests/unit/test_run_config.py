@@ -177,6 +177,22 @@ def test_run_config_shorthands_nest_and_run_is_written_back():
     assert run_config.unresolved(cfg) == []
 
 
+def test_candide_writes_under_whoever_runs(monkeypatch):
+    """The candide entry's output paths are the invoking user's."""
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    for name in ("LOGNAME", "USER"):
+        monkeypatch.setenv(name, "someone")
+    for input_type in ("data", "image_sims"):
+        config = yaml.safe_load(CONFIG_YAML.read_text())
+        cfg = run_config.apply_defaults(
+            {**config, "run": "r1", "input_type": input_type})
+        assert cfg["outputs"] == {
+            "run_dir": "/n23data1/someone/unions-pipeline/work/r1",
+            "products_dir": "/n23data1/someone/unions-pipeline/runs/r1",
+            "index_db": "/n23data1/someone/unions-pipeline/runs/r1/index/run_index.sqlite",
+        }
+
+
 def test_run_holding_an_unknown_variable_is_reported():
     cfg = run_config.apply_defaults(_machine_config("/b", run="$nope"))
     assert "run" in run_config.unresolved(cfg)

@@ -473,9 +473,10 @@ catalogue as a data campaign, written by the same `final_cat_merge` rule:
 `n_tiles` attribute (there is no `n_tiles_final.txt`).
 
 On candide, when each rule is its own Slurm job, the tile store is not node-local: the profile binds a shared NFS
-directory to `/local/scratch`, never the node's `/tmp`. To use another directory,
-set `tile_store_root:` in the run config; `sp run` binds it to `/local/scratch`
-for that campaign. The store names carry a per-campaign hash, so all branches can
+directory of the user's to `/local/scratch`, never the node's `/tmp`. To use another
+directory, set `tile_store_root:` in the run config; `sp run` binds it to
+`/local/scratch` for that campaign, inside an allocation too, where the store is
+otherwise with the work on the job's node-local disk. The store names carry a per-campaign hash, so all branches can
 share one root.
 
 Two run-config keys add to the profile's container flags for one campaign:
