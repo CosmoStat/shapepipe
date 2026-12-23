@@ -997,6 +997,8 @@ class Postage_stamp():
         interpolated : numpy.ndarray of bool
             Its interpolated defect pixels (:func:`interpolated_defects`).
         """
+        if not defect.any():
+            return
         distance = centre_distance(defect.shape)
         noisefill = defect & ~interpolated
         if interpolated.any():
@@ -2987,9 +2989,10 @@ def grown_cosmic_rays(flag):
     The epoch cuts and the defect diagnostics read the flags as delivered.
     """
     flag = np.asarray(flag).astype(np.int64)
-    ray = binary_dilation(
-        (flag & COSMIC_RAY) != 0, structure=np.ones((3, 3), dtype=bool)
-    )
+    ray_src = (flag & COSMIC_RAY) != 0
+    if not ray_src.any():
+        return flag
+    ray = binary_dilation(ray_src, structure=np.ones((3, 3), dtype=bool))
     return flag | ray * COSMIC_RAY
 
 
@@ -3040,13 +3043,16 @@ def interpolated_defects(defect, neighbour, blend_handling,
             f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
             + f" {DEFECT_FILLS}"
         )
-    if defect_fill == "noise":
-        return np.zeros_like(np.asarray(defect, dtype=bool))
+    defect = np.asarray(defect, dtype=bool)
+    if defect_fill == "noise" or not defect.any():
+        return np.zeros_like(defect)
     removed = neighbour if blend_handling == "noisefill" else None
     short = interpolable_defects(defect, removed)
     if flag is None:
         return short
     ray = (np.asarray(flag).astype(np.int64) & COSMIC_RAY) != 0
+    if not (ray & defect).any():
+        return short
     return short | (
         ray & interpolable_defects(defect, removed, MAX_COSMIC_RAY_RUN)
     )
@@ -3407,12 +3413,21 @@ def prepare_ngmix_weights(
         )[restore]
         weight_map[zero] = 0.0
 
-    missing = np.pad(defect & ~interpolated, 1, constant_values=True)
-    reached = (
-        distance_transform_edt(~missing)[1:-1, 1:-1] <= MISSING_LIGHT_REACH
-    )
-    if weight_map[~reached].any():
-        weight_map[reached] = 0.0
+    unfilled = defect & ~interpolated
+    if not unfilled.any():
+        m = MISSING_LIGHT_REACH
+        if weight_map[m:-m, m:-m].any():
+            weight_map[:m, :] = 0.0
+            weight_map[-m:, :] = 0.0
+            weight_map[:, :m] = 0.0
+            weight_map[:, -m:] = 0.0
+    else:
+        missing = np.pad(unfilled, 1, constant_values=True)
+        reached = (
+            distance_transform_edt(~missing)[1:-1, 1:-1] <= MISSING_LIGHT_REACH
+        )
+        if weight_map[~reached].any():
+            weight_map[reached] = 0.0
 
     return gal_filled, weight_map, noise_img
 
