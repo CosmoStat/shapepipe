@@ -183,7 +183,10 @@ tile_list: /path/to/tiles.txt
   after failures: a failed shard is resubmitted whole. The machine entry's
   `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
   job on whole-node clusters, sbatch flags); a run config's `shards:`
-  overrides it.
+  overrides it. A key the run config leaves out takes the checkout's default at
+  each `sp submit`, so before moving the checkout under an unfinished campaign,
+  write the `tile_detection` and `ngmix_backend` its finished shards ran with
+  into the run config; nothing compares the shards.
 - **`sp status`** reads each shard's published record and the queue, and the
   cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
   per tile, into `<products_dir>/status.json`.
