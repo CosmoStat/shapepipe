@@ -99,7 +99,7 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     cfg_path = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis" / "config_exp_jax_psf.ini"
     monkeypatch.setenv("SP_RUN", "/tmp/sp_run")
     monkeypatch.setenv("SP_CONFIG", str(cfg_path.parent))
-    monkeypatch.setenv("SP_INPUT_MASKS", "/tmp/masks")
+    monkeypatch.setenv("SP_STAR_MASK", "none")
     monkeypatch.setenv("SP_STAR_TRAIN_RATIO", "90")
     monkeypatch.setenv("SP_STAR_TEST_RATIO", "10")
     monkeypatch.setenv("SP_BPZ_DIR", "/tmp/bpz")

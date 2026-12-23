@@ -381,3 +381,62 @@ def test_same_size_new_bytes_changes_the_manifest(store):
     assert store.manifest.read_bytes() != before
     (entry,) = json.loads(store.manifest.read_text())["files"]
     assert entry["sha256"] == hashlib.sha256(b"\x02" * 32).hexdigest()
+
+
+def _psf_verdict(exp_dir, found, status="warn"):
+    """The PSF stage's verdict; the reason is from exposure 2086778 of tile 233.293."""
+    reasons = ["process-2086778-1.log: Reserve-star gate failed, CCD rejected: "
+               "17 stars, median |dg| = 0.1406, median |dT/T| = 0.2206  [x28]"]
+    path = exp_dir / "manifests" / "exp_psf.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({
+        "status": status,
+        "runners": {"psfex_interp_runner": {"expect": 40, "found": found, "warn": True}},
+        "failures": [{"runner": "psfex_interp_runner", "reasons": reasons}]}))
+    return reasons
+
+
+def test_an_exposure_with_every_ccd_rejected_is_packed(store):
+    """The PSF models that failed are kept, and the manifest says why."""
+    _seed(store, ("psf_model",))
+    reasons = _psf_verdict(store.exp_dir, found=0)
+    assert store.pack(["psf_model"]) == 0
+    manifest = json.loads(store.manifest.read_text())
+    assert manifest["no_usable_psf"] == reasons
+    assert [f["product"] for f in manifest["files"]] == ["psf_model"]
+    assert store.pack([]) == 0
+
+
+@pytest.mark.parametrize("found, status", [(None, None), (3, "warn"), (0, "failed")])
+def test_lost_validation_catalogues_are_refused(store, found, status):
+    """Without a verdict that rejects every CCD, missing catalogues are a loss."""
+    _seed(store, ("psf_model",))
+    if status:
+        _psf_verdict(store.exp_dir, found, status)
+    assert store.pack(["psf_model"]) != 0
+    assert not store.manifest.exists()
+
+
+@pytest.mark.parametrize("n_rejected", [0, 1, 2])
+def test_forest_records_exposures_without_a_psf(tmp_path, monkeypatch, n_rejected):
+    """A tile keeps going while one exposure has a PSF, and stops when none has."""
+    import sqlite3
+
+    build_forest = _load("build_forest")
+    exps = ["2086778", "2086791"]
+    with sqlite3.connect(tmp_path / "index.sqlite") as con:
+        con.execute("CREATE TABLE tile_exposures (tile_id, exp_id)")
+        con.executemany("INSERT INTO tile_exposures VALUES ('233.293', ?)", [(e,) for e in exps])
+    for i, exp in enumerate(exps):
+        reasons = _psf_verdict(tmp_path / "exp" / exp[:2] / exp, found=0 if i < n_rejected else 40)
+    forest = tmp_path / "forest"
+    monkeypatch.setattr(sys, "argv", [
+        "build_forest.py", "--tile", "233.293", "--run-dir", str(tmp_path),
+        "--index", str(tmp_path / "index.sqlite"), "--forest", str(forest)])
+    if n_rejected == len(exps):
+        with pytest.raises(SystemExit, match="no exposure has a usable PSF"):
+            build_forest.main()
+    else:
+        build_forest.main()
+        record = json.loads((forest / "exposures_without_psf.json").read_text())
+        assert record == {e: reasons for e in exps[:n_rejected]}

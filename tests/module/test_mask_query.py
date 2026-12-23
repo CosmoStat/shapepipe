@@ -317,7 +317,6 @@ def test_empty_coverage_raises_clearly(tmp_path):
 def test_mask_query_no_maps_is_noop(tmp_path):
     """No MASK_PATHS means a strict pass-through, not a zero column.
 
-    The image-sims configs carry no MASK_PATHS, so this is their path.
     mask_query stays in the MODULE chain either way — setools reads its output
     — so the no-op has to publish a file, and that file must be identical to
     its input with no MASK_EXT column at all (the gating make_cat gives
@@ -340,6 +339,18 @@ def test_mask_query_no_maps_is_noop(tmp_path):
             "LDAC_OBJECTS",
         ]
     assert any("No MASK_PATHS configured" in m for m in log.info_msgs)
+
+
+def test_mask_query_unmasked_writes_zeros(tmp_path):
+    """MASK_PATHS = none: no star is vetoed, and setools finds its column."""
+    in_path = _write_sexcat(tmp_path / "sexcat-000-3.fits")
+    out_path = tmp_path / "sexcat_ext-000-3.fits"
+
+    assert MaskQuery(in_path, str(out_path), [], unmasked=True).process() == 0
+
+    with fits.open(in_path) as before, fits.open(str(out_path)) as after:
+        assert len(after[2].data) == len(before[2].data) > 0
+        npt.assert_array_equal(after[2].data["MASK_EXT"], 0)
 
 
 def test_flag_positions_no_maps(tmp_path):
