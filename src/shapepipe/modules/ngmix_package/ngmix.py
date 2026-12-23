@@ -47,6 +47,18 @@ DEFECT_FILLS = ("interpolate", "noise")
 # @sc [decision:shape_measurement.defect_fill]
 DEFECT_FILL = "interpolate"
 
+# Where ngmix reads per-pixel inverse-variance weights from, selectable with
+# the WEIGHT_SOURCE option (see :func:`prepare_ngmix_weights`):
+#   "bkg_rms"         — 1 / bkg_rms**2 from BKG_RMS_VIGNET_PATH (or scalar
+#                       1 / sigma_mad**2 when bkg_rms is None);
+#   "exposure_weight" — the exposure weight stamp directly (already
+#                       flux-rescaled as weight / Fscale**2 by
+#                       :func:`rescale_epoch_fluxes`), with matching
+#                       fixnoise sigma 1 / sqrt(weight).
+WEIGHT_SOURCES = ("bkg_rms", "exposure_weight")
+# @sc [decision:shape_measurement.galaxy_pixel_weights]
+WEIGHT_SOURCE = "bkg_rms"
+
 # The epoch cuts (see :func:`prepare_postage_stamps`) reject stamps with
 # more than 10% defects or a defect on the object's own ISO footprint (D0).
 # Both interpolated and noise-filled defects count; neighbours do not.
@@ -57,6 +69,26 @@ EPOCH_MASKED_FRACTION_CUT = 0.10
 
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_TYPES = ('noshear', '1p', '1m', '2p', '2m')
+
+# Metacalibration noise-correction scheme, selectable with METACAL_NOISE:
+# "fixnoise" uses ngmix's rotated-noise addition (2x noise variance);
+# "fusion" uses Erin Sheldon's minimal-power FusionFilter (esheldon/metacal);
+# "fusion_full" runs the fusion machinery with full rotated noise (diagnostic).
+METACAL_NOISES = ("fixnoise", "fusion", "fusion_full")
+# @sc [decision:shape_measurement.metacal_scheme]
+METACAL_NOISE = "fixnoise"
+
+# Metacalibration reconvolution PSF target, selectable with METACAL_PSF.
+METACAL_PSFS = (
+    "fitgauss",
+    "azgauss",
+    "gauss",
+    "dilate",
+    "symmetrize4",
+    "symmetrize8",
+)
+# @sc [decision:shape_measurement.metacal_scheme]
+METACAL_PSF = "fitgauss"
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
@@ -658,6 +690,9 @@ class Postage_stamp():
         # the stamp extractor; the "wcs" centroid source places the Jacobian
         # origin there (unused by "hsm").
         self.offsets = []
+        # Per-epoch sub-pixel [row, col] position of the PSF within its stamp
+        # (None for a centred PSF stamp); see make_ngmix_observation.
+        self.psf_offsets = []
         # The object's sky position, per epoch; seeds the per-object RNG (see
         # :func:`position_seed`).
         self.ra = []
@@ -884,6 +919,10 @@ class Ngmix(object):
     defect_fill : str, optional
         What defect pixels hold before metacal, one of ``DEFECT_FILLS``
         (see :func:`interpolated_defects`); the default is ``DEFECT_FILL``.
+    weight_source : str, optional
+        Where ngmix reads per-pixel inverse-variance weights from, one of
+        ``WEIGHT_SOURCES`` (see :func:`prepare_ngmix_weights`); the default is
+        ``WEIGHT_SOURCE``.
 
     Notes
     -----
@@ -895,10 +934,12 @@ class Ngmix(object):
     IndexError
         If the length of the input file list is incorrect
     ValueError
-        If ``blend_handling``, ``defect_weighting`` or ``defect_fill`` is
-        unknown.
+        If ``blend_handling``, ``defect_weighting``, ``defect_fill`` or
+        ``weight_source`` is unknown.
 
     """
+
+    _weight_source = WEIGHT_SOURCE
 
     def __init__(
         self,
@@ -915,9 +956,11 @@ class Ngmix(object):
         centroid_source="wcs",
         blend_handling="noisefill",
         dilate_neighbour=1,
-        metacal_psf="fitgauss",
+        metacal_psf=METACAL_PSF,
+        metacal_noise=METACAL_NOISE,
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
+        weight_source=WEIGHT_SOURCE,
     ):
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
@@ -947,6 +990,24 @@ class Ngmix(object):
             raise ValueError(
                 f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
                 + f" {DEFECT_FILLS}"
+            )
+
+        if weight_source not in WEIGHT_SOURCES:
+            raise ValueError(
+                f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+                + f" {WEIGHT_SOURCES}"
+            )
+
+        if metacal_noise not in METACAL_NOISES:
+            raise ValueError(
+                f"Unknown METACAL_NOISE '{metacal_noise}'; expected one of"
+                + f" {METACAL_NOISES}"
+            )
+
+        if metacal_psf not in METACAL_PSFS:
+            raise ValueError(
+                f"Unknown METACAL_PSF '{metacal_psf}'; expected one of"
+                + f" {METACAL_PSFS}"
             )
 
         self._tile_cat_path = input_file_list[0]
@@ -990,8 +1051,10 @@ class Ngmix(object):
         self._blend_handling = blend_handling
         self._dilate_neighbour = dilate_neighbour
         self._metacal_psf = metacal_psf
+        self._metacal_noise = metacal_noise
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
+        self._weight_source = weight_source
 
         self._w_log = w_log
 
@@ -1459,6 +1522,7 @@ class Ngmix(object):
                 gal_obj,
                 blend_handling=self._blend_handling,
                 defect_fill=self._defect_fill,
+                weight_source=self._weight_source,
             )
             epoch_cuts.update(stamp.epoch_cuts)
 
@@ -1503,8 +1567,10 @@ class Ngmix(object):
                     object_number=obj_id,
                     dilate_neighbour=self._dilate_neighbour,
                     metacal_psf=self._metacal_psf,
+                    metacal_noise=self._metacal_noise,
                     defect_weighting=self._defect_weighting,
                     defect_fill=self._defect_fill,
+                    weight_source=self._weight_source,
                 )
             except Exception as ee:
                 self._w_log.info(
@@ -1615,6 +1681,7 @@ def prepare_postage_stamps(
     gal_obj=None,
     blend_handling="noisefill",
     defect_fill=DEFECT_FILL,
+    weight_source=WEIGHT_SOURCE,
 ):
     """Gather one object's epoch stamps, dropping epochs its defects spoil.
 
@@ -1661,12 +1728,21 @@ def prepare_postage_stamps(
         One of ``DEFECT_FILLS``, which with ``blend_handling`` decides the
         interpolated defects; the default is ``DEFECT_FILL``.
         The footprint cut is independent of the fill.
+    weight_source : str, optional
+        One of ``WEIGHT_SOURCES``, passed to :func:`defect_mask`. Under
+        ``"exposure_weight"`` the background-RMS vignet store is not read;
+        the default is ``WEIGHT_SOURCE``.
 
     Returns
     -------
     Postage_stamp
         The surviving epochs' stamps.
     """
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
     # define per-object lists of individual exposures to go into ngmix
     stamp = Postage_stamp(bkg_sub=bkg_sub)
     # Read each store's per-object dict ONCE: every sqlitedict access
@@ -1685,7 +1761,7 @@ def prepare_postage_stamps(
     weight_obj = vignet.weight_vign_cat[str(obj_id)]
     bkg_rms_obj = (
         vignet.bkg_rms_vign_cat[str(obj_id)]
-        if vignet.bkg_rms_vign_cat is not None
+        if weight_source == "bkg_rms" and vignet.bkg_rms_vign_cat is not None
         else None
     )
     wcs_cache = {}
@@ -1727,7 +1803,9 @@ def prepare_postage_stamps(
             if bkg_rms_obj is not None
             else None
         )
-        defect = defect_mask(weight_vign, flag_vign, bkg_rms_vign)
+        defect = defect_mask(
+            weight_vign, flag_vign, bkg_rms_vign, weight_source=weight_source
+        )
         stamp.epoch_cuts["considered"] += 1
         if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
             stamp.epoch_cuts["masked_fraction"] += 1
@@ -1784,6 +1862,9 @@ def prepare_postage_stamps(
         # path ignores it, so read it leniently rather than coupling hsm to a
         # field it never uses.
         stamp.offsets.append(gal_obj[expccd_name].get('OFFSET'))
+        # Present only when psfex_interp rendered the PSF at the object's
+        # sub-pixel phase (STAMP_PHASE); absent for centred stamps.
+        stamp.psf_offsets.append(psf_obj[expccd_name].get('OFFSET'))
         stamp.ra.append(tile_cat.ra[i_tile])
         stamp.dec.append(tile_cat.dec[i_tile])
         # CCD of the first surviving epoch — Fabian's coord_list[0] convention
@@ -2092,16 +2173,18 @@ def uberseg_mask(seg, object_number, dilate_neighbour=0):
     return masked
 
 
-def defect_mask(weight, flag, bkg_rms=None):
+def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
     """Defect pixels of one epoch stamp.
 
     @sc [decision:shape_measurement.defect_fill,label:physics] defect-set-unsymmetrized
     A defect is a pixel with zero exposure weight (off-tile pixels
-    included), a nonzero exposure flag, or, when a background RMS map is
-    given, a non-finite or non-positive RMS. This one set is zero-weighted
-    and filled by :func:`prepare_ngmix_weights` and counted by the epoch
-    cuts. It is not ORed with its rotations: a four-fold fill quadruples the
-    filled area near the object and with it m (astra option
+    included), a nonzero exposure flag, or, under ``weight_source="bkg_rms"``
+    when a background RMS map is given, a non-finite or non-positive RMS.
+    Under ``weight_source="exposure_weight"`` any non-finite or non-positive
+    exposure weight is a defect and ``bkg_rms`` is ignored. This one set is
+    zero-weighted and filled by :func:`prepare_ngmix_weights` and counted by
+    the epoch cuts. It is not ORed with its rotations: a four-fold fill
+    quadruples the filled area near the object and with it m (astra option
     ``defect_fill.symmetrized_4fold_noise``).
 
     Parameters
@@ -2111,13 +2194,23 @@ def defect_mask(weight, flag, bkg_rms=None):
     flag : numpy.ndarray
         Exposure flag stamp.
     bkg_rms : numpy.ndarray, optional
-        Background RMS stamp.
+        Background RMS stamp. Ignored when ``weight_source="exposure_weight"``.
+    weight_source : {"bkg_rms", "exposure_weight"}, optional
+        Per-pixel inverse-variance weight source; the default is
+        ``WEIGHT_SOURCE``.
 
     Returns
     -------
     numpy.ndarray of bool
         ``True`` on defect pixels.
     """
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
+    if weight_source == "exposure_weight":
+        return (~np.isfinite(weight)) | (weight <= 0) | (flag != 0)
     defect = (weight == 0) | (flag != 0)
     if bkg_rms is not None:
         defect |= ~(np.isfinite(bkg_rms) & (bkg_rms > 0))
@@ -2278,7 +2371,7 @@ def prepare_ngmix_weights(
     gal, weight, flag, rng, bkg_rms=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE, noise_rot_k=1,
 ):
     """Build one epoch's image, weight map and noise image for ngmix.
 
@@ -2371,6 +2464,13 @@ def prepare_ngmix_weights(
     defect_fill : str, optional
         One of ``DEFECT_FILLS``; the default is ``DEFECT_FILL``. Under
         ``"noise"`` every defect is noise-filled and none interpolated.
+    weight_source : {"bkg_rms", "exposure_weight"}, optional
+        Where clean pixels take their inverse-variance weights and matching
+        ``fixnoise`` noise scale from. ``"bkg_rms"`` (default) uses
+        ``1 / bkg_rms**2`` (or scalar ``1 / sigma_mad(gal)**2`` when
+        ``bkg_rms`` is ``None``). ``"exposure_weight"`` uses ``weight``
+        directly (with ``sig_noise = 1 / sqrt(weight)`` on valid pixels and
+        the clean-pixel median on defects) and ignores ``bkg_rms``.
 
     Returns
     -------
@@ -2387,8 +2487,9 @@ def prepare_ngmix_weights(
     Raises
     ------
     ValueError
-        If ``blend_handling``, ``defect_weighting`` or ``defect_fill`` is
-        unknown, or ``"uberseg"`` lacks ``seg`` or ``object_number``.
+        If ``blend_handling``, ``defect_weighting``, ``defect_fill`` or
+        ``weight_source`` is unknown, or ``"uberseg"`` lacks ``seg`` or
+        ``object_number``.
     RuntimeError
         If the interpolant does not reach a pixel :func:`interpolated_defects`
         selected (degenerate support, or non-finite image values in it).
@@ -2404,6 +2505,11 @@ def prepare_ngmix_weights(
             f"Unknown defect_weighting '{defect_weighting}'; expected one of"
             + f" {DEFECT_WEIGHTINGS}"
         )
+    if weight_source not in WEIGHT_SOURCES:
+        raise ValueError(
+            f"Unknown WEIGHT_SOURCE '{weight_source}'; expected one of"
+            + f" {WEIGHT_SOURCES}"
+        )
     if blend_handling == "uberseg" and (seg is None or object_number is None):
         raise ValueError(
             "blend_handling='uberseg' requires a segmentation map and the"
@@ -2411,7 +2517,7 @@ def prepare_ngmix_weights(
             + " The image vignette store must carry registered SEG_VIGNET."
         )
 
-    defect = defect_mask(weight, flag, bkg_rms)
+    defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
     no_pixel = np.zeros_like(defect)
     # Neighbour pixels whose light noisefill replaces (noisefill-fills-footprints)
     # or whose weight uberseg zeroes (uberseg-weights-footprints).
@@ -2424,7 +2530,19 @@ def prepare_ngmix_weights(
     clean = ~(defect | removed_neighbour)
     weighted = clean & ~neighbour_side
 
-    if bkg_rms is None:
+    if weight_source == "exposure_weight":
+        weight_map = np.zeros_like(gal, dtype=float)
+        weight_map[weighted] = weight[weighted]
+        valid_w = np.isfinite(weight) & (weight > 0)
+        if clean.any():
+            safe_w = np.where(valid_w, weight, 1.0).astype(float)
+            inv_sqrt_w = 1.0 / np.sqrt(safe_w)
+            sig_noise = np.where(
+                valid_w, inv_sqrt_w, np.median(inv_sqrt_w[clean])
+            )
+        else:
+            sig_noise = sigma_mad(gal)
+    elif bkg_rms is None:
         sig_noise = sigma_mad(gal)
         # Guard the degenerate constant stamp (sigma_mad == 0): 0 * inf
         # would otherwise put NaN in a fully-masked weight map.
@@ -2466,10 +2584,10 @@ def prepare_ngmix_weights(
         fill, restore, zero = defect_weighting_masks(
             interpolated, clean, defect_weighting
         )
-        # One operator for the image and the noise image, the latter in
-        # fixnoise's quarter-turned frame (noise-image-in-the-fixnoise-frame).
+        # One operator for the image and the noise image, the latter in the
+        # quarter-turned correction frame (noise-image-in-the-fixnoise-frame).
         filled = interpolate_defects(
-            [gal, np.rot90(noise_img)], ~clean | fill, fill
+            [gal, np.rot90(noise_img, k=noise_rot_k)], ~clean | fill, fill
         )
         if not np.all(np.isfinite(filled[:, fill])):
             raise RuntimeError(
@@ -2477,7 +2595,7 @@ def prepare_ngmix_weights(
                 + " defect_weighting_masks selected."
             )
         gal_filled[fill] = filled[0, fill]
-        noise_img = np.rot90(filled[1], -1)
+        noise_img = np.rot90(filled[1], k=-noise_rot_k)
         restore = restore & ~neighbour_side
         weight_map[restore] = np.broadcast_to(
             1.0 / np.asarray(sig_noise) ** 2, gal.shape
@@ -2489,10 +2607,11 @@ def prepare_ngmix_weights(
 
 def make_ngmix_observation(
     gal, weight, flag, psf, wcs, rng,
-    bkg_rms=None, centroid_source="wcs", offset=None,
+    bkg_rms=None, centroid_source="wcs", offset=None, psf_offset=None,
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
+    metacal_noise=METACAL_NOISE,
 ):
     """Build an ngmix Observation for a single galaxy epoch.
 
@@ -2554,15 +2673,30 @@ def make_ngmix_observation(
         :func:`prepare_ngmix_weights`.
     defect_fill : str, optional
         Defect fill passed through to :func:`prepare_ngmix_weights`.
+    weight_source : str, optional
+        Per-pixel inverse-variance weight source passed through to
+        :func:`prepare_ngmix_weights`.
 
     Returns
     -------
     ngmix.observation.Observation
     @sc [decision:shape_measurement.centroid_source,decision:shape_measurement.psf_likelihood_noise]
     """
+    # A phase-rendered PSF stamp (psfex_interp STAMP_PHASE) carries the PSF at
+    # ``psf_offset`` [row, col] from its stamp centre; a centred stamp has
+    # none. Metacal deconvolves each epoch's galaxy stamp by its PSF stamp as
+    # images, ignoring both Jacobian origins, so a PSF displaced by
+    # ``psf_offset`` moves the deconvolved (and reconvolved) galaxy by
+    # ``-psf_offset``. The galaxy origin below follows it; without that the
+    # epochs are misregistered by up to half a pixel each and the joint fit is
+    # smeared (size up, response down).
+    psf_row, psf_col = (
+        (0.0, 0.0) if psf_offset is None
+        else (float(psf_offset[0]), float(psf_offset[1]))
+    )
     psf_jacob = ngmix.Jacobian(
-        row=(psf.shape[0] - 1) / 2,
-        col=(psf.shape[1] - 1) / 2,
+        row=(psf.shape[0] - 1) / 2 + psf_row,
+        col=(psf.shape[1] - 1) / 2 + psf_col,
         wcs=wcs,
     )
     # A model fit always needs a weight: without one ngmix defaults to unit
@@ -2579,12 +2713,20 @@ def make_ngmix_observation(
     psf_wt = np.full_like(psf, 1.0 / PSF_NOISE ** 2, dtype=float)
     psf_obs = Observation(psf, weight=psf_wt, jacobian=psf_jacob)
 
+    noise_rot_k = 1
+    if metacal_noise in ("fusion", "fusion_full"):
+        jac = wcs.jacobian()
+        if jac.dudx * jac.dvdy - jac.dudy * jac.dvdx > 0:
+            noise_rot_k = -1
+
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
         blend_handling=blend_handling, seg=seg, object_number=object_number,
         dilate_neighbour=dilate_neighbour, neighbour=neighbour,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,
+        weight_source=weight_source,
+        noise_rot_k=noise_rot_k,
     )
 
     if centroid_source == "hsm":
@@ -2624,8 +2766,8 @@ def make_ngmix_observation(
         )
 
     gal_jacob = ngmix.Jacobian(
-        row=(gal.shape[0] - 1) / 2 + cen_row,
-        col=(gal.shape[1] - 1) / 2 + cen_col,
+        row=(gal.shape[0] - 1) / 2 + cen_row - psf_row,
+        col=(gal.shape[1] - 1) / 2 + cen_col - psf_col,
         wcs=wcs,
     )
 
@@ -2812,11 +2954,81 @@ def make_runners(prior, flux_guess, rng):
     )
 
 
+def _resolve_fusion_target_psf(obs, metacal_psf, rng):
+    """Build the reconvolution target PSF once per epoch for ``metacal``."""
+    import metacal
+    from ngmix.metacal.fitgauss_target_psf import get_fitgauss_target_psf
+
+    psf_flux = float(np.sum(obs.psf.image))
+    if metacal_psf == "fitgauss":
+        return get_fitgauss_target_psf(
+            psfobs=obs.psf.copy(), rng=rng, flux=psf_flux,
+        )
+
+    # The profile is centred on the PSF Jacobian origin, where the stamp
+    # carries the PSF (off the stamp centre for a phase-rendered stamp), so
+    # AZGauss's annular k-profile sees the PSF and not a phase ramp.
+    wcs = obs.jacobian.get_galsim_wcs()
+    pimg = galsim.Image(np.asarray(obs.psf.image, dtype=float), wcs=wcs)
+    row, col = obs.psf.jacobian.get_cen()
+    nrow, ncol = obs.psf.image.shape
+    psf_int = galsim.InterpolatedImage(
+        pimg, x_interpolant="lanczos15",
+        offset=galsim.PositionD(col - (ncol - 1) / 2, row - (nrow - 1) / 2),
+    )
+    if metacal_psf == "azgauss":
+        return metacal.AZGauss()(psf_int, flux=psf_flux)
+    if metacal_psf == "symmetrize4":
+        return metacal.Symmetrize(nrot=4, rng=rng)(psf_int, flux=psf_flux)
+    if metacal_psf == "symmetrize8":
+        return metacal.Symmetrize(nrot=8, rng=rng)(psf_int, flux=psf_flux)
+    raise ValueError(
+        f"metacal_psf={metacal_psf!r} is not supported with fusion noise; "
+        "use 'azgauss', 'fitgauss', 'symmetrize4', or 'symmetrize8'"
+    )
+
+
+def _run_fusion_metacal(
+    gal_obs_list, runner, psf_runner, rng, metacal_psf, full=False,
+):
+    """Run esheldon/metacal FusionFilter per epoch and fit with ngmix."""
+    import metacal
+
+    noise_filter = metacal.FusionFilter(full=full)
+    noise_kernel = metacal.DeltaImpulse()
+    obsdict = {t: ObsList() for t in METACAL_TYPES}
+
+    for obs in gal_obs_list:
+        tpsf = _resolve_fusion_target_psf(obs, metacal_psf, rng)
+        todict = metacal.metacal_obs(
+            obs=obs,
+            noise_filter=noise_filter,
+            noise_kernel=noise_kernel,
+            target_psf=tpsf,
+            rng=rng,
+            types=METACAL_TYPES,
+        )
+        for t in METACAL_TYPES:
+            obsdict[t].append(todict[t])
+
+    resdict = {
+        t: ngmix.bootstrap.bootstrap(
+            obs=tobs,
+            runner=runner,
+            psf_runner=psf_runner,
+            ignore_failed_psf=True,
+        )
+        for t, tobs in obsdict.items()
+    }
+    return resdict, obsdict
+
+
 def do_ngmix_metacal(
     stamp, prior, flux_guess, rng, centroid_source="wcs",
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
-    metacal_psf="fitgauss", defect_weighting=DEFECT_WEIGHTING,
-    defect_fill=DEFECT_FILL,
+    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+    defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
+    metacal_noise=METACAL_NOISE,
 ):
     """Do Ngmix Metacal.
 
@@ -2877,6 +3089,9 @@ def do_ngmix_metacal(
     defect_fill : str, optional
         Defect fill (one of ``DEFECT_FILLS``) passed through to
         :func:`make_ngmix_observation`.
+    weight_source : str, optional
+        Per-pixel inverse-variance weight source (one of ``WEIGHT_SOURCES``)
+        passed through to :func:`make_ngmix_observation`.
 
     Returns
     -------
@@ -2914,6 +3129,10 @@ def do_ngmix_metacal(
                 offset=(
                     stamp.offsets[n_e] if n_e < len(stamp.offsets) else None
                 ),
+                psf_offset=(
+                    stamp.psf_offsets[n_e]
+                    if n_e < len(stamp.psf_offsets) else None
+                ),
                 blend_handling=blend_handling,
                 seg=stamp.segs[n_e] if n_e < len(stamp.segs) else None,
                 object_number=object_number,
@@ -2924,6 +3143,8 @@ def do_ngmix_metacal(
                 ),
                 defect_weighting=defect_weighting,
                 defect_fill=defect_fill,
+                weight_source=weight_source,
+                metacal_noise=metacal_noise,
             )
         except Exception as err:
             stamp.epoch_failures.append((
@@ -2950,22 +3171,36 @@ def do_ngmix_metacal(
     _, prefit_psf_runner = make_runners(prior, flux_guess, prefit_rng)
     psf_orig_res = average_original_psf(gal_obs_list, prefit_psf_runner)
 
-    metacal_pars = {
-        'types': ['noshear', '1p', '1m', '2p', '2m'],
-        'step': 0.01,
-        'psf': metacal_psf,
-        'fixnoise': True,
-        'use_noise_image': True,
-    }
-
-    boot = ngmix.metacal.MetacalBootstrapper(
-        runner=runner,
-        psf_runner=psf_runner,
-        ignore_failed_psf=True,
-        rng=rng,
-        **metacal_pars,
-    )
-    resdict, obsdict = boot.go(gal_obs_list)
+    if metacal_noise == "fixnoise":
+        metacal_pars = {
+            'types': ['noshear', '1p', '1m', '2p', '2m'],
+            'step': 0.01,
+            'psf': metacal_psf,
+            'fixnoise': True,
+            'use_noise_image': True,
+        }
+        boot = ngmix.metacal.MetacalBootstrapper(
+            runner=runner,
+            psf_runner=psf_runner,
+            ignore_failed_psf=True,
+            rng=rng,
+            **metacal_pars,
+        )
+        resdict, obsdict = boot.go(gal_obs_list)
+    elif metacal_noise in ("fusion", "fusion_full"):
+        resdict, obsdict = _run_fusion_metacal(
+            gal_obs_list=gal_obs_list,
+            runner=runner,
+            psf_runner=psf_runner,
+            rng=rng,
+            metacal_psf=metacal_psf,
+            full=(metacal_noise == "fusion_full"),
+        )
+    else:
+        raise ValueError(
+            f"Unknown metacal_noise {metacal_noise!r}; expected one of "
+            f"{METACAL_NOISES}"
+        )
     psf_res = average_multiepoch_psf(obsdict)
     del obsdict
 
