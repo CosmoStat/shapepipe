@@ -26,6 +26,8 @@ from ngmix.gexceptions import GMixRangeError
 from ngmix.gmix import gmix_nb as _gmix_nb
 from ngmix.observation import Observation, ObsList
 from scipy.ndimage import binary_dilation, distance_transform_edt
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.ngmix_package.defect_interpolation import (
@@ -2408,44 +2410,26 @@ class Ngmix(object):
 def _group_detections(pts, radius, max_offset=1.0):
     """Group tangent-plane positions ``pts`` [arcsec] into one stamp per galaxy.
 
-    Connected components within ``radius`` treat all five metacalibrated
-    images alike; any component spanning more than ``max_offset`` from its
-    mean is split by half-arcsecond cells so every detection stays near its
-    stamp's centre.
+    Detections linked by steps shorter than ``radius`` form a group, whichever
+    of the five images they come from. A group that reaches farther than
+    ``max_offset`` from its mean is split into half-arcsecond cells.
+
+    Returns
+    -------
+    list of numpy.ndarray
+        The indices of each group's positions.
     """
-    n = len(pts)
-    parent = list(range(n))
-
-    def root(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for i, j in cKDTree(pts).query_pairs(radius):
-        ri, rj = root(i), root(j)
-        if ri != rj:
-            if ri < rj:
-                parent[rj] = ri
-            else:
-                parent[ri] = rj
-
-    components = {}
-    for i in range(n):
-        components.setdefault(root(i), []).append(i)
-
+    pairs = cKDTree(pts).query_pairs(radius, output_type="ndarray")
+    links = coo_array((np.ones(len(pairs)), pairs.T), shape=(len(pts), len(pts)))
+    n_group, label = connected_components(links, directed=False)
     groups = []
-    for comp in components.values():
-        if len(comp) > 1:
-            sub = pts[comp]
-            if np.max(np.hypot(*(sub - sub.mean(axis=0)).T)) > max_offset:
-                cells = {}
-                for i in comp:
-                    cell = tuple(np.rint(2 * pts[i]).astype(int))
-                    cells.setdefault(cell, []).append(i)
-                groups.extend(cells.values())
-                continue
-        groups.append(comp)
+    for k in range(n_group):
+        group = np.nonzero(label == k)[0]
+        if np.hypot(*(pts[group] - pts[group].mean(axis=0)).T).max() <= max_offset:
+            groups.append(group)
+            continue
+        _, cell = np.unique(np.rint(2 * pts[group]), axis=0, return_inverse=True)
+        groups += [group[cell.ravel() == c] for c in range(cell.max() + 1)]
     return groups
 
 
