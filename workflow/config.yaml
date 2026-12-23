@@ -609,9 +609,13 @@ counter_psf_filter: false
 # validation; takes precedence over gaia_colour_cat (with Gaia fallback).
 # own_star_colour_cat: /path/to/own_stars.parquet
 
-# Optional compute backend overrides for Stage 1 (JAX PSF) and Stage 2
-# (coadd_psf_map FFT detection map). Unset or `auto` uses GPU when present
-# (through the shared SP_JAX_SERVER daemon when running in an allocation) and
-# CPU otherwise; `gpu` fails loudly without a GPU; `cpu` forces CPU execution.
+# Where the pixel PSF fit (psfex_reg_prior rung2_nonaffine, stack5, ...) runs:
+# auto, the default, takes a GPU when the job has one, through the JAX server
+# `sp run --in-allocation` starts, and the CPU otherwise; gpu fails without
+# one; cpu never uses one.
 # psf_backend: auto
+# Where coadd_psf_map's detection image is computed: auto, the default, is the
+# CPU, whose FFTs on 4 cores beat moving the tile to a GPU and back; gpu runs
+# them on a GPU in each tile_detect process (apptainer_args: --nv) and fails
+# without one.
 # detect_backend: auto

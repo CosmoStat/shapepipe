@@ -1,13 +1,11 @@
-"""PERSISTENT MULTI-OP GPU SERVER FOR SHAPEPIPE JAX STAGES 1-4.
+"""PERSISTENT GPU SERVER FOR THE PIXEL PSF FIT AND TRACTOR.
 
 Keeps JAX + XLA kernels warm inside one shared CUDA context on one GPU across
 every exposure and tile of a shard or campaign, eliminating per-process CUDA
 initialization, XLA recompilation, and duplicate CUDA contexts across:
 - ``op="psf"`` (default): Stage 1 standalone 40-CCD ``rung2_nonaffine`` PSF
-- ``op="detect_map"``: Stage 2 GPU FFT coadd PSF matched-filter detection map
 - ``op="tractor"``: Stage 3 multi-band Tractor photometry (plus optional fused
   Stage 4 ``frostz`` photo-z and chromatic moments in memory!)
-- ``op="frostz"``: standalone Stage 4 GPU ``frostz`` photo-z + chromatic moments
 
 Listens on a filesystem Unix domain socket (``/dev/shm/sp-jax-...sock``),
 which works cleanly inside offline ``unshare -n`` network namespaces.
@@ -54,7 +52,7 @@ def _choose_socket(env_val: str) -> str:
 
 
 def _dispatch_request(req: dict) -> dict:
-    """Execute one RPC request (psf, detect_map, tractor, or frostz) in-process."""
+    """Execute one RPC request (psf or tractor) in-process."""
     op = str(req.get("op", "psf")).strip().lower()
     if op == "psf":
         from shapepipe.modules.jax_psf_package.pipeline import (
@@ -99,100 +97,6 @@ def _dispatch_request(req: dict) -> dict:
             sp_run=req.get("sp_run"),
         )
         return inst.process()
-    if op == "frostz":
-        from shapepipe.modules.frostz_package.frostz import FrostzPhotoz
-
-        res = FrostzPhotoz(
-            req["phot_path"],
-            req["bundle_path"],
-            req["output_path"],
-            n_workers=int(req.get("n_workers", 1)),
-            backend=req.get("backend", "gpu"),
-            flux_mode=req.get("flux_mode", "shape_weighted"),
-            min_bands=int(req.get("min_bands", 2)),
-        ).process()
-        return {
-            "status": "ok",
-            "n_objects": int(len(res["NBAND"])),
-            "n_chrom_valid": int(res["CHROM_VALID"].sum()),
-            "output_path": str(req["output_path"]),
-        }
-    if op == "detect_map":
-        import numpy as np
-        from astropy.io import fits
-        from astropy.wcs import WCS
-
-        from shapepipe.modules.psfex_interp_package import counter_filter as cf
-        from shapepipe.modules.psfex_interp_package import detect_kernel as dk
-        from shapepipe.pipeline.exp_utils import get_exp_output_dirs
-
-        with open(req["exp_numbers"]) as f:
-            exp_ids = [ln.strip() for ln in f if ln.strip()]
-        psf_dirs = get_exp_output_dirs(
-            req["exp_dir"], req["exp_numbers"], "psfex_runner"
-        )
-        ccds = dk.collect_ccds(
-            req["headers"],
-            exp_ids,
-            psf_dirs,
-            req.get("pattern", "star_split_ratio_80"),
-        )
-        hdr = fits.getheader(req["image"], 0)
-        if "NAXIS1" not in hdr or hdr.get("NAXIS", 0) == 0:
-            hdr = fits.getheader(req["image"], 1)
-        size = int(req.get("size", 15))
-        grid = dk.coadd_psf_grid(
-            WCS(hdr),
-            (int(hdr["NAXIS2"]), int(hdr["NAXIS1"])),
-            ccds,
-            n_grid=int(req.get("grid", 16)),
-            size=max(25, size + 10),
-            default_colour=float(req.get("default_colour", 1.1)),
-        )
-        kind = req.get("kind", "coadd_psf_map")
-        ker, summ = dk.make_kernel(grid, kind, size)
-        dk.write_conv(req["conv"], ker)
-        if req.get("counter_conv"):
-            valid = grid["n_exp"] > 0
-            mean_psf = (
-                grid["psf"][valid].mean(axis=0) if np.any(valid) else None
-            )
-            if mean_psf is not None and mean_psf.sum() > 0:
-                mean_psf = mean_psf / mean_psf.sum()
-            cker, kinfo = cf.counter_kernel(
-                mean_psf,
-                size=size,
-                strength=float(req.get("counter_strength", 0.6)),
-            )
-            dk.write_conv(req["counter_conv"], cker)
-            if req.get("counter_summary"):
-                dk.write_summary(
-                    req["counter_summary"],
-                    {
-                        "n_points": int(valid.sum()),
-                        "n_ccd_models": int(grid["n_ccd_models"]),
-                        "n_ccd_regularized": int(grid["n_ccd_regularized"]),
-                        "mean_psf": summ["mean_psf"],
-                        "spread": summ["spread"],
-                        "kernel": kinfo,
-                    },
-                )
-        if kind == "coadd_psf_map":
-            img = np.asarray(fits.getdata(req["image"]), dtype=np.float32)
-            wt = np.asarray(fits.getdata(req["weight"]), dtype=np.float32)
-            img[wt <= 0] = 0.0
-            del wt
-            det = dk.detection_image(
-                img, None, grid, size=size, backend="gpu", inplace=True
-            )
-            del img
-            fits.PrimaryHDU(det, header=hdr).writeto(
-                req["det_out"], overwrite=True
-            )
-            summ["det_out"] = req["det_out"]
-        if req.get("summary"):
-            dk.write_summary(req["summary"], summ)
-        return {"n_points": summ["n_points"], "backend": "gpu"}
     raise ValueError(f"Unknown jax gpu_server op: {op!r}")
 
 

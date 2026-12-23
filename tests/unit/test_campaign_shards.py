@@ -5,11 +5,15 @@
 import importlib.util
 import io
 import json
+import os
+import subprocess
 import sys
 import tarfile
+from argparse import Namespace
 from pathlib import Path
 
 import numpy as np
+import pytest
 import yaml
 from astropy.io import fits
 
@@ -55,6 +59,93 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     assert Path(cfg["tile_list"]).read_text() == "203.273\n"
     script = c.job_script(["shard_000", "shard_001"])
     assert script.count("run --in-allocation") == 2 and "SP_ALLOC_SHARE=2" in script
+
+
+def _campaign(tmp_path, monkeypatch, **config):
+    """A two-tile Fir campaign, one tile per shard, with nothing queued."""
+    tiles = tmp_path / "tiles.txt"
+    tiles.write_text("202.273\n203.273\n")
+    run = tmp_path / "patch.yaml"
+    run.write_text(yaml.safe_dump({
+        "run": "patch", "machine": "fir", "tile_list": str(tiles),
+        "retrieve": "vos", "outputs": {"products_dir": str(tmp_path / "out")},
+        **config}))
+    monkeypatch.setenv("SP_PROFILE", "fir")
+    c = shards.Campaign(run)
+    monkeypatch.setattr(c, "queued", dict)
+    return c
+
+
+@pytest.mark.parametrize("backend, asks", [
+    ("jax", True), ("gpu", True), ("numba", False), ("cpu", False),
+    ("auto", False), (None, False)])
+def test_submit_asks_for_a_gpu_when_the_engine_needs_one(
+        tmp_path, monkeypatch, capsys, backend, asks):
+    """Either name of the GPU engine gets a GPU job; the default does not."""
+    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1},
+                  **({"ngmix_backend": backend} if backend else {}))
+    shards.cmd_submit(c, Namespace(shards="", dry_run=True))
+    jobs = capsys.readouterr().out.splitlines()
+    assert len(jobs) == 2
+    assert all(("--gpus-per-node" in job) is asks for job in jobs)
+
+
+@pytest.mark.parametrize("backend, split, serves", [
+    ("gpu", "", True), ("auto", "", False), ("auto", "finish", True),
+    ("jax", "prep", False), ("numba", "finish", False)])
+def test_side_by_side_shards_share_their_ngmix_servers(
+        tmp_path, monkeypatch, backend, split, serves):
+    c = _campaign(tmp_path, monkeypatch, ngmix_backend=backend)
+    script = c.job_script(["shard_000", "shard_001"], split)
+    assert (" serve -c " in script) is serves
+
+
+def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
+    """Two campaigns in one job each start a JAX server on the job's GPU: a
+    shared path would be unlinked by the second as it starts, and by the first
+    to finish."""
+    stub = tmp_path / "bin" / "apptainer"
+    stub.parent.mkdir()
+    stub.write_text('#!/bin/bash\n'
+                    'for a in "$@"; do [[ $a == *.sock ]] && : > "$a"; done\n')
+    stub.chmod(0o755)
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import gpu_servers;"
+            "print(gpu_servers.start_psf({'machine': 'fir'}, sys.argv[2])[1])")
+    env = dict(os.environ, PATH=f"{stub.parent}:{os.environ['PATH']}",
+               SLURM_JOB_ID="77", CUDA_VISIBLE_DEVICES="0,1",
+               SP_SANDBOX=str(tmp_path))
+    socks = []
+    for shard in ("a", "b"):
+        out = subprocess.run(
+            [sys.executable, "-c", code, str(SCRIPTS), str(tmp_path / shard)],
+            env=env, capture_output=True, text=True, check=True).stdout
+        socks += out.strip().split(":")
+    for s in socks:
+        Path(s).unlink()
+    assert len(set(socks)) == 4
+
+
+BANDS = {"tractor_photometry": True, "tractor": {"band_dirs": ["/bands"]}}
+
+
+@pytest.mark.parametrize("config, starts", [
+    ({}, False),
+    ({"detect_kernel": "coadd_psf_map"}, False),
+    ({"detect_kernel": "coadd_psf_map", "detect_backend": "auto"}, False),
+    ({"psfex_reg_prior": "joint_stars"}, False),
+    ({"psfex_reg_prior": "stack5"}, True),
+    ({"psfex_reg_prior": "stack5", "psf_backend": "cpu"}, False),
+    ({"star_split_passes": [{"name": "A"},
+                            {"name": "B", "psfex_reg_prior": "stack5"}]}, True),
+    (BANDS, True),
+    ({**BANDS, "tractor": {"band_dirs": ["/bands"], "backend": "cpu"}}, False),
+])
+def test_a_jax_server_starts_only_for_the_stages_that_call_it(config, starts):
+    """Detection runs on the CPU unless told otherwise, and never through the
+    server; the pixel PSF fit and Tractor go to it."""
+    cfg = {"tractor_photometry": False, "psfex_reg_prior": "fp_global", **config}
+    assert (allocation.psf_uses_server(cfg)
+            or allocation.tractor_uses_server(cfg)) is starts
 
 
 def _psf_tar(path, exp, ccd, header):

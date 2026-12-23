@@ -52,7 +52,8 @@ publishing, and the tile_ngmix jobs feed it (gpu_servers.py). A job of several c
 starts the servers once and names them in SP_NGMIX_SERVER, and its campaigns
 use those. With ``ngmix_backend: auto`` a job with GPUs does the same, and a
 job without them runs the numba engine on its CPUs, which computes the same
-numbers; STATUS.json records the engine that ran.
+numbers; STATUS.json records the engine that ran. Where the pixel PSF fit or
+Tractor runs and the job has GPUs, one JAX server per GPU does that work too.
 
 A split shard (`shards.ngmix_job`, see shards.py) runs in two jobs, named by
 SP_SPLIT. `prep` runs everything but tile_ngmix and its successors
@@ -67,6 +68,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import socket
@@ -96,6 +98,22 @@ STANDALONE_PSF_MODES = (
     "jax_nonaffine_shared_optics",
     "stack5_shared_optics",
 )
+
+
+def psf_uses_server(cfg):
+    """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
+    one: psfex_reg_runner sends each exposure to the JAX server."""
+    return cfg.get("psf_backend") != "cpu" and any(
+        (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
+        in STANDALONE_PSF_MODES
+        for spec in cfg.get("star_split_passes") or [{}])
+
+
+def tractor_uses_server(cfg):
+    """Whether tractor_runner sends its tiles to the JAX server if there is
+    one, photo-z included when frostz is fused with it."""
+    return bool(cfg["tractor_photometry"]) and (
+        cfg["tractor"].get("backend") or "auto") not in ("cpu", "numpy")
 
 
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
@@ -408,17 +426,15 @@ def main():
     if not (os.environ.get("SLURM_JOB_ID") and os.environ.get("SLURM_TMPDIR")):
         sys.exit("sp: --in-allocation runs every job on this machine; call it inside a "
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
+    # Slurm hands jobs the login shell's soft limit on processes, which counts
+    # threads, and a JAX process starts about a hundred.
+    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+    resource.setrlimit(resource.RLIMIT_NPROC, (hard, hard))
     raw = yaml.safe_load(run_cfg.read_text()) or {}
     cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
-    # `ngmix_backend: auto|gpu|cpu` maps onto `jax` (GPU) or `numba` (CPU).
-    _nb = str(cfg.get("ngmix_backend") or "").strip().lower()
-    if _nb == "auto":
+    if cfg.get("ngmix_backend") == "auto":
         cfg["ngmix_backend"] = raw["ngmix_backend"] = (
             "jax" if gpu_servers.gpus() else "numba")
-    elif _nb == "gpu":
-        cfg["ngmix_backend"] = raw["ngmix_backend"] = "jax"
-    elif _nb == "cpu":
-        cfg["ngmix_backend"] = raw["ngmix_backend"] = "numba"
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     os.environ.setdefault("SP_PROFILE", machine)
     entry = cfg.get("machines", {}).get(machine) or {}
@@ -496,40 +512,11 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
 
     passes = raw.pop("star_split_passes", None)
-    _standalone_modes = STANDALONE_PSF_MODES
-    _psf_wants_gpu = (
-        str(cfg.get("psf_backend") or "auto").strip().lower() != "cpu"
-        and (
-            cfg.get("psfex_reg_prior") in _standalone_modes
-            or (
-                passes
-                and any(
-                    (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
-                    in _standalone_modes
-                    for spec in passes
-                )
-            )
-        )
-    )
-    _det_wants_gpu = (
-        cfg.get("detect_kernel") == "coadd_psf_map"
-        and str(cfg.get("detect_backend") or "auto").strip().lower() != "cpu"
-    )
-    _tr_cfg = cfg.get("tractor") or {}
-    _tr_wants_gpu = (
-        bool(cfg.get("tractor_photometry", False))
-        and str(_tr_cfg.get("backend") or "auto").strip().lower() not in ("cpu", "numpy")
-    )
-    _fz_cfg = cfg.get("frostz") or {}
-    _fz_wants_gpu = (
-        bool(cfg.get("frostz_photoz", False))
-        and str(_fz_cfg.get("backend") or "auto").strip().lower() not in ("cpu", "numba", "numpy")
-    )
     needs_jax_gpu = (
         split != "finish"
         and not (os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER"))
         and gpu_servers.gpus()
-        and (_psf_wants_gpu or _det_wants_gpu or _tr_wants_gpu or _fz_wants_gpu)
+        and (psf_uses_server(cfg) or tractor_uses_server(cfg))
     )
     has_jax_gpu = needs_jax_gpu or bool(
         os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER")
@@ -537,7 +524,8 @@ def main():
 
     def _packing_args(pass_cfg):
         return packing_args(
-            pass_cfg, cores, has_jax_gpu, tr_wants_gpu=_tr_wants_gpu
+            pass_cfg, cores, has_jax_gpu,
+            tr_wants_gpu=tractor_uses_server(cfg)
         )
     psf_servers = []
     if needs_jax_gpu:

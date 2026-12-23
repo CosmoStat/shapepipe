@@ -45,7 +45,7 @@ a run config's own top-level `shards:` overrides key by key:
                      cores and memory shared by per_job shards) with this
                      block's keys over it
 
-With `ngmix_backend: jax` and no ngmix_job, the whole campaign of each shard
+With `ngmix_backend: jax` (or its other name, gpu) and no ngmix_job, the whole campaign of each shard
 runs in one job shaped by the machine's `gpu:` entry, under the run's
 `shards:` (e.g. a whole patch on a whole GPU node).
 
@@ -121,6 +121,12 @@ class Campaign:
                 g[key] = int(g[key]) // k
         return run_config.merge(g, over)
 
+    def on_gpu(self, split):
+        """Whether the jobs of ``split`` ("", "prep" or "finish") hold a GPU:
+        the second job of a split shard, and an unsplit jax shard."""
+        return split == "finish" or (
+            not split and self.cfg.get("ngmix_backend") == "jax")
+
     def job_name(self, group):
         return f"sp-{self.run}-" + "+".join(s[len("shard_"):] for s in group)
 
@@ -166,7 +172,8 @@ class Campaign:
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
         # One set of ngmix GPU servers for all of the job's campaigns (a lone
         # campaign's `sp run --in-allocation` starts its own).
-        server = self.cfg.get("ngmix_backend") == "jax" and split != "prep" and k > 1
+        server = (k > 1 and self.on_gpu(split)
+                  and self.cfg.get("ngmix_backend") in ("jax", "auto"))
         if server:
             lines += [f'eval "$({SP} serve -c {self.root / group[0] / "run.yaml"} {self.root / "logs"})"',
                       "trap 'kill -TERM $gpu_servers 2>/dev/null; wait' EXIT"]
@@ -223,14 +230,12 @@ def cmd_submit(c, a):
 
 def submit(c, a, log, todo, spec, split):
     k = int(spec.get("per_job") or 1)
-    # A GPU job asks for one GPU's share of the node whatever the number of
-    # shards in it; a CPU job asks per shard.
-    gpu = split == "finish" or (c.cfg.get("ngmix_backend") == "jax"
-                                and not c.spec.get("ngmix_job"))
     accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
-        n = k if gpu else len(group)
+        # A GPU job asks for one GPU's share of the node whatever the number
+        # of shards in it; a CPU job asks per shard.
+        n = k if c.on_gpu(split) else len(group)
         name = c.job_name(group)
         account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
