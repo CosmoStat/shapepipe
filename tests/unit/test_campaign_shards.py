@@ -275,7 +275,7 @@ def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
                          include_catalogues=False, gaia=True, exposure_gaia=True)
 
     gaia.down.add("gaia-2040000")
-    with pytest.raises(SystemExit, match="did not give gaia-2040000.npz"):
+    with pytest.raises(SystemExit, match="did not come: gaia-2040000.npz"):
         stage()
     assert (tmp_path / "exposures/2040000p.weight.fits.fz").is_file()
     assert sorted(p.name for p in (tmp_path / "gaia").iterdir()) == [

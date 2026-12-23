@@ -378,8 +378,8 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
     land, and the next group's tiles only once the group's own tile files are
     in, so shard 0 is staged first and can compute while the rest stage. It
     stops before fetching anything if the archive lacks a file of a tile, or a
-    `shared` file on disk is not the one this version of the code reads. The
-    Gaia archive's failures stop no download; they are named at the end.
+    `shared` file on disk is not the one this version of the code reads. A file
+    that does not come stops no other; those are named at the end.
     """
     check_certificate(cert)
     other = [f.dest for f in shared if f.dest.is_file() and f.dest.stat().st_size != f.size]
@@ -409,7 +409,7 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
                  " the tile list, or list fewer bands (tractor.bands).")
     groups = [order[i:i + group] for i in range(0, len(order), group)]
     t0, nbytes, exps, submitted = time.time(), 0, set(), set()
-    no_stars = []
+    failed = []
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
         futs = {}
 
@@ -443,8 +443,8 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
                 list(futs), return_when=concurrent.futures.FIRST_COMPLETED)
             for f in done:
                 dest = futs.pop(f)
-                if dest.name.startswith("gaia-") and f.exception():
-                    no_stars.append(dest.name)
+                if f.exception():
+                    failed.append(dest.name)
                     print(f"[failed] {dest.name}: {f.exception()}", flush=True)
                     continue
                 nbytes += f.result()
@@ -462,11 +462,11 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
             print(f"[stage] group {k + 1}/{len(groups)}: {len(submitted) - len(futs)}/"
                   f"{len(submitted)} files, {nbytes / 1e9:.1f} GB new, "
                   f"{time.time() - t0:.0f}s", flush=True)
-    print(f"[stage] complete: {len(tiles)} tiles, {len(exps)} exposures, "
-          f"{nbytes / 1e9:.1f} GB fetched in {time.time() - t0:.0f}s")
-    if no_stars:
-        sys.exit(f"sp stage: the Gaia archive did not give {', '.join(sorted(no_stars))}; "
-                 "run it again, or `sp submit`, which fetches those it needs.")
+    print(f"[stage] {'incomplete' if failed else 'complete'}: {len(tiles)} tiles, "
+          f"{len(exps)} exposures, {nbytes / 1e9:.1f} GB fetched in {time.time() - t0:.0f}s")
+    if failed:
+        sys.exit(f"sp stage: these files did not come: {', '.join(sorted(failed))}. "
+                 "Run it again: it fetches only what is missing.")
 
 
 def main():

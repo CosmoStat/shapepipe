@@ -150,6 +150,27 @@ def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
     assert not archive.asked
 
 
+def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive):
+    """The stage ends by naming it, and the next one fetches it alone."""
+    for tile in ("254.289", "255.289"):
+        _serve_tile(archive, tile, ("r",))
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+
+    def stage():
+        stage_cadc.stage(["254.289", "255.289"], inputs, "cert", 2, group=1,
+                         include_catalogues=False)
+
+    weight = "/tiles_DR6/CFIS.254.289.r.weight.fits.fz"
+    archive.sent[weight] = b"?"
+    with pytest.raises(SystemExit, match="did not come: CFIS.254.289.r.weight.fits.fz"):
+        stage()
+    assert stage_cadc.staged(["255.289"], inputs, include_catalogues=False)
+    archive.sent.clear()
+    archive.asked.clear()
+    stage()
+    assert archive.asked == [weight]
+
+
 @pytest.mark.parametrize("ranges", [1, 4])
 def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
         tmp_path, archive, ranges):
@@ -228,7 +249,7 @@ def test_another_version_of_the_masks_is_neither_kept_nor_overwritten(
     assert old.read_bytes() == b"August"
     old.unlink()
     archive.files[f"/{stage_cadc.MASKS_DIR}/mask_n4.hsp"] = b"next year's mask"
-    with pytest.raises(RuntimeError, match="failed to fetch"):
+    with pytest.raises(SystemExit, match="did not come: mask_n4.hsp"):
         stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
                          include_catalogues=False)
     assert not old.exists()
