@@ -2052,6 +2052,8 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
             0,
         )
     ).T
+    # The PSF is fitted, and galsim linearises the WCS, at positions that count
+    # pixels from 1; vignetmaker rounds those counted from 0 to cut the stamp.
     gal_pos_wcs = gal_pos + 1.0
     stamp_off = gal_pos - np.round(gal_pos) if stamp_phase else None
     chrom_sed = (
@@ -2072,7 +2074,7 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         dot_psf_path,
         exp_name,
         ccd,
-        gal_pos,
+        gal_pos_wcs,
         held_out=galaxies_held_out,
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
