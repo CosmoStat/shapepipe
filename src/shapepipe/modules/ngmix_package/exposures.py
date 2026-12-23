@@ -87,8 +87,13 @@ def offset_sky(ra0, dec0, u, v):
 
 
 def _image(path):
-    """A CCD's pixels, mapped from the file unless FITS scales them."""
-    with fits.open(path, memmap=True) as hdus:
+    """A CCD's pixels, mapped from the file unless FITS scales them.
+
+    ``denywrite`` maps the file read-only: astropy's default is a private
+    writable map, all of which counts as reserved memory where the kernel
+    forbids overcommit.
+    """
+    with fits.open(path, mode="denywrite", memmap=True) as hdus:
         if {"BZERO", "BSCALE", "BLANK"} & set(hdus[0].header):
             return fits.getdata(path, memmap=False)
         return hdus[0].data
