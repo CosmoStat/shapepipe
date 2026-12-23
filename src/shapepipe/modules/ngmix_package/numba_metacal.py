@@ -1138,9 +1138,12 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
         return {"flags": FIT_FAILED, "nfev": n_iter}
     n_pix = int(np.count_nonzero(weights > 0))
     n_par = len(pars)
-    cov = np.linalg.inv(H + 1.0e-15 * np.eye(n_par)) * (
-        chi2 / max(n_pix - n_par, 1)
-    )
+    try:
+        cov = np.linalg.inv(H + 1.0e-15 * np.eye(n_par)) * (
+            chi2 / max(n_pix - n_par, 1)
+        )
+    except np.linalg.LinAlgError:
+        return {"flags": FIT_FAILED, "nfev": n_iter}
     if not (
         n_pix > n_par
         and np.all(np.isfinite(cov)) and np.all(np.diag(cov) > 0)
