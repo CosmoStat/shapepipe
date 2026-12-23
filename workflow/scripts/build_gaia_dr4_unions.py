@@ -155,7 +155,7 @@ def region_to_order_pix(reg: str) -> tuple[int, int]:
     base = int(reg[0], 16)
     sub = reg[1:]
     order = len(sub)
-    pix = base * (4**order) + int(sub, 4)
+    pix = base * (4**order) + (int(sub, 4) if sub else 0)
     return order, pix
 
 
@@ -285,11 +285,12 @@ def cmd_fetch(args: argparse.Namespace) -> None:
     for subpath, short, _bit, cols in AUX_TABLES:
         t1 = time.time()
         by_reg = list_table_files(subpath)
+        aux_regs = select_overlapping_regions(list(by_reg), halo_set)
         sub_dir = aux_dir / short
         sub_dir.mkdir(exist_ok=True)
         tasks = []
-        for reg in hit_regs:
-            for rel in by_reg.get(reg, []):
+        for reg in aux_regs:
+            for rel in by_reg[reg]:
                 tasks.append(
                     (f"{CDN_BASE}/{subpath}/{rel}", cols, sub_dir / os.path.basename(rel))
                 )
@@ -308,24 +309,18 @@ def cmd_fetch(args: argparse.Namespace) -> None:
             flush=True,
         )
 
-    # Also save an offline-readable npz of the aux source_id arrays if assemble
-    # runs in an environment without pyarrow (e.g. ShapePipe's container).
+    # Save unique int64 source_id arrays for each auxiliary table so assemble
+    # can match without re-scanning auxiliary Parquet files.
     import pyarrow.parquet as pq
 
-    print("Converting staged Parquet chunks to compact NumPy/HDF5 staging for offline assemble...", flush=True)
-    # Wait: if assemble runs with uv's pyarrow venv on compute node (already cached!),
-    # or converts right here? Writing lightweight per-region .npz or reading parquet in assemble:
-    # Let's check: assemble can run with the same uv venv (offline with --offline) OR
-    # we can keep parquet if pyarrow is in the venv! We'll save aux ID sets as .npy too.
     for _subpath, short, _bit, cols in AUX_TABLES:
         sub_dir = aux_dir / short
         arrs = []
         for p in sorted(sub_dir.glob("*.parquet")):
             t = pq.read_table(p, columns=cols)
             for c in cols:
-                arr = t[c].to_numpy(zero_copy_only=False)
-                arr = arr[np.isfinite(arr)] if np.issubdtype(arr.dtype, np.floating) else arr
-                arrs.append(arr.astype(np.int64))
+                arr = t[c].drop_null().to_numpy(zero_copy_only=False).astype(np.int64)
+                arrs.append(arr)
         uniq = np.unique(np.concatenate(arrs)) if arrs else np.empty(0, dtype=np.int64)
         np.save(aux_dir / f"{short}_ids.npy", uniq)
         print(f"  saved {short}_ids.npy: {len(uniq):,} unique source_ids", flush=True)

@@ -562,7 +562,7 @@ class SETools(object):
 
         mask = rand_split.pop("mask")
         veto_meta = getattr(self, "_rand_split_veto", {}).get(
-            os.path.basename(output_path).rstrip("_")
+            os.path.basename(output_path).removesuffix("_")
         )
         data = self._data[mask]
 
@@ -574,13 +574,37 @@ class SETools(object):
             )
             sub = data[rand_split[idx]]
             if veto_meta is not None:
+                from astropy.io import fits
+
                 veto_col, veto_values = veto_meta
-                payload = {
-                    name: np.asarray(sub[name]) for name in sub.dtype.names
-                }
-                payload[veto_col] = veto_values[rand_split[idx]].astype(np.int16)
+                veto_arr = veto_values[rand_split[idx]].astype(np.int16)
+                if hasattr(sub, "columns") and sub.columns is not None:
+                    cols = [
+                        fits.Column(
+                            name=c.name,
+                            format=c.format,
+                            unit=c.unit,
+                            dim=c.dim,
+                            array=np.asarray(sub[c.name]),
+                        )
+                        for c in sub.columns
+                        if c.name != veto_col
+                    ]
+                    cols.append(
+                        fits.Column(name=veto_col, format="1I", array=veto_arr)
+                    )
+                    out_data = fits.BinTableHDU.from_columns(cols).data
+                else:
+                    out_dtype = [
+                        d for d in sub.dtype.descr if d[0] != veto_col
+                    ] + [(veto_col, "i2")]
+                    out_data = np.empty(len(sub), dtype=out_dtype)
+                    for name in sub.dtype.names:
+                        if name != veto_col:
+                            out_data[name] = sub[name]
+                    out_data[veto_col] = veto_arr
                 rand_split_file.save_as_fits(
-                    data=payload,
+                    data=out_data,
                     ext_name=ext_name,
                     sex_cat_path=self._cat_filepath,
                 )

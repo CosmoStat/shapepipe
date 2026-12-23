@@ -318,10 +318,30 @@ def hsm_t_rel(vignets, mag, veto=None):
     return out
 
 
+def _healpix_query_pixels(nside, ra_ok, dec_ok):
+    """Return sorted unique order-N nested pixels and their 8 neighbours."""
+    try:
+        import hpgeom
+
+        spix = np.unique(hpgeom.angle_to_pixel(nside, ra_ok, dec_ok, nest=True, lonlat=True))
+        nbrs = hpgeom.neighbors(nside, spix, nest=True).ravel()
+        qpix = set(int(x) for x in spix) | {int(x) for x in nbrs if x >= 0}
+        return sorted(qpix)
+    except ImportError:
+        import healpy as hp
+
+        spix = np.unique(hp.ang2pix(nside, ra_ok, dec_ok, nest=True, lonlat=True))
+        qpix = set(int(x) for x in spix)
+        for x in spix:
+            for nb in hp.get_all_neighbours(nside, int(x), nest=True):
+                if nb >= 0:
+                    qpix.add(int(nb))
+        return sorted(qpix)
+
+
 def _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok):
     """Query a HEALPix-indexed Gaia DR4 HDF5 catalogue for Cut A binaries within 1 arcsec."""
     import h5py
-    import healpy as hp
     from scipy.spatial import cKDTree
 
     meta = _GAIA_BINARY_CACHE.get(cache_key)
@@ -336,18 +356,13 @@ def _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok):
     _, offsets, nside, ref_epoch = meta
     ra_ok = ra[ok]
     dec_ok = dec[ok]
-    spix = np.unique(hp.ang2pix(nside, ra_ok, dec_ok, nest=True, lonlat=True))
-    qpix = set(int(x) for x in spix)
-    for x in spix:
-        for nb in hp.get_all_neighbours(nside, int(x), nest=True):
-            if nb >= 0:
-                qpix.add(int(nb))
+    qpix = _healpix_query_pixels(nside, ra_ok, dec_ok)
 
     gra_l, gdec_l, pmra_l, pmdec_l = [], [], [], []
     with h5py.File(cat_path, "r") as h:
         has_pm = "pmra" in h and "pmdec" in h
         has_veto = "veto_cut_a" in h
-        for px in sorted(qpix):
+        for px in qpix:
             lo, hi = int(offsets[px]), int(offsets[px + 1])
             if hi == lo:
                 continue
@@ -422,7 +437,7 @@ def gaia_binary(ra, dec):
     if n == 0:
         return out
 
-    ok = np.isfinite(ra) & np.isfinite(dec)
+    ok = np.isfinite(ra) & np.isfinite(dec) & (dec >= -90.0) & (dec <= 90.0)
     if not np.any(ok):
         return out
 

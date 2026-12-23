@@ -210,6 +210,42 @@ def test_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
         n_clean_total = 20
         n_clean_res = int(np.sum(d_res["GAIA_BINARY"] == 0))
         assert len(d_tr) == n_clean_total - n_clean_res
+        assert d_tr["GAIA_BINARY"].dtype.kind == "i"
+        assert d_res["GAIA_BINARY"].dtype.kind == "i"
+
+
+def test_setools_train_veto_preserves_float32_vignet_dtype_and_units(tmp_path, monkeypatch):
+    """Appending GAIA_BINARY in save_rand_split preserves float32 VIGNET format and units."""
+    from astropy.io import fits
+
+    rng = np.random.default_rng(11)
+    cat, _ = _catalogue(np.full(20, 0.75), rng)
+    cols = []
+    for name in cat.dtype.names:
+        arr = cat[name]
+        if name == "VIGNET":
+            cols.append(
+                fits.Column(
+                    name=name,
+                    format=f"{arr.shape[1] * arr.shape[2]}E",
+                    dim=f"({arr.shape[2]},{arr.shape[1]})",
+                    array=arr.astype(np.float32),
+                )
+            )
+        elif name == "MAG_AUTO":
+            cols.append(fits.Column(name=name, format="1E", unit="mag", array=arr.astype(np.float32)))
+        elif arr.dtype.kind == "i":
+            cols.append(fits.Column(name=name, format="1J", array=arr))
+        else:
+            cols.append(fits.Column(name=name, format="1D", array=arr))
+    fits_cat = fits.BinTableHDU.from_columns(cols).data
+    _run(fits_cat, tmp_path, monkeypatch, gaia_ra=[cat["XWIN_WORLD"][0]], gaia_dec=[cat["YWIN_WORLD"][0]], config=HSM_GAIA_DR4)
+
+    with fits.open(tmp_path / "rand_split/star_split_ratio_90.fits") as h:
+        assert h[1].columns["VIGNET"].format.endswith("E")
+        assert h[1].columns["MAG_AUTO"].format == "1E"
+        assert h[1].columns["MAG_AUTO"].unit == "mag"
+        assert h[1].columns["GAIA_BINARY"].format == "1I"
 
 
 def test_jax_psf_data_excludes_gaia_binaries_from_both_train_and_reserve_acc():

@@ -197,12 +197,12 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(h5_path))
     monkeypatch.setenv("SP_GAIA_EPOCH", "2020.0")
 
-    q_ra = np.array([185.0, 185.1, 185.2, 185.2, 10.0])
-    q_dec = np.array([40.0, 40.0, 40.0, 40.0 + 2.5 / 3600.0, 50.0])
+    q_ra = np.array([185.0, 185.1, 185.2, 185.2, 10.0, 185.1])
+    q_dec = np.array([40.0, 40.0, 40.0, 40.0 + 2.5 / 3600.0, 50.0, -99.0])
     flags = gaia_binary(q_ra, q_dec)
     # 0: clean single -> 0; 1: binary -> 1; 2: old 2017.5 pos (2.5" away at 2020) -> 0;
-    # 3: propagated 2020.0 pos -> 1; 4: empty sky -> 0
-    assert list(flags) == [0, 1, 0, 1, 0]
+    # 3: propagated 2020.0 pos -> 1; 4: empty sky -> 0; 5: sentinel dec -> 0
+    assert list(flags) == [0, 1, 0, 1, 0, 0]
 
 
 def test_build_gaia_dr4_unions_region_decoding_and_cut_a():
@@ -216,6 +216,7 @@ def test_build_gaia_dr4_unions_region_decoding_and_cut_a():
     spec.loader.exec_module(mod)
 
     # Known Gaia DR4 CDN nested HEALPix region strings (verified against ESA source_id >> 35)
+    assert mod.region_to_order_pix("A") == (0, 10)
     assert mod.region_to_order_pix("000") == (2, 0)
     assert mod.region_to_order_pix("0010") == (3, 4)
     assert mod.region_to_order_pix("2213") == (3, 167)
