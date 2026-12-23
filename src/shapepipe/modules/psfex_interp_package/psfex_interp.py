@@ -1250,7 +1250,8 @@ class PSFExInterpolator(object):
         ``RSV_OK``, which the multi-epoch pass obeys (see
         :meth:`interpsfex`). A rejected model gets no validation output, as
         for the other acceptance gates, so its stars stay out of the star
-        catalogue and its CCD out of the validated-PSF maps.
+        catalogue and its CCD out of the validated-PSF maps. A model given
+        with ``SP_GIVEN_PSF_DIR`` keeps the verdict in its header.
 
         Returns
         -------
@@ -1258,6 +1259,8 @@ class PSFExInterpolator(object):
             ``False`` if the gate rejects the model, ``True`` otherwise
 
         """
+        if os.environ.get("SP_GIVEN_PSF_DIR"):
+            return fits.getheader(self._dotpsf_path, 1).get("RSV_OK", True)
         n, median_dg, median_dT = reserve_star_stats(
             self.star_shapes, self.psf_shapes
         )
