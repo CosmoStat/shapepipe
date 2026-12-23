@@ -6,6 +6,7 @@ import sys
 import pytest
 from snakemake.exceptions import WorkflowError
 
+from shapepipe.pipeline.config import CustomParser
 from tests.workflow.harness import REPO, Campaign
 
 
@@ -107,6 +108,18 @@ def test_per_image_detection_reads_the_exposures(tmp_path, resolve_dag):
             inputs = set(map(str, job.input))
             assert {str(c.final_cat(t)) for t in tiles} <= inputs
             assert not any("tile_vignets" in i for i in inputs)
+
+
+@pytest.mark.parametrize("chain,psf", [("cfis", "psfex"), ("cfis_image_sims", "fake")])
+def test_the_vignettes_stage_can_interpolate_the_psfs_alone(chain, psf, monkeypatch):
+    """Its modules are the PSF's interpolation and the stamps, or the first."""
+    config = CustomParser()
+    config.read(REPO / f"workflow/config/{chain}/config_tile_PiViVi_{psf}.ini")
+    modules = lambda: config.getexpanded("EXECUTION", "MODULE").split(", ")
+    monkeypatch.delenv("SP_TILE_VIGNETS_MODULES", raising=False)
+    assert modules() == [f"{psf}_interp_runner", "vignetmaker_runner"]
+    monkeypatch.setenv("SP_TILE_VIGNETS_MODULES", f"{psf}_interp_runner")
+    assert modules() == [f"{psf}_interp_runner"]
 
 
 def test_per_image_detection_on_simulations_with_the_true_psf(tmp_path, resolve_dag):
