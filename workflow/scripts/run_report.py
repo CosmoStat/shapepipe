@@ -55,6 +55,8 @@ TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
 if os.environ.get("SP_TILE_DETECTION") == "unions_catalogue":
     TILE_STAGES.insert(TILE_STAGES.index("tile_detect"), "tile_get_catalogue")
 EXP_STAGES = ["exp_get_images", "exp_split", "exp_psf"]
+if os.environ.get("SP_EXPOSURE_MASKING") == "weightmask":
+    EXP_STAGES.insert(EXP_STAGES.index("exp_psf"), "exp_weightmask")
 
 # exp_persist is excluded: its manifest lives on products_dir, while this
 # report reads only run_dir. Listing it would mark every exposure "not run".

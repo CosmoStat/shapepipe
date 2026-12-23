@@ -43,7 +43,7 @@ def recover(seed, shear, psf_shear=(0.0, 0.0), gal_hlr=0.3, psf_fwhm=0.55,
                     psf_shear=psf_shear, noise=noise, n_epochs=n_epochs,
                     img_size=img_size, gal_hlr=gal_hlr, psf_fwhm=psf_fwhm)
     res, _, _ = do_ngmix_metacal(
-        build_stamp(sim, transform), prior, 1.0, rng, centroid_source="hsm",
+        build_stamp(sim, transform), prior, rng, centroid_source="hsm",
     )
     step = METACAL_STEP
     R = np.array([
@@ -80,7 +80,7 @@ def _paired_arm(seed, shear, gal_hlr, psf_fwhm, n_epochs, img_size, noise):
                     noise=noise, n_epochs=n_epochs, img_size=img_size,
                     gal_hlr=gal_hlr, psf_fwhm=psf_fwhm)
     res, _, _ = do_ngmix_metacal(
-        build_stamp(sim), prior, 1.0, rng, centroid_source="hsm",
+        build_stamp(sim), prior, rng, centroid_source="hsm",
     )
     ns = res["noshear"]
     finite = bool(np.all(np.isfinite(ns["g"])))
