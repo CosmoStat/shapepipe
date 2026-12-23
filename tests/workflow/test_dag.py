@@ -21,12 +21,15 @@ BASE_RULES = {
 TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
 CATALOGUE_RULES = {"tile_get_catalogue"}
+WEIGHTMASK_RULES = {"exp_weightmask"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
     """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
-    the UNIONS-catalogue detection adds its fetch rule and nothing else."""
+    data defaults to weightmask and UNIONS-catalogue detection adds its fetch."""
     expected = BASE_RULES.copy()
+    if campaign.input_type == "data":
+        expected |= WEIGHTMASK_RULES
     if campaign.psf_model != "fake":
         expected |= PSF_RULES
     if campaign.tile_detection == "unions_catalogue":
@@ -148,6 +151,8 @@ def test_resume_missing_fragment_after_reclamation(
         tmp_path, resolve_dag, tombstone, map_manifest, stale_psf_manifest):
     """A completed catalogue and persist record cannot hide a missing map."""
     campaign = Campaign(tmp_path / "resume", "data", "psfex")
+    campaign.config["exposure_masking"] = "survey"
+    campaign.write_config()
     raw = campaign.root / "inputs" / campaign.name / "exposures"
     raw.mkdir(parents=True)
     for exp in campaign.exposures:
@@ -239,6 +244,16 @@ def test_missing_run_fails_during_parse(campaign, resolve_dag):
     )):
         with resolve_dag(campaign):
             pytest.fail("a campaign without run: must fail at parse time")
+
+
+def test_excluded_dateline_tile_is_refused_during_parse(tmp_path, resolve_dag):
+    """A data batch cannot plan a tile excluded from the catalogue."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    with campaign.tile_list.open("a") as f:
+        f.write("579.253\n")
+    with pytest.raises(ValueError, match="579.253"):
+        with resolve_dag(campaign):
+            pass
 
 
 def test_mccd_is_refused_during_parse(tmp_path, resolve_dag):
@@ -406,3 +421,26 @@ def test_noisefill_ignores_blend_variables_in_the_launch_shell(
     assert dirty_jobs == clean_jobs
     for _, shell, _ in dirty_jobs.values():
         assert "SP_BLEND_HANDLING" not in (shell or "")
+
+
+def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
+    """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
+    to the merged catalogue's list; only stock ngmix with fusion noise takes
+    it."""
+    campaign = Campaign(tmp_path / "rz", "data", "psfex")
+    campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion")
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
+        (merge,) = dag.jobs_for("final_cat_merge")
+        assert re.search(r"final_cat\.param' '\S*final_cat_hsc_z\.param'",
+                         merge.shellcmd)
+
+    jax = Campaign(tmp_path / "rz-jax", "data", "psfex")
+    jax.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
+                      ngmix_backend="jax")
+    jax.write_config()
+    with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
+        with resolve_dag(jax):
+            pytest.fail("a joint r + z fit on jax must fail at parse time")
