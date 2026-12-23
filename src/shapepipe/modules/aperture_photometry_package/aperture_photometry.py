@@ -86,7 +86,7 @@ class AperturePhotometry:
     output_path : path-like
         The table to write, row for row with ``cat_path``.
     bands : iterable of str
-        Bands to measure.
+        Bands to measure; the table holds NaN for the others.
     n_workers : int
         Threads for the photo-z.
     """
@@ -142,8 +142,7 @@ class AperturePhotometry:
                 n_workers=self.n_workers, backend="cpu",
             )
             out[f"Z_PHOT_{name}"] = fit["Z_PHOT"]
-            for band in self.bands:
-                k = BANDS.index(band)
+            for k, band in enumerate(BANDS):
                 out[f"FLUX_AP_{band}_{name}"] = flux[t, :, k].astype("f4")
                 out[f"FLUXERR_AP_{band}_{name}"] = err[t, :, k].astype("f4")
         self.write(out)
