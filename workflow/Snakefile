@@ -283,6 +283,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
         "SP_NGMIX_BACKEND",
+        "SP_SEED_BOX_RANK",
         "SP_PSFEX_REG_LAMBDA",
         "SP_PSFEX_REG_LAMBDA_LIN",
         "SP_PSFEX_REG_PRIOR",
@@ -361,6 +362,9 @@ SINGLE_EPOCH_DIR = (str(PRODUCTS_DIR / "single_epoch")
 # Metacal and fitting engine: stock, numba (CPU) or jax (batched on a GPU;
 # the job must see a GPU and a CUDA JAX). Unset takes ngmix's stock.
 NGMIX_BACKEND = config.get("ngmix_backend") or ""
+# Objects sharing a position-seed box get their own random streams unless
+# `ngmix_seed_box_rank: false`; exported only when off.
+SEED_BOX_RANK = "" if config.get("ngmix_seed_box_rank", True) else "False"
 _NGMIX_PY = (Path(workflow.basedir).parent / "src" / "shapepipe" / "modules"
              / "ngmix_package" / "ngmix.py")
 _ngmix_tree = ast.parse(_NGMIX_PY.read_text())

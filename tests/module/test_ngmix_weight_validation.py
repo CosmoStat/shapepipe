@@ -590,7 +590,8 @@ def test_prepare_postage_stamps_exposure_weight_skips_bkg_rms_and_rescales():
         f_wcs_file={"2100001": {20: {"WCS": wcs, "header": header}}},
     )
     tile_cat = SimpleNamespace(
-        vign=None, seg=None, ra=np.array([ra]), dec=np.array([dec])
+        vign=None, seg=None, ra=np.array([ra]), dec=np.array([dec]),
+        box_rank=np.zeros(1, dtype=int),
     )
     stamp = prepare_postage_stamps(
         vignet, 1, 0, tile_cat, bkg_sub=False,

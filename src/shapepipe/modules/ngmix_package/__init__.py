@@ -53,8 +53,9 @@ BKG_RMS_VIGNET_PATH : str, optional
 Random number generation
 ========================
 
-Each object gets its own random number stream, seeded from its sky position
-and CCD (``ngmix.position_seed``).
+Each object gets its own random number stream, seeded from its sky position,
+CCD and rank among the tile's objects in its 3-arcsec seed box
+(``ngmix.position_seed``).
 
 """
 
