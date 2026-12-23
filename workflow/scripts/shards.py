@@ -147,12 +147,14 @@ class Campaign:
         return json.loads(f.read_text()) if f.exists() else []
 
     def write_shard(self, shard):
-        """The shard's tile list and run config: the campaign's, narrowed."""
+        """The shard's tile list and run config: the campaign's, narrowed. What
+        it reads is written resolved, since `$run` there is the campaign's."""
         d = self.root / shard
         d.mkdir(parents=True, exist_ok=True)
         (d / "tiles.txt").write_text("".join(t + "\n" for t in self.shards[shard]))
-        cfg = dict(self.raw, run=f"{self.run}_{shard}", machine=self.machine,
-                   tile_list=str(d / "tiles.txt"))
+        cfg = {k: self.cfg[k] for k in self.raw}
+        cfg.update(run=f"{self.run}_{shard}", machine=self.machine,
+                   tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
         cfg["outputs"] = {**(self.raw.get("outputs") or {}), "products_dir": str(d)}
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"

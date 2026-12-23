@@ -61,6 +61,23 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     assert script.count("run --in-allocation") == 2 and "SP_ALLOC_SHARE=2" in script
 
 
+@pytest.mark.parametrize("inputs", [
+    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "/sims/$run/images/SP_exp"}])
+def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
+    """Simulation inputs named by `$run`, in the machine's entry or the run
+    config, are the branch's in every shard."""
+    c = _campaign(tmp_path, monkeypatch, machine="candide", run="1z2z_grid_1",
+                  input_type="image_sims", shards={"tiles": 1}, inputs=inputs,
+                  tractor={"band_dirs": ["/sims/$run/images/bands"]})
+    assert "/1z2z_grid_1/images/SP_tiles" in c.cfg["inputs"]["tiles"]
+    for shard in c.shards:
+        cfg = shards.run_config.load(
+            REPO_ROOT / "workflow" / "config.yaml", c.write_shard(shard))
+        assert cfg["run"] == f"1z2z_grid_1_{shard}"
+        assert cfg["inputs"] == c.cfg["inputs"]
+        assert cfg["tractor"]["band_dirs"] == ["/sims/1z2z_grid_1/images/bands"]
+
+
 def _campaign(tmp_path, monkeypatch, **config):
     """A two-tile Fir campaign, one tile per shard, with nothing queued."""
     tiles = tmp_path / "tiles.txt"
