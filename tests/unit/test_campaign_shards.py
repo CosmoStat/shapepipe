@@ -61,6 +61,12 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     assert script.count("run --in-allocation") == 2 and "SP_ALLOC_SHARE=2" in script
 
 
+def test_job_scripts_name_disks_by_their_link(monkeypatch):
+    """Candide resolves /<disk> to /automnt/<disk>, which other nodes may lack."""
+    monkeypatch.setattr(Path, "resolve", lambda self: Path("/automnt") / self.relative_to("/"))
+    assert shards.resolved("/n17data/run.yaml") == Path("/n17data/run.yaml")
+
+
 @pytest.mark.parametrize("inputs", [
     {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "/sims/$run/images/SP_exp"}])
 def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
