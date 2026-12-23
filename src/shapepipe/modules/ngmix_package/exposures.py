@@ -155,14 +155,15 @@ class PsfexModels:
     def stamps(self, name, xy, offsets, sed):
         """PSF stamps at 0-based ``(x, y)``, or the reason there are none."""
         chrom = None if sed is None else (sed["b_ln"], sed["v_dcr_45"], sed["valid"])
+        pos = xy + 1.0  # the models' polynomials take SExtractor's 1-based pixels
         out = evaluate_psfex(
-            self._path(name), xy, offsets=offsets, chrom_sed=chrom,
+            self._path(name), pos, offsets=offsets, chrom_sed=chrom,
             reserve_verdict=True, w_log=self._w_log, **self._options,
         )
         true = None if isinstance(out, str) else true_psf_path(*name.rsplit("-", 1))
         if true is not None:
             out = evaluate_psfex(
-                true, xy, star_thresh=0, chi2_thresh=np.inf, offsets=offsets,
+                true, pos, star_thresh=0, chi2_thresh=np.inf, offsets=offsets,
                 w_log=self._w_log,
             )
         return out

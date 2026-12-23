@@ -219,6 +219,17 @@ def test_rows_do_not_depend_on_the_tile_catalogue(field):
         assert b[t]["id"][pair_left].tolist() == [3]
 
 
+def test_the_psf_model_is_given_one_based_pixels(field, monkeypatch):
+    """A PSFEx model's polynomial is fitted at SExtractor's positions, on which
+    a CCD's first pixel is (1, 1)."""
+    seen = []
+    monkeypatch.setattr(ex, "evaluate_psfex", lambda path, pos, **_: seen.append(pos) or "stop")
+    exposures(field).stamps(*GRID.sky((3.0, 4.0)), 51)
+    for e, pos in enumerate(seen):
+        assert np.allclose(pos, _wcs(e).all_world2pix([np.ravel(GRID.sky((3.0, 4.0)))], 1))
+    assert len(seen) == 3
+
+
 def test_right_ascension_wraps(tmp_path, monkeypatch):
     """On a tile centred at right ascension 0, galaxies on either side and next
     to the meridian have the shapes drawn, at positions between 0 and 360."""
