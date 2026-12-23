@@ -65,6 +65,9 @@ sheared image's own selected rows.
 @sc [decision:detection.per_image_detection,scope:file]
 """
 
+import math
+from functools import lru_cache
+
 import numpy as np
 from numba import njit
 from scipy import fft, ndimage
@@ -114,6 +117,37 @@ _EIGHT = np.ones((3, 3), dtype=int)
 # Noise
 # --------------------------------------------------------------------------- #
 
+@njit(cache=True, fastmath=True)
+def _filtered_noise_nb(transfer, kx, ky, j_inv_t, npix, sigmas):
+    ny, nhalf = transfer.shape
+    ns = sigmas.shape[0]
+    s2 = np.empty(ns, dtype=np.float64)
+    for k in range(ns):
+        s2[k] = sigmas[k] * sigmas[k]
+    acc = np.zeros(ns, dtype=np.float64)
+    j00, j01 = j_inv_t[0, 0], j_inv_t[0, 1]
+    j10, j11 = j_inv_t[1, 0], j_inv_t[1, 1]
+    even = (npix % 2) == 0
+    for iy in range(ny):
+        kyi = ky[iy]
+        for ix in range(nhalf):
+            tr = transfer[iy, ix]
+            if tr == 0.0:
+                continue
+            mult = 1.0 if (ix == 0 or (even and ix == nhalf - 1)) else 2.0
+            w = tr * mult
+            kxi = kx[ix]
+            ksx = j00 * kxi + j01 * kyi
+            ksy = j10 * kxi + j11 * kyi
+            k2 = ksx * ksx + ksy * ksy
+            for k in range(ns):
+                acc[k] += w * math.exp(-s2[k] * k2)
+    inv_n2 = 1.0 / (npix * npix)
+    for k in range(ns):
+        acc[k] *= inv_n2
+    return acc
+
+
 def filtered_noise(transfer, kx, ky, j_inv_t, npix, sigmas=NOISE_SIGMAS):
     """Variance of metacalibrated white noise after round Gaussian filters.
 
@@ -130,19 +164,14 @@ def filtered_noise(transfer, kx, ky, j_inv_t, npix, sigmas=NOISE_SIGMAS):
     numpy.ndarray
         One variance per entry of ``sigmas`` [arcsec].
     """
-    kxg, kyg = np.meshgrid(kx, ky)
-    ksx = j_inv_t[0, 0] * kxg + j_inv_t[0, 1] * kyg
-    ksy = j_inv_t[1, 0] * kxg + j_inv_t[1, 1] * kyg
-    k2 = ksx * ksx + ksy * ksy
-    nhalf = transfer.shape[1]
-    mult = np.full(nhalf, 2.0)
-    mult[0] = 1.0
-    if npix % 2 == 0:
-        mult[-1] = 1.0
-    t = transfer * mult[None, :]
-    return np.array([
-        float(np.sum(t * np.exp(-(s * s) * k2))) for s in sigmas
-    ]) / (npix * npix)
+    return _filtered_noise_nb(
+        np.ascontiguousarray(transfer, dtype=np.float64),
+        np.ascontiguousarray(kx, dtype=np.float64),
+        np.ascontiguousarray(ky, dtype=np.float64),
+        np.ascontiguousarray(j_inv_t, dtype=np.float64),
+        int(npix),
+        np.ascontiguousarray(sigmas, dtype=np.float64),
+    )
 
 
 def noise_at(table, sigma, sigmas=NOISE_SIGMAS):
@@ -206,6 +235,20 @@ class Grid:
         return epoch.pixel(self.u, self.v)
 
 
+@lru_cache(maxsize=16)
+def _filter_kgrid(m):
+    return np.meshgrid(2.0 * np.pi * fft.rfftfreq(m), 2.0 * np.pi * fft.fftfreq(m))
+
+
+def _epoch_k2(n, epoch):
+    m = fft.next_fast_len(n + FILTER_PAD, real=True)
+    kxg, kyg = _filter_kgrid(m)
+    jt = epoch.jinv.T
+    ksx = jt[0, 0] * kxg + jt[0, 1] * kyg
+    ksy = jt[1, 0] * kxg + jt[1, 1] * kyg
+    return m, ksx * ksx + ksy * ksy
+
+
 def gauss_filter(image, epoch, sigmas):
     """``image`` convolved with a Gaussian of each of ``sigmas`` [arcsec], round on the sky.
 
@@ -213,12 +256,7 @@ def gauss_filter(image, epoch, sigmas):
     ``exp(-sigma^2 |k_sky|^2 / 2)`` that :func:`filtered_noise` assumes.
     """
     n = image.shape[0]
-    m = fft.next_fast_len(n + FILTER_PAD, real=True)
-    kxg, kyg = np.meshgrid(2.0 * np.pi * fft.rfftfreq(m), 2.0 * np.pi * fft.fftfreq(m))
-    jt = epoch.jinv.T
-    ksx = jt[0, 0] * kxg + jt[0, 1] * kyg
-    ksy = jt[1, 0] * kxg + jt[1, 1] * kyg
-    k2 = ksx * ksx + ksy * ksy
+    m, k2 = _epoch_k2(n, epoch)
     image_k = fft.rfft2(image, s=(m, m))
     return [
         fft.irfft2(image_k * np.exp(-0.5 * s * s * k2), s=(m, m))[:n, :n]
@@ -226,43 +264,235 @@ def gauss_filter(image, epoch, sigmas):
     ]
 
 
-@njit(cache=True)
-def _spline_sum(coeff, r0, c0, wr, wc):
-    ny, nx = coeff.shape
-    out = np.zeros(r0.shape)
-    for i in range(r0.size):
-        total = 0.0
-        for a in range(4):
-            r = r0.flat[i] + a
-            if 0 <= r < ny:
-                for b in range(4):
-                    c = c0.flat[i] + b
-                    if 0 <= c < nx:
-                        total += wr[a].flat[i] * wc[b].flat[i] * coeff[r, c]
-        out.flat[i] = total
+@njit(cache=True, fastmath=True)
+def _spline_filter_2d_nb(img):
+    """2D separable cubic B-spline prefilter matching ``scipy.ndimage.spline_filter``."""
+    ny, nx = img.shape
+    out = np.empty((ny, nx), dtype=np.float64)
+    p = math.sqrt(3.0) - 2.0
+    c0 = 6.0
+    inv_1mp2 = -p / (1.0 - p * p)
+    hor_x = 28 if nx > 28 else nx
+    hor_y = 28 if ny > 28 else ny
+
+    for r in range(ny):
+        v = img[r, 0]
+        zn = p
+        for k in range(1, hor_x):
+            v += zn * img[r, k]
+            zn *= p
+        v *= c0
+        out[r, 0] = v
+        for c in range(1, nx):
+            v = img[r, c] * c0 + p * v
+            out[r, c] = v
+        if nx >= 2:
+            v = inv_1mp2 * (out[r, nx - 1] + p * out[r, nx - 2])
+            out[r, nx - 1] = v
+            for c in range(nx - 2, -1, -1):
+                v = p * (v - out[r, c])
+                out[r, c] = v
+
+    for c in range(nx):
+        v = out[0, c]
+        zn = p
+        for k in range(1, hor_y):
+            v += zn * out[k, c]
+            zn *= p
+        out[0, c] = v * c0
+    for r in range(1, ny):
+        for c in range(nx):
+            out[r, c] = out[r, c] * c0 + p * out[r - 1, c]
+    if ny >= 2:
+        for c in range(nx):
+            out[ny - 1, c] = inv_1mp2 * (out[ny - 1, c] + p * out[ny - 2, c])
+        for r in range(ny - 2, -1, -1):
+            for c in range(nx):
+                out[r, c] = p * (out[r + 1, c] - out[r, c])
     return out
+
+
+@njit(cache=True, inline="always", fastmath=True)
+def _bspline3_weights(t):
+    mt = 1.0 - t
+    inv6 = 1.0 / 6.0
+    w0 = mt * mt * mt * inv6
+    w1 = (3.0 * t * t * t - 6.0 * t * t + 4.0) * inv6
+    w2 = (3.0 * mt * mt * mt - 6.0 * mt * mt + 4.0) * inv6
+    w3 = t * t * t * inv6
+    return w0, w1, w2, w3
+
+
+@njit(cache=True, fastmath=True)
+def _sampler_weights_nb(x):
+    n = x.size
+    low = np.empty(n, dtype=np.int32)
+    w = np.empty((n, 4), dtype=np.float64)
+    xf = x.ravel()
+    for i in range(n):
+        fl = math.floor(xf[i])
+        low[i] = int(fl) - 1
+        w0, w1, w2, w3 = _bspline3_weights(xf[i] - fl)
+        w[i, 0] = w0
+        w[i, 1] = w1
+        w[i, 2] = w2
+        w[i, 3] = w3
+    return low, w
+
+
+@njit(cache=True, fastmath=True)
+def _spline_sum_flat(coeff, r0, c0, wr, wc):
+    ny, nx = coeff.shape
+    n = r0.shape[0]
+    out = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        ri = r0[i]
+        ci = c0[i]
+        wr0, wr1, wr2, wr3 = wr[i, 0], wr[i, 1], wr[i, 2], wr[i, 3]
+        wc0, wc1, wc2, wc3 = wc[i, 0], wc[i, 1], wc[i, 2], wc[i, 3]
+        if 0 <= ri and ri + 3 < ny and 0 <= ci and ci + 3 < nx:
+            out[i] = (
+                wr0 * (wc0 * coeff[ri, ci] + wc1 * coeff[ri, ci + 1] + wc2 * coeff[ri, ci + 2] + wc3 * coeff[ri, ci + 3])
+                + wr1 * (wc0 * coeff[ri + 1, ci] + wc1 * coeff[ri + 1, ci + 1] + wc2 * coeff[ri + 1, ci + 2] + wc3 * coeff[ri + 1, ci + 3])
+                + wr2 * (wc0 * coeff[ri + 2, ci] + wc1 * coeff[ri + 2, ci + 1] + wc2 * coeff[ri + 2, ci + 2] + wc3 * coeff[ri + 2, ci + 3])
+                + wr3 * (wc0 * coeff[ri + 3, ci] + wc1 * coeff[ri + 3, ci + 1] + wc2 * coeff[ri + 3, ci + 2] + wc3 * coeff[ri + 3, ci + 3])
+            )
+        else:
+            total = 0.0
+            for a in range(4):
+                r = ri + a
+                if 0 <= r < ny:
+                    wra = wr[i, a]
+                    for b in range(4):
+                        c = ci + b
+                        if 0 <= c < nx:
+                            total += wra * wc[i, b] * coeff[r, c]
+            out[i] = total
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def _accumulate_coadds_nb(out, c0_im, c1_im, c2_im, wmap, r0, c0, wr, wc):
+    """Fused 3-plane cubic B-spline sampling and weighted accumulation."""
+    ny, nx = c0_im.shape
+    gn = wmap.shape[0]
+    for iy in range(gn):
+        row_off = iy * gn
+        for ix in range(gn):
+            w = wmap[iy, ix]
+            if w == 0.0:
+                continue
+            i = row_off + ix
+            ri = r0[i]
+            ci = c0[i]
+            wr0, wr1, wr2, wr3 = wr[i, 0], wr[i, 1], wr[i, 2], wr[i, 3]
+            wc0, wc1, wc2, wc3 = wc[i, 0], wc[i, 1], wc[i, 2], wc[i, 3]
+            if 0 <= ri and ri + 3 < ny and 0 <= ci and ci + 3 < nx:
+                v0 = (
+                    wr0 * (wc0 * c0_im[ri, ci] + wc1 * c0_im[ri, ci + 1] + wc2 * c0_im[ri, ci + 2] + wc3 * c0_im[ri, ci + 3])
+                    + wr1 * (wc0 * c0_im[ri + 1, ci] + wc1 * c0_im[ri + 1, ci + 1] + wc2 * c0_im[ri + 1, ci + 2] + wc3 * c0_im[ri + 1, ci + 3])
+                    + wr2 * (wc0 * c0_im[ri + 2, ci] + wc1 * c0_im[ri + 2, ci + 1] + wc2 * c0_im[ri + 2, ci + 2] + wc3 * c0_im[ri + 2, ci + 3])
+                    + wr3 * (wc0 * c0_im[ri + 3, ci] + wc1 * c0_im[ri + 3, ci + 1] + wc2 * c0_im[ri + 3, ci + 2] + wc3 * c0_im[ri + 3, ci + 3])
+                )
+                v1 = (
+                    wr0 * (wc0 * c1_im[ri, ci] + wc1 * c1_im[ri, ci + 1] + wc2 * c1_im[ri, ci + 2] + wc3 * c1_im[ri, ci + 3])
+                    + wr1 * (wc0 * c1_im[ri + 1, ci] + wc1 * c1_im[ri + 1, ci + 1] + wc2 * c1_im[ri + 1, ci + 2] + wc3 * c1_im[ri + 1, ci + 3])
+                    + wr2 * (wc0 * c1_im[ri + 2, ci] + wc1 * c1_im[ri + 2, ci + 1] + wc2 * c1_im[ri + 2, ci + 2] + wc3 * c1_im[ri + 2, ci + 3])
+                    + wr3 * (wc0 * c1_im[ri + 3, ci] + wc1 * c1_im[ri + 3, ci + 1] + wc2 * c1_im[ri + 3, ci + 2] + wc3 * c1_im[ri + 3, ci + 3])
+                )
+                v2 = (
+                    wr0 * (wc0 * c2_im[ri, ci] + wc1 * c2_im[ri, ci + 1] + wc2 * c2_im[ri, ci + 2] + wc3 * c2_im[ri, ci + 3])
+                    + wr1 * (wc0 * c2_im[ri + 1, ci] + wc1 * c2_im[ri + 1, ci + 1] + wc2 * c2_im[ri + 1, ci + 2] + wc3 * c2_im[ri + 1, ci + 3])
+                    + wr2 * (wc0 * c2_im[ri + 2, ci] + wc1 * c2_im[ri + 2, ci + 1] + wc2 * c2_im[ri + 2, ci + 2] + wc3 * c2_im[ri + 2, ci + 3])
+                    + wr3 * (wc0 * c2_im[ri + 3, ci] + wc1 * c2_im[ri + 3, ci + 1] + wc2 * c2_im[ri + 3, ci + 2] + wc3 * c2_im[ri + 3, ci + 3])
+                )
+            else:
+                v0 = 0.0
+                v1 = 0.0
+                v2 = 0.0
+                for a in range(4):
+                    r = ri + a
+                    if 0 <= r < ny:
+                        wra = wr[i, a]
+                        for b in range(4):
+                            c = ci + b
+                            if 0 <= c < nx:
+                                ww = wra * wc[i, b]
+                                v0 += ww * c0_im[r, c]
+                                v1 += ww * c1_im[r, c]
+                                v2 += ww * c2_im[r, c]
+            out[0, iy, ix] += w * v0
+            out[1, iy, ix] += w * v1
+            out[2, iy, ix] += w * v2
+
+
+@njit(cache=True, fastmath=True)
+def _fill_wmap_epoch_nb(out_w, n, gc, scale, unshear, jinv, cen, weight, has_share, share_coeff, defect_share):
+    """Fill one epoch's unnormalized weight map across the grid for one metacal type."""
+    # Combined affine transform from grid (iy, ix) -> epoch (r, c):
+    # u_g = scale * (ix - gc), v_g = scale * (iy - gc)
+    # (u, v) = unshear @ (u_g, v_g); (dcol, drow) = jinv @ (u, v)
+    m00 = jinv[0, 0] * unshear[0, 0] + jinv[0, 1] * unshear[1, 0]
+    m01 = jinv[0, 0] * unshear[0, 1] + jinv[0, 1] * unshear[1, 1]
+    m10 = jinv[1, 0] * unshear[0, 0] + jinv[1, 1] * unshear[1, 0]
+    m11 = jinv[1, 0] * unshear[0, 1] + jinv[1, 1] * unshear[1, 1]
+    cen_r, cen_c = cen[0], cen[1]
+    lim = n - 0.5
+    for iy in range(n):
+        vg = (iy - gc) * scale
+        r_base = cen_r + m11 * vg
+        c_base = cen_c + m01 * vg
+        for ix in range(n):
+            ug = (ix - gc) * scale
+            r = r_base + m10 * ug
+            c = c_base + m00 * ug
+            if r < -0.5 or r > lim or c < -0.5 or c > lim:
+                out_w[iy, ix] = 0.0
+                continue
+            if has_share:
+                flr = math.floor(r)
+                flc = math.floor(c)
+                ri = int(flr) - 1
+                ci = int(flc) - 1
+                wr0, wr1, wr2, wr3 = _bspline3_weights(r - flr)
+                wc0, wc1, wc2, wc3 = _bspline3_weights(c - flc)
+                if 0 <= ri and ri + 3 < n and 0 <= ci and ci + 3 < n:
+                    val = (
+                        wr0 * (wc0 * share_coeff[ri, ci] + wc1 * share_coeff[ri, ci + 1] + wc2 * share_coeff[ri, ci + 2] + wc3 * share_coeff[ri, ci + 3])
+                        + wr1 * (wc0 * share_coeff[ri + 1, ci] + wc1 * share_coeff[ri + 1, ci + 1] + wc2 * share_coeff[ri + 1, ci + 2] + wc3 * share_coeff[ri + 1, ci + 3])
+                        + wr2 * (wc0 * share_coeff[ri + 2, ci] + wc1 * share_coeff[ri + 2, ci + 1] + wc2 * share_coeff[ri + 2, ci + 2] + wc3 * share_coeff[ri + 2, ci + 3])
+                        + wr3 * (wc0 * share_coeff[ri + 3, ci] + wc1 * share_coeff[ri + 3, ci + 1] + wc2 * share_coeff[ri + 3, ci + 2] + wc3 * share_coeff[ri + 3, ci + 3])
+                    )
+                else:
+                    val = 0.0
+                    wrs = (wr0, wr1, wr2, wr3)
+                    wcs = (wc0, wc1, wc2, wc3)
+                    for a in range(4):
+                        rr = ri + a
+                        if 0 <= rr < n:
+                            for b in range(4):
+                                cc = ci + b
+                                if 0 <= cc < n:
+                                    val += wrs[a] * wcs[b] * share_coeff[rr, cc]
+                if not (val < defect_share):
+                    out_w[iy, ix] = 0.0
+                    continue
+            out_w[iy, ix] = weight
 
 
 class Sampler:
     """Cubic-spline samples of images at fixed ``(rows, cols)``, 0 off the stamp."""
 
     def __init__(self, rows, cols):
-        self._r0, self._wr = self._weights(rows)
-        self._c0, self._wc = self._weights(cols)
-
-    @staticmethod
-    def _weights(x):
-        """First of the four pixels around each position, and their B-spline weights."""
-        x = np.asarray(x, dtype=float)
-        low = np.floor(x)
-        t = x - low
-        w = [(1 - t) ** 3, 3 * t**3 - 6 * t**2 + 4,
-             3 * (1 - t) ** 3 - 6 * (1 - t) ** 2 + 4, t**3]
-        return low.astype(np.int64) - 1, np.array(w) / 6.0
+        rows = np.ascontiguousarray(rows, dtype=np.float64)
+        cols = np.ascontiguousarray(cols, dtype=np.float64)
+        self._shape = rows.shape
+        self._r0, self._wr = _sampler_weights_nb(rows)
+        self._c0, self._wc = _sampler_weights_nb(cols)
 
     def __call__(self, image):
-        coeff = ndimage.spline_filter(image, order=3, mode="constant")
-        return _spline_sum(coeff, self._r0, self._c0, self._wr, self._wc)
+        coeff = _spline_filter_2d_nb(np.ascontiguousarray(image, dtype=np.float64))
+        return _spline_sum_flat(coeff, self._r0, self._c0, self._wr, self._wc).reshape(self._shape)
 
 
 # --------------------------------------------------------------------------- #
@@ -380,47 +610,92 @@ def decide(filt_out, sig_out, filt_ex, sig_ex):
             seg == 0, return_indices=True
         )
     n = seg.shape[0]
-    yy, xx = np.mgrid[0:n, 0:n]
     out = seg.copy()
-    next_id = int(seg.max()) + 1
-    for k in range(1, n_isl + 1):
-        m = isl == k
-        if (seg[m] > 0).any():
-            continue
-        if has_fp:
-            dm = np.where(m, dist, np.inf)
-            j = int(np.argmin(dm))
-            if dm.flat[j] < ISLAND_SEP:
-                status.setdefault(int(seg[iy.flat[j], ix.flat[j]]), 3)
+    seg_max = int(seg.max())
+    next_id = seg_max + 1
+    if n_isl:
+        r_disc = int(math.ceil(DISC_RADIUS))
+        r2_disc = DISC_RADIUS * DISC_RADIUS
+        for k, sl in enumerate(ndimage.find_objects(isl), start=1):
+            m = isl[sl] == k
+            if (seg[sl][m] > 0).any():
                 continue
-        j = int(np.argmax(np.where(m, filt_ex, -np.inf)))
-        py, px = divmod(j, n)
-        disc = ((yy - py) ** 2 + (xx - px) ** 2 <= DISC_RADIUS ** 2) & (out == 0)
-        out[disc] = next_id
-        status[next_id] = 4
-        next_id += 1
-    for lab in range(1, int(seg.max()) + 1):
-        if lab not in status:
-            out[out == lab] = -lab
+            if has_fp:
+                dm = np.where(m, dist[sl], np.inf)
+                j = int(np.argmin(dm))
+                if dm.flat[j] < ISLAND_SEP:
+                    status.setdefault(int(seg[iy[sl].flat[j], ix[sl].flat[j]]), 3)
+                    continue
+            fe_sl = filt_ex[sl]
+            j = int(np.argmax(np.where(m, fe_sl, -np.inf)))
+            ly, lx = divmod(j, fe_sl.shape[1])
+            py = sl[0].start + ly
+            px = sl[1].start + lx
+            y0, y1 = max(py - r_disc, 0), min(py + r_disc + 1, n)
+            x0, x1 = max(px - r_disc, 0), min(px + r_disc + 1, n)
+            yy, xx = np.ogrid[y0:y1, x0:x1]
+            sub = out[y0:y1, x0:x1]
+            sub[((yy - py) ** 2 + (xx - px) ** 2 <= r2_disc) & (sub == 0)] = next_id
+            status[next_id] = 4
+            next_id += 1
+    if seg_max > 0:
+        remap = np.arange(next_id, dtype=out.dtype)
+        for lab in range(1, seg_max + 1):
+            if lab not in status:
+                remap[lab] = -lab
+        out = remap[out]
     return out, status
+
+
+@njit(cache=True, fastmath=True)
+def _centre_nb(labels, lab, image):
+    ny, nx = labels.shape
+    sw = 0.0
+    sy = 0.0
+    sx = 0.0
+    cnt = 0
+    uy = 0.0
+    ux = 0.0
+    for r in range(ny):
+        for c in range(nx):
+            if labels[r, c] == lab:
+                cnt += 1
+                uy += r
+                ux += c
+                v = image[r, c]
+                if v > 0.0:
+                    sw += v
+                    sy += v * r
+                    sx += v * c
+    if sw <= 0.0:
+        return uy / cnt, ux / cnt
+    cy = sy / sw
+    cx = sx / sw
+    for _ in range(3):
+        sg = 0.0
+        gy = 0.0
+        gx = 0.0
+        for r in range(ny):
+            dr = r - cy
+            dr2 = dr * dr
+            for c in range(nx):
+                if labels[r, c] == lab:
+                    v = image[r, c]
+                    if v > 0.0:
+                        dc = c - cx
+                        gw = math.exp(-0.125 * (dr2 + dc * dc)) * v
+                        sg += gw
+                        gy += gw * r
+                        gx += gw * c
+        if sg > 0.0:
+            cy = gy / sg
+            cx = gx / sg
+    return cy, cx
 
 
 def centre(labels, lab, image):
     """Windowed centroid ``(row, col)`` of footprint ``lab`` on ``image``."""
-    n = labels.shape[0]
-    yy, xx = np.mgrid[0:n, 0:n]
-    pos = np.maximum(image, 0.0) * (labels == lab)
-    sw = float(pos.sum())
-    if sw <= 0.0:
-        py, px = np.nonzero(labels == lab)
-        return float(py.mean()), float(px.mean())
-    cy, cx = float((pos * yy).sum() / sw), float((pos * xx).sum() / sw)
-    for _ in range(3):
-        gw = np.exp(-0.5 * ((yy - cy) ** 2 + (xx - cx) ** 2) / 4.0) * pos
-        sg = float(gw.sum())
-        if sg > 0.0:
-            cy, cx = float((gw * yy).sum() / sg), float((gw * xx).sum() / sg)
-    return cy, cx
+    return _centre_nb(labels, int(lab), image)
 
 
 def neighbour_mask(labels, lab):
@@ -486,23 +761,39 @@ class Coadder:
         self.sigma_out = OUTLINE_FWHM_PX * FWHM_TO_SIGMA * scale
         self.sigma_ex = float(np.dot(self.weights, sigma_reconv))
         self._sample = [Sampler(*grid.coords_in(e)) for e in epochs]
-        # A point source on the filtered image: reconvolution PSF and
-        # existence filter, both of sigma_ex.
+        self._m = fft.next_fast_len(n + FILTER_PAD, real=True)
+        # Precompute each epoch's Fourier Gaussian kernels once for all 5 images.
         point = np.sqrt(2.0) * self.sigma_ex
-        share = [
-            gauss_filter(d.astype(float), e, [point])[0] if d.any() else None
-            for d, e in zip(defects, epochs)
-        ]
+        self._kerns = []
+        share_coeffs = []
+        empty_share = np.empty((1, 1), dtype=np.float64)
+        for d, e in zip(defects, epochs):
+            m, k2 = _epoch_k2(n, e)
+            self._kerns.append((
+                np.exp(-0.5 * self.sigma_out * self.sigma_out * k2),
+                np.exp(-0.5 * self.sigma_ex * self.sigma_ex * k2),
+            ))
+            if d.any():
+                sh = fft.irfft2(
+                    fft.rfft2(d.astype(float), s=(m, m)) * np.exp(-0.5 * point * point * k2),
+                    s=(m, m),
+                )[:n, :n]
+                share_coeffs.append(_spline_filter_2d_nb(np.ascontiguousarray(sh)))
+            else:
+                share_coeffs.append(None)
         # The weights are renormalised so the coadd is an average.
         self.wmap = np.zeros((5, len(epochs), n, n))
         for wmap, unshear in zip(self.wmap, np.linalg.inv(shear_matrices())):
-            u, v = np.tensordot(unshear, (grid.u, grid.v), axes=1)
+            unshear_c = np.ascontiguousarray(unshear, dtype=np.float64)
             for e, epoch in enumerate(epochs):
-                r, c = epoch.pixel(u, v)
-                seen = (r >= -0.5) & (r <= n - 0.5) & (c >= -0.5) & (c <= n - 0.5)
-                if share[e] is not None:
-                    seen &= Sampler(r, c)(share[e]) < DEFECT_SHARE
-                wmap[e] = self.weights[e] * seen
+                sc = share_coeffs[e]
+                _fill_wmap_epoch_nb(
+                    wmap[e], n, grid.c, grid.scale, unshear_c,
+                    np.ascontiguousarray(epoch.jinv, dtype=np.float64),
+                    np.ascontiguousarray(epoch.cen, dtype=np.float64),
+                    float(self.weights[e]), sc is not None,
+                    empty_share if sc is None else sc, DEFECT_SHARE,
+                )
             wmap /= np.maximum(wmap.sum(axis=0), 1e-300)
         self.sig_out, self.sig_ex = (
             np.sqrt(np.einsum(
@@ -515,11 +806,20 @@ class Coadder:
     def coadds(self, images, t):
         """Weighted coadds on the grid of image ``t``'s epochs: filtered for
         outlines, filtered for existence, and unfiltered."""
-        out = np.zeros((3, self.grid.n, self.grid.n))
-        for img, epoch, sample, w in zip(images, self.epochs, self._sample, self.wmap[t]):
-            filtered = gauss_filter(img, epoch, (self.sigma_out, self.sigma_ex))
-            for total, plane in zip(out, (*filtered, img)):
-                total += w * sample(plane)
+        n = self.grid.n
+        m = self._m
+        out = np.zeros((3, n, n), dtype=np.float64)
+        for img, (k_out, k_ex), sample, w in zip(images, self._kerns, self._sample, self.wmap[t]):
+            image_k = fft.rfft2(img, s=(m, m))
+            f_out = fft.irfft2(image_k * k_out, s=(m, m))[:n, :n]
+            f_ex = fft.irfft2(image_k * k_ex, s=(m, m))[:n, :n]
+            c_out = _spline_filter_2d_nb(np.ascontiguousarray(f_out))
+            c_ex = _spline_filter_2d_nb(np.ascontiguousarray(f_ex))
+            c_img = _spline_filter_2d_nb(np.ascontiguousarray(img, dtype=np.float64))
+            _accumulate_coadds_nb(
+                out, c_out, c_ex, c_img, w,
+                sample._r0, sample._c0, sample._wr, sample._wc,
+            )
         return out
 
     def decisions(self, images, t):
@@ -667,6 +967,31 @@ def place(row, du, dv):
     return row
 
 
+@njit(cache=True, fastmath=True)
+def _fill_row_mask_nb(out_mask, row_mask, jmat, cen_r, cen_c, ru, rv, inv_scale, frac_r, frac_c, mask_half):
+    ny, nx = out_mask.shape
+    mmax = 2 * mask_half
+    j00, j01 = jmat[0, 0], jmat[0, 1]
+    j10, j11 = jmat[1, 0], jmat[1, 1]
+    for r in range(ny):
+        drow = r - cen_r
+        for c in range(nx):
+            dcol = c - cen_c
+            u = j00 * dcol + j01 * drow
+            v = j10 * dcol + j11 * drow
+            ii = int(round((v - rv) * inv_scale + frac_r)) + mask_half
+            jj = int(round((u - ru) * inv_scale + frac_c)) + mask_half
+            if ii < 0:
+                ii = 0
+            elif ii > mmax:
+                ii = mmax
+            if jj < 0:
+                jj = 0
+            elif jj > mmax:
+                jj = mmax
+            out_mask[r, c] = row_mask[ii, jj]
+
+
 def row_on_stamp(row, epochs, names, shape):
     """What a row's fit needs on its stamp.
 
@@ -687,19 +1012,20 @@ def row_on_stamp(row, epochs, names, shape):
     origins : numpy.ndarray
         ``(E, 2)`` the row's centre ``(row, col)`` on each epoch's stamp.
     """
-    origins = np.array([ep.pixel(row["u"], row["v"]) for ep in epochs])
+    ru, rv = float(row["u"]), float(row["v"])
+    origins = np.array([ep.pixel(ru, rv) for ep in epochs])
     masks = np.ones((len(epochs),) + shape, dtype=bool)
-    r, c = np.indices(shape, dtype=float)
+    inv_scale = 1.0 / float(row["scale"])
+    frac_r, frac_c = float(row["frac"][0]), float(row["frac"][1])
+    row_mask = row["mask"]
+    row_epochs = row["epochs"]
     for e, (ep, name) in enumerate(zip(epochs, names)):
-        if name not in row["epochs"]:
+        if name not in row_epochs:
             continue
-        u, v = ep.sky(r, c)
-        i = np.rint((v - row["v"]) / row["scale"] + row["frac"][0]).astype(int)
-        j = np.rint((u - row["u"]) / row["scale"] + row["frac"][1]).astype(int)
-        masks[e] = row["mask"][
-            np.clip(i + MASK_HALF, 0, 2 * MASK_HALF),
-            np.clip(j + MASK_HALF, 0, 2 * MASK_HALF),
-        ]
+        _fill_row_mask_nb(
+            masks[e], row_mask, ep.jmat, ep.cen[0], ep.cen[1],
+            ru, rv, inv_scale, frac_r, frac_c, MASK_HALF,
+        )
     return masks, origins
 
 
