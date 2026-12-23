@@ -74,6 +74,18 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
             assert "SP_NGMIX_WEIGHT_SOURCE" not in (pre or "")
 
 
+def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
+    """exposure_masking=weightmask masks and weights image_sims like data."""
+    sims = Campaign(tmp_path / "sims-weightmask", "image_sims", "psfex")
+    sims.config["exposure_masking"] = "weightmask"
+    sims.write_config()
+    with resolve_dag(sims) as dag:
+        assert "exp_weightmask" in dag.rule_names
+        pres = [pre or "" for pre, _, _ in _jobs(dag, sims).values()]
+        assert any("SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" in pre
+                   for pre in pres)
+
+
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
     """exposure_masking=weightmask wires exp_weightmask and downstream jobs."""
     wm_yaml = tmp_path / "wm_override.yml"
@@ -162,7 +174,7 @@ def test_weightmask_streaks_explicit_override_exports_bool(
 
 
 def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
-    """Invalid mode, image_sims, missing config, or missing flat dir fail."""
+    """Invalid mode, missing config, or missing flat dir fail."""
     bad_mode = Campaign(tmp_path / "bad-mode", "data", "psfex")
     bad_mode.config["exposure_masking"] = "bogus"
     bad_mode.write_config()
@@ -170,13 +182,6 @@ def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
         WorkflowError, match=r"Invalid exposure_masking='bogus'"
     ):
         with resolve_dag(bad_mode):
-            pass
-
-    sims = Campaign(tmp_path / "sims", "image_sims", "fake")
-    sims.config["exposure_masking"] = "weightmask"
-    sims.write_config()
-    with pytest.raises(WorkflowError, match=r"config_exp_Wm\.ini"):
-        with resolve_dag(sims):
             pass
 
     missing_cfg = Campaign(tmp_path / "missing-cfg", "data", "psfex")

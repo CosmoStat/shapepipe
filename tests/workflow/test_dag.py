@@ -453,11 +453,11 @@ def test_a_metacal_kernel_the_engine_lacks_fails_during_parse(
 
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
-    to the merged catalogue's list; only stock ngmix with fusion noise takes
-    it."""
+    to the merged catalogue's list, with per-image detection too; only the
+    numba engine takes it."""
     campaign = Campaign(tmp_path / "rz", "data", "psfex")
     campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
-                           ngmix_backend="stock", per_image_detection=False)
+                           ngmix_backend="numba")
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         for job in dag.jobs_for("tile_ngmix"):

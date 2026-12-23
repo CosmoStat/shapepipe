@@ -775,7 +775,7 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
     stamps = {
         obj_id: SimpleNamespace(
             gals=[np.ones((5, 5))] * len(jacobs), jacobs=jacobs,
-            ra=[10. * obj_id], dec=[30.], ccd=obj_id, box_rank=0,
+            ra=[10. * obj_id], dec=[30.], ccd=obj_id, box_rank=0, z=None,
             epoch_cuts=Counter(considered=len(jacobs)), epoch_failures=[],
         )
         for obj_id, jacobs in epochs.items()

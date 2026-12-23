@@ -268,7 +268,7 @@ tails (random restarts, ngmix's looser tolerance), so a stock catalogue needs
 its own m. `auto` is resolved by `sp run --in-allocation` from
 `CUDA_VISIBLE_DEVICES`, and STATUS.json records the engine that ran; it does
 not change the job's shape, so a whole-shard `auto` run asks for CPU jobs and
-a split one (`shards.ngmix_job`) for GPU finish jobs. Only `stock` fits two
+a split one (`shards.ngmix_job`) for GPU finish jobs. Only `numba` fits two
 bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see `config.yaml`) refuses
 the others at parse time.
 
@@ -858,7 +858,7 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER (native detection columns) |
   | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction where `tractor.dust_map` is set; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
   | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction |
-  | `OK_<band>` | whether the band was measured for the object |
+  | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
   | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than `frostz.min_bands` bands |
 
   Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
