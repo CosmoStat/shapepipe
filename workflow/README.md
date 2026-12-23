@@ -391,12 +391,19 @@ The catalogue omits an aggregate row count while it grows, so `len(cat)` is unav
 
 The same workflow runs the SKiLLS image simulations used to measure the shear
 multiplicative bias, so that m calibrates the pipeline that makes the real
-catalogue rather than a frozen copy of it: detection and shape fitting have the
-same defaults for both, and a simulation of a campaign that changes them
-changes them too. What differs by default is in `config.yaml`'s `input_types:`
-(the PSF, the masks, the CCD bounds) and that no Gaia stars are fetched. A
-simulation run sets
-`input_type: image_sims`, which points `$SP_CONFIG` at
+catalogue rather than a frozen copy of it. The detection, the metacalibration
+and the fitting engine have the same defaults for both, and a simulation of a
+campaign that changes them changes them too. The defaults that differ are:
+
+- **the pixel weights of the shape fit**: data fit with each exposure's weight
+  map (`ngmix_weight_source: exposure_weight`), simulations with the background
+  RMS (`bkg_rms`), because the weight follows `exposure_masking`. Setting
+  `ngmix_weight_source` in a run config makes them the same;
+- the PSF, the exposure masks and the CCD bounds (`config.yaml`'s
+  `input_types:`);
+- the Gaia stars, which a simulation does not fetch.
+
+A simulation run sets `input_type: image_sims`, which points `$SP_CONFIG` at
 `config/cfis_image_sims/`. That directory holds real files only for the stages
 whose input naming differs (tile Git/Uz/Fe, exposure Gie/Sp) and for the true-PSF
 model; everything else is a symlink into `config/cfis/`, so a change to the

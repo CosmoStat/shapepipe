@@ -79,7 +79,10 @@ genshear_external_centroids: null
 genshear_size_cuts: "0.4,0.707"
 
 # Default settings per input_type, can be overridden by a user-defined run config file.
-# Detection and shape fitting are the same for both, above.
+# Detection, metacalibration and the fitting engine are the same for both, above.
+# The shape fit's pixel weights are not: ngmix_weight_source follows
+# exposure_masking, so data weight by the exposure weight map (exposure_weight)
+# and image_sims by the background RMS (bkg_rms).
 # - psf_model: `psfex` (data default), `fake` (image_sims default, read from
 #   psf_dict). The Snakefile refuses `mccd`; see refuse_unpersistable_psf.
 input_types:

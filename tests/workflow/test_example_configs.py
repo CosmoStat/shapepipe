@@ -1,7 +1,10 @@
 """The example run configs plan the pipeline they describe."""
 
+import re
+
 import pytest
 
+from shapepipe.modules.ngmix_package.ngmix import WEIGHT_SOURCE
 from tests.workflow.harness import EXAMPLES, Campaign
 
 
@@ -35,6 +38,24 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     assert "export SP_METACAL_NOISE='fusion'" in ngmix
     assert "final_cat_native.param" in merge
     assert "final_cat_per_image.param" in merge
+
+
+def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
+        tmp_path, resolve_dag):
+    """What README.md ("Image simulations") and config.yaml state: of the
+    options tile_ngmix is given by default, the weight source alone differs."""
+    options = {}
+    for input_type, psf_model in (("data", "psfex"), ("image_sims", "fake")):
+        campaign = Campaign(tmp_path / input_type, input_type, psf_model)
+        _, ngmix, _, _ = _plan(campaign, resolve_dag)
+        options[input_type] = dict(re.findall(
+            r"^export (SP_(?:NGMIX|METACAL|PER_IMAGE|BLEND|DEFECT|SEED|SINGLE|HSC)"
+            r"\w*)='(.*)'$", ngmix, re.MULTILINE))
+    data, sims = options["data"], options["image_sims"]
+    assert data.pop("SP_NGMIX_WEIGHT_SOURCE") == "exposure_weight"
+    assert data == sims
+    # Unset, the module takes its own default.
+    assert WEIGHT_SOURCE == "bkg_rms"
 
 
 def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
