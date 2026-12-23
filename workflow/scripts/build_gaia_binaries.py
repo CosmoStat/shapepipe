@@ -390,6 +390,8 @@ def query_gaia_box(
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 text = resp.read().decode("utf-8")
             reader = csv.DictReader(io.StringIO(text))
+            if "source_id" not in (reader.fieldnames or ()):
+                raise ValueError(f"the answer is no Gaia table: {text[:80]!r}")
             rows = []
             for row in reader:
                 rec = (
@@ -463,39 +465,23 @@ def build_catalogue(
             flush=True,
         )
 
+    if not by_id:
+        raise RuntimeError(f"Gaia DR3 gave no star in {boxes}: a UNIONS field holds thousands")
+
+    arr = [by_id[i] for i in sorted(by_id)]
+    ra, dec, pmra, pmdec, ruwe, ipd, nss = (list(col) for col in list(zip(*arr))[1:8])
+    ra_bin, dec_bin, bin_mask = classify_gaia_binaries(
+        ra, dec, pmra, pmdec, ruwe, ipd, nss, epoch=epoch, pair_arcsec=pair_arcsec)
     stars = None
-    if by_id:
-        arr = [by_id[i] for i in sorted(by_id)]
-        ra_bin, dec_bin, bin_mask = classify_gaia_binaries(
-            [r[1] for r in arr],
-            [r[2] for r in arr],
-            [r[3] for r in arr],
-            [r[4] for r in arr],
-            [r[5] for r in arr],
-            [r[6] for r in arr],
-            [r[7] for r in arr],
-            epoch=epoch,
-            pair_arcsec=pair_arcsec,
-        )
-        if include_stars:
-            ra_p, dec_p = propagate_positions(
-                [r[1] for r in arr],
-                [r[2] for r in arr],
-                [r[3] for r in arr],
-                [r[4] for r in arr],
-                epoch=epoch,
-            )
-            stars = {
-                "ra": ra_p,
-                "dec": dec_p,
-                "gmag": [r[8] for r in arr],
-                "bp_rp": [r[9] for r in arr],
-                "is_binary": bin_mask,
-            }
-    else:
-        ra_bin, dec_bin = [], []
-        if include_stars:
-            stars = {"ra": [], "dec": [], "gmag": [], "bp_rp": [], "is_binary": []}
+    if include_stars:
+        ra_p, dec_p = propagate_positions(ra, dec, pmra, pmdec, epoch=epoch)
+        stars = {
+            "ra": ra_p,
+            "dec": dec_p,
+            "gmag": [r[8] for r in arr],
+            "bp_rp": [r[9] for r in arr],
+            "is_binary": bin_mask,
+        }
 
     write_npz(
         output_path,

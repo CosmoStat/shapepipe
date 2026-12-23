@@ -232,6 +232,21 @@ def test_the_same_stars_give_the_same_file(tmp_path, monkeypatch):
     assert files[0] == files[1] == files[2]
 
 
+@pytest.mark.parametrize("answer", [
+    "", "<html>The archive is under maintenance</html>\n", "<html>\n<body>\n",
+    "source_id,ra,dec,pmra,pmdec,ruwe,ipd_frac_multi_peak,non_single_star,"
+    "phot_g_mean_mag,bp_rp\n"])
+def test_an_answer_without_stars_is_not_kept(tmp_path, monkeypatch, answer):
+    """As a file it would switch off the binaries' veto and the stars' colours."""
+    mod = _load_builder()
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mod.urllib.request, "urlopen",
+                        lambda request, timeout: io.BytesIO(answer.encode()))
+    with pytest.raises(RuntimeError, match="Gaia DR3"):
+        mod.build_catalogue([(150.0, 30.0)], tmp_path / "stars.npz", include_stars=True)
+    assert not list(tmp_path.iterdir())
+
+
 def test_one_file_gives_the_binaries_and_the_colours(tmp_path, monkeypatch):
     """The veto reads the binaries of the fetched file, the PSF's colour term
     the colours of all its stars; a table of colours alone is read as well."""
