@@ -381,6 +381,11 @@ if _no_colour_term and PSF_MODEL == "psfex":
                 f"correction.",
                 "warning",
             )
+if (INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex"
+        and PSFEX_REG_PRIOR in run_config.PIXEL_PSF_PRIORS):
+    note("image_sims with a fitted pixel PSF assumes a smooth focal-plane PSF "
+         "and MegaCam's 180-degree top-CCD rotation; SKiLLS images with stars "
+         "need psfex_reg_prior: fp_global.")
 # PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")

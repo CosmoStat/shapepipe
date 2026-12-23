@@ -256,3 +256,11 @@ def test_psfex_keys_without_psfex_prior_stop_and_name_fp_global(
         plan(**override)
     exports, _, _ = plan(psfex_reg_prior="fp_global", **override)
     assert exports["exp_psf"].get("SP_PSFEX_REG_PRIOR") in (None, "fp_global")
+
+
+def test_image_sims_with_fitted_pixel_psf_logs_skills_fp_global_note(plan):
+    """A simulation fitting the pixel PSF logs that SKiLLS images need fp_global."""
+    _, _, log = plan("image_sims", "psfex")
+    assert "SKiLLS" in log and "psfex_reg_prior: fp_global" in log
+    _, _, log_fp = plan("image_sims", "psfex", psfex_reg_prior="fp_global")
+    assert "SKiLLS" not in log_fp

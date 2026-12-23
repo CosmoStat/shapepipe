@@ -476,7 +476,11 @@ With no PSF model there is nothing to persist per exposure, so `exp_persist`,
 not wait on them.
 
 Simulations that contain stars can set `psf_model: psfex`, and then select stars,
-fit the PSF (`stack5` without its colour term) and detect as the data do. Their
+fit the PSF (`stack5` without its colour term) and detect as the data do. SKiLLS
+images have one constant PSF per CCD taken from unrelated exposures and no
+180-degree CCD rotation, so they break the focal-plane pixel PSF and need
+`psfex_reg_prior: fp_global` (simulations drawn on MegaCam's real layout with a
+smooth PSF do not). Their
 stars are in no archive, so the run config names two files, and a run without them
 stops before any job:
 

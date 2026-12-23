@@ -500,7 +500,8 @@ psf_star_selection: star_selection_hsm_gaia_90
 # PSF model of each exposure, where psf_model is psfex. Two kinds:
 #
 # Fitted to the pixels of all 40 CCDs' stars together, without PSFEx, by JAX on a
-# GPU or the CPU (psf_backend):
+# GPU or the CPU (psf_backend). Assumes a smooth focal-plane PSF with MegaCam's
+# 180-degree top-CCD rotation; SKiLLS images with stars need psfex_reg_prior: fp_global:
 # - stack5, the default: pixel PSF plus a colour term, the response of the
 #   telescope and the atmosphere to an object's colour. Stars take their colours
 #   from gaia_colour_cat, galaxies from photo-z (frostz) or bpz_dir. Without
