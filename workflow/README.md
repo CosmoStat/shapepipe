@@ -178,11 +178,15 @@ tile_list: /path/to/tiles.txt
   `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and
   submits every shard that is not complete, not queued and fully staged,
-  round-robin over the machine's accounts. Rerun it as staging progresses or
+  round-robin over the machine's accounts. It first fetches the Gaia stars that
+  `inputs.gaia` lacks for those shards' tiles. Rerun it as staging progresses or
   after failures: a failed shard is resubmitted whole. The machine entry's
   `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
   job on whole-node clusters, sbatch flags); a run config's `shards:`
-  overrides it.
+  overrides it. A key the run config leaves out takes the checkout's default at
+  each `sp submit`, so before moving the checkout under an unfinished campaign,
+  write the `tile_detection` and `ngmix_backend` its finished shards ran with
+  into the run config; nothing compares the shards.
 - **`sp status`** reads each shard's published record and the queue, and the
   cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
   per tile, into `<products_dir>/status.json`.
@@ -245,7 +249,7 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 | value | runs | where |
 |---|---|---|
 | `numba`, or `cpu` (default) | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
-| `jax`, or `gpu` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+| `jax`, or `gpu` | batched metacal and fits (`jax_backend.py`), fitgauss or azgauss | GPU |
 | `stock` | ngmix + esheldon/metacal, one object at a time, without per-image detection | CPU |
 | `auto` | `jax` in a job that has GPUs, `numba` in one that has none | either |
 
@@ -806,10 +810,12 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. Under `psf_galaxies_held_out: true`
   galaxies receive the fit without the held-out stars, so `PSF_GAL` equals `PSF`.
   With `SP_TRUE_PSF_DIR` both `PSF_GAL` sets are the simulation's input model, and
-  with `SP_GIVEN_PSF_DIR` all sets are the given model's; one that depends on flux
+  with `SP_GIVEN_PSF_DIR`, which needs a PSF option fitted without PSFEx, all sets
+  are the given model's; one that depends on flux
   and was written without the galaxies' model at the reference magnitude leaves
-  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. The merge requires all these
-  columns in every validation file.
+  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. A validation file without the
+  `PSF_GAL` columns gives its stars NaN and flag 1 in them; the merge requires the
+  `PSF` and `STAR` columns.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
   SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
