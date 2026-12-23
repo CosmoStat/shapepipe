@@ -11,6 +11,7 @@ import threading
 from pathlib import Path
 
 import pytest
+import yaml
 
 from shapepipe.modules.tractor_package.constants import BANDS
 from shapepipe.modules.tractor_package.tile import find_band_files
@@ -241,6 +242,40 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
         cfg = _data_config(tmp_path, **config)
         assert len(stage_cadc.shared_files(cfg)) == len(small_masks)
     assert "/my/map.fits does not exist" in stage_cadc.missing_inputs(cfg)[-1]
+
+
+def test_the_stage_stops_without_the_photoz_weights_it_cannot_fetch(
+        tmp_path, archive, small_masks, monkeypatch):
+    """Before any download, saying where they come from; at their default place
+    only the pinned version is accepted, and a named file is the user's."""
+    run = tmp_path / "run.yaml"
+    config = {"run": "r", "machine": "fir", "tile_list": str(tmp_path / "tiles.txt"),
+              "frostz_photoz": True, "tractor": {"bands": "r", "dust_map": ""},
+              "inputs": {k: str(tmp_path / k) for k in
+                         ("tiles", "exposures", "masks", "aux", "gaia")}}
+    (tmp_path / "tiles.txt").touch()
+    staged = []
+    monkeypatch.setattr(stage_cadc, "stage", lambda *a, **k: staged.append(a))
+    monkeypatch.setattr(stage_cadc, "FROSTZ_BUNDLE_MD5", hashlib.md5(b"v1").hexdigest())
+
+    def stage(**extra):
+        run.write_text(yaml.safe_dump({**config, **extra}))
+        monkeypatch.setattr(sys, "argv", [
+            "sp stage", str(SCRIPTS.parent / "config.yaml"), str(run)])
+        stage_cadc.main()
+
+    bundle = tmp_path / "aux" / "frostz_bundle.npz"
+    with pytest.raises(SystemExit, match=f"{bundle} is missing: the photo-z weights"):
+        stage()
+    bundle.parent.mkdir()
+    bundle.write_bytes(b"v2")
+    with pytest.raises(SystemExit, match="not the version of the photo-z weights"):
+        stage()
+    assert not staged
+    stage(frostz={"bundle": str(bundle.rename(tmp_path / "mine.npz"))})
+    bundle.write_bytes(b"v1")
+    stage()
+    assert len(staged) == 2
 
 
 def test_the_masks_staged_are_those_the_catalogue_reads():

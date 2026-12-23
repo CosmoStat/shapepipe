@@ -218,6 +218,8 @@ def test_optional_path_with_an_unknown_variable_is_reported():
       "tractor": {"bands": "u,r"},
       "frostz": {"bundle": "/b.npz"}},
      {"tractor_photometry", "frostz_photoz"}),
+    ({"tile_detection": "unions_catalogue", "tractor": {"n_workers": 8},
+      "frostz": {"n_workers": 8}, "inputs": {"aux": "/aux"}}, set()),
 ])
 def test_switches_follow_the_key_they_depend_on(over, on):
     cfg = run_config.apply_defaults(_machine_config(

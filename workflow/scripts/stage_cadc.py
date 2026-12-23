@@ -83,6 +83,8 @@ MASKS = {f"mask_ugriz_nside131072_n{bit}.hsp": pin for bit, pin in {
 # from Chiang (2023), Zenodo record 8207175: address, size and md5.
 DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
             201335040, "37b0464c01a692a86f1714564f011432")
+# The photo-z weights of 12 Dec 2026, which no archive holds.
+FROSTZ_BUNDLE_MD5 = "9c89932706058bdb1442011ff5af57f7"
 
 
 class SharedFile(NamedTuple):
@@ -122,15 +124,39 @@ def _dust_map(cfg):
     return Path(path) if path else None
 
 
-def missing_inputs(cfg):
-    """One line for each file all tiles read that is not on disk."""
-    fetched = [f.dest for f in shared_files(cfg)]
-    lines = [f"{p} is missing; `sp stage` fetches it." for p in fetched if not p.is_file()]
+def missing_by_hand(cfg):
+    """One line for each file that is not on disk and that `sp stage` does not
+    fetch: what it is and where to get it."""
+    lines = []
     dust = _dust_map(cfg)
-    if dust and dust not in fetched and not dust.is_file():
+    if dust and dust not in (f.dest for f in shared_files(cfg)) and not dust.is_file():
         lines.append(f"tractor.dust_map: {dust} does not exist. Leave the key out to use "
                      "the map `sp stage` fetches.")
+    bundle = cfg["frostz_photoz"] and cfg["frostz"].get("bundle")
+    if bundle and not Path(bundle).is_file():
+        lines.append(
+            f"{bundle} is missing: the photo-z weights (frostz.bundle), trained by "
+            "Calum Murray on UNIONS photometry and spectroscopic redshifts. No "
+            f"archive holds them, so ask him or Cail Daley for {run_config.FROSTZ_BUNDLE} "
+            f"(md5 {FROSTZ_BUNDLE_MD5}) and put it there, or name another file in "
+            "frostz.bundle. `frostz_photoz: false` runs without photo-z.")
     return lines
+
+
+def missing_inputs(cfg):
+    """One line for each file all tiles read that is not on disk."""
+    return [f"{f.dest} is missing; `sp stage` fetches it."
+            for f in shared_files(cfg) if not f.dest.is_file()] + missing_by_hand(cfg)
+
+
+def refuse_other_bundle(cfg):
+    """Stop if the file at the weights' default place is not the pinned one."""
+    path = _in_aux(cfg, run_config.FROSTZ_BUNDLE)
+    if (cfg["frostz_photoz"] and Path(cfg["frostz"].get("bundle") or "") == path
+            and _md5(path) != FROSTZ_BUNDLE_MD5):
+        sys.exit(f"sp stage: {path} is not the version of the photo-z weights this code "
+                 f"was tested with (md5 {FROSTZ_BUNDLE_MD5}). To use it, name it in "
+                 "frostz.bundle under another path.")
 
 
 def tile_ids(tile_list):
@@ -420,6 +446,10 @@ def main():
     if include_catalogues and str(inputs.get("catalogues", "")).startswith("vos:"):
         sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
                  "directory to stage the catalogues into")
+    # Before hours of downloads.
+    if lines := missing_by_hand(cfg):
+        sys.exit("sp stage: " + "\n  ".join(lines))
+    refuse_other_bundle(cfg)
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     group = int(run_config.merge(
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},

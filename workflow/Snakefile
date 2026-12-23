@@ -1011,8 +1011,8 @@ WEIGHTMASK_STREAKS = (
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
-# Photometry and photo-z follow what is named: on with tractor.bands and
-# frostz.bundle, off otherwise (run_config.apply_defaults).
+# Photometry is on when tractor.bands is named, and photo-z with frostz_photoz:
+# true or a named frostz.bundle (run_config.apply_defaults).
 TRACTOR_PHOTOMETRY = flag(config["tractor_photometry"])
 TRACTOR_CFG = config.get("tractor") or {}
 FROSTZ_PHOTOZ = flag(config["frostz_photoz"])
@@ -1040,8 +1040,8 @@ if RETRIEVE_MODE == "vos" and set(FETCHED_BANDS) - {"r"}:
 if FROSTZ_PHOTOZ:
     if not FROSTZ_CFG.get("bundle"):
         raise WorkflowError(
-            "frostz_photoz: true needs frostz.bundle, the trained weights "
-            "(python -m shapepipe.modules.frostz_package.bundle).")
+            "frostz_photoz: true needs frostz.bundle, the trained weights, or "
+            "inputs.aux, the directory that holds them.")
     if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("dust_map"):
         raise WorkflowError(
             "frostz.bundle needs tractor.dust_map: photo-z are fitted to "

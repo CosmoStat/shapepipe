@@ -1,40 +1,25 @@
 # From exposures, coadds and public catalogues to shapes, photometry and
-# photo-z, on two real tiles staged on candide. This is the default
-# configuration: SExtractor's own detections, repeated on each metacalibrated
-# image, and shapes from the numba engine on CPUs.
+# photo-z, on two real tiles. This is the default configuration: SExtractor's
+# own detections, repeated on each metacalibrated image, and shapes from the
+# numba engine on CPUs.
 #
-# `run` and `tile_list` are all that a run of shapes needs where the machine's
-# entry in workflow/config.yaml has the paths. The rest here says where these
-# tiles' files are, and names the inputs that turn photometry and photo-z on.
+#     sp stage  -c self_contained.yaml     # on a node with internet
+#     sp submit -c self_contained.yaml
+#
+# `sp stage` fetches every input into the directories of the machine's entry in
+# workflow/config.yaml, except the photo-z weights (README.md, "What a run
+# reads"). `run` and `tile_list` are all that a run of shapes needs.
 run: two-tiles
 tile_list: /n23data1/cdaley/unions-pipeline/two-tiles/tiles.txt
-
 machine: candide
-retrieve: symlink
-staged: /n17data/cdaley/unions/pipeline/inputs
-inputs:
-  tiles: $staged/project/6001537/unions-wl/tiles
-  exposures: $staged/project/6001537/unions-wl/exposures
-  masks: $staged/project/6001537/unions-wl/masks/dr6-2026-09-29
-outputs:
-  run_dir: /n23data1/$USER/unions-pipeline/two-tiles/work
-  products_dir: /n23data1/$USER/unions-pipeline/two-tiles/products
-  index_db: /n23data1/$USER/unions-pipeline/two-tiles/products/index/run_index.sqlite
-
-# Gaia's stars around these tiles in one file, for nodes that cannot reach the
-# Gaia archive. Without it the run fetches each tile's.
-gaia_star_cat: $staged/scratch/cdaley/self-contained-e2e/aux/gaia_dr3_200tiles.npz
 
 # Photometry. Every tile must have every band listed.
 tractor:
-  band_dirs: [/n23data1/cdaley/unions-real-sky/tiles]
   bands: u,g,r,i,z
-  dust_map: /n23data1/cdaley/unions-pipeline/aux/lambda_sfd_ebv.fits
   n_workers: 8
 
 # Photo-z from that photometry.
-frostz:
-  bundle: $staged/scratch/cdaley/self-contained-e2e/aux/frostz_bundle.npz
+frostz_photoz: true
 
 # On GPUs (README.md, "ngmix backends"):
 # ngmix_backend: jax

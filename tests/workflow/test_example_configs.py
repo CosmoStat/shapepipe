@@ -62,9 +62,7 @@ def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
     """The default's detection and fits, with Tractor and frostz in the
     final catalogue."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    gaia = tmp_path / "stars.npz"
-    gaia.touch()
-    campaign.apply_example("self_contained", gaia_star_cat=str(gaia))
+    campaign.apply_example("self_contained")
     rules, ngmix, _, merge = _plan(campaign, resolve_dag)
     assert "tile_get_catalogue" not in rules
     assert "tile_tractor" in rules

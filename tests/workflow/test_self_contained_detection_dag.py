@@ -195,7 +195,7 @@ def test_tile_detect_masks_the_stars_fetched_for_its_tile(
 
 TRACTOR = {"band_dirs": ["/bands/ugiz"], "bands": "u,g,r,i,z",
            "dust_map": "$base_dir/inputs/aux/sfd_ebv.fits"}
-FROSTZ = {"bundle": "/frostz/bundle.npz"}
+FROSTZ = {"bundle": "$base_dir/inputs/aux/frostz_bundle.npz"}
 
 
 @pytest.mark.parametrize("extra, rules", [
@@ -204,6 +204,7 @@ FROSTZ = {"bundle": "/frostz/bundle.npz"}
     ({"tractor": TRACTOR}, {"tile_tractor"}),
     ({"tractor": TRACTOR, "tractor_photometry": False}, set()),
     ({"tractor": TRACTOR, "frostz": FROSTZ}, {"tile_tractor"}),
+    ({"tractor": {"bands": "u,r"}, "frostz_photoz": True}, {"tile_tractor"}),
     ({"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False}},
      {"tile_tractor", "tile_frostz"}),
     ({"frostz": {**FROSTZ, "tractor_dir": "/tractor"}}, {"tile_frostz"}),
@@ -222,7 +223,8 @@ def test_photometry_and_photoz_follow_their_inputs(
     ({"tractor_photometry": True}, r"needs tractor\.bands"),
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
     ({"tractor": {"bands": "u,r"}, "retrieve": "vos"}, r"`sp stage`"),
-    ({"frostz_photoz": True}, r"needs frostz\.bundle"),
+    ({"frostz_photoz": True, "inputs": {"aux": ""}}, r"needs frostz\.bundle"),
+    ({"frostz_photoz": True}, r"needs photometry: tractor\.bands"),
     ({"frostz": FROSTZ}, r"tractor\.bands .*frostz\.tractor_dir"),
     ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
     ({"tractor": {"bands": "r,i", "dust_map": ""}, "frostz": FROSTZ},
@@ -344,5 +346,19 @@ def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, nam
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"})
     (c.root / name).unlink()
     with pytest.raises(WorkflowError, match=f"{name} is missing; `sp stage` fetches"):
+        with resolve_dag(c):
+            pass
+
+
+def test_a_run_without_the_photoz_weights_says_where_to_get_them(
+        tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
+                       frostz_photoz=True)
+    with resolve_dag(c) as r:
+        for job in r.jobs_for("tile_tractor"):
+            assert (f"export SP_FROSTZ_BUNDLE='{c.root}/inputs/aux/frostz_bundle.npz'"
+                    in job.params.pre)
+    (c.root / "inputs/aux/frostz_bundle.npz").unlink()
+    with pytest.raises(WorkflowError, match="photo-z weights .* ask him or .* put it there"):
         with resolve_dag(c):
             pass

@@ -100,14 +100,15 @@ class Campaign:
                 ),
             },
         }
-        # What `sp stage` puts where candide's entry says.
+        # The files all tiles read, where candide's entry says.
         masks = self.root / "masks"
         masks.mkdir()
         for name in stage_cadc.MASKS:
             (masks / name).touch()
         aux = self.root / "inputs" / "aux"
         aux.mkdir(parents=True)
-        (aux / "sfd_ebv.fits").touch()
+        for name in ("sfd_ebv.fits", "frostz_bundle.npz"):
+            (aux / name).touch()
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
         self.config = {

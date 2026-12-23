@@ -131,7 +131,7 @@ input_types:
 #   tile's Gaia stars, gaia-<tile>.npz; a tile without its file queries the Gaia
 #   archive from the node Snakemake runs on
 # - inputs.aux: directory of the other files all tiles read: the dust map, which
-#   `sp stage` fetches
+#   `sp stage` fetches, and the photo-z weights, which the user puts there
 # - psf_dict: simulation PSF stamps (psf_model: fake)
 # - outputs.run_dir: (scratch) run directory, where tmp files will be stored
 # - outputs.products_dir: path to final products (default run_dir; one root
@@ -662,14 +662,18 @@ counter_psf_filter: false
 
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
 # model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
-# stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them. Naming frostz.bundle turns it on; it needs
+# stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them.
+# frostz_photoz: true turns it on, with the trained weights a user puts in
+# inputs.aux (frostz_bundle.npz; README.md, "What a run reads"), and so does
+# naming other weights in frostz.bundle. It needs
 # tractor.bands and tractor.dust_map. Its columns (final_cat_frostz.param)
 # go into the final catalogue, and each tile's table to frostz_sed-<tile>.parquet.
 # With fused_with_tractor (default) it runs in memory inside tile_tractor;
 # false runs it as its own rule, tile_frostz. Without Tractor in the run,
 # frostz.tractor_dir names a flat directory of tractor_phot-<xxx>-<yyy>.parquet.
+# frostz_photoz: true
 # frostz:
-#   bundle: /path/to/frostz_bundle.npz
+#   bundle: /path/to/other_weights.npz
 #   backend: auto        # auto | gpu | cpu | jax | numba | numpy
 #   n_workers: 8
 #   fused_with_tractor: true
