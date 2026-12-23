@@ -302,6 +302,8 @@ def _star_fit_attrs_from_header(hdr) -> dict:
         "sf_n_stars": int(hdr.get("SF_NSTAR", 0)),
         "sf_eps": float(hdr.get("SF_EPS", 1.0)),
     }
+    if "SF_TREF" in hdr:
+        attrs["sf_t_ref"] = float(hdr["SF_TREF"])
     if shared:
         attrs["sf_k_dyn"] = int(hdr.get("SF_KDYN", 16))
         attrs["sf_poly_deg"] = int(hdr.get("SF_PDEG", 4))

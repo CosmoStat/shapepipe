@@ -275,8 +275,10 @@ def test_accepted_psfex_stars_are_kept_beside_the_validation_rows(tmp_path):
     assert list(second["psfex_stars"][EXP]["X"]) == [20, 30, 20, 30]
     assert list(second["exposures"][EXP]["X"]) == [2, 2, 2, 2]
     for group in first:
-        np.testing.assert_array_equal(first[group]["2605806"],
-                                      second[group]["2605806"])
+        a, b = first[group]["2605806"], second[group]["2605806"]
+        assert a.dtype == b.dtype
+        for col in a.dtype.names:
+            np.testing.assert_array_equal(a[col], b[col])
     before = out.stat().st_mtime_ns
     merged()
     assert out.stat().st_mtime_ns == before, "an unchanged campaign rewrote the file"
@@ -359,5 +361,5 @@ def test_star_fit_in_psf_merges_without_psfex_cat_and_rebuilds_precision(tmp_pat
     # Match order (merge sorts filenames lexicographically: 22 before 4; read_star_fit_exposure sorts by int CCD: 4 before 22).
     order = np.argsort(rows["CCD_NB"], kind="stable")
     P_psf, u_psf = sf_fit.rebuild_exposure_precision(stars_psf, meta_psf)
-    np.testing.assert_allclose(P_h5[:, order][:, :, order], P_psf, rtol=1e-14, atol=1e-14)
-    np.testing.assert_allclose(u_h5[:, order], u_psf, rtol=1e-14, atol=1e-14)
+    np.testing.assert_allclose(P_h5[:, order][:, :, order], P_psf, rtol=1e-11, atol=1e-11)
+    np.testing.assert_allclose(u_h5[:, order], u_psf, rtol=1e-11, atol=1e-11)

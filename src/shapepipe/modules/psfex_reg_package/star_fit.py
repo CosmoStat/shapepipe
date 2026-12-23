@@ -110,6 +110,7 @@ def make_kernel_meta(
     poly_deg: int = 4,
     optics_file: str = "",
     eps: float = 1.0,
+    t_ref: float = np.nan,
 ) -> dict:
     """Normalize exposure-level kernel metadata for the ``STAR_FIT`` header."""
     p_sh = np.asarray(p_shape, dtype=np.float64)
@@ -135,6 +136,7 @@ def make_kernel_meta(
         "has_reserve": bool(has_reserve),
         "n_stars": int(n_stars),
         "eps": float(eps),
+        "t_ref": float(t_ref),
     }
 
 
@@ -154,24 +156,27 @@ def write_star_fit(
     hdu = fits.BinTableHDU.from_columns(cols, name=STAR_FIT_HDU)
     hdr = hdu.header
     hdr["SF_CCD"] = (int(ccd), "MegaCam CCD id")
-    hdr["SF_KERN"] = (str(kernel_meta["kernel"]), "Second-stage GP kernel name")
+    hdr["SF_KERN"] = (str(kernel_meta["kernel"]), "Stage-2 GP kernel")
     p_sh = np.asarray(kernel_meta["p_shape"], dtype=np.float64)
     p_sz = np.asarray(kernel_meta["p_size"], dtype=np.float64)
     for i in range(7):
-        hdr[f"SF_PS{i}"] = (float(p_sh[i]), f"Shape kernel hyperparameter {i}")
+        hdr[f"SF_PS{i}"] = (float(p_sh[i]), f"Shape param {i}")
     for i in range(7):
-        hdr[f"SF_PT{i}"] = (float(p_sz[i]), f"Size kernel hyperparameter {i}")
+        hdr[f"SF_PT{i}"] = (float(p_sz[i]), f"Size param {i}")
     shared = bool(kernel_meta.get("shared_optics", False))
-    hdr["SF_OPT"] = (shared, "Shared 40-CCD optics prior used")
+    hdr["SF_OPT"] = (shared, "Shared 40-CCD optics prior")
     if shared:
-        hdr["SF_KDYN"] = (int(kernel_meta.get("k_dyn", 16)), "Shared optics dynamic modes")
-        hdr["SF_PDEG"] = (int(kernel_meta.get("poly_deg", 4)), "Shared optics focal-plane degree")
+        hdr["SF_KDYN"] = (int(kernel_meta.get("k_dyn", 16)), "Shared optics dyn modes")
+        hdr["SF_PDEG"] = (int(kernel_meta.get("poly_deg", 4)), "Shared optics poly deg")
         opt_file = str(kernel_meta.get("optics_file") or _DEFAULT_OPTICS_NAME)
         hdr["SF_OFILE"] = (opt_file, "Shared optics prior file")
-    hdr["SF_RSV"] = (bool(kernel_meta.get("has_reserve", True)), "Reserve stars held out of validation")
-    hdr["SF_NSTAR"] = (int(kernel_meta.get("n_stars", len(table))), "Fitted stars across exposure")
+    hdr["SF_RSV"] = (bool(kernel_meta.get("has_reserve", True)), "Reserve held out")
+    hdr["SF_NSTAR"] = (int(kernel_meta.get("n_stars", len(table))), "Exposure fitted stars")
     if "eps" in kernel_meta:
-        hdr["SF_EPS"] = (float(kernel_meta["eps"]), "Star noise variance scale factor")
+        hdr["SF_EPS"] = (float(kernel_meta["eps"]), "Star noise variance scale")
+    t_ref = float(kernel_meta.get("t_ref", np.nan))
+    if np.isfinite(t_ref) and t_ref > 0.0:
+        hdr["SF_TREF"] = (t_ref, "Ref PSF size T [arcsec^2]")
     hdul.append(hdu)
 
 
@@ -191,6 +196,7 @@ def read_star_fit_header(header: fits.Header) -> dict:
         "has_reserve": bool(header.get("SF_RSV", True)),
         "n_stars": int(header.get("SF_NSTAR", 0)),
         "eps": float(header.get("SF_EPS", 1.0)),
+        "t_ref": float(header.get("SF_TREF", np.nan)),
     }
 
 
@@ -206,6 +212,9 @@ def kernel_meta_to_hdf5_attrs(kernel_meta: Mapping) -> dict:
         "sf_n_stars": int(kernel_meta.get("n_stars", 0)),
         "sf_eps": float(kernel_meta.get("eps", 1.0)),
     }
+    t_ref = float(kernel_meta.get("t_ref", np.nan))
+    if np.isfinite(t_ref) and t_ref > 0.0:
+        attrs["sf_t_ref"] = t_ref
     if shared:
         attrs["sf_k_dyn"] = int(kernel_meta.get("k_dyn", 16))
         attrs["sf_poly_deg"] = int(kernel_meta.get("poly_deg", 4))
@@ -233,6 +242,7 @@ def kernel_meta_from_hdf5_attrs(attrs: Mapping) -> dict:
         "has_reserve": bool(attrs.get("sf_has_reserve", True)),
         "n_stars": int(attrs.get("sf_n_stars", 0)),
         "eps": float(attrs.get("sf_eps", 1.0)),
+        "t_ref": float(attrs.get("sf_t_ref", np.nan)),
     }
 
 
@@ -365,15 +375,22 @@ def rebuild_exposure_precision(
     stars,
     kernel_meta: Mapping,
     *,
+    size_units: str = "relative",
+    t_scale: Optional[np.ndarray | float] = None,
     optics_prior_path: Optional[str | Path] = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Rebuild ``(P, u)`` of an exposure's galaxies' fit from ``STAR_FIT`` alone.
 
-    For each component ``c in (0: g1, 1: g2, 2: T)``, ``P[c] = (K_c + diag(N_c))^{-1}``
-    and ``u[c] = P[c] @ y_c``, in the focal-plane frame. Works for ``joint_stars``
-    (``exp``), ``stack5`` (``aniso_exp``), ``stack5_shared_optics``
-    (``aniso_vonkarman`` with shared 40-CCD optics prior), and all other Stage-2
-    GP kernels.
+    For each component ``c in (0: g1, 1: g2, 2: size)``,
+    ``P[c] = (K_c + diag(N_c))^{-1}`` and ``u[c] = P[c] @ y_c``, using the
+    diagonal of each star's noise matrix. Works for ``joint_stars`` (``exp``),
+    ``stack5`` (``aniso_exp``), ``stack5_shared_optics`` (``aniso_vonkarman``
+    with shared 40-CCD optics prior), and all other Stage-2 GP kernels.
+
+    MegaCam top-row CCDs are rotated 180 deg relative to bottom-row CCDs
+    (``det(J) > 0`` on all 40 CCDs), so ``(g1, g2)`` in the focal-plane frame
+    already share the sign of the catalogue's sky-frame ``HSM_G1``/``HSM_G2``
+    on every chip.
 
     Parameters
     ----------
@@ -386,6 +403,14 @@ def rebuild_exposure_precision(
         :func:`read_star_fit_exposure`, or :func:`kernel_meta_from_hdf5_attrs`).
         If an HDF5 ``attrs`` mapping carrying ``sf_kernel`` is passed directly,
         it is decoded automatically.
+    size_units : {"relative", "T"}, optional
+        Units for component 2. ``"relative"`` (default) keeps the fit's own
+        dimensionless ``ln T`` / ``dT/T`` units. ``"T"`` rescales component 2
+        by ``t_scale`` (or ``kernel_meta["t_ref"]`` [arcsec^2]) so that
+        ``left_out_shift(P, u, i, m)[2]`` is in ``HSM_T`` [arcsec^2] units.
+    t_scale : float or numpy.ndarray, optional
+        Per-star or scalar PSF size [arcsec^2] used when ``size_units="T"``.
+        Defaults to ``kernel_meta["t_ref"]``.
     optics_prior_path
         Optional override path to the shared 40-CCD optics prior ``.npz``
         (defaults to the bundled ``megacam_optics_prior.npz``).
@@ -399,6 +424,8 @@ def rebuild_exposure_precision(
     """
     if "sf_kernel" in kernel_meta and "kernel" not in kernel_meta:
         kernel_meta = kernel_meta_from_hdf5_attrs(kernel_meta)
+    if size_units not in ("relative", "T"):
+        raise ValueError(f"size_units must be 'relative' or 'T', got {size_units!r}")
 
     ccd = np.asarray(stars["CCD_NB"], dtype=np.int32)
     n = len(ccd)
@@ -473,7 +500,112 @@ def rebuild_exposure_precision(
         P_c = _invert_covariance(C, jitter=jitter)
         P[comp] = P_c
         u[comp] = P_c @ y_vec
+
+    if size_units == "T":
+        t_ref = float(kernel_meta.get("t_ref", np.nan))
+        if t_scale is None:
+            if not (np.isfinite(t_ref) and t_ref > 0.0):
+                raise ValueError(
+                    "size_units='T' requires t_scale or a positive t_ref in kernel_meta"
+                )
+            s = np.full(n, t_ref, dtype=np.float64)
+        else:
+            s = np.broadcast_to(np.asarray(t_scale, dtype=np.float64), (n,)).copy()
+            bad = ~(np.isfinite(s) & (s > 0.0))
+            if np.any(bad):
+                if np.isfinite(t_ref) and t_ref > 0.0:
+                    s[bad] = t_ref
+                elif np.any(~bad):
+                    s[bad] = float(np.median(s[~bad]))
+                else:
+                    raise ValueError("No valid positive PSF sizes to scale component 2")
+        P[2] /= s[:, None] * s[None, :]
+        u[2] /= s
     return P, u
+
+
+def load_exposure_fit(
+    stars,
+    kernel_meta: Mapping,
+    *,
+    cat_ccd: Optional[np.ndarray] = None,
+    cat_x: Optional[np.ndarray] = None,
+    cat_y: Optional[np.ndarray] = None,
+    cat_t_star: Optional[np.ndarray] = None,
+    cat_rows: Optional[np.ndarray] = None,
+    match_tol_px: float = 0.5,
+    optics_prior_path: Optional[str | Path] = None,
+) -> dict:
+    """Assemble ``{ra, dec, row, P, u}`` for one exposure, ready for
+    ``shear_psf_leakage.left_out.ExposureFit``.
+
+    Matches each fitted star to the exposure's star-catalogue rows by CCD and
+    pixel position ``(X, Y)`` (setting ``row = -1`` where unmatched), and
+    scales component 2 of ``(P, u)`` into the catalogue's ``HSM_T`` [arcsec^2]
+    units using ``cat_t_star`` (falling back to ``SF_TREF``).
+    """
+    from scipy.spatial import cKDTree
+
+    if "sf_kernel" in kernel_meta and "kernel" not in kernel_meta:
+        kernel_meta = kernel_meta_from_hdf5_attrs(kernel_meta)
+
+    ra = np.asarray(stars["RA"], dtype=np.float64)
+    dec = np.asarray(stars["DEC"], dtype=np.float64)
+    ccd = np.asarray(stars["CCD_NB"], dtype=np.int32)
+    x = np.asarray(stars["X"], dtype=np.float64)
+    y = np.asarray(stars["Y"], dtype=np.float64)
+    n = len(ccd)
+
+    row = np.full(n, -1, dtype=np.int64)
+    t_scale = None
+    if cat_ccd is not None and cat_x is not None and cat_y is not None:
+        c_ccd = np.asarray(cat_ccd, dtype=np.int32)
+        c_xy = np.column_stack([cat_x, cat_y]).astype(np.float64)
+        c_row_ids = (
+            np.arange(len(c_ccd), dtype=np.int64)
+            if cat_rows is None
+            else np.asarray(cat_rows, dtype=np.int64)
+        )
+        for c in np.unique(ccd):
+            sf_i = np.flatnonzero(ccd == c)
+            cat_i = np.flatnonzero(c_ccd == c)
+            if len(cat_i) == 0:
+                continue
+            dist, idx = cKDTree(c_xy[cat_i]).query(np.column_stack([x[sf_i], y[sf_i]]))
+            hit = dist < match_tol_px
+            row[sf_i[hit]] = c_row_ids[cat_i[idx[hit]]]
+        if cat_t_star is not None:
+            t_arr = np.asarray(cat_t_star, dtype=np.float64)
+            t_scale = np.full(n, np.nan, dtype=np.float64)
+            matched = row >= 0
+            if np.any(matched):
+                if cat_rows is None:
+                    t_scale[matched] = t_arr[row[matched]]
+                else:
+                    # Map matched local indices when cat_rows holds global catalogue indices
+                    for c in np.unique(ccd):
+                        sf_i = np.flatnonzero(ccd == c)
+                        cat_i = np.flatnonzero(c_ccd == c)
+                        if len(cat_i) == 0:
+                            continue
+                        dist, idx = cKDTree(c_xy[cat_i]).query(
+                            np.column_stack([x[sf_i], y[sf_i]])
+                        )
+                        hit = dist < match_tol_px
+                        t_scale[sf_i[hit]] = t_arr[cat_i[idx[hit]]]
+
+    t_ref = float(kernel_meta.get("t_ref", np.nan))
+    use_t = (t_scale is not None and np.any(np.isfinite(t_scale) & (t_scale > 0))) or (
+        np.isfinite(t_ref) and t_ref > 0
+    )
+    P, u = rebuild_exposure_precision(
+        stars,
+        kernel_meta,
+        size_units="T" if use_t else "relative",
+        t_scale=t_scale,
+        optics_prior_path=optics_prior_path,
+    )
+    return dict(ra=ra, dec=dec, row=row, P=P, u=u)
 
 
 def pair_out_residuals(P: np.ndarray, u: np.ndarray) -> np.ndarray:

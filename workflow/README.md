@@ -838,7 +838,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   (`SF_KERN`), shape and size kernel hyperparameters (`SF_PS0`..`SF_PS6`,
   `SF_PT0`..`SF_PT6`), shared-optics flags and settings (`SF_OPT`, `SF_KDYN`,
   `SF_PDEG`, `SF_OFILE`), whether a reserve was held out (`SF_RSV`), the total
-  fitted star count (`SF_NSTAR`), and the star-noise scale (`SF_EPS`).
+  fitted star count (`SF_NSTAR`), the star-noise scale (`SF_EPS`), and the
+  reference PSF size in arcsec² (`SF_TREF`).
 
   The same HDF5 file holds every exposure's fitted stars at `psfex_stars/<exp>`:
   `X`, `Y` (CCD pixels), `RA`, `DEC` (degrees), `SNR_PSF` (from `psfex_cat`
@@ -846,8 +847,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   `Y_G1`, `Y_G2`, `Y_T`, `N_G1`, `N_G2`, `N_T`, `DG1_LOO`, `DG2_LOO`, `DT_LOO`,
   and `CCD_NB`, with the exposure's kernel parameters stored as `sf_*` dataset
   attributes (`sf_kernel`, `sf_p_shape`, `sf_p_size`, `sf_shared_optics`,
-  `sf_has_reserve`, `sf_n_stars`, `sf_eps`, plus `sf_k_dyn`, `sf_poly_deg`,
-  `sf_optics_file` for shared optics). `merge_star_cat.py` reads `STAR_FIT`
+  `sf_has_reserve`, `sf_n_stars`, `sf_eps`, `sf_t_ref`, plus `sf_k_dyn`,
+  `sf_poly_deg`, `sf_optics_file` for shared optics). `merge_star_cat.py` reads `STAR_FIT`
   straight out of `*.psf` members without requiring `psfex_cat`, and falls back
   to `psfex_cat` for models without `STAR_FIT` (leaving the `STAR_FIT` columns
   NaN). sp_validation opens the flat FITS name, `full_starcat-0000000.fits`;
