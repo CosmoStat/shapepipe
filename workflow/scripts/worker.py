@@ -58,7 +58,7 @@ SCHEMA_VERSION = 2
 UNIT_SPECS: dict[str, tuple[int, float]] = {
     "exp_prep": (4, 6.0),
     "tile_detect": (2, 8.0),
-    "tile_tractor": (8, 16.0),
+    "tile_tractor": (8, 26.0),
     "tile_vignets": (4, 16.0),
     "tile_ngmix": (1, 1.5),
     "tile_finalize": (4, 8.0),
