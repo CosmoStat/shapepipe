@@ -1187,12 +1187,15 @@ class HscZBand():
         Yields
         ------
         dict or None
-            Keyword arguments for :func:`make_ngmix_observation`.
+            Keyword arguments for :func:`make_ngmix_observation`, and
+            ``psf_wrong``: the pixels where the coadd left out a visit
+            (``REJECTED``), whose light the ``CoaddPsf`` still counts.
         """
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
         )
         world = self._coadd.wcs.all_pix2world(b.pixel_pos, 0)
+        rejected = b.mask & self._coadd.bad_bitmask(("REJECTED",)) != 0
         detected = b.mask & self._coadd.bad_bitmask(("DETECTED",)) != 0
         for k in range(len(b.valid)):
             weight = b.weight[k]
@@ -1213,6 +1216,7 @@ class HscZBand():
                 offset=b.offsets[k],
                 psf_offset=b.offsets[k],
                 unit_noise=None if noise is None else noise(*b.int_pos[k]),
+                psf_wrong=rejected[k],
             )
 
 
@@ -1222,8 +1226,13 @@ def z_with_footprints(z, stamp, object_number):
     The segmentation and neighbour maps are the first epoch's, sampled onto
     the z grid (:func:`resample_to_grid`). A masked pixel on the object's own
     footprint leaves the stamp out, as it does an epoch
-    (:func:`footprint_defect_vetoes`).
+    (:func:`footprint_defect_vetoes`), and so does a wrong PSF at its centre.
     """
+    from shapepipe.utilities.hsc import psf_wrong_at
+
+    centre = (np.array(z["gal"].shape) - 1) / 2 + z["offset"]
+    if psf_wrong_at(z["psf_wrong"], *centre):
+        return None
     epoch_offset = stamp.offsets[0] if stamp.offsets[0] is not None else (0.0, 0.0)
     seg, neighbour = (
         resample_to_grid(a[0], stamp.jacobs[0], epoch_offset, z["wcs"], z["offset"])
@@ -4340,10 +4349,14 @@ def z_observation(stamp, rng, blend_handling, **kwargs):
     """
     if stamp.z is None:
         return None
-    return make_ngmix_observation(
+    z = dict(stamp.z)
+    psf_wrong = z.pop("psf_wrong")
+    obs = make_ngmix_observation(
         rng=rng, blend_handling=blend_handling,
-        weight_source="exposure_weight", **kwargs, **stamp.z,
+        weight_source="exposure_weight", **kwargs, **z,
     )
+    obs.update_meta_data({"psf_wrong": psf_wrong})
+    return obs
 
 
 def split_z_psf(stamp, reconv_fits, orig_fits):

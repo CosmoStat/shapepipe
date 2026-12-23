@@ -558,7 +558,8 @@ single_epoch_metacal_noise: ""
 # coadd covers on its r epochs and its z stamp, and the catalogue carries the
 # z columns (config/*/final_cat_hsc_z.param). Detection stays in r; with
 # per_image_detection each row takes its centre and neighbour mask in z from
-# its own image's r detection. NGMIX_SNR_<TYPE> is then the S/N of both bands,
+# its own image's r detection. A row keeps to r where the coadd's mask plane
+# REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
 # NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
 # limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z

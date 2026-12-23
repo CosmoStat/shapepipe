@@ -45,6 +45,7 @@ def _stamp_and_z(seed=3):
         psf=zpsf.drawImage(nx=N, ny=N, wcs=zwcs).array,
         wcs=zwcs, offset=np.zeros(2), psf_offset=np.zeros(2),
         seg=np.ones((N, N), np.int32), neighbour=np.zeros((N, N), bool),
+        psf_wrong=np.zeros((N, N), bool),
     )
     return stamp, z
 
@@ -290,6 +291,7 @@ def _scene(objects, seed=5, z_phase=(0.3, -0.4)):
         gal=draw(Z_PSF, wcs, 1, phase), weight=np.ones((N, N)),
         flag=np.zeros((N, N), np.int32), psf=psf, wcs=wcs, offset=phase,
         psf_offset=phase, unit_noise=rng.normal(size=(2, N, N)),
+        psf_wrong=np.zeros((N, N), bool),
     )
     return stamp, z
 
@@ -380,3 +382,29 @@ def test_a_z_defect_hides_only_the_rows_under_it():
             assert a["hsc_z"] == int(not hidden), (t, a["det_u"])
             if hidden:
                 np.testing.assert_array_equal(a["pars"], b["pars"])
+
+
+def test_a_rejected_visit_takes_z_from_the_rows_on_it():
+    """The CoaddPsf counts a visit the coadd left out, so the row there is the r-only one."""
+    stamp, z = _scene(RED_PAIR)
+    r_rows = _rows(stamp)
+    stamp, z = _scene(RED_PAIR)
+    epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
+    row, col = np.round(epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])).astype(int)
+    z["psf_wrong"][row, col] = True
+    stamp.z = z
+    for t, rows in _rows(stamp).items():
+        for a, b in zip(rows, r_rows[t]):
+            assert a["hsc_z"] == int(a["det_u"] > 0), (t, a["det_u"])
+            if a["det_u"] < 0:
+                np.testing.assert_array_equal(a["pars"], b["pars"])
+
+
+def test_a_rejected_visit_at_the_centre_leaves_the_whole_object_in_r():
+    stamp, z = _stamp_and_z()
+    stamp.segs = [z.pop("seg")] * 3
+    del z["neighbour"]
+    z["psf_wrong"][25, 27] = True  # two pixels from the centre
+    assert sp_ngmix.z_with_footprints(z, stamp, 1) is not None
+    z["psf_wrong"][25, 26] = True
+    assert sp_ngmix.z_with_footprints(z, stamp, 1) is None

@@ -36,6 +36,8 @@ from ngmix.gexceptions import BootPSFFailure
 from numba import njit
 from scipy import fft as sp_fft
 
+from shapepipe.utilities.hsc import psf_wrong_at
+
 from .batches import (
     DECONV_FLOOR,
     FIT_FAILED,
@@ -1392,6 +1394,7 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     z_obs : ngmix.observation.Observation, optional
         The HSC z stamp, metacalibrated as an epoch. A row whose centre its
         flagged pixels leave visible (:func:`.per_image_detection.visible`)
+        and whose z PSF is right (:func:`shapepipe.utilities.hsc.psf_wrong_at`)
         is fitted on the epochs and z together, with that row's centre and
         neighbour mask in both bands.
 
@@ -1418,6 +1421,9 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     for row in rows:
         joint = z_obs is not None and visible(
             row, epochs[-1], flagged_pixels([z_obs])[0], sigma[-1]
+        ) and not psf_wrong_at(
+            z_obs.meta["psf_wrong"],
+            *epochs[-1].pixel(*row["unshear"] @ (row["u"], row["v"])),
         )
         if joint:
             row = dict(row, epochs=row["epochs"] | {"z"})

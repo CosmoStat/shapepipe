@@ -441,6 +441,7 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
                     flag=np.zeros((51, 51), dtype=np.int32),
                     psf=z_psf.drawImage(nx=51, ny=51, **draw).array, wcs=local,
                     offset=offset, psf_offset=offset, unit_noise=units,
+                    psf_wrong=np.zeros((51, 51), dtype=bool),
                 )
 
     monkeypatch.setattr(sp, "HscZBand", ZBand)

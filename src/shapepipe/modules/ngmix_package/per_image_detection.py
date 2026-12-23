@@ -55,7 +55,8 @@ and one metacalibrated image:
 5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is cut at the
    same unsheared position as the row's stamp, metacalibrated like an epoch,
    and joins the row's fit with that row's centre and mask, unless its own
-   flagged pixels hide the centre (:func:`visible`).
+   flagged pixels hide the centre (:func:`visible`) or the coadd's PSF is
+   wrong there (:func:`shapepipe.utilities.hsc.psf_wrong_at`).
 
 Rows sharing a stamp are numbered by ``slot``, separately on each image. A
 row's five images need not be the same galaxy: nothing may match objects
