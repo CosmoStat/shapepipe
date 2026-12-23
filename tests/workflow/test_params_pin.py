@@ -9,12 +9,11 @@ from tests.workflow.harness import Campaign
 from tests.workflow.params import params_pin
 
 PIN = Path(__file__).with_name("params_pin.json")
-# The plan of examples/catalogue_joined.yaml: the whole-survey run's, which
-# therefore stays resumable with that example's keys set explicitly.
+# The plan of examples/catalogue_joined.yaml, the whole-survey run's. The pins
+# cover commands, not script hashes: see README.md, "Campaign-boundary pin".
 CATALOGUE_JOINED_PIN = Path(__file__).with_name(
     "params_pin_catalogue_joined.json")
-# The same with blend_handling: noisefill, so a campaign that ran as noisefill
-# stays resumable with the knob set explicitly.
+# The same with blend_handling: noisefill.
 NOISEFILL_PIN = Path(__file__).with_name("params_pin_noisefill.json")
 BOUNDARY_MESSAGE = (
     "params.pre is a rerun trigger under both profiles; this change reruns "

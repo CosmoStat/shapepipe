@@ -44,7 +44,9 @@ The API context remains open while tests inspect jobs and closes before the fixt
 
 ## Campaign-boundary pin
 
-`params_pin.json` pins the default campaign (data, psfex), `params_pin_catalogue_joined.json` the campaign of `workflow/examples/catalogue_joined.yaml`, and `params_pin_noisefill.json` that one with `blend_handling: noisefill`, so campaigns that ran so stay resumable with those keys set. Each pins SHA-256 digests of:
+`params_pin.json` pins the default campaign (data, psfex), `params_pin_catalogue_joined.json` the campaign of `workflow/examples/catalogue_joined.yaml`, and `params_pin_noisefill.json` that one with `blend_handling: noisefill`.
+An unchanged pin says that the planned commands are unchanged. It does not say that a finished campaign can be resumed: an edited workflow script reruns finished units through its hash in `params`, which the pin leaves out (see "Deploy at a campaign boundary" in `workflow/README.md`).
+Each pins SHA-256 digests of:
 
 - `unit_pre()` rendered for every stage;
 - every rule's shell template;
