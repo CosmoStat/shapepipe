@@ -4,6 +4,7 @@ Serial per-exposure module runner for Gram-matrix Ridge / focal-plane
 regularization of PSFEx degree-2 models.
 """
 
+import json
 import math
 import os
 import re
@@ -195,6 +196,9 @@ def psfex_reg_runner(
         given_dir = os.environ.get("SP_GIVEN_PSF_DIR")
         if given_dir:
             n = use_given_models(given_dir, star_paths[0][0], output_psf_dir)
+            summary_path = os.path.join(run_dirs["output"], "psfex_reg_summary.json")
+            with open(summary_path, "w") as out:
+                json.dump({"given_psf_dir": given_dir, "n_models": n}, out)
             w_log.info(f"psfex_reg_runner: {n} PSF models taken from {given_dir}")
             return None, None
     else:
