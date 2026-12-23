@@ -1554,7 +1554,7 @@ class PullWorker:
         self._hb_stop = threading.Event()
         self._lock = threading.Lock()
         self._stage_locks: dict[str, threading.Lock] = {}
-        self._exp_publish_sem = threading.Semaphore(2)
+        self._exp_publish_sem = threading.Semaphore(1)
         self._local_exps: set[str] = set()
         self._local_tiles_vignets: set[str] = set()
         self._active_task_ids: list[str] = []
@@ -2503,14 +2503,6 @@ class PullWorker:
             free_cpus = self.cpus
             free_mem = self.mem_gb
             free_gpus = self.gpus
-            avail_core_ids: list[int] = []
-            if hasattr(os, "sched_getaffinity"):
-                try:
-                    host_cores = sorted(os.sched_getaffinity(0))
-                    if len(host_cores) == self.cpus:
-                        avail_core_ids = host_cores
-                except OSError:
-                    pass
 
             with concurrent.futures.ThreadPoolExecutor(
                 max_workers=max(4, self.cpus)
@@ -2536,12 +2528,9 @@ class PullWorker:
 
                     done_futs = [f for f in list(in_flight) if f.done()]
                     for fut in done_futs:
-                        task, pinned = in_flight.pop(fut)
+                        task, _pinned = in_flight.pop(fut)
                         self._active_task_ids = [t.task_id for t, _ in in_flight.values()]
                         free_cpus += task.cpus
-                        if pinned:
-                            avail_core_ids.extend(pinned)
-                            avail_core_ids.sort()
                         free_mem += task.mem_gb
                         if task.wants_gpu:
                             free_gpus += 1
@@ -2681,15 +2670,11 @@ class PullWorker:
                         ):
                             continue
                         free_cpus -= cand.cpus
-                        pinned: tuple[int, ...] = ()
-                        if len(avail_core_ids) >= cand.cpus:
-                            pinned = tuple(avail_core_ids[: cand.cpus])
-                            del avail_core_ids[: cand.cpus]
                         free_mem -= cand.mem_gb
                         if cand.wants_gpu:
                             free_gpus -= 1
-                        fut = pool.submit(self._execute_task, cand, pinned or None)
-                        in_flight[fut] = (cand, pinned)
+                        fut = pool.submit(self._execute_task, cand, None)
+                        in_flight[fut] = (cand, ())
                         self._active_task_ids = [t.task_id for t, _ in in_flight.values()]
                         launched += 1
                         idle_since = None

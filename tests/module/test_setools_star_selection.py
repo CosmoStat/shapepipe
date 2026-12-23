@@ -10,9 +10,11 @@ from shapepipe.modules.setools_package.setools import SETools
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "workflow/config/cfis"
 CONFIG = CONFIG_DIR / "star_selection.setools"
 HSM_GAIA = CONFIG_DIR / "star_selection_hsm_gaia.setools"
+HSM_GAIA_DR4 = CONFIG_DIR / "star_selection_hsm_gaia_dr4.setools"
+LOCUS_GAIA_DR4 = CONFIG_DIR / "star_selection_locus_gaia_dr4.setools"
 
 
-@pytest.fixture(params=[CONFIG, HSM_GAIA], ids=lambda p: p.stem)
+@pytest.fixture(params=[CONFIG, HSM_GAIA, HSM_GAIA_DR4, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
 def selection(request):
     """Each committed PSF star selection keeps the stars on the locus."""
     return request.param
@@ -165,3 +167,112 @@ def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
     expected = np.ones(20, dtype=bool)
     expected[0] = False
     np.testing.assert_array_equal(selected, expected)
+
+
+@pytest.mark.parametrize("dr4_config", [HSM_GAIA_DR4, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
+def test_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
+    tmp_path, monkeypatch, dr4_config
+):
+    """DR4 selections exclude Gaia binaries from training stars while keeping
+    and flagging them (GAIA_BINARY = 1) in the reserve catalogue."""
+    from astropy.io import fits
+
+    rng = np.random.default_rng(7)
+    catalogue, _ = _catalogue(np.full(40, 0.75), rng)
+    # Mark half the stars as Gaia binaries so binaries appear in BOTH splits
+    bin_idx = np.arange(0, 40, 2)
+    selected = _run(
+        catalogue,
+        tmp_path,
+        monkeypatch,
+        gaia_ra=catalogue["XWIN_WORLD"][bin_idx],
+        gaia_dec=catalogue["YWIN_WORLD"][bin_idx],
+        config=dr4_config,
+    )
+    # All 40 stars pass star_selection (binaries are not dropped at mask stage)
+    assert selected.all()
+
+    train_fits = tmp_path / "rand_split/star_split_ratio_90.fits"
+    res_fits = tmp_path / "rand_split/star_split_ratio_10.fits"
+    assert train_fits.is_file() and res_fits.is_file()
+
+    with fits.open(train_fits) as h_tr, fits.open(res_fits) as h_res:
+        d_tr = h_tr[1].data
+        d_res = h_res[1].data
+        assert "GAIA_BINARY" in d_tr.names and "GAIA_BINARY" in d_res.names
+        # Zero binaries in training split
+        assert np.all(d_tr["GAIA_BINARY"] == 0)
+        # Reserve split retains all 4 (10% of 40) stars, including flagged binaries
+        assert len(d_res) == 4
+        assert np.any(d_res["GAIA_BINARY"] == 1)
+        assert np.any(d_res["GAIA_BINARY"] == 0)
+        # Training split holds only the non-vetoed stars of the 36-star training draw
+        n_clean_total = 20
+        n_clean_res = int(np.sum(d_res["GAIA_BINARY"] == 0))
+        assert len(d_tr) == n_clean_total - n_clean_res
+        assert d_tr["GAIA_BINARY"].dtype.kind == "i"
+        assert d_res["GAIA_BINARY"].dtype.kind == "i"
+
+
+def test_setools_train_veto_preserves_float32_vignet_dtype_and_units(tmp_path, monkeypatch):
+    """Appending GAIA_BINARY in save_rand_split preserves float32 VIGNET format and units."""
+    from astropy.io import fits
+
+    rng = np.random.default_rng(11)
+    cat, _ = _catalogue(np.full(20, 0.75), rng)
+    cols = []
+    for name in cat.dtype.names:
+        arr = cat[name]
+        if name == "VIGNET":
+            cols.append(
+                fits.Column(
+                    name=name,
+                    format=f"{arr.shape[1] * arr.shape[2]}E",
+                    dim=f"({arr.shape[2]},{arr.shape[1]})",
+                    array=arr.astype(np.float32),
+                )
+            )
+        elif name == "MAG_AUTO":
+            cols.append(fits.Column(name=name, format="1E", unit="mag", array=arr.astype(np.float32)))
+        elif arr.dtype.kind == "i":
+            cols.append(fits.Column(name=name, format="1J", array=arr))
+        else:
+            cols.append(fits.Column(name=name, format="1D", array=arr))
+    fits_cat = fits.BinTableHDU.from_columns(cols).data
+    _run(fits_cat, tmp_path, monkeypatch, gaia_ra=[cat["XWIN_WORLD"][0]], gaia_dec=[cat["YWIN_WORLD"][0]], config=HSM_GAIA_DR4)
+
+    with fits.open(tmp_path / "rand_split/star_split_ratio_90.fits") as h:
+        assert h[1].columns["VIGNET"].format.endswith("E")
+        assert h[1].columns["MAG_AUTO"].format == "1E"
+        assert h[1].columns["MAG_AUTO"].unit == "mag"
+        assert h[1].columns["GAIA_BINARY"].format == "1I"
+
+
+def test_jax_psf_data_excludes_gaia_binaries_from_both_train_and_reserve_acc():
+    """jax_psf_package.data._append_ccd_rows sets acc=False for GAIA_BINARY != 0
+    on both training and reserve stars so all-star galaxy fits also exclude binaries."""
+    from shapepipe.modules.jax_psf_package.data import _append_ccd_rows
+
+    def _block(flags):
+        k = len(flags)
+        return dict(
+            vig=np.ones((k, 15, 15), dtype=np.float32),
+            bary=np.full((k, 2), 7.0, dtype=np.float64),
+            datasec=(0, 2048, 0, 4612),
+            off=np.zeros((k, 2), dtype=np.float64),
+            pos=np.column_stack([np.linspace(100, 900, k), np.linspace(200, 800, k)]),
+            snr=np.full(k, 100.0, dtype=np.float64),
+            mag=np.full(k, 20.0, dtype=np.float64),
+            flux=np.full(k, 1e4, dtype=np.float64),
+            ra=np.full(k, 150.0, dtype=np.float64),
+            dec=np.full(k, 30.0, dtype=np.float64),
+            jacs=np.broadcast_to(np.eye(2), (k, 2, 2)).copy(),
+            gain=1.6,
+            gaia_binary=np.asarray(flags, dtype=np.int16),
+        )
+
+    rows = []
+    _append_ccd_rows(rows, 0, _block([0, 1, 0]), _block([0, 1]), acc_xy=None)
+    assert len(rows) == 2
+    np.testing.assert_array_equal(rows[0]["acc"], [True, False, True])
+    np.testing.assert_array_equal(rows[1]["acc"], [True, False])

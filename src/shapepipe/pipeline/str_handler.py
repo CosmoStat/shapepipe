@@ -318,9 +318,103 @@ def hsm_t_rel(vignets, mag, veto=None):
     return out
 
 
+def _healpix_query_pixels(nside, ra_ok, dec_ok):
+    """Return sorted unique order-N nested pixels and their 8 neighbours."""
+    try:
+        import hpgeom
+
+        spix = np.unique(hpgeom.angle_to_pixel(nside, ra_ok, dec_ok, nest=True, lonlat=True))
+        nbrs = hpgeom.neighbors(nside, spix, nest=True).ravel()
+        qpix = set(int(x) for x in spix) | {int(x) for x in nbrs if x >= 0}
+        return sorted(qpix)
+    except ImportError:
+        import healpy as hp
+
+        spix = np.unique(hp.ang2pix(nside, ra_ok, dec_ok, nest=True, lonlat=True))
+        qpix = set(int(x) for x in spix)
+        for x in spix:
+            for nb in hp.get_all_neighbours(nside, int(x), nest=True):
+                if nb >= 0:
+                    qpix.add(int(nb))
+        return sorted(qpix)
+
+
+def _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok):
+    """Query a HEALPix-indexed Gaia DR4 HDF5 catalogue for Cut A binaries within 1 arcsec."""
+    import h5py
+    from scipy.spatial import cKDTree
+
+    meta = _GAIA_BINARY_CACHE.get(cache_key)
+    if meta is None:
+        with h5py.File(cat_path, "r") as h:
+            offsets = np.asarray(h["hpx6_offsets"][:], dtype=np.int64)
+            nside = int(h.attrs["healpix_nside"])
+            ref_epoch = float(h.attrs.get("ref_epoch", 2017.5))
+        meta = ("h5", offsets, nside, ref_epoch)
+        _GAIA_BINARY_CACHE[cache_key] = meta
+
+    _, offsets, nside, ref_epoch = meta
+    ra_ok = ra[ok]
+    dec_ok = dec[ok]
+    qpix = _healpix_query_pixels(nside, ra_ok, dec_ok)
+
+    gra_l, gdec_l, pmra_l, pmdec_l = [], [], [], []
+    with h5py.File(cat_path, "r") as h:
+        has_pm = "pmra" in h and "pmdec" in h
+        has_veto = "veto_cut_a" in h
+        for px in qpix:
+            lo, hi = int(offsets[px]), int(offsets[px + 1])
+            if hi == lo:
+                continue
+            if has_veto:
+                va = h["veto_cut_a"][lo:hi] != 0
+                if not np.any(va):
+                    continue
+                gra_l.append(h["ra"][lo:hi][va])
+                gdec_l.append(h["dec"][lo:hi][va])
+                if has_pm:
+                    pmra_l.append(h["pmra"][lo:hi][va])
+                    pmdec_l.append(h["pmdec"][lo:hi][va])
+            else:
+                gra_l.append(h["ra"][lo:hi])
+                gdec_l.append(h["dec"][lo:hi])
+                if has_pm:
+                    pmra_l.append(h["pmra"][lo:hi])
+                    pmdec_l.append(h["pmdec"][lo:hi])
+
+    if not gra_l:
+        return np.zeros(len(ra_ok), dtype=np.int8)
+
+    gra = np.concatenate(gra_l).astype(np.float64, copy=False)
+    gdec = np.concatenate(gdec_l).astype(np.float64, copy=False)
+    if pmra_l:
+        target_epoch = float(os.environ.get("SP_GAIA_EPOCH", "2020.0") or "2020.0")
+        dt = target_epoch - ref_epoch
+        if dt != 0.0:
+            pmra = np.nan_to_num(np.concatenate(pmra_l).astype(np.float64, copy=False))
+            pmdec = np.nan_to_num(np.concatenate(pmdec_l).astype(np.float64, copy=False))
+            cos_d = np.maximum(np.cos(np.deg2rad(gdec)), 1e-6)
+            gra = gra + pmra * dt / 3.6e6 / cos_d
+            gdec = gdec + pmdec * dt / 3.6e6
+
+    r_rad, d_rad = np.deg2rad(gra), np.deg2rad(gdec)
+    c = np.cos(d_rad)
+    tree = cKDTree(np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)]))
+
+    sr, sd = np.deg2rad(ra_ok), np.deg2rad(dec_ok)
+    sc = np.cos(sd)
+    xyz = np.column_stack([sc * np.cos(sr), sc * np.sin(sr), np.sin(sd)])
+    rad_1as = np.deg2rad(1.0 / 3600.0)
+    dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
+    return (dist < rad_1as).astype(np.int8)
+
+
 def gaia_binary(ra, dec):
     """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0.
 
+    Supports compact whole-footprint HEALPix-indexed Gaia DR4 HDF5 files
+    (``.h5``/``.hdf5``, built with ``workflow/scripts/build_gaia_dr4_unions.py``)
+    as well as per-patch ``.npz`` and FITS binary catalogues.
     Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
     ``FileNotFoundError`` if the configured catalogue file does not exist.
     """
@@ -328,7 +422,8 @@ def gaia_binary(ra, dec):
     if not cat_path:
         raise ValueError(
             "SP_GAIA_BINARY_CAT is not set; Gaia binary veto requires a "
-            "catalogue built with workflow/scripts/build_gaia_binaries.py."
+            "catalogue built with workflow/scripts/build_gaia_dr4_unions.py "
+            "or workflow/scripts/build_gaia_binaries.py."
         )
     if not os.path.isfile(cat_path):
         raise FileNotFoundError(
@@ -339,8 +434,18 @@ def gaia_binary(ra, dec):
     dec = np.asarray(dec, dtype=np.float64)
     n = len(ra)
     out = np.zeros(n, dtype=np.int8)
+    if n == 0:
+        return out
+
+    ok = np.isfinite(ra) & np.isfinite(dec) & (dec >= -90.0) & (dec <= 90.0)
+    if not np.any(ok):
+        return out
 
     cache_key = (cat_path, os.stat(cat_path).st_mtime_ns)
+    if cat_path.endswith((".h5", ".hdf5")):
+        out[ok] = _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok)
+        return out
+
     tree = _GAIA_BINARY_CACHE.get(cache_key)
     if tree is None:
         if cat_path.endswith(".npz"):
@@ -367,12 +472,9 @@ def gaia_binary(ra, dec):
             tree = cKDTree(gxyz)
         _GAIA_BINARY_CACHE[cache_key] = tree
 
-    if n == 0 or tree is _EMPTY_GAIA_TREE:
+    if tree is _EMPTY_GAIA_TREE:
         return out
 
-    ok = np.isfinite(ra) & np.isfinite(dec)
-    if not np.any(ok):
-        return out
     r_rad, d_rad = np.deg2rad(ra[ok]), np.deg2rad(dec[ok])
     c = np.cos(d_rad)
     xyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])

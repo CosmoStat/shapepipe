@@ -222,6 +222,18 @@ def _scales_to_params(scales):
     )
 
 
+def _read_gaia_binary(path, n):
+    """Read optional ``GAIA_BINARY`` flag from a star catalogue (zeros if absent)."""
+    if not isinstance(path, (str, os.PathLike)) or not os.path.isfile(path):
+        return np.zeros(n, dtype=np.int16)
+    with fits.open(path) as hdul:
+        data = hdul["LDAC_OBJECTS"].data
+        names = set(data.names or ())
+        if "GAIA_BINARY" in names:
+            return np.asarray(data["GAIA_BINARY"], dtype=np.int16)
+    return np.zeros(n, dtype=np.int16)
+
+
 def _read_star_meta(path, n):
     """Read ``(ra, dec, mag)`` from a star catalogue if present on disk, else NaNs."""
     if not isinstance(path, (str, os.PathLike)) or not os.path.isfile(path):
@@ -340,6 +352,7 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
             )
             with np.errstate(invalid="ignore"):
                 keep = (np.abs(residual) < MAX_RESIDUAL).all(axis=1) & (snr > 0)
+            keep &= _read_gaia_binary(path, len(pos)) == 0
             if not is_reserve:
                 keep &= cKDTree(c["accepted"]).query(pos)[0] < 0.5
             geometry = {q: g[keep] for q, g in points(k, *reg.ccd_coordinates(pos)).items()}

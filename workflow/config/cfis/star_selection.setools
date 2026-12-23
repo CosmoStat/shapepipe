@@ -54,6 +54,7 @@ NO_SAVE
 # two random sub-samples with ratio 80/20
 [RAND_SPLIT:star_split]
 # @sc [decision:star_selection_psf.psf_train_validation_split]
+MAX_TRAIN = 200
 RATIO = 20
 
 MASK = star_selection

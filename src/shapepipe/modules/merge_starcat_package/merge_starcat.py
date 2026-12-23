@@ -590,7 +590,7 @@ class MergeStarCatPSFEX(object):
     # files, are zero-filled.
     _OPTIONAL = (
         *((col, col) for col in _GALAXY_PSF_MISSING),
-        ("MAG", "MAG"), ("SNR", "SNR"),
+        ("MAG", "MAG"), ("SNR", "SNR"), ("GAIA_BINARY", "GAIA_BINARY"),
     )
 
     def _ccd_nb(self, path):
@@ -663,9 +663,13 @@ class MergeStarCatPSFEX(object):
         data = {out: np.empty(n_total, dtype=dtypes[col])
                 for out, col in self._COLUMNS}
         for out, col in self._OPTIONAL:
-            # A column absent from every file takes the dtype of one like it.
-            like = "HSM_FLAG_PSF" if "FLAG" in col else "X"
-            data[out] = np.empty(n_total, dtype=opt_dtypes.get(col, dtypes[like]))
+            # A column absent from every file takes a fixed default dtype.
+            if col == "GAIA_BINARY":
+                fallback_dtype = np.int16
+            else:
+                like = "HSM_FLAG_PSF" if "FLAG" in col else "X"
+                fallback_dtype = dtypes[like]
+            data[out] = np.empty(n_total, dtype=opt_dtypes.get(col, fallback_dtype))
         # CCD_NB is one string per catalogue, repeated over its rows; its width
         # is the widest CCD number in the campaign, which pass 1 already knows.
         width = max((len(self._ccd_nb(n)) for n in names), default=1)

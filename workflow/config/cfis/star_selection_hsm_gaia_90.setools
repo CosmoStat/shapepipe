@@ -32,6 +32,7 @@ NO_SAVE
 # two random sub-samples with ratio 90/10
 [RAND_SPLIT:star_split]
 RATIO = 10
+MAX_TRAIN = 200
 
 MASK = star_selection
 
