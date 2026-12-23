@@ -748,6 +748,43 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
 
+# The tables tile_make_cat joins to the catalogue. tile_vignets waits for them
+# too, whether or not its PSF model reads their colours: tile_make_cat also
+# reads the node-local stamps, so whatever reruns photometry must rerun the
+# stamps with it. tile_make_cat alone would find none, fail, and take the
+# tile's existing final_cat with it.
+PHOTOMETRY_INPUTS = {
+    **({"tractor": rules.tile_tractor.output.manifest}
+       if TRACTOR_PHOTOMETRY else {}),
+    **({"frostz": rules.tile_frostz.output.manifest}
+       if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
+}
+
+
+def refuse_photometry_without_exposures():
+    """Refuse to add photometry to tiles that are finished without it when an
+    exposure their stamps are cut from is reclaimed: rebuilding the stamps
+    would fail, and the failure would delete the tiles' final_cat."""
+    tables = (("tractor_phot", TRACTOR_PHOTOMETRY), ("frostz_sed", FROSTZ_PHOTOZ))
+    stuck = [
+        t for t in TILES_READY
+        if tile_finished(t)
+        and any(on and not Path(final_cat(t)).with_name(f"{name}-{t}.parquet").exists()
+                for name, on in tables)
+        and any(exp_store_reclaimed(e) for e in tile_exposures(t))]
+    if stuck:
+        raise WorkflowError(
+            f"{len(stuck)} tile(s) are finished without the photometry this run "
+            f"asks for, and exposures they need are reclaimed: "
+            f"{', '.join(stuck[:5])}{', ...' if len(stuck) > 5 else ''}. Measure "
+            "photometry in a campaign of its own (`run:`), or delete these "
+            "tiles' final_cat-<tile>.hdf5 to rebuild them from the exposures.")
+
+
+if PHOTOMETRY_INPUTS and PHASE == "compute" and workflow.is_main_process:
+    refuse_photometry_without_exposures()
+
+
 def _tile_vignets_env(tile=None):
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
@@ -801,11 +838,7 @@ rule tile_vignets:
         # config_tile_PiViVi_<psf_model>.ini reads run_sp_tile_Fe output — same reason as
         # tile_merge_headers above.
         fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
-        **(
-            {"frostz": (rules.tile_tractor.output.manifest if FROSTZ_FUSED
-                        else rules.tile_frostz.output.manifest)}
-            if FROSTZ_PHOTOZ and CHROMATIC_PSF else {}
-        ),
+        **PHOTOMETRY_INPUTS,
     output:
         # The manifest is the only declared output. The store is node-local,
         # all readers are in this group, and TILE_CLEAN reclaims it regardless
@@ -1232,11 +1265,7 @@ rule tile_make_cat:
         # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
-        # Photometry and photo-z join the catalogue.
-        **({"tractor": rules.tile_tractor.output.manifest}
-           if TRACTOR_PHOTOMETRY else {}),
-        **({"frostz": rules.tile_frostz.output.manifest}
-           if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
+        **PHOTOMETRY_INPUTS,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",

@@ -294,7 +294,7 @@ def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
         for job in r.jobs_for("tile_vignets"):
             table = str(c.tile_manifest(job.wildcards.tile, photoz))
             assert ("SP_FROSTZ_SED" in job.params.pre) is chromatic
-            assert (table in map(str, job.input)) is chromatic
+            assert table in map(str, job.input)
         for job in r.jobs_for("tile_make_cat"):
             table = str(c.tile_manifest(job.wildcards.tile, photoz))
             assert "export SP_FROSTZ_SED=" in job.params.pre

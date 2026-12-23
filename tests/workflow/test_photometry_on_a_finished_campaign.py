@@ -1,0 +1,77 @@
+"""Turning photometry on for finished tiles never leaves tile_make_cat to run
+without the node-local stamps it reads: a job that fails there takes the tile's
+existing final_cat with it."""
+
+import pytest
+from snakemake.exceptions import WorkflowError
+
+from tests.workflow.harness import Campaign
+from tests.workflow.test_resume import seed_outputs
+
+TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "/dust.fits"}
+FROSTZ = {"bundle": "/frostz.npz"}
+
+
+@pytest.fixture
+def finished(tmp_path, resolve_dag):
+    """A campaign whose every job has run, and whose scratch is kept."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config.update(clean=False, clean_tiles=False)
+    campaign.write_config()
+    seed_outputs(campaign, resolve_dag)
+    return campaign
+
+
+def _needed(dag):
+    return {(job.rule.name, job.wildcards_dict.get("tile"))
+            for job in dag.workflow.dag.needrun_jobs()}
+
+
+@pytest.mark.parametrize("extra", [
+    {"tractor": TRACTOR},
+    {"tractor": TRACTOR, "frostz": FROSTZ},
+    {"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False}},
+], ids=["tractor", "fused", "standalone_frostz"])
+def test_the_catalogue_is_remade_with_its_stamps(finished, resolve_dag, extra):
+    finished.config.update(extra)
+    finished.write_config()
+    with resolve_dag(finished) as dag:
+        needed = _needed(dag)
+    for tile in finished.ready:
+        assert ("tile_tractor", tile) in needed
+        assert ("tile_make_cat", tile) in needed
+        assert ("tile_vignets", tile) in needed
+        assert ("tile_ngmix", tile) in needed
+
+
+def test_photometry_that_reruns_remakes_the_stamps_too(finished, resolve_dag):
+    """On tiles that have photometry, whatever reruns it (here a deleted table;
+    a changed option schedules the same rule) takes the stamps along."""
+    finished.config["tractor"] = TRACTOR
+    finished.write_config()
+    seed_outputs(finished, resolve_dag)
+    with resolve_dag(finished) as dag:
+        assert not _needed(dag)
+    for tile in finished.ready:
+        finished.final_cat(tile).with_name(f"tractor_phot-{tile}.parquet").unlink()
+    with resolve_dag(finished) as dag:
+        needed = _needed(dag)
+    for tile in finished.ready:
+        assert {("tile_tractor", tile), ("tile_vignets", tile),
+                ("tile_ngmix", tile), ("tile_make_cat", tile)} <= needed
+
+
+def test_reclaimed_exposures_refuse_new_photometry_and_nothing_else(
+        finished, resolve_dag):
+    """The stamps cannot be rebuilt, so the run stops before any job; without
+    the photometry the finished campaign still plans."""
+    for exp in finished.exposures:
+        (finished.run_dir / "exp" / exp[:2] / exp / "cleaned.json").touch()
+    with resolve_dag(finished) as dag:
+        assert ("tile_make_cat", "123.220") not in _needed(dag)
+    finished.config["tractor"] = TRACTOR
+    finished.write_config()
+    with pytest.raises(WorkflowError, match="finished without the photometry.*123.220"):
+        with resolve_dag(finished):
+            pass
+    assert all(finished.final_cat(tile).exists() for tile in finished.ready)
