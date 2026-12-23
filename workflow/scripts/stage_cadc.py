@@ -12,7 +12,8 @@ stage. A run that masks Gaia stars itself (run_config.fetches_gaia) also gets
 each tile's stars from ESA's Gaia archive, into `inputs.gaia` where it is set,
 for compute nodes that cannot reach the archive; `sp submit` fetches those still
 missing. The files all tiles read (`shared_files`) come first, each checked
-against the md5 held here: the UNIONS sky masks, into `inputs.masks`.
+against the md5 held here: the UNIONS sky masks, into `inputs.masks`, and for
+photometry the dust map, from Zenodo into `inputs.aux`.
 
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
 each file of 64 MB or more over `--ranges` byte ranges, default 4) authenticated
@@ -41,6 +42,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import build_gaia_binaries  # noqa: E402
+import run_config  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
 # The files of tile XXX.YYY in each band, the image first: vault path, with the
@@ -77,6 +79,10 @@ MASKS = {f"mask_ugriz_nside131072_n{bit}.hsp": pin for bit, pin in {
     1024: (906874560, "efcc4c9ad78e711bb7ece9ea3e87ec26"),
     2048: (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
 }.items()}
+# E(B-V) of Schlegel, Finkbeiner & Davis (1998) as a HEALPix map (NSIDE 2048),
+# from Chiang (2023), Zenodo record 8207175: address, size and md5.
+DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
+            201335040, "37b0464c01a692a86f1714564f011432")
 
 
 class SharedFile(NamedTuple):
@@ -93,19 +99,38 @@ class SharedFile(NamedTuple):
         return self.url.startswith(VAULT)
 
 
+def _in_aux(cfg, name):
+    return Path(cfg["inputs"].get("aux") or "") / name
+
+
 def shared_files(cfg):
     """The files `sp stage` fetches once for all tiles of a run."""
     if cfg.get("input_type", "data") != "data":
         return []
     masks = Path(cfg["inputs"]["masks"])
-    return [SharedFile(masks / name, f"{VAULT}/{MASKS_DIR}/{name}", size, md5)
-            for name, (size, md5) in MASKS.items()]
+    files = [SharedFile(masks / name, f"{VAULT}/{MASKS_DIR}/{name}", size, md5)
+             for name, (size, md5) in MASKS.items()]
+    dust = _in_aux(cfg, run_config.DUST_MAP)
+    if _dust_map(cfg) == dust:
+        files.append(SharedFile(dust, *DUST_MAP))
+    return files
+
+
+def _dust_map(cfg):
+    """The dust map the run's photometry reads, or None."""
+    path = cfg["tractor_photometry"] and cfg["tractor"].get("dust_map")
+    return Path(path) if path else None
 
 
 def missing_inputs(cfg):
     """One line for each file all tiles read that is not on disk."""
-    return [f"{f.dest} is missing; `sp stage` fetches it."
-            for f in shared_files(cfg) if not f.dest.is_file()]
+    fetched = [f.dest for f in shared_files(cfg)]
+    lines = [f"{p} is missing; `sp stage` fetches it." for p in fetched if not p.is_file()]
+    dust = _dust_map(cfg)
+    if dust and dust not in fetched and not dust.is_file():
+        lines.append(f"tractor.dust_map: {dust} does not exist. Leave the key out to use "
+                     "the map `sp stage` fetches.")
+    return lines
 
 
 def tile_ids(tile_list):
@@ -313,8 +338,8 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
     # belong to another stager writing to the same inputs.
     roots = ["tiles", "exposures", *(["catalogues"] if include_catalogues else []),
              *(["gaia"] if gaia else [])]
-    for root in roots:
-        for p in Path(inputs[root]).glob(".part.*"):
+    for root in {*(Path(inputs[r]) for r in roots), *(f.dest.parent for f in shared)}:
+        for p in root.glob(".part.*"):
             try:
                 if time.time() - p.stat().st_mtime > 3600:
                     p.unlink()
@@ -386,7 +411,6 @@ def main():
                    help="concurrent byte ranges per file of 64 MB or more")
     p.add_argument("--cert", default=str(Path.home() / ".ssl" / "cadcproxy.pem"))
     a = p.parse_args()
-    import run_config
     cfg = run_config.load(a.config_yaml, a.run_config)
     if cfg.get("retrieve") != "symlink":
         sys.exit("sp stage: stages for `retrieve: symlink`; this run retrieves "

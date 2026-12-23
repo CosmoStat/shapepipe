@@ -100,11 +100,14 @@ class Campaign:
                 ),
             },
         }
-        # `sp stage` puts the sky masks where candide's entry says.
+        # What `sp stage` puts where candide's entry says.
         masks = self.root / "masks"
         masks.mkdir()
         for name in stage_cadc.MASKS:
             (masks / name).touch()
+        aux = self.root / "inputs" / "aux"
+        aux.mkdir(parents=True)
+        (aux / "sfd_ebv.fits").touch()
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
         self.config = {

@@ -164,7 +164,7 @@ def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
 
 def _data_config(tmp_path, **config):
     """A data run whose inputs are under tmp_path."""
-    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "masks")}
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "masks", "aux")}
     return run_config.apply_defaults(
         {"run": "r", "machine": "m", "tile_detection": "sextractor",
          "inputs": inputs, **config})
@@ -211,6 +211,36 @@ def test_another_version_of_the_masks_is_neither_kept_nor_overwritten(
         stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
                          include_catalogues=False)
     assert not old.exists()
+
+
+def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
+        tmp_path, archive, small_masks, monkeypatch):
+    """From its public server, which states no md5 of its own; a map named in
+    the run config is not fetched, and is missed when it is not there."""
+    data = b"E(B-V)"
+    archive.files["/public/sfd"] = data
+    url = f"{stage_cadc.VAULT}/public/sfd"
+    monkeypatch.setattr(stage_cadc, "DUST_MAP",
+                        (url, len(data), hashlib.md5(data).hexdigest()))
+    monkeypatch.setattr(stage_cadc, "VAULT", "https://vault")
+    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 6, None))
+    certs = []
+    curl = stage_cadc._curl
+    monkeypatch.setattr(stage_cadc, "_curl", lambda url, out, cert, *a: (
+        certs.append(cert), curl(url, out, cert, *a))[1])
+    cfg = _data_config(tmp_path, tractor={"bands": "u,r"})
+    dust = [f for f in stage_cadc.shared_files(cfg) if f.dest.name == "sfd_ebv.fits"]
+    assert f"{dust[0].dest} is missing; `sp stage` fetches it." in (
+        stage_cadc.missing_inputs(cfg))
+    stage_cadc.stage([], cfg["inputs"], "cert", 2, dust, include_catalogues=False)
+    assert Path(cfg["tractor"]["dust_map"]).read_bytes() == data
+    assert certs == [None]
+
+    for config in ({}, {"tractor": {"bands": "r", "dust_map": ""}},
+                   {"tractor": {"bands": "r", "dust_map": "/my/map.fits"}}):
+        cfg = _data_config(tmp_path, **config)
+        assert len(stage_cadc.shared_files(cfg)) == len(small_masks)
+    assert "/my/map.fits does not exist" in stage_cadc.missing_inputs(cfg)[-1]
 
 
 def test_the_masks_staged_are_those_the_catalogue_reads():

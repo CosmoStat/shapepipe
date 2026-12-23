@@ -130,6 +130,8 @@ input_types:
 # - inputs.gaia (optional): directory `sp stage` and `sp submit` fill with each
 #   tile's Gaia stars, gaia-<tile>.npz; a tile without its file queries the Gaia
 #   archive from the node Snakemake runs on
+# - inputs.aux: directory of the other files all tiles read: the dust map, which
+#   `sp stage` fetches
 # - psf_dict: simulation PSF stamps (psf_model: fake)
 # - outputs.run_dir: (scratch) run directory, where tmp files will be stored
 # - outputs.products_dir: path to final products (default run_dir; one root
@@ -139,8 +141,8 @@ input_types:
 #
 # Every cluster has one data layout under base_dir, filled by `sp stage` (tiles,
 # exposures, masks and, for a catalogue-joined run, catalogues from the CADC
-# vault, the Gaia stars from ESA): inputs/{tiles,exposures,catalogues,gaia}/ and
-# masks/. A campaign
+# vault, the Gaia stars from ESA, the dust map from Zenodo):
+# inputs/{tiles,exposures,catalogues,gaia,aux}/ and masks/. A campaign
 # is runs/<run>/: its tile list (tiles.txt, unless the run config names
 # another `tile_list:`) and its products.
 
@@ -174,6 +176,7 @@ machines:
         exposures: $base_dir/inputs/exposures
         catalogues: $base_dir/inputs/catalogues
         gaia: $base_dir/inputs/gaia
+        aux: $base_dir/inputs/aux
         masks: $base_dir/masks
       outputs:
         run_dir: $base_dir/work/$run
@@ -310,6 +313,7 @@ machines:
         exposures: $base_dir/inputs/exposures
         catalogues: $base_dir/inputs/catalogues
         gaia: $base_dir/inputs/gaia
+        aux: $base_dir/inputs/aux
         masks: $base_dir/masks
       outputs: &candide_outputs
         run_dir: $base_dir/work/$run
@@ -644,8 +648,9 @@ counter_psf_filter: false
 #   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
 #   band_dirs: [/path/to/multiband_tiles]
 #   weightless_bands: ""
-#   dust_map: /path/to/sfd_ebv.fits   # HEALPix E(B-V); unset, fluxes keep the
-#                                     # Galactic extinction (EXTINCTION_b = 0)
+#   dust_map: ""       # HEALPix E(B-V) map; unset, the SFD map `sp stage` puts
+#                      # in inputs.aux; "", as for simulations, fluxes keep
+#                      # the Galactic extinction (EXTINCTION_b = 0)
 #   dust_scale: 1.0
 #   backend: auto        # auto | gpu | cpu | jax | numpy
 #   n_iter: 12

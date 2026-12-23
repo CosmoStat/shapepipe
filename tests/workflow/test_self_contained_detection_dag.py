@@ -194,13 +194,13 @@ def test_tile_detect_masks_the_stars_fetched_for_its_tile(
 
 
 TRACTOR = {"band_dirs": ["/bands/ugiz"], "bands": "u,g,r,i,z",
-           "dust_map": "/dust/sfd.fits"}
+           "dust_map": "$base_dir/inputs/aux/sfd_ebv.fits"}
 FROSTZ = {"bundle": "/frostz/bundle.npz"}
 
 
 @pytest.mark.parametrize("extra, rules", [
     ({}, set()),
-    ({"tractor": {"dust_map": "/dust/sfd.fits"}}, set()),
+    ({"tractor": {"dust_map": "/dust/sfd_ebv.fits"}}, set()),
     ({"tractor": TRACTOR}, {"tile_tractor"}),
     ({"tractor": TRACTOR, "tractor_photometry": False}, set()),
     ({"tractor": TRACTOR, "frostz": FROSTZ}, {"tile_tractor"}),
@@ -225,7 +225,7 @@ def test_photometry_and_photoz_follow_their_inputs(
     ({"frostz_photoz": True}, r"needs frostz\.bundle"),
     ({"frostz": FROSTZ}, r"tractor\.bands .*frostz\.tractor_dir"),
     ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
-    ({"tractor": {"band_dirs": ["/bands"], "bands": "r,i"}, "frostz": FROSTZ},
+    ({"tractor": {"bands": "r,i", "dust_map": ""}, "frostz": FROSTZ},
      r"needs tractor\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
@@ -236,12 +236,18 @@ def test_photometry_without_an_input_names_the_missing_key(
             pass
 
 
-def test_the_bands_are_read_where_sp_stage_puts_them(tmp_path, resolve_dag):
-    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"})
+@pytest.mark.parametrize("tractor, dust", [
+    ({}, "{root}/inputs/aux/sfd_ebv.fits"), ({"dust_map": ""}, "")])
+def test_photometry_reads_what_sp_stage_fetched(
+        tmp_path, resolve_dag, tractor, dust):
+    """The bands and the dust map, unless the run config asks for no map."""
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor})
     with resolve_dag(c) as r:
         tiles = f"{c.root}/inputs/{c.name}/tiles"
         for job in r.jobs_for("tile_tractor"):
-            assert f"export SP_TRACTOR_BAND_DIRS='{tiles}'" in job.params.pre
+            lines = job.params.pre.split("\n")
+            assert f"export SP_TRACTOR_BAND_DIRS='{tiles}'" in lines
+            assert f"export SP_TRACTOR_DUST_MAP='{dust.format(root=c.root)}'" in lines
 
 
 def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
@@ -332,10 +338,11 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
             assert path.is_file(), path
 
 
-def test_a_missing_mask_stops_the_run_before_any_job(tmp_path, resolve_dag):
-    c = _make_campaign(tmp_path / "campaign")
-    mask = c.root / "masks" / "mask_ugriz_nside131072_n8.hsp"
-    mask.unlink()
-    with pytest.raises(WorkflowError, match=f"{mask} is missing; `sp stage` fetches"):
+@pytest.mark.parametrize("name", [
+    "masks/mask_ugriz_nside131072_n8.hsp", "inputs/aux/sfd_ebv.fits"])
+def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, name):
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"})
+    (c.root / name).unlink()
+    with pytest.raises(WorkflowError, match=f"{name} is missing; `sp stage` fetches"):
         with resolve_dag(c):
             pass

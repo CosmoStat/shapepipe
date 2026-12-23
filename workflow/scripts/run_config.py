@@ -36,6 +36,8 @@ BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
 # tractor_package.constants.BANDS, copied for the same reason.
 BANDS = ("u", "g", "r", "i", "z", "z2")
+# The dust map `sp stage` fetches into `inputs.aux`.
+DUST_MAP = "sfd_ebv.fits"
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 
@@ -97,7 +99,8 @@ def apply_defaults(config):
     detection columns follow `tile_detection: sextractor`, per-image detection
     follows them where metacal alone measures shapes, Tractor photometry
     follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
-    in `inputs.tiles` unless `tractor.band_dirs` names directories.
+    in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
+    sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set.
     `ngmix_backend` takes its engine's name (gpu is jax, cpu is numba).
     """
     input_type = config.get("input_type", "data")
@@ -140,6 +143,8 @@ def apply_defaults(config):
     if config["tractor_photometry"]:
         tractor = config["tractor"] = config.get("tractor") or {}
         tractor.setdefault("band_dirs", [get(config, "inputs.tiles")])
+        if input_type == "data" and get(config, "inputs.aux"):
+            tractor.setdefault("dust_map", f"{get(config, 'inputs.aux')}/{DUST_MAP}")
     config.setdefault(
         "per_image_detection",
         config["native_detection_cols"]

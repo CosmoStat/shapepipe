@@ -8,7 +8,7 @@ from snakemake.exceptions import WorkflowError
 from tests.workflow.harness import Campaign
 from tests.workflow.test_resume import seed_outputs
 
-TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "/dust.fits"}
+TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "$base_dir/inputs/aux/sfd_ebv.fits"}
 FROSTZ = {"bundle": "/frostz.npz"}
 
 
