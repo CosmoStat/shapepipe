@@ -34,12 +34,14 @@ N_SIDE = int(np.ceil(TILE_SIDE / CELL))
 N_PATCHES = N_SIDE**2
 
 # How far a patch keeps detections beyond its cell [arcsec]. Two patches put a
-# galaxy's centre up to about 0.05 arcsec apart, so each keeps one that near
-# their border and none is lost; :func:`doubles` then finds it twice.
-CELL_MARGIN = 0.1
-# Rows of one image closer than this [arcsec] are one galaxy: a patch splits
-# no footprint between peaks closer than 3 pixels.
-DOUBLE = 0.3
+# galaxy's centre at slightly different places: on a real tile 0.015 arcsec
+# apart in the median on the unsheared image and 0.03 on the sheared ones, more
+# than 0.2 for 0.5% and 4% of the galaxies. Each patch keeps one that near their border, so fewer
+# than 1 galaxy in 10,000 is lost; :func:`doubles` then finds it twice.
+CELL_MARGIN = 0.2
+# Rows of one image closer than this [arcsec] are one galaxy. One patch finds
+# two that close about once in 50,000 rows.
+DOUBLE = 0.5
 
 # Side of the unit-variance noise field that every CCD takes its noise from.
 NOISE_FIELD = 4801
@@ -313,7 +315,7 @@ class Exposures:
             self._ccds, self._centres, self._radius
         ):
             near = np.flatnonzero(
-                sky.separation(centre).degree < radius + margin * 0.19 / 3600
+                sky.separation(centre).degree < radius + np.sqrt(2) * margin * 0.19 / 3600
             )
             if len(near) == 0:
                 continue

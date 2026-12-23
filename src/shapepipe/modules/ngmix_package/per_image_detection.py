@@ -25,11 +25,13 @@ and one metacalibrated image:
    The filtered patches are sampled onto a common grid aligned with the sky
    and averaged with inverse-variance weights. The noise of the filtered
    coadd is known exactly from the metacalibration operator
-   (:func:`filtered_noise`), and it is the same for the five images.
+   (:func:`filtered_noise`).
    An epoch is left out wherever flagged pixels would supply more than
    ``DEFECT_SHARE`` of a point source's light, so a cosmic ray is not an
    object and a hole in one epoch does not dent or split a galaxy that the
    others show; the noise there is that of the epochs that remain.
+   Metacalibration shears an epoch's defects and edges with its light, so
+   each image has its own map of where an epoch is left out.
 2. :func:`decide` applies ShapePipe's two-filter rules
    (``sextractor_package.decouple_detection``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
@@ -64,7 +66,8 @@ sheared image's own selected rows.
 """
 
 import numpy as np
-from scipy import ndimage
+from numba import njit
+from scipy import fft, ndimage
 
 from .batches import shear_matrices
 
@@ -99,6 +102,10 @@ DEFECT_SHARE = 0.1
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
+
+# Zero padding [pixels] around a patch when it is filtered: many times either
+# filter's sigma.
+FILTER_PAD = 32
 
 _EIGHT = np.ones((3, 3), dtype=int)
 
@@ -199,30 +206,63 @@ class Grid:
         return epoch.pixel(self.u, self.v)
 
 
-def gauss_filter(image, epoch, sigma):
-    """Convolve ``image`` with a Gaussian of ``sigma`` [arcsec], round on the sky.
+def gauss_filter(image, epoch, sigmas):
+    """``image`` convolved with a Gaussian of each of ``sigmas`` [arcsec], round on the sky.
 
     Done in Fourier space on a zero-padded grid, with the analytic transfer
     ``exp(-sigma^2 |k_sky|^2 / 2)`` that :func:`filtered_noise` assumes.
     """
     n = image.shape[0]
-    m = 2 * n
-    kx = 2.0 * np.pi * np.fft.rfftfreq(m)
-    ky = 2.0 * np.pi * np.fft.fftfreq(m)
-    kxg, kyg = np.meshgrid(kx, ky)
+    m = fft.next_fast_len(n + FILTER_PAD, real=True)
+    kxg, kyg = np.meshgrid(2.0 * np.pi * fft.rfftfreq(m), 2.0 * np.pi * fft.fftfreq(m))
     jt = epoch.jinv.T
     ksx = jt[0, 0] * kxg + jt[0, 1] * kyg
     ksy = jt[1, 0] * kxg + jt[1, 1] * kyg
-    f = np.exp(-0.5 * sigma * sigma * (ksx * ksx + ksy * ksy))
-    out = np.fft.irfft2(np.fft.rfft2(image, s=(m, m)) * f, s=(m, m))
-    return out[:n, :n]
+    k2 = ksx * ksx + ksy * ksy
+    image_k = fft.rfft2(image, s=(m, m))
+    return [
+        fft.irfft2(image_k * np.exp(-0.5 * s * s * k2), s=(m, m))[:n, :n]
+        for s in sigmas
+    ]
 
 
-def sample(image, rows, cols):
-    """Cubic-spline sample of ``image`` at ``(rows, cols)``, 0 off the stamp."""
-    return ndimage.map_coordinates(
-        image, [rows, cols], order=3, mode="constant", cval=0.0
-    )
+@njit(cache=True)
+def _spline_sum(coeff, r0, c0, wr, wc):
+    ny, nx = coeff.shape
+    out = np.zeros(r0.shape)
+    for i in range(r0.size):
+        total = 0.0
+        for a in range(4):
+            r = r0.flat[i] + a
+            if 0 <= r < ny:
+                for b in range(4):
+                    c = c0.flat[i] + b
+                    if 0 <= c < nx:
+                        total += wr[a].flat[i] * wc[b].flat[i] * coeff[r, c]
+        out.flat[i] = total
+    return out
+
+
+class Sampler:
+    """Cubic-spline samples of images at fixed ``(rows, cols)``, 0 off the stamp."""
+
+    def __init__(self, rows, cols):
+        self._r0, self._wr = self._weights(rows)
+        self._c0, self._wc = self._weights(cols)
+
+    @staticmethod
+    def _weights(x):
+        """First of the four pixels around each position, and their B-spline weights."""
+        x = np.asarray(x, dtype=float)
+        low = np.floor(x)
+        t = x - low
+        w = [(1 - t) ** 3, 3 * t**3 - 6 * t**2 + 4,
+             3 * (1 - t) ** 3 - 6 * (1 - t) ** 2 + 4, t**3]
+        return low.astype(np.int64) - 1, np.array(w) / 6.0
+
+    def __call__(self, image):
+        coeff = ndimage.spline_filter(image, order=3, mode="constant")
+        return _spline_sum(coeff, self._r0, self._c0, self._wr, self._wc)
 
 
 # --------------------------------------------------------------------------- #
@@ -418,80 +458,86 @@ class Coadder:
         Each epoch's reconvolution PSF sigma [arcsec].
     shape : tuple
         Stamp shape.
-    defects : numpy.ndarray of bool, optional
+    defects : numpy.ndarray of bool
         ``(E, N, N)`` flagged pixels of each epoch.
 
     Attributes
     ----------
     wmap : numpy.ndarray
-        ``(E, n, n)`` each epoch's weight at each grid pixel, summing to 1
-        over the epochs that see it and 0 where none does.
+        ``(5, E, n, n)``, for each metacalibrated image in ``METACAL_TYPES``
+        order, each epoch's weight at each grid pixel, summing to 1 over the
+        epochs that see it and 0 where none does. Metacalibration shears an
+        epoch's edge and flagged pixels with its light, about the stamp's
+        centre, so what an epoch sees at a pixel is read at the unsheared
+        position that the image shows there.
     sig_out, sig_ex : numpy.ndarray
-        ``(n, n)`` noise of the outline- and existence-filtered coadds.
+        ``(5, n, n)`` noise of the outline- and existence-filtered coadds.
     """
 
     def __init__(self, epochs, pixel_var, nvf, noise_tables, sigma_reconv,
-                 shape, defects=None):
+                 shape, defects):
         self.epochs = epochs
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
-        self.grid = Grid(n, scale)
+        self.grid = grid = Grid(n, scale)
         pixel_var = np.asarray(pixel_var, dtype=float)
         a = 1.0 / (pixel_var * np.asarray(nvf, dtype=float))
         self.weights = a / a.sum()
         self.sigma_out = OUTLINE_FWHM_PX * FWHM_TO_SIGMA * scale
         self.sigma_ex = float(np.dot(self.weights, sigma_reconv))
-        self.coords = [self.grid.coords_in(e) for e in epochs]
-        # An epoch counts at the grid pixels on its stamp and away from its
-        # flagged pixels; the weights are renormalised so the coadd is an
-        # average.
-        seen = np.array([
-            (r >= -0.5) & (r <= shape[0] - 0.5) & (c >= -0.5) & (c <= shape[1] - 0.5)
-            for r, c in self.coords
-        ])
-        if defects is not None:
-            # A point source on the filtered image: reconvolution PSF and
-            # existence filter, both of sigma_ex.
-            point = np.sqrt(2.0) * self.sigma_ex
-            for e in np.flatnonzero(defects.any(axis=(1, 2))):
-                share = gauss_filter(defects[e].astype(float), epochs[e], point)
-                seen[e] &= sample(share, *self.coords[e]) < DEFECT_SHARE
-        wmap = self.weights[:, None, None] * seen
-        self.wmap = wmap / np.maximum(wmap.sum(axis=0), 1e-300)
+        self._sample = [Sampler(*grid.coords_in(e)) for e in epochs]
+        # A point source on the filtered image: reconvolution PSF and
+        # existence filter, both of sigma_ex.
+        point = np.sqrt(2.0) * self.sigma_ex
+        share = [
+            gauss_filter(d.astype(float), e, [point])[0] if d.any() else None
+            for d, e in zip(defects, epochs)
+        ]
+        # The weights are renormalised so the coadd is an average.
+        self.wmap = np.zeros((5, len(epochs), n, n))
+        for wmap, unshear in zip(self.wmap, np.linalg.inv(shear_matrices())):
+            u, v = np.tensordot(unshear, (grid.u, grid.v), axes=1)
+            for e, epoch in enumerate(epochs):
+                r, c = epoch.pixel(u, v)
+                seen = (r >= -0.5) & (r <= n - 0.5) & (c >= -0.5) & (c <= n - 0.5)
+                if share[e] is not None:
+                    seen &= Sampler(r, c)(share[e]) < DEFECT_SHARE
+                wmap[e] = self.weights[e] * seen
+            wmap /= np.maximum(wmap.sum(axis=0), 1e-300)
         self.sig_out, self.sig_ex = (
-            np.sqrt(np.tensordot(
-                pixel_var * [noise_at(t, s) for t in noise_tables],
-                self.wmap ** 2, axes=1,
+            np.sqrt(np.einsum(
+                "e,teij->tij", pixel_var * [noise_at(t, s) for t in noise_tables],
+                self.wmap ** 2,
             ))
             for s in (self.sigma_out, self.sigma_ex)
         )
 
-    def coadd(self, images, sigma=None):
-        """Weighted coadd on the grid, of the images filtered by ``sigma`` [arcsec]."""
-        out = np.zeros((self.grid.n, self.grid.n))
-        for e, (img, ep) in enumerate(zip(images, self.epochs)):
-            if sigma is not None:
-                img = gauss_filter(img, ep, sigma)
-            out += self.wmap[e] * sample(img, *self.coords[e])
+    def coadds(self, images, t):
+        """Weighted coadds on the grid of image ``t``'s epochs: filtered for
+        outlines, filtered for existence, and unfiltered."""
+        out = np.zeros((3, self.grid.n, self.grid.n))
+        for img, epoch, sample, w in zip(images, self.epochs, self._sample, self.wmap[t]):
+            filtered = gauss_filter(img, epoch, (self.sigma_out, self.sigma_ex))
+            for total, plane in zip(out, (*filtered, img)):
+                total += w * sample(plane)
         return out
 
-    def decisions(self, images):
-        """Footprints of one metacalibrated image (:func:`decide` on its coadds).
+    def decisions(self, images, t):
+        """Footprints of metacalibrated image ``t`` (:func:`decide` on its coadds).
 
         Returns
         -------
         labels, status
             As :func:`decide`.
-        f_ex : numpy.ndarray
+        nu : numpy.ndarray
             The existence-filtered coadd in units of its noise.
         image : numpy.ndarray
             The unfiltered coadd.
         """
-        f_out = self.coadd(images, self.sigma_out)
-        f_ex = self.coadd(images, self.sigma_ex)
-        labels, status = decide(f_out, self.sig_out, f_ex, self.sig_ex)
-        nu = f_ex / np.where(self.sig_ex > 0, self.sig_ex, np.inf)
-        return labels, status, nu, self.coadd(images)
+        f_out, f_ex, image = self.coadds(images, t)
+        sig_ex = self.sig_ex[t]
+        labels, status = decide(f_out, self.sig_out[t], f_ex, sig_ex)
+        return labels, status, f_ex / np.where(sig_ex > 0, sig_ex, np.inf), image
 
 
 def visible(row, epoch, defects, sigma_reconv):
@@ -499,11 +545,9 @@ def visible(row, epoch, defects, sigma_reconv):
     :class:`Coadder` decides for the epochs it searches."""
     if not defects.any():
         return True
-    share = gauss_filter(
-        defects.astype(float), epoch, np.sqrt(2.0) * sigma_reconv
-    )
-    r, c = epoch.pixel(row["u"], row["v"])
-    return bool(sample(share, [r], [c])[0] < DEFECT_SHARE)
+    share, = gauss_filter(defects.astype(float), epoch, [np.sqrt(2.0) * sigma_reconv])
+    centre = row["unshear"] @ (row["u"], row["v"])
+    return bool(Sampler(*np.atleast_2d(epoch.pixel(*centre)).T)(share)[0] < DEFECT_SHARE)
 
 
 # --------------------------------------------------------------------------- #
@@ -536,7 +580,7 @@ def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv)
     epochs = stamp_epochs(jac, offset, shape)
     pixel_var = [1.0 / np.median(w[w > 0]) for w in weight]
     return Coadder(
-        epochs, pixel_var, nvf, tables, sigma_reconv, shape, defects=defects
+        epochs, pixel_var, nvf, tables, sigma_reconv, shape, defects
     )
 
 
@@ -584,7 +628,7 @@ def patch_rows(coadder, ims, owns):
     """
     grid, rows = coadder.grid, []
     for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
-        labels, status, nu, img = coadder.decisions(ims[t])
+        labels, status, nu, img = coadder.decisions(ims[t], t)
         found = np.maximum(labels, 0)
         boxes, areas = ndimage.find_objects(found), np.bincount(found.ravel())
         centres = []
@@ -604,7 +648,7 @@ def patch_rows(coadder, ims, owns):
             if not mine:
                 continue
             iy, ix = np.clip(np.rint(c).astype(int), 0, grid.n - 1)
-            epochs = np.flatnonzero(coadder.wmap[:, iy, ix] > 0)
+            epochs = np.flatnonzero(coadder.wmap[t, :, iy, ix] > 0)
             if len(epochs) == 0:
                 continue
             rows.append(Row(

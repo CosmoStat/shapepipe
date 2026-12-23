@@ -92,6 +92,9 @@ import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
+# More with HSC z (hsc_z_dir): each ngmix process reads the tile's z coadd,
+# and peaks at 2.5 GB on the numba engine, against 1.3 GB without.
+HSC_Z_MEM_MB = 1500
 STANDALONE_PSF_MODES = (
     "rung2_nonaffine",
     "stack5",
@@ -139,12 +142,15 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.
         set_threads.append("tile_tractor=2")
+    ngmix_mem_mb = NGMIX_MEM_MB.get(pass_cfg.get("ngmix_backend"), 14000)
+    if pass_cfg.get("hsc_z_dir"):
+        ngmix_mem_mb += HSC_Z_MEM_MB
     return [
         "--set-threads",
         *set_threads,
         "--set-resources",
         "exp_psf:mem_mb=8000*attempt",
-        f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
+        f"tile_ngmix:mem_mb={ngmix_mem_mb}*attempt",
     ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
@@ -163,12 +169,6 @@ KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state")
 # Left out too unless ngmix detects on each image: the split exposure images,
 # ~9 GB per exposure, which nothing else reads from tile_ngmix on.
 KEEP_EXCLUDE_EXPOSURES = "./work/exp/*/*/output"
-
-
-def per_image_detection(cfg):
-    """Whether ngmix detects on each metacalibrated image, as the Snakefile reads it."""
-    switch = cfg.get("per_image_detection")
-    return bool(cfg.get("native_detection_cols") if switch is None else switch)
 
 
 def allocation_mem_mb():
@@ -666,7 +666,7 @@ def main():
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
             else dest / "work_keep.tar"
         tar.parent.mkdir(parents=True, exist_ok=True)
-        exclude = KEEP_EXCLUDE if per_image_detection(cfg) \
+        exclude = KEEP_EXCLUDE if cfg["per_image_detection"] \
             else (*KEEP_EXCLUDE, KEEP_EXCLUDE_EXPOSURES)
         subprocess.run(["tar", "--format=posix", "-cf", str(tar), "-C", str(local),
                         *(f"--exclude={x}" for x in exclude), "."], check=True)

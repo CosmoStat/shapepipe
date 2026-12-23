@@ -205,7 +205,7 @@ STAMP_COLUMNS = ('ra_stamp', 'dec_stamp')
 # far [pixels] a patch's centre may lie off a CCD that still sees the patch's
 # cell, and the patches searched together.
 STAMP_SIZE = 51
-PATCH_MARGIN = 72
+PATCH_MARGIN = 78
 PATCH_BATCH = 24
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
@@ -2340,6 +2340,20 @@ class Ngmix(object):
             found = backend.detect([stamps[k] for k in seen], [owner(k) for k in seen])
             cells = {}
             for k, rows in zip(seen, found):
+                for name, err in stamps[k].epoch_failures:
+                    self._w_log.warning(
+                        f"ngmix: tile {self._file_number_string} patch"
+                        + f" {batch[k]} epoch {name} dropped:"
+                        + f" {type(err).__name__}: {err}"
+                    )
+                if isinstance(rows, Exception):
+                    self._w_log.warning(
+                        f"ngmix: tile {self._file_number_string} patch"
+                        + f" {batch[k]} not searched:"
+                        + f" {type(rows).__name__}: {rows}"
+                    )
+                    tally["no_epoch"] += 1
+                    continue
                 for row in rows:
                     sky = offset_sky(ra[k], dec[k], *row["sky"])
                     cell = tuple(np.rint(2 * grid.plane(*sky)[0]).astype(int))
@@ -3957,10 +3971,15 @@ def fitted_epochs(stamp):
 
 
 def patch_observations(stamp, options):
-    """A patch's observations: every pixel's light kept, defects marked."""
-    keep = ("defect_weighting", "defect_fill", "weight_source", "metacal_noise")
+    """A patch's observations: every pixel's light kept, defects marked.
+
+    ``defect_weighting`` symmetrizes a defect about the galaxy at a stamp's
+    centre, and a patch has none.
+    """
+    keep = ("defect_fill", "weight_source", "metacal_noise")
     return build_observations(
-        stamp, None, blend_handling="none", **{k: options[k] for k in keep}
+        stamp, None, blend_handling="none", defect_weighting="hole",
+        **{k: options[k] for k in keep}
     )
 
 
@@ -4020,17 +4039,21 @@ class StockBackend:
 
         Returns
         -------
-        list of list of per_image_detection.Row
+        list
+            Per patch, its list of :class:`.per_image_detection.Row`, or the
+            exception that kept it from being searched.
         """
         from shapepipe.modules.ngmix_package import numba_metacal
 
-        return [
-            named_epochs(
-                numba_metacal.detect_patch(patch_observations(stamp, self._kwargs), owns),
-                stamp,
-            )
-            for stamp, owns in zip(stamps, owners)
-        ]
+        out = []
+        for stamp, owns in zip(stamps, owners):
+            try:
+                obs = patch_observations(stamp, self._kwargs)
+                rows = named_epochs(numba_metacal.detect_patch(obs, owns), stamp)
+            except Exception as err:
+                rows = err
+            out.append(rows)
+        return out
 
     def single_epoch(self, jobs):
         """Single-epoch refit rows of each job."""
@@ -4087,21 +4110,25 @@ class JaxBackend(StockBackend):
         from shapepipe.modules.ngmix_package import per_image_detection as pid
         from shapepipe.modules.ngmix_package.batches import obs_arrays
 
-        obs = [patch_observations(stamp, self._obs_kwargs) for stamp in stamps]
-        objs = [obs_arrays(o) for o in obs]
-        out = []
-        for stamp, owns, o, gal_obs, m in zip(
-            stamps, owners, objs, obs,
-            self._run(objs, [1.0] * len(objs), "patches"),
+        out = [None] * len(stamps)
+        built = {}
+        for k, stamp in enumerate(stamps):
+            try:
+                built[k] = patch_observations(stamp, self._obs_kwargs)
+            except Exception as err:
+                out[k] = err
+        objs = [obs_arrays(o) for o in built.values()]
+        for (k, gal_obs), o, m in zip(
+            built.items(), objs, self._run(objs, [1.0] * len(objs), "patches"),
         ):
             n_e = len(gal_obs)
             coadder = pid.coadder_from_arrays(
                 o["jac"], o["offset"], o["weight"], pid.flagged_pixels(gal_obs),
                 m["nvf"][:n_e], m["tables"][:n_e], m["sigma"][:n_e],
             )
-            out.append(named_epochs(
-                pid.patch_rows(coadder, m["images"][:, :n_e], owns), stamp
-            ))
+            out[k] = named_epochs(
+                pid.patch_rows(coadder, m["images"][:, :n_e], owners[k]), stamps[k]
+            )
         return out
 
     def fit(self, jobs):

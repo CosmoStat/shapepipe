@@ -14,7 +14,7 @@ padding objects repeat the first object with zero weight (:func:`pack`).
 import numpy as np
 
 TYPES = ("noshear", "1p", "1m", "2p", "2m")
-EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64)
+EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96, 128)
 # Flag written for a type whose fit did not converge (ngmix's MAXITER).
 FIT_FAILED = 32
 # Levenberg-Marquardt stopping rule of both fast engines (jax_backend,

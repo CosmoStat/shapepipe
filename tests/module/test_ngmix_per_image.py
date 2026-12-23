@@ -333,7 +333,7 @@ def test_filtered_noise_is_the_noise_of_the_filtered_coadd(tmp_path, ray):
     root = draw(tmp_path / "noise", [(0.0, 0.0, 1e-6, 0.3, 0.0, 0.0)], ray=ray)
     ks = [MID + i * ex.N_SIDE + j for i in range(-1, 2) for j in range(-1, 2)]
     values = {(t, s): [] for t in range(5) for s in ("sigma_out", "sigma_ex")}
-    for stamp in exposures(root).stamps(*GRID.sky(GRID.xy[ks]), ex.PATCH_SIZE, margin=72):
+    for stamp in exposures(root).stamps(*GRID.sky(GRID.xy[ks]), ex.PATCH_SIZE, margin=sp.PATCH_MARGIN):
         obs = sp.build_observations(stamp, None, blend_handling="none", metacal_noise="fusion")
         coadders = []
 
@@ -346,10 +346,49 @@ def test_filtered_noise_is_the_noise_of_the_filtered_coadd(tmp_path, ray):
             nm.detect_patch(obs, None)
         (coadder, ims), = coadders
         for (t, s), v in values.items():
-            sig = coadder.sig_out if s == "sigma_out" else coadder.sig_ex
-            v.append((coadder.coadd(ims[t], getattr(coadder, s)) / sig)[30:-30, 30:-30])
+            f_out, f_ex, _ = coadder.coadds(ims[t], t)
+            f, sig = (f_out, coadder.sig_out) if s == "sigma_out" else (f_ex, coadder.sig_ex)
+            v.append((f / sig[t])[30:-30, 30:-30])
     for key, v in values.items():
         assert np.std(v) == pytest.approx(1.0, abs=0.03), key
+
+
+def test_an_epoch_is_left_out_at_the_same_sky_on_all_five_images():
+    """Metacalibration shears flagged pixels with the light around them: taken
+    back to the unsheared sky, the hole in an epoch's weights sits on them on
+    every image, also far from the patch's centre."""
+    n, at = ex.PATCH_SIZE, (127 + 70, 127 - 66)
+    defects = np.zeros((2, n, n), dtype=bool)
+    defects[1, at[0] - 1:at[0] + 2, at[1] - 1:at[1] + 2] = True
+    epochs = [pid.Epoch(np.eye(2) * SCALE, (127, 127))] * 2
+    table = np.ones(len(pid.NOISE_SIGMAS))
+    coadder = pid.Coadder(epochs, [1, 1], [1, 1], [table] * 2, [0.3] * 2, (n, n), defects)
+    for wmap, unshear in zip(coadder.wmap, np.linalg.inv(pid.shear_matrices())):
+        inside = np.argwhere(wmap[1, 5:-5, 5:-5] == 0) + 5
+        assert 10 < len(inside) < 200
+        v, u = (inside.mean(axis=0) - 127) * SCALE
+        found = unshear @ (u, v) / SCALE + 127
+        assert found[::-1] == pytest.approx(at, abs=0.35)
+
+
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_a_patch_that_fails_leaves_the_others(field, monkeypatch, caplog, backend):
+    pytest.importorskip("jax") if backend == "jax" else None
+    build, failed = sp.make_ngmix_observation, []
+
+    def fail(gal, *args, **kwargs):
+        if gal.shape == (ex.PATCH_SIZE,) * 2 and len(failed) < 3:
+            failed.append(True)
+            raise RuntimeError("poisoned")
+        return build(gal, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "make_ngmix_observation", fail)
+    with caplog.at_level("INFO", logger=LOG.name):
+        rows = run(field, [(0.0, 3.0)], backend=backend)["noshear"]
+    assert any(f"patch {MID} not searched" in m for m in caplog.messages)
+    y = GRID.plane(rows["ra"], rows["dec"])[:, 1]
+    assert len(y) and np.all(y > CELL / 2 - 1)
 
 
 @pytest.mark.usefixtures("small_jax_batches")
