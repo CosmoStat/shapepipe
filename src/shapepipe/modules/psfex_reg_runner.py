@@ -4,9 +4,11 @@ Serial per-exposure module runner for Gram-matrix Ridge / focal-plane
 regularization of PSFEx degree-2 models.
 """
 
+import json
 import math
 import os
 import re
+import tarfile
 from collections.abc import Iterable
 
 from shapepipe.modules.module_decorator import module_runner
@@ -41,6 +43,24 @@ def split_star_paths(paths):
     return list(split)
 
 
+def use_given_models(given_dir, star_path, output_psf_dir):
+    """Unpack an exposure's ``.psf`` files from ``<given_dir>/<exposure>.tar``,
+    a tar as ``exp_persist`` writes, into ``output_psf_dir``.
+
+    ``star_path`` is any ``star_split_ratio_<percent>-<exposure>-<ccd>.fits``
+    of the exposure. Returns the number of models.
+    """
+    exposure = os.path.basename(star_path).split("-")[1]
+    os.makedirs(output_psf_dir, exist_ok=True)
+    with tarfile.open(os.path.join(given_dir, f"{exposure}.tar")) as tar:
+        models = [m for m in tar.getmembers() if m.name.endswith(".psf")]
+        for model in models:
+            path = os.path.join(output_psf_dir, os.path.basename(model.name))
+            with open(path, "wb") as out:
+                out.write(tar.extractfile(model).read())
+    return len(models)
+
+
 @module_runner(
     version="1.0",
     input_module="psfex_runner",
@@ -57,7 +77,13 @@ def psfex_reg_runner(
     module_config_sec,
     w_log,
 ):
-    """Regularize an exposure's PSFEx degree-2 `.psf` models in place."""
+    """Regularize an exposure's PSFEx degree-2 `.psf` models in place.
+
+    With ``SP_GIVEN_PSF_DIR`` set, no PSF is fitted: the exposure's models are
+    taken from that directory, with the reserve-star verdicts they carry. An
+    image into which galaxies were drawn with a known model is then measured
+    with that same model.
+    """
     raw_lam = (
         config.getexpanded(module_config_sec, "LAMBDA_QUAD").strip()
         if config.has_option(module_config_sec, "LAMBDA_QUAD")
@@ -167,6 +193,14 @@ def psfex_reg_runner(
                 f"psfex_reg_runner ({prior_mode}) expected training star catalogues, "
                 f"got 0 from {len(all_paths)} paths"
             )
+        given_dir = os.environ.get("SP_GIVEN_PSF_DIR")
+        if given_dir:
+            n = use_given_models(given_dir, star_paths[0][0], output_psf_dir)
+            summary_path = os.path.join(run_dirs["output"], "psfex_reg_summary.json")
+            with open(summary_path, "w") as out:
+                json.dump({"given_psf_dir": given_dir, "n_models": n}, out)
+            w_log.info(f"psfex_reg_runner: {n} PSF models taken from {given_dir}")
+            return None, None
     else:
         needs_psf_inputs = (
             lambda_quad > 0.0
