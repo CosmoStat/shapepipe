@@ -35,9 +35,12 @@ archives x ~40 members into ~800k files. See ``persist_exp.py`` for archive
 layout and retention policy. The counting pass reads FITS headers only.
 
 @sc [label:schema] star-merge-optional-column-fill
-Check MAG/SNR availability per member: a campaign can mix ordinary
+Check optional columns per member. MAG/SNR: a campaign can mix ordinary
 and pix2wcs-converted catalogues. Zero-fill only members lacking the column,
 so converted files remain readable without discarding ordinary files' values.
+A member without a galaxy-PSF column holds stars whose galaxy PSF was not
+recorded: its moments are NaN and its flag 1, as for a model psfex_interp
+cannot evaluate.
 
 ``build_index.campaign_exposures`` derives exposures from ``--tile-list`` and
 ``--index-db`` rather than passing ~20k paths in a shell argument (limited to
@@ -93,18 +96,19 @@ COLUMNS = ("X", "Y", "RA", "DEC",
            "HSM_M4_1_PSF", "HSM_M4_2_PSF", "HSM_RHO4_PSF",
            "HSM_G1_STAR", "HSM_G2_STAR", "HSM_T_STAR",
            "HSM_M4_1_STAR", "HSM_M4_2_STAR", "HSM_RHO4_STAR",
-           "HSM_FLAG_PSF", "HSM_FLAG_STAR",
-           "HSM_G1_PSF_GAL", "HSM_G2_PSF_GAL", "HSM_T_PSF_GAL",
-           "HSM_M4_1_PSF_GAL", "HSM_M4_2_PSF_GAL", "HSM_RHO4_PSF_GAL",
-           "HSM_FLAG_PSF_GAL",
-           "HSM_G1_PSF_GAL_ZEROFLUX", "HSM_G2_PSF_GAL_ZEROFLUX",
-           "HSM_T_PSF_GAL_ZEROFLUX", "HSM_M4_1_PSF_GAL_ZEROFLUX",
-           "HSM_M4_2_PSF_GAL_ZEROFLUX", "HSM_RHO4_PSF_GAL_ZEROFLUX",
-           "HSM_FLAG_PSF_GAL_ZEROFLUX")
+           "HSM_FLAG_PSF", "HSM_FLAG_STAR")
+# The moments of the PSF model galaxies receive, and what a star gets from a
+# member that does not record them.
+GALAXY_PSF_MISSING = {
+    f"HSM_{moment}_{model}": 1 if moment == "FLAG" else np.nan
+    for model in ("PSF_GAL", "PSF_GAL_ZEROFLUX")
+    for moment in ("G1", "G2", "T", "M4_1", "M4_2", "RHO4", "FLAG")}
 # @sc [label:schema] star-merge-optional-dtypes
 # Pin optional dtypes even when every member lacks these columns; otherwise
 # exposure datasets can have incompatible structured dtypes at concatenation.
-OPTIONAL = {"MAG": np.float32, "SNR": np.float32}
+OPTIONAL = {**{c: np.int64 if "FLAG" in c else np.float64
+               for c in GALAXY_PSF_MISSING},
+            "MAG": np.float32, "SNR": np.float32}
 CCD_COLUMN = "CCD_NB"
 ALL_COLUMNS = COLUMNS + tuple(OPTIONAL) + (CCD_COLUMN, "EXP_ID", "SOURCE_ORDINAL")
 
@@ -251,7 +255,8 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
                     data[col][sl] = rows[col]
                 for col in OPTIONAL:
                     # See the module's per-member optional-column contract.
-                    data[col][sl] = rows[col] if col in have else 0
+                    data[col][sl] = (rows[col] if col in have
+                                     else GALAXY_PSF_MISSING.get(col, 0))
                 data[CCD_COLUMN][sl] = ccd_number(name)
                 data["EXP_ID"][sl] = exp_bytes
                 data["SOURCE_ORDINAL"][sl] = np.arange(n_rows, dtype=np.int64)

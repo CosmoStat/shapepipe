@@ -82,7 +82,8 @@ def psfex_reg_runner(
     With ``SP_GIVEN_PSF_DIR`` set, no PSF is fitted: the exposure's models are
     taken from that directory, with the reserve-star verdicts they carry. An
     image into which galaxies were drawn with a known model is then measured
-    with that same model.
+    with that same model. Only the options fitted without PSFEx
+    (``JAX_NONAFFINE_MODES``) take given models; the others refuse the variable.
     """
     raw_lam = (
         config.getexpanded(module_config_sec, "LAMBDA_QUAD").strip()
@@ -187,13 +188,19 @@ def psfex_reg_runner(
     cat_paths = [p for p in all_paths if p.endswith(".cat")]
     star_paths = split_star_paths(all_paths)
 
+    given_dir = os.environ.get("SP_GIVEN_PSF_DIR")
+    if given_dir and prior_mode not in JAX_NONAFFINE_MODES:
+        raise ValueError(
+            f"SP_GIVEN_PSF_DIR is set, but PRIOR_MODE = {prior_mode} fits its own "
+            f"PSF; given models need one of {sorted(JAX_NONAFFINE_MODES)}"
+        )
+
     if prior_mode in JAX_NONAFFINE_MODES:
         if not star_paths[0]:
             raise RuntimeError(
                 f"psfex_reg_runner ({prior_mode}) expected training star catalogues, "
                 f"got 0 from {len(all_paths)} paths"
             )
-        given_dir = os.environ.get("SP_GIVEN_PSF_DIR")
         if given_dir:
             n = use_given_models(given_dir, star_paths[0][0], output_psf_dir)
             summary_path = os.path.join(run_dirs["output"], "psfex_reg_summary.json")

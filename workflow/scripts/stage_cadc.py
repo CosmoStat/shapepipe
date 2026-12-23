@@ -10,7 +10,8 @@ those (image, weight, flag) into `inputs.exposures`, one shard's worth at a
 time in `sp submit`'s order, so the first shards can run while the rest
 stage. A run that masks Gaia stars itself (run_config.fetches_gaia) also gets
 each tile's stars from ESA's Gaia archive, into `inputs.gaia` where it is set,
-for compute nodes that cannot reach the archive. `--masks` also fetches
+for compute nodes that cannot reach the archive; `sp submit` fetches those still
+missing. `--masks` also fetches
 the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
 
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
@@ -87,6 +88,16 @@ def fetch_gaia(tile, dest):
     return dest.stat().st_size
 
 
+def fetch_gaia_stars(tiles, inputs, streams=8):
+    """Fetch the Gaia stars of the tiles that have no file in inputs.gaia."""
+    missing = [p for p in ((t, gaia_path(t, inputs)) for t in tiles) if not p[1].is_file()]
+    if missing:
+        print(f"[gaia] fetching the stars of {len(missing)} tile(s) into {inputs['gaia']}",
+              flush=True)
+    with concurrent.futures.ThreadPoolExecutor(streams) as ex:
+        list(ex.map(lambda p: fetch_gaia(*p), missing))
+
+
 def exposure_ids(tile_fits):
     """Exposure ids (7 digits) from the HISTORY cards of a CFIS tile header."""
     ids = set()
@@ -103,13 +114,11 @@ def exposure_ids(tile_fits):
                     return sorted(ids)
 
 
-def staged(tiles, inputs, include_catalogues=True, gaia=False):
-    """True when every file of the tiles and of their exposures is on disk."""
+def staged(tiles, inputs, include_catalogues=True):
+    """True when every survey file of the tiles and of their exposures is on disk."""
     exps = set()
     for t in tiles:
         paths = tile_paths(t, inputs, include_catalogues=include_catalogues)
-        if gaia:
-            paths.append(gaia_path(t, inputs))
         if not all(p.is_file() for p in paths):
             return False
         exps.update(exposure_ids(paths[0]))

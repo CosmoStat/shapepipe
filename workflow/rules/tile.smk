@@ -641,7 +641,9 @@ rule tile_detect:
 if TRACTOR_PHOTOMETRY:
 
     def tractor_env():
-        """Environment exports for config_tile_Tr.ini."""
+        """Environment exports for config_tile_Tr.ini. The rule's shell exports
+        the worker count from {threads}: here, in params, a new count would
+        rerun the shapes of every finished tile."""
         def commas(value):
             return value if isinstance(value, str) else ",".join(value)
 
@@ -665,7 +667,6 @@ if TRACTOR_PHOTOMETRY:
             "SP_TRACTOR_MIN_PSF_STARS": str(
                 TRACTOR_CFG.get("min_psf_stars", "12")
             ),
-            "SP_TRACTOR_N_WORKERS": str(TRACTOR_CFG.get("n_workers", "1")),
         }
         if FROSTZ_FUSED:
             env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG.get("bundle", ""))
@@ -695,6 +696,7 @@ if TRACTOR_PHOTOMETRY:
         shell:
             "{params.pre}\n"
             "set -euo pipefail\n"
+            "export SP_TRACTOR_N_WORKERS={threads}\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
             'test -s "{params.parquet}"\n'
             'if [ -n "{params.frostz_pq}" ]; then test -s "{params.frostz_pq}"; '
@@ -717,7 +719,6 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             "SP_TRACTOR_DIR": tr_dir,
             "SP_FROSTZ_BUNDLE": str(FROSTZ_CFG.get("bundle", "")),
             "SP_FROSTZ_BACKEND": str(FROSTZ_CFG.get("backend", "auto")),
-            "SP_FROSTZ_WORKERS": str(FROSTZ_CFG.get("n_workers", "8")),
             "SP_FROSTZ_FLUX_MODE": str(
                 FROSTZ_CFG.get("flux_mode", "shape_weighted")
             ),
@@ -746,6 +747,7 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
         shell:
             "{params.pre}\n"
             "set -euo pipefail\n"
+            "export SP_FROSTZ_WORKERS={threads}\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Frostz.ini" -b 1\n'
             'test -s "{params.parquet}"\n'
             'cp "{params.parquet}" "{output.sed}"\n'

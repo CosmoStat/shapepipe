@@ -61,6 +61,27 @@ def test_photometry_that_reruns_remakes_the_stamps_too(finished, resolve_dag):
                 ("tile_ngmix", tile), ("tile_make_cat", tile)} <= needed
 
 
+def test_more_workers_rerun_nothing(tmp_path, resolve_dag):
+    """The number of processes reaches the module and leaves what makes
+    Snakemake rerun a finished job, its params and its shell template, alone."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    workers = {"tile_tractor": "SP_TRACTOR_N_WORKERS", "tile_frostz": "SP_FROSTZ_WORKERS"}
+    triggers = []
+    for n in (1, 5):
+        campaign.config.update(
+            tractor={**TRACTOR, "n_workers": n},
+            frostz={**FROSTZ, "fused_with_tractor": False, "n_workers": n})
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            triggers.append(sorted(
+                (job.rule.name, str(job.wildcards), str(job.rule.shellcmd),
+                 str(dict(job.params.items()))) for job in dag.jobs))
+            for rule, name in workers.items():
+                for job in dag.jobs_for(rule):
+                    assert f"export {name}={n}\n" in job.shellcmd
+    assert triggers[0] == triggers[1]
+
+
 def test_reclaimed_exposures_refuse_new_photometry_and_nothing_else(
         finished, resolve_dag):
     """The stamps cannot be rebuilt, so the run stops before any job; without

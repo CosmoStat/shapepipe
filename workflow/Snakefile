@@ -734,6 +734,15 @@ if HSC_Z_DIR and (NGMIX_BACKEND != "stock"
         "hsc_z_dir needs ngmix_backend: stock and metacal_noise: fusion or"
         " fusion_full; only stock ngmix with esheldon/metacal fits two bands.")
 
+# stock runs every kernel; auto may take either engine.
+_KERNELS = {"numba": ("fitgauss",), "jax": ("fitgauss", "azgauss"),
+            "auto": ("fitgauss",)}
+if METACAL_PSF and METACAL_PSF not in _KERNELS.get(NGMIX_BACKEND, METACAL_PSFS):
+    raise WorkflowError(
+        f"metacal_psf: {METACAL_PSF} is not implemented by ngmix_backend:"
+        f" {NGMIX_BACKEND}, which has {', '.join(_KERNELS[NGMIX_BACKEND])};"
+        " ngmix_backend: stock has every kernel.")
+
 if PER_IMAGE_DETECTION and (
         NGMIX_BACKEND == "stock"
         or METACAL_NOISE != "fusion"

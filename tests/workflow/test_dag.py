@@ -428,6 +428,27 @@ def test_noisefill_ignores_blend_variables_in_the_launch_shell(
         assert "SP_BLEND_HANDLING" not in (shell or "")
 
 
+@pytest.mark.parametrize("backend, kernel, runs", [
+    (None, "gauss", False), (None, "azgauss", False), ("auto", "azgauss", False),
+    ("jax", "gauss", False), ("jax", "azgauss", True), ("stock", "gauss", True)])
+def test_a_metacal_kernel_the_engine_lacks_fails_during_parse(
+        tmp_path, resolve_dag, backend, kernel, runs):
+    """Before any exposure is processed, not in every tile_ngmix job."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config.update(metacal_psf=kernel)
+    if backend:
+        campaign.config.update(ngmix_backend=backend,
+                               per_image_detection=backend != "stock")
+    campaign.write_config()
+    if runs:
+        with resolve_dag(campaign) as dag:
+            assert dag.jobs_for("tile_ngmix")
+    else:
+        with pytest.raises(WorkflowError, match=f"metacal_psf: {kernel} is not"):
+            with resolve_dag(campaign):
+                pass
+
+
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
     to the merged catalogue's list; only stock ngmix with fusion noise takes

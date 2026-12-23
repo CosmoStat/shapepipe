@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -291,6 +292,23 @@ def test_the_psf_server_gets_the_backend_the_run_asked_for(
         output_psf_dir=str(tmp_path),
     )
     assert [req["backend"] for req in sent] == [backend]
+
+
+def test_a_request_waits_for_the_ones_before_it(monkeypatch):
+    """The server answers one request at a time, so a client's wait has no limit."""
+    from shapepipe.modules.jax_psf_package import gpu_server
+
+    answers = [b'{"ok": true, "summary": {"n": 1}}', b""]
+
+    class Server(socket.socket):
+        connect = sendall = shutdown = lambda self, *args: None
+
+        def recv(self, _size):
+            assert self.gettimeout() is None
+            return answers.pop(0)
+
+    monkeypatch.setattr(gpu_server.socket, "socket", Server)
+    assert submit_to_server("/server.sock", {}) == {"n": 1}
 
 
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):

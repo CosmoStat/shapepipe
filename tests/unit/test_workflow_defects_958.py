@@ -2,6 +2,7 @@
 
 import json
 import os
+import resource
 import shutil
 import stat
 import subprocess
@@ -124,6 +125,20 @@ def test_sp_on_candide_works_in_the_jobs_scratch(tmp_path):
             [str(SP_BIN), "run", "--in-allocation", "-c", str(cfg)],
             env={**env, **given}, capture_output=True, text=True)
         assert proc.stdout.split() == [want] * 3, proc.stderr
+
+
+def test_sp_runs_where_the_user_is_over_the_soft_process_limit(tmp_path):
+    """sp raises the limit before it forks, so other jobs' threads on the node
+    do not stop it."""
+    env, cfg, _, _ = _sp_env(tmp_path)
+    _make_stub(tmp_path / "bin" / "python", "ulimit -Su; ulimit -Hu")
+    hard = resource.getrlimit(resource.RLIMIT_NPROC)[1]
+    proc = subprocess.run(
+        [str(SP_BIN), "status", "-c", str(cfg)], env=env, capture_output=True, text=True,
+        preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NPROC, (1, hard)))
+    assert proc.returncode == 0, proc.stderr
+    soft, limit = proc.stdout.split()
+    assert soft == limit
 
 
 def test_sp_run_creates_and_binds_the_profiles_tile_store(tmp_path):

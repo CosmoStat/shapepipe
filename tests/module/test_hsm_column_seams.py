@@ -5,8 +5,8 @@ Contracts ``psfex-validation-hsm-columns`` / ``psfex-starcat-columns-strict``
 ``psf-epoch-slot-columns`` (psfex_interp ↔ make_cat). The producer side is
 ``_hsm_columns`` (``hsm-column-grammar``), which every psfex_interp writer
 goes through; make_cat reads column names as string literals with no fallback,
-collected from the function's AST, and merge_starcat reads its ``_COLUMNS``
-table.
+collected from the function's AST, and merge_starcat reads its ``_COLUMNS`` and
+``_OPTIONAL`` tables.
 """
 
 import ast
@@ -43,18 +43,19 @@ def _written(obj):
 def test_merge_starcat_reads_exactly_what_psfex_validation_writes():
     """psfex-validation-hsm-columns == psfex-starcat-columns-strict.
 
-    ``process`` reads every ``_COLUMNS`` source by name with no fallback (only
-    ``_OPTIONAL`` is zero-filled), so the table is the read set.
+    ``process`` reads the sources of ``_COLUMNS`` and ``_OPTIONAL``. Only the
+    model galaxies receive is optional: a file without it still has a validated
+    model and its stars.
     """
     written = set().union(
         *map(_written, ("PSF", "PSF_GAL", "PSF_GAL_ZEROFLUX", "STAR"))
     )
-    read = {
-        col for _, col in MergeStarCatPSFEX._COLUMNS if col.startswith("HSM_")
-    }
-    assert not any(
-        col.startswith("HSM_") for _, col in MergeStarCatPSFEX._OPTIONAL
+    required, optional = (
+        {col for _, col in table if col.startswith("HSM_")}
+        for table in (MergeStarCatPSFEX._COLUMNS, MergeStarCatPSFEX._OPTIONAL)
     )
+    assert optional == _written("PSF_GAL") | _written("PSF_GAL_ZEROFLUX")
+    read = required | optional
     assert written == read, {
         "written_not_read": sorted(written - read),
         "read_not_written": sorted(read - written),

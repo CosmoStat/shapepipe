@@ -66,6 +66,11 @@
 #   SP_STATE_DIR      snakemake state and code snapshot (default <run_dir>-state)
 #   SP_CONTAINER      image to use, before the config's container:
 #   SP_PHASE          set by sp (prepare/compute/passthrough); do not set
+
+# Slurm gives a job the submitting shell's soft limit on processes, which counts
+# the user's threads on the whole node. Raise it before the first fork.
+ulimit -Su hard
+
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # workflow/
