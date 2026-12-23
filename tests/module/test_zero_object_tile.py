@@ -160,7 +160,7 @@ def test_zero_object_tile_modules_and_publication(
     made = manifest("tile_make_cat")
     assert made["catalogue_match"] == counts
     assert made["epoch_cuts"]["totals"] == dict(
-        considered=0, masked_fraction=0, central_veto=0, failed=0, objects_emptied=0)
+        considered=0, masked_fraction=0, footprint_defect=0, failed=0, objects_emptied=0)
     # Same persistent products as the publication rule (whose commands are
     # exercised separately by test_match_record_publication).
     published = products_dir / "tiles" / tile[:2] / tile
