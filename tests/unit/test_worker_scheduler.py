@@ -271,7 +271,7 @@ class FakeSnakemakeRunner:
                 (tl / "output" / sub / "out.dat").write_text(tile)
             for m in ("tile_uncompress.json", "tile_find_exposures.json", "tile_merge_headers.json", "tile_detect.json"):
                 wk.atomic_write_json(tl / "manifests" / m, {"status": "ok"})
-            wk.atomic_write_json(tl / "exp_forest" / "exposures_without_psf.json", {})
+            (tl / "exp_forest").mkdir(parents=True)
         elif kind == "tile_tractor":
             tile = unit_id.split(":")[1]
             tl = w._tile_local(tile)
@@ -290,7 +290,9 @@ class FakeSnakemakeRunner:
             tl = w._tile_local(tile)
             # exp_forest must have been cleared so Snakemake rebuilds it locally!
             assert not (tl / "exp_forest").exists()
-            wk.atomic_write_json(tl / "exp_forest" / "exposures_without_psf.json", {})
+            (tl / "exp_forest").mkdir(parents=True)
+            assert "tile_cutouts" in allowed_rules
+            wk.atomic_write_json(tl / "manifests" / "tile_cutouts.json", {"status": "ok"})
             wk.atomic_write_json(tl / "manifests" / "tile_vignets.json", {"status": "ok"})
             store = w._tile_stamps_local(tile)
             (store / "output" / "run_sp_tile_PiViVi" / "vignetmaker_runner" / "output").mkdir(parents=True, exist_ok=True)
@@ -299,6 +301,8 @@ class FakeSnakemakeRunner:
             _, tile, chunk_s = unit_id.split(":")
             k = int(chunk_s)
             tl = w._tile_local(tile)
+            # The stamps' readers take their marker as input, on every worker.
+            assert (tl / "manifests" / "stamps_on_node").is_file()
             # Stale manifest must have been cleared before run!
             assert not (tl / "manifests" / f"tile_ngmix_{k}.json").exists()
             cdir = tl / "output" / f"run_sp_tile_ngmix_Ng{k}u"
@@ -311,6 +315,7 @@ class FakeSnakemakeRunner:
             tile = unit_id.split(":")[1]
             tl = w._tile_local(tile)
             assert w._tile_stamps_local(tile).is_dir()
+            assert (tl / "manifests" / "stamps_on_node").is_file()
             for k in range(1, w.graph.ngmix_chunks + 1):
                 assert (tl / "output" / f"run_sp_tile_ngmix_Ng{k}u" / f"chunk_{k}.fits").is_file()
             tp = w._tile_prod_local(tile)

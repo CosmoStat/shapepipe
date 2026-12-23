@@ -1927,7 +1927,7 @@ class PullWorker:
             if src.is_dir():
                 def _ignore(d: str, names: list[str]) -> set[str]:
                     p = Path(d)
-                    out: set[str] = {"exp_forest", "exposures_without_psf.json"}
+                    out: set[str] = {"exp_forest"}
                     if not need_chunks and p.name == "output":
                         out.update(
                             n for n in names
@@ -1939,17 +1939,22 @@ class PullWorker:
         return time.monotonic() - t0
 
     def _ensure_local_stamps(self, tile: str) -> float:
-        """Ensure node-local stamp store exists (already local on owner, else pull staged)."""
+        """Ensure node-local stamp store exists (already local on owner, else pull staged),
+        with the marker its readers take as input (STAMPS_ON_NODE in tile.smk)."""
         t0 = time.monotonic()
         with self._get_lock(f"stamps:{tile}"):
             store = self._tile_stamps_local(tile)
             vdir = store / "output" / "run_sp_tile_PiViVi" / "vignetmaker_runner" / "output"
+            marker = self._tile_local(tile) / "manifests" / "stamps_on_node"
+            marker.parent.mkdir(parents=True, exist_ok=True)
             if vdir.is_dir() and (store / "ngmix_ranges.json").is_file():
+                marker.touch()
                 self._local_tiles_vignets.add(tile)
                 return 0.0
             shared_stamps = self._tile_stamps_shared(tile)
             if shared_stamps.is_dir():
                 publish_dir_atomic(shared_stamps, store, replace_existing=True)
+                marker.touch()
                 self._local_tiles_vignets.add(tile)
                 return time.monotonic() - t0
             raise FileNotFoundError(
@@ -2102,9 +2107,6 @@ class PullWorker:
             gaia_f = tlocal / "gaia_stars.npz"
             if gaia_f.is_file():
                 copy_file_atomic(gaia_f, tshared / "gaia_stars.npz")
-            wpsf = tlocal / "exp_forest" / "exposures_without_psf.json"
-            if wpsf.is_file():
-                copy_file_atomic(wpsf, tshared / "exposures_without_psf.json")
             copy_s += time.monotonic() - tc
             return wall_s, cpu_s, copy_s, rss, t_start, time.time()
 
@@ -2188,12 +2190,13 @@ class PullWorker:
             # Always rebuild exp_forest against this worker's $SLURM_TMPDIR/work/exp/
             # and clear any stale manifest left by a killed attempt.
             shutil.rmtree(tlocal / "exp_forest", ignore_errors=True)
-            (tlocal / "manifests" / "tile_vignets.json").unlink(missing_ok=True)
+            for mname in ("tile_cutouts.json", "stamps_on_node", "tile_vignets.json"):
+                (tlocal / "manifests" / mname).unlink(missing_ok=True)
             targets = [str(tlocal / "manifests" / "tile_vignets.json")]
             rc, wall_s, cpu_s, rss, log_p = self.runner.run_targets(
                 task.task_id,
                 targets,
-                allowed_rules=("tile_exp_forest", "tile_vignets"),
+                allowed_rules=("tile_exp_forest", "tile_cutouts", "tile_vignets"),
                 cores=task.cpus,
                 mem_gb=task.mem_gb,
                 set_threads={"tile_vignets": task.cpus},
@@ -2204,13 +2207,10 @@ class PullWorker:
                 raise UnitExecutionError(log_p.read_text(errors="replace")[-1500:], log_p)
             tc = time.monotonic()
             tshared = self._tile_shared(tile)
-            copy_file_atomic(
-                tlocal / "manifests" / "tile_vignets.json",
-                tshared / "manifests" / "tile_vignets.json",
-            )
-            wpsf = tlocal / "exp_forest" / "exposures_without_psf.json"
-            if wpsf.is_file():
-                copy_file_atomic(wpsf, tshared / "exposures_without_psf.json")
+            for mname in ("tile_cutouts.json", "tile_vignets.json"):
+                copy_file_atomic(
+                    tlocal / "manifests" / mname, tshared / "manifests" / mname
+                )
             self._local_tiles_vignets.add(tile)
             must_stage = (
                 self.stage_stamps
@@ -2306,16 +2306,12 @@ class PullWorker:
             copy_s += self._ensure_local_stamps(tile)
             tlocal = self._tile_local(tile)
             tprod = self._tile_prod_local(tile)
-            # Restore exposures_without_psf.json for completeness.py if exp_forest wasn't built locally.
-            wpsf_shared = self._tile_shared(tile) / "exposures_without_psf.json"
-            wpsf_local = tlocal / "exp_forest" / "exposures_without_psf.json"
-            if wpsf_shared.is_file() and not wpsf_local.is_file():
-                copy_file_atomic(wpsf_shared, wpsf_local)
-
             chain = [
                 tlocal / "manifests" / "tile_detect.json",
                 tlocal / "manifests" / "tile_tractor.json",
                 tlocal / "manifests" / "tile_frostz.json",
+                tlocal / "manifests" / "tile_cutouts.json",
+                tlocal / "manifests" / "stamps_on_node",
                 tlocal / "manifests" / "tile_vignets.json",
             ]
             for k in range(1, self.graph.ngmix_chunks + 1):
