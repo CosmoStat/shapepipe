@@ -1,0 +1,91 @@
+"""The numba ngmix backend computes what the stock backend computes."""
+
+import importlib.util
+from pathlib import Path
+
+import galsim
+import metacal
+import metacal.metacalibration
+import numpy as np
+import pytest
+
+from shapepipe.modules.ngmix_package import ngmix as sp
+from shapepipe.modules.ngmix_package import numba_metacal as nm
+
+_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "python" / "ngmix_backend_parity.py"
+_spec = importlib.util.spec_from_file_location("ngmix_backend_parity", _SCRIPT)
+parity = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(parity)
+
+
+@pytest.mark.parametrize("noise", ["fusion", "fixnoise"])
+def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise):
+    dim, scale = 51, 0.187
+    wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale * 0.98)
+    psf = galsim.Moffat(beta=2.5, fwhm=0.7).shear(g1=0.03, g2=-0.02)
+    pim = psf.drawImage(nx=dim, ny=dim, wcs=wcs).array
+    rng = np.random.RandomState(3)
+    gal = galsim.Convolve(galsim.Exponential(half_light_radius=0.5).shear(g1=0.2, g2=0.1), psf)
+    img = gal.drawImage(nx=dim, ny=dim, wcs=wcs).array + rng.normal(scale=0.01, size=(dim, dim))
+    noise_im = rng.normal(scale=0.01, size=(dim, dim))
+    cen = (dim - 1) / 2
+    obs = sp.ngmix.Observation(
+        img, weight=np.full((dim, dim), 1e4),
+        jacobian=sp.ngmix.Jacobian(row=cen, col=cen, wcs=wcs),
+        psf=sp.ngmix.Observation(pim, jacobian=sp.ngmix.Jacobian(row=cen, col=cen, wcs=wcs)),
+        noise=noise_im,
+    )
+    sigma = 0.5
+    jmat = np.array([[-scale, 0.0], [0.0, scale * 0.98]])
+    ims, _, _ = nm.metacal_epoch(
+        img, noise_im, pim, jmat, noise, sigma_target=sigma * (1 + 2 * nm.SHEAR_STEP)
+    )
+    if noise == "fixnoise":
+        # ngmix's fixnoise: metacal the image and the quarter-turned noise alike
+        ref = {}
+        for src, rot in ((img, 0), (np.rot90(noise_im, 1), 1)):
+            km = metacal.metacalibration.Metacal(src, pim, wcs, galsim.Gaussian(sigma=sigma), nm.METACAL_TYPES)
+            for t, im in km.get_images().items():
+                ref[t] = ref.get(t, 0) + np.rot90(im, -rot)
+    else:
+        mc = metacal.metacal_obs(
+            obs=obs, noise_filter=metacal.FusionFilter(), noise_kernel=metacal.DeltaImpulse(),
+            target_psf=galsim.Gaussian(sigma=sigma, flux=float(pim.sum())), rng=rng,
+            types=nm.METACAL_TYPES,
+        )
+        ref = {t: mc[t].image for t in nm.METACAL_TYPES}
+    for i, t in enumerate(nm.METACAL_TYPES):
+        assert np.abs(ims[i] - ref[t]).max() < 1e-5 * np.abs(ref[t]).max(), t
+
+
+@pytest.mark.parametrize("seed", [1000, 1001, 1002])
+def test_numba_fit_matches_converged_stock(seed):
+    stamp, _ = parity.make_object(seed)
+    stock = parity.run(stamp, "stock_tight", seed, "fusion")
+    numba = parity.run(stamp, "numba", seed, "fusion")
+    for t in sp.METACAL_TYPES:
+        assert stock[f"{t}_flags"] == numba[f"{t}_flags"]
+        if stock[f"{t}_flags"]:
+            continue
+        for k in ("g1", "g2"):
+            assert abs(numba[f"{t}_{k}"] - stock[f"{t}_{k}"]) < 1e-3, (t, k)
+        for k in ("T", "flux"):
+            assert abs(numba[f"{t}_{k}"] / stock[f"{t}_{k}"] - 1) < 1e-3, (t, k)
+
+
+def test_faint_elliptical_objects_converge():
+    """Fit failures must not select on ellipticity: faint objects at |e| 0.6
+    need more LM evaluations than round bright ones, and stock converges on
+    all of these."""
+    for seed in range(2000, 2020):
+        stamp, _ = parity.make_object(seed, snr=12.0, e=0.6)
+        out = parity.run(stamp, "numba", seed, "fusion")
+        assert all(out[f"{t}_flags"] == 0 for t in sp.METACAL_TYPES), seed
+
+
+def test_numba_backend_rejects_other_reconvolution_kernels():
+    with pytest.raises(ValueError, match="fitgauss"):
+        sp.Ngmix(
+            ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
+            "wcs", None, metacal_psf="azgauss", backend="numba",
+        )

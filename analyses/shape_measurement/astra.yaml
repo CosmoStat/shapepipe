@@ -19,6 +19,7 @@ outputs:
     - fit_initialisation
     - fit_priors
     - metacal_scheme
+    - metacal_engine
     - centroid_source
     - epoch_flux_rescaling
     - psf_epoch_averaging
@@ -133,6 +134,26 @@ decisions:
       with_psf_response:
         label: Add sheared-PSF types for R_psf
         description: Not implemented.
+  metacal_engine:
+    label: Engine computing metacal and the Gaussian fits
+    rationale: >-
+      NGMIX_RUNNER.NGMIX_BACKEND chooses the code that computes metacalibration and the ngmix
+      gauss fits. "stock" runs ngmix and esheldon/metacal through GalSim objects and is the
+      reference. "numba" (numba_metacal.py) computes the same operator on a half-plane k grid
+      with GalSim's Quintic k-interpolation, uses the analytic fitgauss reconvolution Gaussian,
+      and fits with a compiled analytic-Jacobian Levenberg-Marquardt under ngmix's prior and
+      covariance conventions; fitgauss only. On synthetic multi-epoch stamps it matches stock
+      ngmix converged to LM tolerance 1e-10 to |dg| ~ 5e-6 (median), about 9x faster per object.
+      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default.
+      Values: ngmix.py::NGMIX_BACKEND = "stock".
+    options:
+      stock:
+        label: ngmix + esheldon/metacal (GalSim)
+      numba:
+        label: Compiled Numba engine (numba_metacal)
+        description: >-
+          Opt-in, fitgauss only. Real-tile parity against stock is measured on the campaign's
+          parity shard before it is selected in any stack.
   centroid_source:
     label: Jacobian origin at the coadd centroid
     rationale: >-
