@@ -685,9 +685,11 @@ def test_judge_reserve_excludes_gaia_binaries(tmp_path):
     """Vetoed Gaia binaries kept in the reserve catalogue do not trip the reserve gate."""
     dotpsf = tmp_path / "model.psf"
     _write_dotpsf(dotpsf, np.zeros((6, 11, 11)), 1.0)
+    cat_path = tmp_path / "stars.fits"
+    _write_galaxy_catalogue(cat_path, X_IMAGE=[1.5], Y_IMAGE=[3.5])
     interp = PSFExInterpolator(
         dotpsf_path=str(dotpsf),
-        galcat_path=None,
+        galcat_path=str(cat_path),
         output_path=str(tmp_path),
         img_number="-2086537-0",
         w_log=SimpleNamespace(info=lambda message: None),
