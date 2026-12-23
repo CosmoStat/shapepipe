@@ -119,15 +119,21 @@ _EIGHT = np.ones((3, 3), dtype=int)
 
 @njit(cache=True, fastmath=True)
 def _filtered_noise_nb(transfer, kx, ky, j_inv_t, npix, sigmas):
+    """Parseval filtered noise via a fine |k|-histogram with exact per-bin mean k^2."""
     ny, nhalf = transfer.shape
     ns = sigmas.shape[0]
-    s2 = np.empty(ns, dtype=np.float64)
-    for k in range(ns):
-        s2[k] = sigmas[k] * sigmas[k]
-    acc = np.zeros(ns, dtype=np.float64)
     j00, j01 = j_inv_t[0, 0], j_inv_t[0, 1]
     j10, j11 = j_inv_t[1, 0], j_inv_t[1, 1]
     even = (npix % 2) == 0
+    kmax_x = abs(kx[nhalf - 1])
+    kmax_y = abs(ky[ny // 2])
+    c1 = (j00 * kmax_x + j01 * kmax_y) ** 2 + (j10 * kmax_x + j11 * kmax_y) ** 2
+    c2 = (j00 * kmax_x - j01 * kmax_y) ** 2 + (j10 * kmax_x - j11 * kmax_y) ** 2
+    kmax = math.sqrt(max(c1, c2)) * 1.001 + 1e-12
+    nbins = 4096
+    scale = (nbins - 1) / kmax
+    hw = np.zeros(nbins, dtype=np.float64)
+    hk = np.zeros(nbins, dtype=np.float64)
     for iy in range(ny):
         kyi = ky[iy]
         for ix in range(nhalf):
@@ -140,8 +146,22 @@ def _filtered_noise_nb(transfer, kx, ky, j_inv_t, npix, sigmas):
             ksx = j00 * kxi + j01 * kyi
             ksy = j10 * kxi + j11 * kyi
             k2 = ksx * ksx + ksy * ksy
-            for k in range(ns):
-                acc[k] += w * math.exp(-s2[k] * k2)
+            b = int(math.sqrt(k2) * scale)
+            if b >= nbins:
+                b = nbins - 1
+            hw[b] += w
+            hk[b] += w * k2
+    s2 = np.empty(ns, dtype=np.float64)
+    for k in range(ns):
+        s2[k] = sigmas[k] * sigmas[k]
+    acc = np.zeros(ns, dtype=np.float64)
+    for b in range(nbins):
+        wb = hw[b]
+        if wb == 0.0:
+            continue
+        k2m = hk[b] / wb
+        for k in range(ns):
+            acc[k] += wb * math.exp(-s2[k] * k2m)
     inv_n2 = 1.0 / (npix * npix)
     for k in range(ns):
         acc[k] *= inv_n2
@@ -310,6 +330,84 @@ def _spline_filter_2d_nb(img):
             for c in range(nx):
                 out[r, c] = p * (out[r + 1, c] - out[r, c])
     return out
+
+
+@njit(cache=True, fastmath=True)
+def _spline_filter_2d_f32_nb(img):
+    """Single-precision 2D separable cubic B-spline prefilter."""
+    ny, nx = img.shape
+    out = np.empty((ny, nx), dtype=np.float32)
+    p = np.float32(math.sqrt(3.0) - 2.0)
+    c0 = np.float32(6.0)
+    inv_1mp2 = np.float32(-(math.sqrt(3.0) - 2.0) / (1.0 - (math.sqrt(3.0) - 2.0) ** 2))
+    hor_x = 16 if nx > 16 else nx
+    hor_y = 16 if ny > 16 else ny
+
+    for r in range(ny):
+        v = img[r, 0]
+        zn = p
+        for k in range(1, hor_x):
+            v = np.float32(v + zn * img[r, k])
+            zn = np.float32(zn * p)
+        v = np.float32(v * c0)
+        out[r, 0] = v
+        for c in range(1, nx):
+            v = np.float32(img[r, c] * c0 + p * v)
+            out[r, c] = v
+        if nx >= 2:
+            v = np.float32(inv_1mp2 * (out[r, nx - 1] + p * out[r, nx - 2]))
+            out[r, nx - 1] = v
+            for c in range(nx - 2, -1, -1):
+                v = np.float32(p * (v - out[r, c]))
+                out[r, c] = v
+
+    for c in range(nx):
+        v = out[0, c]
+        zn = p
+        for k in range(1, hor_y):
+            v = np.float32(v + zn * out[k, c])
+            zn = np.float32(zn * p)
+        out[0, c] = np.float32(v * c0)
+    for r in range(1, ny):
+        for c in range(nx):
+            out[r, c] = np.float32(out[r, c] * c0 + p * out[r - 1, c])
+    if ny >= 2:
+        for c in range(nx):
+            out[ny - 1, c] = np.float32(inv_1mp2 * (out[ny - 1, c] + p * out[ny - 2, c]))
+        for r in range(ny - 2, -1, -1):
+            for c in range(nx):
+                out[r, c] = np.float32(p * (out[r + 1, c] - out[r, c]))
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def _normalize_and_sig_nb(wmap, var_out, var_ex):
+    """Normalize ``wmap`` over epochs in place and compute ``(sig_out, sig_ex)``."""
+    nt, ne, ny, nx = wmap.shape
+    sig_out = np.empty((nt, ny, nx), dtype=np.float64)
+    sig_ex = np.empty((nt, ny, nx), dtype=np.float64)
+    for t in range(nt):
+        for iy in range(ny):
+            for ix in range(nx):
+                s = 0.0
+                for e in range(ne):
+                    s += wmap[t, e, iy, ix]
+                if s > 1e-300:
+                    inv_s = 1.0 / s
+                    vo = 0.0
+                    ve = 0.0
+                    for e in range(ne):
+                        w = wmap[t, e, iy, ix] * inv_s
+                        wmap[t, e, iy, ix] = w
+                        w2 = w * w
+                        vo += var_out[e] * w2
+                        ve += var_ex[e] * w2
+                    sig_out[t, iy, ix] = math.sqrt(vo)
+                    sig_ex[t, iy, ix] = math.sqrt(ve)
+                else:
+                    sig_out[t, iy, ix] = 0.0
+                    sig_ex[t, iy, ix] = 0.0
+    return sig_out, sig_ex
 
 
 @njit(cache=True, inline="always", fastmath=True)
@@ -770,15 +868,15 @@ class Coadder:
         for d, e in zip(defects, epochs):
             m, k2 = _epoch_k2(n, e)
             self._kerns.append((
-                np.exp(-0.5 * self.sigma_out * self.sigma_out * k2),
-                np.exp(-0.5 * self.sigma_ex * self.sigma_ex * k2),
+                np.exp(-0.5 * self.sigma_out * self.sigma_out * k2).astype(np.float32),
+                np.exp(-0.5 * self.sigma_ex * self.sigma_ex * k2).astype(np.float32),
             ))
             if d.any():
                 sh = fft.irfft2(
-                    fft.rfft2(d.astype(float), s=(m, m)) * np.exp(-0.5 * point * point * k2),
+                    fft.rfft2(d.astype(np.float32), s=(m, m)) * np.exp(-0.5 * point * point * k2).astype(np.float32),
                     s=(m, m),
                 )[:n, :n]
-                share_coeffs.append(_spline_filter_2d_nb(np.ascontiguousarray(sh)))
+                share_coeffs.append(_spline_filter_2d_nb(np.ascontiguousarray(sh, dtype=np.float64)))
             else:
                 share_coeffs.append(None)
         # The weights are renormalised so the coadd is an average.
@@ -794,14 +892,15 @@ class Coadder:
                     float(self.weights[e]), sc is not None,
                     empty_share if sc is None else sc, DEFECT_SHARE,
                 )
-            wmap /= np.maximum(wmap.sum(axis=0), 1e-300)
-        self.sig_out, self.sig_ex = (
-            np.sqrt(np.einsum(
-                "e,teij->tij", pixel_var * [noise_at(t, s) for t in noise_tables],
-                self.wmap ** 2,
-            ))
-            for s in (self.sigma_out, self.sigma_ex)
+        var_out = np.ascontiguousarray(
+            pixel_var * [noise_at(t, self.sigma_out) for t in noise_tables],
+            dtype=np.float64,
         )
+        var_ex = np.ascontiguousarray(
+            pixel_var * [noise_at(t, self.sigma_ex) for t in noise_tables],
+            dtype=np.float64,
+        )
+        self.sig_out, self.sig_ex = _normalize_and_sig_nb(self.wmap, var_out, var_ex)
 
     def coadds(self, images, t):
         """Weighted coadds on the grid of image ``t``'s epochs: filtered for
@@ -810,12 +909,13 @@ class Coadder:
         m = self._m
         out = np.zeros((3, n, n), dtype=np.float64)
         for img, (k_out, k_ex), sample, w in zip(images, self._kerns, self._sample, self.wmap[t]):
-            image_k = fft.rfft2(img, s=(m, m))
+            img32 = np.ascontiguousarray(img, dtype=np.float32)
+            image_k = fft.rfft2(img32, s=(m, m))
             f_out = fft.irfft2(image_k * k_out, s=(m, m))[:n, :n]
             f_ex = fft.irfft2(image_k * k_ex, s=(m, m))[:n, :n]
-            c_out = _spline_filter_2d_nb(np.ascontiguousarray(f_out))
-            c_ex = _spline_filter_2d_nb(np.ascontiguousarray(f_ex))
-            c_img = _spline_filter_2d_nb(np.ascontiguousarray(img, dtype=np.float64))
+            c_out = _spline_filter_2d_f32_nb(np.ascontiguousarray(f_out))
+            c_ex = _spline_filter_2d_f32_nb(np.ascontiguousarray(f_ex))
+            c_img = _spline_filter_2d_f32_nb(img32)
             _accumulate_coadds_nb(
                 out, c_out, c_ex, c_img, w,
                 sample._r0, sample._c0, sample._wr, sample._wc,
