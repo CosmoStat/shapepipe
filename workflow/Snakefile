@@ -208,6 +208,7 @@ def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where):
             f"psf_star_selection={selection} vetoes Gaia binaries, so "
             f"gaia_binary_cat must name a catalogue on disk for {where} "
             f"(got {cat_path!r}); build one with "
+            "workflow/scripts/build_gaia_dr4_unions.py or "
             "workflow/scripts/build_gaia_binaries.py.")
 
 

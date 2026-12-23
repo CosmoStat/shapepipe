@@ -306,6 +306,7 @@ machines:
         masks: $base_dir/masks/dr6-2026-08
         catalogues: vos:cfis/tiles_DR6
         gaia: /n23data1/$USER/unions-pipeline/gaia
+      gaia_binary_cat: /n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5
       # /n23data1 has the bandwidth and the room; /n17data does not.
       outputs: &candide_outputs
         run_dir: /n23data1/$USER/unions-pipeline/work/$run

@@ -208,3 +208,33 @@ def test_locus_gaia_dr4_excludes_binaries_from_train_and_flags_in_reserve(
         n_clean_total = 20
         n_clean_res = int(np.sum(d_res["GAIA_BINARY"] == 0))
         assert len(d_tr) == n_clean_total - n_clean_res
+
+
+def test_jax_psf_data_excludes_gaia_binaries_from_both_train_and_reserve_acc():
+    """jax_psf_package.data._append_ccd_rows sets acc=False for GAIA_BINARY != 0
+    on both training and reserve stars so all-star galaxy fits also exclude binaries."""
+    from shapepipe.modules.jax_psf_package.data import _append_ccd_rows
+
+    def _block(flags):
+        k = len(flags)
+        return dict(
+            vig=np.ones((k, 15, 15), dtype=np.float32),
+            bary=np.full((k, 2), 7.0, dtype=np.float64),
+            datasec=(0, 2048, 0, 4612),
+            off=np.zeros((k, 2), dtype=np.float64),
+            pos=np.column_stack([np.linspace(100, 900, k), np.linspace(200, 800, k)]),
+            snr=np.full(k, 100.0, dtype=np.float64),
+            mag=np.full(k, 20.0, dtype=np.float64),
+            flux=np.full(k, 1e4, dtype=np.float64),
+            ra=np.full(k, 150.0, dtype=np.float64),
+            dec=np.full(k, 30.0, dtype=np.float64),
+            jacs=np.broadcast_to(np.eye(2), (k, 2, 2)).copy(),
+            gain=1.6,
+            gaia_binary=np.asarray(flags, dtype=np.int16),
+        )
+
+    rows = []
+    _append_ccd_rows(rows, 0, _block([0, 1, 0]), _block([0, 1]), acc_xy=None)
+    assert len(rows) == 2
+    np.testing.assert_array_equal(rows[0]["acc"], [True, False, True])
+    np.testing.assert_array_equal(rows[1]["acc"], [True, False])

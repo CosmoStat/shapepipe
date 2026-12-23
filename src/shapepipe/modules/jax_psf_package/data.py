@@ -304,7 +304,7 @@ def _append_ccd_rows(
             acc = dists < 0.5
         else:
             acc = np.ones(k, dtype=bool)
-        if not is_res and block.get("gaia_binary") is not None:
+        if block.get("gaia_binary") is not None:
             acc = acc & (block["gaia_binary"] == 0)
 
         rows.append(
