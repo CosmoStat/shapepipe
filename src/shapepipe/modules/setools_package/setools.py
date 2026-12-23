@@ -561,6 +561,9 @@ class SETools(object):
             raise ValueError("file_number path not provided")
 
         mask = rand_split.pop("mask")
+        veto_meta = getattr(self, "_rand_split_veto", {}).get(
+            os.path.basename(output_path).removesuffix("_")
+        )
         data = self._data[mask]
 
         for idx in rand_split.keys():
@@ -569,11 +572,48 @@ class SETools(object):
                 open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
                 SEx_catalogue=(self._cat_filepath is not None),
             )
-            rand_split_file.save_as_fits(
-                data=data[rand_split[idx]],
-                ext_name=ext_name,
-                sex_cat_path=self._cat_filepath,
-            )
+            sub = data[rand_split[idx]]
+            if veto_meta is not None:
+                from astropy.io import fits
+
+                veto_col, veto_values = veto_meta
+                veto_arr = veto_values[rand_split[idx]].astype(np.int16)
+                if hasattr(sub, "columns") and sub.columns is not None:
+                    cols = [
+                        fits.Column(
+                            name=c.name,
+                            format=c.format,
+                            unit=c.unit,
+                            dim=c.dim,
+                            array=np.asarray(sub[c.name]),
+                        )
+                        for c in sub.columns
+                        if c.name != veto_col
+                    ]
+                    cols.append(
+                        fits.Column(name=veto_col, format="1I", array=veto_arr)
+                    )
+                    out_data = fits.BinTableHDU.from_columns(cols).data
+                else:
+                    out_dtype = [
+                        d for d in sub.dtype.descr if d[0] != veto_col
+                    ] + [(veto_col, "i2")]
+                    out_data = np.empty(len(sub), dtype=out_dtype)
+                    for name in sub.dtype.names:
+                        if name != veto_col:
+                            out_data[name] = sub[name]
+                    out_data[veto_col] = veto_arr
+                rand_split_file.save_as_fits(
+                    data=out_data,
+                    ext_name=ext_name,
+                    sex_cat_path=self._cat_filepath,
+                )
+            else:
+                rand_split_file.save_as_fits(
+                    data=sub,
+                    ext_name=ext_name,
+                    sex_cat_path=self._cat_filepath,
+                )
 
     def save_stat(self, stat, output_path):
         """Save Statistics.
@@ -758,9 +798,12 @@ class SETools(object):
             return None
 
         self.rand_split = {}
+        self._rand_split_veto = {}
         mask = np.ones(self._cat_size, dtype=bool)
         for key in self._rand_split.keys():
             self.rand_split[key] = {}
+            veto_mask_name = None
+            veto_col = "GAIA_BINARY"
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
                 if len(s) != 2:
@@ -781,6 +824,12 @@ class SETools(object):
                             mask &= self.mask[k]
                         except Exception:
                             raise ValueError(f"mask {k} does not exist")
+                elif s[0] == "TRAIN_VETO":
+                    veto_mask_name = s[1].strip()
+                    if veto_mask_name not in self.mask:
+                        raise ValueError(f"mask {veto_mask_name} does not exist")
+                elif s[0] == "VETO_COL":
+                    veto_col = s[1].strip()
 
             cat_size = len(np.where(mask)[0])
             n_keep = int(np.ceil(cat_size * ratio))
@@ -838,6 +887,10 @@ class SETools(object):
                 mask_ratio = perm[:n_keep]
                 mask_left = np.sort(perm[n_keep:])
             self.rand_split[key]["mask"] = mask
+            if veto_mask_name is not None:
+                veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
+                mask_left = mask_left[~veto_sel[mask_left]]
+                self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
             self.rand_split[key][f"ratio_{int(ratio * 100)}"] = mask_ratio
             self.rand_split[key][f"ratio_{100 - int(ratio * 100)}"] = mask_left
 
