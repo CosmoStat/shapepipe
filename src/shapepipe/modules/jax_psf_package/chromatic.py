@@ -27,6 +27,7 @@ atmospheric refraction:
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass, field
 import math
 from pathlib import Path
@@ -230,11 +231,10 @@ class PhysicalChromaticParams:
     M2_opt_y_arcsec2: float = 0.0
 
 
-# Calibrated 7-year-stable MegaCam r.MP9602 WFC chromatic tensor (fitted on the
-# 716-exposure UNIONS MegaCam sample with the Pickles stellar locus; reserve-star
-# checks of these constants on those exposures are in-sample).
+# Calibrated 7-year-stable MegaCam r.MP9602 WFC chromatic tensor with seeing
+# exponent p_see=0.84 matched to the DESI-spectra-calibrated stellar b_ln scale.
 MEGACAM_CALIBRATED_PHYS = PhysicalChromaticParams(
-    p_see=0.9504,
+    p_see=0.84,
     dT_opt_arcsec2=-0.00125,
     dT_opt_x_arcsec2=+0.04149,
     dT_opt_y_arcsec2=+0.03618,
@@ -935,9 +935,14 @@ def evaluate_chromatic_from_header(
         xa = (centers[:, 0] + sign * u_loc * R.LX) * ARCMIN
         ya = (centers[:, 1] + sign * v_loc * R.LY) * ARCMIN
 
+    eff_params = (
+        dataclasses.replace(params, p_see=float(hdr["JPSF_PSE"]))
+        if "JPSF_PSE" in hdr
+        else params
+    )
     cfg = ChromaticConfig(
         mode=mode,
-        phys=params,
+        phys=eff_params,
         fit_fp_wedge=False,
         ref_b_ln=float(hdr["JPSF_RBL"]),
         ref_v_dcr_45=float(hdr["JPSF_RVD"]),

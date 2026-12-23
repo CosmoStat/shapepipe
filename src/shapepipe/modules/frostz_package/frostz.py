@@ -20,6 +20,7 @@ Supports adaptive execution across ``backend`` in
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import re
@@ -39,6 +40,97 @@ MIN_BANDS = 2
 ODDS_HALF_WIDTH = 0.06
 BATCH = 64
 JAX_BATCH = 256
+
+# DESI-spectra-calibrated linear bias correction for frostz galaxy B_LN.
+# Subtracted from template-fit B_LN in fit_catalogue; basis is
+# [1, r-22.5, (g-r)-1.0, (r-i)-0.5, (i-z)-0.2, z-0.7, (z-0.7)^2,
+#  ((r-i)-0.5)*(z-0.7), 100*B_LN] with missing colours set to their pivots.
+GALAXY_BLN_CORRECTION_NAME: str = "desi_linear_v1"
+GALAXY_BLN_CURE_COEF = np.array(
+    [
+        -0.0007802574933614403,
+        -0.00009414324322618039,
+        0.0004675097232075691,
+        0.00238710679278356,
+        0.00037714144927782566,
+        -0.004244570102551148,
+        -0.002950448316522342,
+        -0.008023913337427515,
+        0.001623948587523317,
+    ],
+    dtype=np.float64,
+)
+
+
+def correct_galaxy_bln(
+    b_ln: np.ndarray,
+    z_phot: np.ndarray,
+    cat: dict[str, np.ndarray],
+    *,
+    flux_prefix: str = "FLUX_SW",
+) -> np.ndarray:
+    """Apply the DESI-calibrated galaxy ``B_LN`` correction to template-fit values.
+
+    Rows with non-finite ``b_ln`` or ``z_phot`` are returned unchanged. Missing
+    or masked bands default to each colour's pivot so partial-band tiles incur
+    no spurious offset from absent bands.
+    """
+    b_arr = np.asarray(b_ln, dtype=np.float64)
+    z_arr = np.asarray(z_phot, dtype=np.float64)
+    n = len(b_arr)
+    if n == 0:
+        return b_arr.astype(np.float32)
+
+    mags: dict[str, np.ndarray] = {}
+    for band in ("g", "r", "i", "z"):
+        fkey = f"{flux_prefix}_{band}"
+        if fkey not in cat:
+            mags[band] = np.full(n, np.nan, dtype=np.float64)
+            continue
+        fl = np.asarray(cat[fkey], dtype=np.float64)
+        ok_key = f"OK_{band}"
+        ok_b = (
+            np.asarray(cat[ok_key], dtype=bool)
+            if ok_key in cat
+            else np.ones(n, dtype=bool)
+        )
+        good = ok_b & np.isfinite(fl)
+        mags[band] = np.where(
+            good,
+            23.9 - 2.5 * np.log10(np.clip(np.where(good, fl, 1.0), 1e-9, None)),
+            np.nan,
+        )
+
+    def _col(a: str, b: str, pivot: float) -> np.ndarray:
+        diff = mags[a] - mags[b]
+        return np.clip(np.where(np.isfinite(diff), diff, pivot), -0.5, 2.2) - pivot
+
+    mr = mags["r"]
+    r_term = np.clip(np.where(np.isfinite(mr), mr, 22.5), 19.0, 24.5) - 22.5
+    gr_term = _col("g", "r", 1.0)
+    ri_term = _col("r", "i", 0.5)
+    iz_term = _col("i", "z", 0.2)
+    z_clip = np.clip(np.where(np.isfinite(z_arr), z_arr, 0.7), 0.05, 1.5)
+    dz = z_clip - 0.7
+    b_safe = np.where(np.isfinite(b_arr), b_arr, 0.0)
+
+    X = np.column_stack(
+        [
+            np.ones(n, dtype=np.float64),
+            r_term,
+            gr_term,
+            ri_term,
+            iz_term,
+            dz,
+            dz * dz,
+            ri_term * dz,
+            100.0 * b_safe,
+        ]
+    )
+    delta = X @ GALAXY_BLN_CURE_COEF
+    valid = np.isfinite(b_arr) & np.isfinite(z_arr)
+    out = np.where(valid, b_arr - delta, b_arr)
+    return out.astype(np.float32)
 
 _BUNDLE_CACHE: dict[str, FrostzBundle] = {}
 _NUMBA_KERNEL = None
@@ -842,6 +934,7 @@ class FrostzBundle:
         backend: str = "auto",
         flux_mode: str = "shape_weighted",
         min_bands: int = MIN_BANDS,
+        correct_bln: bool = True,
     ) -> dict[str, np.ndarray]:
         """Fit an in-memory Tractor photometry dict and optionally write Parquet.
 
@@ -878,13 +971,30 @@ class FrostzBundle:
             backend=backend,
             min_bands=int(min_bands),
         )
+        if correct_bln:
+            res["B_LN"] = correct_galaxy_bln(
+                res["B_LN"], res["Z_PHOT"], cat, flux_prefix=f_pref
+            )
+            res["CHROM_VALID"] = np.isfinite(res["B_LN"]) & np.isfinite(
+                res["V_DCR"]
+            )
         if output_path is not None:
             import pyarrow as pa
             import pyarrow.parquet as pq
 
             out_p = Path(output_path)
             out_p.parent.mkdir(parents=True, exist_ok=True)
-            pq.write_table(pa.table({"OBJECT_ID": object_id, **res}), out_p)
+            tbl = pa.table({"OBJECT_ID": object_id, **res})
+            meta = dict(tbl.schema.metadata or {})
+            meta[b"shapepipe_frostz"] = json.dumps(
+                {
+                    "bln_correction": (
+                        GALAXY_BLN_CORRECTION_NAME if correct_bln else "none"
+                    ),
+                },
+                sort_keys=True,
+            ).encode("utf-8")
+            pq.write_table(tbl.replace_schema_metadata(meta), out_p)
         return res
 
 

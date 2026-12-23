@@ -300,3 +300,63 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
             lambda_quad=0.0,
             prior_mode="jax_pixel_chromatic",
         )
+
+
+def test_header_p_see_and_star_colour_table_provenance():
+    """Header JPSF_PSE controls size scaling in both header evaluators, and
+    JPSF_SCT / JPSF_PSE are written and harvested by the pipeline."""
+    from shapepipe.modules.jax_psf_package.chromatic import (
+        MEGACAM_CALIBRATED_PHYS,
+        evaluate_chromatic_from_header,
+    )
+    from shapepipe.modules.jax_psf_package.pipeline import _write_jpsf_headers
+
+    assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
+    assert MEGACAM_CALIBRATED_PHYS.p_see == pytest.approx(0.84)
+
+    hdr = fits.Header()
+    _write_jpsf_headers(
+        hdr,
+        dict(
+            c_noise_g=1.0,
+            floor_g=0.002,
+            bf_g1=0.0,
+            bf_t=-0.001,
+            sig_g1=0.003,
+            sig_t=0.01,
+            chrom_mode="phys_prior",
+            n_chrom_valid=1200,
+            star_colour_table="gaia2d_desi",
+            p_see=0.84,
+            tan2_z=0.3,
+            dcr_u1=-0.5,
+            dcr_u2=0.866,
+            T_psf=0.18,
+            chrom_dg1=0.0,
+            chrom_dg2=0.0,
+            chrom_dT=0.0,
+            ref_b_ln=0.0,
+            ref_v_dcr=MEAN_STAR_VDCR,
+        ),
+    )
+    assert hdr["JPSF_SCT"] == "gaia2d_desi"
+    assert hdr["JPSF_PSE"] == pytest.approx(0.84)
+
+    # Difference between JPSF_PSE=0.9504 and JPSF_PSE=0.84 must equal (0.9504-0.84)*db
+    rng = np.random.default_rng(77)
+    b_ln = rng.uniform(-0.02, 0.02, size=32)
+    v_dcr = np.full(32, MEAN_STAR_VDCR)
+    valid = np.ones(32, dtype=bool)
+    pos = np.column_stack([rng.uniform(200, 1800, 32), rng.uniform(200, 4400, 32)])
+    xa, ya = focal_plane_arcmin(10, pos)
+
+    hdr_old = hdr.copy()
+    hdr_old["JPSF_PSE"] = 0.9504
+    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+    d_old = evaluate_chromatic_3_from_header(hdr_old, b_ln, v_dcr, valid, xa, ya)
+    np.testing.assert_allclose(d_old[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+
+    d_new_ch = evaluate_chromatic_from_header(hdr, b_ln, v_dcr, 10, pos, chrom_valid=valid)
+    d_old_ch = evaluate_chromatic_from_header(hdr_old, b_ln, v_dcr, 10, pos, chrom_valid=valid)
+    np.testing.assert_allclose(d_new_ch, d_new, atol=1e-12)
+    np.testing.assert_allclose(d_old_ch, d_old, atol=1e-12)

@@ -241,6 +241,7 @@ def _build_ccd_meta(
     use_chrom: bool,
     chrom_cfg: ChromaticConfig,
     chrom_ctx: Optional[dict],
+    star_colour_table: str = "",
 ) -> dict:
     bf3 = s2["bf_slopes_3"]
     meta = dict(
@@ -264,6 +265,8 @@ def _build_ccd_meta(
         meta.update(
             chrom_mode=str(chrom_cfg.mode),
             n_chrom_valid=n_chrom_valid,
+            star_colour_table=str(star_colour_table or ("attached" if n_chrom_valid >= 20 else "none")),
+            p_see=float(chrom_cfg.phys.p_see),
             tan2_z=float(chrom_ctx["tan2_z"]),
             dcr_u1=float(chrom_ctx["dcr_u1"]),
             dcr_u2=float(chrom_ctx["dcr_u2"]),
@@ -283,6 +286,7 @@ def jax_nonaffine_star_fields(
     *,
     chromatic_mode: str = "none",
     star_colours=None,
+    star_colour_table: str = "",
     train_only: bool = False,
     star_split_half: str = "",
 ) -> Dict[int, dict]:
@@ -560,6 +564,7 @@ def jax_nonaffine_star_fields(
                     use_chrom=use_chrom,
                     chrom_cfg=cfg.chromatic,
                     chrom_ctx=chrom_ctx,
+                    star_colour_table=star_colour_table,
                 )
 
         if use_bf_2d and which == bf_2d_pass:
@@ -904,6 +909,10 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
         hdr["JPSF_CM"] = (m["chrom_mode"], "JAX pixel PSF chromatic mode")
         if "n_chrom_valid" in m:
             hdr["JPSF_NCV"] = (int(m["n_chrom_valid"]), "Training stars with valid colour")
+        if "star_colour_table" in m:
+            hdr["JPSF_SCT"] = (str(m["star_colour_table"]), "Star colour table used for chromatic PSF")
+        if "p_see" in m:
+            hdr["JPSF_PSE"] = (round(float(m["p_see"]), 4), "Chromatic seeing exponent p_see")
         hdr["JPSF_TZ2"] = (round(m["tan2_z"], 6), "Exposure tan^2(zenith) for DCR")
         hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
         hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
@@ -1041,9 +1050,14 @@ def fit_and_write_nonaffine_exposure(
         compute_wcs_jac=False,
     )
     eff_cm = cfg.chromatic.mode if cfg is not None else chromatic_mode
-    if eff_cm != "none" and star_colours is None:
+    star_colour_table = "none"
+    if eff_cm != "none" and star_colours is not None:
+        star_colour_table = "external"
+    elif eff_cm != "none":
         if own_star_cat:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                GAIA_STAR_COLOUR_TABLE,
+                OWN_STAR_COLOUR_TABLE,
                 gaia_star_spectral_moments,
                 load_exposure_gaia_colours,
                 load_exposure_own_star_colours,
@@ -1064,10 +1078,12 @@ def fit_and_write_nonaffine_exposure(
             b_ln, v_dcr, valid = star_spectral_moments(
                 r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
             )
+            used_gaia_fill = False
             if gaia_cat and not np.all(valid):
                 bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
                 gb, gv, gok = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
                 fill = (~valid) & gok
+                used_gaia_fill = bool(np.any(fill))
                 b_ln = np.where(fill, gb, b_ln)
                 v_dcr = np.where(fill, gv, v_dcr)
                 valid = valid | fill
@@ -1075,8 +1091,14 @@ def fit_and_write_nonaffine_exposure(
                 exp.b_ln = b_ln
                 exp.v_dcr_45 = v_dcr
                 exp.chrom_valid = valid
+                star_colour_table = (
+                    f"{OWN_STAR_COLOUR_TABLE}+{GAIA_STAR_COLOUR_TABLE}"
+                    if used_gaia_fill
+                    else OWN_STAR_COLOUR_TABLE
+                )
         elif gaia_cat:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+                GAIA_STAR_COLOUR_TABLE,
                 gaia_star_spectral_moments,
                 load_exposure_gaia_colours,
             )
@@ -1087,6 +1109,7 @@ def fit_and_write_nonaffine_exposure(
                 exp.b_ln = b_ln
                 exp.v_dcr_45 = v_dcr
                 exp.chrom_valid = valid
+                star_colour_table = GAIA_STAR_COLOUR_TABLE
         elif bpz_dir:
             from shapepipe.modules.jax_psf_package.bpz_chromatic import (
                 load_exposure_star_colours,
@@ -1106,11 +1129,14 @@ def fit_and_write_nonaffine_exposure(
             )
 
             _finalize_exposure_colours(exp)
+            if exp.chrom_valid is not None and np.any(exp.chrom_valid):
+                star_colour_table = "photopipe_desi"
 
     with jax.default_device(dev):
         entries = jax_nonaffine_star_fields(
             exp, cfg=cfg, chromatic_mode=eff_cm,
-            star_colours=star_colours, train_only=effective_train_only,
+            star_colours=star_colours, star_colour_table=star_colour_table,
+            train_only=effective_train_only,
             star_split_half=norm_half,
         )
     p_mode = prior_mode or ("jax_nonaffine_chromatic" if eff_cm != "none" else "jax_nonaffine")
@@ -1194,7 +1220,8 @@ def run_standalone_rung2_exposure(
 
     n_acc_med = float(np.median([e["n_train"] for e in written]))
     chi2_med = float(np.median([e["chi2"] for e in written]))
-    n_chrom_valid = int(written[0].get("meta", {}).get("n_chrom_valid", 0))
+    first_meta = written[0].get("meta", {})
+    n_chrom_valid = int(first_meta.get("n_chrom_valid", 0))
     return {
         "status": "ok",
         "backend": resolved_backend,
@@ -1203,6 +1230,8 @@ def run_standalone_rung2_exposure(
         "prior_mode": prior_mode,
         "chromatic_mode": chromatic_mode,
         "n_chrom_valid": n_chrom_valid,
+        "star_colour_table": first_meta.get("star_colour_table", "none"),
+        "p_see": first_meta.get("p_see"),
         "fp_degree": R.JOINT_FP_DEGREE,
         "star_split_half": norm_half or "full",
         "n_regularized": len(written),

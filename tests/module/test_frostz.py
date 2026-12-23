@@ -205,22 +205,49 @@ def test_load_sed_checks_the_objects(tmp_path):
 
 
 def test_gaia_star_spectral_moments_and_faint_fallback():
-    """Gaia BP-RP maps to b_ln, with faint-star fallback for r >= 19.5."""
+    """Gaia (BP-RP, r) maps smoothly to DESI-calibrated b_ln, including past r=21.5."""
     from shapepipe.modules.jax_psf_package.bpz_chromatic import (
         FAINT_STAR_MAG_BLN,
+        FAINT_STAR_MAG_KNOTS,
         gaia_star_spectral_moments,
     )
 
-    bprp = np.array([0.5, 1.5, 2.5, np.nan, np.nan])
-    mag_r = np.array([18.5, 18.8, 19.0, 21.25, 18.2])
+    bprp = np.array([0.5, 1.5, 2.5, np.nan, np.nan, 1.8, 1.8])
+    mag_r = np.array([18.5, 18.8, 19.0, 21.25, 18.2, 18.5, 21.2])
     b_ln, v_dcr, valid = gaia_star_spectral_moments(bprp, mag_r=mag_r)
 
-    # Blue -> red stars decrease in b_ln and v_dcr
+    # Blue -> red stars decrease in b_ln and v_dcr at bright magnitudes
     assert b_ln[0] > b_ln[1] > b_ln[2]
     assert v_dcr[0] > v_dcr[1] > v_dcr[2]
-    # Matched stars and faint unmatched (r=21.25) are valid; bright miss is not
-    np.testing.assert_array_equal(valid, [True, True, True, True, False])
-    np.testing.assert_allclose(b_ln[3], FAINT_STAR_MAG_BLN[3], atol=1e-6)
+    # Matched stars and faint unmatched (r >= 19.5) are valid; bright miss is not
+    np.testing.assert_array_equal(valid, [True, True, True, True, False, True, True])
+    expected_nan = np.interp(21.25, FAINT_STAR_MAG_KNOTS, FAINT_STAR_MAG_BLN)
+    np.testing.assert_allclose(b_ln[3], expected_nan, atol=1e-6)
+    # Same Gaia BP-RP at faint magnitude is redder (lower b_ln) due to Eddington bias
+    assert b_ln[6] < b_ln[5] - 0.005
+
+    # Smoothness across magnitudes for both matched and unmatched stars past r=21.5
+    rng = np.random.default_rng(2026)
+    r_grid = np.linspace(18.0, 22.5, 451)
+    for col_val in (0.8, 1.6, 2.4, np.nan):
+        b_curve, v_curve, ok_curve = gaia_star_spectral_moments(
+            np.full_like(r_grid, col_val), mag_r=r_grid
+        )
+        assert np.all(np.isfinite(b_curve)) and np.all(np.isfinite(v_curve))
+        if np.isnan(col_val):
+            # Faint unmatched stars peak blue near r=20.9 then fall cleanly past r=21.5
+            assert np.all(ok_curve[r_grid >= 19.5])
+            assert b_curve[r_grid >= 22.2].mean() < 0.001
+            assert np.max(np.abs(np.diff(b_curve[r_grid >= 21.0]))) < 3e-4
+        else:
+            assert np.all(ok_curve)
+            assert np.max(np.abs(np.diff(b_curve))) < 5e-4
+
+    # mag_r=None uses bright reference slice and marks unmatched stars invalid
+    b_nomag, _, ok_nomag = gaia_star_spectral_moments(
+        rng.uniform(0.0, 3.0, size=20), mag_r=None
+    )
+    assert np.all(ok_nomag) and np.all(np.isfinite(b_nomag))
 
 
 def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
@@ -398,4 +425,72 @@ def test_load_exposure_own_star_colours(tmp_path):
     np.testing.assert_allclose(got["r_i"][:2], [1.0, 0.5], atol=1e-5)
     np.testing.assert_allclose(got["g_r"][:2], [1.5, 1.0], atol=1e-5)
     np.testing.assert_allclose(got["g_i"][:2], [2.5, 1.5], atol=1e-5)
+
+
+def test_correct_galaxy_bln_and_fit_catalogue_metadata(bundle_path, tmp_path):
+    """Galaxy B_LN correction matches the DESI linear model, handles missing bands
+    via pivot defaults, preserves NaNs, and records provenance in Parquet metadata."""
+    import json
+
+    pa = pytest.importorskip("pyarrow")
+    pq = pytest.importorskip("pyarrow.parquet")
+    from shapepipe.modules.frostz_package.frostz import (
+        GALAXY_BLN_CORRECTION_NAME,
+        GALAXY_BLN_CURE_COEF,
+        correct_galaxy_bln,
+    )
+
+    rng = np.random.default_rng(99)
+    n = 40
+    mags = {b: rng.uniform(20.0, 24.5, size=n) for b in ("g", "r", "i", "z")}
+    cat = {f"FLUX_SW_{b}": 10.0 ** ((23.9 - mags[b]) / 2.5) for b in ("g", "r", "i", "z")}
+    for b in ("g", "r", "i", "z"):
+        cat[f"OK_{b}"] = np.ones(n, dtype=bool)
+    z_phot = rng.uniform(0.1, 1.4, size=n)
+    b_raw = rng.uniform(-0.02, 0.02, size=n)
+    b_raw[0] = np.nan
+    z_phot[1] = np.nan
+
+    b_corr = correct_galaxy_bln(b_raw, z_phot, cat, flux_prefix="FLUX_SW")
+    assert np.isnan(b_corr[0])
+    assert b_corr[1] == pytest.approx(b_raw[1], abs=1e-6)
+
+    # Exact formula check on valid rows
+    sl = slice(2, n)
+    r_c = np.clip(mags["r"][sl], 19.0, 24.5) - 22.5
+    gr_c = np.clip(mags["g"][sl] - mags["r"][sl], -0.5, 2.2) - 1.0
+    ri_c = np.clip(mags["r"][sl] - mags["i"][sl], -0.5, 2.2) - 0.5
+    iz_c = np.clip(mags["i"][sl] - mags["z"][sl], -0.5, 2.2) - 0.2
+    dz = np.clip(z_phot[sl], 0.05, 1.5) - 0.7
+    X = np.column_stack([np.ones(n - 2), r_c, gr_c, ri_c, iz_c, dz, dz * dz, ri_c * dz, 100.0 * b_raw[sl]])
+    expected = (b_raw[sl] - X @ GALAXY_BLN_CURE_COEF).astype(np.float32)
+    np.testing.assert_allclose(b_corr[sl], expected, atol=1e-7)
+
+    # Missing z band defaults to pivot (0 contribution from i-z)
+    cat_noz = {k: v for k, v in cat.items() if not k.endswith("_z")}
+    b_noz = correct_galaxy_bln(b_raw, z_phot, cat_noz, flux_prefix="FLUX_SW")
+    assert np.all(np.isfinite(b_noz[2:]))
+    np.testing.assert_allclose(
+        b_noz[sl] - b_corr[sl],
+        (iz_c * GALAXY_BLN_CURE_COEF[4]).astype(np.float32),
+        atol=1e-6,
+    )
+
+    # fit_catalogue writes shapepipe_frostz metadata and matches correct_bln toggle
+    bundle = FrostzBundle(bundle_path)
+    full_cat = {"OBJECT_ID": np.arange(1, n + 1, dtype=np.int64)}
+    for b in BANDS:
+        fl = cat.get(f"FLUX_SW_{b}", np.full(n, 5.0)).astype(np.float32)
+        full_cat[f"FLUX_SW_{b}"] = fl
+        full_cat[f"FLUXERR_SW_{b}"] = (0.05 * fl).astype(np.float32)
+        full_cat[f"FLUX_GAAP_{b}"] = fl
+        full_cat[f"OK_{b}"] = np.ones(n, dtype=bool)
+    out_pq = tmp_path / "frostz_sed-000-000.parquet"
+    res_corr = bundle.fit_catalogue(full_cat, output_path=out_pq, correct_bln=True)
+    res_raw = bundle.fit_catalogue(full_cat, correct_bln=False)
+    expected_b = correct_galaxy_bln(res_raw["B_LN"], res_raw["Z_PHOT"], full_cat, flux_prefix="FLUX_SW")
+    np.testing.assert_allclose(res_corr["B_LN"], expected_b, atol=1e-7)
+    tbl = pq.read_table(out_pq)
+    meta = json.loads(tbl.schema.metadata[b"shapepipe_frostz"].decode("utf-8"))
+    assert meta["bln_correction"] == GALAXY_BLN_CORRECTION_NAME
     assert np.isnan(got["r_i"][2])

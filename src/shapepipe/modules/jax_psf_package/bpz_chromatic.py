@@ -29,25 +29,53 @@ ARCMIN_PER_PIX: float = 0.187 / 60.0
 LAM_REF_NM: float = 644.20
 V_DCR_REF_ARCSEC2: float = 47.86e-4
 
-# Mean North UNIONS PSF-star spectral moments on the LAM_REF_NM=644.20 scale
-# (716-exposure UNIONS benchmark: <lam_eff> = 644.20 nm, <g-i> = 1.52).
-MEAN_STAR_BLN_644: float = 0.002638
+# Mean North UNIONS PSF-star spectral moments on the LAM_REF_NM=644.20 nm scale
+# (DESI-spectra-calibrated zero-flux PSF star mean).
+MEAN_STAR_BLN_644: float = 0.001000
 MEAN_STAR_VDCR: float = 47.52e-4
 
-# Calibrated Gaia DR3 BP-RP -> (b_ln, V_DCR) running-median locus on LAM_REF_NM=644.20
-# (132,957 unique UNIONS PSF stars across 716 exposures; held-out NMAD 0.0007-0.0008).
+# Star colour table identifiers recorded in .psf headers (JPSF_SCT).
+GAIA_STAR_COLOUR_TABLE: str = "gaia2d_desi"
+OWN_STAR_COLOUR_TABLE: str = "own_desi"
+
+# DESI-spectra-calibrated 2D Gaia DR3 (BP-RP, r) -> b_ln lookup table on
+# LAM_REF_NM=644.20 nm (82 real MegaCam exposures, smooth across magnitudes
+# including beyond r=21.5 where Gaia BP-RP Eddington bias and completeness
+# shift rapidly).
 GAIA_BPRP_KNOTS = np.array(
+    [0.0, 0.6, 0.8, 1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.45, 2.8, 4.0],
+    dtype=np.float64,
+)
+GAIA_MAG_KNOTS = np.array(
+    [18.2622, 18.7579, 19.2612, 19.7577, 20.2560, 20.7566, 21.1118, 21.3657, 21.6628, 22.1553],
+    dtype=np.float64,
+)
+GAIA_BPRP_MAG_BLN = np.array(
     [
-        -0.2, 0.0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4,
-        1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.3, 3.6, 4.0,
+        [0.015791, 0.015506, 0.014718, 0.014229, 0.013020, 0.010962, 0.009423, 0.005701, -0.003997, -0.012357],
+        [0.012363, 0.012251, 0.012179, 0.011949, 0.011442, 0.010360, 0.008294, 0.000984, -0.006794, -0.014347],
+        [0.010634, 0.010647, 0.010665, 0.010697, 0.010391, 0.009239, 0.006762, -0.001451, -0.008047, -0.015010],
+        [0.008950, 0.009026, 0.009032, 0.008946, 0.008563, 0.007469, 0.004342, -0.004828, -0.010235, -0.015673],
+        [0.007050, 0.007122, 0.007013, 0.006839, 0.005970, 0.004625, 0.001249, -0.006188, -0.010473, -0.016336],
+        [0.005222, 0.005162, 0.005132, 0.004692, 0.003590, 0.001592, -0.001474, -0.007657, -0.011259, -0.017000],
+        [0.003342, 0.003309, 0.003209, 0.002880, 0.001304, -0.001652, -0.004404, -0.008345, -0.012490, -0.017663],
+        [0.001578, 0.001511, 0.001270, 0.000723, -0.001404, -0.004296, -0.006587, -0.009430, -0.012881, -0.018326],
+        [-0.000909, -0.000985, -0.001163, -0.002042, -0.004068, -0.006714, -0.008036, -0.010721, -0.014067, -0.018989],
+        [-0.003612, -0.003683, -0.003955, -0.004744, -0.006496, -0.008755, -0.009525, -0.011479, -0.013648, -0.019652],
+        [-0.006241, -0.006441, -0.006681, -0.007404, -0.009068, -0.011020, -0.010383, -0.011185, -0.014167, -0.020481],
+        [-0.009736, -0.010031, -0.010369, -0.011085, -0.012365, -0.013403, -0.010338, -0.010890, -0.013834, -0.021642],
+        [-0.012529, -0.013800, -0.013788, -0.014562, -0.015765, -0.016127, -0.006215, -0.007731, -0.013788, -0.023963],
     ],
     dtype=np.float64,
 )
-GAIA_BPRP_BLN = np.array(
+# Reference 1D slice at bright magnitudes (r ~ 19.0) where Gaia BP-RP is unbiased.
+GAIA_BPRP_BLN = GAIA_BPRP_MAG_BLN[:, 2]
+
+# Gaia DR3 BP-RP -> V_DCR running-median locus (716 UNIONS exposures).
+GAIA_VDCR_BPRP_KNOTS = np.array(
     [
-        0.018164, 0.018164, 0.017378, 0.015103, 0.013155, 0.012832, 0.011900, 0.010978,
-        0.009975, 0.007937, 0.006045, 0.004695, 0.003052, 0.000270, -0.000863, -0.003502,
-        -0.005198, -0.007356, -0.010032, -0.013735, -0.014675, -0.016287,
+        -0.2, 0.0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4,
+        1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.3, 3.6, 4.0,
     ],
     dtype=np.float64,
 )
@@ -60,13 +88,43 @@ GAIA_BPRP_VDCR = np.array(
     dtype=np.float64,
 )
 
-# Calibrated faint-star locus for PSF stars beyond Gaia DR3 completeness (r >= 19.5;
-# 1.38M star observations across 716 UNIONS exposures).
-FAINT_STAR_MAG_KNOTS = np.array([19.75, 20.25, 20.75, 21.25, 21.75, 22.25], dtype=np.float64)
-FAINT_STAR_MAG_BLN = np.array([0.003247, 0.002847, 0.002540, 0.002119, 0.001822, 0.001685], dtype=np.float64)
-FAINT_STAR_MAG_VDCR = np.array([0.004761, 0.004753, 0.004748, 0.004741, 0.004737, 0.004735], dtype=np.float64)
-FAINT_STAR_BLN_644: float = 0.002510
+# DESI-spectra-calibrated b_ln(r) for stars without Gaia BP-RP, with 0.25-mag
+# bins from r=21.0 to 22.5 to track the blue dropout bias smoothly past r=21.5.
+FAINT_STAR_MAG_KNOTS = np.array(
+    [18.2622, 18.7579, 19.2612, 19.7577, 20.2560, 20.9128, 21.1604, 21.3827, 21.6279, 21.8775, 22.1264, 22.3757],
+    dtype=np.float64,
+)
+FAINT_STAR_MAG_BLN = np.array(
+    [0.003141, 0.002517, 0.002074, 0.001900, 0.001523, 0.009625, 0.007145, 0.005569, 0.003204, 0.001542, 0.000797, 0.000721],
+    dtype=np.float64,
+)
+_FAINT_VDCR_MAG_KNOTS = np.array([19.75, 20.25, 20.75, 21.25, 21.75, 22.25], dtype=np.float64)
+_FAINT_VDCR_VALUES = np.array([0.004761, 0.004753, 0.004748, 0.004741, 0.004737, 0.004735], dtype=np.float64)
+FAINT_STAR_MAG_VDCR = np.interp(FAINT_STAR_MAG_KNOTS, _FAINT_VDCR_MAG_KNOTS, _FAINT_VDCR_VALUES)
+FAINT_STAR_BLN_644: float = 0.001523
 FAINT_STAR_VDCR: float = 47.49e-4
+
+# DESI-spectra-calibrated stellar locus mapping s = 0.5*(g-r) + (r-i) -> b_ln
+# on LAM_REF_NM=644.20 nm (matched to the same DESI scale as GAIA_BPRP_MAG_BLN
+# and p_see=0.84).
+OWN_STAR_S_KNOTS = np.array(
+    [
+        -0.310000, -0.240170, 0.067650, 0.142354, 0.247369, 0.345735,
+        0.450877, 0.547018, 0.660226, 0.778157, 0.919024, 1.069049,
+        1.214676, 1.359746, 1.519032, 1.671407, 1.812158, 1.997596,
+        2.400000, 2.990000,
+    ],
+    dtype=np.float64,
+)
+OWN_STAR_BLN = np.array(
+    [
+        0.016815, 0.016044, 0.011874, 0.011370, 0.010329, 0.009152,
+        0.008151, 0.007222, 0.005833, 0.004836, 0.003399, 0.001694,
+        -0.000138, -0.002381, -0.004350, -0.006842, -0.009659, -0.012360,
+        -0.017141, -0.023191,
+    ],
+    dtype=np.float64,
+)
 
 # 28-star Pickles stellar locus (A0V..M6V) through CFHT MegaCam g, r.MP9602, i
 PICKLES_GR = np.array(
@@ -116,7 +174,7 @@ _PICKLES_S_BY_GR = _PICKLES_S[_PICKLES_GR_ORDER]
 class MegacamChromaticTensor:
     """12-parameter MegaCam WFC optical chromaticity + Maunakea DCR parameters."""
 
-    p_see: float = 0.9504
+    p_see: float = 0.84
     dT_opt_arcsec2: float = -0.00125
     dT_opt_x_arcsec2: float = +0.04149
     dT_opt_y_arcsec2: float = +0.03618
@@ -180,9 +238,10 @@ def star_spectral_moments(
     s_val = np.where((~np.isfinite(s_val)) & ok_gr, np.interp(gr, _PICKLES_GR_SORTED, _PICKLES_S_BY_GR), s_val)
 
     valid = np.isfinite(s_val)
-    s_clip = np.clip(np.where(valid, s_val, _PICKLES_S[19]), _PICKLES_S[0], _PICKLES_S[-1])
-    b_ln = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_BLN), MEAN_STAR_BLN_644)
-    v_dcr = np.where(valid, np.interp(s_clip, _PICKLES_S, PICKLES_VDCR), MEAN_STAR_VDCR)
+    s_clip_b = np.clip(np.where(valid, s_val, 1.0), OWN_STAR_S_KNOTS[0], OWN_STAR_S_KNOTS[-1])
+    s_clip_v = np.clip(np.where(valid, s_val, _PICKLES_S[19]), _PICKLES_S[0], _PICKLES_S[-1])
+    b_ln = np.where(valid, np.interp(s_clip_b, OWN_STAR_S_KNOTS, OWN_STAR_BLN), MEAN_STAR_BLN_644)
+    v_dcr = np.where(valid, np.interp(s_clip_v, _PICKLES_S, PICKLES_VDCR), MEAN_STAR_VDCR)
     return b_ln, v_dcr, valid
 
 
@@ -192,22 +251,52 @@ def gaia_star_spectral_moments(
     *,
     faint_mag_cut: float = 19.5,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Map Gaia DR3 ``BP - RP`` onto MegaCam r.MP9602 ``(b_ln, v_dcr_45, valid)``.
+    """Map Gaia DR3 ``BP - RP`` and MegaCam ``r`` magnitude onto ``(b_ln, v_dcr_45, valid)``.
 
+    Uses the DESI-calibrated 2D ``(BP - RP, r)`` table with bilinear interpolation
+    across magnitude so faint-star Gaia ``BP - RP`` Eddington bias is removed.
     Stars without a Gaia ``BP - RP`` match that are fainter than ``faint_mag_cut``
-    receive the calibrated magnitude-dependent faint-star mean so they do not
-    inherit the bluer mean of Gaia-bright stars.
+    receive the smooth magnitude-dependent mean for unmatched stars.
     """
     col = np.asarray(bp_rp, dtype=np.float64)
     has_gaia = np.isfinite(col) & (col > -1.0) & (col < 5.0)
-    col_c = np.clip(np.where(has_gaia, col, 1.5), GAIA_BPRP_KNOTS[0], GAIA_BPRP_KNOTS[-1])
+    col_b = np.clip(np.where(has_gaia, col, 1.5), GAIA_BPRP_KNOTS[0], GAIA_BPRP_KNOTS[-1])
+    col_v = np.clip(np.where(has_gaia, col, 1.5), GAIA_VDCR_BPRP_KNOTS[0], GAIA_VDCR_BPRP_KNOTS[-1])
 
-    b_ln = np.where(has_gaia, np.interp(col_c, GAIA_BPRP_KNOTS, GAIA_BPRP_BLN), MEAN_STAR_BLN_644)
-    v_dcr = np.where(has_gaia, np.interp(col_c, GAIA_BPRP_KNOTS, GAIA_BPRP_VDCR), MEAN_STAR_VDCR)
+    if mag_r is None:
+        b_has = np.interp(col_b, GAIA_BPRP_KNOTS, GAIA_BPRP_BLN)
+        mr = None
+    else:
+        mr = np.asarray(mag_r, dtype=np.float64)
+        # Bright reference mag (19.0) where a Gaia-matched star has non-finite mag_r
+        mr_for_has = np.where(np.isfinite(mr), mr, 19.0)
+        n_r = len(GAIA_MAG_KNOTS)
+        r_idx = np.clip(
+            np.interp(mr_for_has, GAIA_MAG_KNOTS, np.arange(n_r, dtype=np.float64)),
+            0.0,
+            n_r - 1.0,
+        )
+        lo = np.minimum(r_idx.astype(np.int64), n_r - 2)
+        hi = lo + 1
+        frac = r_idx - lo
+        # Evaluate 1D colour interpolation on each magnitude column, then blend
+        c_idx = np.clip(
+            np.interp(col_b, GAIA_BPRP_KNOTS, np.arange(len(GAIA_BPRP_KNOTS), dtype=np.float64)),
+            0.0,
+            len(GAIA_BPRP_KNOTS) - 1.0,
+        )
+        c_lo = np.minimum(c_idx.astype(np.int64), len(GAIA_BPRP_KNOTS) - 2)
+        c_hi = c_lo + 1
+        c_f = c_idx - c_lo
+        b_lo = (1.0 - c_f) * GAIA_BPRP_MAG_BLN[c_lo, lo] + c_f * GAIA_BPRP_MAG_BLN[c_hi, lo]
+        b_hi = (1.0 - c_f) * GAIA_BPRP_MAG_BLN[c_lo, hi] + c_f * GAIA_BPRP_MAG_BLN[c_hi, hi]
+        b_has = (1.0 - frac) * b_lo + frac * b_hi
+
+    b_ln = np.where(has_gaia, b_has, MEAN_STAR_BLN_644)
+    v_dcr = np.where(has_gaia, np.interp(col_v, GAIA_VDCR_BPRP_KNOTS, GAIA_BPRP_VDCR), MEAN_STAR_VDCR)
     valid = has_gaia.copy()
 
-    if mag_r is not None:
-        mr = np.asarray(mag_r, dtype=np.float64)
+    if mr is not None:
         faint = (~has_gaia) & np.isfinite(mr) & (mr >= float(faint_mag_cut))
         if np.any(faint):
             mr_c = np.clip(np.where(faint, mr, FAINT_STAR_MAG_KNOTS[0]), FAINT_STAR_MAG_KNOTS[0], FAINT_STAR_MAG_KNOTS[-1])
@@ -810,7 +899,8 @@ def evaluate_chromatic_3_from_header(
         + params.dT_opt_x_arcsec2 * x_deg
         + params.dT_opt_y_arcsec2 * y_deg
     )
-    dlnT = (params.p_see + dT_opt / T_safe) * db + params.c_dcr_size * (dv * tan2_z / T_safe)
+    p_see = float(hdr["JPSF_PSE"]) if "JPSF_PSE" in hdr else float(params.p_see)
+    dlnT = (p_see + dT_opt / T_safe) * db + params.c_dcr_size * (dv * tan2_z / T_safe)
 
     dcr_e = params.c_dcr_ellip * (dv * tan2_z / (2.0 * T_safe))
     M1_opt = params.M1_opt_arcsec2 + params.M1_opt_x_arcsec2 * x_deg + params.M1_opt_y_arcsec2 * y_deg
