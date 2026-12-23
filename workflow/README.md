@@ -859,6 +859,25 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   row per `NGMIX_SLOT`, which repeats them, so `OBJECT_ID` alone is not unique:
   `NGMIX_SLOT == 0` keeps each detection once, and (`OBJECT_ID`, `NGMIX_SLOT`)
   names a row.
+
+  Per-image detection (`per_image_detection: true`) finds galaxies on the whole
+  sky of the tile, whatever the tile detection found, and adds
+  (`<TYPE>` is `NOSHEAR`, `1P`, `1M`, `2P` or `2M`; the full list is
+  `config/cfis/final_cat_per_image.param`):
+
+  | column | meaning |
+  |---|---|
+  | `NGMIX_SLOT` | the row's place among those that share a tile object, from 0; a tile object with no galaxy nearest to it keeps one row, which no image detected |
+  | `RA`, `DEC` | the row's own position [deg]; the `MASK_*` columns of the UNIONS sky maps and `PRIMARY` are read there |
+  | `NGMIX_DETECTED_<TYPE>` | whether this image has a galaxy in the row: select on it for the image whose shapes are averaged |
+  | `NGMIX_RA_<TYPE>`, `NGMIX_DEC_<TYPE>` | the centre fitted on this image, on the unsheared sky [deg] |
+  | `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how it was found, its peak significance, and its outline's area [pixels] |
+  | `TILE_OBJECT_DIST` | from (`RA`, `DEC`) to the nearest tile object [arcsec], at any distance: the object whose `NUMBER`, `OBJECT_ID`, `XWIN_WORLD`, photometry and photo-z the row carries |
+
+  `TILE_OBJECT_DIST` is a diagnostic: **never cut or bin on it**. The rows far
+  from a tile object are the galaxies the tile's one detection missed, so
+  dropping them selects on that detection, which does not respond to shear, and
+  biases the shear.
   Both reconcile through one shared module (`hdf5_reconcile.py`) so the
   campaign's two products cannot disagree about what an output owes its inputs.
   Each adds the units that have no dataset, drops datasets whose unit left the
