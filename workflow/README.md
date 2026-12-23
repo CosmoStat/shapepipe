@@ -28,17 +28,17 @@ A run config with a name and a tile list is a whole run:
 ```yaml
 run: my_campaign
 tile_list: /path/to/tiles.txt
+tractor: {bands: "u,g,r,i,z"}   # photometry; leave out for shapes alone
+frostz_photoz: true             # photo-z from it
 ```
 
 ```bash
-workflow/bin/sp run -c my_run.yaml       # or sp stage, then sp submit: "Campaigns as shards" below
+workflow/bin/sp stage  -c my_run.yaml    # fetch its inputs, on a node with internet
+workflow/bin/sp submit -c my_run.yaml    # run it: "Campaigns as shards" below
 ```
 
-It reads raw exposures, r-band coadds, Gaia and the UNIONS sky masks, and ends
-in `<products_dir>/final_cat_<run>.hdf5` (shapes) and `full_starcat_<run>.hdf5`
-(PSF stars). Naming the other bands' tiles adds photometry, and naming the
-trained photo-z weights adds photo-z, to the same catalogue; without them the
-run says so and measures shapes alone. `workflow/examples/` holds complete run
+It ends in `<products_dir>/final_cat_<run>.hdf5` (shapes, photometry, photo-z)
+and `full_starcat_<run>.hdf5` (PSF stars). `workflow/examples/` holds complete run
 configs: `self_contained.yaml` (all of the above on two real tiles),
 `catalogue_joined.yaml` (detections joined to the UNIONS catalogue and stock
 ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
@@ -46,12 +46,12 @@ ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
 
 | stage | rules | what it does | runs on |
 |---|---|---|---|
-| inputs | `tile_get_images`, `tile_uncompress`, `tile_find_exposures`, `exp_get_images`, `tile_gaia_stars` | fetch or link the coadds, the exposures in each one's header, and the Gaia stars around each tile | CPU |
+| inputs | `tile_get_images`, `tile_uncompress`, `tile_find_exposures`, `exp_get_images`, `tile_gaia_stars`, `exp_gaia_stars` | fetch or link the coadds, the exposures in each one's header, and the Gaia stars around each tile and, where the PSF fit needs them, each exposure | CPU |
 | masking | `exp_split`, `exp_weightmask` | split each exposure by CCD; from its pixels, mask saturation, bleed trails and cosmic rays and make inverse-variance weights (`exposure_masking: survey` takes the delivered weights and flags) | CPU |
 | PSF | `exp_psf` | select stars and fit the PSF: PSFEx smoothed over the focal plane, or a fit to the pixels without PSFEx (`psfex_reg_prior: stack5`, `rung2_nonaffine`, ...) | PSFEx CPU; pixel fit either |
 | detection | `tile_detect` | SExtractor on the coadd, with object IDs, blend groups and star masks | CPU |
-| photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when `tractor.band_dirs` is set; a tile without an image and weight in one of the bands is an error | either |
-| photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
+| photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when it is set; a tile without an image and weight in one of the bands is an error | either |
+| photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, under `frostz_photoz: true` | either |
 | stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
 | shapes | `tile_ngmix` | metacalibration; on each of the five images, detect again and fit | either |
 | catalogues | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | one catalogue per tile, then the campaign's | CPU |
@@ -64,23 +64,39 @@ included when fused with it), beside ngmix's own: one process holds the
 compiled programs, and the rules send it their exposures and tiles.
 `ngmix_backend` alone decides whether `sp submit` asks for a GPU.
 
-**Inputs that are neither pixels nor public catalogues:**
+### What a run reads
 
-| input | key | why |
-|---|---|---|
-| UNIONS sky masks (11 HealSparse maps) | `inputs.masks` | the hand-drawn map keeps stars in M33 and other large objects out of the PSF model, and no pixel rule makes it; all eleven become `MASK_*` columns. Required |
-| dust map | `tractor.dust_map` | public (SFD E(B−V), e.g. LAMBDA's `lambda_sfd_ebv.fits`), but read from disk: photo-z are fitted to dereddened colours. Required for photo-z |
-| photo-z weights | `frostz.bundle` | template corrections and priors trained on spectroscopic redshifts; built once with `python -m shapepipe.modules.frostz_package.bundle` |
-| MegaCam optics and colour terms | in the code | the pixel PSF fit's prior on the focal plane and its response to colour, measured on UNIONS stars; used only by that fit |
-| UNIONS tile catalogues | `inputs.catalogues` | only for `tile_detection: unions_catalogue` |
-| simulated PSF stamps | `psf_dict` | only for `psf_model: fake` |
+`sp stage` fetches everything below but the photo-z weights into the directories
+of the machine's entry in `config.yaml`, once for all campaigns. It needs a CADC
+certificate of a member of the collaboration (`cadc-get-cert`), and compares each
+file with the archive's md5 or with one held in `scripts/stage_cadc.py`. A run
+that lacks a file all its tiles read stops before any job and names it; `sp
+submit` holds back a shard whose images are not all there.
 
-Two inputs are pixels or public but not fetched by the workflow: the other
-bands' tiles (`sp stage` fetches r), and the Gaia files of the options that
-need stars around whole exposures. `gaia_binary_cat`
-(`star_selection_hsm_gaia*`) comes from `scripts/build_gaia_binaries.py
---tile-list`, and `gaia_colour_cat` (pixel PSF with colour) is a table of `ra`,
-`dec` and `bp_rp`.
+| input | from | fetched | why it is not made here |
+|---|---|---|---|
+| r coadds and weights | CADC, `tiles_DR6` | for each tile, into `inputs.tiles` | pixels |
+| u, i, z2 coadds and weights; g, z coadds, which hold their variance | CADC: `tiles_DR6` (u), `whigs` (g, HSC), `panstarrs/DR4gold` (i, z2), `wishes_1` (z, HSC) | those in `tractor.bands`, into `inputs.tiles`; not every tile has every band, and the stage first lists those that lack one | pixels |
+| exposures, weights and flags | CADC: `pitcairn`, `weights`, `flags` | those named in each r coadd's header, into `inputs.exposures` | pixels |
+| Gaia DR3 stars around each tile: star masks, `STAR_FLAG` | ESA's Gaia archive | into `inputs.gaia`; missing ones by `sp submit`, or by the run | public catalogue |
+| Gaia DR3 stars around each exposure: the binaries `psf_star_selection: star_selection_hsm_gaia*` rejects, and the colours of a PSF model with a colour term (`psfex_reg_prior: stack5`, ...) | the same | the same, when one of them is used | public catalogue |
+| UNIONS sky masks, 11 HealSparse maps (5 GB) | CADC, `weak_lensing/ShapePipe/masks` | into `inputs.masks`, the version of 29 Sep 2026 | the regions around M33 and other large objects were drawn by hand, and keep their stars out of the PSF model |
+| dust map (200 MB) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175), SFD E(B−V) | for photometry, into `inputs.aux` | public map, measured from infrared sky surveys |
+| photo-z weights, `frostz_bundle.npz` (5 MB) | **by hand**: ask Calum Murray or Cail Daley, and put it in `inputs.aux` | no | trained once by a collaborator on UNIONS photometry matched to spectroscopic redshifts, and in no shared archive |
+| MegaCam optics and colour terms | in the code | no | the pixel PSF fit's prior on the focal plane, measured once on UNIONS stars |
+| UNIONS tile catalogues | CADC, `tiles_DR6` | into `inputs.catalogues`, only for `tile_detection: unions_catalogue` | they are the catalogue that option joins |
+| simulated PSF stamps | the simulation, `psf_dict` | no; only for `psf_model: fake` | the simulation's truth |
+
+A key names a file of your own instead: `tractor.band_dirs`, `tractor.dust_map`,
+`frostz.bundle`, `gaia_star_cat` (all tiles' stars), `gaia_binary_cat` and
+`gaia_colour_cat` (all exposures'). `frostz_package.bundle` makes a bundle of
+newly trained weights. The masks and the dust map change version with the code;
+the stage stops at a map of another size rather than reading or replacing it.
+An image that the archive has replaced since it was staged is not noticed:
+delete it to fetch it again.
+
+An image simulation fetches nothing. Where its PSF is fitted to stars selected
+with Gaia, it names `gaia_binary_cat`.
 
 ### Adding a variant
 
@@ -154,7 +170,7 @@ a login node, all reading the same run config:
 ```bash
 export SP_PROFILE=fir                          # the machine: profile + machines: entry
 workflow/bin/sp container pull --tag docker://ghcr.io/cosmostat/shapepipe:<tag>
-workflow/bin/sp stage  -c patch.yaml --masks   # tiles, exposures, masks from CADC; stars from Gaia
+workflow/bin/sp stage  -c patch.yaml           # every input of the run: "What a run reads"
 workflow/bin/sp submit -c patch.yaml           # one job per unfinished, staged shard
 workflow/bin/sp status -c patch.yaml           # per-shard state and cost
 ```
@@ -169,17 +185,16 @@ tile_list: /path/to/tiles.txt
 ```
 
 - **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
-  list and, from each tile header's HISTORY cards, its exposures, over
-  parallel HTTPS streams with the CADC proxy (`~/.ssl/cadcproxy.pem`); it
-  resumes from whatever is on disk, so rerun it freely. It adds each tile's Gaia
-  stars from ESA's archive and, for a catalogue-joined run, the UNIONS
-  catalogues; `--masks` adds the eleven DR6 HealSparse masks. Where it may run: see below.
+  list, in each band the run measures, and, from each tile header's HISTORY
+  cards, its exposures, over parallel HTTPS streams with the CADC proxy
+  (`~/.ssl/cadcproxy.pem`), with the other inputs of "What a run reads" above; it
+  resumes from whatever is on disk, so rerun it freely. Where it may run: see below.
 - **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
   `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and
   submits every shard that is not complete, not queued and fully staged,
   round-robin over the machine's accounts. It first fetches the Gaia stars that
-  `inputs.gaia` lacks for those shards' tiles. Rerun it as staging progresses or
+  `inputs.gaia` lacks for those shards' tiles and exposures. Rerun it as staging progresses or
   after failures: a failed shard is resubmitted whole. The machine entry's
   `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
   job on whole-node clusters, sbatch flags); a run config's `shards:`
@@ -412,7 +427,7 @@ campaign that changes them changes them too. The defaults that differ are:
   `ngmix_weight_source` in a run config makes them the same;
 - the PSF, the exposure masks and the CCD bounds (`config.yaml`'s
   `input_types:`);
-- the Gaia stars, which a simulation does not fetch.
+- the Gaia stars and the dust map, which a simulation does not fetch.
 
 A simulation run sets `input_type: image_sims`, which points `$SP_CONFIG` at
 `config/cfis_image_sims/`. That directory holds real files only for the stages
@@ -606,7 +621,7 @@ workflow/
   bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/status)
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
-    exposure.smk         per-exposure: get_images, split, weightmask, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
+    exposure.smk         per-exposure: get_images, gaia_stars, split, weightmask, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
     tile.smk             per-tile: exp forest, merge_headers, gaia_stars, detect, tractor, frostz, vignets, ngmix, merge, make_cat; campaign final_cat_merge
   scripts/
     build_index.py       prepare-phase run_index.sqlite builder (plain script)
@@ -625,7 +640,8 @@ workflow/
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
     allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
     shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
-    stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault, stars from Gaia
+    stage_cadc.py        `sp stage`: tiles in every band, exposures, catalogues and masks from the CADC vault, stars from Gaia, the dust map from Zenodo
+    build_gaia_binaries.py  the Gaia stars and binaries around tiles or an exposure (rules tile_gaia_stars, exp_gaia_stars)
     compare_runs.py      summarize a run's products; compare two summaries
 profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trillium, candide): SLURM executor; apptainer SDM and binds
 ```
@@ -844,7 +860,7 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   | column | meaning |
   |---|---|
   | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER (native detection columns) |
-  | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction where `tractor.dust_map` is set; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
+  | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction unless `tractor.dust_map` is empty; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
   | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction |
   | `OK_<band>` | whether the band was measured for the object |
   | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than `frostz.min_bands` bands |

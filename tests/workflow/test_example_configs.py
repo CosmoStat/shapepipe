@@ -89,8 +89,8 @@ def test_release_candidate_psf_settings_reach_the_psf_fit(
     """v2.1.0-rc.2: PSFEx with joint_stars, 10% of each CCD's stars held out,
     Gaia-vetted star selection and the count-aware reserve gate."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    gaia = campaign.config["gaia_binary_cat"]
-    campaign.apply_example("release_v2.1.0-rc.2", gaia_binary_cat=gaia)
+    campaign.config.pop("gaia_binary_cat")
+    campaign.apply_example("release_v2.1.0-rc.2")
     rules, ngmix, psf, _ = _plan(campaign, resolve_dag)
     assert "tile_get_catalogue" in rules
     for line in (
@@ -98,7 +98,7 @@ def test_release_candidate_psf_settings_reach_the_psf_fit(
         "export SP_STAR_SELECTION='star_selection_hsm_gaia_90'",
         "export SP_STAR_TRAIN_RATIO='90'",
         "export SP_STAR_TEST_RATIO='10'",
-        f"export SP_GAIA_BINARY_CAT='{gaia}'",
+        f"export SP_GAIA_BINARY_CAT='{campaign.run_dir}/exp/22/2243881/gaia_stars.npz'",
         "export SP_PSF_RESERVE_REF_N='12'",
     ):
         assert line in psf.split("\n")

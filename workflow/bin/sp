@@ -26,9 +26,9 @@
 #                      inside an allocation, start one ngmix GPU server per GPU
 #                      and print the shell line that exports SP_NGMIX_SERVER
 #                      (workflow/scripts/gpu_servers.py).
-#   sp stage [-c FILE] [--masks] [--streams N]
-#                      fetch the campaign's tiles and exposures from the CADC
-#                      vault for `retrieve: symlink`; login node, resumable
+#   sp stage [-c FILE] [--streams N]
+#                      fetch the campaign's inputs (README.md, "What a run
+#                      reads") for `retrieve: symlink`; login node, resumable
 #                      (workflow/scripts/stage_cadc.py).
 #   sp report [ARGS...]  emit run_report.json (mid-run is fine).
 #   sp container VERB    manage the image every job runs inside: pull, status,

@@ -362,3 +362,12 @@ def test_a_run_without_the_photoz_weights_says_where_to_get_them(
     with pytest.raises(WorkflowError, match="photo-z weights .* ask him or .* put it there"):
         with resolve_dag(c):
             pass
+
+
+def test_a_run_of_its_own_detections_names_no_catalogue_directory(tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "campaign")
+    c.config["machines"]["candide"]["data"]["inputs"]["catalogues"] = ""
+    c.write_config()
+    with resolve_dag(c) as r:
+        assert "tile_get_catalogue" not in r.declared_rule_names
+        assert r.jobs_for("tile_make_cat")

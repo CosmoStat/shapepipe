@@ -12,16 +12,17 @@ stage. A run that masks Gaia stars itself (run_config.fetches_gaia) also gets
 the stars around each tile, and one that chooses or colours its PSF stars with
 Gaia (run_config.fetches_exposure_gaia) those around each exposure, from ESA's
 Gaia archive into `inputs.gaia` where it is set, for compute nodes that cannot
-reach the archive; `sp submit` fetches those still missing. The files all tiles read (`shared_files`) come first, each checked
-against the md5 held here: the UNIONS sky masks, into `inputs.masks`, and for
-photometry the dust map, from Zenodo into `inputs.aux`.
+reach the archive; `sp submit` fetches those still missing. The files all tiles
+read (`shared_files`) come first, each checked against the md5 held here: the
+UNIONS sky masks, into `inputs.masks`, and for photometry the dust map, from
+Zenodo into `inputs.aux`.
 
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
 each file of 64 MB or more over `--ranges` byte ranges, default 4) authenticated
 with the CADC proxy certificate (`~/.ssl/cadcproxy.pem`, `--cert`). Each file
 lands under a temporary name, is compared with the archive's md5 and is renamed
-into place, so an interrupted run resumes from whatever exists. Shared by many campaigns: inputs are keyed by
-tile and exposure id, never by campaign.
+into place, so an interrupted run resumes from whatever exists. Shared by many
+campaigns: inputs are keyed by tile and exposure id, never by campaign.
 
 The exposure list of a tile is the same one `tile_find_exposures` derives in
 the workflow, read here without astropy: `sp submit` imports this module on
@@ -323,8 +324,8 @@ def _fetch_ranged(url, part, cert, size, ranges):
 def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20, md5=None):
     """Fetch one file to dest atomically; a non-empty dest is kept.
 
-    The file must have the given md5, by default the one the vault states. Files of at least
-    `min_ranged` bytes come over `ranges` concurrent byte ranges when
+    The file must have the given md5, by default the one the vault states. Files
+    of at least `min_ranged` bytes come over `ranges` concurrent byte ranges when
     `ranges` > 1. Returns the bytes fetched (0 when dest was already there).
     """
     if dest.is_file() and dest.stat().st_size > 0:

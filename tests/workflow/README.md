@@ -24,6 +24,7 @@ An out-of-scope consumer has finished its vignets, and another consumer is expli
 A prepare parse does not build the index, so no prepare invocation is necessary.
 
 The run configuration exercises `machine: candide` and `$base_dir`/`$run` expansion for both input types.
+The files all tiles read (the sky masks, the dust map, the photo-z weights) are empty placeholders where that entry looks for them, since the parse stops without them.
 Scratch and persistent roots differ, and the products directory's basename deliberately differs from `run:`.
 The three modes are `data+psfex`, `data+mccd`, and `image_sims+fake`.
 `final_cat_merge` is present in all three: it merges galaxy catalogues regardless of the PSF source.
