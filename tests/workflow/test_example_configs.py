@@ -6,6 +6,29 @@ import pytest
 
 from shapepipe.modules.ngmix_package.ngmix import WEIGHT_SOURCE
 from tests.workflow.harness import EXAMPLES, Campaign
+from tests.workflow.params import params_pin
+
+# The science settings of the 50-tile test run on real sky that the PSF, detection
+# and shapes seats measured, as that run's config wrote them. Its engines were all
+# `cpu`, which on a node without a GPU is what the default `auto` runs.
+TESTED = {
+    "tile_detection": "sextractor",
+    "native_detection_cols": True,
+    "ngmix_backend": "numba",
+    "single_epoch": False,
+    "psf_star_selection": "star_selection_hsm_gaia_90",
+    "psfex_reg_prior": "stack5",
+    "psf_reserve_ref_n": 12,
+    "detect_kernel": "coadd_psf_map",
+    "detect_thresh": 4.0,
+    "detect_segmentation": "round",
+    "counter_psf_filter": True,
+    "counter_psf_strength": 0.6,
+    "tractor_photometry": True,
+    "frostz_photoz": True,
+}
+TESTED_TRACTOR = {"sky_refit_sigma": 5.0, "n_workers": 8}
+TESTED_FROSTZ = {"fused_with_tractor": True}
 
 
 def _plan(campaign, resolve_dag):
@@ -58,13 +81,36 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
     assert WEIGHT_SOURCE == "bkg_rms"
 
 
-def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
-    """The default's detection and fits, with Tractor and frostz in the
-    final catalogue."""
+def _self_contained(tmp_path):
+    """The five-band example, with Gaia files of the fixture's own."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     gaia = tmp_path / "stars.npz"
     gaia.touch()
-    campaign.apply_example("self_contained", gaia_star_cat=str(gaia))
+    campaign.apply_example("self_contained", **{
+        f"gaia_{name}_cat": str(gaia) for name in ("star", "binary", "colour")})
+    return campaign
+
+
+def test_the_minimal_config_plans_the_tested_configuration(tmp_path, resolve_dag):
+    """Writing out every science setting of the tested configuration over an
+    example that names only tiles, inputs and bands changes no command."""
+    campaign = _self_contained(tmp_path)
+    assert not {*TESTED, *TESTED_TRACTOR, *TESTED_FROSTZ} & {
+        *campaign.config, *campaign.config["tractor"], *campaign.config["frostz"]}
+    with resolve_dag(campaign) as dag:
+        minimal = params_pin(dag)
+    campaign.config.update(TESTED)
+    campaign.config["tractor"].update(TESTED_TRACTOR)
+    campaign.config["frostz"].update(TESTED_FROSTZ)
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        assert params_pin(dag) == minimal
+
+
+def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
+    """The default's detection and fits, with Tractor and frostz in the
+    final catalogue."""
+    campaign = _self_contained(tmp_path)
     rules, ngmix, _, merge = _plan(campaign, resolve_dag)
     assert "tile_get_catalogue" not in rules
     assert "tile_tractor" in rules
@@ -131,4 +177,4 @@ def test_release_candidate_psf_settings_run_under_the_default_detection(
 def test_every_example_is_tested():
     assert {p.stem for p in EXAMPLES.glob("*.yaml")} == {
         "self_contained", "catalogue_joined", "release_v2.1.0-rc.2",
-        "image_sims"}
+        "psfex_and_round_filter", "image_sims"}
