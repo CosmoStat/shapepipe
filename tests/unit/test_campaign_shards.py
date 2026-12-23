@@ -210,8 +210,7 @@ def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
 
 
 def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
-    """The stars land beside the other inputs, a shard without them is not
-    staged, and a second pass keeps them."""
+    """The stars land beside the other inputs, and a second pass keeps them."""
     stage_cadc = _load("stage_cadc")
     asked = []
 
@@ -234,10 +233,38 @@ def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
         stage_cadc.stage(tiles, inputs, "cert", streams=2,
                          include_catalogues=False, gaia=True)
     assert sorted(asked) == [(["202.273"], True), (["203.273"], True)]
-    options = dict(include_catalogues=False, gaia=True)
-    assert stage_cadc.staged(tiles, inputs, **options)
-    stage_cadc.gaia_path("203.273", inputs).unlink()
-    assert not stage_cadc.staged(tiles, inputs, **options)
+    assert stage_cadc.gaia_path("203.273", inputs).read_bytes() == b"stars"
+
+
+def test_submit_fetches_the_gaia_stars_its_shards_lack(tmp_path, monkeypatch):
+    """The stars are on disk before the job that reads them is queued, for the
+    shards it submits only; candide's machine entry names the directory."""
+    monkeypatch.setenv("USER", "someone")
+    monkeypatch.setenv("LOGNAME", "someone")
+    candide = _campaign(tmp_path, monkeypatch, machine="candide")
+    assert candide.cfg["inputs"]["gaia"] == "/n23data1/someone/unions-pipeline/gaia"
+
+    gaia = tmp_path / "gaia"
+    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1},
+                  inputs={"gaia": str(gaia)})
+    done = c.root / "shard_000" / "COMPLETE.json"
+    done.parent.mkdir(parents=True)
+    done.touch()
+
+    def build(tiles, path, **kwargs):
+        Path(path).write_text(" ".join(tiles))
+
+    def sbatch(cmd, **kwargs):
+        assert (gaia / "gaia-203.273.npz").read_text() == "203.273"
+        return "7\n"
+
+    monkeypatch.setattr(shards.stage_cadc.build_gaia_binaries, "build_catalogue", build)
+    monkeypatch.setattr(shards.subprocess, "check_output", sbatch)
+    shards.cmd_submit(c, Namespace(shards="", dry_run=True))
+    assert not gaia.exists()
+    shards.cmd_submit(c, Namespace(shards="", dry_run=False))
+    assert [j["shards"] for j in c.submitted()] == [["shard_001"]]
+    assert [p.name for p in gaia.iterdir()] == ["gaia-203.273.npz"]
 
 
 def test_tile_store_goes_where_the_run_config_then_the_machine_says(tmp_path):

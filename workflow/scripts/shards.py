@@ -21,7 +21,9 @@ as the root under which each shard publishes:
 
 `submit` submits every shard that is not complete, not queued and, for
 `retrieve: symlink`, fully staged (`sp stage`); rerun it to pick up the rest.
-A failed shard is resubmitted whole. The shard shape and the Slurm accounts
+A failed shard is resubmitted whole. A run that masks Gaia stars itself gets the
+stars its shards' tiles lack fetched into `inputs.gaia` first, since a compute
+node may not reach the archive. The shard shape and the Slurm accounts
 come from the machine entry's `shards:` block in workflow/config.yaml, which
 a run config's own top-level `shards:` overrides key by key:
 
@@ -216,11 +218,14 @@ def cmd_submit(c, a):
             continue
         if symlink and not stage_cadc.staged(
             c.shards[s], c.cfg["inputs"],
-            include_catalogues=include_catalogues, gaia=gaia,
+            include_catalogues=include_catalogues,
         ):
             print(f"[not staged] {s}")
             continue
         todo["prep" if ngmix_job else ""].append(s)
+    if gaia and not a.dry_run:
+        stage_cadc.fetch_gaia_stars(
+            [t for s in todo[""] + todo["prep"] for t in c.shards[s]], c.cfg["inputs"])
 
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)

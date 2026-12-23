@@ -178,7 +178,8 @@ tile_list: /path/to/tiles.txt
   `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and
   submits every shard that is not complete, not queued and fully staged,
-  round-robin over the machine's accounts. Rerun it as staging progresses or
+  round-robin over the machine's accounts. It first fetches the Gaia stars that
+  `inputs.gaia` lacks for those shards' tiles. Rerun it as staging progresses or
   after failures: a failed shard is resubmitted whole. The machine entry's
   `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
   job on whole-node clusters, sbatch flags); a run config's `shards:`

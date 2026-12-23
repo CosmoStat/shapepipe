@@ -90,6 +90,7 @@ class Campaign:
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",
                 "catalogues": "$base_dir/inputs/$run/catalogues",
+                "gaia": "",
             },
             "outputs": {
                 "run_dir": "$base_dir/scratch/$run",

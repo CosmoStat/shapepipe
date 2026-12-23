@@ -126,9 +126,9 @@ input_types:
 # - inputs.catalogues: UNIONS per-tile catalogues, a local directory
 #   (symlinked in) or a vos: URL; read only under tile_detection:
 #   unions_catalogue
-# - inputs.gaia (optional): directory `sp stage` fills with each tile's Gaia
-#   stars, gaia-<tile>.npz; a tile without its file queries the Gaia archive
-#   from the node Snakemake runs on
+# - inputs.gaia (optional): directory `sp stage` and `sp submit` fill with each
+#   tile's Gaia stars, gaia-<tile>.npz; a tile without its file queries the Gaia
+#   archive from the node Snakemake runs on
 # - psf_dict: simulation PSF stamps (psf_model: fake)
 # - outputs.run_dir: (scratch) run directory, where tmp files will be stored
 # - outputs.products_dir: path to final products (default run_dir; one root
@@ -281,7 +281,9 @@ machines:
     # pscomp nodes have 48-64 cores, 515 GB-1 TB and at least 0.9 TB of
     # node-local /scratch; comp nodes 24-48 cores and 128-386 GB. n17 serves
     # /n17data and has no /automnt/n17data, the path the login node resolves
-    # it to; n36 is not for ShapePipe jobs.
+    # it to; n36 is not for ShapePipe jobs. Compute nodes without internet
+    # (n34, n35) reach neither the CADC vault nor the Gaia archive: a shard needs
+    # its images on disk (`retrieve: symlink`), and `sp submit` fetches the stars.
     base_dir: /n17data/UNIONS/WL
     shards:
       tiles: 2
@@ -303,6 +305,7 @@ machines:
       inputs:
         masks: $base_dir/masks/dr6-2026-08
         catalogues: vos:cfis/tiles_DR6
+        gaia: /n23data1/$USER/unions-pipeline/gaia
       # /n23data1 has the bandwidth and the room; /n17data does not.
       outputs: &candide_outputs
         run_dir: /n23data1/$USER/unions-pipeline/work/$run
