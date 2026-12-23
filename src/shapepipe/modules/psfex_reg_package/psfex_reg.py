@@ -729,16 +729,22 @@ def regularize_exposure_psfs(
         priors = {c: np.zeros_like(v["L_glob"]) for c, v in loaded.items()}
 
     star_grids = {}
+    star_fits = {}
     jax_grids = {}
     if prior_mode == "joint_stars":
         from shapepipe.modules.psfex_reg_package import star_field
 
-        if not star_paths or len(star_paths) < 2:
-            raise ValueError("prior_mode='joint_stars' requires star_paths=(train_paths, reserve_paths)")
-        train, reserve = (
-            {_ccd_id_from_path(p): p for p in paths} for paths in star_paths[:2]
+        if not star_paths or not star_paths[0]:
+            raise ValueError(
+                "prior_mode='joint_stars' requires star_paths with training catalogues"
+            )
+        train = {_ccd_id_from_path(p): p for p in star_paths[0]}
+        reserve = (
+            {_ccd_id_from_path(p): p for p in star_paths[1]}
+            if len(star_paths) > 1 and star_paths[1]
+            else {}
         )
-        star_grids = star_field.star_fields(
+        star_grids, star_fits = star_field.star_fields(
             {
                 c: {
                     "modes": local_to_global(priors[c], c),
@@ -752,6 +758,7 @@ def regularize_exposure_psfs(
             },
             train_only=bool(norm_split),
             eps=star_field_eps,
+            return_fit=True,
         )
     elif is_jax_rung1:
         from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
@@ -826,7 +833,13 @@ def regularize_exposure_psfs(
                     "STAR_FIELD trained on training half only",
                 )
             if ccd in star_grids:
-                star_field.write_star_field(hdul, star_grids[ccd], L_reg_loc[0])
+                star_field.write_star_field(
+                    hdul,
+                    star_grids[ccd],
+                    L_reg_loc[0],
+                    star_fit=star_fits.get(ccd),
+                    ccd=ccd,
+                )
             elif ccd in jax_grids:
                 from shapepipe.modules.jax_psf_package import (
                     pipeline as jax_pipe,

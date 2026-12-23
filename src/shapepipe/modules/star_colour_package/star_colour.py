@@ -48,6 +48,8 @@ class StarColour:
 
     def match(self, ra, dec):
         """Return colour (NaN if unmatched or colourless) and rejection flag."""
+        if len(ra) == 0:
+            return np.empty(0, dtype=float), np.empty(0, dtype=bool)
         d, i = self._tree.query(_xyz(ra, dec), distance_upper_bound=self._radius)
         ok = np.isfinite(d)
         j = np.where(ok, i, 0)

@@ -798,30 +798,61 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   and stores `CCD_NB` as an int. Every row also carries the ASCII exposure ID
   `EXP_ID` and zero-based `SOURCE_ORDINAL` within the CCD, including when
   the merge reads older validation files without those columns.
-  Each row is a held-out star. `HSM_*_STAR` are the star's moments; `HSM_*_PSF`
-  those of the PSF model without the held-out stars' contribution, for
-  validating the model; `HSM_*_PSF_GAL` those of the PSF model galaxies receive,
-  at the magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is
-  the pull of the held-out stars alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
+  Each row of `exposures/<exp>` is a validation star: every fitted star when
+  no reserve is held out (`psf_star_selection: star_selection_hsm_gaia_all`),
+  or each held-out reserve star when a split is used (`star_selection`,
+  `star_selection_hsm_gaia`, `star_selection_hsm_gaia_90`). `HSM_*_STAR` are
+  the star's moments; `HSM_*_PSF` are those of the PSF model without this star
+  (without the held-out reserve when a reserve is used, or with the saved
+  leave-one-out shift from `STAR_FIT` added before rendering when every star is
+  fitted); `HSM_*_PSF_GAL` those of the PSF model galaxies receive, at the
+  magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is the
+  pull of the star (or reserve) alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
   galaxies' model in the zero-flux limit of the brighter-fatter effect, as
-  galaxies receive it. All are at the star's position and colour. `joint_stars`,
-  `jax_pixel` and the pixel PSF fitted without PSFEx fit the galaxies' model to
-  the held-out stars too; for every other `psfex_reg_prior` the three PSFs are
-  equal. Only the pixel PSF fitted without PSFEx depends on flux; for the
-  others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. Under `psf_galaxies_held_out: true`
-  galaxies receive the fit without the held-out stars, so `PSF_GAL` equals `PSF`.
-  With `SP_TRUE_PSF_DIR` both `PSF_GAL` sets are the simulation's input model, and
-  with `SP_GIVEN_PSF_DIR`, which needs a PSF option fitted without PSFEx, all sets
-  are the given model's; one that depends on flux
-  and was written without the galaxies' model at the reference magnitude leaves
-  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. A validation file without the
-  `PSF_GAL` columns gives its stars NaN and flag 1 in them; the merge requires the
-  `PSF` and `STAR` columns.
-  The same file holds the stars each PSFEx fit accepted, one dataset per
-  exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
-  SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
-  without them has no dataset there. sp_validation opens the flat FITS
-  name, `full_starcat-0000000.fits`; its readers move to this file under
+  galaxies receive it. All are at the star's position and colour. **Do not
+  correlate one-star-out `HSM_*_PSF` residuals directly across star pairs as if
+  stars were independent:** each star pulls the model at its neighbours, giving
+  `rho_1` the wrong sign; compute pair-out residuals from `STAR_FIT` via
+  `shapepipe.modules.psfex_reg_package.star_fit.rebuild_exposure_precision`.
+  `joint_stars`, `jax_pixel` and the pixel PSF fitted without PSFEx fit the
+  galaxies' model to every selected star (including any reserve); for every
+  other `psfex_reg_prior` the three PSFs are equal. Only the pixel PSF fitted
+  without PSFEx depends on flux; for the others `PSF_GAL_ZEROFLUX` equals
+  `PSF_GAL`. Under `psf_galaxies_held_out: true` galaxies receive the fit
+  without the held-out stars, so `PSF_GAL` equals `PSF`. With `SP_TRUE_PSF_DIR`
+  both `PSF_GAL` sets are the simulation's input model, and with
+  `SP_GIVEN_PSF_DIR`, which needs a PSF option fitted without PSFEx, all sets
+  are the given model's; one that depends on flux and was written without the
+  galaxies' model at the reference magnitude leaves `PSF_GAL` NaN with
+  `HSM_FLAG_PSF_GAL` 1. A validation file without the `PSF_GAL` columns gives
+  its stars NaN and flag 1 in them; the merge requires the `PSF` and `STAR`
+  columns.
+
+  Each `.psf` file written by `joint_stars`, `jax_pixel`, `stack5`,
+  `stack5_shared_optics`, or the other standalone pixel-PSF modes carries a
+  `STAR_FIT` binary table (one row per fitted star on that CCD): pixel position
+  (`X`, `Y`), sky position (`RA`, `DEC`), `SNR`, `MAG`, final-solve values
+  (`Y_G1`, `Y_G2`, `Y_T`) and diagonal noise variances (`N_G1`, `N_G2`, `N_T`)
+  in the focal-plane frame, and the leave-one-out model shifts (`DG1_LOO`,
+  `DG2_LOO`, `DT_LOO`, model without star minus model with star in the
+  focal-plane frame). Its header stores the CCD id (`SF_CCD`), kernel name
+  (`SF_KERN`), shape and size kernel hyperparameters (`SF_PS0`..`SF_PS6`,
+  `SF_PT0`..`SF_PT6`), shared-optics flags and settings (`SF_OPT`, `SF_KDYN`,
+  `SF_PDEG`, `SF_OFILE`), whether a reserve was held out (`SF_RSV`), the total
+  fitted star count (`SF_NSTAR`), and the star-noise scale (`SF_EPS`).
+
+  The same HDF5 file holds every exposure's fitted stars at `psfex_stars/<exp>`:
+  `X`, `Y` (CCD pixels), `RA`, `DEC` (degrees), `SNR_PSF` (from `psfex_cat`
+  when present, NaN when fitted without PSFEx), `SNR_WIN`, `MAG_AUTO`,
+  `Y_G1`, `Y_G2`, `Y_T`, `N_G1`, `N_G2`, `N_T`, `DG1_LOO`, `DG2_LOO`, `DT_LOO`,
+  and `CCD_NB`, with the exposure's kernel parameters stored as `sf_*` dataset
+  attributes (`sf_kernel`, `sf_p_shape`, `sf_p_size`, `sf_shared_optics`,
+  `sf_has_reserve`, `sf_n_stars`, `sf_eps`, plus `sf_k_dyn`, `sf_poly_deg`,
+  `sf_optics_file` for shared optics). `merge_star_cat.py` reads `STAR_FIT`
+  straight out of `*.psf` members without requiring `psfex_cat`, and falls back
+  to `psfex_cat` for models without `STAR_FIT` (leaving the `STAR_FIT` columns
+  NaN). sp_validation opens the flat FITS name, `full_starcat-0000000.fits`;
+  its readers move to this file under
   [sp_validation#340](https://github.com/CosmoStat/sp_validation/issues/340),
   the same migration that retires the `patches/` key on the tile side. The rule
   exists whenever the campaign has a persisted exposure.

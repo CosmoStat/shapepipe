@@ -278,7 +278,11 @@ def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
                     raise _Retyped(type_conflict(*ref, unit, dtype))
             for unit in todo.add + todo.refresh:
                 source = sources[unit]
-                data = read(unit, source)
+                raw = read(unit, source)
+                if isinstance(raw, tuple):
+                    data, dset_attrs = raw
+                else:
+                    data, dset_attrs = raw, None
                 if ref is None:
                     ref = (unit, data.dtype)
                 elif column_types(data.dtype) != column_types(ref[1]):
@@ -295,6 +299,9 @@ def _apply(output: Path, group_path: str, todo: Plan, units: list, read,
                 # what lets a later invocation leave it alone.
                 dset.attrs["src_bytes"], dset.attrs["src_mtime_ns"] = \
                     stamp(source)
+                if dset_attrs:
+                    for attr_key, attr_val in dset_attrs.items():
+                        dset.attrs[attr_key] = attr_val
             f.attrs[count_attr] = len(group)
             f.attrs["param_digest"] = digest
             if provenance:
