@@ -105,8 +105,8 @@ DEFECT_SHARE = 0.1
 # A detection is dropped when the chance that its epochs differ this much in
 # flux is below AGREE_P, allowing each a fractional error FLUX_TOL for zero
 # points, PSF models and variable sources.
-AGREE_P = 1e-3
-FLUX_TOL = 0.2
+AGREE_P = 1e-4
+FLUX_TOL = 0.1
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
