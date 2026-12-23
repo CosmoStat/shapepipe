@@ -12,8 +12,8 @@ import pytest
 from shapepipe.modules.tractor_package import calibration
 from tests.workflow.harness import REPO, Campaign
 
-TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "/dust.fits"}
-FROSTZ = {"bundle": "/frostz.npz"}
+TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "$base_dir/inputs/aux/sfd_ebv.fits"}
+FROSTZ = {"bundle": "$base_dir/inputs/aux/frostz_bundle.npz"}
 TILE = "124.220"
 
 
