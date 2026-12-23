@@ -327,11 +327,19 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
-# Galaxies measured with the PSF fitted without the reserve stars (joint_stars
-# keeps both fits). Needed wherever galaxy shapes are correlated with the
-# reserve stars' residuals: a star that pulls the galaxies' PSF cancels its own
-# signal there.
-PSF_GALAXIES_HELD_OUT = bool(config.get("psf_galaxies_held_out", False))
+# Galaxies measured with the PSF fitted without the reserve stars. Needed
+# wherever galaxy shapes are correlated with the reserve stars' residuals: a star
+# that pulls the galaxies' PSF cancels its own signal there. Every
+# psfex_reg_prior has that model: joint_stars and the JAX fits keep both, and the
+# others fit no reserve star.
+PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out", False)
+if not isinstance(PSF_GALAXIES_HELD_OUT, bool):
+    raise WorkflowError(
+        f"psf_galaxies_held_out must be true or false, got {PSF_GALAXIES_HELD_OUT!r}.")
+if PSF_GALAXIES_HELD_OUT and PSF_MODEL != "psfex":
+    raise WorkflowError(
+        f"psf_galaxies_held_out: true has no meaning for psf_model {PSF_MODEL}; "
+        "only psfex holds stars out of the galaxies' PSF.")
 
 # PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
@@ -574,6 +582,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_WEIGHTMASK_PRESERVE_SURVEY",
         "SP_WEIGHTMASK_FLAT_DIR",
         "SP_NGMIX_WEIGHT_SOURCE",
+        "SP_EXP_SX_CHECKIMAGE",
+        "SP_VIGNET_SKIP_BKG_RMS",
         "SP_HSC_Z_DIR",
         "SP_BPZ_DIR",
         "SP_BPZ_TABLE",

@@ -23,7 +23,9 @@ In ``VALIDATION`` mode it writes, at each held-out star, the HSM moments
 (``HSM_*_STAR``), of the PSF model without the held-out stars' contribution
 (``HSM_*_PSF``), of the PSF model galaxies receive evaluated at the same
 reference magnitude (``HSM_*_PSF_GAL``) and of that model in the zero-flux limit
-galaxies receive it in (``HSM_*_PSF_GAL_ZEROFLUX``).
+galaxies receive it in (``HSM_*_PSF_GAL_ZEROFLUX``). The model galaxies receive is
+the one ``MULTI-EPOCH`` mode evaluates: the fit without the held-out stars under
+``GALAXIES_HELD_OUT``, and the simulation's input model under ``SP_TRUE_PSF_DIR``.
 
 Module-specific config file entries
 ===================================

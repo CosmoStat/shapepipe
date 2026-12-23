@@ -417,7 +417,7 @@ def test_psfex_interp_fork_worker_matches_serial(tmp_path):
         ("exp1", 0, psf_paths[0], np.array([0, 1]), w0),
         ("exp1", 1, psf_paths[1], np.array([2, 3]), w1),
     ]
-    ctx_data = (all_id, gal_pos, None, True, 20, 2.0, 0.0, True)
+    ctx_data = (all_id, gal_pos, None, True, 20, 2.0, 0.0, True, False)
 
     serial = [pi._eval_ccd_task(t, ctx_data) for t in tasks]
     pi._ME_INTERP_CTX = ctx_data

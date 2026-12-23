@@ -446,10 +446,13 @@ ngmix_chunks: 8
 # Set false for centred Run-1 reproduction.
 # stamp_phase: false
 
-# Measure galaxies with the PSF fitted without the reserve stars, for
-# psfex_reg_prior joint_stars, whose galaxies otherwise get the fit to every
-# star. tau_2 (galaxy shapes against reserve-star residuals) sees errors of the
-# PSF model only with this set.
+# Measure galaxies with the PSF fitted without the reserve stars, in the zero-flux
+# limit as otherwise. It matters for psfex_reg_prior joint_stars, jax_pixel and the
+# pixel PSF fitted without PSFEx (rung2_nonaffine, stack5, jax_nonaffine*), whose
+# galaxies otherwise get the fit to every star; the others fit no reserve star.
+# tau_2 (galaxy shapes against reserve-star residuals) sees errors of the PSF model
+# only with this set. The star catalogue's HSM_*_PSF_GAL columns follow it; the
+# detection kernels (detect_kernel, counter_psf_filter) keep the fit to every star.
 # @sc [decision:star_selection_psf.psf_train_validation_split]
 # psf_galaxies_held_out: true
 

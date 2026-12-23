@@ -42,11 +42,26 @@ BAD_CHI2 = "Fail_chi2"
 BAD_RESERVE = "Fail_reserve"
 FILE_NOT_FOUND = "File_not_found"
 
-# Slots of a ``.psf`` file's ``STAR_FIELD``: fitted to every star, in the
-# zero-flux limit of the brighter-fatter effect, which is the PSF galaxies
-# receive; fitted without the held-out stars, at the reference magnitude; and
-# fitted to every star, at that same reference magnitude.
-GALAXY_SLOT, HELD_OUT_SLOT, GALAXY_REFERENCE_FLUX_SLOT = 0, 1, 2
+# Slots of a ``.psf`` file's ``STAR_FIELD``. Slots 0 and 2 are fitted to every
+# star, 1 and 3 without the held-out stars; 0 and 3 are in the zero-flux limit of
+# the brighter-fatter effect, where galaxies are, 1 and 2 at the reference
+# magnitude, where the model is validated on stars.
+GALAXY_SLOT, HELD_OUT_SLOT = 0, 1
+GALAXY_REFERENCE_FLUX_SLOT, HELD_OUT_ZERO_FLUX_SLOT = 2, 3
+N_STAR_FIELD_SLOTS = 4
+
+
+def galaxy_slot(held_out=False, reference_flux=False):
+    """``STAR_FIELD`` slot of the PSF model galaxies receive: fitted to every
+    star or, with ``held_out``, without the held-out ones; in the zero-flux limit
+    or, with ``reference_flux``, at the reference magnitude."""
+    if held_out:
+        return HELD_OUT_SLOT if reference_flux else HELD_OUT_ZERO_FLUX_SLOT
+    return GALAXY_REFERENCE_FLUX_SLOT if reference_flux else GALAXY_SLOT
+
+
+class MissingStarFieldSlot(ValueError):
+    """A ``.psf`` file does not hold the model at the flux asked for."""
 
 
 def _lanczos(x, a=3):
@@ -181,8 +196,23 @@ def star_field_stamps(hdu_list, pos, slot=GALAXY_SLOT):
     a grid (``STAR_FIELD``, one ``slot`` per ``*_SLOT`` constant) and
     the stamp's derivatives with respect to them (``STAR_FIELD_STAMPS``); see
     :mod:`~shapepipe.modules.psfex_reg_package.star_field`.
+
+    A given model (``SP_GIVEN_PSF_DIR``) may hold only slots 0 and 1, or 0 to 2.
+    Slots 2 and 3 are slots 0 and 1 at another flux, so a model without flux
+    dependence is read from those; one with it raises
+    :class:`MissingStarFieldSlot`.
     """
-    grid = hdu_list["STAR_FIELD"].data[slot].astype(float)
+    grids = hdu_list["STAR_FIELD"].data
+    if slot >= len(grids):
+        header = hdu_list[1].header
+        # A fourth component is the brighter-fatter effect's own stamp.
+        if grids.shape[1] > 3 or header.get("JPSF_BFT") or header.get("JPSF_BG1"):
+            raise MissingStarFieldSlot(
+                f"{hdu_list.filename()} depends on flux and holds no STAR_FIELD "
+                f"slot {slot}, only {len(grids)} slots"
+            )
+        slot -= 2
+    grid = grids[slot].astype(float)
     stamps = hdu_list["STAR_FIELD_STAMPS"].data.astype(float)
     return np.tensordot(on_ccd_grid(grid, pos), stamps, axes=(1, 0))
 
@@ -523,6 +553,13 @@ def _fourth_moments(image, moms, wcs=None):
 _HSM_ROW = ("G1", "G2", "SIGMA", "FLAG", "M4_1", "M4_2", "RHO4")
 
 
+def _failed_shapes(n_obj):
+    """HSM shape rows of ``n_obj`` objects without a stamp: NaN and flagged."""
+    shapes = np.full((n_obj, len(_HSM_ROW)), np.nan)
+    shapes[:, _HSM_ROW.index("FLAG")] = 1
+    return shapes
+
+
 def _hsm_row(image, moms, wcs=None):
     """HSM shape row for one object, ordered as ``_HSM_ROW``."""
     return [
@@ -690,12 +727,11 @@ def true_psf_path(exp_name, ccd):
     the simulation's input ``.psf`` files (``*-<exposure>-<ccd>.psf``), the
     multi-epoch shape measurement renders each epoch's PSF from the input model
     instead of the fitted one. The fitted model still decides which epochs are
-    kept, so both runs measure the same epochs. Returns ``None`` when the
-    variable is unset.
+    kept, so both runs measure the same epochs. The validation pass evaluates
+    the galaxies' PSF at the held-out stars from the input model too, so the
+    variable is set for the exposures as for the tiles.
     """
-    directory = os.environ.get("SP_TRUE_PSF_DIR")
-    if not directory:
-        return None
+    directory = os.environ["SP_TRUE_PSF_DIR"]
     paths = glob.glob(f"{directory}/*-{exp_name}-{ccd}.psf")
     if len(paths) != 1:
         raise FileNotFoundError(
@@ -829,6 +865,50 @@ def evaluate_psfex(
     return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
 
 
+def evaluate_galaxy_psf(
+    dotpsfpath,
+    exp_name,
+    ccd,
+    pos,
+    *,
+    held_out=False,
+    reference_flux=False,
+    offsets=None,
+    w_log=None,
+    **settings,
+):
+    """Stamps of the PSF galaxies receive on one CCD, or the sentinel of a
+    declining gate.
+
+    The model at ``dotpsfpath`` in its :func:`galaxy_slot`, or the image
+    simulation's input model (:func:`true_psf_path`) where the gates accept the
+    one at ``dotpsfpath``. ``settings`` are :func:`evaluate_psfex`'s remaining
+    arguments.
+    """
+    true_psf = bool(os.environ.get("SP_TRUE_PSF_DIR"))
+    psfs = evaluate_psfex(
+        dotpsfpath,
+        pos,
+        offsets=offsets,
+        star_field_slot=(
+            GALAXY_SLOT if true_psf else galaxy_slot(held_out, reference_flux)
+        ),
+        w_log=w_log,
+        **settings,
+    )
+    if isinstance(psfs, str) or not true_psf:
+        return psfs
+    return evaluate_psfex(
+        true_psf_path(exp_name, ccd),
+        pos,
+        star_thresh=0,
+        chi2_thresh=np.inf,
+        offsets=offsets,
+        star_field_slot=galaxy_slot(reference_flux=reference_flux),
+        w_log=w_log,
+    )
+
+
 class PSFExInterpolator(object):
     """The PSFEx Interpolator Class.
 
@@ -870,6 +950,9 @@ class PSFExInterpolator(object):
         The tile's ``frostz_sed`` file. Its ``B_LN`` and ``V_DCR`` set the
         colour at which each galaxy's PSF is evaluated, in place of the
         PhotoPipe BPZ lookup (``bpz_dir``, ``bpz_table``).
+    galaxies_held_out : bool, optional
+        If ``True``, galaxies receive the model fitted without the held-out
+        stars; the validation pass then records that model as theirs.
 
     """
 
@@ -964,7 +1047,7 @@ class PSFExInterpolator(object):
             self._get_galaxy_positions()
 
         if self.interp_PSFs is None:
-            self._interpolate()
+            self._interpolate(galaxy_slot(self._galaxies_held_out))
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
             self._w_log.info(
@@ -1089,8 +1172,7 @@ class PSFExInterpolator(object):
         star_field_slot : int, optional
             For a model with a star field
             (:mod:`~shapepipe.modules.psfex_reg_package.star_field`), which of
-            its slots to evaluate: ``GALAXY_SLOT`` (default),
-            ``HELD_OUT_SLOT`` or ``GALAXY_REFERENCE_FLUX_SLOT``
+            its ``*_SLOT`` to evaluate (default ``GALAXY_SLOT``)
 
         Returns
         -------
@@ -1113,7 +1195,7 @@ class PSFExInterpolator(object):
             w_log=self._w_log,
         )
 
-    def _interpolate(self, star_field_slot=GALAXY_SLOT, chrom_sed=None):
+    def _interpolate(self, star_field_slot, chrom_sed=None):
         """Interpolate.
 
         Run Sheldon and Rykoff's PSFEx interpolator method at the desired
@@ -1127,6 +1209,26 @@ class PSFExInterpolator(object):
             colour=self.gal_colour,
             star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
+        )
+
+    def _interpolate_galaxy_psf(self, chrom_sed=None, reference_flux=False):
+        """The PSF galaxies receive (:func:`evaluate_galaxy_psf`), at the
+        desired positions."""
+        exp, _, ccd = self._img_number.lstrip("-").rpartition("-")
+        return evaluate_galaxy_psf(
+            self._dotpsf_path,
+            exp,
+            ccd,
+            self.gal_pos,
+            held_out=self._galaxies_held_out,
+            reference_flux=reference_flux,
+            offsets=self._stamp_offsets() if self._stamp_phase else None,
+            star_thresh=self._star_thresh,
+            chi2_thresh=self._chi2_thresh,
+            default_colour=self._default_colour,
+            colour=self.gal_colour,
+            chrom_sed=chrom_sed,
+            w_log=self._w_log,
         )
 
     def _stamp_offsets(self):
@@ -1216,8 +1318,13 @@ class PSFExInterpolator(object):
           :meth:`process_me` evaluates it, in the zero-flux limit of the
           brighter-fatter effect.
 
-        The last two are equal for a model without flux dependence, and all
-        three for a model without a ``STAR_FIELD``.
+        The last two are equal for a model without flux dependence. With
+        ``galaxies_held_out`` the model galaxies receive is ``interp_PSFs``'s,
+        and with ``SP_TRUE_PSF_DIR`` it is the simulation's input model
+        (:func:`evaluate_galaxy_psf`). Otherwise all three are equal for a model
+        without a ``STAR_FIELD``. A given model that depends on flux and lacks
+        the reference-magnitude slot leaves ``galaxy_PSFs`` ``None`` and its
+        moments NaN, flagged as failed.
 
         Parameters
         ----------
@@ -1306,10 +1413,13 @@ class PSFExInterpolator(object):
                 chrom_sed = star_spectral_moments(
                     r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
                 )
-            self._interpolate(GALAXY_SLOT, chrom_sed)
-            self.galaxy_zeroflux_PSFs = self.interp_PSFs
-            self._interpolate(GALAXY_REFERENCE_FLUX_SLOT, chrom_sed)
-            self.galaxy_PSFs = self.interp_PSFs
+            self.galaxy_zeroflux_PSFs = self._interpolate_galaxy_psf(chrom_sed)
+            try:
+                self.galaxy_PSFs = self._interpolate_galaxy_psf(
+                    chrom_sed, reference_flux=True
+                )
+            except MissingStarFieldSlot as err:
+                self._w_log.warning(f"No HSM_*_PSF_GAL moments: {err}")
             self._interpolate(HELD_OUT_SLOT, chrom_sed)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
@@ -1349,8 +1459,10 @@ class PSFExInterpolator(object):
             )
 
             self._get_psfshapes(wcs_list)
-            self.galaxy_psf_shapes = _compute_psf_shapes_batch(
-                self.galaxy_PSFs, wcs_list
+            self.galaxy_psf_shapes = (
+                _failed_shapes(len(self.gal_pos))
+                if self.galaxy_PSFs is None
+                else _compute_psf_shapes_batch(self.galaxy_PSFs, wcs_list)
             )
             self.galaxy_zeroflux_psf_shapes = _compute_psf_shapes_batch(
                 self.galaxy_zeroflux_PSFs, wcs_list
@@ -1956,31 +2068,23 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
     if logger is None:
         buf = _LogBuffer()
         logger = buf
-    psfs = evaluate_psfex(
+    psfs = evaluate_galaxy_psf(
         dot_psf_path,
+        exp_name,
+        ccd,
         gal_pos,
+        held_out=galaxies_held_out,
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
         default_colour=default_colour,
         offsets=stamp_off,
         reserve_verdict=True,
-        star_field_slot=HELD_OUT_SLOT if galaxies_held_out else GALAXY_SLOT,
         chrom_sed=chrom_sed,
         w_log=logger,
     )
     msgs = buf.messages if buf is not None else ()
     if isinstance(psfs, str):
         return (exp_name, ccd, dot_psf_path, psfs, None, None, None, msgs)
-    true_psf = true_psf_path(exp_name, ccd)
-    if true_psf is not None:
-        psfs = evaluate_psfex(
-            true_psf,
-            gal_pos,
-            star_thresh=0,
-            chi2_thresh=np.inf,
-            offsets=stamp_off,
-            w_log=logger,
-        )
     shapes = (
         _compute_psf_shapes_batch(psfs, local_wcs_list(wcs_obj, gal_pos_wcs))
         if compute_shape

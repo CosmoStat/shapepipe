@@ -38,6 +38,9 @@ def psfex_interp_runner(
     stamp_phase = config.getexpandedboolean(
         module_config_sec, "STAMP_PHASE", fallback=True
     )
+    galaxies_held_out = config.getexpandedboolean(
+        module_config_sec, "GALAXIES_HELD_OUT", fallback=False
+    )
     # Colour at which a colour-dependent PSF model is evaluated for objects
     # without their own (galaxies); needed only for such a model
     default_colour = (
@@ -90,6 +93,7 @@ def psfex_interp_runner(
             chi2_thresh,
             stamp_phase,
             default_colour,
+            galaxies_held_out=galaxies_held_out,
         )
 
         # Process inputs
@@ -146,9 +150,7 @@ def psfex_interp_runner(
             bpz_dir=bpz_dir,
             bpz_table=bpz_table,
             frostz_sed=frostz_sed,
-            galaxies_held_out=config.getexpandedboolean(
-                module_config_sec, "GALAXIES_HELD_OUT", fallback=False
-            ),
+            galaxies_held_out=galaxies_held_out,
         )
 
         # Process inputs multi-epoch
@@ -199,6 +201,7 @@ def psfex_interp_runner(
             bpz_table=bpz_table,
             gaia_cat=gaia_cat,
             own_star_cat=own_star_cat,
+            galaxies_held_out=galaxies_held_out,
         )
 
         # Process inputs validation

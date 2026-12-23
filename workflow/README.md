@@ -802,7 +802,12 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   `jax_pixel` and the pixel PSF fitted without PSFEx fit the galaxies' model to
   the held-out stars too; for every other `psfex_reg_prior` the three PSFs are
   equal. Only the pixel PSF fitted without PSFEx depends on flux; for the
-  others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. The merge requires all these
+  others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. Under `psf_galaxies_held_out: true`
+  galaxies receive the fit without the held-out stars, so `PSF_GAL` equals `PSF`.
+  With `SP_TRUE_PSF_DIR` both `PSF_GAL` sets are the simulation's input model, and
+  with `SP_GIVEN_PSF_DIR` all sets are the given model's; one that depends on flux
+  and was written without the galaxies' model at the reference magnitude leaves
+  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. The merge requires all these
   columns in every validation file.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,

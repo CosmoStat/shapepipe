@@ -136,6 +136,7 @@ def test_star_field_recovers_a_wave_the_model_lacks(tmp_path, ccd):
         grids.append(sf.star_fields(ccds)[ccd])
     np.testing.assert_array_equal(grids[0][1], grids[1][1])
     np.testing.assert_array_equal(grids[0][2], grids[0][0])
+    np.testing.assert_array_equal(grids[0][3], grids[0][1])
     assert np.abs(grids[0][0] - grids[1][0]).max() > 1e-3
 
     psf = fits.HDUList([fits.PrimaryHDU()])

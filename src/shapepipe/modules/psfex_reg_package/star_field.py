@@ -18,11 +18,13 @@ is the correction ``(dg1, dg2, dT/T)``, in the pixel frame.
 ``write_star_field`` stores it in the ``.psf`` file:
 
 ``STAR_FIELD``
-    The correction on a grid spanning the CCD, ``(3, 3, GRID_NY, GRID_NX)``.
+    The correction on a grid spanning the CCD, ``(4, 3, GRID_NY, GRID_NX)``,
+    one index per ``*_SLOT`` of
+    :mod:`~shapepipe.modules.psfex_interp_package.psfex_interp`.
     Index 0 uses every star, index 1 leaves out the reserve stars, so their
-    residuals against it are those of stars the PSF has not seen. Index 2 is
-    index 0 at the magnitude index 1 is evaluated at; this field does not
-    depend on flux, so the two are equal.
+    residuals against it are those of stars the PSF has not seen. Indices 2 and
+    3 are 0 and 1 at the other of the two fluxes a slot can stand for; this
+    field does not depend on flux, so each pair is equal.
 ``STAR_FIELD_STAMPS``
     The derivative of the CCD's model stamp with respect to each of the three,
     ``(3, n_model, n_model)``.
@@ -44,6 +46,11 @@ from scipy.linalg import cho_factor, cho_solve
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    GALAXY_REFERENCE_FLUX_SLOT,
+    GALAXY_SLOT,
+    HELD_OUT_SLOT,
+    HELD_OUT_ZERO_FLUX_SLOT,
+    N_STAR_FIELD_SLOTS,
     native_psf_stamps,
     on_ccd_grid,
     sextractor_vignet_offsets,
@@ -220,7 +227,7 @@ def star_fields(ccds, train_only=False, eps=1.0):
     Returns
     -------
     dict
-        Per CCD, the ``(3, 3, GRID_NY, GRID_NX)`` grid. A CCD whose model has no
+        Per CCD, the ``(4, 3, GRID_NY, GRID_NX)`` grid. A CCD whose model has no
         measurable moments over most of its area has none and keeps its model.
 
     """
@@ -273,7 +280,7 @@ def star_fields(ccds, train_only=False, eps=1.0):
         np.concatenate([s[i] for s in stars]) for i in (1, 2, 3, 4)
     )
     weight = 1 / star_variance(snr, SCALES["size"])
-    grids = {k: np.empty((3, 3, GRID_NY, GRID_NX)) for k in nodes}
+    grids = {k: np.empty((N_STAR_FIELD_SLOTS, 3, GRID_NY, GRID_NX)) for k in nodes}
     if train_only:
         use = np.ones(len(snr), dtype=bool)
         mean_size = np.average(size_residual[use], weights=weight[use])
@@ -290,7 +297,10 @@ def star_fields(ccds, train_only=False, eps=1.0):
                 delta = (field - model[k][:, columns]).T.reshape(-1, GRID_NY, GRID_NX)
                 grids[k][:, columns] = delta
         return grids
-    for slots, use in (([0, 2], np.ones(len(snr), dtype=bool)), ([1], ~is_reserve)):
+    for slots, use in (
+        ([GALAXY_SLOT, GALAXY_REFERENCE_FLUX_SLOT], np.ones(len(snr), dtype=bool)),
+        ([HELD_OUT_SLOT, HELD_OUT_ZERO_FLUX_SLOT], ~is_reserve),
+    ):
         mean_size = np.average(size_residual[use], weights=weight[use])
         for columns, scales in ((slice(0, 2), SCALES["shape"]), (slice(2, 3), SCALES["size"])):
             fields = interpolate(
