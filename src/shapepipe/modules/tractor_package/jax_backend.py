@@ -797,9 +797,9 @@ def _fit_one(
         psf_rchisq=pout["rchisq"],
     )
     if sig_w is not None:
-        # Masked pixels hold no light, so the fitted sky (zero unless `sky`)
-        # is taken off the measured ones alone.
-        sky_stamp = out["sky_level"][:, None, None] * (ivar > 0.0)
+        # GAaP sums every pixel that holds light, masked or not, so the fitted
+        # sky (zero unless `sky`) comes off those; blank pixels stay zero.
+        sky_stamp = out["sky_level"][:, None, None] * (data != 0.0)
         gf, gv = _gaap_one(
             data - sky_stamp, ivar, psf_k, x0[0], y0[0], sig_w,
             kx, ky, stamp_s, fft_n,

@@ -563,12 +563,14 @@ def test_a_fitted_sky_leaves_the_gaap_fluxes(
     for ix, iy in zip(np.round(x).astype(int) - 16, np.round(y).astype(int) - 16):
         clean[:, iy : iy + 32, ix : ix + 32] += stamp
     ivar = np.ones_like(clean)
-    # Masked pixels hold no light: neither the stray light nor the sky.
-    ivar[:, 74:76, 44:46] = 0.0
-    clean[ivar == 0.0] = 0.0
+    # Masked pixels: beside the first object they keep their light, stray light
+    # included, as in the HSC images; beside the second they are blank.
+    ivar[:, 64:68, 42:46] = 0.0
+    ivar[:, 74:76, 96:98] = 0.0
+    clean[:, 74:76, 96:98] = 0.0
     stray = clean.copy()
     stray[1, 30:100, 8:124] += 5.0
-    stray[ivar == 0.0] = 0.0
+    stray[:, 74:76, 96:98] = 0.0
 
     def gaap(img, **kwargs):
         return fit_tile_arrays(

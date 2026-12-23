@@ -684,8 +684,9 @@ def fit_scenes(
 
     res = {k: np.stack([r[k] for r in records], axis=0) for k in records[0]}
     if sig_w is not None:
-        # Masked pixels hold no light: the sky comes off the measured ones.
-        sky_stamps = res["sky_level"][:, :, None, None] * (ivar > 0.0)
+        # GAaP sums every pixel that holds light, masked or not, so the sky
+        # comes off those; blank pixels stay zero.
+        sky_stamps = res["sky_level"][:, :, None, None] * (data != 0.0)
         res["gaap"], res["gaap_err"] = gaap_photometry(
             data - sky_stamps, ivar, psf_k, psf_index, x0[:, 0], y0[:, 0], sig_w
         )
