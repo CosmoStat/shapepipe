@@ -30,6 +30,10 @@ from shapepipe.modules.psfex_reg_package import psfex_reg as R
 ARCMIN = 0.187 / 60.0  # arcmin per MegaCam pixel
 
 
+class EmptyExposureError(RuntimeError):
+    """Raised when an exposure's star catalogues hold no rows."""
+
+
 @dataclass
 class ExposureData:
     """All stars and optional PSFEx/rc.2 models for one MegaCam exposure."""
@@ -375,7 +379,7 @@ def _assemble_exposure(
         _append_ccd_rows(rows, c, tr, te, acc_xy)
 
     if not rows:
-        raise RuntimeError(f"No valid CCDs/stars loaded for exposure {eid}")
+        raise EmptyExposureError(f"No valid CCDs/stars loaded for exposure {eid}")
 
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
     return _finalize_exposure_colours(ExposureData(eid=eid, ccd_info=ccd_info, obs_geom=obs_geom, **merged))

@@ -278,7 +278,7 @@ STAGE_DIR = {
 # whitelist in this design — the count policy is the policy).
 _ERROR_RE = re.compile(
     r"traceback|exception|\berror\b|\bfailed\b|no such file|not found|"
-    r"killed|out of memory|oom|segmentation fault|bad chi2",
+    r"killed|out of memory|oom|segmentation fault|bad chi2|not enough stars",
     re.IGNORECASE)
 _TS_RE = re.compile(r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}\s*")
 _NOISE_RE = re.compile(r"A total of 0 errors were recorded")

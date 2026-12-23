@@ -457,3 +457,206 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
     stats = json.loads(stats_file.read_text())
     assert stats["exposures"] == 1
     assert stats["errors"] == 1
+
+
+def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypatch):
+    """An exposure with fewer than 20 usable training stars writes ACCEPTED=0
+    .psf files so psfex_interp, completeness, persist_exp, allocation and
+    build_forest drop it cleanly instead of failing exp_psf."""
+    import sqlite3
+
+    from shapepipe.modules.jax_psf_package.pipeline import (
+        run_standalone_rung2_exposure,
+    )
+    from workflow.scripts import allocation, build_forest, completeness, persist_exp
+
+    exp_id = "2236653"
+    exp_dir = tmp_path / "exp" / exp_id[:2] / exp_id
+    stage_dir = exp_dir / "output" / "run_sp_exp_SxSePsf"
+    for sub in (
+        "sextractor_runner/output",
+        "mask_query_runner/output",
+        "setools_runner/output/rand_split",
+        "star_colour_runner/output",
+        "psfex_runner/output",
+        "psfex_reg_runner/output",
+        "psfex_interp_runner/output",
+        "psfex_interp_runner/logs",
+    ):
+        (stage_dir / sub).mkdir(parents=True, exist_ok=True)
+    for i in range(120):
+        (stage_dir / "sextractor_runner/output" / f"f{i}").write_bytes(b"")
+    for i in range(40):
+        (stage_dir / "mask_query_runner/output" / f"m{i}").write_bytes(b"")
+
+    rng = np.random.default_rng(19)
+    train_paths, reserve_paths = [], []
+    for ccd in (5, 22):
+        tr = stage_dir / "star_colour_runner/output" / f"star_split_ratio_90-{exp_id}-{ccd}.fits"
+        te = stage_dir / "star_colour_runner/output" / f"star_split_ratio_10-{exp_id}-{ccd}.fits"
+        _write_synthetic_star_ldac(tr, ccd, rng, n_stars=9)
+        _write_synthetic_star_ldac(te, ccd, rng, n_stars=2)
+        train_paths.append(str(tr))
+        reserve_paths.append(str(te))
+
+    out_psf = stage_dir / "psfex_runner/output"
+    summary = run_standalone_rung2_exposure(
+        train_paths=train_paths,
+        reserve_paths=reserve_paths,
+        out_psf_dir=str(out_psf),
+        prior_mode="stack5",
+        backend="cpu",
+    )
+    assert summary["status"] == "no_valid_ccds"
+    assert summary["n_regularized"] == 0
+    (stage_dir / "psfex_reg_runner/output/psfex_reg_summary.json").write_text(
+        json.dumps(summary)
+    )
+
+    for ccd, te_path in zip((5, 22), reserve_paths):
+        psf_file = out_psf / f"star_split_ratio_90-{exp_id}-{ccd}.psf"
+        assert psf_file.is_file()
+        with fits.open(psf_file) as hdul:
+            assert hdul[1].header["ACCEPTED"] == 0
+            assert hdul[1].header["PSFREG_P"] == "stack5"
+        assert (
+            psfex_interp.evaluate_psfex(
+                str(psf_file),
+                np.array([[1000.0, 2000.0]]),
+                star_thresh=22,
+                chi2_thresh=2,
+            )
+            == psfex_interp.NOT_ENOUGH_STARS
+        )
+        log_path = stage_dir / "psfex_interp_runner/logs" / f"process-{exp_id}-{ccd}.log"
+        logger = logging.getLogger(f"test_too_few_{ccd}")
+        logger.handlers.clear()
+        logger.setLevel(logging.INFO)
+        fh = logging.FileHandler(log_path)
+        logger.addHandler(fh)
+        try:
+            interp = PSFExInterpolator(
+                str(psf_file),
+                te_path,
+                str(stage_dir / "psfex_interp_runner/output"),
+                f"-{exp_id}-{ccd}",
+                logger,
+                pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
+                star_thresh=22,
+                chi2_thresh=2,
+            )
+            interp.process_validation(psfex_cat_path=None)
+        finally:
+            logger.removeHandler(fh)
+            fh.close()
+    assert list((stage_dir / "psfex_interp_runner/output").glob("validation_psf-*.fits")) == []
+
+    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_PSFEX_REG_PRIOR", "stack5")
+    manifest, ok = completeness.build_manifest("exp_psf", exp_dir, exp_id)
+    assert ok
+    assert manifest["status"] == "warn"
+    assert manifest["runners"]["psfex_interp_runner"]["found"] == 0
+    (exp_dir / "manifests").mkdir(parents=True, exist_ok=True)
+    (exp_dir / "manifests/exp_psf.json").write_text(json.dumps(manifest))
+
+    reasons = persist_exp.no_usable_psf(exp_dir)
+    assert reasons is not None
+    assert any("Not enough stars" in r for r in reasons)
+
+    products = tmp_path / "products"
+    persist_manifest = products / "exp" / exp_id[:2] / exp_id / "manifests/exp_persist.json"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "persist_exp.py",
+            "--exp-dir", str(exp_dir),
+            "--exp", exp_id,
+            "--dest", str(products / "exp" / exp_id[:2] / exp_id / "psf"),
+            "--manifest", str(persist_manifest),
+            "--pattern", "psf_model",
+        ],
+    )
+    persist_exp.main()
+    pbody = json.loads(persist_manifest.read_text())
+    assert pbody["no_usable_psf"] == reasons
+
+    headers = allocation.psf_headers(products)
+    assert set(headers) == {f"{exp_id}-5", f"{exp_id}-22"}
+    gate = allocation.psf_gate(
+        headers,
+        Path("workflow/config/cfis/config_tile_PiViVi_psfex.ini"),
+    )
+    assert gate["declined"] == {
+        f"{exp_id}-5": "not_enough_stars",
+        f"{exp_id}-22": "not_enough_stars",
+    }
+
+    # Tile with a second good exposure continues and records the dropped one.
+    good_exp = "2236654"
+    good_dir = tmp_path / "exp" / good_exp[:2] / good_exp
+    (good_dir / "manifests").mkdir(parents=True, exist_ok=True)
+    (good_dir / "manifests/exp_psf.json").write_text(
+        json.dumps({
+            "status": "complete",
+            "runners": {"psfex_interp_runner": {"found": 40, "expect": 40, "warn": True}},
+            "failures": [],
+        })
+    )
+    idx_db = tmp_path / "index.sqlite"
+    with sqlite3.connect(idx_db) as con:
+        con.execute("CREATE TABLE tile_exposures (tile_id, exp_id)")
+        con.executemany(
+            "INSERT INTO tile_exposures VALUES (?, ?)",
+            [("100.200", exp_id), ("100.200", good_exp), ("100.201", exp_id)],
+        )
+    forest_two = tmp_path / "forest_two"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_forest.py",
+            "--tile", "100.200",
+            "--run-dir", str(tmp_path),
+            "--index", str(idx_db),
+            "--forest", str(forest_two),
+        ],
+    )
+    build_forest.main()
+    assert json.loads((forest_two / "exposures_without_psf.json").read_text()) == {
+        exp_id: reasons
+    }
+
+    # Tile whose only exposure was dropped ends loudly with the reason.
+    forest_one = tmp_path / "forest_one"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "build_forest.py",
+            "--tile", "100.201",
+            "--run-dir", str(tmp_path),
+            "--index", str(idx_db),
+            "--forest", str(forest_one),
+        ],
+    )
+    with pytest.raises(SystemExit, match="no exposure has a usable PSF.*Not enough stars"):
+        build_forest.main()
+
+    # Empty star catalogues (0 rows) also emit ACCEPTED=0 .psf files instead of crashing.
+    empty_dir = tmp_path / "empty_exp"
+    empty_dir.mkdir()
+    empty_tr = empty_dir / f"star_split_ratio_90-{exp_id}-5.fits"
+    _write_synthetic_star_ldac(empty_tr, 5, rng, n_stars=0)
+    empty_psf = tmp_path / "empty_psf"
+    empty_summary = run_standalone_rung2_exposure(
+        train_paths=[str(empty_tr)],
+        reserve_paths=[],
+        out_psf_dir=str(empty_psf),
+        prior_mode="stack5",
+        backend="cpu",
+    )
+    assert empty_summary["status"] == "no_valid_ccds"
+    with fits.open(empty_psf / f"star_split_ratio_90-{exp_id}-5.psf") as hdul:
+        assert hdul[1].header["ACCEPTED"] == 0
