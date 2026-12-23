@@ -273,7 +273,7 @@ def test_adaptive_backend_resolution_contracts():
         resolve_detect_backend("bogus")
 
     assert resolve_frostz_backend("cpu") in ("numba", "numpy")
-    assert resolve_frostz_backend("auto") in ("jax", "numba", "numpy")
+    assert resolve_frostz_backend("auto") in ("gpu", "numba", "numpy")
     with pytest.raises(ValueError):
         resolve_frostz_backend("bogus")
 
