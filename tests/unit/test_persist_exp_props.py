@@ -440,3 +440,8 @@ def test_forest_records_exposures_without_a_psf(tmp_path, monkeypatch, n_rejecte
         build_forest.main()
         record = json.loads((forest / "exposures_without_psf.json").read_text())
         assert record == {e: reasons for e in exps[:n_rejected]}
+        # Relative links: a run directory kept in a tar unpacks anywhere.
+        link = forest / "20/2086778/output"
+        assert not Path(link.readlink()).is_absolute()
+        assert link.parent.joinpath(link.readlink()).resolve() == (
+            tmp_path / "exp/20/2086778/output").resolve()

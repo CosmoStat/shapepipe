@@ -137,7 +137,7 @@ def ngmix_runner(
     bkg_sub = config.getboolean(module_config_sec, "BKG_SUB", fallback=True)
     wcs_idx = 6 if bkg_sub else 5
 
-    # PER_IMAGE_DETECTION (optional, environment-expanded boolean): detect,
+    # PER_IMAGE_DETECTION (optional boolean): detect,
     # deblend, centre and mask on the five metacalibrated images of the sky
     # (ngmix_package.per_image_detection), on stamps cut from the exposures
     # (ngmix_package.exposures) instead of the vignette stores. The inputs are

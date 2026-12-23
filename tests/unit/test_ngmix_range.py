@@ -277,3 +277,18 @@ def test_slowest_chunk_is_minimal(epochs, n_chunks):
     ranges = ngmix_range.row_ranges(epochs, n_chunks)
     loads = [sum(weights[lo - 1:hi]) for lo, hi in ranges]
     assert max(loads) == _brute_force_min_max(weights, n_chunks)
+
+
+def test_patches_split_evenly_over_the_grid(tmp_path, monkeypatch):
+    """--patches covers the tile's grid, in chunks one patch apart at most."""
+    from shapepipe.modules.ngmix_package.exposures import N_PATCHES
+
+    out = tmp_path / "ranges.json"
+    monkeypatch.setattr("sys.argv", [
+        "ngmix_range.py", "--write", str(out), "--patches", "--n-chunks", "8"])
+    ngmix_range.main()
+    ranges = [ngmix_range.chunk_range(json.loads(out.read_text()), k)
+              for k in range(1, 9)]
+    assert_tiles(ranges, N_PATCHES, 8)
+    sizes = [hi - lo + 1 for lo, hi in ranges]
+    assert max(sizes) == -(-N_PATCHES // 8)

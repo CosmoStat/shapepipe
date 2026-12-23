@@ -3,7 +3,8 @@
 
 A plain script rather than a ``run:`` block keeps the tile chain group-compatible.
 It reads the tile's exposures from run_index.sqlite and creates links by exact
-name, without globs. Links for current exposures are replaced; entries absent
+name, without globs, relative to the forest, so a run directory can be moved whole
+(allocation.py's kept work). Links for current exposures are replaced; entries absent
 from the current index query are not pruned.
 It also writes ``exposures_without_psf.json`` in the forest: the exposures whose
 CCDs the PSF stage all rejected, with its reasons. The tile's galaxies lose those
@@ -22,6 +23,7 @@ fail to find exposure outputs.
 
 import argparse
 import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -57,7 +59,7 @@ def main() -> None:
                 shutil.rmtree(dst)
             else:
                 dst.unlink()
-        dst.symlink_to(src)
+        dst.symlink_to(os.path.relpath(src, dst.parent))
 
     without = {e: why for e in exps
                if (why := no_usable_psf(args.run_dir / "exp" / e[:2] / e)) is not None}

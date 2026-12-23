@@ -102,24 +102,27 @@ decisions:
       tile coadd, whose PSF is not round, they put the PSF's direction into the selected sample,
       and metacalibration cannot respond to them, so close pairs carry a shear bias. With
       per_image_detection: true (the default under native_detection_cols: true) ngmix takes all
-      four again on each of an object's five metacalibrated images, where the PSF is round and
-      the noise isotropic, and fits each image with its own centre and mask, starting from its
-      own guess. Each image detects on the inverse-variance coadd of the epochs' metacalibrated
-      stamps, by the two-filter rules of the tile detection with round filters: outlines and
+      four on each of the five metacalibrated images of the sky, where the PSF is round and
+      the noise isotropic. The tile is searched in 255-pixel patches cut from the exposures, on a
+      regular grid whose square cells of 144 pixels each own the objects centred in them, so
+      neither where one looks nor whose light is cut depends on another detection. Every object
+      is then metacalibrated and fitted on a 51-pixel stamp of its own, with its image's centre
+      and neighbour mask. Each image detects on the inverse-variance coadd of the epochs' metacalibrated
+      patches, by the two-filter rules of the tile detection with round filters: outlines and
       splitting through a 3-pixel Gaussian at 4.5833 sigma, existence through a Gaussian of the
       reconvolution PSF's size at 4 sigma, both in units of the filtered noise computed from the
       metacalibration operator. An epoch is left out of the
       coadd, and of the fit of an object centred there, wherever flagged pixels supply 10% or
-      more of a point source's light. The tile catalogue only says where stamps are cut. Every object
-      an image finds is a row of the tile row nearest to it on the unsheared sky, so what the
-      tile merged gives two rows and what it split gives none twice; NGMIX_SLOT numbers a tile
-      row's rows on each image separately, and the five images of one row need not show the same
+      more of a point source's light. Every object
+      an image finds is a row of the tile object nearest to it on the unsheared sky, which only
+      lends it photometry and a colour; NGMIX_SLOT numbers a tile
+      object's rows on each image separately, and the five images of one row need not show the same
       galaxy. The response is therefore the difference of mean shapes over each sheared image's
       own detected and selected rows, with no object matched across images. This is metadetection
       (Sheldon et al. 2020) inside the multi-epoch fit. In simulated pairs within 3 arcsec it
       takes the shear bias from about -0.11 to -0.002 +- 0.007. Photometry and photometric
-      redshifts stay the tile row's. Values: config_tile_Ng_template.ini#NGMIX_RUNNER.PER_IMAGE_DETECTION
-      = ${SP_PER_IMAGE_DETECTION:-False}.
+      redshifts stay the tile row's. Values: config_tile_Ng_per_image.ini#NGMIX_RUNNER.PER_IMAGE_DETECTION
+      = True.
     options:
       tile:
         label: The tile catalogue's objects, centres and masks on every image

@@ -79,8 +79,34 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
         # Detection repeated on each metacalibrated image comes with it.
         assert "final_cat_per_image.param" in m.shellcmd
         for ng in r.jobs_for("tile_ngmix"):
-            assert "SP_PER_IMAGE_DETECTION='True'" in ng.params.pre
+            assert "config_tile_Ng_per_image.ini" in ng.shellcmd
             assert "SP_SINGLE_EPOCH_DIR" not in ng.params.pre
+
+
+def test_per_image_detection_reads_the_exposures(tmp_path, resolve_dag):
+    """ngmix sees the exposure forest and a split of the patches, only the PSFs
+    are interpolated at the tile's objects, and an exposure is cleaned only
+    after the final catalogue of every tile on it."""
+    c = _make_campaign(
+        tmp_path, per_image_detection=True, ngmix_backend="numba",
+        metacal_noise="fusion", psf_star_thresh=17,
+    )
+    with resolve_dag(c) as r:
+        for ng in r.jobs_for("tile_ngmix"):
+            forest = c.tile_manifest(ng.wildcards.tile, "x").parents[1] / "exp_forest"
+            assert f"export SP_EXP='{forest}'" in ng.params.pre
+            assert "export SP_PSF_STAR_THRESH='17'" in ng.params.pre
+            assert "SP_TILE_VIGNETS_MODULES" not in ng.params.pre
+        for job in r.jobs_for("tile_vignets"):
+            assert "--patches --n-chunks" in job.params.pre
+            assert "SP_TILE_VIGNETS_MODULES='psfex_interp_runner'" in job.params.pre
+        cleaned = r.jobs_for("clean_exposure")
+        assert {j.wildcards.exp for j in cleaned} <= set(c.exposures)
+        for job in cleaned:
+            tiles = [t for t, e in c.ready.items() if job.wildcards.exp in e]
+            inputs = set(map(str, job.input))
+            assert {str(c.final_cat(t)) for t in tiles} <= inputs
+            assert not any("tile_vignets" in i for i in inputs)
 
 
 def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
@@ -161,6 +187,11 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
             {"per_image_detection": True, "ngmix_backend": "numba",
              "metacal_noise": "fixnoise"},
             "per_image_detection .* needs ngmix_backend",
+        ),
+        (
+            {"per_image_detection": True, "ngmix_backend": "numba",
+             "metacal_noise": "fusion", "stamp_phase": False},
+            "psfex with stamp_phase",
         ),
     ],
 )

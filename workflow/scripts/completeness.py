@@ -209,6 +209,9 @@ def check_counts(stage, run_dir):
             raise ValueError(
                 f"Invalid SP_PSF={psf_model!r}; expected one of {sorted(table)}."
             ) from exc
+    # Per-image detection cuts its stamps from the exposures (tile.smk).
+    if stage == "tile_vignets" and os.environ.get("SP_PER_IMAGE_DETECTION"):
+        table = {k: v for k, v in table.items() if k != "vignetmaker_runner"}
     details, ok = [], True
     for runner, spec in table.items():
         n = count_products(run_dir, runner, spec)

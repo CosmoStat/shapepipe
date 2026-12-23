@@ -11,6 +11,10 @@ group's node-local scratch. Each chunk shell reads its own row::
     eval "$(ngmix_range.py --read $SP_LOCAL/ngmix_ranges.json --chunk 3)"
     # -> export NGMIX_ROW_MIN=751; export NGMIX_ROW_MAX=1125
 
+Under per-image detection a chunk is a range of patches of the tile's grid
+(``ngmix_package.exposures.PatchGrid``) and ``--patches`` replaces
+``--run-dir``: the patches are split evenly.
+
 The file lives on ``$SP_LOCAL`` for the group job's lifetime and is not a rule
 output; see ``workflow/rules/tile.smk`` for group scratch ownership. Ranges are
 computed at execution time because Snakemake params evaluate before the sexcat
@@ -271,6 +275,8 @@ def main() -> None:
     p.add_argument("--read", type=Path, metavar="JSON",
                    help="look one chunk's range up in a file --write made")
     p.add_argument("--run-dir", type=Path, help="--write: the tile's run root")
+    p.add_argument("--patches", action="store_true",
+                   help="--write: split the patches of the tile's grid")
     p.add_argument("--n-chunks", type=int, help="--write: chunks to split into")
     p.add_argument("--chunk", type=int, help="--read: 1-based chunk index")
     a = p.parse_args()
@@ -281,11 +287,18 @@ def main() -> None:
         )
 
     if a.write:
-        if a.run_dir is None or a.n_chunks is None:
+        if (a.run_dir is None) != a.patches or a.n_chunks is None:
             raise SystemExit(
-                "[ngmix_range] FATAL: --write needs --run-dir and --n-chunks"
+                "[ngmix_range] FATAL: --write needs --n-chunks and either"
+                " --run-dir or --patches"
             )
-        doc = partition(object_epochs(a.run_dir), a.n_chunks)
+        if a.patches:
+            from shapepipe.modules.ngmix_package.exposures import N_PATCHES
+
+            weights = [1] * N_PATCHES
+        else:
+            weights = object_epochs(a.run_dir)
+        doc = partition(weights, a.n_chunks)
         # Temp name plus rename, the same all-or-nothing publish tile_local()
         # uses for the WCS store: a reader must never see a half-written file.
         tmp = a.write.with_name(f".{a.write.name}.tmp")

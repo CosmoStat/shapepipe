@@ -217,8 +217,7 @@ sets the batch (default 512, the optimum on an H100; use 256 on a 40 GB A100).
 
 **Job shapes.** Each machine's `machines.<m>.gpu:` entry (request flag, cores,
 memory, accounts, walltime per GPU) shapes jax jobs, so a run config needs no
-Slurm detail. The DAG has one clean cut, between `tile_vignets` (the last rule
-that reads the exposures' working files) and `tile_ngmix`, so exposures and
+Slurm detail. The DAG has one clean cut, before `tile_ngmix`, so exposures and
 tile prep always share a disk and a shard runs in one of two shapes:
 
 - **Whole** (no `shards.ngmix_job`): the shard runs end to end in one
@@ -240,7 +239,11 @@ shards:
 
 `shards.keep_work: true` publishes `work_keep.tar` for any shard, so its
 `tile_ngmix` can be rerun later with another backend. Kept work is ~12 GB per
-tile (mostly the vignet stores); `shards.keep_dir:` writes each shard's tar to
+tile (mostly the vignet stores). With `per_image_detection` ngmix cuts its own
+stamps from the exposures, so the kept work holds no stamps but every exposure's
+split images, ~9 GB each: about the same per tile for a wide shard, whose tiles
+share exposures, and several times more for a shard of a few tiles.
+`shards.keep_dir:` writes each shard's tar to
 another filesystem, linked from `work_keep.tar`.
 
 Wide prep shards repeat less exposure work: a tile list cut into contiguous
@@ -619,7 +622,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
 - **Exposure products are not `temp()`.** Exposures overlap tiles, so
   `temp()` would cascade destructive reruns when a tile is appended later.
   Reclamation is the in-DAG `clean_exposure` rule instead: one job per
-  exposure, taking every consuming tile's `tile_vignets` manifest as input
+  exposure, taking every consuming tile's `tile_vignets` manifest as input, or
+  its `final_cat` under `per_image_detection`, where ngmix reads the exposures
   (the campaign-wide consumer set comes from the accumulating index), which
   deletes the store *and* the exposure's `manifests/` and `logs/`, and leaves a
   `cleaned.json` tombstone. Deleting the manifests is what makes a late append

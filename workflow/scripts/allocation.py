@@ -21,8 +21,9 @@ run config's `outputs.products_dir`:
                           tile has a final catalogue
       MANIFEST.sha256     every published file
       work_keep.tar       the node-local root minus the image, the Snakemake
-                          state and the exposures' split images: everything
-                          tile_ngmix and its successors read. Written when
+                          state and, unless ngmix detects on each image and
+                          so reads the exposures, their split images:
+                          everything tile_ngmix and its successors read. Written when
                           `shards.keep_work` is set, and by the prep half of
                           a split shard (below). With `shards.keep_dir` the
                           tar is written to <keep_dir>/<shard>.tar and
@@ -107,9 +108,17 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
-# Left out of work_keep.tar: rebuilt by every job, or read by nothing from
-# tile_ngmix on (the split exposure images are ~9 GB per exposure).
-KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state", "./work/exp/*/*/output")
+# Left out of work_keep.tar: rebuilt by every job.
+KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state")
+# Left out too unless ngmix detects on each image: the split exposure images,
+# ~9 GB per exposure, which nothing else reads from tile_ngmix on.
+KEEP_EXCLUDE_EXPOSURES = "./work/exp/*/*/output"
+
+
+def per_image_detection(cfg):
+    """Whether ngmix detects on each metacalibrated image, as the Snakefile reads it."""
+    switch = cfg.get("per_image_detection")
+    return bool(cfg.get("native_detection_cols") if switch is None else switch)
 
 
 def allocation_mem_mb():
@@ -620,8 +629,10 @@ def main():
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
             else dest / "work_keep.tar"
         tar.parent.mkdir(parents=True, exist_ok=True)
+        exclude = KEEP_EXCLUDE if per_image_detection(cfg) \
+            else (*KEEP_EXCLUDE, KEEP_EXCLUDE_EXPOSURES)
         subprocess.run(["tar", "--format=posix", "-cf", str(tar), "-C", str(local),
-                        *(f"--exclude={x}" for x in KEEP_EXCLUDE), "."], check=True)
+                        *(f"--exclude={x}" for x in exclude), "."], check=True)
         if tar.parent != dest:
             (dest / "work_keep.tar").symlink_to(tar)
     if split == "finish" and complete and not shards.get("keep_work"):

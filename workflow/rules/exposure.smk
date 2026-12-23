@@ -308,18 +308,19 @@ rule exp_maps:
 
 
 # --- reclamation -----------------------------------------------------------
-# Reclaims exposure stores after their in-scope consumers finish tile_vignets,
-# the last tile stage that reads exposure products. Deletion and consumer-set
+# Reclaims exposure stores after their in-scope consumers finish reading them:
+# after tile_vignets, or after final_cat under per_image_detection
+# (exposure_read in the Snakefile). Deletion and consumer-set
 # staleness are documented in clean_exposure.py; tile.smk owns reclaimed-edge
 # handling. Inputs here are not ancient: rebuilt vignets must reschedule clean.
 # This is a localrule (Snakefile), serialized under local-cores.
 rule clean_exposure:
     input:
-        # In-scope consumers only; clean_targets checks out-of-scope vignets
+        # In-scope consumers only; clean_targets checks out-of-scope ones
         # at parse time. Declaring them here would pull finished tiles back
         # into the DAG. See workflow/CONTRACTS:
         # clean-exposure-waits-on-persist-iff-psf.
-        lambda wc: [tile_manifest(t, "tile_vignets")
+        lambda wc: [exposure_read(t)
                     for t in clean_consumers(wc.exp) if t in READY_SET],
         # Preserve-before-delete ordering, gated by PERSISTS_PSF. durable_edge
         # (Snakefile) uses the manifest for a live store and the durable product
