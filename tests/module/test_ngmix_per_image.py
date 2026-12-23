@@ -263,6 +263,25 @@ def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
         assert clean[t]["n_epoch_interp"] == 0 and clean[t]["min_dist_interp"] == -1
 
 
+def test_the_workflow_accepts_a_chunk_with_a_failed_epoch(field, monkeypatch, caplog):
+    """An epoch that fails to build is dropped and counted among the epochs
+    considered, as the workflow's check of the log requires."""
+    build, failed = sp.make_ngmix_observation, []
+
+    def fail_once(gal, *args, **kwargs):
+        if gal.shape == (sp.STAMP_SIZE,) * 2 and not failed:
+            failed.append(True)
+            raise RuntimeError("poisoned")
+        return build(gal, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "make_ngmix_observation", fail_once)
+    with caplog.at_level("INFO", logger=LOG.name):
+        run(field, [(0.0, 3.0)], (MID,))
+    line = next(m for m in caplog.messages if m.startswith("epoch cuts:"))
+    counts = {k: int(v) for k, v in (w.split("=") for w in line.split()[2:])}
+    assert counts["failed"] == 1 < counts["considered"]
+
+
 def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):
     """Patches that a CCD's edge crosses find what the exposures that reach
     there show, and nothing along the edge."""

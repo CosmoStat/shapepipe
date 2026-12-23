@@ -2367,8 +2367,9 @@ class Ngmix(object):
                 cells.values(), fitted, nearest, ra_s, dec_s
             ):
                 if not stamp.gals:
-                    tally["emptied"] += 1
+                    tally["no_epoch"] += 1
                     continue
+                tally["considered"] += len(stamp.gals)
                 for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
                     defect = defect_mask(*planes, weight_source=self._weight_source)
                     stamp.record_defects(defect, interpolated_defects(
