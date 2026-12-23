@@ -22,6 +22,8 @@ only a map. Run any of them with ``-h`` first.
 - ``check_tile_coverage.py`` — flag input simulation tiles whose weight maps are
   mostly empty, as a YAML exclude list. Called from sp_validation's image-sims
   orchestration, not from here.
+- ``drop_small_mask_patches.py`` — copy a boolean HealSparse mask without its
+  small patches. Makes the MaxiMask map that ``config_tile_Mc.ini`` reads.
 
 ``python/`` — pipeline outputs
 ------------------------------
