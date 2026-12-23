@@ -68,9 +68,10 @@ def ccd(seed, n_star=150, n_gal=600):
     return catalogue(mag, size), np.arange(mag.size) < n_star
 
 
-def star_selection():
+def star_selection(setools=None):
     """The [MASK:star_selection] lines of the config, as SETools reads them."""
-    section = SETOOLS.read_text().split("[MASK:star_selection]")[1]
+    setools = setools or SETOOLS
+    section = setools.read_text().split("[MASK:star_selection]")[1]
     section = section.split("\n[")[0]
     return [
         line.strip()
@@ -198,4 +199,15 @@ def test_config_selects_four_sigma_to_22p5():
         "MAG_AUTO > 18.",
         "MAG_AUTO < 22.5",
         "locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 4",
+    ]
+
+
+def test_hsm_gaia_config_selects_hsm_t_rel_and_gaia_binary_to_22p5():
+    assert star_selection(
+        SETOOLS.with_name("star_selection_hsm_gaia.setools")
+    ) == [
+        "MAG_AUTO > 18.",
+        "MAG_AUTO < 22.5",
+        "hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12",
+        "gaia_binary(XWIN_WORLD,YWIN_WORLD) == 0",
     ]
