@@ -1,5 +1,5 @@
 """`sp stage` (workflow/scripts/stage_cadc.py) against a local HTTP server that
-answers as the archive does: a checksum header, byte ranges and 404s."""
+answers as the archive does: a checksum header, byte ranges, 404s and listings."""
 
 import base64
 import hashlib
@@ -35,8 +35,8 @@ run_config = _load("run_config")
 def archive(monkeypatch):
     """The served files, {path: content}; `sent` holds other content to send in
     place of a file's, `asked` the paths of the downloads, and `cut` the bytes
-    after which it drops a connection."""
-    files, sent, asked = {}, {}, []
+    after which it drops a connection; `listed` holds the directories listed."""
+    files, sent, asked, listed = {}, {}, [], []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _reply(self, body):
@@ -61,7 +61,22 @@ def archive(monkeypatch):
             self._reply(False)
 
         def do_GET(self):
-            self._reply(True)
+            if self.path.startswith("/nodes/"):
+                self._list(self.path.removeprefix("/nodes").removesuffix("?detail=min"))
+            else:
+                self._reply(True)
+
+        def _list(self, folder):
+            """The directory itself, then its files, as the vault writes them."""
+            listed.append(folder)
+            root = "vos://cadc.nrc.ca~vault/cfis"
+            names = [p for p in files if p.rsplit("/", 1)[0] == folder]
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write("\n".join(
+                [f'<vos:node xmlns:vos="v" uri="{root}{folder}">',
+                 *(f'<vos:node uri="{root}{p}" xsi:type="vos:DataNode">' for p in names)]
+            ).encode())
 
         def log_message(self, *args):
             pass
@@ -71,7 +86,9 @@ def archive(monkeypatch):
     monkeypatch.setattr(stage_cadc, "VAULT", f"http://127.0.0.1:{server.server_port}")
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
     monkeypatch.setattr(stage_cadc.time, "sleep", lambda s: None)
+    monkeypatch.setattr(stage_cadc, "LISTINGS", f"{stage_cadc.VAULT}/nodes")
     server.files, server.sent, server.asked, server.cut = files, sent, asked, None
+    server.listed = listed
     yield server
     server.shutdown()
     server.server_close()
@@ -143,11 +160,14 @@ def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
     for tile in ("254.289", "255.289"):
         _serve_tile(archive, tile, bands)
     del archive.files["/wishes_1/coadd_gold/WISHES.255.289.z.fits"]
+    archive.files["/wishes_1/coadd_gold/WISHES.255.288.z.fits"] = b"another tile"
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
     with pytest.raises(SystemExit, match=r"WISHES\.255\.289\.z\.fits\n.*fewer bands"):
         stage_cadc.stage(["254.289", "255.289"], inputs, "cert", 4,
                          include_catalogues=False, bands=bands)
     assert not archive.asked
+    # One listing per directory, not one request per file.
+    assert archive.listed == ["/tiles_DR6", "/wishes_1/coadd_gold"]
 
 
 def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive):

@@ -226,7 +226,7 @@ def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
     monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
     monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: [p.name[5:8] + "0000"])
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
-    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 1, "md5"))
+    monkeypatch.setattr(stage_cadc, "absent_from_archive", lambda files, cert: [])
     inputs = {k: str(tmp_path / k) for k in ("tiles", "catalogues", "exposures")}
     stage_cadc.stage(["202.273", "204.272", "203.273"], inputs, "cert", streams=1, group=1)
     assert order.index("2040000p.fits.fz") < order.index("CFIS.202.273.r.fits")
@@ -267,7 +267,7 @@ def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
     monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
     monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: ["2040000"])
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
-    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 1, "md5"))
+    monkeypatch.setattr(stage_cadc, "absent_from_archive", lambda files, cert: [])
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "gaia")}
 
     def stage():

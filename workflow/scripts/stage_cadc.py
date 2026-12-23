@@ -48,6 +48,7 @@ import build_gaia_binaries  # noqa: E402
 import run_config  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
+LISTINGS = "https://cadc-west-01.canfar.net/vault/nodes/cfis"  # of its directories
 # The files of tile XXX.YYY in each band, the image first: vault path, with the
 # tile's two numbers as x and y. The HSC images (g, z) hold their own variance;
 # the others come with a weight. In the archive z2 is called z.
@@ -282,12 +283,32 @@ def _md5(path):
         return hashlib.file_digest(f, "md5").hexdigest()
 
 
-def absent_from_archive(files, cert, streams):
-    """Those of {path: URL} that are neither on disk nor in the archive."""
-    todo = {dest: url for dest, url in files.items() if not dest.is_file()}
-    with concurrent.futures.ThreadPoolExecutor(streams) as ex:
-        status = ex.map(lambda url: _head(url, cert)[0], todo.values())
-        return [dest for dest, code in zip(todo, status) if code == 404]
+def archive_names(folder, cert, attempts=5):
+    """The names of the files in a directory of the vault."""
+    for attempt in range(1, attempts + 1):
+        res = subprocess.run(
+            ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "1000",
+             "--speed-time", "120", *_with_cert(cert), f"{LISTINGS}/{folder}?detail=min"],
+            capture_output=True, text=True)
+        if res.returncode == 0:
+            return set(re.findall(r'<vos:node uri="[^"]*/([^"/]+)"', res.stdout))
+        print(f"[retry {attempt}] listing of {folder}: {res.stderr.strip()}", flush=True)
+        time.sleep(3 * attempt)
+    sys.exit(f"sp stage: the archive did not list {folder}; run it again.")
+
+
+def absent_from_archive(files, cert):
+    """Those of {path: URL} that are neither on disk nor in the archive.
+
+    One listing per directory, a few seconds each, however many tiles there are.
+    """
+    names = {}
+    for dest, url in files.items():
+        if not dest.is_file():
+            folder, name = url.removeprefix(f"{VAULT}/").rsplit("/", 1)
+            names.setdefault(folder, {})[name] = dest
+    return [names[folder][name] for folder in names
+            for name in sorted(names[folder].keys() - archive_names(folder, cert))]
 
 
 def _fetch_range(url, out, cert, start, end, stalls=5):
@@ -403,7 +424,7 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
     order = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
     files = {t: tile_files(t, inputs, bands, include_catalogues) for t in order}
     absent = absent_from_archive(
-        {dest: url for t in order for dest, url in files[t].items()}, cert, streams)
+        {dest: url for t in order for dest, url in files[t].items()}, cert)
     if absent:
         sys.exit("sp stage: the archive does not have\n  "
                  + "\n  ".join(p.name for p in absent)
