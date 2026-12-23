@@ -489,30 +489,7 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     vm_row = [d for d in v_details if d[0] == "vignetmaker_runner"][0]
     assert vm_row[1] == 4 and vm_row[2] == 4
 
-    # allocation.packing_args respects psf_backend=cpu even when GPU server runs Tractor
-    args_gpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "jax"},
-        cores=8,
-        has_jax_gpu=True,
-        tr_wants_gpu=True,
-    )
-    assert "exp_psf=4" in args_gpu
-    assert "tile_tractor=2" in args_gpu
-
-    args_psf_cpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "jax"},
-        cores=8,
-        has_jax_gpu=True,
-        tr_wants_gpu=True,
-    )
-    assert "exp_psf=2" in args_psf_cpu
-    assert "tile_tractor=2" in args_psf_cpu
-
-    args_cpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "numba"},
-        cores=16,
-        has_jax_gpu=False,
-        tr_wants_gpu=False,
-    )
-    assert "exp_psf=2" in args_cpu
-    assert not any(a.startswith("tile_tractor=") for a in args_cpu)
+    # A server on the GPU leaves the photometry step two threads to load with
+    assert "tile_tractor=2" in allocation.packing_args({"ngmix_backend": "jax"}, True)
+    assert not any(a.startswith("tile_tractor=") for a in
+                   allocation.packing_args({"ngmix_backend": "numba"}, False))

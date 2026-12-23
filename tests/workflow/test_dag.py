@@ -503,3 +503,10 @@ def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
     chain = [exposure[r] for r in ("exp_split", "exp_psf", "exp_weightmask") if r in exposure]
     assert chain == sorted(set(chain)) and chain[0] > 0
     assert order["tile_make_cat"] == max(order.values())
+
+
+def test_a_psf_fit_claims_four_cores(psfex_dag):
+    """The per-CCD modules run that many processes, whatever the job's size."""
+    for job in psfex_dag.jobs_for("exp_psf"):
+        assert job.threads == 4
+        assert " -b 4 " in job.shellcmd

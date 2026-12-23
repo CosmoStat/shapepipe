@@ -124,29 +124,16 @@ def tractor_uses_server(cfg):
         cfg["tractor"].get("backend") or "auto") not in ("cpu", "numpy")
 
 
-def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
-    """Build Snakemake thread and resource packing flags for one allocation."""
-    psf_backend = str(pass_cfg.get("psf_backend") or "auto").strip().lower()
-    standalone_psf_gpu = (
-        has_jax_gpu
-        and psf_backend != "cpu"
-        and (pass_cfg.get("psf_model") or "psfex") == "psfex"
-        and pass_cfg.get("psfex_reg_prior") in STANDALONE_PSF_MODES
-    )
-    # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
-    # persistent GPU server runs the PSF fit.
-    exp_psf_threads = min(4, cores) if standalone_psf_gpu else 2
-    set_threads = [f"exp_psf={exp_psf_threads}"]
-    if has_jax_gpu and tr_wants_gpu:
-        # GPU Tractor/frostz executes inside the persistent server; reserve
-        # 2 CPU threads for concurrent band loading without locking the node.
-        set_threads.append("tile_tractor=2")
-    return [
-        "--set-threads",
-        *set_threads,
-        "--set-resources",
-        f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
-    ]
+def packing_args(cfg, tractor_on_gpu):
+    """The claims of the rules that depend on what this job runs them with."""
+    args = ["--set-resources",
+            f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(cfg.get('ngmix_backend'), 14000)}*attempt"]
+    if tractor_on_gpu:
+        # The server fits; the step itself only loads the bands.
+        args += ["--set-threads", "tile_tractor=2"]
+    return args
+
+
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
@@ -574,11 +561,7 @@ def main():
         os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER")
     )
 
-    def _packing_args(pass_cfg):
-        return packing_args(
-            pass_cfg, cores, has_jax_gpu,
-            tr_wants_gpu=tractor_uses_server(cfg)
-        )
+    packing = packing_args(cfg, has_jax_gpu and tractor_uses_server(cfg))
     psf_servers = []
     if needs_jax_gpu:
         psf_servers, psf_socks = gpu_servers.start_psf(cfg, dest / "logs")
@@ -636,7 +619,7 @@ def main():
             }
             cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
                    "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-                   "--resources", f"mem_mb={mem_mb}", *_packing_args({**cfg, **spec}),
+                   "--resources", f"mem_mb={mem_mb}", *packing,
                    *extra]
             print(f"sp: pass {pname} ({idx + 1}/{len(passes)}, reuse_prep={pass_raw['psf_reuse_prep']}) "
                   f"in allocation {pstatus['job']} on {pstatus['node']}: {cores} cores, "
@@ -679,7 +662,7 @@ def main():
               "ngmix_backend": cfg.get("ngmix_backend") or "stock"}
     cmd = [str(SP), "run", "-c", str(local / "run.yaml"),
            "--executor", "local", "--cores", str(cores), "--local-cores", str(cores),
-           "--resources", f"mem_mb={mem_mb}", *_packing_args(cfg),
+           "--resources", f"mem_mb={mem_mb}", *packing,
            *extra]
     print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)

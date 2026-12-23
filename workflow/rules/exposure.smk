@@ -230,7 +230,9 @@ rule exp_psf:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env()),
         script_hash = SCRIPT_HASH
     priority: 2
-    threads: 2 if PSF_MODEL == "mccd" else 8
+    # Four processes share the 40 CCDs of the per-CCD modules, and the JAX fit
+    # keeps about three cores busy.
+    threads: 2 if PSF_MODEL == "mccd" else 4
     retries: 2
     benchmark:
         # Keep the memory-sizing benchmark outside manifests/, which
