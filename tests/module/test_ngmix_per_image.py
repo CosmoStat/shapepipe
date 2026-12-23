@@ -183,8 +183,9 @@ def test_a_tile_without_objects_gives_an_empty_catalogue(field):
 
 
 def test_a_simulation_can_give_one_psf_stamp_per_ccd(field, tmp_path):
-    """The true PSF's stamps give the shapes the PSF at every position does,
-    and without any the catalogue is empty."""
+    """A centred stamp of the true PSF gives the isolated galaxies the shapes
+    that the PSF at their own sub-pixel phase does (a neighbour mask falls on
+    other pixels at another phase); without any stamp the catalogue is empty."""
     path = tmp_path / "psf.pickle"
     stamps = {
         f"20{e}-0": {"VIGNET": PSF.drawImage(
@@ -196,9 +197,10 @@ def test_a_simulation_can_give_one_psf_stamp_per_ccd(field, tmp_path):
     a, b = run(field, tile), run(field, tile, psfs=ex.GivenPsfs(path))
     for t in nm.METACAL_TYPES:
         assert np.array_equal(a[t]["detected"], b[t]["detected"])
-        on = a[t]["detected"] == 1
+        alone = np.hypot(*(GRID.plane(a[t]["ra"], a[t]["dec"]) - (0.0, 3.0)).T) > 3
+        assert np.sum(alone) == len(FIELD) - len(PAIR)
         for key in ("g1", "g2"):
-            assert np.allclose(a[t][key][on], b[t][key][on], atol=5e-3), (t, key)
+            assert np.allclose(a[t][key][alone], b[t][key][alone], atol=2e-3), (t, key)
     path.write_bytes(pickle.dumps({}))
     assert len(run(field, tile, psfs=ex.GivenPsfs(path))["noshear"]) == 0
 
