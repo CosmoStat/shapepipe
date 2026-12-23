@@ -16,6 +16,7 @@ import h5py
 import numpy as np
 from sqlitedict import decode as _sqlite_decode
 
+from shapepipe.modules.ngmix_package.exposures import doubles
 from shapepipe.modules.ngmix_package.ngmix import (
     PER_IMAGE_COLUMNS,
     get_mcal_flags,
@@ -154,7 +155,8 @@ def expand_slots(final_cat, ngmix_cat_path):
     - ``RA``, ``DEC`` [deg]: the centre of the stamp the row's five images are
       fitted on, within 0.4 arcsec of each image's own ``NGMIX_RA_<TYPE>``,
       ``NGMIX_DEC_<TYPE>``; the tile object's where nothing was fitted. Sky
-      masks and tile overlaps are decided there.
+      masks and tile overlaps are decided there;
+    - ``TILE_OBJECT_DIST`` [arcsec]: from there to the tile object.
 
     A catalogue made from the tile's own detections has no ``detected``
     column, and ``final_cat`` is left as it is.
@@ -191,6 +193,32 @@ def expand_slots(final_cat, ngmix_cat_path):
     final_cat["RA"], final_cat["DEC"] = np.array(
         [stamps.get(row, sky) for row, sky in zip(rows, tile)], dtype=float
     ).reshape(-1, 2).T
+    ddec = final_cat["DEC"] - final_cat["YWIN_WORLD"]
+    dra = (final_cat["RA"] - final_cat["XWIN_WORLD"] + 180) % 360 - 180
+    final_cat["TILE_OBJECT_DIST"] = 3600 * np.hypot(
+        dra * np.cos(np.radians(final_cat["DEC"])), ddec
+    )
+
+
+def drop_doubles(final_cat):
+    """Keep one of the rows that two patches of per-image detection give one galaxy.
+
+    On each metacalibrated image on its own, a detection that repeats an
+    earlier row's (:func:`.exposures.doubles`) becomes one the image does not
+    hold: ``NGMIX_DETECTED_<TYPE>`` 0, and ``NGMIX_FLAGS_<TYPE>`` as for a
+    row never fitted.
+
+    @sc [decision:detection.per_image_detection]
+    """
+    for shear in ("1M", "1P", "2M", "2P", "NOSHEAR"):
+        detected = final_cat[f"NGMIX_DETECTED_{shear}"]
+        rows = np.flatnonzero(detected == 1)
+        repeated = rows[doubles(
+            final_cat[f"NGMIX_RA_{shear}"][rows],
+            final_cat[f"NGMIX_DEC_{shear}"][rows],
+        )]
+        detected[repeated] = 0
+        final_cat[f"NGMIX_FLAGS_{shear}"][repeated] = get_type_flags({})
 
 
 def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):

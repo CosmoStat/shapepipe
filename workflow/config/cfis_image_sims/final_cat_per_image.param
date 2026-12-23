@@ -9,6 +9,9 @@ NGMIX_SLOT
 RA
 DEC
 
+# from there to the tile object whose photometry the row carries [arcsec]
+TILE_OBJECT_DIST
+
 # whether this image has an object in the slot
 NGMIX_DETECTED_1M
 NGMIX_DETECTED_1P

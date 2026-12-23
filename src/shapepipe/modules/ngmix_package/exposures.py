@@ -18,6 +18,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
+from scipy.spatial import cKDTree
 
 from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_galaxy_psf
 from shapepipe.utilities import cfis
@@ -32,6 +33,14 @@ TILE_SIDE = 1857.0
 N_SIDE = int(np.ceil(TILE_SIDE / CELL))
 N_PATCHES = N_SIDE**2
 
+# How far a patch keeps detections beyond its cell [arcsec]. Two patches put a
+# galaxy's centre up to about 0.05 arcsec apart, so each keeps one that near
+# their border and none is lost; :func:`doubles` then finds it twice.
+CELL_MARGIN = 0.1
+# Rows of one image closer than this [arcsec] are one galaxy: a patch splits
+# no footprint between peaks closer than 3 pixels.
+DOUBLE = 0.3
+
 # Side of the unit-variance noise field that every CCD takes its noise from.
 NOISE_FIELD = 4801
 
@@ -41,7 +50,8 @@ class PatchGrid:
 
     Patch ``k`` is centred on ``xy[k]`` [arcsec] of the tangent plane at the
     tile's centre (x toward West, y toward North, as GalSim's u and v), and
-    owns the square cell of side ``CELL`` around it. Consecutive patches are
+    owns the square cell of side ``CELL`` around it, and ``CELL_MARGIN`` beyond.
+    Consecutive patches are
     neighbours in declination, so a range of them opens few CCDs.
 
     Parameters
@@ -71,9 +81,23 @@ class PatchGrid:
         return self.wcs.all_world2pix(np.column_stack([ra, dec]), 0)
 
     def owns(self, k, xy):
-        """Whether patch ``k``'s cell holds each plane position."""
+        """Whether each plane position lies in patch ``k``'s cell or its margin."""
         d = np.atleast_2d(xy) - self.xy[k]
-        return np.all((d >= -CELL / 2) & (d < CELL / 2), axis=1)
+        return np.all(np.abs(d) < CELL / 2 + CELL_MARGIN, axis=1)
+
+
+def doubles(ra, dec):
+    """The rows of one image that repeat an earlier one, as a boolean mask.
+
+    A galaxy next to a border between cells is found from the patches on both
+    sides, within ``DOUBLE`` of the same place.
+    """
+    a, d = np.radians(ra), np.radians(dec)
+    xyz = np.column_stack([np.cos(d) * np.cos(a), np.cos(d) * np.sin(a), np.sin(d)])
+    pairs = cKDTree(xyz).query_pairs(np.radians(DOUBLE / 3600), output_type="ndarray")
+    out = np.zeros(len(xyz), dtype=bool)
+    out[pairs.max(axis=1)] = True
+    return out
 
 
 def offset_sky(ra0, dec0, u, v):

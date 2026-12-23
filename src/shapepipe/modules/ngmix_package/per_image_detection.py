@@ -38,6 +38,8 @@ and one metacalibrated image:
    (:func:`patch_rows`). Metacalibration shears each patch about its own
    centre, so a sheared image's centres are taken back to the unsheared sky
    first: the cells are one partition of the sky for all patches and images.
+   A patch also keeps centres just beyond its cell, and ``make_cat`` drops
+   the second row of a galaxy that two patches kept.
    The patch reaches 10 arcsec beyond its cell, so its edge, which does not
    shear with the sky, cuts the light of no galaxy that small.
 4. Each row is fitted on a stamp of its own, cut from the exposures around

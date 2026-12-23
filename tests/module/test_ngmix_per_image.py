@@ -146,6 +146,7 @@ def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None):
 
 def positions(rows):
     rows = rows[rows["detected"] == 1]
+    rows = rows[~ex.doubles(rows["ra"], rows["dec"])]
     assert np.all(rows["flags"] == 0)
     return GRID.plane(rows["ra"], rows["dec"])
 
@@ -159,11 +160,15 @@ def field(tmp_path_factory):
     return draw(tmp_path_factory.mktemp("field") / "exp", FIELD)
 
 
-def test_the_cells_partition_the_sky():
-    """Every point of the tile lies in one cell."""
+def test_the_cells_cover_the_sky():
+    """Every point of the tile lies in one cell, or near a border in two or four."""
     side = ex.N_SIDE * CELL / 2
     xy = np.random.default_rng(1).uniform(-side, side, (200, 2))
-    assert np.all(sum(GRID.owns(k, xy).astype(int) for k in range(ex.N_PATCHES)) == 1)
+    n = sum(GRID.owns(k, xy).astype(int) for k in range(ex.N_PATCHES))
+    from_border = np.min(np.abs((xy + side + CELL / 2) % CELL - CELL / 2), axis=1)
+    inside = np.max(np.abs(xy), axis=1) < side - 1
+    assert np.array_equal(n[inside] > 1, from_border[inside] < ex.CELL_MARGIN)
+    assert np.all(n >= 1)
     assert 2 * side >= ex.TILE_SIDE
 
 
@@ -201,7 +206,8 @@ def test_a_simulation_can_give_one_psf_stamp_per_ccd(field, tmp_path):
     for t in nm.METACAL_TYPES:
         assert np.array_equal(a[t]["detected"], b[t]["detected"])
         alone = np.hypot(*(GRID.plane(a[t]["ra"], a[t]["dec"]) - (0.0, 3.0)).T) > 3
-        assert np.sum(alone) == len(FIELD) - len(PAIR)
+        once = ~ex.doubles(a[t]["ra"], a[t]["dec"])
+        assert np.sum(alone & once) == len(FIELD) - len(PAIR)
         for key in ("g1", "g2"):
             assert np.allclose(a[t][key][alone], b[t][key][alone], atol=2e-3), (t, key)
     path.write_bytes(pickle.dumps({}))
