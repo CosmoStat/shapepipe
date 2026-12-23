@@ -368,6 +368,19 @@ if PSFEX_REG_PRIOR not in (*run_config.PSFEX_PRIORS, *run_config.PIXEL_PSF_PRIOR
 if _no_colour_term and PSF_MODEL == "psfex":
     note(f"psfex_reg_prior: {config['psfex_reg_prior']} is fitted without its "
          f"colour term, as {PSFEX_REG_PRIOR}: {_no_colour_term}.")
+    if INPUT_TYPE == "data":
+        _ignored_colours = [
+            f"{k}={config.get(k)!r}"
+            for k in ("gaia_colour_cat", "own_star_colour_cat")
+            if config.get(k) and str(config.get(k)) != "none"
+        ]
+        if _ignored_colours:
+            note(
+                f"{', '.join(_ignored_colours)} is ignored because the PSF "
+                f"colour term was dropped; star residuals carry no colour "
+                f"correction.",
+                "warning",
+            )
 # PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")

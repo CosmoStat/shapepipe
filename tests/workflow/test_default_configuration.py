@@ -128,6 +128,23 @@ def test_too_few_photometry_bands_drop_the_psf_colour_term(
     assert "frostz needs at least" in log
 
 
+@pytest.mark.parametrize("key", ["gaia_colour_cat", "own_star_colour_cat"])
+def test_named_star_colours_without_photoz_warn_on_data(
+        tmp_path, resolve_dag, monkeypatch, colours, key):
+    """Naming gaia_colour_cat or own_star_colour_cat on a data run whose colour
+    term is dropped logs a warning saying the file is ignored and star residuals
+    carry no colour correction."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config[key] = colours
+    campaign.write_config()
+    warnings = []
+    monkeypatch.setattr(logger, "warning", lambda m, *_, **__: warnings.append(str(m)))
+    with resolve_dag(campaign):
+        pass
+    joined = "\n".join(warnings)
+    assert key in joined and "ignored" in joined and "star residuals carry no colour correction" in joined
+
+
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
 def test_a_fitted_psf_makes_the_detection_kernel(plan, mode):
     _, jobs, _ = plan(mode)
