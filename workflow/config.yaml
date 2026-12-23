@@ -478,10 +478,13 @@ ngmix_chunks: 8
 # PSF star selection (config/<input>/<psf_star_selection>.setools):
 # star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
-# locus, and no Gaia DR3 binary within 1 arcsec) or star_selection_hsm_gaia_90
-# (the same stars, with 10% held out of the PSF fit instead of 20%). The last two need
-# gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
-# on a login node with workflow/scripts/build_gaia_binaries.py.
+# locus, and no Gaia DR3 binary within 1 arcsec), star_selection_hsm_gaia_90
+# (the same stars, with 10% held out of the PSF fit instead of 20%), or
+# star_selection_hsm_gaia_all (the same stars, every star fitted with no
+# reserve; validation covers every fitted star via the leave-one-out shift
+# saved in STAR_FIT). The Gaia-vetted selections need gaia_binary_cat (.npz or
+# FITS with ra, dec in degrees), built for any patch on a login node with
+# workflow/scripts/build_gaia_binaries.py.
 psf_star_selection: star_selection
 # gaia_binary_cat: /path/to/gaia_binaries.npz
 
@@ -633,7 +636,7 @@ counter_psf_filter: false
 # weightless_bands too, and its noise is estimated from the sky (g and z hold
 # their own variance). The tile's final catalogue records the bands
 # (PHOTOMETRY_BANDS) and the stars its PSFs were made from
-# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and its log warns).
+# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and `sp report` warns).
 # Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
 # to tractor_phot-<tile>.parquet. `tractor_photometry: false` turns it off.

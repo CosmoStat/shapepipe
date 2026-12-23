@@ -279,3 +279,33 @@ def test_the_cells_partition_the_sky_on_the_sheared_images(axis):
         for t in nm.METACAL_TYPES:
             assert counts[near][t] == 1, (t, obj, counts)
             assert sum(c[t] for c in counts.values()) == 1, (t, obj, counts)
+
+
+def test_per_image_entries_wraps_ra_across_zero():
+    """Right ascension wraps cleanly into [0, 360) across the RA = 0 meridian."""
+    from shapepipe.modules.ngmix_package.ngmix import (
+        PER_IMAGE_COLUMNS,
+        per_image_entries,
+    )
+
+    eye = np.eye(2)
+    cases = [
+        # West of RA=0 (positive u moves RA below 0)
+        (0.0001, 45.0, 2.0, 0.0, 359.999),
+        # East of RA=360 (negative u moves RA above 360)
+        (359.9999, 45.0, -2.0, 0.0, 0.0005),
+        # Tiny negative rounding right at RA=0 must not produce 360.0
+        (0.0, 0.0, 1e-14, 0.0, 0.0),
+    ]
+    for ra_tile, dec_tile, det_u, det_v, expected_near in cases:
+        out = {k: [] for k in PER_IMAGE_COLUMNS}
+        fit = dict(
+            detected=1, flags=1,
+            det_u=det_u, det_v=det_v, det_unshear=eye,
+            det_status=0, det_area=10, det_n_seg=1, det_central=1, det_nu=12.0,
+        )
+        per_image_entries(out, fit, dict(slot=0, ra_tile=ra_tile, dec_tile=dec_tile))
+        ra = out["ra"][0]
+        assert 0.0 <= ra < 360.0, f"unwrapped ra={ra!r} for ra_tile={ra_tile}"
+        dra = (ra - expected_near + 180.0) % 360.0 - 180.0
+        assert abs(dra) < 0.002, f"unexpected ra={ra!r} vs ~{expected_near}"

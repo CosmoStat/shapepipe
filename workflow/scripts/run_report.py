@@ -54,6 +54,14 @@ TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
 # so a SExtractor run does not report the stage as not run.
 if os.environ.get("SP_TILE_DETECTION") == "unions_catalogue":
     TILE_STAGES.insert(TILE_STAGES.index("tile_detect"), "tile_get_catalogue")
+# Photometry and photo-z run where their inputs are named. Photo-z is a stage of
+# its own without Tractor in the run, or where fused_with_tractor is false.
+if os.environ.get("SP_FROSTZ_PHOTOZ") == "True" and (
+        os.environ.get("SP_TRACTOR_PHOTOMETRY") != "True"
+        or os.environ.get("SP_FROSTZ_FUSED") == "False"):
+    TILE_STAGES.insert(TILE_STAGES.index("tile_vignets"), "tile_frostz")
+if os.environ.get("SP_TRACTOR_PHOTOMETRY") == "True":
+    TILE_STAGES.insert(TILE_STAGES.index("tile_detect") + 1, "tile_tractor")
 _sp_shape_est = os.environ.get("SP_SHAPE_ESTIMATOR", "metacal")
 if _sp_shape_est == "genshear":
     TILE_STAGES[TILE_STAGES.index("tile_ngmix")] = "tile_genshear"

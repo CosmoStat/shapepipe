@@ -472,7 +472,9 @@ def per_image_entries(out, fit, row):
             u, v = u + fit["pars"][1], v + fit["pars"][0]
         u, v = fit["det_unshear"] @ (u, v)
         dec0 = row["dec_tile"]
-        ra = row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))
+        ra = (row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))) % 360.0
+        if ra >= 360.0:
+            ra = 0.0
         dec = dec0 + v / 3600.0
     out["ra"].append(ra)
     out["dec"].append(dec)
