@@ -15,8 +15,13 @@ run config's `outputs.products_dir`:
       psf_gate.json       the multi-epoch PSF gate's thresholds (from the tile
                           config that ran) and every CCD it declines, with why
       logs/sp.log         the run's own log
-      STATUS.json         exit code, seconds, cores, memory, node, job,
-                          the code snapshot, the image and the ngmix engine
+      logs/steps.tsv      CPU time, peak memory and threads of every step
+                          (step_usage.py)
+      STATUS.json         exit code, seconds, cores, memory, node, job, the
+                          code snapshot, the image and the ngmix engine; cpu_s,
+                          the CPU time used, `busy`, its share of what the
+                          cores could give, `accounted`, the share of it in
+                          steps.tsv, and peak_mem_mb, of all steps together
       COMPLETE.json       STATUS.json again, written last and only when every
                           tile has a final catalogue
       MANIFEST.sha256     every published file
@@ -70,6 +75,7 @@ import hashlib
 import json
 import os
 import re
+import resource
 import shutil
 import signal
 import socket
@@ -89,6 +95,7 @@ import container  # noqa: E402
 import gpu_servers  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
+import step_usage  # noqa: E402
 
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
 STANDALONE_PSF_MODES = (
@@ -156,7 +163,7 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "JPSF_TPS", "JPSF_RBL", "JPSF_RVD",
                    "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
-             "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
+             "logs/steps.tsv", "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
 # Left out of work_keep.tar: rebuilt by every job, or read by nothing from
 # tile_ngmix on (the split exposure images are ~9 GB per exposure).
 KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state", "./work/exp/*/*/output")
@@ -310,8 +317,9 @@ def publish(local, dest, status, star_thresh=None, with_exp=False):
             (dest / "psf_gate.json").write_text(
                 json.dumps(psf_gate(headers, ini, star_thresh=star_thresh), indent=1) + "\n")
     (dest / "logs").mkdir(parents=True, exist_ok=True)
-    if (local / "sp.log").exists():
-        shutil.copy2(local / "sp.log", dest / "logs" / "sp.log")
+    for name in ("sp.log", "steps.tsv"):
+        if (local / name).exists():
+            shutil.copy2(local / name, dest / "logs" / name)
     status["n_final_tiles"] = len(list(dest.glob("products/tiles/*/*/final_cat-*.hdf5")))
     status["n_single_epoch_files"] = len(list(dest.glob("single_epoch/*.fits")))
     (dest / "STATUS.json").write_text(json.dumps(status, indent=1) + "\n")
@@ -404,13 +412,21 @@ def _reset_local_for_psf_pass(local, store_root):
         for p in products.glob(pat):
             p.unlink(missing_ok=True)
     (products / "index" / "run_report.json").unlink(missing_ok=True)
+    (local / "steps.tsv").unlink(missing_ok=True)
     shutil.rmtree(local / "state", ignore_errors=True)
     (local / "state").mkdir(parents=True, exist_ok=True)
 
 
+def children_cpu_s():
+    """CPU time of this process's children that have exited, and of theirs."""
+    used = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return used.ru_utime + used.ru_stime
+
+
 def _run_snakemake_pass(local, env, cmd, status):
-    """Run one Snakemake invocation inside ``local`` with signal forwarding."""
-    start = time.time()
+    """Run one Snakemake invocation inside ``local`` with signal forwarding,
+    and record what its steps use."""
+    start, cpu_before = time.time(), children_cpu_s()
     with open(local / "sp.log", "w") as log:
         proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT,
                                 start_new_session=True)
@@ -424,18 +440,25 @@ def _run_snakemake_pass(local, env, cmd, status):
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
     stopped_at = None
+    usage = step_usage.StepUsage(proc.pid)
     while (rc := proc.poll()) is None:
         if status["partial"]:
             stopped_at = stopped_at or time.time()
             if time.time() - stopped_at > 60:
                 os.killpg(proc.pid, signal.SIGKILL)
+        usage.sample()
         time.sleep(2)
+    usage.write(local / "steps.tsv")
     if status["partial"]:
         rc = 143
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     snapshot = local / "state" / "code" / "snapshot.json"
     code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
-    status.update(exit_code=rc, seconds=round(time.time() - start),
+    seconds, cpu_s = time.time() - start, children_cpu_s() - cpu_before
+    status.update(exit_code=rc, seconds=round(seconds), cpu_s=round(cpu_s),
+                  busy=round(cpu_s / (status["cores"] * seconds), 3),
+                  accounted=round(usage.cpu_s() / cpu_s, 3),
+                  peak_mem_mb=round(usage.peak_mem_mb),
                   head=code.get("head"), dirty=code.get("dirty"))
     return rc
 

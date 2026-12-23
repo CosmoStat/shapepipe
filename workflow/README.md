@@ -196,9 +196,10 @@ tile_list: /path/to/tiles.txt
   allocation's cores and memory, and at the end (or on the TERM Slurm sends
   before the walltime) the compact products are published once to
   `outputs.products_dir`: `products/` without the per-exposure trees,
-  `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `STATUS.json` (exit code,
-  seconds, cores, memory, node, job, code snapshot HEAD, image and its
-  revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
+  `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `logs/steps.tsv` (the wall
+  time, CPU time, peak memory and threads of every step), `STATUS.json` (exit code,
+  seconds, cores, the share of them that was busy, memory, node, job, code
+  snapshot HEAD, image and its revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
   final catalogue. A shard starts clean and nothing resumes inside it.
 
 **Login nodes take short commands only**: `sp submit`, `sp status`, a look at
@@ -624,6 +625,7 @@ workflow/
     merge_exposure_maps.py  ALL fragments -> nexp_<run>.hsp, nflagged_<run>.hsp (the exposure_maps rule)
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
     allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
+    step_usage.py        the CPU time, memory and threads of each step of an allocation's run
     shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
     stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault, stars from Gaia
     compare_runs.py      summarize a run's products; compare two summaries
