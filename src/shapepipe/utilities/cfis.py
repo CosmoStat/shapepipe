@@ -407,7 +407,8 @@ def get_file_pattern(pattern, band, image_type, want_re=True, ext=True):
 def get_tile_number_from_coord(ra, dec, return_type=str):
     """Get Tile Number From Coord.
 
-    Return CFIS stacked image tile number covering input coordinates.
+    Return the number of the CFIS stacked image tile whose centre is nearest to
+    the input coordinates, first in declination, then in right ascension.
     This is the inverse to get_tile_coord_from_nixy.
 
     Parameters
@@ -433,7 +434,8 @@ def get_tile_number_from_coord(ra, dec, return_type=str):
     y = (dec.degree + 90) * 2.0
     yi = int(np.rint(y))
 
-    x = ra.degree * np.cos(dec.radian) * 2.0
+    # Tile centres are spaced at the declination of the tile's row.
+    x = ra.degree * np.cos(np.radians(yi / 2.0 - 90)) * 2.0
     xi = int(np.rint(x))
     if xi == 720:
         xi = 0
