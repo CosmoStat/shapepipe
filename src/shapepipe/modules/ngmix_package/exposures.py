@@ -141,9 +141,21 @@ def cut(image, row, col, size, outside=0.0):
     return out
 
 
-def _find(directories, name):
+def _dir_index(directories):
+    """Map each directory to its set of filenames (empty if absent)."""
+    out = []
     for directory in directories:
-        if os.path.exists(f"{directory}/{name}"):
+        try:
+            entries = set(os.listdir(directory))
+        except OSError:
+            entries = set()
+        out.append((directory, entries))
+    return out
+
+
+def _find(index, name):
+    for directory, entries in index:
+        if name in entries:
             return f"{directory}/{name}"
     return None
 
@@ -166,11 +178,11 @@ class PsfexModels:
     phased = True
 
     def __init__(self, directories, pattern, options, w_log):
-        self._directories, self._pattern = directories, pattern
+        self._index, self._pattern = _dir_index(directories), pattern
         self._options, self._w_log = options, w_log
 
     def _path(self, name):
-        return _find(self._directories, f"{self._pattern}-{name}.psf")
+        return _find(self._index, f"{self._pattern}-{name}.psf")
 
     def __contains__(self, name):
         return self._path(name) is not None
@@ -228,6 +240,13 @@ class Exposures:
 
     def __init__(self, wcs_log, image_dirs, psfs, w_log):
         self._dirs = image_dirs
+        seen_dirs = {}
+        self._dir_indices = {}
+        for kind, directories in image_dirs.items():
+            key = tuple(directories)
+            if key not in seen_dirs:
+                seen_dirs[key] = _dir_index(directories)
+            self._dir_indices[kind] = seen_dirs[key]
         self._psfs = psfs
         self._ccds = []
         for exp in wcs_log.names():
@@ -247,6 +266,7 @@ class Exposures:
         self._centres = SkyCoord(*centre.T, unit="deg")
         self._radius = np.hypot(*corner.T) / 2 * 0.19 / 3600
         self._pixels = {}
+        self._noise_starts = {}
         self._noise = np.random.default_rng(796).standard_normal(
             (2, NOISE_FIELD, NOISE_FIELD), dtype=np.float32
         )
@@ -255,8 +275,8 @@ class Exposures:
         """The CCD's images, opened on first use."""
         if name not in self._pixels:
             planes = {}
-            for kind, directories in self._dirs.items():
-                path = _find(directories, f"{kind}-{name}.fits")
+            for kind, index in self._dir_indices.items():
+                path = _find(index, f"{kind}-{name}.fits")
                 if path is None:
                     raise FileNotFoundError(f"Could not find image {kind}-{name}.fits")
                 planes[kind] = _image(path)
@@ -265,17 +285,27 @@ class Exposures:
 
     def noise_at(self, name, row, col, size):
         """Two unit-variance noise stamps, fixed for each pixel of each image ``name``."""
-        start = np.random.default_rng(zlib.crc32(name.encode())).integers(
-            0, NOISE_FIELD, (2, 2)
-        )
+        starts = getattr(self, "_noise_starts", None)
+        if starts is None:
+            starts = self._noise_starts = {}
+        start = starts.get(name)
+        if start is None:
+            start = starts[name] = np.random.default_rng(
+                zlib.crc32(name.encode())
+            ).integers(0, NOISE_FIELD, (2, 2))
         h = size // 2
-        return [
-            field[np.ix_(
-                np.arange(r + row - h, r + row + h + 1) % NOISE_FIELD,
-                np.arange(c + col - h, c + col + h + 1) % NOISE_FIELD,
-            )].astype(float)
-            for field, (r, c) in zip(self._noise, start)
-        ]
+        out = []
+        for field, (r, c) in zip(self._noise, start):
+            r0 = (int(r) + row - h) % NOISE_FIELD
+            c0 = (int(c) + col - h) % NOISE_FIELD
+            if r0 + size <= NOISE_FIELD and c0 + size <= NOISE_FIELD:
+                out.append(field[r0:r0 + size, c0:c0 + size].astype(float))
+            else:
+                out.append(field[np.ix_(
+                    np.arange(r0, r0 + size) % NOISE_FIELD,
+                    np.arange(c0, c0 + size) % NOISE_FIELD,
+                )].astype(float))
+        return out
 
     def stamps(self, ra, dec, size, margin=0, sed=None):
         """Every position's epochs, as a :class:`.ngmix.Postage_stamp`.
