@@ -678,7 +678,8 @@ counter_psf_filter: false
 # one; cpu never uses one.
 # psf_backend: auto
 # Where coadd_psf_map's detection image is computed: auto, the default, is the
-# CPU, whose FFTs on 4 cores beat moving the tile to a GPU and back; gpu runs
+# CPU (3 to 4 s a tile on four threads, less than moving the tile to a GPU and
+# back; tile_detect claims one thread); gpu runs
 # them on a GPU in each tile_detect process (apptainer_args: --nv) and fails
 # without one.
 # detect_backend: auto

@@ -23,7 +23,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     get_type_flags,
 )
 from shapepipe.pipeline import file_io
-from shapepipe.utilities import cfis, mask_query
+from shapepipe.utilities import cfis, mask_query, threads
 
 
 def get_output_name(output_dir, file_number_string):
@@ -324,7 +324,7 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
     items = list(band_paths.items())
     for band, path in items:
         w_log.info(f"Query external mask for band {band}: {path}")
-    n_workers = min(8, os.cpu_count() or 1, len(items))
+    n_workers = min(8, threads.claimed(), len(items))
     if n_workers > 1 and len(items) > 1:
         with ThreadPoolExecutor(max_workers=n_workers) as pool:
             vals = list(pool.map(lambda it: mask_query.query_map(it[1], ra, dec), items))

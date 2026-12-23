@@ -22,6 +22,7 @@ from shapepipe.modules.psfex_reg_package.psfex_reg import (
     ccd_coordinates,
 )
 from shapepipe.pipeline import file_io
+from shapepipe.utilities import threads
 from shapepipe.pipeline.sqlite_store import (
     ImmutableSqliteDict,
     write_sqlitedict,
@@ -1882,13 +1883,7 @@ class PSFExInterpolator(object):
             self._galaxies_held_out,
         )
 
-        n_workers = max(1, min(8, os.cpu_count() or 1))
-        env_w = os.environ.get("SP_PSF_INTERP_WORKERS")
-        if env_w:
-            try:
-                n_workers = max(1, int(env_w))
-            except ValueError:
-                pass
+        n_workers = min(8, threads.claimed())
         if n_workers > 1 and len(ccd_tasks) > 1:
             n_pool = min(n_workers, len(ccd_tasks))
             # GalSim FindAdaptiveMom holds the Python GIL, so forked worker

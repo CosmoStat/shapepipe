@@ -692,7 +692,7 @@ if TRACTOR_PHOTOMETRY:
             mem_mb = lambda wc, attempt: 16000 * attempt,
             runtime = lambda wc, attempt: 30 * attempt,
         shell:
-            "{params.pre}\n"
+            THREADS_ENV + "{params.pre}\n"
             "set -euo pipefail\n"
             "export SP_TRACTOR_N_WORKERS={threads}\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
@@ -743,7 +743,7 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             mem_mb = lambda wc, attempt: 8000 * attempt,
             runtime = lambda wc, attempt: 15 * attempt,
         shell:
-            "{params.pre}\n"
+            THREADS_ENV + "{params.pre}\n"
             "set -euo pipefail\n"
             "export SP_FROSTZ_WORKERS={threads}\n"
             'shapepipe_run -c "$SP_CONFIG/config_tile_Frostz.ini" -b 1\n'

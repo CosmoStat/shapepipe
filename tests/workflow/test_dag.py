@@ -472,3 +472,20 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
         with resolve_dag(jax):
             pytest.fail("a joint r + z fit on jax must fail at parse time")
+
+
+def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
+    """The modules' pools follow the rule's threads, not the node's cores, from
+    the first command of its shell on."""
+    campaign = Campaign(tmp_path / "threads", "data", "psfex")
+    campaign.config.update(
+        tractor={"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "/dust.fits"},
+        frostz={"bundle": "/frostz.npz", "fused_with_tractor": False})
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        steps = [job for job in dag.jobs if "shapepipe_run" in (job.shellcmd or "")]
+        assert {"exp_psf", "tile_detect", "tile_tractor", "tile_frostz"} <= {
+            job.rule.name for job in steps}
+        for job in steps:
+            assert job.shellcmd.startswith(
+                f"export SP_THREADS={job.threads} NUMBA_NUM_THREADS={job.threads}\n")

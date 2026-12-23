@@ -1699,6 +1699,9 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     return "\n".join(lines)
 
 
+THREADS_ENV = "export SP_THREADS={threads} NUMBA_NUM_THREADS={threads}\n"
+
+
 def sp_shell(stage, config_name, *, check_args="", post="",
              config_dir="$SP_CONFIG"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
@@ -1708,14 +1711,15 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     bash after the check; tile_make_cat publishes final_cat there, guarded on rc.
 
     Format rule placeholders here, not inside params.pre (see unit_pre).
-    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request.
+    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request, and
+    THREADS_ENV its modules' own pools (shapepipe.utilities.threads, numba).
 
     Capture ShapePipe's exit status so completeness still runs after failure.
     Pass it as --job-rc to combine process status with product counts; see
     scripts/completeness.py's docstring for the verdict contract.
     """
     return (
-        "{params.pre}\n"
+        THREADS_ENV + "{params.pre}\n"
         "rc=0\n"
         f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {{threads}} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"

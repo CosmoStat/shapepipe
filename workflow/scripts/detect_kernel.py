@@ -33,6 +33,7 @@ from astropy.wcs import WCS
 
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
+from shapepipe.utilities import threads
 
 logger = logging.getLogger(__name__)
 
@@ -55,7 +56,6 @@ def main(argv=None):
     p.add_argument("--weight", help="tile weight (coadd_psf_map)")
     p.add_argument("--det-out", help="detection image to write (coadd_psf_map)")
     p.add_argument("--backend", default="auto", choices=dk.DETECT_BACKENDS)
-    p.add_argument("--workers", type=int, default=0)
     p.add_argument("--counter-conv", help="also write counter-stretched .conv from the same PSF grid")
     p.add_argument("--counter-summary", help="JSON summary for fused counter_psf_filter")
     p.add_argument("--counter-strength", type=float, default=0.6)
@@ -150,14 +150,13 @@ def main(argv=None):
         wt = np.asarray(fits.getdata(a.weight), dtype=np.float32)
         img[wt <= 0] = 0.0
         del wt
-        n_workers = a.workers if a.workers > 0 else min(4, os.cpu_count() or 1)
         det = dk.detection_image(
             img,
             None,
             grid,
             size=a.size,
             backend=a.backend,
-            n_workers=n_workers,
+            n_workers=min(4, threads.claimed()),
             inplace=True,
         )
         del img

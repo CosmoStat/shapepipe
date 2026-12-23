@@ -20,6 +20,8 @@ from typing import Any, Iterable
 import numpy as np
 from astropy.io import fits
 
+from shapepipe.utilities import threads
+
 from . import calibration, cpu_backend, scenes, tile
 from .constants import (
     BAND_ZP,
@@ -56,6 +58,7 @@ def _select_backend(backend: str):
         try:
             from . import jax_backend
 
+            threads.start_jax_on_cpu()
             cpus = jax_backend.jax.devices("cpu")
             return jax_backend, "jax_cpu", cpus[0]
         except Exception:
@@ -69,6 +72,8 @@ def _select_backend(backend: str):
         try:
             from . import jax_backend
 
+            if jax_backend.jax.config.jax_platforms == "cpu":
+                threads.start_jax_on_cpu()
             gpus = [d for d in jax_backend.jax.devices() if d.platform == "gpu"]
             if gpus:
                 return jax_backend, "jax_gpu", gpus[0]
@@ -180,13 +185,9 @@ def load_detection_catalogue(
 def _fit_bucket_chunk_worker(args):
     """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
     os.environ["JAX_PLATFORMS"] = "cpu"
-    os.environ["XLA_FLAGS"] = (
-        "--xla_cpu_multi_thread_eigen=false "
-        "intra_op_parallelism_threads=1"
-    )
-    os.environ["OMP_NUM_THREADS"] = "1"
-    os.environ["OPENBLAS_NUM_THREADS"] = "1"
     from . import jax_backend
+
+    threads.start_jax_on_cpu(1)
 
     (
         data,

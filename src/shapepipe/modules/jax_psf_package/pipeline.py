@@ -27,10 +27,6 @@ if (
     or (not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"))
 ):
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
-    os.environ.setdefault(
-        "XLA_FLAGS",
-        "--xla_cpu_multi_thread_eigen=true intra_op_parallelism_threads=2",
-    )
 
 import jax
 import jax.numpy as jnp
@@ -97,6 +93,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_field as sf
+from shapepipe.utilities import threads
 
 jax.config.update("jax_enable_x64", True)
 
@@ -613,6 +610,7 @@ def jax_pixel_star_fields(
 ) -> Dict[int, dict]:
     """Fit Rung 1 3-parameter JAX pixel-Fisher PSF grids on top of PSFEx."""
     t0 = time.time()
+    resolve_jax_device()
     norm_half = _normalize_half(star_split_half)
     effective_train_only = bool(train_only or norm_half)
 
@@ -913,6 +911,8 @@ def resolve_jax_device(backend: str = "auto"):
         raise ValueError(
             f"Unsupported JAX PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
         )
+    if norm == "cpu" or jax.config.jax_platforms == "cpu":
+        threads.start_jax_on_cpu()
     if norm == "cpu":
         return "cpu", jax.devices("cpu")[0]
     try:
