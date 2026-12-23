@@ -75,7 +75,7 @@ it. `sp run` is therefore two snakemake invocations over one Snakefile:
    | level | chain |
    | --- | --- |
    | exposure | `exp_get_images → exp_split → exp_psf → exp_persist → clean_exposure` |
-   | tile | `tile_exp_forest → tile_merge_headers → tile_detect → tile_vignets → tile_ngmix → tile_merge_cats → tile_make_cat → clean_tile` |
+   | tile | `tile_exp_forest → tile_merge_headers → tile_detect → tile_cutouts → tile_vignets → tile_ngmix → tile_merge_cats → tile_make_cat → clean_tile` |
    | campaign | `star_cat_merge`, `final_cat_merge` |
 
 `sp run` chains both and fails if either phase did. The index **accumulates**

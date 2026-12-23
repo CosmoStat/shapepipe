@@ -961,10 +961,9 @@ EXP_MAPS_HASH = script_hash("exp_maps.py")
 MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
 MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
 # Chunk ranges must remain one partition across attempts: mixing boundaries
-# can omit objects or measure them twice without a merge error. tile_vignets
-# writes the partition once; tile_ngmix only reads its row. Both carry this
-# hash so a splitter edit also schedules the producer, not just its readers.
-# See rules/tile.smk's TILE_NGMIX_RANGES and range_hash notes.
+# can omit objects or measure them twice without a merge error. tile_cutouts
+# writes the partition once and carries this hash; tile_ngmix only reads its row.
+# See rules/tile.smk's TILE_NGMIX_RANGES.
 # Change params only at a campaign boundary on a fresh root; see
 # workflow/CONTRACTS: unit-pre-changes-at-campaign-boundary.
 NGMIX_RANGE_HASH = script_hash("ngmix_range.py")
@@ -1705,7 +1704,7 @@ def sp_shell(stage, config_name, *, check_args="", post="",
              config_dir="$SP_CONFIG"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
-    check_args supplies extra completeness flags; tile_vignets uses it to check
+    check_args supplies extra completeness flags; the stamp rules use it to check
     the node-local root while identifying the manifest by tile ID. post supplies
     bash after the check; tile_make_cat publishes final_cat there, guarded on rc.
 

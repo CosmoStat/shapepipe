@@ -1,6 +1,6 @@
 """A zero-row catalogue uses the resolved DAG's real partition commands.
 
-tile_vignets' prelude runs ngmix_range before the modules, so planning alone
+tile_cutouts' prelude runs ngmix_range before the modules, so planning alone
 does not exercise the empty-tile path (Fir tile 177.257).
 Execute that writer and every scheduled reader from the resolved job params,
 then feed their exported bounds to the real module-to-publication regression.
@@ -30,6 +30,7 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
     real_runner = modules.ngmix_runner
 
     with resolve(campaign, monkeypatch) as dag:
+        cutouts, = selected(dag.jobs_for("tile_cutouts"))
         vignets, = selected(dag.jobs_for("tile_vignets"))
         chunks = selected(dag.jobs_for("tile_ngmix"))
         merged, = selected(dag.jobs_for("tile_merge_cats"))
@@ -41,7 +42,7 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
         assert all(str(vignets.output.manifest) in map(str, j.input)
                    for j in chunks)
         assert str(campaign.final_cat(tile)) in map(str, made.output)
-        writer, = [line for line in vignets.params.pre.splitlines()
+        writer, = [line for line in cutouts.params.pre.splitlines()
                    if "ngmix_range.py" in line and "--write" in line]
         readers = {}
         for job in chunks:
@@ -52,7 +53,7 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
 
         def scheduled_runner(inputs, dirs, number, config, section, log):
             # The fixture has now produced its real zero-row LDAC/EPOCH tables.
-            # Run the exact shell command Snakemake resolved for tile_vignets,
+            # Run the exact shell command Snakemake resolved for tile_cutouts,
             # not partition() directly or a test copy of its CLI arguments.
             env = dict(os.environ, SP_RUN=str(run), SP_LOCAL=str(local))
             if not seen:
@@ -80,7 +81,7 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
             run.parent, monkeypatch, 12, tile=tile, n_chunks=len(chunks),
             products_dir=campaign.products_dir, exposure=campaign.ready[tile][0])
         assert seen == list(range(1, 17))
-        for job in [vignets, *chunks, merged, made]:
+        for job in [cutouts, vignets, *chunks, merged, made]:
             manifest = Path(job.output.manifest)
             assert json.loads(manifest.read_text())["status"] == "complete"
         with h5py.File(campaign.final_cat(tile)) as cat:

@@ -8,6 +8,8 @@ from pathlib import Path
 import pytest
 from snakemake.io import is_flagged
 
+from tests.workflow.harness import Campaign
+
 
 def seed_outputs(campaign, resolve_dag):
     """Materialise satisfied outputs without executing the science pipeline."""
@@ -77,3 +79,27 @@ def test_resume_after_vignets_swept(
                 f"pending reader {job.rule.name} {job.wildcards} has no writer "
                 f"dependency; inputs={list(job.input)}"
             )
+
+
+def test_a_second_star_split_pass_keeps_its_stamps(tmp_path, resolve_dag):
+    """The next pass refits the PSF and evaluates it at the same stamps."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config.update(clean=False, clean_tiles=False, tile_detection="sextractor")
+    campaign.write_config()
+    seed_outputs(campaign, resolve_dag)
+    tile = next(iter(campaign.ready))
+    for exp in campaign.exposures:
+        (campaign.run_dir / "exp" / exp[:2] / exp / "manifests/exp_psf.json").unlink()
+    for stage in ("tile_vignets", "tile_merge_cats", "tile_make_cat"):
+        campaign.tile_manifest(tile, stage).unlink()
+    campaign.final_cat(tile).unlink()
+    for reuse, cut in ((False, 1), (True, 0)):
+        campaign.config["psf_reuse_prep"] = reuse
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            pending = Counter(job.rule.name for job in dag.workflow.dag.needrun_jobs()
+                              if job.wildcards_dict.get("tile") == tile)
+        assert pending["tile_vignets"] == 1
+        assert pending["tile_ngmix"] == 8
+        assert pending["tile_cutouts"] == cut
+        assert not pending["tile_detect"] and not pending["tile_exp_forest"]

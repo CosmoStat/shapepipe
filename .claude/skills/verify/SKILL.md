@@ -36,7 +36,7 @@ Pick the earliest stage that exercises your change:
 | `prepare` | `tile_get_images` → `tile_uncompress` → `tile_find_exposures` | Tile ingestion, exposure discovery | ~20 s |
 | `detect` | `prepare` + `tile_get_catalogue` → `tile_detect` | SExtractor detection, external catalogue join, `SEG_VIGNET` | ~1–5 min |
 | `psf` | `prepare` + `exp_get_images` → `exp_split` → `exp_psf` → `exp_persist` → `star_cat_merge` | Star selection, masks, PSFEx fit, PSF validation, star catalogue | ~2.7 min (0.7 core-h) |
-| `vignets` | `psf` + `detect` + `tile_exp_forest` → `tile_merge_headers` → `tile_vignets` | PSF interpolation at galaxy positions, multi-epoch postage stamps | ~4–5 min |
+| `vignets` | `psf` + `detect` + `tile_exp_forest` → `tile_merge_headers` → `tile_cutouts` → `tile_vignets` | PSF interpolation at galaxy positions, multi-epoch postage stamps | ~4–5 min |
 | `all` | Full `sp run` through `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `final_cat_merge` + `exp_maps` | Everything, including ngmix metacalibration and final catalogue | ~14–20 min (3.7–5.3 core-h) |
 
 Pass `--strict` on a pure refactor to exit non-zero on any numeric, schema,

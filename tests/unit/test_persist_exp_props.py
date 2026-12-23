@@ -437,10 +437,6 @@ def test_a_tile_records_its_exposures_without_a_psf(tmp_path, monkeypatch, n_rej
     (psf / "galaxy_psf.sqlite").touch(), (cat / "final_cat.hdf5").touch()
     monkeypatch.setenv("SP_PSF", "psfex")
     monkeypatch.setenv("SP_EXP", str(forest))
-    stamps = psf.parents[1] / "vignetmaker_runner/output"
-    stamps.mkdir(parents=True)
-    for i in range(5):
-        (stamps / f"{i}.sqlite").touch()
     record, ok = completeness.build_manifest("tile_vignets", tmp_path / "local", "233.293")
     without = {e: reasons for e in exps[:n_rejected]}
     assert record["exposures_without_psf"] == without

@@ -15,7 +15,7 @@ def test_genshear_only_dag_replaces_ngmix_and_sets_75px_stamps(tmp_path, resolve
     with resolve_dag(campaign) as dag:
         gs_jobs = dag.jobs_for("tile_genshear")
         ng_jobs = dag.jobs_for("tile_ngmix")
-        vig_jobs = dag.jobs_for("tile_vignets")
+        vig_jobs = dag.jobs_for("tile_cutouts")
         mc_jobs = dag.jobs_for("tile_make_cat")
         fcm_jobs = dag.jobs_for("final_cat_merge")
         assert len(gs_jobs) > 0

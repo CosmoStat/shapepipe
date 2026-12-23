@@ -1,9 +1,12 @@
-"""Turning photometry on for finished tiles never leaves tile_make_cat to run
-without the node-local stamps it reads: a job that fails there takes the tile's
-existing final_cat with it."""
+"""Whatever reruns a reader of the node-local stamps of a finished tile, changed
+options and newly added photometry included, cuts the stamps again first: a
+reader that ran without them would fail and take the tile's final_cat with it."""
+
+import asyncio
 
 import pytest
 from snakemake.exceptions import WorkflowError
+from snakemake.settings.types import ExecutionSettings
 
 from tests.workflow.harness import Campaign
 from tests.workflow.test_resume import seed_outputs
@@ -12,13 +15,25 @@ TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "/dust.fits"}
 FROSTZ = {"bundle": "/frostz.npz"}
 
 
+def _finish(campaign, resolve_dag):
+    """Leave the campaign as a run does: every output there and its params on
+    record, but the stamps gone with their node."""
+    campaign.write_config()
+    seed_outputs(campaign, resolve_dag)
+    with resolve_dag(campaign) as dag:
+        dag.workflow.execution_settings = ExecutionSettings()
+        for job in dag.jobs:
+            asyncio.run(dag.workflow.persistence.finished(job))
+    for tile in campaign.ready:
+        campaign.tile_manifest(tile, "x").with_name("stamps_on_node").unlink()
+
+
 @pytest.fixture
 def finished(tmp_path, resolve_dag):
     """A campaign whose every job has run, and whose scratch is kept."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.config.update(clean=False, clean_tiles=False)
-    campaign.write_config()
-    seed_outputs(campaign, resolve_dag)
+    _finish(campaign, resolve_dag)
     return campaign
 
 
@@ -40,25 +55,43 @@ def test_the_catalogue_is_remade_with_its_stamps(finished, resolve_dag, extra):
     for tile in finished.ready:
         assert ("tile_tractor", tile) in needed
         assert ("tile_make_cat", tile) in needed
+        assert ("tile_cutouts", tile) in needed
         assert ("tile_vignets", tile) in needed
         assert ("tile_ngmix", tile) in needed
 
 
-def test_photometry_that_reruns_remakes_the_stamps_too(finished, resolve_dag):
-    """On tiles that have photometry, whatever reruns it (here a deleted table;
-    a changed option schedules the same rule) takes the stamps along."""
-    finished.config["tractor"] = TRACTOR
-    finished.write_config()
-    seed_outputs(finished, resolve_dag)
-    with resolve_dag(finished) as dag:
-        assert not _needed(dag)
-    for tile in finished.ready:
-        finished.final_cat(tile).with_name(f"tractor_phot-{tile}.parquet").unlink()
-    with resolve_dag(finished) as dag:
+STAMPS_ON = {"tile_cutouts", "tile_vignets", "tile_ngmix", "tile_merge_cats", "tile_make_cat"}
+
+
+@pytest.mark.parametrize("psf", ["fp_global", "stack5"])
+@pytest.mark.parametrize("change, first", [
+    ({"tractor": {**TRACTOR, "n_iter": 20}}, "tile_tractor"),
+    ({"metacal_noise": "fixnoise", "per_image_detection": False}, "tile_ngmix"),
+    ("a photometry table is deleted", "tile_tractor"),
+    (None, None),
+], ids=["photometry", "shapes", "table", "nothing"])
+def test_what_changes_on_a_finished_tile_cuts_its_stamps_again(
+        tmp_path, resolve_dag, psf, change, first):
+    """Whether or not the PSF waits for the photometry's colours."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config.update(clean=False, clean_tiles=False, tractor=TRACTOR,
+                           frostz=FROSTZ, psfex_reg_prior=psf)
+    _finish(campaign, resolve_dag)
+    if isinstance(change, dict):
+        campaign.config.update(change)
+        campaign.write_config()
+    elif change:
+        for tile in campaign.ready:
+            campaign.final_cat(tile).with_name(f"tractor_phot-{tile}.parquet").unlink()
+    with resolve_dag(campaign) as dag:
         needed = _needed(dag)
-    for tile in finished.ready:
-        assert {("tile_tractor", tile), ("tile_vignets", tile),
-                ("tile_ngmix", tile), ("tile_make_cat", tile)} <= needed
+    if change is None:
+        assert not needed
+        return
+    for tile in campaign.ready:
+        rules = {rule for rule, t in needed if t == tile}
+        assert STAMPS_ON | {first} <= rules
+        assert not rules & {"tile_detect", "tile_exp_forest"}
 
 
 def test_more_workers_rerun_nothing(tmp_path, resolve_dag):

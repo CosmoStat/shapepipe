@@ -400,7 +400,6 @@ def _reset_local_for_psf_pass(local, store_root):
         pv = store / "output" / "run_sp_tile_PiViVi"
         for sub in ("psfex_interp_runner", "logs", "tmp"):
             shutil.rmtree(pv / sub, ignore_errors=True)
-        (store / "ngmix_ranges.json").unlink(missing_ok=True)
         os.utime(store)
     products = local / "products"
     for sub in ("tiles", "single_epoch"):

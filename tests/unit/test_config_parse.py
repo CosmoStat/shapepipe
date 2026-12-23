@@ -161,10 +161,12 @@ def _module_config_sections(raw_module_list):
     once uses its own upper-cased name as its section; a module repeated in
     MODULE gets ``<module>_run_<n>`` (1-indexed) upper-cased instead — every
     invocation is returned, so a module used twice yields two pairs
-    (``_RUN_1`` and ``_RUN_2``), not one. A module whose
+    (``_RUN_1`` and ``_RUN_2``), not one. ``${VAR:-default}`` counts as its
+    default, the list that runs unless the workflow says otherwise. A module whose
     name is not resolvable statically (e.g. ``${SP_PSF}_interp_runner``) is
     skipped.
     """
+    raw_module_list = re.sub(r"\$\{\w+:-([^}]*)\}", r"\1", raw_module_list)
     modules = [
         m.strip() for m in raw_module_list.replace("\n", ",").split(",") if m.strip()
     ]

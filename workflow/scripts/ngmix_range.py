@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Materialise the ngmix chunk partition once per tile, then serve it.
 
-``tile_vignets`` computes the partition and writes it to the ``tile_shape``
+``tile_cutouts`` computes the partition and writes it to the ``tile_shape``
 group's node-local scratch. Each chunk shell reads its own row::
 
-    # tile_vignets, once (see tile.smk's TILE_NGMIX_RANGES)
+    # tile_cutouts, once (see tile.smk's TILE_NGMIX_RANGES)
     ngmix_range.py --run-dir $SP_RUN --n-chunks 8 --write $SP_LOCAL/ngmix_ranges.json
 
     # each chunk, at its own start
@@ -34,7 +34,7 @@ from its sky position, so which chunk an object falls in cannot change its
 measurement (see ``ngmix_package.ngmix.position_seed``).
 
 @sc [label:coupling] ngmix-range-single-writer
-All sibling chunks must read the partition written once by ``tile_vignets``.
+All sibling chunks must read the partition written once by ``tile_cutouts``.
 Read mode must fail rather than recompute missing ranges: disagreeing chunk
 boundaries silently duplicate or drop objects, and ``merge_sep_cats`` merely
 concatenates the results.
@@ -253,11 +253,11 @@ def read_ranges(path: Path) -> dict:
     except FileNotFoundError:
         raise SystemExit(
             f"[ngmix_range] FATAL: no ranges file at {path}.\n"
-            "  tile_vignets writes it once per tile, on the node-local scratch "
+            "  tile_cutouts writes it once per tile, on the node-local scratch "
             "this group job shares.\n"
-            "  Its absence means tile_vignets did NOT run in this group job "
+            "  Its absence means tile_cutouts did NOT run in this group job "
             "(same cause as a missing vignette store).\n"
-            "  FIX: rm the tile's tile_vignets.json and resume.\n"
+            "  FIX: rm the tile's manifests/stamps_on_node and resume.\n"
             "  NOT recomputed here on purpose: a per-chunk fallback would let "
             "chunks disagree about the partition."
         )

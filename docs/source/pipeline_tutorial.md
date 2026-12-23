@@ -136,7 +136,7 @@ single exposure — inside that unit's own directory:
 | --- | --- |
 | tile, prepare phase | `tile_get_images` → `tile_uncompress` → `tile_find_exposures` |
 | exposure | `exp_get_images` → `exp_split` → `exp_psf` → `exp_persist` → `clean_exposure` |
-| tile, compute phase | `tile_exp_forest` → `tile_merge_headers` → `tile_detect` → `tile_vignets` → `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `clean_tile` |
+| tile, compute phase | `tile_exp_forest` → `tile_merge_headers` → `tile_detect` → `tile_cutouts` → `tile_vignets` → `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `clean_tile` |
 
 Each rule calls
 
@@ -315,15 +315,13 @@ several runs.
 
 ## Galaxy selection
 
-`tile_vignets` selects galaxies as extended objects compared to the PSF.
-First, the PSF model is interpolated to galaxy positions with `psfex_interp`.
-Next, postage stamps around galaxies of the weight maps are created via
-`vignetmaker`. Finally, postage stamps around galaxies of single-exposure data
-are extracted with another call to `vignetmaker` — `Pi`, `Vi`, `Vi`, hence the
-config name `config_tile_PiViVi_psfex.ini`.
+`tile_cutouts` extracts postage stamps around the galaxies from the tile's
+exposures with `vignetmaker`: image, weight, flags and background.
+`tile_vignets` then interpolates the PSF model to the galaxy positions with
+`psfex_interp`. Both run on `config_tile_PiViVi_psfex.ini`, one module each.
 
-`tile_vignets` reads the exposure products through the symlink forest that
-`tile_exp_forest` built for this tile, and is the last stage that touches them:
+They read the exposure products through the symlink forest that
+`tile_exp_forest` built for this tile, and `tile_vignets` is the last stage that touches them:
 once every consuming tile has its vignets, an exposure store becomes
 reclaimable.
 

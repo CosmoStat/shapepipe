@@ -142,24 +142,15 @@ COMPLETENESS = {
     "tile_detect":        {"sextractor_runner":     dict(expect=2)},
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
     "tile_frostz":        {"frostz_runner":         dict(expect=1)},
+    # 5 sqlites/tile (image/weight/flag/background/background_rms), or 4 when
+    # SP_VIGNET_SKIP_BKG_RMS skips background_rms.
+    "tile_cutouts": {"vignetmaker_runner": dict(expect=5)},
+    # The galaxy_psf store: from PSFEx models, from MCCD's exposure-wide ones, or
+    # from the simulation's PSF dictionary.
     "tile_vignets": {
-        "psfex": {
-            "psfex_interp_runner": dict(expect=1),
-            # 5 sqlites/tile (image/weight/flag/background/background_rms), or
-            # 4 when SP_VIGNET_SKIP_BKG_RMS skips background_rms.
-            "vignetmaker_runner": dict(expect=5),
-        },
-        # mccd_interp writes galaxy_psf from exposure-wide focal-plane models.
-        "mccd": {
-            "mccd_interp_runner": dict(expect=1),
-            "vignetmaker_runner": dict(expect=5),
-        },
-        # Image simulations: fake_interp_runner writes the same galaxy_psf
-        # sqlite psfex_interp_runner writes, from the simulation's PSF dictionary.
-        "fake": {
-            "fake_interp_runner": dict(expect=1),
-            "vignetmaker_runner": dict(expect=5),
-        },
+        "psfex": {"psfex_interp_runner": dict(expect=1)},
+        "mccd": {"mccd_interp_runner": dict(expect=1)},
+        "fake": {"fake_interp_runner": dict(expect=1)},
     },
     # One check runs inside run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u per chunk,
     # so expect=1 is the correct per-chunk count.
@@ -224,7 +215,7 @@ def check_counts(stage, run_dir):
                     if tok.strip() and tok.strip().upper() != "NONE"
                 )
                 expect = 40 * (1 + n_ci)
-        elif stage == "tile_vignets" and runner == "vignetmaker_runner":
+        elif stage == "tile_cutouts":
             if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
                 "1",
                 "true",
@@ -259,6 +250,7 @@ STAGE_DIR = {
     "tile_detect":         ("tile", "run_sp_tile_Sx"),
     "tile_tractor":        ("tile", "run_sp_tile_Tr"),
     "tile_frostz":         ("tile", "run_sp_tile_Frostz"),
+    "tile_cutouts":        ("tile", "run_sp_tile_PiViVi"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
     "tile_genshear":       ("tile", "run_sp_tile_genshear_Gs${SP_GENSHEAR_CHUNK}u"),

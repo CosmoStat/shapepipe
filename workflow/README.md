@@ -52,7 +52,7 @@ ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
 | detection | `tile_detect` | SExtractor on the coadd, with object IDs, blend groups and star masks | CPU |
 | photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when `tractor.band_dirs` is set; a tile without an image and weight in one of the bands is an error | either |
 | photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
-| stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
+| stamps | `tile_cutouts`, `tile_vignets` | each galaxy's epochs, cut beside the photometry; then the PSF at its position, in its own colour where the PSF model has one | CPU |
 | shapes | `tile_ngmix` | metacalibration; on each of the five images, detect again and fit | either |
 | catalogues | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | one catalogue per tile, then the campaign's | CPU |
 
@@ -611,14 +611,14 @@ workflow/
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
     exposure.smk         per-exposure: get_images, split, weightmask, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
-    tile.smk             per-tile: exp forest, merge_headers, gaia_stars, detect, tractor, frostz, vignets, ngmix, merge, make_cat; campaign final_cat_merge
+    tile.smk             per-tile: exp forest, merge_headers, gaia_stars, detect, tractor, frostz, cutouts, vignets, ngmix, merge, make_cat; campaign final_cat_merge
   scripts/
     build_index.py       prepare-phase run_index.sqlite builder (plain script)
     build_forest.py      per-tile exposure symlink forest (group-compatible shell)
     completeness.py      the ported count-floor table + the `check` every rule ends with
     run_report.py        standalone report (NOT a DAG node; run_report hooks call it)
     container.py         image layers + the resolution order behind `sp container` (stdlib-only)
-    ngmix_range.py       the ngmix chunk partition: written once by tile_vignets, read by each chunk
+    ngmix_range.py       the ngmix chunk partition: written once by tile_cutouts, read by each chunk
     persist_exp.py       ONE exposure's keepable PSF products -> one tar on products_dir (the exp_persist rule)
     hdf5_reconcile.py    bring an hdf5 catalogue into agreement with a campaign (shared by both merges)
     merge_star_cat.py    ALL exposures' validation_psf, out of the tars -> full_starcat_<run>.hdf5
@@ -733,6 +733,13 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   since the missing tombstones schedule exactly the outstanding clean jobs.
   The tombstone is written *before* anything is deleted, so a crash can cost
   disk but never the record.
+- **A finished tile is remeasured from its stamps on.** The stamps live on one
+  node and are gone once `tile_make_cat` ends, and `manifests/stamps_on_node`
+  goes with them. Every rule that reads them takes that file as input, so a
+  changed photometry or shape option, or a deleted table, first schedules
+  `tile_cutouts`. If one of the tile's exposures is reclaimed, `tile_cutouts`
+  stops and says so. In an allocation the tile then keeps its `final_cat`; in a
+  run of one Slurm job per rule a failed `tile_shape` group deletes it.
 - **Tile epoch-cut diagnostics survive cleaning.**
   `tile_ngmix` completeness checks capture PR #922's five counters before each chunk's temporary directory goes away.
   `tile_make_cat` sums all configured chunks and publishes `tile_make_cat.json` beside the tile's persistent `final_cat`.

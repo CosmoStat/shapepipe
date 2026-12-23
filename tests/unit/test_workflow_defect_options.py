@@ -64,16 +64,11 @@ def test_the_snakefile_reads_the_options_from_the_module_it_runs(key, _, __):
 
 
 @pytest.mark.parametrize("key, _, __", OPTIONS)
-def test_tile_ngmix_exports_it_and_tile_vignets_carries_it(key, _, __):
-    """tile_ngmix exports SP_<KEY>; tile_vignets carries the value as a
-    param, so a change reruns the whole group, never the chunks alone."""
+def test_tile_ngmix_exports_it(key, _, __):
     default, _tuple, env = _names(key)
     rules = (WORKFLOW / "rules" / "tile.smk").read_text()
     ngmix_rule = rules[rules.index("rule tile_ngmix:"):]
-    vignets = rules[rules.index("rule tile_vignets:"):
-                    rules.index("rule tile_ngmix:")]
     assert re.search(rf'"{env}":\s*{default}\b', ngmix_rule)
-    assert re.search(rf"{key}\s*=\s*{default}\b", vignets)
 
 
 @pytest.mark.parametrize("key, _, exported", OPTIONS)

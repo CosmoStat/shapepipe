@@ -120,12 +120,11 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
                 in job.params.pre.splitlines()
             )
 
-        for job in dag.jobs_for("tile_vignets"):
+        for job in dag.jobs_for("tile_cutouts"):
             assert (
                 "export SP_EXP_MASK_RUNNER='weightmask_runner'"
                 in job.params.pre.splitlines()
             )
-            assert job.params.weight_source == "exposure_weight"
 
         for job in dag.jobs_for("tile_ngmix"):
             assert (
@@ -218,8 +217,6 @@ def test_ngmix_weight_source_explicit_overrides(tmp_path, resolve_dag):
                 "export SP_NGMIX_WEIGHT_SOURCE='bkg_rms'"
                 in job.params.pre.splitlines()
             )
-        for job in dag.jobs_for("tile_vignets"):
-            assert job.params.weight_source == "bkg_rms"
 
     sims_ew = Campaign(tmp_path / "sims-ew", "image_sims", "fake")
     sims_ew.config["ngmix_weight_source"] = "exposure_weight"
@@ -230,8 +227,6 @@ def test_ngmix_weight_source_explicit_overrides(tmp_path, resolve_dag):
                 "export SP_NGMIX_WEIGHT_SOURCE='exposure_weight'"
                 in job.params.pre.splitlines()
             )
-        for job in dag.jobs_for("tile_vignets"):
-            assert job.params.weight_source == "exposure_weight"
 
 
 INHERITED_WM_ENV = {

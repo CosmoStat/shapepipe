@@ -48,10 +48,12 @@ printshellcmds: true
 rerun-triggers: [mtime, params, code, software-env]
 # @sc [label:coupling] candide-group-slurm-extra
 # tile_shape's rule-level slurm_extra replaces the profile default. Set both
-# the --tmp floor and node exclusions identically on all four member rules:
+# the --tmp floor and node exclusions identically on all of its rules:
 # a group's string resources must agree. Leave rule threads and attempt-scaled
 # memory intact.
 set-resources:
+  tile_cutouts:
+    slurm_extra: "'--tmp=16000 --exclude=n17,n36'"
   tile_vignets:
     slurm_extra: "'--tmp=16000 --exclude=n17,n36'"
   tile_ngmix:

@@ -47,7 +47,7 @@ from pathlib import Path
 # Stage order per level — the report's column order, and the definition of
 # "expected" (a declared unit with no manifest for one of these is not run).
 TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
-               "tile_merge_headers", "tile_detect", "tile_vignets",
+               "tile_merge_headers", "tile_detect", "tile_cutouts", "tile_vignets",
                "tile_ngmix", "tile_merge_cats", "tile_make_cat"]
 # The catalogue fetch exists only when the run joins the UNIONS catalogue
 # (config.yaml's tile_detection); the callers pass the mode in the environment

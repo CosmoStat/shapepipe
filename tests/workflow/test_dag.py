@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import subprocess
 from collections import Counter
 from pathlib import Path
 
@@ -14,11 +15,11 @@ from tests.workflow.harness import Campaign
 BASE_RULES = {
     "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
     "exp_get_images", "exp_split", "exp_psf", "clean_exposure",
-    "tile_exp_forest", "tile_merge_headers", "tile_detect", "tile_vignets",
+    "tile_exp_forest", "tile_merge_headers", "tile_detect", "tile_cutouts", "tile_vignets",
     "tile_ngmix", "tile_merge_cats", "tile_make_cat", "clean_tile",
     "final_cat_merge",
 }
-TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
+TILE_SHAPE_STORE_RULES = ("tile_cutouts", "tile_vignets", "tile_ngmix", "tile_make_cat")
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
 DATA_RULES = {"exp_weightmask", "tile_gaia_stars"}
 
@@ -217,14 +218,16 @@ def test_tile_store_is_unique_per_campaign(campaign, tmp_path, resolve_dag):
 
 
 def test_module_logs_outlive_their_run_dirs(campaign, dag):
-    """tile_vignets (node-local) and every ngmix chunk (temp()) copy their
+    """Both stamp rules (node-local) and every ngmix chunk (temp()) copy their
     module logs into the tile's logs/modules/ on the shared root, after
     shapepipe_run and before the rule exits, whatever its rc."""
-    sources = {"tile_vignets": lambda job: '"$NGMIX_VIGNET_DIR"',
+    sources = {"tile_cutouts": lambda job: '"$NGMIX_VIGNET_DIR"',
+               "tile_vignets": lambda job: '"$NGMIX_VIGNET_DIR"',
                "tile_ngmix": lambda job: f'"{job.output.chunkdir}"'}
     for rule, source in sources.items():
         for job in dag.jobs_for(rule):
-            name = ("run_sp_tile_PiViVi" if rule == "tile_vignets" else
+            name = ("run_sp_tile_PiViVi_cutouts" if rule == "tile_cutouts" else
+                    "run_sp_tile_PiViVi" if rule == "tile_vignets" else
                     f"run_sp_tile_ngmix_Ng{job.wildcards.chunk}u")
             lines = job.shellcmd.splitlines()
             keep = [i for i, line in enumerate(lines)
@@ -529,3 +532,37 @@ def test_detection_waits_for_the_psf_only_where_it_reads_one(tmp_path, resolve_d
             rules = {job.rule.name for job in upstream}
             assert "exp_split" in rules
             assert ("exp_psf" in rules) is waits
+
+
+def test_the_stamps_marker_lives_and_dies_with_the_stamps(psfex_dag, tmp_path):
+    """tile_cutouts makes it once its stamps are checked, and the command that
+    deletes the stamps deletes it. A tile whose exposure is reclaimed is not cut."""
+    cut = psfex_dag.jobs_for("tile_cutouts")[0]
+    marker = str(cut.output.stamps)
+    end = cut.shellcmd[cut.shellcmd.index("[ $rc"):]
+    for rc in (1, 0):
+        Path(marker).parent.mkdir(parents=True, exist_ok=True)
+        done = subprocess.run(["bash", "-euc", f"rc={rc}\n{end}"])
+        assert done.returncode == rc and Path(marker).exists() is (rc == 0)
+
+    make = next(job for job in psfex_dag.jobs_for("tile_make_cat")
+                if job.wildcards.tile == cut.wildcards.tile)
+    assert marker in map(str, make.input)
+    trap = next(line for line in make.params.pre.splitlines() if line.startswith("trap "))
+    (tmp_path / "store").mkdir()
+    subprocess.run(["bash", "-euc", trap], check=True, env={
+        **os.environ, "SP_LOCAL": str(tmp_path / "store"),
+        "SP_RUN": str(Path(marker).parents[1])})
+    assert not Path(marker).exists() and not (tmp_path / "store").exists()
+
+    look = psfex_dag.namespace["TILE_EXPOSURES_REQUIRED"]
+    assert look in cut.params.pre
+    store, link = tmp_path / "exp/output", tmp_path / "forest/22/2243881/output"
+    store.mkdir(parents=True)
+    link.parent.mkdir(parents=True)
+    link.symlink_to(store)
+    env = {**os.environ, "SP_EXP": str(tmp_path / "forest")}
+    assert subprocess.run(["bash", "-euc", look], env=env).returncode == 0
+    store.rmdir()
+    done = subprocess.run(["bash", "-euc", look], env=env, capture_output=True, text=True)
+    assert done.returncode == 1 and f"{store} is reclaimed" in done.stderr

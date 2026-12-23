@@ -287,7 +287,8 @@ def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
 def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
         tmp_path, resolve_dag, prior, chromatic, fused):
     """psfex_interp refuses colours for a PSF without a colour term, so photo-z
-    reach tile_vignets only for one that has it, and the catalogue always."""
+    reach tile_vignets only for one that has it, and the catalogue always. The
+    stamps are cut without waiting for them."""
     c = _make_campaign(tmp_path / "campaign", psfex_reg_prior=prior,
                        tractor=TRACTOR,
                        frostz={**FROSTZ, "fused_with_tractor": fused})
@@ -296,7 +297,9 @@ def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
         for job in r.jobs_for("tile_vignets"):
             table = str(c.tile_manifest(job.wildcards.tile, photoz))
             assert ("SP_FROSTZ_SED" in job.params.pre) is chromatic
-            assert table in map(str, job.input)
+            assert (table in map(str, job.input)) is chromatic
+        for job in r.jobs_for("tile_cutouts"):
+            assert table not in map(str, job.input)
         for job in r.jobs_for("tile_make_cat"):
             table = str(c.tile_manifest(job.wildcards.tile, photoz))
             assert "export SP_FROSTZ_SED=" in job.params.pre

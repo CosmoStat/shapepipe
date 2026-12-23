@@ -1,12 +1,14 @@
 """Tile post-chain — per tile: gather exposures, then detect / PSF / shape / catalogue.
 
     tile_exp_forest
-    tile_merge_headers -> tile_detect -> tile_vignets -> tile_ngmix x N
+    tile_merge_headers -> tile_detect -> tile_cutouts -> tile_vignets -> tile_ngmix x N
                                                       -> tile_merge_cats -> tile_make_cat
     tile_gaia_stars ----> tile_detect -> tile_tractor (-> tile_frostz) -> tile_make_cat
 
 tile_gaia_stars runs with native detection columns on real data, tile_tractor and
-tile_frostz when their inputs are named (config.yaml).
+tile_frostz when their inputs are named (config.yaml). tile_vignets, which puts
+the PSF at each galaxy, waits for them where the PSF model has a colour term;
+tile_cutouts, which cuts the galaxies' stamps, never does.
 
 Exposure manifests, looked up through the index, provide the tile-to-exposure
 DAG edges. The per-tile exposure "forest" is a symlink view for ShapePipe's
@@ -21,15 +23,15 @@ See prepare.smk's docstring for Snakemake's group resource composition:
   tile_merge_headers (median 0:38; 1 GB, 120 min). The group asks max
   mem_mb = 2000*attempt, one thread, sum runtime = 140. tile_detect also
   consumes the forest, but that edge does not pull it into the group.
-* ``group: TILE_GROUP`` ("tile_shape") — tile_vignets -> 8 x tile_ngmix ->
-  tile_merge_cats -> tile_make_cat in one allocation, so the vignette and WCS
-  stores can stay node-local (see tile_local() below).
-  First-attempt composition, verified against snakemake 9.23.1 and sbatch:
-  cpus = max over levels of summed siblings = max(8, 8x1, 1, 1) = 8;
-  mem_mb = max(8000, 8x5500, 1000, 1000) = 44000;
-  runtime = sum of each level's maximum = 20 + 120 + 10 + 15 = 165 min.
+* ``group: TILE_GROUP`` ("tile_shape") — tile_cutouts -> tile_vignets ->
+  8 x tile_ngmix -> tile_merge_cats -> tile_make_cat in one allocation, so the
+  vignette and WCS stores can stay node-local (see tile_local() below).
+  First-attempt composition:
+  cpus = max over levels of summed siblings = max(1, 8, 8x1, 1, 1) = 8;
+  mem_mb = max(5000, 6000, 8x5500, 1000, 1000) = 44000;
+  runtime = sum of each level's maximum = 20 + 10 + 120 + 10 + 15 = 175 min.
   See tile_ngmix's resource notes for the measurements behind these budgets.
-  The 165-minute total fits ``cpubase_bycore_b1``'s 180-minute ceiling.
+  The 175-minute total fits ``cpubase_bycore_b1``'s 180-minute ceiling.
 
 tile_detect stays out: the shape chain does not need it co-scheduled, and
 folding it in would add its runtime to a sum that has no room.
@@ -115,7 +117,7 @@ def tile_local(tile):
     copies: an open reader keeps its inode. tile_merge_headers is upstream,
     so a missing source is an error rather than a reason to read another tree.
 
-    tile_vignets clears its stale vignette run directory before writing, and
+    tile_cutouts clears its stale vignette run directory before writing, and
     tile_make_cat removes the local root on exit. The age-based sweep below
     removes this user's matching directories older than one day; SIGKILL can
     leave stores behind because it bypasses the exit trap.
@@ -168,20 +170,42 @@ TILE_SLURM_EXTRA = "--tmp=16000"
 # composition. The summed runtime determines eligible partitions on nibi.
 TILE_GROUP = "tile_shape"
 
+# The stamps are node-local, so Snakemake sees them through this file:
+# tile_cutouts, their writer, makes it, every rule that reads them takes it as
+# input, and tile_make_cat, the last of those, deletes it with them. Whatever
+# reruns a reader of a finished tile (a changed option, a deleted table) then
+# finds it missing and schedules the writer first. Without it the reader would
+# run alone, fail on the missing store, and take the tile's final_cat with it.
+STAMPS_ON_NODE = f"{TILE_DIR}/manifests/stamps_on_node"
+
 # Set cleanup only on tile_make_cat, the last store reader. Earlier members'
 # shells exit while other members still need the store. See tile_local() for
 # cleanup after a hard kill.
 TILE_CLEAN = r"""
-trap 'rm -rf "$SP_LOCAL"' EXIT
+trap 'rm -rf "$SP_LOCAL" "$SP_RUN/manifests/stamps_on_node"' EXIT
 """
 
-# Only tile_vignets may clear the vignette run directory before writing.
+# Only tile_cutouts may clear the vignette run directory before writing.
 # Putting this in tile_local() would make readers delete their own input.
 TILE_VIGNET_FRESH = r"""
 rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi"
 """
 
-# tile_vignets writes the partition once, before all chunks; each chunk reads
+# Stamps cut without one of the tile's exposures would lose its epochs without an
+# error. The edges to reclaimed exposures are dropped for finished tiles (see
+# exp_manifests), so the step that reads the exposures looks for each.
+TILE_EXPOSURES_REQUIRED = r"""
+for sp_store in "$SP_EXP"/*/*/output; do
+  if [ ! -d "$sp_store" ]; then
+    echo "tile_cutouts: the exposure store $(readlink "$sp_store") is reclaimed." >&2
+    echo "  To remeasure this tile, delete its final_cat and resume: its" >&2
+    echo "  exposures are then rebuilt." >&2
+    exit 1
+  fi
+done
+"""
+
+# tile_cutouts writes the partition once, before all chunks; each chunk reads
 # its row rather than recomputing boundaries. A measured mid-run splitter edit
 # with independent chunk splitting orphaned 520 objects and measured 831 twice;
 # merge_sep_cats would accept that inconsistent partition without error.
@@ -193,25 +217,19 @@ TILE_NGMIX_RANGES = (
     f'--n-chunks {NGMIX_CHUNKS} --write "{NGMIX_RANGES}" || exit 1'
 )
 
-# Snakemake tracks the manifest, not the node-local store. After a partial
-# group failure, a resume can omit tile_vignets because its manifest exists,
-# leaving readers without a store. Delete tile_vignets.json and resume to put
-# the writer back in the group. An in-flight retry keeps the original member set.
-# Keep the manifest non-temp: clean_exposure uses it to establish eligibility.
+# STAMPS_ON_NODE outlives the store when a job is killed on a node whose disk is
+# then lost: its reader finds no store. An in-flight retry keeps the original
+# member set, so only a resume can put the writer back.
 TILE_VIGNET_REQUIRED = r"""
 if [ ! -d "$NGMIX_VIGNET_DIR/vignetmaker_runner/output" ]; then
   echo "tile_shape: the node-local vignette store is missing." >&2
   echo "  expected: $NGMIX_VIGNET_DIR" >&2
-  echo "  This means tile_vignets did NOT run in this group job — its manifest" >&2
-  echo "  was already satisfied, most likely because a previous fused job for" >&2
-  echo "  this tile died after tile_vignets succeeded. The store lives and dies" >&2
-  echo "  with the job, so it cannot be inherited." >&2
-  echo "  FIX: rm \"\$SP_RUN/manifests/tile_vignets.json\" and resume." >&2
+  echo "  A previous job for this tile most likely died after tile_cutouts" >&2
+  echo "  succeeded; the store lives and dies with the job." >&2
+  echo "  FIX: rm \"\$SP_RUN/manifests/stamps_on_node\" and resume." >&2
   exit 1
 fi
 """
-
-
 
 
 # Preserve run and module logs before temporary or node-local directories go.
@@ -614,8 +632,8 @@ rule tile_detect:
     # catalogue twice. Image simulations run the same step on tiles of the same
     # size (10000 x 10000 px); SExtractor alone on one takes 34 s and 0.74 GiB.
     # 2500 MB is 1.3x the worst tile, and an OOM retries with twice the
-    # memory. The runtime is ~7x the slowest tile, for /scratch I/O on nibi (a 400 MB image and
-    # weight in, the catalogue and check images out). The SEG_VIGNET cut, the
+    # memory. The runtime is ~7x the slowest tile, for /scratch I/O on nibi (a
+    # 400 MB image and weight in, the catalogue and check images out). The SEG_VIGNET cut, the
     # join and the post-processing each rewrite the whole catalogue, so
     # config_tile_Sx.ini's WORK_DIR keeps them on node-local disk: MEASURED on
     # DR6 191.307 under uberseg (31,736 rows, 8 epochs), the step took 44 min
@@ -759,11 +777,7 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
             'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
             '"{params.parquet}" > "{output.manifest}"\n'
 
-# The tables tile_make_cat joins to the catalogue. tile_vignets waits for them
-# too, whether or not its PSF model reads their colours: tile_make_cat also
-# reads the node-local stamps, so whatever reruns photometry must rerun the
-# stamps with it. tile_make_cat alone would find none, fail, and take the
-# tile's existing final_cat with it.
+# The tables tile_make_cat joins to the catalogue.
 PHOTOMETRY_INPUTS = {
     **({"tractor": rules.tile_tractor.output.manifest}
        if TRACTOR_PHOTOMETRY else {}),
@@ -796,8 +810,23 @@ if PHOTOMETRY_INPUTS and PHASE == "compute" and workflow.is_main_process:
     refuse_photometry_without_exposures()
 
 
-def _tile_vignets_env(tile=None):
-    env = {}
+# tile_vignets evaluates the PSF at each galaxy's own colour where the model has a
+# colour term and photo-z give the colours.
+COLOUR_INPUTS = PHOTOMETRY_INPUTS if FROSTZ_PHOTOZ and CHROMATIC_PSF else {}
+
+
+def _tile_cutouts_env():
+    env = {"SP_TILE_VIGNETS_MODULES": "vignetmaker_runner"}
+    if EXPOSURE_MASKING == "weightmask":
+        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+        env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
+    return env
+
+
+def _tile_vignets_env(tile):
+    env = {"SP_TILE_VIGNETS_MODULES": f"{PSF_MODEL}_interp_runner",
+           "SP_ALLOW_EXISTING_RUN_DIR": "1"}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
     if PSF_GALAXIES_HELD_OUT:
@@ -812,16 +841,9 @@ def _tile_vignets_env(tile=None):
         env["SP_BPZ_TABLE"] = BPZ_TABLE
     if GAIA_COLOUR_CAT:
         env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
-    if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
+    if FROSTZ_PHOTOZ and CHROMATIC_PSF:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
-    if PSF_REUSE_PREP:
-        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
-        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
-    if EXPOSURE_MASKING == "weightmask":
-        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
-    if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
-        env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
-    return env or None
+    return env
 
 
 def _genshear_vignets_ini():
@@ -839,23 +861,74 @@ p.write_text(txt.replace("STAMP_SIZE = 51", "STAMP_SIZE = {GENSHEAR_STAMP_SIZE}"
 PYGSSTAMP''']
 
 
-# PSF interpolation and galaxy postage stamps: the last exposure-product reader.
-# The vignette store is node-local (see tile_local()).
-rule tile_vignets:
+# Galaxy postage stamps, cut from every exposure into the node-local store (see
+# tile_local()). They need no photometry, so they are cut beside it.
+rule tile_cutouts:
     group: TILE_GROUP
     input:
         sx     = rules.tile_detect.output.manifest,
         forest = rules.tile_exp_forest.output.forest,
         split  = tile_exp_split,
-        psf    = tile_exp_psf,
+        # exp_weightmask's masks and the backgrounds of exp_psf's SExtractor. A
+        # star-split pass after the first keeps those and refits only the PSF.
+        psf    = [] if PSF_REUSE_PREP else tile_exp_psf,
         # config_tile_PiViVi_<psf_model>.ini reads run_sp_tile_Fe output — same reason as
         # tile_merge_headers above.
         fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
-        **PHOTOMETRY_INPUTS,
     output:
-        # The manifest is the only declared output. The store is node-local,
-        # all readers are in this group, and TILE_CLEAN reclaims it regardless
-        # of --notemp.
+        manifest = f"{TILE_DIR}/manifests/tile_cutouts.json",
+        stamps   = STAMPS_ON_NODE,
+    log:
+        f"{TILE_DIR}/logs/tile_cutouts.json"
+    params:
+        pre = lambda wc: unit_pre(
+            "tile_cutouts", wc.tile,
+            forest=forest_dir(wc.tile),
+            env=_tile_cutouts_env(),
+            pre_run=[
+                tile_local(wc.tile),
+                TILE_EXPOSURES_REQUIRED,
+                TILE_VIGNET_FRESH,
+                TILE_NGMIX_RANGES,
+            ] + _genshear_vignets_ini()),
+        script_hash = SCRIPT_HASH,
+        # The splitter decides a partition (see the Snakefile's NGMIX_RANGE_HASH).
+        range_hash = NGMIX_RANGE_HASH
+    # One core: vignetmaker's threads take turns, and a tile of ten exposures
+    # needs the same 90 s with one, two, four or eight of them.
+    priority: 7
+    threads: 1
+    resources:
+        mem_mb = lambda wc, attempt: 5000 * attempt,
+        # With the PSF interpolation: measured median 3m29s, max 5:25. The
+        # 20-minute budget includes margin and contributes to the group's
+        # summed runtime.
+        runtime = 20,
+        slurm_extra = TILE_SLURM_EXTRA
+    shell:
+        # The completeness check is pointed at the node-local run root; see
+        # sp_shell's check_args for what the two flags do.
+        sp_shell("tile_cutouts", f"config_tile_PiViVi_{PSF_MODEL}.ini",
+                 config_dir="$SP_LOCAL" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG",
+                 check_args=' --run-dir "$SP_LOCAL" --unit {wildcards.tile}',
+                 post=keep_module_logs("$NGMIX_VIGNET_DIR", "run_sp_tile_PiViVi_cutouts")
+                      + "[ $rc -ne 0 ] || touch {output.stamps}\n")
+
+
+# The PSF at each galaxy in each of its epochs, written beside the stamps. This
+# is the last reader of the exposures' products: clean_exposure waits for its
+# manifest.
+rule tile_vignets:
+    group: TILE_GROUP
+    input:
+        cutouts = rules.tile_cutouts.output.manifest,
+        stamps  = rules.tile_cutouts.output.stamps,
+        sx      = rules.tile_detect.output.manifest,
+        forest  = rules.tile_exp_forest.output.forest,
+        psf     = tile_exp_psf,
+        fe      = f"{TILE_DIR}/manifests/tile_find_exposures.json",
+        **COLOUR_INPUTS,
+    output:
         manifest = f"{TILE_DIR}/manifests/tile_vignets.json",
     log:
         f"{TILE_DIR}/logs/tile_vignets.json"
@@ -866,46 +939,20 @@ rule tile_vignets:
             env=_tile_vignets_env(wc.tile),
             pre_run=[
                 tile_local(wc.tile),
-                (f'rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi/{PSF_MODEL}_interp_runner"\n'
-                 if PSF_REUSE_PREP else TILE_VIGNET_FRESH),
-                TILE_NGMIX_RANGES,
-            ] + _genshear_vignets_ini()),
-        script_hash = SCRIPT_HASH,
-        # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
-        # it carries the splitter's fingerprint too. Same hash, same constant —
-        # the Snakefile's NGMIX_RANGE_HASH argues what it guards, and
-        # tile_ngmix's copy below carries the mid-campaign-edit warning.
-        range_hash = NGMIX_RANGE_HASH,
-        # tile_ngmix exports them, so they are a params change there; carried
-        # here too so that changing either reruns the whole group from
-        # tile_vignets, never the chunks alone (see the mid-campaign deletion
-        # note on tile_ngmix's range_hash).
-        defect_fill = DEFECT_FILL,
-        defect_weighting = DEFECT_WEIGHTING,
-        weight_source = NGMIX_WEIGHT_SOURCE,
-        metacal_noise = METACAL_NOISE,
-        metacal_psf = METACAL_PSF
-    # 8, not 16, for the same reason tile_ngmix is 1: `-b {threads}` is SMP
-    # batch size over input FILE SETS, and a tile is one set -- this run's own
-    # log says "Batch size: 16 / Total number of processes: 1". 16 was the
-    # widest member and therefore set the whole GROUP's cpus_per_task; at 8 the
-    # group asks exactly what the eight-chunk ngmix wave needs. Billing is
-    # unchanged either way (nibi is MAX_TRES and the 112 GB memory term is
-    # 28 core-equivalents, well above both), but the group now packs onto a
-    # node in 8 cores instead of 16.
+                TILE_VIGNET_REQUIRED,
+                # What an earlier PSF interpolation and the run before it left.
+                f'rm -rf "$NGMIX_VIGNET_DIR"/{{{PSF_MODEL}_interp_runner,logs,tmp}}',
+            ]),
+        script_hash = SCRIPT_HASH
+    # Up to eight CCDs at once, in processes: 20 to 25 s a tile.
     priority: 7
     threads: 8
     resources:
-        mem_mb = lambda wc, attempt: 8000 * attempt,
-        # Measured median 3m29s, max 5:25. The 20-minute budget includes
-        # margin and contributes to the group's summed runtime.
-        runtime = 20,
+        mem_mb = lambda wc, attempt: 6000 * attempt,
+        runtime = 10,
         slurm_extra = TILE_SLURM_EXTRA
     shell:
-        # The completeness check is pointed at the node-local run root; see
-        # sp_shell's check_args for what the two flags do.
         sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini",
-                 config_dir="$SP_LOCAL" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG",
                  check_args=' --run-dir "$SP_LOCAL" --unit {wildcards.tile}',
                  post=keep_module_logs("$NGMIX_VIGNET_DIR", "run_sp_tile_PiViVi"))
 
@@ -917,7 +964,7 @@ rule tile_vignets:
 NGMIX_SEG_MEM_MB = 500
 
 # ngmix shape measurement — N chunks per tile (D4). Each chunk LOOKS UP its own
-# CLOSED catalogue-row range in the file tile_vignets materialised at the top of this
+# CLOSED catalogue-row range in the file tile_cutouts materialised at the top of this
 # group job (TILE_NGMIX_RANGES); the ranges are knowable only at EXECUTION time,
 # from this tile's own sexcat, which is why a params function cannot supply them.
 # Closed, not open-ended: `ID_OBJ_MAX = -1` on the last chunk was the 13-hour
@@ -928,8 +975,8 @@ NGMIX_SEG_MEM_MB = 500
 rule tile_ngmix:
     group: TILE_GROUP
     input:
-        # The manifest is the DAG edge; see tile_vignets for store lifetime.
         vignets  = rules.tile_vignets.output.manifest,
+        stamps   = rules.tile_cutouts.output.stamps,
         sx       = rules.tile_detect.output.manifest,
     output:
         manifest = f"{TILE_DIR}/manifests/tile_ngmix_{{chunk}}.json",
@@ -964,13 +1011,9 @@ rule tile_ngmix:
                       NGMIX_BACKEND == "numba" and f"{RUN_DIR}/.numba-cache"))
                      if v},
                  **blend_env("tile_ngmix")},
-            # Two steps, not `eval "$(...)"`: a command substitution inside eval
-            # discards the script's exit status, so a missing sexcat would fall
-            # through to shapepipe_run with an unset range and fail as something
-            # else. Capture, check, then eval — the range script fails as itself.
             # tile_local FIRST, because it is what exports $SP_LOCAL — and the
             # ranges file the lookup reads lives there, written once by
-            # tile_vignets (TILE_NGMIX_RANGES). This chunk only looks its row
+            # tile_cutouts (TILE_NGMIX_RANGES). This chunk only looks its row
             # up; it never recomputes, and the script refuses to.
             #
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
@@ -983,82 +1026,7 @@ rule tile_ngmix:
                      f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
                      f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
                      'eval "$ngmix_range_out"']),
-        script_hash = SCRIPT_HASH,
-        # `pre_run` already puts the INVOCATION in params, but the invocation is
-        # invariant to the script's body, and what that body decides is a
-        # PARTITION (the Snakefile's NGMIX_RANGE_HASH argues the corruption).
-        # Carried on tile_vignets too, since the split moved there.
-        #
-        # WHY THE PARTITION IS MATERIALISED ONCE, kept as history because the
-        # design only reads as over-careful until you have seen this. The eight
-        # chunks used to each run ngmix_range.py in their own shell and trust the
-        # others to have landed on the same boundaries. A fused group holds them
-        # open for hours (smk-g4: 6,236-7,762 s elapsed per chunk), and each chunk
-        # read the script only when its own shell started -- against the LIVE
-        # checkout, as every job did before the launch code snapshot (bin/sp) --
-        # so an edit landed mid-flight was read by some and not others.
-        # Seen once, live: an invocation four seconds after a rewrite returned
-        # chunk 5 of 186.307 as 17649..22060 where the other seven had been split
-        # 17129..21229 — 520 objects orphaned, 831 measured twice, and
-        # merge_sep_cats concatenates whatever it is handed, so the tile would
-        # have completed green. (Twelve sequential and thirty-six concurrent runs
-        # against a stable checkout gave the identical correct partition; the
-        # race was purely the edit.) That is now STRUCTURALLY closed: tile_vignets
-        # writes the ranges once and the chunks only look their row up, so there
-        # is nothing left for them to disagree about. The hash below no longer
-        # buys sibling agreement — it buys REPRODUCIBILITY across a resume.
-        #
-        # WHAT A ONE-RULE FINGERPRINT DOES MID-CAMPAIGN: IT DELETES SCIENCE
-        # PRODUCTS. Observed when range_hash lived on tile_ngmix ALONE, which is
-        # no longer the case -- tile_vignets carries it too now that it is the
-        # rule that runs the splitter, so an edit drags tile_vignets back into
-        # the group, the store and the ranges are rebuilt, and nothing trips.
-        # Kept because the mechanism is general and the next single-rule param is
-        # one edit away. A new param entry replans the fused group with "Params have changed since last
-        # execution", scheduling the eight chunks, tile_merge_cats and
-        # tile_make_cat but NOT tile_vignets or tile_detect (their manifests
-        # exist, so missing_output never queues them). That is exactly the state
-        # TILE_VIGNET_REQUIRED catches: every chunk trips the guard, the group
-        # fails, and GroupJob.postprocess(error=True) removes every member's
-        # EXISTING outputs -- tile_make_cat's final_cat on the persistent root
-        # among them.
-        #
-        # OBSERVED end to end, not derived: SLURM job 20818649 against smk-g5,
-        # 2026-08-30, 32 seconds. The dry run scheduled exactly that member set
-        # (the group's SLURM label came back
-        # tile_shape_tile_make_cat_tile_merge_cats_tile_ngmix, no tile_vignets);
-        # every chunk tripped the guard; the group failed; and
-        # final_cat-186.307.fits was GONE from /project afterwards, the tile's
-        # directory on the persistent root empty. It had never been seen before
-        # because "Group jobs: inactive (local execution)" puts it out of reach
-        # of any login-node fixture. (Restored from a copy taken first; design
-        # and transcript in sp-products/smk-g5/EXPERIMENT_postprocess_deletion.md.)
-        #
-        # WORTH SITTING WITH: the guard is what makes this loud rather than
-        # silent, and the loud failure is precisely what triggers the deletion.
-        # Still the right trade -- but it argues for never reaching this state,
-        # not for relaxing the guard.
-        #
-        # THE RULE THE INCIDENT LEFT BEHIND: a fingerprint that changes on the
-        # chunks but NOT on tile_vignets is the dangerous shape. tile_local()
-        # was always safe for exactly this reason -- it sits in three rules'
-        # params.pre, so an edit there pulls tile_vignets in and the store is
-        # rebuilt. range_hash is now the same shape by construction. job_head.sh's
-        # runbook sweep would not have helped either: it skips any tile with a
-        # final_cat, exactly the set this breaks.
-        #
-        # INVERTED BY clean_tiles, so read the default carefully. With
-        # reclamation ON the tombstoned tile has lost tile_detect.json and the
-        # structural "Input files updated by another job" propagation puts
-        # tile_vignets back in the group (measured at clean_tile below), so the
-        # store is rebuilt and nothing trips. A campaign override setting
-        # clean_tiles: false leaves the dangerous configuration; the shipped
-        # default is true. Epoch-cut diagnostics no longer need that override.
-        #
-        # So: land this hash, and every later edit to ngmix_range.py, at a
-        # campaign boundary on a fresh root. The same rule and direct command as
-        # tile_local()'s -- `--rerun-triggers mtime code software-env`.
-        range_hash = NGMIX_RANGE_HASH
+        script_hash = SCRIPT_HASH
     # One core per chunk: ShapePipe's -b controls parallelism over input file
     # sets (pipeline/args.py), and a chunk is one catalogue. ngmix has no internal
     # worker pool; the prologue and profile pin OMP/BLAS to one thread.
@@ -1133,6 +1101,7 @@ if SHAPE_ESTIMATOR in ("genshear", "both"):
         group: TILE_GROUP
         input:
             vignets  = rules.tile_vignets.output.manifest,
+            stamps   = rules.tile_cutouts.output.stamps,
             sx       = rules.tile_detect.output.manifest,
         output:
             manifest = f"{TILE_DIR}/manifests/tile_genshear_{{chunk}}.json",
@@ -1162,8 +1131,7 @@ if SHAPE_ESTIMATOR in ("genshear", "both"):
                     'eval "$ngmix_range_out"',
                 ],
             ),
-            script_hash = SCRIPT_HASH,
-            range_hash = NGMIX_RANGE_HASH
+            script_hash = SCRIPT_HASH
         priority: 5
         threads: 1
         retries: 2
@@ -1269,11 +1237,9 @@ rule tile_merge_cats:
 rule tile_make_cat:
     group: TILE_GROUP
     input:
-        # The store is node-local, and its manifest is the ordering edge:
-        # after a resume sweep, rebuild the store even when merge_cats is complete.
-        # See tile_vignets for store lifetime, and config_tile_Mc.ini for
-        # make_cat's PSF-interpolation input through NGMIX_VIGNET_DIR.
+        # config_tile_Mc.ini reads the PSF interpolation through NGMIX_VIGNET_DIR.
         vignets = rules.tile_vignets.output.manifest,
+        stamps  = rules.tile_cutouts.output.stamps,
         ms    = rules.tile_merge_cats.output.manifest,
         **PHOTOMETRY_INPUTS,
     output:
@@ -1347,11 +1313,6 @@ PYMC'''] if SHAPE_ESTIMATOR in ("genshear", "both") else []),
 # defined by final_cat() in the Snakefile. See clean_tile_targets() there for
 # scope, and clean_tile.py for the measured footprint and survivor set.
 #
-# Rebuilding a cleaned tile must also rebuild its node-local stores. Deleting
-# its upstream outputs makes their reruns propagate to tile_vignets, the store's
-# writer. Preserving enough upstream outputs to leave tile_vignets up to date
-# would instead schedule its readers without it. See clean_tile.py before
-# changing the survivor set.
 # This rule is a local DAG leaf (declared in the Snakefile), outside all groups.
 rule clean_tile:
     input:
