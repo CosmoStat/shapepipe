@@ -203,3 +203,26 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
     # 0: clean single -> 0; 1: binary -> 1; 2: old 2017.5 pos (2.5" away at 2020) -> 0;
     # 3: propagated 2020.0 pos -> 1; 4: empty sky -> 0
     assert list(flags) == [0, 1, 0, 1, 0]
+
+
+def test_build_gaia_dr4_unions_region_decoding_and_cut_a():
+    """Verify ESA DR4 CDN region decoding and Calibrated DR4 Cut A definition."""
+    dr4_script = (
+        Path(__file__).resolve().parents[2]
+        / "workflow/scripts/build_gaia_dr4_unions.py"
+    )
+    spec = importlib.util.spec_from_file_location("build_gaia_dr4_unions", dr4_script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # Known Gaia DR4 CDN nested HEALPix region strings (verified against ESA source_id >> 35)
+    assert mod.region_to_order_pix("000") == (2, 0)
+    assert mod.region_to_order_pix("0010") == (3, 4)
+    assert mod.region_to_order_pix("2213") == (3, 167)
+    assert mod.region_to_order_pix("B333") == (3, 11 * 64 + 63)
+
+    # Cut A threshold constants match unions/psf/gaia-binary-veto-psfex-refit-test
+    assert mod.CUT_A_RUWE == 1.4
+    assert mod.CUT_A_FMP == 2
+    assert mod.CUT_A_SEP2_ARCSEC == 1.5
+    assert mod.CUT_A_NSS_MASK == 0x1F  # bits 0..4 (5 NSS/OpticalPair tables), excludes GalaxyCandidates bit 5
