@@ -26,7 +26,7 @@ parse time. Running snakemake directly skips all of that.
 A run can also send every rule to the queue through Snakemake's SLURM
 executor, which needs a filesystem with sub-second mtimes (Nibi's /project).
 Campaigns on the five Alliance clusters run as shards instead: see
-[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium).
+[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium-candide).
 
 ```bash
 # One-time: a snakemake env on a SHARED filesystem (/project — NOT /tmp, which
@@ -72,9 +72,9 @@ Anything other than `run`, `report`, `container`, `cancel`, `stage`, `submit`,
 snakemake with the workflow's profile and state dir — the direct command path for
 `sp --unlock`, `sp --dag`, `sp exp_psf ...`.
 
-## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium)
+## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium, candide)
 
-On the Alliance clusters a campaign runs as **shards**: blocks of a few tiles
+On the Alliance clusters and candide a campaign runs as **shards**: blocks of a few tiles
 contiguous on the sky, each run end to end inside one Slurm allocation by
 `sp run --in-allocation`, on the node's local disk. Three verbs drive it from
 a login node, all reading the same run config:
@@ -143,6 +143,12 @@ stores whole-second mtimes, which trip Snakemake's clock-skew check when
 products land on it (#971); many jobs reading one SIF through squashfuse
 livelock; and Trillium has no local disk and bills whole nodes, so two shards
 share a node and its RAM disk (`shards.tmp_reserve_gb`).
+
+On candide, `sp` names Slurm's per-job directory (`/scratch/$USER/$SLURM_JOB_ID`)
+as `SLURM_TMPDIR` and as the job's `TMPDIR`, inside the container and out, so no
+job writes to a node's `/tmp`. Shards go to either partition, or to n03's
+RTX 8000 under `ngmix_backend: jax`. Image simulations are read where they are,
+so `sp submit` needs no `sp stage` for them.
 
 Two runs of the same tiles, on two machines or two commits, are compared with
 `scripts/compare_runs.py`: `summarize` a run's products into a small JSON
@@ -382,7 +388,7 @@ catalogue as a data campaign, written by the same `final_cat_merge` rule:
 `config/cfis_image_sims/final_cat.param` and the tile count as the file's
 `n_tiles` attribute (there is no `n_tiles_final.txt`).
 
-On candide, the tile store is not node-local: the profile binds a shared NFS
+On candide, when each rule is its own Slurm job, the tile store is not node-local: the profile binds a shared NFS
 directory to `/local/scratch`, never the node's `/tmp`. To use another directory,
 set `tile_store_root:` in the run config; `sp run` binds it to `/local/scratch`
 for that campaign. The store names carry a per-campaign hash, so all branches can
@@ -429,8 +435,11 @@ sp container resolve                     # just the path the workflow will run
 in-sync / behind / ahead / diverged, or unknown when the image carries no label
 or the commit was never fetched here.
 
-**`pull` needs the network.** Candide and nibi compute nodes both have it, so
-`pull` runs from a login node, an `salloc` allocation or a batch job alike.
+**`pull` needs the network.** Nibi compute nodes have it, so there `pull` runs
+from a login node, an `salloc` allocation or a batch job alike. On candide not
+every compute node does (n18 has none), so build the image on the login node,
+on one core:
+`apptainer build --mksquashfs-args "-processors 1" $SP_CACHE_DIR/shapepipe.sif docker://ghcr.io/cosmostat/shapepipe:<tag>`.
 `pull` and `sandbox` both stage to a sibling path and swap it in, so
 an in-flight job never sees a half-written image and a failed rebuild leaves the
 one you had intact.
@@ -698,6 +707,18 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   and stores `CCD_NB` as an int. Every row also carries the ASCII exposure ID
   `EXP_ID` and zero-based `SOURCE_ORDINAL` within the CCD, including when
   the merge reads older validation files without those columns.
+  Each row is a held-out star. `HSM_*_STAR` are the star's moments; `HSM_*_PSF`
+  those of the PSF model without the held-out stars' contribution, for
+  validating the model; `HSM_*_PSF_GAL` those of the PSF model galaxies receive,
+  at the magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is
+  the pull of the held-out stars alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
+  galaxies' model in the zero-flux limit of the brighter-fatter effect, as
+  galaxies receive it. All are at the star's position and colour. `joint_stars`,
+  `jax_pixel` and the pixel PSF fitted without PSFEx fit the galaxies' model to
+  the held-out stars too; for every other `psfex_reg_prior` the three PSFs are
+  equal. Only the pixel PSF fitted without PSFEx depends on flux; for the
+  others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. The merge requires all these
+  columns in every validation file.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
   SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
