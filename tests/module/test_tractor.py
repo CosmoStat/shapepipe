@@ -541,6 +541,52 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
     )
 
 
+@pytest.mark.parametrize("backend, n_workers", [("numpy", 1), ("cpu", 1), ("cpu", 2)])
+@pytest.mark.parametrize("sky, sky_refit_sigma", [(False, 5.0), (True, None)])
+def test_a_fitted_sky_leaves_the_gaap_fluxes(
+        backend, n_workers, sky, sky_refit_sigma):
+    """Objects on flat stray light have the GAaP flux they have without it,
+    whether the sky is fitted for all or in the refit of the flagged ones."""
+    if backend == "cpu":
+        pytest.importorskip("jax")
+    rng = np.random.default_rng(78)
+    height, width, n_bands = 128, 192, 2
+    psfs = np.stack([_gaussian_psf(21, s) for s in (1.8, 2.6)])
+    psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(32))
+    clean = rng.normal(0.0, 1.0, size=(n_bands, height, width)).astype(
+        np.float32)
+    theta = np.array([[0.0, 0.0, np.log(2.0), 1.2, 0.05, -0.05]],
+                     dtype=np.float32)
+    stamp = _render_scene(theta, np.array([[400.0, 500.0]], dtype=np.float32),
+                          [16.0], [16.0], psf_k, 32)
+    x, y = np.array([40.2, 92.4, 150.6]), np.array([64.1, 64.3, 63.8])
+    for ix, iy in zip(np.round(x).astype(int) - 16, np.round(y).astype(int) - 16):
+        clean[:, iy : iy + 32, ix : ix + 32] += stamp
+    ivar = np.ones_like(clean)
+    # Masked pixels hold no light: neither the stray light nor the sky.
+    ivar[:, 74:76, 44:46] = 0.0
+    clean[ivar == 0.0] = 0.0
+    stray = clean.copy()
+    stray[1, 30:100, 8:124] += 5.0
+    stray[ivar == 0.0] = 0.0
+
+    def gaap(img, **kwargs):
+        return fit_tile_arrays(
+            img, ivar, psfs[None], np.zeros(3, dtype=np.int64), x, y,
+            np.full(3, 21.5), np.full(3, 2.5), fr_star=1.8,
+            noise_corr=np.ones(n_bands, dtype=np.float32), backend=backend,
+            n_workers=n_workers, **kwargs)[0]
+
+    truth = gaap(clean)
+    fitted = gaap(stray, sky=sky, sky_refit_sigma=sky_refit_sigma)
+    left = gaap(stray)["gaap"] - truth["gaap"]
+    assert np.all(left[:2, 1] > 30.0 * truth["gaap_err"][:2, 1])
+    np.testing.assert_array_less(
+        np.abs(fitted["gaap"] - truth["gaap"]), 3.0 * truth["gaap_err"])
+    if not sky:
+        np.testing.assert_array_equal(fitted["gaap"][2], truth["gaap"][2])
+
+
 def test_streaming_stamp_extraction_and_blend_priority():
     """Chunked stamp extraction matches full-tile padding; BLEND_ID wins."""
     rng = np.random.default_rng(11)

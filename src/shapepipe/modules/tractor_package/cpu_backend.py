@@ -532,6 +532,11 @@ def _final_eval(
         flux_ivar=(1.0 / var_fixed).astype(np.float32),
         flux_var_tot=var_tot.astype(np.float32),
         flux_ivar_iso=gram[:, 0, 0].astype(np.float32),
+        sky_level=(
+            flux_all[:, n_src].astype(np.float32)
+            if sky
+            else np.zeros(n_bands, dtype=np.float32)
+        ),
         skysig=skysig,
         chi2b=chi2b.astype(np.float32),
         npix=npix.astype(np.int32),
@@ -591,10 +596,16 @@ def fit_scenes(
     chunk: int | None = None,
     keep_images: bool = False,
     sky: bool = False,
+    sig_w: np.ndarray | None = None,
+    device=None,
     sig_floor: float = 0.0,
 ) -> dict[str, np.ndarray]:
-    """Fit ``N`` multi-band scenes in pure NumPy (exact CPU fallback)."""
-    del chunk
+    """Fit ``N`` multi-band scenes in pure NumPy (exact CPU fallback).
+
+    With ``sig_w``, also measures GAaP photometry, on the stamp less the sky
+    fitted under ``sky=True``.
+    """
+    del chunk, device
     n_scenes, n_bands, stamp_s, _ = data.shape
     fft_n = fft_size(stamp_s)
     kx, ky = kgrid(fft_n)
@@ -671,7 +682,14 @@ def fit_scenes(
             out.pop("model", None)
         records.append(out)
 
-    return {k: np.stack([r[k] for r in records], axis=0) for k in records[0]}
+    res = {k: np.stack([r[k] for r in records], axis=0) for k in records[0]}
+    if sig_w is not None:
+        # Masked pixels hold no light: the sky comes off the measured ones.
+        sky_stamps = res["sky_level"][:, :, None, None] * (ivar > 0.0)
+        res["gaap"], res["gaap_err"] = gaap_photometry(
+            data - sky_stamps, ivar, psf_k, psf_index, x0[:, 0], y0[:, 0], sig_w
+        )
+    return res
 
 
 def gaap_photometry(
