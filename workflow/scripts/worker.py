@@ -1026,7 +1026,7 @@ def plan_ready_tasks(
                     )
 
         # tile_vignets
-        if det_done and tr_done and not vig_done and vig_id not in claimed and not blocked_by_fail(vig_id):
+        if exps_ready and det_done and tr_done and not vig_done and vig_id not in claimed and not blocked_by_fail(vig_id):
             c, m = _spec("tile_vignets")
             missing_local = sum(1 for e in texps if e not in local_exps)
             ready.append(
@@ -1130,7 +1130,7 @@ def allocation_mem_gb(
     machine = str(c.get("machine") or "")
     entry = (c.get("machines") or {}).get(machine) or {}
     base_shards = dict(entry.get("shards") or {})
-    if gpus > 0 or (str(c.get("ngmix_backend") or "").lower() == "jax" and not base_shards.get("ngmix_job")):
+    if gpus > 0:
         base_shards = run_config.merge(base_shards, entry.get("gpu") or {})
     shards = run_config.merge(base_shards, c.get("shards") or {})
     tmp_reserve = float(shards.get("tmp_reserve_gb") or 0.0)

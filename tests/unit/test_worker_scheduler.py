@@ -198,11 +198,13 @@ class FakeSnakemakeRunner:
         kill_after_chunk: int | None = None,
         preempt_on_first_exp: bool = False,
         fail_units: set[str] | None = None,
+        exp_delay_s: float = 0.0,
     ):
         self.worker_ref = worker_ref
         self.kill_after_chunk = kill_after_chunk
         self.preempt_on_first_exp = preempt_on_first_exp
         self.fail_units = set(fail_units or ())
+        self.exp_delay_s = exp_delay_s
         self.calls: list[tuple[str, tuple[str, ...] | None]] = []
 
     def run_targets(
@@ -232,6 +234,8 @@ class FakeSnakemakeRunner:
 
         kind = unit_id.split(":")[0]
         if kind == "exp_prep":
+            if self.exp_delay_s > 0:
+                time.sleep(self.exp_delay_s)
             if self.preempt_on_first_exp:
                 w._stop.set()
                 return 143, 0.02, 0.02, 0.1, log_path
@@ -457,8 +461,9 @@ def test_trillium_machine_tmp_reserve_and_auto_ngmix_mem(tmp_path):
         },
         "shards": {},
     }
-    # 750 * 0.88 - 260 = 400.0 GB on CPU; 750 * 0.88 - 80 = 580.0 GB on GPU.
+    # 750 * 0.88 - 260 = 400.0 GB on CPU (even for ngmix_backend=jax); 580.0 GB on GPU.
     assert wk.allocation_mem_gb(cfg, 750.0, gpus=0) == 400.0
+    assert wk.allocation_mem_gb({**cfg, "ngmix_backend": "jax"}, 750.0, gpus=0) == 400.0
     assert wk.allocation_mem_gb(cfg, 750.0, gpus=1) == 580.0
 
     tile_list = tmp_path / "tiles.txt"
@@ -586,3 +591,38 @@ def test_preempted_campaign_finalize_returns_143(tmp_path):
     w._run_campaign_finalize = _preempted_fin  # type: ignore[method-assign]
     assert w.run() == 143
     assert orig_fin is not None
+
+
+def test_retry_failed_after_ngmix_waits_for_reclaimed_exposure(tmp_path):
+    """--retry-failed after a post-detect failure waits for reclaimed exp_prep before tile_vignets."""
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n")
+    run_dir = tmp_path / "run_rf_ng"
+    prod_dir = tmp_path / "prod_rf_ng"
+    index_db = prod_dir / "index" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["e1"]})
+    cfg_path = _base_cfg(tmp_path, tile_list, run_dir, prod_dir, index_db, ngmix_chunks=2)
+
+    ref1: list[wk.PullWorker] = []
+    r1 = FakeSnakemakeRunner(ref1, fail_units={"tile_ngmix:254.289:1"})
+    w1 = wk.PullWorker(
+        cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "l1",
+        poll_seconds=0.02, runner=r1, worker_id="w1",
+    )
+    ref1.append(w1)
+    assert w1.run() == 1
+    assert "exp_prep:e1" not in w1.queue.scan_done()
+
+    # Retry with a slow exp_prep: tile_vignets must wait until exp_prep:e1 finishes rebuilding.
+    ref2: list[wk.PullWorker] = []
+    r2 = FakeSnakemakeRunner(ref2, exp_delay_s=0.15)
+    w2 = wk.PullWorker(
+        cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "l2",
+        poll_seconds=0.02, retry_failed=True, runner=r2, worker_id="w2",
+    )
+    ref2.append(w2)
+    assert w2.run() == 0
+    call_ids = [u for u, _ in r2.calls]
+    assert "exp_prep:e1" in call_ids and "tile_vignets:254.289" in call_ids
+    assert call_ids.index("exp_prep:e1") < call_ids.index("tile_vignets:254.289")
+    assert (prod_dir / "tiles" / "25" / "254.289" / "final_cat-254.289.hdf5").is_file()
