@@ -106,18 +106,27 @@ def configured_default():
     return run_config.load(BASE_CONFIG, run).get(CONFIG_KEY) or None
 
 
-def profile_apptainer_args():
+def profile_apptainer_args(profile=None):
     """Return the profile's ``apptainer-args`` as a token list, or ``[]``.
 
     Minimal scalar read again (stdlib-only); a missing or unreadable profile
-    yields ``[]``, which callers replace with their own defaults.
+    yields ``[]``, which callers replace with their own defaults. The bind of
+    the tile store over /local/scratch is left out: only the workflow's own jobs
+    read it, and `sp run` creates its source.
     """
+    pfile = (
+        Path(__file__).resolve().parents[2] / "profiles" / profile / "config.yaml"
+        if profile
+        else PROFILE_FILE
+    )
     try:
-        text = PROFILE_FILE.read_text()
+        text = pfile.read_text()
     except OSError:
         return []
     match = re.search(r'^apptainer-args:[ \t]*"(.*)"[ \t]*$', text, re.MULTILINE)
-    return shlex.split(match.group(1)) if match else []
+    if not match:
+        return []
+    return shlex.split(re.sub(r"--bind \S+:/local/scratch(?=\s|$)", "", match.group(1)))
 
 
 def local_sif():

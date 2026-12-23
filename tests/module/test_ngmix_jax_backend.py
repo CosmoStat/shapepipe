@@ -3,9 +3,7 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("jax")
-
-from shapepipe.modules.ngmix_package.ngmix import (  # noqa: E402
+from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,
     ObjectJob,
     Postage_stamp,
@@ -13,7 +11,9 @@ from shapepipe.modules.ngmix_package.ngmix import (  # noqa: E402
     make_backend,
     stamp_pixel_scale,
 )
-from shapepipe.testing.simulate import make_data  # noqa: E402
+from shapepipe.testing.simulate import make_data
+
+pytestmark = pytest.mark.usefixtures("small_jax_batches")
 
 
 def _job(seed, shear, n_epochs):

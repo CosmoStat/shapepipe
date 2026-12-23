@@ -275,14 +275,20 @@ def _solve_fluxes(templates, data, ivar, active):
     return flux, gram_reg, resid, chi2b
 
 
-def _augment_sky(templates_flat, active, sky: bool):
-    """Optionally append a unit constant sky template as source K."""
-    if not sky:
-        return templates_flat, active
-    ones_t = jnp.ones(
-        (1,) + templates_flat.shape[1:], dtype=templates_flat.dtype
+def _augment_sky(templates_flat, active, sky_flag):
+    """Append a constant sky template gated by runtime boolean ``sky_flag``.
+
+    Keeping the augmented shape static across ``sky=False`` and ``sky=True``
+    lets both passes share one compiled XLA graph while remaining algebraically
+    identical when ``sky_flag`` is False (zero template and unit diagonal).
+    """
+    sky_b = jnp.asarray(sky_flag, dtype=jnp.bool_)
+    ones_t = jnp.where(
+        sky_b,
+        jnp.ones((1,) + templates_flat.shape[1:], dtype=templates_flat.dtype),
+        jnp.zeros((1,) + templates_flat.shape[1:], dtype=templates_flat.dtype),
     )
-    ones_a = jnp.ones((1,), dtype=jnp.bool_)
+    ones_a = jnp.broadcast_to(sky_b, (1,))
     return jnp.concatenate([templates_flat, ones_t], axis=0), jnp.concatenate(
         [active, ones_a], axis=0
     )
@@ -563,15 +569,14 @@ def _final_eval(
 
     npix = jnp.sum(ivar > 0.0, axis=-1)
     if with_skysig:
-        if sky:
-            sky_lvl = flux_all[:, n_src]
-            sky_var = jnp.maximum(dcov_f64[:, n_src], 1e-30)
-        else:
-            ta_s, act_s = _augment_sky(t_flat, active, True)
-            f_s, g_s, _, _ = _solve_fluxes(ta_s, data, ivar, act_s)
-            cov_s = jnp.linalg.inv(g_s.astype(jnp.float64))
-            sky_lvl = f_s[:, n_src]
-            sky_var = jnp.maximum(cov_s[:, n_src, n_src], 1e-30)
+        ta_s, act_s = _augment_sky(t_flat, active, True)
+        f_s, g_s, _, _ = _solve_fluxes(ta_s, data, ivar, act_s)
+        cov_s = jnp.linalg.inv(g_s.astype(jnp.float64))
+        sky_lvl = jnp.where(sky, flux_all[:, n_src], f_s[:, n_src])
+        sky_var = jnp.maximum(
+            jnp.where(sky, dcov_f64[:, n_src], cov_s[:, n_src, n_src]),
+            1e-30,
+        )
         skysig = jnp.where(
             npix > 0,
             sky_lvl / jnp.sqrt(sky_var).astype(jnp.float32),
@@ -854,8 +859,6 @@ def fit_scenes(
     fft_n = fft_size(stamp_s)
     if chunk is None:
         chunk = chunk_for(stamp_s, n_src, n_bands)
-    if n_scenes <= max(chunk // 8, 8):
-        chunk = max(chunk // 8, 8)
 
     wm = (
         np.ones(n_bands, dtype=np.float32)
@@ -866,18 +869,25 @@ def fit_scenes(
     with_gaap = sig_w is not None
     dev = device if device is not None else jax.devices()[0]
     psf_k_dev = jax.device_put(psf_k, dev)
-    key = (
-        str(dev),
-        stamp_s,
-        n_src,
-        n_bands,
-        n_iter,
-        tuple(wm.tolist()),
-        bool(sky),
-        bool(keep_images),
-        bool(with_gaap),
-        chunk,
-    )
+
+    def _cache_key(ch):
+        return (
+            str(dev),
+            stamp_s,
+            n_src,
+            n_bands,
+            n_iter,
+            tuple(wm.tolist()),
+            bool(keep_images),
+            bool(with_gaap),
+            ch,
+        )
+
+    # Reuse an already-compiled full-chunk executable instead of compiling a
+    # smaller chunk variant (e.g. during sky=True refits of flagged subsets).
+    if _cache_key(chunk) not in _COMPILED_FIT and n_scenes <= max(chunk // 8, 8):
+        chunk = max(chunk // 8, 8)
+    key = _cache_key(chunk)
     if key not in _COMPILED_FIT:
         kx, ky = kgrid(fft_n)
         kx = jax.device_put(kx, dev)
@@ -889,20 +899,24 @@ def fit_scenes(
         wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
 
         if with_gaap:
-            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sw, sfl):
+            def _batch_fn(
+                psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sw, sfl, sky_f
+            ):
                 psfk_batch = psfk_cells[pidx]
                 one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, _sw: _fit_one(  # noqa: E731
                     _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, wm_j,
-                    kx, ky, tbl, stamp_s, fft_n, n_iter, bool(sky),
+                    kx, ky, tbl, stamp_s, fft_n, n_iter, sky_f,
                     keep_images=bool(keep_images), sig_w=_sw, sig_floor=sfl,
                 )
                 return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w, sw)
         else:
-            def _batch_fn(psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sfl):
+            def _batch_fn(
+                psfk_cells, pidx, t0, a, b, pt, ac, fr, d, w, sfl, sky_f
+            ):
                 psfk_batch = psfk_cells[pidx]
                 one = lambda _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w: _fit_one(  # noqa: E731
                     _t0, _a, _b, _p, _ac, _fr, _pk, _d, _w, wm_j,
-                    kx, ky, tbl, stamp_s, fft_n, n_iter, bool(sky),
+                    kx, ky, tbl, stamp_s, fft_n, n_iter, sky_f,
                     keep_images=bool(keep_images), sig_w=None, sig_floor=sfl,
                 )
                 return jax.vmap(one)(t0, a, b, pt, ac, fr, psfk_batch, d, w)
@@ -911,6 +925,7 @@ def fit_scenes(
 
     fn = _COMPILED_FIT[key]
     sfl_dev = jax.device_put(np.float32(sig_floor), dev)
+    sky_dev = jax.device_put(np.bool_(sky), dev)
     outs = []
     inflight = None
 
@@ -943,6 +958,7 @@ def fit_scenes(
                 jax.device_put(np.asarray(_pad(sig_w, sl, n_cur), dtype=np.float32), dev)
             )
         args.append(sfl_dev)
+        args.append(sky_dev)
         res_dev = fn(*args)
         if inflight is not None:
             prev_n, prev_dev = inflight

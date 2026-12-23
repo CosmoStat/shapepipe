@@ -124,11 +124,14 @@ decisions:
       split trades training stars per CCD, which interacts with the acceptance gate, against
       an independent residual test. The permutation is seeded from the digits of the unit's
       file number, so a CCD gets the same split on every run. psf_star_selection:
-      star_selection_hsm_gaia_90 holds out 10% instead, for one eighth more training stars. Values:
+      star_selection_hsm_gaia_90 holds out 10% instead, for one eighth more training stars.
+      GALAXIES_HELD_OUT = True gives galaxies the PSF fitted without the reserve stars, which tau_2 needs. Values:
       RAND_SPLIT:star_split.RATIO = 20; PSFEX_RUNNER.FILE_PATTERN =
       star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}; PSFEX_INTERP_RUNNER.FILE_PATTERN =
       star_split_ratio_${SP_STAR_TRAIN_RATIO:-80},star_split_ratio_${SP_STAR_TEST_RATIO:-20},psfex_cat;
-      PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}.
+      PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80};
+      config_exp_psfex.ini#PSFEX_INTERP_RUNNER.GALAXIES_HELD_OUT = ${SP_PSF_GALAXIES_HELD_OUT:-False};
+      config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.GALAXIES_HELD_OUT = ${SP_PSF_GALAXIES_HELD_OUT:-False}.
     options:
       split_80_20_seeded:
         label: 80% train / 20% validation, seeded from the file number

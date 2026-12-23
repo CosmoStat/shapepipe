@@ -21,7 +21,9 @@ as the root under which each shard publishes:
 
 `submit` submits every shard that is not complete, not queued and, for
 `retrieve: symlink`, fully staged (`sp stage`); rerun it to pick up the rest.
-A failed shard is resubmitted whole. The shard shape and the Slurm accounts
+A failed shard is resubmitted whole. A run that masks Gaia stars itself gets the
+stars its shards' tiles lack fetched into `inputs.gaia` first, since a compute
+node may not reach the archive. The shard shape and the Slurm accounts
 come from the machine entry's `shards:` block in workflow/config.yaml, which
 a run config's own top-level `shards:` overrides key by key:
 
@@ -45,9 +47,9 @@ a run config's own top-level `shards:` overrides key by key:
                      cores and memory shared by per_job shards) with this
                      block's keys over it
 
-With `ngmix_backend: jax` and no ngmix_job, the whole campaign of each shard
-runs in one job shaped by the machine's `gpu:` entry, under the run's
-`shards:` (e.g. a whole patch on a whole GPU node).
+With `ngmix_backend: jax` (or its other name, gpu) and no ngmix_job, the whole
+campaign of each shard runs in one job shaped by the machine's `gpu:` entry,
+under the run's `shards:` (e.g. a whole patch on a whole GPU node).
 
 `submit` sends each shard where it stands: a split shard with a kept work
 tree from a successful first job goes to an ngmix job, any other incomplete
@@ -128,6 +130,12 @@ class Campaign:
                 g[key] = int(g[key]) // k
         return run_config.merge(g, over)
 
+    def on_gpu(self, split):
+        """Whether the jobs of ``split`` ("", "prep" or "finish") hold a GPU:
+        the second job of a split shard, and an unsplit jax shard."""
+        return split == "finish" or (
+            not split and self.cfg.get("ngmix_backend") == "jax")
+
     def job_name(self, group):
         return f"sp-{self.run}-" + "+".join(s[len("shard_"):] for s in group)
 
@@ -146,12 +154,14 @@ class Campaign:
         return json.loads(f.read_text()) if f.exists() else []
 
     def write_shard(self, shard):
-        """The shard's tile list and run config: the campaign's, narrowed."""
+        """The shard's tile list and run config: the campaign's, narrowed. What
+        it reads is written resolved, since `$run` there is the campaign's."""
         d = self.root / shard
         d.mkdir(parents=True, exist_ok=True)
         (d / "tiles.txt").write_text("".join(t + "\n" for t in self.shards[shard]))
-        cfg = dict(self.raw, run=f"{self.run}_{shard}", machine=self.machine,
-                   tile_list=str(d / "tiles.txt"))
+        cfg = {k: self.cfg[k] for k in self.raw}
+        cfg.update(run=f"{self.run}_{shard}", machine=self.machine,
+                   tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
         cfg["outputs"] = {**(self.raw.get("outputs") or {}), "products_dir": str(d)}
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
@@ -175,7 +185,8 @@ class Campaign:
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
         # One set of ngmix GPU servers for all of the job's campaigns (a lone
         # campaign's `sp run --in-allocation` starts its own).
-        server = self.cfg.get("ngmix_backend") == "jax" and split != "prep" and k > 1
+        server = (k > 1 and self.on_gpu(split)
+                  and self.cfg.get("ngmix_backend") in ("jax", "auto"))
         if server:
             lines += [f'eval "$({SP} serve -c {self.root / group[0] / "run.yaml"} {self.root / "logs"})"',
                       "trap 'kill -TERM $gpu_servers 2>/dev/null; wait' EXIT"]
@@ -198,10 +209,13 @@ def cmd_submit(c, a):
     want = [s for s in c.shards
             if not a.shards or int(s[len("shard_"):]) in {int(x) for x in a.shards.split(",")}]
     queued = c.queued()
-    symlink = c.cfg.get("retrieve") == "symlink"
+    # Image simulations are read where they are; `sp stage` names only survey files.
+    symlink = (c.cfg.get("retrieve") == "symlink"
+               and c.cfg.get("input_type") != "image_sims")
     include_catalogues = (
-        c.cfg.get("tile_detection", "unions_catalogue") == "unions_catalogue"
+        c.cfg["tile_detection"] == "unions_catalogue"
     )
+    gaia = bool(c.cfg["inputs"].get("gaia")) and run_config.fetches_gaia(c.cfg)
     ngmix_job = c.spec.get("ngmix_job")
     todo = {"": [], "prep": [], "finish": []}
     for s in want:
@@ -220,6 +234,9 @@ def cmd_submit(c, a):
             print(f"[not staged] {s}")
             continue
         todo["prep" if ngmix_job else ""].append(s)
+    if gaia and not a.dry_run:
+        stage_cadc.fetch_gaia_stars(
+            [t for s in todo[""] + todo["prep"] for t in c.shards[s]], c.cfg["inputs"])
 
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
@@ -232,14 +249,12 @@ def cmd_submit(c, a):
 
 def submit(c, a, log, todo, spec, split):
     k = int(spec.get("per_job") or 1)
-    # A GPU job asks for one GPU's share of the node whatever the number of
-    # shards in it; a CPU job asks per shard.
-    gpu = split == "finish" or (c.cfg.get("ngmix_backend") == "jax"
-                                and not c.spec.get("ngmix_job"))
     accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
-        n = k if gpu else len(group)
+        # A GPU job asks for one GPU's share of the node whatever the number
+        # of shards in it; a CPU job asks per shard.
+        n = k if c.on_gpu(split) else len(group)
         name = c.job_name(group)
         account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,

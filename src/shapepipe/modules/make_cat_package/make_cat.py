@@ -6,6 +6,7 @@ This module contains a class to create a shear catalogue.
 
 """
 
+import json
 import os
 import sqlite3
 from collections import Counter
@@ -46,7 +47,7 @@ def get_output_name(output_dir, file_number_string):
     return f"{output_dir}/final_cat{file_number_string}.hdf5"
 
 
-def write_final_cat(output_path, columns):
+def write_final_cat(output_path, columns, attrs=None):
     """Write Final Catalogue.
 
     Write the assembled catalogue to HDF5 in one pass: one dataset per
@@ -59,9 +60,12 @@ def write_final_cat(output_path, columns):
         Output file path; an existing file is replaced
     columns : dict
         Column name to array, every array with one entry per object
+    attrs : dict, optional
+        The catalogue's metadata, written as the file's attributes
 
     """
     with h5py.File(output_path, "w", track_order=True) as cat:
+        cat.attrs.update(attrs or {})
         for name, values in columns.items():
             values = np.asarray(values)
             cat.create_dataset(
@@ -194,37 +198,63 @@ def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
     )
 
 
-def save_psf_colour_from_frostz(final_cat, frostz_sed_path, tile_token, w_log):
-    """Record ``PSF_COLOUR_OWN`` (int8) from native ``frostz_sed`` Parquet.
+def save_tile_table(final_cat, path, tile_token, w_log):
+    """Carry a per-tile Parquet table into the final catalogue.
 
-    Sets ``1`` where the object had a valid multi-band SED fit
-    (``CHROM_VALID``) and ``0`` where it fell back to the reference colour
-    (e.g., single-band ``r``-only sky or masked photometry).
+    Tractor's photometry (``tractor_phot``) and frostz's photo-z
+    (``frostz_sed``) hold one row per tile detection, in the tile catalogue's
+    order, keyed by ``OBJECT_ID``. Every other column is added under its own
+    name; with per-image detection each row is repeated for the tile row's
+    slots (:func:`expand_slots`), like the other tile-level columns.
+
+    Parameters
+    ----------
+    final_cat : dict
+        Final catalogue columns, updated in place; must hold ``NUMBER``
+    path : str
+        Path to the Parquet table
+    tile_token : str
+        ShapePipe number string of the tile, e.g. ``-301-279``
+    w_log : logging.Logger
+        Logging instance
+
+    Returns
+    -------
+    dict
+        The catalogue's metadata from Tractor's table: ``PHOTOMETRY_BANDS``,
+        the comma-separated bands it measured, and ``PHOTOMETRY_PSF_STARS``,
+        the stars its PSFs were made from; 0 leaves the tile unmeasured
+
+    Raises
+    ------
+    ValueError
+        If the table does not hold the tile catalogue's objects in order
     """
-    from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+    import pyarrow.parquet as pq
 
-    class _CatView:
-        def __init__(self, d):
-            self._d = d
-            self.dtype = type("_D", (), {"names": tuple(d.keys())})()
+    from shapepipe.modules.frostz_package.frostz import object_ids
 
-        def __getitem__(self, k):
-            return self._d[k]
-
-    # The SED file holds one row per tile row: the rows with slot 0.
     slot = final_cat.get("NGMIX_SLOT", np.zeros(len(final_cat["NUMBER"])))
     first = slot == 0
+    tile_row = np.cumsum(first) - 1
     tile_rows = {
         name: final_cat[name][first]
         for name in ("OBJECT_ID", "NUMBER") if name in final_cat
     }
-    sed = load_frostz_sed(frostz_sed_path, _CatView(tile_rows), tile_token)
-    valid = np.asarray(sed["valid"], dtype=bool)[np.cumsum(first) - 1]
-    final_cat["PSF_COLOUR_OWN"] = valid.astype("int8")
-    w_log.info(
-        f"PSF colour (frostz): own {int(valid.sum())}/{len(valid)} "
-        f"from {frostz_sed_path}"
-    )
+    table = pq.read_table(path)
+    if not np.array_equal(
+        table["OBJECT_ID"].to_numpy(), object_ids(tile_rows, tile_token)
+    ):
+        raise ValueError(f"{path} does not hold the objects of {tile_token}")
+    names = [name for name in table.column_names if name != "OBJECT_ID"]
+    for name in names:
+        final_cat[name] = table[name].to_numpy()[tile_row]
+    w_log.info(f"{len(names)} columns from {path}")
+    meta = json.loads((table.schema.metadata or {}).get(b"shapepipe_tractor", "{}"))
+    return {
+        "PHOTOMETRY_BANDS": ",".join(meta["bands_present"]),
+        "PHOTOMETRY_PSF_STARS": meta["n_psf_stars_sel"],
+    } if meta else {}
 
 
 def parse_mask_ext_paths(paths_str):

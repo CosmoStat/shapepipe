@@ -137,6 +137,8 @@ def _exp_psf_env():
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
         if not STAMP_PHASE:
             env["SP_STAMP_PHASE"] = "False"
+        if PSF_GALAXIES_HELD_OUT:
+            env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
         _joint_prior = PSFEX_REG_PRIOR in (
             "joint",
             "joint_stars",
@@ -200,6 +202,8 @@ def _exp_psf_env():
         env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
+    if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+        env["SP_EXP_SX_CHECKIMAGE"] = "BACKGROUND"
     return env or None
 
 

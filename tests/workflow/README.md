@@ -28,7 +28,7 @@ Scratch and persistent roots differ, and the products directory's basename delib
 The three modes are `data+psfex`, `data+mccd`, and `image_sims+fake`.
 `final_cat_merge` is present in all three: it merges galaxy catalogues regardless of the PSF source.
 Only `exp_persist` and `star_cat_merge` disappear for fake PSFs.
-The run config leaves `tile_detection` to config.yaml's `input_types:` table, so `data` plans the UNIONS-catalogue detection (adding `tile_get_catalogue`, fed from a fixture-local `inputs.catalogues`) and `image_sims` plans SExtractor.
+The run config leaves `tile_detection` to config.yaml, so both input types plan SExtractor's own detections; `Campaign.apply_example` overlays one of `workflow/examples/`, whose `catalogue_joined` adds `tile_get_catalogue`, fed from a fixture-local `inputs.catalogues`.
 
 `resolve()` uses the same `SP_PHASE`, `SP_PROFILE`, `SP_RUN_CONFIG`, image selection, and state-directory conventions as `workflow/bin/sp`.
 It isolates the environment, source cache, bare script imports, and Snakemake's shared global namespace.
@@ -44,7 +44,9 @@ The API context remains open while tests inspect jobs and closes before the fixt
 
 ## Campaign-boundary pin
 
-`params_pin.json` pins the default campaign (data, psfex, `blend_handling: uberseg`), and `params_pin_noisefill.json` the same campaign with `blend_handling: noisefill`, so a campaign that ran as noisefill stays resumable. Each pins SHA-256 digests of:
+`params_pin.json` pins the default campaign (data, psfex), `params_pin_catalogue_joined.json` the campaign of `workflow/examples/catalogue_joined.yaml`, and `params_pin_noisefill.json` that one with `blend_handling: noisefill`.
+An unchanged pin says that the planned commands are unchanged. It does not say that a finished campaign can be resumed: an edited workflow script reruns finished units through its hash in `params`, which the pin leaves out (see "Deploy at a campaign boundary" in `workflow/README.md`).
+Each pins SHA-256 digests of:
 
 - `unit_pre()` rendered for every stage;
 - every rule's shell template;
@@ -82,6 +84,6 @@ Apply mutations only to a disposable checkout, run the named test without `--upd
 | `test_module_logs_outlive_their_run_dirs` | Drop `post=` from tile_vignets or tile_ngmix; point the copy at `$SP_LOCAL` or `$SP_RUN/output`; move it after `exit $rc`. |
 | `test_missing_run_fails_during_parse` | Remove `run` from `run_config.REQUIRED`; literal paths must still receive the required-key diagnostic, not a later `KeyError`. |
 | `test_unit_pre_changes_at_campaign_boundary` | Append a line to `unit_pre`; change one rule's `params.pre`; change one shell; change a rendered thread count; make `LOCAL_TAG` empty for data. |
-| `test_noisefill_plan_changes_at_campaign_boundary` | Export anything under noisefill; change one rule's `params.pre` or shell. |
+| `test_catalogue_joined_plans_change_at_campaign_boundary` | Export `SP_NGMIX_BACKEND` for stock; export anything under noisefill; change one rule's `params.pre` or shell. |
 | `test_params_pin_ignores_fixture_root` | Remove fixture-root or run-dir-hash normalization. |
 | `test_params_is_a_rerun_trigger_under_both_profiles` | Remove `params` from candide or nibi's `rerun-triggers`. |

@@ -1,25 +1,8 @@
-"""Workflow DAG and switch-off parity tests for ``shape_estimator: metacal | genshear | both``."""
+"""Workflow DAG tests for ``shape_estimator: metacal | genshear | both``."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
-
 from tests.workflow.harness import Campaign
-from tests.workflow.params import params_pin
-
-PIN = Path(__file__).with_name("params_pin.json")
-
-
-def test_default_metacal_switch_off_parity_matches_pinned_dag(tmp_path, resolve_dag):
-    """With default shape_estimator=metacal, the DAG and params pin are bit-identical."""
-    campaign = Campaign(tmp_path / "metacal_default", "data", "psfex")
-    with resolve_dag(campaign) as dag:
-        actual = params_pin(dag)
-        rule_names = {r.name for r in dag.workflow.rules}
-        assert "tile_ngmix" in rule_names
-        assert "tile_genshear" not in rule_names
-    assert actual == json.loads(PIN.read_text())
 
 
 def test_genshear_only_dag_replaces_ngmix_and_sets_75px_stamps(tmp_path, resolve_dag):
@@ -60,7 +43,10 @@ def test_both_estimators_dag_schedules_ngmix_and_genshear(tmp_path, resolve_dag)
     campaign.config["shape_estimator"] = "both"
     campaign.write_config()
     with resolve_dag(campaign) as dag:
-        assert len(dag.jobs_for("tile_ngmix")) > 0
+        ng_jobs = dag.jobs_for("tile_ngmix")
+        assert len(ng_jobs) > 0
+        # Both estimators measure the tile's own detections.
+        assert not any("SP_PER_IMAGE_DETECTION" in j.params.pre for j in ng_jobs)
         assert len(dag.jobs_for("tile_genshear")) > 0
         mc_jobs = dag.jobs_for("tile_make_cat")
         assert any("SHAPE_MEASUREMENT_TYPE = ngmix, genshear" in getattr(j.params, "pre", "") for j in mc_jobs)

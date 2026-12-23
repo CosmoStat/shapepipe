@@ -3,12 +3,17 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from tests.workflow.harness import Campaign
 from tests.workflow.params import params_pin
 
 PIN = Path(__file__).with_name("params_pin.json")
-# blend_handling: noisefill's plan, pinned on its own so a campaign that ran as
-# noisefill stays resumable with the knob set explicitly.
+# The plan of examples/catalogue_joined.yaml, the whole-survey run's. The pins
+# cover commands, not script hashes: see README.md, "Campaign-boundary pin".
+CATALOGUE_JOINED_PIN = Path(__file__).with_name(
+    "params_pin_catalogue_joined.json")
+# The same with blend_handling: noisefill.
 NOISEFILL_PIN = Path(__file__).with_name("params_pin_noisefill.json")
 BOUNDARY_MESSAGE = (
     "params.pre is a rerun trigger under both profiles; this change reruns "
@@ -26,19 +31,21 @@ def test_unit_pre_changes_at_campaign_boundary(psfex_dag, pytestconfig):
     assert actual == json.loads(PIN.read_text()), BOUNDARY_MESSAGE
 
 
-def test_noisefill_plan_changes_at_campaign_boundary(tmp_path, resolve_dag,
-                                                     pytestconfig):
-    """The same pin for a campaign that sets blend_handling: noisefill."""
+@pytest.mark.parametrize("pin, extra", [
+    (CATALOGUE_JOINED_PIN, {}),
+    (NOISEFILL_PIN, {"blend_handling": "noisefill"}),
+], ids=["catalogue_joined", "noisefill"])
+def test_catalogue_joined_plans_change_at_campaign_boundary(
+        tmp_path, resolve_dag, pytestconfig, pin, extra):
+    """The same pin for campaigns of the catalogue-joined example."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config["blend_handling"] = "noisefill"
-    campaign.write_config()
+    campaign.apply_example("catalogue_joined", **extra)
     with resolve_dag(campaign) as dag:
         actual = params_pin(dag)
     if pytestconfig.getoption("--update-params-pin"):
-        NOISEFILL_PIN.write_text(
-            json.dumps(actual, indent=2, sort_keys=True) + "\n")
-    assert NOISEFILL_PIN.is_file(), BOUNDARY_MESSAGE
-    assert actual == json.loads(NOISEFILL_PIN.read_text()), BOUNDARY_MESSAGE
+        pin.write_text(json.dumps(actual, indent=2, sort_keys=True) + "\n")
+    assert pin.is_file(), BOUNDARY_MESSAGE
+    assert actual == json.loads(pin.read_text()), BOUNDARY_MESSAGE
 
 
 def test_params_pin_ignores_fixture_root(tmp_path, resolve_dag):

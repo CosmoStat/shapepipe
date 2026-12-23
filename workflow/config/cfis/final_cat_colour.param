@@ -1,4 +1,4 @@
-# Written by make_cat when bpz_dir and bpz_table are set: 1 where the object's
-# chromatic PSF correction used its own PhotoPipe colour, 0 where it used the
-# PSF model's reference colour.
+# Written by make_cat when the PSF model has a colour term and photo-z runs, or
+# bpz_dir and bpz_table are set: 1 where the object's chromatic PSF correction used its own colour (frostz's, or
+# PhotoPipe's), 0 where it used the PSF model's reference colour.
 PSF_COLOUR_OWN

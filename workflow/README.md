@@ -21,12 +21,94 @@ unsupported: `sp` sets the state directory, the SLURM profile, and
 `SP_PHASE`, which the Snakefile needs to build the tile/exposure index at
 parse time. Running snakemake directly skips all of that.
 
+## From exposures to shapes, photometry and photo-z
+
+A run config with a name and a tile list is a whole run:
+
+```yaml
+run: my_campaign
+tile_list: /path/to/tiles.txt
+```
+
+```bash
+workflow/bin/sp run -c my_run.yaml       # or sp stage, then sp submit: "Campaigns as shards" below
+```
+
+It reads raw exposures, r-band coadds, Gaia and the UNIONS sky masks, and ends
+in `<products_dir>/final_cat_<run>.hdf5` (shapes) and `full_starcat_<run>.hdf5`
+(PSF stars). Naming the other bands' tiles adds photometry, and naming the
+trained photo-z weights adds photo-z, to the same catalogue; without them the
+run says so and measures shapes alone. `workflow/examples/` holds complete run
+configs: `self_contained.yaml` (all of the above on two real tiles),
+`catalogue_joined.yaml` (detections joined to the UNIONS catalogue and stock
+ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
+`image_sims.yaml`.
+
+| stage | rules | what it does | runs on |
+|---|---|---|---|
+| inputs | `tile_get_images`, `tile_uncompress`, `tile_find_exposures`, `exp_get_images`, `tile_gaia_stars` | fetch or link the coadds, the exposures in each one's header, and the Gaia stars around each tile | CPU |
+| masking | `exp_split`, `exp_weightmask` | split each exposure by CCD; from its pixels, mask saturation, bleed trails and cosmic rays and make inverse-variance weights (`exposure_masking: survey` takes the delivered weights and flags) | CPU |
+| PSF | `exp_psf` | select stars and fit the PSF: PSFEx smoothed over the focal plane, or a fit to the pixels without PSFEx (`psfex_reg_prior: stack5`, `rung2_nonaffine`, ...) | PSFEx CPU; pixel fit either |
+| detection | `tile_detect` | SExtractor on the coadd, with object IDs, blend groups and star masks | CPU |
+| photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when `tractor.band_dirs` is set; a tile without an image and weight in one of the bands is an error | either |
+| photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
+| stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
+| shapes | `tile_ngmix` | metacalibration; on each of the five images, detect again and fit | either |
+| catalogues | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | one catalogue per tile, then the campaign's | CPU |
+
+Every engine that can use a GPU also runs on a CPU from the image alone, and
+its `backend:` key in `config.yaml` chooses: `auto` takes a GPU that JAX sees
+and the CPU otherwise, and `gpu` fails without one. `sp run --in-allocation` starts a
+JAX server on each of the job's GPUs for the pixel PSF fit and Tractor (photo-z
+included when fused with it), beside ngmix's own: one process holds the
+compiled programs, and the rules send it their exposures and tiles.
+`ngmix_backend` alone decides whether `sp submit` asks for a GPU.
+
+**Inputs that are neither pixels nor public catalogues:**
+
+| input | key | why |
+|---|---|---|
+| UNIONS sky masks (11 HealSparse maps) | `inputs.masks` | the hand-drawn map keeps stars in M33 and other large objects out of the PSF model, and no pixel rule makes it; all eleven become `MASK_*` columns. Required |
+| dust map | `tractor.dust_map` | public (SFD E(B−V), e.g. LAMBDA's `lambda_sfd_ebv.fits`), but read from disk: photo-z are fitted to dereddened colours. Required for photo-z |
+| photo-z weights | `frostz.bundle` | template corrections and priors trained on spectroscopic redshifts; built once with `python -m shapepipe.modules.frostz_package.bundle` |
+| MegaCam optics and colour terms | in the code | the pixel PSF fit's prior on the focal plane and its response to colour, measured on UNIONS stars; used only by that fit |
+| UNIONS tile catalogues | `inputs.catalogues` | only for `tile_detection: unions_catalogue` |
+| simulated PSF stamps | `psf_dict` | only for `psf_model: fake` |
+
+Two inputs are pixels or public but not fetched by the workflow: the other
+bands' tiles (`sp stage` fetches r), and the Gaia files of the options that
+need stars around whole exposures. `gaia_binary_cat`
+(`star_selection_hsm_gaia*`) comes from `scripts/build_gaia_binaries.py
+--tile-list`, and `gaia_colour_cat` (pixel PSF with colour) is a table of `ra`,
+`dec` and `bp_rp`.
+
+### Adding a variant
+
+A variant of a stage is a key in the run config, so that it runs in this
+pipeline on every input:
+
+1. Give the key its default, the present behaviour, and a comment in
+   `config.yaml`.
+2. Read and check it in the `Snakefile`, so that a bad value stops the run
+   before any job. In the stage's rule, export it as an `SP_` variable only when
+   it is not the default, and add that variable to the Snakefile's list of
+   names dropped from the launching shell.
+3. Read it in the stage's ini as `OPTION = ${SP_MY_OPTION:-default}`, and in the
+   module's runner.
+4. List new output columns in `config/cfis/final_cat_<name>.param`, and the file
+   in `FINAL_CAT_EXTRA_PARAMS`. Give a new engine a case in
+   `tests/module/test_jax_cpu_gpu_parity.py`.
+5. Test the plan in `tests/workflow/`. Unchanged pins there
+   (`params_pin*.json`) show that runs without the key keep their commands, so
+   that the key makes no finished tile rerun (an edited workflow script or a new
+   image still can). A science choice also gets an option in `analyses/<stage>/astra.yaml`.
+
 ## Quick start: one run, each rule its own Slurm job (Nibi)
 
 A run can also send every rule to the queue through Snakemake's SLURM
 executor, which needs a filesystem with sub-second mtimes (Nibi's /project).
 Campaigns on the five Alliance clusters run as shards instead: see
-[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium).
+[Campaigns as shards](#campaigns-as-shards-fir-nibi-narval-rorqual-trillium-candide).
 
 ```bash
 # One-time: a snakemake env on a SHARED filesystem (/project — NOT /tmp, which
@@ -40,20 +122,10 @@ uv pip install 'snakemake>=9,<10' 'snakemake-executor-plugin-slurm>=2.7,<3'
 
 # `psf_model` is `psfex` for data (`fake` for image sims). `mccd` is refused
 # until `persist_exp.py` and `merge_star_cat.py` read MCCD products.
-# Both `tile_detection` values run SExtractor on the tile image. Under
-# `unions_catalogue` (the input_types default for data) the UNIONS per-tile
-# catalogue at `inputs.catalogues` is fetched and the detections are joined
-# to it, taking its NUMBER; the tile image must be the catalogue's release
-# (DR6), or the join fails. `sextractor` (the default for image sims) keeps
-# SExtractor's own NUMBER. Either way make_cat writes
-# TILE_UNIQUE_ID = tile_id * 10**6 + NUMBER.
-# `blend_handling` is ngmix's neighbour treatment: `uberseg` (the default) or
-# `noisefill`. Under both, tile_detect adds the coadd segmentation stamps to
-# the sexcat as SEG_VIGNET and ngmix's neighbours are the other objects'
-# footprints in them. It is chosen per campaign: flipping it on an existing
-# run dir reruns tile_ngmix and the rest of the shape chain for every finished
-# tile, and reclaimed exposures make that destructive, so a comparison needs
-# its own `run:`.
+# `blend_handling` is chosen per campaign: flipping it on an existing run dir
+# reruns tile_ngmix and the rest of the shape chain for every finished tile, and
+# reclaimed exposures make that destructive, so a comparison needs its own
+# `run:`. The same holds for `tile_detection` and `ngmix_backend`.
 
 # The committed launcher loads apptainer/1.4.5 + the /project venv, so a
 # fresh shell always has the right state.
@@ -72,9 +144,9 @@ Anything other than `run`, `report`, `container`, `cancel`, `stage`, `submit`,
 snakemake with the workflow's profile and state dir — the direct command path for
 `sp --unlock`, `sp --dag`, `sp exp_psf ...`.
 
-## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium)
+## Campaigns as shards (Fir, Nibi, Narval, Rorqual, Trillium, candide)
 
-On the Alliance clusters a campaign runs as **shards**: blocks of a few tiles
+On the Alliance clusters and candide a campaign runs as **shards**: blocks of a few tiles
 contiguous on the sky, each run end to end inside one Slurm allocation by
 `sp run --in-allocation`, on the node's local disk. Three verbs drive it from
 a login node, all reading the same run config:
@@ -82,7 +154,7 @@ a login node, all reading the same run config:
 ```bash
 export SP_PROFILE=fir                          # the machine: profile + machines: entry
 workflow/bin/sp container pull --tag docker://ghcr.io/cosmostat/shapepipe:<tag>
-workflow/bin/sp stage  -c patch.yaml --masks   # tiles, exposures, catalogues, masks from CADC
+workflow/bin/sp stage  -c patch.yaml --masks   # tiles, exposures, masks from CADC; stars from Gaia
 workflow/bin/sp submit -c patch.yaml           # one job per unfinished, staged shard
 workflow/bin/sp status -c patch.yaml           # per-shard state and cost
 ```
@@ -99,17 +171,22 @@ tile_list: /path/to/tiles.txt
 - **`sp stage`** (`scripts/stage_cadc.py`) fetches every tile of the tile
   list and, from each tile header's HISTORY cards, its exposures, over
   parallel HTTPS streams with the CADC proxy (`~/.ssl/cadcproxy.pem`); it
-  resumes from whatever is on disk, so rerun it freely. `--masks` adds the
-  eleven DR6 HealSparse masks. Where it may run: see below.
+  resumes from whatever is on disk, so rerun it freely. It adds each tile's Gaia
+  stars from ESA's archive and, for a catalogue-joined run, the UNIONS
+  catalogues; `--masks` adds the eleven DR6 HealSparse masks. Where it may run: see below.
 - **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
   `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and
   submits every shard that is not complete, not queued and fully staged,
-  round-robin over the machine's accounts. Rerun it as staging progresses or
+  round-robin over the machine's accounts. It first fetches the Gaia stars that
+  `inputs.gaia` lacks for those shards' tiles. Rerun it as staging progresses or
   after failures: a failed shard is resubmitted whole. The machine entry's
   `shards:` block sets the shape (tiles, cores, memory, walltime, shards per
   job on whole-node clusters, sbatch flags); a run config's `shards:`
-  overrides it.
+  overrides it. A key the run config leaves out takes the checkout's default at
+  each `sp submit`, so before moving the checkout under an unfinished campaign,
+  write the `tile_detection` and `ngmix_backend` its finished shards ran with
+  into the run config; nothing compares the shards.
 - **`sp status`** reads each shard's published record and the queue, and the
   cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
   per tile, into `<products_dir>/status.json`.
@@ -144,6 +221,12 @@ products land on it (#971); many jobs reading one SIF through squashfuse
 livelock; and Trillium has no local disk and bills whole nodes, so two shards
 share a node and its RAM disk (`shards.tmp_reserve_gb`).
 
+On candide, `sp` names Slurm's per-job directory (`/scratch/$USER/$SLURM_JOB_ID`)
+as `SLURM_TMPDIR` and as the job's `TMPDIR`, inside the container and out, so no
+job writes to a node's `/tmp`. Shards go to either partition, or to n03's
+RTX 8000 under `ngmix_backend: jax`. Image simulations are read where they are,
+so `sp submit` needs no `sp stage` for them.
+
 Two runs of the same tiles, on two machines or two commits, are compared with
 `scripts/compare_runs.py`: `summarize` a run's products into a small JSON
 (row counts, a hash of every column, shape statistics, PSF headers), then
@@ -165,9 +248,9 @@ columns. It reaches the module as `SP_NGMIX_BACKEND` →
 
 | value | runs | where |
 |---|---|---|
-| `stock` (default) | ngmix + esheldon/metacal, one object at a time | CPU |
-| `numba` | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
-| `jax` | batched metacal and fits (`jax_backend.py`), fitgauss | GPU |
+| `numba`, or `cpu` (default) | compiled metacal and LM fits (`numba_metacal.py`), one object at a time, fitgauss only | CPU |
+| `jax`, or `gpu` | batched metacal and fits (`jax_backend.py`), fitgauss or azgauss | GPU |
+| `stock` | ngmix + esheldon/metacal, one object at a time, without per-image detection | CPU |
 | `auto` | `jax` in a job that has GPUs, `numba` in one that has none | either |
 
 `numba` and `jax` are one estimator: they fit the same model with the same
@@ -182,18 +265,18 @@ tails (random restarts, ngmix's looser tolerance), so a stock catalogue needs
 its own m. `auto` is resolved by `sp run --in-allocation` from
 `CUDA_VISIBLE_DEVICES`, and STATUS.json records the engine that ran; it does
 not change the job's shape, so a whole-shard `auto` run asks for CPU jobs and
-a split one (`shards.ngmix_job`) for GPU finish jobs. Machine entries leave
-the backend at `stock`; a run config chooses another. Only `stock` fits two
+a split one (`shards.ngmix_job`) for GPU finish jobs. Only `stock` fits two
 bands, so a joint CFIS r + HSC z run (`hsc_z_dir`, see `config.yaml`) refuses
 the others at parse time.
 
 `stock` and `numba` need nothing beyond the image (numba caches its kernels in
-`<run_dir>/.numba-cache`). `jax` needs a GPU in the job, `--nv`, and a CUDA JAX
-on the PYTHONPATH, since the image carries none. Build that site once per
-cluster on a login node, with the container's Python so the ABI matches:
+`<run_dir>/.numba-cache`). A GPU needs `--nv` and JAX's CUDA plugin, of the
+version of the image's JAX, on the PYTHONPATH; the same site serves every stage
+that uses one. Install it once per cluster, on a login node:
 
 ```bash
-sp container exec python -m pip install --target $SITE/jaxsite "jax[cuda12]==0.12.1"   # ~6 GB
+sp container exec bash -c 'uv pip install --target '$SITE'/jaxsite \
+  "jax-cuda12-plugin[with-cuda]==$(python -c "import jax; print(jax.__version__)")"'
 ```
 
 and name it in the run config:
@@ -253,8 +336,8 @@ tar of its kept work), then each finished on one H100 with 12 feeders in about
 
 On a Fir H100 with 12 feeder cores, jax fits 32 tiles per GPU-hour (89% of the
 device's own rate). `scripts/sh/ngmix_gpu_check.sh` checks a new cluster's GPU
-(nvidia-smi, the jax-vs-stock test, the device rate from
-`scripts/python/ngmix_jax_bench.py`).
+(nvidia-smi, every JAX engine on the GPU against the CPU, ngmix's against
+stock, the device rate from `scripts/python/ngmix_jax_bench.py`).
 
 ## Run-2 publication planning
 
@@ -275,7 +358,7 @@ After a rejection, pull and recompute the proposal; the script never runs git.
 
 `workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues, per-pixel exposure metadata slice, and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
 It refuses a pixel whose order-2 parent is not assigned to the supplied cluster in `claims.yaml`.
-Every galaxy row unifies `TILE_UNIQUE_ID` to `OBJECT_ID` (int64) and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+Every galaxy row is keyed by `OBJECT_ID` (int64), the tile catalogue's own where it has one and its `TILE_UNIQUE_ID` otherwise (`tile_detection: unions_catalogue`), and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
 Every star row matches within 0.5" on the unit sphere against pre-slice `PRIMARY == True` tile detections for the pixel to carry the same nullable `int64` `OBJECT_ID` across exposures and tile overlaps (Parquet `NULL` when unmatched), while keeping `(EXP_ID, CCD_NB, SOURCE_ORDINAL)` as its per-row key.
 `persist_exp.py` captures FITS header telemetry (`MJD_OBS`, `AIRMASS`, `EXPTIME`, `QRUNID`, `CRUNID`, `RUNID`, `PHOTZP`, `SPOZPMED`, weather telemetry) under `exposure_header` in `exp_persist.json` before scratch cleanup; exposures reclaimed without that key carry null header columns.
 `build_hats_pixel.py` combines `exposure_header` with sky-coordinate validation-star HSM seeing (`FWHM_STAR_MEDIAN`/`P16`/`P84`/`IQR` and `FWHM_PSF_MEDIAN` in arcsec, `T_STAR_MEDIAN`/`T_PSF_MEDIAN` in arcsec², ratio-of-sums `DT_FRAC`, reduced-shear `G1_STAR_MEDIAN`/`G2_STAR_MEDIAN`/`DG1_MEAN`/`DG2_MEAN`, `N_STARS_CLEAN`, `N_CCDS_VALID`) into a write-once per-pixel slice `exposures/by_pixel/Npix=<p>.parquet`.
@@ -319,8 +402,19 @@ The catalogue omits an aggregate row count while it grows, so `len(cat)` is unav
 
 The same workflow runs the SKiLLS image simulations used to measure the shear
 multiplicative bias, so that m calibrates the pipeline that makes the real
-catalogue rather than a frozen copy of it. A simulation run sets
-`input_type: image_sims`, which points `$SP_CONFIG` at
+catalogue rather than a frozen copy of it. The detection, the metacalibration
+and the fitting engine have the same defaults for both, and a simulation of a
+campaign that changes them changes them too. The defaults that differ are:
+
+- **the pixel weights of the shape fit**: data fit with each exposure's weight
+  map (`ngmix_weight_source: exposure_weight`), simulations with the background
+  RMS (`bkg_rms`), because the weight follows `exposure_masking`. Setting
+  `ngmix_weight_source` in a run config makes them the same;
+- the PSF, the exposure masks and the CCD bounds (`config.yaml`'s
+  `input_types:`);
+- the Gaia stars, which a simulation does not fetch.
+
+A simulation run sets `input_type: image_sims`, which points `$SP_CONFIG` at
 `config/cfis_image_sims/`. That directory holds real files only for the stages
 whose input naming differs (tile Git/Uz/Fe, exposure Gie/Sp) and for the true-PSF
 model; everything else is a symlink into `config/cfis/`, so a change to the
@@ -350,7 +444,7 @@ pass snakemake's cores as `--cores`/`-j`. `SP_RUN_CONFIG` still works and is wha
 the jobs read.) `SP_PROFILE` (default `nibi`, or `machine:` in the run config, which must
 agree with it) and `input_type:` then select defaults for whatever the run
 config leaves unset: first the `input_types:` entry, which supplies what follows
-from the kind of input (`tile_detection`, `psf_model`), then, overriding it,
+from the kind of input (`psf_model`, `exposure_masking`), then, overriding it,
 the `machines:` entry, which supplies `tile_list`, `retrieve` (`symlink` or
 `vos`), `inputs`, `outputs`, `container` and `psf_dict` (`$base_dir` expands
 to that machine's `base_dir`, and `$name` or `${name}` to any top-level scalar
@@ -382,10 +476,11 @@ catalogue as a data campaign, written by the same `final_cat_merge` rule:
 `config/cfis_image_sims/final_cat.param` and the tile count as the file's
 `n_tiles` attribute (there is no `n_tiles_final.txt`).
 
-On candide, the tile store is not node-local: the profile binds a shared NFS
-directory to `/local/scratch`, never the node's `/tmp`. To use another directory,
-set `tile_store_root:` in the run config; `sp run` binds it to `/local/scratch`
-for that campaign. The store names carry a per-campaign hash, so all branches can
+On candide, when each rule is its own Slurm job, the tile store is not node-local: the profile binds a shared NFS
+directory of the user's to `/local/scratch`, never the node's `/tmp`. To use another
+directory, set `tile_store_root:` in the run config; `sp run` binds it to
+`/local/scratch` for that campaign, inside an allocation too, where the store is
+otherwise with the work on the job's node-local disk. The store names carry a per-campaign hash, so all branches can
 share one root.
 
 Two run-config keys add to the profile's container flags for one campaign:
@@ -429,8 +524,11 @@ sp container resolve                     # just the path the workflow will run
 in-sync / behind / ahead / diverged, or unknown when the image carries no label
 or the commit was never fetched here.
 
-**`pull` needs the network.** Candide and nibi compute nodes both have it, so
-`pull` runs from a login node, an `salloc` allocation or a batch job alike.
+**`pull` needs the network.** Nibi compute nodes have it, so there `pull` runs
+from a login node, an `salloc` allocation or a batch job alike. On candide not
+every compute node does (n18 has none), so build the image on the login node,
+on one core:
+`apptainer build --mksquashfs-args "-processors 1" $SP_CACHE_DIR/shapepipe.sif docker://ghcr.io/cosmostat/shapepipe:<tag>`.
 `pull` and `sandbox` both stage to a sibling path and swap it in, so
 an in-flight job never sees a half-written image and a failed rebuild leaves the
 one you had intact.
@@ -503,12 +601,13 @@ See `workflow/rules/prepare.smk`, `exposure.smk`, and `tile.smk` for their compo
 ```
 workflow/
   Snakefile              parse-time index load; global container:; onsuccess/onerror report hooks
-  config.yaml            the run: tile list, input/output paths, container, chunk count
+  config.yaml            every option and its default; the machines' paths and job shapes
+  examples/              complete run configs
   bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/status)
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
-    exposure.smk         per-exposure: get_images, split, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
-    tile.smk             per-tile: exp forest, merge_headers, detect (SExtractor, joined to the UNIONS catalogue on data), vignets, ngmix, merge, make_cat; campaign final_cat_merge
+    exposure.smk         per-exposure: get_images, split, weightmask, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
+    tile.smk             per-tile: exp forest, merge_headers, gaia_stars, detect, tractor, frostz, vignets, ngmix, merge, make_cat; campaign final_cat_merge
   scripts/
     build_index.py       prepare-phase run_index.sqlite builder (plain script)
     build_forest.py      per-tile exposure symlink forest (group-compatible shell)
@@ -526,7 +625,7 @@ workflow/
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
     allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
     shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
-    stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault
+    stage_cadc.py        `sp stage`: tiles, exposures, catalogues and masks from the CADC vault, stars from Gaia
     compare_runs.py      summarize a run's products; compare two summaries
 profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trillium, candide): SLURM executor; apptainer SDM and binds
 ```
@@ -563,11 +662,12 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   committed under `workflow/config/cfis/` and version with the rules that set
   the env vars they interpolate — there is no `config_src` knob, and no per-unit
   config symlink; `$SP_CONFIG` points straight at the committed directory.
-- **There is no masking stage, on either side.** ShapePipe generates no masks
-  (PR #847). The one mask that reaches pixels is the instrument flag image
-  delivered with each exposure, which `exp_split` splits per CCD beside image
-  and weight and SExtractor reads as `IMAFLAGS_ISO`. Everything else — star
-  halos, manual masks, per-band coverage, MaxiMask — is supplied as sky-fixed
+- **Pixels are masked on the exposures; the sky is masked by lookup.**
+  `exp_weightmask` finds saturation, bleed trails and cosmic rays in each CCD
+  and writes the flag image SExtractor reads as `IMAFLAGS_ISO`, with the
+  inverse-variance weights ngmix uses; it keeps the delivered image's static bad
+  pixels. Everything fixed on the sky — star
+  halos, manual masks, per-band coverage, MaxiMask — is supplied as
   healsparse maps and QUERIED once per object: the `mask_query` module writes a
   `MASK_EXT` column onto each CCD's detection catalogue (inside `exp_psf`), and
   `make_cat` writes one `MASK_<band>` column per band onto the final catalogue
@@ -577,10 +677,9 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   candidates on the UNIONS manual mask (bit 8, `MASK_EXT == 0`), because
   extended objects such as M33 otherwise enter the PSF model itself. The final
   catalogue's `MASK_<band>` columns are never cut on. Map paths are config, not
-  code, so regenerated products cost a config edit. Nothing is fetched from a
-  catalogue server, staged, or rasterized, which is why the old
-  `star_catalogue` / `exp_star_cat` / `exp_mask` rules and their cache root are
-  gone.
+  code, so regenerated products cost a config edit. `tile_detect` also masks
+  stars itself, in `MASK_NATIVE`, by each object's distance to the Gaia stars
+  `tile_gaia_stars` fetched. Nothing is rasterized.
 - **Four HealSparse maps come out of the exposures.** At nside 131072,
   `npoint_<run>.hsp` counts filled pointing hulls of present main-array CCDs 0–35.
   The hull fills CCD gaps and excludes ear CCDs 36–39, regardless of PSF success.
@@ -641,7 +740,7 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   This requires an ngmix build with PR #922's end-of-loop `epoch cuts:` summary, including on empty chunks.
   Older code without that summary fails the ngmix completeness check and leaves scratch intact.
 
-  Every tile joined to the external catalogue also publishes `catalogue_match` in this same `tile_make_cat.json` (under `<products_dir>/tiles/<shard>/<tile>/`).
+  Every tile joined to the external catalogue (`tile_detection: unions_catalogue`) also publishes `catalogue_match` in this same `tile_make_cat.json` (under `<products_dir>/tiles/<shard>/<tile>/`).
   It contains integer `n_sextractor`, `n_external`, `n_paired`, `n_external_only`, `n_dropped`, plus `external_paired_fraction` (zero for an empty external catalogue) and `external_warning_budget`.
   The budget is `max(20, 0.02 * n_external + 50)` when any pairs exist, otherwise `max(20, 0.02 * n_external)`; exceeding it only warns.
   The SExtractor-side mismatch still fails hard.
@@ -698,6 +797,25 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   and stores `CCD_NB` as an int. Every row also carries the ASCII exposure ID
   `EXP_ID` and zero-based `SOURCE_ORDINAL` within the CCD, including when
   the merge reads older validation files without those columns.
+  Each row is a held-out star. `HSM_*_STAR` are the star's moments; `HSM_*_PSF`
+  those of the PSF model without the held-out stars' contribution, for
+  validating the model; `HSM_*_PSF_GAL` those of the PSF model galaxies receive,
+  at the magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is
+  the pull of the held-out stars alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
+  galaxies' model in the zero-flux limit of the brighter-fatter effect, as
+  galaxies receive it. All are at the star's position and colour. `joint_stars`,
+  `jax_pixel` and the pixel PSF fitted without PSFEx fit the galaxies' model to
+  the held-out stars too; for every other `psfex_reg_prior` the three PSFs are
+  equal. Only the pixel PSF fitted without PSFEx depends on flux; for the
+  others `PSF_GAL_ZEROFLUX` equals `PSF_GAL`. Under `psf_galaxies_held_out: true`
+  galaxies receive the fit without the held-out stars, so `PSF_GAL` equals `PSF`.
+  With `SP_TRUE_PSF_DIR` both `PSF_GAL` sets are the simulation's input model, and
+  with `SP_GIVEN_PSF_DIR`, which needs a PSF option fitted without PSFEx, all sets
+  are the given model's; one that depends on flux
+  and was written without the galaxies' model at the reference magnitude leaves
+  `PSF_GAL` NaN with `HSM_FLAG_PSF_GAL` 1. A validation file without the
+  `PSF_GAL` columns gives its stars NaN and flag 1 in them; the merge requires the
+  `PSF` and `STAR` columns.
   The same file holds the stars each PSFEx fit accepted, one dataset per
   exposure at `psfex_stars/<exp>`: `X`, `Y` (pixels on the CCD), `SNR_PSF`,
   SExtractor's `SNR_WIN` and `MAG_AUTO`, `CCD_NB`. They come from the `psfex_cat` members, and an exposure packed
@@ -719,6 +837,24 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   written here, because that script's own discovery walks a directory layout
   this workflow does not have. The run config's `run:` names both files and the
   group.
+  Each optional stage of the run appends its own list, `final_cat_<stage>.param`.
+  **sp_validation's redshift bins read these columns by name, so their names and
+  meanings are fixed:**
+
+  | column | meaning |
+  |---|---|
+  | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER (native detection columns) |
+  | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction where `tractor.dust_map` is set; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
+  | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction |
+  | `OK_<band>` | whether the band was measured for the object |
+  | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than `frostz.min_bands` bands |
+
+  Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
+  the bands measured, and `PHOTOMETRY_PSF_STARS`, the stars Tractor's PSFs were
+  made from: a tile with none has no photometry. The columns describe the tile detection. With per-image detection a detection has one
+  row per `NGMIX_SLOT`, which repeats them, so `OBJECT_ID` alone is not unique:
+  `NGMIX_SLOT == 0` keeps each detection once, and (`OBJECT_ID`, `NGMIX_SLOT`)
+  names a row.
   Both reconcile through one shared module (`hdf5_reconcile.py`) so the
   campaign's two products cannot disagree about what an output owes its inputs.
   Each adds the units that have no dataset, drops datasets whose unit left the

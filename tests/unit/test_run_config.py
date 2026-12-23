@@ -177,6 +177,22 @@ def test_run_config_shorthands_nest_and_run_is_written_back():
     assert run_config.unresolved(cfg) == []
 
 
+def test_candide_writes_under_whoever_runs(monkeypatch):
+    """The candide entry's output paths are the invoking user's."""
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    for name in ("LOGNAME", "USER"):
+        monkeypatch.setenv(name, "someone")
+    for input_type in ("data", "image_sims"):
+        config = yaml.safe_load(CONFIG_YAML.read_text())
+        cfg = run_config.apply_defaults(
+            {**config, "run": "r1", "input_type": input_type})
+        assert cfg["outputs"] == {
+            "run_dir": "/n23data1/someone/unions-pipeline/work/r1",
+            "products_dir": "/n23data1/someone/unions-pipeline/runs/r1",
+            "index_db": "/n23data1/someone/unions-pipeline/runs/r1/index/run_index.sqlite",
+        }
+
+
 def test_run_holding_an_unknown_variable_is_reported():
     cfg = run_config.apply_defaults(_machine_config("/b", run="$nope"))
     assert "run" in run_config.unresolved(cfg)
@@ -188,3 +204,31 @@ def test_optional_path_with_an_unknown_variable_is_reported():
         inputs={"masks": "/m/$nope"}, container="/c/$nope.sif"))
     assert set(run_config.unresolved(cfg)) == {
         "outputs.products_dir", "inputs.masks", "container"}
+
+
+@pytest.mark.parametrize("over, on", [
+    ({}, {"native_detection_cols", "per_image_detection"}),
+    ({"tile_detection": "unions_catalogue"}, set()),
+    ({"native_detection_cols": False}, set()),
+    ({"per_image_detection": False}, {"native_detection_cols"}),
+    ({"shape_estimator": "genshear"}, {"native_detection_cols"}),
+    ({"tile_detection": "unions_catalogue",
+      "tractor": {"band_dirs": ["/bands"]}}, {"tractor_photometry"}),
+    ({"tile_detection": "unions_catalogue",
+      "tractor": {"band_dirs": ["/bands"]},
+      "frostz": {"bundle": "/b.npz"}},
+     {"tractor_photometry", "frostz_photoz"}),
+])
+def test_switches_follow_the_key_they_depend_on(over, on):
+    cfg = run_config.apply_defaults(_machine_config(
+        "/b", **{"tile_detection": "sextractor", **over}))
+    switches = ("native_detection_cols", "per_image_detection",
+                "tractor_photometry", "frostz_photoz")
+    assert {k for k in switches if cfg[k]} == on
+
+
+def test_a_list_of_paths_expands_and_reports_unknown_variables():
+    cfg = run_config.apply_defaults(_machine_config(
+        "/b", tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]}))
+    assert cfg["tractor"]["band_dirs"] == ["/b/ugiz", "$nope/z2"]
+    assert run_config.unresolved(cfg) == ["tractor.band_dirs"]

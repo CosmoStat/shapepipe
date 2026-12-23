@@ -525,6 +525,15 @@ class MergeStarCatMCCD(object):
 
 
 
+# The moments of the PSF model galaxies receive, and what a star gets from a file
+# that does not record them: NaN, and flag 1.
+_GALAXY_PSF_MISSING = {
+    f"HSM_{moment}_{model}": 1 if moment == "FLAG" else np.nan
+    for model in ("PSF_GAL", "PSF_GAL_ZEROFLUX")
+    for moment in ("G1", "G2", "T", "M4_1", "M4_2", "RHO4", "FLAG")
+}
+
+
 class MergeStarCatPSFEX(object):
     """Merge Star Catalogue PSFEx.
 
@@ -576,9 +585,13 @@ class MergeStarCatPSFEX(object):
         ("HSM_RHO4_STAR", "HSM_RHO4_STAR"),
         ("HSM_FLAG_PSF", "HSM_FLAG_PSF"), ("HSM_FLAG_STAR", "HSM_FLAG_STAR"),
     )
-    # Present in psfex_interp output, absent from pix2wcs-converted files;
-    # zero-filled when missing rather than failing the merge.
-    _OPTIONAL = (("MAG", "MAG"), ("SNR", "SNR"))
+    # Columns a file may lack: _GALAXY_PSF_MISSING says what it then gets for
+    # the PSF galaxies receive, and MAG and SNR, absent from pix2wcs-converted
+    # files, are zero-filled.
+    _OPTIONAL = (
+        *((col, col) for col in _GALAXY_PSF_MISSING),
+        ("MAG", "MAG"), ("SNR", "SNR"),
+    )
 
     def _ccd_nb(self, path):
         """The CCD number this catalogue's rows carry, parsed from its name."""
@@ -596,10 +609,11 @@ class MergeStarCatPSFEX(object):
         catalogue; FITS serialization allocates additional copies.
 
         @sc [label:schema] psfex-starcat-columns-strict
-        Every ``HSM_*`` column is read by name with no fallback, so the set
-        read here (``_COLUMNS``) equals the set
+        The ``HSM_*`` columns read here equal the set
         ``PSFExInterpolator._write_output_validation`` writes
-        (``test_hsm_column_seams``).
+        (``test_hsm_column_seams``). Those of the validated model and the star
+        have no fallback; a file without the galaxies' model gets
+        ``_GALAXY_PSF_MISSING``.
 
         Per-value Python lists measure ~10x the input bytes (~400 GB for
         ~20k exposures x 40 CCDs); arrays accumulated before concatenation
@@ -616,9 +630,8 @@ class MergeStarCatPSFEX(object):
         )
 
         # --- pass 1: row counts and dtypes, from headers alone --------------
-        # Optional MAG/SNR columns can differ between inputs:
-        # pix2wcs catalogues lack them. Take the dtype from any file carrying
-        # the column; pass 2 zero-fills only files that lack it.
+        # Optional columns can differ between inputs. Take the dtype from any
+        # file carrying the column; pass 2 fills in only files that lack it.
         names, dtypes, opt_dtypes, n_total = [], None, {}, 0
         for name in self._input_file_list:
             try:
@@ -650,9 +663,9 @@ class MergeStarCatPSFEX(object):
         data = {out: np.empty(n_total, dtype=dtypes[col])
                 for out, col in self._COLUMNS}
         for out, col in self._OPTIONAL:
-            # Columns absent from every file use X's dtype and are zero-filled
-            # in pass 2.
-            data[out] = np.empty(n_total, dtype=opt_dtypes.get(col, dtypes["X"]))
+            # A column absent from every file takes the dtype of one like it.
+            like = "HSM_FLAG_PSF" if "FLAG" in col else "X"
+            data[out] = np.empty(n_total, dtype=opt_dtypes.get(col, dtypes[like]))
         # CCD_NB is one string per catalogue, repeated over its rows; its width
         # is the widest CCD number in the campaign, which pass 1 already knows.
         width = max((len(self._ccd_nb(n)) for n in names), default=1)
@@ -677,9 +690,10 @@ class MergeStarCatPSFEX(object):
             for out, col in self._COLUMNS:
                 data[out][sl] = data_j[col]
             for out, col in self._OPTIONAL:
-                # Use this file's schema: zero-fill only the files
+                # Use this file's schema: fill in only the files
                 # that actually lack the column.
-                data[out][sl] = data_j[col] if col in have else 0
+                data[out][sl] = (data_j[col] if col in have
+                                 else _GALAXY_PSF_MISSING.get(col, 0))
             ccd = self._ccd_nb(name[0])
             basename = os.path.basename(name[0])
             exp = basename.removesuffix(".fits").removeprefix("validation_psf-").rsplit("-", 1)[0]

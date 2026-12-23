@@ -66,6 +66,11 @@
 #   SP_STATE_DIR      snakemake state and code snapshot (default <run_dir>-state)
 #   SP_CONTAINER      image to use, before the config's container:
 #   SP_PHASE          set by sp (prepare/compute/passthrough); do not set
+
+# Slurm gives a job the submitting shell's soft limit on processes, which counts
+# the user's threads on the whole node. Raise it before the first fork.
+ulimit -Su hard
+
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # workflow/
@@ -127,6 +132,20 @@ if [ -f "$VENV/bin/activate" ]; then
 elif ! command -v snakemake >/dev/null 2>&1; then
   echo "sp: no venv at $VENV and no snakemake on PATH (set SP_SNAKEMAKE_ENV)" >&2
   exit 2
+fi
+
+# candide's prolog gives each job a node-local /scratch/$USER/$SLURM_JOB_ID,
+# deleted when the job ends, and sets no SLURM_TMPDIR. The login shell's TMPDIR
+# cannot be created on a compute node, where Slurm then falls back to /tmp, a
+# small disk shared by every job on the node; use the job's own directory, or the
+# SLURM_TMPDIR a step inside someone else's job was given.
+use_tmpdir() {
+  export TMPDIR="$1" APPTAINER_TMPDIR="$1" APPTAINERENV_TMPDIR="$1"
+}
+if [ "$PROFILE" = candide ] && [ -n "${SLURM_JOB_ID:-}" ] && [ -z "${SP_ALLOCATION_ROOT:-}" ] &&
+   { [ "$IN_ALLOCATION" = 1 ] || [ "${1:-}" = serve ]; }; then
+  export SLURM_TMPDIR="${SLURM_TMPDIR:-/scratch/$USER/$SLURM_JOB_ID}"
+  use_tmpdir "$SLURM_TMPDIR"
 fi
 
 # Verbs that drive a campaign from outside it: each is one Python script on
@@ -267,8 +286,11 @@ if alloc:
         sys.exit("sp: the profile has no quoted apptainer-args to bind "
                  f"{alloc} with")
     f.write_text(text)
+if not root:
+    # Unset: the profile's own store, created and spelled out below.
+    own = re.search(r'--bind (\S+):/local/scratch(?=[\s"])', f.read_text())
+    root = os.path.expandvars(own.group(1)) if own else ""
 if root:
-    root = str(root)
     if not os.path.isabs(root):
         sys.exit(f"sp: tile_store_root must be an absolute path, got {root!r}")
     os.makedirs(root, exist_ok=True)
@@ -365,6 +387,16 @@ case "$cmd" in
         exit 1
       fi
       snapshot_code
+      # One Slurm job per rule: every job inherits this shell's TMPDIR and
+      # XDG_CACHE_HOME (Snakemake's source cache), so on candide both are
+      # directories all nodes can create (see use_tmpdir). SP_CACHE_DIR keeps
+      # the image cache where it is.
+      if [ "$PROFILE" = candide ] && [ -z "${SP_ALLOCATION_ROOT:-}" ]; then
+        mkdir -p "$STATE_DIR/tmp"
+        use_tmpdir "$STATE_DIR/tmp"
+        export SP_CACHE_DIR="${SP_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/shapepipe}"
+        export XDG_CACHE_HOME="$STATE_DIR/tmp"
+      fi
     fi
     # Continue after prepare failure so compute can apply SP_MISSING_THRESHOLD
     # to the whole tile list. Retain prepare's failure for the final exit code.

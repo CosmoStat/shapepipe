@@ -14,6 +14,7 @@ CLI (used by bin/sp): run_config.py CONFIG_YAML RUN_CONFIG KEY[.SUBKEY]
 prints the resolved value, or an empty line if unset. RUN_CONFIG may be "".
 """
 
+import getpass
 import os
 import re
 import sys
@@ -33,6 +34,8 @@ REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
 # to ngmix_package.ngmix.BLEND_HANDLINGS.
 BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
+# ngmix_backend values that name an engine by its hardware.
+NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 
 
 def merge(base, over):
@@ -56,7 +59,7 @@ def _expand(value, variables):
     """Replace $name / ${name} for each set name in `variables`.
 
     Names come from every top-level scalar in the config plus `base_dir` from
-    the machines: entry, so a run config can name its own shorthands -- a long
+    the machines: entry and `USER`, whoever runs, so a run config can name its own shorthands -- a long
     output root written once and reused, rather than repeated per path. An
     unknown name is left as-is, which is what makes the "unresolved" check
     below able to see it.
@@ -69,6 +72,8 @@ def _expand(value, variables):
         )
     if isinstance(value, dict):
         return {k: _expand(v, variables) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_expand(v, variables) for v in value]
     return value
 
 
@@ -83,8 +88,14 @@ def apply_defaults(config):
 
     A key already in `config` wins; for dict values (`inputs`, `outputs`) the
     merge is per sub-key. Every resolved key then has `$name` / `${name}`
-    expanded: `$base_dir` is machines[machine].base_dir, and any top-level
-    scalar is a variable too (`$run` is the top-level `run:`).
+    expanded: `$base_dir` is machines[machine].base_dir, `$USER` whoever runs,
+    and any top-level scalar is a variable too (`$run` is the top-level `run:`).
+
+    Last, the switches that follow another key are filled where unset: native
+    detection columns follow `tile_detection: sextractor`, per-image detection
+    follows them where metacal alone measures shapes, Tractor photometry
+    follows `tractor.band_dirs`, and photo-z `frostz.bundle`. `ngmix_backend`
+    takes its engine's name (gpu is jax, cpu is numba).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -98,6 +109,7 @@ def apply_defaults(config):
     variables = {k: v for k, v in config.items()
                  if isinstance(v, (str, int, float))}
     variables["base_dir"] = entry.get("base_dir")
+    variables["USER"] = getpass.getuser()
     for _ in range(10):
         resolved = {k: (_expand(v, variables) if isinstance(v, str) else v)
                     for k, v in variables.items()}
@@ -112,6 +124,19 @@ def apply_defaults(config):
     for key in config:
         if key not in TABLES:
             config[key] = _expand(config[key], variables)
+    backend = config.get("ngmix_backend")
+    if backend in NGMIX_BACKEND_ALIASES:
+        config["ngmix_backend"] = NGMIX_BACKEND_ALIASES[backend]
+    for key, value in (
+            ("native_detection_cols",
+             config.get("tile_detection") == "sextractor"),
+            ("tractor_photometry", bool(get(config, "tractor.band_dirs"))),
+            ("frostz_photoz", bool(get(config, "frostz.bundle")))):
+        config.setdefault(key, value)
+    config.setdefault(
+        "per_image_detection",
+        config["native_detection_cols"]
+        and (config.get("shape_estimator") or "metacal") == "metacal")
     return config
 
 
@@ -127,6 +152,8 @@ def _dollar_keys(value, prefix):
     if isinstance(value, dict):
         return [k for key, sub in value.items()
                 for k in _dollar_keys(sub, f"{prefix}.{key}")]
+    if isinstance(value, list):
+        return sorted({k for sub in value for k in _dollar_keys(sub, prefix)})
     return [prefix] if isinstance(value, str) and "$" in value else []
 
 
@@ -158,6 +185,14 @@ def catalogue_source(config):
             "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
             "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
     return source, "vos" if source.startswith("vos:") else "symlink"
+
+
+def fetches_gaia(config):
+    """Whether the run gets each tile's Gaia stars itself: its catalogue
+    masks them, on real sky, and no `gaia_star_cat` holds them already."""
+    return bool(config["native_detection_cols"]
+                and config.get("input_type", "data") == "data"
+                and not config.get("gaia_star_cat"))
 
 
 def load(config_yaml, run_config=None):

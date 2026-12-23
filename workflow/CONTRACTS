@@ -20,7 +20,8 @@ tests/workflow/test_dag.py::test_products_use_products_dir_and_run_name.
 
 @sc [label:schema] final-cat-param-is-exact-allow-list
 Each input type's `config/*/final_cat.param` is the merged catalogue's exact
-column list, in order (a joint r + z run appends `final_cat_hsc_z.param`):
+column list, in order, followed by the `final_cat_<stage>.param` of each optional
+stage the run turns on (`FINAL_CAT_EXTRA_PARAMS` in the Snakefile):
 `final_cat_merge` writes those columns and no others,
 and the reader raises on a listed column a tile lacks. So a name belongs there
 only if `make_cat` writes it on every tile. A per-epoch family (`EXP_ID_n`,
