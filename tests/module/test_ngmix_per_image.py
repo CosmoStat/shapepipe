@@ -9,6 +9,7 @@ the thresholds use must be the noise the filtered coadd carries.
 """
 
 import logging
+import pickle
 import tempfile
 from pathlib import Path
 
@@ -106,15 +107,18 @@ def true_psf(monkeypatch):
     monkeypatch.setattr(ex, "evaluate_psfex", evaluate)
 
 
-def exposures(root):
+def exposures(root, psfs=None):
     kinds = ("image", "flag", "weight", "background_rms")
     return ex.Exposures(
         sp.ExposureWCSLog(str(root / "wcs.sqlite")), {k: [str(root)] for k in kinds},
-        [str(root)], "model", dict(star_thresh=0, chi2_thresh=9, default_colour=None), LOG,
+        psfs or ex.PsfexModels(
+            [str(root)], "model",
+            dict(star_thresh=0, chi2_thresh=9, default_colour=None), LOG,
+        ), LOG,
     )
 
 
-def run(root, tile_rows, patches=(MID, MID + 1), backend="numba"):
+def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None):
     """Each image's catalogue of the module run on a range of patches."""
     ra, dec = GRID.sky(np.array(tile_rows, dtype=float))
     n = len(tile_rows)
@@ -130,7 +134,7 @@ def run(root, tile_rows, patches=(MID, MID + 1), backend="numba"):
     module = sp.Ngmix(
         [str(cat)], str(out), TILE, 30.0, str(root / "wcs.sqlite"), LOG, bkg_sub=False,
         id_obj_min=patches[0] + 1, id_obj_max=patches[-1] + 1, backend=backend,
-        metacal_noise="fusion", exposures=exposures(root),
+        metacal_noise="fusion", exposures=exposures(root, psfs),
     )
     module.process()
     with fits.open(module.get_output_path(str(out))) as hdus:
@@ -176,6 +180,27 @@ def test_a_tile_without_objects_gives_an_empty_catalogue(field):
     ``detected``."""
     for rows in run(field, np.zeros((0, 2)), (MID,)).values():
         assert len(rows) == 0 and "detected" in rows.dtype.names
+
+
+def test_a_simulation_can_give_one_psf_stamp_per_ccd(field, tmp_path):
+    """The true PSF's stamps give the shapes the PSF at every position does,
+    and without any the catalogue is empty."""
+    path = tmp_path / "psf.pickle"
+    stamps = {
+        f"20{e}-0": {"VIGNET": PSF.drawImage(
+            nx=51, ny=51, wcs=sp.get_galsim_jacobian(_wcs(e), *GRID.wcs.wcs.crval),
+        ).array} for e in range(3)
+    }
+    tile = [(0.0, 3.0), (9.0, -8.0)]
+    path.write_bytes(pickle.dumps(stamps))
+    a, b = run(field, tile), run(field, tile, psfs=ex.GivenPsfs(path))
+    for t in nm.METACAL_TYPES:
+        assert np.array_equal(a[t]["detected"], b[t]["detected"])
+        on = a[t]["detected"] == 1
+        for key in ("g1", "g2"):
+            assert np.allclose(a[t][key][on], b[t][key][on], atol=5e-3), (t, key)
+    path.write_bytes(pickle.dumps({}))
+    assert len(run(field, tile, psfs=ex.GivenPsfs(path))["noshear"]) == 0
 
 
 def test_rows_do_not_depend_on_the_tile_catalogue(field):

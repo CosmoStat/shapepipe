@@ -560,8 +560,8 @@ native_detection_cols: false
 # the whole sky the tile covers (config_tile_Ng_per_image.ini). A row carries
 # the photometry of the nearest tile object, however far; NGMIX_SLOT numbers
 # the rows that share one, and final_cat_per_image.param lists each image's own
-# detections. Unset, it follows native_detection_cols. Needs psf_model psfex,
-# ngmix_backend numba, jax or auto and metacal_noise fusion; makes no
+# detections. Unset, it follows native_detection_cols. Needs psf_model psfex or
+# fake, ngmix_backend numba, jax or auto and metacal_noise fusion; makes no
 # single-epoch refits.
 # per_image_detection: true
 #

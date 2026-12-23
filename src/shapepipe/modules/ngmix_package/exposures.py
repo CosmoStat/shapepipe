@@ -11,6 +11,7 @@ a detection belongs to the patch whose cell holds it.
 """
 
 import os
+import pickle
 import zlib
 
 import numpy as np
@@ -111,6 +112,80 @@ def cut(image, row, col, size, outside=0.0):
     return out
 
 
+def _find(directories, name):
+    for directory in directories:
+        if os.path.exists(f"{directory}/{name}"):
+            return f"{directory}/{name}"
+    return None
+
+
+class PsfexModels:
+    """The PSF that each CCD's fitted model gives at a position.
+
+    Parameters
+    ----------
+    directories : list of str
+        Where the models are, as ``<pattern>-<exposure>-<ccd>.psf``.
+    pattern : str
+    options : dict
+        ``star_thresh``, ``chi2_thresh`` and ``default_colour`` of
+        :func:`.psfex_interp.evaluate_psfex`.
+    w_log : logging.Logger
+    """
+
+    # Rendered at the position's sub-pixel phase where one is asked for.
+    phased = True
+
+    def __init__(self, directories, pattern, options, w_log):
+        self._directories, self._pattern = directories, pattern
+        self._options, self._w_log = options, w_log
+
+    def _path(self, name):
+        return _find(self._directories, f"{self._pattern}-{name}.psf")
+
+    def __contains__(self, name):
+        return self._path(name) is not None
+
+    def stamps(self, name, xy, offsets, sed):
+        """PSF stamps at 0-based ``(x, y)``, or the reason there are none."""
+        chrom = None if sed is None else (sed["b_ln"], sed["v_dcr_45"], sed["valid"])
+        out = evaluate_psfex(
+            self._path(name), xy, offsets=offsets, chrom_sed=chrom,
+            reserve_verdict=True, w_log=self._w_log, **self._options,
+        )
+        true = None if isinstance(out, str) else true_psf_path(*name.rsplit("-", 1))
+        if true is not None:
+            out = evaluate_psfex(
+                true, xy, star_thresh=0, chi2_thresh=np.inf, offsets=offsets,
+                w_log=self._w_log,
+            )
+        return out
+
+
+class GivenPsfs:
+    """One PSF stamp per CCD, centred, from a simulation's dictionary.
+
+    Parameters
+    ----------
+    path : str
+        Pickled ``{"<exposure>-<ccd>": {"VIGNET": stamp, ...}}``, as
+        :class:`.fake_psf.FakePsf` reads.
+    """
+
+    phased = False
+
+    def __init__(self, path):
+        with open(path, "rb") as f:
+            self._psfs = pickle.load(f)
+
+    def __contains__(self, name):
+        return name in self._psfs
+
+    def stamps(self, name, xy, offsets, sed):
+        """The CCD's stamp, once per position."""
+        return [self._psfs[name]["VIGNET"]] * len(xy)
+
+
 class Exposures:
     """The exposures of one tile, as stamps at any sky position.
 
@@ -122,36 +197,29 @@ class Exposures:
         For ``image``, ``weight``, ``flag`` and, where they exist,
         ``background`` and ``background_rms``: the directories holding the
         ``<kind>-<exposure>-<ccd>.fits`` files.
-    psf_dirs : list of str
-        Directories of the PSF models.
-    psf_pattern : str
-        The models are ``<psf_pattern>-<exposure>-<ccd>.psf``.
-    psf_options : dict
-        ``star_thresh``, ``chi2_thresh`` and ``default_colour`` of
-        :func:`.psfex_interp.evaluate_psfex`.
+    psfs : PsfexModels or GivenPsfs
+        The PSF of each CCD.
     w_log : logging.Logger
     """
 
-    def __init__(self, wcs_log, image_dirs, psf_dirs, psf_pattern,
-                 psf_options, w_log):
+    def __init__(self, wcs_log, image_dirs, psfs, w_log):
         self._dirs = image_dirs
-        self._psf_dirs = psf_dirs
-        self._psf_pattern = psf_pattern
-        self._psf_options = psf_options
-        self._w_log = w_log
+        self._psfs = psfs
         self._ccds = []
         for exp in wcs_log.names():
             for ccd, entry in enumerate(wcs_log[exp]):
-                path = self._find(psf_dirs, f"{psf_pattern}-{exp}-{ccd}.psf")
-                if path is None:
-                    w_log.info(f"No .psf file for exposure {exp} CCD {ccd}")
+                name = f"{exp}-{ccd}"
+                if name not in psfs:
+                    w_log.info(f"No PSF for exposure {exp} CCD {ccd}")
                     continue
-                self._ccds.append((f"{exp}-{ccd}", entry["WCS"], entry["header"], path))
-        corner = np.array([w.pixel_shape for _, w, _, _ in self._ccds], dtype=float)
+                self._ccds.append((name, entry["WCS"], entry["header"]))
+        corner = np.array(
+            [w.pixel_shape for _, w, _ in self._ccds], dtype=float
+        ).reshape(-1, 2)
         centre = np.array([
             w.all_pix2world([c / 2], 0)[0]
-            for (_, w, _, _), c in zip(self._ccds, corner)
-        ])
+            for (_, w, _), c in zip(self._ccds, corner)
+        ]).reshape(-1, 2)
         self._centres = SkyCoord(*centre.T, unit="deg")
         self._radius = np.hypot(*corner.T) / 2 * 0.19 / 3600
         self._pixels = {}
@@ -159,19 +227,12 @@ class Exposures:
             (2, NOISE_FIELD, NOISE_FIELD), dtype=np.float32
         )
 
-    @staticmethod
-    def _find(directories, name):
-        for directory in directories:
-            if os.path.exists(f"{directory}/{name}"):
-                return f"{directory}/{name}"
-        return None
-
     def _planes(self, name):
         """The CCD's images, opened on first use."""
         if name not in self._pixels:
             planes = {}
             for kind, directories in self._dirs.items():
-                path = self._find(directories, f"{kind}-{name}.fits")
+                path = _find(directories, f"{kind}-{name}.fits")
                 if path is None:
                     raise FileNotFoundError(f"Could not find image {kind}-{name}.fits")
                 planes[kind] = _image(path)
@@ -191,21 +252,6 @@ class Exposures:
             )].astype(float)
             for field, (r, c) in zip(self._noise, start)
         ]
-
-    def _psfs(self, name, path, xy, offsets, sed):
-        """PSF stamps at 0-based ``(x, y)``, or the reason there are none."""
-        chrom = None if sed is None else (sed["b_ln"], sed["v_dcr_45"], sed["valid"])
-        out = evaluate_psfex(
-            path, xy, offsets=offsets, chrom_sed=chrom, reserve_verdict=True,
-            w_log=self._w_log, **self._psf_options,
-        )
-        true = None if isinstance(out, str) else true_psf_path(*name.rsplit("-", 1))
-        if true is not None:
-            out = evaluate_psfex(
-                true, xy, star_thresh=0, chi2_thresh=np.inf, offsets=offsets,
-                w_log=self._w_log,
-            )
-        return out
 
     def stamps(self, ra, dec, size, margin=0, sed=None):
         """Every position's epochs, as a :class:`.ngmix.Postage_stamp`.
@@ -241,7 +287,7 @@ class Exposures:
         out = [Postage_stamp(bkg_sub="background" in self._dirs) for _ in ra]
         sky = SkyCoord(ra, dec, unit="deg")
         used = set()
-        for (name, wcs, header, psf_path), centre, radius in zip(
+        for (name, wcs, header), centre, radius in zip(
             self._ccds, self._centres, self._radius
         ):
             near = np.flatnonzero(
@@ -259,8 +305,8 @@ class Exposures:
             if len(near) == 0:
                 continue
             offsets = None if margin else xy - np.round(xy)
-            psfs = self._psfs(
-                name, psf_path, np.clip(xy, 0, [nx - 1, ny - 1]), offsets,
+            psfs = self._psfs.stamps(
+                name, np.clip(xy, 0, [nx - 1, ny - 1]), offsets,
                 None if sed is None else {k: v[near] for k, v in sed.items()},
             )
             if isinstance(psfs, str):
@@ -293,7 +339,10 @@ class Exposures:
                     wcs, *(wcs.all_pix2world([np.clip((x, y), 0, [nx - 1, ny - 1])], 0)[0])
                 ))
                 stamp.offsets.append(np.array([y - row, x - col]))
-                stamp.psf_offsets.append(None if margin else np.array([y - row, x - col]))
+                stamp.psf_offsets.append(
+                    np.array([y - row, x - col])
+                    if offsets is not None and self._psfs.phased else None
+                )
                 stamp.unit_noise.append(self._noise_at(name, row, col, size))
                 stamp.epoch_names.append(name)
                 stamp.ra.append(ra[i])

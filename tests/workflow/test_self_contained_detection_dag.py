@@ -109,6 +109,21 @@ def test_per_image_detection_reads_the_exposures(tmp_path, resolve_dag):
             assert not any("tile_vignets" in i for i in inputs)
 
 
+def test_per_image_detection_on_simulations_with_the_true_psf(tmp_path, resolve_dag):
+    """Simulated tiles with a given PSF are searched the same way."""
+    c = _make_campaign(
+        tmp_path, mode="image_sims", psf="fake", per_image_detection=True,
+        ngmix_backend="numba", metacal_noise="fusion",
+    )
+    with resolve_dag(c) as r:
+        for ng in r.jobs_for("tile_ngmix"):
+            assert "config_tile_Ng_per_image.ini" in ng.shellcmd
+            assert "export SP_PSF='fake'" in ng.params.pre
+            assert "export PSF_DICT=" in ng.params.pre
+        for job in r.jobs_for("tile_vignets"):
+            assert "SP_TILE_VIGNETS_MODULES='fake_interp_runner'" in job.params.pre
+
+
 def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
     """The catalogue-dependent configuration's jobs do not know the switch."""
     c = _make_campaign(tmp_path)
@@ -191,7 +206,7 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
         (
             {"per_image_detection": True, "ngmix_backend": "numba",
              "metacal_noise": "fusion", "stamp_phase": False},
-            "psfex with stamp_phase",
+            "needs .* stamp_phase",
         ),
     ],
 )

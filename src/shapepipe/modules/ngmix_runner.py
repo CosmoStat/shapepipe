@@ -13,7 +13,11 @@ from astropy.io import fits
 from sqlitedict import SqliteDict
 
 from shapepipe.modules.module_decorator import module_runner
-from shapepipe.modules.ngmix_package.exposures import Exposures
+from shapepipe.modules.ngmix_package.exposures import (
+    Exposures,
+    GivenPsfs,
+    PsfexModels,
+)
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
     DEFECT_WEIGHTING,
@@ -39,10 +43,12 @@ def open_exposures(
 
     Reads, from the module's config section, where the per-exposure runners
     wrote each kind of image (``ME_IMAGE_EXP_DIR``, ``ME_IMAGE_EXP_RUNNERS``,
-    ``ME_IMAGE_PATTERN``, as ``vignetmaker_runner``) and the PSF models
-    (``ME_DOT_PSF_PATTERN``, ``STAR_THRESH``, ``CHI2_THRESH``,
-    ``DEFAULT_COLOUR``, ``BPZ_DIR``, ``BPZ_TABLE``, ``FROSTZ_SED``, as
-    ``psfex_interp_runner``).
+    ``ME_IMAGE_PATTERN``, as ``vignetmaker_runner``) and the PSFs. With
+    ``PSF_MODEL`` ``psfex`` these are fitted models (``ME_DOT_PSF_PATTERN``,
+    ``STAR_THRESH``, ``CHI2_THRESH``, ``DEFAULT_COLOUR``, ``BPZ_DIR``,
+    ``BPZ_TABLE``, ``FROSTZ_SED``, as ``psfex_interp_runner``); with ``fake``,
+    the stamps of a simulation's dictionary (``PSF_DICT_PATH``, as
+    ``fake_interp_runner``).
 
     Returns
     -------
@@ -60,18 +66,23 @@ def open_exposures(
         kind: get_exp_output_dirs(base, exp_numbers, runner, w_log)
         for kind, runner in zip(kinds, runners) if kind not in unused
     }
-    exposures = Exposures(
-        ExposureWCSLog(f_wcs_path),
-        image_dirs,
-        get_exp_output_dirs(base, exp_numbers, "psfex_runner", w_log),
-        config.getexpanded(section, "ME_DOT_PSF_PATTERN"),
-        dict(
-            star_thresh=float(config.getexpanded(section, "STAR_THRESH")),
-            chi2_thresh=config.getfloat(section, "CHI2_THRESH"),
-            default_colour=config.getfloat(section, "DEFAULT_COLOUR"),
-        ),
-        w_log,
-    )
+    given = config.getexpanded(section, "PSF_MODEL") == "fake"
+    if given:
+        psfs = GivenPsfs(config.getexpanded(section, "PSF_DICT_PATH"))
+    else:
+        psfs = PsfexModels(
+            get_exp_output_dirs(base, exp_numbers, "psfex_runner", w_log),
+            config.getexpanded(section, "ME_DOT_PSF_PATTERN"),
+            dict(
+                star_thresh=float(config.getexpanded(section, "STAR_THRESH")),
+                chi2_thresh=config.getfloat(section, "CHI2_THRESH"),
+                default_colour=config.getfloat(section, "DEFAULT_COLOUR"),
+            ),
+            w_log,
+        )
+    exposures = Exposures(ExposureWCSLog(f_wcs_path), image_dirs, psfs, w_log)
+    if given:
+        return exposures, None
     data = fits.getdata(cat_path, 2)
     sed = load_tile_sed(
         data, np.column_stack([data["XWIN_WORLD"], data["YWIN_WORLD"]]), tile, w_log,
