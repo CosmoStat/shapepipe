@@ -124,18 +124,31 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     return columns
 
 
+def slots(numbers):
+    """How many earlier entries of ``numbers`` equal each one: the slot of
+    every ngmix row among those of its tile object."""
+    seen = Counter()
+    out = np.empty(len(numbers), dtype=np.int16)
+    for i, number in enumerate(numbers):
+        out[i] = seen[number]
+        seen[number] += 1
+    return out
+
+
 def expand_slots(final_cat, ngmix_cat_path):
     """Give every row of per-image detection its row of the final catalogue.
 
-    With ``PER_IMAGE_DETECTION`` ngmix returns zero, one or several rows per
-    tile row, numbered by ``slot``. Each tile row is repeated once per slot,
-    so its tile-level columns (position, photometry, masks) stand beside
-    every shape measured in its cell; a tile row without any keeps one row,
-    which no image detected. Adds ``NGMIX_SLOT``; the rows with slot 0 are
-    the tile catalogue in its own order.
+    With ``PER_IMAGE_DETECTION`` an ngmix row names the tile object nearest
+    to it, which can have none, one or several. Each tile row is repeated once
+    per ngmix row, so its tile-level columns (position, photometry, masks)
+    stand beside every shape measured nearest to it; a tile row without any
+    keeps one row, which no image detected. The photometry is the galaxy's
+    own only where ``NGMIX_RA``, ``NGMIX_DEC`` fall on the tile object. Adds
+    ``NGMIX_SLOT`` (:func:`slots`); the rows with slot 0 are the tile
+    catalogue in its own order.
 
-    A catalogue made from the tile's own detections has no ``slot`` column,
-    and ``final_cat`` is left as it is.
+    A catalogue made from the tile's own detections has no ``detected``
+    column, and ``final_cat`` is left as it is.
 
     Parameters
     ----------
@@ -149,7 +162,7 @@ def expand_slots(final_cat, ngmix_cat_path):
     ngmix_cat = file_io.FITSCatalogue(ngmix_cat_path)
     ngmix_cat.open()
     data = ngmix_cat.get_data()
-    if "slot" not in data.dtype.names:
+    if "detected" not in data.dtype.names:
         ngmix_cat.close()
         return
     counts = Counter(data["id"].tolist())
@@ -158,10 +171,7 @@ def expand_slots(final_cat, ngmix_cat_path):
     repeats = [max(counts[number], 1) for number in final_cat["NUMBER"].tolist()]
     for name, values in final_cat.items():
         final_cat[name] = np.repeat(values, repeats, axis=0)
-    final_cat["NGMIX_SLOT"] = np.concatenate(
-        [np.arange(n, dtype=np.int16) for n in repeats]
-        or [np.zeros(0, dtype=np.int16)]
-    )
+    final_cat["NGMIX_SLOT"] = slots(final_cat["NUMBER"].tolist())
 
 
 def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
@@ -605,8 +615,7 @@ class SaveCatalogue:
         per_image = "NGMIX_SLOT" in self._final_cat
         ngmix_key, obj_key = ngmix_id.tolist(), self._obj_id.tolist()
         if per_image:
-            ngmix_slot = ngmix_cat_file.get_data()["slot"]
-            ngmix_key = list(zip(ngmix_key, ngmix_slot.tolist()))
+            ngmix_key = list(zip(ngmix_key, slots(ngmix_key).tolist()))
             obj_key = list(zip(obj_key, self._final_cat["NGMIX_SLOT"].tolist()))
         row_by_id = {}
         for row_i, nid in enumerate(ngmix_key):
@@ -685,8 +694,6 @@ class SaveCatalogue:
             for key in self._key_ends:
                 data = ngmix_cat_file.get_data(key)
                 for col, (fill, dtype) in PER_IMAGE_COLUMNS.items():
-                    if col == "slot":
-                        continue
                     values = np.full(n_obj, fill, dtype=dtype)
                     values[found] = data[col][src_idx]
                     self._add2dict(f"NGMIX_{col.upper()}_{key}", values)

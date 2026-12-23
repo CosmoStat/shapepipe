@@ -80,6 +80,12 @@ def buckets(objects):
     return out
 
 
+def lanes(batch_size, n):
+    """Objects per device call for stamps of ``n`` pixels: ``batch_size``
+    counts 51-pixel stamps, and larger ones take memory with their area."""
+    return max(1, min(batch_size, batch_size * 51**2 // n**2))
+
+
 def row_arrays(image, weight, jac, offset, psf_irr):
     """One row of per-image detection as arrays, for the ``fit_rows`` program.
 

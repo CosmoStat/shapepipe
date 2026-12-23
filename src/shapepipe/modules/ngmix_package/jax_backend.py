@@ -46,7 +46,7 @@ if os.environ.get("SP_JAX_CACHE_DIR"):
     jax.config.update("jax_compilation_cache_dir", os.environ["SP_JAX_CACHE_DIR"])
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
 
-from .batches import LM_PARS, buckets, pack, split  # noqa: E402
+from .batches import LM_PARS, buckets, lanes, pack, split  # noqa: E402
 from .jax_fitter import fit_gauss_lm_batch, make_sky_coords, psf_template_flux_init  # noqa: E402
 from .jax_metacal import SHEAR_STEP, make_batched_metacal_fn  # noqa: E402
 
@@ -140,25 +140,32 @@ def _psf_summary(opsf, ow, psf_irr, mw):
 
 def _metacal_program(mcal_fn, images, weights, noises, psfs, jacs, offsets,
                      psf_offsets, cen_sigma):
-    """Per-image detection, first half: metacal of a (B, E) batch.
+    """Per-image detection: metacal of a (B, E) batch of stamps.
 
     Returns the metacalibrated images (B, 5, E, N, N), their weights
-    (B, E, N, N), reconvolution sigmas, noise variance factors and
-    filtered-noise tables (B, E, S) for the decisions the host takes, and
-    the PSF columns.
+    (B, E, N, N), reconvolution sigmas and the PSF columns.
     """
     B, E = images.shape[:2]
     epoch_w = jnp.sum(weights, axis=(2, 3))
     opsf = _fit_psf(psfs, jacs, psf_offsets, cen_sigma, active_mask=(epoch_w.reshape(B * E) > 0))
     ow = epoch_w * (opsf["flags"] == 0)
-    mims, mwts, sig, nvf, tables = mcal_fn(images, noises, psfs, weights, jacs)
-    out = {"images": mims, "weights": mwts, "sigma": sig, "nvf": nvf, "tables": tables}
+    mims, mwts, sig, _ = mcal_fn(images, noises, psfs, weights, jacs)
+    out = {"images": mims, "weights": mwts, "sigma": sig}
     out.update(_psf_summary(opsf, ow, sig * sig, jnp.sum(mwts, axis=(2, 3))))
     return out
 
 
+def _patches_program(mcal_fn, images, weights, noises, psfs, jacs, offsets,
+                     psf_offsets, cen_sigma):
+    """Metacal of the patches per-image detection searches: the
+    images (B, 5, E, N, N), and the reconvolution sigmas, noise variance
+    factors (B, E) and filtered-noise tables (B, E, S) the decisions need."""
+    mims, _, sig, nvf, tables = mcal_fn(images, noises, psfs, weights, jacs)
+    return {"images": mims, "sigma": sig, "nvf": nvf, "tables": tables}
+
+
 def _fit_rows_program(images, weights, jac, offset, psf_irr, cen_sigma):
-    """Per-image detection, second half: cold fits of (R, E) rows.
+    """Per-image detection: cold fits of (R, E) rows.
 
     Each row is one image of one object with its own Jacobian origins
     (the detected centre on each epoch) and its neighbour mask in the weight.
@@ -207,7 +214,8 @@ class JaxEngine:
     metacal_noise : {"fusion", "fusion_full", "fixnoise"}
     metacal_psf : {"fitgauss", "azgauss"}
     batch_size : int
-        Objects per device call (the last call of a bucket is padded).
+        51-pixel stamps per device call (:func:`.batches.lanes`; the last
+        call of a bucket is padded).
     fp32_metacal : bool
         Run the metacal FFTs in single precision (fits stay in double).
     """
@@ -234,7 +242,7 @@ class JaxEngine:
                 mcal = make_batched_metacal_fn(
                     stamp_size=n, mode=self.mode, psf_mode=self.psf_mode,
                     fp32=self.fp32, step=SHEAR_STEP,
-                    noise_table=program == "metacal",
+                    noise_table=program == "patches",
                 )
                 fn = partial(PROGRAMS[program], mcal)
             self._fns[program, n] = jax.jit(fn)
@@ -247,14 +255,15 @@ class JaxEngine:
         ----------
         objects : list of dict
             Each object's arrays: :func:`.batches.obs_arrays` for
-            ``pipeline`` and ``metacal``, :func:`.batches.row_arrays` for
-            ``fit_rows``.
+            ``pipeline``, ``patches`` and ``metacal``,
+            :func:`.batches.row_arrays` for ``fit_rows``.
         cen_sigmas : sequence of float
             Each object's centroid-prior width (its pixel scale, arcsec).
-        program : {"pipeline", "metacal", "fit_rows"}
-            ``pipeline``: metacal and fits on the tile's rows.
-            ``metacal`` and ``fit_rows``: the two halves of per-image
-            detection, with the decisions on the host between them.
+        program : {"pipeline", "patches", "metacal", "fit_rows"}
+            ``pipeline``: metacal and fits on the tile's rows. The others are
+            per-image detection's: ``patches`` metacalibrates the patches the
+            host searches, ``metacal`` the stamps of what it finds, and
+            ``fit_rows`` fits every row on its stamp.
 
         Returns
         -------
@@ -263,11 +272,11 @@ class JaxEngine:
         """
         results = [None] * len(objects)
         for (n_e, n), idx in sorted(buckets(objects).items()):
-            for k in range(0, len(idx), self.batch_size):
-                chunk = idx[k:k + self.batch_size]
-                arrays = pack([objects[i] for i in chunk], n_e,
-                              self.batch_size)
-                cs = np.ones(self.batch_size)
+            batch = lanes(self.batch_size, n)
+            for k in range(0, len(idx), batch):
+                chunk = idx[k:k + batch]
+                arrays = pack([objects[i] for i in chunk], n_e, batch)
+                cs = np.ones(batch)
                 cs[:len(chunk)] = [cen_sigmas[i] for i in chunk]
                 out = jax.device_get(self._fn(n, program)(*arrays.values(), cs))
                 for j, i in enumerate(chunk):
@@ -278,5 +287,6 @@ class JaxEngine:
 PROGRAMS = {
     "pipeline": _pipeline,
     "metacal": _metacal_program,
+    "patches": _patches_program,
     "fit_rows": _fit_rows_program,
 }

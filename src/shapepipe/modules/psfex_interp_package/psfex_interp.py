@@ -558,6 +558,58 @@ def true_psf_path(exp_name, ccd):
     return paths[0]
 
 
+def load_tile_sed(data, pos, tile, w_log, frostz_sed=None, bpz_dir=None,
+                  bpz_table=None):
+    """The colour of every tile object, for a colour-dependent PSF model.
+
+    Parameters
+    ----------
+    data : numpy.ndarray
+        The tile catalogue's rows.
+    pos : numpy.ndarray
+        Their ``(ra, dec)`` [deg].
+    tile : str
+        Tile number.
+    w_log : logging.Logger
+    frostz_sed : str, optional
+        The tile's ``frostz_sed`` file, used in place of the PhotoPipe lookup.
+    bpz_dir, bpz_table : str, optional
+        PhotoPipe BPZ catalogues and the table of their spectral moments.
+
+    Returns
+    -------
+    dict of numpy.ndarray or None
+        ``b_ln``, ``v_dcr_45`` and ``valid`` per row; ``None`` without either
+        source.
+    """
+    if frostz_sed:
+        from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+
+        sed = load_frostz_sed(frostz_sed, data, tile)
+        w_log.info(
+            f"frostz chromatic SED for tile {tile}: "
+            f"valid={int(sed['valid'].sum())}/{len(pos)}"
+        )
+    elif bpz_dir and bpz_table:
+        from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+            BPZChromaticTable,
+            load_tile_bpz,
+        )
+
+        sed = load_tile_bpz(
+            bpz_dir, tile, pos[:, 0], pos[:, 1], BPZChromaticTable(bpz_table)
+        )
+        w_log.info(
+            f"BPZ chromatic SED for tile {tile}: "
+            f"found={sed['tile_found']}, "
+            f"matched={sed['n_matched']}/{len(pos)}, "
+            f"valid={sed['n_valid']}/{len(pos)}"
+        )
+    else:
+        return None
+    return {k: np.asarray(sed[k]) for k in ("b_ln", "v_dcr_45", "valid")}
+
+
 def evaluate_psfex(
     dotpsfpath,
     pos,
@@ -1485,37 +1537,11 @@ class PSFExInterpolator(object):
             if "EPOCH" in list_ext_name[idx]
         ]
 
-        tile_sed = None
-        if self._frostz_sed:
-            from shapepipe.modules.frostz_package.frostz import load_frostz_sed
-
-            tile_sed = load_frostz_sed(
-                self._frostz_sed, cat.get_data(), self._img_number
-            )
-            self._w_log.info(
-                f"frostz chromatic SED for tile {self._img_number}: "
-                f"valid={int(tile_sed['valid'].sum())}/{len(all_id)}"
-            )
-        elif self._bpz_dir and self._bpz_table:
-            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                BPZChromaticTable,
-                load_tile_bpz,
-            )
-
-            bpz_tbl = BPZChromaticTable(self._bpz_table)
-            tile_sed = load_tile_bpz(
-                self._bpz_dir,
-                self._img_number,
-                self.gal_pos[:, 0],
-                self.gal_pos[:, 1],
-                bpz_tbl,
-            )
-            self._w_log.info(
-                f"BPZ chromatic SED for tile {self._img_number}: "
-                f"found={tile_sed['tile_found']}, "
-                f"matched={tile_sed['n_matched']}/{len(all_id)}, "
-                f"valid={tile_sed['n_valid']}/{len(all_id)}"
-            )
+        tile_sed = load_tile_sed(
+            cat.get_data(), self.gal_pos, self._img_number, self._w_log,
+            frostz_sed=self._frostz_sed, bpz_dir=self._bpz_dir,
+            bpz_table=self._bpz_table,
+        )
 
         from concurrent.futures import ThreadPoolExecutor
 

@@ -1,27 +1,28 @@
 """PER-IMAGE DETECTION.
 
 Detection, deblending, centring and neighbour masking repeated on each of the
-five metacalibrated images of an object, for ``PER_IMAGE_DETECTION = True``.
+five metacalibrated images of the sky, for ``PER_IMAGE_DETECTION = True``.
 
 Every decision taken before the shape fit is a selection. Taken once on the
 tile, through a filter, it is never repeated by metacalibration, so two
 errors reach the catalogue: the selected sample carries the PSF's direction
 (the tile's PSF is not round, and the noise a selected object carries is a
 copy of the filter), and the catalogue does not respond to shear as the sky
-does (close pairs merge and split differently under shear). Taken again on
-each metacalibrated image, the decisions see a round PSF and the noise of the
+does (close pairs merge and split differently under shear). Taken on each
+metacalibrated image, the decisions see a round PSF and the noise of the
 image the shape is fitted on, and the selection response of the catalogue
 covers detection and deblending. This is metadetection (Sheldon et al. 2020)
 inside ShapePipe's multi-epoch fit: each epoch is metacalibrated on its own
 grid and fitted there, and only the decisions are taken on a coadd.
 
-For one object (a row of the tile catalogue, which only says where to look)
+The sky is searched in patches on a regular grid (:mod:`.exposures`), so the
+tile's own detection decides nothing about which rows exist. For one patch
 and one metacalibrated image:
 
-1. Each epoch's metacalibrated stamp is filtered on its own grid by two
+1. Each epoch's metacalibrated patch is filtered on its own grid by two
    Gaussians that are round on the sky: the outline filter (3 pixels FWHM)
    and the existence filter (matched to the round reconvolution PSF).
-   The filtered stamps are sampled onto a common grid aligned with the sky
+   The filtered patches are sampled onto a common grid aligned with the sky
    and averaged with inverse-variance weights. The noise of the filtered
    coadd is known exactly from the metacalibration operator
    (:func:`filtered_noise`), and it is the same for the five images.
@@ -33,28 +34,25 @@ and one metacalibrated image:
    (``sextractor_package.decouple_detection``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
    existence from the existence filter at ``NSIG_EXIST``.
-3. Each detected segment whose centre is closer to this object's tile
-   position than to any other tile row's (its Voronoi cell) becomes a row of
-   the catalogue, whatever the tile detection made of it. A segment in
-   another row's cell is left to that row, which finds it in its own stamp.
-   Metacalibration shears each stamp about its own tile position, so a
-   sheared image's centres are taken back to the unsheared sky before the
-   cells are compared: the cells are one partition of the sky for all stamps.
-   So the first pass decides where stamps are cut, and nothing about which
-   rows exist, how many, where they are centred or what they mask.
-   A cell ends at ``REACH`` of the stamp's half-width from the tile position,
-   a circle on the unsheared sky. Beyond it the stamp's square edge cuts an
-   object's light, or shows only the wing of a brighter object outside, and
-   that edge does not shear with the sky.
-4. Each row's fit uses that segment's centre as the Jacobian origin, and its
-   UberSeg partition (every other footprint, detected or not, and the pixels
-   nearer to them) as zero weight, sampled onto each epoch's grid. An epoch
-   the coadd leaves out at that centre has no weight in the fit.
+3. Each detected segment whose centre lies in the patch's cell becomes a row
+   (:func:`patch_rows`). Metacalibration shears each patch about its own
+   centre, so a sheared image's centres are taken back to the unsheared sky
+   first: the cells are one partition of the sky for all patches and images.
+   The patch reaches 10 arcsec beyond its cell, so its edge, which does not
+   shear with the sky, cuts the light of no galaxy that small.
+4. Each row is fitted on a stamp of its own, cut from the exposures around
+   its unsheared position and metacalibrated with its own PSF: the patch has
+   one PSF, and a galaxy's PSF depends on its place and colour. The rows of
+   the five images whose unsheared centres fall in one half-arcsecond cell
+   share a stamp. The fit takes the segment's centre as the Jacobian origin
+   and its UberSeg partition (every other footprint, detected or not, and the
+   pixels nearer to them) as zero weight (:func:`row_on_stamp`). An epoch the
+   coadd leaves out at that centre has no weight in the fit.
 
-Rows are numbered by ``slot`` within their tile row, nearest the tile
-position first, separately on each image. A row's five images are not the
-same galaxy: nothing may match objects across images, and the response is
-the difference of mean shapes over each sheared image's own selected rows.
+Rows sharing a stamp are numbered by ``slot``, separately on each image. A
+row's five images need not be the same galaxy: nothing may match objects
+across images, and the response is the difference of mean shapes over each
+sheared image's own selected rows.
 
 @sc [decision:detection.per_image_detection,scope:file]
 """
@@ -84,10 +82,9 @@ MIN_SEP_PX = 2
 ISLAND_SEP = 5.0
 DISC_RADIUS = 2.5
 
-# How far from the tile position a row's centre may lie, in units of the
-# stamp's half-width: 3.6 arcsec on the 51-pixel stamp, which leaves 1.2
-# arcsec to its edge.
-REACH = 0.75
+# Half-width [patch pixels] of the neighbour mask a row carries to its stamp:
+# the 51-pixel stamp's half-diagonal, and the centre's offset from its middle.
+MASK_HALF = 40
 
 # An epoch enters the detection coadd at a point where less than this share of
 # a point source's filtered light comes from its flagged pixels: the masked
@@ -194,19 +191,6 @@ class Grid:
     def coords_in(self, epoch):
         """Where each grid pixel falls on ``epoch``'s stamp, ``(rows, cols)``."""
         return epoch.pixel(self.u, self.v)
-
-    def to_epoch(self, labels, epoch, shape):
-        """Nearest-pixel sample of a grid map at each pixel of ``epoch``'s stamp."""
-        rows, cols = np.meshgrid(
-            np.arange(shape[0]), np.arange(shape[1]), indexing="ij"
-        )
-        u, v = epoch.sky(rows, cols)
-        i = np.rint(v / self.scale + self.c).astype(int)
-        j = np.rint(u / self.scale + self.c).astype(int)
-        inside = (i >= 0) & (i < self.n) & (j >= 0) & (j < self.n)
-        out = np.zeros(shape, dtype=labels.dtype)
-        out[inside] = labels[i[inside], j[inside]]
-        return out
 
 
 def gauss_filter(image, epoch, sigma):
@@ -393,24 +377,6 @@ def centre(labels, lab, image):
     return cy, cx
 
 
-def central_label(labels):
-    """The detected footprint at the grid centre (the tile position), or 0.
-
-    The footprint under the centre pixel, else the commonest detected one in
-    the 5 x 5 pixels around it.
-    """
-    c = (labels.shape[0] - 1) // 2
-    lab = int(labels[c, c])
-    if lab > 0:
-        return lab
-    box = labels[c - 2 : c + 3, c - 2 : c + 3]
-    nz = box[box > 0]
-    if nz.size == 0:
-        return 0
-    vals, counts = np.unique(nz, return_counts=True)
-    return int(vals[np.argmax(counts)])
-
-
 def neighbour_mask(labels, lab):
     """UberSeg partition: every other footprint, dilated once, and the pixels nearer to them."""
     own = labels == lab
@@ -427,52 +393,11 @@ def neighbour_mask(labels, lab):
 
 
 # --------------------------------------------------------------------------- #
-# One object
+# One patch
 # --------------------------------------------------------------------------- #
 
-class Candidate:
-    """Where a tile row looks, and the other tile rows that bound its cell.
-
-    Parameters
-    ----------
-    neighbours : array_like, optional
-        ``(K, 2)`` sky offsets ``(u, v)`` [arcsec] of the other tile rows
-        from this one, in the frame of the epochs' Jacobians (GalSim's:
-        ``u = -dRA cos(Dec)``, ``v = dDec``). Only rows near enough to share
-        a cell boundary inside the stamp matter.
-    """
-
-    def __init__(self, neighbours=None):
-        self.neighbours = (
-            np.zeros((0, 2)) if neighbours is None
-            else np.asarray(neighbours, dtype=float).reshape(-1, 2)
-        )
-
-    def owns(self, u, v):
-        """Whether ``(u, v)`` is nearer this row than every other row."""
-        if len(self.neighbours) == 0:
-            return True
-        d2 = (self.neighbours[:, 0] - u) ** 2 + (self.neighbours[:, 1] - v) ** 2
-        return bool(u * u + v * v < d2.min())
-
-
-class Segment(dict):
-    """A row on one image: its centre, its mask and how it was detected.
-
-    Keys: ``u``, ``v`` (centre [arcsec] from the tile position, on the image
-    as it is, sheared or not), ``unshear`` (2 x 2, from the image's offsets
-    to the unsheared sky's), ``r2`` (squared unsheared offset), ``row``,
-    ``col`` (centre on the common grid), ``label``, ``status``, ``nu``
-    (existence-filter significance at the centre), ``area`` (footprint
-    pixels), ``n_seg`` (detected footprints in the stamp), ``central``
-    (whether it is the footprint at the tile position, :func:`central_label`),
-    ``mask`` (UberSeg mask on the common grid), ``epochs`` (``(E,)`` bool,
-    the epochs whose light the coadd holds at the centre).
-    """
-
-
 class Coadder:
-    """The filtered coadds of one object's metacalibrated epochs.
+    """The filtered coadds of one patch's metacalibrated epochs.
 
     Parameters
     ----------
@@ -505,7 +430,6 @@ class Coadder:
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
         self.grid = Grid(n, scale)
-        self.reach = REACH * n / 2.0 * scale
         pixel_var = np.asarray(pixel_var, dtype=float)
         a = 1.0 / (pixel_var * np.asarray(nvf, dtype=float))
         self.weights = a / a.sum()
@@ -563,57 +487,6 @@ class Coadder:
         nu = f_ex / np.where(self.sig_ex > 0, self.sig_ex, np.inf)
         return labels, status, nu, self.coadd(images)
 
-    def segments(self, images, candidate, unshear):
-        """The rows of one metacalibrated image: segments within reach that this candidate owns.
-
-        Parameters
-        ----------
-        images : array_like
-            ``(E, N, N)`` the epochs' stamps of one metacalibrated image.
-        candidate : Candidate
-        unshear : numpy.ndarray
-            ``(2, 2)`` inverse of the shear metacalibration gave this image.
-
-        Returns
-        -------
-        list of Segment
-            Nearest the tile position first.
-        """
-        labels, status, nu, img = self.decisions(images)
-        central = central_label(labels)
-        rows = []
-        for lab, st in status.items():
-            cy, cx = centre(labels, lab, img)
-            u, v = self.grid.sky(cy, cx)
-            sky = unshear @ (u, v)
-            if sky @ sky > self.reach ** 2 or not candidate.owns(*sky):
-                continue
-            iy = int(np.clip(np.rint(cy), 0, self.grid.n - 1))
-            ix = int(np.clip(np.rint(cx), 0, self.grid.n - 1))
-            epochs = self.wmap[:, iy, ix] > 0
-            if not epochs.any():
-                continue
-            rows.append(Segment(
-                u=u, v=v, unshear=unshear, r2=float(sky @ sky), row=cy, col=cx, label=lab, status=st,
-                nu=float(nu[iy, ix]),
-                area=int(np.count_nonzero(labels == lab)),
-                n_seg=len(status),
-                central=int(lab == central),
-                mask=neighbour_mask(labels, lab),
-                epochs=epochs,
-            ))
-        rows.sort(key=lambda s: s["r2"])
-        return rows
-
-    def epoch_masks(self, seg, shape):
-        """The pixels a segment's fit leaves out, on each epoch's stamp: its
-        neighbour mask, and every pixel of an epoch that does not see it."""
-        return np.array([
-            self.grid.to_epoch(seg["mask"].astype(np.uint8), ep, shape).astype(bool)
-            | (not sees)
-            for ep, sees in zip(self.epochs, seg["epochs"])
-        ])
-
 
 # --------------------------------------------------------------------------- #
 # Shared by the numba and JAX engines
@@ -628,7 +501,7 @@ def flagged_pixels(gal_obs_list):
 
 
 def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv):
-    """The :class:`Coadder` of one object from its epoch arrays.
+    """The :class:`Coadder` of one patch from its epoch arrays.
 
     Parameters
     ----------
@@ -642,60 +515,155 @@ def coadder_from_arrays(jac, offset, weight, defects, nvf, tables, sigma_reconv)
         :func:`filtered_noise` table and reconvolution PSF sigma [arcsec].
     """
     shape = weight.shape[1:]
-    c = (shape[0] - 1) / 2.0
-    epochs = [Epoch(j, (o[0] + c, o[1] + c)) for j, o in zip(jac, offset)]
+    epochs = stamp_epochs(jac, offset, shape)
     pixel_var = [1.0 / np.median(w[w > 0]) for w in weight]
     return Coadder(
         epochs, pixel_var, nvf, tables, sigma_reconv, shape, defects=defects
     )
 
 
-def rows_to_fit(coadder, ims, candidate):
-    """Every row of an object's five images, with what its fit needs.
+def window(image, row, col, half):
+    """The square of ``image`` within ``half`` pixels of ``(row, col)``, 0 outside."""
+    out = np.zeros((2 * half + 1, 2 * half + 1), dtype=image.dtype)
+    y0, y1 = max(row - half, 0), min(row + half + 1, image.shape[0])
+    x0, x1 = max(col - half, 0), min(col + half + 1, image.shape[1])
+    out[y0 - row + half:y1 - row + half, x0 - col + half:x1 - col + half] = (
+        image[y0:y1, x0:x1]
+    )
+    return out
+
+
+class Row(dict):
+    """A detection on one image of a patch.
+
+    Keys: ``type`` (index in ``METACAL_TYPES``), ``sky`` (centre ``(u, v)``
+    [arcsec] from the patch's centre on the unsheared sky), ``u``, ``v``
+    (centre [arcsec] from the centre of the stamp that fits it, on the image
+    as it is, sheared or not; set by :func:`place`), ``unshear`` (2 x 2, from
+    the image's offsets to the unsheared sky's), ``status``, ``nu``
+    (existence-filter significance at the centre), ``area`` (footprint
+    pixels), ``mask`` (UberSeg mask on the common grid, within ``MASK_HALF``
+    of the pixel nearest the centre), ``frac`` (centre minus that pixel,
+    ``(row, col)``), ``scale`` (the grid's [arcsec]) and ``epochs`` (indices
+    of the epochs whose light the coadd holds at the centre).
+    """
+
+
+def patch_rows(coadder, ims, owns):
+    """The rows of a patch's five images.
 
     Parameters
     ----------
     ims : numpy.ndarray
         ``(5, E, N, N)`` metacalibrated images in ``METACAL_TYPES`` order.
+    owns : callable
+        Which of the unsheared offsets ``(n, 2)`` [arcsec] from the patch's
+        centre lie in its cell.
 
     Returns
     -------
-    list of (int, Segment, numpy.ndarray, numpy.ndarray)
-        Image index, segment, ``(E, N, N)`` pixels its fit leaves out
-        (:meth:`Coadder.epoch_masks`), and ``(E, 2)`` the segment centre ``(row, col)`` on each
-        epoch's stamp (the fit's Jacobian origin).
+    list of Row
     """
-    shape = ims.shape[-2:]
-    out = []
+    grid, rows = coadder.grid, []
     for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
-        for seg in coadder.segments(ims[t], candidate, unshear):
-            out.append((
-                t, seg, coadder.epoch_masks(seg, shape),
-                np.array([ep.pixel(seg["u"], seg["v"]) for ep in coadder.epochs]),
+        labels, status, nu, img = coadder.decisions(ims[t])
+        found = np.maximum(labels, 0)
+        boxes, areas = ndimage.find_objects(found), np.bincount(found.ravel())
+        centres = []
+        for lab in status:
+            ys, xs = boxes[lab - 1]
+            iy, ix = (ys.start + ys.stop) // 2, (xs.start + xs.stop) // 2
+            half = max(ys.stop - ys.start, xs.stop - xs.start) // 2 + 1
+            cy, cx = centre(
+                window(labels, iy, ix, half), lab, window(img, iy, ix, half)
+            )
+            centres.append((cy + iy - half, cx + ix - half))
+        if not centres:
+            continue
+        centres = np.array(centres)
+        sky = np.column_stack(grid.sky(*centres.T)) @ unshear.T
+        for lab, c, uv, mine in zip(status, centres, sky, owns(sky)):
+            if not mine:
+                continue
+            iy, ix = np.clip(np.rint(c).astype(int), 0, grid.n - 1)
+            epochs = np.flatnonzero(coadder.wmap[:, iy, ix] > 0)
+            if len(epochs) == 0:
+                continue
+            rows.append(Row(
+                type=t, sky=uv, unshear=unshear, status=status[lab],
+                nu=float(nu[iy, ix]), area=int(areas[lab]), scale=grid.scale,
+                mask=neighbour_mask(window(labels, iy, ix, MASK_HALF), lab),
+                frac=c - (iy, ix), epochs=epochs,
             ))
-    return out
+    return rows
 
 
-def detection_columns(seg):
-    """A segment's catalogue entries."""
+def place(row, du, dv):
+    """Set a row's centre on a stamp centred ``(du, dv)`` [arcsec] from it on
+    the unsheared sky; metacalibration shears the stamp about its centre."""
+    row["u"], row["v"] = np.linalg.solve(row["unshear"], (du, dv))
+    return row
+
+
+def row_on_stamp(row, epochs, names, shape):
+    """What a row's fit needs on its stamp.
+
+    Parameters
+    ----------
+    epochs : list of Epoch
+        The stamp's epochs.
+    names : list
+        Their names; ``row["epochs"]`` holds those the detection used.
+    shape : tuple
+        Stamp shape.
+
+    Returns
+    -------
+    masks : numpy.ndarray
+        ``(E, N, N)`` bool, the pixels the fit leaves out: the row's
+        neighbours, and every pixel of an epoch the detection did not use.
+    origins : numpy.ndarray
+        ``(E, 2)`` the row's centre ``(row, col)`` on each epoch's stamp.
+    """
+    origins = np.array([ep.pixel(row["u"], row["v"]) for ep in epochs])
+    masks = np.ones((len(epochs),) + shape, dtype=bool)
+    r, c = np.indices(shape, dtype=float)
+    for e, (ep, name) in enumerate(zip(epochs, names)):
+        if name not in row["epochs"]:
+            continue
+        u, v = ep.sky(r, c)
+        i = np.rint((v - row["v"]) / row["scale"] + row["frac"][0]).astype(int)
+        j = np.rint((u - row["u"]) / row["scale"] + row["frac"][1]).astype(int)
+        masks[e] = row["mask"][
+            np.clip(i + MASK_HALF, 0, 2 * MASK_HALF),
+            np.clip(j + MASK_HALF, 0, 2 * MASK_HALF),
+        ]
+    return masks, origins
+
+
+def stamp_epochs(jac, offset, shape):
+    """The :class:`Epoch` of every epoch of an :func:`.batches.obs_arrays` stamp."""
+    c = (shape[0] - 1) / 2.0
+    return [Epoch(j, (o[0] + c, o[1] + c)) for j, o in zip(jac, offset)]
+
+
+def detection_columns(row):
+    """A row's catalogue entries."""
     return {
         "detected": 1,
-        "det_u": seg["u"],
-        "det_v": seg["v"],
-        "det_unshear": seg["unshear"],
-        "det_status": seg["status"],
-        "det_nu": seg["nu"],
-        "det_area": seg["area"],
-        "det_n_seg": seg["n_seg"],
-        "det_central": seg["central"],
+        "det_u": row["u"],
+        "det_v": row["v"],
+        "det_unshear": row["unshear"],
+        "det_status": row["status"],
+        "det_nu": row["nu"],
+        "det_area": row["area"],
     }
 
 
 def slot_rows(per_type, types):
-    """Rows of an object's images numbered by slot.
+    """Rows of a stamp's images numbered by slot.
 
-    ``per_type[t]`` lists image ``t``'s results nearest the tile position
-    first. Slot ``k`` holds the ``k``-th row of every image, and
+    ``per_type[t]`` lists image ``t``'s results. Slot ``k`` holds the ``k``-th row of every image, and
     ``{"detected": 0}`` for an image with fewer rows. The images' rows of
     one slot are not one galaxy.
     """

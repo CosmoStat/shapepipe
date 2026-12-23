@@ -44,13 +44,14 @@ from .batches import (
     shear_matrices,
 )
 from .per_image_detection import (
-    NOISE_SIGMAS,
     coadder_from_arrays,
     detection_columns,
     filtered_noise,
     flagged_pixels,
-    rows_to_fit,
+    patch_rows,
+    row_on_stamp,
     slot_rows,
+    stamp_epochs,
 )
 
 METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
@@ -1226,60 +1227,48 @@ def _origin_grid(jmat, row0, col0, shape):
     )
 
 
-def per_image_decisions(gal_obs_list, metacal_noise):
-    """Metacalibrate an object's epochs and set up its per-image decisions.
+def _metacal_epochs(arrays, noise_table):
+    """Metacalibrate every epoch of an :func:`.batches.obs_arrays` stamp.
 
-    Returns
-    -------
-    ims : numpy.ndarray
-        ``(5, E, N, N)`` metacalibrated images in ``METACAL_TYPES`` order.
-    wts : numpy.ndarray
-        ``(E, N, N)`` their weights (input weight over the noise variance
-        factor).
-    psf_T : numpy.ndarray
-        ``(E,)`` reconvolution PSF size T [arcsec^2].
-    coadder : per_image_detection.Coadder
+    Returns the ``(5, E, N, N)`` images in ``METACAL_TYPES`` order and each
+    epoch's reconvolution sigma [arcsec], noise variance factor and, with
+    ``noise_table``, :func:`.per_image_detection.filtered_noise`.
     """
-    if metacal_noise != "fusion":
-        raise ValueError(
-            "per-image detection needs metacal_noise='fusion', whose noise is"
-            + f" the same on the five images, not {metacal_noise!r}"
+    out = [
+        metacal_epoch(
+            *(arrays[k][e].astype(np.float64) for k in ("image", "noise", "psf")),
+            arrays["jac"][e], mode="fusion", noise_table=noise_table,
         )
+        for e in range(len(arrays["image"]))
+    ]
+    return (np.stack([o[0] for o in out], axis=1),
+            *(np.array([o[k] for o in out]) for k in range(1, len(out[0]))))
+
+
+def detect_patch(gal_obs_list, owns):
+    """The rows of a patch's five metacalibrated images
+    (:func:`.per_image_detection.patch_rows`)."""
     arrays = obs_arrays(gal_obs_list)
-    n_epoch = len(gal_obs_list)
-    ims = np.empty((5,) + arrays["image"].shape)
-    sigma = np.empty(n_epoch)
-    nvf = np.empty(n_epoch)
-    tables = np.empty((n_epoch, len(NOISE_SIGMAS)))
-    for e in range(n_epoch):
-        ims[:, e], sigma[e], nvf[e], tables[e] = metacal_epoch(
-            arrays["image"][e].astype(np.float64),
-            arrays["noise"][e].astype(np.float64),
-            arrays["psf"][e].astype(np.float64),
-            arrays["jac"][e],
-            mode=metacal_noise,
-            noise_table=True,
-        )
+    ims, sigma, nvf, tables = _metacal_epochs(arrays, noise_table=True)
     coadder = coadder_from_arrays(
         arrays["jac"], arrays["offset"], arrays["weight"],
         flagged_pixels(gal_obs_list), nvf, tables, sigma,
     )
-    wts = arrays["weight"] / nvf[:, None, None]
-    return ims, wts, 2.0 * sigma * sigma, coadder
+    return patch_rows(coadder, ims, owns)
 
 
-def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
-    """Metacalibrate one object, and detect and fit on each metacalibrated image.
+def metacal_fit_per_image(gal_obs_list, names, prior, rows):
+    """Metacalibrate a stamp and fit, on each image, the rows found there.
 
     Parameters
     ----------
     gal_obs_list : ngmix.observation.ObsList
-        The module's per-epoch observations, built with no neighbour
-        treatment from the tile's segmentation.
+        The stamp's per-epoch observations, with no neighbour treatment.
+    names : list
+        The epochs' names, as in the rows' ``epochs``.
     prior : ngmix.joint_prior.PriorSimpleSep
-    metacal_noise : {"fusion"}
-    candidate : per_image_detection.Candidate
-        This tile row's position and its neighbours, for the rows it owns.
+    rows : list of per_image_detection.Row
+        The detections this stamp fits.
 
     Returns
     -------
@@ -1291,20 +1280,25 @@ def metacal_fit_per_image(gal_obs_list, prior, metacal_noise, candidate):
     reconv_fits, orig_fits : list of (dict, float)
         As :func:`metacal_fit`.
     """
-    ims, wts, psf_T, coadder = per_image_decisions(gal_obs_list, metacal_noise)
+    arrays = obs_arrays(gal_obs_list)
+    ims, sigma, nvf = _metacal_epochs(arrays, noise_table=False)
+    wts = arrays["weight"] / nvf[:, None, None]
+    psf_T = 2.0 * sigma * sigma
     shape = ims.shape[2:]
     areas = np.array([obs.jacobian.area for obs in gal_obs_list])
+    epochs = stamp_epochs(arrays["jac"], arrays["offset"], shape)
     per_type = [[] for _ in METACAL_TYPES]
-    for t, seg, masks, origins in rows_to_fit(coadder, ims, candidate):
+    for row in rows:
+        masks, origins = row_on_stamp(row, epochs, names, shape)
         vu = [
-            _origin_grid(ep.jmat, r, c, shape)
-            for ep, (r, c) in zip(coadder.epochs, origins)
+            _origin_grid(ep.jmat, r, c, shape) for ep, (r, c) in zip(epochs, origins)
         ]
-        vs = np.array([a for a, _ in vu])
-        us = np.array([b for _, b in vu])
-        res = fit_cold(ims[t], wts * ~masks, vs, us, areas, psf_T, prior)
-        res.update(detection_columns(seg))
-        per_type[t].append(res)
+        res = fit_cold(
+            ims[row["type"]], wts * ~masks, np.array([a for a, _ in vu]),
+            np.array([b for _, b in vu]), areas, psf_T, prior,
+        )
+        res.update(detection_columns(row))
+        per_type[row["type"]].append(res)
     reconv_fits = [
         ({"flags": 0, "g": np.zeros(2), "g_err": np.zeros(2),
           "T": psf_T[e], "T_err": 0.0}, wts[e].sum())

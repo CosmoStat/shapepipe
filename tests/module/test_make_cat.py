@@ -641,11 +641,11 @@ def test_make_cat_runner_ships_every_detection_unclassified(tmp_path):
 def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
     """Each object per-image detection found is a row beside its tile row.
 
-    Tile row 1 has two slots, 2 none and 3 one. The 1P image found nothing in
-    row 1's second slot. The ngmix rows arrive in another order than the
+    Two are nearest to tile row 1, none to 2 and one to 3. The 1P image found
+    nothing in row 1's second. The ngmix rows arrive in another order than the
     tile's.
     """
-    slots = [(3, 0), (1, 1), (1, 0)]
+    slots = [(3, 0), (1, 0), (1, 1)]
     tile_sexcat_path = tmp_path / "tile_sexcat-350-100.fits"
     sexcat = _numbered_data([1, 2, 3])
     sexcat["X_IMAGE"] = [10.0, 20.0, 30.0]
@@ -663,10 +663,9 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
                 name: np.full(len(slots), fill, dtype=dtype)
                 for name, (fill, dtype) in PER_IMAGE_COLUMNS.items()
             }
-            columns["slot"][:] = [slot for _, slot in slots]
             columns["detected"][:] = seen
-            columns["det_nu"][:] = np.where(seen, [30.0, 11.0, 10.0], np.nan)
-            hdu.data["g1"] = [0.3, 0.11, 0.1]
+            columns["det_nu"][:] = np.where(seen, [30.0, 10.0, 11.0], np.nan)
+            hdu.data["g1"] = [0.3, 0.1, 0.11]
             tables.append(fits.BinTableHDU.from_columns(
                 hdu.columns + fits.ColDefs([
                     fits.Column(name=k, format=fits.column._convert_record2fits(v.dtype), array=v)
