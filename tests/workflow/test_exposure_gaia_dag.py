@@ -60,6 +60,22 @@ def test_files_the_run_config_names_are_read_instead(tmp_path, resolve_dag):
             assert "exp_gaia_stars" not in dag.declared_rule_names
 
 
+def test_a_dr4_selection_reads_the_file_of_the_whole_survey(tmp_path, resolve_dag):
+    """Never the DR3 binaries fetched around the exposure, whose veto is another."""
+    campaign = _campaign(tmp_path / "campaign", gaia_binary_cat="",
+                         psf_star_selection="star_selection_hsm_gaia_dr4", **COLOUR)
+    dr4 = campaign.root / "inputs/aux/gaia_dr4_unions.h5"
+    with pytest.raises(WorkflowError, match=f"{dr4} is missing.*build_gaia_dr4_unions.py"):
+        with resolve_dag(campaign):
+            pass
+    dr4.touch()
+    with resolve_dag(campaign) as dag:
+        for job in dag.jobs_for("exp_psf"):
+            exports = _exports(job)
+            assert exports["SP_GAIA_BINARY_CAT"] == str(dr4)
+            assert exports["SP_GAIA_COLOUR_CAT"].endswith("/gaia_stars.npz")
+
+
 @pytest.mark.parametrize("mode, psf", [
     ("data", "psfex"), ("image_sims", "psfex"), ("image_sims", "fake")])
 def test_a_fit_without_gaia_and_a_simulation_fetch_none(

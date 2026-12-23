@@ -33,6 +33,7 @@ NO_SAVE
 # Keep all selected stars in the training sample (ratio_100) with no reserve (ratio_0)
 [RAND_SPLIT:star_split]
 RATIO = 0
+MAX_TRAIN = 200
 
 MASK = star_selection
 

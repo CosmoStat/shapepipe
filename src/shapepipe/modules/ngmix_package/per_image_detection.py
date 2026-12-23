@@ -56,7 +56,8 @@ and one metacalibrated image:
 5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is
    metacalibrated like an epoch and joins a row's fit with that row's centre
    and mask, unless its own flagged pixels hide the centre
-   (:class:`SecondBand`).
+   (:class:`SecondBand`) or the coadd's PSF is wrong there
+   (:func:`shapepipe.utilities.hsc.psf_wrong_at`).
 
 Rows are numbered by ``slot`` within their tile row, nearest the tile
 position first, separately on each image. A row's five images are not the

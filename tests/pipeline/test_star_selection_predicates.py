@@ -264,3 +264,72 @@ def test_one_file_gives_the_binaries_and_the_colours(tmp_path, monkeypatch):
     alone = tmp_path / "colours.npz"
     np.savez(alone, ra=ra[:3], dec=dec[:3], bp_rp=colours[:3])
     np.testing.assert_array_equal(load_exposure_gaia_colours(alone, ra, dec), colours)
+
+
+def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch):
+    """Offline HEALPix-indexed Gaia DR4 HDF5 lookup filters on veto_cut_a and propagates PM."""
+    h5py = pytest.importorskip("h5py")
+    hp = pytest.importorskip("healpy")
+
+    nside = 64
+    n_pix = 12 * nside * nside
+    # 3 sources:
+    # 0: clean single star at (185.0, 40.0) -> veto_cut_a = 0 (must NOT flag)
+    # 1: binary at (185.1, 40.0) with zero PM -> veto_cut_a = 1 (must flag)
+    # 2: high-PM binary at (185.2, 40.0) at 2017.5 moving +1000 mas/yr in Dec
+    #    -> at 2020.0 (dt=2.5 yr) sits at dec = 40.0 + 2.5"/3600
+    ra = np.array([185.0, 185.1, 185.2], dtype=np.float64)
+    dec = np.array([40.0, 40.0, 40.0], dtype=np.float64)
+    pmra = np.array([0.0, 0.0, 0.0], dtype=np.float32)
+    pmdec = np.array([0.0, 0.0, 1000.0], dtype=np.float32)
+    veto = np.array([0, 1, 1], dtype=np.uint8)
+
+    pix = hp.ang2pix(nside, ra, dec, nest=True, lonlat=True)
+    order = np.argsort(pix, kind="mergesort")
+    pix = pix[order]
+    offsets = np.searchsorted(pix, np.arange(n_pix + 1, dtype=np.int64))
+
+    h5_path = tmp_path / "gaia_dr4_test.h5"
+    with h5py.File(h5_path, "w") as h:
+        h.attrs["healpix_nside"] = nside
+        h.attrs["ref_epoch"] = 2017.5
+        h.create_dataset("hpx6_offsets", data=offsets)
+        h.create_dataset("ra", data=ra[order])
+        h.create_dataset("dec", data=dec[order])
+        h.create_dataset("pmra", data=pmra[order])
+        h.create_dataset("pmdec", data=pmdec[order])
+        h.create_dataset("veto_cut_a", data=veto[order])
+
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(h5_path))
+    monkeypatch.setenv("SP_GAIA_EPOCH", "2020.0")
+
+    q_ra = np.array([185.0, 185.1, 185.2, 185.2, 10.0, 185.1])
+    q_dec = np.array([40.0, 40.0, 40.0, 40.0 + 2.5 / 3600.0, 50.0, -99.0])
+    flags = gaia_binary(q_ra, q_dec)
+    # 0: clean single -> 0; 1: binary -> 1; 2: old 2017.5 pos (2.5" away at 2020) -> 0;
+    # 3: propagated 2020.0 pos -> 1; 4: empty sky -> 0; 5: sentinel dec -> 0
+    assert list(flags) == [0, 1, 0, 1, 0, 0]
+
+
+def test_build_gaia_dr4_unions_region_decoding_and_cut_a():
+    """Verify ESA DR4 CDN region decoding and Calibrated DR4 Cut A definition."""
+    dr4_script = (
+        Path(__file__).resolve().parents[2]
+        / "workflow/scripts/build_gaia_dr4_unions.py"
+    )
+    spec = importlib.util.spec_from_file_location("build_gaia_dr4_unions", dr4_script)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    # Known Gaia DR4 CDN nested HEALPix region strings (verified against ESA source_id >> 35)
+    assert mod.region_to_order_pix("A") == (0, 10)
+    assert mod.region_to_order_pix("000") == (2, 0)
+    assert mod.region_to_order_pix("0010") == (3, 4)
+    assert mod.region_to_order_pix("2213") == (3, 167)
+    assert mod.region_to_order_pix("B333") == (3, 11 * 64 + 63)
+
+    # Cut A threshold constants match unions/psf/gaia-binary-veto-psfex-refit-test
+    assert mod.CUT_A_RUWE == 1.4
+    assert mod.CUT_A_FMP == 2
+    assert mod.CUT_A_SEP2_ARCSEC == 1.5
+    assert mod.CUT_A_NSS_MASK == 0x1F  # bits 0..4 (5 NSS/OpticalPair tables), excludes GalaxyCandidates bit 5

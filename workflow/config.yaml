@@ -490,13 +490,20 @@ ngmix_chunks: 8
 # star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
 # locus, and no Gaia DR3 binary within 1 arcsec), star_selection_hsm_gaia_90
-# (the same stars, with 10% held out of the PSF fit instead of 20%), or
+# (the same stars, with 10% held out of the PSF fit instead of 20%),
 # star_selection_hsm_gaia_all (the same stars, every star fitted with no
 # reserve; validation covers every fitted star via the leave-one-out shift
-# saved in STAR_FIT). The Gaia-vetted selections read the binaries fetched around
-# each exposure (rule exp_gaia_stars) or, where it is named, gaia_binary_cat (.npz
-# or FITS with ra, dec in degrees). Simulations fetch none and must name it; one
-# with no rows vetoes nothing.
+# saved in STAR_FIT), star_selection_hsm_gaia_dr4 (adaptive-moment size within
+# 12% of the bright-star locus, 18 < r < 22.5, calibrated Gaia DR4 Cut A
+# binaries excluded from the PSF fit and kept with GAIA_BINARY = 1 in the
+# validation star catalogue, 90/10 split), or star_selection_locus_gaia_dr4
+# (the same DR4 veto and flagging on the windowed-size 4-sigma stellar locus).
+# gaia_binary_cat names the binaries (.h5, or .npz or FITS with ra, dec in
+# degrees; one with no rows vetoes nothing). Unset, the two DR4 selections read
+# gaia_dr4_unions.h5 in inputs.aux, built once for the whole survey with
+# workflow/scripts/build_gaia_dr4_unions.py, and the others the DR3 binaries
+# fetched around each exposure (rule exp_gaia_stars). Simulations fetch none and
+# must name it.
 psf_star_selection: star_selection
 # gaia_binary_cat: /path/to/gaia_binaries.npz
 
@@ -573,7 +580,8 @@ single_epoch_metacal_noise: ""
 # coadd covers on its r epochs and its z stamp, and the catalogue carries the
 # z columns (config/*/final_cat_hsc_z.param). Detection stays in r; with
 # per_image_detection each row takes its centre and neighbour mask in z from
-# its own image's r detection. NGMIX_SNR_<TYPE> is then the S/N of both bands,
+# its own image's r detection. A row keeps to r where the coadd's mask plane
+# REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
 # NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
 # limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z

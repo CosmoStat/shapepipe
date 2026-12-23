@@ -472,7 +472,9 @@ def per_image_entries(out, fit, row):
             u, v = u + fit["pars"][1], v + fit["pars"][0]
         u, v = fit["det_unshear"] @ (u, v)
         dec0 = row["dec_tile"]
-        ra = row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))
+        ra = (row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))) % 360.0
+        if ra >= 360.0:
+            ra = 0.0
         dec = dec0 + v / 3600.0
     out["ra"].append(ra)
     out["dec"].append(dec)
@@ -1157,6 +1159,10 @@ class HscZBand():
             coadd.mask & coadd.bad_bitmask(("DETECTED",)),
             self._bundle.int_pos, stamp_size // 2,
         )[0] == 0
+        self._psf_wrong = slice_stamps(
+            coadd.mask & coadd.bad_bitmask(("REJECTED",)),
+            self._bundle.int_pos, stamp_size // 2,
+        )[0] != 0
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=coadd.wcs)
         self._world = coadd.wcs.all_pix2world(
             self._bundle.pixel_pos[:, 0], self._bundle.pixel_pos[:, 1], 0
@@ -1170,7 +1176,8 @@ class HscZBand():
         detection the rest is decided for each row of each image
         (:class:`.per_image_detection.SecondBand`). Otherwise a masked pixel
         on the object's own footprint leaves the stamp out too
-        (:func:`footprint_defect_vetoes`), as it does an epoch, and the
+        (:func:`footprint_defect_vetoes`), as it does an epoch, and so does
+        a wrong PSF at its centre; the
         stamp's segmentation and neighbour maps are the first epoch's,
         sampled onto the z grid (:func:`resample_to_grid`). The weight is the
         sky inverse variance, the stamp's median weight over unmasked pixels
@@ -1191,8 +1198,12 @@ class HscZBand():
         Returns
         -------
         dict or None
-            Keyword arguments for :func:`make_ngmix_observation`.
+            Keyword arguments for :func:`make_ngmix_observation`, and
+            ``psf_wrong``: the pixels where the coadd left out a visit
+            (``REJECTED``), whose light the ``CoaddPsf`` still counts.
         """
+        from shapepipe.utilities.hsc import psf_wrong_at
+
         k = i_tile - self.rows.start
         b = self._bundle
         if not b.valid[k]:
@@ -1216,7 +1227,10 @@ class HscZBand():
                 resample_to_grid(a[0], stamp.jacobs[0], epoch_offset, jacob, offset)
                 for a in (stamp.segs, stamp.neighbours)
             )
-            if footprint_defect_vetoes(defect, seg, object_number):
+            centre = (np.array(defect.shape) - 1) / 2 + offset
+            if footprint_defect_vetoes(defect, seg, object_number) or psf_wrong_at(
+                self._psf_wrong[k], *centre
+            ):
                 return None
         sky = ~defect & self._sky[k]
         w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
@@ -1230,6 +1244,7 @@ class HscZBand():
             psf_offset=offset,
             seg=seg,
             neighbour=neighbour,
+            psf_wrong=self._psf_wrong[k],
         )
 
 
@@ -4193,10 +4208,14 @@ def z_observation(stamp, rng, blend_handling, **kwargs):
     """
     if stamp.z is None:
         return None
-    return make_ngmix_observation(
+    z = dict(stamp.z)
+    psf_wrong = z.pop("psf_wrong")
+    obs = make_ngmix_observation(
         rng=rng, blend_handling=blend_handling,
-        weight_source="exposure_weight", **kwargs, **stamp.z,
+        weight_source="exposure_weight", **kwargs, **z,
     )
+    obs.update_meta_data({"psf_wrong": psf_wrong})
+    return obs
 
 
 def split_z_psf(stamp, reconv_fits, orig_fits):

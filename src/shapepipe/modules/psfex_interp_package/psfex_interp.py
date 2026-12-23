@@ -1541,6 +1541,15 @@ class PSFExInterpolator(object):
             star_dict["DEC"] = np.copy(raw_cat["YWIN_WORLD"])
             star_dict["MAG"] = np.copy(raw_cat["MAG_AUTO"])
             star_dict["SNR"] = np.copy(raw_cat["SNR_WIN"])
+            star_names = set(raw_cat.dtype.names or ())
+            if "GAIA_BINARY" in star_names:
+                star_dict["GAIA_BINARY"] = np.asarray(
+                    raw_cat["GAIA_BINARY"], dtype=np.int16
+                ).copy()
+            else:
+                star_dict["GAIA_BINARY"] = np.zeros(
+                    len(star_dict["NUMBER"]), dtype=np.int16
+                )
             star_cat.close()
 
             wcs_list = local_wcs_list(
@@ -1559,10 +1568,10 @@ class PSFExInterpolator(object):
             )
             self._get_starshapes(star_vign, wcs_list)
 
-            if self._judge_reserve():
+            if self._judge_reserve(star_dict.get("GAIA_BINARY")):
                 self._write_output_validation(star_dict)
 
-    def _judge_reserve(self):
+    def _judge_reserve(self, gaia_binary=None):
         """Judge Reserve Stars.
 
         Measure the reserve stars against the PSF model
@@ -1586,9 +1595,15 @@ class PSFExInterpolator(object):
         """
         if os.environ.get("SP_GIVEN_PSF_DIR"):
             return fits.getheader(self._dotpsf_path, 1).get("RSV_OK", True)
-        n, median_dg, median_dT = reserve_star_stats(
-            self.star_shapes, self.psf_shapes
-        )
+        if gaia_binary is not None:
+            clean = np.asarray(gaia_binary) == 0
+            n, median_dg, median_dT = reserve_star_stats(
+                self.star_shapes[clean], self.psf_shapes[clean]
+            )
+        else:
+            n, median_dg, median_dT = reserve_star_stats(
+                self.star_shapes, self.psf_shapes
+            )
         # FITS headers hold no NaN: the medians are written when defined
         cards = {"RSV_N": (n, "reserve stars with valid HSM moments")}
         if n:

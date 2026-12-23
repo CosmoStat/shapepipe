@@ -145,6 +145,14 @@ def missing_by_hand(cfg):
             f"archive holds them, so ask him or Cail Daley for {run_config.FROSTZ_BUNDLE} "
             f"(md5 {FROSTZ_BUNDLE_MD5}) and put it there, or name another file in "
             "frostz.bundle. `frostz_photoz: false` runs without photo-z.")
+    selection, binaries = cfg.get("psf_star_selection"), cfg.get("gaia_binary_cat")
+    if (selection in run_config.GAIA_DR4_SELECTIONS and binaries
+            and not Path(binaries).is_file()):
+        lines.append(
+            f"{binaries} is missing: the Gaia DR4 stars of the whole survey, whose "
+            f"binaries psf_star_selection: {selection} rejects. Build it once with "
+            "workflow/scripts/build_gaia_dr4_unions.py, or name another file in "
+            "gaia_binary_cat.")
     return lines
 
 

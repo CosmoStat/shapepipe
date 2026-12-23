@@ -179,13 +179,22 @@ if os.environ.get("SP_PHASE") in ("prepare", "compute") and workflow.is_main_pro
 # SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
 # `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
 # bright-star locus and vetoes Gaia DR3 binaries, from `gaia_binary_cat` or
-# fetched around each exposure (rule exp_gaia_stars).
+# fetched around each exposure (rule exp_gaia_stars);
+# `star_selection_hsm_gaia_90` is the same with a 90/10 split;
+# `star_selection_hsm_gaia_all` fits every selected star with no reserve;
+# `star_selection_hsm_gaia_dr4` takes adaptive-moment size within 12% of the
+# bright-star locus (18 < r < 22.5), excludes calibrated Gaia DR4 Cut A
+# binaries from the PSF fit and flags them (GAIA_BINARY = 1) in the validation
+# star catalogue (90/10 split); `star_selection_locus_gaia_dr4` applies the
+# same DR4 veto and flagging to the windowed-size 4-sigma stellar locus.
 # @sc [decision:star_selection_psf.star_selection_box]
 PSF_STAR_SELECTIONS = (
     "star_selection",
     "star_selection_hsm_gaia",
     "star_selection_hsm_gaia_90",
     "star_selection_hsm_gaia_all",
+    "star_selection_hsm_gaia_dr4",
+    "star_selection_locus_gaia_dr4",
 )
 PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
 if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
@@ -195,7 +204,11 @@ if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
 # Percentage of the stars held out of the PSF fit, RATIO in the .setools file.
 STAR_TEST_RATIO = (
     0 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_all"
-    else 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90"
+    else 10 if PSF_STAR_SELECTION in (
+        "star_selection_hsm_gaia_90",
+        "star_selection_hsm_gaia_dr4",
+        "star_selection_locus_gaia_dr4",
+    )
     else 20
 )
 STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
@@ -218,6 +231,7 @@ def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where,
             f"psf_star_selection={selection} vetoes Gaia binaries, so "
             f"gaia_binary_cat must name a catalogue on disk for {where} "
             f"(got {cat_path!r}); build one with "
+            "workflow/scripts/build_gaia_dr4_unions.py or "
             "workflow/scripts/build_gaia_binaries.py.")
 
 
@@ -226,7 +240,7 @@ FETCH_EXP_GAIA = run_config.fetches_exposure_gaia(config)
 refuse_missing_gaia_binary_cat(
     PSF_STAR_SELECTION, PSF_MODEL, GAIA_BINARY_CAT,
     f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}",
-    fetched=FETCH_EXP_GAIA)
+    fetched=FETCH_EXP_GAIA and run_config.lacks_gaia_binaries(config))
 
 # How images reach the run (exported as SP_RETRIEVE for the Git/Gie configs):
 # `symlink` to a local mirror, or `vos` download. Sims are always local.

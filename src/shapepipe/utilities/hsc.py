@@ -39,6 +39,17 @@ _BEGIN_RE = re.compile(r"Begin\s+([A-Za-z0-9_]+)")
 _END_RE = re.compile(r"End\s+([A-Za-z0-9_]+)")
 
 
+# Distance [pixels] within which a pixel of the z coadd that lost a visit costs a
+# galaxy its z band: the CoaddPsf is wrong there, by 6% in size on average.
+PSF_WRONG_REACH = 1.5
+
+
+def psf_wrong_at(psf_wrong, row, col):
+    """Whether a pixel within ``PSF_WRONG_REACH`` of a stamp position has the wrong PSF."""
+    r, c = np.nonzero(psf_wrong)
+    return bool((np.hypot(r - row, c - col) <= PSF_WRONG_REACH).any())
+
+
 def wishes_z_names(x, y):
     """Names a tile's WISHES HSC z coadd may have, the archive's first.
 

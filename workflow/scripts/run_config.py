@@ -36,10 +36,13 @@ BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
 # tractor_package.constants.BANDS, copied for the same reason.
 BANDS = ("u", "g", "r", "i", "z", "z2")
-# Files of `inputs.aux`: the dust map `sp stage` fetches, and the photo-z weights
-# a user puts there.
+# Files of `inputs.aux`: the dust map `sp stage` fetches, and those a user puts
+# there, the photo-z weights and the Gaia DR4 catalogue of the whole survey.
 DUST_MAP = "sfd_ebv.fits"
 FROSTZ_BUNDLE = "frostz_bundle.npz"
+GAIA_DR4 = "gaia_dr4_unions.h5"
+# The psf_star_selection values whose veto is defined on Gaia DR4.
+GAIA_DR4_SELECTIONS = ("star_selection_hsm_gaia_dr4", "star_selection_locus_gaia_dr4")
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 
@@ -103,7 +106,8 @@ def apply_defaults(config):
     follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
     in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
     sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set;
-    `frostz_photoz: true` alone reads the weights in `inputs.aux`.
+    `frostz_photoz: true` alone reads the weights in `inputs.aux`, and a star
+    selection with Gaia DR4's binaries the catalogue there.
     `ngmix_backend` takes its engine's name (gpu is jax, cpu is numba).
     """
     input_type = config.get("input_type", "data")
@@ -152,6 +156,10 @@ def apply_defaults(config):
         frostz = config["frostz"] = config.get("frostz") or {}
         if get(config, "inputs.aux"):
             frostz.setdefault("bundle", f"{get(config, 'inputs.aux')}/{FROSTZ_BUNDLE}")
+    if (input_type == "data" and get(config, "inputs.aux")
+            and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
+            and not config.get("gaia_binary_cat")):
+        config["gaia_binary_cat"] = f"{get(config, 'inputs.aux')}/{GAIA_DR4}"
     config.setdefault(
         "per_image_detection",
         config["native_detection_cols"]
@@ -239,9 +247,10 @@ COLOUR_PSF_PRIORS = ("stack5", "jax_nonaffine_chromatic", "stack5_shared_optics"
 
 
 def lacks_gaia_binaries(config):
-    """Whether the PSF star selection vetoes Gaia's binaries and no
+    """Whether the PSF star selection vetoes Gaia DR3's binaries and no
     `gaia_binary_cat` holds them."""
-    return ((config.get("psf_star_selection") or "star_selection") != "star_selection"
+    return ((config.get("psf_star_selection") or "star_selection")
+            not in ("star_selection", *GAIA_DR4_SELECTIONS)
             and not config.get("gaia_binary_cat"))
 
 

@@ -631,7 +631,11 @@ def jax_nonaffine_star_fields(
             grid=grids[c],
             stamps=stamps_loc,
             star_fit=star_fit_by_ccd.get(c),
-            star_fit_meta=star_fit_meta,
+            star_fit_meta=(
+                {**star_fit_meta, "has_reserve": True}
+                if (star_fit_meta is not None and c in exp.external_reserve_ccds)
+                else star_fit_meta
+            ),
             sampling=float(sampling),
             lanczos_a=int(a),
             fwhm_pix=fwhm_pix_ref,
@@ -876,7 +880,11 @@ def jax_pixel_star_fields(
             grid=grids[c],
             stamps=stamps_loc,
             star_fit=star_fit_by_ccd.get(c),
-            star_fit_meta=star_fit_meta,
+            star_fit_meta=(
+                {**star_fit_meta, "has_reserve": True}
+                if (star_fit_meta is not None and c in exp.external_reserve_ccds)
+                else star_fit_meta
+            ),
             meta=meta_by_ccd.get(c, {}),
             seconds=elapsed,
         )

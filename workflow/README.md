@@ -71,7 +71,7 @@ compiled programs, and the rules send it their exposures and tiles.
 
 ### What a run reads
 
-`sp stage` fetches everything below but the photo-z weights into the directories
+`sp stage` fetches everything below but the two files marked "by hand" into the directories
 of the machine's entry in `config.yaml`, once for all campaigns. It needs a CADC
 certificate of a member of the collaboration in `~/.ssl/cadcproxy.pem`
 (`cadc-get-cert -u <CADC user>`, of the Python package cadcutils), and compares each
@@ -85,7 +85,8 @@ submit` holds back a shard whose images are not all there.
 | u, i, z2 coadds and weights; g, z coadds, which hold their variance | CADC: `tiles_DR6` (u), `whigs` (g, HSC), `panstarrs/DR4gold` (i, z2), `wishes_1` (z, HSC) | those in `tractor.bands`, into `inputs.tiles`; not every tile has every band, and the stage first lists those that lack one | pixels |
 | exposures, weights and flags | CADC: `pitcairn`, `weights`, `flags` | those named in each r coadd's header, into `inputs.exposures` | pixels |
 | Gaia DR3 stars around each tile: star masks, `STAR_FLAG` | ESA's Gaia archive | into `inputs.gaia`; missing ones by `sp submit`, or by the run | public catalogue |
-| Gaia DR3 stars around each exposure: the binaries `psf_star_selection: star_selection_hsm_gaia*` rejects, and the colours of a PSF model with a colour term (`psfex_reg_prior: stack5`, ...) | the same | the same, when one of them is used | public catalogue |
+| Gaia DR3 stars around each exposure: the binaries that `psf_star_selection: star_selection_hsm_gaia`, `..._90` and `..._all` reject, and the colours of a PSF model with a colour term (`psfex_reg_prior: stack5`, ...) | the same | the same, when one of them is used | public catalogue |
+| Gaia DR4 stars of the whole survey, `gaia_dr4_unions.h5` (1.7 GB): the binaries that `psf_star_selection: star_selection_hsm_gaia_dr4` and `star_selection_locus_gaia_dr4` reject | **by hand**, once, only for these two: `scripts/build_gaia_dr4_unions.py`, its `fetch` where there is internet and its `assemble` in a job, into `inputs.aux` | no | its veto needs every star's neighbours and Gaia's tables of pairs over the whole survey, a download and a computing job that no single run should repeat |
 | UNIONS sky masks, 11 HealSparse maps (4.4 GB) | CADC, `weak_lensing/ShapePipe/masks` | into `inputs.masks`, the version of 29 Sep 2026, MaxiMask's without its small patches (`scripts/python/drop_small_mask_patches.py`) | the regions around M33 and other large objects were drawn by hand, and keep their stars out of the PSF model |
 | dust map (200 MB) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175), SFD E(B−V) | for photometry, into `inputs.aux` | public map, measured from infrared sky surveys |
 | photo-z weights, `frostz_bundle.npz` (5 MB) | **by hand**: ask Calum Murray or Cail Daley, and put it in `inputs.aux` | no | trained once by a collaborator on UNIONS photometry matched to spectroscopic redshifts, and in no shared archive |
