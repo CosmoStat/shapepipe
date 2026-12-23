@@ -113,7 +113,10 @@ def band_filenames(
             f"calexp-CFIS_{xxx:03d}_{yyy:03d}.fits",
         ],
         "i": [f"PSS.DR4gold.{tdot}.i.fits"],
-        "z": [f"WISHES.{tdot}.z.fits"],
+        "z": [
+            f"WISHES.{xxx}.{yyy}.z.fits",
+            f"WISHES.{xxx:03d}.{yyy:03d}.z.fits",
+        ],
         "z2": [f"PSS.DR4gold.{tdot}.z.fits"],
     }
     if band not in candidates:
