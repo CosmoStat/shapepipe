@@ -9,9 +9,10 @@ header's HISTORY cards for the exposures it was stacked from, and fetches
 those (image, weight, flag) into `inputs.exposures`, one shard's worth at a
 time in `sp submit`'s order, so the first shards can run while the rest
 stage. A run that masks Gaia stars itself (run_config.fetches_gaia) also gets
-each tile's stars from ESA's Gaia archive, into `inputs.gaia` where it is set,
-for compute nodes that cannot reach the archive; `sp submit` fetches those still
-missing. The files all tiles read (`shared_files`) come first, each checked
+the stars around each tile, and one that chooses or colours its PSF stars with
+Gaia (run_config.fetches_exposure_gaia) those around each exposure, from ESA's
+Gaia archive into `inputs.gaia` where it is set, for compute nodes that cannot
+reach the archive; `sp submit` fetches those still missing. The files all tiles read (`shared_files`) come first, each checked
 against the md5 held here: the UNIONS sky masks, into `inputs.masks`, and for
 photometry the dust map, from Zenodo into `inputs.aux`.
 
@@ -181,31 +182,40 @@ def exp_paths(exp, inputs):
     return [Path(inputs["exposures"]) / f"{exp}p{suf}" for suf, _ in EXP_FILES]
 
 
-def gaia_path(tile, inputs):
-    """The tile's staged Gaia stars, which rule tile_gaia_stars copies."""
-    return Path(inputs["gaia"]) / f"gaia-{tile}.npz"
+def gaia_path(field, inputs):
+    """The staged Gaia stars around a tile (XXX.YYY) or an exposure (7 digits),
+    which rules tile_gaia_stars and exp_gaia_stars copy."""
+    return Path(inputs["gaia"]) / f"gaia-{field}.npz"
 
 
-def fetch_gaia(tile, dest):
-    """Fetch one tile's Gaia stars to dest atomically; an existing dest is kept."""
+def fetch_gaia(field, inputs):
+    """Fetch the stars around a tile, or an exposure that is on disk, to
+    inputs.gaia atomically; an existing file is kept."""
+    dest = gaia_path(field, inputs)
     if dest.is_file():
         return 0
+    if "." in field:
+        center = build_gaia_binaries.tile_center_radec(field)
+        pad_deg = build_gaia_binaries.TILE_PAD_DEG
+    else:
+        center = build_gaia_binaries.pointing(exp_paths(field, inputs)[0])
+        pad_deg = build_gaia_binaries.EXPOSURE_PAD_DEG
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(f".part.{dest.name}.{os.getpid()}")
-    build_gaia_binaries.build_catalogue(
-        [tile], part, pad_deg=build_gaia_binaries.TILE_PAD_DEG, include_stars=True)
+    build_gaia_binaries.build_catalogue([center], part, pad_deg=pad_deg, include_stars=True)
     os.replace(part, dest)
     return dest.stat().st_size
 
 
-def fetch_gaia_stars(tiles, inputs, streams=8):
-    """Fetch the Gaia stars of the tiles that have no file in inputs.gaia."""
-    missing = [p for p in ((t, gaia_path(t, inputs)) for t in tiles) if not p[1].is_file()]
+def fetch_gaia_stars(fields, inputs, streams=8):
+    """Fetch the Gaia stars of the tiles and exposures that have no file in
+    inputs.gaia."""
+    missing = [f for f in fields if not gaia_path(f, inputs).is_file()]
     if missing:
-        print(f"[gaia] fetching the stars of {len(missing)} tile(s) into {inputs['gaia']}",
-              flush=True)
+        print(f"[gaia] fetching the stars around {len(missing)} tile(s) and exposure(s) "
+              f"into {inputs['gaia']}", flush=True)
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
-        list(ex.map(lambda p: fetch_gaia(*p), missing))
+        list(ex.map(lambda f: fetch_gaia(f, inputs), missing))
 
 
 def exposure_ids(tile_fits):
@@ -222,6 +232,12 @@ def exposure_ids(tile_fits):
                     ids.update(re.findall(r"\b(\d{7})p\b", card[8:]))
                 elif card.startswith("END "):
                     return sorted(ids)
+
+
+def tile_exposures(tiles, inputs):
+    """The exposures of tiles whose r images are on disk."""
+    images = [next(iter(tile_files(t, inputs, include_catalogues=False))) for t in tiles]
+    return sorted({e for image in images for e in exposure_ids(image)})
 
 
 def staged(tiles, inputs, bands=("r",), include_catalogues=True):
@@ -344,7 +360,7 @@ def check_certificate(cert):
 
 
 def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
-          include_catalogues=True, gaia=False, bands=("r",)):
+          include_catalogues=True, gaia=False, exposure_gaia=False, bands=("r",)):
     """Fetch the tiles in shard order, each group's exposures before the next group.
 
     Tiles are taken in `sp submit`'s shard order (Dec index, then RA index)
@@ -352,7 +368,8 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
     land, and the next group's tiles only once the group's own tile files are
     in, so shard 0 is staged first and can compute while the rest stage. It
     stops before fetching anything if the archive lacks a file of a tile, or a
-    `shared` file on disk is not the one this version of the code reads.
+    `shared` file on disk is not the one this version of the code reads. The
+    Gaia archive's failures stop no download; they are named at the end.
     """
     check_certificate(cert)
     other = [f.dest for f in shared if f.dest.is_file() and f.dest.stat().st_size != f.size]
@@ -363,7 +380,7 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
     # Partial downloads of a dead stager; a part touched within the hour may
     # belong to another stager writing to the same inputs.
     roots = ["tiles", "exposures", *(["catalogues"] if include_catalogues else []),
-             *(["gaia"] if gaia else [])]
+             *(["gaia"] if gaia or exposure_gaia else [])]
     for root in {*(Path(inputs[r]) for r in roots), *(f.dest.parent for f in shared)}:
         for p in root.glob(".part.*"):
             try:
@@ -382,6 +399,7 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
                  " the tile list, or list fewer bands (tractor.bands).")
     groups = [order[i:i + group] for i in range(0, len(order), group)]
     t0, nbytes, exps, submitted = time.time(), 0, set(), set()
+    no_stars = []
     with concurrent.futures.ThreadPoolExecutor(streams) as ex:
         futs = {}
 
@@ -390,18 +408,22 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
                 submitted.add(dest)
                 futs[ex.submit(fetch, url, dest, cert, ranges=ranges, **kw)] = dest
 
+        def enqueue_gaia(field):
+            dest = gaia_path(field, inputs)
+            submitted.add(dest)
+            futs[ex.submit(fetch_gaia, field, inputs)] = dest
+
         def enqueue_group(k):
             for t in groups[k]:
                 for dest, url in files[t].items():
                     enqueue(url, dest)
                 if gaia:
-                    dest = gaia_path(t, inputs)
-                    submitted.add(dest)
-                    futs[ex.submit(fetch_gaia, t, dest)] = dest
+                    enqueue_gaia(t)
 
         for f in shared:
             enqueue(f.url, f.dest, cert if f.in_vault else None, md5=f.md5)
         tile_images = {next(iter(files[t])) for t in tiles}
+        exp_images = {}
         tile_files_by_group = [{p for t in g for p in files[t]} for g in groups]
         k = 0
         if groups:
@@ -411,10 +433,17 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
                 list(futs), return_when=concurrent.futures.FIRST_COMPLETED)
             for f in done:
                 dest = futs.pop(f)
+                if dest.name.startswith("gaia-") and f.exception():
+                    no_stars.append(dest.name)
+                    print(f"[failed] {dest.name}: {f.exception()}", flush=True)
+                    continue
                 nbytes += f.result()
+                if exposure_gaia and dest in exp_images:
+                    enqueue_gaia(exp_images[dest])
                 if dest in tile_images:
                     for e in exposure_ids(dest):
                         exps.add(e)
+                        exp_images[exp_paths(e, inputs)[0]] = e
                         for (suf, vault_dir), edest in zip(EXP_FILES, exp_paths(e, inputs)):
                             enqueue(f"{VAULT}/{vault_dir}/{e}p{suf}", edest)
             while k + 1 < len(groups) and not tile_files_by_group[k] & set(futs.values()):
@@ -425,6 +454,9 @@ def stage(tiles, inputs, cert, streams, shared=(), group=6, ranges=1,
                   f"{time.time() - t0:.0f}s", flush=True)
     print(f"[stage] complete: {len(tiles)} tiles, {len(exps)} exposures, "
           f"{nbytes / 1e9:.1f} GB fetched in {time.time() - t0:.0f}s")
+    if no_stars:
+        sys.exit(f"sp stage: the Gaia archive did not give {', '.join(sorted(no_stars))}; "
+                 "run it again, or `sp submit`, which fetches those it needs.")
 
 
 def main():
@@ -457,7 +489,9 @@ def main():
     stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, shared_files(cfg), group,
           a.ranges, include_catalogues=include_catalogues,
           bands=run_config.fetched_bands(cfg),
-          gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(cfg))
+          gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(cfg),
+          exposure_gaia=(bool(inputs.get("gaia"))
+                         and run_config.fetches_exposure_gaia(cfg)))
 
 
 if __name__ == "__main__":

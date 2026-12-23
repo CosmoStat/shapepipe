@@ -178,8 +178,8 @@ if os.environ.get("SP_PHASE") in ("prepare", "compute") and workflow.is_main_pro
 # PSF star selection, config/<input>/<psf_star_selection>.setools exported as
 # SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
 # `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
-# bright-star locus and vetoes Gaia DR3 binaries from `gaia_binary_cat`
-# (built with workflow/scripts/build_gaia_binaries.py).
+# bright-star locus and vetoes Gaia DR3 binaries, from `gaia_binary_cat` or
+# fetched around each exposure (rule exp_gaia_stars).
 # @sc [decision:star_selection_psf.star_selection_box]
 PSF_STAR_SELECTIONS = (
     "star_selection",
@@ -200,10 +200,12 @@ if STAR_TEST_RATIO != 20 and PSF_MODEL == "mccd":
         "config_exp_mccd.ini reads the 80/20 split.")
 
 
-def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where):
+def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where,
+                                   fetched=False):
     """Refuse a run whose PSF star selection vetoes Gaia binaries when
-    ``gaia_binary_cat`` is unset or missing on disk."""
-    if selection == "star_selection" or psf_model == "fake":
+    ``gaia_binary_cat`` is missing on disk, or unset and not ``fetched``."""
+    if selection == "star_selection" or psf_model == "fake" or (
+            fetched and not cat_path):
         return
     if not cat_path or not Path(cat_path).is_file():
         raise WorkflowError(
@@ -214,9 +216,11 @@ def refuse_missing_gaia_binary_cat(selection, psf_model, cat_path, where):
 
 
 GAIA_BINARY_CAT = str(config.get("gaia_binary_cat") or "")
+FETCH_EXP_GAIA = run_config.fetches_exposure_gaia(config)
 refuse_missing_gaia_binary_cat(
     PSF_STAR_SELECTION, PSF_MODEL, GAIA_BINARY_CAT,
-    f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
+    f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}",
+    fetched=FETCH_EXP_GAIA)
 
 # How images reach the run (exported as SP_RETRIEVE for the Git/Gie configs):
 # `symlink` to a local mirror, or `vos` download. Sims are always local.
@@ -365,11 +369,15 @@ if PSF_STATIC_CCD_MAP:
     PSF_STATIC_CCD_MAP = str(Path(workflow.basedir) / PSF_STATIC_CCD_MAP)
 # Whether the PSF model has a colour term, so that tile_vignets evaluates it at
 # each galaxy's own colour (the models jax_psf_package fits with one).
-CHROMATIC_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
-    "stack5", "jax_nonaffine_chromatic", "stack5_shared_optics")
+CHROMATIC_PSF = (PSF_MODEL == "psfex"
+                 and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
 GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat", "") or "")
+if GAIA_COLOUR_CAT and not Path(GAIA_COLOUR_CAT).exists():
+    raise WorkflowError(
+        f"gaia_colour_cat={GAIA_COLOUR_CAT!r} does not exist on disk; leave it "
+        "out to fetch the colours of each exposure's stars.")
 OWN_STAR_COLOUR_CAT = str(config.get("own_star_colour_cat", "") or "")
 
 # Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' or 'full' = disabled).

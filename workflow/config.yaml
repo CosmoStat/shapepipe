@@ -127,9 +127,12 @@ input_types:
 # - inputs.catalogues: UNIONS per-tile catalogues, a local directory
 #   (symlinked in) or a vos: URL; read only under tile_detection:
 #   unions_catalogue
-# - inputs.gaia (optional): directory `sp stage` and `sp submit` fill with each
-#   tile's Gaia stars, gaia-<tile>.npz; a tile without its file queries the Gaia
-#   archive from the node Snakemake runs on
+# - inputs.gaia (optional): directory `sp stage` and `sp submit` fill with the
+#   Gaia stars around each tile, gaia-<tile>.npz, and, where the PSF fit needs
+#   them, each exposure, gaia-<exposure>.npz; one without its file queries the
+#   Gaia archive from the node Snakemake runs on. The files do not say how they
+#   were selected: after a change of build_gaia_binaries.py's limits, use another
+#   directory
 # - inputs.aux: directory of the other files all tiles read: the dust map, which
 #   `sp stage` fetches, and the photo-z weights, which the user puts there
 # - psf_dict: simulation PSF stamps (psf_model: fake)
@@ -485,9 +488,10 @@ ngmix_chunks: 8
 # star_selection (windowed size within 4 sigma of the stellar locus),
 # star_selection_hsm_gaia (adaptive-moment size within 12% of the bright-star
 # locus, and no Gaia DR3 binary within 1 arcsec) or star_selection_hsm_gaia_90
-# (the same stars, with 10% held out of the PSF fit instead of 20%). The last two need
-# gaia_binary_cat (.npz or FITS with ra, dec in degrees), built for any patch
-# on a login node with workflow/scripts/build_gaia_binaries.py.
+# (the same stars, with 10% held out of the PSF fit instead of 20%). The last two read
+# the binaries fetched around each exposure (rule exp_gaia_stars), or, where it is
+# named, gaia_binary_cat (.npz or FITS with ra, dec in degrees). Simulations
+# fetch none and must name it; one with no rows vetoes nothing.
 psf_star_selection: star_selection
 # gaia_binary_cat: /path/to/gaia_binaries.npz
 
@@ -681,6 +685,10 @@ counter_psf_filter: false
 #   flux_mode: shape_weighted   # shape_weighted | tractor | gaap
 #   min_bands: 2
 
+# Colours of the PSF stars, for a PSF model with a colour term: Gaia's BP-RP,
+# fetched around each exposure of real sky (rule exp_gaia_stars) unless a file
+# (.npz, Parquet, FITS or CSV with ra, dec, bp_rp) or directory of them is named.
+# gaia_colour_cat: /path/to/gaia_colours.npz
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
 # FLUX_SW_{g,r,i} or r_i/g_r/g_i) for chromatic PSF star fitting and
 # validation; takes precedence over gaia_colour_cat (with Gaia fallback).

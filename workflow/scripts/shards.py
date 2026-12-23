@@ -21,9 +21,9 @@ as the root under which each shard publishes:
 
 `submit` submits every shard that is not complete, not queued and, for
 `retrieve: symlink`, fully staged (`sp stage`); rerun it to pick up the rest.
-A failed shard is resubmitted whole. A run that masks Gaia stars itself gets the
-stars its shards' tiles lack fetched into `inputs.gaia` first, since a compute
-node may not reach the archive. The shard shape and the Slurm accounts
+A failed shard is resubmitted whole. The Gaia stars that a run gets itself, and
+that `inputs.gaia` lacks for its shards' tiles and exposures, are fetched first,
+since a compute node may not reach the archive. The shard shape and the Slurm accounts
 come from the machine entry's `shards:` block in workflow/config.yaml, which
 a run config's own top-level `shards:` overrides key by key:
 
@@ -206,7 +206,6 @@ def cmd_submit(c, a):
     include_catalogues = (
         c.cfg["tile_detection"] == "unions_catalogue"
     )
-    gaia = bool(c.cfg["inputs"].get("gaia")) and run_config.fetches_gaia(c.cfg)
     ngmix_job = c.spec.get("ngmix_job")
     todo = {"": [], "prep": [], "finish": []}
     for s in want:
@@ -227,9 +226,12 @@ def cmd_submit(c, a):
         todo["prep" if ngmix_job else ""].append(s)
     if any(todo.values()) and not a.dry_run and (missing := stage_cadc.missing_inputs(c.cfg)):
         sys.exit("sp submit: nothing submitted.\n  " + "\n  ".join(missing))
-    if gaia and not a.dry_run:
-        stage_cadc.fetch_gaia_stars(
-            [t for s in todo[""] + todo["prep"] for t in c.shards[s]], c.cfg["inputs"])
+    if c.cfg["inputs"].get("gaia") and not a.dry_run:
+        tiles = [t for s in todo[""] + todo["prep"] for t in c.shards[s]]
+        fields = tiles if run_config.fetches_gaia(c.cfg) else []
+        if symlink and run_config.fetches_exposure_gaia(c.cfg):
+            fields = fields + stage_cadc.tile_exposures(tiles, c.cfg["inputs"])
+        stage_cadc.fetch_gaia_stars(fields, c.cfg["inputs"])
 
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)

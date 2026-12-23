@@ -227,14 +227,31 @@ def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
     assert order.index("2020000p.fits.fz") < order.index("CFIS.203.273.r.fits")
 
 
-def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
-    """The stars land beside the other inputs, and a second pass keeps them."""
-    stage_cadc = _load("stage_cadc")
-    asked = []
+@pytest.fixture
+def gaia_service(monkeypatch):
+    """Stand in for the Gaia archive: the (fields, padding) asked for; `down`
+    holds the names of files it fails to give."""
+    asked, down = [], set()
 
-    def fake_build(tiles, path, **kwargs):
-        asked.append((tiles, kwargs["include_stars"]))
-        Path(path).write_bytes(b"stars")
+    def patch(builder):
+        def build(centers, path, pad_deg, include_stars):
+            assert include_stars
+            if any(name in str(path) for name in down):
+                raise RuntimeError("Gaia DR3 TAP query failed")
+            asked.append((centers, pad_deg))
+            Path(path).write_text(repr(centers))
+        monkeypatch.setattr(builder, "build_catalogue", build)
+        monkeypatch.setattr(builder, "pointing", lambda p: (Path(p).name, "pointing"))
+        return Namespace(asked=asked, down=down)
+    return patch
+
+
+def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
+        tmp_path, monkeypatch, gaia_service):
+    """They land beside the other inputs, a second pass fetches only what is
+    missing, and a failing Gaia archive leaves the images staged."""
+    stage_cadc = _load("stage_cadc")
+    gaia = gaia_service(stage_cadc.build_gaia_binaries)
 
     def fake_fetch(url, dest, cert, ranges=1):
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -243,48 +260,63 @@ def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
 
     monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
     monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: ["2040000"])
-    monkeypatch.setattr(stage_cadc.build_gaia_binaries, "build_catalogue", fake_build)
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
     monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 1, "md5"))
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "gaia")}
-    tiles = ["202.273", "203.273"]
+
+    def stage():
+        stage_cadc.stage(["202.273", "203.273"], inputs, "cert", streams=2,
+                         include_catalogues=False, gaia=True, exposure_gaia=True)
+
+    gaia.down.add("gaia-2040000")
+    with pytest.raises(SystemExit, match="did not give gaia-2040000.npz"):
+        stage()
+    assert (tmp_path / "exposures/2040000p.weight.fits.fz").is_file()
+    assert sorted(p.name for p in (tmp_path / "gaia").iterdir()) == [
+        "gaia-202.273.npz", "gaia-203.273.npz"]
+    gaia.down.clear()
+    gaia.asked.clear()
     for _ in range(2):
-        stage_cadc.stage(tiles, inputs, "cert", streams=2,
-                         include_catalogues=False, gaia=True)
-    assert sorted(asked) == [(["202.273"], True), (["203.273"], True)]
-    assert stage_cadc.gaia_path("203.273", inputs).read_bytes() == b"stars"
+        stage()
+    assert gaia.asked == [([("2040000p.fits.fz", "pointing")], 0.4)]
+    assert stage_cadc.gaia_path("2040000", inputs).is_file()
 
 
-def test_submit_fetches_the_gaia_stars_its_shards_lack(tmp_path, monkeypatch):
+@pytest.mark.parametrize("retrieve", ["vos", "symlink"])
+def test_submit_fetches_the_gaia_stars_its_shards_lack(
+        tmp_path, monkeypatch, gaia_service, retrieve):
     """The stars are on disk before the job that reads them is queued, for the
-    shards it submits only; candide's machine entry names the directory."""
+    shards it submits only, and for their exposures where the PSF fit needs
+    them and the images are on disk; candide's machine entry names the
+    directory."""
     monkeypatch.setenv("USER", "someone")
     monkeypatch.setenv("LOGNAME", "someone")
     candide = _campaign(tmp_path, monkeypatch, machine="candide")
     assert candide.cfg["inputs"]["gaia"] == "/n23data1/someone/unions-pipeline/inputs/gaia"
 
     gaia = tmp_path / "gaia"
-    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1},
+    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1}, retrieve=retrieve,
+                  psf_star_selection="star_selection_hsm_gaia",
                   inputs={"gaia": str(gaia)})
+    c.cfg["inputs"].pop("catalogues")
     done = c.root / "shard_000" / "COMPLETE.json"
     done.parent.mkdir(parents=True)
     done.touch()
-
-    def build(tiles, path, **kwargs):
-        Path(path).write_text(" ".join(tiles))
+    names = ["gaia-203.273.npz"] + ["gaia-2040000.npz"] * (retrieve == "symlink")
 
     def sbatch(cmd, **kwargs):
-        assert (gaia / "gaia-203.273.npz").read_text() == "203.273"
+        assert sorted(p.name for p in gaia.iterdir()) == names
         return "7\n"
 
-    monkeypatch.setattr(shards.stage_cadc.build_gaia_binaries, "build_catalogue", build)
+    gaia_service(shards.stage_cadc.build_gaia_binaries)
     monkeypatch.setattr(shards.stage_cadc, "missing_inputs", lambda cfg: [])
+    monkeypatch.setattr(shards.stage_cadc, "staged", lambda *a, **k: True)
+    monkeypatch.setattr(shards.stage_cadc, "exposure_ids", lambda p: ["2040000"])
     monkeypatch.setattr(shards.subprocess, "check_output", sbatch)
     shards.cmd_submit(c, Namespace(shards="", dry_run=True))
     assert not gaia.exists()
     shards.cmd_submit(c, Namespace(shards="", dry_run=False))
     assert [j["shards"] for j in c.submitted()] == [["shard_001"]]
-    assert [p.name for p in gaia.iterdir()] == ["gaia-203.273.npz"]
 
 
 def test_tile_store_goes_where_the_run_config_then_the_machine_says(tmp_path):

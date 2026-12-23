@@ -1,6 +1,10 @@
 """Exposure chain — per exposure, keyed by exp base id (dedup is structural).
 
     exp_get_images -> exp_split -> exp_psf -> exp_persist -> exp_maps
+                   -> exp_gaia_stars ---^
+
+exp_gaia_stars runs when the PSF fit needs Gaia's binaries or colours and no
+file in the run config holds them.
 
 Each in the exposure's own sharded work dir, chained by manifests; every config
 reads fixed ``$SP_RUN/output/run_sp_exp_*`` INPUT_DIRs, so nothing resolves a
@@ -130,8 +134,39 @@ STANDALONE_JAX_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
 )
 
 
-def _exp_psf_env():
+# The Gaia DR3 stars around the exposure, one query of ESA's archive (~3 s,
+# ~200 kB) or the file `sp stage` put in inputs.gaia: the binaries the PSF star
+# selection rejects, and the colours of the PSF stars.
+if FETCH_EXP_GAIA:
+
+    # From the head process's node, as tile_gaia_stars.
+    localrules: exp_gaia_stars
+
+    rule exp_gaia_stars:
+        input:
+            # Read for where the exposure points, which a new copy does not change.
+            ancient(rules.exp_get_images.output.manifest)
+        output:
+            stars = f"{EXP_DIR}/gaia_stars.npz"
+        params:
+            staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.exp}.npz",
+            image = lambda wc: (f"{exp_dir(wc.exp)}/output/run_sp_exp_Gie/"
+                                f"get_images_runner/output/image-{wc.exp}.fitsfz"),
+            script_hash = script_hash("build_gaia_binaries.py")
+        threads: 1
+        retries: 3
+        resources:
+            mem_mb = 2000,
+            runtime = 30
+        shell:
+            "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
+            f"python {SCRIPTS}/build_gaia_binaries.py --exposure '{{params.image}}'"
+            " --include-stars --output {output.stars}; fi"
+
+
+def _exp_psf_env(exp):
     env = {}
+    fetched_stars = f"{exp_dir(exp)}/gaia_stars.npz"
     if PSF_MODEL == "psfex":
         if PSFEX_CONFIG != "default_0p7.psfex":
             env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
@@ -167,11 +202,13 @@ def _exp_psf_env():
             env["SP_BPZ_DIR"] = BPZ_DIR
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
+        elif FETCH_EXP_GAIA and run_config.lacks_star_colours(config):
+            env["SP_GAIA_COLOUR_CAT"] = fetched_stars
         if OWN_STAR_COLOUR_CAT:
             env["SP_OWN_STAR_COLOUR_CAT"] = OWN_STAR_COLOUR_CAT
     if PSF_STAR_SELECTION != "star_selection":
         env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
-        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT or fetched_stars
     if STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
         env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
@@ -216,13 +253,14 @@ rule exp_psf:
     input:
         (rules.exp_weightmask.output.manifest
          if EXPOSURE_MASKING == "weightmask"
-         else rules.exp_split.output.manifest)
+         else rules.exp_split.output.manifest),
+        [rules.exp_gaia_stars.output.stars] if FETCH_EXP_GAIA else []
     output:
         manifest = f"{EXP_DIR}/manifests/exp_psf.json"
     log:
         f"{EXP_DIR}/logs/exp_psf.json"
     params:
-        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env()),
+        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp)),
         script_hash = SCRIPT_HASH
     threads: 2 if PSF_MODEL == "mccd" else 8
     retries: 2

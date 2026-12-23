@@ -233,6 +233,35 @@ def fetches_gaia(config):
                 and not config.get("gaia_star_cat"))
 
 
+# The psfex_reg_prior values that fit a colour term, a copy of
+# jax_psf_package's, for the same reason as BLEND_HANDLINGS.
+COLOUR_PSF_PRIORS = ("stack5", "jax_nonaffine_chromatic", "stack5_shared_optics")
+
+
+def lacks_gaia_binaries(config):
+    """Whether the PSF star selection vetoes Gaia's binaries and no
+    `gaia_binary_cat` holds them."""
+    return ((config.get("psf_star_selection") or "star_selection") != "star_selection"
+            and not config.get("gaia_binary_cat"))
+
+
+def lacks_star_colours(config):
+    """Whether the PSF model has a colour term and no file named in the run
+    config holds the stars' colours."""
+    return (config.get("psfex_reg_prior") in COLOUR_PSF_PRIORS
+            and not any(config.get(k) for k in
+                        ("gaia_colour_cat", "own_star_colour_cat", "bpz_dir")))
+
+
+def fetches_exposure_gaia(config):
+    """Whether the run gets the Gaia stars around each exposure itself: on real
+    sky, where a PSF fit (any of `star_split_passes`) lacks them."""
+    fits = [{**config, **p} for p in config.get("star_split_passes") or [{}]]
+    return (config.get("input_type", "data") == "data"
+            and (config.get("psf_model") or "psfex") == "psfex"
+            and any(lacks_gaia_binaries(c) or lacks_star_colours(c) for c in fits))
+
+
 def load(config_yaml, run_config=None):
     with open(config_yaml) as f:
         config = yaml.safe_load(f) or {}
