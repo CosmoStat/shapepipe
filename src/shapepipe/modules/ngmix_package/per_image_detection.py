@@ -548,6 +548,7 @@ class Coadder:
         # The reconvolution PSF differs between epochs. These filters bring
         # every epoch to one PSF, on which a constant source has one flux.
         sr2 = np.asarray(sigma_reconv, dtype=float) ** 2
+        self.var_plain = pixel_var * [noise_at(t, self.sigma_ex) for t in noise_tables]
         self.sigma_same = np.sqrt(self.sigma_ex ** 2 + sr2.max() - sr2)
         self.var_same = pixel_var * [
             noise_at(t, s) for t, s in zip(noise_tables, self.sigma_same)
@@ -562,28 +563,17 @@ class Coadder:
             out += self.wmap[e] * sample(img, *self.coords[e])
         return out
 
-    def disagree(self, images, rows, cols):
-        """Whether the epochs disagree about the flux at grid pixels ``(rows, cols)``.
-
-        Each epoch's flux is read from its image at one PSF
-        (``sigma_same``). Their scatter about the inverse-variance mean is a
-        chi-square of one less than the number of epochs seen there, so a
-        detection on a single epoch passes.
-        """
-        flux = np.array([
-            sample(gauss_filter(img, ep, s), r[rows, cols], c[rows, cols])
-            for img, ep, s, (r, c) in zip(
-                images, self.epochs, self.sigma_same, self.coords
-            )
-        ])
+    def record(self, images, rows, cols):
+        """Each epoch's flux and noise at the grid pixels, at one PSF and through the plain existence filter."""
+        def read(sigmas):
+            return np.array([
+                sample(gauss_filter(img, ep, s), r[rows, cols], c[rows, cols])
+                for img, ep, s, (r, c) in zip(images, self.epochs, sigmas, self.coords)
+            ])
         seen = self.wmap[:, rows, cols] > 0
-        var = self.var_same[:, None]
-        mean = (seen * flux / var).sum(axis=0) / (seen / var).sum(axis=0)
-        chi2 = (
-            seen * (flux - mean) ** 2 / (var + (FLUX_TOL * mean) ** 2)
-        ).sum(axis=0)
-        dof = seen.sum(axis=0) - 1
-        return chdtrc(np.maximum(dof, 1), chi2) < AGREE_P
+        flux = np.where(seen, read(self.sigma_same), np.nan)
+        plain = np.where(seen, read([self.sigma_ex] * len(self.epochs)), np.nan)
+        return flux, np.sqrt(self.var_same), plain, np.sqrt(self.var_plain)
 
     def decisions(self, images):
         """Footprints of one metacalibrated image: :func:`decide` on its coadds,
@@ -605,9 +595,8 @@ class Coadder:
         if status:
             found = list(status)
             peaks = np.array(ndimage.maximum_position(nu, labels, found))
-            for lab in np.array(found)[self.disagree(images, *peaks.T)]:
-                labels[labels == lab] = -lab
-                del status[int(lab)]
+            flux, err, plain, err_plain = self.record(images, *peaks.T)
+            self.rec = {lab: (flux[:, k], err, plain[:, k], err_plain) for k, lab in enumerate(found)}
         return labels, status, nu, self.coadd(images)
 
     def segments(self, images, candidate, unshear):
@@ -647,7 +636,7 @@ class Coadder:
                 n_seg=len(status),
                 central=int(lab == central),
                 mask=neighbour_mask(labels, lab),
-                epochs=epochs,
+                epochs=epochs, rec=self.rec[lab],
             ))
         rows.sort(key=lambda s: s["r2"])
         return rows
@@ -735,6 +724,7 @@ def detection_columns(seg):
         "det_area": seg["area"],
         "det_n_seg": seg["n_seg"],
         "det_central": seg["central"],
+        **recorded(seg["rec"]),
     }
 
 
@@ -754,3 +744,15 @@ def slot_rows(per_type, types):
         }
         for k in range(n_rows)
     ]
+
+
+N_REC = 8
+
+
+def recorded(rec):
+    """The recorded fluxes as catalogue entries: NaN past the last epoch or where one is left out."""
+    out = {}
+    for name, a in zip(("f", "s", "p", "q"), rec):
+        a = np.concatenate([a, np.full(N_REC, np.nan)])[:N_REC]
+        out.update({f"det_{name}{k}": float(a[k]) for k in range(N_REC)})
+    return out

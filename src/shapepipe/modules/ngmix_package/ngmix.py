@@ -183,6 +183,7 @@ PER_IMAGE_COLUMNS = {
     'det_central': (-1, 'int8'),
     'ra': (np.nan, 'float64'),
     'dec': (np.nan, 'float64'),
+    **{f"det_{n}{k}": (np.nan, 'float32') for n in "fspq" for k in range(8)},
 }
 
 # Tile rows farther than this [arcsec] from an object cannot bound its
@@ -463,6 +464,8 @@ def per_image_entries(out, fit, row):
     for key in ("status", "area", "n_seg", "central"):
         out[f"det_{key}"].append(int(fit.get(f"det_{key}", -1)))
     out["det_nu"].append(float(fit.get("det_nu", np.nan)))
+    for key in (f"det_{n}{k}" for n in "fspq" for k in range(8)):
+        out[key].append(float(fit.get(key, np.nan)))
     ra = dec = np.nan
     if detected:
         u, v = fit["det_u"], fit["det_v"]
