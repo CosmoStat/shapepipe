@@ -409,7 +409,8 @@ def get_tile_number_from_coord(ra, dec, return_type=str):
 
     Return the number of the CFIS stacked image tile whose centre is nearest to
     the input coordinates, first in declination, then in right ascension.
-    This is the inverse to get_tile_coord_from_nixy.
+    This is the inverse to get_tile_coord_from_nixy. The last tile of a row
+    overlaps tile 0; just west of RA 0 the last tile is returned.
 
     Parameters
     ----------
