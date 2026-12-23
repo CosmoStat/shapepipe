@@ -26,11 +26,12 @@ import traceback
 from pathlib import Path
 
 
-def submit_to_server(sock_path: str, payload: dict, timeout: float = 600.0) -> dict:
-    """Send one exposure fit request to a running ``jax_psf_package.gpu_server``."""
+def submit_to_server(sock_path: str, payload: dict) -> dict:
+    """Send one request to a running ``jax_psf_package.gpu_server`` and wait for
+    its answer, however long the requests before it take. A server that dies
+    closes the connection, which raises here."""
     raw = (json.dumps(payload) + "\n").encode("utf-8")
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as conn:
-        conn.settimeout(timeout)
         conn.connect(sock_path)
         conn.sendall(raw)
         conn.shutdown(socket.SHUT_WR)
