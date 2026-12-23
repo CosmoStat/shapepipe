@@ -36,7 +36,7 @@ outputs:
     type: data
     format: hdf5
     description: >-
-      Every exposure's psfex_interp validation catalogue (the 20% held-out stars only, star
+      Every exposure's psfex_interp validation catalogue (the held-out stars only, star
       and PSF-model moments per CCD), stacked by star_cat_merge. Run 1's is run1-snap3/full_starcat_latest.hdf5
       (1.7 GB, 11,194,784 stars), released as v2.0.0 catalogs/stars/ and catalogs/psf/.
     inputs:

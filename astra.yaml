@@ -195,7 +195,7 @@ outputs:
     type: data
     format: hdf5
     description: >-
-      Every exposure's psfex_interp validation catalogue (the 20% held-out stars only, star
+      Every exposure's psfex_interp validation catalogue (the held-out stars only, 20% in run 1, star
       and PSF-model moments per CCD), stacked across campaigns into run1-snap3/full_starcat_latest.hdf5
       (1.7 GB, 11,194,784 stars).
     inputs:
@@ -332,12 +332,13 @@ universes:
       fourfold_zero. The ten commits make the same choice on every decision here. They differ
       only in the N_EPOCH definition of the 237 smk-g17 tiles (rewritten afterwards to the
       PSF-validated count), the tile pairing guard (no tile lost) and older coverage-map fragments
-      (rebuilt). The baseline differs from develop (universes.committed) in three decisions:
-      run 1 predates the per-detection defect columns (shape_measurement.defect_flagging,
+      (rebuilt). The baseline differs from develop (universes.committed) in the decisions listed there.
+      Run 1 predates the per-detection defect columns (shape_measurement.defect_flagging,
       #973), it left PSFEx's SAMPLE_* cuts at their compiled-in values, which develop
       pins to the same numbers (star_selection_psf.psfex_candidate_vetting, #919), and it
-      selected PSF stars with an FWHM box on the highest size peak where develop uses the
-      noise-aware size locus (star_selection_psf.star_selection_box, #1031). Develop
+      selected PSF stars with an FWHM box on the highest size peak where develop uses adaptive-moment
+      sizes and Gaia's binaries (star_selection_psf.star_selection_box). Develop fits the PSF to
+      pixels without PSFEx, and detects on the tile filtered with its PSF. It
       also renders PSFs through a native-pixel resampler that is the identity at run 1's
       settings (#1012), offers a 0.7-sampled PSFEx config that run 1 did not use, and writes
       per-branch metacal shape errors (#1003), a column change outside the record.
@@ -425,14 +426,20 @@ universes:
       shape_measurement.galaxy_pixel_weights: exposure_weight
       star_selection_psf.psf_colour_purification: purify_and_colour
       star_selection_psf.psfex_candidate_vetting: pinned_explicit
-      star_selection_psf.star_selection_box: noise_aware_size_locus
+      star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
+      star_selection_psf.psf_train_validation_split: split_90_10_seeded
       star_selection_psf.psf_reserve_gate: median_residuals
-      star_selection_psf.psf_regularisation: fp_global_deg6
+      star_selection_psf.psf_modelling_software: jax_pixel_nonaffine
+      star_selection_psf.psf_model_complexity: nonaffine_40ccd_pixel_gp
+      star_selection_psf.psf_regularisation: pixel_fisher_gp
+      star_selection_psf.psf_chromaticity: wfc_tensor_dcr_bpz
+      star_selection_psf.psf_brighter_fatter: flux_linear_x_bf
       shape_measurement.metacal_scheme: fusion_filter
       shape_measurement.metacal_engine: numba
       detection.tile_detection: sextractor
       detection.native_detection_columns: enabled
       detection.per_image_detection: per_image
+      detection.detection_threshold_policy: psf_matched_tiles
   v2_1_0_rc2:
     label: v2.1.0-rc.2 (stack-4)
     description: >-
@@ -447,12 +454,17 @@ universes:
     decisions:
       star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
       star_selection_psf.psf_train_validation_split: split_90_10_seeded
+      star_selection_psf.psf_modelling_software: psfex
+      star_selection_psf.psf_model_complexity: pixel_basis_deg2_per_ccd
       star_selection_psf.psf_regularisation: joint_stars
+      star_selection_psf.psf_chromaticity: achromatic
+      star_selection_psf.psf_brighter_fatter: none
       star_selection_psf.psf_sampling: oversampled_0p7
       star_selection_psf.psf_rendering: stamp_phase
       detection.tile_detection: unions_catalogue
       detection.native_detection_columns: disabled
       detection.per_image_detection: tile
+      detection.detection_threshold_policy: megapipe_tiles
       shape_measurement.metacal_engine: auto_jax_numba
       shape_measurement.lm_max_iterations: cap_100
   stack_5_candidate:
