@@ -237,10 +237,25 @@ def fitted_psf_prior(config):
         return prior, ""
     if config.get("input_type", "data") == "image_sims":
         why = "simulated stars and galaxies share one colour"
-    elif not (config.get("frostz_photoz")
-              or (config.get("bpz_dir") and config.get("bpz_table"))):
+    elif config.get("bpz_dir") and config.get("bpz_table"):
+        return prior, ""
+    elif not config.get("frostz_photoz"):
         why = "galaxies have no colours without photo-z (frostz.bundle)"
     else:
+        raw_bands = get(config, "tractor.bands")
+        if raw_bands is not None and raw_bands != "":
+            bands = (
+                [str(b).strip() for b in raw_bands if str(b).strip()]
+                if isinstance(raw_bands, (list, tuple))
+                else [b.strip() for b in str(raw_bands).split(",") if b.strip()]
+            )
+            min_bands = int(get(config, "frostz.min_bands") or 2)
+            if len(bands) < min_bands:
+                why = (
+                    f"frostz needs at least {min_bands} bands for galaxy colours "
+                    f"(tractor.bands has {len(bands)}: {','.join(bands)})"
+                )
+                return PIXEL_PSF_PRIORS[prior], why
         return prior, ""
     return PIXEL_PSF_PRIORS[prior], why
 

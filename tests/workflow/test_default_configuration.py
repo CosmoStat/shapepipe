@@ -108,6 +108,26 @@ def test_without_galaxy_colours_the_psf_has_no_colour_term(
     assert f"as {fitted}: " in log and why in log
 
 
+@pytest.mark.parametrize("bands, min_bands", [("r", None), ("g,r", 3)])
+def test_too_few_photometry_bands_drop_the_psf_colour_term(
+        plan, colours, bands, min_bands):
+    """With frostz on but fewer bands than frostz.min_bands, no galaxy gets a
+    colour, so the PSF drops its colour term instead of correcting stars alone."""
+    frostz = dict(PHOTOMETRY["frostz"])
+    if min_bands is not None:
+        frostz["min_bands"] = min_bands
+    exports, jobs, log = plan(
+        tractor={**PHOTOMETRY["tractor"], "bands": bands},
+        frostz=frostz,
+        gaia_colour_cat=colours,
+    )
+    assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "rung2_nonaffine"
+    assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
+    assert "SP_FROSTZ_SED" not in exports["tile_vignets"]
+    assert "final_cat_colour.param" not in jobs["final_cat_merge"].shellcmd
+    assert "frostz needs at least" in log
+
+
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
 def test_a_fitted_psf_makes_the_detection_kernel(plan, mode):
     _, jobs, _ = plan(mode)
