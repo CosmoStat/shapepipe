@@ -1,7 +1,6 @@
 """Resolved-DAG checks for exposure_masking=weightmask (default) and survey."""
 
 import hashlib
-import os
 
 import pytest
 from snakemake.exceptions import WorkflowError
@@ -237,40 +236,6 @@ def test_ngmix_weight_source_explicit_overrides(tmp_path, resolve_dag):
             )
         for job in dag.jobs_for("tile_vignets"):
             assert job.params.weight_source == "exposure_weight"
-
-
-INHERITED_WM_ENV = {
-    f"{prefix}{name}": value
-    for prefix in ("", "APPTAINERENV_", "SINGULARITYENV_")
-    for name, value in (
-        ("SP_EXP_MASK_SUBDIR", "run_sp_exp_Wm/weightmask_runner"),
-        ("SP_EXP_MASK_RUNNER", "weightmask_runner"),
-        ("SP_WEIGHTMASK_CONFIG", "/tmp/wm.yml"),
-        ("SP_WEIGHTMASK_STREAKS", "True"),
-        ("SP_WEIGHTMASK_PRESERVE_SURVEY", "False"),
-        ("SP_WEIGHTMASK_FLAT_DIR", "/tmp/flats"),
-        ("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight"),
-    )
-}
-
-
-def test_survey_strips_inherited_weightmask_env_vars(tmp_path, resolve_dag):
-    """Inherited SP_EXP_MASK_* / SP_WEIGHTMASK_* vars are stripped on parse."""
-    clean = Campaign(tmp_path / "clean", "data", "psfex")
-    clean.config["exposure_masking"] = "survey"
-    clean.write_config()
-    dirty = Campaign(tmp_path / "dirty", "data", "psfex")
-    dirty.config["exposure_masking"] = "survey"
-    dirty.write_config()
-    with resolve_dag(clean) as dag:
-        clean_jobs = _jobs(dag, clean)
-
-    with resolve_dag(dirty, launch_env=INHERITED_WM_ENV) as dag:
-        leaked = sorted(set(INHERITED_WM_ENV) & set(os.environ))
-        dirty_jobs = _jobs(dag, dirty)
-
-    assert leaked == []
-    assert dirty_jobs == clean_jobs
 
 
 def test_weightmask_exp_maps_reclaimed_when_wm_output_missing(

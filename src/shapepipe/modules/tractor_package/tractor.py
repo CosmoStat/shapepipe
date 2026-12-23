@@ -27,6 +27,7 @@ from .constants import (
     FLAG_BOUND_HIT,
     FLAG_NEIGHBOURS_DROPPED,
     FLAG_NOT_FITTED,
+    MAX_FRACMASKED,
     NPSF,
     OBJECT_ID_OFFSET,
     PIX_SCALE,
@@ -283,7 +284,9 @@ def fit_tile_arrays(
         Fit a free constant stamp sky jointly during LM, default ``False``.
     sky_refit_sigma : float or None, optional
         When ``sky=False``, refit targets whose ``max_b |SKYSIG_b|`` exceeds
-        this threshold with ``sky=True``. Default ``None`` (flag only).
+        this threshold with ``sky=True``, every flux of theirs included save
+        the GAaP fluxes of objects the sky would leave below -3 sigma.
+        Default ``None`` (flag only).
     n_workers : int, optional
         Number of single-threaded JAX-CPU worker processes when running on CPU
         (ignored on GPU), default ``1``.
@@ -401,7 +404,7 @@ def fit_tile_arrays(
             psf_k_cache[stamp_s] = pk
         return psf_k_cache[stamp_s]
 
-    def _store(idx, res, gf, ge, bucket: scenes.SceneBucket, dropped_sub):
+    def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         out["flux"][idx] = res["flux"]
         out["ferr"][idx] = 1.0 / np.sqrt(
             np.maximum(res["flux_ivar"], 1e-30)
@@ -416,8 +419,8 @@ def fit_tile_arrays(
         out["psf_ferr"][idx] = 1.0 / np.sqrt(
             np.maximum(res["psf_flux_ivar"], 1e-30)
         )
-        out["gaap"][idx] = gf
-        out["gaap_err"][idx] = ge
+        out["gaap"][idx] = res["gaap"]
+        out["gaap_err"][idx] = res["gaap_err"]
         out["sw"][idx] = res["sw_flux"]
         out["sw_err"][idx] = np.sqrt(np.maximum(res["sw_var"], 0.0))
         out["rchisq"][idx] = res["rchisq"]
@@ -446,6 +449,21 @@ def fit_tile_arrays(
         )
         flg |= np.where(~any_valid, FLAG_NOT_FITTED, 0)
         out["flags"][idx] = flg
+
+    def _store_refit(idx, res, bucket: scenes.SceneBucket, dropped_sub):
+        # A sky that trades off against an extended model is far above the
+        # light on the stamp. It shows as a significantly negative GAaP flux;
+        # such an object keeps the fluxes measured without a sky, in every
+        # band so that its colours stay on one footing.
+        oversubtracted = np.any(
+            (res["fracmasked"] <= MAX_FRACMASKED)
+            & (res["gaap"] < -3.0 * res["gaap_err"]),
+            axis=1,
+        )
+        res["gaap"] = np.where(
+            oversubtracted[:, None], out["gaap"][idx], res["gaap"]
+        )
+        _store(idx, res, bucket, dropped_sub)
 
     try:
         for bucket in buckets:
@@ -490,16 +508,7 @@ def fit_tile_arrays(
                     )
                 parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
                 for sp, part in zip(splits, parts):
-                    gf = part.pop("gaap")
-                    ge = part.pop("gaap_err")
-                    _store(
-                        bucket.idx[sp],
-                        part,
-                        gf,
-                        ge,
-                        bucket,
-                        bucket.dropped[sp],
-                    )
+                    _store(bucket.idx[sp], part, bucket, bucket.dropped[sp])
                 sec = time.perf_counter() - t_start
                 key = (bucket.S, bucket.K)
                 timing.append(
@@ -538,54 +547,25 @@ def fit_tile_arrays(
                     img, ivar, bucket.corner[sl], bucket.S
                 )
                 th0_sub = scenes.start_params(bucket.nbr[sl], re0)
-                if eng_name.startswith("jax"):
-                    res = eng.fit_scenes(
-                        d_sub,
-                        v_sub,
-                        psf_k,
-                        cells[idx_sub],
-                        bucket.x0[sl],
-                        bucket.y0[sl],
-                        th0_sub,
-                        np.zeros_like(bucket.active[sl]),
-                        bucket.active[sl],
-                        free=bucket.free[sl],
-                        n_iter=n_iter,
-                        chunk=chunk_sz,
-                        sky=sky,
-                        sig_w=sig_w_all[sl],
-                        device=jax_dev,
-                        sig_floor=sw_sig_floor,
-                    )
-                    gf = res.pop("gaap")
-                    ge = res.pop("gaap_err")
-                else:
-                    res = eng.fit_scenes(
-                        d_sub,
-                        v_sub,
-                        psf_k,
-                        cells[idx_sub],
-                        bucket.x0[sl],
-                        bucket.y0[sl],
-                        th0_sub,
-                        np.zeros_like(bucket.active[sl]),
-                        bucket.active[sl],
-                        free=bucket.free[sl],
-                        n_iter=n_iter,
-                        chunk=chunk_sz,
-                        sky=sky,
-                        sig_floor=sw_sig_floor,
-                    )
-                    gf, ge = eng.gaap_photometry(
-                        d_sub,
-                        v_sub,
-                        psf_k,
-                        cells[idx_sub],
-                        bucket.x0[sl, 0],
-                        bucket.y0[sl, 0],
-                        sig_w_all[sl],
-                    )
-                _store(idx_sub, res, gf, ge, bucket, bucket.dropped[sl])
+                res = eng.fit_scenes(
+                    d_sub,
+                    v_sub,
+                    psf_k,
+                    cells[idx_sub],
+                    bucket.x0[sl],
+                    bucket.y0[sl],
+                    th0_sub,
+                    np.zeros_like(bucket.active[sl]),
+                    bucket.active[sl],
+                    free=bucket.free[sl],
+                    n_iter=n_iter,
+                    chunk=chunk_sz,
+                    sky=sky,
+                    sig_w=sig_w_all[sl],
+                    device=jax_dev,
+                    sig_floor=sw_sig_floor,
+                )
+                _store(idx_sub, res, bucket, bucket.dropped[sl])
 
             sec = time.perf_counter() - t_start
             key = (bucket.S, bucket.K)
@@ -649,17 +629,7 @@ def fit_tile_arrays(
                     )
                 parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
                 for sp, part in zip(splits, parts):
-                    part.pop("gaap", None)
-                    part.pop("gaap_err", None)
-                    sp_idx = bucket.idx[sp]
-                    _store(
-                        sp_idx,
-                        part,
-                        out["gaap"][sp_idx],
-                        out["gaap_err"][sp_idx],
-                        bucket,
-                        bucket.dropped[sp],
-                    )
+                    _store_refit(bucket.idx[sp], part, bucket, bucket.dropped[sp])
                 continue
 
             psf_k = _get_psfk(bucket.S)
@@ -672,23 +642,13 @@ def fit_tile_arrays(
                 if eng_name.startswith("jax")
                 else None
             )
-            fit_kwargs = dict(
-                free=bucket.free[loc],
-                n_iter=n_iter,
-                chunk=chunk_sz,
-                sky=True,
-                sig_floor=sw_sig_floor,
-            )
-            if eng_name.startswith("jax"):
-                sig_w_loc = np.minimum(
-                    np.sqrt(
-                        (fr_clean[idx_sub] / 1.1774) ** 2
-                        + (0.7 / PIX_SCALE) ** 2
-                    ),
-                    bucket.S / 6.0,
-                ).astype(np.float32)
-                fit_kwargs["sig_w"] = sig_w_loc
-                fit_kwargs["device"] = jax_dev
+            sig_w_loc = np.minimum(
+                np.sqrt(
+                    (fr_clean[idx_sub] / 1.1774) ** 2
+                    + (0.7 / PIX_SCALE) ** 2
+                ),
+                bucket.S / 6.0,
+            ).astype(np.float32)
             res = eng.fit_scenes(
                 d_sub,
                 v_sub,
@@ -699,18 +659,15 @@ def fit_tile_arrays(
                 th0_sub,
                 np.zeros_like(bucket.active[loc]),
                 bucket.active[loc],
-                **fit_kwargs,
+                free=bucket.free[loc],
+                n_iter=n_iter,
+                chunk=chunk_sz,
+                sky=True,
+                sig_w=sig_w_loc,
+                device=jax_dev,
+                sig_floor=sw_sig_floor,
             )
-            res.pop("gaap", None)
-            res.pop("gaap_err", None)
-            _store(
-                idx_sub,
-                res,
-                out["gaap"][idx_sub],
-                out["gaap_err"][idx_sub],
-                bucket,
-                bucket.dropped[loc],
-            )
+            _store_refit(idx_sub, res, bucket, bucket.dropped[loc])
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
@@ -719,7 +676,7 @@ def fit_tile_arrays(
     out["rchisq"] *= corr2[None, :]
 
     ok_mask = (
-        (out["npix"] > 0)
+        (out["fracmasked"] <= MAX_FRACMASKED)
         & np.isfinite(out["flux"])
         & np.isfinite(out["ferr"])
         & ((out["flags"] & FLAG_NOT_FITTED)[:, None] == 0)

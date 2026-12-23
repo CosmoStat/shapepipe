@@ -175,6 +175,7 @@ PSF_STAR_SELECTIONS = (
     "star_selection",
     "star_selection_hsm_gaia",
     "star_selection_hsm_gaia_90",
+    "star_selection_hsm_gaia_all",
 )
 PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
 if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
@@ -182,11 +183,16 @@ if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
         f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
         f"{list(PSF_STAR_SELECTIONS)}.")
 # Percentage of the stars held out of the PSF fit, RATIO in the .setools file.
-STAR_TEST_RATIO = 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90" else 20
+STAR_TEST_RATIO = (
+    0 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_all"
+    else 10 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_90"
+    else 20
+)
 STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
 if STAR_TEST_RATIO != 20 and PSF_MODEL == "mccd":
     raise WorkflowError(
-        f"psf_star_selection={PSF_STAR_SELECTION!r} splits the stars 90/10, and "
+        f"psf_star_selection={PSF_STAR_SELECTION!r} splits the stars "
+        f"{STAR_TRAIN_RATIO}/{STAR_TEST_RATIO}, and "
         "config_exp_mccd.ini reads the 80/20 split.")
 
 
@@ -348,6 +354,26 @@ PSFEX_REG_PRIOR = str(config.get("psfex_reg_prior", "zero") or "zero")
 PSFEX_REG_FP_DEGREE = str(config.get("psfex_reg_fp_degree", "1") or "1")
 PSFEX_REG_STATIC_TEMPLATE = str(config.get("psfex_reg_static_template", "") or "")
 PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
+_STAR_FIT_PRIORS = (
+    "joint_stars",
+    "jax_pixel",
+    "rung2_nonaffine",
+    "stack5",
+    "jax_nonaffine",
+    "jax_nonaffine_chromatic",
+    "jax_nonaffine_shared_optics",
+    "stack5_shared_optics",
+)
+if STAR_TEST_RATIO == 0:
+    if PSF_GALAXIES_HELD_OUT:
+        raise WorkflowError(
+            "psf_galaxies_held_out: true has no meaning when "
+            "psf_star_selection=star_selection_hsm_gaia_all holds no stars out.")
+    if PSF_MODEL == "psfex" and PSFEX_REG_PRIOR not in _STAR_FIT_PRIORS:
+        raise WorkflowError(
+            f"psf_star_selection=star_selection_hsm_gaia_all requires a "
+            f"psfex_reg_prior that writes STAR_FIT ({', '.join(_STAR_FIT_PRIORS)}); "
+            f"got {PSFEX_REG_PRIOR!r}.")
 # Static per-CCD (dg1, dg2) map added to the PSF's star-field grid (empty =
 # off); a relative path is under workflow/.
 PSF_STATIC_CCD_MAP = str(config.get("psf_static_ccd_map", "") or "")
@@ -533,71 +559,22 @@ if WEIGHTMASK_FLAT_DIR and not Path(WEIGHTMASK_FLAT_DIR).is_dir():
     raise WorkflowError(
         f"Invalid weightmask_flat_dir={WEIGHTMASK_FLAT_DIR!r}: directory does not exist.")
 
-# The committed inis read SP_SEG_VIGNET, SP_BLEND_HANDLING, SP_PSFEX_CONFIG,
-# SP_STAMP_PHASE, SP_PSFEX_REG_*, and SP_EXP_MASK_* / SP_WEIGHTMASK_* with the
-# modules' own defaults, and only the owning rules export them. Drop any copy
-# the launching shell carries, bare or as the APPTAINERENV_/SINGULARITYENV_
-# forms that survive --cleanenv, so a job inherits none: the slurm executor
-# submits with --export=ALL from this
-# process's environment, and each job re-parses this file before its shell runs.
-for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
-    for _name in (
-        "SP_SEG_VIGNET",
-        "SP_BLEND_HANDLING",
-        "SP_PSFEX_CONFIG",
-        "SP_STAMP_PHASE",
-        "SP_PSF_GALAXIES_HELD_OUT",
-        "SP_NGMIX_BACKEND",
-        "SP_SEED_BOX_RANK",
-        "SP_PER_IMAGE_DETECTION",
-        "SP_PSFEX_REG_LAMBDA",
-        "SP_PSFEX_REG_LAMBDA_LIN",
-        "SP_PSFEX_REG_PRIOR",
-        "SP_PSFEX_REG_FP_DEGREE",
-        "SP_PSFEX_REG_STATIC_TEMPLATE",
-        "SP_PSF_RESERVE_REF_N",
-        "SP_STAR_SPLIT_HALF",
-        "SP_STAR_SPLIT_MODE",
-        "SP_STAR_FIELD_EPS",
-        "SP_PSF_STATIC_CCD_MAP",
-        "SP_PSF_STAR_THRESH",
-        "SP_PSFEX_REG_STAR_THRESH",
-        "SP_EXP_PSF_MODULES",
-        "SP_TILE_VIGNETS_MODULES",
-        "SP_ALLOW_EXISTING_RUN_DIR",
-        "SP_GAIA_BINARY_CAT",
-        "SP_STAR_SELECTION",
-        "SP_STAR_TRAIN_RATIO",
-        "SP_STAR_TEST_RATIO",
-        "SP_EXP_MASK_SUBDIR",
-        "SP_EXP_MASK_RUNNER",
-        "SP_WEIGHTMASK_CONFIG",
-        "SP_WEIGHTMASK_STREAKS",
-        "SP_WEIGHTMASK_PRESERVE_SURVEY",
-        "SP_WEIGHTMASK_FLAT_DIR",
-        "SP_NGMIX_WEIGHT_SOURCE",
-        "SP_EXP_SX_CHECKIMAGE",
-        "SP_VIGNET_SKIP_BKG_RMS",
-        "SP_HSC_Z_DIR",
-        "SP_BPZ_DIR",
-        "SP_BPZ_TABLE",
-        "SP_NATIVE_DETECTION_COLS",
-        "SP_GAIA_STAR_CAT",
-        "SP_GENSHEAR_ESTIMATOR",
-        "SP_GENSHEAR_IV_SNR_KNEE",
-        "SP_GENSHEAR_SNR_LO",
-        "SP_GENSHEAR_CENTROID_SOURCE",
-        "SP_GENSHEAR_EXTERNAL_CENTROIDS",
-        "SP_GENSHEAR_SIZE_CUTS",
-        "SP_GAIA_COLOUR_CAT",
-        "SP_OWN_STAR_COLOUR_CAT",
-        "SP_TRACTOR_PHOT",
-        "SP_CHROMATIC_PSF",
-        "SP_FROSTZ_SED",
-        "SP_FROSTZ_FLUX_MODE",
-        "SP_FROSTZ_MIN_BANDS",
-    ):
-        os.environ.pop(_prefix + _name, None)
+# A job takes its SP_* variables from the run config, through its rule's exports,
+# and nothing else: --cleanenv keeps the launching shell's own out of the
+# container. The APPTAINERENV_/SINGULARITYENV_ forms get past it, unseen in the
+# job's command, and would replace the run's PSF or options, so a run refuses
+# them, but for the GPU servers' addresses, which allocation.py and
+# gpu_servers.py set.
+_from_shell = sorted(
+    name for name in os.environ
+    if name.startswith(("APPTAINERENV_SP_", "SINGULARITYENV_SP_"))
+    and name.split("ENV_", 1)[1] not in (
+        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER"))
+if _from_shell:
+    raise WorkflowError(
+        f"The launching shell sets {', '.join(_from_shell)}, which every job would "
+        "read and the run config would not show. Unset them; a variable the run "
+        "needs goes in its config: `apptainer_args: --env NAME=VALUE`.")
 
 # SP_PHASE is set by bin/sp and NOWHERE else: `prepare`/`compute` on the two
 # invocations of `sp run`, `passthrough` on direct commands (`sp --unlock`, `sp
@@ -1086,9 +1063,9 @@ def tractor_targets():
 
 
 def frostz_targets():
-    """Each tile's published frostz table, when frostz runs as its own stage
-    (fused, tile_tractor publishes it beside the photometry)."""
-    if not FROSTZ_PHOTOZ or FROSTZ_FUSED:
+    """Each tile's published frostz table, from tile_tractor (fused) or
+    tile_frostz."""
+    if not FROSTZ_PHOTOZ:
         return []
     return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
             for t in TILES_READY]
@@ -1708,7 +1685,7 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
 
 
 def sp_shell(stage, config_name, *, check_args="", post="",
-             config_dir="$SP_CONFIG"):
+             config_dir="$SP_CONFIG", batch="{threads}"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
     check_args supplies extra completeness flags; tile_vignets uses it to check
@@ -1716,7 +1693,8 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     bash after the check; tile_make_cat publishes final_cat there, guarded on rc.
 
     Format rule placeholders here, not inside params.pre (see unit_pre).
-    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request.
+    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request;
+    a stage whose module starts its own processes passes batch="1".
 
     Capture ShapePipe's exit status so completeness still runs after failure.
     Pass it as --job-rc to combine process status with product counts; see
@@ -1725,7 +1703,7 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     return (
         "{params.pre}\n"
         "rc=0\n"
-        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {{threads}} || rc=$?\n"
+        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {batch} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
         f"{check_args}"
         " --log {log} --job-rc \"$rc\" || rc=1\n"
@@ -1777,6 +1755,9 @@ def _report(status):
     shell(f"SP_TILE_DETECTION='{TILE_DETECTION}' "
           f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
           f"SP_SHAPE_ESTIMATOR='{SHAPE_ESTIMATOR}' "
+          f"SP_TRACTOR_PHOTOMETRY='{TRACTOR_PHOTOMETRY}' "
+          f"SP_FROSTZ_PHOTOZ='{FROSTZ_PHOTOZ}' "
+          f"SP_FROSTZ_FUSED='{FROSTZ_FUSED}' "
           f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
           f"--index {INDEX_DB} --status {status} || true")
 

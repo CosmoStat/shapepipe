@@ -1122,12 +1122,24 @@ def solve_stage2_fisher_gp(
     if optics_ctx is not None:
         pred_mean_out = pred_mean_out + optics_ctx["static_te"]
 
+    R_blk_tr = np.asarray(R_blk_pad)[:n_tr]
+    loo_cov_tr = np.asarray(loo_cov_pad)[:n_tr]
+    y_tr_final = np.einsum("nij,nj->ni", F3_inv_tr, h_adj_tr) + off_tr_pad[:n_tr]
+    if return_loo:
+        Q_inv = R_blk_tr + loo_cov_tr
+        alpha_tr = np.linalg.solve(Q_inv, loo_res[..., None])[..., 0]
+        loo_shift = -np.einsum("nij,nj->ni", loo_cov_tr, alpha_tr)
+    else:
+        loo_shift = np.zeros((n_tr, 3), dtype=np.float64)
+
     return dict(
         pred_mean=pred_mean_out,
         pred_cov=np.asarray(pred_cov_pad)[:n_cov],
         loo_resid=loo_res,
-        loo_psf_cov=np.asarray(loo_cov_pad)[:n_tr],
-        R_blocks=np.asarray(R_blk_pad)[:n_tr],
+        loo_psf_cov=loo_cov_tr,
+        loo_shift=loo_shift,
+        y_tr=y_tr_final,
+        R_blocks=R_blk_tr,
         rob_w_tr=rob_w_tr,
         bf_slopes_3=bf_slopes_3,
         chrom_fit=chrom_fit,

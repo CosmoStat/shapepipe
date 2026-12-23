@@ -2,6 +2,7 @@
 
 import numpy as np
 import pytest
+from astropy.coordinates import Angle
 from astropy.io import fits
 
 from shapepipe.modules.pastecat_package.pastecat import PasteCat
@@ -78,6 +79,21 @@ def test_cfis_find_image_at_coord_already_set_raises_cfis_error():
             "r",
             "tile",
         )
+
+
+@pytest.mark.parametrize("niy", range(230, 351, 10))
+def test_cfis_tile_number_covers_the_whole_tile(niy):
+    """A position up to 0.24 deg from a tile's centre is in that tile, at the
+    centre and the corners alike."""
+    dec_c = niy / 2 - 90
+    for nix in range(1, int(720 * np.cos(np.radians(dec_c))), 37):
+        ra_c, _ = cfis.get_tile_coord_from_nixy(nix, niy)
+        for dx, dy in ((0, 0), (-1, -1), (-1, 1), (1, -1), (1, 1)):
+            ra = ra_c.degree + 0.24 * dx / np.cos(np.radians(dec_c))
+            position = (Angle(ra, unit="deg"),
+                        Angle(dec_c + 0.24 * dy, unit="deg"))
+            assert cfis.get_tile_number_from_coord(
+                *position, return_type=int) == (nix, niy)
 
 
 def test_fits_catalogue_get_header_value(tmp_path):

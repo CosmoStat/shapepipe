@@ -683,28 +683,29 @@ if TRACTOR_PHOTOMETRY:
         output:
             manifest = f"{TILE_DIR}/manifests/tile_tractor.json",
             phot = f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet",
+            **({"sed": f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet"}
+               if FROSTZ_FUSED else {}),
+        log:
+            f"{TILE_DIR}/logs/tile_tractor.json"
         params:
             pre = lambda wc: unit_pre(
                 "tile_tractor", wc.tile, env=tractor_env()
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
+            script_hash = SCRIPT_HASH,
         threads: int(TRACTOR_CFG.get("n_workers", 1))
         resources:
             mem_mb = lambda wc, attempt: 16000 * attempt,
             runtime = lambda wc, attempt: 30 * attempt,
         shell:
-            "{params.pre}\n"
-            "set -euo pipefail\n"
             "export SP_TRACTOR_N_WORKERS={threads}\n"
-            'shapepipe_run -c "$SP_CONFIG/config_tile_Tr.ini" -b 1\n'
-            'test -s "{params.parquet}"\n'
-            'if [ -n "{params.frostz_pq}" ]; then test -s "{params.frostz_pq}"; '
-            'cp "{params.frostz_pq}" "$(dirname "{output.phot}")/frostz_sed-{wildcards.tile}.parquet"; fi\n'
-            'cp "{params.parquet}" "{output.phot}"\n'
-            'mkdir -p "$(dirname "{output.manifest}")"\n'
-            'printf \'{{"stage":"tile_tractor","status":"ok","parquet":"%s"}}\\n\' '
-            '"{params.parquet}" > "{output.manifest}"\n'
+            + sp_shell("tile_tractor", "config_tile_Tr.ini", batch="1",
+                       post="if [ $rc -eq 0 ]; then\n"
+                            '  cp -f "{params.parquet}" "{output.phot}"\n'
+                            + ('  cp -f "{params.frostz_pq}" "{output.sed}"\n'
+                               if FROSTZ_FUSED else "")
+                            + "fi\n")
 
 
 if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
@@ -735,25 +736,24 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
         output:
             manifest = f"{TILE_DIR}/manifests/tile_frostz.json",
             sed = f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet",
+        log:
+            f"{TILE_DIR}/logs/tile_frostz.json"
         params:
             pre = lambda wc: unit_pre(
                 "tile_frostz", wc.tile, env=frostz_env(wc.tile)
             ),
             parquet = lambda wc: frostz_sed(wc.tile),
+            script_hash = SCRIPT_HASH,
         threads: int(FROSTZ_CFG.get("n_workers", 8))
         resources:
             mem_mb = lambda wc, attempt: 8000 * attempt,
             runtime = lambda wc, attempt: 15 * attempt,
         shell:
-            "{params.pre}\n"
-            "set -euo pipefail\n"
             "export SP_FROSTZ_WORKERS={threads}\n"
-            'shapepipe_run -c "$SP_CONFIG/config_tile_Frostz.ini" -b 1\n'
-            'test -s "{params.parquet}"\n'
-            'cp "{params.parquet}" "{output.sed}"\n'
-            'mkdir -p "$(dirname "{output.manifest}")"\n'
-            'printf \'{{"stage":"tile_frostz","status":"ok","parquet":"%s"}}\\n\' '
-            '"{params.parquet}" > "{output.manifest}"\n'
+            + sp_shell("tile_frostz", "config_tile_Frostz.ini", batch="1",
+                       post="if [ $rc -eq 0 ]; then\n"
+                            '  cp -f "{params.parquet}" "{output.sed}"\n'
+                            "fi\n")
 
 # The tables tile_make_cat joins to the catalogue. tile_vignets waits for them
 # too, whether or not its PSF model reads their colours: tile_make_cat also

@@ -36,6 +36,9 @@ and one metacalibrated image:
    (``sextractor_package.decouple_detection``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
    existence from the existence filter at ``NSIG_EXIST``.
+   A detection whose epochs disagree about its flux is an asteroid, a piece of
+   a satellite or bleed trail, or what is left of a cosmic ray, and becomes no
+   row (:meth:`Coadder.disagree`). It stays a neighbour of the others.
 3. Each detected segment whose centre lies in the patch's cell becomes a row
    (:func:`patch_rows`). Metacalibration shears each patch about its own
    centre, so a sheared image's centres are taken back to the unsheared sky
@@ -69,6 +72,7 @@ sheared image's own selected rows.
 import numpy as np
 from numba import njit
 from scipy import fft, ndimage
+from scipy.special import chdtrc
 
 from .batches import shear_matrices
 
@@ -100,6 +104,12 @@ MASK_HALF = 40
 # a point source's filtered light comes from its flagged pixels: the masked
 # fraction above which metadetection drops an object.
 DEFECT_SHARE = 0.1
+
+# A detection is dropped when the chance that its epochs differ this much in
+# flux is below AGREE_P, allowing each a fractional error FLUX_TOL for zero
+# points, PSF models and variable sources.
+AGREE_P = 1e-4
+FLUX_TOL = 0.1
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
@@ -512,6 +522,13 @@ class Coadder:
             ))
             for s in (self.sigma_out, self.sigma_ex)
         )
+        # The reconvolution PSF differs between epochs. These filters bring
+        # every epoch to one PSF, on which a constant source has one flux.
+        sr2 = np.asarray(sigma_reconv, dtype=float) ** 2
+        self.sigma_same = np.sqrt(self.sigma_ex ** 2 + sr2.max() - sr2)
+        self.var_same = pixel_var * [
+            noise_at(t, s) for t, s in zip(noise_tables, self.sigma_same)
+        ]
 
     def coadds(self, images, t):
         """Weighted coadds on the grid of image ``t``'s epochs: filtered for
@@ -523,8 +540,31 @@ class Coadder:
                 total += w * sample(plane)
         return out
 
+    def disagree(self, images, t, rows, cols):
+        """Whether image ``t``'s epochs disagree about the flux at grid pixels ``(rows, cols)``.
+
+        Each epoch's flux is read from its image at one PSF
+        (``sigma_same``). Their scatter about the inverse-variance mean is a
+        chi-square of one less than the number of epochs seen there, so a
+        detection on a single epoch passes.
+        """
+        at = self.grid.sky(rows, cols)
+        flux = np.array([
+            Sampler(*ep.pixel(*at))(gauss_filter(img, ep, [s])[0])
+            for img, ep, s in zip(images, self.epochs, self.sigma_same)
+        ])
+        seen = self.wmap[t][:, rows, cols] > 0
+        var = self.var_same[:, None]
+        mean = (seen * flux / var).sum(axis=0) / (seen / var).sum(axis=0)
+        chi2 = (
+            seen * (flux - mean) ** 2 / (var + (FLUX_TOL * mean) ** 2)
+        ).sum(axis=0)
+        dof = seen.sum(axis=0) - 1
+        return chdtrc(np.maximum(dof, 1), chi2) < AGREE_P
+
     def decisions(self, images, t):
-        """Footprints of metacalibrated image ``t`` (:func:`decide` on its coadds).
+        """Footprints of metacalibrated image ``t``: :func:`decide` on its coadds,
+        and :meth:`disagree` at each footprint's peak.
 
         Returns
         -------
@@ -538,7 +578,14 @@ class Coadder:
         f_out, f_ex, image = self.coadds(images, t)
         sig_ex = self.sig_ex[t]
         labels, status = decide(f_out, self.sig_out[t], f_ex, sig_ex)
-        return labels, status, f_ex / np.where(sig_ex > 0, sig_ex, np.inf), image
+        nu = f_ex / np.where(sig_ex > 0, sig_ex, np.inf)
+        if status:
+            found = list(status)
+            peaks = np.array(ndimage.maximum_position(nu, labels, found))
+            for lab in np.array(found)[self.disagree(images, t, *peaks.T)]:
+                labels[labels == lab] = -lab
+                del status[int(lab)]
+        return labels, status, nu, image
 
 
 def visible(row, epoch, defects, sigma_reconv):

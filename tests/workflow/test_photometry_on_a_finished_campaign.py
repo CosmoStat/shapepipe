@@ -44,20 +44,27 @@ def test_the_catalogue_is_remade_with_its_stamps(finished, resolve_dag, extra):
         assert ("tile_ngmix", tile) in needed
 
 
-def test_photometry_that_reruns_remakes_the_stamps_too(finished, resolve_dag):
+@pytest.mark.parametrize("fused, table, rule", [
+    (True, "tractor_phot", "tile_tractor"),
+    (True, "frostz_sed", "tile_tractor"),
+    (False, "frostz_sed", "tile_frostz"),
+])
+def test_photometry_that_reruns_remakes_the_stamps_too(
+        finished, resolve_dag, fused, table, rule):
     """On tiles that have photometry, whatever reruns it (here a deleted table;
     a changed option schedules the same rule) takes the stamps along."""
-    finished.config["tractor"] = TRACTOR
+    finished.config.update(
+        tractor=TRACTOR, frostz={**FROSTZ, "fused_with_tractor": fused})
     finished.write_config()
     seed_outputs(finished, resolve_dag)
     with resolve_dag(finished) as dag:
         assert not _needed(dag)
     for tile in finished.ready:
-        finished.final_cat(tile).with_name(f"tractor_phot-{tile}.parquet").unlink()
+        finished.final_cat(tile).with_name(f"{table}-{tile}.parquet").unlink()
     with resolve_dag(finished) as dag:
         needed = _needed(dag)
     for tile in finished.ready:
-        assert {("tile_tractor", tile), ("tile_vignets", tile),
+        assert {(rule, tile), ("tile_vignets", tile),
                 ("tile_ngmix", tile), ("tile_make_cat", tile)} <= needed
 
 
