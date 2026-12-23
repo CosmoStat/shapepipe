@@ -17,8 +17,8 @@ def with_timeout(timeout, log_file):
 
     Parameters
     ----------
-    timeout : int
-        Timeout limit in seconds
+    timeout : int or None
+        Timeout limit in seconds; ``None`` sets no limit
     log_file : logging.Logger
         Logging instance
 
@@ -39,7 +39,7 @@ def with_timeout(timeout, log_file):
         @wraps(decorated)
         def inner(*args, **kwargs):
             signal.signal(signal.SIGALRM, handler)
-            signal.alarm(timeout)
+            signal.alarm(timeout or 0)
             return decorated(*args, **kwargs)
 
         return inner
