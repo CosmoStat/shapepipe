@@ -522,6 +522,7 @@ def jax_nonaffine_star_fields(
                 k_dyn=cfg.optics_k_dyn,
                 poly_deg=cfg.optics_poly_deg,
                 optics_file=str(cfg.optics_prior_path or ""),
+                t_ref=float(T_ref * (0.187**2)),
             )
             for c in node_ccds:
                 sel_c = exp.ccd[tr_idx] == c
@@ -692,10 +693,11 @@ def jax_pixel_star_fields(
             )
 
     r_ap = float(cfg.aperture_radius)
+    mean_nat0 = render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), sampling, n_nat, 3)
+    _, _, T_m = jax_adaptive_moments(mean_nat0)
+    t_ref_r1 = max(float(T_m[0]), 1e-6)
     if cfg.aperture_sigma_mult > 0.0:
-        mean_nat0 = render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), sampling, n_nat, 3)
-        _, _, T_m = jax_adaptive_moments(mean_nat0)
-        r_ap = float(np.clip(cfg.aperture_sigma_mult * np.sqrt(max(float(T_m[0]) / 2.0, 0.8)), 5.0, 12.0))
+        r_ap = float(np.clip(cfg.aperture_sigma_mult * np.sqrt(max(t_ref_r1 / 2.0, 0.8)), 5.0, 12.0))
 
     in_valid_ccd = np.isin(exp.ccd, node_ccds)
     vig_j = jnp.asarray(exp.vignets, dtype=jnp.float64)
@@ -826,6 +828,7 @@ def jax_pixel_star_fields(
                 has_reserve=has_reserve or effective_train_only,
                 n_stars=len(tr_idx),
                 shared_optics=False,
+                t_ref=float(t_ref_r1 * (0.187**2)),
             )
             for c in node_ccds:
                 sel_c = exp.ccd[tr_idx] == c

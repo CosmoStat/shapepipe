@@ -343,3 +343,24 @@ def test_jax_nonaffine_no_reserve_star_fit_and_validation(tmp_path, prior_mode):
         # Verify positive correlation (catches any sign flip on top-row g2!).
         if np.std(sf_ccd["DG2_LOO"]) > 1e-5:
             assert np.corrcoef(dg2_cat, sf_ccd["DG2_LOO"])[0, 1] > 0.98
+
+    # Verify load_exposure_fit matches shear_psf_leakage.left_out.ExposureFit contract
+    # (ra, dec, row, P, u with size component scaled to HSM_T [arcsec^2] units).
+    all_vals = [fits.getdata(val_dir / f"validation_psf-2236653-{c}.fits", 2) for c in ccds]
+    cat_ccd = np.concatenate([np.full(len(v), c, dtype=np.int32) for c, v in zip(ccds, all_vals)])
+    cat_x = np.concatenate([v["X"] for v in all_vals])
+    cat_y = np.concatenate([v["Y"] for v in all_vals])
+    cat_t = np.concatenate([v["HSM_T_STAR"] for v in all_vals])
+    ef = sf_fit.load_exposure_fit(
+        stars, meta, cat_ccd=cat_ccd, cat_x=cat_x, cat_y=cat_y, cat_t_star=cat_t
+    )
+    assert set(ef) == {"ra", "dec", "row", "P", "u"}
+    assert ef["P"].shape == (3, len(stars), len(stars))
+    assert ef["u"].shape == (3, len(stars))
+    assert np.all(ef["row"] >= 0)
+    # Check that size scaling transforms shift by exactly T_star [arcsec^2].
+    P_rel, u_rel = sf_fit.rebuild_exposure_precision(stars, meta, size_units="relative")
+    E_rel = sf_fit.pair_out_residuals(P_rel, u_rel)
+    E_T = sf_fit.pair_out_residuals(ef["P"], ef["u"])
+    np.testing.assert_allclose(E_T[:2], E_rel[:2], rtol=1e-13, atol=1e-13)
+    np.testing.assert_allclose(E_T[2], E_rel[2] * cat_t[ef["row"]][:, None], rtol=1e-11, atol=1e-11)

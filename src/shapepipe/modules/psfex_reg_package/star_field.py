@@ -222,16 +222,14 @@ def _scales_to_params(scales):
     )
 
 
-def _read_stars_with_meta(path):
-    """Positions, offsets, S/N, vignets, masks, RA, Dec and MAG of a star catalogue."""
+def _read_star_meta(path, n):
+    """Read ``(ra, dec, mag)`` from a star catalogue if present on disk, else NaNs."""
+    if not isinstance(path, (str, os.PathLike)) or not os.path.isfile(path):
+        nan = np.full(n, np.nan, dtype=float)
+        return nan, nan.copy(), nan.copy()
     with fits.open(path) as hdul:
         data = hdul["LDAC_OBJECTS"].data
         names = set(data.names or ())
-        n = len(data)
-        pos = np.column_stack([data["XWIN_IMAGE"], data["YWIN_IMAGE"]]).astype(float)
-        bary = np.column_stack([data["X_IMAGE"], data["Y_IMAGE"]]).astype(float)
-        snr = np.asarray(data["SNR_WIN"], dtype=float)
-        vignets = np.array(data["VIGNET"], dtype=float)
         ra = (
             np.asarray(data["XWIN_WORLD"], dtype=float)
             if "XWIN_WORLD" in names
@@ -247,22 +245,19 @@ def _read_stars_with_meta(path):
             if "MAG_AUTO" in names
             else np.full(n, np.nan, dtype=float)
         )
-    masks = vignets < -1e29
-    return (
-        pos,
-        sextractor_vignet_offsets(pos, bary),
-        snr,
-        np.where(masks, 0, vignets),
-        masks,
-        ra,
-        dec,
-        mag,
-    )
+    return ra, dec, mag
 
 
 def read_stars(path):
     """Positions, vignet offsets, S/N, vignets and masks of a star catalogue."""
-    return _read_stars_with_meta(path)[:5]
+    with fits.open(path) as hdul:
+        data = hdul["LDAC_OBJECTS"].data
+        pos = np.column_stack([data["XWIN_IMAGE"], data["YWIN_IMAGE"]]).astype(float)
+        bary = np.column_stack([data["X_IMAGE"], data["Y_IMAGE"]]).astype(float)
+        snr = np.asarray(data["SNR_WIN"], dtype=float)
+        vignets = np.array(data["VIGNET"], dtype=float)
+    masks = vignets < -1e29
+    return pos, sextractor_vignet_offsets(pos, bary), snr, np.where(masks, 0, vignets), masks
 
 
 def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
@@ -298,7 +293,7 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
         [reg.local_to_global(c["modes"], k)[0] for k, c in ccds.items()], axis=0
     )
     u, v = grid_nodes()
-    nodes, model, stars = {}, {}, []
+    nodes, model, stars, t_ref_pix = {}, {}, [], np.nan
     for k, c in ccds.items():
         mean_loc = mean[::-1, ::-1] if reg.is_top_ccd(k) else mean
         design = reg.ortho_design(u, v)
@@ -307,6 +302,8 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
         shapes = moments(
             native_psf_stamps(np.concatenate([psfs, mean_loc[None]]), c["sampling"], centred)
         )
+        if not np.isfinite(t_ref_pix) and np.isfinite(shapes[-1, 2]):
+            t_ref_pix = float(shapes[-1, 2])
         shapes = fill_failed(relative(shapes[:-1], shapes[-1:]), design)
         if shapes is None:
             continue
@@ -317,9 +314,18 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
             else ((False, c["train"]), (True, c["reserve"]))
         )
         for is_reserve, path in sources:
-            pos, offsets, snr, vignets, masks, ra, dec, mag = _read_stars_with_meta(path)
+            pos, offsets, snr, vignets, masks = read_stars(path)
             if not len(pos):
                 continue
+            ra, dec, mag = (
+                _read_star_meta(path, len(pos))
+                if return_fit
+                else (
+                    np.full(len(pos), np.nan),
+                    np.full(len(pos), np.nan),
+                    np.full(len(pos), np.nan),
+                )
+            )
             psfs = np.tensordot(
                 reg.ortho_design(*reg.ccd_coordinates(pos)), c["modes"], axes=(1, 0)
             )
@@ -416,6 +422,7 @@ def star_fields(ccds, train_only=False, eps=1.0, return_fit=False):
         n_stars=len(snr),
         shared_optics=False,
         eps=eps,
+        t_ref=float(t_ref_pix * (0.187**2)) if np.isfinite(t_ref_pix) else np.nan,
     )
     ccd_arr = geometry["ccd"]
     star_fits = {}
