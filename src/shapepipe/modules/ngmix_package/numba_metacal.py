@@ -117,9 +117,9 @@ def _wrap_idx_nb(j, npad):
 
 @njit(cache=True)
 def _mirror_rfft_pad_nb(half, npad):
-    """Mirror (npad, npad//2+1) rfft2 table -> (npad+6, npad+6) cyclic-padded complex128 table."""
+    """Mirror (npad, npad//2+1) rfft2 table -> (npad+6, npad+6) cyclic-padded table."""
     nhalf = npad // 2 + 1
-    out = np.empty((npad + 6, npad + 6), dtype=np.complex128)
+    out = np.empty((npad + 6, npad + 6), dtype=half.dtype)
     for iy in range(npad):
         for ix in range(nhalf):
             out[iy, ix] = half[iy, ix]
@@ -239,6 +239,47 @@ def _contract6x6_nb(tab, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy
 
 
 @njit(cache=True, inline="always", fastmath=True)
+def _contract6x6_c64_nb(tab, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5):
+    """Separable 6x6 dot product on a cyclic-padded complex64 table in float32."""
+    x0 = np.float32(wx0); x1 = np.float32(wx1); x2 = np.float32(wx2)
+    x3 = np.float32(wx3); x4 = np.float32(wx4); x5 = np.float32(wx5)
+    y0 = np.float32(wy0); y1 = np.float32(wy1); y2 = np.float32(wy2)
+    y3 = np.float32(wy3); y4 = np.float32(wy4); y5 = np.float32(wy5)
+
+    c0 = tab[jy, jx]; c1 = tab[jy, jx + 1]; c2 = tab[jy, jx + 2]
+    c3 = tab[jy, jx + 3]; c4 = tab[jy, jx + 4]; c5 = tab[jy, jx + 5]
+    acc_r = (c0.real * x0 + c1.real * x1 + c2.real * x2 + c3.real * x3 + c4.real * x4 + c5.real * x5) * y0
+    acc_i = (c0.imag * x0 + c1.imag * x1 + c2.imag * x2 + c3.imag * x3 + c4.imag * x4 + c5.imag * x5) * y0
+
+    c0 = tab[jy + 1, jx]; c1 = tab[jy + 1, jx + 1]; c2 = tab[jy + 1, jx + 2]
+    c3 = tab[jy + 1, jx + 3]; c4 = tab[jy + 1, jx + 4]; c5 = tab[jy + 1, jx + 5]
+    acc_r += (c0.real * x0 + c1.real * x1 + c2.real * x2 + c3.real * x3 + c4.real * x4 + c5.real * x5) * y1
+    acc_i += (c0.imag * x0 + c1.imag * x1 + c2.imag * x2 + c3.imag * x3 + c4.imag * x4 + c5.imag * x5) * y1
+
+    c0 = tab[jy + 2, jx]; c1 = tab[jy + 2, jx + 1]; c2 = tab[jy + 2, jx + 2]
+    c3 = tab[jy + 2, jx + 3]; c4 = tab[jy + 2, jx + 4]; c5 = tab[jy + 2, jx + 5]
+    acc_r += (c0.real * x0 + c1.real * x1 + c2.real * x2 + c3.real * x3 + c4.real * x4 + c5.real * x5) * y2
+    acc_i += (c0.imag * x0 + c1.imag * x1 + c2.imag * x2 + c3.imag * x3 + c4.imag * x4 + c5.imag * x5) * y2
+
+    c0 = tab[jy + 3, jx]; c1 = tab[jy + 3, jx + 1]; c2 = tab[jy + 3, jx + 2]
+    c3 = tab[jy + 3, jx + 3]; c4 = tab[jy + 3, jx + 4]; c5 = tab[jy + 3, jx + 5]
+    acc_r += (c0.real * x0 + c1.real * x1 + c2.real * x2 + c3.real * x3 + c4.real * x4 + c5.real * x5) * y3
+    acc_i += (c0.imag * x0 + c1.imag * x1 + c2.imag * x2 + c3.imag * x3 + c4.imag * x4 + c5.imag * x5) * y3
+
+    c0 = tab[jy + 4, jx]; c1 = tab[jy + 4, jx + 1]; c2 = tab[jy + 4, jx + 2]
+    c3 = tab[jy + 4, jx + 3]; c4 = tab[jy + 4, jx + 4]; c5 = tab[jy + 4, jx + 5]
+    acc_r += (c0.real * x0 + c1.real * x1 + c2.real * x2 + c3.real * x3 + c4.real * x4 + c5.real * x5) * y4
+    acc_i += (c0.imag * x0 + c1.imag * x1 + c2.imag * x2 + c3.imag * x3 + c4.imag * x4 + c5.imag * x5) * y4
+
+    c0 = tab[jy + 5, jx]; c1 = tab[jy + 5, jx + 1]; c2 = tab[jy + 5, jx + 2]
+    c3 = tab[jy + 5, jx + 3]; c4 = tab[jy + 5, jx + 4]; c5 = tab[jy + 5, jx + 5]
+    acc_r += (c0.real * x0 + c1.real * x1 + c2.real * x2 + c3.real * x3 + c4.real * x4 + c5.real * x5) * y5
+    acc_i += (c0.imag * x0 + c1.imag * x1 + c2.imag * x2 + c3.imag * x3 + c4.imag * x4 + c5.imag * x5) * y5
+
+    return np.complex64(complex(acc_r, acc_i))
+
+
+@njit(cache=True, inline="always", fastmath=True)
 def _gather_point_nb(tab, npad, inv_dk, kx, ky):
     fx = kx * inv_dk
     fy = ky * inv_dk
@@ -264,8 +305,8 @@ def _build_fusion_nb(
     sig2 = sigma_target * sigma_target
     exact_stride = npad // npix if (npad % npix == 0) else 0
 
-    khs_gal = np.zeros((5, npix, nhalf), dtype=np.complex128)
-    gn_arr = np.zeros((5, npix, nhalf), dtype=np.complex128)
+    khs_gal = np.zeros((5, npix, nhalf), dtype=np.complex64)
+    gn_arr = np.zeros((5, npix, nhalf), dtype=np.complex64)
     fN = np.zeros((5, npix, nhalf), dtype=np.complex128)
     pts_h = np.zeros((5, npix, nhalf), dtype=np.float64)
     pts_rot_h = np.zeros((5, npix, nhalf), dtype=np.float64)
@@ -357,10 +398,10 @@ def _build_fusion_nb(
                             if a2A <= dc2:
                                 pts_h[t, iy, ix] = fa.real * fa.real + fa.imag * fa.imag
                             if a2A <= kcut_img2:
-                                ga = _contract6x6_nb(t_img, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
-                                khs_gal[t, iy, ix] = ga * fa
+                                ga = _contract6x6_c64_nb(t_img, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                                khs_gal[t, iy, ix] = np.complex64(ga * fa)
                     if in_N:
-                        gn_arr[t, iy, ix] = _contract6x6_nb(t_noi, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                        gn_arr[t, iy, ix] = _contract6x6_c64_nb(t_noi, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
 
     # Pass 2: rotated-PSF factors fN and pts_rot_h at M_pN[t] @ k.
     has_frac = frac != 0.0
@@ -409,7 +450,11 @@ def _apply_fusion_noise_nb(khs_gal, gn_arr, fN, hfilt_h):
             for ix in range(nhalf):
                 hf = hfilt_h[t, iy, ix]
                 if hf != 0.0:
-                    khs_gal[t, iy, ix] += gn_arr[ts, iy, ix] * fN[t, iy, ix] * hf
+                    gn = gn_arr[ts, iy, ix]
+                    fn = fN[t, iy, ix]
+                    fr = np.float32(fn.real * hf)
+                    fi = np.float32(fn.imag * hf)
+                    khs_gal[t, iy, ix] += np.complex64(complex(gn.real * fr - gn.imag * fi, gn.real * fi + gn.imag * fr))
     return khs_gal
 
 
@@ -422,8 +467,8 @@ def _build_fixnoise_nb(
     nhalf = npix // 2 + 1
     inv_dk = npad / (2.0 * math.pi)
     sig2 = sigma_target * sigma_target
-    khs_gal = np.zeros((5, npix, nhalf), dtype=np.complex128)
-    khs_noi = np.zeros((5, npix, nhalf), dtype=np.complex128)
+    khs_gal = np.zeros((5, npix, nhalf), dtype=np.complex64)
+    khs_noi = np.zeros((5, npix, nhalf), dtype=np.complex64)
     tr_arr = np.empty((npix, nhalf), dtype=np.complex128)
     for iy in range(npix):
         ky = k1_y[iy]
@@ -459,11 +504,11 @@ def _build_fixnoise_nb(
                 if dmag2 > 1e-60:
                     fa = tr_arr[iy, ix] * denA.conjugate() / (dmag2 + floor2)
                     if a2A <= kcut_img2:
-                        ga = _contract6x6_nb(t_img, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
-                        khs_gal[t, iy, ix] = ga * fa
+                        ga = _contract6x6_c64_nb(t_img, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                        khs_gal[t, iy, ix] = np.complex64(ga * fa)
                     if a2A <= kcut_noi2:
-                        gn = _contract6x6_nb(t_noi, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
-                        khs_noi[t, iy, ix] = gn * fa
+                        gn = _contract6x6_c64_nb(t_noi, jy, jx, wx0, wx1, wx2, wx3, wx4, wx5, wy0, wy1, wy2, wy3, wy4, wy5)
+                        khs_noi[t, iy, ix] = np.complex64(gn * fa)
     return khs_gal, khs_noi
 
 
@@ -1150,14 +1195,15 @@ def metacal_epoch(
             raise BootPSFFailure("adaptive moments failed on the PSF stamp")
     psf_flux = float(psf.sum())
 
-    # Build cyclic-padded k-tables via PocketFFT rfft2 (shifted in place)
-    pad = np.zeros((npad, npad), dtype=np.float64)
-    h_psf = sp_fft.rfft2(_pad_shifted(psf, pad, dim, r))
+    # Build cyclic-padded k-tables via PocketFFT rfft2 (PSF in fp64, image/noise in fp32)
+    pad64 = np.zeros((npad, npad), dtype=np.float64)
+    h_psf = sp_fft.rfft2(_pad_shifted(psf, pad64, dim, r))
     psf_maxk = _maxk_scan_half_nb(h_psf, psf_flux, npad, LANCZOS15_KRANGE_PIX)
     t_psf = _mirror_rfft_pad_nb(h_psf, npad)
     pk2 = psf_maxk * psf_maxk
 
-    h_img = sp_fft.rfft2(_pad_shifted(image, pad, dim, r))
+    pad32 = np.zeros((npad, npad), dtype=np.float32)
+    h_img = sp_fft.rfft2(_pad_shifted(image, pad32, dim, r))
     kcut_img = min(_maxk_scan_half_nb(h_img, float(image.sum()), npad, LANCZOS15_KRANGE_PIX), psf_maxk)
     t_img = _mirror_rfft_pad_nb(h_img, npad)
 
@@ -1167,7 +1213,7 @@ def metacal_epoch(
 
     if mode == "fixnoise":
         n_rot = np.rot90(noise, k=1)
-        h_noi = sp_fft.rfft2(_pad_shifted(n_rot, pad, dim, r))
+        h_noi = sp_fft.rfft2(_pad_shifted(n_rot, pad32, dim, r))
         kcut_noi = min(_maxk_scan_half_nb(h_noi, float(n_rot.sum()), npad, LANCZOS15_KRANGE_PIX), psf_maxk)
         t_noi = _mirror_rfft_pad_nb(h_noi, npad)
         khs_gal, khs_noi = _build_fixnoise_nb(
@@ -1177,7 +1223,7 @@ def metacal_epoch(
         )
         im_gal = sp_fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
         im_noi = sp_fft.irfft2(khs_noi, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
-        return im_gal + np.rot90(im_noi, k=3, axes=(-2, -1)), sigma_target, 2.0
+        return (im_gal + np.rot90(im_noi, k=3, axes=(-2, -1))).astype(np.float64), sigma_target, 2.0
 
     # FusionFilter
     dk_pad = 2.0 * math.pi / npad
@@ -1186,7 +1232,7 @@ def metacal_epoch(
     dc2 = dc * dc
     gauss_cut2 = 2.0 * math.log(1.0e5) / (sigma_target * sigma_target)
 
-    h_noi = sp_fft.rfft2(_pad_shifted(noise, pad, dim, r))
+    h_noi = sp_fft.rfft2(_pad_shifted(noise, pad32, dim, r))
     kcut_noi = min(_maxk_scan_half_nb(h_noi, float(noise.sum()), npad, LANCZOS15_KRANGE_PIX), psf_maxk)
     t_noi = _mirror_rfft_pad_nb(h_noi, npad)
 
@@ -1199,7 +1245,7 @@ def metacal_epoch(
         pts_h, pts_rot_h, jmat, npix, full=(mode == "fusion_full")
     )
     khs_tot = _apply_fusion_noise_nb(khs_gal, gn_arr, fN, hfilt_h)
-    ims = sp_fft.irfft2(khs_tot, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
+    ims = sp_fft.irfft2(khs_tot, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim].astype(np.float64)
     if noise_table:
         transfer = pts_h[0] + hfilt_h[0] ** 2 * pts_rot_h[0]
         table = filtered_noise(transfer, k1_x, k1_y, j_inv_t, npix)
