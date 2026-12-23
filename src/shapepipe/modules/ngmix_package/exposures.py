@@ -20,7 +20,10 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from scipy.spatial import cKDTree
 
-from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_galaxy_psf
+from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    evaluate_galaxy_psf,
+    local_wcs_list,
+)
 from shapepipe.utilities import cfis
 
 # Side of a patch's cell [arcsec]: 144 MegaCam pixels.
@@ -266,6 +269,7 @@ class Exposures:
         self._centres = SkyCoord(*centre.T, unit="deg")
         self._radius = np.hypot(*corner.T) / 2 * 0.19 / 3600
         self._pixels = {}
+        self._gwcs = {}
         self._noise_starts = {}
         self._noise = np.random.default_rng(796).standard_normal(
             (2, NOISE_FIELD, NOISE_FIELD), dtype=np.float32
@@ -329,10 +333,10 @@ class Exposures:
         -------
         list of Postage_stamp
         """
+        import galsim
         from shapepipe.modules.ngmix_package.ngmix import (
             Postage_stamp,
             background_subtract,
-            get_galsim_jacobian,
             parse_header,
             rescale_epoch_fluxes,
         )
@@ -359,8 +363,9 @@ class Exposures:
             if len(near) == 0:
                 continue
             offsets = None if margin else xy - np.round(xy)
+            clipped = np.clip(xy, 0, [nx - 1, ny - 1])
             psfs = self._psfs.stamps(
-                name, np.clip(xy, 0, [nx - 1, ny - 1]), offsets,
+                name, clipped, offsets,
                 None if sed is None else {k: v[near] for k, v in sed.items()},
             )
             if isinstance(psfs, str):
@@ -368,7 +373,11 @@ class Exposures:
             planes = self._planes(name)
             used.add(name)
             header = parse_header(header)
-            for i, (x, y), psf in zip(near, xy, psfs):
+            g_wcs = self._gwcs.get(name)
+            if g_wcs is None:
+                g_wcs = self._gwcs[name] = galsim.fitswcs.AstropyWCS(wcs=wcs)
+            jacobs = local_wcs_list(g_wcs, clipped + 1.0)
+            for i, (x, y), psf, jacob in zip(near, xy, psfs, jacobs):
                 row, col = int(np.round(y)), int(np.round(x))
                 flag = cut(planes["flag"], row, col, size, outside=1)
                 weight = cut(planes["weight"], row, col, size)
@@ -389,9 +398,7 @@ class Exposures:
                 stamp.flags.append(flag)
                 stamp.bkg_rms.append(rms)
                 stamp.psfs.append(np.pad(psf, pad) if pad > 0 else psf)
-                stamp.jacobs.append(get_galsim_jacobian(
-                    wcs, *(wcs.all_pix2world([np.clip((x, y), 0, [nx - 1, ny - 1])], 0)[0])
-                ))
+                stamp.jacobs.append(jacob)
                 stamp.offsets.append(np.array([y - row, x - col]))
                 stamp.psf_offsets.append(
                     np.array([y - row, x - col])
