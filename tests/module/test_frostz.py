@@ -425,6 +425,7 @@ def test_load_exposure_own_star_colours(tmp_path):
     np.testing.assert_allclose(got["r_i"][:2], [1.0, 0.5], atol=1e-5)
     np.testing.assert_allclose(got["g_r"][:2], [1.5, 1.0], atol=1e-5)
     np.testing.assert_allclose(got["g_i"][:2], [2.5, 1.5], atol=1e-5)
+    assert np.isnan(got["r_i"][2])
 
 
 def test_correct_galaxy_bln_and_fit_catalogue_metadata(bundle_path, tmp_path):
@@ -493,4 +494,3 @@ def test_correct_galaxy_bln_and_fit_catalogue_metadata(bundle_path, tmp_path):
     tbl = pq.read_table(out_pq)
     meta = json.loads(tbl.schema.metadata[b"shapepipe_frostz"].decode("utf-8"))
     assert meta["bln_correction"] == GALAXY_BLN_CORRECTION_NAME
-    assert np.isnan(got["r_i"][2])
