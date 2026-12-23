@@ -974,7 +974,9 @@ class Postage_stamp():
         ``min_dist_interp`` (``min_dist_noisefill``) is the smallest distance
         in pixels from the stamp centre to an interpolated (noise-filled)
         defect pixel (:func:`centre_distance`). A distance is -1 when no
-        kept epoch has such a pixel. These detector-mask diagnostics are
+        kept epoch has such a pixel. Under per-image detection they cover
+        every epoch of the row's stamp, also one that a defect near the
+        centre keeps out of the fit. These detector-mask diagnostics are
         conditional on the footprint-based epoch selection; downstream cuts
         on them also need selection calibration.
 
@@ -2360,6 +2362,12 @@ class Ngmix(object):
                 if not stamp.gals:
                     tally["emptied"] += 1
                     continue
+                for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
+                    defect = defect_mask(*planes, weight_source=self._weight_source)
+                    stamp.record_defects(defect, interpolated_defects(
+                        defect, None, self._blend_handling, self._defect_fill,
+                        planes[1],
+                    ))
                 # No tile footprint says which defects touch the galaxy.
                 stamp.imaflags_iso = stamp.n_epoch_interp_iso = -1
                 for row, sky in rows:

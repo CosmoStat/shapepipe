@@ -248,7 +248,8 @@ def test_right_ascension_wraps(tmp_path, monkeypatch):
 
 def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
     """A cosmic ray across a galaxy in one exposure, whose flags miss its
-    edge, neither splits the galaxy nor enters its fit."""
+    edge, neither splits the galaxy nor enters its fit; the catalogue records
+    where it is."""
     galaxy = [(2.0, 1.0, 6000.0, 0.4, 0.2, 0.0)]
     hit = run(draw(tmp_path / "hit", galaxy, ray=0), [(2.0, 1.0)], (MID,))
     clean = run(draw(tmp_path / "clean", galaxy), [(2.0, 1.0)], (MID,))
@@ -256,6 +257,8 @@ def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
         assert len(positions(hit[t])) == len(positions(clean[t])) == 1, t
         assert hit[t]["g1"] == pytest.approx(clean[t]["g1"], abs=0.03), t
         assert hit[t]["flux"] == pytest.approx(clean[t]["flux"], rel=0.04), t
+        assert hit[t]["n_epoch_interp"] == 1 and hit[t]["min_dist_interp"] <= 2
+        assert clean[t]["n_epoch_interp"] == 0 and clean[t]["min_dist_interp"] == -1
 
 
 def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):

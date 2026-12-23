@@ -85,9 +85,14 @@ def _good_fft_size(n):
 
 
 def default_pad_and_npix(dim):
-    """GalSim's (k-table size, output FFT size) for a ``dim`` stamp."""
+    """(k-table size, output FFT size) for a ``dim`` stamp.
+
+    GalSim's, up to 64 pixels. A patch's output FFT is 1.5 times the patch:
+    in its cell the images are those of GalSim's size to 2e-3 of the pixel
+    noise.
+    """
     npad = _good_fft_size(4 * dim)
-    npix = max(128, _good_fft_size(2 * dim)) if dim > 64 else 128
+    npix = max(128, _good_fft_size(3 * dim // 2)) if dim > 64 else 128
     return npad, npix
 
 

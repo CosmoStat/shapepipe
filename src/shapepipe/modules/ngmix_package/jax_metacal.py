@@ -59,9 +59,9 @@ def good_fft_size(n: int) -> int:
 
 
 def default_pad_and_npix(dim: int) -> tuple[int, int]:
-    """Match GalSim's (npad, npix) for UNIONS stamp sizes 32, 48, 51, 64."""
+    """As :func:`.numba_metacal.default_pad_and_npix`."""
     npad = good_fft_size(4 * dim)
-    npix = max(128, good_fft_size(2 * dim)) if dim > 64 else 128
+    npix = max(128, good_fft_size(3 * dim // 2)) if dim > 64 else 128
     return npad, npix
 
 
