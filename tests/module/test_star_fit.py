@@ -61,8 +61,11 @@ def _write_star_ldac(
         ).astype(np.float32)
 
     top = reg.is_top_ccd(ccd)
-    # Realistic MegaCam WCS: top CCDs rotated 180 deg relative to bottom CCDs.
-    cd = "-5.19444E-5" if top else "5.19444E-5"
+    # Realistic MegaCam WCS: bottom CCDs have East left (CD1_1 < 0) and North up
+    # (CD2_2 > 0); top CCDs are rotated 180 deg (CD1_1 > 0, CD2_2 < 0). Both have
+    # positive sky-frame Jacobian determinant det(J_sky) > 0.
+    cd11 = "5.19444E-5" if top else "-5.19444E-5"
+    cd22 = "-5.19444E-5" if top else "5.19444E-5"
     hdr_cards = [
         "SIMPLE  =                    T",
         "BITPIX  =                  -32",
@@ -81,10 +84,10 @@ def _write_star_ldac(
         "CRVAL2  =                 60.0",
         "CRPIX1  =               1024.5",
         "CRPIX2  =               2306.5",
-        f"CD1_1   =          {cd}",
+        f"CD1_1   =          {cd11}",
         "CD1_2   =                  0.0",
         "CD2_1   =                  0.0",
-        f"CD2_2   =          {cd}",
+        f"CD2_2   =          {cd22}",
         "END",
     ]
     imhead_arr = np.array([f"{s:<80}" for s in hdr_cards], dtype="S80")
@@ -112,8 +115,8 @@ def _write_star_ldac(
         fits.Column(name="FLAGS", format="1I", array=np.zeros(n_stars, dtype=np.int16)),
     ]
     if include_world:
-        ra = 144.0 + (xwin - 1024.5) * (5.2e-5 * (-1 if top else 1))
-        dec = 60.0 + (ywin - 2306.5) * (5.2e-5 * (-1 if top else 1))
+        ra = 144.0 + (xwin - 1024.5) * (5.19444e-5 * (1 if top else -1)) / np.cos(np.deg2rad(60.0))
+        dec = 60.0 + (ywin - 2306.5) * (5.19444e-5 * (-1 if top else 1))
         cols.extend(
             [
                 fits.Column(name="XWIN_WORLD", format="1D", array=ra),
@@ -136,7 +139,7 @@ def test_setools_ratio_zero_writes_all_stars_and_empty_reserve(tmp_path):
     out = tmp_path / "se_out"
     out.mkdir()
     se = SETools(str(src), str(out), "-2575638-12", str(cfg), cat_file=True)
-    se.run(logging.getLogger("test_ratio0"))
+    se.process(logging.getLogger("test_ratio0"))
 
     tr_path = out / "rand_split" / "star_split_ratio_100-2575638-12.fits"
     te_path = out / "rand_split" / "star_split_ratio_0-2575638-12.fits"
