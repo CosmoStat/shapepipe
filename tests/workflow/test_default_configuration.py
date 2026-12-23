@@ -9,10 +9,19 @@ from snakemake.logging import logger
 
 from tests.workflow.harness import Campaign
 
-PHOTOMETRY = {
-    "tractor": {"band_dirs": ["/bands"], "bands": "u,g,r,i,z", "dust_map": "/dust.fits"},
-    "frostz": {"bundle": "/frostz.npz"},
-}
+@pytest.fixture
+def photometry(tmp_path):
+    """On-disk Tractor band dir, dust map, and frostz bundle for planning."""
+    bands = tmp_path / "bands"
+    bands.mkdir()
+    dust = tmp_path / "dust.fits"
+    dust.touch()
+    bundle = tmp_path / "frostz.npz"
+    bundle.touch()
+    return {
+        "tractor": {"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust)},
+        "frostz": {"bundle": str(bundle)},
+    }
 
 
 @pytest.fixture
@@ -55,9 +64,9 @@ STARS = {"SP_STAR_SELECTION": "star_selection_hsm_gaia_90",
          "SP_PSF_RESERVE_REF_N": "12"}
 
 
-def test_five_bands_fit_the_psf_with_colours(plan, colours):
+def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
     """Stars take Gaia's colours and galaxies photo-z's."""
-    exports, jobs, log = plan(**PHOTOMETRY, gaia_colour_cat=colours)
+    exports, jobs, log = plan(**photometry, gaia_colour_cat=colours)
     psf = exports["exp_psf"]
     assert STARS.items() <= psf.items()
     assert psf["SP_PSFEX_REG_PRIOR"] == "stack5"
@@ -67,17 +76,17 @@ def test_five_bands_fit_the_psf_with_colours(plan, colours):
     assert "colour" not in log
 
 
-def test_photometry_refits_a_bad_sky_with_eight_processes(plan, colours):
-    _, jobs, _ = plan(**PHOTOMETRY, gaia_colour_cat=colours)
+def test_photometry_refits_a_bad_sky_with_eight_processes(plan, photometry, colours):
+    _, jobs, _ = plan(**photometry, gaia_colour_cat=colours)
     tractor = jobs["tile_tractor"]
     assert "export SP_TRACTOR_SKY_REFIT_SIGMA='5.0'" in tractor.pre
     assert "export SP_TRACTOR_N_WORKERS=8\n" in tractor.shellcmd
 
 
 @pytest.mark.parametrize("off", ["", None])
-def test_the_sky_refit_switches_off(plan, colours, off):
+def test_the_sky_refit_switches_off(plan, photometry, colours, off):
     exports, _, _ = plan(
-        **{**PHOTOMETRY, "tractor": {**PHOTOMETRY["tractor"], "sky_refit_sigma": off}},
+        **{**photometry, "tractor": {**photometry["tractor"], "sky_refit_sigma": off}},
         gaia_colour_cat=colours)
     assert exports["tile_tractor"]["SP_TRACTOR_SKY_REFIT_SIGMA"] == ""
 
@@ -86,15 +95,16 @@ def test_the_sky_refit_switches_off(plan, colours, off):
     (None, "rung2_nonaffine"),
     ("stack5_shared_optics", "jax_nonaffine_shared_optics"),
 ])
-@pytest.mark.parametrize("mode, extra, why", [
-    ("data", {}, "galaxies have no colours"),
-    ("image_sims", {}, "share one colour"),
-    ("image_sims", PHOTOMETRY, "share one colour"),
+@pytest.mark.parametrize("mode, use_phot, why", [
+    ("data", False, "galaxies have no colours"),
+    ("image_sims", False, "share one colour"),
+    ("image_sims", True, "share one colour"),
 ])
 def test_without_galaxy_colours_the_psf_has_no_colour_term(
-        plan, colours, prior, fitted, mode, extra, why):
+        plan, photometry, colours, prior, fitted, mode, use_phot, why):
     """On r alone and on simulated images, whatever colour files are named: stars
     corrected to a colour the galaxies do not have would shift the galaxies' PSF."""
+    extra = photometry if use_phot else {}
     exports, jobs, log = plan(
         mode, gaia_colour_cat=colours, **extra, bpz_dir="/bpz",
         **({"psfex_reg_prior": prior} if prior else {}))
@@ -111,14 +121,14 @@ def test_without_galaxy_colours_the_psf_has_no_colour_term(
 
 @pytest.mark.parametrize("bands, min_bands", [("r", None), ("g,r", 3)])
 def test_too_few_photometry_bands_drop_the_psf_colour_term(
-        plan, colours, bands, min_bands):
+        plan, photometry, colours, bands, min_bands):
     """With frostz on but fewer bands than frostz.min_bands, no galaxy gets a
     colour, so the PSF drops its colour term instead of correcting stars alone."""
-    frostz = dict(PHOTOMETRY["frostz"])
+    frostz = dict(photometry["frostz"])
     if min_bands is not None:
         frostz["min_bands"] = min_bands
     exports, jobs, log = plan(
-        tractor={**PHOTOMETRY["tractor"], "bands": bands},
+        tractor={**photometry["tractor"], "bands": bands},
         frostz=frostz,
         gaia_colour_cat=colours,
     )
@@ -200,11 +210,11 @@ def test_each_detection_key_changes_alone(plan, override, there, gone):
     assert not any(text in pre for text in gone)
 
 
-def test_explicit_none_opts_out_of_gaia_files_on_data(plan):
+def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
     """Literal `none` is the explicit opt-out on data: binaries stay among the
     PSF stars and stars take the mean star's colour, each with a warning."""
     exports, _, log = plan(
-        gaia_binary_cat="none", gaia_colour_cat="none", **PHOTOMETRY)
+        gaia_binary_cat="none", gaia_colour_cat="none", **photometry)
     assert STARS.items() <= exports["exp_psf"].items()
     assert exports["exp_psf"]["SP_GAIA_BINARY_CAT"] == "none"
     assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
@@ -212,26 +222,42 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan):
     assert "gaia_binary_cat: none" in log and "gaia_colour_cat: none" in log
 
 
-@pytest.mark.parametrize("mode, drop, config, named", [
-    ("data", ("gaia_binary_cat",), {}, "gaia_binary_cat.*gaia_binary_cat: none"),
-    ("data", (), PHOTOMETRY, "gaia_colour_cat.*gaia_colour_cat: none"),
-    ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), {},
+@pytest.mark.parametrize("mode, drop, use_phot, config, named", [
+    ("data", ("gaia_binary_cat",), False, {}, "gaia_binary_cat.*gaia_binary_cat: none"),
+    ("data", (), True, {}, "gaia_colour_cat.*gaia_colour_cat: none"),
+    ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False, {},
      "gaia_binary_cat .*and gaia_star_cat"),
-    ("image_sims", ("gaia_star_cat",), {}, "so gaia_star_cat"),
-    ("image_sims", ("gaia_binary_cat", "gaia_star_cat"),
+    ("image_sims", ("gaia_star_cat",), False, {}, "so gaia_star_cat"),
+    ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False,
      {"native_detection_cols": False}, r"so gaia_binary_cat \(got ''\) must"),
-    ("data", (), {"gaia_binary_cat": "/no/such.npz"}, "gaia_binary_cat"),
-    ("data", (), {**PHOTOMETRY, "gaia_colour_cat": "/no/such.npz"}, "gaia_colour_cat"),
-    ("data", (), {**PHOTOMETRY, "own_star_colour_cat": "/no/such.parquet"},
+    ("data", (), False, {"gaia_binary_cat": "/no/such.npz"}, "gaia_binary_cat"),
+    ("data", (), True, {"gaia_colour_cat": "/no/such.npz"}, "gaia_colour_cat"),
+    ("data", (), True, {"own_star_colour_cat": "/no/such.parquet"},
      "own_star_colour_cat"),
-    ("data", (), {"psfex_reg_prior": "stack-5"}, "Invalid psfex_reg_prior"),
+    ("data", (), False, {"psfex_reg_prior": "stack-5"}, "Invalid psfex_reg_prior"),
 ])
 def test_a_file_the_psf_needs_and_nothing_makes_stops_the_run(
-        plan, mode, drop, config, named):
+        plan, photometry, mode, drop, use_phot, config, named):
     """A simulation's stars are in no archive, so it must name them; a file named
     must be there."""
+    merged = {**(photometry if use_phot else {}), **config}
     with pytest.raises(WorkflowError, match=named):
-        plan(mode, drop=drop, **config)
+        plan(mode, drop=drop, **merged)
+
+
+@pytest.mark.parametrize("bad_key, patch", [
+    ("tractor.band_dirs", lambda p: {"tractor": {**p["tractor"], "band_dirs": ["/no/such/bands"]}}),
+    ("tractor.dust_map", lambda p: {"tractor": {**p["tractor"], "dust_map": "/no/such/dust.fits"}}),
+    ("frostz.bundle", lambda p: {"frostz": {"bundle": "/no/such/frostz.npz"}}),
+    ("frostz.tractor_dir", lambda p: {"tractor": {}, "frostz": {**p["frostz"], "tractor_dir": "/no/such/tr"}}),
+])
+def test_missing_photometry_or_photoz_paths_stop_at_parse(
+        plan, photometry, colours, bad_key, patch):
+    """A wrong path for band_dirs, dust_map, frostz.bundle or tractor_dir stops
+    before any exposure runs."""
+    cfg = {**photometry, **patch(photometry), "gaia_colour_cat": colours}
+    with pytest.raises(WorkflowError, match=bad_key.replace(".", r"\.")):
+        plan(**cfg)
 
 
 def test_a_simulation_that_selects_stars_without_gaia_names_no_file(plan):

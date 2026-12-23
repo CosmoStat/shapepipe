@@ -1117,6 +1117,24 @@ if FROSTZ_PHOTOZ:
         raise WorkflowError(
             "frostz.bundle needs photometry: tractor.band_dirs to measure it "
             "in this run, or frostz.tractor_dir to read finished tables.")
+if TRACTOR_PHOTOMETRY:
+    _band_dirs = TRACTOR_CFG["band_dirs"]
+    if isinstance(_band_dirs, (str, Path)):
+        _band_dirs = [_band_dirs]
+    for _bd in _band_dirs:
+        if not Path(_bd).is_dir():
+            raise WorkflowError(
+                f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
+    if TRACTOR_CFG.get("dust_map") and not Path(TRACTOR_CFG["dust_map"]).is_file():
+        raise WorkflowError(
+            f"tractor.dust_map={TRACTOR_CFG['dust_map']!r} does not exist on disk.")
+if FROSTZ_PHOTOZ:
+    if not Path(FROSTZ_CFG["bundle"]).is_file():
+        raise WorkflowError(
+            f"frostz.bundle={FROSTZ_CFG['bundle']!r} does not exist on disk.")
+    if not TRACTOR_PHOTOMETRY and not Path(FROSTZ_CFG["tractor_dir"]).is_dir():
+        raise WorkflowError(
+            f"frostz.tractor_dir={FROSTZ_CFG['tractor_dir']!r} does not exist on disk.")
 if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
     logger.info("tractor.band_dirs is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")

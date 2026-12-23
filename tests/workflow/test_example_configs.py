@@ -82,12 +82,20 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
 
 
 def _self_contained(tmp_path):
-    """The five-band example, with Gaia files of the fixture's own."""
+    """The five-band example, with Gaia and photometry files of the fixture's own."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     gaia = tmp_path / "stars.npz"
     gaia.touch()
+    bands = tmp_path / "bands"
+    bands.mkdir()
+    dust = tmp_path / "dust.fits"
+    dust.touch()
+    bundle = tmp_path / "frostz.npz"
+    bundle.touch()
     campaign.apply_example("self_contained", **{
-        f"gaia_{name}_cat": str(gaia) for name in ("star", "binary", "colour")})
+        f"gaia_{name}_cat": str(gaia) for name in ("star", "binary", "colour")},
+        tractor={"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust)},
+        frostz={"bundle": str(bundle)})
     return campaign
 
 
