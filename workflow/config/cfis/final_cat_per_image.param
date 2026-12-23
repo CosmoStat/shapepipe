@@ -10,6 +10,10 @@ RA
 DEC
 
 # from there to the tile object whose photometry the row carries [arcsec]
+# A diagnostic: never cut or bin on it. The rows far from a tile object are
+# the galaxies the tile's one detection missed; dropping them selects on that
+# detection, which does not respond to shear, and biases m. They keep the
+# photo-z they have, and the n(z) describes them with it.
 TILE_OBJECT_DIST
 
 # whether this image has an object in the slot
