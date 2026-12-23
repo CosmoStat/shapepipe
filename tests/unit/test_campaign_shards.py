@@ -152,6 +152,7 @@ BANDS = {"tractor_photometry": True, "tractor": {"band_dirs": ["/bands"]}}
     ({"psfex_reg_prior": "joint_stars"}, False),
     ({"psfex_reg_prior": "stack5"}, True),
     ({"psfex_reg_prior": "stack5", "psf_backend": "cpu"}, False),
+    ({"psfex_reg_prior": "stack5", "psf_model": "fake"}, False),
     ({"star_split_passes": [{"name": "A"},
                             {"name": "B", "psfex_reg_prior": "stack5"}]}, True),
     (BANDS, True),

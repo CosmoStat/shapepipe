@@ -66,6 +66,7 @@ import re
 import sys
 from pathlib import Path
 
+import run_config
 from epoch_cuts import gather_manifests, read_chunk_logs
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image alone,
@@ -223,6 +224,10 @@ def check_counts(stage, run_dir):
                     if tok.strip() and tok.strip().upper() != "NONE"
                 )
                 expect = 40 * (1 + n_ci)
+        elif stage == "exp_psf" and runner == "psfex_runner":
+            # A PSF fitted without PSFEx leaves a model per CCD and no psfex_cat.
+            if os.environ.get("SP_PSFEX_REG_PRIOR") in run_config.PIXEL_PSF_PRIORS:
+                expect = 40
         elif stage == "tile_vignets" and runner == "vignetmaker_runner":
             if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
                 "1",

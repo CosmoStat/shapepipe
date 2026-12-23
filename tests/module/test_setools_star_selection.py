@@ -151,6 +151,18 @@ def test_masked_sources_do_not_place_the_locus(tmp_path, monkeypatch, selection)
     np.testing.assert_array_equal(_run(catalogue, tmp_path, monkeypatch, config=selection), is_star)
 
 
+@pytest.mark.parametrize("empty_file", [False, True])
+def test_no_gaia_binary_vetoes_no_star(tmp_path, monkeypatch, empty_file):
+    """`none`, which the workflow exports for a data run that names no catalogue,
+    and a simulation's catalogue without entries."""
+    from shapepipe.pipeline.str_handler import gaia_binary
+
+    path = tmp_path / "binaries.npz"
+    np.savez(path, ra=np.zeros(0), dec=np.zeros(0))
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(path) if empty_file else "none")
+    np.testing.assert_array_equal(gaia_binary(np.zeros(3), np.zeros(3)), [0, 0, 0])
+
+
 def test_gaia_binary_veto_removes_locus_star(tmp_path, monkeypatch):
     """A star on the locus within 1 arcsec of a Gaia binary is rejected."""
     catalogue, _ = _catalogue(np.full(20, 0.75), np.random.default_rng(3))

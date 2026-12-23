@@ -232,3 +232,25 @@ def test_a_list_of_paths_expands_and_reports_unknown_variables():
         "/b", tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]}))
     assert cfg["tractor"]["band_dirs"] == ["/b/ugiz", "$nope/z2"]
     assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
+
+
+COLOURS = {"frostz": {"bundle": "/b.npz"}}
+
+
+@pytest.mark.parametrize("over, fitted", [
+    ({"psfex_reg_prior": "stack5"}, "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", **COLOURS}, "stack5"),
+    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b", "bpz_table": "/t.npz"}, "stack5"),
+    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b"}, "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS},
+     "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
+    ({"psfex_reg_prior": "fp_global", **COLOURS}, "fp_global"),
+    ({}, "zero"),
+])
+def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
+    config = _machine_config("/b", **over)
+    config["machines"]["m"]["image_sims"] = config["machines"]["m"]["data"]
+    prior, why = run_config.fitted_psf_prior(run_config.apply_defaults(config))
+    assert prior == fitted
+    assert bool(why) == (prior != over.get("psfex_reg_prior", "zero"))

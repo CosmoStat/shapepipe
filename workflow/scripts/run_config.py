@@ -36,6 +36,21 @@ BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
+# psfex_reg_prior: the PSFs that PSFEx fits and psfex_reg_runner adjusts, and
+# those fitted to the pixels without PSFEx, each with the same model without its
+# colour term. tests/module/test_psfex_reg.py holds both to psfex_reg.py.
+PSFEX_PRIORS = ("zero", "focal_plane", "fp_global", "static", "joint",
+                "joint_stars", "jax_pixel")
+PIXEL_PSF_PRIORS = {
+    "rung2_nonaffine": "rung2_nonaffine",
+    "stack5": "rung2_nonaffine",
+    "jax_nonaffine": "jax_nonaffine",
+    "jax_nonaffine_chromatic": "jax_nonaffine",
+    "jax_nonaffine_shared_optics": "jax_nonaffine_shared_optics",
+    "stack5_shared_optics": "jax_nonaffine_shared_optics",
+}
+COLOUR_PSF_PRIORS = tuple(
+    p for p, plain in PIXEL_PSF_PRIORS.items() if p != plain)
 
 
 def merge(base, over):
@@ -185,6 +200,28 @@ def catalogue_source(config):
             "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
             "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
     return source, "vos" if source.startswith("vos:") else "symlink"
+
+
+def fitted_psf_prior(config):
+    """The `psfex_reg_prior` the exposures are fitted with, and why it is not
+    the one the config names ("" when it is).
+
+    A colour term corrects each star's PSF to one colour and each galaxy's from
+    it. Where galaxies have no colours, correcting the stars alone would leave
+    the galaxies' PSF at a colour that is not theirs, so the same model is
+    fitted without the term.
+    """
+    prior = config.get("psfex_reg_prior") or "zero"
+    if prior not in COLOUR_PSF_PRIORS:
+        return prior, ""
+    if config.get("input_type", "data") == "image_sims":
+        why = "simulated stars and galaxies share one colour"
+    elif not (config.get("frostz_photoz")
+              or (config.get("bpz_dir") and config.get("bpz_table"))):
+        why = "galaxies have no colours without photo-z (frostz.bundle)"
+    else:
+        return prior, ""
+    return PIXEL_PSF_PRIORS[prior], why
 
 
 def fetches_gaia(config):

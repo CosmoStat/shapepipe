@@ -321,7 +321,7 @@ def hsm_t_rel(vignets, mag, veto=None):
 def gaia_binary(ra, dec):
     """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0.
 
-    Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
+    ``none`` in place of a catalogue marks no object. Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
     ``FileNotFoundError`` if the configured catalogue file does not exist.
     """
     cat_path = os.environ.get("SP_GAIA_BINARY_CAT", "").strip()
@@ -330,6 +330,8 @@ def gaia_binary(ra, dec):
             "SP_GAIA_BINARY_CAT is not set; Gaia binary veto requires a "
             "catalogue built with workflow/scripts/build_gaia_binaries.py."
         )
+    if cat_path == "none":
+        return np.zeros(len(ra), dtype=np.int8)
     if not os.path.isfile(cat_path):
         raise FileNotFoundError(
             f"SP_GAIA_BINARY_CAT={cat_path!r} does not exist."

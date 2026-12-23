@@ -24,6 +24,7 @@ from shapepipe.modules.psfex_interp_package import psfex_interp
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.pipeline.config import SetUpParser
+from workflow.scripts import run_config
 
 
 def _write_synthetic_star_ldac(path: Path, ccd: int, rng: np.random.Generator, n_stars: int = 36):
@@ -309,6 +310,40 @@ def test_a_request_waits_for_the_ones_before_it(monkeypatch):
 
     monkeypatch.setattr(gpu_server.socket, "socket", Server)
     assert submit_to_server("/server.sock", {}) == {"n": 1}
+
+
+def test_a_colour_term_without_colours_is_the_model_without_one(tmp_path):
+    """What lets one default serve real photometry, a single band and simulated
+    images: without star colours, stack5 and stack5_shared_optics fit the models
+    the workflow runs in their place, to rounding."""
+    from shapepipe.modules.jax_psf_package.pipeline import (
+        run_standalone_rung2_exposure,
+    )
+
+    rng = np.random.default_rng(11)
+    paths = {"train": [], "reserve": []}
+    for ccd in (5, 22):
+        for group, ratio, n_stars in (("train", 90, 32), ("reserve", 10, 8)):
+            path = tmp_path / f"star_split_ratio_{ratio}-2236653-{ccd}.fits"
+            _write_synthetic_star_ldac(path, ccd, rng, n_stars=n_stars)
+            paths[group].append(str(path))
+    pos = np.column_stack([a.ravel() for a in np.meshgrid(
+        np.linspace(60, 2000, 5), np.linspace(60, 4500, 7))])
+
+    def stamps(prior):
+        out = tmp_path / prior
+        run_standalone_rung2_exposure(
+            train_paths=paths["train"], reserve_paths=paths["reserve"],
+            out_psf_dir=str(out), prior_mode=prior, backend="cpu")
+        return np.array([
+            psfex_interp.evaluate_psfex(
+                str(out / f"{Path(p).stem}.psf"), pos, star_thresh=12, chi2_thresh=5,
+                star_field_slot=slot)
+            for p in paths["train"] for slot in range(4)])
+
+    for prior in ("stack5", "stack5_shared_optics"):
+        plain = stamps(run_config.PIXEL_PSF_PRIORS[prior])
+        np.testing.assert_allclose(stamps(prior), plain, rtol=0, atol=1e-8 * plain.max())
 
 
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):

@@ -91,23 +91,16 @@ import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
-STANDALONE_PSF_MODES = (
-    "rung2_nonaffine",
-    "stack5",
-    "jax_nonaffine",
-    "jax_nonaffine_chromatic",
-    "jax_nonaffine_shared_optics",
-    "stack5_shared_optics",
-)
 
 
 def psf_uses_server(cfg):
     """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
     one: psfex_reg_runner sends each exposure to the JAX server."""
-    return cfg.get("psf_backend") != "cpu" and any(
-        (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
-        in STANDALONE_PSF_MODES
-        for spec in cfg.get("star_split_passes") or [{}])
+    return (cfg.get("psf_backend") != "cpu"
+            and (cfg.get("psf_model") or "psfex") == "psfex"
+            and any((spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
+                    in run_config.PIXEL_PSF_PRIORS
+                    for spec in cfg.get("star_split_passes") or [{}]))
 
 
 def tractor_uses_server(cfg):
@@ -124,7 +117,7 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         has_jax_gpu
         and psf_backend != "cpu"
         and (pass_cfg.get("psf_model") or "psfex") == "psfex"
-        and pass_cfg.get("psfex_reg_prior") in STANDALONE_PSF_MODES
+        and pass_cfg.get("psfex_reg_prior") in run_config.PIXEL_PSF_PRIORS
     )
     # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
     # persistent GPU server runs the PSF fit.
