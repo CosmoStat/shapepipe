@@ -17,7 +17,7 @@ def _plan(campaign, resolve_dag):
 
 
 @pytest.mark.parametrize("example, input_type, psf_model", [
-    ("self_contained", "data", "psfex"),
+    (None, "data", "psfex"),
     ("image_sims", "image_sims", "fake"),
 ])
 def test_default_detects_and_fits_the_same_on_data_and_sims(
@@ -25,7 +25,8 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     """A name and a tile list are enough: no external catalogue, detection on
     each metacal image and numba fits, for data and simulations alike."""
     campaign = Campaign(tmp_path / "campaign", input_type, psf_model)
-    campaign.apply_example(example)
+    if example:
+        campaign.apply_example(example)
     rules, ngmix, _, merge = _plan(campaign, resolve_dag)
     assert "tile_get_catalogue" not in rules
     assert not {"tile_tractor", "tile_frostz"} & rules
@@ -34,6 +35,22 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     assert "export SP_METACAL_NOISE='fusion'" in ngmix
     assert "final_cat_native.param" in merge
     assert "final_cat_per_image.param" in merge
+
+
+def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
+    """The default's detection and fits, with Tractor and frostz in the
+    final catalogue."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    gaia = tmp_path / "stars.npz"
+    gaia.touch()
+    campaign.apply_example("self_contained", gaia_star_cat=str(gaia))
+    rules, ngmix, _, merge = _plan(campaign, resolve_dag)
+    assert "tile_get_catalogue" not in rules
+    assert "tile_tractor" in rules
+    assert "export SP_NGMIX_BACKEND='numba'" in ngmix
+    assert "export SP_PER_IMAGE_DETECTION='True'" in ngmix
+    for name in ("native", "per_image", "colour", "tractor", "frostz"):
+        assert f"final_cat_{name}.param" in merge
 
 
 def test_catalogue_joined_measures_the_tile_detections_with_stock_ngmix(

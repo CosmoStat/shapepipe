@@ -1,18 +1,41 @@
-# The default configuration on real tiles: detection by ShapePipe's own
-# SExtractor run, repeated on each metacalibrated image, and shapes from the
-# numba engine on CPUs. A name and a tile list are the whole of it; paths come
-# from the machine's entry in workflow/config.yaml.
-run: my_campaign
-tile_list: /path/to/tiles.txt
+# From exposures, coadds and public catalogues to shapes, photometry and
+# photo-z, on two real tiles staged on candide. This is the default
+# configuration: SExtractor's own detections, repeated on each metacalibrated
+# image, and shapes from the numba engine on CPUs.
+#
+# `run` and `tile_list` are all that a run of shapes needs where the machine's
+# entry in workflow/config.yaml has the paths. The rest here says where these
+# tiles' files are, and names the inputs that turn photometry and photo-z on.
+run: two-tiles
+tile_list: /n23data1/cdaley/unions-pipeline/two-tiles/tiles.txt
+
+machine: candide
+retrieve: symlink
+staged: /n17data/cdaley/unions/pipeline/inputs
+inputs:
+  tiles: $staged/project/6001537/unions-wl/tiles
+  exposures: $staged/project/6001537/unions-wl/exposures
+  masks: $staged/project/6001537/unions-wl/masks/dr6-2026-09-29
+outputs:
+  run_dir: /n23data1/cdaley/unions-pipeline/two-tiles/work
+  products_dir: /n23data1/cdaley/unions-pipeline/two-tiles/products
+  index_db: /n23data1/cdaley/unions-pipeline/two-tiles/products/index/run_index.sqlite
+
+# Gaia's stars around these tiles in one file, for nodes that cannot reach the
+# Gaia archive. Without it the run fetches each tile's.
+gaia_star_cat: $staged/scratch/cdaley/self-contained-e2e/aux/gaia_dr3_200tiles.npz
+
+# Photometry in u, g, r, i and z.
+tractor:
+  band_dirs: [$staged/project/6000225/cmurray/unions_multiband_tiles_holiday]
+  dust_map: $staged/project/6001537/cmurray/dust_in_our_universe_data/mw_dust/sfd_ebv.fits
+  n_workers: 8
+
+# Photo-z, and with it each galaxy's own colour for a chromatic PSF.
+frostz:
+  bundle: $staged/scratch/cdaley/self-contained-e2e/aux/frostz_bundle.npz
 
 # On GPUs (README.md, "ngmix backends"):
 # ngmix_backend: jax
-
-# Multi-band photometry, once the other bands' tiles are on disk:
-# tractor:
-#   band_dirs: [/path/to/multiband_tiles]
-#   dust_map: /path/to/sfd_ebv.fits
-
-# Photo-z, from that photometry and trained weights:
-# frostz:
-#   bundle: /path/to/frostz_bundle.npz
+# apptainer_args: --nv
+# pythonpath: /path/to/jaxsite
