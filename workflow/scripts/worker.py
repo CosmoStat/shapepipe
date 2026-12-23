@@ -1250,10 +1250,11 @@ class SnakemakeUnitRunner:
             str(self.snakefile),
             "--profile",
             str(prof_dir),
-            "--executor",
-            "local",
             "--directory",
             str(smk_dir),
+            *targets,
+            "--executor",
+            "local",
             "--nolock",
             "--notemp",
             "--no-hooks",
@@ -1270,7 +1271,6 @@ class SnakemakeUnitRunner:
             cmd += ["--allowed-rules", *allowed_rules]
         if set_threads:
             cmd += ["--set-threads", *(f"{r}={max(1, int(t))}" for r, t in set_threads.items())]
-        cmd += targets
 
         env = dict(os.environ)
         env["SP_PHASE"] = phase
