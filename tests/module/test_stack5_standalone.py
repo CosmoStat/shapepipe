@@ -118,6 +118,8 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert cfg.getlist("PSFEX_REG_RUNNER", "FILE_EXT") == [".fits", ".fits"]
     assert cfg.getlist("PSFEX_INTERP_RUNNER", "FILE_EXT") == [".psf", ".fits"]
     assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
+    # These PSF options fix their polynomial degree in the code.
+    assert not cfg.has_option("PSFEX_REG_RUNNER", "FP_DEGREE")
 
 
 def _write_model(path, star_field, g1=0.03, **cards):
