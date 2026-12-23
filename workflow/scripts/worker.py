@@ -342,11 +342,14 @@ class CampaignGraph:
     tile_to_exps: dict[str, list[str]]
     exp_names: dict[str, str]
     ngmix_chunks: int
+    requested_tiles: list[str] = field(default_factory=list)
     exp_to_tiles: dict[str, list[str]] = field(init=False)
     tile_rank: dict[str, int] = field(init=False)
 
     def __post_init__(self) -> None:
         self.tiles = wavefront_tile_order(self.tiles, self.tile_to_exps)
+        if not self.requested_tiles:
+            self.requested_tiles = list(self.tiles)
         self.tile_rank = {t: i for i, t in enumerate(self.tiles)}
         e2t: dict[str, list[str]] = {}
         for t in self.tiles:
@@ -358,6 +361,7 @@ class CampaignGraph:
         return {
             "schema_version": SCHEMA_VERSION,
             "tiles": self.tiles,
+            "requested_tiles": self.requested_tiles,
             "tile_to_exps": self.tile_to_exps,
             "exp_names": self.exp_names,
             "ngmix_chunks": self.ngmix_chunks,
@@ -370,6 +374,7 @@ class CampaignGraph:
             tile_to_exps={k: list(v) for k, v in data["tile_to_exps"].items()},
             exp_names=dict(data["exp_names"]),
             ngmix_chunks=int(data["ngmix_chunks"]),
+            requested_tiles=list(data.get("requested_tiles") or data["tiles"]),
         )
 
     @classmethod
@@ -394,6 +399,7 @@ class CampaignGraph:
             tile_to_exps=filtered,
             exp_names={e: exp_names[e] for e in used_exps if e in exp_names},
             ngmix_chunks=ngmix_chunks,
+            requested_tiles=list(tiles),
         )
 
     def admitted_window(
@@ -685,15 +691,26 @@ class QueueStore:
             return True
         data = safe_read_json(lock_path)
         if isinstance(data, dict) and self._is_owner_dead(data, stale_s):
-            # Atomic rename-away takeover ensures at most one worker removes the stale lock.
+            stale_sig = (data.get("worker_id"), data.get("ts"))
+            # Atomic rename-away takeover; verify we removed the stale lock, not a fresh holder.
             stale_dst = self.root / f".{name}.stale.{os.getpid()}.{threading.get_ident()}"
             try:
                 os.rename(lock_path, stale_dst)
-                stale_dst.unlink(missing_ok=True)
             except FileNotFoundError:
-                pass
+                return False
             except OSError:
                 return False
+            moved = safe_read_json(stale_dst)
+            if isinstance(moved, dict) and (moved.get("worker_id"), moved.get("ts")) != stale_sig:
+                # A live worker won the lock before our rename; restore it safely.
+                try:
+                    if not lock_path.exists():
+                        os.link(stale_dst, lock_path)
+                except OSError:
+                    pass
+                stale_dst.unlink(missing_ok=True)
+                return False
+            stale_dst.unlink(missing_ok=True)
             return atomic_create_exclusive(lock_path, payload)
         return False
 
@@ -1088,7 +1105,10 @@ def plan_ready_tasks(
 
 
 def allocation_mem_gb(
-    cfg: dict[str, Any] | None = None, override_gb: float | None = None
+    cfg: dict[str, Any] | None = None,
+    override_gb: float | None = None,
+    *,
+    gpus: int = 0,
 ) -> float:
     """Usable memory budget, matching ``allocation.py``'s 88% cap and tmp_reserve_gb."""
     if override_gb is not None and override_gb > 0:
@@ -1106,8 +1126,15 @@ def allocation_mem_gb(
                             break
             except OSError:
                 pass
-    tmp_reserve = float(((cfg or {}).get("shards") or {}).get("tmp_reserve_gb") or 0.0)
-    usable = max(8.0, (raw_gb - tmp_reserve) * float(_alloc.MEM_FRACTION))
+    c = cfg or {}
+    machine = str(c.get("machine") or "")
+    entry = (c.get("machines") or {}).get(machine) or {}
+    base_shards = dict(entry.get("shards") or {})
+    if gpus > 0 or (str(c.get("ngmix_backend") or "").lower() == "jax" and not base_shards.get("ngmix_job")):
+        base_shards = run_config.merge(base_shards, entry.get("gpu") or {})
+    shards = run_config.merge(base_shards, c.get("shards") or {})
+    tmp_reserve = float(shards.get("tmp_reserve_gb") or 0.0)
+    usable = max(8.0, raw_gb * float(_alloc.MEM_FRACTION) - tmp_reserve)
     return round(usable, 2)
 
 
@@ -1450,8 +1477,8 @@ class PullWorker:
             self.cfg["_explicit_ngmix_chunks"] = int(self.raw_cfg["ngmix_chunks"])
 
         self.cpus = allocation_cpus(cpus)
-        self.mem_gb = allocation_mem_gb(self.cfg, mem_gb)
         self.gpus = int(gpus) if gpus is not None else len(gpu_servers.gpus())
+        self.mem_gb = allocation_mem_gb(self.cfg, mem_gb, gpus=self.gpus)
         self.soft_exp_cap = soft_exp_cap
         self.max_active_tiles = max_active_tiles
         self.poll_seconds = poll_seconds
@@ -1497,7 +1524,12 @@ class PullWorker:
         self.tractor_cpus = int((self.cfg.get("tractor") or {}).get("n_workers") or 8)
         self.shape_estimator = str(self.cfg.get("shape_estimator") or "metacal").lower()
         self.ngmix_backend = str(self.cfg.get("ngmix_backend") or "stock").lower()
-        self.ngmix_mem_gb = float(_alloc.NGMIX_MEM_MB.get(self.ngmix_backend, 14000)) / 1024.0
+        eff_ngmix_be = (
+            ("jax" if self.gpus > 0 else "numba")
+            if self.ngmix_backend == "auto"
+            else self.ngmix_backend
+        )
+        self.ngmix_mem_gb = float(_alloc.NGMIX_MEM_MB.get(eff_ngmix_be, 14000)) / 1024.0
 
         self.gpu_stages: set[str] = set()
         if self.gpus > 0:
@@ -1705,13 +1737,21 @@ class PullWorker:
             existing = safe_read_json(camp_path)
             if not isinstance(existing, dict) or not q_index.is_file():
                 return None
-            if set(existing.get("tiles", ())) != set(tiles):
+            existing_req = existing.get("requested_tiles") or existing.get("tiles", ())
+            if set(existing_req) != set(tiles):
                 raise ValueError(
                     f"tile_list changed for existing campaign at {camp_path}: "
-                    f"existing has {len(existing.get('tiles', ()))} tiles, "
+                    f"existing has {len(existing_req)} tiles, "
                     f"config has {len(tiles)}. Use a fresh run_dir for a new tile set."
                 )
             return CampaignGraph.from_dict(existing)
+
+        def _publish_and_load_campaign(candidate: CampaignGraph) -> CampaignGraph:
+            payload = (json.dumps(candidate.to_dict(), indent=2) + "\n").encode()
+            atomic_create_exclusive(camp_path, payload)
+            loaded = _load_existing()
+            assert loaded is not None
+            return loaded
 
         graph = _load_existing()
         if graph is not None:
@@ -1741,15 +1781,34 @@ class PullWorker:
 
                     chunks = choose_ngmix_chunks(self.cfg, self.cpus)
                     if self.shared_index_db.is_file():
-                        g_try = CampaignGraph.from_index_db(tiles, self.shared_index_db, chunks)
-                        if set(g_try.tiles) == set(tiles):
+                        con = sqlite3.connect(self.shared_index_db, timeout=60)
+                        try:
+                            tbls = {
+                                r[0]
+                                for r in con.execute(
+                                    "SELECT name FROM sqlite_master WHERE type='table'"
+                                )
+                            }
+                            if "tiles" in tbls:
+                                indexed = {r[0] for r in con.execute("SELECT tile_id FROM tiles")}
+                            else:
+                                indexed = {
+                                    r[0]
+                                    for r in con.execute(
+                                        "SELECT DISTINCT tile_id FROM tile_exposures"
+                                    )
+                                }
+                        finally:
+                            con.close()
+                        if set(tiles).issubset(indexed):
+                            g_try = CampaignGraph.from_index_db(tiles, self.shared_index_db, chunks)
                             copy_file_atomic(self.shared_index_db, q_index)
-                            atomic_write_json(camp_path, g_try.to_dict())
-                            self._init_runner_for_graph(g_try.ngmix_chunks)
+                            g_final = _publish_and_load_campaign(g_try)
+                            self._init_runner_for_graph(g_final.ngmix_chunks)
                             self.local_index_db.parent.mkdir(parents=True, exist_ok=True)
                             copy_file_atomic(q_index, self.local_index_db)
-                            self.graph = g_try
-                            return g_try
+                            self.graph = g_final
+                            return g_final
 
                     # Run prepare_all_tiles using an injected runner (tests) or a prepare-only Snakemake runner.
                     if self.runner is not None:
@@ -1803,8 +1862,9 @@ class PullWorker:
                     self.shared_index_db.parent.mkdir(parents=True, exist_ok=True)
                     copy_file_atomic(self.local_index_db, self.shared_index_db)
                     copy_file_atomic(self.local_index_db, q_index)
-                    graph = CampaignGraph.from_index_db(tiles, self.local_index_db, chunks)
-                    atomic_write_json(camp_path, graph.to_dict())
+                    graph = _publish_and_load_campaign(
+                        CampaignGraph.from_index_db(tiles, self.local_index_db, chunks)
+                    )
                     self._init_runner_for_graph(graph.ngmix_chunks)
                     self.queue.append_telemetry(
                         {
@@ -1904,10 +1964,19 @@ class PullWorker:
             if fin_id not in done and (self._tile_prod_shared(t) / f"final_cat-{t}.hdf5").is_file():
                 self.queue.mark_done(fin_id, self.worker_id, {"reconciled": True})
 
-    def _reclaim_finished_exposures(self, terminal_tiles: set[str]) -> None:
+    def _reclaim_finished_exposures(
+        self, done_tiles: set[str], failed_tiles: set[str] | None = None
+    ) -> None:
         assert self.graph is not None
+        failed = failed_tiles or set()
+        terminal = done_tiles | failed
         for e, consumers in self.graph.exp_to_tiles.items():
-            if all(t in terminal_tiles for t in consumers):
+            if all(t in terminal for t in consumers):
+                if any(t in failed for t in consumers):
+                    # Clear done/claim before deleting cache so --retry-failed rebuilds it.
+                    eid = f"exp_prep:{e}"
+                    (self.queue.done_dir / task_filename(eid)).unlink(missing_ok=True)
+                    (self.queue.claims_dir / task_filename(eid)).unlink(missing_ok=True)
                 rmtree_atomic(self._exp_cache_dir(e))
                 rmtree_atomic(self._exp_local(e))
                 self._local_exps.discard(e)
@@ -2118,7 +2187,12 @@ class PullWorker:
             if wpsf.is_file():
                 copy_file_atomic(wpsf, tshared / "exposures_without_psf.json")
             self._local_tiles_vignets.add(tile)
-            if self.stage_stamps or ("tile_ngmix" in self.queue.active_gpu_stages()):
+            must_stage = (
+                self.stage_stamps
+                or ("tile_ngmix" in self.queue.active_gpu_stages())
+                or (self.ngmix_backend == "jax" and self.gpus == 0)
+            )
+            if must_stage:
                 publish_dir_atomic(
                     self._tile_stamps_local(tile),
                     self._tile_stamps_shared(tile),
@@ -2272,13 +2346,13 @@ class PullWorker:
 
         raise ValueError(f"Unknown task kind: {task.kind}")
 
-    def _run_campaign_finalize(self) -> None:
+    def _run_campaign_finalize(self) -> bool:
         assert self.graph is not None and self.runner is not None
         fin_id = "campaign_finalize:all"
         if fin_id in self.queue.scan_done():
-            return
+            return True
         if not self.queue.try_claim(fin_id, self.worker_id):
-            return
+            return True
         try:
             campaign = str(self.cfg["run"])
             targets: list[str] = []
@@ -2335,9 +2409,11 @@ class PullWorker:
                     "at": now_iso(),
                 }
             )
+            return True
         except Exception as exc:
             if self._stop.is_set():
                 self.queue.release_claim(fin_id, self.worker_id)
+                return False
             else:
                 self.queue.mark_failed(
                     fin_id, self.worker_id, str(exc), getattr(exc, "log_path", None)
@@ -2484,10 +2560,10 @@ class PullWorker:
                             if task.kind == "tile_finalize":
                                 d_now = self.queue.scan_done()
                                 _, f_tiles = compute_failed_sets(graph, self.queue.scan_failures())
-                                term_tiles = {
+                                done_now = {
                                     t for t in graph.tiles if f"tile_finalize:{t}" in d_now
-                                } | f_tiles
-                                self._reclaim_finished_exposures(term_tiles)
+                                }
+                                self._reclaim_finished_exposures(done_now, f_tiles)
                         except Exception as exc:
                             if self._stop.is_set():
                                 # Graceful preemption: release claim without counting a failure.
@@ -2525,10 +2601,10 @@ class PullWorker:
                     }
                     if len(done_tiles | failed_tiles) == len(graph.tiles):
                         if not in_flight:
-                            self._reclaim_finished_exposures(done_tiles | failed_tiles)
+                            self._reclaim_finished_exposures(done_tiles, failed_tiles)
                             if not failed_tiles:
-                                self._run_campaign_finalize()
-                                exit_code = 0
+                                ok = self._run_campaign_finalize()
+                                exit_code = 143 if (not ok or self._stop.is_set()) else 0
                             else:
                                 print(
                                     f"[sp work] campaign finished with {len(failed_tiles)} "

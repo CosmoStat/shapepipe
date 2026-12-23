@@ -20,12 +20,14 @@ import worker as wk  # noqa: E402
 def _make_index(index_db: Path, tile_to_exps: dict[str, list[str]]) -> None:
     index_db.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(index_db)
+    con.execute("CREATE TABLE tiles (tile_id TEXT PRIMARY KEY, ra_dir TEXT, n_exp INTEGER)")
     con.execute("CREATE TABLE exposures (exp_id TEXT PRIMARY KEY, name TEXT)")
     con.execute(
         "CREATE TABLE tile_exposures (tile_id TEXT, exp_id TEXT, PRIMARY KEY (tile_id, exp_id))"
     )
     seen = set()
     for t, exps in tile_to_exps.items():
+        con.execute("INSERT INTO tiles VALUES (?, ?, ?)", (t, t.split(".")[0], len(exps)))
         for e in exps:
             if e not in seen:
                 con.execute("INSERT INTO exposures VALUES (?, ?)", (e, f"{e}p"))
@@ -195,10 +197,12 @@ class FakeSnakemakeRunner:
         *,
         kill_after_chunk: int | None = None,
         preempt_on_first_exp: bool = False,
+        fail_units: set[str] | None = None,
     ):
         self.worker_ref = worker_ref
         self.kill_after_chunk = kill_after_chunk
         self.preempt_on_first_exp = preempt_on_first_exp
+        self.fail_units = set(fail_units or ())
         self.calls: list[tuple[str, tuple[str, ...] | None]] = []
 
     def run_targets(
@@ -222,6 +226,9 @@ class FakeSnakemakeRunner:
         log_path = w.local_root / "logs" / f"{wk.task_filename(unit_id)}.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         log_path.write_text(f"ok {unit_id}\n")
+        if unit_id in self.fail_units:
+            log_path.write_text(f"simulated failure in {unit_id}\n")
+            return 1, 0.01, 0.01, 0.1, log_path
 
         kind = unit_id.split(":")[0]
         if kind == "exp_prep":
@@ -436,3 +443,146 @@ def test_two_concurrent_different_width_workers_share_one_queue(tmp_path):
 
     for t in tiles:
         assert (prod_dir / "tiles" / t[:2] / t / f"final_cat-{t}.hdf5").is_file()
+
+
+def test_trillium_machine_tmp_reserve_and_auto_ngmix_mem(tmp_path):
+    """Machine-entry shards.tmp_reserve_gb (e.g. Trillium 260 GB) and ngmix_backend=auto CPU budget."""
+    cfg = {
+        "machine": "trillium",
+        "machines": {
+            "trillium": {
+                "shards": {"tmp_reserve_gb": 260},
+                "gpu": {"tmp_reserve_gb": 80},
+            }
+        },
+        "shards": {},
+    }
+    # 750 * 0.88 - 260 = 400.0 GB on CPU; 750 * 0.88 - 80 = 580.0 GB on GPU.
+    assert wk.allocation_mem_gb(cfg, 750.0, gpus=0) == 400.0
+    assert wk.allocation_mem_gb(cfg, 750.0, gpus=1) == 580.0
+
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n")
+    cfg_path = _base_cfg(
+        tmp_path,
+        tile_list,
+        tmp_path / "r",
+        tmp_path / "p",
+        tmp_path / "p/index/i.sqlite",
+        ngmix_backend="auto",
+    )
+    w_cpu = wk.PullWorker(cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "lc")
+    w_gpu = wk.PullWorker(cfg_path, cpus=8, mem_gb=64.0, gpus=1, local_root=tmp_path / "lg")
+    assert w_cpu.ngmix_mem_gb < 2.5
+    assert w_gpu.ngmix_mem_gb > 3.5
+
+
+def test_jax_cpu_vignets_stage_stamps_and_no_owner_hang(tmp_path):
+    """Under ngmix_backend=jax, a CPU worker cutting tile_vignets stages stamps with no CPU owner."""
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n")
+    run_dir = tmp_path / "run_jax"
+    prod_dir = tmp_path / "prod_jax"
+    index_db = prod_dir / "index" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["e1"]})
+    cfg_path = _base_cfg(
+        tmp_path, tile_list, run_dir, prod_dir, index_db, ngmix_backend="jax", ngmix_chunks=2
+    )
+    # Step 1: CPU worker runs prep, detect, tractor, vignets (cannot run ngmix).
+    ref_cpu: list[wk.PullWorker] = []
+    r_cpu = FakeSnakemakeRunner(ref_cpu)
+    w_cpu = wk.PullWorker(
+        cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "lcpu",
+        poll_seconds=0.02, runner=r_cpu, worker_id="w-cpu",
+    )
+    ref_cpu.append(w_cpu)
+
+    def _stop_after_vignets():
+        for _ in range(200):
+            if "tile_vignets:254.289" in w_cpu.queue.scan_done():
+                w_cpu._stop.set()
+                return
+            time.sleep(0.02)
+
+    t = threading.Thread(target=_stop_after_vignets)
+    t.start()
+    rc_cpu = w_cpu.run()
+    t.join()
+    assert rc_cpu == 143
+    assert "254.289" not in w_cpu.queue.scan_owners()
+    assert w_cpu._tile_stamps_shared("254.289").is_dir()
+
+    # Step 2: GPU worker arrives later and finishes ngmix + finalize cleanly.
+    ref_gpu: list[wk.PullWorker] = []
+    r_gpu = FakeSnakemakeRunner(ref_gpu)
+    w_gpu = wk.PullWorker(
+        cfg_path, cpus=8, mem_gb=64.0, gpus=1, local_root=tmp_path / "lgpu",
+        poll_seconds=0.02, runner=r_gpu, worker_id="w-gpu",
+    )
+    ref_gpu.append(w_gpu)
+    assert w_gpu.run() == 0
+    assert (prod_dir / "tiles" / "25" / "254.289" / "final_cat-254.289.hdf5").is_file()
+
+
+def test_retry_failed_rebuilds_reclaimed_exposure_and_empty_tile_list_stable(tmp_path):
+    """--retry-failed re-runs reclaimed exposures; zero-exposure tiles do not trip tile_list check."""
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n999.999\n")  # 999.999 has no exposures in index_db
+    run_dir = tmp_path / "run_rf"
+    prod_dir = tmp_path / "prod_rf"
+    index_db = prod_dir / "index" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["e1"], "999.999": []})
+    cfg_path = _base_cfg(tmp_path, tile_list, run_dir, prod_dir, index_db, ngmix_chunks=2)
+
+    # First run: tile_detect fails permanently, reclaiming e1 and clearing done/exp_prep:e1.
+    ref1: list[wk.PullWorker] = []
+    r1 = FakeSnakemakeRunner(ref1, fail_units={"tile_detect:254.289"})
+    w1 = wk.PullWorker(
+        cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "l1",
+        poll_seconds=0.02, runner=r1, worker_id="w1",
+    )
+    ref1.append(w1)
+    assert w1.run() == 1
+    assert "exp_prep:e1" not in w1.queue.scan_done()
+
+    # Second run with --retry-failed: requested_tiles matches (despite 999.999 dropped),
+    # exp_prep:e1 re-runs cleanly, and the tile completes.
+    ref2: list[wk.PullWorker] = []
+    r2 = FakeSnakemakeRunner(ref2)
+    w2 = wk.PullWorker(
+        cfg_path, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "l2",
+        poll_seconds=0.02, retry_failed=True, runner=r2, worker_id="w2",
+    )
+    ref2.append(w2)
+    assert w2.run() == 0
+    assert any(u == "exp_prep:e1" for u, _ in r2.calls)
+    assert (prod_dir / "tiles" / "25" / "254.289" / "final_cat-254.289.hdf5").is_file()
+
+
+def test_preempted_campaign_finalize_returns_143(tmp_path):
+    """A SIGTERM during campaign_finalize exits 143 rather than 0."""
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289\n")
+    run_dir = tmp_path / "run_pf"
+    prod_dir = tmp_path / "prod_pf"
+    index_db = prod_dir / "index" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["e1"]})
+    cfg_path = _base_cfg(tmp_path, tile_list, run_dir, prod_dir, index_db, ngmix_chunks=1)
+
+    ref: list[wk.PullWorker] = []
+    r = FakeSnakemakeRunner(ref)
+    w = wk.PullWorker(
+        cfg_path, cpus=4, mem_gb=64.0, gpus=0, local_root=tmp_path / "lpf",
+        poll_seconds=0.02, runner=r, worker_id="w-pf",
+    )
+    ref.append(w)
+
+    orig_fin = w._run_campaign_finalize
+
+    def _preempted_fin() -> bool:
+        w._stop.set()
+        return False
+
+    w._run_campaign_finalize = _preempted_fin  # type: ignore[method-assign]
+    assert w.run() == 143
+    assert orig_fin is not None
