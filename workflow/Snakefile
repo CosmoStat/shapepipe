@@ -1688,9 +1688,7 @@ include: "rules/tile.smk"
 # cannot be fused into a submitted group.
 # exp_persist is also local because packing a few MB is shorter than submission
 # latency. See rules/exposure.smk for its placement outside groups.
-# tile_gaia_stars is local for the same reason, and because the head process's
-# node reaches the Gaia archive where compute nodes may not.
-localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist, tile_gaia_stars
+localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist
 
 
 rule all:

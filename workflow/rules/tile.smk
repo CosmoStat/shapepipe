@@ -368,6 +368,10 @@ if TILE_DETECTION == "unions_catalogue":
 # the file `sp stage` put in inputs.gaia. No ShapePipe stage: no manifest.
 if FETCH_GAIA:
 
+    # Seconds of download, from the head process's node: it reaches the archive
+    # where compute nodes may not.
+    localrules: tile_gaia_stars
+
     rule tile_gaia_stars:
         output:
             stars = f"{TILE_DIR}/gaia_stars.npz"
