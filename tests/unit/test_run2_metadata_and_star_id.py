@@ -17,7 +17,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'workflow/scripts')
 import build_hats_pixel as builder  # noqa: E402
 import merge_star_cat  # noqa: E402
 import persist_exp  # noqa: E402
-from shapepipe.utilities.cfis import get_tile_id, get_tile_unique_id  # noqa: E402
+from shapepipe.utilities.cfis import (  # noqa: E402
+    NATIVE_OBJECT_ID_OFFSET,
+    get_native_object_id,
+    get_tile_id,
+    get_tile_unique_id,
+)
 from tile_universe import primary_mask  # noqa: E402
 
 
@@ -317,8 +322,8 @@ def test_exposure_seeing_all_nan_or_flagged_and_split_header_fallback(tmp_path):
 
 
 @pytest.mark.parametrize('seed', [5, 42])
-def test_object_id_aliasing_and_idempotent_hats_schema(tmp_path, seed):
-    """TILE_UNIQUE_ID aliases to OBJECT_ID idempotently in galaxies HATS."""
+def test_tile_unique_id_is_published_as_object_id(tmp_path, seed):
+    """A catalogue without its own OBJECT_ID publishes TILE_UNIQUE_ID as it."""
     rng = np.random.default_rng(seed)
     tile = '100.240'
     tile_int = get_tile_id(tile)
@@ -328,13 +333,11 @@ def test_object_id_aliasing_and_idempotent_hats_schema(tmp_path, seed):
     t_tu = pa.table({'XWIN_WORLD': rng.uniform(57.5, 57.9, len(numbers)),
                      'YWIN_WORLD': np.full(len(numbers), 30.0),
                      'TILE_UNIQUE_ID': expected_ids})
-    aliased = builder.alias_object_id(t_tu)
+    aliased = builder.publish_object_id(t_tu, 'TILE_UNIQUE_ID')
     assert 'OBJECT_ID' in aliased.schema.names
     assert 'TILE_UNIQUE_ID' not in aliased.schema.names
     assert aliased.schema.field('OBJECT_ID').type == pa.int64()
     assert aliased['OBJECT_ID'].to_pylist() == expected_ids.tolist()
-    # Idempotent when applied again.
-    assert builder.alias_object_id(aliased).equals(aliased)
 
     # End-to-end galaxy pixel build emits OBJECT_ID and matches empty-pixel schema.
     products = tmp_path / 'products'
@@ -367,6 +370,55 @@ def test_object_id_aliasing_and_idempotent_hats_schema(tmp_path, seed):
     assert full_tab.schema.remove_metadata() == empty_tab.schema.remove_metadata()
     builder.write_catalogue_metadata(tmp_path / 'gal_full', full_path, 'tiles', 'galaxies')
     assert pq.read_schema(tmp_path / 'gal_full/dataset/_common_metadata') == full_tab.schema.remove_metadata()
+
+
+@pytest.mark.parametrize('columns', [
+    None, ['XWIN_WORLD', 'YWIN_WORLD', 'TILE_UNIQUE_ID']])
+@pytest.mark.parametrize('native', [True, False])
+def test_published_stars_join_galaxies_on_object_id(
+        tmp_path, monkeypatch, native, columns):
+    """Every star that matches a galaxy finds it by OBJECT_ID, for catalogues
+    with their own OBJECT_ID, per-image detection's repeated rows included, and
+    for catalogue-joined ones without."""
+    products, tile = tmp_path / 'products', '100.240'
+    mask = tmp_path / 'mask.hsp'
+    mask.write_bytes(b'mask')
+    # The third detection has two rows, one per slot.
+    number = np.array([1, 2, 3, 3])
+    ra = np.array([57.70, 57.74, 57.78, 57.78])
+    dec = np.full(4, 30.0)
+    unique = get_tile_unique_id(get_tile_id(tile), number)
+    d = products / 'tiles' / tile[:2] / tile
+    d.mkdir(parents=True)
+    (d / 'tile_make_cat.json').write_text('{}')
+    with h5py.File(d / f'final_cat-{tile}.hdf5', 'w') as f:
+        f['XWIN_WORLD'], f['YWIN_WORLD'], f['TILE_UNIQUE_ID'] = ra, dec, unique
+        if native:
+            f['OBJECT_ID'] = get_native_object_id(get_tile_id(tile), number)
+    pix = int(compute_spatial_index(ra[:1], dec[:1])[0] >> 48)
+    tiles = tmp_path / 'pixel_tiles.csv'
+    tiles.write_text(f'pixel,tile_id\n{pix},{tile}\n')
+    man = products / 'exp/20/2079614/manifests/exp_persist.json'
+    man.parent.mkdir(parents=True)
+    man.write_text('{}')
+    exposures = tmp_path / 'pixel_exposures.csv'
+    exposures.write_text(f'pixel,exp_id\n{pix},2079614\n')
+    monkeypatch.setattr(builder, '_star_rows', lambda _products, exp: pa.table(
+        {'RA': ra[:3], 'DEC': dec[:3], 'EXP_ID': [exp] * 3}))
+
+    galaxies = pq.read_table(builder.build_pixel(
+        pix, 'tiles', tiles, products, tmp_path, tmp_path / 'gal', 'sha1', mask,
+        columns=columns))
+    stars = pq.read_table(builder.build_pixel(
+        pix, 'stars', exposures, products, tmp_path, tmp_path / 'stars', 'sha1',
+        mask, tile_source_list=tiles))
+    assert 'TILE_UNIQUE_ID' not in galaxies.schema.names
+    joined = stars.join(galaxies, 'OBJECT_ID', join_type='inner',
+                        right_suffix='_gal')
+    assert set(joined['RA'].to_pylist()) == set(ra)
+    assert joined['RA'].to_pylist() == joined['XWIN_WORLD'].to_pylist()
+    offset = NATIVE_OBJECT_ID_OFFSET if native else 0
+    assert set(stars['OBJECT_ID'].to_pylist()) == set((unique + offset).tolist())
 
 
 @pytest.mark.parametrize('seed', [7, 31])

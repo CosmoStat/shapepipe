@@ -2,6 +2,8 @@
 
 import importlib
 import pkgutil
+import subprocess
+import sys
 
 import pytest
 import shapepipe
@@ -29,9 +31,14 @@ def test_submodule_imports(module_name):
                 "fitsio ships in the image (the `fitsio` extra), not the "
                 "`test` extra"
             )
-        if err.name == "jax":
-            pytest.skip(
-                "jax is a per-cluster site on the PYTHONPATH for "
-                "ngmix_backend: jax (workflow/README.md), not in the image"
-            )
         raise
+
+
+def test_runners_import_without_loading_jax():
+    """A run that uses no JAX engine never pays for importing it: every
+    runner loads JAX only when its engine is asked for."""
+    runners = [m for m in _submodules() if m.endswith("_runner")]
+    code = "import importlib, sys\n" + "".join(
+        f"importlib.import_module({m!r})\n" for m in runners
+    ) + "assert 'jax' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)

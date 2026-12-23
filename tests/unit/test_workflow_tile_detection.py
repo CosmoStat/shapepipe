@@ -109,28 +109,28 @@ def test_report_lists_the_fetch_stage_only_for_catalogue_runs(monkeypatch, mode,
 
 @pytest.mark.parametrize("machine", ["nibi", "candide"])
 @pytest.mark.parametrize("input_type", ["data", "image_sims"])
-def test_defaults_pair_the_catalogue_with_its_source(
+def test_defaults_detect_alike_and_data_can_join_the_catalogue(
         machine, input_type, monkeypatch, tmp_path):
-    """Real data defaults to the catalogue, and every machine says where it is.
-
-    tile_detection follows from the input type (the input_types: table), but
-    `tile_detection: unions_catalogue` is refused by the Snakefile without
-    `inputs.catalogues`, which is a per-machine path: every machine with a
-    data entry has to declare one. Image sims have no UNIONS catalogue and
-    use SExtractor.
-    """
+    """Data and image simulations default to SExtractor's own detections,
+    repeated on each metacal image and fitted by numba. Every machine with a
+    data entry says where the UNIONS catalogues are, so that `tile_detection:
+    unions_catalogue` alone selects the join, which turns both off."""
     pytest.importorskip("yaml")
     run_config = _load("run_config")
     monkeypatch.setenv("SP_PROFILE", machine)
     over = tmp_path / "run.yaml"
     over.write_text(f"input_type: {input_type}\n")
-    config = run_config.load(
-        str(REPO_ROOT / "workflow" / "config.yaml"), str(over))
+    config_yaml = str(REPO_ROOT / "workflow" / "config.yaml")
+    config = run_config.load(config_yaml, str(over))
+    assert config["tile_detection"] == "sextractor"
+    assert config["ngmix_backend"] == "numba"
+    assert config["native_detection_cols"] and config["per_image_detection"]
     if input_type == "data":
-        assert config["tile_detection"] == "unions_catalogue"
+        over.write_text("tile_detection: unions_catalogue\n")
+        config = run_config.load(config_yaml, str(over))
         assert run_config.catalogue_source(config)[0]
-    else:
-        assert config["tile_detection"] == "sextractor"
+        assert not config["native_detection_cols"]
+        assert not config["per_image_detection"]
 
 
 @pytest.mark.parametrize("catalogues", [None, "", "TBD"])

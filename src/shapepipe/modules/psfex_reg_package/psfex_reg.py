@@ -595,6 +595,7 @@ def regularize_exposure_psfs(
                     "own_star_cat": str(own_star_cat or ""),
                     "star_split_half": norm_split,
                     "optics_prior_path": static_template_path,
+                    "backend": norm_backend,
                 },
             )
         else:

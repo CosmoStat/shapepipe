@@ -6,7 +6,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
-jax = pytest.importorskip("jax")
+import jax
 import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
@@ -21,6 +21,10 @@ from shapepipe.modules.jax_psf_package.chromatic import (
     spectral_moments_from_powerlaw_gi,
 )
 from shapepipe.modules.jax_psf_package.data import ARCMIN, ExposureData
+from shapepipe.modules.jax_psf_package.gp_kernel import (
+    BF_X_FAINT,
+    flux_linear_bf_coord,
+)
 from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     render_lanczos_batch,
@@ -439,6 +443,8 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
     2. Star-split half='A'/'B' writes PSFSPLIT/SFTRNONY headers and NEVER opens reserve files.
     3. Both star-colour-fitted (JPSF_RBL=0) and no-star-colour (JPSF_RBL=REF_BLN_MEAN_PSF_STAR)
        header paths work cleanly.
+    4. The stars' size grows with their flux, and the two zero-flux STAR_FIELD slots,
+       of every star and without the held-out ones, both take that growth out.
     """
     import galsim
     from astropy.io import fits
@@ -449,6 +455,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
     fwhm_nat = 3.6
     g1_true, g2_true = 0.032, -0.021
     geom = observing_geometry(ha_deg=18.0, dec_deg=52.0)
+    bf_size = -0.02  # d(ln T) per unit of the brighter-fatter coordinate
 
     def _write_star_cat(path, x, y, vig, snr, mag, gi=None):
         cards = [
@@ -505,6 +512,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
         u_loc, v_loc = R.ccd_coordinates(pos)
         fx, fy = cx + sign * u_loc * R.LX, cy + sign * v_loc * R.LY
         gi = rng.uniform(0.5, 2.3, size=nt)
+        mag = 20.0 + 1.5 * np.sin(np.arange(nt))
         moms = spectral_moments_from_powerlaw_gi(gi)
         d3 = predict_physical_chromatic_moments(
             moms["b_ln"], moms["v_dcr_45"],
@@ -512,6 +520,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             xa_arcmin=fx * ARCMIN, ya_arcmin=fy * ARCMIN,
             params=MEGACAM_CALIBRATED_PHYS,
         )
+        d3[:, 2] += bf_size * flux_linear_bf_coord(mag)
         mods_fp = np.stack([
             _moffat_with_nonaffine(
                 73, samp, fwhm_nat=fwhm_nat * np.exp(0.5 * d3[i, 2]),
@@ -523,7 +532,6 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
         st_loc = np.asarray(render_lanczos_batch(jnp.asarray(mods_loc), jnp.asarray(offs_ccd), samp, n_nat, 4))
         vig = 6e4 * st_loc + rng.normal(0.0, 6.0, size=st_loc.shape)
         snr = np.full(nt, 160.0)
-        mag = np.full(nt, 20.0)
 
         p_tr = str(tmp_path / f"star_split_ratio_80-2236653-{ccd}.fits")
         p_te = str(tmp_path / f"star_split_ratio_20-2236653-{ccd}.fits")
@@ -560,13 +568,26 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             assert hdr["JPSF_RBL"] == pytest.approx(0.0, abs=1e-6)
             assert np.isfinite(hdr["JPSF_TZ2"])
             assert "STAR_FIELD" in hdul and "STAR_FIELD_STAMPS" in hdul
-            from shapepipe.modules.jax_psf_package.gp_kernel import BF_X_FAINT
-
             sf_data = np.asarray(hdul["STAR_FIELD"].data, dtype=np.float64)
             sf_stamps = np.asarray(hdul["STAR_FIELD_STAMPS"].data, dtype=np.float64)
-            assert sf_data.shape == (2, 4, 19, 9)
+            assert sf_data.shape == (4, 4, 19, 9)
             assert sf_stamps.shape[0] == 4
             np.testing.assert_allclose(sf_data[0, 3] - sf_data[1, 3], BF_X_FAINT, atol=1e-10)
+            # Slot 2 is slot 0 moved from zero flux to slot 1's magnitude
+            np.testing.assert_array_equal(sf_data[2, 3], sf_data[1, 3])
+            for row, card in ((0, "JPSF_BG1"), (2, "JPSF_BFT")):
+                np.testing.assert_allclose(
+                    sf_data[0, row] - sf_data[2, row], BF_X_FAINT * hdr[card], atol=2e-6
+                )
+            # Slot 3 is slot 1, the fit without the held-out stars, moved from the
+            # reference magnitude to zero flux: by the same amount all over the CCD
+            np.testing.assert_array_equal(sf_data[3, 3], sf_data[0, 3])
+            shift = sf_data[3, :3] - sf_data[1, :3]
+            np.testing.assert_allclose(shift, shift[:, :1, :1] * np.ones((1, 19, 9)), atol=1e-7)
+            for zero_flux, reference in ((0, 2), (3, 1)):
+                np.testing.assert_allclose(
+                    sf_data[zero_flux, 2] - sf_data[reference, 2],
+                    BF_X_FAINT * bf_size, rtol=0.3)
 
         # Read directly through PSFExInterpolator.interpsfex!
         interp = PSFExInterpolator(
@@ -579,7 +600,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             chi2_thresh=10.0,
         )
         pos_test = np.array([[1024.5, 2306.5], [600.0, 1200.0]])
-        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), held_out=True)
+        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), star_field_slot=1)
         assert isinstance(stamps_out, np.ndarray) and stamps_out.shape == (2, 51, 51)
         m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(stamps_out[0])))
         assert abs(m.observed_shape.g1 - g1_true) < 4e-3
@@ -774,7 +795,7 @@ def test_shared_optics_pipeline_roundtrip_and_override(tmp_path):
             chi2_thresh=10.0,
         )
         pos_test = np.array([[1024.5, 2306.5], [600.0, 1200.0]])
-        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), held_out=True)
+        stamps_out = interp.interpsfex(psf_path, pos_test, offsets=np.zeros((2, 2)), star_field_slot=1)
         assert isinstance(stamps_out, np.ndarray) and stamps_out.shape == (2, 51, 51)
         m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(stamps_out[0])))
         assert abs(m.observed_shape.g1 - g1_true) < 8e-3

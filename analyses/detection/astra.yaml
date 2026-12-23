@@ -3,8 +3,8 @@ label: Object detection
 description: >-
   Object detection on r-band tiles (the galaxy sample) and on single-exposure CCDs (PSF-star
   candidates), both by ShapePipe's own SExtractor runs. The tile run follows the MegaPipe
-  parameters of Gwyn's UNIONS tile catalogue, and in committed data its detections are joined
-  to that catalogue (tile_detection); exposures keep ShapePipe's stock values.
+  parameters of Gwyn's UNIONS tile catalogue, to which its detections can be joined
+  (tile_detection); exposures keep ShapePipe's stock values.
 analyses:
   root:
     path: ../..
@@ -39,10 +39,13 @@ decisions:
     rationale: >-
       Both options run ShapePipe's tile SExtractor, so data and image simulations share one
       detection and measurement path: windowed positions, segmentation labels and every
-      SExtractor column. In real data each detection is then paired with its mutual nearest
-      neighbour within 1 px in Gwyn's UNIONS per-tile catalogue and takes its NUMBER, so shape,
-      photometry and photo-z catalogues share one object list and one ID (TILE_UNIQUE_ID);
-      unpaired detections leave the catalogue. The catalogue is MegaPipe's SExtractor run
+      SExtractor column. The committed sextractor keeps its detections and NUMBER, in data and
+      image simulations alike, so the catalogue needs no external object list; Tractor and
+      frostz then measure photometry and photo-z on it (OBJECT_ID, native_detection_columns).
+      Under unions_catalogue (data only) each detection is paired with its mutual nearest
+      neighbour within 1 px in Gwyn's UNIONS per-tile catalogue and takes its NUMBER, so the
+      shapes share an object list and an ID (TILE_UNIQUE_ID) with PhotoPipe's photometry and
+      photo-z; unpaired detections leave the catalogue. The catalogue is MegaPipe's SExtractor run
       on the same DR6 image with the configuration of default_tile.sex (detection_threshold_policy),
       so pairs agree to 4e-5 px at the median. On tile 186.307 every one of the 41,201 detections
       pairs; over eight DR6 tiles spanning a rich cluster, a bright star's halo, low latitude
@@ -68,8 +71,7 @@ decisions:
       in tile_detect and the published tile_make_cat.json manifest beside final_cat. Join
       its unit (RRR.DDD) as a float to TILE_ID in the final catalogue to select the population
       downstream. No external-only object gains a shape. PSF stars come from the exposure-level
-      SExtractor run in both options. Image simulations, which have no UNIONS catalogue, keep
-      SExtractor's own NUMBER. Values: input_types.data.tile_detection = unions_catalogue;
+      SExtractor run in both options. Values: config.yaml#tile_detection = sextractor;
       config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = ${SP_MATCH_RADIUS:-1.0}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
       = ${SP_MATCH_MIN_FRACTION:-0.98}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
       = absent.
@@ -81,7 +83,7 @@ decisions:
   native_detection_columns:
     label: Self-contained Stage 2 columns written onto sexcat without MegaPipe
     rationale: >-
-      Under tile_detection: sextractor with native_detection_cols: true,
+      Under tile_detection: sextractor, unless native_detection_cols: false,
       sextractor_runner writes OBJECT_ID (= 10^12 + TILE_ID * 10^6 + NUMBER,
       disjoint from MegaPipe-keyed TILE_UNIQUE_ID), PSF_DET (Option A status
       1..4 or 0), BLEND_ID and N_BLEND (8-connected touching kept footprints
@@ -92,7 +94,7 @@ decisions:
       final_cat via final_cat_native.param.
     options:
       disabled:
-        label: Standard sexcat schema (default; byte-identical switch-off parity)
+        label: Standard sexcat schema (byte-identical switch-off parity)
       enabled:
         label: Write Stage 2 self-contained columns onto sexcat and final_cat
   per_image_detection:
@@ -101,7 +103,7 @@ decisions:
       Detection, deblending, centring and neighbour masking are selections. Taken once on the
       tile coadd, whose PSF is not round, they put the PSF's direction into the selected sample,
       and metacalibration cannot respond to them, so close pairs carry a shear bias. With
-      per_image_detection: true (the default under native_detection_cols: true) ngmix takes all
+      per_image_detection: true (the default under tile_detection: sextractor) ngmix takes all
       four again on each of an object's five metacalibrated images, where the PSF is round and
       the noise isotropic, and fits each image with its own centre and mask, starting from its
       own guess. Each image detects on the inverse-variance coadd of the epochs' metacalibrated
@@ -129,8 +131,8 @@ decisions:
     label: Detection significance, minimum area, matched filter
     rationale: >-
       Tile SExtractor uses the MegaPipe tile-catalogue threshold, minimum area and filter,
-      so that its galaxy sample reproduces the UNIONS catalogue whose NUMBER committed data
-      adopts (tile_detection). Run on the DR6 image of tile 186.307, it reproduces the DR6
+      so that its galaxy sample reproduces the UNIONS catalogue, whose NUMBER it can adopt
+      (tile_detection). Run on the DR6 image of tile 186.307, it reproduces the DR6
       catalogue to 99.89% completeness and 100% purity with identical segmentation pixels;
       the 45 misses are faint deblended children of bright parents (#929). The pixel stack
       (MEMORY_PIXSTACK) holds the largest object on every tested tile, a bright star's halo

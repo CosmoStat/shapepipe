@@ -10,6 +10,12 @@ recording which CCD each row came from. It is the input to the rho/tau
 statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
+Each row is a held-out star with the HSM moments of the star (``HSM_*_STAR``),
+of the PSF model without the held-out stars' contribution (``HSM_*_PSF``), of
+the PSF model galaxies receive at the same reference magnitude
+(``HSM_*_PSF_GAL``) and of that model in the zero-flux limit galaxies receive it
+in (``HSM_*_PSF_GAL_ZEROFLUX``).
+
 ``psfex_stars/<exp>`` holds the stars PSFEx's fit accepted (``FLAGS_PSF == 0``
 in each CCD's ``psfex_cat``): position on the CCD, ``SNR_PSF``, SExtractor's
 ``SNR_WIN`` and ``MAG_AUTO``, and ``CCD_NB``. They set the noise of each CCD's PSF model. The group covers the exposures whose
@@ -29,9 +35,12 @@ archives x ~40 members into ~800k files. See ``persist_exp.py`` for archive
 layout and retention policy. The counting pass reads FITS headers only.
 
 @sc [label:schema] star-merge-optional-column-fill
-Check MAG/SNR availability per member: a campaign can mix ordinary
+Check optional columns per member. MAG/SNR: a campaign can mix ordinary
 and pix2wcs-converted catalogues. Zero-fill only members lacking the column,
 so converted files remain readable without discarding ordinary files' values.
+A member without a galaxy-PSF column holds stars whose galaxy PSF was not
+recorded: its moments are NaN and its flag 1, as for a model psfex_interp
+cannot evaluate.
 
 ``build_index.campaign_exposures`` derives exposures from ``--tile-list`` and
 ``--index-db`` rather than passing ~20k paths in a shell argument (limited to
@@ -88,10 +97,18 @@ COLUMNS = ("X", "Y", "RA", "DEC",
            "HSM_G1_STAR", "HSM_G2_STAR", "HSM_T_STAR",
            "HSM_M4_1_STAR", "HSM_M4_2_STAR", "HSM_RHO4_STAR",
            "HSM_FLAG_PSF", "HSM_FLAG_STAR")
+# The moments of the PSF model galaxies receive, and what a star gets from a
+# member that does not record them.
+GALAXY_PSF_MISSING = {
+    f"HSM_{moment}_{model}": 1 if moment == "FLAG" else np.nan
+    for model in ("PSF_GAL", "PSF_GAL_ZEROFLUX")
+    for moment in ("G1", "G2", "T", "M4_1", "M4_2", "RHO4", "FLAG")}
 # @sc [label:schema] star-merge-optional-dtypes
 # Pin optional dtypes even when every member lacks these columns; otherwise
 # exposure datasets can have incompatible structured dtypes at concatenation.
-OPTIONAL = {"MAG": np.float32, "SNR": np.float32}
+OPTIONAL = {**{c: np.int64 if "FLAG" in c else np.float64
+               for c in GALAXY_PSF_MISSING},
+            "MAG": np.float32, "SNR": np.float32}
 CCD_COLUMN = "CCD_NB"
 ALL_COLUMNS = COLUMNS + tuple(OPTIONAL) + (CCD_COLUMN, "EXP_ID", "SOURCE_ORDINAL")
 
@@ -238,7 +255,8 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
                     data[col][sl] = rows[col]
                 for col in OPTIONAL:
                     # See the module's per-member optional-column contract.
-                    data[col][sl] = rows[col] if col in have else 0
+                    data[col][sl] = (rows[col] if col in have
+                                     else GALAXY_PSF_MISSING.get(col, 0))
                 data[CCD_COLUMN][sl] = ccd_number(name)
                 data["EXP_ID"][sl] = exp_bytes
                 data["SOURCE_ORDINAL"][sl] = np.arange(n_rows, dtype=np.int64)

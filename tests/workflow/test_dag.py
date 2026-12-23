@@ -20,40 +20,44 @@ BASE_RULES = {
 }
 TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
-CATALOGUE_RULES = {"tile_get_catalogue"}
-WEIGHTMASK_RULES = {"exp_weightmask"}
+DATA_RULES = {"exp_weightmask", "tile_gaia_stars"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
     """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
-    data defaults to weightmask and UNIONS-catalogue detection adds its fetch."""
+    data defaults to weightmask and fetches the sky's Gaia stars."""
     expected = BASE_RULES.copy()
     if campaign.input_type == "data":
-        expected |= WEIGHTMASK_RULES
+        expected |= DATA_RULES
     if campaign.psf_model != "fake":
         expected |= PSF_RULES
-    if campaign.tile_detection == "unions_catalogue":
-        expected |= CATALOGUE_RULES
     assert dag.rule_names == expected
     assert "merge_final_cats" not in dag.declared_rule_names
 
 
-def test_tile_detect_joins_the_catalogue_iff_unions(campaign, dag):
-    """Data's tile_detect waits on the fetch and exports its catalogue as
-    SP_MATCH_CATALOGUE; the image-simulation prologue exports it empty."""
-    for job in dag.jobs_for("tile_detect"):
-        tile = job.wildcards.tile
-        inputs = {str(f) for f in job.input}
-        fetch = str(campaign.tile_manifest(tile, "tile_get_catalogue"))
-        if campaign.tile_detection == "unions_catalogue":
-            gic = (campaign.run_dir / "tiles" / tile[:2] / tile / "output"
-                   / "run_sp_tile_Gic" / "get_images_runner" / "output")
-            cat = gic / f"CFIS_cat-{tile.replace('.', '-')}.cat"
-            assert fetch in inputs
-            assert f"export SP_MATCH_CATALOGUE='{cat}'" in job.params.pre
-        else:
-            assert fetch not in inputs
-            assert "export SP_MATCH_CATALOGUE=''" in job.params.pre.split("\n")
+def test_tile_detect_joins_the_catalogue_iff_unions(
+        campaign, tmp_path, resolve_dag):
+    """Under unions_catalogue tile_detect waits on the fetch and exports its
+    catalogue as SP_MATCH_CATALOGUE; by default it exports it empty."""
+    joined = Campaign(tmp_path / "joined", "data", "psfex")
+    joined.apply_example("catalogue_joined")
+    for each in (campaign, joined):
+        with resolve_dag(each) as dag:
+            assert bool(dag.jobs_for("tile_get_catalogue")) is (each is joined)
+            for job in dag.jobs_for("tile_detect"):
+                tile = job.wildcards.tile
+                inputs = {str(f) for f in job.input}
+                fetch = str(each.tile_manifest(tile, "tile_get_catalogue"))
+                if each is joined:
+                    gic = (each.run_dir / "tiles" / tile[:2] / tile / "output"
+                           / "run_sp_tile_Gic" / "get_images_runner" / "output")
+                    cat = gic / f"CFIS_cat-{tile.replace('.', '-')}.cat"
+                    assert fetch in inputs
+                    assert f"export SP_MATCH_CATALOGUE='{cat}'" in job.params.pre
+                else:
+                    assert fetch not in inputs
+                    assert ("export SP_MATCH_CATALOGUE=''"
+                            in job.params.pre.split("\n"))
 
 
 def test_clean_exposure_waits_on_persist_iff_psf(campaign, dag):
@@ -421,6 +425,27 @@ def test_noisefill_ignores_blend_variables_in_the_launch_shell(
     assert dirty_jobs == clean_jobs
     for _, shell, _ in dirty_jobs.values():
         assert "SP_BLEND_HANDLING" not in (shell or "")
+
+
+@pytest.mark.parametrize("backend, kernel, runs", [
+    (None, "gauss", False), (None, "azgauss", False), ("auto", "azgauss", False),
+    ("jax", "gauss", False), ("jax", "azgauss", True), ("stock", "gauss", True)])
+def test_a_metacal_kernel_the_engine_lacks_fails_during_parse(
+        tmp_path, resolve_dag, backend, kernel, runs):
+    """Before any exposure is processed, not in every tile_ngmix job."""
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign.config.update(metacal_psf=kernel)
+    if backend:
+        campaign.config.update(ngmix_backend=backend,
+                               per_image_detection=backend != "stock")
+    campaign.write_config()
+    if runs:
+        with resolve_dag(campaign) as dag:
+            assert dag.jobs_for("tile_ngmix")
+    else:
+        with pytest.raises(WorkflowError, match=f"metacal_psf: {kernel} is not"):
+            with resolve_dag(campaign):
+                pass
 
 
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):

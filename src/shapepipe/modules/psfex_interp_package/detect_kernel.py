@@ -61,9 +61,9 @@ DEFAULT_CHI2_THRESH = 2.0
 
 def collect_ccds(headers_path, exp_ids, psf_dirs, pattern):
     """Collect exposure CCD metadata and PSFEx paths for one tile."""
-    from sqlitedict import SqliteDict
+    from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
 
-    store = SqliteDict(headers_path)
+    store = ImmutableSqliteDict(headers_path)
     out = []
     try:
         for exp_id, psf_dir in zip(exp_ids, psf_dirs):
@@ -408,12 +408,14 @@ def _extract_padded_cell(src, r0, r1, c0, c1, h, fy, fx):
     return buf
 
 
-def _detection_image_gpu(src, ker_grid, wx, wy, row_spans, col_spans, h):
-    """Exact per-cell float32 FFT cross-correlation on GPU via JAX."""
+def _detection_image_jax(
+    src, ker_grid, wx, wy, row_spans, col_spans, h, platform="gpu"
+):
+    """Exact per-cell float32 FFT cross-correlation on a JAX device."""
     import jax
     import jax.numpy as jnp
 
-    dev = next(d for d in jax.devices() if d.platform == "gpu")
+    dev = jax.devices(platform)[0]
     ny, nx = src.shape
     max_rh = max(r1 - r0 for r0, r1, _ in row_spans)
     max_cw = max(c1 - c0 for c0, c1, _ in col_spans)
@@ -585,7 +587,7 @@ def detection_image(
 
     resolved = _resolve_detect_backend(backend)
     if resolved == "gpu":
-        return _detection_image_gpu(
+        return _detection_image_jax(
             src, ker_grid, wx, wy, row_spans, col_spans, h
         )
 

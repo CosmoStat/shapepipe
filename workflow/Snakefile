@@ -84,6 +84,14 @@ if _unresolved:
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
         f"your run config (SP_RUN_CONFIG).")
 
+# candide: the working directory resolves to /automnt/<disk>, which is absent on
+# the node owning the disk, while /<disk> is reachable everywhere. The head process
+# derives the paths it hands to jobs from it (their working directory, Slurm log
+# and wait-for files), so spell it in the plain form before any of them is made.
+if MACHINE == "candide":
+    workflow._workdir_init = workflow._workdir_init.removeprefix("/automnt")
+    os.getcwd = lambda getcwd=os.getcwd: getcwd().removeprefix("/automnt")
+
 # The image every job runs in: this user's sandbox, else their cached SIF,
 # else the run config's `container:`. Checked at parse time, since an empty
 # container directive passes a dry run and only fails on a node.
@@ -268,9 +276,9 @@ GENSHEAR_SIZE_CUTS = str(config.get("genshear_size_cuts", "0.4,0.707") or "0.4,0
 _OMIT_STAGES = set()
 if SHAPE_ESTIMATOR not in ("genshear", "both"):
     _OMIT_STAGES.add("tile_genshear")
-if not config.get("tractor_photometry", False):
+if not config["tractor_photometry"]:
     _OMIT_STAGES.add("tile_tractor")
-if not config.get("frostz_photoz", False):
+if not config["frostz_photoz"]:
     _OMIT_STAGES.add("tile_frostz")
 STAGE_DIR = {k: v for k, v in _ALL_STAGE_DIR.items() if k not in _OMIT_STAGES}
 
@@ -319,6 +327,20 @@ STAMP_PHASE = (
     (PSF_MODEL == "psfex") if _stamp_phase_cfg is None else _stamp_phase_cfg
 )
 
+# Galaxies measured with the PSF fitted without the reserve stars. Needed
+# wherever galaxy shapes are correlated with the reserve stars' residuals: a star
+# that pulls the galaxies' PSF cancels its own signal there. Every
+# psfex_reg_prior has that model: joint_stars and the JAX fits keep both, and the
+# others fit no reserve star.
+PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out", False)
+if not isinstance(PSF_GALAXIES_HELD_OUT, bool):
+    raise WorkflowError(
+        f"psf_galaxies_held_out must be true or false, got {PSF_GALAXIES_HELD_OUT!r}.")
+if PSF_GALAXIES_HELD_OUT and PSF_MODEL != "psfex":
+    raise WorkflowError(
+        f"psf_galaxies_held_out: true has no meaning for psf_model {PSF_MODEL}; "
+        "only psfex holds stars out of the galaxies' PSF.")
+
 # PSFEx quadratic/linear regularization (0 = disabled, preserves unregularized PSFEx).
 PSFEX_REG_LAMBDA = str(config.get("psfex_reg_lambda", "0") or "0")
 PSFEX_REG_LAMBDA_LIN = str(config.get("psfex_reg_lambda_lin", "0") or "0")
@@ -331,6 +353,10 @@ PSF_RESERVE_REF_N = str(config.get("psf_reserve_ref_n", "0") or "0")
 PSF_STATIC_CCD_MAP = str(config.get("psf_static_ccd_map", "") or "")
 if PSF_STATIC_CCD_MAP:
     PSF_STATIC_CCD_MAP = str(Path(workflow.basedir) / PSF_STATIC_CCD_MAP)
+# Whether the PSF model has a colour term, so that tile_vignets evaluates it at
+# each galaxy's own colour (the models jax_psf_package fits with one).
+CHROMATIC_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
+    "stack5", "jax_nonaffine_chromatic", "stack5_shared_optics")
 BPZ_DIR = str(config.get("bpz_dir", "") or "")
 BPZ_TABLE = str(config.get("bpz_table", "") or "")
 GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat", "") or "")
@@ -438,17 +464,17 @@ if (
     raise WorkflowError(
         f"counter_psf_strength must be in (0, 1]; got {COUNTER_PSF_STRENGTH!r}.")
 
-# Self-contained Stage 2 native columns (OBJECT_ID with 10^12 offset, PSF_DET,
-# BLEND_ID, N_BLEND, MASK_NATIVE, STAR_FLAG): requires tile_detection: sextractor.
-_native_det_cfg = config.get("native_detection_cols", False)
-if not isinstance(_native_det_cfg, bool):
+# The self-contained catalogue's own columns (OBJECT_ID with 10^12 offset,
+# PSF_DET, BLEND_ID, N_BLEND, MASK_NATIVE, STAR_FLAG); unset, on under
+# tile_detection: sextractor (run_config.apply_defaults).
+NATIVE_DETECTION_COLS = config["native_detection_cols"]
+if not isinstance(NATIVE_DETECTION_COLS, bool):
     raise WorkflowError(
-        f"native_detection_cols must be true or false, got {_native_det_cfg!r}.")
-if _native_det_cfg and TILE_DETECTION != "sextractor":
+        f"native_detection_cols must be true or false, got {NATIVE_DETECTION_COLS!r}.")
+if NATIVE_DETECTION_COLS and TILE_DETECTION != "sextractor":
     raise WorkflowError(
         "native_detection_cols: true requires tile_detection: sextractor "
         "(it replaces the MegaPipe catalogue join).")
-NATIVE_DETECTION_COLS = _native_det_cfg
 
 GAIA_STAR_CAT = str(config.get("gaia_star_cat") or "")
 if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
@@ -458,6 +484,8 @@ if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
 if GAIA_STAR_CAT and not NATIVE_DETECTION_COLS:
     raise WorkflowError(
         "gaia_star_cat requires native_detection_cols: true.")
+# Unset, a data run fetches each tile's stars (rule tile_gaia_stars).
+FETCH_GAIA = run_config.fetches_gaia(config)
 
 # MegaPipe catalogue join tolerances (tile_detection: unions_catalogue).
 # Defaults (1.0 px, 0.98) match config_tile_Sx.ini byte-identically when unset.
@@ -524,6 +552,7 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_BLEND_HANDLING",
         "SP_PSFEX_CONFIG",
         "SP_STAMP_PHASE",
+        "SP_PSF_GALAXIES_HELD_OUT",
         "SP_NGMIX_BACKEND",
         "SP_SEED_BOX_RANK",
         "SP_PER_IMAGE_DETECTION",
@@ -553,6 +582,8 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_WEIGHTMASK_PRESERVE_SURVEY",
         "SP_WEIGHTMASK_FLAT_DIR",
         "SP_NGMIX_WEIGHT_SOURCE",
+        "SP_EXP_SX_CHECKIMAGE",
+        "SP_VIGNET_SKIP_BKG_RMS",
         "SP_HSC_Z_DIR",
         "SP_BPZ_DIR",
         "SP_BPZ_TABLE",
@@ -566,6 +597,9 @@ for _prefix in ("", "APPTAINERENV_", "SINGULARITYENV_"):
         "SP_GENSHEAR_SIZE_CUTS",
         "SP_GAIA_COLOUR_CAT",
         "SP_OWN_STAR_COLOUR_CAT",
+        "SP_TRACTOR_PHOT",
+        "SP_CHROMATIC_PSF",
+        "SP_FROSTZ_SED",
         "SP_FROSTZ_FLUX_MODE",
         "SP_FROSTZ_MIN_BANDS",
     ):
@@ -627,13 +661,11 @@ DEFECT_WEIGHTING = config.get("defect_weighting") or ""
 METACAL_NOISE = config.get("metacal_noise") or ""
 METACAL_PSF = config.get("metacal_psf") or ""
 # Detection, deblending, centres and neighbour masks decided again on each
-# metacalibrated image (SP_PER_IMAGE_DETECTION -> PER_IMAGE_DETECTION). It is
-# the self-contained configuration's detection: unset, it follows
-# native_detection_cols.
+# metacalibrated image (SP_PER_IMAGE_DETECTION -> PER_IMAGE_DETECTION). Unset,
+# it follows native_detection_cols where metacal alone measures shapes
+# (run_config.apply_defaults).
 # @sc [decision:detection.per_image_detection]
-PER_IMAGE_DETECTION = config.get("per_image_detection")
-if PER_IMAGE_DETECTION is None:
-    PER_IMAGE_DETECTION = NATIVE_DETECTION_COLS
+PER_IMAGE_DETECTION = config["per_image_detection"]
 if not isinstance(PER_IMAGE_DETECTION, bool):
     raise WorkflowError(
         f"per_image_detection must be true or false, got {PER_IMAGE_DETECTION!r}.")
@@ -650,8 +682,8 @@ SINGLE_EPOCH_METACAL_NOISE = config.get("single_epoch_metacal_noise") or ""
 # Metacal and fitting engine: stock, numba (CPU) or jax (batched on a GPU;
 # the job must see a GPU and a CUDA JAX); numba and jax compute the same
 # numbers. `auto` is resolved to jax or numba by `sp run --in-allocation`
-# from the allocation's GPUs. Unset takes ngmix's stock.
-NGMIX_BACKEND = config.get("ngmix_backend") or ""
+# from the allocation's GPUs. Exported unless it is stock, ngmix's own default.
+NGMIX_BACKEND = config.get("ngmix_backend") or "stock"
 # Objects sharing a position-seed box get their own random streams unless
 # `ngmix_seed_box_rank: false`; exported only when off.
 SEED_BOX_RANK = "" if config.get("ngmix_seed_box_rank", True) else "False"
@@ -699,16 +731,26 @@ if HSC_Z_DIR and NGMIX_BACKEND != "numba":
         "hsc_z_dir needs ngmix_backend: numba, the engine that fits two bands;"
         f" got {NGMIX_BACKEND or 'stock'}.")
 
+# stock runs every kernel; auto may take either engine.
+_KERNELS = {"numba": ("fitgauss",), "jax": ("fitgauss", "azgauss"),
+            "auto": ("fitgauss",)}
+if METACAL_PSF and METACAL_PSF not in _KERNELS.get(NGMIX_BACKEND, METACAL_PSFS):
+    raise WorkflowError(
+        f"metacal_psf: {METACAL_PSF} is not implemented by ngmix_backend:"
+        f" {NGMIX_BACKEND}, which has {', '.join(_KERNELS[NGMIX_BACKEND])};"
+        " ngmix_backend: stock has every kernel.")
+
 if PER_IMAGE_DETECTION and (
-        NGMIX_BACKEND in ("", "stock")
+        NGMIX_BACKEND == "stock"
         or METACAL_NOISE != "fusion"
         or SHAPE_ESTIMATOR != "metacal"):
     raise WorkflowError(
-        "per_image_detection (on by default with native_detection_cols: true)"
+        "per_image_detection (on by default under tile_detection: sextractor)"
         " needs ngmix_backend: numba or jax, metacal_noise: fusion and"
         " shape_estimator: metacal; got"
-        f" {NGMIX_BACKEND or 'stock'}, {METACAL_NOISE or 'fixnoise'},"
-        f" {SHAPE_ESTIMATOR}.")
+        f" {NGMIX_BACKEND}, {METACAL_NOISE or 'fixnoise'},"
+        f" {SHAPE_ESTIMATOR}. Change those, or set"
+        " per_image_detection: false to measure the tile's own detections.")
 
 # --- parse-time index build + load (D1) ------------------------------------
 # The compute head process builds the index unconditionally: zero Fe outputs
@@ -918,26 +960,6 @@ PERSIST_HASH = script_hash("persist_exp.py")
 EXP_MAPS_HASH = script_hash("exp_maps.py")
 MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
 MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
-# The HSC z columns a joint r + z run (hsc_z_dir) appends to final_cat.param.
-FINAL_CAT_HSC_Z_PARAM = CONFIG_DIR / "final_cat_hsc_z.param"
-# The Stage 2 native columns appended to final_cat.param when native_detection_cols is set.
-FINAL_CAT_NATIVE_PARAM = CONFIG_DIR / "final_cat_native.param"
-FINAL_CAT_COLOUR_PARAM = CONFIG_DIR / "final_cat_colour.param"
-# Per-image detection's columns, appended when per_image_detection is on.
-FINAL_CAT_PER_IMAGE_PARAM = CONFIG_DIR / "final_cat_per_image.param"
-# Three files, one trigger: the rule's script, the column extraction it calls,
-# and the parameter file that says which columns (path_hash argues why), plus
-# optional HSC z and native detection parameter files.
-FINAL_CAT_GENSHEAR_PARAM = CONFIG_DIR / "final_cat_genshear.param"
-MERGE_FINAL_HASH = ":".join((
-    script_hash("merge_final_cat.py"),
-    path_hash(Path(workflow.basedir).parent / "scripts" / "python"
-              / "create_final_cat.py"),
-    path_hash(CONFIG_DIR / "final_cat.param"),
-    *([path_hash(FINAL_CAT_HSC_Z_PARAM)] if HSC_Z_DIR else []),
-    *([path_hash(FINAL_CAT_NATIVE_PARAM)] if NATIVE_DETECTION_COLS else []),
-    *([path_hash(FINAL_CAT_PER_IMAGE_PARAM)] if PER_IMAGE_DETECTION else []),
-    *([path_hash(FINAL_CAT_GENSHEAR_PARAM)] if SHAPE_ESTIMATOR in ("genshear", "both") else [])))
 # Chunk ranges must remain one partition across attempts: mixing boundaries
 # can omit objects or measure them twice without a merge error. tile_vignets
 # writes the partition once; tile_ngmix only reads its row. Both carry this
@@ -978,15 +1000,61 @@ WEIGHTMASK_STREAKS = (
 WEIGHTMASK_PRESERVE_SURVEY = flag(
     config.get("weightmask_preserve_survey_mask", True), default=True
 )
-TRACTOR_PHOTOMETRY = flag(config.get("tractor_photometry", False))
+# Photometry and photo-z follow their inputs: on when tractor.band_dirs and
+# frostz.bundle are named, off otherwise (run_config.apply_defaults).
+TRACTOR_PHOTOMETRY = flag(config["tractor_photometry"])
 TRACTOR_CFG = config.get("tractor") or {}
-FROSTZ_PHOTOZ = flag(config.get("frostz_photoz", False))
+FROSTZ_PHOTOZ = flag(config["frostz_photoz"])
 FROSTZ_CFG = config.get("frostz") or {}
 FROSTZ_FUSED = (
     TRACTOR_PHOTOMETRY
     and FROSTZ_PHOTOZ
     and flag(FROSTZ_CFG.get("fused_with_tractor", True), default=True)
 )
+if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("band_dirs"):
+    raise WorkflowError(
+        "tractor_photometry: true needs tractor.band_dirs, the directories "
+        "holding the tiles' other bands.")
+if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("bands"):
+    raise WorkflowError(
+        "tractor.band_dirs needs tractor.bands, the bands to measure, which "
+        "every tile must have (e.g. u,g,r,i,z).")
+if FROSTZ_PHOTOZ:
+    if not FROSTZ_CFG.get("bundle"):
+        raise WorkflowError(
+            "frostz_photoz: true needs frostz.bundle, the trained weights "
+            "(python -m shapepipe.modules.frostz_package.bundle).")
+    if TRACTOR_PHOTOMETRY and not TRACTOR_CFG.get("dust_map"):
+        raise WorkflowError(
+            "frostz.bundle needs tractor.dust_map: photo-z are fitted to "
+            "dereddened fluxes.")
+    if not TRACTOR_PHOTOMETRY and not FROSTZ_CFG.get("tractor_dir"):
+        raise WorkflowError(
+            "frostz.bundle needs photometry: tractor.band_dirs to measure it "
+            "in this run, or frostz.tractor_dir to read finished tables.")
+if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
+    logger.info("tractor.band_dirs is unset: shapes and r-band detection "
+                "photometry only, no multi-band photometry.")
+
+# The column lists that optional stages append to final_cat.param, in order.
+FINAL_CAT_EXTRA_PARAMS = [
+    CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
+        ("hsc_z", HSC_Z_DIR),
+        ("native", NATIVE_DETECTION_COLS),
+        ("per_image", PER_IMAGE_DETECTION),
+        ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
+        ("tractor", TRACTOR_PHOTOMETRY),
+        ("frostz", FROSTZ_PHOTOZ),
+        ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),
+    ) if on]
+# One trigger: the rule's script, the column extraction it calls, and the
+# parameter files that say which columns (path_hash argues why).
+MERGE_FINAL_HASH = ":".join((
+    script_hash("merge_final_cat.py"),
+    path_hash(Path(workflow.basedir).parent / "scripts" / "python"
+              / "create_final_cat.py"),
+    path_hash(CONFIG_DIR / "final_cat.param"),
+    *map(path_hash, FINAL_CAT_EXTRA_PARAMS)))
 
 
 def tractor_phot(tile):

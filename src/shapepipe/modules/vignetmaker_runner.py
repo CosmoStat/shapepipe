@@ -6,6 +6,8 @@ Module runner for ``vignetmaker``.
 
 """
 
+import os
+
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.vignetmaker_package import vignetmaker as vm
 
@@ -119,17 +121,31 @@ def vignetmaker_runner(
             exp_runner_names = config.getlist(
                 module_config_sec, "ME_IMAGE_EXP_RUNNERS"
             )
+            image_pattern = config.getlist(
+                module_config_sec,
+                "ME_IMAGE_PATTERN",
+            )
+            # Under weight_source="exposure_weight", ngmix reads weight_vignet
+            # directly and never opens background_rms_vignet.sqlite.
+            if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            ):
+                pairs = [
+                    (r, p)
+                    for r, p in zip(exp_runner_names, image_pattern)
+                    if p != "background_rms"
+                ]
+                exp_runner_names = [r for r, _ in pairs]
+                image_pattern = [p for _, p in pairs]
+
             image_dirs = []
             for runner_name in exp_runner_names:
                 dirs = get_exp_output_dirs(
                     exp_base_dir, exp_numbers_file, runner_name, w_log
                 )
                 image_dirs.append(dirs)
-
-            image_pattern = config.getlist(
-                module_config_sec,
-                "ME_IMAGE_PATTERN",
-            )
 
             # Get WCS log file path. The WCS log is a positional input (via
             # FILE_PATTERN) in MULTI-EPOCH mode, not a decorator default.

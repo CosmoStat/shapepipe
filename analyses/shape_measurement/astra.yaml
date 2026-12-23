@@ -176,16 +176,17 @@ decisions:
       catalogue under one image-sim calibration; on a whole production shard (1.45M objects),
       CPU Numba against GPU JAX differ by more than 1e-8 in a metacal shape for 190 objects, 2 of
       them inside the release cuts.
-      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND; unset takes the module default,
-      and `auto` takes jax in a job with GPUs and numba otherwise.
-      Values: ngmix.py::NGMIX_BACKEND = "stock".
+      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND, and `auto` takes jax in a job
+      with GPUs and numba otherwise. The workflow runs numba, in data and image simulations alike:
+      per-image detection (detection.per_image_detection) needs numba or jax, and numba needs no
+      GPU. Values: config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
     options:
       stock:
         label: ngmix + esheldon/metacal (GalSim)
       numba:
         label: Compiled Numba engine (numba_metacal)
         description: >-
-          Opt-in, fitgauss. The JAX engine's estimator on CPUs, one object at a time; shares the
+          Fitgauss. The JAX engine's estimator on CPUs, one object at a time; shares the
           JAX engine's image-sim shear calibration.
       jax:
         label: Batched JAX engine on a GPU (jax_backend)

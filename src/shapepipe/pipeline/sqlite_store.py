@@ -21,6 +21,7 @@ from starting after the check.
 
 """
 
+import pickle
 import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
@@ -143,3 +144,44 @@ def read_sqlitedict(path, tablename="unnamed"):
     """
     with ImmutableSqliteDict(path, tablename=tablename) as store:
         return dict(store.items())
+
+
+def write_sqlitedict(path, mapping, tablename="unnamed", batch_size=2048):
+    """Write a mapping into a SqliteDict-compatible SQLite database in bulk.
+
+    Produces the exact ``(key TEXT PRIMARY KEY, value BLOB)`` schema and
+    highest-protocol pickle encoding that :class:`sqlitedict.SqliteDict` and
+    :class:`ImmutableSqliteDict` read, writing in a single transaction via
+    bulk ``executemany``.
+    """
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        p = dest.with_name(dest.name + suffix)
+        if p.exists():
+            p.unlink()
+
+    table = '"' + tablename.replace('"', '""') + '"'
+    conn = sqlite3.connect(str(dest))
+    try:
+        conn.execute("PRAGMA synchronous = OFF")
+        conn.execute("PRAGMA journal_mode = OFF")
+        conn.execute("PRAGMA temp_store = MEMORY")
+        conn.execute(
+            f"CREATE TABLE {table} (key TEXT PRIMARY KEY, value BLOB)"
+        )
+        dumps = pickle.dumps
+        proto = pickle.HIGHEST_PROTOCOL
+        binary = sqlite3.Binary
+        insert_sql = f"INSERT OR REPLACE INTO {table} (key, value) VALUES (?, ?)"
+        buf = []
+        with conn:
+            for k, v in mapping.items():
+                buf.append((str(k), binary(dumps(v, protocol=proto))))
+                if len(buf) >= batch_size:
+                    conn.executemany(insert_sql, buf)
+                    buf.clear()
+            if buf:
+                conn.executemany(insert_sql, buf)
+    finally:
+        conn.close()
