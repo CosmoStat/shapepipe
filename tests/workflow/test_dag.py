@@ -20,15 +20,15 @@ BASE_RULES = {
 }
 TILE_SHAPE_STORE_RULES = ("tile_vignets", "tile_ngmix", "tile_make_cat")
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
-WEIGHTMASK_RULES = {"exp_weightmask"}
+DATA_RULES = {"exp_weightmask", "tile_gaia_stars"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
-    """A PSF gate cannot remove real-PSF products or add them to fake PSFs,
-    and data defaults to weightmask."""
+    """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
+    data defaults to weightmask and fetches the sky's Gaia stars."""
     expected = BASE_RULES.copy()
     if campaign.input_type == "data":
-        expected |= WEIGHTMASK_RULES
+        expected |= DATA_RULES
     if campaign.psf_model != "fake":
         expected |= PSF_RULES
     assert dag.rule_names == expected

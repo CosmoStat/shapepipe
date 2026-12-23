@@ -185,6 +185,14 @@ def catalogue_source(config):
     return source, "vos" if source.startswith("vos:") else "symlink"
 
 
+def fetches_gaia(config):
+    """Whether the run gets each tile's Gaia stars itself: its catalogue
+    masks them, on real sky, and no `gaia_star_cat` holds them already."""
+    return bool(config["native_detection_cols"]
+                and config.get("input_type", "data") == "data"
+                and not config.get("gaia_star_cat"))
+
+
 def load(config_yaml, run_config=None):
     with open(config_yaml) as f:
         config = yaml.safe_load(f) or {}

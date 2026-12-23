@@ -3,13 +3,17 @@
     tile_exp_forest
     tile_merge_headers -> tile_detect -> tile_vignets -> tile_ngmix x N
                                                       -> tile_merge_cats -> tile_make_cat
+    tile_gaia_stars ----> tile_detect -> tile_tractor (-> tile_frostz) -> tile_make_cat
+
+tile_gaia_stars runs with native detection columns on real data, tile_tractor and
+tile_frostz when their inputs are named (config.yaml).
 
 Exposure manifests, looked up through the index, provide the tile-to-exposure
 DAG edges. The per-tile exposure "forest" is a symlink view for ShapePipe's
 ``$SP_EXP`` globs, not the exposure dependency. See build_forest.py and
 ``exp_utils.get_exp_output_files`` for the required sharded layout.
 
-The post-chain uses shell rules with no mid-chain localrules. Each connected
+The post-chain uses shell rules, with no localrule after tile_detect. Each connected
 component within a group label is one tile, so each group job covers one tile.
 See prepare.smk's docstring for Snakemake's group resource composition:
 
@@ -62,6 +66,8 @@ instead: ``tile_make_cat``'s make_cat queries the configured healsparse maps at
 every object's (RA, Dec) and writes one ``MASK_<band>`` column per band, which
 is what downstream selections cut on.
 """
+
+from build_gaia_binaries import TILE_PAD_DEG
 
 # --- node-local tile stores -----------------------------------------------
 # The shape group writes its vignette store on one node and keeps every reader
@@ -357,12 +363,36 @@ if TILE_DETECTION == "unions_catalogue":
             sp_shell("tile_get_catalogue", "config_tile_Gic.ini")
 
 
+# The Gaia DR3 stars around the tile, for MASK_NATIVE's star halo and body bits
+# and STAR_FLAG's binary veto: one query of ESA's archive (~20 s, ~100 kB), or
+# the file `sp stage` put in inputs.gaia. No ShapePipe stage: no manifest.
+if FETCH_GAIA:
+
+    rule tile_gaia_stars:
+        output:
+            stars = f"{TILE_DIR}/gaia_stars.npz"
+        params:
+            staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.tile}.npz",
+            script_hash = script_hash("build_gaia_binaries.py")
+        threads: 1
+        retries: 3
+        resources:
+            mem_mb = 2000,
+            runtime = 30
+        shell:
+            "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
+            f"python {SCRIPTS}/build_gaia_binaries.py --tile-list <(echo {{wildcards.tile}})"
+            f" --pad-deg {TILE_PAD_DEG} --include-stars --output {{output.stars}}; fi"
+
+
 # tile_detect's inputs: the catalogue manifest too when it joins one, and the
 # exposure PSFEx models when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest}
 if TILE_DETECTION == "unions_catalogue":
     DETECT_INPUTS["cat"] = rules.tile_get_catalogue.output.manifest
+if FETCH_GAIA:
+    DETECT_INPUTS["gaia"] = rules.tile_gaia_stars.output.stars
 if COUNTER_PSF_FILTER:
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
@@ -413,8 +443,8 @@ def detect_env(tile):
         env["SP_CCD_SIZE"] = config["ccd_size"]
     if NATIVE_DETECTION_COLS:
         env["SP_NATIVE_DETECTION_COLS"] = "True"
-    if GAIA_STAR_CAT:
-        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
+    if GAIA_STAR_CAT or FETCH_GAIA:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT or f"{tile_dir(tile)}/gaia_stars.npz"
     return env
 
 

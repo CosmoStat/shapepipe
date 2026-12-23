@@ -14,9 +14,10 @@
     "final_cat_merge": "503681682715231c3c5b7673b8d16b0845a021475e0b7a04f1e4aa11ed9fe10e",
     "prepare_all_tiles": "b8f872a22adf014e25a7fa5198f49b71a6fe9e56042ed82b682bc8763970a844",
     "star_cat_merge": "6277450958474af5270982fa35360f2f237a29f7533c526ee9265dfd5acc07a0",
-    "tile_detect": "17ad568a964cd3d97329de0d982c660d4eb04293c5e786d560e710bf252289e6",
+    "tile_detect": "1777c857372e29e9751064e9b3d6d9cfa6ba34712264c2912a6f25c6ed53c278",
     "tile_exp_forest": "f971a29ea731a34e08c874303709af0e3d80814d19ff057839ca37156f199ddb",
     "tile_find_exposures": "e5961ea8239e6218e692aa7f050d2059cb80c7435e31d5efd010a33c40edd2cc",
+    "tile_gaia_stars": "bb88a06ddb5546c543e2d2c7d3d1eb5034250cbccbf6c235cf248648f72d330a",
     "tile_get_images": "ea85a50c01ef76cbb76c69b16cf46e34d1e8f71ef90a6ed0aea106ca4ffbdfdb",
     "tile_make_cat": "81ac2549eda503a92b292115d543225efcbf6f5b43f58e1eade3069c2af5aefd",
     "tile_merge_cats": "2b24ccc7f1ac180d38fe49da35972ee52073a63ab504a3e85bb34393a32e2777",
@@ -26,7 +27,7 @@
     "tile_vignets": "61514bd78bff17aa29a5a6ba05b13dc436ad6268724c0bcd3d0108b4ed6d24cf"
   },
   "schema": 1,
-  "sha256": "441d673fd6b136306e122a7cce2b560452feaea692385372eb9b497780a98d26",
+  "sha256": "59cbc0db0a130e3a7f58f9444fec0138ebe006c8f1efd50ee48a633430ffaef9",
   "unit_pre": {
     "exp_get_images": "dac6685a207dae3ea81d296ce53e9ba75d4636cf1f81e6399f2dda452680c992",
     "exp_psf": "87fc8ea1153a709ab7ba56542cfacc041f5f8b7f6cf2f38a9bc9d8004d1cecb4",

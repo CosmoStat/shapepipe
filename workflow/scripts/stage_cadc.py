@@ -8,7 +8,9 @@ into `inputs.catalogues`), reads each tile
 header's HISTORY cards for the exposures it was stacked from, and fetches
 those (image, weight, flag) into `inputs.exposures`, one shard's worth at a
 time in `sp submit`'s order, so the first shards can run while the rest
-stage. `--masks` also fetches
+stage. A run that masks Gaia stars itself (run_config.fetches_gaia) also gets
+each tile's stars from ESA's Gaia archive, into `inputs.gaia` where it is set,
+for compute nodes that cannot reach the archive. `--masks` also fetches
 the DR6 HealSparse masks `config_tile_Mc.ini` reads into `inputs.masks`.
 
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
@@ -32,6 +34,9 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import build_gaia_binaries  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
 # (suffix, vault directory, input root) per file of a tile and of an exposure.
@@ -65,6 +70,23 @@ def exp_paths(exp, inputs):
     return [Path(inputs["exposures"]) / f"{exp}p{suf}" for suf, _ in EXP_FILES]
 
 
+def gaia_path(tile, inputs):
+    """The tile's staged Gaia stars, which rule tile_gaia_stars copies."""
+    return Path(inputs["gaia"]) / f"gaia-{tile}.npz"
+
+
+def fetch_gaia(tile, dest):
+    """Fetch one tile's Gaia stars to dest atomically; an existing dest is kept."""
+    if dest.is_file():
+        return 0
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    part = dest.with_name(f".part.{dest.name}.{os.getpid()}")
+    build_gaia_binaries.build_catalogue(
+        [tile], part, pad_deg=build_gaia_binaries.TILE_PAD_DEG, include_stars=True)
+    os.replace(part, dest)
+    return dest.stat().st_size
+
+
 def exposure_ids(tile_fits):
     """Exposure ids (7 digits) from the HISTORY cards of a CFIS tile header."""
     ids = set()
@@ -81,11 +103,13 @@ def exposure_ids(tile_fits):
                     return sorted(ids)
 
 
-def staged(tiles, inputs, include_catalogues=True):
+def staged(tiles, inputs, include_catalogues=True, gaia=False):
     """True when every file of the tiles and of their exposures is on disk."""
     exps = set()
     for t in tiles:
         paths = tile_paths(t, inputs, include_catalogues=include_catalogues)
+        if gaia:
+            paths.append(gaia_path(t, inputs))
         if not all(p.is_file() for p in paths):
             return False
         exps.update(exposure_ids(paths[0]))
@@ -170,7 +194,7 @@ def fetch(url, dest, cert, attempts=5, ranges=1, min_ranged=64 << 20):
 
 
 def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
-          include_catalogues=True):
+          include_catalogues=True, gaia=False):
     """Fetch the tiles in shard order, each group's exposures before the next group.
 
     Tiles are taken in `sp submit`'s shard order (Dec index, then RA index)
@@ -182,7 +206,8 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
                     "-checkend", "21600"], check=True)
     # Partial downloads of a dead stager; a part touched within the hour may
     # belong to another stager writing to the same inputs.
-    roots = ("tiles", "catalogues", "exposures") if include_catalogues else ("tiles", "exposures")
+    roots = ["tiles", "exposures", *(["catalogues"] if include_catalogues else []),
+             *(["gaia"] if gaia else [])]
     for root in roots:
         for p in Path(inputs[root]).glob(".part.*"):
             try:
@@ -208,6 +233,10 @@ def stage(tiles, inputs, cert, streams, masks=False, group=6, ranges=1,
                     tfiles, tile_paths(t, inputs, include_catalogues=include_catalogues)
                 ):
                     enqueue(f"{VAULT}/{vault_dir}/CFIS.{t}.r{suf}", dest)
+                if gaia:
+                    dest = gaia_path(t, inputs)
+                    submitted.add(dest)
+                    futs[ex.submit(fetch_gaia, t, dest)] = dest
 
         if masks:
             for name in MASK_NAMES:
@@ -256,7 +285,6 @@ def main():
     p.add_argument("--masks", action="store_true",
                    help="also fetch the DR6 masks into inputs.masks")
     a = p.parse_args()
-    sys.path.insert(0, str(Path(__file__).parent))
     import run_config
     cfg = run_config.load(a.config_yaml, a.run_config)
     if cfg.get("retrieve") != "symlink":
@@ -272,7 +300,8 @@ def main():
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
         cfg.get("shards") or {}).get("tiles") or 6)
     stage(tile_ids(cfg["tile_list"]), inputs, a.cert, a.streams, a.masks, group,
-          a.ranges, include_catalogues=include_catalogues)
+          a.ranges, include_catalogues=include_catalogues,
+          gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(cfg))
 
 
 if __name__ == "__main__":

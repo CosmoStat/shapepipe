@@ -207,3 +207,34 @@ def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
     stage_cadc.stage(["202.273", "204.272", "203.273"], inputs, "cert", streams=1, group=1)
     assert order.index("2040000p.fits.fz") < order.index("CFIS.202.273.r.fits")
     assert order.index("2020000p.fits.fz") < order.index("CFIS.203.273.r.fits")
+
+
+def test_stage_fetches_each_tiles_gaia_stars(tmp_path, monkeypatch):
+    """The stars land beside the other inputs, a shard without them is not
+    staged, and a second pass keeps them."""
+    stage_cadc = _load("stage_cadc")
+    asked = []
+
+    def fake_build(tiles, path, **kwargs):
+        asked.append((tiles, kwargs["include_stars"]))
+        Path(path).write_bytes(b"stars")
+
+    def fake_fetch(url, dest, cert, ranges=1):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(b"x")
+        return 1
+
+    monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
+    monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: ["2040000"])
+    monkeypatch.setattr(stage_cadc.build_gaia_binaries, "build_catalogue", fake_build)
+    monkeypatch.setattr(stage_cadc.subprocess, "run", lambda *a, **k: None)
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "gaia")}
+    tiles = ["202.273", "203.273"]
+    for _ in range(2):
+        stage_cadc.stage(tiles, inputs, "cert", streams=2,
+                         include_catalogues=False, gaia=True)
+    assert sorted(asked) == [(["202.273"], True), (["203.273"], True)]
+    options = dict(include_catalogues=False, gaia=True)
+    assert stage_cadc.staged(tiles, inputs, **options)
+    stage_cadc.gaia_path("203.273", inputs).unlink()
+    assert not stage_cadc.staged(tiles, inputs, **options)

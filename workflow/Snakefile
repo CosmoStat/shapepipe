@@ -451,6 +451,8 @@ if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
 if GAIA_STAR_CAT and not NATIVE_DETECTION_COLS:
     raise WorkflowError(
         "gaia_star_cat requires native_detection_cols: true.")
+# Unset, a data run fetches each tile's stars (rule tile_gaia_stars).
+FETCH_GAIA = run_config.fetches_gaia(config)
 
 # MegaPipe catalogue join tolerances (tile_detection: unions_catalogue).
 # Defaults (1.0 px, 0.98) match config_tile_Sx.ini byte-identically when unset.
@@ -1686,7 +1688,9 @@ include: "rules/tile.smk"
 # cannot be fused into a submitted group.
 # exp_persist is also local because packing a few MB is shorter than submission
 # latency. See rules/exposure.smk for its placement outside groups.
-localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist
+# tile_gaia_stars is local for the same reason, and because the head process's
+# node reaches the Gaia archive where compute nodes may not.
+localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist, tile_gaia_stars
 
 
 rule all:

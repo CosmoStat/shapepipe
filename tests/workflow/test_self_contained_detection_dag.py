@@ -205,6 +205,25 @@ def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
     assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
 
 
+def test_tile_detect_masks_the_stars_fetched_for_its_tile(
+        tmp_path, resolve_dag):
+    """Each tile's stars are fetched before it is detected on, unless one file
+    holds them; the catalogue join fetches none."""
+    c = _make_campaign(tmp_path / "campaign")
+    with resolve_dag(c) as r:
+        for job in r.jobs_for("tile_detect"):
+            stars = c.run_dir / "tiles" / job.wildcards.shard / job.wildcards.tile / "gaia_stars.npz"
+            assert job.input.gaia == str(stars)
+            assert f"export SP_GAIA_STAR_CAT='{stars}'" in job.params.pre
+        assert len(r.jobs_for("tile_gaia_stars")) == len(c.ready)
+    gaia = tmp_path / "stars.npz"
+    gaia.write_bytes(b"")
+    for name, keys in (("one-file", {"gaia_star_cat": str(gaia)}),
+                       ("joined", {"tile_detection": "unions_catalogue"})):
+        with resolve_dag(_make_campaign(tmp_path / name, **keys)) as r:
+            assert "tile_gaia_stars" not in r.declared_rule_names
+
+
 TRACTOR = {"band_dirs": ["/bands/ugiz"], "dust_map": "/dust/sfd.fits"}
 FROSTZ = {"bundle": "/frostz/bundle.npz"}
 

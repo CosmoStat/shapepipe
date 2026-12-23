@@ -200,6 +200,7 @@ def cmd_submit(c, a):
     include_catalogues = (
         c.cfg["tile_detection"] == "unions_catalogue"
     )
+    gaia = bool(c.cfg["inputs"].get("gaia")) and run_config.fetches_gaia(c.cfg)
     ngmix_job = c.spec.get("ngmix_job")
     todo = {"": [], "prep": [], "finish": []}
     for s in want:
@@ -213,7 +214,7 @@ def cmd_submit(c, a):
             continue
         if symlink and not stage_cadc.staged(
             c.shards[s], c.cfg["inputs"],
-            include_catalogues=include_catalogues,
+            include_catalogues=include_catalogues, gaia=gaia,
         ):
             print(f"[not staged] {s}")
             continue
