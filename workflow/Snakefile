@@ -206,7 +206,8 @@ def refuse_missing_gaia_cats(selection, psf_model, cats, where):
             f"{' and '.join(missing)} must name a catalogue on disk for {where}: "
             "workflow/scripts/build_gaia_binaries.py builds one of the sky, and "
             "README.md, \"Image simulations\", says what a simulation writes. "
-            "psf_star_selection: star_selection needs none.")
+            "Write gaia_binary_cat: none to keep binaries on data, or "
+            "psf_star_selection: star_selection to need none.")
 
 
 GAIA_BINARY_CAT = str(config.get("gaia_binary_cat") or "")
@@ -217,9 +218,9 @@ if INPUT_TYPE == "image_sims":
     # star masks too.
     if config["native_detection_cols"]:
         _gaia_cats["gaia_star_cat"] = GAIA_STAR_CAT
-elif not GAIA_BINARY_CAT and PSF_STAR_SELECTION != "star_selection":
-    GAIA_BINARY_CAT, _gaia_cats = "none", {}
-    note("gaia_binary_cat is unset: PSF stars are selected without rejecting "
+elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
+    _gaia_cats = {}
+    note("gaia_binary_cat: none — PSF stars are selected without rejecting "
          "Gaia's binaries.", "warning")
 refuse_missing_gaia_cats(
     PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
@@ -429,14 +430,24 @@ BPZ_DIR = psf_colours("bpz_dir")
 BPZ_TABLE = psf_colours("bpz_table")
 GAIA_COLOUR_CAT = psf_colours("gaia_colour_cat")
 OWN_STAR_COLOUR_CAT = psf_colours("own_star_colour_cat")
+_gaia_colour_none = CHROMATIC_PSF and GAIA_COLOUR_CAT == "none"
+if _gaia_colour_none:
+    GAIA_COLOUR_CAT = ""
+    note("gaia_colour_cat: none — every PSF star is taken to have the mean "
+         "UNIONS star's colour.", "warning")
 for _key, _path in (("gaia_colour_cat", GAIA_COLOUR_CAT),
                     ("own_star_colour_cat", OWN_STAR_COLOUR_CAT)):
     if _path and not Path(_path).exists():
         raise WorkflowError(f"{_key}={_path!r} does not exist on disk.")
-if CHROMATIC_PSF and not (GAIA_COLOUR_CAT or OWN_STAR_COLOUR_CAT or BPZ_DIR
+if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
+                          or OWN_STAR_COLOUR_CAT or BPZ_DIR
                           or INPUTS.get("star_colours")):
-    note("gaia_colour_cat is unset: every PSF star is taken to have the mean "
-         "UNIONS star's colour.", "warning")
+    raise WorkflowError(
+        f"psfex_reg_prior={PSFEX_REG_PRIOR!r} fits a colour term, so "
+        "gaia_colour_cat must name a Gaia star-colour table on disk (or set "
+        "own_star_colour_cat, bpz_dir, or inputs.star_colours). Write "
+        "gaia_colour_cat: none to give every PSF star the mean UNIONS star's "
+        "colour.")
 
 # Disjoint 50/50 spatially-stratified star split ('A' or 'B'; '' or 'full' = disabled).
 PSF_STAR_SPLIT = str(config.get("psf_star_split") or "").strip().upper()

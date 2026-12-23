@@ -67,17 +67,18 @@ def test_five_bands_fit_the_psf_with_colours(plan, colours):
     assert "colour" not in log
 
 
-def test_photometry_refits_a_bad_sky_with_eight_processes(plan):
-    _, jobs, _ = plan(**PHOTOMETRY)
+def test_photometry_refits_a_bad_sky_with_eight_processes(plan, colours):
+    _, jobs, _ = plan(**PHOTOMETRY, gaia_colour_cat=colours)
     tractor = jobs["tile_tractor"]
     assert "export SP_TRACTOR_SKY_REFIT_SIGMA='5.0'" in tractor.pre
     assert "export SP_TRACTOR_N_WORKERS=8\n" in tractor.shellcmd
 
 
 @pytest.mark.parametrize("off", ["", None])
-def test_the_sky_refit_switches_off(plan, off):
+def test_the_sky_refit_switches_off(plan, colours, off):
     exports, _, _ = plan(
-        **{**PHOTOMETRY, "tractor": {**PHOTOMETRY["tractor"], "sky_refit_sigma": off}})
+        **{**PHOTOMETRY, "tractor": {**PHOTOMETRY["tractor"], "sky_refit_sigma": off}},
+        gaia_colour_cat=colours)
     assert exports["tile_tractor"]["SP_TRACTOR_SKY_REFIT_SIGMA"] == ""
 
 
@@ -199,17 +200,21 @@ def test_each_detection_key_changes_alone(plan, override, there, gone):
     assert not any(text in pre for text in gone)
 
 
-def test_data_without_the_gaia_files_run_and_say_what_is_missing(plan):
-    """A name, tiles and masks are a run: binaries stay among the PSF stars, and
-    the stars take one colour."""
-    exports, _, log = plan(drop=("gaia_binary_cat",), **PHOTOMETRY)
+def test_explicit_none_opts_out_of_gaia_files_on_data(plan):
+    """Literal `none` is the explicit opt-out on data: binaries stay among the
+    PSF stars and stars take the mean star's colour, each with a warning."""
+    exports, _, log = plan(
+        gaia_binary_cat="none", gaia_colour_cat="none", **PHOTOMETRY)
     assert STARS.items() <= exports["exp_psf"].items()
     assert exports["exp_psf"]["SP_GAIA_BINARY_CAT"] == "none"
+    assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
     assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
-    assert "gaia_binary_cat is unset" in log and "gaia_colour_cat is unset" in log
+    assert "gaia_binary_cat: none" in log and "gaia_colour_cat: none" in log
 
 
 @pytest.mark.parametrize("mode, drop, config, named", [
+    ("data", ("gaia_binary_cat",), {}, "gaia_binary_cat.*gaia_binary_cat: none"),
+    ("data", (), PHOTOMETRY, "gaia_colour_cat.*gaia_colour_cat: none"),
     ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), {},
      "gaia_binary_cat .*and gaia_star_cat"),
     ("image_sims", ("gaia_star_cat",), {}, "so gaia_star_cat"),

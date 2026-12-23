@@ -29,8 +29,9 @@ def _needed(dag):
 
 @pytest.mark.parametrize("extra", [
     {"tractor": TRACTOR},
-    {"tractor": TRACTOR, "frostz": FROSTZ},
-    {"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False}},
+    {"tractor": TRACTOR, "frostz": FROSTZ, "gaia_colour_cat": "none"},
+    {"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False},
+     "gaia_colour_cat": "none"},
 ], ids=["tractor", "fused", "standalone_frostz"])
 def test_the_catalogue_is_remade_with_its_stamps(finished, resolve_dag, extra):
     finished.config.update(extra)
@@ -70,7 +71,8 @@ def test_more_workers_rerun_nothing(tmp_path, resolve_dag):
     for n in (1, 5):
         campaign.config.update(
             tractor={**TRACTOR, "n_workers": n},
-            frostz={**FROSTZ, "fused_with_tractor": False, "n_workers": n})
+            frostz={**FROSTZ, "fused_with_tractor": False, "n_workers": n},
+            gaia_colour_cat="none")
         campaign.write_config()
         with resolve_dag(campaign) as dag:
             triggers.append(sorted(

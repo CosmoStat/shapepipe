@@ -491,8 +491,8 @@ ngmix_chunks: 8
 #   out; it is there to reproduce older runs.
 # The first two read gaia_binary_cat (.npz or FITS with ra, dec in degrees), built
 # for any patch on a login node with workflow/scripts/build_gaia_binaries.py.
-# Without it a data run keeps the binaries and its log warns; a simulation stops
-# (README.md, "Image simulations").
+# Leaving it unset stops the run; write gaia_binary_cat: none on data to keep
+# binaries (a simulation always names a file; README.md, "Image simulations").
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
 psf_star_selection: star_selection_hsm_gaia_90
 # gaia_binary_cat: /path/to/gaia_binaries.npz
@@ -532,8 +532,9 @@ psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 # Colours of the PSF stars, for a PSF with a colour term: a table (.npz, Parquet,
-# FITS or CSV) of ra, dec and bp_rp from Gaia, one row per star. Without it the
-# stars are taken at the mean UNIONS star's colour, and the log warns.
+# FITS or CSV) of ra, dec and bp_rp from Gaia, one row per star. Leaving it unset
+# when the colour term is active stops the run; write gaia_colour_cat: none to
+# give every star the mean UNIONS star's colour.
 # gaia_colour_cat: /path/to/gaia_colours.npz
 bpz_dir: ""                       # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
 bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table

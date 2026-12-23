@@ -219,10 +219,13 @@ FROSTZ = {"bundle": "/frostz/bundle.npz"}
     ({"tractor": {"dust_map": "/dust/sfd.fits"}}, set()),
     ({"tractor": TRACTOR}, {"tile_tractor"}),
     ({"tractor": TRACTOR, "tractor_photometry": False}, set()),
-    ({"tractor": TRACTOR, "frostz": FROSTZ}, {"tile_tractor"}),
-    ({"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False}},
+    ({"tractor": TRACTOR, "frostz": FROSTZ, "gaia_colour_cat": "none"},
+     {"tile_tractor"}),
+    ({"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False},
+      "gaia_colour_cat": "none"},
      {"tile_tractor", "tile_frostz"}),
-    ({"frostz": {**FROSTZ, "tractor_dir": "/tractor"}}, {"tile_frostz"}),
+    ({"frostz": {**FROSTZ, "tractor_dir": "/tractor"},
+      "gaia_colour_cat": "none"}, {"tile_frostz"}),
 ])
 def test_photometry_and_photoz_follow_their_inputs(
         tmp_path, resolve_dag, extra, rules):
@@ -275,7 +278,8 @@ def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
     reach tile_vignets only for one that has it, and the catalogue always."""
     c = _make_campaign(tmp_path / "campaign", psfex_reg_prior=prior,
                        tractor=TRACTOR,
-                       frostz={**FROSTZ, "fused_with_tractor": fused})
+                       frostz={**FROSTZ, "fused_with_tractor": fused},
+                       gaia_colour_cat="none")
     with resolve_dag(c) as r:
         photoz = "tile_tractor" if fused else "tile_frostz"
         for job in r.jobs_for("tile_vignets"):
@@ -298,7 +302,7 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     published photometry, not the work-tree manifest clean_tile removes, and
     the catalogue clean_tile waits for reads Tractor's table."""
     c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=TRACTOR,
-                       **({"frostz": FROSTZ} if frostz else {}))
+                       **({"frostz": FROSTZ, "gaia_colour_cat": "none"} if frostz else {}))
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
         for job in r.jobs_for("tile_tractor"):
@@ -326,7 +330,8 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
     """Photometry and photo-z have their configs and column lists for data and
     simulations alike."""
     c = _make_campaign(tmp_path / "campaign", mode, psf, tractor=TRACTOR,
-                       frostz={**FROSTZ, "fused_with_tractor": False})
+                       frostz={**FROSTZ, "fused_with_tractor": False},
+                       gaia_colour_cat="none")
     with resolve_dag(c) as r:
         config_dir = r.namespace["CONFIG_DIR"]
         inis = {name for job in r.jobs if job.shellcmd

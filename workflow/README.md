@@ -80,9 +80,10 @@ Two inputs are pixels or public but not fetched by the workflow: the other
 bands' tiles (`sp stage` fetches r), and the Gaia files of the PSF fit, which
 needs stars around whole exposures. `gaia_binary_cat` comes from
 `scripts/build_gaia_binaries.py --tile-list`, and `gaia_colour_cat` is a table of
-`ra`, `dec` and `bp_rp`. Without the first, binaries stay among the PSF stars;
-without the second, every PSF star is taken to have the mean star's colour. The
-log warns of both.
+`ra`, `dec` and `bp_rp`. Leaving either unset stops the run (for `gaia_colour_cat`,
+whenever photo-z turns the colour term on); writing `gaia_binary_cat: none` keeps
+binaries, and `gaia_colour_cat: none` takes every PSF star at the mean star's
+colour, each with a warning in the log.
 
 ### The default configuration
 
