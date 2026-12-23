@@ -26,6 +26,7 @@ from snakemake_interface_executor_plugins.settings import DeploymentMethod
 from workflow.scripts import build_index
 
 REPO = Path(__file__).resolve().parents[2]
+EXAMPLES = REPO / "workflow" / "examples"
 MODES = [("data", "psfex"), ("image_sims", "fake")]
 # psf_model=mccd is refused at parse time (refuse_unpersistable_psf), so it
 # has no DAG to resolve; test_mccd_is_refused_during_parse pins the refusal.
@@ -89,6 +90,7 @@ class Campaign:
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",
                 "catalogues": "$base_dir/inputs/$run/catalogues",
+                "gaia": "",
             },
             "outputs": {
                 "run_dir": "$base_dir/scratch/$run",
@@ -119,15 +121,15 @@ class Campaign:
         }
         self.write_config()
 
-    @property
-    def tile_detection(self):
-        """Return the committed tile_detection default for this input_type.
-
-        The run config leaves it unset, so the DAG follows config.yaml's
-        input_types: table and a change to that default moves the pin.
-        """
-        committed = yaml.safe_load((REPO / "workflow" / "config.yaml").read_text())
-        return committed["input_types"][self.input_type]["tile_detection"]
+    def apply_example(self, name, **replace):
+        """Overlay the keys of workflow/examples/<name>.yaml that choose what
+        the pipeline does; the fixture keeps its own name, tiles and paths,
+        and ``replace`` gives the example's other placeholder paths."""
+        example = yaml.safe_load((EXAMPLES / f"{name}.yaml").read_text())
+        for key in ("run", "tile_list", "inputs", "outputs"):
+            example.pop(key, None)
+        self.config.update({**example, **replace})
+        self.write_config()
 
     def _manifest(self, tile, stage):
         path = self.tile_manifest(tile, stage)

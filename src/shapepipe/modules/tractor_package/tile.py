@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import threading
 import uuid
 from pathlib import Path
 from typing import Iterable
@@ -120,12 +121,47 @@ def band_filenames(
     return candidates[band]
 
 
+def _band_candidates(tile, band, search_dirs, sp_run=None):
+    """Return ``(images, weights, kind)``: where one band of a tile may be, in
+    the order :func:`find_band_files` looks."""
+    names = band_filenames(tile, band)
+    kind = "hsc" if band in ("g", "z") else "megapipe"
+    dirs = [Path(d) for d in search_dirs if d]
+    images = [d / name for d in dirs for name in names]
+    weights = [
+        d / (name.removesuffix(".fits") + suffix)
+        for name in names
+        for d in dirs
+        for suffix in (".weight.fits", ".wt.fits", ".weight.fits.fz")
+    ]
+    if band == "r":
+        run_root = (
+            sp_run if sp_run is not None else os.environ.get("SP_RUN", "")
+        )
+        if str(run_root).strip():
+            out = Path(str(run_root).strip()) / "output"
+            tdash = tile_name_dash(tile)
+            images.insert(
+                0,
+                out / "run_sp_tile_Git/get_images_runner/output"
+                / f"CFIS_image-{tdash}.fits",
+            )
+            weights.insert(
+                0,
+                out / "run_sp_tile_Uz/uncompress_fits_runner/output"
+                / f"CFIS_weight-{tdash}.fits",
+            )
+    return images, weights, kind
+
+
 def find_band_files(
     tile: str | float | tuple[int, int],
     band: str,
     search_dirs: Iterable[str | Path],
-) -> tuple[Path, Path | None, str] | None:
-    """Locate the image and optional weight file for one band of a tile.
+    sp_run: str | Path | None = None,
+    weightless: Iterable[str] = (),
+) -> tuple[Path, Path | None, str]:
+    """Locate the image and weight file for one band of a tile.
 
     Parameters
     ----------
@@ -135,39 +171,48 @@ def find_band_files(
         One of ``u, g, r, i, z, z2``.
     search_dirs : iterable of path-like
         Directories searched in order.
+    sp_run : path-like, optional
+        The tile's work directory, default ``$SP_RUN``: its r image and
+        weight, the ones detection ran on, come before ``search_dirs``.
+    weightless : iterable of str, optional
+        Bands whose images come without weights; their noise is estimated
+        from the sky.
 
     Returns
     -------
-    tuple of (Path, Path or None, str) or None
+    tuple of (Path, Path or None, str)
         ``(image_path, weight_path, kind)`` where ``kind`` is ``'hsc'`` for
-        ``g`` and ``z`` calexps and ``'megapipe'`` otherwise, or ``None`` if
-        no file is present.
+        ``g`` and ``z`` calexps, which hold their own variance, and
+        ``'megapipe'`` otherwise. The weight is ``None`` for an ``'hsc'`` or
+        ``weightless`` band.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the band has no image, or no weight and is not ``weightless``: a
+        tile measured in fewer bands than its neighbours, or with errors
+        estimated otherwise, would change its photo-z and PSF colours
+        unnoticed.
 
     """
-    names = band_filenames(tile, band)
-    kind = "hsc" if band in ("g", "z") else "megapipe"
-    dirs = [Path(d) for d in search_dirs if d]
-    for directory in dirs:
-        for name in names:
-            img_path = directory / name
-            if img_path.exists():
-                weight_path = None
-                if kind != "hsc":
-                    stem = name[:-5] if name.endswith(".fits") else name
-                    for wdir in dirs:
-                        for suffix in (
-                            ".weight.fits",
-                            ".wt.fits",
-                            ".weight.fits.fz",
-                        ):
-                            cand = wdir / (stem + suffix)
-                            if cand.exists():
-                                weight_path = cand
-                                break
-                        if weight_path is not None:
-                            break
-                return img_path, weight_path, kind
-    return None
+    images, weights, kind = _band_candidates(tile, band, search_dirs, sp_run)
+    image = next((p for p in images if p.exists()), None)
+    if image is None:
+        raise FileNotFoundError(
+            f"tile {tile_name_dot(tile)} has no {band}-band image; tried "
+            + ", ".join(map(str, images))
+            + ". To measure fewer bands, list fewer (tractor.bands)."
+        )
+    if kind == "hsc" or band in weightless:
+        return image, None, kind
+    weight = next((p for p in weights if p.exists()), None)
+    if weight is None:
+        raise FileNotFoundError(
+            f"tile {tile_name_dot(tile)} has no {band}-band weight for {image};"
+            f" tried {', '.join(map(str, weights))}. For a band that comes"
+            " without weights, list it in tractor.weightless_bands."
+        )
+    return image, weight, kind
 
 
 def read_weight_map(weight_path: Path | str) -> np.ndarray:
@@ -220,7 +265,9 @@ def load_band_image(
     tile: str | float | tuple[int, int],
     band: str,
     search_dirs: Iterable[str | Path],
-) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray] | None:
+    sp_run: str | Path | None = None,
+    weightless: Iterable[str] = (),
+) -> tuple[np.ndarray, np.ndarray | None, fits.Header, np.ndarray]:
     """Load one band's image, raw inverse variance, header, and good mask.
 
     Parameters
@@ -234,14 +281,13 @@ def load_band_image(
 
     Returns
     -------
-    tuple or None
-        ``(img, ivar, header, good)`` or ``None`` when the band is missing.
+    tuple
+        ``(img, ivar, header, good)``.
 
     """
-    found = find_band_files(tile, band, search_dirs)
-    if found is None:
-        return None
-    img_path, weight_path, kind = found
+    img_path, weight_path, kind = find_band_files(
+        tile, band, search_dirs, sp_run=sp_run, weightless=weightless
+    )
     with fits.open(img_path, memmap=False) as hdul:
         if kind == "hsc":
             hdr = hdul[1].header.copy()
@@ -305,6 +351,90 @@ def pixel_xy(
     )
 
 
+_MESH_STATS_NUMBA = None
+_MESH_STATS_LOCK = threading.Lock()
+
+
+def _get_mesh_stats_numba():
+    """Compile (once, thread-safely) the nogil Numba kernel for :func:`mesh_stats`."""
+    global _MESH_STATS_NUMBA
+    if _MESH_STATS_NUMBA is not None:
+        return _MESH_STATS_NUMBA
+    with _MESH_STATS_LOCK:
+        if _MESH_STATS_NUMBA is not None:
+            return _MESH_STATS_NUMBA
+        from numba import njit
+
+        use_cache = bool(
+            os.environ.get("NUMBA_CACHE_DIR")
+            or os.access(os.path.dirname(os.path.abspath(__file__)), os.W_OK)
+        )
+
+        @njit(nogil=True, cache=use_cache)
+        def _mesh_stats_kernel(img, good, c_eff, step, nsig, iters):
+            height, width = img.shape
+            ny = height // c_eff
+            nx = width // c_eff
+            c_sub = c_eff // step
+            n_cell_pix = c_sub * c_sub
+            min_pix = 0.2 * n_cell_pix
+
+            med = np.full((ny, nx), np.nan, dtype=np.float64)
+            sig = np.full((ny, nx), np.nan, dtype=np.float64)
+            buf = np.empty(n_cell_pix, dtype=np.float64)
+            dev = np.empty(n_cell_pix, dtype=np.float64)
+
+            for iy in range(ny):
+                y0 = iy * c_eff
+                for ix in range(nx):
+                    x0 = ix * c_eff
+                    k = 0
+                    for dy in range(c_sub):
+                        r = y0 + dy * step
+                        for dx in range(c_sub):
+                            c = x0 + dx * step
+                            if good[r, c]:
+                                v = float(img[r, c])
+                                if np.isfinite(v):
+                                    buf[k] = v
+                                    k += 1
+                    if k == 0:
+                        continue
+                    m = np.median(buf[:k])
+                    for j in range(k):
+                        dev[j] = abs(buf[j] - m)
+                    s = 1.4826 * np.median(dev[:k])
+                    for _ in range(iters):
+                        lim = nsig * s
+                        kn = 0
+                        for j in range(k):
+                            v = buf[j]
+                            if abs(v - m) < lim:
+                                buf[kn] = v
+                                kn += 1
+                        k = kn
+                        if k == 0:
+                            m = np.nan
+                            s = np.nan
+                            break
+                        m = np.median(buf[:k])
+                        for j in range(k):
+                            dev[j] = abs(buf[j] - m)
+                        s = 1.4826 * np.median(dev[:k])
+                    if k >= min_pix:
+                        med[iy, ix] = m
+                        sig[iy, ix] = s
+            return med, sig
+
+        # Pre-compile float32 and float64 specializations under the lock so
+        # concurrent ThreadPoolExecutor callers never race Numba's compiler.
+        dummy_g = np.ones((4, 4), dtype=np.bool_)
+        _mesh_stats_kernel(np.zeros((4, 4), dtype=np.float32), dummy_g, 2, 1, 3.0, 1)
+        _mesh_stats_kernel(np.zeros((4, 4), dtype=np.float64), dummy_g, 2, 1, 3.0, 1)
+        _MESH_STATS_NUMBA = _mesh_stats_kernel
+        return _MESH_STATS_NUMBA
+
+
 def mesh_stats(
     img: np.ndarray,
     good: np.ndarray,
@@ -315,36 +445,17 @@ def mesh_stats(
     """Compute sigma-clipped median and MAD sigma on a coarse cell mesh."""
     height, width = img.shape
     c_eff = min(cell, height, width)
-    ny, nx = height // c_eff, width // c_eff
     step = 2 if c_eff >= 100 else 1
-    c_sub = c_eff // step
-    arr = (
-        img[: ny * c_eff : step, : nx * c_eff : step]
-        .reshape(ny, c_sub, nx, c_sub)
-        .transpose(0, 2, 1, 3)
-        .reshape(ny, nx, c_sub * c_sub)
+
+    kernel = _get_mesh_stats_numba()
+    return kernel(
+        np.ascontiguousarray(img),
+        np.ascontiguousarray(good, dtype=np.bool_),
+        int(c_eff),
+        int(step),
+        float(nsig),
+        int(iters),
     )
-    msk = (
-        good[: ny * c_eff : step, : nx * c_eff : step]
-        .reshape(ny, c_sub, nx, c_sub)
-        .transpose(0, 2, 1, 3)
-        .reshape(ny, nx, c_sub * c_sub)
-    )
-    arr = np.where(msk, arr, np.nan)
-    med = np.nanmedian(arr, axis=-1)
-    sig = 1.4826 * np.nanmedian(np.abs(arr - med[..., None]), axis=-1)
-    for _ in range(iters):
-        arr = np.where(
-            np.abs(arr - med[..., None]) < nsig * sig[..., None],
-            arr,
-            np.nan,
-        )
-        med = np.nanmedian(arr, axis=-1)
-        sig = 1.4826 * np.nanmedian(np.abs(arr - med[..., None]), axis=-1)
-    few = np.isfinite(arr).sum(axis=-1) < 0.2 * c_sub * c_sub
-    med[few] = np.nan
-    sig[few] = np.nan
-    return med, sig
 
 
 def _upsample_bilinear(
@@ -452,7 +563,7 @@ def calibrate_band(
         info["ivar"] = "cell_noise"
     else:
         wm, _ = mesh_stats(
-            np.where(ivar > 0.0, ivar, np.nan),
+            ivar,
             ivar > 0.0,
             cell=cell,
             nsig=10.0,

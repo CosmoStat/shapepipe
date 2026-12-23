@@ -1,0 +1,19 @@
+# One shear branch of the SKiLLS image simulations, detected and fitted as the
+# data are, with the simulation's known PSF.
+input_type: image_sims
+
+# The simulation branch; $run expands to it in the paths of the machine's
+# image_sims entry.
+run: 1z2z_grid_1
+tile_list: /path/to/tiles.txt
+
+inputs:
+  tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
+  exposures: /n09data/hervas/skills_out/$run/images/SP_exp
+# Pickled dictionary of the simulation's PSF stamps
+psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle
+
+outputs:
+  run_dir: /path/to/$run/run
+  products_dir: /path/to/$run/product
+  index_db: /path/to/$run/run/index.sqlite

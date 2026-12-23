@@ -300,8 +300,10 @@ def test_star_field_train_only_never_reads_reserve():
         grids = star_field.star_fields(ccds, train_only=True)
 
     assert 0 in grids
-    assert grids[0].shape == (2, 3, star_field.GRID_NY, star_field.GRID_NX)
+    assert grids[0].shape == (4, 3, star_field.GRID_NY, star_field.GRID_NX)
     np.testing.assert_array_equal(grids[0][0], grids[0][1])
+    np.testing.assert_array_equal(grids[0][0], grids[0][2])
+    np.testing.assert_array_equal(grids[0][0], grids[0][3])
 
 
 def test_allocation_psf_gate_expands_env_default():

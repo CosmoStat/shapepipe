@@ -5,7 +5,7 @@ from unittest import mock
 import numpy as np
 import pytest
 
-jax = pytest.importorskip("jax")
+import jax
 import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
@@ -425,14 +425,14 @@ def test_pipeline_jax_pixel_roundtrip_top_and_bottom_ccds(tmp_path):
             with fits.open(p_psf) as hdul:
                 assert "STAR_FIELD" in hdul
                 assert "STAR_FIELD_STAMPS" in hdul
-                assert hdul["STAR_FIELD"].data.shape == (2, expected_m, 19, 9)
+                assert hdul["STAR_FIELD"].data.shape == (4, expected_m, 19, 9)
                 assert hdul["STAR_FIELD_STAMPS"].data.shape == (expected_m, n_mod, n_mod)
                 assert np.isfinite(hdul[1].header["JPSF_CNG"])
                 assert np.isfinite(hdul[1].header["JPSF_SG1"])
 
                 pos_test = np.array([[1024.5, 2306.5]])
                 B_reg = np.array(hdul[1].data["PSF_MASK"][0], dtype=np.float64)
-                psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, held_out=True)
+                psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, slot=1)
                 psf_nat = native_psf_stamps(psf_mod, samp, np.zeros((1, 2)))[0]
                 m = galsim.hsm.FindAdaptiveMom(galsim.Image(psf_nat))
                 assert abs(m.observed_shape.g1 - g1_true) < 4e-3, f"mode={mode} ccd={ccd} g1={m.observed_shape.g1}"
@@ -600,7 +600,7 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
                 with fits.open(p_psf) as hdul:
                     sf_data = np.array(hdul["STAR_FIELD"].data, dtype=np.float64)
                     grids_by_half[half][ccd] = sf_data
-                    assert sf_data.shape == (2, expected_m, 19, 9)
+                    assert sf_data.shape == (4, expected_m, 19, 9)
                     assert hdul["STAR_FIELD_STAMPS"].data.shape == (expected_m, n_mod, n_mod)
                     hdr = hdul[1].header
                     assert hdr["PSFREG_P"] == mode
@@ -617,7 +617,7 @@ def test_jax_pixel_star_split_disjoint_and_never_reads_reserve(tmp_path):
 
                     pos_test = np.array([[1024.5, 2306.5]])
                     B_reg = np.array(hdul[1].data["PSF_MASK"][0], dtype=np.float64)
-                    psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, held_out=True)
+                    psf_mod = B_reg[0:1] + star_field_stamps(hdul, pos_test, slot=1)
                     psf_nat = native_psf_stamps(psf_mod, samp, np.zeros((1, 2)))[0]
                     m = galsim.hsm.FindAdaptiveMom(galsim.Image(psf_nat))
                     assert abs(m.observed_shape.g1 - g1_true) < 5e-3

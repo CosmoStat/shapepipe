@@ -6,7 +6,10 @@ photometry on the shared 10,000 x 10,000 UNIONS TAN tile grid
 
 Config ([TRACTOR_RUNNER]):
     BAND_DIRS           comma-separated directories holding multi-band tile FITS
-    BANDS               comma-separated band list (default ``u,g,r,i,z,z2``)
+    BANDS               comma-separated bands to measure (default
+                        ``u,g,r,i,z,z2``); each must have an image and a weight
+    WEIGHTLESS_BANDS    comma-separated bands without weights, whose noise is
+                        estimated from the sky (default none)
     DUST_MAP_PATH       optional HEALPix dust map FITS path for E(B-V)
     DUST_SCALE          multiplicative dust recalibration factor (default 1.0)
     BACKEND             ``auto`` (default), ``gpu``, ``cpu``, ``jax``, or ``numpy``
@@ -65,6 +68,9 @@ def tractor_runner(
 
     bands_raw = _opt("BANDS", ",".join(BANDS))
     bands = [b.strip() for b in bands_raw.split(",") if b.strip()]
+    weightless = [
+        b.strip() for b in _opt("WEIGHTLESS_BANDS", "").split(",") if b.strip()
+    ]
     dust_map = _opt("DUST_MAP_PATH", "") or None
     dust_scale = float(_opt("DUST_SCALE", "1.0"))
     backend = _opt("BACKEND", "auto")
@@ -106,9 +112,10 @@ def tractor_runner(
             "band_dirs": [str(d) for d in band_dirs],
             "output_path": str(out_path),
             "bands": list(bands),
+            "weightless_bands": weightless,
             "dust_map_path": str(dust_map) if dust_map else None,
             "dust_scale": dust_scale,
-            "backend": "gpu",
+            "backend": backend,
             "n_iter": n_iter,
             "sky": sky,
             "sky_refit_sigma": sky_refit_sigma,
@@ -120,31 +127,36 @@ def tractor_runner(
             "frostz_backend": frostz_backend,
             "frostz_flux_mode": frostz_flux_mode,
             "frostz_min_bands": frostz_min_bands,
+            "sp_run": os.environ.get("SP_RUN", "").strip() or None,
         }
-        submit_to_server(sock, payload)
-        return None, None
-
-    inst = TractorPhotometry(
-        det_cat_path=det_cat_path,
-        tile_id=file_number_string,
-        band_dirs=band_dirs,
-        output_path=out_path,
-        bands=bands,
-        dust_map_path=dust_map,
-        dust_scale=dust_scale,
-        backend=backend,
-        n_iter=n_iter,
-        sky=sky,
-        sky_refit_sigma=sky_refit_sigma,
-        ncell=ncell,
-        min_psf_stars=min_psf_stars,
-        n_workers=n_workers,
-        frostz_bundle_path=frostz_bundle,
-        frostz_output_path=frostz_out,
-        frostz_backend=frostz_backend,
-        frostz_flux_mode=frostz_flux_mode,
-        frostz_min_bands=frostz_min_bands,
-        w_log=w_log,
-    )
-    inst.process()
+        meta = submit_to_server(sock, payload)
+    else:
+        meta = TractorPhotometry(
+            det_cat_path=det_cat_path,
+            tile_id=file_number_string,
+            band_dirs=band_dirs,
+            output_path=out_path,
+            bands=bands,
+            weightless_bands=weightless,
+            dust_map_path=dust_map,
+            dust_scale=dust_scale,
+            backend=backend,
+            n_iter=n_iter,
+            sky=sky,
+            sky_refit_sigma=sky_refit_sigma,
+            ncell=ncell,
+            min_psf_stars=min_psf_stars,
+            n_workers=n_workers,
+            frostz_bundle_path=frostz_bundle,
+            frostz_output_path=frostz_out,
+            frostz_backend=frostz_backend,
+            frostz_flux_mode=frostz_flux_mode,
+            frostz_min_bands=frostz_min_bands,
+            w_log=w_log,
+        ).process()
+    if not meta["n_psf_stars_sel"]:
+        w_log.warning(
+            f"tractor: tile {meta['tile']} has no PSF star, so none of its "
+            f"{meta['n_cat']} objects has photometry"
+        )
     return None, None

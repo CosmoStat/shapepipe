@@ -447,6 +447,20 @@ def test_psfex_config_switch_defaults_to_0p7_phase_and_allows_run1(monkeypatch):
     assert tile_parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "STAMP_PHASE") is False
 
 
+def test_galaxies_held_out_switch(monkeypatch):
+    """Galaxies get the fit to every star unless SP_PSF_GALAXIES_HELD_OUT is set."""
+    from pathlib import Path
+    from shapepipe.pipeline.config import CustomParser
+
+    ini = Path(__file__).resolve().parents[2] / "workflow/config/cfis/config_tile_PiViVi_psfex.ini"
+    monkeypatch.delenv("SP_PSF_GALAXIES_HELD_OUT", raising=False)
+    parser = CustomParser()
+    parser.read(ini)
+    assert parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "GALAXIES_HELD_OUT") is False
+    monkeypatch.setenv("SP_PSF_GALAXIES_HELD_OUT", "True")
+    assert parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "GALAXIES_HELD_OUT") is True
+
+
 @pytest.mark.parametrize("poldeg", [None, 0], ids=["no_poldeg1", "poldeg1_0"])
 @pytest.mark.parametrize("basis_ndim", [2, 3], ids=["2d_basis", "3d_basis"])
 def test_interpsfex_constant_model_returns_per_position_stamps(
@@ -526,6 +540,8 @@ def test_write_output_validation_omits_accepted_column(tmp_path):
     interp = _interpolator(tmp_path)
     n_stars = 3
     interp.psf_shapes = np.zeros((n_stars, 7), dtype=float)
+    interp.galaxy_psf_shapes = np.zeros((n_stars, 7), dtype=float)
+    interp.galaxy_zeroflux_psf_shapes = np.zeros((n_stars, 7), dtype=float)
     interp.star_shapes = np.zeros((n_stars, 7), dtype=float)
     star_dict = {
         "NUMBER": np.arange(1, n_stars + 1, dtype=np.int32),

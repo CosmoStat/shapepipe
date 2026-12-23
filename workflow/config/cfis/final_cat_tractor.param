@@ -1,0 +1,112 @@
+# Tractor's photometry (run config tractor.band_dirs), appended to final_cat.param
+# when the stage runs. One value per tile detection. Bands: u, g (HSC), r, i, z
+# (HSC) and z2 (Pan-STARRS); a band the tile lacks holds NaN and OK_b false.
+# Fluxes are in uJy (AB), corrected for the Galactic extinction EXTINCTION_b
+# where tractor.dust_map is set.
+
+# u band: model flux and its errors (statistical, with the shape's
+# uncertainty, isolated), GAaP and shape-weighted fluxes, fit diagnostics
+FLUX_u
+FLUXERR_u
+FLUXERR_TOT_u
+FLUXERR_ISO_u
+FLUX_GAAP_u
+FLUXERR_GAAP_u
+FLUX_SW_u
+FLUXERR_SW_u
+RCHISQ_u
+FRACFLUX_u
+FRACMASKED_u
+OK_u
+SKYSIG_u
+EXTINCTION_u
+
+# g band
+FLUX_g
+FLUXERR_g
+FLUXERR_TOT_g
+FLUXERR_ISO_g
+FLUX_GAAP_g
+FLUXERR_GAAP_g
+FLUX_SW_g
+FLUXERR_SW_g
+RCHISQ_g
+FRACFLUX_g
+FRACMASKED_g
+OK_g
+SKYSIG_g
+EXTINCTION_g
+
+# r band
+FLUX_r
+FLUXERR_r
+FLUXERR_TOT_r
+FLUXERR_ISO_r
+FLUX_GAAP_r
+FLUXERR_GAAP_r
+FLUX_SW_r
+FLUXERR_SW_r
+RCHISQ_r
+FRACFLUX_r
+FRACMASKED_r
+OK_r
+SKYSIG_r
+EXTINCTION_r
+
+# i band
+FLUX_i
+FLUXERR_i
+FLUXERR_TOT_i
+FLUXERR_ISO_i
+FLUX_GAAP_i
+FLUXERR_GAAP_i
+FLUX_SW_i
+FLUXERR_SW_i
+RCHISQ_i
+FRACFLUX_i
+FRACMASKED_i
+OK_i
+SKYSIG_i
+EXTINCTION_i
+
+# z band
+FLUX_z
+FLUXERR_z
+FLUXERR_TOT_z
+FLUXERR_ISO_z
+FLUX_GAAP_z
+FLUXERR_GAAP_z
+FLUX_SW_z
+FLUXERR_SW_z
+RCHISQ_z
+FRACFLUX_z
+FRACMASKED_z
+OK_z
+SKYSIG_z
+EXTINCTION_z
+
+# z2 band
+FLUX_z2
+FLUXERR_z2
+FLUXERR_TOT_z2
+FLUXERR_ISO_z2
+FLUX_GAAP_z2
+FLUXERR_GAAP_z2
+FLUX_SW_z2
+FLUXERR_SW_z2
+RCHISQ_z2
+FRACFLUX_z2
+FRACMASKED_z2
+OK_z2
+SKYSIG_z2
+EXTINCTION_z2
+
+# Sersic model shared by the bands: half-light radius [arcsec], index,
+# ellipticity, chi2 gain over a point source, and flags (1 not fitted,
+# 2 neighbours dropped, 4 a parameter at its bound)
+TRACTOR_RE
+TRACTOR_N
+TRACTOR_G1
+TRACTOR_G2
+TRACTOR_DCHI2_PSF
+TRACTOR_FLAGS

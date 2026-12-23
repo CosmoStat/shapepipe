@@ -12,11 +12,14 @@ import logging
 import sqlite3
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 
 import h5py
 import numpy as np
 from astropy.io import fits
+
+from shapepipe.modules.merge_starcat_package.merge_starcat import MergeStarCatPSFEX
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO_ROOT / "workflow" / "scripts"
@@ -46,10 +49,10 @@ def _run(name, *args):
     return run.stdout
 
 
-def _validation(path, value):
+def _validation(path, value, columns=(*merge.COLUMNS, *merge.GALAXY_PSF_MISSING)):
     """A PSFEx-shaped validation table: the rows live in HDU 2."""
     cols = [fits.Column(name=c, format="I" if "FLAG" in c else "E",
-                        array=[value, value]) for c in merge.COLUMNS]
+                        array=[value, value]) for c in columns]
     path.parent.mkdir(parents=True, exist_ok=True)
     fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(),
                   fits.BinTableHDU.from_columns(cols)]).writeto(
@@ -75,6 +78,7 @@ def test_validation_writer_emits_star_keys(monkeypatch, tmp_path):
     writer._img_number = "-02605805-12"
     writer._galcat_path = "input.fits"
     writer.psf_shapes = writer.star_shapes = None
+    writer.galaxy_psf_shapes = writer.galaxy_zeroflux_psf_shapes = None
     writer._write_output_validation({"NUMBER": np.array([9, 20])})
     assert list(saved["EXP_ID"]) == ["02605805", "02605805"]
     assert list(saved["CCD_NB"]) == [12, 12]
@@ -105,7 +109,6 @@ def test_star_key_unique(tmp_path):
     assert set(keys) == {(exp, ccd, ordinal) for exp in ("02605805", "2605806")
                          for ccd in (3, 12) for ordinal in (0, 1)}
 
-    from shapepipe.modules.merge_starcat_package.merge_starcat import MergeStarCatPSFEX
     MergeStarCatPSFEX(sources, str(tmp_path), logging.getLogger(__name__)).process()
     with fits.open(tmp_path / "full_starcat-0000000.fits") as hdul:
         flat = hdul[1].data
@@ -113,6 +116,28 @@ def test_star_key_unique(tmp_path):
         flat_keys = {(str(exp).strip(), int(ccd), int(ordinal)) for exp, ccd, ordinal
                      in zip(flat["EXP_ID"], flat["CCD_NB"], flat["SOURCE_ORDINAL"])}
     assert flat_keys == set(keys)
+
+
+def test_stars_without_a_recorded_galaxy_psf_merge_as_unmeasured(tmp_path):
+    """One CCD's validation file has the galaxies' PSF and another's has not:
+    both merges keep every star, with NaN moments and flag 1 where it has not."""
+    sources = []
+    with tarfile.open(tmp_path / f"{EXP}.tar", "w") as tar:
+        for ccd, columns in ((3, {"columns": merge.COLUMNS}), (12, {})):
+            path = tmp_path / f"validation_psf-{EXP}-{ccd}.fits"
+            _validation(path, 0, **columns)
+            tar.add(path, path.name)
+            sources.append([str(path)])
+    MergeStarCatPSFEX(sources, str(tmp_path), logging.getLogger(__name__)).process()
+    with fits.open(tmp_path / "full_starcat-0000000.fits") as hdul:
+        flat = hdul[1].data
+    for rows in (merge.read_exposure(EXP, tmp_path / f"{EXP}.tar"), flat):
+        without = np.asarray(rows["CCD_NB"]).astype(int) == 3
+        assert len(rows) == 4 and without.sum() == 2
+        for col, missing in merge.GALAXY_PSF_MISSING.items():
+            np.testing.assert_array_equal(rows[col][without], missing)
+            np.testing.assert_array_equal(rows[col][~without], 0)
+        np.testing.assert_array_equal(rows["HSM_G1_PSF"], 0)
 
 
 def test_refit_with_equal_sizes_refreshes_the_exposure(tmp_path):

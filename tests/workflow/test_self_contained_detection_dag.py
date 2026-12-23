@@ -1,12 +1,13 @@
 """Workflow DAG and staging tests for self-contained Stage 2 detection."""
 
 import importlib.util
+import re
 import sys
 
 import pytest
 from snakemake.exceptions import WorkflowError
 
-from tests.workflow.harness import REPO, Campaign
+from tests.workflow.harness import MODES, REPO, Campaign
 
 
 def _make_campaign(path, mode="data", psf="psfex", **extra):
@@ -17,12 +18,13 @@ def _make_campaign(path, mode="data", psf="psfex", **extra):
     return c
 
 
-def test_native_detection_cols_off_leaves_dag_unchanged(
+def test_native_detection_cols_follow_the_detection_mode(
     tmp_path, resolve_dag
 ):
-    """Turning native_detection_cols off leaves the resolved DAG identical."""
-    c0 = _make_campaign(tmp_path / "off")
-    c1 = _make_campaign(tmp_path / "false", native_detection_cols=False)
+    """The catalogue join turns the native columns off, as setting them does."""
+    c0 = _make_campaign(tmp_path / "off", tile_detection="unions_catalogue")
+    c1 = _make_campaign(tmp_path / "false", tile_detection="unions_catalogue",
+                        native_detection_cols=False)
     with resolve_dag(c0) as r0:
         d0 = r0.jobs_for("tile_detect")[0]
         m0 = r0.jobs_for("final_cat_merge")[0]
@@ -85,7 +87,7 @@ def test_self_contained_option_a_wires_stage2_and_drops_megapipe(
 
 def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
     """The catalogue-dependent configuration's jobs do not know the switch."""
-    c = _make_campaign(tmp_path)
+    c = _make_campaign(tmp_path, tile_detection="unions_catalogue")
     snaps = []
     for switch in ({}, {"per_image_detection": False}):
         c.config.update(switch)
@@ -154,7 +156,7 @@ def test_star_test_ratio_passes_pattern_to_psf_scripts(
             "must be in",
         ),
         (
-            {"tile_detection": "sextractor", "native_detection_cols": True},
+            {"ngmix_backend": "stock"},
             "per_image_detection .* needs ngmix_backend",
         ),
         (
@@ -203,15 +205,115 @@ def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
     assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
 
 
+def test_tile_detect_masks_the_stars_fetched_for_its_tile(
+        tmp_path, resolve_dag):
+    """Each tile's stars are fetched before it is detected on, unless one file
+    holds them; the catalogue join fetches none."""
+    c = _make_campaign(tmp_path / "campaign")
+    with resolve_dag(c) as r:
+        for job in r.jobs_for("tile_detect"):
+            stars = c.run_dir / "tiles" / job.wildcards.shard / job.wildcards.tile / "gaia_stars.npz"
+            assert job.input.gaia == str(stars)
+            assert f"export SP_GAIA_STAR_CAT='{stars}'" in job.params.pre
+        assert len(r.jobs_for("tile_gaia_stars")) == len(c.ready)
+    gaia = tmp_path / "stars.npz"
+    gaia.write_bytes(b"")
+    for name, keys in (("one-file", {"gaia_star_cat": str(gaia)}),
+                       ("joined", {"tile_detection": "unions_catalogue"})):
+        with resolve_dag(_make_campaign(tmp_path / name, **keys)) as r:
+            assert "tile_gaia_stars" not in r.declared_rule_names
+
+
+TRACTOR = {"band_dirs": ["/bands/ugiz"], "bands": "u,g,r,i,z",
+           "dust_map": "/dust/sfd.fits"}
+FROSTZ = {"bundle": "/frostz/bundle.npz"}
+
+
+@pytest.mark.parametrize("extra, rules", [
+    ({}, set()),
+    ({"tractor": {"dust_map": "/dust/sfd.fits"}}, set()),
+    ({"tractor": TRACTOR}, {"tile_tractor"}),
+    ({"tractor": TRACTOR, "tractor_photometry": False}, set()),
+    ({"tractor": TRACTOR, "frostz": FROSTZ}, {"tile_tractor"}),
+    ({"tractor": TRACTOR, "frostz": {**FROSTZ, "fused_with_tractor": False}},
+     {"tile_tractor", "tile_frostz"}),
+    ({"frostz": {**FROSTZ, "tractor_dir": "/tractor"}}, {"tile_frostz"}),
+])
+def test_photometry_and_photoz_follow_their_inputs(
+        tmp_path, resolve_dag, extra, rules):
+    """Naming tractor.band_dirs and frostz.bundle turns those stages on;
+    without them the campaign measures shapes alone."""
+    c = _make_campaign(tmp_path / "campaign", **extra)
+    with resolve_dag(c) as r:
+        assert r.rule_names & {"tile_tractor", "tile_frostz"} == rules
+        assert r.jobs_for("tile_make_cat")
+
+
+@pytest.mark.parametrize("extra, missing", [
+    ({"tractor_photometry": True}, r"needs tractor\.band_dirs"),
+    ({"frostz_photoz": True}, r"needs frostz\.bundle"),
+    ({"frostz": FROSTZ}, r"tractor\.band_dirs .*frostz\.tractor_dir"),
+    ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
+    ({"tractor": {"band_dirs": ["/bands"], "bands": "r,i"}, "frostz": FROSTZ},
+     r"needs tractor\.dust_map"),
+])
+def test_photometry_without_an_input_names_the_missing_key(
+        tmp_path, resolve_dag, extra, missing):
+    c = _make_campaign(tmp_path / "campaign", **extra)
+    with pytest.raises(WorkflowError, match=missing):
+        with resolve_dag(c):
+            pass
+
+
+def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
+    """n_cell and min_psf_stars are exported with the other Tractor options."""
+    c = _make_campaign(tmp_path / "campaign",
+                       tractor={**TRACTOR, "n_cell": 7, "min_psf_stars": 9,
+                                "weightless_bands": "i"})
+    with resolve_dag(c) as r:
+        for job in r.jobs_for("tile_tractor"):
+            lines = job.params.pre.split("\n")
+            assert "export SP_TRACTOR_BAND_DIRS='/bands/ugiz'" in lines
+            assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in lines
+            assert "export SP_TRACTOR_WEIGHTLESS_BANDS='i'" in lines
+            assert "export SP_TRACTOR_N_CELL='7'" in lines
+            assert "export SP_TRACTOR_MIN_PSF_STARS='9'" in lines
+
+
+@pytest.mark.parametrize("prior, chromatic", [
+    ("fp_global", False), ("joint_stars", False), ("rung2_nonaffine", False),
+    ("stack5", True)])
+@pytest.mark.parametrize("fused", [True, False])
+def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
+        tmp_path, resolve_dag, prior, chromatic, fused):
+    """psfex_interp refuses colours for a PSF without a colour term, so photo-z
+    reach tile_vignets only for one that has it, and the catalogue always."""
+    c = _make_campaign(tmp_path / "campaign", psfex_reg_prior=prior,
+                       tractor=TRACTOR,
+                       frostz={**FROSTZ, "fused_with_tractor": fused})
+    with resolve_dag(c) as r:
+        photoz = "tile_tractor" if fused else "tile_frostz"
+        for job in r.jobs_for("tile_vignets"):
+            table = str(c.tile_manifest(job.wildcards.tile, photoz))
+            assert ("SP_FROSTZ_SED" in job.params.pre) is chromatic
+            assert table in map(str, job.input)
+        for job in r.jobs_for("tile_make_cat"):
+            table = str(c.tile_manifest(job.wildcards.tile, photoz))
+            assert "export SP_FROSTZ_SED=" in job.params.pre
+            assert table in map(str, job.input)
+            assert ("SP_CHROMATIC_PSF" in job.params.pre) is chromatic
+        (merge,) = r.jobs_for("final_cat_merge")
+        assert ("final_cat_colour.param" in merge.shellcmd) is chromatic
+        assert "final_cat_frostz.param" in merge.shellcmd
+
+
 @pytest.mark.parametrize("frostz", [False, True])
 def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     """With Tractor on (alone or fused with frostz), `all` asks for the
     published photometry, not the work-tree manifest clean_tile removes, and
-    clean_tile waits for Tractor."""
-    extra = dict(tractor_photometry=True)
-    if frostz:
-        extra.update(frostz_photoz=True, frostz={"fused_with_tractor": True})
-    c = _make_campaign(tmp_path / f"tractor-{frostz}", **extra)
+    the catalogue clean_tile waits for reads Tractor's table."""
+    c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=TRACTOR,
+                       **({"frostz": FROSTZ} if frostz else {}))
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
         for job in r.jobs_for("tile_tractor"):
@@ -219,6 +321,33 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
             phot = {str(f) for f in job.output if str(f).endswith(".parquet")}
             assert phot and phot <= targets
             assert str(c.tile_manifest(tile, "tile_tractor")) not in targets
+            cat = next(j for j in r.jobs_for("tile_make_cat")
+                       if j.wildcards.tile == tile)
             clean = next(j for j in r.jobs_for("clean_tile")
                          if j.wildcards.tile == tile)
-            assert phot <= {str(f) for f in clean.input}
+            assert (str(c.tile_manifest(tile, "tile_tractor"))
+                    in {str(f) for f in cat.input})
+            assert {str(f) for f in cat.output} & {str(f) for f in clean.input}
+            exports = cat.params.pre
+            assert (f"export SP_TRACTOR_PHOT='{job.params.parquet}'" in exports)
+            assert ("export SP_FROSTZ_SED=" in exports) is frostz
+        (merge,) = r.jobs_for("final_cat_merge")
+        assert "final_cat_tractor.param" in merge.shellcmd
+        assert ("final_cat_frostz.param" in merge.shellcmd) is frostz
+
+
+@pytest.mark.parametrize("mode, psf", MODES)
+def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
+    """Photometry and photo-z have their configs and column lists for data and
+    simulations alike."""
+    c = _make_campaign(tmp_path / "campaign", mode, psf, tractor=TRACTOR,
+                       frostz={**FROSTZ, "fused_with_tractor": False})
+    with resolve_dag(c) as r:
+        config_dir = r.namespace["CONFIG_DIR"]
+        inis = {name for job in r.jobs if job.shellcmd
+                for name in re.findall(r'-c "\$SP_CONFIG/([^"]+)"', job.shellcmd)}
+        assert {"config_tile_Tr.ini", "config_tile_Frostz.ini"} <= inis
+        for name in inis:
+            assert (config_dir / name).is_file(), name
+        for path in r.namespace["FINAL_CAT_EXTRA_PARAMS"]:
+            assert path.is_file(), path
