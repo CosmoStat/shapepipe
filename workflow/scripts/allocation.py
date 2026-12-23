@@ -151,7 +151,7 @@ PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "l
 KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state", "./work/exp/*/*/output")
 
 
-def shaped_to_cores(raw, cfg, cores, split):
+def shaped_to_cores(raw, cfg, cores, n_tiles, split):
     """The run config `raw` with the choices that follow the allocation's size,
     where the run makes none of its own.
 
@@ -160,8 +160,15 @@ def shaped_to_cores(raw, cfg, cores, split):
     about 55 CPU-s of fits each. Both jobs of a split shard read the pieces the
     first one cut, and the jax engine batches its fits on the GPU, so those keep
     config.yaml's number.
+
+    A tile's photometry runs eight processes, each up to three cores wide, on the
+    tile's share of the cores less the one that cuts its stamps.
     """
     raw = dict(raw)
+    if cfg["tractor_photometry"] and not cfg["tractor"].get("n_workers"):
+        width = (cores - n_tiles) // (8 * n_tiles)
+        raw["tractor"] = {**(raw.get("tractor") or {}),
+                          "n_workers": 8 * min(3, max(1, width))}
     if not split and cfg.get("ngmix_backend") != "jax":
         raw.setdefault("ngmix_chunks", min(cores, 48))
     return raw
@@ -526,7 +533,7 @@ def main():
                       "index_db": str(local / "products" / "index" / "run_index.sqlite")}
     store_root = tile_store_root(cfg, local, split)
     raw["tile_store_root"] = str(store_root)
-    raw = shaped_to_cores(raw, cfg, cores, split)
+    raw = shaped_to_cores(raw, cfg, cores, len(tiles), split)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,

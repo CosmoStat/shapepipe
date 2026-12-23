@@ -18,7 +18,7 @@ Config ([TRACTOR_RUNNER]):
     SKY_REFIT_SIGMA     optional |SKYSIG| threshold for a sky=True refit
     N_CELL              PSF spatial cell grid per axis (default 5)
     MIN_PSF_STARS       minimum stars per cell PSF (default 12)
-    N_WORKERS           single-threaded CPU workers for JAX CPU (default 1)
+    N_WORKERS           cores that JAX CPU worker processes share (default 1)
     FROSTZ_BUNDLE_PATH  optional frostz bundle .npz for fused Stage 3->4 output
     FROSTZ_OUTPUT_DIR   optional directory for fused frostz_sed Parquet
     FROSTZ_BACKEND      optional frostz backend override (default follows Tractor)

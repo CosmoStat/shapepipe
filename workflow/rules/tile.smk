@@ -696,6 +696,11 @@ if TRACTOR_PHOTOMETRY:
             env["SP_FROSTZ_MIN_BANDS"] = str(FROSTZ_CFG.get("min_bands", "2"))
         return env
 
+    # Cores for one tile's scenes: eight processes, wider from 16 cores on
+    # (tractor.py). 8, 16 and 24 take 346 to 390, 330 and 302 s for a tile, and
+    # give the same fluxes bit by bit.
+    TRACTOR_WORKERS = int(TRACTOR_CFG.get("n_workers") or 8)
+
     rule tile_tractor:
         input:
             det = rules.tile_detect.output.manifest,
@@ -709,7 +714,7 @@ if TRACTOR_PHOTOMETRY:
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
         priority: 6
-        threads: int(TRACTOR_CFG.get("n_workers", 1))
+        threads: TRACTOR_WORKERS
         resources:
             # 23 to 26 GB with eight processes.
             mem_mb = lambda wc, attempt: 28000 * attempt,

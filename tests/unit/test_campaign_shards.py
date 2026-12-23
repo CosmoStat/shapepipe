@@ -345,5 +345,17 @@ def test_a_pass_resets_only_its_own_stores_on_a_shared_root(tmp_path):
     (24, {"ngmix_backend": "jax"}, "", None)])
 def test_the_shape_fit_is_cut_to_the_jobs_cores(cores, run, split, chunks):
     """Unless the run says how, or the pieces are shared between two jobs."""
-    cfg = {"ngmix_backend": "numba", **run}
-    assert allocation.shaped_to_cores(run, cfg, cores, split).get("ngmix_chunks") == chunks
+    cfg = {"ngmix_backend": "numba", "tractor_photometry": False, **run}
+    shaped = allocation.shaped_to_cores(run, cfg, cores, 1, split)
+    assert shaped.get("ngmix_chunks") == chunks and "tractor" not in shaped
+
+
+@pytest.mark.parametrize("cores, tiles, given, workers", [
+    (48, 1, {}, 24), (24, 1, {}, 16), (16, 1, {}, 8), (48, 2, {}, 16),
+    (24, 2, {}, 8), (56, 6, {}, 8), (192, 6, {}, 24), (48, 1, {"n_workers": 4}, 4)])
+def test_a_tiles_photometry_gets_its_share_of_the_cores(cores, tiles, given, workers):
+    """And leaves one core of it to cut the tile's stamps meanwhile."""
+    run = {"tractor": {"bands": "r,i", **given}}
+    cfg = {"ngmix_backend": "numba", "tractor_photometry": True, **run}
+    shaped = allocation.shaped_to_cores(run, cfg, cores, tiles, "prep")["tractor"]
+    assert shaped == {"bands": "r,i", "n_workers": workers}

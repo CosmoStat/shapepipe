@@ -651,7 +651,9 @@ counter_psf_filter: false
 #   sky_refit_sigma: ""
 #   n_cell: 5            # PSF cells per tile side
 #   min_psf_stars: 12    # stars for a cell to have its own PSF
-#   n_workers: 1
+#   n_workers: 8         # cores that fit one tile; the fluxes do not depend
+#                        # on it. Left out, `sp run --in-allocation` gives a
+#                        # tile 8, 16 or 24, by its share of the job's cores
 
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
 # model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or

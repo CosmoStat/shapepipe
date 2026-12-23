@@ -182,12 +182,27 @@ def load_detection_catalogue(
     return out
 
 
-def _fit_bucket_chunk_worker(args):
-    """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
-    os.environ["JAX_PLATFORMS"] = "cpu"
-    from . import jax_backend
+def worker_shape(cores):
+    """The processes that share ``cores``, and how many cores each gets.
 
-    threads.start_jax_on_cpu(1)
+    From 16 cores on, eight processes of several cores: one more process costs
+    3 GB and compiles every fit again.
+    """
+    width = max(1, cores // 8)
+    return cores // width, width
+
+
+def _start_worker(width):
+    """Give a worker process JAX on the CPU, ``width`` cores wide."""
+    os.environ["JAX_PLATFORMS"] = "cpu"
+    from . import jax_backend  # noqa: F401 (configures JAX before it starts)
+
+    threads.start_jax_on_cpu(width)
+
+
+def _fit_bucket_chunk_worker(args):
+    """JAX-CPU worker fitting one slice of a bucket."""
+    from . import jax_backend
 
     (
         data,
@@ -253,7 +268,7 @@ def fit_tile_arrays(
 
     Streams chunks directly from the unpadded ``(B, H, W)`` tile arrays so
     host RAM stays bounded while saturating H100 GPUs (or sharding across
-    single-threaded CPU workers when ``n_workers > 1``).
+    CPU worker processes when ``n_workers > 1``).
 
     Parameters
     ----------
@@ -286,7 +301,7 @@ def fit_tile_arrays(
         When ``sky=False``, refit targets whose ``max_b |SKYSIG_b|`` exceeds
         this threshold with ``sky=True``. Default ``None`` (flag only).
     n_workers : int, optional
-        Number of single-threaded JAX-CPU worker processes when running on CPU
+        Cores that JAX-CPU worker processes share when running on CPU
         (ignored on GPU), default ``1``.
     budget : float or None, optional
         Memory budget in bytes per batch for :func:`jax_backend.chunk_for`.
@@ -377,6 +392,7 @@ def fit_tile_arrays(
         n_workers > 1
         and eng_name == "jax_cpu"
     )
+    n_workers, width = worker_shape(n_workers)
     if use_mp:
         eng_name = f"jax_cpu_mp{n_workers}"
 
@@ -388,6 +404,8 @@ def fit_tile_arrays(
         ProcessPoolExecutor(
             max_workers=n_workers,
             mp_context=multiprocessing.get_context("spawn"),
+            initializer=_start_worker,
+            initargs=(width,),
         )
         if use_mp
         else None
@@ -781,7 +799,7 @@ class TractorPhotometry:
     min_psf_stars : int, optional
         Minimum stars for a cell-specific PSF, default ``12``.
     n_workers : int, optional
-        Single-threaded CPU workers when running on JAX CPU, default ``1``.
+        Cores that JAX CPU worker processes share, default ``1``.
     max_targets : int, optional
         Optional cap on fitted targets (random subsample for smoke tests).
     w_log : logging.Logger, optional

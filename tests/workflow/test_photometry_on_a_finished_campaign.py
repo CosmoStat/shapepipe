@@ -115,6 +115,16 @@ def test_more_workers_rerun_nothing(tmp_path, resolve_dag):
     assert triggers[0] == triggers[1]
 
 
+def test_photometry_takes_eight_cores_unless_the_run_says(tmp_path, resolve_dag):
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    for given, workers in (({}, 8), ({"n_workers": 12}, 12)):
+        campaign.config["tractor"] = {**TRACTOR, **given}
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            for job in dag.jobs_for("tile_tractor"):
+                assert job.threads == workers
+
+
 def test_reclaimed_exposures_refuse_new_photometry_and_nothing_else(
         finished, resolve_dag):
     """The stamps cannot be rebuilt, so the run stops before any job; without

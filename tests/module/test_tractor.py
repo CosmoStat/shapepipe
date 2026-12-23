@@ -29,7 +29,10 @@ from shapepipe.modules.tractor_package.constants import (
     NPAR,
     PRIOR_SIG,
 )
-from shapepipe.modules.tractor_package.tractor import TractorPhotometry
+from shapepipe.modules.tractor_package.tractor import (
+    TractorPhotometry,
+    worker_shape,
+)
 from shapepipe.modules.tractor_runner import tractor_runner
 
 
@@ -1292,3 +1295,11 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
     assert seen["init"]["sky"] is False
     assert seen["init"]["frostz_flux_mode"] == "tractor"
     assert seen["init"]["frostz_min_bands"] == 3
+
+
+@pytest.mark.parametrize(
+    "cores, shape", [(1, (1, 1)), (8, (8, 1)), (12, (12, 1)), (16, (8, 2)), (24, (8, 3))]
+)
+def test_more_cores_widen_eight_processes(cores, shape):
+    """Memory and compile time grow with the processes, not with their width."""
+    assert worker_shape(cores) == shape
