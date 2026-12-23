@@ -260,7 +260,6 @@ def exp_manifests(wc, stage):
 
 def tile_exp_split(wc):  return exp_manifests(wc, "exp_split")
 def tile_exp_psf(wc):    return exp_manifests(wc, "exp_psf")
-def tile_exp_all(wc):    return tile_exp_split(wc) + tile_exp_psf(wc)
 
 
 # Build the per-tile symlink forest. Declaring the exposure manifests as input
@@ -270,7 +269,7 @@ def tile_exp_all(wc):    return tile_exp_split(wc) + tile_exp_psf(wc)
 rule tile_exp_forest:
     group: "tile_gather"
     input:
-        tile_exp_all
+        tile_exp_split
     output:
         forest = directory(f"{TILE_DIR}/exp_forest")
     params:

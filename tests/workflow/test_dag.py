@@ -510,3 +510,22 @@ def test_a_psf_fit_claims_four_cores(psfex_dag):
     for job in psfex_dag.jobs_for("exp_psf"):
         assert job.threads == 4
         assert " -b 4 " in job.shellcmd
+
+
+def test_detection_waits_for_the_psf_only_where_it_reads_one(tmp_path, resolve_dag):
+    for name, options, waits in (
+            ("plain", {}, False),
+            ("matched", {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0}, True)):
+        campaign = Campaign(tmp_path / name, "data", "psfex")
+        campaign.config.update(tile_detection="sextractor", **options)
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            upstream, todo = set(), list(dag.jobs_for("tile_detect"))
+            while todo:
+                for job in dag.workflow.dag.dependencies[todo.pop()]:
+                    if job not in upstream:
+                        upstream.add(job)
+                        todo.append(job)
+            rules = {job.rule.name for job in upstream}
+            assert "exp_split" in rules
+            assert ("exp_psf" in rules) is waits

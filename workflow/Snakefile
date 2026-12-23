@@ -952,8 +952,7 @@ if NATIVE_DETECTION_COLS:
         path_hash(Path(workflow.basedir).parent / "src" / "shapepipe"
                   / "modules" / "sextractor_package" / "native_detection.py"))
 DETECT_SCRIPT_HASH = ":".join(_detect_hashes)
-FOREST_HASH = ":".join((script_hash("build_forest.py"),
-                        script_hash("persist_exp.py")))
+FOREST_HASH = script_hash("build_forest.py")
 CLEAN_HASH  = script_hash("clean_exposure.py")
 CLEAN_TILE_HASH = ":".join((script_hash("clean_tile.py"),
                             script_hash("epoch_cuts.py")))

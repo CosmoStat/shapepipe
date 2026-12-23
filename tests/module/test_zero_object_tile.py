@@ -113,6 +113,7 @@ def test_zero_object_tile_modules_and_publication(
         with SqliteDict(str(path)) as db:
             assert len(db) == 0
     monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_EXP", str(tmp_path / "exp_forest"))
     manifest("tile_vignets")
 
     # Run both chunks, merge their five empty shear HDUs, assemble HDF5.

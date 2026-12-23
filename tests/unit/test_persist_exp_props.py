@@ -418,25 +418,38 @@ def test_lost_validation_catalogues_are_refused(store, found, status):
 
 
 @pytest.mark.parametrize("n_rejected", [0, 1, 2])
-def test_forest_records_exposures_without_a_psf(tmp_path, monkeypatch, n_rejected):
-    """A tile keeps going while one exposure has a PSF, and stops when none has."""
-    import sqlite3
-
-    build_forest = _load("build_forest")
+def test_a_tile_records_its_exposures_without_a_psf(tmp_path, monkeypatch, n_rejected):
+    """A tile keeps going while one exposure has a PSF, and stops when none has.
+    What tile_vignets finds goes into the record beside the catalogue."""
+    completeness = _load("completeness")
+    tile, forest = tmp_path / "tiles/23/233.293", tmp_path / "forest"
     exps = ["2086778", "2086791"]
-    with sqlite3.connect(tmp_path / "index.sqlite") as con:
-        con.execute("CREATE TABLE tile_exposures (tile_id, exp_id)")
-        con.executemany("INSERT INTO tile_exposures VALUES ('233.293', ?)", [(e,) for e in exps])
     for i, exp in enumerate(exps):
-        reasons = _psf_verdict(tmp_path / "exp" / exp[:2] / exp, found=0 if i < n_rejected else 40)
-    forest = tmp_path / "forest"
-    monkeypatch.setattr(sys, "argv", [
-        "build_forest.py", "--tile", "233.293", "--run-dir", str(tmp_path),
-        "--index", str(tmp_path / "index.sqlite"), "--forest", str(forest)])
-    if n_rejected == len(exps):
-        with pytest.raises(SystemExit, match="no exposure has a usable PSF"):
-            build_forest.main()
-    else:
-        build_forest.main()
-        record = json.loads((forest / "exposures_without_psf.json").read_text())
-        assert record == {e: reasons for e in exps[:n_rejected]}
+        store = tmp_path / "exp" / exp[:2] / exp
+        reasons = _psf_verdict(store, found=0 if i < n_rejected else 40)
+        (store / "output").mkdir(exist_ok=True)
+        (forest / exp[:2] / exp).mkdir(parents=True)
+        (forest / exp[:2] / exp / "output").symlink_to(store / "output")
+    psf = tmp_path / "local/output/run_sp_tile_PiViVi/psfex_interp_runner/output"
+    cat = tile / "output/run_sp_tile_Mc/make_cat_runner/output"
+    for out in (psf, cat, tile / "manifests"):
+        out.mkdir(parents=True)
+    (psf / "galaxy_psf.sqlite").touch(), (cat / "final_cat.hdf5").touch()
+    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_EXP", str(forest))
+    stamps = psf.parents[1] / "vignetmaker_runner/output"
+    stamps.mkdir(parents=True)
+    for i in range(5):
+        (stamps / f"{i}.sqlite").touch()
+    record, ok = completeness.build_manifest("tile_vignets", tmp_path / "local", "233.293")
+    without = {e: reasons for e in exps[:n_rejected]}
+    assert record["exposures_without_psf"] == without
+    assert ok is (n_rejected < len(exps))
+    if not ok:
+        assert "no exposure has a usable PSF" in record["failures"][0]["reasons"][0]
+        return
+    (tile / "manifests/tile_vignets.json").write_text(json.dumps(record))
+    monkeypatch.setattr(completeness, "gather_manifests", lambda *_: {})
+    monkeypatch.setenv("NGMIX_N_CHUNKS", "8")
+    made, ok = completeness.build_manifest("tile_make_cat", tile, "233.293")
+    assert ok and made["exposures_without_psf"] == without

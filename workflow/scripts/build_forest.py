@@ -5,11 +5,6 @@ A plain script rather than a ``run:`` block keeps the tile chain group-compatibl
 It reads the tile's exposures from run_index.sqlite and creates links by exact
 name, without globs. Links for current exposures are replaced; entries absent
 from the current index query are not pruned.
-It also writes ``exposures_without_psf.json`` in the forest: the exposures whose
-CCDs the PSF stage all rejected, with its reasons. The tile's galaxies lose those
-epochs, CCD by CCD, in the multi-epoch PSF interpolation; completeness.py copies
-the record into tile_make_cat.json beside the catalogue. A tile none of whose
-exposures has a PSF fails here.
 The exposure dependencies belong to the rule's input in
 ``workflow/rules/tile.smk``, not to this convenience view.
 
@@ -21,15 +16,9 @@ fail to find exposure outputs.
 """
 
 import argparse
-import json
 import shutil
 import sqlite3
-import sys
 from pathlib import Path
-
-from persist_exp import no_usable_psf
-
-WITHOUT_PSF = "exposures_without_psf.json"
 
 
 def main() -> None:
@@ -59,14 +48,7 @@ def main() -> None:
                 dst.unlink()
         dst.symlink_to(src)
 
-    without = {e: why for e in exps
-               if (why := no_usable_psf(args.run_dir / "exp" / e[:2] / e)) is not None}
-    if exps and len(without) == len(exps):
-        sys.exit(f"build_forest: {args.tile}: no exposure has a usable PSF: {without}")
-    (args.forest / WITHOUT_PSF).write_text(
-        json.dumps(without, indent=2, sort_keys=True) + "\n")
-    print(f"[build_forest] {args.tile}: {len(exps)} exposures -> {args.forest}"
-          + (f" (no usable PSF: {sorted(without)})" if without else ""))
+    print(f"[build_forest] {args.tile}: {len(exps)} exposures -> {args.forest}")
 
 
 if __name__ == "__main__":

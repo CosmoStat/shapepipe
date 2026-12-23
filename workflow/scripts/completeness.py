@@ -67,6 +67,7 @@ import sys
 from pathlib import Path
 
 from epoch_cuts import gather_manifests, read_chunk_logs
+from persist_exp import no_usable_psf
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image alone,
 # or those detections joined to the UNIONS per-tile catalogue, whose NUMBER
@@ -392,9 +393,26 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
             if record is not None:
                 manifest["catalogue_match"] = record
 
-        without = run_dir / "exp_forest" / "exposures_without_psf.json"
-        if without.exists():
-            manifest["exposures_without_psf"] = json.loads(without.read_text())
+        vignets = run_dir / "manifests" / "tile_vignets.json"
+        if vignets.exists():
+            manifest["exposures_without_psf"] = json.loads(
+                vignets.read_text())["exposures_without_psf"]
+
+    # The tile's galaxies lose the epochs of an exposure whose CCDs the PSF stage
+    # all rejected; a tile all of whose exposures are such has none left. Read
+    # here, while the exposures' verdicts exist, and passed on beside final_cat.
+    if ok and stage == "tile_vignets":
+        exposures = {out.parent.name: no_usable_psf(out.resolve().parent)
+                     for out in sorted(Path(os.environ["SP_EXP"]).glob("*/*/output"))}
+        without = {e: why for e, why in exposures.items() if why is not None}
+        manifest["exposures_without_psf"] = without
+        if without and len(without) == len(exposures):
+            ok = False
+            manifest["failures"].append({
+                "runner": "exp_psf", "found": 0, "expect": 1, "warn": False,
+                "status": "failed",
+                "reasons": [f"no exposure has a usable PSF: {without}"],
+            })
 
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.
