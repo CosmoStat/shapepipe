@@ -274,3 +274,11 @@ def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
     prior, why = run_config.fitted_psf_prior(run_config.apply_defaults(config))
     assert prior == fitted
     assert bool(why) == (prior != over.get("psfex_reg_prior", "zero"))
+
+
+def test_candide_default_masks_use_dr6_2026_09_29(tmp_path, monkeypatch):
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    run_cfg = tmp_path / "run.yaml"
+    run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
+    cfg = run_config.load(CONFIG_YAML, run_cfg)
+    assert cfg["inputs"]["masks"].endswith("/unions-wl/masks/dr6-2026-09-29")

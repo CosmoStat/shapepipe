@@ -305,7 +305,7 @@ machines:
     data:
       retrieve: vos
       inputs:
-        masks: $base_dir/masks/dr6-2026-08
+        masks: /n17data/cdaley/unions/pipeline/inputs/project/6001537/unions-wl/masks/dr6-2026-09-29
         catalogues: vos:cfis/tiles_DR6
         gaia: /n23data1/$USER/unions-pipeline/gaia
       # /n23data1 has the bandwidth and the room; /n17data does not.
