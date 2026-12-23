@@ -90,7 +90,7 @@ def psfex_interp_runner(
             exp_base_dir, exp_numbers_file, "psfex_runner", w_log
         )
 
-        dot_psf_pattern = config.get(
+        dot_psf_pattern = config.getexpanded(
             module_config_sec,
             "ME_DOT_PSF_PATTERN",
         )
@@ -135,6 +135,15 @@ def psfex_interp_runner(
             {
                 "max_dg": config.getfloat(module_config_sec, "RESERVE_MAX_DG"),
                 "max_dT": config.getfloat(module_config_sec, "RESERVE_MAX_DT"),
+                **(
+                    {
+                        "ref_n": float(
+                            config.getexpanded(module_config_sec, "RESERVE_REF_N")
+                        )
+                    }
+                    if config.has_option(module_config_sec, "RESERVE_REF_N")
+                    else {}
+                ),
             }
             if config.has_option(module_config_sec, "RESERVE_MAX_DG")
             else None

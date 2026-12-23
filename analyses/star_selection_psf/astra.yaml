@@ -122,15 +122,19 @@ decisions:
       20% sample is the independent residual diagnostic (psfex_interp VALIDATION mode). The
       split trades training stars per CCD, which interacts with the acceptance gate, against
       an independent residual test. The permutation is seeded from the digits of the unit's
-      file number, so a CCD gets the same split on every run. Values: RAND_SPLIT:star_split.RATIO
-      = 20; PSFEX_RUNNER.FILE_PATTERN = star_split_ratio_80; PSFEX_INTERP_RUNNER.FILE_PATTERN
-      = star_split_ratio_80,star_split_ratio_20,psfex_cat; PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN
-      = star_split_ratio_80.
+      file number, so a CCD gets the same split on every run. psf_star_selection:
+      star_selection_hsm_gaia_90 holds out 10% instead, for one eighth more training stars. Values:
+      RAND_SPLIT:star_split.RATIO = 20; PSFEX_RUNNER.FILE_PATTERN =
+      star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}; PSFEX_INTERP_RUNNER.FILE_PATTERN =
+      star_split_ratio_${SP_STAR_TRAIN_RATIO:-80},star_split_ratio_${SP_STAR_TEST_RATIO:-20},psfex_cat;
+      PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}.
     options:
       split_80_20_seeded:
         label: 80% train / 20% validation, seeded from the file number
         insights:
         - guinot22_star_split
+      split_90_10_seeded:
+        label: 90% train / 10% validation (star_selection_hsm_gaia_90)
       split_80_20_unseeded:
         label: Same split from an unseeded random draw
         excluded: Makes the PSF star sample, and every shape downstream of it, irreproducible
@@ -245,6 +249,10 @@ decisions:
         label: Shrink toward an exposure-wide degree-6 focal-plane fit, lambda_lin 40, lambda_quad 120
       static_template:
         label: Shrink toward a fixed focal-plane template (prior static)
+      joint:
+        label: One linear estimate of all CCDs' modes from the stars' S/N (prior joint)
+      joint_stars:
+        label: joint, plus a correction that follows the PSF between the stars (prior joint_stars)
   psf_sampling:
     label: PSFEx model oversampled at 0.7 px by default; 1.0 px available for Run-1 reproduction
     rationale: >-

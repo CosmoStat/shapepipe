@@ -13,8 +13,10 @@ import numpy as np
 import scipy.linalg as alg
 from astropy.io import fits
 from cs_util import size as cs_size
+from scipy.ndimage import map_coordinates
 from sqlitedict import SqliteDict
 
+from shapepipe.modules.psfex_reg_package.psfex_reg import ccd_coordinates
 from shapepipe.pipeline import file_io
 
 try:
@@ -108,6 +110,31 @@ def native_psf_stamps(psfs, sampling, offsets=None):
         ky = _resample_matrix(n_model, n_native, sampling, dy)
         stamps[idx] = ky @ psf @ kx.T
     return stamps
+
+
+def on_ccd_grid(grid, pos):
+    """Bilinear values ``(n, k)`` at pixel positions ``pos`` of ``k`` maps
+    ``(k, ny, nx)`` whose nodes span the CCD edge to edge."""
+    u, v = ccd_coordinates(np.asarray(pos, dtype=float))
+    ny, nx = grid.shape[1:]
+    at = [(v + 1) / 2 * (ny - 1), (u + 1) / 2 * (nx - 1)]
+    return np.column_stack(
+        [map_coordinates(g, at, order=1, mode="nearest") for g in grid]
+    )
+
+
+def star_field_stamps(hdu_list, pos, held_out=False):
+    """Star-field correction to the model stamps at ``pos``, ``(n, n_model,
+    n_model)``.
+
+    The ``.psf`` file holds the correction to the model's ``(g1, g2, ln T)`` on
+    a grid (``STAR_FIELD``, with every star and without the reserve stars) and
+    the stamp's derivatives with respect to them (``STAR_FIELD_STAMPS``); see
+    :mod:`~shapepipe.modules.psfex_reg_package.star_field`.
+    """
+    grid = hdu_list["STAR_FIELD"].data[int(held_out)].astype(float)
+    stamps = hdu_list["STAR_FIELD_STAMPS"].data.astype(float)
+    return np.tensordot(on_ccd_grid(grid, pos), stamps, axes=(1, 0))
 
 
 def sextractor_vignet_offsets(pos, barycentre):
@@ -425,7 +452,7 @@ def reserve_star_stats(star_shapes, psf_shapes):
     return int(ok.sum()), float(np.median(dg)), float(np.median(dT))
 
 
-def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT):
+def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT, ref_n=0):
     """Reserve-Star Gate Verdict.
 
     @sc [decision:star_selection_psf.psf_reserve_gate]
@@ -433,13 +460,27 @@ def reserve_gate_passes(n, median_dg, median_dT, max_dg, max_dT):
     :func:`reserve_star_stats` exceeds its threshold. A model no reserve star
     can measure (``n`` is 0) fails: nothing vouches for it.
 
+    When ``ref_n > 0``, thresholds for sparse CCDs with ``n < ref_n`` widen by
+    ``sqrt(ref_n / max(n, 3))`` to track the finite-sample scatter of the
+    sample median (e.g., under a 90/10 train/reserve split) while clamping the
+    widening factor below ``n = 3`` so severely broken models with 1–2 reserve
+    stars are still rejected. CCDs with ``n >= ref_n`` use ``max_dg`` and
+    ``max_dT`` unchanged.
+
     Returns
     -------
     bool
         ``True`` if the model passes
 
     """
-    return bool(n > 0 and median_dg <= max_dg and median_dT <= max_dT)
+    if n <= 0:
+        return False
+    scale = (
+        float(np.sqrt(max(1.0, ref_n / max(n, 3))))
+        if ref_n and ref_n > 0
+        else 1.0
+    )
+    return bool(median_dg <= max_dg * scale and median_dT <= max_dT * scale)
 
 
 class PSFExInterpolator(object):
@@ -638,7 +679,13 @@ class PSFExInterpolator(object):
         galcat.close()
 
     def interpsfex(
-        self, dotpsfpath, pos, offsets=None, colour=None, reserve_verdict=False
+        self,
+        dotpsfpath,
+        pos,
+        offsets=None,
+        colour=None,
+        reserve_verdict=False,
+        held_out=False,
     ):
         """Interpolate PSFEx.
 
@@ -674,6 +721,10 @@ class PSFExInterpolator(object):
         reserve_verdict : bool, optional
             If ``True``, also decline a model whose header carries a failed
             reserve-star verdict (``RSV_OK = F``)
+        held_out : bool, optional
+            If ``True``, a model with a star field
+            (:mod:`~shapepipe.modules.psfex_reg_package.star_field`) is
+            evaluated without the reserve stars' contribution to it
 
         Returns
         -------
@@ -687,7 +738,8 @@ class PSFExInterpolator(object):
 
         # read PSF model and extract basis and polynomial degree and scale position
         try:
-            PSF_model = fits.open(dotpsfpath)[1]
+            hdu_list = fits.open(dotpsfpath)
+            PSF_model = hdu_list[1]
         except OSError as err:
             msg = f"Psf model file {dotpsfpath} empty or corrupt."
             self._w_log.info(msg)
@@ -755,14 +807,16 @@ class PSFExInterpolator(object):
                 for coeffs_posi in coeffs
             ]
         )
+        if "STAR_FIELD" in hdu_list:
+            PSFs += star_field_stamps(hdu_list, pos, held_out)
 
         return native_psf_stamps(PSFs, sampling, offsets)
 
-    def _interpolate(self):
+    def _interpolate(self, held_out=False):
         """Interpolate.
 
         Run Sheldon and Rykoff's PSFEx interpolator method at the desired
-        positions.
+        positions. ``held_out`` is passed to :meth:`interpsfex`.
 
         """
         self.interp_PSFs = self.interpsfex(
@@ -770,6 +824,7 @@ class PSFExInterpolator(object):
             self.gal_pos,
             offsets=self._stamp_offsets() if self._stamp_phase else None,
             colour=self.gal_colour,
+            held_out=held_out,
         )
 
     def _stamp_offsets(self):
@@ -884,7 +939,7 @@ class PSFExInterpolator(object):
             self._get_galaxy_positions()
 
         if self.interp_PSFs is None:
-            self._interpolate()
+            self._interpolate(held_out=True)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
             self._w_log.info(
