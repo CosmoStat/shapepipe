@@ -591,6 +591,14 @@ psf_static_ccd_map: ""
 # older runs, which held out 20%.
 psf_reserve_ref_n: 12
 
+# A CCD with fewer fitted stars than this gets no PSF, and its epoch is dropped for
+# every object on it. The pixel PSF is fitted to all 40 CCDs together, so a CCD does
+# not stand on its own stars: on 107 exposures the error of held-out stars on CCDs
+# with 10 to 22 certain single stars is that of the others. PSFEx, which fits each
+# CCD alone, needs 22.
+# @sc [decision:star_selection_psf.psf_acceptance_thresholds]
+psf_star_thresh: 10
+
 # Metacalibration's noise correction and reconvolution kernel
 # (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
 # FusionFilter, which adds only the noise the shear anisotropy needs; ngmix's

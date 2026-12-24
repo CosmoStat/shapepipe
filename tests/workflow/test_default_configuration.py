@@ -61,7 +61,7 @@ def colours(tmp_path):
 
 STARS = {"SP_STAR_SELECTION": "star_selection_gaia_single",
          "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10",
-         "SP_PSF_RESERVE_REF_N": "12"}
+         "SP_PSF_RESERVE_REF_N": "12", "SP_PSF_STAR_THRESH": "10"}
 
 
 def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
