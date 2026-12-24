@@ -11,7 +11,8 @@ import pytest
 
 from shapepipe.modules.tractor_package import calibration
 from tests.workflow.harness import REPO, Campaign
-from tests.workflow.test_photometry_on_a_finished_campaign import _phot_paths
+from tests.workflow.test_self_contained_detection_dag import _phot_fixtures
+from workflow.scripts import build_index, run_config, run_report
 
 TILE = "124.220"
 
@@ -42,16 +43,12 @@ def _run(job, tmp_path, products):
                           capture_output=True, text=True)
 
 
-def _report(dag, campaign, tmp_path):
-    ns = dag.namespace
-    out = tmp_path / "report.json"
-    subprocess.run(
-        [sys.executable, REPO / "workflow/scripts/run_report.py", "--run-dir",
-         campaign.run_dir, "--index", campaign.index_db, "--out", out],
-        env={**os.environ, **{f"SP_{name}": str(ns[name]) for name in (
-            "TRACTOR_PHOTOMETRY", "FROSTZ_PHOTOZ")}},
-        check=True, capture_output=True)
-    return json.loads(out.read_text())
+def _report(campaign):
+    """What the run's report says."""
+    build_index.build([*campaign.tiles], campaign.run_dir, campaign.index_db)
+    run_report.report(run_config.load(REPO / "workflow/config.yaml", campaign.config_path),
+                      campaign.run_dir, campaign.index_db)
+    return json.loads((campaign.index_db.parent / "run_report.json").read_text())
 
 
 @pytest.mark.parametrize("photoz, n_stars, written, status", [
@@ -66,7 +63,7 @@ def test_photometry_reports_its_verdict(
     """A tile without photo-z it should have, or whose module died, fails; one
     without a PSF star, which has no photometry, warns and is published."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    tractor, frostz = _phot_paths(tmp_path)
+    tractor, frostz = _phot_fixtures(tmp_path)
     campaign.config.update(
         tractor=tractor, gaia_colour_cat="none", **({"frostz": frostz} if photoz else {}))
     campaign.write_config()
@@ -79,7 +76,7 @@ def test_photometry_reports_its_verdict(
     with resolve_dag(campaign) as dag:
         job, = [j for j in dag.jobs_for("tile_tractor") if j.wildcards.tile == TILE]
         res = _run(job, tmp_path, [files[name] for name in written])
-        report = _report(dag, campaign, tmp_path)
+        report = _report(campaign)
         published = {p for p in map(str, job.output)
                      if p.endswith(".parquet") and os.path.exists(p)}
         declared = {p for p in map(str, job.output) if p.endswith(".parquet")}

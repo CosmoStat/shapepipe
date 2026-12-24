@@ -1,60 +1,36 @@
-"""ShapePipe real-data orchestration — Snakemake workflow.
+"""ShapePipe on UNIONS images, as Snakemake rules: one block of tiles, from its
+images to its catalogues, on the disk of the node the job runs on.
 
-Design / rationale: CosmoStat/shapepipe#848, D1-D5.
+`sp run` (scripts/allocation.py) copies the code and the run config to the node's
+disk and calls Snakemake twice over this file, because which exposures a tile needs
+is written in its image:
 
-`sp run` uses two Snakemake invocations over this Snakefile:
+    snakemake prepare_all_tiles   # each tile's image, and the list of its exposures
+    snakemake all                 # everything else, planned from those lists
 
-    SP_PHASE=prepare snakemake prepare_all_tiles   # Git -> Uz -> Fe, per tile
-    SP_PHASE=compute snakemake all                 # everything else
+A run starts from nothing and nothing resumes inside it: a failed one starts again.
 
-They are two because the exposure job set is *data-derived*: it comes from the
-tiles' find_exposures output, and a Snakemake DAG is fixed at parse time. The
-join between them is the tile<->exposure index, built by build_index.build()
-at parse time of the compute invocation. The head process loads it into dicts;
-job parses query only the edges they need. The index is not a rule input, so
-rebuilding it changes the job set without itself invalidating completed work.
-It accumulates across invocations so clean_exposure sees every consuming tile
-in the campaign, not just the current tile list.
-
-`sp run` points Snakemake at a campaign code snapshot, so `workflow.basedir`
-below is that snapshot. See bin/sp for snapshot creation and reuse.
-
-ShapePipe stage rules run one `shapepipe_run` on one unit (D2). Most declare a
-success manifest (`<unit dir>/manifests/<stage>.json`) written by
-`completeness.py check`, rather than per-CCD products: missing CCDs can be
-legitimate, and per-CCD declarations would mean millions of paths at DR6 scale.
-See rules/tile.smk for temporary chunk outputs and final-catalogue publication.
-
-Stage logs (`<unit dir>/logs/<stage>.json`) retain failure evidence separately
-from success manifests; see scripts/completeness.py for the verdict contract.
+A ShapePipe stage is one `shapepipe_run` on one tile or one exposure. Its declared
+output is a manifest, `<unit dir>/manifests/<stage>.json`, that scripts/completeness.py
+writes when the stage's products are all there; the same verdict goes to
+`<unit dir>/logs/<stage>.json` in any case.
 """
 
-import fnmatch
-import functools
-import hashlib
-import json
 import os
-import sqlite3
 import sys
 from pathlib import Path
 
 from snakemake.exceptions import WorkflowError
-# Import the logger explicitly for parse-time warnings.
 from snakemake.logging import logger
 
-# Resolve paths relative to this file; bin/sp sets a separate working directory.
-# Load config.yaml, then overlay SP_RUN_CONFIG. See scripts/run_config.py for
-# the defaults shared with bin/sp and container.py.
+# config.yaml with the run config on top, and what follows from both.
 sys.path.insert(0, str(Path(workflow.snakefile).parent / "scripts"))
 import run_config                                      # noqa: E402
 
-_RUN_CONFIG = os.environ.get("SP_RUN_CONFIG") or str(
-    Path(workflow.snakefile).parent / "config.yaml")
 # `config` holds what the command line sets with --config, which wins.
 config.update(run_config.load(
     Path(workflow.snakefile).parent / "config.yaml",
-    run_config.merge(run_config.read(os.environ["SP_RUN_CONFIG"])
-                     if os.environ.get("SP_RUN_CONFIG") else {}, config)))
+    run_config.merge(run_config.read(os.environ["SP_RUN_CONFIG"]), config)))
 
 # input_type picks where the pixels come from (and config/cfis vs
 # config/cfis_image_sims); everything after ingestion is the same chain.
@@ -65,32 +41,13 @@ if INPUT_TYPE not in INPUT_TYPES:
         f"Invalid input_type={INPUT_TYPE!r}; expected one of "
         f"{sorted(INPUT_TYPES)}.")
 
-# The machine is SP_PROFILE (bin/sp's profile choice, default nibi). A run
-# config may also state `machine:`, and must then agree with it: otherwise
-# jobs run under one cluster's SLURM profile against another's paths.
-SP_PROFILE = os.environ.get("SP_PROFILE", "nibi")
-MACHINE = config.get("machine") or SP_PROFILE
-if config.get("machine") is not None and config["machine"] != SP_PROFILE:
-    raise WorkflowError(
-        f"machine={MACHINE!r} ({_RUN_CONFIG}) does not match "
-        f"SP_PROFILE={SP_PROFILE!r}. Set SP_PROFILE={MACHINE}, or fix "
-        f"`machine:`.")
-
 _unresolved = run_config.unresolved(config)
 if _unresolved:
     raise WorkflowError(
         f"Unset, {run_config.PLACEHOLDER!r}, or holding an unexpanded "
-        f"$variable for machine={MACHINE!r}, "
+        f"$variable for machine={config.get('machine')!r}, "
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
-        f"your run config (SP_RUN_CONFIG).")
-
-# candide: the working directory resolves to /automnt/<disk>, which is absent on
-# the node owning the disk, while /<disk> is reachable everywhere. The head process
-# derives the paths it hands to jobs from it (their working directory, Slurm log
-# and wait-for files), so spell it in the plain form before any of them is made.
-if MACHINE == "candide":
-    workflow._workdir_init = workflow._workdir_init.removeprefix("/automnt")
-    os.getcwd = lambda getcwd=os.getcwd: getcwd().removeprefix("/automnt")
+        "your run config.")
 
 # The image every job runs in: this user's sandbox, else their cached SIF,
 # else the run config's `container:`. Checked at parse time, since an empty
@@ -160,17 +117,15 @@ def star_mask(masks):
 MASK_USERS = mask_users(INPUT_TYPE, PSF_MODEL)
 refuse_missing_masks(
     MASK_USERS, config.get("inputs", {}).get("masks"),
-    f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
+    f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
 
 # Files every tile reads and no job makes: named here, before any job, when they
-# are not on disk. Direct commands (`sp --unlock`) do not need them.
+# are not on disk.
 import stage_cadc                                      # noqa: E402
 
-if os.environ.get("SP_PHASE") in ("prepare", "compute") and workflow.is_main_process:
-    _missing = stage_cadc.missing_inputs(config)
-    if _missing:
-        raise WorkflowError("\n".join(["This run's inputs are not all on disk.", *_missing]))
+if _missing := stage_cadc.missing_inputs(config):
+    raise WorkflowError("\n".join(["This run's inputs are not all on disk.", *_missing]))
 
 
 # PSF star selection, config/<input>/<psf_star_selection>.setools exported as
@@ -217,9 +172,8 @@ STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
 
 
 def note(message, level="info"):
-    """Log, from the head process alone, what the run does with its settings."""
-    if workflow.is_main_process:
-        getattr(logger, level)(message)
+    """Log what the run does with its settings."""
+    getattr(logger, level)(message)
 
 
 def refuse_missing_gaia_cats(selection, psf_model, cats, where):
@@ -263,57 +217,30 @@ if (INPUT_TYPE == "data" and PSF_STAR_SELECTION == "star_selection_gaia_single"
          "single.", "warning")
 refuse_missing_gaia_cats(
     PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
-    f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
-
-# How images reach the run (exported as SP_RETRIEVE for the Git/Gie configs):
-# `symlink` to a local mirror, or `vos` download. Sims are always local.
-RETRIEVE_MODES = {"symlink", "vos"}
-RETRIEVE_MODE = config.get("retrieve", "symlink")
-if RETRIEVE_MODE not in RETRIEVE_MODES:
-    raise WorkflowError(
-        f"Invalid retrieve={RETRIEVE_MODE!r}; expected one of "
-        f"{sorted(RETRIEVE_MODES)}.")
-if INPUT_TYPE == "image_sims":
-    RETRIEVE_MODE = "symlink"
+    f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
 
 # --- paths -----------------------------------------------------------------
-# RUN_DIR holds bulk intermediates on scratch; PRODUCTS_DIR holds durable
-# products. INDEX_DB has its own configured path. See bin/sp for placement of
-# Snakemake's execution state.
+# RUN_DIR holds the work, deleted at the end; PRODUCTS_DIR what is published.
 INPUTS = config["inputs"]
 OUTPUTS = config["outputs"]
 RUN_DIR    = Path(OUTPUTS["run_dir"])
-# Defaults to RUN_DIR so a scratch-only run (a fixture, a smoke test) needs no
-# second path. Such a one-root run must set clean: false and clean_tiles:
-# false; refuse_one_root_cleaners enforces it.
-PRODUCTS_DIR = Path(OUTPUTS.get("products_dir") or RUN_DIR)
-INDEX_DB   = Path(OUTPUTS["index_db"])
+PRODUCTS_DIR = Path(OUTPUTS["products_dir"])
+INDEX_DB   = PRODUCTS_DIR / "index" / "run_index.sqlite"
 # One campaign name for all merged products and their internal groups.
 # See workflow/CONTRACTS: campaign-name-is-run.
 CAMPAIGN = config["run"]
 SCRIPTS    = Path(workflow.basedir) / "scripts"
-# input_type selects the committed config chain. Version the configs together
-# with the rules that supply their environment variables.
+# The ini files of the stages.
 CONFIG_DIR = Path(workflow.basedir) / "config" / {
     "data": "cfis", "image_sims": "cfis_image_sims"}[INPUT_TYPE]
-# `sp run`'s code snapshot (bin/sp), a sibling of workflow.basedir inside
-# $STATE_DIR/code. Read by the campaign-level merges so the products they write
-# carry the code that produced them; absent when this Snakefile is driven
-# outside `sp run`, which the merges tolerate (hdf5_reconcile.code_provenance).
+# The commit of the code, which the merged catalogues record.
 SNAPSHOT_JSON = Path(workflow.basedir).parent / "snapshot.json"
 
 sys.path.insert(0, str(SCRIPTS))
 import build_index                                     # noqa: E402
-from completeness import STAGE_DIR as _ALL_STAGE_DIR  # noqa: E402
-
-# Preserve exact STAGE_DIR keys when optional stages are off (switch-off pin parity).
-_OMIT_STAGES = set()
-if not config["tractor_photometry"]:
-    _OMIT_STAGES.add("tile_tractor")
-if not config.get("aperture_photometry"):
-    _OMIT_STAGES.add("tile_aperture")
-STAGE_DIR = {k: v for k, v in _ALL_STAGE_DIR.items() if k not in _OMIT_STAGES}
+from completeness import STAGE_DIR                     # noqa: E402
+from tile_universe import read_tiles, validate_tiles   # noqa: E402
 
 # Galaxies measured with the PSF fitted without the reserve stars. Needed
 # wherever galaxy shapes are correlated with the reserve stars' residuals: a star
@@ -427,54 +354,19 @@ _from_shell = sorted(
     name for name in os.environ
     if name.startswith(("APPTAINERENV_SP_", "SINGULARITYENV_SP_"))
     and name.split("ENV_", 1)[1] not in (
-        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER"))
+        "SP_JAX_SERVER", "SP_NGMIX_SERVER"))
 if _from_shell:
     raise WorkflowError(
         f"The launching shell sets {', '.join(_from_shell)}, which every job would "
         "read and the run config would not show. Unset them; a variable the run "
         "needs goes in its config: `apptainer_args: --env NAME=VALUE`.")
 
-# SP_PHASE is set by bin/sp and NOWHERE else: `prepare`/`compute` on the two
-# invocations of `sp run`, `passthrough` on direct commands (`sp --unlock`, `sp
-# --dag`, `sp exp_psf ...`). It gates the two parse-time side effects — the index
-# build and the report hooks — so that a passthrough parse never mutates durable
-# state or dies on a threshold it was not asked about.
-#
-# Requiring it to be SET is the point of the check below: a bare `snakemake`
-# would otherwise parse as a passthrough, find `rule all` gated on an index it
-# never built, and exit 0 on an empty DAG. Jobs re-parse this file under the
-# slurm executor and inherit the head process's environment, so a submitted job
-# always carries the launching phase.
-PHASE = os.environ.get("SP_PHASE", "")
-if not PHASE:
-    raise WorkflowError(
-        "SP_PHASE is not set — run the workflow through workflow/bin/sp "
-        "(`sp run`), which exports it. A bare snakemake invocation would "
-        "silently build an empty DAG.")
-if PHASE not in ("prepare", "compute", "passthrough"):
-    raise WorkflowError(
-        f"SP_PHASE={PHASE!r} is not one of prepare, compute, passthrough.")
-
-# Deduplicate while preserving order, matching build_index.campaign_tiles so
-# merge fingerprints and job-time discovery count the same tiles.
-from tile_universe import read_tiles, validate_tiles
-
 TILES = read_tiles(config["tile_list"])
-if config.get("input_type", "data") != "image_sims":
+if INPUT_TYPE == "data":
     validate_tiles(TILES)
 
-# --- ngmix scatter (D4) ----------------------------------------------------
-# Native directive: `--set-scatter ngmix=N` overrides it, N=1 degenerates to one
-# ngmix job per tile. We take the count and drive our own integer `chunk`
-# wildcard rather than snakemake's `{scatteritem}` ("3-of-8") token, because the
-# chunk number is not ours alone: it names the run dir
-# (`run_sp_tile_ngmix_Ng<k>u`, from the template's RUN_NAME), and
-# merge_sep_cats derives chunks 2..N from chunk 1's path by substituting the
-# chunk number in that run-directory name — which only works for bare integers.
-scattergather:
-    ngmix=int(config.get("ngmix_chunks", 8))
-
-NGMIX_CHUNKS = workflow._scatter["ngmix"]
+# ngmix fits a tile in chunks, one job each.
+NGMIX_CHUNKS = int(config["ngmix_chunks"])
 
 # Detection, deblending, centres and neighbour masks decided on each
 # metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
@@ -499,104 +391,16 @@ if HSC_Z_DIR and NGMIX_BACKEND != "numba":
 NGMIX_WEIGHT_SOURCE = ("exposure_weight" if EXPOSURE_MASKING == "weightmask"
                        else "bkg_rms")
 
-# --- parse-time index build + load (D1) ------------------------------------
-# The compute head process builds the index unconditionally: zero Fe outputs
-# gives a missing fraction of 1.0 and trips the configured missing threshold
-# unless it allows complete failure. The ready-tile check below also rejects an
-# empty compute DAG. Prepare and passthrough only read an existing index.
-#
-# Submitted jobs inherit SP_PHASE=compute but must not rebuild the index:
-# hundreds of concurrent SQLite writers on Lustre fail with "database is locked".
-# workflow.is_main_process keeps the build in the head process.
-if PHASE == "compute" and workflow.is_main_process:
-    build_index.build(
-        TILES, RUN_DIR, INDEX_DB,
-        missing_threshold=float(os.environ.get("SP_MISSING_THRESHOLD", "0.0")))
-
-# EXP: exposure base-id -> original name (2605805 -> 2605805p; the name goes
-# verbatim into the fabricated per-unit exp_numbers list so get_images matches
-# <name>.fits.fz in the store).  TILE_EXP: tile -> [exp_ids].
-# EXP_TILES is the campaign-wide consumer set used by clean_exposure (D5).
-# Load the full index only in the head process; job parses use cached queries
-# for their own units. The primary key indexes tile lookups; exposure-consumer
-# lookups scan the table and are needed only by head-process cleanup.
-EXP, TILE_EXP, EXP_TILES = {}, {}, {}
-if INDEX_DB.exists() and workflow.is_main_process:
-    # timeout=60: Lustre lock handoffs are slow; the default 5 s trips on
-    # nothing more sinister than a reader in another job's parse.
-    _con = sqlite3.connect(INDEX_DB, timeout=60)
-    EXP = dict(_con.execute("SELECT exp_id, name FROM exposures"))
-    for _tile, _exp in _con.execute("SELECT tile_id, exp_id FROM tile_exposures"):
-        TILE_EXP.setdefault(_tile, []).append(_exp)
-        EXP_TILES.setdefault(_exp, []).append(_tile)
-    _con.close()
-
-
-if workflow.is_main_process:
-
-    def exp_name(exp):
-        """The exposure's original name (get_images matches <name>.fits.fz)."""
-        return EXP[exp]
-
-    def tile_exposures(tile):
-        """This tile's exposure base-ids in table-scan order."""
-        return TILE_EXP.get(tile, [])
-
-    def exp_consumers(exp):
-        """Every tile in the campaign that reads this exposure (D5)."""
-        return EXP_TILES.get(exp, [])
-
-else:
-    # One connection for the whole parse, and lru_cache over it: a job parse asks
-    # about a handful of units, each of them several times (params, input, log).
-    _JOB_CON = sqlite3.connect(INDEX_DB, timeout=60) if INDEX_DB.exists() else None
-
-    @functools.lru_cache(maxsize=None)
-    def exp_name(exp):
-        row = _JOB_CON.execute(
-            "SELECT name FROM exposures WHERE exp_id = ?", (exp,)).fetchone()
-        if row is None:
-            raise KeyError(exp)          # same failure as EXP[exp] would give
-        return row[0]
-
-    @functools.lru_cache(maxsize=None)
-    def tile_exposures(tile):
-        if _JOB_CON is None:
-            return []
-        # Match the head process's table-scan order, not exposure-id order.
-        return [r[0] for r in _JOB_CON.execute(
-            "SELECT exp_id FROM tile_exposures WHERE tile_id = ? ORDER BY rowid",
-            (tile,))]
-
-    @functools.lru_cache(maxsize=None)
-    def exp_consumers(exp):
-        if _JOB_CON is None:
-            return []
-        # Unindexed on exp_id (the PK leads with tile_id), so this is a scan —
-        # harmless because the only caller, clean_consumers, is reachable from
-        # the head process alone (clean_exposure is a localrule).
-        return [r[0] for r in _JOB_CON.execute(
-            "SELECT tile_id FROM tile_exposures WHERE exp_id = ? ORDER BY rowid",
-            (exp,))]
-
-# Tiles this run can actually compute: declared AND ready in the index
-# (build_index.ready_tiles, as the merges read it). The index spans the
-# campaign, so it is intersected with the declared list, not used as it. A tile
-# whose exposure list went missing keeps its edges for clean_consumers but is
-# not ready.
-_READY_INDEXED = (build_index.ready_tiles(INDEX_DB) if INDEX_DB.exists()
-                  else set())
-TILES_READY = [t for t in TILES if t in _READY_INDEXED]
-READY_SET = set(TILES_READY)
-
-# A compute invocation with nothing to compute is never a success. Without this,
-# an empty intersection yields `rule all` with no inputs, an empty DAG and exit
-# 0 — the silent green run the threshold gate exists to prevent.
-if PHASE == "compute" and not TILES_READY:
-    raise WorkflowError(
-        f"No declared tile has an indexed exposure list: 0 of {len(TILES)} tiles "
-        f"are ready to compute (index {INDEX_DB}). Run the prepare phase first "
-        f"(`sp run`), or check {INDEX_DB.parent / 'missing.json'}.")
+# --- the tiles' exposures ---------------------------------------------------
+# From the lists that prepare_all_tiles writes, and empty before it. An exposure is
+# named by its number (2605805) everywhere but in the archive (2605805p, EXP_NAME).
+EXP_NAME, TILE_EXP, EXP_TILES = {}, {}, {}
+for _tile in TILES:
+    if (_list := build_index.exp_list_path(RUN_DIR, _tile)).exists():
+        for _exp, _name in build_index.read_exposure_list(_list):
+            EXP_NAME[_exp] = _name
+            TILE_EXP.setdefault(_tile, []).append(_exp)
+            EXP_TILES.setdefault(_exp, []).append(_tile)
 
 wildcard_constraints:
     tile  = r"\d{3}\.\d{3}",
@@ -604,15 +408,11 @@ wildcard_constraints:
     shard = r"\d{2}",
     chunk = r"\d+",
 
-# --- the sharded stores (D2) ----------------------------------------------
-# tiles/<2-char prefix>/<ID>/ and exp/<2-char prefix>/<base>/ — no directory
-# exceeds ~1k entries at full-UNIONS scale. Rules carry the shard as its own
-# wildcard because an output pattern cannot compute it; every path the DAG uses
-# is built by these helpers, so a mismatched (shard, id) pair is never requested.
+# --- where a tile and an exposure are ----------------------------------------
+# tiles/<2-char prefix>/<ID>/ and exp/<2-char prefix>/<ID>/, the same in the work
+# and in the products. Rules carry the prefix as a wildcard of its own, `shard`.
 TILE_DIR = str(RUN_DIR / "tiles" / "{shard}" / "{tile}")
 EXP_DIR  = str(RUN_DIR / "exp" / "{shard}" / "{exp}")
-# The persistent root mirrors the scratch one, shard for shard, so the two trees
-# read as the same campaign seen from two filesystems.
 PROD_TILE_DIR = str(PRODUCTS_DIR / "tiles" / "{shard}" / "{tile}")
 PROD_EXP_DIR  = str(PRODUCTS_DIR / "exp" / "{shard}" / "{exp}")
 
@@ -629,23 +429,13 @@ def exp_manifest(exp, stage):
     return f"{exp_dir(exp)}/manifests/{stage}.json"
 
 def prod_exp_dir(exp):
-    """The exposure's persistent directory, with the same shard as on scratch."""
     return f"{PRODUCTS_DIR}/exp/{exp[:2]}/{exp}"
-
-def prod_exp_manifest(exp, stage):
-    """A manifest outside the scratch tree deleted by clean_exposure."""
-    return f"{prod_exp_dir(exp)}/manifests/{stage}.json"
 
 def forest_dir(tile):
     return f"{tile_dir(tile)}/exp_forest"
 
 def final_cat(tile):
-    """The tile's durable science product and tile_finished() marker.
-
-    Keep it outside scratch: losing the marker to a purge would reconnect a
-    finished tile to reclaimed exposure stores. See rules/tile.smk's
-    tile_finished() for the dependency cut (D5).
-    """
+    """The tile's catalogue."""
     return f"{PRODUCTS_DIR}/tiles/{tile[:2]}/{tile}/final_cat-{tile}.hdf5"
 
 def unit_num(unit):
@@ -655,86 +445,11 @@ def unit_num(unit):
     NUMBER_LIST via set_config_number_list."""
     return "-" + unit.replace(".", "-")
 
-# External scripts are not covered by the rule's shell-code rerun trigger.
-# Carry their content hashes in params so script edits invalidate their callers;
-# completeness.py is shared by the ShapePipe stage rules.
-def script_hash(name):
-    """The 12-hex fingerprint of one script under workflow/scripts/."""
-    return path_hash(SCRIPTS / name)
-
-
-def path_hash(path):
-    """The 12-hex fingerprint of any file the rules depend on but do not own.
-
-    Include external implementation and configuration files in params hashes:
-    final_cat_merge depends on create_final_cat.py and final_cat.param as well
-    as its workflow script.
-
-    An unreadable file returns a sentinel and warns in the head process rather
-    than blocking every workflow invocation at parse time. The job that needs
-    the file supplies its own diagnostic when it runs.
-    """
-    path = Path(path)
-    try:
-        return hashlib.md5(path.read_bytes()).hexdigest()[:12]
-    except OSError:
-        if workflow.is_main_process:
-            logger.warning(
-                f"missing: {path} — it is part of a rule's rerun trigger, so "
-                f"that rule cannot tell whether it is out of date. The job "
-                f"that needs the file will say so when it runs.")
-        return "missing"
-
-# Epoch-count parsing/aggregation is part of the completeness contract too.
-SCRIPT_HASH = ":".join((script_hash("completeness.py"),
-                        script_hash("epoch_cuts.py")))
-FOREST_HASH = ":".join((script_hash("build_forest.py"),
-                        script_hash("persist_exp.py")))
-CLEAN_HASH  = script_hash("clean_exposure.py")
-CLEAN_TILE_HASH = ":".join((script_hash("clean_tile.py"),
-                            script_hash("epoch_cuts.py")))
-PERSIST_HASH = script_hash("persist_exp.py")
-EXP_MAPS_HASH = script_hash("exp_maps.py")
-MERGE_MAPS_HASH = script_hash("merge_exposure_maps.py")
-MERGE_STAR_HASH  = script_hash("merge_star_cat.py")
-# Chunk ranges must remain one partition across attempts: mixing boundaries
-# can omit objects or measure them twice without a merge error. tile_vignets
-# writes the partition once; tile_ngmix only reads its row. Both carry this
-# hash so a splitter edit also schedules the producer, not just its readers.
-# See rules/tile.smk's TILE_NGMIX_RANGES and range_hash notes.
-# Change params only at a campaign boundary on a fresh root; see
-# workflow/CONTRACTS: unit-pre-changes-at-campaign-boundary.
-NGMIX_RANGE_HASH = script_hash("ngmix_range.py")
-
-# --- exposure reclamation (D5, S5) -----------------------------------------
-
-
-def flag(value, default=False):
-    """Parse boolean config values, including strings from --config.
-
-    Python treats the non-empty string "false" as true, so strings need explicit
-    parsing to avoid enabling deletions. Reject unrecognised strings.
-    """
-    if value is None:
-        return default
-    if isinstance(value, str):
-        v = value.strip().lower()
-        if v in ("1", "true", "yes", "on"):
-            return True
-        if v in ("0", "false", "no", "off", ""):
-            return False
-        raise WorkflowError(f"Cannot read {value!r} as a boolean (use true/false).")
-    return bool(value)
-
-
-# Request cleanup tombstones only when clean is enabled in the compute phase.
-# Enabling it also requests cleanup for eligible exposures from earlier runs.
-CLEAN = flag(config.get("clean", False)) and PHASE == "compute"
 # Photometry is on when tractor.bands is named, and photo-z with frostz_photoz:
 # true or a named frostz.bundle (run_config.apply_defaults).
-TRACTOR_PHOTOMETRY = flag(config["tractor_photometry"])
+TRACTOR_PHOTOMETRY = config["tractor_photometry"]
 TRACTOR_CFG = config.get("tractor") or {}
-FROSTZ_PHOTOZ = flag(config["frostz_photoz"])
+FROSTZ_PHOTOZ = config["frostz_photoz"]
 FROSTZ_CFG = config.get("frostz") or {}
 try:
     TRACTOR_BANDS = run_config.photometry_bands(config)
@@ -745,12 +460,6 @@ if TRACTOR_PHOTOMETRY and not TRACTOR_BANDS:
     raise WorkflowError(
         "Photometry needs tractor.bands, the bands to measure, which every "
         "tile must have (e.g. u,g,r,i,z).")
-if RETRIEVE_MODE == "vos" and set(FETCHED_BANDS) - {"r"}:
-    raise WorkflowError(
-        f"tractor.bands {','.join(TRACTOR_BANDS)} with retrieve: vos: the run's "
-        "jobs download r tiles only. Set retrieve: symlink and fetch every band "
-        "with `sp stage`, or name the directories that hold the others in "
-        "tractor.band_dirs.")
 if FROSTZ_PHOTOZ:
     if not FROSTZ_CFG.get("bundle"):
         raise WorkflowError(
@@ -789,7 +498,7 @@ if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
         "own_star_colour_cat, bpz_dir, or inputs.star_colours). Write "
         "gaia_colour_cat: none to give every PSF star the mean UNIONS star's "
         "colour.")
-if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
+if not TRACTOR_PHOTOMETRY:
     logger.info("tractor.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
 
@@ -817,19 +526,10 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("frostz", FROSTZ_PHOTOZ),
     ) if on]
 APERTURE_PARAM = CONFIG_DIR / "final_cat_aperture.param"
-# One trigger: the rule's script, the column extraction it calls, and the
-# parameter files that say which columns (path_hash argues why).
-MERGE_FINAL_HASH = ":".join((
-    script_hash("merge_final_cat.py"),
-    path_hash(Path(workflow.basedir).parent / "scripts" / "python"
-              / "create_final_cat.py"),
-    path_hash(CONFIG_DIR / "final_cat.param"),
-    *map(path_hash, FINAL_CAT_EXTRA_PARAMS),
-    *([path_hash(APERTURE_PARAM)] if APERTURE_CFG else [])))
 
 
 def tractor_phot(tile):
-    """Per-tile Stage 3 Tractor photometry Parquet under scratch."""
+    """The tile's photometry in the work."""
     return (
         f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
         f"tractor_phot-{tile.replace('.', '-')}.parquet"
@@ -837,8 +537,7 @@ def tractor_phot(tile):
 
 
 def frostz_sed(tile):
-    """Per-tile frostz photo-z + chromatic SED Parquet under scratch, written by
-    tile_tractor."""
+    """The tile's photo-z and spectral moments in the work, written by tile_tractor."""
     return (
         f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
         f"frostz_sed-{tile.replace('.', '-')}.parquet"
@@ -846,12 +545,11 @@ def frostz_sed(tile):
 
 
 def tractor_targets():
-    """Each tile's published Tractor photometry. The work-tree manifest is not
-    a target: clean_tile removes it once the final catalogue exists."""
+    """Each tile's published Tractor photometry."""
     if not TRACTOR_PHOTOMETRY:
         return []
     return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/tractor_phot-{t}.parquet"
-            for t in TILES_READY]
+            for t in TILES]
 
 
 def frostz_targets():
@@ -859,7 +557,7 @@ def frostz_targets():
     if not FROSTZ_PHOTOZ:
         return []
     return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
-            for t in TILES_READY]
+            for t in TILES]
 
 
 def aperture_phot(tile):
@@ -868,105 +566,23 @@ def aperture_phot(tile):
 
 
 def aperture_targets():
-    return [aperture_phot(t) for t in TILES_READY] if APERTURE_CFG else []
-
-# Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
-# tile_finished note and the profiles selected by bin/sp. DAG settings are not
-# available at this parse-time site, so the requirement is not asserted here.
-
-# Tiles that must not pin an exposure's store. See config.yaml: a permanently
-# failed tile otherwise holds every exposure it touches (~80) forever, because
-# its exposure_read file will never exist and its exposures are therefore never
-# eligible. Listing it here drops it from the consumer sets.
-CLEAN_IGNORE_TILES = set(config.get("clean_ignore_tiles") or [])
-
-
-def tombstone(exp):
-    """The clean_exposure output, outside the directories cleanup deletes.
-
-    sp report reads this tombstone after manifests/ and logs/ are removed.
-    """
-    return f"{exp_dir(exp)}/cleaned.json"
-
-
-def clean_consumers(exp):
-    """Every tile in the campaign that reads this exposure — the set that must
-    all be done with it (exposure_read) before the store may go — minus the
-    ignored tiles."""
-    return sorted(t for t in exp_consumers(exp)
-                  if t not in CLEAN_IGNORE_TILES)
+    return [aperture_phot(t) for t in TILES] if APERTURE_CFG else []
 
 
 def exposure_read(tile):
-    """The file that says a tile no longer needs its exposures.
-
-    Its stamps' manifest, or, where ngmix itself reads the exposures
-    (per_image_detection), its final catalogue.
-    """
+    """The file that says a tile no longer needs its exposures: its stamps'
+    manifest, or, where ngmix itself reads the exposures (per_image_detection),
+    its final catalogue."""
     return (final_cat(tile) if PER_IMAGE_DETECTION
             else tile_manifest(tile, "tile_vignets"))
 
 
-@functools.lru_cache(maxsize=1)
-def clean_exposures():
-    """Which exposures this invocation may clean.
-
-    Shared with the exp_maps producer constraint: cleanup can request fragments
-    from campaign history, not just from this invocation's ready tiles.
-
-    An exposure is eligible only when every consuming tile is either in this
-    run's scope or is done with it (exposure_read). Without that test,
-    requesting a tombstone for an exposure shared with a LATER batch would drag
-    that batch's whole tile chain into this DAG through the clean rule's input —
-    cleanup would otherwise expand the scope. Ineligible
-    exposures are simply skipped; the invocation that finishes their last
-    consumer picks them up. Deferral, never loss.
-
-    Consumer sets are the IGNORE-FILTERED ones (clean_consumers), so a tile in
-    `clean_ignore_tiles` neither gates eligibility nor appears in the job's
-    input — which is the purpose of that list.
-
-    Unlike the target list, this selector must also work on job re-parses:
-    a historical exp_maps job needs the same producer constraint on the worker
-    as on the head. Cache the eligibility walk within each parse.
-    """
-    if not CLEAN:
-        return []
-    out = []
-    for exp, raw in EXP_TILES.items():
-        if not raw:
-            continue
-        # All consumers ignored: all([]) makes the exposure eligible.
-        tiles = clean_consumers(exp)
-        if all(t in READY_SET or Path(exposure_read(t)).exists()
-               for t in tiles):
-            out.append(exp)
-    return sorted(out)
-
-
-def clean_targets():
-    """Only the head can schedule rule all's reclamation targets."""
-    if not workflow.is_main_process:
-        return []
-    return [tombstone(exp) for exp in clean_exposures()]
-
-# --- persisted exposure products (D5) --------------------------------------
-# This list controls optional retention, not whether exp_persist runs.
-# An empty list still retains the required star-catalogue inputs; see
-# scripts/persist_exp.py's ALWAYS for the retention policy.
-PERSIST_EXP = config.get("persist_exp") or []
-
-# Whether exposures have PSF products to persist at all. psf_model=fake (the
-# image-simulation true PSF) fits no model: exp_psf only detects and
-# writes no validation_psf-*.fits, so exp_persist would find nothing to pack
-# and star_cat_merge nothing to stack. Under fake both drop out of the DAG,
-# and clean_exposure stops waiting on exp_persist; final_cat_merge is
-# unaffected. psf_exposures() below is where this gate acts.
+# Whether exposures have a fitted PSF to keep and to stack: psf_model fake fits none.
 PERSISTS_PSF = PSF_MODEL != "fake"
+PSF_EXPOSURES = sorted(EXP_NAME) if PERSISTS_PSF else []
 
-
-# Resolve keep entries through persist_exp.py's product catalogue. Reject
-# unknown entries at parse time rather than failing once per exposure.
+# What exp_persist keeps of an exposure besides the PSF at its validation stars.
+PERSIST_EXP = config.get("persist_exp") or []
 import persist_exp as _persist                          # noqa: E402
 
 for _entry in PERSIST_EXP:
@@ -976,420 +592,28 @@ for _entry in PERSIST_EXP:
         raise WorkflowError(f"config persist_exp: {_exc.args[0]}")
 
 
-def persist_targets():
-    """Head-process persistence targets for the ready tiles' live exposures.
-
-    all requests persistence independently of cleanup because a scratch purge
-    can remove stores even with clean disabled. Reclaimed stores are excluded
-    by exp_store_reclaimed() to avoid rebuilding their exposure chains.
-    """
-    if not workflow.is_main_process:
-        return []
-    return persist_manifests()
+def persisted(exp):
+    return f"{prod_exp_dir(exp)}/manifests/exp_persist.json"
 
 
-@functools.lru_cache(maxsize=1)
-def persist_manifests():
-    """Memoised persistence manifests, available in head and job parses.
-
-    Unlike persist_targets(), this helper has no head-process guard so an input
-    function can use it during a submitted job's parse without losing edges.
-    """
-    return sorted(prod_exp_manifest(e, "exp_persist") for e in psf_exposures()
-                  if not exp_store_reclaimed(e))
-
-
-def psf_exposures():
-    """The ready tiles' exposures that have PSF products to persist and stack:
-    all of them, or none under psf_model=fake (PERSISTS_PSF). The one set
-    exp_persist's targets and star_cat_merge's inputs are drawn from."""
-    if not PERSISTS_PSF:
-        return []
-    return sorted({e for t in TILES_READY for e in tile_exposures(t)})
-
-
-def exp_store_reclaimed(exp):
-    """True when there is evidence that a built scratch store is reclaimed.
-
-    A cleanup tombstone is sufficient. A persisted manifest with no scratch
-    exp_psf manifest also detects a purge, which leaves no tombstone. Missing
-    exp_psf alone is insufficient: an unbuilt exposure also lacks it.
-
-    Live stores remain eligible for repacking when persist_exp changes. With
-    neither tombstone nor persisted manifest, the DAG must try to build the
-    exposure; this test cannot distinguish an unbuilt store from a purged,
-    unsaved one. It does not verify that the persisted products still exist.
-    """
-    return (Path(tombstone(exp)).exists()
-            or (Path(prod_exp_manifest(exp, "exp_persist")).exists()
-                and not Path(exp_manifest(exp, "exp_psf")).exists()))
-
-# --- the campaign-level merges ---------------------------------------------
-# One submitted job per campaign writes full_starcat_<run>.hdf5 (PSF validation
-# for rho/tau statistics); another writes final_cat_<run>.hdf5 (shear catalogue).
-# Both stream per-unit inputs to the persistent root. Campaign-wide I/O belongs
-# on a compute node, unlike the short per-exposure persistence jobs.
-#
-# Input paths order the DAG but do not travel in shell arguments: ~20k paths
-# can exceed Linux's 128 KiB MAX_ARG_STRLEN limit for one argument. Each merge
-# script discovers its inputs from the tile list and index; see its docstring.
-# A params fingerprint of unit IDs detects changes to the set without reacting
-# to manifest-to-product edge changes after reclamation.
-
-
-def unit_fingerprint(units):
-    """Count and digest of unit IDs for a merge rule's params trigger.
-
-    Sort before hashing so order does not matter. Callers supply unique IDs;
-    this function does not deduplicate them. See the campaign-level merge note
-    above for why the trigger uses IDs rather than input paths.
-    """
-    joined = "\n".join(sorted(str(u) for u in units))
-    return f"{len(units)}:{hashlib.md5(joined.encode()).hexdigest()[:12]}"
-
-
-def full_starcat():
-    """The campaign's merged star catalogue — the rho/tau statistics input.
-
-    HDF5, one dataset per exposure. sp_validation reads it once
-    CosmoStat/sp_validation#340 lands; until then it opens the flat
-    full_starcat-0000000.fits.
-    """
-    return f"{PRODUCTS_DIR}/full_starcat_{CAMPAIGN}.hdf5"
-
-
-def final_cat_hdf5():
-    """The campaign's merged shear catalogue — sp_validation's galaxy_cat_path."""
-    return f"{PRODUCTS_DIR}/final_cat_{CAMPAIGN}.hdf5"
-
-
-def prod_exp_tar(exp):
-    """The tar exp_persist writes. Not a declared output of anything — see
-    star_cat_inputs()."""
-    return f"{prod_exp_dir(exp)}/psf/{exp}.tar"
-
-
-@functools.lru_cache(maxsize=1)
-def star_cat_inputs():
-    """Star-merge dependencies for live and reclaimed PSF exposures.
-
-    Live stores use exp_persist manifests to order packing before the merge.
-    Reclaimed stores use existing tars as undeclared DAG leaves; requesting
-    their manifests would rebuild the exposure chain. ancient() suppresses
-    timestamp comparisons, not missing-input dependencies: a dry run measured
-    on a nibi run still scheduled retrieval, splitting, fitting and persistence.
-
-    See durable_edge() for absent-product handling and merge_star_cat.py for
-    job-time discovery. The params fingerprint uses star_cat_exposures(),
-    not these dependency paths.
-    """
-    return [p for exp in psf_exposures()
-            for p in durable_edge(exp, "exp_persist", prod_exp_tar(exp))]
-
-
-def durable_edge(exp, stage, product):
-    """The DAG edge to a per-exposure product on the persistent root: the
-    stage's manifest while the scratch store is live, the product itself once
-    it is reclaimed (no rule declares it, so it is a leaf that builds nothing),
-    and nothing when a reclaimed store left no product. star_cat_inputs()
-    argues why a reclaimed exposure's manifest must never be named."""
-    if not exp_store_reclaimed(exp):
-        return [prod_exp_manifest(exp, stage)]
-    return [product] if Path(product).exists() else []
-
-
-@functools.lru_cache(maxsize=1)
-def star_cat_exposures():
-    """Exposure IDs for the star merge's rerun fingerprint.
-
-    Include live exposures whose persistence jobs can still run, and reclaimed
-    exposures with persisted manifests. See the campaign-level merge note for
-    why the fingerprint excludes dependency paths.
-    """
-    return [e for e in psf_exposures()
-            if Path(prod_exp_manifest(e, "exp_persist")).exists()
-            or not exp_store_reclaimed(e)]
-
-
-# --- the exposure maps ------------------------------------------------------
-# exp_maps rasterizes pointing hulls, all CCD DATASEC footprints, and validated
-# CCD coverage and flags into one persistent fragment; exposure_maps sums these
-# into npoint, ntaken, nexp and nflagged campaign maps. Fitted-PSF
-# runs only (psf_exposures()): the valid-PSF CCD set comes from exp_persist.
-# Live stores produce declared fragments before reclamation. Reclaimed
-# fragments are immutable leaves: no rasterization producer may reach them.
-# Missing reclaimed fragments require an explicit out-of-DAG raw-MEF backfill.
-
-def prod_exp_maps(exp):
-    """The persistent fragment declared by exp_maps."""
+def exp_map(exp):
+    """The exposure's footprint and defects, one HealSparse map."""
     return f"{prod_exp_dir(exp)}/maps/maps-{exp}.hsp"
 
 
-def exp_maps_reclaimed(exp):
-    """Recognize reclamation even when stale scratch manifests survive."""
-    split = Path(exp_dir(exp)) / 'output/run_sp_exp_Sp/split_exp_runner/output'
-    missing = not split.is_dir()
-    if EXPOSURE_MASKING == 'weightmask':
-        wm = Path(exp_dir(exp)) / 'output/run_sp_exp_Wm/weightmask_runner/output'
-        missing = missing or not wm.is_dir()
-    return (exp_store_reclaimed(exp)
-            or (Path(prod_exp_manifest(exp, 'exp_persist')).exists()
-                and missing))
+# --- the run's catalogues and maps -------------------------------------------
+# The merges find their inputs through the index: the paths would not fit in one
+# shell argument.
+FINAL_CAT = f"{PRODUCTS_DIR}/final_cat_{CAMPAIGN}.hdf5"
+STAR_CAT = f"{PRODUCTS_DIR}/full_starcat_{CAMPAIGN}.hdf5"
+EXPOSURE_MAPS = {name: f"{PRODUCTS_DIR}/{name}_{CAMPAIGN}.hsp"
+                 for name in ("npoint", "ntaken", "nexp", "nflagged")}
 
+# Whether a JAX server runs beside the rules on a GPU (gpu_servers.py). A rule that
+# sends it its work keeps the threads that feed it.
+JAX_SERVER = bool(os.environ.get("SP_JAX_SERVER"))
 
-def exp_maps_live_pattern():
-    """Restrict the producer to live exposures, not merely its input edges.
-
-    An existing reclaimed fragment must have NO reachable producer: otherwise
-    code/params changes schedule it and Snakemake removes the fragment before
-    a failed rasterization can discover that its sources have been deleted.
-    Exposure IDs are numeric (the workflow-wide wildcard constraint).
-    """
-    # These are exactly the two target selectors that request fragments. Use
-    # cleanup's selector itself so historical candidates cannot drift out of
-    # the producer set. The same reclamation predicate used by exp_maps_edge
-    # (including cleanup's edge) keeps reclaimed fragments producer-free.
-    requested = set(psf_exposures())
-    if PERSISTS_PSF:
-        requested.update(clean_exposures())
-    live = sorted(e for e in requested if not exp_maps_reclaimed(e))
-    return '(?:' + '|'.join(live) + ')' if live else '(?!)'
-
-
-def exp_maps_edge(exp):
-    """Require live production or an immutable reclaimed fragment; never omit."""
-    fragment = prod_exp_maps(exp)
-    if exp_maps_reclaimed(exp) and not Path(fragment).exists():
-        if EXPOSURE_MASKING == 'weightmask':
-            raise ValueError(
-                f'Exposure {exp}: missing reclaimed fragment {fragment}. '
-                'exposure_masking=weightmask flags cannot be backfilled '
-                'from raw survey .flag.fits.fz; regenerate the exposure '
-                'store or supply weightmask flag outputs with:\n'
-                f'python {SCRIPTS}/exp_maps.py --exp {exp} '
-                f'--exp-dir {exp_dir(exp)} '
-                '--flag-dir <weightmask-output-dir> '
-                f'--persist-manifest {prod_exp_manifest(exp, "exp_persist")} '
-                f'--fragment {fragment} '
-                f'--manifest {prod_exp_manifest(exp, "exp_maps")}')
-        name = exp_name(exp)
-        raw = INPUTS['exposures']
-        raise ValueError(
-            f'Exposure {exp}: missing reclaimed fragment {fragment}. '
-            'Backfill outside the DAG with:\n'
-            f'python {SCRIPTS}/exp_maps.py --exp {exp} '
-            f'--image-mef {raw}/{name}.fits.fz '
-            f'--flag-mef {raw}/{name}.flag.fits.fz '
-            f'--persist-manifest {prod_exp_manifest(exp, "exp_persist")} '
-            f'--fragment {fragment} '
-            f'--manifest {prod_exp_manifest(exp, "exp_maps")}')
-    return fragment
-
-
-def npoint_map():
-    return f"{PRODUCTS_DIR}/npoint_{CAMPAIGN}.hsp"
-
-
-def ntaken_map():
-    return f"{PRODUCTS_DIR}/ntaken_{CAMPAIGN}.hsp"
-
-
-def nexp_map():
-    return f"{PRODUCTS_DIR}/nexp_{CAMPAIGN}.hsp"
-
-
-def nflagged_map():
-    return f"{PRODUCTS_DIR}/nflagged_{CAMPAIGN}.hsp"
-
-
-@functools.lru_cache(maxsize=1)
-def exposure_maps_inputs():
-    return [exp_maps_edge(exp) for exp in psf_exposures()]
-
-
-def exposure_maps_exposures():
-    """The exposure ids exposure_maps sums: its rerun fingerprint."""
-    return psf_exposures()
-
-
-def exposure_maps_targets():
-    """The per-exposure fragments to build, and the campaign maps when there is
-    at least one fragment to sum."""
-    if not workflow.is_main_process:
-        return []
-    inputs = exposure_maps_inputs()
-    return inputs + ([npoint_map(), ntaken_map(), nexp_map(), nflagged_map()]
-                   if inputs else [])
-
-
-# --- sizing the two merges (D4) ---------------------------------------------
-# Both merges stream one unit at a time, so size memory from the largest unit,
-# not the campaign total. The star side reads ~2 MB of validation members per
-# exposure; STAR_MEM_FACTOR reserves six times that payload plus the base.
-# For the tile side, measurements on a nibi run inside the campaign container
-# give peak RSS (getrusage(RUSAGE_CHILDREN)) of 129 MB for 2 tiles (73.9 MB total,
-# 39.6 MB largest) and 139 MB for 6 tiles (235.5 MB total, 47.7 MB largest).
-# This supports ~3x the largest tile; FINAL_MEM_FACTOR reserves 4x plus the base.
-#
-# Cap requests at a schedulable node size: over-limit SLURM jobs can stay pending
-# indefinitely. A capped job may OOM, but that failure is diagnosable.
-# Nibi's standard node has 766 GB; 750000 MB leaves OS and accounting headroom.
-# Set max_mem_mb for smaller nodes or additional headroom.
-MAX_MEM_MB = int(config.get("max_mem_mb", 750_000))
-_capped_warned = set()
-
-
-def capped_mem(mb, rule):
-    """Cap memory at MAX_MEM_MB and warn once per rule in the head process."""
-    mb = int(mb)
-    if mb > MAX_MEM_MB:
-        if rule not in _capped_warned and workflow.is_main_process:
-            _capped_warned.add(rule)
-            logger.warning(
-                f"{rule}: sized at {mb} MB, capped to max_mem_mb={MAX_MEM_MB} "
-                f"(Nibi's standard node is 766 GB). The job will run with less "
-                f"memory than the measurement says it wants — expect an OOM, "
-                f"and split the campaign or fix the merge rather than raising "
-                f"this number past what a node has.")
-        return MAX_MEM_MB
-    return mb
-
-
-STAR_MEM_BASE_MB   = 500      # interpreter + astropy + h5py, rounded up
-STAR_MEM_FACTOR    = 6        # x the largest exposure's members
-FINAL_MEM_BASE_MB  = 800
-FINAL_MEM_FACTOR   = 4        # x the largest tile; ~3 measured
-# Fallback payload sizes before products exist: validation members only for
-# exposures, final catalogues for tiles. See config.yaml's persist_exp notes
-# and the D5 measurements in CosmoStat/shapepipe#848.
-EXP_BYTES_DEFAULT  = 2_000_000
-# The product whose members star_cat_merge stacks — named once, here and in
-# merge_star_cat.py, and resolved through persist_exp.py's catalogue.
-STAR_CAT_PRODUCT   = _persist.ALWAYS
-STAR_CAT_PATTERN   = _persist.resolve(_persist.ALWAYS)
-TILE_BYTES_DEFAULT = 46_000_000
-
-
-def _size(path, default):
-    """Bytes on disk, or the documented per-unit default if it is not there."""
-    try:
-        return Path(path).stat().st_size
-    except OSError:
-        return default
-
-
-def star_cat_max_bytes():
-    """Largest exposure's validation payload, or the default for an empty set."""
-    return max(_star_cat_exposure_bytes() or [EXP_BYTES_DEFAULT])
-
-
-def star_cat_bytes():
-    """Total validation-member bytes, using defaults for unreadable manifests.
-
-    Count members through persistence manifests, not tar sizes: optional
-    retention inflates the tar to 2.4x the validation payload with the default
-    keep list, or ~36x with star_* products. These bytes describe I/O volume;
-    star_cat_max_bytes() supplies the largest-unit memory estimate.
-    """
-    return sum(_star_cat_exposure_bytes())
-
-
-@functools.lru_cache(maxsize=1)
-def _star_cat_exposure_bytes():
-    """Per exposure, the bytes of the members the star merge will read."""
-    out = []
-    for exp in star_cat_exposures():
-        manifest = Path(prod_exp_manifest(exp, "exp_persist"))
-        if not manifest.exists():
-            out.append(EXP_BYTES_DEFAULT)
-            continue
-        try:
-            body = json.loads(manifest.read_text())
-            # Match by product or filename, including manifests without a
-            # product field. See merge_star_cat.is_member() for the reader test.
-            out.append(sum(f["bytes"] for f in body["files"]
-                           if f.get("product") == STAR_CAT_PRODUCT
-                           or fnmatch.fnmatch(f["name"], STAR_CAT_PATTERN)))
-        except (OSError, ValueError, KeyError):
-            out.append(EXP_BYTES_DEFAULT)
-    return out
-
-
-def final_cat_max_bytes():
-    """Largest tile catalogue size, with a fallback for unavailable products."""
-    return max([_size(final_cat(t), TILE_BYTES_DEFAULT) for t in TILES_READY]
-               or [TILE_BYTES_DEFAULT])
-
-
-def star_cat_targets():
-    """`full_starcat` when there is anything to stack into it, else nothing.
-
-    Skip the merge when no dependencies are available, including fake-PSF
-    runs and reclaimed exposures without tars. An empty-input merge could
-    overwrite a good star catalogue with an empty one.
-    """
-    if not workflow.is_main_process:
-        return []
-    return [full_starcat()] if star_cat_inputs() else []
-
-
-def final_cat_targets():
-    """The merged hdf5, whenever this campaign has a tile to put in it."""
-    if not workflow.is_main_process or not TILES_READY:
-        return []
-    return [final_cat_hdf5()]
-
-# --- tile reclamation (D5) --------------------------------------------------
-# Tile cleanup has a separate switch because it removes the per-tile audit
-# trail; see config.yaml for retention policy. Like CLEAN, it is compute-only
-# and parses string booleans through flag().
-CLEAN_TILES = flag(config.get("clean_tiles", False)) and PHASE == "compute"
-
-
-def refuse_one_root_cleaners(products_dir, run_dir, clean, clean_tiles):
-    """Refuse reclamation when products and scratch share one root.
-
-    With products_dir == run_dir the per-tile final_cat sits inside the tile
-    store clean_tile prunes, and the exp_persist manifests sit inside the
-    exposure tree clean_exposure deletes, so reclamation would destroy the
-    products it exists to protect. A one-root run is for fixtures and smoke
-    tests, which keep everything anyway.
-    """
-    if Path(products_dir).resolve() != Path(run_dir).resolve():
-        return
-    if clean or clean_tiles:
-        raise WorkflowError(
-            f"outputs.products_dir is outputs.run_dir ({run_dir}): a one-root "
-            "run is for fixtures and smoke tests only, and must run with "
-            "clean: false and clean_tiles: false, since clean_tile would "
-            "delete final_cat and clean_exposure the persisted manifests. Set "
-            "both false, or give products_dir its own root.")
-
-
-refuse_one_root_cleaners(PRODUCTS_DIR, RUN_DIR, flag(config.get("clean")),
-                         flag(config.get("clean_tiles")))
-
-
-def tile_tombstone(tile):
-    """The clean_tile output. Beside manifests/ and logs/, not inside either —
-    same placement and same reason as the exposure tombstone() above."""
-    return f"{tile_dir(tile)}/cleaned.json"
-
-
-def clean_tile_targets():
-    """Head-process cleanup targets restricted to ready, in-scope tiles.
-
-    The clean rule waits on final_cat; no other tile consumes this store.
-    Requesting out-of-scope tombstones would pull those tiles' shape groups
-    into the DAG, risking params-triggered reruns against reclaimed exposures.
-    See scripts/clean_tile.py for the cleanup boundary and rules/tile.smk's
-    TILE_LOCAL warning for rerun hazards.
-    """
-    if not CLEAN_TILES or not workflow.is_main_process:
-        return []
-    return sorted(tile_tombstone(t) for t in TILES_READY)
-
-# --- the shell every rule runs (D2) ----------------------------------------
+# --- the shell every rule runs ------------------------------------------------
 
 _THREAD_CAPS = " ".join(
     f"{k}={v}" for k, v in (
@@ -1400,29 +624,13 @@ _THREAD_CAPS = " ".join(
 
 def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
              pre_run=()):
-    """Build the unit's directory and environment prologue as bash.
+    """A stage's prologue, as bash: the variables its ini file reads, its directories
+    and the list of image numbers, tiles with a dot for survey file names and a dash
+    for simulated ones, exposures by their name in the archive.
 
-    Return it as params.pre rather than embedding it in shell: Snakemake
-    substitutes params without recursively formatting their contents, preserving
-    literal bash braces. Rule placeholders such as {output} belong in sp_shell.
-
-    Create output/, manifests/ and logs/, then rewrite the image-number list:
-    tiles use dots for survey filenames and dashes for simulation filenames;
-    exposures use the original indexed name (2605805p), not the base ID.
-    SP_CONFIG points to the committed config chain. Export input roots, retrieval
-    and PSF choices, plus any caller-supplied environment and pre-run commands.
-
-    WARNING: emitted lines are params rerun triggers. Change them only at a
-    campaign boundary on a fresh root; see workflow/CONTRACTS:
-    unit-pre-changes-at-campaign-boundary.
-
-    Finally remove this stage's fixed run directory so FileHandler can create
-    it and a rerun cannot read stale stage products (D2).
+    It is params.pre and not part of the rule's shell, where Snakemake would format
+    its braces; what needs {output} or {threads} belongs in sp_shell.
     """
-    # The stage table already knows both halves of "where this stage writes":
-    # its level and its run dir. Taking them from there rather than from an
-    # argument means a caller cannot disagree with completeness.py about which
-    # store a stage belongs to.
     level, subdir = STAGE_DIR[stage]
     work = tile_dir(unit) if level == "tile" else exp_dir(unit)
     lines = [
@@ -1432,10 +640,7 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
         f"export SP_CONFIG='{CONFIG_DIR}'",
         f"export SP_INPUT_TILES='{INPUTS['tiles']}'",
         f"export SP_INPUT_EXPOSURES='{INPUTS['exposures']}'",
-        f"export SP_RETRIEVE='{RETRIEVE_MODE}'",
         f"export SP_PSF='{PSF_MODEL}'",
-        # Also set via apptainer-args in the profile; kept here so a hand-run of
-        # this same line outside snakemake behaves identically.
         f"export {_THREAD_CAPS}",
         'mkdir -p "$SP_RUN/output" "$SP_RUN/manifests" "$SP_RUN/logs"',
     ]
@@ -1460,6 +665,7 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
                   f"printf '%s\\n' '{exp_name or unit}' > \"{fe}/exp_numbers-000-000.txt\""]
 
     lines += list(pre_run)
+    # A second attempt starts over: ShapePipe does not write into an old directory.
     lines.append(f'rm -rf "$SP_RUN/output/{subdir}"')
     lines.append('cd "$SP_RUN"')
     return "\n".join(lines)
@@ -1471,32 +677,22 @@ THREADS_ENV = (
 )
 
 
-def sp_shell(stage, config_name, *, pre="", check_args="", post="",
-             config_dir="$SP_CONFIG", batch="{threads}"):
-    """The rule's shell string: prologue, one shapepipe_run, one completeness check.
+def sp_shell(stage, config_name, *, pre="", post="", batch="{threads}"):
+    """A stage's shell: prologue, one shapepipe_run, one completeness check, which
+    runs and records its verdict whether or not shapepipe_run failed. `post` is bash
+    after the check, with $rc 0 where the stage succeeded.
 
-    check_args supplies extra completeness flags; tile_vignets uses it to check
-    the node-local root while identifying the manifest by tile ID. post supplies
-    bash after the check; tile_make_cat publishes final_cat there, guarded on rc.
-
-    Format rule placeholders here, not inside params.pre (see unit_pre).
-    -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request;
-    a stage whose module starts its own processes passes batch="1", and
-    THREADS_ENV matches its modules' own pools (shapepipe.utilities.threads,
-    numba, BLAS).
-
-    Capture ShapePipe's exit status so completeness still runs after failure.
-    Pass it as --job-rc to combine process status with product counts; see
-    scripts/completeness.py's docstring for the verdict contract.
+    -b {threads} is the number of images ShapePipe treats at once; a stage whose
+    module starts processes of its own takes batch="1", and THREADS_ENV sizes
+    the modules' own pools (shapepipe.utilities.threads, numba, BLAS).
     """
     return (
         THREADS_ENV
         + pre
         + "{params.pre}\n"
         "rc=0\n"
-        f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {batch} || rc=$?\n"
+        f"shapepipe_run -c \"$SP_CONFIG/{config_name}\" -b {batch} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
-        f"{check_args}"
         " --log {log} --job-rc \"$rc\" || rc=1\n"
         f"{post}"
         "exit $rc\n"
@@ -1518,52 +714,19 @@ include: "rules/exposure.smk"
 include: "rules/tile.smk"
 
 # --- top-level targets ------------------------------------------------------
-# The aggregation targets, clean_exposure and clean_tile run in the head
-# process. Both clean rules are seconds of rmtree and hang off `all`; submitted
-# they would be ~20k (clean_exposure) or ~23k (clean_tile) sbatch submissions at
-# DR6 scale for work shorter than the scheduling latency.
-#
-# Both clean rules are terminal jobs outside submitted groups. A local job
-# cannot be fused into a submitted group.
-# exp_persist is also local because packing a few MB is shorter than submission
-# latency. See rules/exposure.smk for its placement outside groups.
-localrules: all, prepare_all_tiles, clean_exposure, clean_tile, exp_persist
-
-
 rule all:
     input:
-        [final_cat(t) for t in TILES_READY],
+        [final_cat(t) for t in TILES],
         tractor_targets(),
         frostz_targets(),
         aperture_targets(),
-        persist_targets(),
-        star_cat_targets(),
-        exposure_maps_targets(),
-        final_cat_targets(),
-        clean_targets(),
-        clean_tile_targets(),
+        FINAL_CAT,
+        [persisted(e) for e in PSF_EXPOSURES],
+        [STAR_CAT, *EXPOSURE_MAPS.values()] if PSF_EXPOSURES else [],
+        # A run that keeps its work to look at (`clean: false`) deletes nothing.
+        [f"{exp_dir(e)}/cleaned" for e in EXP_NAME] if config["clean"] else [],
+        [f"{tile_dir(t)}/cleaned" for t in TILES] if config["clean"] else [],
 
-# Invocation 1 — the static per-tile DAG, known from the tile list alone.
-# keep-going makes tile failures independent; the ones that lose their exposure
-# list are dropped by the index build at invocation 2's parse.
 rule prepare_all_tiles:
     input:
         [tile_manifest(t, "tile_find_exposures") for t in TILES]
-
-# --- report hooks -----------------------------------------------------------
-# Run the report outside the DAG so job failures cannot block it. Compute-phase
-# success and error hooks invoke it; `sp report` also runs it independently.
-def _report(status):
-    shell(f"SP_EXPOSURE_MASKING='{EXPOSURE_MASKING}' "
-          f"SP_TRACTOR_PHOTOMETRY='{TRACTOR_PHOTOMETRY}' "
-          f"SP_FROSTZ_PHOTOZ='{FROSTZ_PHOTOZ}' "
-          f"python {SCRIPTS}/run_report.py --run-dir {RUN_DIR} "
-          f"--index {INDEX_DB} --status {status} || true")
-
-if PHASE == "compute":
-
-    onsuccess:
-        _report("success")
-
-    onerror:
-        _report("error")

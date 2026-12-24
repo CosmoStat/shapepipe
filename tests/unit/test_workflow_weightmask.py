@@ -11,7 +11,6 @@ Verifies that:
 
 from __future__ import annotations
 
-import argparse
 import importlib.util
 import sys
 from pathlib import Path
@@ -167,41 +166,9 @@ def test_exp_maps_source_ccds_honors_flag_dir(tmp_path):
         wm_dir / "flag-1234567-0.fits"
     )
 
-    args_default = argparse.Namespace(
-        exp_dir=exp_dir,
-        flag_dir=None,
-        exp="1234567",
-        image_mef=None,
-        flag_mef=None,
-    )
-    _, _, flg_default = next(exp_maps.source_ccds(args_default))
-    assert int(flg_default[0, 0]) == 1
-
-    args_wm = argparse.Namespace(
-        exp_dir=exp_dir,
-        flag_dir=wm_dir,
-        exp="1234567",
-        image_mef=None,
-        flag_mef=None,
-    )
-    _, _, flg_wm = next(exp_maps.source_ccds(args_wm))
-    assert int(flg_wm[0, 0]) == 2
-
-
-def test_run_report_includes_exp_weightmask_only_when_opted_in(monkeypatch):
-    """run_report.EXP_STAGES adds exp_weightmask iff opted in."""
-    monkeypatch.delenv("SP_EXPOSURE_MASKING", raising=False)
-    mod_default = _load_script("run_report")
-    assert mod_default.EXP_STAGES == ["exp_get_images", "exp_split", "exp_psf"]
-
-    monkeypatch.setenv("SP_EXPOSURE_MASKING", "weightmask")
-    mod_wm = _load_script("run_report")
-    assert mod_wm.EXP_STAGES == [
-        "exp_get_images",
-        "exp_split",
-        "exp_weightmask",
-        "exp_psf",
-    ]
+    for flag_dir, flag in ((None, 1), (wm_dir, 2)):
+        _, _, flags = next(exp_maps.source_ccds(exp_dir, "1234567", flag_dir))
+        assert int(flags[0, 0]) == flag
 
 
 def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(

@@ -135,10 +135,7 @@ def test_publish_chains_build_upload_index_and_maps(tmp_path, monkeypatch):
     import publish_pixel
 
     client = FakeClient()
-    claims = tmp_path / 'claims.yaml'
-    claims.write_text('order: 2\ncells:\n  0: nibi\n')
-    args = SimpleNamespace(pixel=1, cluster='nibi', claims=claims,
-                           output=tmp_path / 'out', root='vos:root',
+    args = SimpleNamespace(pixel=1, output=tmp_path / 'out', root='vos:root',
                            tile_list='tiles', exposure_list='exposures',
                            products_dir='products', run_dir='run', sha='abc', mask=['mask'],
                            galaxy_schema_from=None, star_schema_from=None)
@@ -233,15 +230,3 @@ def test_rebuild_exposure_metadata_deduplicates_and_ignores_partial(tmp_path):
     assert table['N_STARS_CLEAN'].to_pylist() == [95, 80, 70]
     # Idempotent on repeated rebuilds.
     assert rebuild_exposure_metadata(client, root) == ids
-
-
-def test_owner_rejects_other_and_duplicate_claims(tmp_path):
-    from publish_pixel import require_owner
-    claims = tmp_path / 'claims.yaml'
-    claims.write_text('order: 2\ncells:\n  1: nibi\n')
-    require_owner(64, 'nibi', claims)
-    with pytest.raises(ValueError):
-        require_owner(64, 'fir', claims)
-    claims.write_text('order: 2\ncells:\n  1: nibi\n  1: fir\n')
-    with pytest.raises(ValueError, match='Duplicate'):
-        require_owner(64, 'nibi', claims)

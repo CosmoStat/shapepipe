@@ -100,10 +100,11 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
         for i in range(n - 3):
             (stage / runner / "output" / f"f{i}").touch()
     monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_RUN", str(exp))
     monkeypatch.setenv("SP_PSFEX_REG_PRIOR", "stack5")
     manifest = exp / "manifests" / "exp_psf.json"
     check = _script("completeness", "check", "exp_psf", manifest, "--log",
-                    exp / "logs" / "exp_psf.json", "--run-dir", exp, "--job-rc", 0)
+                    exp / "logs" / "exp_psf.json", "--job-rc", 0)
     assert check.returncode == 0, check.stderr
     assert json.loads(manifest.read_text())["status"] == "warn"
 

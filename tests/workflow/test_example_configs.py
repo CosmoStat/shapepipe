@@ -5,10 +5,9 @@ import re
 import pytest
 
 from tests.workflow.harness import EXAMPLES, Campaign
-from tests.workflow.params import params_pin
 
 # The science settings of the 50-tile test run on real sky that the PSF, detection
-# and shapes seats measured, as that run's config wrote them. Its engines were all
+# and shapes seats measured, those that are still keys. Its engines were all
 # `cpu`, which on a node without a GPU is what the default `auto` runs.
 TESTED = {
     "psf_star_selection": "star_selection_gaia_single",
@@ -78,12 +77,12 @@ def test_the_minimal_config_plans_the_tested_configuration(tmp_path, resolve_dag
     assert not ({*TESTED, *TESTED_TRACTOR} - {"frostz_photoz"}) & {
         *campaign.config, *campaign.config.get("tractor", {})}
     with resolve_dag(campaign) as dag:
-        minimal = params_pin(dag)
+        minimal = dag.commands()
     campaign.config.update(TESTED)
     campaign.config.setdefault("tractor", {}).update(TESTED_TRACTOR)
     campaign.write_config()
     with resolve_dag(campaign) as dag:
-        assert params_pin(dag) == minimal
+        assert dag.commands() == minimal
 
 
 def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):

@@ -418,6 +418,7 @@ universes:
       detection.spurious_detection_cleaning: light_it_stands_on
       detection.native_detection_columns: enabled
       detection.per_image_detection: per_image
+      survey_publication.seam_realization: one_run_per_tile
   v2_1_0_rc2:
     label: v2.1.0-rc.2 (stack-4)
     description: >-
@@ -439,6 +440,7 @@ universes:
       star_selection_psf.psf_chromaticity: achromatic
       star_selection_psf.psf_brighter_fatter: none
       star_selection_psf.psf_rendering: stamp_phase
+      survey_publication.seam_realization: closure
       detection.tile_detection: unions_catalogue
       detection.detection_kernel: round
       detection.detection_threshold_policy: megapipe_tiles
