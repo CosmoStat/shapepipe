@@ -531,17 +531,23 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
                 f"export SP_THREADS={job.threads} NUMBA_NUM_THREADS={job.threads}"
                 " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
             )
+        density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
+        assert density["tile_aperture"] > density["tile_tractor"] > density["tile_vignets"] > density["tile_ngmix"]
+        assert density["tile_frostz"] > density["tile_ngmix"]
 
 
 def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
-    """Of the steps ready at once, any of a tile's starts before any of an
-    exposure's, and masks before the PSF fits that need them."""
-    order = {job.rule.name: job.rule.priority for job in dag.jobs}
-    exposure = {r: p for r, p in order.items() if r.startswith("exp_")}
-    tile = {r: p for r, p in order.items() if r.startswith("tile_")
+    """Per-core priority density (priority / threads) puts every tile stage
+    ahead of exposures, masks ahead of splits, and multi-core tile stages
+    ahead of single-core ngmix chunks under Snakemake's MILP objective."""
+    density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
+    exposure = {r: d for r, d in density.items() if r.startswith("exp_")}
+    tile = {r: d for r, d in density.items() if r.startswith("tile_")
             and r not in ("tile_get_images", "tile_uncompress", "tile_find_exposures")}
     exposure.pop("exp_get_images")
     assert min(tile.values()) > max(exposure.values())
-    chain = [exposure[r] for r in ("exp_split", "exp_psf", "exp_weightmask") if r in exposure]
-    assert chain == sorted(set(chain)) and chain[0] > 0
-    assert order["tile_make_cat"] == max(order.values())
+    assert exposure["exp_split"] > 0
+    if "exp_weightmask" in exposure:
+        assert exposure["exp_weightmask"] > exposure["exp_split"]
+    assert density["tile_vignets"] > density["tile_ngmix"]
+    assert density["tile_make_cat"] == max(density.values())
