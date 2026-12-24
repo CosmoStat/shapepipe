@@ -44,7 +44,7 @@ def test_blocks_are_two_rows_high_and_share_their_bands():
         {f"{x}.{y}" for x in xs for y in ys} for ys, xs in (
             ((180, 181), (200, 201)), ((180, 181), (202, 203)),
             ((182, 183), (202, 203)), ((182, 183), (200, 201)))]
-    bands = dict.fromkeys(tiles, "z") | {"201.180": "z2", "200.183": "z2"}
+    bands = dict.fromkeys(tiles, "z") | {"203.180": "z2", "203.182": "z2"}
     blocks = shards.split(tiles, 4, bands)
     assert sorted(t for block, _ in blocks for t in block) == sorted(tiles)
     assert all(bands[t] == b for block, b in blocks for t in block)
