@@ -50,7 +50,7 @@ def test_per_image_detection_reads_the_exposures(tmp_path, resolve_dag):
         cleaned = r.jobs_for("clean_exposure")
         assert {j.wildcards.exp for j in cleaned} <= set(c.exposures)
         for job in cleaned:
-            tiles = [t for t, e in c.ready.items() if job.wildcards.exp in e]
+            tiles = [t for t, e in c.tiles.items() if job.wildcards.exp in e]
             inputs = set(map(str, job.input))
             assert {str(c.final_cat(t)) for t in tiles} <= inputs
             assert not any("tile_vignets" in i for i in inputs)
@@ -99,7 +99,7 @@ def test_tile_detect_masks_the_stars_fetched_for_its_tile(
             stars = c.run_dir / "tiles" / job.wildcards.shard / job.wildcards.tile / "gaia_stars.npz"
             assert job.input.gaia == str(stars)
             assert f"export SP_GAIA_STAR_CAT='{stars}'" in job.params.pre
-        assert len(r.jobs_for("tile_gaia_stars")) == len(c.ready)
+        assert len(r.jobs_for("tile_gaia_stars")) == len(c.tiles)
     gaia = tmp_path / "stars.npz"
     gaia.write_bytes(b"")
     with resolve_dag(_make_campaign(tmp_path / "one-file", gaia_star_cat=str(gaia))) as r:

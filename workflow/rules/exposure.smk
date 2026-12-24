@@ -248,7 +248,7 @@ rule star_cat_merge:
         mem_mb = lambda wc, attempt: 2000 * attempt
     shell:
         f"python {SCRIPTS}/merge_star_cat.py --products-dir '{PRODUCTS_DIR}'"
-        f" --index-db '{INDEX_DB}' --output {{output}} --campaign '{CAMPAIGN}'"
+        f" --index-db '{INDEX_DB}' --output {{output}}"
         f" --snapshot-json '{SNAPSHOT_JSON}'"
 
 

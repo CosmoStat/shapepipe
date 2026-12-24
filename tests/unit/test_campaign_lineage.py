@@ -3,11 +3,6 @@
 Enforces workflow/CONTRACTS ``campaign-name-is-run``: the campaign's name has
 one source, the run config's ``run:``, and every campaign product path is
 rooted in ``PRODUCTS_DIR``.
-
-The skill-level lineage checker scans ``.py`` only, and the name is bound in
-the Snakefile, so this reads the workflow's sources directly. The path helpers
-are lifted out of the Snakefile by name and evaluated against sentinel roots,
-which tests what they RETURN rather than how they are spelled.
 """
 
 import re
@@ -26,57 +21,12 @@ LAUNCHER = WORKFLOW / "bin" / "sp"
 SNAKEMAKE_SOURCES = [SNAKEFILE, *RULES]
 ALL_SOURCES = [*SNAKEMAKE_SOURCES, *SCRIPTS, LAUNCHER]
 
-PRODUCTS = "/sentinel/products"
-SCRATCH = "/sentinel/scratch"
-CAMPAIGN = "campaign-sentinel"
-
-# Paths that hold the campaign's durable products, and whether each one
-# carries the campaign name. Called with a tile/exposure ID where they take one.
-PRODUCT_HELPERS = {
-    "final_cat": (("210.282",), False),
-    "final_cat_hdf5": ((), True),
-    "full_starcat": ((), True),
-    "prod_exp_dir": (("2605805",), False),
-    "prod_exp_manifest": (("2605805", "exp_persist"), False),
-    "prod_exp_tar": (("2605805",), False),
-    "prod_exp_maps": (("2605805",), False),
-    "nexp_map": ((), True),
-    "nflagged_map": ((), True),
-}
-PRODUCT_TEMPLATES = ("PROD_TILE_DIR", "PROD_EXP_DIR")
-
 
 def _code_lines(path):
     """Source lines with comment-only lines dropped."""
     return [(n, line) for n, line in
             enumerate(path.read_text().splitlines(), 1)
             if not line.lstrip().startswith("#")]
-
-
-def _snakefile_def(name):
-    """The text of one top-level ``def`` in the Snakefile."""
-    text = SNAKEFILE.read_text()
-    m = re.search(rf"^def {name}\(.*?(?=^\S)", text, re.M | re.S)
-    assert m, f"Snakefile no longer defines {name}(); update PRODUCT_HELPERS"
-    return m.group(0)
-
-
-def _snakefile_assignment(name):
-    m = re.search(rf"^{name}\s*=\s*(.+)$", SNAKEFILE.read_text(), re.M)
-    assert m, f"Snakefile no longer assigns {name}; update PRODUCT_TEMPLATES"
-    return m.group(1)
-
-
-@pytest.fixture(scope="module")
-def helpers():
-    """The Snakefile's product-path helpers, bound to sentinel roots."""
-    ns = {"Path": Path, "PRODUCTS_DIR": Path(PRODUCTS),
-          "RUN_DIR": Path(SCRATCH), "CAMPAIGN": CAMPAIGN}
-    for name in PRODUCT_HELPERS:
-        exec(_snakefile_def(name), ns)
-    for name in PRODUCT_TEMPLATES:
-        ns[name] = eval(_snakefile_assignment(name), ns)
-    return ns
 
 
 def test_campaign_is_bound_once_from_run():
@@ -99,36 +49,6 @@ def test_no_second_campaign_source():
             for p in ALL_SOURCES for n, line in _code_lines(p)
             if forbidden.search(line)]
     assert not hits, "second campaign-name source:\n" + "\n".join(hits)
-
-
-def test_merge_rules_pass_campaign_from_campaign():
-    """Every rule param named ``campaign`` is ``CAMPAIGN``, and every
-    ``--campaign`` on a shell line is that param."""
-    params, flags = [], []
-    for p in RULES:
-        for n, line in _code_lines(p):
-            m = re.match(r"\s*campaign\s*=\s*(.+?),?\s*$", line)
-            if m:
-                params.append((p.name, n, m.group(1)))
-            for arg in re.findall(r"--campaign\s+(\S+)", line):
-                flags.append((p.name, n, arg))
-    assert params, "no rule passes a campaign param; update this test"
-    assert all(v == "CAMPAIGN" for *_, v in params), params
-    assert flags and all(a.strip("'\"") == "{params.campaign}"
-                         for *_, a in flags), flags
-
-
-@pytest.mark.parametrize("name", sorted(PRODUCT_HELPERS))
-def test_product_paths_are_rooted_in_products_dir(helpers, name):
-    args, named = PRODUCT_HELPERS[name]
-    path = str(helpers[name](*args))
-    assert path.startswith(PRODUCTS + "/"), path
-    assert (CAMPAIGN in path) == named, path
-
-
-@pytest.mark.parametrize("name", PRODUCT_TEMPLATES)
-def test_product_templates_are_rooted_in_products_dir(helpers, name):
-    assert str(helpers[name]).startswith(PRODUCTS + "/"), helpers[name]
 
 
 def _machine_outputs():

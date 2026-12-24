@@ -38,15 +38,6 @@ The verdict is written to two files with different jobs:
     on success, including warning-only success. Snakemake removes declared
     outputs of failed jobs; this script does not unlink them.
 
-A surviving ``<stage>.json`` represents success after Snakemake handles failed
-outputs. A head-process SIGKILL between failure and output cleanup can leave a
-stale success manifest. The profile's ``rerun-incomplete`` handles scheduling;
-``run_report.py`` takes the worst status across log and manifest for reporting.
-
-Neither file carries wall-clock time. ``write_if_changed`` preserves unchanged
-content and mtime so unrelated ``--forcerun`` invocations do not trigger
-downstream reruns.
-
 Per-runner fields:
     expect   nominal file count for a fully complete unit; below it fails
     warn     if True a shortfall warns instead of failing the unit (e.g.
@@ -299,15 +290,10 @@ def scrape_reasons(stage_dir, runner):
 
 # --- manifest -------------------------------------------------------------
 
-def build_manifest(stage, run_dir, unit, stage_subdir=None):
-    """Count, classify and (on shortfall) scrape. Returns (manifest, ok).
-
-    Stages absent from the table fall back to a zero-output check: any product
-    anywhere under the stage dir passes, nothing at all fails.
-    """
-    level, subdir = STAGE_DIR.get(stage, (None, None))
-    subdir = stage_subdir or (os.path.expandvars(subdir) if subdir else None)
-    stage_dir = run_dir / "output" / subdir if subdir else run_dir
+def build_manifest(stage, run_dir, unit):
+    """Count, classify and (on shortfall) scrape. Returns (manifest, ok)."""
+    level, subdir = STAGE_DIR[stage]
+    stage_dir = run_dir / "output" / os.path.expandvars(subdir)
     manifest = {
         "stage": stage,
         "level": level,
@@ -317,17 +303,6 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
         "runners": {},
         "failures": [],
     }
-
-    if stage not in COMPLETENESS:
-        produced = list(stage_dir.glob("**/output/*")) if stage_dir.is_dir() else []
-        ok = bool(produced)
-        manifest["status"] = "complete" if ok else "failed"
-        manifest["n_products"] = len(produced)
-        if not ok:
-            manifest["failures"].append(
-                {"runner": None, "found": 0, "expect": 1, "warn": False,
-                 "status": "failed", "reasons": [f"zero output under {stage_dir}"]})
-        return manifest, ok
 
     ok, details = check_counts(stage, stage_dir)
     short = False
@@ -396,33 +371,6 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
     return manifest, ok
 
 
-def write_if_changed(path: Path, text: str) -> None:
-    """Write only when the bytes differ (see the module docstring on mtime).
-
-    @sc [label:operations] completeness-stable-verdict-publication
-    Leave identical content untouched to preserve mtime; publish changes by
-    atomic replacement so readers never see a truncated verdict.
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    if not path.exists() or path.read_text() != text:
-        tmp = path.with_name(f".{path.name}.tmp{os.getpid()}")
-        try:
-            tmp.write_text(text)
-            os.replace(tmp, path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
-
-
-def _unit_from_run_dir(run_dir):
-    """The human unit ID: the basename of ``$SP_RUN`` (``210.282``, ``2605805``).
-
-    Use the store basename (``210.282``) rather than ShapePipe's dashed
-    ``SP_UNIT_NUM`` (``-210-282``).
-    """
-    return Path(str(run_dir)).name or "unknown"
-
-
 def main(argv=None) -> int:
     """Run the CLI and persist the per-unit verdict.
 
@@ -438,27 +386,13 @@ def main(argv=None) -> int:
     c.add_argument("--log", type=Path, required=True,
                    help="the rule's log: path — the verdict is written here every "
                         "run, success or failure")
-    c.add_argument("--run-dir", default=None,
-                   help="the unit's $SP_RUN (default: the env var)")
-    c.add_argument("--unit", default=None,
-                   help="override the unit ID (default: basename of $SP_RUN)")
-    c.add_argument("--stage-dir", default=None,
-                   help="override the run_sp_* subdir (default: the stage table)")
     c.add_argument("--job-rc", type=int, default=0,
                    help="shapepipe_run's exit status, composed into the verdict")
     args = p.parse_args(argv)
 
-    raw_run_dir = (
-        args.run_dir if args.run_dir is not None else os.environ.get("SP_RUN", "")
-    )
-    if not str(raw_run_dir).strip():
-        print("[completeness] FATAL: $SP_RUN unset and --run-dir not given",
-              file=sys.stderr)
-        return 2
-    run_dir = Path(raw_run_dir)
-    unit = args.unit or _unit_from_run_dir(run_dir)
-
-    manifest, ok = build_manifest(args.stage, Path(run_dir), unit, args.stage_dir)
+    run_dir = Path(os.environ["SP_RUN"])
+    unit = run_dir.name
+    manifest, ok = build_manifest(args.stage, run_dir, unit)
 
     # Compose job status with counts (see this function's verdict contract).
     # Include job_rc only on failure; successful verdicts need no extra field.
@@ -475,10 +409,9 @@ def main(argv=None) -> int:
 
     text = json.dumps(manifest, indent=2, sort_keys=True) + "\n"
 
-    # See the function contract and module docstring for log/manifest custody.
-    write_if_changed(args.log, text)
-    if ok:
-        write_if_changed(args.manifest, text)
+    for path in [args.log, args.manifest] if ok else [args.log]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
 
     for runner, r in manifest["runners"].items():
         tag = {"complete": "OK", "warn": "warn", "failed": "<-- BELOW expect"}

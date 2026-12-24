@@ -1,6 +1,5 @@
-"""Sharded campaigns: `sp submit`'s split and shard configs, and what
-`sp run --in-allocation` publishes (workflow/scripts/shards.py, allocation.py).
-"""
+"""`sp stream`: how it cuts a campaign into shards, their configs, jobs and images; and
+what `sp run` publishes (workflow/scripts/shards.py, allocation.py)."""
 
 import importlib.util
 import io
@@ -79,7 +78,6 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
         "run": "patch", "machine": "fir", "tile_list": str(tiles),
         "outputs": {"products_dir": str(tmp_path / "out")},
         "shards": {"tiles": 2}}))
-    monkeypatch.setenv("SP_PROFILE", "fir")
     c = shards.Campaign(run)
     assert list(c.shards) == ["shard_000", "shard_001"]
     assert c.spec["accounts"] and c.spec["tiles"] == 2
@@ -87,31 +85,23 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     assert cfg["run"] == "patch_shard_001"
     assert cfg["outputs"]["products_dir"] == str(tmp_path / "out" / "shard_001")
     assert Path(cfg["tile_list"]).read_text() == "203.273\n"
-    script = c.job_script(["shard_000", "shard_001"])
-    assert script.count("run --in-allocation") == 2 and "SP_ALLOC_SHARE=2" in script
+    assert f"run -c {c.root}/shard_001/run.yaml" in c.job_script("shard_001")
 
 
-def test_a_job_runs_on_the_campaigns_machine(tmp_path, monkeypatch):
-    """The job script names the machine of the run config, whatever the
-    submitting shell's SP_PROFILE."""
-    c = _campaign(tmp_path, monkeypatch, machine="candide", shards={"tiles": 1})
-    monkeypatch.delenv("SP_PROFILE")
-    assert "export SP_PROFILE=candide " in c.job_script(["shard_000"])
-
-
-def test_submit_strips_stale_slurm_tmpdir(tmp_path, monkeypatch):
-    """`sp submit` never hands the submitting shell's SLURM_TMPDIR to sbatch."""
-    c = _campaign(tmp_path, monkeypatch, machine="fir", shards={"tiles": 1})
+@pytest.mark.parametrize("spec, asks", [({}, False), ({"min_free_gb": 460}, True)])
+def test_a_job_is_submitted_without_the_shells_own_allocation(
+        tmp_path, monkeypatch, spec, asks):
+    """And may requeue where the campaign sets a floor for the node's free disk."""
+    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1, **spec})
     monkeypatch.setenv("SLURM_TMPDIR", "/scratch/someone/stale")
-    seen_env = {}
-
-    def fake_sbatch(cmd, *, text=True, env=None, **kwargs):
-        seen_env.update(env or {})
-        return "12345\n"
-
-    monkeypatch.setattr(shards.subprocess, "check_output", fake_sbatch)
-    shards.submit(c, Namespace(dry_run=False), ["shard_000"])
-    assert seen_env and "SLURM_TMPDIR" not in seen_env
+    calls = []
+    monkeypatch.setattr(shards.subprocess, "check_output",
+                        lambda cmd, env, **_: calls.append((cmd, env)) or "12\n")
+    shards.submit(c, "shard_000")
+    (cmd, env), = calls
+    assert "SLURM_TMPDIR" not in env
+    assert ("--requeue" in cmd) is asks
+    assert [(j["jobid"], j["shards"]) for j in c.submitted()] == [("12", ["shard_000"])]
 
 
 def test_job_scripts_name_disks_by_their_link(monkeypatch):
@@ -146,7 +136,6 @@ def _campaign(tmp_path, monkeypatch, **config):
         "run": "patch", "machine": "fir", "tile_list": str(tiles),
         "retrieve": "vos", "outputs": {"products_dir": str(tmp_path / "out")},
         **config}))
-    monkeypatch.setenv("SP_PROFILE", "fir")
     c = shards.Campaign(run)
     monkeypatch.setattr(c, "queued", dict)
     return c
@@ -290,66 +279,6 @@ def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
     assert stage_cadc.gaia_path("2040000", inputs).is_file()
 
 
-@pytest.mark.parametrize("retrieve", ["vos", "symlink"])
-def test_submit_fetches_the_gaia_stars_its_shards_lack(
-        tmp_path, monkeypatch, gaia_service, retrieve):
-    """The stars are on disk before the job that reads them is queued, for the
-    shards it submits only, and for their exposures where the PSF fit needs
-    them and the images are on disk; candide's machine entry names the
-    directory."""
-    monkeypatch.setenv("USER", "someone")
-    monkeypatch.setenv("LOGNAME", "someone")
-    candide = _campaign(tmp_path, monkeypatch, machine="candide")
-    assert candide.cfg["inputs"]["gaia"] == "/n23data1/someone/unions-pipeline/inputs/gaia"
-
-    gaia = tmp_path / "gaia"
-    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1}, retrieve=retrieve,
-                  psf_star_selection="star_selection_hsm_gaia",
-                  inputs={"gaia": str(gaia)})
-    done = c.root / "shard_000" / "COMPLETE.json"
-    done.parent.mkdir(parents=True)
-    done.touch()
-    names = ["gaia-203.273.npz"] + ["gaia-2040000.npz"] * (retrieve == "symlink")
-
-    def sbatch(cmd, **kwargs):
-        assert sorted(p.name for p in gaia.iterdir()) == names
-        return "7\n"
-
-    gaia_service(shards.stage_cadc.build_gaia_binaries)
-    monkeypatch.setattr(shards.stage_cadc, "missing_inputs", lambda cfg: [])
-    monkeypatch.setattr(shards.stage_cadc, "staged", lambda *a, **k: True)
-    monkeypatch.setattr(shards.stage_cadc, "exposure_ids", lambda p: ["2040000"])
-    monkeypatch.setattr(shards.subprocess, "check_output", sbatch)
-    shards.cmd_submit(c, Namespace(shards="", dry_run=True))
-    assert not gaia.exists()
-    shards.cmd_submit(c, Namespace(shards="", dry_run=False))
-    assert [j["shards"] for j in c.submitted()] == [["shard_001"]]
-
-
-def test_tile_store_goes_where_the_run_config_then_the_machine_says(tmp_path):
-    """An allocation run's tile stores go to the resolved tile_store_root, else
-    with the work on the node."""
-    local = tmp_path / "sp-run"
-
-    def root(machine, run):
-        cfg = allocation.run_config.apply_defaults(
-            {"run": "r1", "machine": "m", "machines": {"m": {"data": machine}}, **run})
-        return allocation.tile_store_root(cfg, local)
-
-    machine, run = {"tile_store_root": "/big/$run"}, {"tile_store_root": "/mine/$run"}
-    assert root({}, {}) == local / "tile-store"
-    assert root(machine, {}) == Path("/big/r1")
-    assert root(machine, run) == Path("/mine/r1")
-
-
-def test_a_shard_with_a_disk_floor_may_requeue(tmp_path, monkeypatch, capsys):
-    """Only a campaign that sets shards.min_free_gb is submitted requeueable."""
-    for spec, asks in (({"tiles": 1}, False), ({"tiles": 1, "min_free_gb": 460}, True)):
-        c = _campaign(tmp_path, monkeypatch, shards=spec)
-        shards.cmd_submit(c, Namespace(shards="", dry_run=True))
-        assert ("--requeue --open-mode=append" in capsys.readouterr().out) is asks
-
-
 def test_a_job_on_a_full_node_requeues_without_it(monkeypatch):
     """With too little free local disk the job requeues, then adds its node to
     the nodes it excludes; with enough it calls nothing."""
@@ -393,10 +322,10 @@ def stream(tmp_path, monkeypatch):
         "outputs": {"products_dir": str(tmp_path / "out"), "run_dir": str(tmp_path / "work")},
         "shards": {"tiles": 1, "jobs": 1, "ahead": 1, "images_gb": 13}}))
 
-    def submit(c, a, group):
-        submitted.extend(group)
-        queue.update((s, ("1", "RUNNING")) for s in group)
-        log = c.submitted() + [{"jobid": "1", "shards": group}]
+    def submit(c, shard):
+        submitted.append(shard)
+        queue[shard] = ("1", "RUNNING")
+        log = c.submitted() + [{"jobid": "1", "shards": [shard]}]
         shards.write_json(c.root / "SUBMITTED.json", log)
 
     def fetch(self, shard):
@@ -507,7 +436,7 @@ def test_a_stream_reads_its_own_images_and_binds_those_it_links(tmp_path, stream
     cfg = yaml.safe_load(c.write_shard("shard_002").read_text())
     assert cfg["inputs"]["tiles"] == str(stream.images / "tiles")
     assert cfg["inputs"]["held"] == [str(tmp_path / "held" / "tiles")]
-    assert f"export APPTAINER_BIND={tmp_path}/held/tiles\n" in c.job_script(["shard_002"])
+    assert f"export APPTAINER_BIND={tmp_path}/held/tiles\n" in c.job_script("shard_002")
 
 
 def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
@@ -518,7 +447,6 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
             "WISHES.202.273.z.fits", "WISHES.203.273.z.fits",
             "PSS.DR4gold.203.273.z.fits")]
     monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", absent)
-    monkeypatch.setenv("SP_PROFILE", "fir")
     (tmp_path / "tiles.txt").write_text("201.273\n202.273\n203.273\n")
     run = tmp_path / "run.yaml"
     run.write_text(yaml.safe_dump({
