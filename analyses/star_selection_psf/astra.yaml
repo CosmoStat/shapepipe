@@ -486,7 +486,7 @@ decisions:
       mean PSF at the star's flux is subtracted (without_leftover_sky). It counts the PSF's halo
       beyond 18 pixels as sky, 0.035% of the area. On 107 exposures it makes the PSF's area
       0.19 +- 0.01% smaller, alike from star-poor to star-rich sky, and leaves rho_1 as it is.
-      Values: rung2_nonaffine.py#SKY_MIN_RADIUS = 18.
+      The radius is SKY_MIN_RADIUS in rung2_nonaffine.py.
     options:
       per_star_outskirts:
         label: Clipped mean of the star's own stamp beyond 18 pixels, PSF subtracted

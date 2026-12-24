@@ -344,6 +344,7 @@ def test_the_stage_stops_without_the_photoz_weights_it_cannot_fetch(
     with pytest.raises(SystemExit, match=f"{bundle} is missing: the photo-z weights"):
         stage()
     bundle.parent.mkdir()
+    (bundle.parent / "gaia_dr4_unions.h5").touch()
     bundle.write_bytes(b"v2")
     with pytest.raises(SystemExit, match="not the version of the photo-z weights"):
         stage()

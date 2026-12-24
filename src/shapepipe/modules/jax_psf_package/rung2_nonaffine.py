@@ -520,6 +520,7 @@ def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndar
     )
 
 
+# @sc [decision:star_selection_psf.psf_star_background]
 SKY_MIN_RADIUS = 18.0  # native px: where a star's leftover sky is measured
 
 
