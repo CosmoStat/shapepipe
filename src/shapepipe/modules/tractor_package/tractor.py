@@ -56,7 +56,7 @@ def _select_backend(backend: str, cpu_threads: int | None = None):
         threads.start_jax_on_cpu(cpu_threads)
         devices = jax_backend.jax.devices("cpu")
     else:
-        if jax_backend.jax.config.jax_platforms == "cpu":
+        if not threads.jax_gpu_visible():
             threads.start_jax_on_cpu(cpu_threads)
         devices = jax_backend.jax.devices()
         gpus = [d for d in devices if d.platform == "gpu"]
@@ -739,12 +739,16 @@ class TractorPhotometry:
             return bn, infb
 
         n_io_workers = min(4, n_avail, threads.claimed())
-        if n_avail > 1:
+        if n_avail > 1 and n_io_workers > 1:
             with ThreadPoolExecutor(
                 max_workers=min(n_io_workers, n_avail - 1)
             ) as pool:
                 for bn, infb in pool.map(_load_into_slot, range(1, n_avail)):
                     band_info[bn] = infb
+        else:
+            for slot in range(1, n_avail):
+                bn, infb = _load_into_slot(slot)
+                band_info[bn] = infb
 
         x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
         stars, fr_star = tile.select_stars(
@@ -764,7 +768,7 @@ class TractorPhotometry:
             with ThreadPoolExecutor(max_workers=n_io_workers) as pool:
                 psfs = list(pool.map(_psf_slot, range(n_avail)))
         else:
-            psfs = [_psf_slot(0)]
+            psfs = [_psf_slot(slot) for slot in range(n_avail)]
 
         psf_stack = np.stack(psfs, axis=1)
         del psfs

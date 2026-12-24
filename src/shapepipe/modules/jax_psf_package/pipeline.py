@@ -1065,7 +1065,7 @@ def resolve_jax_device(backend: str = "auto"):
         raise ValueError(
             f"Unsupported JAX PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
         )
-    if norm == "cpu" or jax.config.jax_platforms == "cpu":
+    if norm == "cpu" or not threads.jax_gpu_visible():
         threads.start_jax_on_cpu()
     if norm == "cpu":
         return "cpu", jax.devices("cpu")[0]

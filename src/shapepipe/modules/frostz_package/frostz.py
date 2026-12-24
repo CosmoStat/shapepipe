@@ -53,7 +53,7 @@ def _log_sum_exp(x, axis):
 
 
 def _has_jax_gpu() -> bool:
-    if os.environ.get("JAX_PLATFORMS", "").strip().lower() == "cpu":
+    if not threads.jax_gpu_visible():
         return False
     try:
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
@@ -649,7 +649,7 @@ class FrostzBundle:
         import jax
         import jax.numpy as jnp
 
-        if platform == "cpu" or jax.config.jax_platforms == "cpu":
+        if platform == "cpu" or not threads.jax_gpu_visible():
             threads.start_jax_on_cpu()
         dev = jax.devices(None if platform == "default" else platform)[0]
         state_key = str(dev)

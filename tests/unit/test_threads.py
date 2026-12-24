@@ -16,6 +16,40 @@ def test_a_step_claims_what_its_rule_declares(monkeypatch):
     assert threads.claimed() == len(os.sched_getaffinity(0))
 
 
+def test_jax_gpu_visible_distinguishes_cpu_slurm_jobs(monkeypatch):
+    for key in ("JAX_PLATFORMS", "CUDA_VISIBLE_DEVICES", "SLURM_JOB_ID"):
+        monkeypatch.delenv(key, raising=False)
+    monkeypatch.setattr(os.path, "exists", lambda _p: True)
+    monkeypatch.setattr(threads.ctypes, "CDLL", lambda _name: object())
+    assert threads.jax_gpu_visible() is True
+
+    monkeypatch.setenv("SLURM_JOB_ID", "12345")
+    assert threads.jax_gpu_visible() is False
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    assert threads.jax_gpu_visible() is True
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "NoDevFiles")
+    assert threads.jax_gpu_visible() is False
+
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    monkeypatch.setenv("JAX_PLATFORMS", "CPU")
+    assert threads.jax_gpu_visible() is False
+
+    monkeypatch.setenv("JAX_PLATFORMS", "cuda")
+    assert threads.jax_gpu_visible() is True
+
+    monkeypatch.delenv("JAX_PLATFORMS")
+    monkeypatch.delenv("SLURM_JOB_ID")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+
+    def no_libcuda(_name):
+        raise OSError("not found")
+
+    monkeypatch.setattr(threads.ctypes, "CDLL", no_libcuda)
+    assert threads.jax_gpu_visible() is False
+
+
 def test_external_masks_are_queried_on_the_claimed_threads(monkeypatch):
     from shapepipe.modules.make_cat_package import make_cat
 

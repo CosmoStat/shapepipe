@@ -341,7 +341,7 @@ def _hat(centres, n):
 
 
 def _has_jax_gpu():
-    if os.environ.get("JAX_PLATFORMS", "").strip().lower() == "cpu":
+    if not threads.jax_gpu_visible():
         return False
     try:
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
