@@ -140,7 +140,8 @@ class Campaign:
         self.held = inputs = self.cfg["inputs"]
         if self.streaming:
             self.raw["inputs"] = {**inputs,
-                                  "held": [d for d in (inputs["tiles"], inputs["exposures"])
+                                  "held": [d for d in (*(inputs.get("held") or ()),
+                                                       inputs["tiles"], inputs["exposures"])
                                            if Path(d).is_dir()],
                                   "tiles": str(self.images / "tiles"),
                                   "exposures": str(self.images / "exposures")}
@@ -167,8 +168,10 @@ class Campaign:
         placed = {t for block, _ in blocks for t in block}.union(self.left_out)
         new = [t for t in tiles if t not in placed]
         choices = run_config.band_choices(self.cfg)
-        if not new or (len(choices) == 1 and not self.streaming):
+        if (not new or self.cfg["input_type"] != "data"
+                or (len(choices) == 1 and not self.streaming)):
             return blocks + split(new, n)
+        stage_cadc.check_certificate(stage_cadc.CERT)
         bands = dict.fromkeys(new)
         for choice in choices:
             fetched = run_config.fetched_bands(run_config.with_bands(self.cfg, choice))
@@ -239,7 +242,7 @@ class Campaign:
                    tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
         if self.bands[shard]:
             cfg["tractor"] = shard_cfg["tractor"]
-        cfg["outputs"] = {**(self.raw.get("outputs") or {}), "products_dir": str(d)}
+        cfg["outputs"] = {"products_dir": str(d)}
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
 
@@ -294,6 +297,7 @@ def submit(c, shard):
     script.write_text(c.job_script(shard))
     # Not the allocation this may run in: its SLURM_TMPDIR is not the job's.
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
+    env.setdefault("CLUSTER", c.machine)  # Trillium's sbatch fails without it
     jobid = subprocess.check_output([*cmd, str(script)], text=True, env=env).strip().split(";")[0]
     log.append({"jobid": jobid, "shards": [shard], "account": account, "submitted_at": now()})
     write_json(c.root / "SUBMITTED.json", log)
@@ -387,8 +391,9 @@ class Stream:
         """One pass. Whether there is nothing left to do."""
         c = self.c
         queued = c.queued()
-        ended = self.find_done(self.running)
+        ended = self.find_done(c.shards.keys() - self.done)
         self.running -= ended
+        self.ready -= ended
         for s in ended:
             print(f"[done] {s}", flush=True)
             for e in self.exposures(s) or ():  # now last used

@@ -46,6 +46,8 @@ shard inside the Slurm job it is called from, which is what `sp stream` submits.
 uvx --from cadcutils cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy.pem
 ```
 
+`uvx` comes with [uv](https://docs.astral.sh/uv/).
+
 Everything else comes by itself. The first command makes an environment for Snakemake, and
 `sp stream` pulls the image that CI built from this checkout's `Dockerfile` and `uv.lock`.
 Both are kept in `~/.cache/shapepipe`, which all nodes see; `sp container pull` fetches them
@@ -136,8 +138,8 @@ measured there is that of the catalogue. What differs from data:
   take `exposure_masking: weightmask`, as data do.
 - **Detection** under the known PSF uses a round filter, because the filter of the data is
   made from fitted PSFs. The bias measured that way is not that of the data's detection.
-- **Photometry** is measured where `tractor.bands`, `tractor.band_dirs` and `frostz.bundle`
-  are named, and shapes in r and z together where `hsc_z_dir` is.
+- **Photometry** is measured where `tractor.bands` and `tractor.band_dirs` are named, photo-z
+  where `frostz.bundle` and `tractor.dust_map` are too, and shapes in r and z together where `hsc_z_dir` is.
 - **Nothing is fetched.** A fitted PSF needs the simulated stars, in `.npz` files:
 
 | key | what it holds | arrays |

@@ -21,6 +21,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import run_config
@@ -55,14 +56,16 @@ def pull():
     path.parent.mkdir(parents=True, exist_ok=True)
     part = path.with_name(f".part.{path.name}.{os.getpid()}")
     print(f"[image] {IMAGES}:{tag()} -> {path}", flush=True)
-    try:
-        # A login node limits a user's threads.
-        done = subprocess.run(["apptainer", "build", "--mksquashfs-args", "-processors 2",
-                               str(part), f"{IMAGES}:{tag()}"]).returncode == 0
-        if done:
-            part.rename(path)
-    finally:
-        part.unlink(missing_ok=True)
+    # Layers are unpacked in memory: thousands of small files, slow on a shared disk. A
+    # login node limits a user's threads.
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as tmp:
+        done = subprocess.run(
+            ["apptainer", "build", "--disable-cache", "--mksquashfs-args", "-processors 2",
+             str(part), f"{IMAGES}:{tag()}"],
+            env={**os.environ, "APPTAINER_TMPDIR": tmp}).returncode == 0
+    if done:
+        part.rename(path)
+    part.unlink(missing_ok=True)
     if not done:
         sys.exit("sp: the image did not come. CI publishes it when the tests of the first "
                  "commit with this Dockerfile and uv.lock have passed.")

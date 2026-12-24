@@ -2,8 +2,7 @@
 # data are, with the simulation's known PSF.
 input_type: image_sims
 
-# The simulation branch; $run expands to it in the paths of the machine's
-# image_sims entry.
+# The simulation branch; $run stands for it in the paths below.
 run: 1z2z_grid_1
 tile_list: /path/to/tiles.txt
 

@@ -166,7 +166,7 @@ def test_three_lines_are_a_whole_run():
 
 @pytest.mark.parametrize("over, photoz, aperture, joint", [
     ({"tractor": {"bands": None}}, False, False, False),
-    ({"frostz": {"bundle": None}}, False, False, True),
+    ({"frostz": {"bundle": ""}}, False, False, True),
     ({"per_image_detection": False}, True, False, True),
     ({"aperture_photometry": False, "hsc_z_fit": False}, True, False, False),
     ({"input_type": "image_sims", "tractor": {"bands": "u,r"}}, False, False, False),

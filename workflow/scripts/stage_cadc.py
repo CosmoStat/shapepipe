@@ -535,8 +535,8 @@ def check_certificate(cert):
     """Stop unless the proxy certificate is valid for six more hours."""
     if subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-checkend", "21600"],
                       capture_output=True).returncode:
-        sys.exit(f"sp stage: {cert} is missing or expires within six hours. Make a new "
-                 "CADC certificate with `cadc-get-cert -u <CADC user>`.")
+        sys.exit(f"sp stage: {cert} is missing or expires within six hours. Make "
+                 "one with `uvx --from cadcutils cadc-get-cert -u <CADC user>`.")
 
 
 def check_shared(shared):

@@ -86,6 +86,12 @@ def expand(config):
     return _expand(config, variables)
 
 
+def fill(mapping, key, value):
+    """Give an unset key its value."""
+    if mapping.get(key) is None:
+        mapping[key] = value
+
+
 def derive(config):
     """Fill, in place, the paths that follow from other keys. With photometry the bands'
     coadds are in `inputs.tiles`, where the joint fit finds Subaru's z too, on data; the
@@ -94,18 +100,18 @@ def derive(config):
     aux, data = inputs.get("aux"), config["input_type"] == "data"
     tractor = config.setdefault("tractor", {})
     if tractor.get("bands"):
-        tractor.setdefault("band_dirs", [inputs.get("tiles")])
+        fill(tractor, "band_dirs", [inputs.get("tiles")])
         if aux:
-            tractor.setdefault("dust_map", f"{aux}/{DUST_MAP}")
+            fill(tractor, "dust_map", f"{aux}/{DUST_MAP}")
         if aux and tractor["dust_map"]:
-            config.setdefault("frostz", {}).setdefault("bundle", f"{aux}/{FROSTZ_BUNDLE}")
-        if data:
-            config.setdefault("hsc_z_dir", inputs.get("tiles"))
+            fill(config.setdefault("frostz", {}), "bundle", f"{aux}/{FROSTZ_BUNDLE}")
+        if data and config["ngmix_backend"] == "numba":  # the engine that fits two bands
+            fill(config, "hsc_z_dir", inputs.get("tiles"))
     if not config["hsc_z_fit"]:
         config.pop("hsc_z_dir", None)
     if aux:
-        config.setdefault("gaia_star_cat", f"{aux}/{GAIA_DR3}")
-        config.setdefault("gaia_binary_cat", f"{aux}/{GAIA_DR4}")
+        fill(config, "gaia_star_cat", f"{aux}/{GAIA_DR3}")
+        fill(config, "gaia_binary_cat", f"{aux}/{GAIA_DR4}")
         if lacks_star_colours(config):
             config["gaia_colour_cat"] = f"{aux}/{GAIA_DR3}"
     return config
@@ -204,7 +210,7 @@ def fitted_psf_prior(config):
     elif not photoz_bundle(config):
         why = "galaxies have no colours without photo-z (tractor.bands, frostz.bundle)"
     else:
-        bands = photometry_bands(config)
+        bands = photometry_bands(with_bands(config, band_choices(config)[0]))
         if len(bands) < 2:
             return PIXEL_PSF_PRIORS[prior], (
                 "photo-z needs at least 2 bands for galaxy colours "

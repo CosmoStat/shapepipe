@@ -38,8 +38,8 @@ echo "$(basename "$1") ${*:2}"; echo "${SLURM_TMPDIR:-}"; ulimit -Su; ulimit -Hu
 def test_each_verb_reaches_its_script(sp, tmp_path):
     config = f"{tmp_path.resolve()}/run.yaml"
     for args, called in (
-            (("run", "-c", "run.yaml", "--in-allocation", "-n"), f"allocation.py {config} -n"),
-            (("stream", "-c", "run.yaml", "--jobs", "4"), f"shards.py stream {config} --jobs 4"),
+            (("run", "-c", "run.yaml", "-n"), f"allocation.py {config} -n"),
+            (("status", "-c", "run.yaml", "-v"), f"shards.py status {config} -v"),
             (("container", "exec", "python", "-c", "1"), "container.py exec python -c 1")):
         res = sp(*args)
         assert res.stdout.splitlines()[0] == called, res.stderr

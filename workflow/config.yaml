@@ -173,7 +173,7 @@ machines:
     # shard's tree peaks near 230 GB (~9 GB of intermediates per exposure plus
     # the tile store), so one shard fills a node. Jobs write only to /scratch.
     base_dir: /scratch/$USER/shapepipe
-    binds: /scratch
+    binds: /project,/scratch
     shards:
       tiles: 6
       cpus: 192
@@ -313,7 +313,8 @@ tractor:
 # frostz's photo-z and each galaxy's spectral moments in r, from Tractor's photometry, into
 # the final catalogue (final_cat_frostz.param) and frostz_sed-<tile>.parquet. A PSF model with
 # a colour term is evaluated at each galaxy's moments. Made wherever there is photometry with
-# a dust map and trained weights: unset, on data, those `sp stage` puts in inputs.aux.
+# a dust map and trained weights: unset, on data, those `sp stage` puts in inputs.aux; with
+# "", none is made.
 frostz:
   bundle:
 

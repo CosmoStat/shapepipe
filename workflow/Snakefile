@@ -50,7 +50,6 @@ if _unresolved:
 
 try:
     TRACTOR_BANDS = run_config.photometry_bands(config)
-    FETCHED_BANDS = run_config.fetched_bands(config)
 except ValueError as err:
     raise WorkflowError(str(err)) from None
 
@@ -221,7 +220,7 @@ from tile_universe import read_tiles, validate_tiles   # noqa: E402
 # Galaxies measured with the PSF fitted without the reserve stars. Needed
 # wherever galaxy shapes are correlated with the reserve stars' residuals: a star
 # that pulls the galaxies' PSF cancels its own signal there.
-PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out", False)
+PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out") or False
 if not isinstance(PSF_GALAXIES_HELD_OUT, bool):
     raise WorkflowError(
         f"psf_galaxies_held_out must be true or false, got {PSF_GALAXIES_HELD_OUT!r}.")

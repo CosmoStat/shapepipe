@@ -178,11 +178,7 @@ exposures that were used to create the tile image via the `find_exposures`
 runner, and `exp_get_images` retrieves each of those exposures' image, weight
 and flag files.
 
-For the retrieval method the user can choose between
-- download from VOspace (`RETRIEVE = vos` in the config);
-- create symbolic link to existing file on disk (`RETRIEVE = symlink`).
-
-Note that internet access is required for this step if the download method is `vos`.
+The files are links to those `sp stream` or `sp stage` fetched, so a job needs no internet.
 
 These three rules are the workflow's PREPARE phase. The exposure half of the run
 cannot be scheduled before them, because which exposures exist is something
@@ -257,13 +253,13 @@ with `FLAG_IMAGE = False`.
 - The PSF model is interpolated to star positions for validation, via a call to
   `psfex_interp`.
 
-The output directory is `run_sp_exp_SxSePsfPi`, holding the output of detection
+The output directory is `run_sp_exp_SxSePsf`, holding the output of detection
 on the exposures (`Sx`), `setools` (`Se`), the PSF model (`Psf`) and the
 validation interpolation (`Pi`).
 
-`exp_persist` then copies the products named by `persist_exp:` in
-`workflow/config.yaml` — by default the `validation_psf-*.fits` that the rho and
-tau statistics are computed from — before `clean_exposure` deletes the rest.
+`exp_persist` then copies the `validation_psf-*.fits` that the rho and tau statistics are
+computed from, and what `persist_exp:` in `workflow/config.yaml` names besides, before
+`clean_exposure` deletes the rest.
 
 The following plots show an example of a single CCD, in the center of the focal plane.
 
@@ -343,5 +339,5 @@ shape catalogue via `make_cat`, in `run_sp_Mc`. Included are galaxy detection
 and basic measurement parameters, the PSF model at galaxy positions, and the
 shape measurement. The rule publishes that
 catalogue onto the persistent root as
-`<products_dir>/tiles/<prefix>/<ID>/final_cat-<ID>.fits` — the campaign's
+`<products_dir>/tiles/<prefix>/<ID>/final_cat-<ID>.hdf5` — the campaign's
 product, and also the marker that says this tile is finished.

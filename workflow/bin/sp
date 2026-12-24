@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ShapePipe's survey workflow (workflow/README.md).
 #
-#   sp stream -c FILE [--jobs N]     run a campaign of any number of tiles: fetch each
+#   sp stream -c FILE                run a campaign of any number of tiles: fetch each
 #                                    shard's images shortly before its Slurm job and delete
 #                                    them afterwards; on a node with internet, and the same
 #                                    command again after a stop (scripts/shards.py)
@@ -30,13 +30,14 @@ config="${SP_RUN_CONFIG:-}"; args=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -c) config="$(cd "$(dirname "$2")" && pwd)/$(basename "$2")"; shift 2 ;;
-    --in-allocation) shift ;;                 # what `sp run` does
     exec) args+=("$@"); break ;;              # a command in the image keeps its own -c
     *) args+=("$1"); shift ;;
   esac
 done
 set -- ${args[@]+"${args[@]}"}
 [ -z "$config" ] || export SP_RUN_CONFIG="$config"
+
+case "$verb" in ""|-h|--help) usage; exit ;; esac
 
 # Snakemake runs outside the image, whose jobs it starts, in an environment of its own.
 SNAKEMAKE=snakemake==9.23.1
@@ -45,18 +46,17 @@ env="$cache/${SNAKEMAKE/==/-}"
 if [ ! -x "$env/bin/snakemake" ]; then
   echo "[snakemake] $env" >&2
   uv="$(command -v uv || echo "$cache/uv")"
-  [ -x "$uv" ] || curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$cache" sh >&2
-  "$uv" venv -q --clear --python 3.12 "$env" && VIRTUAL_ENV="$env" "$uv" pip install -q "$SNAKEMAKE" ||
+  { [ -x "$uv" ] || curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$cache" sh >&2; } &&
+    "$uv" venv -q --clear --python 3.12 "$env" && VIRTUAL_ENV="$env" "$uv" pip install -q "$SNAKEMAKE" ||
     { echo "sp: could not install $SNAKEMAKE: run any sp command on a node with internet first" >&2; exit 1; }
 fi
 source "$env/bin/activate"
-command -v apptainer >/dev/null || module load apptainer/1.4.5
+command -v apptainer >/dev/null || module load apptainer
 
 case "$verb" in
   container) exec python "$SCRIPTS/container.py" "$@" ;;
   run|stream|stage|status)
     [ -f "$config" ] || { echo "sp: $verb needs -c FILE, a run config" >&2; exit 2; } ;;
-  ""|-h|--help) usage; exit ;;
   *) usage >&2; exit 2 ;;
 esac
 
