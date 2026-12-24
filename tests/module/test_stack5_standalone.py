@@ -23,7 +23,8 @@ from shapepipe.modules.jax_psf_package.gpu_server import submit_to_server
 from shapepipe.modules.psfex_interp_package import psfex_interp
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.psfex_reg_package import star_field as sf
-from shapepipe.pipeline.config import SetUpParser
+from shapepipe.modules.psfex_reg_runner import psfex_reg_runner
+from shapepipe.pipeline.config import CustomParser, SetUpParser
 from workflow.scripts import run_config
 
 
@@ -662,3 +663,43 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
     assert empty_summary["status"] == "no_valid_ccds"
     with fits.open(empty_psf / f"star_split_ratio_90-{exp_id}-5.psf") as hdul:
         assert hdul[1].header["ACCEPTED"] == 0
+
+
+class _Log:
+    def __init__(self):
+        self.lines = []
+
+    def info(self, msg, *args):
+        self.lines.append(msg)
+
+    warning = info
+
+
+@pytest.mark.parametrize("key, source, with_colour", [
+    ("GAIA_COLOUR_CAT", "gaia_colour_cat {path}", True),
+    (None, "none: every star has the mean UNIONS star's colour", False),
+])
+def test_the_exposure_log_names_the_star_colour_source(tmp_path, key, source, with_colour):
+    rng = np.random.default_rng(7)
+    paths = []
+    for ccd in (5, 22):
+        for ratio, n in ((90, 32), (10, 8)):
+            paths.append(tmp_path / f"star_split_ratio_{ratio}-2236653-{ccd}.fits")
+            _write_synthetic_star_ldac(paths[-1], ccd, rng, n_stars=n)
+    stars = [fits.getdata(p, 2) for p in paths]
+    table = tmp_path / "gaia_colours.npz"
+    np.savez(table, ra=np.concatenate([s["XWIN_WORLD"] for s in stars]),
+             dec=np.concatenate([s["YWIN_WORLD"] for s in stars]),
+             bp_rp=np.full(sum(map(len, stars)), 1.2))
+    config = CustomParser()
+    config.read_dict({"PSFEX_REG_RUNNER": {
+        "PRIOR_MODE": "stack5", "OUTPUT_PSF_DIR": str(tmp_path / "psf"), "BACKEND": "cpu",
+        **({key: str(table)} if key else {})}})
+    log = _Log()
+    psfex_reg_runner([str(p) for p in paths], {"output": str(tmp_path)}, "", config,
+                     "PSFEX_REG_RUNNER", log)
+    (line,) = [m for m in log.lines if m.startswith("PSF stars' colours from")]
+    assert source.format(path=table) in line
+    assert ("(0 stars with a colour)" in line) is not with_colour
+    summary = json.loads((tmp_path / "psfex_reg_summary.json").read_text())
+    assert summary["star_colour_source"] == source.format(path=table)

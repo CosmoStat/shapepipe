@@ -245,4 +245,9 @@ def psfex_reg_runner(
         backend=backend,
     )
     w_log.info(f"psfex_reg_runner summary: {summary}")
+    if "star_colour_source" in summary:
+        w_log.info(
+            f"PSF stars' colours from {summary['star_colour_source']} "
+            f"({summary['n_chrom_valid']} stars with a colour)"
+        )
     return None, None

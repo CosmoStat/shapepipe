@@ -334,3 +334,14 @@ def test_image_sims_with_fitted_pixel_psf_logs_skills_fp_global_note(plan):
     assert "SKiLLS" in log and "psfex_reg_prior: fp_global" in log
     _, _, log_fp = plan("image_sims", "psfex", psfex_reg_prior="fp_global")
     assert "SKiLLS" not in log_fp
+
+
+def test_none_wins_over_bpz_dir_for_the_stars_only(plan, colours, photoz_table):
+    """bpz_dir also holds star colours: it gives them where gaia_colour_cat is
+    unset, and gaia_colour_cat: none turns them off. Galaxies keep theirs."""
+    for gaia, stars in (("none", False), ("", True)):
+        exports, _, _ = plan(gaia_colour_cat=gaia, **photoz_table)
+        assert ("SP_BPZ_DIR" in exports["exp_psf"]) is stars
+        assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
+        assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
+        assert exports["tile_vignets"]["SP_BPZ_DIR"] == photoz_table["bpz_dir"]
