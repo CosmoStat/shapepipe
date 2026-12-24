@@ -1408,3 +1408,35 @@ def test_a_bright_source_outside_the_stamp_joins_the_fit():
         x, y, mag, np.full(3, 32), targets=np.array([0]), re_pix=size
     )
     assert set(bucket.nbr[0][bucket.active[0]]) == {0, 1}
+
+
+def test_a_second_look_separates_a_pair_that_detection_joined():
+    """Two galaxies, one of them listed: the fit finds the other and shares the light."""
+    galsim = pytest.importorskip("galsim")
+    size, scale, truth = 120, 0.1857, np.array([40.0, 24.0])
+    psf = galsim.Moffat(beta=3.5, fwhm=0.7)
+    pair = galsim.Sum([
+        galsim.Exponential(half_light_radius=0.3, flux=f).shift(dx, 0)
+        for f, dx in zip(truth, (0.0, 7 * scale))
+    ])
+    image = galsim.Convolve(pair, psf).drawImage(
+        nx=size, ny=size, scale=scale, center=(61, 61), method="no_pixel"
+    ).array
+    stamp = psf.drawImage(nx=41, ny=41, scale=scale, method="no_pixel").array
+    rng, noise = np.random.default_rng(3), 0.05
+    img = np.stack([image + rng.normal(0, noise, image.shape) for _ in range(3)])
+    given = dict(
+        img=img.astype(np.float32),
+        ivar=np.full(img.shape, noise**-2, np.float32),
+        psf=np.tile(stamp.astype(np.float32), (1, 3, 1, 1)),
+        cells=np.zeros(1, int), x=np.array([60.0]), y=np.array([60.0]),
+        rmag=np.array([22.0]), flux_radius=np.array([3.0]), fr_star=2.2,
+        noise_corr=np.ones(3), blend_id=np.zeros(1, int), backend="cpu",
+    )
+    once, _ = fit_tile_arrays(**given)
+    twice, _ = fit_tile_arrays(**given, look_again=True)
+    assert len(once["flux"]) == 1 and once["flux"][0, 0] > 1.2 * truth[0]
+    assert list(twice["beside"]) == [-1, 0]
+    np.testing.assert_allclose(
+        twice["flux"], np.repeat(truth[:, None], 3, 1), rtol=0.1
+    )

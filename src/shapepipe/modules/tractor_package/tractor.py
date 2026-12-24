@@ -21,6 +21,7 @@ from typing import Any, Iterable
 
 import numpy as np
 from astropy.io import fits
+from scipy.spatial import cKDTree
 
 from shapepipe.utilities import threads
 
@@ -213,9 +214,9 @@ def _further_sources(further, flux, ferr):
     sigma, distance = further[:, 2], further[:, 3]
     rows = np.flatnonzero((sigma > FURTHER_SIGMA) & (distance >= FURTHER_DISTANCE))
     rows = rows[np.argsort(-sigma[rows])]
-    if len(rows) > 1:
+    if len(rows):
         twins = cKDTree(further[rows, :2]).query_pairs(2.0, output_type="ndarray")
-        rows = np.delete(rows, np.unique(twins.max(axis=1, initial=0))) if len(twins) else rows
+        rows = np.delete(rows, np.unique(twins.max(axis=1, initial=0)))
     peak, error = further[rows, 4:4 + n_bands], further[rows, 4 + n_bands:]
     band = np.argmax(peak / error, axis=1)[:, None]
     ratio = np.take_along_axis(peak, band, 1) / np.maximum(
@@ -362,8 +363,8 @@ def fit_tile_arrays(
         "sersic_n": np.full(n_cat, np.nan, dtype=np.float32),
         "g1": np.full(n_cat, np.nan, dtype=np.float32),
         "g2": np.full(n_cat, np.nan, dtype=np.float32),
-        "dx": np.full(n_cat, np.nan, dtype=np.float32),
-        "dy": np.full(n_cat, np.nan, dtype=np.float32),
+        "x": np.full(n_cat, np.nan),
+        "y": np.full(n_cat, np.nan),
         "dchi2_psf": np.full(n_cat, np.nan, dtype=np.float32),
         "further": np.full((n_cat, 4 + 2 * n_bands), np.nan, dtype=np.float32),
         "beside": np.full(n_cat, -1, dtype=np.int64),
@@ -480,10 +481,11 @@ def fit_tile_arrays(
         out["sersic_n"][idx] = th_t[:, 3]
         out["g1"][idx] = th_t[:, 4]
         out["g2"][idx] = th_t[:, 5]
-        out["dx"][idx] = th_t[:, 0]
-        out["dy"][idx] = th_t[:, 1]
+        out["x"][idx] = x[idx] + th_t[:, 0]
+        out["y"][idx] = y[idx] + th_t[:, 1]
         out["further"][idx] = res["further"]
-        out["further"][idx, :2] += bucket.corner[np.searchsorted(bucket.idx, idx)]
+        out["further"][idx, 0] += np.round(x[idx]) - bucket.S // 2
+        out["further"][idx, 1] += np.round(y[idx]) - bucket.S // 2
         out["dchi2_psf"][idx] = np.sum(
             res["psf_chi2"] - res["chi2b"], axis=1
         )
@@ -631,6 +633,8 @@ class TractorPhotometry:
         Optional ``|SKYSIG_b|`` threshold triggering a ``sky=True`` refit.
     n_workers : int, optional
         Single-threaded CPU workers when running on JAX CPU, default ``1``.
+    look_again : bool, optional
+        Look for further sources in what the fits leave (:func:`fit_tile_arrays`).
     max_targets : int, optional
         Optional cap on fitted targets (random subsample for smoke tests).
     w_log : logging.Logger, optional
@@ -652,6 +656,7 @@ class TractorPhotometry:
         sky: bool = False,
         sky_refit_sigma: float | None = None,
         n_workers: int = 1,
+        look_again: bool = False,
         max_targets: int = 0,
         frostz_bundle_path: str | Path | None = None,
         frostz_output_path: str | Path | None = None,
@@ -684,6 +689,7 @@ class TractorPhotometry:
         self.sky = bool(sky)
         self.sky_refit_sigma = sky_refit_sigma
         self.n_workers = int(n_workers)
+        self.look_again = bool(look_again)
         self.max_targets = int(max_targets)
         self.frostz_bundle_path = (
             None if not frostz_bundle_path else Path(frostz_bundle_path)
@@ -902,6 +908,7 @@ class TractorPhotometry:
             fr_star=fr_star,
             noise_corr=noise_corr,
             targets=targets,
+            look_again=self.look_again,
             blend_id=cat.get("BLEND_ID"),
             backend=self.backend,
             sky=self.sky,
@@ -909,6 +916,11 @@ class TractorPhotometry:
             n_workers=self.n_workers,
         )
         fit_sec = time.perf_counter() - t_fit
+        # The further sources take their light from the catalogue's objects.
+        n_further = len(raw_fit["flags"]) - n_cat
+        raw_fit = {
+            k: v[:n_cat] if np.ndim(v) else v for k, v in raw_fit.items()
+        }
 
         # The fit's errors are those of the pixels' noise. Add what the PSF
         # leaves in the tile's stars; the apertures behind the colours feel it
@@ -952,6 +964,7 @@ class TractorPhotometry:
             "backend": eng_name,
             "n_cat": int(n_cat),
             "n_fit": int(len(targets)),
+            "n_further": int(n_further),
             "n_psf_stars_sel": int(np.sum(stars)),
             "fr_star_pix": float(fr_star),
             "sky": self.sky,
