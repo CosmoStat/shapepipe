@@ -149,7 +149,7 @@ decisions:
     rationale: >-
       Star selection cuts on IMAFLAGS_ISO and on MASK_EXT from the UNIONS manual mask (bit
       8: large galaxies, globular clusters and other extended objects). mask_query sits between
-      SExtractor and setools in the exposure chain and writes MASK_EXT (0 clean, nonzero
+      detection and setools in the exposure chain and writes MASK_EXT (0 clean, nonzero
       flagged, off-coverage clean) onto each CCD's catalogue. Outlier rejection alone copes
       with crowded star fields: in run 1, M13, M92 and the Draco and Ursa Minor dwarf spheroidals
       are 3-15x overdense in PSF stars with no oversized candidates, and normal-size stars

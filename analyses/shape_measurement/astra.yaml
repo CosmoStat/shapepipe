@@ -281,9 +281,9 @@ decisions:
       clean pixels on filled defects) and without opening BKG_RMS_VIGNET_PATH. Under
       exposure_masking=survey (Run-1 baseline and image_sims default), WEIGHT_SOURCE takes the
       module default bkg_rms: with BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from
-      the SExtractor background-RMS map (all or nothing; a missing file raises), and the noise
+      the background-RMS map (all or nothing; a missing file raises), and the noise
       realisations use the same per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch
-      is background-subtracted with the SExtractor background vignet (BKG_SUB, on unless set
+      is background-subtracted with the background vignet (BKG_SUB, on unless set
       False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH = $NGMIX_VIGNET_DIR/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
       NGMIX_RUNNER.BKG_SUB = absent; ngmix.py::WEIGHT_SOURCE = "bkg_rms".
     options:

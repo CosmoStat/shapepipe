@@ -360,7 +360,7 @@ decisions:
       mapping (separable Lanczos-3, unit-sum weights), so validation HSM, the galaxy_psf store
       and ngmix receive native-pixel effective-PSF stamps whatever the model's sampling. With
       STAMP_PHASE = True, each stamp is drawn at the sub-pixel phase
-      of the stamp it is compared with: the star's SExtractor VIGNET (cut around the rounded
+      of the stamp it is compared with: the star's VIGNET (cut around the rounded
       X_IMAGE pixel) in validation, and each epoch's galaxy stamp (the vignetmaker OFFSET) on
       the multi-epoch path. psfex_interp stores the per-epoch PSF OFFSET alongside the stamp,
       and ngmix moves the PSF Jacobian origin by +OFFSET and the galaxy Jacobian origin by -OFFSET

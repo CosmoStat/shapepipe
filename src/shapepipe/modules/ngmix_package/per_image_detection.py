@@ -97,7 +97,7 @@ NSIG_EXIST = 4.0
 MIN_AREA = 3
 MIN_SEP_PX = 2
 
-# Two-filter rules of ``decouple_detection``.
+# Two-filter rules of ``detection_package.choice``.
 ISLAND_SEP = 5.0
 DISC_RADIUS = 2.5
 
