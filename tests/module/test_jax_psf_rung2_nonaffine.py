@@ -33,6 +33,7 @@ from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
     _ellipticity_part_jax,
     fit_rung2_nonaffine_exposure,
+    without_leftover_sky,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     PSFExInterpolator,
@@ -800,3 +801,36 @@ def test_shared_optics_pipeline_roundtrip_and_override(tmp_path):
         m = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(stamps_out[0])))
         assert abs(m.observed_shape.g1 - g1_true) < 8e-3
         assert abs(m.observed_shape.g2 - g2_true) < 8e-3
+
+
+def test_leftover_sky_is_taken_off_each_star():
+    """A sky level of each star's own is removed to its noise, with a faint
+    neighbour's light in the outskirts and masked pixels left out."""
+    rng = np.random.default_rng(4)
+    n, sigma = 60, 5.0
+    model = _moffat_with_nonaffine()
+    offsets = rng.uniform(-0.45, 0.45, (n, 2))
+    psf = np.asarray(render_lanczos_batch(jnp.asarray(np.broadcast_to(model, (n, *model.shape))), jnp.asarray(offsets), 0.7, 51, 7))
+    flux = 10 ** rng.uniform(4.0, 5.3, n)
+    clean = flux[:, None, None] * psf
+    clean = clean + rng.normal(0.0, 1.0, clean.shape) * np.sqrt(sigma**2 + clean.clip(0) / 1.6)
+    sky = rng.uniform(-3.0, 3.0, n)
+    vignets = clean + sky[:, None, None]
+    vignets[:, 2:6, 2:6] += 80.0
+    masks = np.ones((n, 51, 51), bool)
+    masks[:, 40:44, :9] = False
+    vignets[~masks] = 0.0
+    x, y = rng.uniform(200, 1800, n), rng.uniform(200, 4400, n)
+    exp = ExposureData(
+        eid=0, vignets=vignets.astype(np.float32), masks=masks, sky_std=np.full(n, sigma), gain=np.full(n, 1.6),
+        offsets_fp=offsets, offsets_ccd=offsets, pos_ccd=np.column_stack([x, y]), u_fp=np.zeros(n), v_fp=np.zeros(n),
+        fx=x, fy=y, xa=x * ARCMIN, ya=y * ARCMIN, ccd=np.zeros(n, np.int32), reserve=np.zeros(n, bool),
+        acc=np.ones(n, bool), snr=flux / 60.0, mag=30.0 - 2.5 * np.log10(flux), flux_auto=flux, ra=x, dec=y,
+        wcs_jac=np.zeros((n, 2, 2)),
+    )
+    out = without_leftover_sky(exp, Rung2NonAffineConfig(), np.ones(n, bool))
+    removed = (exp.vignets - out.vignets)[:, 25, 25]
+    # ~1,500 pixels of noise 5: 0.13 per star
+    assert np.abs(np.mean(removed - sky)) < 0.08
+    assert np.std(removed - sky) < 0.25
+    assert np.all(out.vignets[~masks] == 0.0)

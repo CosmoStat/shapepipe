@@ -233,9 +233,13 @@ psf_galaxies_held_out:
 
 # PSF star selection (config/<input>/<psf_star_selection>.setools), read where
 # psf_model is psfex:
-# - star_selection_hsm_gaia_90, the default: adaptive-moment size within 12% of
-#   the bright-star locus and no Gaia binary within 1 arcsec; 10% of the stars are
-#   held out of the PSF fit.
+# - star_selection_gaia_single, the default: adaptive-moment size within 12% of the
+#   bright-star locus, 18 < r < 22.5; the PSF is fitted only to those that Gaia DR4
+#   shows to be single stars (they move, nothing lies within 4 arcsec, no binary, no
+#   galaxy candidate). The others stay in the star catalogue, with GAIA_BINARY = 1
+#   (a binary) or 2 (not certainly single); the 10% held out as a test have 0.
+# - star_selection_hsm_gaia_90: adaptive-moment size within 12% of the bright-star
+#   locus and no Gaia binary within 1 arcsec; 10% of the stars are held out.
 # - star_selection_hsm_gaia: the same stars, 20% held out.
 # - star_selection_hsm_gaia_all: the same stars, none held out; validation covers
 #   every fitted star through the leave-one-out shift saved in STAR_FIT.
@@ -253,7 +257,7 @@ psf_galaxies_held_out:
 # gaia_binary_cat: none to keep binaries. Simulations must name a file (README.md,
 # "Image simulations").
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
-psf_star_selection: star_selection_hsm_gaia_90
+psf_star_selection: star_selection_gaia_single
 gaia_binary_cat:
 
 # PSF model of each exposure, where psf_model is psfex. One fit to the pixels of all
@@ -272,8 +276,9 @@ gaia_binary_cat:
 psfex_reg_prior: stack5
 # Colours of the PSF stars, for a PSF model with a colour term: Gaia DR3's BP-RP, from
 # gaia_dr3_unions.h5 in inputs.aux on data, or a file (.npz, Parquet, FITS or CSV with ra,
-# dec, bp_rp) or directory of them. Write gaia_colour_cat: none to give every PSF star the
-# mean UNIONS star's colour.
+# dec, bp_rp) or directory of them. The table that turns it into a mean wavelength is
+# calibrated on DR3, not DR4. Write gaia_colour_cat: none to give every PSF star the mean
+# UNIONS star's colour.
 gaia_colour_cat:
 bpz_dir:                          # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
 bpz_table:                        # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
