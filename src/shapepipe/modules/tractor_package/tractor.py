@@ -40,9 +40,6 @@ from .constants import (
 
 LOGGER = logging.getLogger(__name__)
 
-# Most scenes whose stamps are cut at once without worker processes.
-MAX_PART = 4096
-
 
 def _select_backend(backend: str, cpu_threads: int | None = None):
     """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax'}``.
@@ -360,6 +357,12 @@ def fit_tile_arrays(
         with eng.jax.default_device(jax_dev):
             return eng.precompute_psf_k(psf, eng.fft_size(stamp_s))
 
+    def _chunk(bucket):
+        return eng.chunk_for(
+            bucket.S, bucket.K, n_bands, budget=budget,
+            platform=jax_dev.platform,
+        )
+
     def _arguments(b, part, sky):
         bucket = buckets[b]
         idx = bucket.idx[part]
@@ -382,10 +385,7 @@ def fit_tile_arrays(
             free=bucket.free[part],
             start=fitted[b][part],
             n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
-            chunk=eng.chunk_for(
-                bucket.S, bucket.K, n_bands, budget=budget,
-                platform=jax_dev.platform,
-            ),
+            chunk=_chunk(bucket),
             sky=sky,
             sig_w=sig_w.astype(np.float32),
             sig_floor=sw_sig_floor,
@@ -402,7 +402,7 @@ def fit_tile_arrays(
                 # Several parts a worker, since some scenes take far more steps.
                 size = max(len(loc) // (4 * n_workers), 1)
             else:
-                size = MAX_PART
+                size = eng.room_for(_chunk(buckets[b]))
             parts += [(b, loc[i : i + size]) for i in range(0, len(loc), size)]
         # The slowest scenes first, so that no worker is left with them.
         parts.sort(key=lambda p: -(buckets[p[0]].S ** 2) * buckets[p[0]].K)

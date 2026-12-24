@@ -329,14 +329,22 @@ def test_tractor_fits_reach_the_same_minimum(pair, sky):
                 most * PRIOR_SIG[4])
 
 
-def test_tractor_fits_together_as_one_by_one():
+@pytest.mark.parametrize("n_iter", [2, 40])
+def test_tractor_fits_together_as_one_by_one(n_iter):
     """Batches, as a GPU takes them, and one scene after the other, as a CPU
-    does, stop at the same minimum; bound as for two devices."""
+    does, stop at the same place, at the minimum or after ``n_iter`` steps;
+    bound as for two devices."""
     psfs, scenes = _tractor_scenes(0, n_scenes=11)
     alone, together = (
-        _fit_scenes("cpu", psfs, scenes, chunk=chunk) for chunk in (1, 8))
+        _fit_scenes("cpu", psfs, scenes, chunk=chunk, n_iter=n_iter)
+        for chunk in (1, 8))
     assert alone.keys() == together.keys()
-    assert alone["converged"].all() and together["converged"].all()
+    np.testing.assert_array_equal(together["converged"], alone["converged"])
+    if n_iter == 2:
+        assert not alone["converged"].all()
+        np.testing.assert_array_equal(together["n_steps"], alone["n_steps"])
+    else:
+        assert alone["converged"].all()
     _within("flux, in its error",
             (together["flux"] - alone["flux"]) / alone["flux_var_tot"] ** 0.5,
             np.sqrt(20 * np.spacing(np.float32(3000))) * 2)
