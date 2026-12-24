@@ -67,8 +67,9 @@ shards:
 # fitting engine are the same, but for the detection filter, which is made from the fitted
 # PSF, or round where psf_model is fake (config_tile_Sx.ini).
 # - psf_model: `psfex`, fitted to the exposures' stars; `fake`, read from psf_dict.
-# - exposure_masking: `weightmask` masks saturation, bleed trails and cosmic rays and scales
-#   the inverse-variance maps by which ngmix then weights pixels (astroai/weightmask);
+# - exposure_masking: `weightmask` masks saturation, bleed trails, cosmic rays and satellite
+#   trails and scales the inverse-variance maps by which ngmix then weights pixels
+#   (astroai/weightmask);
 #   `survey` reads the weights and flags delivered with the images, and ngmix weights by
 #   1/BACKGROUND_RMS^2. Simulated exposures drawn with a sky level take `weightmask`, which
 #   reads the noise from the sky.
