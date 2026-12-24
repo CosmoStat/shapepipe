@@ -9,12 +9,14 @@ and contract-compliant Parquet output.
 
 from __future__ import annotations
 
+import contextlib
+import functools
 import logging
 import multiprocessing
 import os
+import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from itertools import repeat
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -38,6 +40,9 @@ from .constants import (
 )
 
 LOGGER = logging.getLogger(__name__)
+
+# Most scenes whose stamps are cut at once without worker processes.
+MAX_PART = 4096
 
 
 def _select_backend(backend: str, cpu_threads: int | None = None):
@@ -164,8 +169,13 @@ def load_detection_catalogue(
     return out
 
 
-def _fit_in_worker(psf, arguments):
-    """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
+def _start_worker(psf, compiled):
+    """Make this process a single-threaded JAX-CPU worker with the tile's PSFs.
+
+    What one worker compiles, the others find in the directory ``compiled``.
+    """
+    global _worker_psf_k
+    os.environ.setdefault("SP_JAX_CACHE_DIR", compiled)
     os.environ["JAX_PLATFORMS"] = "cpu"
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
@@ -174,10 +184,19 @@ def _fit_in_worker(psf, arguments):
     from . import jax_backend
 
     threads.start_jax_on_cpu(1)
+    _worker_psf_k = functools.cache(
+        lambda stamp_s: jax_backend.precompute_psf_k(
+            psf, jax_backend.fft_size(stamp_s)
+        )
+    )
 
-    fft_n = jax_backend.fft_size(arguments["data"].shape[-1])
+
+def _fit_in_worker(arguments):
+    """Fit some scenes of one bucket in a worker."""
+    from . import jax_backend
+
     return jax_backend.fit_scenes(
-        psf_k=jax_backend.precompute_psf_k(psf, fft_n), **arguments
+        psf_k=_worker_psf_k(arguments["data"].shape[-1]), **arguments
     )
 
 
@@ -201,7 +220,7 @@ def fit_tile_arrays(
     n_workers: int = 1,
     budget: float | None = None,
     sig_floor: float | None = None,
-) -> tuple[dict[str, np.ndarray], list[dict[str, Any]], str]:
+) -> tuple[dict[str, np.ndarray], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
     Streams chunks directly from the unpadded ``(B, H, W)`` tile arrays so
@@ -250,7 +269,7 @@ def fit_tile_arrays(
     Returns
     -------
     tuple
-        ``(raw_fit_dict, timing_list, backend_label)``.
+        ``(raw_fit_dict, backend_label)``.
 
     """
     n_bands, height, width = img.shape
@@ -338,85 +357,75 @@ def fit_tile_arrays(
     if use_mp:
         eng_name = f"jax_cpu_mp{n_workers}"
 
-    psf_k_cache: dict[int, Any] = {}
-    timing: list[dict[str, Any]] = []
-    fitted: dict[int, np.ndarray] = {}
-    pool = (
-        ProcessPoolExecutor(
-            max_workers=n_workers,
-            mp_context=multiprocessing.get_context("spawn"),
+    theta0 = [scenes.start_params(bucket.nbr, re0) for bucket in buckets]
+    fitted = [theta.copy() for theta in theta0]
+
+    @functools.cache
+    def psf_k(stamp_s):
+        with eng.jax.default_device(jax_dev):
+            return eng.precompute_psf_k(psf, eng.fft_size(stamp_s))
+
+    def _arguments(b, part, sky):
+        bucket = buckets[b]
+        idx = bucket.idx[part]
+        data, iv = scenes.extract_chunk_stamps(
+            img, ivar, bucket.corner[part], bucket.S
         )
-        if use_mp
-        else None
-    )
+        sig_w = np.minimum(
+            np.sqrt((fr_clean[idx] / 1.1774) ** 2 + (0.7 / PIX_SCALE) ** 2),
+            bucket.S / 6.0,
+        )
+        return dict(
+            data=data,
+            ivar=iv,
+            psf_index=cells[idx],
+            x0=bucket.x0[part],
+            y0=bucket.y0[part],
+            theta0=theta0[b][part],
+            point=np.zeros_like(bucket.active[part]),
+            active=bucket.active[part],
+            free=bucket.free[part],
+            start=fitted[b][part],
+            n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
+            chunk=eng.chunk_for(
+                bucket.S, bucket.K, n_bands, budget=budget,
+                platform=jax_dev.platform,
+            ),
+            sky=sky,
+            sig_w=sig_w.astype(np.float32),
+            sig_floor=sw_sig_floor,
+        )
 
-    def _get_psfk(stamp_s: int):
-        if stamp_s not in psf_k_cache:
-            with eng.jax.default_device(jax_dev):
-                psf_k_cache[stamp_s] = eng.precompute_psf_k(
-                    psf, eng.fft_size(stamp_s)
-                )
-        return psf_k_cache[stamp_s]
-
-    def _fit(b, loc, sky, store):
-        """Fit rows ``loc`` of bucket ``b`` and ``store`` each part of the result.
+    def _fit(rows, sky, store):
+        """Fit ``rows[b]`` of each bucket ``b`` and ``store`` the results.
 
         A second fit starts from the shapes the first one found.
         """
-        bucket = buckets[b]
-        chunk = eng.chunk_for(
-            bucket.S, bucket.K, n_bands, budget=budget,
-            platform=jax_dev.platform,
-        )
-        if pool is not None:
-            # Several parts a worker, since some scenes take far more steps.
-            parts = np.array_split(loc, min(len(loc), 4 * n_workers))
-        else:
-            step = max(chunk * 4, 256)
-            parts = np.split(loc, range(step, len(loc), step))
+        parts = []
+        for b, loc in enumerate(rows):
+            if use_mp:
+                # Several parts a worker, since some scenes take far more steps.
+                size = max(len(loc) // (4 * n_workers), 1)
+            else:
+                size = MAX_PART
+            parts += [(b, loc[i : i + size]) for i in range(0, len(loc), size)]
+        # The slowest scenes first, so that no worker is left with them.
+        parts.sort(key=lambda p: -(buckets[p[0]].S ** 2) * buckets[p[0]].K)
 
-        def _arguments(part):
-            idx = bucket.idx[part]
-            data, iv = scenes.extract_chunk_stamps(
-                img, ivar, bucket.corner[part], bucket.S
-            )
-            sig_w = np.minimum(
-                np.sqrt((fr_clean[idx] / 1.1774) ** 2 + (0.7 / PIX_SCALE) ** 2),
-                bucket.S / 6.0,
-            )
-            return dict(
-                data=data,
-                ivar=iv,
-                psf_index=cells[idx],
-                x0=bucket.x0[part],
-                y0=bucket.y0[part],
-                theta0=scenes.start_params(bucket.nbr[part], re0),
-                point=np.zeros_like(bucket.active[part]),
-                active=bucket.active[part],
-                free=bucket.free[part],
-                start=fitted[b][part] if b in fitted else None,
-                n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
-                chunk=chunk,
-                sky=sky,
-                sig_w=sig_w.astype(np.float32),
-                sig_floor=sw_sig_floor,
+        def _fit_part(p):
+            arguments = _arguments(*p, sky)
+            if use_mp:
+                return pool.submit(_fit_in_worker, arguments).result()
+            return eng.fit_scenes(
+                psf_k=psf_k(buckets[p[0]].S), device=jax_dev, **arguments
             )
 
-        if pool is not None:
-            results = pool.map(
-                _fit_in_worker, repeat(psf), map(_arguments, parts)
-            )
-        else:
-            psf_k = _get_psfk(bucket.S)
-            results = (
-                eng.fit_scenes(psf_k=psf_k, device=jax_dev, **_arguments(part))
-                for part in parts
-            )
-        theta = []
-        for part, res in zip(parts, results):
+        # A thread for each part in flight: no more stamps are cut than that.
+        results = feeders.map(_fit_part, parts) if use_mp else map(_fit_part, parts)
+        for (b, part), res in zip(parts, results):
+            bucket = buckets[b]
             store(bucket.idx[part], res, bucket, bucket.dropped[part])
-            theta.append(res["theta"])
-        fitted[b] = np.concatenate(theta)
+            fitted[b][part] = res["theta"]
 
     def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         out["flux"][idx] = res["flux"]
@@ -480,28 +489,32 @@ def fit_tile_arrays(
         )
         _store(idx, res, bucket, dropped_sub)
 
-    try:
-        for b, bucket in enumerate(buckets):
-            t_start = time.perf_counter()
-            _fit(b, np.arange(len(bucket.idx)), sky, _store)
-            timing.append(
-                {
-                    "S": bucket.S,
-                    "K": bucket.K,
-                    "N": len(bucket.idx),
-                    "sec": time.perf_counter() - t_start,
-                }
-            )
+    pool = feeders = None
+    with contextlib.ExitStack() as stack:
+        if use_mp:
+            pool = stack.enter_context(ProcessPoolExecutor(
+                n_workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=_start_worker,
+                initargs=(
+                    psf, stack.enter_context(tempfile.TemporaryDirectory())
+                ),
+            ))
+            feeders = stack.enter_context(ThreadPoolExecutor(n_workers + 1))
+        _fit([np.arange(len(bucket.idx)) for bucket in buckets], sky, _store)
         # Optional second pass with sky=True only for SKYSIG-flagged targets.
         if (not sky) and (sky_refit_sigma is not None):
-            for b, bucket in enumerate(buckets):
-                level = np.abs(out["skysig"][bucket.idx])
-                loc = np.flatnonzero(np.any(level > sky_refit_sigma, axis=1))
-                if len(loc) > 0:
-                    _fit(b, loc, True, _store_refit)
-    finally:
-        if pool is not None:
-            pool.shutdown(wait=True)
+            _fit(
+                [
+                    np.flatnonzero(np.any(
+                        np.abs(out["skysig"][bucket.idx]) > sky_refit_sigma,
+                        axis=1,
+                    ))
+                    for bucket in buckets
+                ],
+                True,
+                _store_refit,
+            )
 
     corr2 = np.asarray(noise_corr, dtype=np.float32) ** 2
     out["rchisq"] *= corr2[None, :]
@@ -530,7 +543,7 @@ def fit_tile_arrays(
         out[k] = np.where(ok_mask, out[k], np.nan).astype(np.float32)
 
     out["sw_sig_floor_arcsec"] = np.float32(sw_sig_floor * PIX_SCALE)
-    return out, timing, eng_name
+    return out, eng_name
 
 
 class TractorPhotometry:
@@ -822,7 +835,7 @@ class TractorPhotometry:
         )
 
         t_fit = time.perf_counter()
-        raw_fit, timing, eng_name = fit_tile_arrays(
+        raw_fit, eng_name = fit_tile_arrays(
             img=img_stack,
             ivar=ivar_stack,
             psf=psf_stack,
@@ -895,7 +908,6 @@ class TractorPhotometry:
             "fit_sec": float(fit_sec),
             "total_sec": float(time.perf_counter() - t_all),
             "band_info": band_info,
-            "timing": timing,
         }
         for b in BANDS:
             metadata[f"ZPCORR_{b}"] = float(zpcorr[b])
