@@ -12,7 +12,7 @@ Gaia alone (:func:`native_columns`):
 * ``MASK_NATIVE`` (int32): bitmask,
   ``1`` Gaia DR3 star halo, ``2`` Gaia DR3 star body,
   ``4`` pixel defect or saturation, ``8`` no r-band data
-* ``STAR_FLAG`` (bool): clean unsaturated point sources on the tile's
+* ``STAR_FLAG`` (bool): clean unsaturated point sources on the local
   ``FLUX_RADIUS`` stellar locus (for Tractor PSF stacking; does not veto on
   star-body or star-halo bits)
 """
@@ -26,6 +26,7 @@ from scipy.spatial import cKDTree
 from shapepipe.pipeline.str_handler import gaia_binary
 from shapepipe.utilities import cfis
 from shapepipe.utilities.gaia import stars_near
+from shapepipe.utilities.stellar_locus import local_star_size
 
 # MASK_NATIVE bit definitions (Stage 2 interface contract).
 MASK_STAR_HALO = 1
@@ -376,13 +377,15 @@ def select_tile_stars(
     flux_radius,
     flags,
     mask_native,
+    x,
+    y,
     *,
     binary=None,
     r_min=18.0,
     r_max=22.0,
     half_width=0.12,
 ):
-    """Select clean unsaturated point sources on the tile's stellar locus.
+    """Select clean unsaturated point sources on the stellar locus around them.
 
     Excludes SExtractor-flagged objects and ``MASK_PIXEL_DEFECT`` /
     ``MASK_NO_R_DATA`` but explicitly does **not** veto on ``MASK_STAR_BODY``
@@ -438,7 +441,10 @@ def select_tile_stars(
     else:
         mode = float(centres[int(np.argmax(smooth))])
 
-    star_flag = base & (np.abs(fr - mode) < half_width)
+    local = local_star_size(
+        fr, np.asarray(x, float), np.asarray(y, float), bright, mode
+    )
+    star_flag = base & (np.abs(fr - local) < half_width)
     if binary is not None:
         star_flag &= binary == 0
     return star_flag, mode
@@ -488,6 +494,7 @@ def native_columns(
         mask |= compute_gaia_star_masks(ra, dec, star_ra, star_dec, star_g)
     stars, locus = select_tile_stars(
         columns["MAG_AUTO"], columns["FLUX_RADIUS"], columns["FLAGS"], mask,
+        columns["XWIN_IMAGE"], columns["YWIN_IMAGE"],
         binary=gaia_binary(ra, dec) if "SP_GAIA_BINARY_CAT" in os.environ else None,
     )
     if w_log is not None:

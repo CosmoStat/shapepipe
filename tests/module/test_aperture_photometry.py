@@ -125,7 +125,9 @@ def test_stars_keep_their_flux_where_the_seeing_changes():
             -0.5 * ((xx - a) ** 2 + (yy - b) ** 2) / s**2
         )
     ivar = np.full_like(image, noise**-2)
-    psf, used, _ = nearest_star_psfs(image, ivar, x, y)
+    psf, used, _, scatter = nearest_star_psfs(image, ivar, x, y)
+    # Two PSFs side by side make the stars' fluxes scatter where they meet.
+    assert 0.0 <= scatter < 0.05
     assert len(used) < 320  # a few faint ones lie beside a bright one
     psf_k = apertures.psf_transforms(psf)
     flux, _, _ = apertures.aperture_fluxes(

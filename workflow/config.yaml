@@ -111,15 +111,15 @@ input_types:
 machines:
   fir:
     # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
-    # Jobs bill max(cores, GB/4), and a 2-tile shard takes 2-3 h on 48 cores,
-    # so small shards start sooner under a spent fairshare.
+    # Jobs bill max(cores, GB/4), and a shard of 8 tiles peaks near 60 GB and takes
+    # a little over an hour on 24 of these cores.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch,/localscratch
     shards:
-      tiles: 2
-      cpus: 48
-      mem_gb: 200
-      walltime: "4:00:00"
+      tiles: 8
+      cpus: 24
+      mem_gb: 96
+      walltime: "3:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
 
@@ -165,17 +165,17 @@ machines:
 
   trillium:
     # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
-    # disk, so each shard holds tmp_reserve_gb of memory back for it. A 6-tile
-    # shard's tree peaks near 230 GB (~9 GB of intermediates per exposure plus
-    # the tile store), so one shard fills a node. Jobs write only to /scratch.
+    # disk, so each shard holds tmp_reserve_gb of memory back for it. A shard of
+    # 8 tiles takes 30 minutes, 210 GB of that disk and 330 GB of memory with it;
+    # each tile more adds 19 and 30. Jobs write only to /scratch.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch
     shards:
-      tiles: 6
+      tiles: 12
       cpus: 192
       mem_gb:
-      tmp_reserve_gb: 260
-      walltime: "24:00:00"
+      tmp_reserve_gb: 320
+      walltime: "3:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
 

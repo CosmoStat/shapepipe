@@ -1108,7 +1108,8 @@ def test_psf_wing_correction_recovers_moffat_wings():
 
     xs_a = np.array(xs, dtype=np.float64)
     ys_a = np.array(ys, dtype=np.float64)
-    psf, _, _ = tile.nearest_star_psfs(img, ivar, xs_a, ys_a)
+    psf, _, _, scatter = tile.nearest_star_psfs(img, ivar, xs_a, ys_a)
+    assert scatter < 1e-3  # stars of one shape
     wing = tile.psf_wing_correction(img, ivar, xs_a, ys_a)
     assert 1.01 < wing < 1.10
     # Fitted star flux * wing_corr matches analytic infinite-aperture flux.

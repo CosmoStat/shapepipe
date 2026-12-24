@@ -694,7 +694,7 @@ class TractorPhotometry:
                 fw = np.array([np.nan])
                 inf["psf_source"] = "none"
             else:
-                psf_b, x_used, _ = tile.nearest_star_psfs(
+                psf_b, x_used, _, scatter = tile.nearest_star_psfs(
                     img_c, iv_c, x_pix[stars], y_pix[stars]
                 )
                 fw = np.array(
@@ -702,6 +702,7 @@ class TractorPhotometry:
                 )
                 inf["psf_source"] = "empirical_stack"
                 inf["psf_stars"] = len(x_used)
+                inf["psf_flux_scatter"] = scatter
                 inf["psf_wing_corr"] = tile.psf_wing_correction(
                     img_c, iv_c, x_pix[stars], y_pix[stars]
                 )
@@ -754,6 +755,8 @@ class TractorPhotometry:
             cat["MAG_AUTO"],
             cat["FLUX_RADIUS"],
             cat["FLAGS"],
+            x_pix,
+            y_pix,
             star_flag=cat.get("STAR_FLAG"),
         )
 
@@ -838,6 +841,23 @@ class TractorPhotometry:
             n_workers=self.n_workers,
         )
         fit_sec = time.perf_counter() - t_fit
+
+        # The fit's errors are those of the pixels' noise. Add what the PSF
+        # leaves in the tile's stars; the apertures behind the colours feel it
+        # less the larger the galaxy, by the PSF's width over the image's.
+        # Without PSF stars there is no fit, and an override has no scatter.
+        scatter, fwhm = np.array([
+            (band_info[b].get("psf_flux_scatter", 0.0), band_info[b]["psf_fwhm_med"])
+            for b in bands_loaded
+        ]).T
+        sigma = raw_fit["re_arcsec"][:, None] / 1.1774
+        in_aperture = scatter / np.hypot(1.0, sigma / (fwhm / 2.3548))
+        for err, flux, share in (
+            ("ferr_tot", "flux", scatter),
+            ("sw_err", "sw", in_aperture),
+            ("gaap_err", "gaap", in_aperture),
+        ):
+            raw_fit[err] = np.hypot(raw_fit[err], share * raw_fit[flux])
 
         zpcorr = {
             b: float(band_info[b].get("psf_wing_corr", 1.0))
