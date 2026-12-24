@@ -42,7 +42,8 @@ DUST_MAP = "sfd_ebv.fits"
 FROSTZ_BUNDLE = "frostz_bundle.npz"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # The psf_star_selection values whose veto is defined on Gaia DR4.
-GAIA_DR4_SELECTIONS = ("star_selection_hsm_gaia_dr4", "star_selection_locus_gaia_dr4")
+GAIA_DR4_SELECTIONS = ("star_selection_gaia_single", "star_selection_hsm_gaia_dr4",
+                       "star_selection_locus_gaia_dr4")
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 # psfex_reg_prior: the PSFs that PSFEx fits and psfex_reg_runner adjusts, and
