@@ -16,7 +16,7 @@ TESTED = {
     "native_detection_cols": True,
     "ngmix_backend": "numba",
     "single_epoch": False,
-    "psf_star_selection": "star_selection_hsm_gaia_90",
+    "psf_star_selection": "star_selection_gaia_single",
     "psfex_reg_prior": "stack5",
     "psf_reserve_ref_n": 12,
     "detect_kernel": "coadd_psf_map",
