@@ -206,7 +206,7 @@ STAMP_COLUMNS = ('ra_stamp', 'dec_stamp')
 # cell, and the patches searched together.
 STAMP_SIZE = 51
 PATCH_MARGIN = 78
-PATCH_BATCH = 48
+PATCH_BATCH = 24
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2), defined in batches.py.
@@ -1390,8 +1390,8 @@ class Ngmix(object):
         columns and every object with a usable z stamp (:class:`HscZBand`)
         is fitted jointly on its epochs and z; a path that does not exist
         gives the z columns with every object fitted on its epochs. Needs
-        the numba backend. The default, ``None``, is the epochs-only fit and
-        catalogue.
+        the numba or jax backend. The default, ``None``, is the epochs-only
+        fit and catalogue.
     exposures : .exposures.Exposures, optional
         The tile's exposures. Given, detection, deblending, centring and
         neighbour masking are decided on the five metacalibrated images of
@@ -3919,6 +3919,32 @@ def named_epochs(rows, stamp):
     return rows
 
 
+def _z_obs_for(stamp, rng, blend_handling, opts, object_number=None):
+    """Build one object's HSC z observation from shared option keys."""
+    z_kw = {
+        k: opts[k]
+        for k in (
+            "centroid_source", "defect_weighting",
+            "defect_fill", "metacal_noise",
+        )
+        if k in opts
+    }
+    if blend_handling != "none":
+        if object_number is not None:
+            z_kw["object_number"] = object_number
+        if "dilate_neighbour" in opts:
+            z_kw["dilate_neighbour"] = opts["dilate_neighbour"]
+    return z_observation(stamp, rng, blend_handling, **z_kw)
+
+
+def _reset_job_without_z(job, err):
+    """Clear a failed z stamp and rebuild the object's r-only prior and RNG."""
+    job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
+    job.stamp.epoch_failures.clear()
+    prior, rng = object_prior(job.stamp)
+    return job._replace(prior=prior, rng=rng)
+
+
 class StockBackend:
     """One object at a time on the CPU, through :func:`do_ngmix_metacal`.
 
@@ -3946,10 +3972,7 @@ class StockBackend:
         except Exception as err:
             if job.stamp.z is None:
                 return err
-            job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
-        job.stamp.epoch_failures.clear()
-        prior, rng = object_prior(job.stamp)
-        return self._fit(job._replace(prior=prior, rng=rng))
+            return self._fit(_reset_job_without_z(job, err))
 
     def fit(self, jobs):
         """Fit each job: a MetacalResult, or the exception it raised."""
@@ -4060,31 +4083,16 @@ class JaxBackend(StockBackend):
             "none" if self._per_image
             else self._obs_kwargs.get("blend_handling", "noisefill")
         )
-        z_kw = {
-            k: self._obs_kwargs[k]
-            for k in (
-                "centroid_source", "defect_weighting",
-                "defect_fill", "metacal_noise",
-            )
-            if k in self._obs_kwargs
-        }
-        if not self._per_image:
-            z_kw["object_number"] = job.obj_id
-            if "dilate_neighbour" in self._obs_kwargs:
-                z_kw["dilate_neighbour"] = self._obs_kwargs["dilate_neighbour"]
-        return z_observation(job.stamp, job.rng, blend, **z_kw)
+        return _z_obs_for(
+            job.stamp, job.rng, blend, self._obs_kwargs,
+            object_number=job.obj_id,
+        )
 
     def _retry_without_z(self, jobs, out, retry_items):
         """Refit objects whose joint z step failed on their r epochs alone."""
         if not retry_items:
             return
-        retry_jobs = []
-        for k, err in retry_items:
-            job = jobs[k]
-            job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
-            job.stamp.epoch_failures.clear()
-            prior, rng = object_prior(job.stamp)
-            retry_jobs.append(job._replace(prior=prior, rng=rng))
+        retry_jobs = [_reset_job_without_z(jobs[k], err) for k, err in retry_items]
         for (k, _), res in zip(retry_items, self.fit(retry_jobs)):
             out[k] = res
 
@@ -4377,10 +4385,14 @@ def do_per_image_metacal(
         defect_fill=defect_fill, weight_source=weight_source,
         metacal_noise=metacal_noise,
     )
-    z_obs = z_observation(
-        stamp, rng, "none", centroid_source=centroid_source,
-        defect_weighting=defect_weighting, defect_fill=defect_fill,
-        metacal_noise=metacal_noise,
+    z_obs = _z_obs_for(
+        stamp, rng, "none",
+        dict(
+            centroid_source=centroid_source,
+            defect_weighting=defect_weighting,
+            defect_fill=defect_fill,
+            metacal_noise=metacal_noise,
+        ),
     )
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
         gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs
@@ -4472,7 +4484,7 @@ def do_ngmix_metacal(
         dict (:func:`average_original_psf`). The two PSF dicts share keys but
         describe different PSFs; the named fields guard against transposing
         them. Unpacks positionally as ``resdict, psf_res, psf_orig_res``.
-        A stamp carrying an HSC z stamp (``stamp.z``, numba backend) is
+        A stamp carrying an HSC z stamp (``stamp.z``, numba or jax backend) is
         fitted jointly on its epochs and z as two bands, and gets
         ``stamp.z_psf``, the z band's two PSF fits; the PSF dicts returned
         are the epochs'.
@@ -4494,11 +4506,16 @@ def do_ngmix_metacal(
     if backend == "numba":
         from shapepipe.modules.ngmix_package import numba_metacal
 
-        z_obs = z_observation(
-            stamp, rng, blend_handling, centroid_source=centroid_source,
-            object_number=object_number, dilate_neighbour=dilate_neighbour,
-            defect_weighting=defect_weighting, defect_fill=defect_fill,
-            metacal_noise=metacal_noise,
+        z_obs = _z_obs_for(
+            stamp, rng, blend_handling,
+            dict(
+                centroid_source=centroid_source,
+                dilate_neighbour=dilate_neighbour,
+                defect_weighting=defect_weighting,
+                defect_fill=defect_fill,
+                metacal_noise=metacal_noise,
+            ),
+            object_number=object_number,
         )
         resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
             gal_obs_list, prior, metacal_noise, z_obs

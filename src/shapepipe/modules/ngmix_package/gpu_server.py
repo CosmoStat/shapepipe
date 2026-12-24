@@ -38,6 +38,7 @@ import json
 import mmap
 import os
 import queue
+import shutil
 import signal
 import sys
 import tempfile
@@ -73,7 +74,7 @@ def _put_shm(directory, arrays):
     fd, path = tempfile.mkstemp(prefix="sp-shm-", dir=directory)
     try:
         if total:
-            os.ftruncate(fd, total)
+            os.posix_fallocate(fd, 0, total)
             mm = mmap.mmap(fd, total)
             try:
                 for (_, a), (_, shape, _, off, nb) in zip(contigs, spec):
@@ -104,7 +105,7 @@ def _alloc_shm(directory, n_items, sample_out):
     mm = None
     try:
         if total:
-            os.ftruncate(fd, total)
+            os.posix_fallocate(fd, 0, total)
             mm = mmap.mmap(fd, total)
         arrays = {
             k: (np.ndarray(shape, dtype=np.dtype(dt), buffer=mm, offset=off)
@@ -204,7 +205,8 @@ class Request:
 class Server:
     def __init__(self, path, stats_path, batch_size):
         self.path, self.stats_path = path, stats_path
-        self.shm_dir = os.path.dirname(os.path.abspath(path))
+        self.shm_dir = os.path.abspath(path) + ".shm"
+        os.makedirs(self.shm_dir, exist_ok=True)
         self.engines = {}
         self.batch = batch_size
         self.cond = threading.Condition()
@@ -376,6 +378,8 @@ class Server:
     def serve(self):
         if os.path.exists(self.path):
             os.unlink(self.path)
+        shutil.rmtree(self.shm_dir, ignore_errors=True)
+        os.makedirs(self.shm_dir, exist_ok=True)
         listener = Listener(self.path, family="AF_UNIX")
         for target, args in ((self.accept, (listener,)),
                              (self.or_restart, (self.device_loop,)),
@@ -392,6 +396,7 @@ class Server:
             listener.close()
             for p in (self.path, self.path + ".turn"):
                 _unlink(p)
+            shutil.rmtree(self.shm_dir, ignore_errors=True)
 
 
 class ServerClient:
@@ -406,7 +411,7 @@ class ServerClient:
             os.write(fd, b".")
             path = paths[(os.fstat(fd).st_size - 1) % len(paths)]
             os.close(fd)
-        self.shm_dir = os.path.dirname(os.path.abspath(path))
+        self.shm_dir = os.path.abspath(path) + ".shm"
         # The server may still be starting when the first feeders do.
         for wait in range(120):
             try:
@@ -424,20 +429,23 @@ class ServerClient:
         """Fit packed buckets: mapping or iterable of ``(key, (arrays, cs))`` -> ``{key: out}``."""
         items = buckets.items() if hasattr(buckets, "items") else buckets
         sent = {}
-        for key, (arrays, cs) in items:
-            self._rid += 1
-            sent[self._rid] = key
-            in_shm = _put_shm(self.shm_dir, arrays)
-            try:
+        in_paths = []
+        try:
+            for key, (arrays, cs) in items:
+                self._rid += 1
+                sent[self._rid] = key
+                in_shm = _put_shm(self.shm_dir, arrays)
+                in_paths.append(in_shm[0])
                 self.conn.send((self._rid, key, in_shm, cs))
-            except BaseException:
-                _unlink(in_shm[0])
-                raise
-        out = {}
-        while len(out) < len(sent):
-            rid, out_meta = self.conn.recv()
-            out[sent[rid]] = _take_shm(*out_meta)
-        return out
+            out = {}
+            while len(out) < len(sent):
+                rid, out_meta = self.conn.recv()
+                out[sent[rid]] = _take_shm(*out_meta)
+            return out
+        except BaseException:
+            for p in in_paths:
+                _unlink(p)
+            raise
 
 
 def main():

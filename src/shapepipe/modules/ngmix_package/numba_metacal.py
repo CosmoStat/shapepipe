@@ -76,17 +76,6 @@ from .per_image_detection import (
 
 METACAL_TYPES = TYPES
 
-_INIT_LAM = LM_STEP_PARS["init_lam"]
-_LAM_DOWN = LM_STEP_PARS["lam_down"]
-_LAM_UP = LM_STEP_PARS["lam_up"]
-_LAM_MIN = LM_STEP_PARS["lam_min"]
-_LAM_MAX = LM_STEP_PARS["lam_max"]
-_LAM_EXHAUSTED = LM_STEP_PARS["lam_exhausted"]
-_GRAD_TOL = LM_STEP_PARS["grad_tol"]
-_DIAG_FLOOR = LM_STEP_PARS["diag_floor"]
-_DIAG_REG = LM_STEP_PARS["diag_reg"]
-_COV_REG = LM_STEP_PARS["cov_reg"]
-
 _SHEAR_MATS = shear_matrices()
 
 
@@ -523,7 +512,7 @@ def _cpu_static_grids(dim: int, npad: int, npix: int):
 
 
 @njit(cache=True)
-def psf_sigma(psf_img, jmat):
+def _psf_sigma_nb(psf_img, jmat, maxiter, etol, ttol, dilation_max):
     """Adaptive moments of the PSF stamp: the fitgauss reconvolution sigma
     [arcsec] before its dilation by ``1 + 2 step``, and whether they converged."""
     n = psf_img.shape[0]
@@ -538,7 +527,7 @@ def psf_sigma(psf_img, jmat):
     e2_old = 1e9
     T_old = 1e9
     ok = False
-    for _ in range(ADMOM_MAXITER):
+    for _ in range(maxiter):
         det = irr * icc - irc * irc
         if det <= 1e-200:
             break
@@ -604,7 +593,7 @@ def psf_sigma(psf_img, jmat):
         Irc = 0.5 * M2
         e1 = (Icc - Irr) / Tm
         e2 = 2.0 * Irc / Tm
-        if abs(e1 - e1_old) < ADMOM_ETOL and abs(e2 - e2_old) < ADMOM_ETOL and abs(Tm / T_old - 1.0) < ADMOM_TTOL:
+        if abs(e1 - e1_old) < etol and abs(e2 - e2_old) < etol and abs(Tm / T_old - 1.0) < ttol:
             ok = True
             break
         detm = Irr * Icc - Irc * Irc
@@ -629,8 +618,16 @@ def psf_sigma(psf_img, jmat):
         return 0.0, False
     T_out = irr + icc
     emag = math.hypot((icc - irr) / T_out, 2.0 * irc / T_out)
-    dil = min(1.0 + 2.0 * (math.sqrt(1.0 + emag) - 1.0), PSF_DILATION_MAX)
+    dil = min(1.0 + 2.0 * (math.sqrt(1.0 + emag) - 1.0), dilation_max)
     return math.sqrt(0.5 * T_out * dil), True
+
+
+def psf_sigma(psf_img, jmat):
+    """Adaptive moments of the PSF stamp: the fitgauss reconvolution sigma
+    [arcsec] before its dilation by ``1 + 2 step``, and whether they converged."""
+    return _psf_sigma_nb(
+        psf_img, jmat, ADMOM_MAXITER, ADMOM_ETOL, ADMOM_TTOL, PSF_DILATION_MAX
+    )
 
 
 def _pad_shifted(src: np.ndarray, pad: np.ndarray, dim: int, r: int):
@@ -770,10 +767,10 @@ def _moments(pars, psf_T, e):
 
 
 @njit(cache=True)
-def _det_ok(pars, psf_T):
+def _det_ok(pars, psf_T, det_min):
     for e in range(psf_T.shape[0]):
         irr, irc, icc = _moments(pars, psf_T, e)
-        if not (irr * icc - irc * irc > DET_MIN and irr + icc > DET_MIN):
+        if not (irr * icc - irc * irc > det_min and irr + icc > det_min):
             return False
     return True
 
@@ -851,7 +848,7 @@ def _pack_active(images, weights, vs, us):
 
 
 @njit(cache=True, fastmath=True)
-def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band):
+def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
     """Chi2 of the data over radial-bucketed active pixels."""
     cv, cu = pars[0], pars[1]
     cen_r = math.hypot(cv, cu)
@@ -862,13 +859,13 @@ def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, ba
     for e in range(E):
         F = pars[5 + band[e]]
         irr, irc, icc = _moments(pars, psf_T, e)
-        det = max(irr * icc - irc * irc, DET_MIN)
+        det = max(irr * icc - irc * irc, det_min)
         idet = 1.0 / det
         drr, drc, dcc = irr * idet, irc * idet, icc * idet
         drc2 = 2.0 * drc
         anorm_F = F * areas[e] / (2.0 * math.pi * math.sqrt(det))
         lam_max = 0.5 * (irr + icc + math.hypot(irr - icc, 2.0 * irc))
-        r_cut = cen_r + math.sqrt(80.0 * max(lam_max, DET_MIN))
+        r_cut = cen_r + math.sqrt(80.0 * max(lam_max, det_min))
         b_cut = int(r_cut * inv_dr) + 1
         if b_cut > nrings:
             b_cut = nrings
@@ -891,7 +888,7 @@ def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, ba
 
 
 @njit(cache=True, fastmath=True)
-def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band):
+def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
     """Chi2 of the data, its Gauss-Newton normal matrix and gradient, and each band's S/N sums."""
     n_band = pars.shape[0] - 5
     H_band = np.zeros((n_band, 6, 6))
@@ -923,7 +920,7 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
         irr = c_irr * T + 0.5 * psf_T[e]
         irc = c_irc * T
         icc = c_icc * T + 0.5 * psf_T[e]
-        det = max(irr * icc - irc * irc, DET_MIN)
+        det = max(irr * icc - irc * irc, det_min)
         idet = 1.0 / det
         drr = irr * idet
         drc = irc * idet
@@ -931,7 +928,7 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
         drc2 = 2.0 * drc
         anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
         lam_max = 0.5 * (irr + icc + math.hypot(irr - icc, 2.0 * irc))
-        r_cut = cen_r + math.sqrt(80.0 * max(lam_max, DET_MIN))
+        r_cut = cen_r + math.sqrt(80.0 * max(lam_max, det_min))
         b_cut = int(r_cut * inv_dr) + 1
         if b_cut > nrings:
             b_cut = nrings
@@ -1070,13 +1067,13 @@ def _prior_normal(pars, cen_sigma, g_sigma, H, grad):
 
 
 @njit(cache=True)
-def _in_bounds(pars, T_min, T_max, F_min, F_max):
+def _in_bounds(pars, g_max, T_min, T_max, F_min, F_max):
     gsq = pars[2] * pars[2] + pars[3] * pars[3]
     for p in pars:
         if not math.isfinite(p):
             return False
     return (
-        gsq < G_MAX * G_MAX
+        gsq < g_max * g_max
         and T_min <= pars[4] <= T_max
         and np.all(pars[5:] >= F_min) and np.all(pars[5:] <= F_max)
     )
@@ -1086,44 +1083,46 @@ def _in_bounds(pars, T_min, T_max, F_min, F_max):
 def _lm(
     init, images, weights, vs, us, areas, psf_T, band, cen_sigma, g_sigma,
     T_min, T_max, F_min, F_max, max_iter, ftol, xtol, accept_tol,
+    g_max, det_min, init_lam, lam_down, lam_up, lam_min, lam_max,
+    lam_exhausted, grad_tol, diag_floor, diag_reg,
 ):
     """Levenberg-Marquardt minimisation of chi2 / 2 - ln(prior).
 
     Stops when an accepted step changes the cost by less than ``ftol`` or
     the parameters by less than ``xtol`` (relative), or when no damping
-    lowers the cost (converged if the gradient is below 1e-2 there). A fit
+    lowers the cost (converged if the gradient is below ``grad_tol`` there). A fit
     still moving after ``max_iter`` steps is converged if its last accepted
     step met ``accept_tol``. Returns
     ``(pars, converged, n_iter, chi2, H, s2n_num, s2n_den)``.
     """
     pars = init.copy()
     n_par = pars.shape[0]
-    if not _det_ok(pars, psf_T):
+    if not _det_ok(pars, psf_T, det_min):
         none = np.zeros(n_par - 5)
         return pars, False, 0, 0.0, np.zeros((n_par, n_par)), none, none
     p_im, p_ie, p_v, p_u, ring_off, ring_tail = _pack_active(images, weights, vs, us)
     chi2, H, grad, s2n_num, s2n_den = _data_normal(
-        pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band
+        pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min
     )
     cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
     if not math.isfinite(cost):
         return pars, False, 0, chi2, H, s2n_num, s2n_den
-    lam = _INIT_LAM
+    lam = init_lam
     loose = False
     A = np.empty((n_par, n_par))
     for it in range(max_iter):
         for a in range(n_par):
             for b in range(n_par):
                 A[a, b] = H[a, b]
-            A[a, a] += lam * max(H[a, a], _DIAG_FLOOR) + _DIAG_REG
+            A[a, a] += lam * max(H[a, a], diag_floor) + diag_reg
         dp = np.linalg.solve(A, -grad)
         if not np.all(np.isfinite(dp)):
             dp[:] = 0.0
         trial = pars + dp
         tcost = np.inf
-        if _in_bounds(trial, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T):
+        if _in_bounds(trial, g_max, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T, det_min):
             tcost = 0.5 * (
-                _data_cost(trial, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band)
+                _data_cost(trial, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min)
                 + _prior_cost(trial, cen_sigma, g_sigma)
             )
         if tcost < cost:
@@ -1133,17 +1132,17 @@ def _lm(
             )
             pars = trial
             chi2, H, grad, s2n_num, s2n_den = _data_normal(
-                pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band
+                pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min
             )
             cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
-            lam = max(lam * _LAM_DOWN, _LAM_MIN)
+            lam = max(lam * lam_down, lam_min)
             loose = rel_df < accept_tol or rel_dx < accept_tol
             if rel_df < ftol or rel_dx < xtol:
                 return pars, True, it + 1, chi2, H, s2n_num, s2n_den
-        elif lam >= _LAM_EXHAUSTED:
+        elif lam >= lam_exhausted:
             return (
                 pars,
-                math.sqrt(np.sum(grad * grad)) < _GRAD_TOL,
+                math.sqrt(np.sum(grad * grad)) < grad_tol,
                 it + 1,
                 chi2,
                 H,
@@ -1151,7 +1150,7 @@ def _lm(
                 s2n_den,
             )
         else:
-            lam = min(lam * _LAM_UP, _LAM_MAX)
+            lam = min(lam * lam_up, lam_max)
     return pars, loose, max_iter, chi2, H, s2n_num, s2n_den
 
 
@@ -1191,14 +1190,19 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
         np.asarray(init, dtype=np.float64), images, weights, vs, us, areas,
         psf_T, band, cen_sigma, g_sigma, T_min, T_max, F_min, F_max,
         LM_PARS["max_iter"], LM_PARS["ftol"], LM_PARS["xtol"],
-        LM_PARS["accept_tol"],
+        LM_PARS["accept_tol"], G_MAX, DET_MIN,
+        LM_STEP_PARS["init_lam"], LM_STEP_PARS["lam_down"],
+        LM_STEP_PARS["lam_up"], LM_STEP_PARS["lam_min"],
+        LM_STEP_PARS["lam_max"], LM_STEP_PARS["lam_exhausted"],
+        LM_STEP_PARS["grad_tol"], LM_STEP_PARS["diag_floor"],
+        LM_STEP_PARS["diag_reg"],
     )
-    if not converged or not _det_ok(pars, psf_T):
+    if not converged or not _det_ok(pars, psf_T, DET_MIN):
         return assemble_fit_result(None, None, 0.0, FIT_FAILED, n_iter)
     n_par = len(pars)
     n_pix = int(np.count_nonzero(weights > 0))
     try:
-        cov = np.linalg.inv(H + _COV_REG * np.eye(n_par)) * (
+        cov = np.linalg.inv(H + LM_STEP_PARS["cov_reg"] * np.eye(n_par)) * (
             chi2 / max(n_pix - n_par, 1)
         )
     except np.linalg.LinAlgError:
@@ -1215,14 +1219,14 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
 
 
 @njit(cache=True, fastmath=True)
-def _template_flux(images, weights, vs, us, areas, psf_T):
+def _template_flux_nb(images, weights, vs, us, areas, psf_T, det_min, flux_min, flux_max):
     """Least-squares flux of a PSF-shaped template at the origin, in
-    [FLUX_INIT_MIN, FLUX_INIT_MAX]."""
+    [flux_min, flux_max]."""
     xc = 0.0
     m2 = 0.0
     E, Ny, Nx = images.shape
     for e in range(E):
-        s2 = max(0.5 * psf_T[e], math.sqrt(DET_MIN))
+        s2 = max(0.5 * psf_T[e], math.sqrt(det_min))
         inv_s2 = 1.0 / s2
         anorm = areas[e] / (2.0 * math.pi * s2)
         for r in range(Ny):
@@ -1237,7 +1241,14 @@ def _template_flux(images, weights, vs, us, areas, psf_T):
                 tw = tpl * w
                 xc += tw * images[e, r, c]
                 m2 += tw * tpl
-    return min(max(xc / max(m2, 1.0e-30), FLUX_INIT_MIN), FLUX_INIT_MAX)
+    return min(max(xc / max(m2, 1.0e-30), flux_min), flux_max)
+
+
+def _template_flux(images, weights, vs, us, areas, psf_T):
+    return _template_flux_nb(
+        images, weights, vs, us, areas, psf_T,
+        DET_MIN, FLUX_INIT_MIN, FLUX_INIT_MAX,
+    )
 
 
 @njit(cache=True, fastmath=True)

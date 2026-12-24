@@ -249,13 +249,10 @@ class JaxEngine:
     batch_size : int
         51-pixel stamps per device call (:func:`.batches.lanes`; the last
         call of a bucket is padded).
-    fp32_metacal : bool
-        Run the metacal FFTs and FusionFilter in IEEE single precision
-        (target PSF moments, shear transforms, and LM fits stay in double).
     """
 
     def __init__(self, metacal_noise="fusion", metacal_psf="fitgauss",
-                 batch_size=512, fp32_metacal=True):
+                 batch_size=512):
         if metacal_psf not in ("fitgauss", "azgauss"):
             raise ValueError(
                 f"the jax backend supports metacal_psf fitgauss or azgauss,"
@@ -264,7 +261,6 @@ class JaxEngine:
         self.mode = metacal_noise
         self.psf_mode = metacal_psf
         self.batch_size = batch_size
-        self.fp32 = fp32_metacal
         self._fns = {}
 
     def _fn(self, n, program="pipeline", n_bands=1):
@@ -276,7 +272,7 @@ class JaxEngine:
             else:
                 mcal = make_batched_metacal_fn(
                     stamp_size=n, mode=self.mode, psf_mode=self.psf_mode,
-                    fp32=self.fp32, step=SHEAR_STEP,
+                    fp32=True, step=SHEAR_STEP,
                     noise_table=program == "patches",
                 )
                 fn = partial(PROGRAMS[program], mcal, n_bands)

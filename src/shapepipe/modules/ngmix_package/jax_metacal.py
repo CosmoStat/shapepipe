@@ -38,17 +38,6 @@ from .batches import (
 )
 from .per_image_detection import NOISE_SIGMAS
 
-# Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
-# Piece a in {0, 1, 2} evaluates sum_k c[a, k] * (|x| - a)^k.
-_QUINTIC_COEFFS_NP = np.array(
-    [
-        [1.0, 0.0, 0.0, -95.0 / 12.0, 23.0 / 2.0, -55.0 / 12.0],
-        [0.0, -2.0 / 3.0, 1.0 / 24.0, 33.0 / 8.0, -139.0 / 24.0, 55.0 / 24.0],
-        [0.0, 1.0 / 12.0, 1.0 / 12.0, -7.0 / 8.0, 7.0 / 6.0, -11.0 / 24.0],
-    ],
-    dtype=np.float64,
-)
-
 # Standard 5 MetaCal views: noshear, 1p, 1m, 2p, 2m
 METACAL_TYPES = TYPES
 
@@ -137,17 +126,6 @@ def _quintic_gather_2d_padded(
         return jnp.sum(jnp.matmul(patch, wx, precision=jax.lax.Precision.HIGHEST) * wy)
 
     return jax.vmap(_one_pt)(kx.ravel(), ky.ravel()).reshape(kx.shape)
-
-
-def _quintic_gather_2d(
-    tab: jax.Array,
-    kx: jax.Array,
-    ky: jax.Array,
-    npad: int,
-    coeffs: jax.Array | None = None,
-) -> jax.Array:
-    """Separable 6x6 quintic interpolation of periodic k-table at coordinates (kx, ky)."""
-    return _quintic_gather_2d_padded(_pad_ktable_cyclic6(tab), kx, ky, npad)
 
 
 def _maxk_scan_jax(
@@ -480,18 +458,6 @@ def _fitgauss_target_sigma_and_ok(
     return sigma_base * (1.0 + 2.0 * step), psf_ok
 
 
-def fitgauss_target_sigma_jax(
-    psf_img: jax.Array,
-    jmat: jax.Array,
-    step: float = SHEAR_STEP,
-) -> jax.Array:
-    """Compute exact dilated fitgauss target PSF sigma [arcsec] matching ngmix/metacal.
-
-    Mirrors ngmix.metacal.fitgauss_target_psf.get_fitgauss_target_psf + dilate(1 + 2*step).
-    """
-    return _fitgauss_target_sigma_and_ok(psf_img, jmat, step=step)[0]
-
-
 def azgauss_target_sigma_jax(
     psf_img: jax.Array,
     jmat: jax.Array,
@@ -544,8 +510,6 @@ def _metacal_single_epoch_impl(
     step: float,
     ring_mask: jax.Array,
     ring_idx: jax.Array,
-    qcoeffs64: jax.Array,
-    qcoeffs_run: jax.Array,
     shear_mats: jax.Array,  # (5, 2, 2)
     noise_table: bool = False,
 ) -> tuple[jax.Array, jax.Array]:
@@ -775,8 +739,6 @@ def make_batched_metacal_fn(
     ring_mask_np, ring_idx_np = _ring_mask_and_index_np(npad)
     ring_mask = jnp.asarray(ring_mask_np)
     ring_idx = jnp.asarray(ring_idx_np)
-    qcoeffs64 = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float64)
-    qcoeffs_run = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float32 if fp32 else jnp.float64)
     shear_mats = jnp.asarray(shear_matrices(step), dtype=jnp.float64)
 
     def _one_epoch(img, noi, psf, wt, jmat):
@@ -801,8 +763,6 @@ def make_batched_metacal_fn(
             step=step,
             ring_mask=ring_mask,
             ring_idx=ring_idx,
-            qcoeffs64=qcoeffs64,
-            qcoeffs_run=qcoeffs_run,
             shear_mats=shear_mats,
             noise_table=noise_table,
         )
