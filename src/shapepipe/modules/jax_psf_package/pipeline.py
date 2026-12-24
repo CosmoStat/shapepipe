@@ -87,6 +87,7 @@ from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
     fit_2d_bf_stamp_stage1,
     fit_rung2_stage1,
+    without_leftover_sky,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     GALAXY_REFERENCE_FLUX_SLOT,
@@ -321,6 +322,7 @@ def jax_nonaffine_star_fields(
     if int(np.sum(tr_base_s1)) < 20:
         return {}
 
+    exp = without_leftover_sky(exp, cfg, tr_base_s1)
     s1 = fit_rung2_stage1(exp, cfg, tr_base_s1)
     L_glob_40 = s1["L_glob_40"]
     P0 = s1["P0"]

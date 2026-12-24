@@ -5,6 +5,9 @@ arbitrary non-affine optical aberrations across all 40 MegaCam CCDs (critical
 below 0.60 arcsec seeing where 23-32% of focal-plane pixel PSF variance is
 strictly non-affine):
 
+Each star's leftover sky, measured on its own outskirts, is taken off first
+(``without_leftover_sky``).
+
 Stage 1 (Exact Joint 40-CCD Bayesian Non-Affine Pixel Field):
   - Solves exposure-mean PSF P_0 on an oversampled (0.7-px or 0.5-px) grid via
     matrix-free Conjugate Gradient using DATASEC-masked vignets, fixed
@@ -28,7 +31,7 @@ Stage 2 (Unified Fisher-Optimal Cross-CCD GP + Brighter-Fatter + Chromatic):
     MegaCam WFC chromatic + Maunakea DCR layer, exact LOO, and Sigma_PSF(x)).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 import os
 import time
@@ -444,30 +447,14 @@ def _pack_ccd_tensors(
     )
 
 
-def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
-    """Run Stage 1 of standalone zero-PSFEx non-affine 40-CCD pixel PSF (``P_0`` + ``L_glob_40``).
-
-    Returns padded exposure arrays, precomputed Lanczos ``(kx, ky)``, ``L_glob_40``,
-    ``P0``, Stage-1 native predictions ``s0_s1``, ``f_hat``, ``var``, ``chi2_s1``,
-    ``base_theta_np``, and Stage-1 diagnostics.
-    """
-    t0 = time.time()
+def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
+    """Exposure-mean PSF ``P0`` on the oversampled grid, with the padded arrays it is fitted from."""
     n_nat = exp.stamp_size
     sampling = float(cfg.sampling)
     a = int(cfg.lanczos_a)
     n_mod = int(round((n_nat - 1) / sampling)) + 1
     if n_mod % 2 == 0:
         n_mod += 1
-    n_c = min(int(cfg.n_nat_var), n_nat)
-    if n_c % 2 == 0:
-        n_c += 1
-    n_v = min(n_mod, int(np.ceil((n_c - 1 + 2 * a) / sampling)) + 1)
-    if n_v % 2 == 0:
-        n_v = min(n_mod, n_v + 1)
-    if n_v % 2 == 0:
-        n_v -= 1
-    v_start = (n_mod - n_v) // 2
-    v_end = v_start + n_v
 
     N = exp.n_stars
     N_pad = next_bucket(N, STAR_BUCKETS)
@@ -524,7 +511,66 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
     p0_nat0 = render_single_stamp_with_mats(P0, kx_zero, ky_zero)
     p0_sum = float(jnp.sum(p0_nat0))
     P0 = P0 / max(p0_sum, 1e-12)
-    _, _, T_p0_init = jax_adaptive_moments(p0_nat0 / max(p0_sum, 1e-12))
+
+    return dict(
+        P0=P0, p0_nat=p0_nat0 / max(p0_sum, 1e-12), sampling=sampling, lanczos_a=a, n_nat=n_nat, n_mod=n_mod,
+        N_pad=N_pad, vig_j=vig_j, msk_j=msk_j, sky_var_j=sky_var_j, inv_gain_j=inv_gain_j, off_j=off_j,
+        ccd_j=ccd_j, psi_j=psi_j, kx_all=kx_all, ky_all=ky_all, kx_zero=kx_zero, ky_zero=ky_zero,
+        alpha_all=alpha_all, ap20=ap20,
+    )
+
+
+SKY_MIN_RADIUS = 18.0  # native px: where a star's leftover sky is measured
+
+
+def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> ExposureData:
+    """The exposure with each star's leftover sky taken off its stamp.
+
+    The sky is the star's own: the 3-sigma clipped mean, beyond
+    ``SKY_MIN_RADIUS``, of the stamp minus the exposure's mean PSF at the star's
+    flux. It does not depend on how the image's background was made.
+    """
+    m = _fit_mean_psf(exp, cfg, tr_base)
+    N = exp.n_stars
+    model = render_single_stamp_with_mats(m["P0"], m["kx_all"], m["ky_all"])
+    flux, _, _ = flux_and_smooth_var_jax(m["vig_j"], m["msk_j"], model, m["sky_var_j"], m["inv_gain_j"])
+    rest = exp.vignets - np.asarray(flux[:, None, None] * model)[:N]
+    x = np.arange(exp.stamp_size) - exp.stamp_size // 2
+    outskirts = exp.masks & (np.hypot(x[None, :], x[:, None]) > SKY_MIN_RADIUS)
+    sky = np.zeros((N, 1, 1))
+    for _ in range(6):
+        k = outskirts & (np.abs(rest - sky) < 3.0 * exp.sky_std[:, None, None])
+        sky = np.sum(rest * k, axis=(1, 2), keepdims=True) / np.maximum(np.sum(k, axis=(1, 2), keepdims=True), 1)
+    return replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
+
+
+def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
+    """Run Stage 1 of standalone zero-PSFEx non-affine 40-CCD pixel PSF (``P_0`` + ``L_glob_40``).
+
+    Returns padded exposure arrays, precomputed Lanczos ``(kx, ky)``, ``L_glob_40``,
+    ``P0``, Stage-1 native predictions ``s0_s1``, ``f_hat``, ``var``, ``chi2_s1``,
+    ``base_theta_np``, and Stage-1 diagnostics.
+    """
+    t0 = time.time()
+    m = _fit_mean_psf(exp, cfg, tr_base)
+    P0, sampling, a, n_nat, n_mod, N_pad = (m[k] for k in ("P0", "sampling", "lanczos_a", "n_nat", "n_mod", "N_pad"))
+    vig_j, msk_j, sky_var_j, inv_gain_j = (m[k] for k in ("vig_j", "msk_j", "sky_var_j", "inv_gain_j"))
+    off_j, ccd_j, psi_j, ap20 = (m[k] for k in ("off_j", "ccd_j", "psi_j", "ap20"))
+    kx_all, ky_all, kx_zero, ky_zero = (m[k] for k in ("kx_all", "ky_all", "kx_zero", "ky_zero"))
+    alpha_all = m["alpha_all"]
+    N = exp.n_stars
+    n_c = min(int(cfg.n_nat_var), n_nat)
+    if n_c % 2 == 0:
+        n_c += 1
+    n_v = min(n_mod, int(np.ceil((n_c - 1 + 2 * a) / sampling)) + 1)
+    if n_v % 2 == 0:
+        n_v = min(n_mod, n_v + 1)
+    if n_v % 2 == 0:
+        n_v -= 1
+    v_start = (n_mod - n_v) // 2
+    v_end = v_start + n_v
+
+    _, _, T_p0_init = jax_adaptive_moments(m["p0_nat"])
     sigma_psf_nat = float(np.sqrt(max(float(T_p0_init[0]) / 2.0, 0.7)))
 
     s0_p0 = render_single_stamp_with_mats(P0, kx_all, ky_all)
@@ -697,6 +743,7 @@ def fit_rung2_nonaffine_exposure(
     te_idx = np.flatnonzero(exp.reserve)
     N = exp.n_stars
 
+    exp = without_leftover_sky(exp, cfg, tr_base)
     s1 = fit_rung2_stage1(exp, cfg, tr_base)
     L_glob_40 = s1["L_glob_40"]
     P0 = s1["P0"]
