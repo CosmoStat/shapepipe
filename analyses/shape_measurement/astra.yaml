@@ -178,7 +178,7 @@ decisions:
       them inside the release cuts.
       The workflow runs numba, in data and image simulations alike:
       per-image detection (detection.per_image_detection) needs numba or jax, and numba needs no
-      GPU. Values: NGMIX_RUNNER.NGMIX_BACKEND = numba; ngmix.py::NGMIX_BACKEND = "stock".
+      GPU. Values: config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
     options:
       stock:
         label: ngmix + esheldon/metacal (GalSim)

@@ -330,7 +330,7 @@ def test_the_gpu_servers_addresses_enter_the_container(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.write_config()
     servers = {f"APPTAINERENV_{name}": "server.sock" for name in (
-        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER")}
+        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER")}
     with resolve_dag(campaign, launch_env=servers):
         assert {name: os.environ.get(name) for name in servers} == servers
 
@@ -349,6 +349,20 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
         # the composition is spelled (cat a b, or cat a; cat b).
         assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
                          merge.shellcmd)
+
+
+def test_the_jax_engine_reaches_ngmix_and_fits_one_band(tmp_path, resolve_dag):
+    campaign = Campaign(tmp_path / "jax", "data", "psfex")
+    campaign.config["ngmix_backend"] = "jax"
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert "export SP_NGMIX_BACKEND='jax'" in job.params.pre
+    campaign.config["hsc_z_dir"] = "/hsc/z"
+    campaign.write_config()
+    with pytest.raises(Exception, match="fits two bands"):
+        with resolve_dag(campaign):
+            pass
 
 
 def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):

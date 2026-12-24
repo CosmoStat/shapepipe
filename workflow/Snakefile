@@ -562,6 +562,11 @@ if not isinstance(PER_IMAGE_DETECTION, bool):
         f"per_image_detection must be true or false, got {PER_IMAGE_DETECTION!r}.")
 # Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
 HSC_Z_DIR = config.get("hsc_z_dir") or ""
+NGMIX_BACKEND = config["ngmix_backend"]
+if NGMIX_BACKEND not in ("numba", "jax"):
+    raise WorkflowError(f"Invalid ngmix_backend={NGMIX_BACKEND!r}; expected numba or jax.")
+if HSC_Z_DIR and NGMIX_BACKEND != "numba":
+    raise WorkflowError("hsc_z_dir needs ngmix_backend: numba, the engine that fits two bands.")
 # Per-pixel inverse-variance weight source for ngmix: the exposure weight maps
 # that weightmask calibrates, or, where the survey's own weights are read, the
 # background's scatter.

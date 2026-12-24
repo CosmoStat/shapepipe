@@ -353,6 +353,12 @@ max_mem_mb: 750000
 # ngmix chunks per tile.
 ngmix_chunks: 8
 
+# Engine of metacalibration and the Gaussian fits: numba, on the CPU, or jax, the same
+# estimator on GPUs, which fits r alone. A jax run needs a job with GPUs (shards.sbatch),
+# apptainer_args: --nv and JAX's CUDA plugin on pythonpath.
+# @sc [decision:shape_measurement.metacal_engine]
+ngmix_backend: numba
+
 # Measure galaxies with the PSF fitted without the reserve stars, in the zero-flux
 # limit as otherwise; without it they get the fit to every star.
 # tau_2 (galaxy shapes against reserve-star residuals) sees errors of the PSF model
@@ -518,7 +524,7 @@ tractor:
 # model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
 # stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them.
 # frostz_photoz: true turns it on, with the trained weights a user puts in
-# inputs.aux (frostz_bundle.npz; README.md, "What a run reads"), and so does
+# inputs.aux (frostz_bundle.npz; README.md, "What goes in"), and so does
 # naming other weights in frostz.bundle. It needs tractor.bands and
 # tractor.dust_map. Its columns (final_cat_frostz.param) go into the final
 # catalogue, and each tile's table to frostz_sed-<tile>.parquet.

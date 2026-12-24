@@ -28,8 +28,8 @@
 #   sp status [-c FILE] [-v]
 #                      per-shard state and cost (workflow/scripts/shards.py).
 #   sp stage [-c FILE] [--connections N]
-#                      fetch the campaign's inputs (README.md, "What a run
-#                      reads") for `retrieve: symlink`; login node, resumable
+#                      fetch the campaign's inputs (README.md, "What goes
+#                      in") for `retrieve: symlink`; login node, resumable
 #                      (workflow/scripts/stage_cadc.py).
 #   sp report [ARGS...]  emit run_report.json (mid-run is fine).
 #   sp container VERB    manage the image every job runs inside: pull, status,
@@ -64,7 +64,7 @@
 #                     the run config, else nibi); also selects the machines:
 #                     entry, and must match `machine:` if both are set
 #   SP_SNAKEMAKE_ENV  venv that holds snakemake (default: Nibi's), made once per
-#                     machine as in README.md, "Quick start"; without it, the
+#                     machine as in README.md, "Run it"; without it, the
 #                     snakemake on PATH
 #   SP_RUN_CONFIG     same as -c, and what the jobs read; -c wins
 #   SP_STATE_DIR      snakemake state and code snapshot (default <run_dir>-state)
