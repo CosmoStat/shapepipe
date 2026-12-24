@@ -39,7 +39,8 @@ DUST_MAP = "sfd_ebv.fits"
 FROSTZ_BUNDLE = "frostz_bundle-v1-own.npz"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # The psf_star_selection values whose veto is defined on Gaia DR4.
-GAIA_DR4_SELECTIONS = ("star_selection_hsm_gaia_dr4", "star_selection_locus_gaia_dr4")
+GAIA_DR4_SELECTIONS = ("star_selection_gaia_single", "star_selection_hsm_gaia_dr4",
+                       "star_selection_locus_gaia_dr4")
 # psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
 # its colour term. tests/module/test_psfex_reg.py holds them to psfex_reg.py.
 PIXEL_PSF_PRIORS = {

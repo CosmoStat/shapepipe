@@ -10,7 +10,7 @@ from tests.workflow.harness import EXAMPLES, Campaign
 # and shapes seats measured, those that are still keys. Its engines were all
 # `cpu`, which on a node without a GPU is what the default `auto` runs.
 TESTED = {
-    "psf_star_selection": "star_selection_hsm_gaia_90",
+    "psf_star_selection": "star_selection_gaia_single",
     "psfex_reg_prior": "stack5",
     "tractor_photometry": True,
     "frostz_photoz": True,

@@ -139,9 +139,12 @@ if _missing := stage_cadc.missing_inputs(config):
 # bright-star locus (18 < r < 22.5), excludes calibrated Gaia DR4 Cut A
 # binaries from the PSF fit and flags them (GAIA_BINARY = 1) in the validation
 # star catalogue (90/10 split); `star_selection_locus_gaia_dr4` applies the
-# same DR4 veto and flagging to the windowed-size 4-sigma stellar locus.
+# same DR4 veto and flagging to the windowed-size 4-sigma stellar locus;
+# `star_selection_gaia_single` fits only the stars Gaia DR4 shows to be single and
+# flags the others (GAIA_BINARY = 1 or 2; 90/10 split).
 # @sc [decision:star_selection_psf.star_selection_box]
 PSF_STAR_SELECTIONS = (
+    "star_selection_gaia_single",
     "star_selection",
     "star_selection_hsm_gaia",
     "star_selection_hsm_gaia_90",
@@ -158,6 +161,7 @@ if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
 STAR_TEST_RATIO = (
     0 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_all"
     else 10 if PSF_STAR_SELECTION in (
+        "star_selection_gaia_single",
         "star_selection_hsm_gaia_90",
         "star_selection_hsm_gaia_dr4",
         "star_selection_locus_gaia_dr4",
@@ -205,6 +209,12 @@ elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
 elif FETCH_EXP_GAIA and run_config.lacks_gaia_binaries(config):
     # exp_gaia_stars fetches the DR3 binaries around each exposure on data.
     _gaia_cats = {}
+if (INPUT_TYPE == "data" and PSF_STAR_SELECTION == "star_selection_gaia_single"
+        and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5"))):
+    note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so "
+         "psf_star_selection: star_selection_gaia_single fits every star it does "
+         "not call a binary; gaia_dr4_unions.h5 tells which stars are certainly "
+         "single.", "warning")
 refuse_missing_gaia_cats(
     PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
     f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")

@@ -497,3 +497,202 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
             lambda_quad=0.0,
             prior_mode="jax_pixel_chromatic",
         )
+
+
+def test_header_p_see_and_star_colour_table_provenance():
+    """Header JPSF_PSE controls size scaling in both header evaluators, and
+    JPSF_SCT / JPSF_PSE are written and harvested by the pipeline."""
+    from shapepipe.modules.jax_psf_package.chromatic import (
+        MEGACAM_CALIBRATED_PHYS,
+        evaluate_chromatic_from_header,
+    )
+    from shapepipe.modules.jax_psf_package.pipeline import _write_jpsf_headers
+
+    assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
+    assert MEGACAM_CALIBRATED_PHYS.p_see == pytest.approx(0.84)
+
+    hdr = fits.Header()
+    _write_jpsf_headers(
+        hdr,
+        dict(
+            c_noise_g=1.0,
+            floor_g=0.002,
+            bf_g1=0.0,
+            bf_t=-0.001,
+            sig_g1=0.003,
+            sig_t=0.01,
+            chrom_mode="phys_prior",
+            n_chrom_valid=1200,
+            star_colour_table="gaia2d_desi",
+            p_see=0.84,
+            tan2_z=0.3,
+            dcr_u1=-0.5,
+            dcr_u2=0.866,
+            T_psf=0.18,
+            chrom_dg1=0.0,
+            chrom_dg2=0.0,
+            chrom_dT=0.0,
+            ref_b_ln=0.0,
+            ref_v_dcr=MEAN_STAR_VDCR,
+        ),
+    )
+    assert hdr["JPSF_SCT"] == "gaia2d_desi"
+    assert hdr["JPSF_PSE"] == pytest.approx(0.84)
+
+    # Difference between JPSF_PSE=0.9504 and JPSF_PSE=0.84 must equal (0.9504-0.84)*db
+    rng = np.random.default_rng(77)
+    b_ln = rng.uniform(-0.02, 0.02, size=32)
+    v_dcr = np.full(32, MEAN_STAR_VDCR)
+    valid = np.ones(32, dtype=bool)
+    pos = np.column_stack([rng.uniform(200, 1800, 32), rng.uniform(200, 4400, 32)])
+    xa, ya = focal_plane_arcmin(10, pos)
+
+    hdr_old = hdr.copy()
+    hdr_old["JPSF_PSE"] = 0.9504
+    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+    d_old = evaluate_chromatic_3_from_header(hdr_old, b_ln, v_dcr, valid, xa, ya)
+    np.testing.assert_allclose(d_old[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+
+    d_new_ch = evaluate_chromatic_from_header(hdr, b_ln, v_dcr, 10, pos, chrom_valid=valid)
+    d_old_ch = evaluate_chromatic_from_header(hdr_old, b_ln, v_dcr, 10, pos, chrom_valid=valid)
+    np.testing.assert_allclose(d_new_ch, d_new, atol=1e-12)
+    np.testing.assert_allclose(d_old_ch, d_old, atol=1e-12)
+
+
+def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
+    """2D Gaia (BP-RP, r) table is smooth across magnitudes including r > 21.5,
+    shifts faint red stars redward relative to bright stars, and supplies
+    0.25-mag knots for unmatched stars beyond r = 21.0."""
+    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+        FAINT_STAR_MAG_KNOTS,
+        GAIA_MAG_KNOTS,
+        GAIA_STAR_COLOUR_TABLE,
+        OWN_STAR_COLOUR_TABLE,
+        gaia_star_spectral_moments,
+        star_spectral_moments,
+    )
+
+    assert GAIA_STAR_COLOUR_TABLE == "gaia2d_desi"
+    assert OWN_STAR_COLOUR_TABLE == "own_desi"
+    assert GAIA_MAG_KNOTS[-1] > 22.0
+    assert FAINT_STAR_MAG_KNOTS[-1] > 22.2
+
+    r_grid = np.linspace(18.0, 22.5, 46)
+    b_grid, _, ok = gaia_star_spectral_moments(np.full_like(r_grid, 2.0), mag_r=r_grid)
+    assert np.all(ok)
+    assert np.all(np.isfinite(b_grid))
+    assert b_grid[32] < b_grid[10] - 0.005
+    assert b_grid[40] < b_grid[32] - 0.003
+    assert np.max(np.abs(np.diff(b_grid))) < 0.003
+
+    r_faint = np.array([21.0, 21.25, 21.5, 21.75, 22.0, 22.25, 22.5])
+    b_unm, _, ok_unm = gaia_star_spectral_moments(
+        np.full_like(r_faint, np.nan), mag_r=r_faint
+    )
+    assert np.all(ok_unm)
+    assert b_unm[0] > b_unm[3] > b_unm[-1]
+
+    b_own, _, ok_own = star_spectral_moments(
+        r_i=np.array([0.0, 0.5, 1.2]),
+        g_r=np.array([0.4, 1.0, 1.4]),
+    )
+    assert np.all(ok_own)
+    assert b_own[0] > b_own[1] > b_own[2]
+
+
+def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
+    """Headers lacking JPSF_PSE evaluate with 0.9504 in both evaluators, and
+    _build_ccd_meta reports JPSF_SCT='none' when fewer than 20 stars have
+    valid colour and 'attached' when catalogue-attached colours are used."""
+    from shapepipe.modules.jax_psf_package.chromatic import (
+        ChromaticConfig,
+        evaluate_chromatic_from_header,
+    )
+    from shapepipe.modules.jax_psf_package.pipeline import (
+        _build_ccd_meta,
+        _write_jpsf_headers,
+    )
+
+    hdr = fits.Header()
+    _write_jpsf_headers(
+        hdr,
+        dict(
+            c_noise_g=1.0,
+            floor_g=0.002,
+            bf_g1=0.0,
+            bf_t=-0.001,
+            sig_g1=0.003,
+            sig_t=0.01,
+            chrom_mode="phys_prior",
+            n_chrom_valid=500,
+            star_colour_table="gaia2d_desi",
+            p_see=0.84,
+            tan2_z=0.3,
+            dcr_u1=-0.5,
+            dcr_u2=0.866,
+            T_psf=0.18,
+            chrom_dg1=0.0,
+            chrom_dg2=0.0,
+            chrom_dT=0.0,
+            ref_b_ln=0.0,
+            ref_v_dcr=MEAN_STAR_VDCR,
+        ),
+    )
+    hdr_no_pse = hdr.copy()
+    del hdr_no_pse["JPSF_PSE"]
+
+    rng = np.random.default_rng(19)
+    b_ln = rng.uniform(-0.02, 0.02, size=16)
+    v_dcr = np.full(16, MEAN_STAR_VDCR)
+    valid = np.ones(16, dtype=bool)
+    pos = np.column_stack([rng.uniform(200, 1800, 16), rng.uniform(200, 4400, 16)])
+    xa, ya = focal_plane_arcmin(10, pos)
+
+    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+    d_abs = evaluate_chromatic_3_from_header(hdr_no_pse, b_ln, v_dcr, valid, xa, ya)
+    np.testing.assert_allclose(d_abs[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+
+    d_abs_ch = evaluate_chromatic_from_header(hdr_no_pse, b_ln, v_dcr, 10, pos, chrom_valid=valid)
+    np.testing.assert_allclose(d_abs_ch, d_abs, atol=1e-12)
+
+    s2 = dict(
+        bf_slopes_3=np.zeros(3),
+        eb_noise=dict(c_noise_g=1.0, floor_g=0.002),
+        chrom_fit=dict(chrom_delta_coef=np.zeros((3, 1))),
+    )
+    sig_c = np.full((10, 3), 0.003)
+    base_ctx = dict(
+        b_ln=np.zeros(25),
+        v_dcr_45=np.full(25, MEAN_STAR_VDCR),
+        tan2_z=0.2,
+        dcr_u1=0.0,
+        dcr_u2=1.0,
+        T_psf=0.18,
+    )
+    cfg = ChromaticConfig(mode="phys_prior")
+
+    # Fewer than 20 valid stars -> always "none", even if a table name was passed
+    ctx_low = {**base_ctx, "valid": np.array([True] * 10 + [False] * 15)}
+    m_low = _build_ccd_meta(
+        s2, sig_c, model_name="nonaffine", lanczos_a=7, norm_half="",
+        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_low,
+        star_colour_table="gaia2d_desi",
+    )
+    assert m_low["star_colour_table"] == "none"
+
+    # >= 20 valid stars with empty table name -> "attached"
+    ctx_hi = {**base_ctx, "valid": np.ones(25, dtype=bool)}
+    m_att = _build_ccd_meta(
+        s2, sig_c, model_name="nonaffine", lanczos_a=7, norm_half="",
+        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
+        star_colour_table="",
+    )
+    assert m_att["star_colour_table"] == "attached"
+
+    # >= 20 valid stars with explicit table name -> that name
+    m_gaia = _build_ccd_meta(
+        s2, sig_c, model_name="nonaffine", lanczos_a=7, norm_half="",
+        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
+        star_colour_table="gaia2d_desi",
+    )
+    assert m_gaia["star_colour_table"] == "gaia2d_desi"

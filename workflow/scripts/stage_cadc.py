@@ -168,8 +168,8 @@ def missing_by_hand(cfg):
             "the weights `sp stage` fetches, or train new ones with "
             "`python -m shapepipe.modules.frostz_package.train`.")
     selection, binaries = cfg.get("psf_star_selection"), cfg.get("gaia_binary_cat")
-    if (selection in run_config.GAIA_DR4_SELECTIONS and binaries
-            and not Path(binaries).is_file()):
+    if (selection in run_config.GAIA_DR4_SELECTIONS
+            and binaries not in (None, "", "none") and not Path(binaries).is_file()):
         lines.append(
             f"{binaries} is missing: the Gaia DR4 stars of the whole survey, whose "
             f"binaries psf_star_selection: {selection} rejects. Build it once with "

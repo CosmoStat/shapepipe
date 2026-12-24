@@ -72,7 +72,7 @@ with its checksum. A run that lacks a file stops before any job and names it.
 | UNIONS sky masks, 11 HealSparse maps | CADC |
 | Gaia DR3 stars around each tile and exposure: star masks, binaries, star colours | ESA |
 | dust map, SFD E(B−V) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175) |
-| Gaia DR4 binaries of the whole survey, `gaia_dr4_unions.h5` | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, into `inputs.aux`; only for the DR4 star selections and Candide's default |
+| Gaia DR4 stars of the whole survey, `gaia_dr4_unions.h5`: which are certainly single, and which binaries | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, into `inputs.aux` |
 | photo-z weights, trained on this pipeline's own photometry (`python -m shapepipe.modules.frostz_package.train`) | [GitHub release](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) |
 
 ## What comes out
@@ -91,7 +91,7 @@ then `compare` the two summaries.
 | step | rule | what it does |
 |---|---|---|
 | masks and weights | `exp_split`, `exp_weightmask` | splits an exposure by CCD, masks saturation, bleed trails, cosmic rays and satellite trails, makes inverse-variance weights |
-| PSF | `exp_psf` | selects stars and fits the PSF to their pixels, all 40 CCDs together, with a term for each star's colour |
+| PSF | `exp_psf` | selects stars, takes the sky left around each off its stamp, and fits the PSF to the pixels of those Gaia DR4 shows to be single, all 40 CCDs together, with a term for each star's colour |
 | detection | `exp_psf`, `tile_detect` | finds, splits and measures the stars of each CCD and the objects of the coadd, which is filtered with its own PSF, with ShapePipe's own code (`utilities/detection.py`) |
 | photometry, photo-z | `tile_tractor` | fits every object in every band with Tractor, then frostz's redshift and spectrum |
 | PSF at the galaxies | `tile_vignets` | the PSF of each exposure at each galaxy's position and colour |
@@ -145,7 +145,7 @@ measured there is that of the catalogue. What differs from data:
 | key | what it holds | arrays |
 |---|---|---|
 | `gaia_star_cat` | the stars, for the tile's star masks | `ra`, `dec` [deg], `phot_g_mean_mag` |
-| `gaia_binary_cat` | the stars to keep out of the PSF fit | `ra`, `dec` [deg]; empty arrays reject none |
+| `gaia_binary_cat` | the stars to keep out of the PSF fit. All others count as single, so with empty arrays the fit takes stars down to r = 22.5, where on data Gaia is sure of few beyond r = 21.3; list the faint ones in that proportion to fit the stars the data are fitted to | `ra`, `dec` [deg]; empty arrays reject none |
 | `gaia_colour_cat` | the stars' colours, if they have any: the PSF then keeps its colour term, given photo-z | `ra`, `dec` [deg], `bp_rp` |
 
 `config/cfis_image_sims/` holds files of its own only where the images are named differently;
