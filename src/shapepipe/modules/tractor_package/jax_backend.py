@@ -90,6 +90,7 @@ FIRST_ROUND = 8
 MAX_STEPS = 40
 
 _COMPILED_FIT: dict[tuple, object] = {}
+_COMPILED_FIT_BATCHED: dict[tuple, tuple] = {}
 _COMPILED_GAAP: dict[tuple, object] = {}
 
 
@@ -1261,6 +1262,487 @@ def chunk_for(
     return int(2**exp_val)
 
 
+def _get_batched_kernels(
+    dev,
+    stamp_s: int,
+    n_src: int,
+    n_bands: int,
+    fft_n: int,
+    wm: np.ndarray,
+    keep_images: bool,
+    with_gaap: bool,
+    m_cap: int,
+    batch_size: int,
+):
+    """Compile (once per canonical shape) the 4 loop-free GPU/batched kernels."""
+    key = (
+        str(dev),
+        stamp_s,
+        n_src,
+        n_bands,
+        tuple(wm.tolist()),
+        bool(keep_images),
+        bool(with_gaap),
+        int(m_cap),
+        int(batch_size),
+    )
+    if key in _COMPILED_FIT_BATCHED:
+        return _COMPILED_FIT_BATCHED[key]
+
+    kx, ky = (jax.device_put(k, dev) for k in kgrid(fft_n))
+    tbl = jax.device_put(
+        jnp.asarray(hankel_table()["s_hat"], dtype=jnp.float32),
+        dev,
+    )
+    wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
+    uniform_wm = bool(np.all(wm == 1.0))
+    psig = jax.device_put(jnp.asarray(_PRIOR_SIG, dtype=jnp.float32), dev)
+
+    def _trial_one(
+        pidx, th, c2, hm, gv, lam_cur, t0, a, b, pt, ac, fr, d, w, pk,
+        sky_f, is_init,
+    ):
+        pki = pk[pidx]
+        df = d.reshape(n_bands, -1)
+        wf = w.reshape(n_bands, -1)
+        trial_lm, gain = _lm_trial_theta(th, hm, gv, lam_cur)
+        trial = jnp.where(is_init, th, trial_lm)
+        ti = _templates_for_scene(
+            trial, a, b, pt, ac, pki, kx, ky, tbl, stamp_s, fft_n
+        )
+        tf = (ti * ac[:, None, None, None]).reshape(
+            n_src, n_bands, stamp_s * stamp_s
+        )
+        ta, act = _augment_sky(tf, ac, sky_f)
+        fl, gr, rs, c2b = _solve_fluxes(ta, df, wf, act)
+        pr = (trial - t0) / psig
+        c2n = jnp.sum(c2b * wm_j) + jnp.sum(pr * pr * fr[:, None])
+        ok_step = jnp.isfinite(c2n) & (c2n < c2)
+        ok = jnp.where(is_init, jnp.bool_(True), ok_step)
+        lam_step = jnp.clip(
+            jnp.where(ok_step, lam_cur * 0.3, lam_cur * 8.0), 1e-6, 1e8
+        )
+        lamn = jnp.where(is_init, lam_cur, lam_step)
+        conv = jnp.where(
+            is_init,
+            jnp.bool_(False),
+            (jnp.abs(gain) < CHI2_TOL) | (lam_step > LAMBDA_STOP),
+        )
+        return trial, c2n, ok, lamn, conv, tf, fl, gr, rs, c2b
+
+    def _grad_one(pidx, th, t0, a, b, pt, ac, fr, w, tf, fl, gr, rs, pk, sky_f):
+        pki = pk[pidx]
+        wf = w.reshape(n_bands, -1)
+        ta, _ = _augment_sky(tf, ac, sky_f)
+        dti = _grads_for_scene(
+            th, a, b, pt, ac & fr, pki, kx, ky, tbl, stamp_s, fft_n
+        )
+        return _build_lm_hg(
+            th, t0, ac, fr, ta, fl, gr, rs, dti, wf, wm_j, stamp_s
+        )
+
+    def _final_one(
+        pidx, x0_i, y0_i, pt, ac, fr, d, w, sw, sfl, sky_f,
+        th, c2, conv, ns, tf, fl, gr, rs, c2b, htt, cr, pk,
+    ):
+        pki = pk[pidx]
+        df = d.reshape(n_bands, -1)
+        wf = w.reshape(n_bands, -1)
+        if not uniform_wm:
+            dt_fin = _grads_for_scene(
+                th, x0_i, y0_i, pt, ac & fr, pki, kx, ky, tbl, stamp_s, fft_n
+            )
+            ta_fin, _ = _augment_sky(tf, ac, sky_f)
+            dt_flat = dt_fin.reshape(
+                n_src, NPAR, n_bands, stamp_s * stamp_s
+            ) * (ac & fr)[:, None, None, None]
+            jac_c = (
+                dt_flat * fl[:, :n_src].T[:, None, :, None]
+            ).reshape(n_src * NPAR, n_bands, stamp_s * stamp_s)
+            jac_cw = jac_c * wf[None]
+            htt = jac_cw.reshape(n_src * NPAR, -1) @ jac_c.reshape(
+                n_src * NPAR, -1
+            ).T
+            cr = jnp.einsum("ibp,kbp->bik", jac_cw, ta_fin)
+
+        out = _finalize_from_state(
+            th,
+            x0_i,
+            y0_i,
+            pt,
+            ac,
+            fr,
+            pki,
+            df,
+            wf,
+            kx,
+            ky,
+            stamp_s,
+            fft_n,
+            sky=sky_f,
+            t_flat=tf,
+            flux_all=fl,
+            gram=gr,
+            resid=rs,
+            chi2b=c2b,
+            h_tt=htt,
+            cross=cr,
+            with_shape_cov=True,
+            with_skysig=True,
+            keep_images=bool(keep_images),
+            sig_floor=sfl,
+        )
+        pout = _psf_eval_from_templates(
+            tf,
+            th[0],
+            x0_i[0],
+            y0_i[0],
+            ac,
+            pki,
+            df,
+            wf,
+            kx,
+            ky,
+            tbl,
+            stamp_s,
+            fft_n,
+            sky=sky_f,
+        )
+        out.update(
+            theta=th,
+            chi2=c2,
+            converged=conv,
+            n_steps=ns,
+            bound_hit=_bound_hit_target(th[0]),
+            psf_flux=pout["flux"],
+            psf_flux_ivar=pout["flux_ivar"],
+            psf_chi2=pout["chi2b"],
+            psf_rchisq=pout["rchisq"],
+        )
+        if with_gaap:
+            sky_stamp = out["sky_level"][:, None, None] * (d != 0.0)
+            gf, gv = _gaap_one(
+                d - sky_stamp, w, pki, x0_i[0], y0_i[0], sw,
+                kx, ky, stamp_s, fft_n,
+            )
+            out["gaap"] = gf
+            out["gaap_var"] = gv
+        return out
+
+    @partial(
+        jax.jit,
+        donate_argnums=(13, 14, 17, 18, 19, 20, 21, 22, 23, 24),
+    )
+    def trial_batch(
+        idx, pk, pidx, t0, x0, y0, pt, ac, fr, d, w, sky_f, is_init,
+        th_b, c2_b, hm_b, gv_b, lam_b, conv_b, ns_b,
+        tf_b, fl_b, gr_b, rs_b, c2b_b,
+    ):
+        tr, c2n, ok, lamn, conv, tf, fl, gr, rs, c2b = jax.vmap(
+            lambda i: _trial_one(
+                pidx[i], th_b[i], c2_b[i], hm_b[i], gv_b[i], lam_b[i],
+                t0[i], x0[i], y0[i], pt[i], ac[i], fr[i], d[i], w[i],
+                pk, sky_f, is_init,
+            )
+        )(idx)
+
+        def upd_ok(buf, val):
+            mask = ok.reshape((-1,) + (1,) * (val.ndim - 1))
+            return buf.at[idx].set(jnp.where(mask, val, buf[idx]))
+
+        ns_next = jnp.where(is_init, ns_b[idx], ns_b[idx] + 1)
+        return (
+            ok,
+            conv,
+            upd_ok(th_b, tr),
+            upd_ok(c2_b, c2n),
+            lam_b.at[idx].set(lamn),
+            conv_b.at[idx].set(conv),
+            ns_b.at[idx].set(ns_next),
+            upd_ok(tf_b, tf),
+            upd_ok(fl_b, fl),
+            upd_ok(gr_b, gr),
+            upd_ok(rs_b, rs),
+            upd_ok(c2b_b, c2b),
+        )
+
+    @partial(jax.jit, donate_argnums=(16, 17, 18, 19))
+    def grad_batch(
+        idx, pk, pidx, t0, x0, y0, pt, ac, fr, w, sky_f,
+        th_b, tf_b, fl_b, gr_b, rs_b, hm_b, gv_b, htt_b, cr_b,
+    ):
+        hm, gv, htt, cr = jax.vmap(
+            lambda i: _grad_one(
+                pidx[i], th_b[i], t0[i], x0[i], y0[i], pt[i], ac[i], fr[i],
+                w[i], tf_b[i], fl_b[i], gr_b[i], rs_b[i], pk, sky_f,
+            )
+        )(idx)
+        return (
+            hm_b.at[idx].set(hm),
+            gv_b.at[idx].set(gv),
+            htt_b.at[idx].set(htt),
+            cr_b.at[idx].set(cr),
+        )
+
+    @jax.jit
+    def final_batch(
+        idx, pk, pidx, x0, y0, pt, ac, fr, d, w, sw, sfl, sky_f,
+        th_b, c2_b, conv_b, ns_b, tf_b, fl_b, gr_b, rs_b, c2b_b, htt_b, cr_b,
+    ):
+        return jax.vmap(
+            lambda i: _final_one(
+                pidx[i], x0[i], y0[i], pt[i], ac[i], fr[i], d[i], w[i], sw[i],
+                sfl, sky_f, th_b[i], c2_b[i], conv_b[i], ns_b[i],
+                tf_b[i], fl_b[i], gr_b[i], rs_b[i], c2b_b[i], htt_b[i], cr_b[i],
+                pk,
+            )
+        )(idx)
+
+    kernels = (trial_batch, grad_batch, final_batch)
+    _COMPILED_FIT_BATCHED[key] = kernels
+    return kernels
+
+
+def _fit_scenes_batched(
+    data: np.ndarray,
+    ivar: np.ndarray,
+    psf_k: jax.Array,
+    psf_index: np.ndarray,
+    x0: np.ndarray,
+    y0: np.ndarray,
+    theta0: np.ndarray,
+    point: np.ndarray,
+    active: np.ndarray,
+    free: np.ndarray,
+    wm: np.ndarray,
+    n_iter: int,
+    chunk: int,
+    keep_images: bool,
+    sky: bool,
+    sig_w: np.ndarray | None,
+    dev,
+    sig_floor: float,
+    start: np.ndarray,
+) -> dict[str, np.ndarray]:
+    """Fit scenes on GPU (or batched device) with compacted two-queue LM.
+
+    Uploads each super-chunk's stamps once, runs 1-FFT chi2-only trial steps
+    across only unconverged scenes, runs 6-FFT gradient updates only on
+    accepted scenes, and reuses the resident templates and normal matrices in
+    the final evaluation pass.
+    """
+    n_scenes, n_bands, stamp_s, _ = data.shape
+    n_src = x0.shape[1]
+    fft_n = fft_size(stamp_s)
+    with_gaap = sig_w is not None
+    sig_w_arr = (
+        np.zeros(n_scenes, dtype=np.float32) if sig_w is None else sig_w
+    )
+
+    small_b = min(chunk, max(chunk // 8, 8))
+    tflat_bytes = max(n_src * n_bands * stamp_s * stamp_s * 4, 1)
+    max_cap = max(
+        chunk, int(2 ** np.floor(np.log2(max(4e8 / tflat_bytes, 1.0))))
+    )
+    super_cap = min(max(chunk * 4, 256), max_cap)
+
+    # Reuse super_cap kernels if already compiled (e.g. sky=True refit),
+    # otherwise pick small_b when the entire call fits inside it.
+    super_key = (
+        str(dev), stamp_s, n_src, n_bands, tuple(wm.tolist()),
+        bool(keep_images), bool(with_gaap), int(super_cap), int(small_b),
+    )
+    if super_key not in _COMPILED_FIT_BATCHED and n_scenes <= small_b:
+        m_cap = small_b
+    else:
+        m_cap = super_cap
+
+    psf_k_dev = jax.device_put(psf_k, dev)
+    sfl_dev = jax.device_put(np.float32(sig_floor), dev)
+    sky_dev = jax.device_put(np.bool_(sky), dev)
+    true_dev = jax.device_put(np.bool_(True), dev)
+    false_dev = jax.device_put(np.bool_(False), dev)
+    final_bs = small_b if m_cap == small_b else chunk
+
+    def _kernels(bs: int):
+        return _get_batched_kernels(
+            dev, stamp_s, n_src, n_bands, fft_n, wm,
+            keep_images, with_gaap, m_cap, bs,
+        )
+
+    def _pad_buf(arr, sl, dtype):
+        sub = np.asarray(arr[sl], dtype=dtype)
+        m = len(sub)
+        out = np.empty((m_cap + 1,) + sub.shape[1:], dtype=dtype)
+        out[:m] = sub
+        # Fill unused slots + sentinel row m_cap with finite scene 0.
+        out[m:] = sub[0]
+        return jax.device_put(out, dev)
+
+    def _batches(idx_np: np.ndarray, fixed_bs: int | None = None):
+        n = len(idx_np)
+        bs0 = fixed_bs if fixed_bs is not None else (
+            small_b if n <= small_b else chunk
+        )
+        out = []
+        for s in range(0, n, bs0):
+            sub = idx_np[s : s + bs0]
+            m = len(sub)
+            bs = (
+                fixed_bs
+                if fixed_bs is not None
+                else (small_b if m <= small_b else bs0)
+            )
+            pad = np.full(bs, m_cap, dtype=np.int32)
+            pad[:m] = sub
+            out.append((bs, jax.device_put(pad, dev), sub))
+        return out
+
+    all_outs = []
+    for s0 in range(0, n_scenes, m_cap):
+        sl = slice(s0, min(s0 + m_cap, n_scenes))
+        m_cur = sl.stop - sl.start
+
+        pidx_d = _pad_buf(psf_index, sl, np.int32)
+        t0_d = _pad_buf(theta0, sl, np.float32)
+        th_b = _pad_buf(start, sl, np.float32)
+        x0_d = _pad_buf(x0, sl, np.float32)
+        y0_d = _pad_buf(y0, sl, np.float32)
+        pt_d = _pad_buf(point, sl, np.bool_)
+        ac_d = _pad_buf(active, sl, np.bool_)
+        fr_d = _pad_buf(free, sl, np.bool_)
+        d_d = _pad_buf(data, sl, np.float32)
+        w_d = _pad_buf(ivar, sl, np.float32)
+        sw_d = _pad_buf(sig_w_arr, sl, np.float32)
+
+        buf_n = m_cap + 1
+        c2_b = jax.device_put(np.zeros((buf_n,), dtype=np.float32), dev)
+        eye_h = np.broadcast_to(
+            np.eye(n_src * NPAR, dtype=np.float32),
+            (buf_n, n_src * NPAR, n_src * NPAR),
+        ).copy()
+        hm_b = jax.device_put(eye_h, dev)
+        gv_b = jax.device_put(
+            np.zeros((buf_n, n_src * NPAR), dtype=np.float32), dev
+        )
+        lam_b = jax.device_put(
+            np.full((buf_n,), LAMBDA_START, dtype=np.float32), dev
+        )
+        conv_b = jax.device_put(np.zeros((buf_n,), dtype=np.bool_), dev)
+        ns_b = jax.device_put(np.zeros((buf_n,), dtype=np.int32), dev)
+        tf_b = jax.device_put(
+            np.zeros(
+                (buf_n, n_src, n_bands, stamp_s * stamp_s), dtype=np.float32
+            ),
+            dev,
+        )
+        fl_b = jax.device_put(
+            np.zeros((buf_n, n_bands, n_src + 1), dtype=np.float32), dev
+        )
+        gr_b = jax.device_put(
+            np.zeros((buf_n, n_bands, n_src + 1, n_src + 1), dtype=np.float32),
+            dev,
+        )
+        rs_b = jax.device_put(
+            np.zeros((buf_n, n_bands, stamp_s * stamp_s), dtype=np.float32),
+            dev,
+        )
+        c2b_b = jax.device_put(
+            np.zeros((buf_n, n_bands), dtype=np.float32), dev
+        )
+        htt_b = jax.device_put(
+            np.zeros((buf_n, n_src * NPAR, n_src * NPAR), dtype=np.float32),
+            dev,
+        )
+        cr_b = jax.device_put(
+            np.zeros(
+                (buf_n, n_bands, n_src * NPAR, n_src + 1), dtype=np.float32
+            ),
+            dev,
+        )
+
+        # Step 0: initial primal + derivative evaluation on all m_cur scenes.
+        all_idx = np.arange(m_cur, dtype=np.int32)
+        for bs, idx_j, _ in _batches(all_idx):
+            trial_b, grad_b, _ = _kernels(bs)
+            (
+                _, _, th_b, c2_b, lam_b, conv_b, ns_b,
+                tf_b, fl_b, gr_b, rs_b, c2b_b,
+            ) = trial_b(
+                idx_j, psf_k_dev, pidx_d, t0_d, x0_d, y0_d, pt_d,
+                ac_d, fr_d, d_d, w_d, sky_dev, true_dev,
+                th_b, c2_b, hm_b, gv_b, lam_b, conv_b, ns_b,
+                tf_b, fl_b, gr_b, rs_b, c2b_b,
+            )
+            hm_b, gv_b, htt_b, cr_b = grad_b(
+                idx_j, psf_k_dev, pidx_d, t0_d, x0_d, y0_d, pt_d,
+                ac_d, fr_d, w_d, sky_dev,
+                th_b, tf_b, fl_b, gr_b, rs_b, hm_b, gv_b, htt_b, cr_b,
+            )
+
+        # Compacted two-queue LM iterations.
+        active_np = all_idx
+        for _ in range(n_iter):
+            if len(active_np) == 0:
+                break
+            acc_list = []
+            still_list = []
+            for bs, idx_j, sub in _batches(active_np):
+                trial_b, _, _ = _kernels(bs)
+                (
+                    ok, conv, th_b, c2_b, lam_b, conv_b, ns_b,
+                    tf_b, fl_b, gr_b, rs_b, c2b_b,
+                ) = trial_b(
+                    idx_j, psf_k_dev, pidx_d, t0_d, x0_d, y0_d, pt_d,
+                    ac_d, fr_d, d_d, w_d, sky_dev, false_dev,
+                    th_b, c2_b, hm_b, gv_b, lam_b, conv_b, ns_b,
+                    tf_b, fl_b, gr_b, rs_b, c2b_b,
+                )
+                m = len(sub)
+                ok_h, conv_h = jax.device_get((ok[:m], conv[:m]))
+                ok_np = np.asarray(ok_h)
+                conv_np = np.asarray(conv_h)
+                if ok_np.any():
+                    acc_list.append(sub[ok_np])
+                if (~conv_np).any():
+                    still_list.append(sub[~conv_np])
+            if acc_list:
+                acc_idx = np.concatenate(acc_list)
+                for bs, idx_j, _ in _batches(acc_idx):
+                    _, grad_b, _ = _kernels(bs)
+                    hm_b, gv_b, htt_b, cr_b = grad_b(
+                        idx_j, psf_k_dev, pidx_d, t0_d, x0_d, y0_d, pt_d,
+                        ac_d, fr_d, w_d, sky_dev,
+                        th_b, tf_b, fl_b, gr_b, rs_b, hm_b, gv_b, htt_b, cr_b,
+                    )
+            active_np = (
+                np.concatenate(still_list)
+                if still_list
+                else np.empty(0, dtype=np.int32)
+            )
+
+        # Final evaluation reusing resident templates and normal matrices.
+        inflight = None
+        _, _, final_b = _kernels(final_bs)
+        for _, idx_j, sub in _batches(all_idx, fixed_bs=final_bs):
+            res = final_b(
+                idx_j, psf_k_dev, pidx_d, x0_d, y0_d, pt_d, ac_d, fr_d,
+                d_d, w_d, sw_d, sfl_dev, sky_dev,
+                th_b, c2_b, conv_b, ns_b,
+                tf_b, fl_b, gr_b, rs_b, c2b_b, htt_b, cr_b,
+            )
+            if inflight is not None:
+                all_outs.append(_to_host(*inflight))
+            inflight = (len(sub), res)
+        all_outs.append(_to_host(*inflight))
+
+    out = {k: np.concatenate([o[k] for o in all_outs]) for k in all_outs[0]}
+    if with_gaap:
+        gv = np.maximum(out.pop("gaap_var"), 0.0)
+        out["gaap_err"] = np.sqrt(gv).astype(np.float32)
+    return out
+
+
 def fit_scenes(
     data: np.ndarray,
     ivar: np.ndarray,
@@ -1306,25 +1788,42 @@ def fit_scenes(
     )
     with_gaap = sig_w is not None
     dev = device if device is not None else jax.devices()[0]
+    free_arr = active if free is None else free
+    start_arr = theta0 if start is None else start
 
-    def _cache_key(ch):
-        return (
-            str(dev),
-            stamp_s,
-            n_src,
-            n_bands,
-            tuple(wm.tolist()),
-            bool(keep_images),
-            bool(with_gaap),
-            ch,
+    if chunk > 1:
+        return _fit_scenes_batched(
+            data=data,
+            ivar=ivar,
+            psf_k=psf_k,
+            psf_index=psf_index,
+            x0=x0,
+            y0=y0,
+            theta0=theta0,
+            point=point,
+            active=active,
+            free=free_arr,
+            wm=wm,
+            n_iter=n_iter,
+            chunk=chunk,
+            keep_images=keep_images,
+            sky=sky,
+            sig_w=sig_w,
+            dev=dev,
+            sig_floor=sig_floor,
+            start=start_arr,
         )
 
-    # Reuse an already-compiled full-chunk executable instead of compiling a
-    # smaller chunk variant (e.g. during sky=True refits of flagged subsets).
-    small = min(chunk, max(chunk // 8, 8))
-    if _cache_key(chunk) not in _COMPILED_FIT and n_scenes <= small:
-        chunk = small
-    key = _cache_key(chunk)
+    key = (
+        str(dev),
+        stamp_s,
+        n_src,
+        n_bands,
+        tuple(wm.tolist()),
+        bool(keep_images),
+        bool(with_gaap),
+        1,
+    )
     if key not in _COMPILED_FIT:
         kx, ky = (jax.device_put(k, dev) for k in kgrid(fft_n))
         tbl = jax.device_put(
@@ -1332,81 +1831,60 @@ def fit_scenes(
             dev,
         )
         wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
-        is_single = chunk == 1
         uniform_wm = bool(np.all(wm == 1.0))
 
-        def _batch_fn(psfk_cells, limit, sfl, sky_f, scenes):
+        def _single_fn(psfk_cells, limit, sfl, sky_f, scenes):
             def one(pidx, st, lam, t0, a, b, pt, ac, fr, d, w, sw):
                 return _fit_one(
                     st, lam, t0, a, b, pt, ac, fr, psfk_cells[pidx], d, w, wm_j,
                     kx, ky, tbl, stamp_s, fft_n, limit, sky_f,
                     keep_images=bool(keep_images),
                     sig_w=sw if with_gaap else None, sig_floor=sfl,
-                    skip_inactive=is_single,
-                    cheap_trial=is_single,
+                    skip_inactive=True,
+                    cheap_trial=True,
                     uniform_wm=uniform_wm,
                 )
 
-            if is_single:
-                return jax.tree.map(
-                    lambda x: x[None],
-                    one(*(s[0] for s in scenes)),
-                )
-            return jax.vmap(one)(*scenes)
+            return jax.tree.map(
+                lambda x: x[None],
+                one(*(s[0] for s in scenes)),
+            )
 
-        _COMPILED_FIT[key] = jax.jit(_batch_fn)
+        _COMPILED_FIT[key] = jax.jit(_single_fn)
 
     fn = _COMPILED_FIT[key]
     psf_k_dev = jax.device_put(psf_k, dev)
     sfl_dev = jax.device_put(np.float32(sig_floor), dev)
     sky_dev = jax.device_put(np.bool_(sky), dev)
 
-    def _round(rows, start, lam, limit):
-        """Fit the scenes ``rows`` with up to ``limit`` steps from ``start``."""
-        columns = (
-            (psf_index, np.int32),
-            (start, np.float32),
-            (lam, np.float32),
-            (theta0, np.float32),
-            (x0, np.float32),
-            (y0, np.float32),
-            (point, np.bool_),
-            (active, np.bool_),
-            (active if free is None else free, np.bool_),
-            (data, np.float32),
-            (ivar, np.float32),
-            (np.zeros(n_scenes) if sig_w is None else sig_w, np.float32),
-        )
-        outs, inflight = [], None
-        for first in range(0, len(rows), chunk):
-            sub = rows[first : first + chunk]
-            # A short batch repeats its last scene.
-            full = np.concatenate([sub, np.repeat(sub[-1:], chunk - len(sub))])
-            scenes = [
-                jax.device_put(np.asarray(c[full], dtype=t), dev)
-                for c, t in columns
-            ]
-            res = fn(psf_k_dev, np.int32(limit), sfl_dev, sky_dev, scenes)
-            if inflight is not None:
-                outs.append(_to_host(*inflight))
-            inflight = (len(sub), res)
-        outs.append(_to_host(*inflight))
-        return {k: np.concatenate([o[k] for o in outs]) for k in outs[0]}
-
-    limit = n_iter if chunk == 1 else min(FIRST_ROUND, n_iter)
     lam0 = np.full(n_scenes, LAMBDA_START, dtype=np.float32)
-    out = _round(
-        np.arange(n_scenes), theta0 if start is None else start, lam0, limit
+    columns = (
+        (psf_index, np.int32),
+        (start_arr, np.float32),
+        (lam0, np.float32),
+        (theta0, np.float32),
+        (x0, np.float32),
+        (y0, np.float32),
+        (point, np.bool_),
+        (active, np.bool_),
+        (free_arr, np.bool_),
+        (data, np.float32),
+        (ivar, np.float32),
+        (np.zeros(n_scenes) if sig_w is None else sig_w, np.float32),
     )
-    done = limit
-    while done < n_iter and not out["converged"].all():
-        rows = np.flatnonzero(~out["converged"])
-        limit = min(2 * limit, n_iter - done)
-        again = _round(rows, out["theta"], out["lam"], limit)
-        again["n_steps"] += out["n_steps"][rows]
-        for k, v in again.items():
-            out[k][rows] = v
-        done += limit
+    outs, inflight = [], None
+    for i in range(n_scenes):
+        sl = slice(i, i + 1)
+        scenes = [
+            jax.device_put(np.asarray(c[sl], dtype=t), dev)
+            for c, t in columns
+        ]
+        res = fn(psf_k_dev, np.int32(n_iter), sfl_dev, sky_dev, scenes)
+        if inflight is not None:
+            outs.append(_to_host(*inflight))
+        inflight = (1, res)
+    outs.append(_to_host(*inflight))
+    out = {k: np.concatenate([o[k] for o in outs]) for k in outs[0]}
     out.pop("lam")
     if with_gaap:
         gv = np.maximum(out.pop("gaap_var"), 0.0)
