@@ -21,7 +21,7 @@ non-additive resources (mem_mb, cpus) sum, with layers split when a global
 constraint is exceeded and group width set by the widest layer. The additive
 resource ``runtime`` takes the maximum within each layer and sums across layers.
 This chain is strictly linear, one job per level, so the group asks for
-max(mem_mb) = 8000*attempt, max(threads) = 4 and sum(runtime) = 150 min.
+max(mem_mb) = 4000*attempt, one thread and sum(runtime) = 150 min.
 Attempt scaling survives grouping: ``GroupJob.attempt``'s setter clears the
 cached group resources and re-sets ``attempt`` on every member (jobs.py), and
 ``GroupJob.restart_times`` is the max over members — so tile_get_images'
@@ -62,9 +62,9 @@ rule tile_uncompress:
     params:
         pre = lambda wc: unit_pre("tile_uncompress", wc.tile),
         script_hash = SCRIPT_HASH
-    threads: 4
+    threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 8000 * attempt,
+        mem_mb = lambda wc, attempt: 1000 * attempt,
         runtime = 60
     shell:
         sp_shell("tile_uncompress", "config_tile_Uz.ini")

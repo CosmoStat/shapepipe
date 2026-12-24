@@ -164,11 +164,7 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
     # The pixel PSF solves all stars of an exposure together; budget 12 GB per
     # attempt for it and keep 8 GB for per-CCD PSFEx fits.
     exp_psf_mem_mb = 12000 if pixel_psf else 8000
-    set_threads = [
-        "exp_split=4",
-        f"exp_psf={exp_psf_threads}",
-        "tile_merge_headers=1",
-    ]
+    set_threads = [f"exp_psf={exp_psf_threads}"]
     if has_jax_gpu and tr_wants_gpu:
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.

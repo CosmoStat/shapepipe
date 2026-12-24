@@ -287,7 +287,8 @@ f, root, alloc, inputs = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sy
 if alloc:
     # sp run --in-allocation: the campaign's node-local root (work, products,
     # state) is a path the profile cannot name, and so are input images on the
-    # node's own disk; bind each as itself.
+    # node's own disk; bind each as itself. `jobs:` caps Slurm submissions, and
+    # with it set Snakemake ignores --cores; no command-line flag unsets it.
     binds = "".join(f" --bind {d}" for d in [alloc, *filter(os.path.isdir, inputs)])
     text, n = re.subn(r'(apptainer-args:\s*"[^"]*)"',
                       lambda m: m.group(1) + binds + '"',
@@ -295,6 +296,7 @@ if alloc:
     if not n:
         sys.exit("sp: the profile has no quoted apptainer-args to bind "
                  f"{alloc} with")
+    text = re.sub(r"^jobs:.*\n", "", text, flags=re.M)
     f.write_text(text)
 if not root:
     # Unset: the profile's own store, created and spelled out below.
