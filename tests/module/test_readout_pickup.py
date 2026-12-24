@@ -59,7 +59,7 @@ def _split(tmp_path, chips):
 
 @pytest.mark.parametrize("hit", [0, 1])
 def test_pickup_goes_and_stars_stay(tmp_path, hit):
-    """The streaks go, stars on them keep their light, the rest is untouched.
+    """The streaks go, stars on them keep their light, the rest is left alone.
 
     With the pattern of 40 halves the error left is a sixth of the sky noise.
     Saturated and dead pixels are recognized downstream by their value.
@@ -79,9 +79,26 @@ def test_pickup_goes_and_stars_stay(tmp_path, hit):
     no_signal = on_streak & ((truth == 0) | (truth == 32760))
     assert no_signal.sum() > 10
     npt.assert_array_equal(split[no_signal], truth[no_signal])
-    npt.assert_array_equal(
-        split[list(CONTROLLERS[1 - hit])], truth[list(CONTROLLERS[1 - hit])]
+    assert np.mean(left[list(CONTROLLERS[1 - hit])] != 0) < 0.01
+
+
+def test_faint_light_on_a_streak_stays(tmp_path):
+    """A faint source as long as a streak, on it, keeps nearly all its light.
+
+    It would lose half and more to a pattern its own chip had a part in.
+    """
+    rng = np.random.default_rng(5)
+    truth, pickup = _sky_and_stars(rng), _pickup(rng, CONTROLLERS[0])
+    y, x = np.indices(truth[0].shape)
+    source = 75 * np.exp(
+        -(((y - 300) / 25) ** 2 + ((x - STREAK[1]) / 1.0) ** 2) / 2
     )
+    with_source = truth + pickup
+    with_source[7] += source
+    left = _split(tmp_path, _counts(with_source))[7] - _counts(truth)[7]
+
+    seen = (left * source)[STREAK].sum() / (source**2)[STREAK].sum()
+    assert 0.85 < seen < 1.15
 
 
 def test_without_pickup_bit_for_bit(tmp_path):

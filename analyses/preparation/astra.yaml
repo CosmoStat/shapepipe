@@ -63,13 +63,14 @@ decisions:
   readout_pickup:
     label: Readout pickup subtracted before an exposure is split
     rationale: >-
-      Since January 2021 three quarters of MegaCam's r exposures carry a pulse from the readout
-      electronics that stays in one column for tens to thousands of rows, at 1 to 3 times
-      the sky noise a pixel and at the same pixel of all half chips read by one controller. Detection
-      takes some of it for galaxies with g1 near -0.8. [HARDCODED] split_exp averages the
-      40 halves of a controller, and where the mean stands out fits two templates made from
-      the other 19 chips to each half and subtracts them. Exposures without significant pickup,
-      and simulated ones, are split as delivered. Values: readout_pickup.py::PEAK = 18.
+      Since January 2021 three quarters of MegaCam's r exposures show streaks from a pulse in
+      the readout electronics: it stays in one column for tens to thousands of rows, usually
+      at 1 to 3 times the sky noise a pixel, at the same pixel of all half chips read by one
+      controller. Detection takes some of it for galaxies with g1 near -0.8. [HARDCODED] split_exp
+      averages the 40 halves of each controller, and where a mean stands out fits two templates
+      made from the other 19 chips to each half and subtracts them. Exposures without significant
+      pickup, and simulated ones, are split as delivered. The survey's coadds, on which tile_detection_runner
+      searches, still hold the streaks. Values: readout_pickup.py::PEAK = 22.
     options:
       subtracted:
         label: Shared pattern of the other chips fitted to each half chip and subtracted

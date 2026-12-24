@@ -86,8 +86,8 @@ class SplitExposures(object):
 
         @sc [decision:preparation.readout_pickup,label:convention] pickup-subtracted-before-split
         The images written here are the delivered ones less the readout
-        electronics' pickup; everything downstream reads them. Weights and
-        flags are as delivered.
+        electronics' pickup, for everything that reads exposures. Weights,
+        flags and the survey's coadds are as delivered.
 
         Parameters
         ----------

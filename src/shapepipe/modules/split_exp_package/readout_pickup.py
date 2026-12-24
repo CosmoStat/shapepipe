@@ -7,14 +7,15 @@ A periodic pulse reaches the twenty chips read by one controller at the same
 moment, so at the same pixel counted from each amplifier: the right half of a
 chip mirrors the left. When the pulse's period is close to a multiple of the
 time a row takes, as in most exposures since January 2021, it stays in one
-column for a hundred rows and more, two or three times the sky noise in each
-pixel, and passes for a very elongated galaxy. No flag or weight marks it.
+column for tens to thousands of rows, usually at one to three times the sky
+noise in each pixel, and passes for a very elongated galaxy. No flag or weight
+marks it.
 
 The forty half chips of a controller show the same pattern, each with its own
 amplitude and a small delay. Their mean finds the pixels that are hit. There,
 two templates made from the other nineteen chips, the pattern and its change
 with the delay, are fitted to each half and subtracted. A chip's own light is
-in neither template, so none of it is removed.
+in neither template; it only adds noise to the two amplitudes.
 
 """
 
@@ -31,11 +32,11 @@ CONTROLLERS = (
 SMOOTH = 10
 
 # @sc [decision:preparation.readout_pickup]
-# A controller's chips are cleaned when the peak of their mean exceeds this
-# many times its noise. Streaks reach 27 to 124. The pulse is there in the
-# other exposures too, before and since 2021, but crosses the columns too
-# quickly to leave any, and peaks at 7 to 15.
-PEAK = 18
+# An exposure is cleaned when the peak of either controller's mean exceeds this
+# many times its noise: the pulse reaches both, and may be faint in one. With
+# streaks the higher of the two peaks is 27 to 132. Without, before and since
+# 2021, it is 6 to 18: the pulse is there, but crosses the columns too quickly.
+PEAK = 22
 
 # Pixels of the mean above this many times its noise are hit, and so are the
 # ``REACH`` rows above and below them.
@@ -45,8 +46,8 @@ REACH = 30
 # Neighbors in the row that give a pixel's background.
 NEIGHBORS = np.array([-4, -3, -2, -1, 1, 2, 3, 4])
 
-# Columns at the edges of a half that are left alone: 32 of overscan, which
-# hold no sky, and those whose neighbors reach into them.
+# Columns at both edges of a half that are left alone. The outer 32 are
+# overscan and hold no sky; the background of the next few would reach there.
 MARGIN = 40
 
 # What an exposure holds, in whole counts, where a pixel is saturated or dead.
@@ -58,7 +59,7 @@ def subtract_pickup(chips):
     """Subtract Pickup.
 
     Subtract the readout pickup from the chips of one MegaCam exposure, in
-    place. The chips of a controller without significant pickup are untouched.
+    place. An exposure without significant pickup is untouched.
 
     Parameters
     ----------
@@ -71,38 +72,45 @@ def subtract_pickup(chips):
         Peak of the mean of each controller's chips, over its noise
 
     """
-    return [
-        _clean_controller([chips[idx] for idx in controller])
-        for controller in CONTROLLERS
-    ]
+    groups = [[chips[idx] for idx in controller] for controller in CONTROLLERS]
+    means = [_mean_half(group) for group in groups]
+    peaks = [float(mean.max()) for mean in means]
+    if max(peaks) > PEAK:
+        for group, mean in zip(groups, means):
+            _clean(group, mean)
+    return peaks
 
 
-def _clean_controller(chips):
-    """Clean the chips of one controller in place, return the peak."""
+def _halves(chips):
+    """Return the half chips in readout order, as views, and their chips."""
     half = chips[0].shape[1] // 2
-    # Views in readout order: writing to a half writes to its chip.
     halves = [
         view
         for chip in chips
         for view in (chip[:, :half], chip[:, : half - 1 : -1])
     ]
-    owner = np.arange(len(halves)) // 2
-    sky, noise = np.transpose([_sky(chip) for chip in chips])
+    return halves, np.arange(len(halves)) // 2
 
-    # The mean of the halves, less its background along the row.
+
+def _mean_half(chips):
+    """Return the size of a controller's mean half chip, over its noise."""
+    halves, owner = _halves(chips)
+    sky, noise = np.transpose([_sky(chip) for chip in chips])
     mean = np.zeros(halves[0].shape, dtype=np.float32)
     for image, chip in zip(halves, owner):
         pixels = (image - sky[chip]) / noise[chip]
         mean += np.where(np.abs(pixels) < 5, pixels, 0)
     mean = gaussian_filter1d(mean, SMOOTH, axis=0)
-    mean -= median_filter(mean, (1, 9))
-    mean = np.abs(mean)
+    mean = np.abs(mean - median_filter(mean, (1, 9)))
     mean /= 1.4826 * np.median(mean[::3, MARGIN:-MARGIN:3])
     mean[:, :MARGIN] = mean[:, -MARGIN:] = 0
-    peak = float(mean.max())
-    if not peak > PEAK:
-        return peak
+    return mean
 
+
+def _clean(chips, mean):
+    """Subtract the pattern from a controller's chips where its mean is hit."""
+    halves, owner = _halves(chips)
+    noise = [_sky(chip)[1] for chip in chips]
     hit = binary_dilation(mean > HIT, np.ones((2 * REACH + 1, 1)))
     row, col = np.nonzero(hit)
     beside = (row[:, None], col[:, None] + NEIGHBORS)
@@ -130,7 +138,6 @@ def _clean_controller(chips):
         after = np.minimum(np.rint(before - pickup), SATURATED)
         untouched = (before == SATURATED) | (before == DEAD)
         image[row, col] = np.where(untouched, before, after)
-    return peak
 
 
 def _sky(chip):
