@@ -23,7 +23,7 @@ outputs:
     - psf_star_mask_veto
     - sky_mask_application
     recipe:
-      command: shapepipe_run -c ../../workflow/config/cfis/config_exp_psfex.ini --out {output}
+      command: shapepipe_run -c ../../workflow/config/cfis/config_exp_jax_psf.ini --out {output}
   exposure_maps:
     type: data
     format: hsp
@@ -116,7 +116,7 @@ decisions:
       segmentation labels sampled on each native exposure grid: noisefill fills foreign nonzero
       footprints, and UberSeg partitions the registered labels (shape_measurement.blend_handling).
       Sky-fixed masks never touch pixels: a star halo
-      changes no stamp. Values: config_exp_psfex.ini#SEXTRACTOR_RUNNER.FLAG_IMAGE = True;
+      changes no stamp. Values: config_exp_jax_psf.ini#SEXTRACTOR_RUNNER.FLAG_IMAGE = True;
       VIGNETMAKER_RUNNER.ME_IMAGE_PATTERN = flag, image, weight, background, background_rms.
     options:
       weightmask:
@@ -167,8 +167,7 @@ decisions:
       SP_STAR_MASK to the manual map under inputs.masks, or to none for a simulation run
       without masks, whose sky has no such objects: MASK_EXT is then 0. Values: MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:flag.IMAFLAGS_ISO = "== 0"; MASK:star_selection.MASK_EXT
-      = "== 0"; MASK:flag.MASK_EXT = "== 0"; config_exp_psfex.ini#MASK_QUERY_RUNNER.MASK_PATHS
-      = $SP_STAR_MASK; config_exp_mccd.ini#MASK_QUERY_RUNNER.MASK_PATHS
+      = "== 0"; MASK:flag.MASK_EXT = "== 0"; config_exp_jax_psf.ini#MASK_QUERY_RUNNER.MASK_PATHS
       = $SP_STAR_MASK.
     options:
       manual_mask_veto:

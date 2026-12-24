@@ -267,13 +267,17 @@ def fitted_psf_prior(config):
     A colour term corrects each star's PSF to one colour and each galaxy's from
     it. Where galaxies have no colours, correcting the stars alone would leave
     the galaxies' PSF at a colour that is not theirs, so the same model is
-    fitted without the term.
+    fitted without the term. A simulation says that its stars have colours by
+    naming them (`gaia_colour_cat`).
+
+    @sc [decision:star_selection_psf.psf_chromaticity]
     """
     prior = config["psfex_reg_prior"]
     if prior not in COLOUR_PSF_PRIORS:
         return prior, ""
-    if config.get("input_type", "data") == "image_sims":
-        why = "simulated stars and galaxies share one colour"
+    if (config.get("input_type", "data") == "image_sims"
+            and config.get("gaia_colour_cat", "none") == "none"):
+        why = "the simulated stars have no colours (gaia_colour_cat)"
     elif config.get("bpz_dir") and config.get("bpz_table"):
         return prior, ""
     elif not config.get("frostz_photoz"):

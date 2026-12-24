@@ -300,6 +300,8 @@ COLOURS = {"tractor": {"bands": "g,r"}, "frostz": {"bundle": "/b.npz"}}
     ({"psfex_reg_prior": "stack5", "bpz_dir": "/b"}, "rung2_nonaffine"),
     ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS},
      "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS,
+      "gaia_colour_cat": "/c.npz"}, "stack5"),
     ({"psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
 ])
 def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):

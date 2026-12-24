@@ -133,13 +133,13 @@ decisions:
     label: Metacalibration protocol
     rationale: >-
       [HARDCODED] the five metacal types and step, and ignore_failed_psf (an epoch whose PSF
-      fit fails is dropped). Two knobs, the workflow's `metacal_noise` and `metacal_psf`:
+      fit fails is dropped). Two keys of the ngmix configuration:
       METACAL_NOISE, the noise correction, is FusionFilter in the committed config (ngmix's
       own default is fixnoise with the noise image, which is sheared, turned a quarter turn
       and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
       fitgauss and moves the response directly. Image simulations run the same scheme, so m
       calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
-      Values: config.yaml#metacal_noise = fusion; config.yaml#metacal_psf = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
+      Values: NGMIX_RUNNER.METACAL_NOISE = fusion; NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
       = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
       = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
       = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
@@ -176,10 +176,9 @@ decisions:
       catalogue under one image-sim calibration; on a whole production shard (1.45M objects),
       CPU Numba against GPU JAX differ by more than 1e-8 in a metacal shape for 190 objects, 2 of
       them inside the release cuts.
-      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND, and `auto` takes jax in a job
-      with GPUs and numba otherwise. The workflow runs numba, in data and image simulations alike:
+      The workflow runs numba, in data and image simulations alike:
       per-image detection (detection.per_image_detection) needs numba or jax, and numba needs no
-      GPU. Values: config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
+      GPU. Values: NGMIX_RUNNER.NGMIX_BACKEND = numba; ngmix.py::NGMIX_BACKEND = "stock".
     options:
       stock:
         label: ngmix + esheldon/metacal (GalSim)
@@ -199,7 +198,7 @@ decisions:
           image-sim shear calibration, apart from stock's. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
           (16-84%), stock's own LM-tolerance noise.
       auto_jax_numba:
-        label: Allocation-aware JAX GPU / Numba CPU parity engine (ngmix_backend = auto)
+        label: JAX on GPU allocations, Numba on CPU ones (v2.1.0-rc.2)
         description: >-
           Selects batched JAX on GPU allocations and Numba on CPU allocations (#1057).
           Verified equivalent across 1.45M production objects on fp-p124 shard_002 (median

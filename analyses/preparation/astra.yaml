@@ -84,7 +84,7 @@ decisions:
       isophotal and model centroids differ systematically for blends and asymmetric galaxies,
       and the centroid feeds the position seed and the centroid prior. Values: config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_WORLD,YWIN_WORLD; VIGNETMAKER_RUNNER.POSITION_PARAMS = XWIN_WORLD,YWIN_WORLD;
-      VIGNETMAKER_RUNNER.COORD = SPHE; config_exp_psfex.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
+      VIGNETMAKER_RUNNER.COORD = SPHE; config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_IMAGE,YWIN_IMAGE.
     options:
       xwin_windowed:
@@ -111,10 +111,9 @@ decisions:
       misplaces masks; registering them shifts the response-only m-like estimate of resolved
       objects by -1.9e-3 +- 0.9e-3, with no detectable additive shift. Values:
       cfis/config_tile_PiViVi_psfex.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
-      cfis/config_tile_PiViVi_mccd.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
       cfis_image_sims/config_tile_PiViVi_fake.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
       config_tile_PiViVi_canfar_sx.ini#VIGNETMAKER_RUNNER_RUN_2.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
-      cfis/config_tile_Sx.ini#SEXTRACTOR_RUNNER.SEG_VIGNET = ${SP_SEG_VIGNET:-False}.
+      cfis/config_tile_Sx.ini#SEXTRACTOR_RUNNER.SEG_VIGNET = True.
     options:
       native_grid_nearest:
         label: Nearest tile label at each exposure pixel centre, through both WCSs

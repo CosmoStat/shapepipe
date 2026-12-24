@@ -71,10 +71,7 @@ decisions:
       in tile_detect and the published tile_make_cat.json manifest beside final_cat. Join
       its unit (RRR.DDD) as a float to TILE_ID in the final catalogue to select the population
       downstream. No external-only object gains a shape. PSF stars come from the exposure-level
-      SExtractor run in both options. Values: config.yaml#tile_detection = sextractor;
-      config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = ${SP_MATCH_RADIUS:-1.0}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
-      = ${SP_MATCH_MIN_FRACTION:-0.98}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
-      = absent.
+      SExtractor run in both options. The workflow has no road to unions_catalogue.
     options:
       unions_catalogue:
         label: Tile SExtractor joined to Gwyn's UNIONS per-tile catalogue
@@ -157,9 +154,9 @@ decisions:
       Values: config_tile_Sx.ini#SEXTRACTOR_RUNNER.DOT_SEX_FILE = $SP_CONFIG/default_tile.sex;
       default_tile.sex#DETECT_THRESH = 1.0; default_tile.sex#ANALYSIS_THRESH = 1.0; default_tile.sex#DETECT_MINAREA
       = 3; default_tile.sex#FILTER = Y; default_tile.sex#MEMORY_PIXSTACK = 3000000; config_tile_Sx.ini#SEXTRACTOR_RUNNER.DOT_CONV_FILE
-      = $SP_CONFIG/gauss_3.0_7x7.conv; config_exp_psfex.ini#SEXTRACTOR_RUNNER.DOT_SEX_FILE
+      = $SP_CONFIG/gauss_3.0_7x7.conv; config_exp_jax_psf.ini#SEXTRACTOR_RUNNER.DOT_SEX_FILE
       = $SP_CONFIG/default_exp.sex; default_exp.sex#DETECT_THRESH = 1.5; default_exp.sex#ANALYSIS_THRESH
-      = 1.5; default_exp.sex#DETECT_MINAREA = 5; default_exp.sex#FILTER = Y; config_exp_psfex.ini#SEXTRACTOR_RUNNER.DOT_CONV_FILE
+      = 1.5; default_exp.sex#DETECT_MINAREA = 5; default_exp.sex#FILTER = Y; config_exp_jax_psf.ini#SEXTRACTOR_RUNNER.DOT_CONV_FILE
       = $SP_CONFIG/default.conv.
     options:
       megapipe_tiles:
@@ -236,7 +233,7 @@ decisions:
       Values: default_tile.sex#BACK_TYPE = AUTO; default_tile.sex#BACK_SIZE = 512; default_tile.sex#BACK_FILTERSIZE
       = 9; default_tile.sex#BACKPHOTO_TYPE = LOCAL; BACKPHOTO_THICK = 30; default_exp.sex#BACK_TYPE
       = AUTO; default_exp.sex#BACK_SIZE = 64; default_exp.sex#BACK_FILTERSIZE = 3; default_exp.sex#BACKPHOTO_TYPE
-      = GLOBAL; config_exp_psfex.ini#SEXTRACTOR_RUNNER.BKG_FROM_HEADER = False; config_tile_Sx.ini#SEXTRACTOR_RUNNER.BKG_FROM_HEADER
+      = GLOBAL; config_exp_jax_psf.ini#SEXTRACTOR_RUNNER.BKG_FROM_HEADER = False; config_tile_Sx.ini#SEXTRACTOR_RUNNER.BKG_FROM_HEADER
       = False.
     options:
       auto_megapipe_tiles:
@@ -255,7 +252,7 @@ decisions:
       mean no weight map. Values: default_tile.sex#WEIGHT_TYPE = MAP_WEIGHT; default_exp.sex#WEIGHT_TYPE
       = MAP_WEIGHT; default_tile.sex#RESCALE_WEIGHTS = Y; default_exp.sex#RESCALE_WEIGHTS
       = Y; default_tile.sex#WEIGHT_GAIN = Y; default_exp.sex#WEIGHT_GAIN = Y; config_tile_Sx.ini#SEXTRACTOR_RUNNER.WEIGHT_IMAGE
-      = True; config_exp_psfex.ini#SEXTRACTOR_RUNNER.WEIGHT_IMAGE = True.
+      = True; config_exp_jax_psf.ini#SEXTRACTOR_RUNNER.WEIGHT_IMAGE = True.
     options:
       map_weight:
         label: MAP_WEIGHT
@@ -321,13 +318,11 @@ decisions:
     label: Kron and aperture photometry definitions
     rationale: >-
       Stock Kron, aperture and flux-fraction settings; no rationale recorded. On the exposure
-      pass MAG_AUTO is the axis of the star-selection magnitude windows and FLUX_AUTO is PSFEx's
-      photometric normalisation, so a different Kron factor moves stars across those cuts.
+      pass MAG_AUTO is the axis of the star-selection magnitude windows, so a different Kron factor moves stars across those cuts.
       The reported apertures and flux-fraction measurements must match the simulated catalogue
       they are compared with. Values: default_tile.sex#PHOT_AUTOPARAMS = 2.5,3.5; default_exp.sex#PHOT_AUTOPARAMS
       = 2.5,3.5; default_tile.sex#PHOT_APERTURES = 5; default_exp.sex#PHOT_APERTURES = 5;
-      default_tile.sex#PHOT_FLUXFRAC = 0.5; default_exp.sex#PHOT_FLUXFRAC = 0.5;
-      default.psfex#PHOTFLUX_KEY = FLUX_AUTO; default_0p7.psfex#PHOTFLUX_KEY = FLUX_AUTO.
+      default_tile.sex#PHOT_FLUXFRAC = 0.5; default_exp.sex#PHOT_FLUXFRAC = 0.5.
     options:
       kron_25_35:
         label: Kron 2.5/3.5, aperture 5 px, FLUXFRAC 0.5
