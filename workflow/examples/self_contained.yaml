@@ -1,11 +1,10 @@
 # From exposures, coadds and public catalogues to shapes, photometry and
-# photo-z, on two real tiles staged on candide. This is the default
-# configuration: SExtractor's own detections, repeated on each metacalibrated
-# image, and shapes from the numba engine on CPUs.
+# photo-z, on two real tiles staged on candide. It names the run, the tiles and
+# where their files are; every setting is a default of workflow/config.yaml, which
+# README.md, "The default configuration", describes.
 #
-# `run` and `tile_list` are all that a run of shapes needs where the machine's
-# entry in workflow/config.yaml has the paths. The rest here says where these
-# tiles' files are, and names the inputs that turn photometry and photo-z on.
+# `run` and `tile_list` are all that a run of shapes in r needs where the machine's
+# entry in workflow/config.yaml has the paths.
 run: two-tiles
 tile_list: /n23data1/cdaley/unions-pipeline/two-tiles/tiles.txt
 
@@ -21,20 +20,22 @@ outputs:
   products_dir: /n23data1/$USER/unions-pipeline/two-tiles/products
   index_db: /n23data1/$USER/unions-pipeline/two-tiles/products/index/run_index.sqlite
 
-# Gaia's stars around these tiles in one file, for nodes that cannot reach the
-# Gaia archive. Without it the run fetches each tile's.
-gaia_star_cat: $staged/scratch/cdaley/self-contained-e2e/aux/gaia_dr3_200tiles.npz
+# Gaia around these tiles and their exposures: the stars to mask on the tiles, the
+# binaries to keep out of the PSF stars, and the PSF stars' colours.
+aux: $staged/scratch/cdaley/self-contained-e2e/aux
+gaia_star_cat: $aux/gaia_dr3_200tiles.npz
+gaia_binary_cat: $aux/gaia_dr3_200tiles.npz
+gaia_colour_cat: $aux/gaia_dr3_200tiles_colours.npz
 
 # Photometry. Every tile must have every band listed.
 tractor:
   band_dirs: [/n23data1/cdaley/unions-real-sky/tiles]
   bands: u,g,r,i,z
   dust_map: /n23data1/cdaley/unions-pipeline/aux/lambda_sfd_ebv.fits
-  n_workers: 8
 
-# Photo-z from that photometry.
+# Photo-z from that photometry, whose colours the PSF model also uses.
 frostz:
-  bundle: $staged/scratch/cdaley/self-contained-e2e/aux/frostz_bundle.npz
+  bundle: $aux/frostz_bundle.npz
 
 # On GPUs (README.md, "ngmix backends"):
 # ngmix_backend: jax

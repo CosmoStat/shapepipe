@@ -665,3 +665,38 @@ def test_exp_persist_manifest_relocates_local_tar_path_to_shared_products(tmp_pa
     assert pers["tar"] == str(prod_dir / "exp" / "20" / "2086585" / "psf" / "2086585.tar")
     assert maps["fragment"] == str(prod_dir / "exp" / "20" / "2086585" / "maps" / "maps-2086585.hsp")
     assert Path(pers["tar"]).is_file() and Path(maps["fragment"]).is_file()
+
+
+@pytest.mark.parametrize("prior, mem_gb, checks", [("stack5", 12.0, 1), ("fp_global", 6.0, 0)])
+def test_pixel_psf_exposures_claim_12_gb_and_need_jax(tmp_path, monkeypatch, prior, mem_gb, checks):
+    """An exposure whose PSF is fitted without PSFEx claims the memory that fit
+    takes, and the worker checks that the unpacked image imports JAX."""
+    tiles = tmp_path / "tiles.txt"
+    tiles.write_text("254.289\n")
+    index_db = tmp_path / "products" / "run_index.sqlite"
+    _make_index(index_db, {"254.289": ["2086268"]})
+    cfg = _base_cfg(tmp_path, tiles, tmp_path / "run", tmp_path / "products", index_db,
+                    psf_model="psfex", psfex_reg_prior=prior)
+    claimed = []
+
+    class Runner(FakeSnakemakeRunner):
+        def run_targets(self, unit_id, targets, **kw):
+            claimed.append((unit_id, kw["mem_gb"]))
+            return super().run_targets(unit_id, targets, **kw)
+
+    ref: list[wk.PullWorker] = []
+    worker = wk.PullWorker(cfg, cpus=8, mem_gb=64.0, gpus=0, local_root=tmp_path / "local",
+                           poll_seconds=0.02, runner=Runner(ref, preempt_on_first_exp=True))
+    ref.append(worker)
+    assert worker.run() == 143
+    assert claimed == [("exp_prep:2086268", mem_gb)]
+
+    image, checked = tmp_path / "image", []
+    monkeypatch.setattr(wk._container, "resolve_image", lambda *_: ("shapepipe.sif", "sif"))
+    monkeypatch.setattr(wk, "unpack_image_sandbox", lambda *_: image)
+    monkeypatch.setattr(wk, "prepare_code_snapshot", lambda dest, *_, **__: dest)
+    monkeypatch.setattr(wk.shutil, "which", lambda name: f"/bin/{name}")
+    monkeypatch.setattr(wk._alloc, "check_jax", lambda cfg, sandbox, env: checked.append(sandbox))
+    monkeypatch.setenv("SP_SANDBOX", "")
+    worker._ensure_base_env()
+    assert checked == [str(image)] * checks

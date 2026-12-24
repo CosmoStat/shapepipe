@@ -123,7 +123,8 @@ def make_cat_runner(
         )
 
     # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
-    # own colour (1) or the reference colour (0). frostz's colours take
+    # own colour (1) or the reference colour (0), with that colour in B_LN and
+    # V_DCR, which frostz's table brings itself. frostz's colours take
     # precedence over PhotoPipe BPZ's when both are configured.
     bpz = {
         key: config.getexpanded(module_config_sec, key).strip()

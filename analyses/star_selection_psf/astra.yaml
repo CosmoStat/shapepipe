@@ -32,9 +32,12 @@ outputs:
       command: shapepipe_run -c ../../workflow/config/cfis/config_exp_psfex.ini --out {output}
 decisions:
   star_selection_box:
-    label: Noise-aware stellar locus in windowed size, placed on the lowest distinct size peak
+    label: Stellar locus in adaptive-moment or windowed size, on the lowest distinct size peak
     rationale: >-
-      Stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 at 18 < MAG_AUTO < 22.5 whose windowed
+      The committed psf_star_selection, star_selection_hsm_gaia_90, takes adaptive-moment sizes
+      within 12% of the locus and rejects Gaia DR3 binaries (option hsm_size_gaia_binary_veto).
+      The rest of this rationale is of star_selection.setools, the windowed-size selection, whose
+      placement of the locus both share. In it stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 at 18 < MAG_AUTO < 22.5 whose windowed
       size T = X2WIN_IMAGE + Y2WIN_IMAGE lies within 4 sigma of the stellar locus (locus_nsigma, from
       Calum Murray). The locus is a line in T against magnitude, with relative slope -0.012 per magnitude
       about magnitude 19; sigma is the locus's intrinsic relative width (0.022) and the object's
@@ -45,8 +48,8 @@ decisions:
       box it replaces (FWHM within 3 locus widths of the FWHM peak, magnitude 18-22), the locus selects
       about 94 stars per CCD against 69 and lowers rho_1 at 1-5 arcmin on held-out Gaia stars by
       6 +- 3%; 4 sigma is better than 3 sigma by 0.21 +- 0.06e-6 in rho_1, and 5 sigma no better than 4.
-      Removing Gaia non-single stars as well brings the gain to 18 +- 3%; that removal needs a Gaia
-      catalogue in the pipeline and is not part of this selection. size_locus places the locus on each
+      Removing Gaia non-single stars as well brings the gain to 18 +- 3%; the committed
+      selection does it where gaia_binary_cat names them. size_locus places the locus on each
       CCD from the objects at 18-20.5: their T divided by the trend, as the FWHM of the Gaussian with
       that second moment, through stellar_locus, the lowest peak of a 0.1 px Gaussian kernel density
       estimate that reaches 0.2 of the highest and is separated from it by a dip below 0.8 of its own
@@ -66,7 +69,8 @@ decisions:
       CCDs and 20 of the other 2,360. PSFEx's own selection is off; see psfex_candidate_vetting for what
       PSFEx may still apply. Only unflagged, unmasked objects place the locus (the veto, the fourth argument of locus_nsigma):
       the selection cannot keep the others, and flagged cosmic rays, smaller than the stars, could
-      otherwise form the lowest distinct peak. Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
+      otherwise form the lowest distinct peak. Values: config.yaml#psf_star_selection =
+      star_selection_hsm_gaia_90; MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
       MASK:star_selection.locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 4";
       PLOT:fwhm_field.SCATTER = "FWHM_WORLD{star_selection}*3600";
@@ -80,8 +84,8 @@ decisions:
       hsm_size_gaia_binary_veto:
         label: Adaptive-moment size within 12% of the bright-star locus, Gaia DR3 binaries vetoed
         description: >-
-          Opt-in (workflow psf_star_selection = star_selection_hsm_gaia, which reads
-          star_selection_hsm_gaia.setools). Stars are unflagged, unmasked objects at
+          Committed (workflow psf_star_selection = star_selection_hsm_gaia_90, or
+          star_selection_hsm_gaia with 20% held out). Stars are unflagged, unmasked objects at
           18 < MAG_AUTO < 22.5 whose adaptive-moment size T_HSM = 2 sigma_HSM^2, measured on each
           vignet, lies within 12% of the CCD's bright-star locus (hsm_t_rel < 0.12, the locus placed
           by stellar_locus on unflagged, unmasked objects at 18-20.5) and that lie more than 1 arcsec
@@ -117,14 +121,16 @@ decisions:
           Disabled because the pipeline does its own star selection (Guinot+22); PSFEx's other
           SAMPLE_* cuts still apply (psfex_candidate_vetting).
   psf_train_validation_split:
-    label: Seeded 80/20 star split, model fit vs held-out validation
+    label: Seeded star split, model fit vs held-out validation
     rationale: >-
-      The 80% sample fits the PSFEx model and feeds the tile multi-epoch interpolation; the
-      20% sample is the independent residual diagnostic (psfex_interp VALIDATION mode). The
+      The larger sample fits the PSF model that validation judges; the smaller one is the
+      independent residual diagnostic (psfex_interp VALIDATION mode). The
       split trades training stars per CCD, which interacts with the acceptance gate, against
       an independent residual test. The permutation is seeded from the digits of the unit's
-      file number, so a CCD gets the same split on every run. psf_star_selection:
-      star_selection_hsm_gaia_90 holds out 10% instead, for one eighth more training stars.
+      file number, so a CCD gets the same split on every run. The committed psf_star_selection,
+      star_selection_hsm_gaia_90, holds out 10%, for one eighth more training stars than the 20%
+      of the others. The PSF that joint_stars or a pixel fit gives galaxies uses the held-out
+      stars too.
       GALAXIES_HELD_OUT = True gives galaxies the PSF fitted without the reserve stars, which tau_2 needs. Values:
       RAND_SPLIT:star_split.RATIO = 20; PSFEX_RUNNER.FILE_PATTERN =
       star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}; PSFEX_INTERP_RUNNER.FILE_PATTERN =
@@ -189,12 +195,14 @@ decisions:
       pinned_explicit:
         label: PSFEx 3.21.1's SAMPLE_* values written explicitly into the .psfex configs
   psf_modelling_software:
-    label: PSF model, PSFEx per CCD or MCCD over the focal plane
+    label: PSF model, fitted to pixels over the focal plane, by PSFEx per CCD, or by MCCD
     rationale: >-
       psf_model in workflow/config.yaml's input_types: table selects the exposure and tile
       config pair and is exported as SP_PSF to the tile interpolation. The committed value
-      is psfex, which fits each split CCD independently (image sims default to fake, the true
-      PSF with no exposure fit). MCCD (Liaudat+2021) fits one hybrid local+global model per
+      is psfex (image sims default to fake, the true PSF with no exposure fit), which names the
+      chain and its .psf files. Within it, the committed psfex_reg_prior, stack5, fits the pixels
+      of all CCDs' stars without PSFEx (jax_pixel_nonaffine), and fp_global and its like run
+      PSFEx on each split CCD independently. MCCD (Liaudat+2021) fits one hybrid local+global model per
       exposure over the focal plane. Its ShapePipe chain exists and matches PSFEx's up to
       the model: SExtractor reads the split image, weight and instrument flag, then mask_query,
       then setools. However, the Snakefile refuses psf_model=mccd at parse time, because exp_persist
@@ -275,9 +283,12 @@ decisions:
           (feat/jax-psf-rung2-nonaffine 24283272). Cures the single-template affine breakdown
           below 0.60 arcsec seeing (pilot40 < 0.60": rho_same 36.16 -> 0.69, rho2_same 220.2 -> 7.03).
   psf_regularisation:
-    label: Per-CCD PSFEx spatial modes shrunk toward an exposure-wide focal-plane fit
+    label: Noise of the per-CCD PSF fit reduced by sharing information across the focal plane
     rationale: >-
-      A degree-2 model per CCD is fitted to a few tens of training stars, so its linear and
+      The committed PSF, stack5, estimates all 40 CCDs' models together from the stars' pixels
+      (pixel_fisher_gp), under a focal-plane prior and a Gaussian process for the atmosphere;
+      psf_modelling_software has its scores. The penalties below act on PSFEx models only
+      (fp_global, kept to reproduce older runs). A degree-2 model per CCD is fitted to a few tens of training stars, so its linear and
       quadratic spatial modes are noisy where stars are few or clustered (bright-star mask
       holes, CCD corners), and that noise is PSF leakage. The regulariser (psfex_reg_runner,
       after PSFEx in exp_psf) re-expresses each CCD's basis in orthonormal Legendre modes,
@@ -291,7 +302,7 @@ decisions:
       +/- 0.009, cut rho_1 at 2 arcmin by 83% against v2.0.0 and raised the COSEBIs B-mode
       PTE from 0.012 to 0.30; lambda_lin 40 cut the linear residual by a further 2.6 sigma on
       1.49M matched epochs at no cost in star ellipticity scatter. Values: config.yaml#psfex_reg_prior
-      = fp_global; config.yaml#psfex_reg_fp_degree = 6; config.yaml#psfex_reg_lambda = 120;
+      = stack5; config.yaml#psfex_reg_fp_degree = 6; config.yaml#psfex_reg_lambda = 120;
       config.yaml#psfex_reg_lambda_lin = 40.
     options:
       none:
@@ -351,9 +362,14 @@ decisions:
           With SAMPLE_AUTOSELECT N, PSFEx assumes a nominal 6 px FWHM and picks 1.28 px, coarser
           than native (#989).
   psf_chromaticity:
-    label: Achromatic PSF model
+    label: Colour dependence of the PSF model
     rationale: >-
-      The PSFEx model varies only with position on the CCD (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE):
+      The committed PSF, stack5, has the colour term of option wfc_tensor_dcr_bpz: stars take
+      Gaia's colours (gaia_colour_cat) and galaxies those of frostz's photo-z or of BPZ. Where
+      galaxies have no colours (r alone, or simulated images) the fit leaves the term out
+      (rung2_nonaffine), since correcting the stars alone would leave the galaxies' PSF at a
+      colour that is not theirs: 0.41% too small in size on exposure 2086769. The PSFEx models
+      are achromatic. The PSFEx model varies only with position on the CCD (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE):
       it carries no colour term, so a galaxy is deconvolved with the PSF of the stars that
       trained the model, whatever its colour. The r-band PSF is chromatic: on colour-purified
       run-1 PSF stars, star-minus-model size falls 0.69% per magnitude of g−i at fixed r (UNIONS
@@ -361,9 +377,7 @@ decisions:
       are redder than the lensing galaxies (0.9 to 1.3), so the 0.5% model size excess measured
       on faint stars (#956) is largely colour, and what is left at galaxy colours is uncertain
       until a colour-aware model or star simulations with SEDs measure it. DES Y6 fits a PSF
-      linear in g−i per CCD and evaluates it at the galaxy's colour. No choice was made here:
-      PSFEx was taken as it comes, and ShapePipe's exposure catalogues carry no colours to
-      add a term with.
+      linear in g−i per CCD and evaluates it at the galaxy's colour.
     options:
       achromatic:
         label: Position-only variation, no colour term
@@ -395,7 +409,7 @@ decisions:
   psf_brighter_fatter:
     label: Brighter-fatter flux-dependence in the PSF model
     rationale: >-
-      PSFEx carries no flux or magnitude context key (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE),
+      The committed PSF, stack5, fits the term (flux_linear_x_bf). PSFEx carries no flux or magnitude context key (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE),
       leaving electrostatic charge deflection (brighter-fatter) unmodelled in the PSF:
       bright PSF training stars appear slightly larger and slightly stretched along the CCD
       serial axis (18.0 sigma dg1/dmag = +1.08 +/- 0.06e-4 gradient on 716 exposures) than
@@ -514,7 +528,8 @@ decisions:
       and 152 (0.023%) of the rest, mostly sharp-seeing corner CCDs whose size residual
       alone exceeds 0.08. Clean CCDs reach 0.023 in |dg| and 0.055 in |dT/T| at the 99.9th
       percentile; galaxy-trained ones span 0.053-0.16 and 0.086-0.35 (5th-95th percentiles).
-      The size criterion
+      A CCD with fewer than psf_reserve_ref_n (12) reserve stars has both thresholds
+      widened as 1/sqrt(n), to a factor 2 at most, since 10% are held out. The size criterion
       adds 9 of the 10 galaxy-trained CCDs whose |dg| median stays below 0.04. On the develop-era
       testbed (psf_sampling_0p7, 2,406 CCDs) it rejects all 37 galaxy-trained CCDs and 3
       others, all on the same night. Medians resist a few odd stars; validated CCDs carry

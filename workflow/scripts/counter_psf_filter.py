@@ -37,6 +37,8 @@ def main(argv=None):
     p.add_argument("--size", type=int, default=15)
     p.add_argument("--grid", type=int, default=16)
     p.add_argument("--default-colour", type=float, default=1.1)
+    p.add_argument("--star-thresh", type=float, default=dk.DEFAULT_STAR_THRESH,
+                   help="fewest stars a CCD's PSF model may rest on")
     p.add_argument("--strength", type=float, default=0.6)
     p.add_argument("--conv", required=True)
     p.add_argument("--summary", required=True)
@@ -62,6 +64,7 @@ def main(argv=None):
         n_grid=a.grid,
         size=max(25, a.size + 10),
         default_colour=a.default_colour,
+        star_thresh=a.star_thresh,
     )
     psf_grid_s = time.perf_counter() - t_grid
     t_ker = time.perf_counter()

@@ -6,6 +6,7 @@ import pytest
 from astropy.io import fits
 
 from shapepipe.modules.psfex_reg_package.psfex_reg import (
+    JAX_NONAFFINE_MODES,
     JOINT_SCALES,
     LX,
     LY,
@@ -24,6 +25,7 @@ from shapepipe.modules.psfex_reg_package.psfex_reg import (
     psfex_to_ortho_matrix,
     regularize_exposure_psfs,
 )
+from workflow.scripts import run_config
 
 
 def _write_synthetic_psf(path, basis, polzero1=1050.0, polscal1=1950.0, polzero2=2320.0, polscal2=4400.0, n_acc=40, chi2=1.0, deg=2, sampling=1.0):
@@ -440,3 +442,17 @@ def test_joint_mode_rewrites_the_models_of_an_exposure(tmp_path):
     assert np.all(err < err_raw) and np.all(err[3:] < 0.3 * err_raw[3:])
     with pytest.raises(RuntimeError, match="already regularized"):
         regularize_exposure_psfs(psf_paths, cat_paths, 0.0, prior_mode="joint")
+
+
+def test_the_workflow_offers_the_priors_the_module_has():
+    """The workflow checks psfex_reg_prior before any job, from its own lists."""
+    assert set(run_config.PIXEL_PSF_PRIORS) == set(JAX_NONAFFINE_MODES)
+    # A PSFEx prior passes the module's check of the name: without penalties it
+    # does nothing, and the joint ones ask for the PSFEx files.
+    for prior in run_config.PSFEX_PRIORS:
+        try:
+            regularize_exposure_psfs(prior_mode=prior)
+        except Exception as exc:
+            assert "Unsupported prior_mode" not in str(exc)
+    with pytest.raises(ValueError, match="Unsupported prior_mode"):
+        regularize_exposure_psfs(prior_mode="stack-5")

@@ -97,6 +97,18 @@ def test_gaia_binary_handles_empty_catalogue(tmp_path, monkeypatch):
     assert list(flags) == [0, 0]
 
 
+def test_gaia_binary_fails_loudly_when_catalogue_is_off_sky(tmp_path, monkeypatch):
+    cat_file = tmp_path / "other_patch.npz"
+    np.savez(cat_file, ra=np.array([250.0, 250.2]), dec=np.array([40.0, 40.2]))
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(cat_file))
+    # Nearby CCD with no 1-arcsec binary match still passes.
+    flags = gaia_binary(np.array([250.5]), np.array([40.0]))
+    assert list(flags) == [0]
+    # Uncovered sky patch raises and names the file.
+    with pytest.raises(ValueError, match=r"other_patch\.npz.*within 1 deg"):
+        gaia_binary(np.array([150.0, 150.1]), np.array([30.0, 30.1]))
+
+
 def test_gaia_binary_fails_loudly_when_unset(monkeypatch):
     monkeypatch.delenv("SP_GAIA_BINARY_CAT", raising=False)
     with pytest.raises(ValueError, match="SP_GAIA_BINARY_CAT is not set"):
@@ -188,6 +200,7 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
         h.attrs["healpix_nside"] = nside
         h.attrs["ref_epoch"] = 2017.5
         h.create_dataset("hpx6_offsets", data=offsets)
+        h.create_dataset("footprint_pix6", data=np.unique(pix))
         h.create_dataset("ra", data=ra[order])
         h.create_dataset("dec", data=dec[order])
         h.create_dataset("pmra", data=pmra[order])
@@ -203,6 +216,11 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
     # 0: clean single -> 0; 1: binary -> 1; 2: old 2017.5 pos (2.5" away at 2020) -> 0;
     # 3: propagated 2020.0 pos -> 1; 4: empty sky -> 0; 5: sentinel dec -> 0
     assert list(flags) == [0, 1, 0, 1, 0, 0]
+
+    # Covered sky without a source near is no binary; sky off the catalogue raises.
+    assert list(gaia_binary(np.array([185.0]), np.array([40.5]))) == [0]
+    with pytest.raises(ValueError, match=r"gaia_dr4_test\.h5.* does not cover .*Dec \[50\.000"):
+        gaia_binary(np.array([10.0]), np.array([50.0]))
 
 
 def test_build_gaia_dr4_unions_region_decoding_and_cut_a():

@@ -71,6 +71,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -95,23 +96,49 @@ NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
 # More with HSC z (hsc_z_dir): each ngmix process reads the tile's z coadd,
 # and peaks at 2.5 GB on the numba engine, against 1.3 GB without.
 HSC_Z_MEM_MB = 1500
-STANDALONE_PSF_MODES = (
-    "rung2_nonaffine",
-    "stack5",
-    "jax_nonaffine",
-    "jax_nonaffine_chromatic",
-    "jax_nonaffine_shared_optics",
-    "stack5_shared_optics",
-)
+
+
+def uses_pixel_psf(cfg):
+    """Whether any pass of the campaign fits a pixel PSF without PSFEx."""
+    return ((cfg.get("psf_model") or "psfex") == "psfex"
+            and any((spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
+                    in run_config.PIXEL_PSF_PRIORS
+                    for spec in cfg.get("star_split_passes") or [{}]))
 
 
 def psf_uses_server(cfg):
     """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
     one: psfex_reg_runner sends each exposure to the JAX server."""
-    return cfg.get("psf_backend") != "cpu" and any(
-        (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
-        in STANDALONE_PSF_MODES
-        for spec in cfg.get("star_split_passes") or [{}])
+    return cfg.get("psf_backend") != "cpu" and uses_pixel_psf(cfg)
+
+
+def check_jax(cfg, sandbox, env):
+    """Verify that JAX imports inside ``sandbox`` (with any configured
+    ``pythonpath``), exiting with the pull command if it does not."""
+    profile = container.profile_apptainer_args(cfg.get("machine"))
+    args = [t for i, t in enumerate(profile)
+            if not t.startswith("PYTHONPATH=")
+            and not (t == "--env" and profile[i + 1:i + 2]
+                     and profile[i + 1].startswith("PYTHONPATH="))]
+    extra_path = cfg.get("pythonpath") or ""
+    if extra_path:
+        args += ["--env", f"PYTHONPATH={extra_path}"]
+    args += ["--env", "JAX_PLATFORMS=cpu",
+             *shlex.split(cfg.get("apptainer_args") or "")]
+    res = subprocess.run(
+        ["apptainer", "exec", *args, sandbox, "python", "-c", "import jax"],
+        env=env, capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip().splitlines()
+        tail = f"\n  {detail[-1]}" if detail else ""
+        sys.exit(
+            f"sp: the pixel PSF fit needs JAX, but `import jax` failed in "
+            f"{sandbox} (image: {cfg.get('container') or 'cached'}):{tail}\n"
+            "  Pull an image with JAX (`sp container pull --tag "
+            "docker://ghcr.io/cosmostat/shapepipe:edge`), set `pythonpath:` "
+            "to a JAX directory, or use `psfex_reg_prior: fp_global`."
+        )
 
 
 def tractor_uses_server(cfg):
@@ -124,15 +151,17 @@ def tractor_uses_server(cfg):
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
     """Build Snakemake thread and resource packing flags for one allocation."""
     psf_backend = str(pass_cfg.get("psf_backend") or "auto").strip().lower()
-    standalone_psf_gpu = (
-        has_jax_gpu
-        and psf_backend != "cpu"
-        and (pass_cfg.get("psf_model") or "psfex") == "psfex"
-        and pass_cfg.get("psfex_reg_prior") in STANDALONE_PSF_MODES
+    pixel_psf = (
+        (pass_cfg.get("psf_model") or "psfex") == "psfex"
+        and pass_cfg.get("psfex_reg_prior") in run_config.PIXEL_PSF_PRIORS
     )
+    standalone_psf_gpu = has_jax_gpu and psf_backend != "cpu" and pixel_psf
     # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
     # persistent GPU server runs the PSF fit.
     exp_psf_threads = min(4, cores) if standalone_psf_gpu else 2
+    # The pixel PSF solves all stars of an exposure together; budget 12 GB per
+    # attempt for it and keep 8 GB for per-CCD PSFEx fits.
+    exp_psf_mem_mb = 12000 if pixel_psf else 8000
     set_threads = [
         "exp_split=4",
         f"exp_psf={exp_psf_threads}",
@@ -149,7 +178,7 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         "--set-threads",
         *set_threads,
         "--set-resources",
-        "exp_psf:mem_mb=8000*attempt",
+        f"exp_psf:mem_mb={exp_psf_mem_mb}*attempt",
         f"tile_ngmix:mem_mb={ngmix_mem_mb}*attempt",
     ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.
@@ -536,6 +565,8 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
+    if split != "finish" and uses_pixel_psf(cfg):
+        check_jax(cfg, env["SP_SANDBOX"], env)
 
     passes = raw.pop("star_split_passes", None)
     needs_jax_gpu = (

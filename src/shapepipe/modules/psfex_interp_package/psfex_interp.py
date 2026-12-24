@@ -788,6 +788,11 @@ def load_tile_sed(data, pos, tile, w_log, frostz_sed=None, bpz_dir=None,
             f"matched={sed['n_matched']}/{len(pos)}, "
             f"valid={sed['n_valid']}/{len(pos)}"
         )
+        if not sed["tile_found"]:
+            w_log.warning(
+                f"Tile {tile} has no photo-z in {bpz_dir}: all {len(pos)} "
+                "objects take the PSF at the PSF model's reference colour"
+            )
     else:
         return None
     return {k: np.asarray(sed[k]) for k in ("b_ln", "v_dcr_45", "valid")}
@@ -1498,7 +1503,7 @@ class PSFExInterpolator(object):
                 )
                 if self._gaia_cat and not np.all(valid):
                     bp_rp = load_exposure_gaia_colours(
-                        self._gaia_cat, ra_s, dec_s
+                        self._gaia_cat, ra_s, dec_s, w_log=self._w_log
                     )
                     gb, gv, gok = gaia_star_spectral_moments(
                         bp_rp, mag_r=mag_s
@@ -1527,7 +1532,9 @@ class PSFExInterpolator(object):
                     else None
                 )
                 cat_tmp.close()
-                bp_rp = load_exposure_gaia_colours(self._gaia_cat, ra_s, dec_s)
+                bp_rp = load_exposure_gaia_colours(
+                    self._gaia_cat, ra_s, dec_s, w_log=self._w_log
+                )
                 chrom_sed = gaia_star_spectral_moments(bp_rp, mag_r=mag_s)
             elif self._bpz_dir:
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
@@ -2101,12 +2108,20 @@ class PSFExInterpolator(object):
             exp_meta[exp_name]["n_ccd_valid"] += 1
             exp_meta[exp_name]["n_psf"] += len(obj_id)
             key = f"{exp_name}-{ccd}"
+            # (b_ln, V_DCR) of the PSF an object without its own colour gets;
+            # make_cat writes it in the B_LN and V_DCR columns.
+            colour_ref = None
+            if tile_sed is not None and not self._frostz_sed:
+                psf_hdr = fits.getheader(dot_psf_path, 1)
+                colour_ref = (psf_hdr["JPSF_RBL"], psf_hdr["JPSF_RVD"])
             for k in range(len(obj_id)):
                 entry = {"VIGNET": psfs[k]}
                 if off_rc is not None:
                     entry["OFFSET"] = off_rc[k]
                 if shapes is not None:
                     entry["SHAPES"] = _hsm_columns(shapes[k], "PSF")
+                if colour_ref is not None:
+                    entry["COLOUR_REF"] = colour_ref
                 output_dict[obj_id[k]][key] = entry
 
         for exp_name, m in exp_meta.items():

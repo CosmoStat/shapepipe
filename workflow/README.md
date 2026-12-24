@@ -40,16 +40,17 @@ in `<products_dir>/final_cat_<run>.hdf5` (shapes) and `full_starcat_<run>.hdf5`
 trained photo-z weights adds photo-z, to the same catalogue; without them the
 run says so and measures shapes alone. `workflow/examples/` holds complete run
 configs: `self_contained.yaml` (all of the above on two real tiles),
-`catalogue_joined.yaml` (detections joined to the UNIONS catalogue and stock
-ngmix, the whole-survey run's configuration), `release_v2.1.0-rc.2.yaml` and
-`image_sims.yaml`.
+`psfex_and_round_filter.yaml` (PSFEx models and SExtractor's round detection
+filter, to reproduce older runs), `catalogue_joined.yaml` (detections joined to
+the UNIONS catalogue and stock ngmix, the whole-survey run's configuration),
+`release_v2.1.0-rc.2.yaml` and `image_sims.yaml`.
 
 | stage | rules | what it does | runs on |
 |---|---|---|---|
 | inputs | `tile_get_images`, `tile_uncompress`, `tile_find_exposures`, `exp_get_images`, `tile_gaia_stars` | fetch or link the coadds, the exposures in each one's header, and the Gaia stars around each tile | CPU |
 | masking | `exp_split`, `exp_weightmask` | split each exposure by CCD; from its pixels, mask saturation, bleed trails and cosmic rays and make inverse-variance weights (`exposure_masking: survey` takes the delivered weights and flags) | CPU |
-| PSF | `exp_psf` | select stars and fit the PSF: PSFEx smoothed over the focal plane, or a fit to the pixels without PSFEx (`psfex_reg_prior: stack5`, `rung2_nonaffine`, ...) | PSFEx CPU; pixel fit either |
-| detection | `tile_detect` | SExtractor on the coadd, with object IDs, blend groups and star masks | CPU |
+| PSF | `exp_psf` | select stars and fit the PSF to their pixels over all CCDs together, with a colour term; or PSFEx on each CCD, smoothed over the focal plane (`psfex_reg_prior`) | pixel fit either; PSFEx CPU |
+| detection | `tile_detect` | SExtractor on the coadd, objects chosen on the coadd filtered with its own PSF, with object IDs, blend groups and star masks | CPU |
 | photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when `tractor.band_dirs` is set; a tile without an image and weight in one of the bands is an error | either |
 | photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
 | stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
@@ -76,11 +77,63 @@ compiled programs, and the rules send it their exposures and tiles.
 | simulated PSF stamps | `psf_dict` | only for `psf_model: fake` |
 
 Two inputs are pixels or public but not fetched by the workflow: the other
-bands' tiles (`sp stage` fetches r), and the Gaia files of the options that
-need stars around whole exposures. `gaia_binary_cat`
-(`star_selection_hsm_gaia*`) comes from `scripts/build_gaia_binaries.py
---tile-list`, and `gaia_colour_cat` (pixel PSF with colour) is a table of `ra`,
-`dec` and `bp_rp`.
+bands' tiles (`sp stage` fetches r), and the Gaia files of the PSF fit, which
+needs stars around whole exposures. `gaia_binary_cat` is one Gaia DR4 file of the
+whole of UNIONS (`scripts/build_gaia_dr4_unions.py`) or the DR3 binaries around a
+tile list (`scripts/build_gaia_binaries.py --tile-list`); candide's `machines:`
+entry names the DR4 file for data, and a run config that names another wins.
+`gaia_colour_cat` is a table of `ra`, `dec` and `bp_rp`. A run for which neither the
+run config nor the machine's entry names the file stops before any job (for
+`gaia_colour_cat`, whenever photo-z turns the colour term on); writing
+`gaia_binary_cat: none` keeps binaries, and `gaia_colour_cat: none` takes every PSF
+star at the mean star's colour, each with a warning in the log.
+
+### The default configuration
+
+A run config that names only its tiles, inputs and bands computes what the PSF,
+detection and shape tests on 50 real tiles measured. Each setting below is a key
+of `config.yaml`, whose comments describe its other values; the value that
+reproduces older runs is in the last column.
+
+| setting | what it does | why this value | older runs |
+|---|---|---|---|
+| `psfex_reg_prior: stack5` | fits the PSF to the stars' pixels, all CCDs together, without PSFEx, and corrects it for each star's and each galaxy's colour | on held-out stars of 716 exposures, PSF size errors average 0.13%, against 0.37% for the PSFEx models of v2.1.0-rc.2, with less scatter in ellipticity (13σ) and size (30σ); the colour term takes the trend of size error with r−i from −1.66% to +0.03 ± 0.02% per magnitude | `fp_global` |
+| `psf_star_selection: star_selection_hsm_gaia_90` | PSF stars have adaptive-moment sizes within 12% of the stellar locus and are no Gaia binaries; 10% are held out | on 26 exposures the size window lowers the variance of the ellipticity residuals by 14.7 ± 2.0%; the ~1% of stars that are binaries scatter ~15 times more than the others | `star_selection` |
+| `psf_reserve_ref_n: 12` | the test that rejects a CCD's PSF on its held-out stars loosens below 12 of them | goes with holding out 10%; no measurement of its own found | `0` |
+| `detect_kernel: coadd_psf_map` | an object exists if it is found on the coadd filtered with its own PSF | a round filter picks noise peaks aligned against the PSF, which leaks the PSF into faint shapes | `null` |
+| `detect_thresh: 4.0` | the threshold on that image, in sigmas of its noise | on simulated tiles it finds as many galaxies as the round filter | not used |
+| `detect_segmentation: round` | outlines and neighbours come from an ordinary SExtractor run | outlines drawn on the PSF-filtered image merge close pairs along the PSF | not used |
+| `counter_psf_filter: true`, strength 0.6 | that ordinary run filters with a Gaussian stretched against the PSF | on 16 real tiles the excess of pairs merged along the PSF goes from +0.309 ± 0.081 to −0.003 ± 0.088 | `false` |
+| `per_image_detection: true` | detects, centres and masks again on each metacalibrated image | in simulated close pairs the shear bias goes from −0.11 to −0.002 ± 0.007 | |
+| `ngmix_backend: numba` | compiled metacalibration and fits on the CPU | the numbers of the GPU engine, to rounding | |
+| `tractor.sky_refit_sigma: 5.0` | refits, with a free sky, objects whose sky is off by more than 5σ | of 1,250 artefacts on bad i-band sky in two real tiles, 18 instead of 59 got a confident false redshift | `""` |
+| `tractor.n_workers: 8` | processes fitting one tile | speed only | |
+| `frostz.fused_with_tractor: true` | photo-z in memory, in the photometry's own job | speed only | |
+
+The PSF galaxies receive is fitted to the held-out stars too, so a correlation of
+galaxy shapes with those stars' residuals (τ₂) needs `psf_galaxies_held_out: true`.
+
+The same defaults serve every kind of run. Where one cannot apply, the run does
+the nearest thing and its log says so:
+
+- **Five bands**, with photo-z: everything above.
+- **r alone**, or without photo-z: galaxies have no colours, so the PSF is fitted
+  without its colour term (`rung2_nonaffine`, the same model otherwise). Correcting
+  the stars alone would make galaxies' PSFs 0.4% too small, on the exposure where
+  it was measured.
+- **r alone, with a released photo-z table** (`bpz_dir` and `bpz_table`, both or
+  neither): each galaxy takes its colour from that table by position, so the colour
+  term stays on. The catalogue carries the coefficients each galaxy's PSF used
+  (`B_LN`, `V_DCR`) and whether they were its own (`PSF_COLOUR_OWN`); a galaxy the
+  table does not hold gets the PSF model's reference colour, and `tile_make_cat.json`
+  records the share of such rows under `psf_colour`. A tile the table does not list
+  falls back as a whole only when `bpz_dir` holds the file `COMPLETE`, which the
+  table's builder writes last; without it the table is taken to be partial and the
+  job stops.
+- **Simulated images**: see [Image simulations](#image-simulations).
+- **Joined to the UNIONS catalogue** (`tile_detection: unions_catalogue`): the
+  detection keys stay off, since that catalogue was made with the round filter. The
+  PSF defaults apply; `examples/catalogue_joined.yaml` sets the whole-survey run's.
 
 ### Adding a variant
 
@@ -88,7 +141,8 @@ A variant of a stage is a key in the run config, so that it runs in this
 pipeline on every input:
 
 1. Give the key its default, the present behaviour, and a comment in
-   `config.yaml`.
+   `config.yaml`. A default that holds only for some runs is filled in
+   `scripts/run_config.py`'s `apply_defaults` instead.
 2. Read and check it in the `Snakefile`, so that a bad value stops the run
    before any job. In the stage's rule, export it as an `SP_` variable only when
    it is not the default.
@@ -184,8 +238,9 @@ tile_list: /path/to/tiles.txt
   job on whole-node clusters, sbatch flags); a run config's `shards:`
   overrides it. A key the run config leaves out takes the checkout's default at
   each `sp submit`, so before moving the checkout under an unfinished campaign,
-  write the `tile_detection` and `ngmix_backend` its finished shards ran with
-  into the run config; nothing compares the shards.
+  write the settings its finished shards ran with into the run config
+  (`tile_detection`, `ngmix_backend`, and those of "The default configuration");
+  nothing compares the shards.
 - **`sp status`** reads each shard's published record and the queue, and the
   cost of every job from `sacct` (allocated core-hours, CPU-hours, peak RSS),
   per tile, into `<products_dir>/status.json`.
@@ -414,6 +469,11 @@ campaign that changes them changes them too. The defaults that differ are:
   `ngmix_weight_source` in a run config makes them the same;
 - the PSF, the exposure masks and the CCD bounds (`config.yaml`'s
   `input_types:`);
+- the detection filter, under the simulation's known PSF: the kernel of the data's
+  detection is made from fitted PSFs, so these runs detect through SExtractor's
+  round filter. A shear bias measured that way is not that of the data's detection;
+- the PSF's colour term, which no simulation has: its stars and galaxies share one
+  colour;
 - the Gaia stars, which a simulation does not fetch.
 
 A simulation run sets `input_type: image_sims`, which points `$SP_CONFIG` at
@@ -429,8 +489,23 @@ SExtractor (for the background maps the vignets read), and `tile_vignets` runs
 With no PSF model there is nothing to persist per exposure, so `exp_persist`,
 `exp_maps` and the two merges after them do not run and `clean_exposure` does
 not wait on them.
-Simulations that contain stars can run `psfex` as the data do. `mccd` is
-refused until `persist_exp.py` and `merge_star_cat.py` read MCCD products.
+
+Simulations that contain stars can set `psf_model: psfex`, and then select stars,
+fit the PSF (`stack5` without its colour term) and detect as the data do. SKiLLS
+images have one constant PSF per CCD taken from unrelated exposures and no
+180-degree CCD rotation, so they break the focal-plane pixel PSF and need
+`psfex_reg_prior: fp_global` (simulations drawn on MegaCam's real layout with a
+smooth PSF do not). Their
+stars are in no archive, so the run config names two files, and a run without them
+stops before any job:
+
+| key | what it holds | `.npz` arrays, or columns of a FITS table |
+|---|---|---|
+| `gaia_star_cat` | the simulated stars, which the tile's star masks and `STAR_FLAG` read | `ra`, `dec` (degrees), `phot_g_mean_mag`, one entry per star |
+| `gaia_binary_cat` | the stars to keep out of the PSF fit | `ra`, `dec` (degrees); empty arrays reject none |
+
+`psf_star_selection: star_selection` needs neither. `mccd` is refused until
+`persist_exp.py` and `merge_star_cat.py` read MCCD products.
 
 One campaign per shear branch, each with its own run config:
 
@@ -804,9 +879,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   the merge reads older validation files without those columns.
   Each row of `exposures/<exp>` is a validation star: every fitted star when
   no reserve is held out (`psf_star_selection: star_selection_hsm_gaia_all`),
-  or each held-out reserve star when a split is used (`star_selection`,
-  `star_selection_hsm_gaia`, `star_selection_hsm_gaia_90`). `HSM_*_STAR` are
-  the star's moments; `HSM_*_PSF` are those of the PSF model without this star
+  or each held-out reserve star when a split is used (every other selection).
+  `HSM_*_STAR` are the star's moments; `HSM_*_PSF` are those of the PSF model without this star
   (without the held-out reserve when a reserve is used, or with the saved
   leave-one-out shift from `STAR_FIT` added before rendering when every star is
   fitted); `HSM_*_PSF_GAL` those of the PSF model galaxies receive, at the

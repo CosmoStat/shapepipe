@@ -1,0 +1,16 @@
+# To reproduce older runs of the pipeline's own detections: PSFEx models smoothed
+# over the focal plane, fitted to stars on the windowed-size locus of which 20% are
+# held out, and detection through SExtractor's round filter. Every other setting is
+# the default. tests/workflow/params_pin_psfex_and_round_filter.json pins the
+# commands it plans.
+run: my_campaign
+tile_list: /path/to/tiles.txt
+
+psf_star_selection: star_selection
+psfex_reg_prior: fp_global
+psf_reserve_ref_n: 0
+detect_kernel: null
+
+# Read where a run names tractor.band_dirs: no second fit of objects on a bad sky.
+tractor:
+  sky_refit_sigma: ""
