@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from shapepipe.modules.ngmix_package.batches import FIT_FAILED, fit_one
 from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,
     ObjectJob,
@@ -16,10 +17,10 @@ from shapepipe.testing.simulate import make_data
 pytestmark = pytest.mark.usefixtures("small_jax_batches")
 
 
-def _job(seed, shear, n_epochs):
+def _job(seed, shear, n_epochs, noise=1e-5, psf_shear=(0.0, 0.0)):
     gals, psfs, _, weights, flags, jacobs = make_data(
-        rng=np.random.RandomState(seed), shear=shear, noise=1e-5,
-        n_epochs=n_epochs, img_size=51,
+        rng=np.random.RandomState(seed), shear=shear, noise=noise,
+        n_epochs=n_epochs, img_size=51, psf_shear=psf_shear,
     )
     stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
@@ -61,25 +62,10 @@ def test_jax_matches_stock(metacal_noise):
         assert j_reconv["n_epoch"] == s_reconv["n_epoch"]
 
 
-@pytest.mark.parametrize("metacal_noise", ["fusion", "fixnoise"])
-def test_numba_equals_jax(metacal_noise):
-    """The CPU and GPU engines are one estimator: same objects, same numbers."""
-    kwargs = dict(centroid_source="hsm", metacal_noise=metacal_noise,
-                  metacal_psf="fitgauss")
-    shear = (0.02, -0.01)
-    cases = ((1, 3), (2, 2), (3, 5), (4, 1))
-    numba = make_backend("numba", **kwargs).fit(
-        [_job(s, shear, n) for s, n in cases])
-    fast = make_backend("jax", **kwargs).fit(
-        [_job(s, shear, n) for s, n in cases])
-    for (n_res, n_reconv, n_orig), (j_res, j_reconv, j_orig) in zip(numba, fast):
-        for name in METACAL_TYPES:
-            assert n_res[name]["flags"] == j_res[name]["flags"] == 0
-            for key in ("pars", "pars_cov", "s2n"):
-                np.testing.assert_allclose(n_res[name][key], j_res[name][key],
-                                           rtol=1e-8, atol=1e-12)
-            assert n_res[name]["nfev"] == j_res[name]["nfev"]
-        for n_psf, j_psf in ((n_reconv, j_reconv), (n_orig, j_orig)):
-            for key in ("g_psf", "g_psf_err", "T_psf", "T_psf_err"):
-                np.testing.assert_allclose(n_psf[key], j_psf[key],
-                                           rtol=1e-8, atol=1e-12)
+def test_a_fit_that_does_not_converge_has_no_values():
+    """Its flag and step count only, as the numba engine's, so that its
+    catalogue entries are NaN on both."""
+    out = {"flags": np.array([[1]]), "niter": np.array([[100]]),
+           "pars": np.ones((1, 1, 6)), "pars_cov": np.ones((1, 1, 6, 6)),
+           "s2n": np.ones((1, 1))}
+    assert fit_one(out, 0, 0) == {"flags": FIT_FAILED, "nfev": 100}

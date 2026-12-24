@@ -398,10 +398,11 @@ def fit_tile_arrays(
     def _get_psfk(stamp_s: int):
         if stamp_s not in psf_k_cache:
             fft_n = eng.fft_size(stamp_s)
-            pk = eng.precompute_psf_k(psf, fft_n)
-            if jax_dev is not None:
-                pk = eng.jax.device_put(pk, jax_dev)
-            psf_k_cache[stamp_s] = pk
+            if jax_dev is None:
+                psf_k_cache[stamp_s] = eng.precompute_psf_k(psf, fft_n)
+            else:
+                with eng.jax.default_device(jax_dev):
+                    psf_k_cache[stamp_s] = eng.precompute_psf_k(psf, fft_n)
         return psf_k_cache[stamp_s]
 
     def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
