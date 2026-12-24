@@ -89,6 +89,14 @@ def stamp_size(rmag: np.ndarray, re_pix: np.ndarray) -> np.ndarray:
     return size
 
 
+def light_reach(rmag: np.ndarray, re_pix: np.ndarray) -> np.ndarray:
+    """How far from its centre a source's light matters to its neighbours [pixels].
+
+    Three half-light radii, and 5 pixels more for each magnitude brighter than 23.
+    """
+    return 3.0 * re_pix + 5.0 * np.clip(23.0 - rmag, 0.0, None)
+
+
 def plan_scenes(
     x: np.ndarray,
     y: np.ndarray,
@@ -132,7 +140,9 @@ def plan_scenes(
         extended bright galaxies from compact stars when applying
         ``bright_margin``.
     margin : float, optional
-        Extra search margin outside ``S / 2`` in pixels, default ``2.0``.
+        Least distance outside the stamp, in pixels, at which a source still
+        joins the fit, default ``2.0``; with ``re_pix`` a source joins as far
+        out as its light reaches (:func:`light_reach`), up to ``S - 20``.
     bright_mag : float, optional
         Magnitude threshold for extended bright neighbours (e.g. BCGs) that
         receive an extended search buffer, default ``19.0``.
@@ -201,11 +211,20 @@ def plan_scenes(
         s_int = int(s_val)
         tt = tgt[s_arr[tgt] == s_int]
         pts_tt = np.c_[x_arr[tt], y_arr[tt]]
+        # A source beyond S - 20 pixels from the stamp would come back on its
+        # other side: the FFT has 2 S pixels and the PSF reaches 20.
         near = tree.query_ball_point(
             pts_tt,
-            r=s_int / 2.0 + margin,
+            r=s_int / 2.0 + s_int - 20.0,
             p=np.inf,
         )
+        if re_pix is not None:
+            reach = np.clip(light_reach(rm_arr, re_arr), margin, s_int - 20.0)
+            near = [
+                [j for j in cand if max(abs(x_arr[j] - px), abs(y_arr[j] - py))
+                 < s_int / 2.0 + reach[j]]
+                for cand, (px, py) in zip(near, pts_tt)
+            ]
         if use_bright and bright_tree is not None:
             near_bright = bright_tree.query_ball_point(
                 pts_tt,
