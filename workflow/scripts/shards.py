@@ -177,7 +177,7 @@ class Campaign:
         k = len(group)
         lines = ["#!/bin/bash",
                  f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
-                 f"export SP_PROFILE={shlex.quote(os.environ.get('SP_PROFILE', 'nibi'))}"
+                 f"export SP_PROFILE={shlex.quote(self.machine)}"
                  f" SP_ALLOC_SHARE={k} SP_SPLIT={split}",
                  # As bin/sp does, before the forks that start several shards.
                  "ulimit -Su hard"]

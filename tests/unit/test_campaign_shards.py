@@ -61,6 +61,14 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     assert script.count("run --in-allocation") == 2 and "SP_ALLOC_SHARE=2" in script
 
 
+def test_a_job_runs_on_the_campaigns_machine(tmp_path, monkeypatch):
+    """The job script names the machine of the run config, whatever the
+    submitting shell's SP_PROFILE."""
+    c = _campaign(tmp_path, monkeypatch, machine="candide", shards={"tiles": 1})
+    monkeypatch.delenv("SP_PROFILE")
+    assert "export SP_PROFILE=candide " in c.job_script(["shard_000"])
+
+
 def test_job_scripts_name_disks_by_their_link(monkeypatch):
     """Candide resolves /<disk> to /automnt/<disk>, which other nodes may lack."""
     monkeypatch.setattr(Path, "resolve", lambda self: Path("/automnt") / self.relative_to("/"))
