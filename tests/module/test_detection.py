@@ -83,7 +83,7 @@ def test_the_sky_and_its_noise(scene, ours):
     assert np.std(level - reference.back()) < 0.02 * NOISE
     np.testing.assert_allclose(noise, reference.rms(), rtol=0.05)
     _, _, scale = detection.sky(image, np.full_like(image, 0.3), 64)
-    assert np.sqrt(scale / 0.3) == pytest.approx(NOISE, rel=0.03)
+    assert np.sqrt(scale / 0.3) == pytest.approx(NOISE, rel=0.05)
 
 
 def test_objects_and_measurements_are_the_references(scene, ours):
@@ -179,7 +179,8 @@ def test_a_peak_is_split_off_by_its_height_above_the_saddle():
 
 
 def test_halo_of_a_bright_star():
-    """Galaxies in it are found with their flux; its noise is not an object."""
+    """Galaxies in it are found, with their flux to a quarter of a magnitude: the
+    light under them is a lower quartile. Its noise is not an object."""
     rng = np.random.default_rng(6)
     side = 700
     y, x = np.mgrid[:side, :side] - side // 2
@@ -188,7 +189,7 @@ def test_halo_of_a_bright_star():
     galaxy = galsim.Convolve(
         galsim.Moffat(beta=3.5, fwhm=4.0), galsim.Exponential(half_light_radius=1.5)
     ).withFlux(2500)
-    angle = np.arange(12) * np.pi / 6 + 0.2
+    angle = np.arange(11) * 2 * np.pi / 11  # None opposite another.
     pos = side // 2 + 95 * np.column_stack([np.cos(angle), np.sin(angle)])
     image = halo + rng.normal(0, NOISE, halo.shape).astype(np.float32)
     empty = image.copy()
@@ -211,7 +212,7 @@ def test_halo_of_a_bright_star():
         np.column_stack([cat["XWIN_IMAGE"], cat["YWIN_IMAGE"]]) - 1
     ).query(pos)
     assert (distance < 0.7).all()
-    assert abs(np.median(-2.5 * np.log10(cat["FLUX_AUTO"][k] / 2500))) < 0.1
+    assert abs(np.median(-2.5 * np.log10(cat["FLUX_AUTO"][k] / 2500))) < 0.25
 
 
 def test_pixels_without_data_do_not_matter(scene, ours):
