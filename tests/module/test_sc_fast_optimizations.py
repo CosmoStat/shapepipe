@@ -574,3 +574,15 @@ def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
     )
     with pytest.raises(SystemExit, match="JAX.*docker://ghcr\\.io/cosmostat/shapepipe:edge"):
         allocation.check_jax(cfg, "/tmp/sandbox", {})
+
+
+@pytest.mark.parametrize("band, name", [
+    ("g", "calexp-CFIS_97_331.fits"),
+    ("z", "WISHES.97.331.z.fits"),
+])
+def test_hsc_images_of_tiles_below_100_are_found(tmp_path, band, name):
+    """The archive writes these tiles' numbers without leading zeros."""
+    (tmp_path / name).touch()
+    assert tractor_tile.find_band_files("097.331", band, [tmp_path]) == (
+        tmp_path / name, None, "hsc"
+    )

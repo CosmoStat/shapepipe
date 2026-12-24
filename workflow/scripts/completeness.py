@@ -143,6 +143,7 @@ COMPLETENESS = {
     # Tractor's table, and frostz's where the rule gives it photo-z to fit too.
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
     "tile_frostz":        {"frostz_runner":         dict(expect=1)},
+    "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
     "tile_vignets": {
         "psfex": {
             "psfex_interp_runner": dict(expect=1),
@@ -269,6 +270,7 @@ STAGE_DIR = {
     "tile_detect":         ("tile", "run_sp_tile_Sx"),
     "tile_tractor":        ("tile", "run_sp_tile_Tr"),
     "tile_frostz":         ("tile", "run_sp_tile_Frostz"),
+    "tile_aperture":       ("tile", "run_sp_tile_Ap"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
     "tile_genshear":       ("tile", "run_sp_tile_genshear_Gs${SP_GENSHEAR_CHUNK}u"),

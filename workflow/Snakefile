@@ -315,6 +315,8 @@ if not config["tractor_photometry"]:
     _OMIT_STAGES.add("tile_tractor")
 if not config["frostz_photoz"]:
     _OMIT_STAGES.add("tile_frostz")
+if not config.get("aperture_photometry"):
+    _OMIT_STAGES.add("tile_aperture")
 STAGE_DIR = {k: v for k, v in _ALL_STAGE_DIR.items() if k not in _OMIT_STAGES}
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image, alone
@@ -1142,6 +1144,19 @@ if not TRACTOR_PHOTOMETRY and workflow.is_main_process:
     logger.info("tractor.band_dirs is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
 
+# Photometry of every row on its own five images, from finished catalogues.
+APERTURE_CFG = config.get("aperture_photometry") or {}
+if APERTURE_CFG:
+    for _key in ("band_dirs", "bands", "dust_map", "bundle"):
+        if not APERTURE_CFG.get(_key):
+            raise WorkflowError(
+                f"aperture_photometry needs aperture_photometry.{_key}.")
+    if not (PER_IMAGE_DETECTION and NATIVE_DETECTION_COLS):
+        raise WorkflowError(
+            "aperture_photometry needs per_image_detection: true, whose "
+            "catalogues hold each image's own positions, and "
+            "native_detection_cols: true, for OBJECT_ID.")
+
 # The column lists that optional stages append to final_cat.param, in order.
 FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
@@ -1154,6 +1169,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("frostz", FROSTZ_PHOTOZ),
         ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),
     ) if on]
+APERTURE_PARAM = CONFIG_DIR / "final_cat_aperture.param"
 # One trigger: the rule's script, the column extraction it calls, and the
 # parameter files that say which columns (path_hash argues why).
 MERGE_FINAL_HASH = ":".join((
@@ -1161,7 +1177,8 @@ MERGE_FINAL_HASH = ":".join((
     path_hash(Path(workflow.basedir).parent / "scripts" / "python"
               / "create_final_cat.py"),
     path_hash(CONFIG_DIR / "final_cat.param"),
-    *map(path_hash, FINAL_CAT_EXTRA_PARAMS)))
+    *map(path_hash, FINAL_CAT_EXTRA_PARAMS),
+    *([path_hash(APERTURE_PARAM)] if APERTURE_CFG else [])))
 
 
 def tractor_phot(tile):
@@ -1201,6 +1218,15 @@ def frostz_targets():
         return []
     return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
             for t in TILES_READY]
+
+
+def aperture_phot(tile):
+    """A tile's photometry on each image, beside its final catalogue."""
+    return f"{PRODUCTS_DIR}/tiles/{tile[:2]}/{tile}/aperture_phot-{tile}.parquet"
+
+
+def aperture_targets():
+    return [aperture_phot(t) for t in TILES_READY] if APERTURE_CFG else []
 
 # Reclamation requires the `input` rerun trigger to be off; see rules/tile.smk's
 # tile_finished note and the profiles selected by bin/sp. DAG settings are not
@@ -1868,6 +1894,7 @@ rule all:
         [final_cat(t) for t in TILES_READY],
         tractor_targets(),
         frostz_targets(),
+        aperture_targets(),
         persist_targets(),
         star_cat_targets(),
         exposure_maps_targets(),

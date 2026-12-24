@@ -55,6 +55,7 @@ the UNIONS catalogue and stock ngmix, the whole-survey run's configuration),
 | photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, when `frostz.bundle` is set | either |
 | stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
 | shapes | `tile_ngmix` | metacalibration; on each of the five images, detect again and fit | either |
+| photometry of each image | `tile_aperture` | fluxes and photo-z of every row on its own five images, from the finished catalogue and the coadds, when `aperture_photometry` is set | CPU |
 | catalogues | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | one catalogue per tile, then the campaign's | CPU |
 
 Every engine that can use a GPU also runs on a CPU from the image alone, and
@@ -1030,6 +1031,12 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   | `NGMIX_RA_<TYPE>`, `NGMIX_DEC_<TYPE>` | the centre fitted on this image, on the unsheared sky [deg] |
   | `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how it was found, its peak significance, and its outline's area [pixels] |
   | `TILE_OBJECT_DIST` | from (`RA`, `DEC`) to the nearest tile object [arcsec], at any distance: the object whose `NUMBER`, `OBJECT_ID`, `XWIN_WORLD`, photometry and photo-z the row carries |
+
+  With `aperture_photometry`, the merged catalogue adds each row's own photometry
+  on every image (`config/cfis/final_cat_aperture.param`): `FLUX_AP_<band>_<TYPE>`
+  and `FLUXERR_AP_<band>_<TYPE>` [uJy], NaN where the band has no data, and
+  `Z_PHOT_<TYPE>`. They stay in `aperture_phot-<tile>.parquet` beside each tile's
+  `final_cat`, which does not hold them.
 
   `TILE_OBJECT_DIST` is a diagnostic: **never cut or bin on it**. The rows far
   from a tile object are the galaxies the tile's one detection missed, so
