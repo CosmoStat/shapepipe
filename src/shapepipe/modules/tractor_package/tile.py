@@ -489,12 +489,40 @@ def _fill_nan(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def clear_of_objects(
+    shape: tuple[int, int],
+    x: np.ndarray,
+    y: np.ndarray,
+    mag: np.ndarray,
+    flux_radius: np.ndarray,
+) -> np.ndarray:
+    """Pixels without the light of catalogued objects, where the sky is measured.
+
+    Leaves out a disk of five ``FLUX_RADIUS`` around every object, 5 pixels
+    more for each magnitude brighter than 22, and at most 80 pixels.
+    """
+    height, width = shape
+    size = np.nan_to_num(5.0 * flux_radius, nan=10.0)
+    size += 5.0 * np.nan_to_num(np.clip(22.0 - mag, 0.0, None))
+    size = np.clip(size, 5.0, 80.0)
+    clear = np.ones(shape, dtype=bool)
+    near = (x > -80.0) & (x < width + 80.0) & (y > -80.0) & (y < height + 80.0)
+    for x0, y0, r in zip(x[near], y[near], size[near]):
+        rows = slice(max(int(y0 - r), 0), max(int(y0 + r) + 2, 0))
+        cols = slice(max(int(x0 - r), 0), max(int(x0 + r) + 2, 0))
+        box = clear[rows, cols]
+        yy, xx = np.ogrid[: box.shape[0], : box.shape[1]]
+        box &= (xx + cols.start - x0) ** 2 + (yy + rows.start - y0) ** 2 > r**2
+    return clear
+
+
 def calibrate_band(
     img: np.ndarray,
     ivar: np.ndarray | None,
     good: np.ndarray,
     cell: int = 200,
     inplace: bool = False,
+    clear: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float | str]]:
     """Subtract smooth mesh background and rescale inverse variance.
 
@@ -515,6 +543,10 @@ def calibrate_band(
     inplace : bool, optional
         When ``True`` and inputs are float32, subtract background and rescale
         ``ivar`` in place to avoid duplicating full-tile arrays in host RAM.
+    clear : numpy.ndarray, optional
+        Pixels that show sky (:func:`clear_of_objects`): the background and
+        the noise are measured on these. On all pixels, the clipped median
+        takes the light of faint galaxies for sky.
 
     Returns
     -------
@@ -522,7 +554,8 @@ def calibrate_band(
         ``(img_sub, ivar_cal, info_dict)``.
 
     """
-    med, sig = mesh_stats(img, good, cell=cell)
+    sky = good if clear is None else good & clear
+    med, sig = mesh_stats(img, sky, cell=cell)
     bkg = median_filter(_fill_nan(med), size=3)
     bkg_full = _upsample_bilinear(bkg, img.shape)
     if inplace and img.dtype == np.float32:
@@ -543,7 +576,7 @@ def calibrate_band(
     blk = img_sub[:hh, :ww].reshape(hh // nblock, nblock, ww // nblock, nblock)
     blk = blk.sum(axis=(1, 3))
     gblk = (
-        good[:hh, :ww]
+        sky[:hh, :ww]
         .reshape(hh // nblock, nblock, ww // nblock, nblock)
         .all(axis=(1, 3))
     )
