@@ -69,6 +69,9 @@ cuts.
 Each row of `exposures/<exp>` is a validation star: every fitted star when
 no reserve is held out (`psf_star_selection: star_selection_hsm_gaia_all`),
 or each held-out reserve star when a split is used (every other selection).
+Under the default `star_selection_gaia_single`, stars kept out of the fit because they are not
+certainly single are rows too: `GAIA_BINARY` is 0 for the stars held out as a test, 1 for a
+binary and 2 for a star Gaia DR4 does not show to be single. Statistics of the PSF take 0.
 `HSM_*_STAR` are the star's moments; `HSM_*_PSF` are those of the PSF model without this star
 (without the held-out reserve when a reserve is used, or with the saved
 leave-one-out shift from `STAR_FIT` added before rendering when every star is

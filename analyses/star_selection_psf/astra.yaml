@@ -22,6 +22,7 @@ outputs:
     - psf_chromaticity
     - psf_brighter_fatter
     - psf_colour_purification
+    - psf_star_background
     - psf_rendering
     - psf_acceptance_thresholds
     - psf_reserve_gate
@@ -31,8 +32,9 @@ decisions:
   star_selection_box:
     label: Stellar locus in adaptive-moment or windowed size, on the lowest distinct size peak
     rationale: >-
-      The committed psf_star_selection, star_selection_hsm_gaia_90, takes adaptive-moment sizes
-      within 12% of the locus and rejects Gaia DR3 binaries (option hsm_size_gaia_binary_veto).
+      The committed psf_star_selection, star_selection_gaia_single, takes adaptive-moment sizes
+      within 12% of the locus and fits the PSF only to the stars Gaia DR4 shows to be single
+      (option hsm_size_gaia_single).
       The rest of this rationale is of star_selection.setools, the windowed-size selection, whose
       placement of the locus both share. In it stars are objects with FLAGS == 0 and IMAFLAGS_ISO == 0 at 18 < MAG_AUTO < 22.5 whose windowed
       size T = X2WIN_IMAGE + Y2WIN_IMAGE lies within 4 sigma of the stellar locus (locus_nsigma, from
@@ -45,8 +47,7 @@ decisions:
       box it replaces (FWHM within 3 locus widths of the FWHM peak, magnitude 18-22), the locus selects
       about 94 stars per CCD against 69 and lowers rho_1 at 1-5 arcmin on held-out Gaia stars by
       6 +- 3%; 4 sigma is better than 3 sigma by 0.21 +- 0.06e-6 in rho_1, and 5 sigma no better than 4.
-      Removing Gaia non-single stars as well brings the gain to 18 +- 3%; the committed
-      selection does it where gaia_binary_cat names them. size_locus places the locus on each
+      Removing Gaia non-single stars as well brings the gain to 18 +- 3%. size_locus places the locus on each
       CCD from the objects at 18-20.5: their T divided by the trend, as the FWHM of the Gaussian with
       that second moment, through stellar_locus, the lowest peak of a 0.1 px Gaussian kernel density
       estimate that reaches 0.2 of the highest and is separated from it by a dip below 0.8 of its own
@@ -66,7 +67,7 @@ decisions:
       CCDs and 20 of the other 2,360. Only unflagged, unmasked objects place the locus (the veto, the fourth argument of locus_nsigma):
       the selection cannot keep the others, and flagged cosmic rays, smaller than the stars, could
       otherwise form the lowest distinct peak. Values: config.yaml#psf_star_selection =
-      star_selection_hsm_gaia_90; MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
+      star_selection_gaia_single; MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
       MASK:star_selection.locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 4";
       PLOT:fwhm_field.SCATTER = "FWHM_WORLD{star_selection}*3600";
@@ -76,11 +77,26 @@ decisions:
     options:
       noise_aware_size_locus:
         label: Windowed size within 4 sigma of a noise-aware locus on the lowest distinct peak, mag 18-22.5
+      hsm_size_gaia_single:
+        label: Adaptive-moment size within 12% of the bright-star locus, certain single stars of Gaia DR4 only
+        description: >-
+          Committed. Of the stars of hsm_size_gaia_binary_veto, the PSF is fitted to those within
+          1 arcsec of a Gaia DR4 source that is no binary and no galaxy candidate, moves by more than
+          6.7 times DR4's typical proper-motion error at its magnitude and has no other source within
+          4 arcsec (gaia_single). The others stay in the star catalogue, GAIA_BINARY = 1 (binary) or 2
+          (not certainly single). An image simulation lists its binaries alone, and there every other
+          star is fitted. On 107 real exposures, taking the doubtful stars out makes the PSF's area
+          0.28 +- 0.02% smaller in the star-poorest quarter and 0.07 +- 0.01% in the star-richest, where
+          the doubtful stars are mostly single stars too slow or faint to be sure of; with the stars'
+          colours and sky right, 0.16 +- 0.02% smaller and 0.05 +- 0.01% larger. Most of the cut is one
+          in brightness, near r = 21.3. rho_1 at
+          1-5 arcmin goes from 1.69 +- 0.07 to 1.92 +- 0.08e-6 in the star-poorest quarter and from
+          0.33 to 0.25e-6 in the star-richest.
       hsm_size_gaia_binary_veto:
         label: Adaptive-moment size within 12% of the bright-star locus, Gaia DR3 binaries vetoed
         description: >-
-          Committed (workflow psf_star_selection = star_selection_hsm_gaia_90, or
-          star_selection_hsm_gaia with 20% held out). Stars are unflagged, unmasked objects at
+          Workflow psf_star_selection = star_selection_hsm_gaia_90, or
+          star_selection_hsm_gaia with 20% held out. Stars are unflagged, unmasked objects at
           18 < MAG_AUTO < 22.5 whose adaptive-moment size T_HSM = 2 sigma_HSM^2, measured on each
           vignet, lies within 12% of the CCD's bright-star locus (hsm_t_rel < 0.12, the locus placed
           by stellar_locus on unflagged, unmasked objects at 18-20.5) and that lie more than 1 arcsec
@@ -122,8 +138,7 @@ decisions:
       split trades training stars per CCD, which interacts with the acceptance gate, against
       an independent residual test. The permutation is seeded from the digits of the unit's
       file number, so a CCD gets the same split on every run. The committed psf_star_selection,
-      star_selection_hsm_gaia_90, holds out 10%, for one eighth more training stars than the 20%
-      of the others. The PSF galaxies receive is fitted to the held-out
+      star_selection_gaia_single, holds out 10% of the certain single stars. The PSF galaxies receive is fitted to the held-out
       stars too.
       GALAXIES_HELD_OUT = True gives galaxies the PSF fitted without the reserve stars, which tau_2 needs. Values:
       RAND_SPLIT:star_split.RATIO = 20; PSFEX_REG_RUNNER.FILE_PATTERN =
@@ -137,7 +152,7 @@ decisions:
         insights:
         - guinot22_star_split
       split_90_10_seeded:
-        label: 90% train / 10% validation (star_selection_hsm_gaia_90)
+        label: 90% train / 10% validation (star_selection_gaia_single, star_selection_hsm_gaia_90)
       kdtree_50_50_star_split:
         label: 50/50 spatial KD-tree disjoint star-split (e_A x e_B, feat/star-split-psf)
         description: >-
@@ -262,7 +277,12 @@ decisions:
       Gaia's colours (gaia_colour_cat) and galaxies those of frostz's photo-z or of BPZ. Where
       galaxies have no colours (r alone, or simulated stars without gaia_colour_cat) the fit leaves the term out
       (rung2_nonaffine; run_config.fitted_psf_prior), since correcting the stars alone would leave the galaxies' PSF at a
-      colour that is not theirs: 0.41% too small in size on exposure 2086769. The PSFEx models
+      colour that is not theirs: 0.41% too small in size on exposure 2086769. A star's
+      colour comes from Gaia's BP - RP and its r magnitude together, through a table calibrated on
+      DESI spectra: BP - RP alone makes faint red stars too blue, and the galaxies' PSF 0.34% too
+      small in area. The PSF's size goes as wavelength to the power 0.84 of the seeing part. Where
+      stars are richest, colours from PhotoPipe's g-r and r-i differ from the table's by 0.5e-3 in
+      mean ln wavelength, 0.05% in the PSF's area, and by 0.1e-3 elsewhere. The PSFEx models
       are achromatic. The PSFEx model varies only with position on the CCD (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE):
       it carries no colour term, so a galaxy is deconvolved with the PSF of the stars that
       trained the model, whatever its colour. The r-band PSF is chromatic: on colour-purified
@@ -353,6 +373,21 @@ decisions:
       per_galaxy_colour:
         label: Evaluate each galaxy at its own g−i
         description: Needs PhotoPipe colours in the tile chain; DES found no measurable gain.
+  psf_star_background:
+    label: Sky left under each PSF star
+    rationale: >-
+      The background map leaves 0.1 ADU or so under a star, faint neighbours and an
+      under-subtracted sky together, which the pixel PSF would take for the star's wings. Before the
+      fit, each star's clipped mean beyond 18 pixels is taken off its stamp, after the exposure's
+      mean PSF at the star's flux is subtracted (without_leftover_sky). It counts the PSF's halo
+      beyond 18 pixels as sky, 0.035% of the area. On 107 exposures it makes the PSF's area
+      0.19 +- 0.01% smaller, alike from star-poor to star-rich sky, and leaves rho_1 as it is.
+      The radius is SKY_MIN_RADIUS in rung2_nonaffine.py.
+    options:
+      per_star_outskirts:
+        label: Clipped mean of the star's own stamp beyond 18 pixels, PSF subtracted
+      background_map_only:
+        label: The background map alone
   psf_rendering:
     label: PSF models rendered as native-pixel stamps at the compared stamp's sub-pixel phase
     rationale: >-
@@ -378,7 +413,7 @@ decisions:
   psf_acceptance_thresholds:
     label: Per-CCD PSF-model quality gate
     rationale: >-
-      A CCD whose model has ACCEPTED < STAR_THRESH or CHI2 > CHI2_THRESH is not interpolated
+      The PSF fitted to the pixels of all CCDs together takes 10 (option stars10_chi2_2). A CCD whose model has ACCEPTED < STAR_THRESH or CHI2 > CHI2_THRESH is not interpolated
       on either the validation or multi-epoch pass. ACCEPTED counts stars that survive PSFEx's
       own sample cuts; PSFEx fits the 80% training split, so STAR_THRESH applies the published
       22-star floor to that accepted count. In the science path the CCD's epoch is dropped
@@ -389,10 +424,17 @@ decisions:
       CCD in validation output and the exposure maps (#887), rather than per object. The pipeline
       has no minimum-epoch floor: NGMIX_N_EPOCH records what survived and epoch-count cuts
       happen downstream. Guinot+22 discards the CCD from PSF estimation rather than gating
-      at interpolation. Values: config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.STAR_THRESH = 22;
+      at interpolation. Values: config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.STAR_THRESH = 10;
       config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.STAR_THRESH
-      = 22; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2.
+      = 10; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2.
     options:
+      stars10_chi2_2:
+        label: '>= 10 stars and chi2 <= 2 on both passes, for the PSF fitted to 40 CCDs together'
+        description: >-
+          Of 4,280 CCDs of 107 exposures, about 6% have fewer than 22 certain single stars left to
+          fit, and one fewer than 10. The squared ellipticity error of the 132 held-out stars on CCDs
+          with fewer than 22 is not seen to grow, to about 2e-6; only two of them lie on CCDs with
+          fewer than 15.
       stars22_chi2_2:
         label: '>= 22 stars and chi2 <= 2 on both passes'
         insights:

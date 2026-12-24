@@ -325,7 +325,7 @@ def test_allocation_psf_gate_reads_the_tile_config():
         "1000-1": {"ACCEPTED": 10, "CHI2": 1.1, "RSV_OK": True},
     }
     gate_default = allocation.psf_gate(headers, tile_ini)
-    assert gate_default["thresholds"]["STAR_THRESH"] == 22.0
+    assert gate_default["thresholds"]["STAR_THRESH"] == 10.0
     assert set(gate_default["declined"]) == {"1000-0", "1000-1"}
 
 
