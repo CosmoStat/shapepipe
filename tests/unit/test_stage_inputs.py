@@ -119,7 +119,7 @@ def _tile_header(*exposures):
 
 def _serve_tile(archive, tile, bands, exposure="2113873"):
     inputs = {"tiles": "t", "exposures": "e"}
-    for url in stage_cadc.tile_files(tile, inputs, bands, False).values():
+    for url in stage_cadc.tile_files(tile, inputs, bands).values():
         path = url.removeprefix(stage_cadc.VAULT)
         archive.files[path] = (_tile_header(exposure) if path.endswith(".r.fits")
                                else path.encode())
@@ -155,7 +155,7 @@ def test_every_band_is_staged_under_the_name_photometry_reads(
 def test_the_archives_names_of_known_tiles():
     """As the archive lists them, 23 Dec 2026."""
     names = {b: [u.removeprefix(stage_cadc.VAULT + "/") for u in
-                 stage_cadc.tile_files("052.336", {"tiles": "t"}, (b,), False).values()]
+                 stage_cadc.tile_files("052.336", {"tiles": "t"}, (b,)).values()]
              for b in BANDS}
     r = ["tiles_DR6/CFIS.052.336.r.fits", "tiles_DR6/CFIS.052.336.r.weight.fits.fz"]
     assert names.pop("r") == r

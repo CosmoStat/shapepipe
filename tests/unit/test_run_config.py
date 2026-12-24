@@ -94,7 +94,7 @@ def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path, monkeypatch):
     config = _resolve(tmp_path, monkeypatch, {
         "disk": "/big", "outputs": {"run_dir": "$disk/run"}})
     assert config["outputs"]["run_dir"] == "/big/run"
-    with pytest.raises(SystemExit, match="psf_modle, exposure"):
+    with pytest.raises(SystemExit, match="exposure, psf_modle"):
         _resolve(tmp_path, monkeypatch, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
 
 
