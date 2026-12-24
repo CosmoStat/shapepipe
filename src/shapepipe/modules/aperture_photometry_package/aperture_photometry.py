@@ -14,6 +14,7 @@ fitted in r and z together. Noise in the other bands is independent of the
 shapes.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import h5py
@@ -164,7 +165,7 @@ class AperturePhotometry:
     bands : iterable of str
         Bands to measure; the table holds NaN for the others.
     n_workers : int
-        Threads for the photo-z.
+        Threads for coadd-band measurement and the photo-z.
     """
 
     def __init__(
@@ -203,21 +204,32 @@ class AperturePhotometry:
         n = len(ebv)
         flux = np.full((len(TYPES), n, len(BANDS)), np.nan)
         err = flux.copy()
-        for band in self.bands:
+
+        def _one_band(band):
             k = BANDS.index(band)
             scale = counts_to_ujy_factor(band, extinction[band])
             measured = (
-                (fitted_flux(cat, name.upper()) for name in TYPES)
-                if band == "r" else self.measure_band(band, cat)
+                [fitted_flux(cat, name.upper()) for name in TYPES]
+                if band == "r" else list(self.measure_band(band, cat))
             )
             if band == "z" and "NGMIX_HSC_Z_NOSHEAR" in cat:
-                measured = (
+                measured = [
                     np.where(
                         cat[f"NGMIX_HSC_Z_{name.upper()}"] == 1,
                         fitted_flux(cat, name.upper(), "z"), coadd,
                     )
                     for name, coadd in zip(TYPES, measured)
-                )
+                ]
+            return k, scale, measured
+
+        band_workers = min(max(int(self.n_workers), 1), len(self.bands))
+        if band_workers > 1:
+            with ThreadPoolExecutor(max_workers=band_workers) as pool:
+                band_results = list(pool.map(_one_band, self.bands))
+        else:
+            band_results = [_one_band(band) for band in self.bands]
+
+        for k, scale, measured in band_results:
             for t, (f, v) in enumerate(measured):
                 flux[t, :, k], err[t, :, k] = f * scale, np.sqrt(v) * scale
 

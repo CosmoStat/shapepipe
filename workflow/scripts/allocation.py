@@ -169,6 +169,12 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.
         set_threads.append("tile_tractor=2")
+    ap_cfg = pass_cfg.get("aperture_photometry")
+    if isinstance(ap_cfg, dict) and ap_cfg and cores >= 8:
+        # Four coadd bands and five-shear photo-z scale cleanly to 4 threads,
+        # shrinking the final tile's end-of-shard tail.
+        ap_threads = max(int(ap_cfg.get("n_workers", 1)), min(4, cores))
+        set_threads.append(f"tile_aperture={ap_threads}")
     ngmix_mem_mb = NGMIX_MEM_MB.get(pass_cfg.get("ngmix_backend"), 14000)
     if pass_cfg.get("hsc_z_dir"):
         ngmix_mem_mb += HSC_Z_MEM_MB
