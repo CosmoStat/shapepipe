@@ -463,6 +463,17 @@ def psf_colours(key):
     return str(config.get(key) or "") if CHROMATIC_PSF else ""
 
 
+# The galaxies' colours from photo-z tables: bpz_dir and bpz_table go together,
+# unless frostz makes the photo-z and bpz_dir gives the stars' colours alone.
+if (INPUT_TYPE == "data" and PSF_MODEL == "psfex"
+        and config.get("psfex_reg_prior") in run_config.COLOUR_PSF_PRIORS
+        and (config.get("bpz_dir") or config.get("bpz_table"))):
+    for _key, _there, _kind in (("bpz_dir", Path.is_dir, "a directory"),
+                                ("bpz_table", Path.is_file, "a file")):
+        _path = str(config.get(_key) or "")
+        if (_path or not config.get("frostz_photoz")) and not (
+                _path and _there(Path(_path))):
+            raise WorkflowError(f"{_key}={_path!r} is not {_kind} on disk.")
 BPZ_DIR = psf_colours("bpz_dir")
 BPZ_TABLE = psf_colours("bpz_table")
 GAIA_COLOUR_CAT = psf_colours("gaia_colour_cat")
@@ -1134,6 +1145,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("native", NATIVE_DETECTION_COLS),
         ("per_image", PER_IMAGE_DETECTION),
         ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
+        ("photoz_table", BPZ_DIR and BPZ_TABLE and not FROSTZ_PHOTOZ),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
         ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),

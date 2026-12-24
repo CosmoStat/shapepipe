@@ -418,6 +418,20 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
         if without.exists():
             manifest["exposures_without_psf"] = json.loads(without.read_text())
 
+        # Rows whose PSF is at the PSF model's reference colour, for want of
+        # a colour of their own.
+        if os.environ.get("SP_CHROMATIC_PSF") == "True":
+            import h5py
+            (cat,) = stage_dir.glob("make_cat_runner/output/final_cat*.hdf5")
+            with h5py.File(cat, "r") as f:
+                own = f["PSF_COLOUR_OWN"][()]
+            n_without = int((own == 0).sum())
+            manifest["psf_colour"] = {
+                "rows": len(own),
+                "without_own_colour": n_without,
+                "fraction_without_own_colour": round(n_without / max(len(own), 1), 4),
+            }
+
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.
     if ok and stage in ("tile_ngmix", "tile_genshear", "tile_make_cat"):

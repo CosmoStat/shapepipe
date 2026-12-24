@@ -1200,6 +1200,22 @@ def fit_and_write_nonaffine_exposure(
     return entries
 
 
+def _star_colour_source(star_colours, own_star_cat, gaia_cat, bpz_dir, n_chrom_valid) -> str:
+    """Where :func:`fit_and_write_nonaffine_exposure` took the stars' colours."""
+    if star_colours is not None:
+        return "the star_colours table"
+    if own_star_cat:
+        return f"own_star_colour_cat {own_star_cat}" + (
+            f", then gaia_colour_cat {gaia_cat}" if gaia_cat else "")
+    if gaia_cat:
+        return f"gaia_colour_cat {gaia_cat}"
+    if bpz_dir:
+        return f"bpz_dir {bpz_dir}"
+    if n_chrom_valid:
+        return "the star catalogues' own columns"
+    return "none: every star has the mean UNIONS star's colour"
+
+
 def run_standalone_rung2_exposure(
     train_paths: Sequence[str | Path],
     reserve_paths: Optional[Sequence[str | Path]],
@@ -1283,6 +1299,12 @@ def run_standalone_rung2_exposure(
         "prior_mode": prior_mode,
         "chromatic_mode": chromatic_mode,
         "n_chrom_valid": n_chrom_valid,
+        "star_colour_source": (
+            "none: the model has no colour term"
+            if chromatic_mode == "none"
+            else _star_colour_source(
+                star_colours, own_star_cat, gaia_cat, bpz_dir, n_chrom_valid)
+        ),
         "fp_degree": R.JOINT_FP_DEGREE,
         "star_split_half": norm_half or "full",
         "n_regularized": len(written),

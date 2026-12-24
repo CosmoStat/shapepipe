@@ -152,7 +152,8 @@ def _exp_psf_env():
                 env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
             if PSF_STATIC_CCD_MAP:
                 env["SP_PSF_STATIC_CCD_MAP"] = PSF_STATIC_CCD_MAP
-        if BPZ_DIR:
+        # Read here for the stars' colours; gaia_colour_cat: none gives them none.
+        if BPZ_DIR and not _gaia_colour_none:
             env["SP_BPZ_DIR"] = BPZ_DIR
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT

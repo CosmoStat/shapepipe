@@ -280,8 +280,14 @@ def load_exposure_gaia_colours(
     dec_deg: np.ndarray,
     *,
     match_radius_arcsec: float = 1.0,
+    w_log=None,
 ) -> np.ndarray:
-    """Match an exposure's stars to Gaia DR3 ``BP - RP`` within ``match_radius_arcsec``."""
+    """Match stars to Gaia DR3 ``BP - RP`` within ``match_radius_arcsec``.
+
+    A catalogue without a row around the stars raises. For the stars of one CCD,
+    which may lie past the edge of a catalogue that covers its exposure, pass
+    ``w_log``: they are left without a colour, with a warning there.
+    """
     n = len(ra_deg)
     out = np.full(n, np.nan, dtype=np.float64)
     if n == 0 or not gaia_cat:
@@ -325,10 +331,15 @@ def load_exposure_gaia_colours(
             g_col_parts.append(gbprp[sel][in_cap])
 
     if not g_xyz_parts:
-        raise ValueError(
+        msg = (
             f"Gaia colour catalogue {str(gaia_cat)!r} has no rows inside the "
-            f"exposure footprint (dec [{dec_lo:.3f}, {dec_hi:.3f}] deg)."
+            f"{'CCD' if w_log else 'exposure'} footprint "
+            f"(dec [{dec_lo:.3f}, {dec_hi:.3f}] deg)."
         )
+        if w_log is None:
+            raise ValueError(msg)
+        w_log.warning(msg)
+        return out
 
     g_xyz = np.concatenate(g_xyz_parts, axis=0)
     g_col = np.concatenate(g_col_parts, axis=0)
@@ -596,6 +607,8 @@ def _read_photopipe_row_group(
 ):
     """Read a single tile row group from ``photopipe-dr6-extract``."""
     base = Path(bpz_dir)
+    if not base.is_dir():
+        raise NotADirectoryError(f"bpz_dir={str(bpz_dir)!r} is not a directory.")
     jpath = base / f"ra={ra_pfx}.json"
     ppath = base / f"ra={ra_pfx}.parquet"
     if not (jpath.is_file() and ppath.is_file()):
@@ -610,6 +623,26 @@ def _read_photopipe_row_group(
     return pf.read_row_group(int(tinfo["row_group"]), columns=columns)
 
 
+def _tile_has_photoz(bpz_dir: str | os.PathLike, ra_pfx: str, tile_id: str) -> bool:
+    """Whether ``bpz_dir`` holds photo-z for a tile.
+
+    The manifest ``ra=NNN.json`` lists every tile of the release: ``ok``, or
+    ``missing`` where the release has no photo-z. Anything else is an incomplete
+    or damaged extract and raises.
+    """
+    jpath = Path(bpz_dir) / f"ra={ra_pfx}.json"
+    if not jpath.is_file():
+        raise FileNotFoundError(f"No photo-z file {str(jpath)!r} for tile {tile_id}.")
+    tinfo = json.loads(jpath.read_text())["tiles"].get(tile_id)
+    status = tinfo["status"] if tinfo else "not listed"
+    if status not in ("ok", "missing"):
+        raise ValueError(f"Tile {tile_id} is {status} in the photo-z manifest {str(jpath)!r}.")
+    ppath = jpath.with_suffix(".parquet")
+    if status == "ok" and not ppath.is_file():
+        raise FileNotFoundError(f"No photo-z file {str(ppath)!r} for tile {tile_id}.")
+    return status == "ok"
+
+
 def load_tile_bpz(
     bpz_dir: str | os.PathLike,
     tile_token: str,
@@ -621,7 +654,9 @@ def load_tile_bpz(
     min_filt: int = 2,
 ) -> dict:
     """Match a tile's galaxy positions to PhotoPipe DR6 BPZ and return
-    per-object ``(b_ln, v_dcr_45, valid)`` arrays.
+    per-object ``(b_ln, v_dcr_45, valid)`` arrays. No object of a tile the
+    release has no photo-z for is ``valid``; a tile the extract should hold and
+    does not raises (:func:`_tile_has_photoz`).
     """
     n = len(ra_deg)
     empty = dict(
@@ -635,6 +670,8 @@ def load_tile_bpz(
     if n == 0 or not bpz_dir:
         return empty
     tile_id, ra_pfx = parse_tile_id(tile_token)
+    if not _tile_has_photoz(bpz_dir, ra_pfx, tile_id):
+        return empty
     tbl = _read_photopipe_row_group(
         bpz_dir,
         ra_pfx,

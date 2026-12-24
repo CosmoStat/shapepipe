@@ -1223,7 +1223,11 @@ class FileHandler(object):
     def _get_module_input_files(self, module, run_name):
         """Get Module Input Files.
 
-        Retrieve the module input files names from the input directory.
+        Retrieve the module input files names from the input directory. With
+        ``ALLOW_NO_INPUT = True`` in the module's config section, a module none
+        of whose patterns matches a file has nothing to process: a parallel
+        module starts no job and a serial one is called with an empty list.
+        Otherwise that is an error.
 
         Parameters
         ----------
@@ -1236,6 +1240,25 @@ class FileHandler(object):
         ext_list = self._module_dict[module][run_name]["file_ext"]
         num_scheme = self._module_dict[module][run_name]["numbering_scheme"]
         run_method = self._module_dict[module][run_name]["run_method"]
+
+        if self._config.getboolean(
+            run_name.upper(), "ALLOW_NO_INPUT", fallback=False
+        ) and not any(
+            shared.find_files(path, pattern, ext)
+            for path in dir_list
+            for pattern, ext in zip(pattern_list, ext_list)
+        ):
+            self.log.info(
+                f"{run_name} has nothing to process: {', '.join(pattern_list)} "
+                f"not found in {', '.join(dict.fromkeys(dir_list))}"
+            )
+            self.process_list = []
+            self.missed = []
+            self.process_mmap = self.setpath(
+                self._tmp_dir, f"process_list_{run_name}.npy"
+            )
+            np.save(self.process_mmap, np.array([]))
+            return
 
         self._save_process_list(
             dir_list,
