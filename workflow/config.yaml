@@ -367,9 +367,9 @@ psf_galaxies_held_out:
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
-# L.A.Cosmic CRs with objlim=5, and rescaled inverse-variance weights; preserves
-# delivered survey static bad pixels less compact value-8 CR islands) or
-# `survey` (delivered survey weight/flag images; default for image_sims).
+# L.A.Cosmic CRs, satellite trails, and rescaled inverse-variance weights;
+# preserves delivered survey static bad pixels less compact value-8 CR islands)
+# or `survey` (delivered survey weight/flag images; default for image_sims).
 # Set `weightmask` for simulated exposures drawn with a sky level, whose photon
 # noise it needs for the weights.
 # Under `weightmask`, ngmix weights pixels by its inverse-variance maps; under

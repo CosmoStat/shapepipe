@@ -89,7 +89,7 @@ then `compare` the two summaries.
 
 | step | rule | what it does |
 |---|---|---|
-| masks and weights | `exp_split`, `exp_weightmask` | splits an exposure by CCD, masks saturation, bleed trails and cosmic rays, makes inverse-variance weights |
+| masks and weights | `exp_split`, `exp_weightmask` | splits an exposure by CCD, masks saturation, bleed trails, cosmic rays and satellite trails, makes inverse-variance weights |
 | PSF | `exp_psf` | selects stars and fits the PSF to their pixels, all 40 CCDs together, with a term for each star's colour |
 | detection | `exp_psf`, `tile_detect` | finds, splits and measures the stars of each CCD and the objects of the coadd, which is filtered with its own PSF, with ShapePipe's own code (`utilities/detection.py`) |
 | photometry, photo-z | `tile_tractor` | fits every object in every band with Tractor, then frostz's redshift and spectrum |
