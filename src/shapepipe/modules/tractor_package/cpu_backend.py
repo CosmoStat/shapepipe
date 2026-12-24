@@ -29,7 +29,7 @@ from .hankel import (
     LOGQ_MAX,
     LOGQ_MIN,
     Q_KNOTS,
-    ensure_hankel_table,
+    hankel_table,
 )
 
 _INV_LN10 = np.float32(1.0 / np.log(10.0))
@@ -609,7 +609,7 @@ def fit_scenes(
     n_scenes, n_bands, stamp_s, _ = data.shape
     fft_n = fft_size(stamp_s)
     kx, ky = kgrid(fft_n)
-    tbl = ensure_hankel_table()["s_hat"].astype(np.float32)
+    tbl = hankel_table()["s_hat"].astype(np.float32)
     wm = (
         np.ones(n_bands, dtype=np.float32)
         if morph_bands is None

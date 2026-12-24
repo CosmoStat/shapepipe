@@ -23,7 +23,7 @@ from snakemake.settings.types import (
     WorkflowSettings,
 )
 from snakemake_interface_executor_plugins.settings import DeploymentMethod
-from workflow.scripts import build_index
+from workflow.scripts import build_index, stage_cadc
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLES = REPO / "workflow" / "examples"
@@ -104,6 +104,16 @@ class Campaign:
                 ),
             },
         }
+        # The files all tiles read, where candide's entry says.
+        masks = self.root / "masks"
+        masks.mkdir()
+        for name in stage_cadc.MASKS:
+            (masks / name).touch()
+        aux = self.root / "inputs" / "aux"
+        aux.mkdir(parents=True)
+        for name in ("sfd_ebv.fits", "frostz_bundle.npz"):
+            (aux / name).touch()
+        (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
         self.config = {

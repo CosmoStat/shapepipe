@@ -213,11 +213,13 @@ def test_optional_path_with_an_unknown_variable_is_reported():
     ({"per_image_detection": False}, {"native_detection_cols"}),
     ({"shape_estimator": "genshear"}, {"native_detection_cols"}),
     ({"tile_detection": "unions_catalogue",
-      "tractor": {"band_dirs": ["/bands"]}}, {"tractor_photometry"}),
+      "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
     ({"tile_detection": "unions_catalogue",
-      "tractor": {"band_dirs": ["/bands"]},
+      "tractor": {"bands": "u,r"},
       "frostz": {"bundle": "/b.npz"}},
      {"tractor_photometry", "frostz_photoz"}),
+    ({"tile_detection": "unions_catalogue", "tractor": {"n_workers": 8},
+      "frostz": {"n_workers": 8}, "inputs": {"aux": "/aux"}}, set()),
 ])
 def test_switches_follow_the_key_they_depend_on(over, on):
     cfg = run_config.apply_defaults(_machine_config(
@@ -232,6 +234,25 @@ def test_a_list_of_paths_expands_and_reports_unknown_variables():
         "/b", tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]}))
     assert cfg["tractor"]["band_dirs"] == ["/b/ugiz", "$nope/z2"]
     assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
+
+
+@pytest.mark.parametrize("tractor, band_dirs, fetched", [
+    ({}, None, ["r"]),
+    ({"bands": "u,g,r,i,z"}, ["/b/tiles"], ["u", "g", "r", "i", "z"]),
+    ({"bands": ["r", "z2"]}, ["/b/tiles"], ["r", "z2"]),
+    ({"bands": "u,r", "band_dirs": ["/elsewhere"]}, ["/elsewhere"], ["r"]),
+])
+def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(
+        tractor, band_dirs, fetched):
+    cfg = run_config.apply_defaults(_machine_config(
+        "/b", tractor=tractor, inputs={"tiles": "$base_dir/tiles"}))
+    assert (cfg["tractor"] or {}).get("band_dirs") == band_dirs
+    assert run_config.fetched_bands(cfg) == fetched
+
+
+def test_an_unknown_band_is_refused():
+    with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
+        run_config.photometry_bands({"tractor": {"bands": "r,y"}})
 
 
 FITTED = {"tile_detection": "sextractor", "psf_model": "psfex"}
@@ -276,9 +297,31 @@ def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
     assert bool(why) == (prior != over.get("psfex_reg_prior", "zero"))
 
 
-def test_candide_default_masks_use_dr6_2026_09_29(tmp_path, monkeypatch):
+@pytest.mark.parametrize("over, lacks", [
+    ({"psfex_reg_prior": "stack5"}, False),
+    ({"psfex_reg_prior": "stack5", **COLOURS}, True),
+    ({"psfex_reg_prior": "stack5", **COLOURS, "gaia_colour_cat": "none"}, False),
+    ({"psfex_reg_prior": "stack5", **COLOURS, "gaia_colour_cat": "/c.npz"}, False),
+    ({"psfex_reg_prior": "stack5", **COLOURS, "tractor": {"bands": "r"}}, False),
+])
+def test_star_colours_are_fetched_only_when_fitted_psf_is_chromatic(over, lacks):
+    cfg = run_config.apply_defaults(_machine_config("/b", **over))
+    assert run_config.lacks_star_colours(cfg) is lacks
+
+
+def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeypatch):
     monkeypatch.setenv("SP_PROFILE", "candide")
     run_cfg = tmp_path / "run.yaml"
     run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
     cfg = run_config.load(CONFIG_YAML, run_cfg)
-    assert cfg["inputs"]["masks"].endswith("/unions-wl/masks/dr6-2026-09-29")
+    assert cfg["inputs"]["masks"].endswith("/unions-pipeline/masks")
+    assert cfg["gaia_binary_cat"] == "/n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5"
+
+
+def test_release_candidate_example_fetches_dr3_binaries_on_candide(monkeypatch):
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    example = CONFIG_YAML.parent / "examples" / "release_v2.1.0-rc.2.yaml"
+    cfg = run_config.load(CONFIG_YAML, example)
+    assert cfg["gaia_binary_cat"] == ""
+    assert run_config.lacks_gaia_binaries(cfg)
+    assert run_config.fetches_exposure_gaia(cfg)

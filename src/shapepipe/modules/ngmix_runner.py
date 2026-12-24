@@ -288,7 +288,7 @@ def ngmix_runner(
                 os.path.join(hsc_z_dir, name)
                 for name in band_filenames(file_number_string, "z")
             ]
-            hsc_z_path = next(filter(os.path.exists, paths), paths[-1])
+            hsc_z_path = next(filter(os.path.exists, paths), paths[0])
             w_log.info(f"HSC z coadd = {hsc_z_path}")
 
     exposures = sed = None

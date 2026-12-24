@@ -50,6 +50,18 @@ def psf_wrong_at(psf_wrong, row, col):
     return bool((np.hypot(r - row, c - col) <= PSF_WRONG_REACH).any())
 
 
+def wishes_z_names(x, y):
+    """Names a tile's WISHES HSC z coadd may have, the archive's first.
+
+    The archive pads the first number of tile ``XXX.YYY`` with no zero
+    (``WISHES.52.336.z.fits``); the padded name follows where it differs.
+    """
+    return list(dict.fromkeys(
+        [f"WISHES.{int(x)}.{int(y):03d}.z.fits",
+         f"WISHES.{int(x):03d}.{int(y):03d}.z.fits"]
+    ))
+
+
 @dataclass(frozen=True)
 class AstrometricOffset:
     """Per-tile tangent-plane astrometric offset (HSC minus reference).

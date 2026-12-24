@@ -82,20 +82,9 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
 
 
 def _self_contained(tmp_path):
-    """The five-band example, with Gaia and photometry files of the fixture's own."""
+    """The five-band example, with the fixture's own paths and staged aux files."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    gaia = tmp_path / "stars.npz"
-    gaia.touch()
-    bands = tmp_path / "bands"
-    bands.mkdir()
-    dust = tmp_path / "dust.fits"
-    dust.touch()
-    bundle = tmp_path / "frostz.npz"
-    bundle.touch()
-    campaign.apply_example("self_contained", **{
-        f"gaia_{name}_cat": str(gaia) for name in ("star", "binary", "colour")},
-        tractor={"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust)},
-        frostz={"bundle": str(bundle)})
+    campaign.apply_example("self_contained")
     return campaign
 
 
@@ -103,13 +92,14 @@ def test_the_minimal_config_plans_the_tested_configuration(tmp_path, resolve_dag
     """Writing out every science setting of the tested configuration over an
     example that names only tiles, inputs and bands changes no command."""
     campaign = _self_contained(tmp_path)
-    assert not {*TESTED, *TESTED_TRACTOR, *TESTED_FROSTZ} & {
-        *campaign.config, *campaign.config["tractor"], *campaign.config["frostz"]}
+    assert not ({*TESTED, *TESTED_TRACTOR, *TESTED_FROSTZ} - {"frostz_photoz"}) & {
+        *campaign.config, *campaign.config.get("tractor", {}),
+        *campaign.config.get("frostz", {})}
     with resolve_dag(campaign) as dag:
         minimal = params_pin(dag)
     campaign.config.update(TESTED)
-    campaign.config["tractor"].update(TESTED_TRACTOR)
-    campaign.config["frostz"].update(TESTED_FROSTZ)
+    campaign.config.setdefault("tractor", {}).update(TESTED_TRACTOR)
+    campaign.config.setdefault("frostz", {}).update(TESTED_FROSTZ)
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         assert params_pin(dag) == minimal
@@ -145,8 +135,8 @@ def test_release_candidate_psf_settings_reach_the_psf_fit(
     """v2.1.0-rc.2: PSFEx with joint_stars, 10% of each CCD's stars held out,
     Gaia-vetted star selection and the count-aware reserve gate."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    gaia = campaign.config["gaia_binary_cat"]
-    campaign.apply_example("release_v2.1.0-rc.2", gaia_binary_cat=gaia)
+    campaign.config.pop("gaia_binary_cat")
+    campaign.apply_example("release_v2.1.0-rc.2")
     rules, ngmix, psf, _ = _plan(campaign, resolve_dag)
     assert "tile_get_catalogue" in rules
     for line in (
@@ -154,7 +144,7 @@ def test_release_candidate_psf_settings_reach_the_psf_fit(
         "export SP_STAR_SELECTION='star_selection_hsm_gaia_90'",
         "export SP_STAR_TRAIN_RATIO='90'",
         "export SP_STAR_TEST_RATIO='10'",
-        f"export SP_GAIA_BINARY_CAT='{gaia}'",
+        f"export SP_GAIA_BINARY_CAT='{campaign.run_dir}/exp/22/2243881/gaia_stars.npz'",
         "export SP_PSF_RESERVE_REF_N='12'",
     ):
         assert line in psf.split("\n")

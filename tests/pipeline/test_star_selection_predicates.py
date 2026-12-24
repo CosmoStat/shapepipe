@@ -1,12 +1,16 @@
 """Tests for HSM adaptive-moment and Gaia binary star-selection predicates."""
 
 import importlib.util
+import io
+import re
+import urllib.parse
 from pathlib import Path
 
 import galsim
 import numpy as np
 import pytest
 
+from shapepipe.modules.jax_psf_package.bpz_chromatic import load_exposure_gaia_colours
 from shapepipe.pipeline.str_handler import StrInterpreter, gaia_binary, hsm_t_rel
 
 BUILD_SCRIPT = (
@@ -145,7 +149,8 @@ def test_build_gaia_binaries_definition_and_clustering():
     assert len(ra_b) == 5 and len(dec_b) == 5
 
     # Two widely separated patches must produce distinct query boxes
-    boxes = mod.cluster_tile_boxes(["280.240", "281.240", "050.240", "051.240"])
+    tiles = ["280.240", "281.240", "050.240", "051.240"]
+    boxes = mod.cluster_boxes([mod.tile_center_radec(t) for t in tiles])
     assert len(boxes) == 2
 
 
@@ -170,6 +175,107 @@ def test_build_gaia_binaries_write_npz_readable_by_gaia_binary(tmp_path, monkeyp
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(out))
     flags = gaia_binary(np.array([150.0, 152.0]), np.array([30.0, 30.0]))
     assert list(flags) == [1, 0]
+
+
+def _gaia_service(monkeypatch, mod, sources, row_limit=50000):
+    """Answer the builder's queries from ``sources`` (rows of source_id, ra, dec,
+    ruwe, G, BP-RP) as ESA's archive does: only those in the box, in no fixed
+    order, and at most ``row_limit``. Returns the boxes asked for."""
+    asked, rng = [], np.random.default_rng(1)
+    monkeypatch.setattr(mod, "SYNC_ROW_LIMIT", row_limit)
+
+    def urlopen(request, timeout):
+        adql = urllib.parse.parse_qs(request.data.decode())["QUERY"][0]
+        box = [float(v) for v in re.findall(r"(?:BETWEEN|AND) (-?[\d.]+)", adql)]
+        asked.append(box)
+        rows = [s for s in sources
+                if box[0] <= s[1] <= box[1] and box[2] <= s[2] <= box[3]]
+        rows = [rows[i] for i in rng.permutation(len(rows))][:row_limit]
+        text = ("source_id,ra,dec,pmra,pmdec,ruwe,ipd_frac_multi_peak,"
+                "non_single_star,phot_g_mean_mag,bp_rp\n")
+        text += "".join(f"{i},{ra!r},{dec!r},1.5,,{ruwe},0,0,{g},{c}\n"
+                        for i, ra, dec, ruwe, g, c in rows)
+        return io.BytesIO(text.encode())
+
+    monkeypatch.setattr(mod.urllib.request, "urlopen", urlopen)
+    return asked
+
+
+def _exposure(path, ra, dec):
+    """The two header blocks of an exposure pointing at (ra, dec)."""
+    cards = [f"COMMENT {i}" for i in range(40)]
+    cards += [f"RA_DEG  = {ra:20.7f} / degrees", f"DEC_DEG = {dec:20.7f} / degrees", "END"]
+    path.write_bytes("".join(c.ljust(80) for c in cards).ljust(5760).encode())
+    return path
+
+
+@pytest.mark.parametrize("ra, dec", [(218.9, 54.5), (0.1, 30.0), (120.0, 85.0)])
+def test_the_stars_fetched_for_an_exposure_cover_its_ccds(tmp_path, monkeypatch, ra, dec):
+    """A star at each corner of the CCDs (0.61 deg in RA cos(Dec), 0.51 in Dec
+    from the pointing), also across RA 0 and near the pole."""
+    mod = _load_builder()
+    corners = [((ra + sx * 0.61 / np.cos(np.radians(dec + sy * 0.51))) % 360, dec + sy * 0.51)
+               for sx in (-1, 1) for sy in (-1, 1)]
+    sources = [(i, float(r), float(d), 1.0, 18.0, 0.8) for i, (r, d) in enumerate(corners)]
+    _gaia_service(monkeypatch, mod, sources + [(9, (ra + 90) % 360, dec, 1.0, 18.0, 0.8)])
+    out = tmp_path / "stars.npz"
+    exposure = _exposure(tmp_path / "2113873p.fits.fz", ra, dec)
+    assert mod.main(["--exposure", str(exposure), "--include-stars",
+                     "--output", str(out)]) == 0
+    with np.load(out) as z:
+        assert len(z["star_ra"]) == 4
+
+
+def test_the_same_stars_give_the_same_file(tmp_path, monkeypatch):
+    """Whatever order the archive answers in, whatever the time, and when a
+    crowded box is fetched in quarters."""
+    mod = _load_builder()
+    rng = np.random.default_rng(0)
+    sources = [(int(i), float(ra), float(dec), float(ruwe), 18.0, 0.8)
+               for i, ra, dec, ruwe in zip(rng.permutation(300), rng.uniform(149.8, 150.2, 300),
+                                           rng.uniform(29.8, 30.2, 300), rng.uniform(1, 1.6, 300))]
+    files = []
+    for k, limit in enumerate((50000, 50000, 200)):
+        asked = _gaia_service(monkeypatch, mod, sources, row_limit=limit)
+        monkeypatch.setattr(mod.time, "time", lambda k=k: 1.7e9 + 1e6 * k)
+        mod.build_catalogue([(150.0, 30.0)], tmp_path / f"{k}.npz", include_stars=True)
+        files.append((tmp_path / f"{k}.npz").read_bytes())
+        assert (len(asked) > 1) is (limit == 200)
+    assert files[0] == files[1] == files[2]
+
+
+@pytest.mark.parametrize("answer", [
+    "", "<html>The archive is under maintenance</html>\n", "<html>\n<body>\n",
+    "source_id,ra,dec,pmra,pmdec,ruwe,ipd_frac_multi_peak,non_single_star,"
+    "phot_g_mean_mag,bp_rp\n"])
+def test_an_answer_without_stars_is_not_kept(tmp_path, monkeypatch, answer):
+    """As a file it would switch off the binaries' veto and the stars' colours."""
+    mod = _load_builder()
+    monkeypatch.setattr(mod.time, "sleep", lambda s: None)
+    monkeypatch.setattr(mod.urllib.request, "urlopen",
+                        lambda request, timeout: io.BytesIO(answer.encode()))
+    with pytest.raises(RuntimeError, match="Gaia DR3"):
+        mod.build_catalogue([(150.0, 30.0)], tmp_path / "stars.npz", include_stars=True)
+    assert not list(tmp_path.iterdir())
+
+
+def test_one_file_gives_the_binaries_and_the_colours(tmp_path, monkeypatch):
+    """The veto reads the binaries of the fetched file, the PSF's colour term
+    the colours of all its stars; a table of colours alone is read as well."""
+    mod = _load_builder()
+    sources = [(1, 150.0, 30.0, 1.0, 18.0, 0.8), (2, 150.1, 30.0, 2.0, 18.0, 1.6),
+               (3, 150.2, 30.0, 1.0, 18.0, 2.4)]
+    _gaia_service(monkeypatch, mod, sources)
+    out = tmp_path / "stars.npz"
+    mod.build_catalogue([(150.1, 30.0)], out, include_stars=True)
+    ra, dec = np.array([150.0, 150.1, 150.2, 150.15]), np.full(4, 30.0)
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(out))
+    assert list(gaia_binary(ra, dec)) == [0, 1, 0, 0]
+    colours = [0.8, 1.6, 2.4, np.nan]
+    np.testing.assert_array_equal(load_exposure_gaia_colours(out, ra, dec), colours)
+    alone = tmp_path / "colours.npz"
+    np.savez(alone, ra=ra[:3], dec=dec[:3], bp_rp=colours[:3])
+    np.testing.assert_array_equal(load_exposure_gaia_colours(alone, ra, dec), colours)
 
 
 def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch):

@@ -304,7 +304,7 @@ def _objective(psfs, scenes, i, theta, sky):
         scenes["data"][i].reshape(n_bands, -1).astype(float),
         scenes["ivar"][i].reshape(n_bands, -1).astype(float),
         np.ones(n_bands), *cpu_backend.kgrid(fft_n),
-        cpu_backend.ensure_hankel_table()["s_hat"], size, fft_n, sky)
+        cpu_backend.hankel_table()["s_hat"], size, fft_n, sky)
     return value, hessian
 
 

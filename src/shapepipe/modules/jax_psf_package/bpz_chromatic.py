@@ -219,13 +219,20 @@ def gaia_star_spectral_moments(
 
 
 def _read_gaia_table(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Read ``(ra, dec, bp_rp)`` arrays from a Gaia DR3 `.npz`, `.parquet`, `.fits`, or CSV file."""
+    """Read ``(ra, dec, bp_rp)`` arrays from a Gaia DR3 `.npz`, `.parquet`, `.fits`, or CSV file.
+
+    The stars' positions are ``star_ra``, ``star_dec`` where a file has them, as
+    those of ``build_gaia_binaries.py --include-stars`` do: their ``ra``, ``dec``
+    are the binaries'.
+    """
     suf = "".join(path.suffixes).lower()
 
     def _extract(cols_map):
         keys = {k.lower(): k for k in cols_map}
-        ra = np.asarray(cols_map[keys.get("ra") or keys["alpha_j2000"]], dtype=np.float64)
-        dec = np.asarray(cols_map[keys.get("dec") or keys["delta_j2000"]], dtype=np.float64)
+        ra = keys.get("star_ra") or keys.get("ra") or keys["alpha_j2000"]
+        dec = keys.get("star_dec") or keys.get("dec") or keys["delta_j2000"]
+        ra = np.asarray(cols_map[ra], dtype=np.float64)
+        dec = np.asarray(cols_map[dec], dtype=np.float64)
         if "bp_rp" in keys:
             bprp = np.asarray(cols_map[keys["bp_rp"]], dtype=np.float64)
         elif "bprp" in keys:

@@ -34,6 +34,15 @@ REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
 # to ngmix_package.ngmix.BLEND_HANDLINGS.
 BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
+# tractor_package.constants.BANDS, copied for the same reason.
+BANDS = ("u", "g", "r", "i", "z", "z2")
+# Files of `inputs.aux`: the dust map `sp stage` fetches, and those a user puts
+# there, the photo-z weights and the Gaia DR4 catalogue of the whole survey.
+DUST_MAP = "sfd_ebv.fits"
+FROSTZ_BUNDLE = "frostz_bundle.npz"
+GAIA_DR4 = "gaia_dr4_unions.h5"
+# The psf_star_selection values whose veto is defined on Gaia DR4.
+GAIA_DR4_SELECTIONS = ("star_selection_hsm_gaia_dr4", "star_selection_locus_gaia_dr4")
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
 # psfex_reg_prior: the PSFs that PSFEx fits and psfex_reg_runner adjusts, and
@@ -109,9 +118,13 @@ def apply_defaults(config):
     Last, the switches that follow another key are filled where unset: native
     detection columns follow `tile_detection: sextractor`, per-image detection
     follows them where metacal alone measures shapes, Tractor photometry
-    follows `tractor.band_dirs`, and photo-z `frostz.bundle`. `ngmix_backend`
-    takes its engine's name (gpu is jax, cpu is numba). A tile's own detections
-    follow a PSF fitted to its exposures (detection_defaults).
+    follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
+    in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
+    sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set;
+    `frostz_photoz: true` alone reads the weights in `inputs.aux`, and a star
+    selection with Gaia DR4's binaries the catalogue there.
+    `ngmix_backend` takes its engine's name (gpu is jax, cpu is numba). A tile's
+    own detections follow a PSF fitted to its exposures (detection_defaults).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -146,9 +159,23 @@ def apply_defaults(config):
     for key, value in (
             ("native_detection_cols",
              config.get("tile_detection") == "sextractor"),
-            ("tractor_photometry", bool(get(config, "tractor.band_dirs"))),
+            ("tractor_photometry", bool(get(config, "tractor.bands")
+                                        or get(config, "tractor.band_dirs"))),
             ("frostz_photoz", bool(get(config, "frostz.bundle")))):
         config.setdefault(key, value)
+    if config["tractor_photometry"]:
+        tractor = config["tractor"] = config.get("tractor") or {}
+        tractor.setdefault("band_dirs", [get(config, "inputs.tiles")])
+        if input_type == "data" and get(config, "inputs.aux"):
+            tractor.setdefault("dust_map", f"{get(config, 'inputs.aux')}/{DUST_MAP}")
+    if config["frostz_photoz"]:
+        frostz = config["frostz"] = config.get("frostz") or {}
+        if get(config, "inputs.aux"):
+            frostz.setdefault("bundle", f"{get(config, 'inputs.aux')}/{FROSTZ_BUNDLE}")
+    if (input_type == "data" and get(config, "inputs.aux")
+            and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
+            and not config.get("gaia_binary_cat")):
+        config["gaia_binary_cat"] = f"{get(config, 'inputs.aux')}/{GAIA_DR4}"
     config.setdefault(
         "per_image_detection",
         config["native_detection_cols"]
@@ -223,6 +250,25 @@ def catalogue_source(config):
     return source, "vos" if source.startswith("vos:") else "symlink"
 
 
+def photometry_bands(config):
+    """The bands `tractor.bands` lists, a comma-separated string or a list."""
+    bands = get(config, "tractor.bands") or ""
+    bands = [b.strip() for b in bands.split(",")] if isinstance(bands, str) else list(bands)
+    unknown = [b for b in bands if b and b not in BANDS]
+    if unknown:
+        raise ValueError(f"tractor.bands: unknown {', '.join(unknown)}; "
+                         f"expected some of {', '.join(BANDS)}.")
+    return [b for b in bands if b]
+
+
+def fetched_bands(config):
+    """The bands whose tiles `sp stage` puts in `inputs.tiles`: r and, unless
+    `tractor.band_dirs` says the others are elsewhere, those measured."""
+    here = (config.get("tractor_photometry")
+            and get(config, "tractor.band_dirs") == [get(config, "inputs.tiles")])
+    return photometry_bands(config) if here else ["r"]
+
+
 def fitted_psf_prior(config):
     """The `psfex_reg_prior` the exposures are fitted with, and why it is not
     the one the config names ("" when it is).
@@ -266,6 +312,33 @@ def fetches_gaia(config):
     return bool(config["native_detection_cols"]
                 and config.get("input_type", "data") == "data"
                 and not config.get("gaia_star_cat"))
+
+
+def lacks_gaia_binaries(config):
+    """Whether the PSF star selection vetoes Gaia DR3's binaries and no
+    `gaia_binary_cat` holds them."""
+    return ((config.get("psf_star_selection") or "star_selection")
+            not in ("star_selection", *GAIA_DR4_SELECTIONS)
+            and not config.get("gaia_binary_cat"))
+
+
+def lacks_star_colours(config):
+    """Whether the fitted PSF model has a colour term and no file named in the
+    run config holds the stars' colours."""
+    prior, _ = fitted_psf_prior(config)
+    return (prior in COLOUR_PSF_PRIORS
+            and not any(config.get(k) for k in
+                        ("gaia_colour_cat", "own_star_colour_cat", "bpz_dir"))
+            and not get(config, "inputs.star_colours"))
+
+
+def fetches_exposure_gaia(config):
+    """Whether the run gets the Gaia stars around each exposure itself: on real
+    sky, where a PSF fit (any of `star_split_passes`) lacks them."""
+    fits = [{**config, **p} for p in config.get("star_split_passes") or [{}]]
+    return (config.get("input_type", "data") == "data"
+            and (config.get("psf_model") or "psfex") == "psfex"
+            and any(lacks_gaia_binaries(c) or lacks_star_colours(c) for c in fits))
 
 
 def load(config_yaml, run_config=None):

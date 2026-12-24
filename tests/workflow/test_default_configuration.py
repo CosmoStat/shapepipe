@@ -224,8 +224,8 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
 
 
 @pytest.mark.parametrize("mode, drop, use_phot, config, named", [
-    ("data", ("gaia_binary_cat",), False, {}, "gaia_binary_cat.*gaia_binary_cat: none"),
-    ("data", (), True, {}, "gaia_colour_cat.*gaia_colour_cat: none"),
+    ("data", ("gaia_binary_cat",), False,
+     {"psf_star_selection": "star_selection_hsm_gaia_dr4"}, "gaia_dr4_unions.h5"),
     ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False, {},
      "gaia_binary_cat .*and gaia_star_cat"),
     ("image_sims", ("gaia_star_cat",), False, {}, "so gaia_star_cat"),

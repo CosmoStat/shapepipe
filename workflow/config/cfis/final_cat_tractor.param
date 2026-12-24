@@ -1,4 +1,4 @@
-# Tractor's photometry (run config tractor.band_dirs), appended to final_cat.param
+# Tractor's photometry (run config tractor.bands), appended to final_cat.param
 # when the stage runs. One value per tile detection. Bands: u, g (HSC), r, i, z
 # (HSC) and z2 (Pan-STARRS); a band the tile lacks holds NaN and OK_b false.
 # Fluxes are in uJy (AB), corrected for the Galactic extinction EXTINCTION_b

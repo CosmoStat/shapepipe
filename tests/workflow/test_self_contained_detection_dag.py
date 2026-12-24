@@ -1,8 +1,6 @@
 """Workflow DAG and staging tests for self-contained Stage 2 detection."""
 
-import importlib.util
 import re
-import sys
 
 import pytest
 from snakemake.exceptions import WorkflowError
@@ -220,35 +218,6 @@ def test_self_contained_validation_rejects_bad_configs(
             pass
 
 
-def test_stage_cadc_skips_megapipe_catalogues_when_disabled(tmp_path):
-    """Verify stage_cadc omits MegaPipe catalogues when disabled."""
-    scripts = REPO / "workflow" / "scripts"
-    sys.path.insert(0, str(scripts))
-    try:
-        spec = importlib.util.spec_from_file_location(
-            "_stage_cadc", scripts / "stage_cadc.py"
-        )
-        sc = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(sc)
-    finally:
-        sys.path.remove(str(scripts))
-
-    inputs = {"tiles": str(tmp_path / "t"), "exposures": str(tmp_path / "e")}
-    paths = sc.tile_paths("255.290", inputs, include_catalogues=False)
-    assert [p.name for p in paths] == [
-        "CFIS.255.290.r.fits",
-        "CFIS.255.290.r.weight.fits.fz",
-    ]
-    full = sc.tile_paths(
-        "255.290",
-        {**inputs, "catalogues": str(tmp_path / "c")},
-        include_catalogues=True,
-    )
-    assert len(full) == 4
-    # staged() with include_catalogues=False must not require inputs.catalogues
-    assert sc.staged(["255.290"], inputs, include_catalogues=False) is False
-
-
 def test_tile_detect_masks_the_stars_fetched_for_its_tile(
         tmp_path, resolve_dag):
     """Each tile's stars are fetched before it is detected on, unless one file
@@ -290,13 +259,14 @@ def _phot_fixtures(root):
     ("tractor", {"tile_tractor"}),
     ("tractor_off", set()),
     ("fused", {"tile_tractor"}),
+    ("fused_default_bundle", {"tile_tractor"}),
     ("split", {"tile_tractor", "tile_frostz"}),
     ("frostz_only", {"tile_frostz"}),
 ])
 def test_photometry_and_photoz_follow_their_inputs(
         tmp_path, resolve_dag, case, rules):
-    """Naming tractor.band_dirs and frostz.bundle turns those stages on;
-    without them the campaign measures shapes alone."""
+    """Naming tractor.bands and frostz.bundle (or frostz_photoz) turns those
+    stages on; without them the campaign measures shapes alone."""
     tractor, frostz, tr_dir = _phot_fixtures(tmp_path)
     extra = {
         "none": {},
@@ -304,6 +274,10 @@ def test_photometry_and_photoz_follow_their_inputs(
         "tractor": {"tractor": tractor},
         "tractor_off": {"tractor": tractor, "tractor_photometry": False},
         "fused": {"tractor": tractor, "frostz": frostz, "gaia_colour_cat": "none"},
+        "fused_default_bundle": {
+            "tractor": {"bands": "u,r"}, "frostz_photoz": True,
+            "gaia_colour_cat": "none",
+        },
         "split": {"tractor": tractor, "frostz": {**frostz, "fused_with_tractor": False},
                   "gaia_colour_cat": "none"},
         "frostz_only": {"frostz": {**frostz, "tractor_dir": tr_dir},
@@ -316,13 +290,16 @@ def test_photometry_and_photoz_follow_their_inputs(
 
 
 @pytest.mark.parametrize("extra, missing", [
-    ({"tractor_photometry": True}, r"needs tractor\.band_dirs"),
-    ({"frostz_photoz": True}, r"needs frostz\.bundle"),
-    ({"frostz": {"bundle": "/frostz/bundle.npz"}},
-     r"tractor\.band_dirs .*frostz\.tractor_dir"),
+    ({"tractor_photometry": True}, r"needs tractor\.bands"),
+    ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
+    ({"tractor": {"bands": "u,r"}, "retrieve": "vos"}, r"`sp stage`"),
+    ({"frostz_photoz": True, "inputs": {"aux": ""}}, r"needs frostz\.bundle"),
+    ({"frostz_photoz": True}, r"needs photometry: tractor\.bands"),
+    ({"frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle.npz"}},
+     r"tractor\.bands .*frostz\.tractor_dir"),
     ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
-    ({"tractor": {"band_dirs": ["/bands"], "bands": "r,i"},
-      "frostz": {"bundle": "/frostz/bundle.npz"}},
+    ({"tractor": {"bands": "r,i", "dust_map": ""},
+      "frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle.npz"}},
      r"needs tractor\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
@@ -331,6 +308,21 @@ def test_photometry_without_an_input_names_the_missing_key(
     with pytest.raises(WorkflowError, match=missing):
         with resolve_dag(c):
             pass
+
+
+@pytest.mark.parametrize("tractor, dust", [
+    ({}, "{root}/inputs/aux/sfd_ebv.fits"), ({"dust_map": ""}, ""),
+    ({"dust_map": None}, "")])
+def test_photometry_reads_what_sp_stage_fetched(
+        tmp_path, resolve_dag, tractor, dust):
+    """The bands and the dust map, unless the run config asks for no map."""
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor})
+    with resolve_dag(c) as r:
+        tiles = f"{c.root}/inputs/{c.name}/tiles"
+        for job in r.jobs_for("tile_tractor"):
+            lines = job.params.pre.split("\n")
+            assert f"export SP_TRACTOR_BAND_DIRS='{tiles}'" in lines
+            assert f"export SP_TRACTOR_DUST_MAP='{dust.format(root=c.root)}'" in lines
 
 
 def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
@@ -425,3 +417,36 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
             assert (config_dir / name).is_file(), name
         for path in r.namespace["FINAL_CAT_EXTRA_PARAMS"]:
             assert path.is_file(), path
+
+
+@pytest.mark.parametrize("name", [
+    "masks/mask_ugriz_nside131072_n8.hsp", "inputs/aux/sfd_ebv.fits"])
+def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, name):
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"})
+    (c.root / name).unlink()
+    with pytest.raises(WorkflowError, match=f"{name} is missing; `sp stage` fetches"):
+        with resolve_dag(c):
+            pass
+
+
+def test_a_run_without_the_photoz_weights_says_where_to_get_them(
+        tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
+                       frostz_photoz=True)
+    with resolve_dag(c) as r:
+        for job in r.jobs_for("tile_tractor"):
+            assert (f"export SP_FROSTZ_BUNDLE='{c.root}/inputs/aux/frostz_bundle.npz'"
+                    in job.params.pre)
+    (c.root / "inputs/aux/frostz_bundle.npz").unlink()
+    with pytest.raises(WorkflowError, match="photo-z weights .* ask him or .* put it there"):
+        with resolve_dag(c):
+            pass
+
+
+def test_a_run_of_its_own_detections_names_no_catalogue_directory(tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "campaign")
+    c.config["machines"]["candide"]["data"]["inputs"]["catalogues"] = ""
+    c.write_config()
+    with resolve_dag(c) as r:
+        assert "tile_get_catalogue" not in r.declared_rule_names
+        assert r.jobs_for("tile_make_cat")

@@ -11,7 +11,7 @@ ngmix_backend: numba
 
 psfex_reg_prior: joint_stars
 psf_star_selection: star_selection_hsm_gaia_90
-# Built with workflow/scripts/build_gaia_binaries.py --tile-list ... --output ...
-gaia_binary_cat: /path/to/gaia_binaries.npz
+# Fetch Gaia DR3 binaries around each exposure (overriding Candide's DR4 default).
+gaia_binary_cat: ""
 # The reserve-star gate widens as 1/sqrt(n) below 12 held-out stars on a CCD.
 psf_reserve_ref_n: 12

@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Build a Gaia DR3 binary-star veto catalogue for any CFIS/UNIONS tile list.
+"""Fetch the Gaia DR3 stars and binaries around tiles or an exposure.
 
 Runs directly on any cluster login node with pure Python stdlib (no modules,
 containers, or third-party packages required) by querying the ESA Gaia DR3 TAP
-service and writing a standard ``numpy.load()``-compatible compressed ``.npz``
-file (``ra``, ``dec`` in degrees, ``float64``) consumed by
-``gaia_binary(XWIN_WORLD, YWIN_WORLD)`` via ``$SP_GAIA_BINARY_CAT`` /
-``gaia_binary_cat``.
+service and writing a standard ``numpy.load()``-compatible ``.npz`` file:
+
+- ``ra``, ``dec`` (degrees, ``float64``): the binaries, which
+  ``gaia_binary(XWIN_WORLD, YWIN_WORLD)`` reads via ``$SP_GAIA_BINARY_CAT``;
+- with ``--include-stars``, ``star_ra``, ``star_dec``, ``phot_g_mean_mag``,
+  ``bp_rp`` and ``is_binary``: every star, for the catalogue's star masks and the
+  PSF stars' colours.
+
+The rows are in the order of Gaia's ``source_id`` and the file carries no date,
+so the same query gives the same bytes.
 
 Gaia binary definition
 ----------------------
 All ``gaiadr3.gaia_source`` entries with ``phot_g_mean_mag <= gmax`` (default
-``21.5``) inside the padded bounding box(es) of the requested tiles are fetched,
+``21.5``) inside the padded bounding box(es) of the requested fields are fetched,
 and their J2016.0 coordinates are propagated to ``epoch`` (default ``2020.0``)
 using ``pmra`` and ``pmdec`` where finite. A source is classified as a binary
 and written to the veto catalogue if **any** of the following holds:
@@ -31,6 +37,8 @@ Usage
     python3 workflow/scripts/build_gaia_binaries.py \\
         --tile-list path/to/tiles.txt \\
         --output path/to/gaia_binaries.npz
+    python3 workflow/scripts/build_gaia_binaries.py --include-stars \\
+        --exposure path/to/2113873p.fits.fz --output path/to/gaia_stars.npz
 """
 
 import argparse
@@ -54,6 +62,8 @@ DEFAULT_GMAX = 21.5
 DEFAULT_PAIR_ARCSEC = 2.0
 DEFAULT_PAD_DEG = 1.0  # covers full ~1 deg MegaCam exposures overlapping edge tiles
 TILE_PAD_DEG = 0.2  # one tile and the halos of the stars around it (up to 0.08 deg)
+# One exposure: its CCDs reach 0.61 deg from the pointing, the box 0.25 + 0.40.
+EXPOSURE_PAD_DEG = 0.4
 
 RUWE_THRESHOLD = 1.4
 IPD_MULTI_PEAK_THRESHOLD = 2.0
@@ -80,17 +90,30 @@ def tile_center_radec(tile):
     return ra, dec
 
 
-def cluster_tile_boxes(tiles, pad_deg=DEFAULT_PAD_DEG, merge_gap_deg=5.0, max_box_deg=15.0):
-    """Group tiles into padded ``(ra_min, ra_max, dec_min, dec_max)`` query boxes.
+def pointing(fits_path):
+    """``(ra_deg, dec_deg)`` an exposure points at, from its primary header."""
+    cards = {}
+    with open(fits_path, "rb") as f:
+        while "END" not in cards:
+            block = f.read(2880)
+            if len(block) != 2880:
+                raise ValueError(f"truncated FITS header: {fits_path}")
+            for i in range(0, 2880, 80):
+                card = block[i:i + 80].decode("ascii", errors="ignore")
+                cards[card[:8].strip()] = card[10:].split("/")[0]
+    return float(cards["RA_DEG"]), float(cards["DEC_DEG"])
 
-    Separates disconnected patches so multi-patch tile lists do not query empty
+
+def cluster_boxes(centers, pad_deg=DEFAULT_PAD_DEG, merge_gap_deg=5.0, max_box_deg=15.0):
+    """Group 0.5-deg fields, given by their centres, into padded ``(ra_min, ra_max, dec_min, dec_max)`` query boxes.
+
+    Separates disconnected patches so multi-patch lists do not query empty
     sky between them, splits boxes that cross RA 0/360 into two clean intervals
     in ``[0, 360]``, and subdivides boxes wider than ``max_box_deg`` so each
     synchronous TAP query stays fast.
     """
-    if not tiles:
+    if not centers:
         return []
-    centers = [tile_center_radec(t) for t in tiles]
     n = len(centers)
     xyz = [
         (
@@ -128,7 +151,7 @@ def cluster_tile_boxes(tiles, pad_deg=DEFAULT_PAD_DEG, merge_gap_deg=5.0, max_bo
         decs = [p[1] for p in pts]
         dec_lo = max(-90.0, min(decs) - 0.25 - pad_deg)
         dec_hi = min(90.0, max(decs) + 0.25 + pad_deg)
-        cos_hi = max(math.cos(math.radians(max(abs(dec_lo), abs(dec_hi)))), 0.1)
+        cos_hi = max(math.cos(math.radians(max(abs(dec_lo), abs(dec_hi)))), 1e-3)
         ra_pad = (0.25 + pad_deg) / cos_hi
 
         # Minimal circular RA arc covering this cluster
@@ -301,26 +324,33 @@ def write_npz(
     n_gaia_total,
     stars=None,
 ):
-    """Write a compressed ``.npz`` readable by ``numpy.load()`` without requiring numpy."""
+    """Write an ``.npz`` readable by ``numpy.load()`` without requiring numpy.
+
+    Uncompressed and with the zip format's zero date on every member, so that
+    equal contents are equal bytes on any machine.
+    """
     out = Path(path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(out, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr("ra.npy", _npy_bytes_1d(ra_bin, "<f8", "d"))
-        zf.writestr("dec.npy", _npy_bytes_1d(dec_bin, "<f8", "d"))
-        zf.writestr("epoch.npy", _npy_bytes_1d(float(epoch), "<f8", "d"))
-        zf.writestr("gmax.npy", _npy_bytes_1d(float(gmax), "<f8", "d"))
-        zf.writestr("pair_arcsec.npy", _npy_bytes_1d(float(pair_arcsec), "<f8", "d"))
-        zf.writestr("n_tiles.npy", _npy_bytes_1d(int(n_tiles), "<i8", "q"))
-        zf.writestr("n_gaia_total.npy", _npy_bytes_1d(int(n_gaia_total), "<i8", "q"))
-        zf.writestr("n_binaries.npy", _npy_bytes_1d(int(len(ra_bin)), "<i8", "q"))
+    with zipfile.ZipFile(out, "w") as zf:
+        def write(name, data):
+            zf.writestr(zipfile.ZipInfo(name), data)
+
+        write("ra.npy", _npy_bytes_1d(ra_bin, "<f8", "d"))
+        write("dec.npy", _npy_bytes_1d(dec_bin, "<f8", "d"))
+        write("epoch.npy", _npy_bytes_1d(float(epoch), "<f8", "d"))
+        write("gmax.npy", _npy_bytes_1d(float(gmax), "<f8", "d"))
+        write("pair_arcsec.npy", _npy_bytes_1d(float(pair_arcsec), "<f8", "d"))
+        write("n_tiles.npy", _npy_bytes_1d(int(n_tiles), "<i8", "q"))
+        write("n_gaia_total.npy", _npy_bytes_1d(int(n_gaia_total), "<i8", "q"))
+        write("n_binaries.npy", _npy_bytes_1d(int(len(ra_bin)), "<i8", "q"))
         if stars is not None:
-            zf.writestr("star_ra.npy", _npy_bytes_1d(stars["ra"], "<f8", "d"))
-            zf.writestr("star_dec.npy", _npy_bytes_1d(stars["dec"], "<f8", "d"))
-            zf.writestr(
+            write("star_ra.npy", _npy_bytes_1d(stars["ra"], "<f8", "d"))
+            write("star_dec.npy", _npy_bytes_1d(stars["dec"], "<f8", "d"))
+            write(
                 "phot_g_mean_mag.npy", _npy_bytes_1d(stars["gmag"], "<f8", "d")
             )
-            zf.writestr("bp_rp.npy", _npy_bytes_1d(stars["bp_rp"], "<f8", "d"))
-            zf.writestr(
+            write("bp_rp.npy", _npy_bytes_1d(stars["bp_rp"], "<f8", "d"))
+            write(
                 "is_binary.npy",
                 _npy_bytes_1d([1 if m else 0 for m in stars["is_binary"]], "<i1", "b"),
             )
@@ -360,6 +390,8 @@ def query_gaia_box(
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 text = resp.read().decode("utf-8")
             reader = csv.DictReader(io.StringIO(text))
+            if "source_id" not in (reader.fieldnames or ()):
+                raise ValueError(f"the answer is no Gaia table: {text[:80]!r}")
             rows = []
             for row in reader:
                 rec = (
@@ -407,7 +439,7 @@ def query_gaia_box_complete(box, **kw):
 
 
 def build_catalogue(
-    tiles,
+    centers,
     output_path,
     *,
     pad_deg=DEFAULT_PAD_DEG,
@@ -417,8 +449,9 @@ def build_catalogue(
     tap_url=DEFAULT_TAP_URL,
     include_stars=False,
 ):
-    """Query Gaia DR3 for ``tiles``, classify binaries, and write ``output_path``."""
-    boxes = cluster_tile_boxes(tiles, pad_deg=pad_deg)
+    """Query Gaia DR3 around the fields' centres, classify binaries, and write
+    ``output_path``."""
+    boxes = cluster_boxes(centers, pad_deg=pad_deg)
     by_id = {}
     for idx, box in enumerate(boxes, 1):
         rows = query_gaia_box_complete(
@@ -432,39 +465,23 @@ def build_catalogue(
             flush=True,
         )
 
+    if not by_id:
+        raise RuntimeError(f"Gaia DR3 gave no star in {boxes}: a UNIONS field holds thousands")
+
+    arr = [by_id[i] for i in sorted(by_id)]
+    ra, dec, pmra, pmdec, ruwe, ipd, nss = (list(col) for col in list(zip(*arr))[1:8])
+    ra_bin, dec_bin, bin_mask = classify_gaia_binaries(
+        ra, dec, pmra, pmdec, ruwe, ipd, nss, epoch=epoch, pair_arcsec=pair_arcsec)
     stars = None
-    if by_id:
-        arr = list(by_id.values())
-        ra_bin, dec_bin, bin_mask = classify_gaia_binaries(
-            [r[1] for r in arr],
-            [r[2] for r in arr],
-            [r[3] for r in arr],
-            [r[4] for r in arr],
-            [r[5] for r in arr],
-            [r[6] for r in arr],
-            [r[7] for r in arr],
-            epoch=epoch,
-            pair_arcsec=pair_arcsec,
-        )
-        if include_stars:
-            ra_p, dec_p = propagate_positions(
-                [r[1] for r in arr],
-                [r[2] for r in arr],
-                [r[3] for r in arr],
-                [r[4] for r in arr],
-                epoch=epoch,
-            )
-            stars = {
-                "ra": ra_p,
-                "dec": dec_p,
-                "gmag": [r[8] for r in arr],
-                "bp_rp": [r[9] for r in arr],
-                "is_binary": bin_mask,
-            }
-    else:
-        ra_bin, dec_bin = [], []
-        if include_stars:
-            stars = {"ra": [], "dec": [], "gmag": [], "bp_rp": [], "is_binary": []}
+    if include_stars:
+        ra_p, dec_p = propagate_positions(ra, dec, pmra, pmdec, epoch=epoch)
+        stars = {
+            "ra": ra_p,
+            "dec": dec_p,
+            "gmag": [r[8] for r in arr],
+            "bp_rp": [r[9] for r in arr],
+            "is_binary": bin_mask,
+        }
 
     write_npz(
         output_path,
@@ -473,13 +490,13 @@ def build_catalogue(
         epoch=epoch,
         gmax=gmax,
         pair_arcsec=pair_arcsec,
-        n_tiles=len(tiles),
+        n_tiles=len(centers),
         n_gaia_total=len(by_id),
         stars=stars,
     )
     print(
         f"Wrote {output_path}: {len(ra_bin)} Gaia binaries out of {len(by_id)} sources "
-        f"across {len(tiles)} tiles ({len(boxes)} boxes).",
+        f"across {len(centers)} fields ({len(boxes)} boxes).",
         flush=True,
     )
     return len(ra_bin), len(by_id)
@@ -487,11 +504,15 @@ def build_catalogue(
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Build a Gaia DR3 binary veto catalogue (.npz) for a tile list."
+        description="Fetch the Gaia DR3 stars and binaries around tiles or an exposure."
     )
-    parser.add_argument("--tile-list", required=True, type=Path, help="Tile list file (XXX.YYY)")
+    where = parser.add_mutually_exclusive_group(required=True)
+    where.add_argument("--tile-list", type=Path, help="Tile list file (XXX.YYY)")
+    where.add_argument("--exposure", type=Path, help="An exposure's FITS image")
     parser.add_argument("--output", required=True, type=Path, help="Output .npz path")
-    parser.add_argument("--pad-deg", type=float, default=DEFAULT_PAD_DEG, help="Sky padding around tiles (deg)")
+    parser.add_argument("--pad-deg", type=float,
+                        help=f"Sky padding around the 0.5-deg fields (deg; default {DEFAULT_PAD_DEG} "
+                        f"for tiles, {EXPOSURE_PAD_DEG} for an exposure)")
     parser.add_argument("--epoch", type=float, default=DEFAULT_EPOCH, help="Target epoch for proper motion (Julian year)")
     parser.add_argument("--gmax", type=float, default=DEFAULT_GMAX, help="Maximum Gaia G magnitude")
     parser.add_argument("--pair-arcsec", type=float, default=DEFAULT_PAIR_ARCSEC, help="Close-pair radius (arcsec)")
@@ -504,14 +525,18 @@ def main(argv=None):
     )
     args = parser.parse_args(argv)
 
-    tiles = read_tiles(args.tile_list)
-    if not tiles:
+    if args.exposure:
+        centers, pad_deg = [pointing(args.exposure)], EXPOSURE_PAD_DEG
+    else:
+        centers = [tile_center_radec(t) for t in read_tiles(args.tile_list)]
+        pad_deg = DEFAULT_PAD_DEG
+    if not centers:
         print(f"No tiles found in {args.tile_list}", file=sys.stderr)
         return 1
     build_catalogue(
-        tiles,
+        centers,
         args.output,
-        pad_deg=args.pad_deg,
+        pad_deg=pad_deg if args.pad_deg is None else args.pad_deg,
         epoch=args.epoch,
         gmax=args.gmax,
         pair_arcsec=args.pair_arcsec,
