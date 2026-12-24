@@ -59,15 +59,10 @@ def colours(tmp_path):
     return str(path)
 
 
-STARS = {"SP_STAR_SELECTION": "star_selection_gaia_single",
-         "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10"}
-
-
 def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
     """Stars take Gaia's colours and galaxies photo-z's."""
     exports, jobs, log = plan(**photometry, gaia_colour_cat=colours)
     psf = exports["exp_psf"]
-    assert STARS.items() <= psf.items()
     assert psf["SP_PSFEX_REG_PRIOR"] == "stack5"
     assert psf["SP_GAIA_COLOUR_CAT"] == colours
     assert "config_exp_jax_psf.ini" in jobs["exp_psf"].shellcmd
@@ -100,14 +95,11 @@ def test_without_galaxy_colours_the_psf_has_no_colour_term(
         colours = "none"
     exports, jobs, log = plan(
         mode, gaia_colour_cat=colours, **extra,
-        **({"bpz_dir": "/bpz"} if mode == "image_sims" else {}),
         **({"psfex_reg_prior": prior} if prior else {}))
     psf = exports["exp_psf"]
-    assert STARS.items() <= psf.items()
     assert psf["SP_PSFEX_REG_PRIOR"] == fitted
     for rule in ("exp_psf", "tile_vignets", "tile_make_cat"):
-        assert not {"SP_GAIA_COLOUR_CAT", "SP_OWN_STAR_COLOUR_CAT", "SP_BPZ_DIR",
-                    "SP_CHROMATIC_PSF"} & exports[rule].keys()
+        assert not {"SP_GAIA_COLOUR_CAT", "SP_CHROMATIC_PSF"} & exports[rule].keys()
     assert "SP_FROSTZ_SED" not in exports["tile_vignets"]
     assert "final_cat_colour.param" not in jobs["final_cat_merge"].shellcmd
     assert f"as {fitted}: " in log and why in log
@@ -127,34 +119,31 @@ def test_one_photometry_band_drops_the_psf_colour_term(plan, photometry, colours
     assert "photo-z needs at least 2 bands" in log
 
 
-@pytest.mark.parametrize("key", ["gaia_colour_cat", "own_star_colour_cat"])
 def test_named_star_colours_without_photoz_warn_on_data(
-        tmp_path, resolve_dag, monkeypatch, colours, key):
-    """Naming gaia_colour_cat or own_star_colour_cat on a data run whose colour
-    term is dropped logs a warning saying the file is ignored and star residuals
+        tmp_path, resolve_dag, monkeypatch, colours):
+    """Naming gaia_colour_cat on a data run whose colour term is dropped logs a warning saying the file is ignored and star residuals
     carry no colour correction."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config[key] = colours
+    campaign.config["gaia_colour_cat"] = colours
     campaign.write_config()
     warnings = []
     monkeypatch.setattr(logger, "warning", lambda m, *_, **__: warnings.append(str(m)))
     with resolve_dag(campaign):
         pass
     joined = "\n".join(warnings)
-    assert key in joined and "ignored" in joined and "star residuals carry no colour correction" in joined
+    assert "gaia_colour_cat" in joined and "ignored" in joined and "star residuals carry no colour correction" in joined
 
 
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
 def test_a_fitted_psf_makes_the_detection_filters(plan, mode):
     exports, _, _ = plan(mode)
     assert exports["tile_detect"]["SP_PSF"] == "psfex"
-    assert exports["tile_detect"]["SP_STAR_TRAIN_RATIO"] == "90"
 
 
 def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
-    """Nothing is fitted, so nothing reads the star selection either."""
+    """Nothing is fitted, so nothing reads Gaia's binaries either."""
     exports, jobs, log = plan("image_sims", "fake")
-    assert not STARS.keys() & exports["exp_psf"].keys()
+    assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
     assert "SP_PSFEX_REG_PRIOR" not in exports["exp_psf"]
     assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
     assert exports["tile_detect"]["SP_PSF"] == "fake"
@@ -166,7 +155,6 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
     PSF stars and stars take the mean star's colour, each with a warning."""
     exports, _, log = plan(
         gaia_binary_cat="none", gaia_colour_cat="none", **photometry)
-    assert STARS.items() <= exports["exp_psf"].items()
     assert exports["exp_psf"]["SP_GAIA_BINARY_CAT"] == "none"
     assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
     assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
@@ -174,15 +162,11 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
 
 
 @pytest.mark.parametrize("mode, drop, use_phot, config, named", [
-    ("data", ("gaia_binary_cat",), False,
-     {"psf_star_selection": "star_selection_hsm_gaia_dr4"}, "gaia_dr4_unions.h5"),
     ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False, {},
      "gaia_binary_cat .*and gaia_star_cat"),
     ("image_sims", ("gaia_star_cat",), False, {}, "so gaia_star_cat"),
     ("data", (), False, {"gaia_binary_cat": "/no/such.npz"}, "gaia_binary_cat"),
     ("data", (), True, {"gaia_colour_cat": "/no/such.npz"}, "gaia_colour_cat"),
-    ("data", (), True, {"own_star_colour_cat": "/no/such.parquet"},
-     "own_star_colour_cat"),
     ("data", (), False, {"psfex_reg_prior": "fp_global"}, "Invalid psfex_reg_prior"),
 ])
 def test_a_file_the_psf_needs_and_nothing_makes_stops_the_run(
@@ -194,18 +178,9 @@ def test_a_file_the_psf_needs_and_nothing_makes_stops_the_run(
         plan(mode, drop=drop, **merged)
 
 
-def test_a_machine_supplies_the_binaries_a_run_does_not_name(
-        tmp_path, resolve_dag):
-    """As candide's entry in config.yaml does for data."""
-    binaries = tmp_path / "gaia_dr4_unions.h5"
-    binaries.touch()
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    del campaign.config["gaia_binary_cat"]
-    campaign.config["machines"]["candide"]["data"]["gaia_binary_cat"] = str(binaries)
-    campaign.write_config()
-    with resolve_dag(campaign) as dag:
-        assert (f"export SP_GAIA_BINARY_CAT='{binaries}'"
-                in dag.jobs_for("exp_psf")[0].params.pre)
+def test_data_read_gaia_dr4s_binaries_unless_told_otherwise(plan):
+    exports, _, _ = plan(drop=("gaia_binary_cat",))
+    assert exports["exp_psf"]["SP_GAIA_BINARY_CAT"].endswith("/inputs/aux/gaia_dr4_unions.h5")
 
 
 @pytest.mark.parametrize("bad_key, patch", [
@@ -222,62 +197,7 @@ def test_missing_photometry_or_photoz_paths_stop_at_parse(
         plan(**cfg)
 
 
-@pytest.fixture
-def photoz_table(tmp_path):
-    """The galaxies' colours from a photo-z extract, on the r band alone."""
-    extract = tmp_path / "extract"
-    extract.mkdir()
-    table = tmp_path / "bpz.npz"
-    table.touch()
-    return {"bpz_dir": str(extract), "bpz_table": str(table)}
-
-
-def test_the_r_band_with_a_photoz_table_fits_the_colour_term(plan, colours, photoz_table):
-    exports, jobs, _ = plan(gaia_colour_cat=colours, **photoz_table)
-    assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
-    assert exports["exp_psf"]["SP_GAIA_COLOUR_CAT"] == colours
-    for rule in ("tile_vignets", "tile_make_cat"):
-        assert exports[rule]["SP_BPZ_DIR"] == photoz_table["bpz_dir"]
-        assert exports[rule]["SP_BPZ_TABLE"] == photoz_table["bpz_table"]
-    assert exports["tile_make_cat"]["SP_CHROMATIC_PSF"] == "True"
-    merge = jobs["final_cat_merge"].shellcmd
-    assert "final_cat_colour.param" in merge and "final_cat_photoz_table.param" in merge
-    assert "final_cat_frostz.param" not in merge
-
-
-def test_frostz_brings_the_colour_columns_beside_a_photoz_table(
-        plan, colours, photometry, photoz_table):
-    _, jobs, _ = plan(gaia_colour_cat=colours, **photometry, **photoz_table)
-    merge = jobs["final_cat_merge"].shellcmd
-    assert "final_cat_frostz.param" in merge
-    assert "final_cat_photoz_table.param" not in merge
-
-
-@pytest.mark.parametrize("key", ["bpz_dir", "bpz_table"])
-@pytest.mark.parametrize("value", ["/no/such", ""])
-def test_a_missing_photoz_table_stops_at_parse(plan, colours, photoz_table, key, value):
-    with pytest.raises(WorkflowError, match=f"{key}='{value}' is not"):
-        plan(gaia_colour_cat=colours, **{**photoz_table, key: value})
-
-
-def test_a_simulation_that_selects_stars_without_gaia_names_no_file(plan):
-    exports, _, _ = plan("image_sims", drop=("gaia_binary_cat", "gaia_star_cat"),
-                         psf_star_selection="star_selection")
-    assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
-
-
 def test_image_sims_with_a_fitted_psf_say_which_images_it_suits(plan):
     """SKiLLS images have one PSF per CCD, which the focal-plane model cannot follow."""
     _, _, log = plan("image_sims", "psfex")
     assert "SKiLLS" in log
-
-
-def test_none_wins_over_bpz_dir_for_the_stars_only(plan, colours, photoz_table):
-    """bpz_dir also holds star colours: it gives them where gaia_colour_cat is
-    unset, and gaia_colour_cat: none turns them off. Galaxies keep theirs."""
-    for gaia, stars in (("none", False), ("", True)):
-        exports, _, _ = plan(gaia_colour_cat=gaia, **photoz_table)
-        assert ("SP_BPZ_DIR" in exports["exp_psf"]) is stars
-        assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
-        assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
-        assert exports["tile_vignets"]["SP_BPZ_DIR"] == photoz_table["bpz_dir"]

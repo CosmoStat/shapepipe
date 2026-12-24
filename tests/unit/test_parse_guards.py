@@ -67,11 +67,16 @@ def test_sims_share_the_masked_star_selection():
     column: mask_query writes zeros when the workflow exports `none`."""
     sims = REPO_ROOT / "workflow/config/cfis_image_sims"
     data = REPO_ROOT / "workflow/config/cfis"
-    for name in ("star_selection.setools", "config_exp_jax_psf.ini"):
-        assert (sims / name).resolve() == (data / name).resolve(), name
-        if name.endswith(".ini"):
-            assert "MASK_PATHS = $SP_STAR_MASK" in (data / name).read_text()
-    assert "MASK_EXT == 0" in (data / "star_selection.setools").read_text()
+    ini, setools = "config_exp_jax_psf.ini", "star_selection_gaia_single.setools"
+    assert (sims / ini).resolve() == (data / ini).resolve()
+    assert "MASK_PATHS = $SP_STAR_MASK" in (data / ini).read_text()
+
+    def lines(path):
+        return {line for line in path.read_text().splitlines() if not line.startswith("#")}
+
+    # On data the PSF is fitted to 200 stars of a CCD at most.
+    assert lines(sims / setools) ^ lines(data / setools) == {"MAX_TRAIN = 200"}
+    assert "MASK_EXT == 0" in lines(data / setools)
 
 
 def test_mask_guard_runs_on_the_parsed_run():
@@ -81,23 +86,18 @@ def test_mask_guard_runs_on_the_parsed_run():
 
 # --- Gaia catalogues: a named one, and a simulation's, must be on disk --------
 
-HSM_GAIA = "star_selection_hsm_gaia"
-
-
 def test_missing_gaia_catalogues_are_all_named(tmp_path):
     here = tmp_path / "stars.npz"
     here.touch()
     guard = _lift("refuse_missing_gaia_cats")
-    guard(HSM_GAIA, "psfex", {"gaia_binary_cat": str(here)}, "here")
+    guard("psfex", {"gaia_binary_cat": str(here)}, "here")
     with pytest.raises(WorkflowError) as exc:
-        guard(HSM_GAIA, "psfex", {"gaia_binary_cat": "", "gaia_star_cat": "/no/such"}, "here")
+        guard("psfex", {"gaia_binary_cat": "", "gaia_star_cat": "/no/such"}, "here")
     assert "gaia_binary_cat (got '') and gaia_star_cat (got '/no/such')" in str(exc.value)
 
 
-def test_locus_selection_and_known_psf_need_no_gaia_catalogue():
-    guard = _lift("refuse_missing_gaia_cats")
-    guard("star_selection", "psfex", {"gaia_binary_cat": ""}, "here")
-    guard(HSM_GAIA, "fake", {"gaia_binary_cat": ""}, "here")
+def test_a_known_psf_needs_no_gaia_catalogue():
+    _lift("refuse_missing_gaia_cats")("fake", {"gaia_binary_cat": ""}, "here")
 
 
 def test_gaia_guard_runs_on_the_parsed_run():

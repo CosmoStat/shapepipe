@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import os
 from functools import partial
+from typing import NamedTuple
 
 import numpy as np
 
@@ -79,17 +80,14 @@ _THETA_HI = np.array(
 
 # A fit has converged once a full step promises to lower chi2 by less than
 # CHI2_TOL (that step is still taken), or once its steps are damped by more than
-# LAMBDA_STOP: rounding then hides any gain. Batches are fitted in rounds, the
-# first of FIRST_ROUND steps and each next twice as long, and a round takes only
-# the scenes that have not converged. A scene stops after MAX_STEPS in any case:
-# those near bright stars, which the model does not describe, creep on for long.
+# LAMBDA_STOP: rounding then hides any gain. A scene stops after MAX_STEPS in any
+# case: those near bright stars, which the model does not describe, creep on for
+# long.
 CHI2_TOL = 0.1
 LAMBDA_START = 1e-2
 LAMBDA_STOP = 1e6
-FIRST_ROUND = 8
 MAX_STEPS = 40
 
-_COMPILED_FIT: dict[tuple, object] = {}
 _COMPILED_GAAP: dict[tuple, object] = {}
 
 
@@ -215,68 +213,36 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     return amp, damp_dlogre, damp_dn, damp_dg1, damp_dg2
 
 
-def _template_only_one(
-    theta, x0, y0, point, psf_k, kx, ky, tbl, stamp_s, fft_n
-):
+def _phase(theta, x0, y0, kx, ky):
+    """Fourier phase that puts a source at its place on the stamp."""
+    ph = kx * (x0 + theta[0]) + ky * (y0 + theta[1])
+    return jnp.cos(ph) - 1j * jnp.sin(ph)
+
+
+def _template_one(theta, x0, y0, point, psf_k, kx, ky, tbl, stamp_s, fft_n):
     """Unit-flux PSF-convolved image ``(B, S, S)`` of one source."""
-    dx, dy, logre, n, g1, g2 = theta
-    amp, _, _, _, _ = _sersic_amp_and_grad(
-        kx, ky, logre, n, g1, g2, point, tbl
-    )
-    sx, sy = x0 + dx, y0 + dy
-    ph = kx * sx + ky * sy
-    phase = jnp.cos(ph) - 1j * jnp.sin(ph)
-    gk = amp * phase
-    im = jnp.fft.irfft2(
-        gk[None] * psf_k,
-        s=(fft_n, fft_n),
-        axes=(-2, -1),
-    )
-    return im[:, :stamp_s, :stamp_s]
+    amp, *_ = _sersic_amp_and_grad(kx, ky, *theta[2:], point, tbl)
+    gk = amp * _phase(theta, x0, y0, kx, ky)
+    return jnp.fft.irfft2(gk[None] * psf_k, s=(fft_n, fft_n))[
+        :, :stamp_s, :stamp_s
+    ]
 
 
-def _template_and_grad_one(
-    theta,
-    x0,
-    y0,
-    point,
-    psf_k,
-    kx,
-    ky,
-    tbl,
-    stamp_s,
-    fft_n,
-):
-    """Unit-flux image ``(B, S, S)`` and Jacobian ``(6, B, S, S)``."""
-    dx, dy, logre, n, g1, g2 = theta
-    amp, da_dl, da_dn, da_dg1, da_dg2 = _sersic_amp_and_grad(
-        kx, ky, logre, n, g1, g2, point, tbl
-    )
-    sx, sy = x0 + dx, y0 + dy
-    ph = kx * sx + ky * sy
-    phase = jnp.cos(ph) - 1j * jnp.sin(ph)
-    gk = amp * phase
-    all_k = jnp.stack(
-        [
-            gk,
-            (-1j * kx) * gk,
-            (-1j * ky) * gk,
-            da_dl * phase,
-            da_dn * phase,
-            da_dg1 * phase,
-            da_dg2 * phase,
-        ],
-        axis=0,
-    )
-    im = jnp.fft.irfft2(
-        all_k[:, None] * psf_k[None],
-        s=(fft_n, fft_n),
-        axes=(-2, -1),
-    )[:, :, :stamp_s, :stamp_s]
-    return im[0], im[1:]
+def _gradient_one(theta, x0, y0, point, psf_k, kx, ky, tbl, stamp_s, fft_n):
+    """Derivatives ``(6, B, S, S)`` of that image in the source's shape."""
+    # Without the barrier, XLA on a CPU computes the profile and the phase anew
+    # for each derivative and band, which takes five times as long.
+    (amp, *slopes), phase = jax.lax.optimization_barrier((
+        _sersic_amp_and_grad(kx, ky, *theta[2:], point, tbl),
+        _phase(theta, x0, y0, kx, ky),
+    ))
+    dk = jnp.stack([-1j * kx * amp, -1j * ky * amp, *slopes]) * phase
+    return jnp.fft.irfft2(dk[:, None] * psf_k, s=(fft_n, fft_n))[
+        ..., :stamp_s, :stamp_s
+    ]
 
 
-def _solve_fluxes(templates, data, ivar, active):
+def _solve_fluxes(templates, active, data, ivar):
     """Joint linear least-squares fluxes of K sources per band."""
     tw = templates * ivar[None]
     gram = jnp.einsum("kbp,lbp->bkl", tw, templates)
@@ -361,65 +327,160 @@ def _bound_hit_target(theta0):
     )
 
 
-def _eval_lm(
-    theta,
-    theta0,
-    x0,
-    y0,
-    point,
-    active,
-    free,
-    psf_k,
-    data,
-    ivar,
-    wm,
-    kx,
-    ky,
-    tbl,
-    stamp_s,
-    fft_n,
-    sky: bool,
-):
-    """Evaluate total chi2, variable-projection Hessian H, and gradient g."""
-    n_src = theta.shape[0]
-    fn_tg = lambda th, a, b, p: _template_and_grad_one(  # noqa: E731
-        th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
-    )
-    t_img, dt_img = jax.vmap(fn_tg)(theta, x0, y0, point)
-    t_img = t_img * active[:, None, None, None]
-    n_bands = t_img.shape[1]
-    t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
-    ta, act = _augment_sky(t_flat, active, sky)
-    flux, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
+class Scene(NamedTuple):
+    """What a fit is given: the stamps, and the K sources on them."""
 
-    psig = jnp.asarray(_PRIOR_SIG)
-    prior_res = (theta - theta0) / psig
-    chi2 = jnp.sum(chi2b * wm) + jnp.sum(prior_res * prior_res * free[:, None])
+    psf_index: jax.Array  # the PSF's cell
+    x0: jax.Array  # (K,), where detection put the sources
+    y0: jax.Array
+    theta0: jax.Array  # (K, 6), the centres of the priors
+    point: jax.Array  # (K,), a point source
+    active: jax.Array  # (K,), a source and not an empty slot
+    free: jax.Array  # (K,), its shape is fitted
+    data: jax.Array  # (B, S, S)
+    ivar: jax.Array
+    sig_w: jax.Array  # width of the GAaP aperture
 
-    dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
-        active & free
-    )[:, None, None, None]
-    jac_c = (dt_flat * flux.T[:n_src, None, :, None]).reshape(
-        n_src * NPAR, n_bands, stamp_s * stamp_s
-    )
-    jac_cw = jac_c * (ivar * wm[:, None])[None]
-    hess = jnp.einsum("ibp,jbp->ij", jac_cw, jac_c)
-    cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta)
-    gi_cross = jnp.linalg.solve(
-        gram.astype(jnp.float64),
-        jnp.swapaxes(cross, 1, 2).astype(jnp.float64),
-    ).astype(hess.dtype)
-    hess = hess - jnp.einsum(
-        "bik,bkj->ij",
-        cross,
-        gi_cross / jnp.maximum(wm, 1e-12)[:, None, None],
-    )
-    grad = jnp.einsum("ibp,bp->i", jac_cw, resid)
 
-    pw = (free[:, None] / (psig * psig)[None, :]).reshape(-1)
-    hess = hess + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
-    grad = grad - pw * (theta - theta0).reshape(-1)
-    return chi2, hess, grad
+class State(NamedTuple):
+    """How far a fit has come. ``templates`` and below are taken at ``theta``;
+    the axis of K + 1 is the sources and the sky."""
+
+    theta: jax.Array  # (K, 6)
+    lam: jax.Array  # damping of the next step
+    chi2: jax.Array  # with the priors
+    n_steps: jax.Array  # -1 until the start itself has been evaluated
+    better: jax.Array  # the last step lowered chi2
+    converged: jax.Array
+    templates: jax.Array  # (K, B, S * S)
+    flux: jax.Array  # (B, K + 1)
+    gram: jax.Array  # (B, K + 1, K + 1)
+    resid: jax.Array  # (B, S * S)
+    chi2b: jax.Array  # (B,)
+    hess: jax.Array  # (6 K, 6 K), in the shapes, with the fluxes at their best
+    grad: jax.Array  # (6 K,)
+    shift: jax.Array  # (B, K + 1, 6 K), minus the best fluxes' change with shape
+
+
+def _start_state(theta, n_bands: int, stamp_s: int) -> State:
+    """A fit about to evaluate its start ``theta``."""
+    n_src = len(theta)
+    n_shape, n_flux, n_pix = n_src * NPAR, n_src + 1, stamp_s * stamp_s
+    zeros = partial(jnp.zeros, dtype=jnp.float32)
+    return State(
+        theta=theta,
+        lam=jnp.float32(LAMBDA_START),
+        chi2=jnp.float32(0.0),
+        n_steps=jnp.int32(-1),
+        better=jnp.bool_(False),
+        converged=jnp.bool_(False),
+        templates=zeros((n_src, n_bands, n_pix)),
+        flux=zeros((n_bands, n_flux)),
+        gram=zeros((n_bands, n_flux, n_flux)),
+        resid=zeros((n_bands, n_pix)),
+        chi2b=zeros(n_bands),
+        hess=jnp.eye(n_shape),
+        grad=zeros(n_shape),
+        shift=jnp.zeros((n_bands, n_flux, n_shape)),
+    )
+
+
+def _grid(tables):
+    """``(kx, ky, profile table, S, F)`` from the first three."""
+    fft_n = tables[0].shape[0]
+    return (*tables, fft_n // 2, fft_n)
+
+
+def _each_source(draw, used, theta, scene, psf_k, tables, one_by_one):
+    """``draw`` for each source, zero where it is not ``used``.
+
+    ``one_by_one`` spends no time on those, which a batch of scenes cannot.
+    """
+    def one(args):
+        used, *source = args
+        image = partial(draw, *source, psf_k, *_grid(tables))
+        empty = jax.eval_shape(image)
+        return jax.lax.cond(
+            used, image, lambda: jnp.zeros(empty.shape, empty.dtype)
+        )
+
+    each = jax.lax.map if one_by_one else lambda f, xs: jax.vmap(f)(xs)
+    return each(one, (used, theta, scene.x0, scene.y0, scene.point))
+
+
+def _trial(state, scene, psf_k, tables, sky, one_by_one=False) -> State:
+    """Take one Levenberg-Marquardt step, and keep it if chi2 falls.
+
+    ``hess``, ``grad`` and ``shift`` stay those of the old shapes: after a step
+    that is ``better``, :func:`_slopes` has to follow. A parameter at a bound
+    that the data push outwards is held there, so that it does not spoil the
+    step of the others. The first step stays at the start, to evaluate it.
+    """
+    first = state.n_steps < 0
+    held = _held_directions(state.theta, state.grad.reshape(-1, NPAR))
+    keep = jnp.eye(len(held)) - held
+    hess = keep @ state.hess @ keep + held
+    grad = keep @ state.grad
+    gain = grad @ jnp.linalg.solve(hess, grad)
+    damping = state.lam * jnp.maximum(jnp.diag(hess), 1e-12)
+    step = jnp.linalg.solve(hess + jnp.diag(damping), grad)
+    step = jnp.where(jnp.isfinite(step), step, 0.0).astype(state.theta.dtype)
+    theta = jnp.where(
+        first, state.theta, _clip_theta(state.theta + step.reshape(-1, NPAR))
+    )
+
+    n_src, n_bands = len(theta), len(scene.data)
+    templates = _each_source(
+        _template_one, scene.active, theta, scene, psf_k, tables, one_by_one
+    ).reshape(n_src, n_bands, -1)
+    flux, gram, resid, chi2b = _solve_fluxes(
+        *_augment_sky(templates, scene.active, sky),
+        scene.data.reshape(n_bands, -1),
+        scene.ivar.reshape(n_bands, -1),
+    )
+    prior = ((theta - scene.theta0) / _PRIOR_SIG) ** 2 * scene.free[:, None]
+    chi2 = jnp.sum(chi2b) + jnp.sum(prior)
+
+    better = first | (jnp.isfinite(chi2) & (chi2 < state.chi2))
+    lam = jnp.clip(state.lam * jnp.where(better, 0.3, 8.0), 1e-6, 1e8)
+    new = state._replace(
+        theta=theta, chi2=chi2, templates=templates, flux=flux, gram=gram,
+        resid=resid, chi2b=chi2b,
+    )
+    return jax.tree.map(partial(jnp.where, better), new, state)._replace(
+        lam=jnp.where(first, state.lam, lam),
+        n_steps=state.n_steps + 1,
+        better=better,
+        converged=~first & ((jnp.abs(gain) < CHI2_TOL) | (lam > LAMBDA_STOP)),
+    )
+
+
+def _slopes(state, scene, psf_k, tables, sky, one_by_one=False) -> State:
+    """The derivatives at the state's shapes, the fluxes following at their best."""
+    n_src, n_bands = len(state.theta), len(scene.data)
+    n_shape = n_src * NPAR
+    jac = _each_source(
+        _gradient_one, scene.active & scene.free, state.theta, scene, psf_k,
+        tables, one_by_one,
+    ).reshape(n_src, NPAR, n_bands, -1)
+    jac = jac * state.flux.T[:n_src, None, :, None]
+    jac = jac.reshape(n_shape, n_bands, -1)
+    jac_w = jac * scene.ivar.reshape(n_bands, -1)
+    light, _ = _augment_sky(state.templates, scene.active, sky)
+
+    cross = jnp.einsum("ibp,kbp->bki", jac_w, light).astype(jnp.float64)
+    shift = jnp.linalg.solve(state.gram.astype(jnp.float64), cross)
+    hess = jac_w.reshape(n_shape, -1) @ jac.reshape(n_shape, -1).T
+    hess = hess - jnp.einsum("bki,bkj->ij", cross, shift)
+    grad = jnp.einsum("ibp,bp->i", jac_w, state.resid)
+
+    prior = (scene.free[:, None] / _PRIOR_SIG**2).reshape(-1)
+    return state._replace(
+        hess=0.5 * (hess + hess.T)
+        + jnp.diag(jnp.where(prior > 0.0, prior, 1.0)),
+        grad=grad - prior * (state.theta - scene.theta0).reshape(-1),
+        shift=shift,
+    )
 
 
 def _shape_weighted_one(
@@ -528,334 +589,185 @@ def _shape_weighted_one(
     )
 
 
-def _final_eval(
-    theta,
-    x0,
-    y0,
-    point,
-    active,
-    free,
-    psf_k,
-    data,
-    ivar,
-    kx,
-    ky,
-    tbl,
-    stamp_s,
-    fft_n,
-    sky: bool,
-    with_shape_cov: bool = True,
-    with_skysig: bool = True,
-    keep_images: bool = False,
-    return_templates: bool = False,
-    sig_floor: float = 0.0,
-):
-    """Evaluate final fluxes, Fisher errors, Schur shape covariance, flags."""
-    n_src = theta.shape[0]
-    if with_shape_cov:
-        fn_tg = lambda th, a, b, p: _template_and_grad_one(  # noqa: E731
-            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
-        )
-        t_img, dt_img = jax.vmap(fn_tg)(theta, x0, y0, point)
-    else:
-        fn_t = lambda th, a, b, p: _template_only_one(  # noqa: E731
-            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
-        )
-        t_img = jax.vmap(fn_t)(theta, x0, y0, point)
-        dt_img = None
-
-    t_img = t_img * active[:, None, None, None]
-    n_bands = t_img.shape[1]
-    t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
-    ta, act = _augment_sky(t_flat, active, sky)
-    flux_all, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
-
-    gram_f64 = gram.astype(jnp.float64)
-    cov_f64 = jnp.linalg.inv(gram_f64)
-    dcov_f64 = jnp.diagonal(cov_f64, axis1=1, axis2=2)
-    var_fixed = jnp.maximum(dcov_f64[:, 0], 1e-30)
-
-    if with_shape_cov and dt_img is not None:
-        psig = jnp.asarray(_PRIOR_SIG, dtype=jnp.float64)
-        pw = (
-            free[:, None].astype(jnp.float64) / (psig * psig)[None, :]
-        ).reshape(-1)
-        dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
-            active & free
-        )[:, None, None, None]
-        jac_c = (dt_flat * flux_all[:, :n_src].T[:, None, :, None]).reshape(
-            n_src * NPAR, n_bands, stamp_s * stamp_s
-        )
-        jac_cw = jac_c * ivar[None]
-        h_tt = jnp.einsum("ibp,jbp->ij", jac_cw, jac_c).astype(jnp.float64)
-        h_tt = h_tt + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
-        cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta).astype(jnp.float64)
-        x_mat = jnp.linalg.solve(gram_f64, jnp.swapaxes(cross, 1, 2))
-        s_theta = h_tt - jnp.einsum("bik,bkj->ij", cross, x_mat)
-        s_theta = 0.5 * (s_theta + s_theta.T) + 1e-12 * jnp.eye(
-            n_src * NPAR, dtype=jnp.float64
-        )
-        v_tgt = x_mat[:, 0, :]  # (B, 6K)
-        u_tgt = jnp.linalg.solve(s_theta, v_tgt.T)  # (6K, B)
-        var_shape = jnp.maximum(jnp.einsum("bi,ib->b", v_tgt, u_tgt), 0.0)
-        var_shape = jnp.where(jnp.isfinite(var_shape), var_shape, 0.0)
-        var_tot = var_fixed + var_shape
-    else:
-        var_tot = var_fixed
-
+def _finish(state, scene, psf_k, tables, sky, sig_floor):
+    """What the catalogue takes from a fit: the target's fluxes and errors."""
+    kx, ky, tbl, stamp_s, fft_n = _grid(tables)
+    n_bands = len(scene.data)
+    data = scene.data.reshape(n_bands, -1)
+    ivar = scene.ivar.reshape(n_bands, -1)
+    templates, resid = state.templates, state.resid
+    flux = state.flux[:, 0]
     npix = jnp.sum(ivar > 0.0, axis=-1)
-    if with_skysig:
-        ta_s, act_s = _augment_sky(t_flat, active, True)
-        f_s, g_s, _, _ = _solve_fluxes(ta_s, data, ivar, act_s)
-        cov_s = jnp.linalg.inv(g_s.astype(jnp.float64))
-        sky_lvl = jnp.where(sky, flux_all[:, n_src], f_s[:, n_src])
-        sky_var = jnp.maximum(
-            jnp.where(sky, dcov_f64[:, n_src], cov_s[:, n_src, n_src]),
-            1e-30,
-        )
-        skysig = jnp.where(
-            npix > 0,
-            sky_lvl / jnp.sqrt(sky_var).astype(jnp.float32),
-            0.0,
-        ).astype(jnp.float32)
-    else:
-        skysig = jnp.zeros(n_bands, dtype=jnp.float32)
 
-    flux = flux_all[:, :n_src]
-    t0 = jnp.maximum(t_flat[0], 0.0)
-    norm = jnp.maximum(jnp.sum(t0, axis=-1), 1e-12)
-    others = jnp.einsum("bk,kbp->bp", flux.at[:, 0].set(0.0), t_flat)
+    # Errors with the shapes given, and with what their own errors add.
+    light, used = _augment_sky(templates, scene.active, sky)
+    cov = jnp.linalg.inv(state.gram.astype(jnp.float64))
+    var_fixed = jnp.maximum(cov[:, 0, 0], 1e-30)
+    moves = state.shift[:, 0]
+    var_shape = jnp.einsum(
+        "bi,ib->b", moves, jnp.linalg.solve(state.hess, moves.T)
+    )
+    var_shape = jnp.where(
+        jnp.isfinite(var_shape), jnp.maximum(var_shape, 0.0), 0.0
+    )
 
-    res = dict(
-        flux=flux[:, 0],
-        flux_ivar=(1.0 / var_fixed).astype(jnp.float32),
-        flux_var_tot=var_tot.astype(jnp.float32),
-        flux_ivar_iso=gram[:, 0, 0],
-        sky_level=flux_all[:, n_src],
-        skysig=skysig,
-        chi2b=chi2b,
+    # The sky that the same shapes would leave, in its error.
+    sky_flux, sky_gram, _, _ = _solve_fluxes(
+        *_augment_sky(templates, scene.active, True), data, ivar
+    )
+    sky_var = jnp.linalg.inv(sky_gram.astype(jnp.float64))[:, -1, -1]
+    skysig = sky_flux[:, -1] / jnp.sqrt(jnp.maximum(sky_var, 1e-30))
+
+    def on_target(template, resid):
+        """The template's sum, and the residuals' chi2 weighted by it."""
+        t0 = jnp.maximum(template, 0.0)
+        norm = jnp.maximum(jnp.sum(t0, axis=-1), 1e-12)
+        return t0, norm, jnp.sum(t0 * ivar * resid**2, axis=-1) / norm
+
+    t0, norm, rchisq = on_target(templates[0], resid)
+    others = jnp.einsum(
+        "bk,kbp->bp", state.flux[:, 1:-1], templates[1:]
+    )
+
+    # The target as a point source, its neighbours as they are.
+    star = _template_one(
+        state.theta[0], scene.x0[0], scene.y0[0], jnp.bool_(True), psf_k,
+        *_grid(tables),
+    ).reshape(n_bands, -1) * scene.active[0]
+    psf_flux, psf_gram, psf_resid, psf_chi2 = _solve_fluxes(
+        light.at[0].set(star), used, data, ivar
+    )
+    psf_var = jnp.linalg.inv(psf_gram.astype(jnp.float64))[:, 0, 0]
+
+    sw_flux, sw_var = _shape_weighted_one(
+        state.theta[0], scene.x0[0], scene.y0[0], scene.point[0], psf_k, resid,
+        flux, templates[0], light, used, cov, ivar, kx, ky, stamp_s, fft_n,
+        jnp.where(sig_floor > 0.0, sig_floor, 0.7 / 0.1857),
+    )
+    # GAaP sums every pixel that holds light, masked or not, so the fitted sky
+    # (zero unless `sky`) comes off those; blank pixels stay zero.
+    gaap, gaap_var = _gaap_one(
+        scene.data - state.flux[:, -1, None, None] * (scene.data != 0.0),
+        scene.ivar, psf_k, scene.x0[0], scene.y0[0], scene.sig_w, kx, ky,
+        stamp_s, fft_n,
+    )
+    single = partial(jnp.asarray, dtype=jnp.float32)
+    return dict(
+        theta=state.theta,
+        chi2=state.chi2,
+        converged=state.converged,
+        n_steps=state.n_steps,
+        bound_hit=_bound_hit_target(state.theta[0]),
+        flux=flux,
+        flux_ivar=single(1.0 / var_fixed),
+        flux_var_tot=single(var_fixed + var_shape),
+        flux_ivar_iso=state.gram[:, 0, 0],
+        sky_level=state.flux[:, -1],
+        skysig=single(jnp.where(npix > 0, skysig, 0.0)),
+        chi2b=state.chi2b,
         npix=npix,
-        rchisq=jnp.sum(t0 * ivar * resid * resid, axis=-1) / norm,
+        rchisq=rchisq,
         fracflux=jnp.sum(t0 * others, axis=-1)
-        / jnp.maximum(flux[:, 0] * jnp.sum(t0 * t0, axis=-1), 1e-30),
+        / jnp.maximum(flux * jnp.sum(t0 * t0, axis=-1), 1e-30),
         fracmasked=jnp.sum(t0 * (ivar <= 0.0), axis=-1) / norm,
         fracin=jnp.sum(t0, axis=-1),
+        psf_flux=psf_flux[:, 0],
+        psf_flux_ivar=single(1.0 / jnp.maximum(psf_var, 1e-30)),
+        psf_chi2=psf_chi2,
+        psf_rchisq=on_target(star, psf_resid)[2],
+        sw_flux=sw_flux,
+        sw_var=sw_var,
+        gaap=gaap,
+        gaap_err=jnp.sqrt(jnp.maximum(gaap_var, 0.0)),
     )
-    if keep_images:
-        res["resid"] = resid.reshape(-1, stamp_s, stamp_s)
-        res["model"] = (data - resid).reshape(-1, stamp_s, stamp_s)
-    if with_shape_cov:
-        sf_in = jnp.asarray(sig_floor, dtype=jnp.float32)
-        eff_floor = jnp.where(sf_in > 0.0, sf_in, jnp.float32(0.7 / 0.1857))
-        sw_flux, sw_var = _shape_weighted_one(
-            theta[0],
-            x0[0],
-            y0[0],
-            point[0],
-            psf_k,
-            resid,
-            flux[:, 0],
-            t_flat[0],
-            ta,
-            act,
-            cov_f64,
-            ivar,
-            kx,
-            ky,
-            stamp_s,
-            fft_n,
-            eff_floor,
+
+
+@jax.jit
+def _fit_alone(theta, scene, n_iter, sig_floor, psf_k, tables, sky):
+    """Fit one scene from start to finish, as a CPU does."""
+    shared = psf_k[scene.psf_index], tables, sky
+
+    def step(state):
+        state = _trial(state, scene, *shared, one_by_one=True)
+        return jax.lax.cond(
+            state.better,
+            lambda: _slopes(state, scene, *shared, one_by_one=True),
+            lambda: state,
         )
-        res["sw_flux"] = sw_flux
-        res["sw_var"] = sw_var
-    if return_templates:
-        return res, t_flat
-    return res
 
-
-def _psf_eval_from_templates(
-    t_flat,
-    theta0,
-    x0_0,
-    y0_0,
-    active,
-    psf_k,
-    data,
-    ivar,
-    kx,
-    ky,
-    tbl,
-    stamp_s,
-    fft_n,
-    sky: bool,
-):
-    """Point-source target fit reusing already-rendered neighbour templates."""
-    t0_pt = _template_only_one(
-        theta0, x0_0, y0_0, jnp.bool_(True), psf_k, kx, ky, tbl, stamp_s, fft_n
+    state = jax.lax.while_loop(
+        lambda s: (s.n_steps < 0) | (~s.converged & (s.n_steps < n_iter)),
+        step,
+        _start_state(theta, *scene.data.shape[:2]),
     )
-    t0_pt = (t0_pt * active[0]).reshape(t_flat.shape[1], stamp_s * stamp_s)
-    t_pt = t_flat.at[0].set(t0_pt)
-    ta, act = _augment_sky(t_pt, active, sky)
-    flux_all, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
-    cov_f64 = jnp.linalg.inv(gram.astype(jnp.float64))
-    var_fixed = jnp.maximum(cov_f64[:, 0, 0], 1e-30)
-    t0 = jnp.maximum(t0_pt, 0.0)
-    norm = jnp.maximum(jnp.sum(t0, axis=-1), 1e-12)
-    return dict(
-        flux=flux_all[:, 0],
-        flux_ivar=(1.0 / var_fixed).astype(jnp.float32),
-        chi2b=chi2b,
-        rchisq=jnp.sum(t0 * ivar * resid * resid, axis=-1) / norm,
-    )
+    return _finish(state, scene, *shared, sig_floor)
 
 
-def _fit_one(
-    start,
-    lam,
-    theta0,
-    x0,
-    y0,
-    point,
-    active,
-    free,
-    psf_k,
-    data,
-    ivar,
-    wm,
-    kx,
-    ky,
-    tbl,
-    stamp_s,
-    fft_n,
-    n_iter,
-    sky: bool,
-    keep_images: bool = False,
-    sig_w=None,
-    sig_floor: float = 0.0,
-):
-    """Run Levenberg-Marquardt variable projection on one scene.
+def _on_rows(work):
+    """Make ``work``, on one scene, run on the scenes ``rows`` of many at once.
 
-    From ``start`` and damping ``lam``, up to ``n_iter`` steps; ``theta0`` is
-    the centre of the priors. A parameter at a bound that the data push
-    outwards is held there, so that it does not spoil the step of the others.
+    Rows past the last scene fill up a batch.
     """
-    d_flat = data.reshape(data.shape[0], -1)
-    w_flat = ivar.reshape(ivar.shape[0], -1)
-    ev = partial(
-        _eval_lm,
-        theta0=theta0,
-        x0=x0,
-        y0=y0,
-        point=point,
-        active=active,
-        free=free,
-        psf_k=psf_k,
-        data=d_flat,
-        ivar=w_flat,
-        wm=wm,
-        kx=kx,
-        ky=ky,
-        tbl=tbl,
-        stamp_s=stamp_s,
-        fft_n=fft_n,
-        sky=sky,
-    )
+    def run(states, scenes, rows, psf_k, *shared):
+        def one(state, scene):
+            return work(state, scene, psf_k[scene.psf_index], *shared)
 
-    def _step(state):
-        theta, c2, h_mat, g_vec, lam, _, k = state
-        # `held` projects onto the directions that would leave the bounds.
-        held = _held_directions(theta, g_vec.reshape(theta.shape))
-        keep = jnp.eye(len(held)) - held
-        h_free = keep @ h_mat.astype(jnp.float64) @ keep + held
-        g_free = keep @ g_vec.astype(jnp.float64)
-        gain = g_free @ jnp.linalg.solve(h_free, g_free)
-        dh = jnp.maximum(jnp.diag(h_free), 1e-12)
-        step = jnp.linalg.solve(
-            h_free + jnp.diag(lam * dh), g_free
-        ).astype(theta.dtype).reshape(theta.shape)
-        step = jnp.where(jnp.isfinite(step), step, 0.0)
-        trial = _clip_theta(theta + step)
-        c2_new, h_new, g_new = ev(trial)
-        ok = jnp.isfinite(c2_new) & (c2_new < c2)
-        lam = jnp.clip(jnp.where(ok, lam * 0.3, lam * 8.0), 1e-6, 1e8)
-        return (
-            jnp.where(ok, trial, theta),
-            jnp.where(ok, c2_new, c2),
-            jnp.where(ok, h_new, h_mat),
-            jnp.where(ok, g_new, g_vec),
-            lam,
-            (jnp.abs(gain) < CHI2_TOL) | (lam > LAMBDA_STOP),
-            k + 1,
+        return jax.vmap(one)(*jax.tree.map(
+            lambda x: jnp.take(x, rows, axis=0, mode="clip"), (states, scenes)
+        ))
+
+    return run
+
+
+def _updated(work):
+    """:func:`_on_rows` for ``work`` that moves a state on: all the states."""
+    def run(states, scenes, rows, *shared):
+        return jax.tree.map(
+            lambda x, new: x.at[rows].set(new, mode="drop"),
+            states, _on_rows(work)(states, scenes, rows, *shared),
         )
 
-    theta, chi2, _, _, lam, converged, n_steps = jax.lax.while_loop(
-        lambda state: ~state[5] & (state[6] < n_iter),
-        _step,
-        (start, *ev(start), lam, jnp.bool_(False), jnp.int32(0)),
-    )
+    return jax.jit(run, donate_argnums=0)
 
-    out, t_flat = _final_eval(
-        theta,
-        x0,
-        y0,
-        point,
-        active,
-        free,
-        psf_k,
-        d_flat,
-        w_flat,
-        kx,
-        ky,
-        tbl,
-        stamp_s,
-        fft_n,
-        sky=sky,
-        with_shape_cov=True,
-        with_skysig=True,
-        keep_images=keep_images,
-        return_templates=True,
-        sig_floor=sig_floor,
-    )
-    # Target as point source at converged neighbours (reuses neighbours' t_flat[1:]).
-    pout = _psf_eval_from_templates(
-        t_flat,
-        theta[0],
-        x0[0],
-        y0[0],
-        active,
-        psf_k,
-        d_flat,
-        w_flat,
-        kx,
-        ky,
-        tbl,
-        stamp_s,
-        fft_n,
-        sky=sky,
-    )
-    out.update(
-        theta=theta,
-        chi2=chi2,
-        lam=lam,
-        converged=converged,
-        n_steps=n_steps,
-        bound_hit=_bound_hit_target(theta[0]),
-        psf_flux=pout["flux"],
-        psf_flux_ivar=pout["flux_ivar"],
-        psf_chi2=pout["chi2b"],
-        psf_rchisq=pout["rchisq"],
-    )
-    if sig_w is not None:
-        # GAaP sums every pixel that holds light, masked or not, so the fitted
-        # sky (zero unless `sky`) comes off those; blank pixels stay zero.
-        sky_stamp = out["sky_level"][:, None, None] * (data != 0.0)
-        gf, gv = _gaap_one(
-            data - sky_stamp, ivar, psf_k, x0[0], y0[0], sig_w,
-            kx, ky, stamp_s, fft_n,
-        )
-        out["gaap"] = gf
-        out["gaap_var"] = gv
-    return out
+
+_start_rows = jax.jit(
+    jax.vmap(_start_state, (0, None, None)), static_argnums=(1, 2)
+)
+_trial_rows = _updated(_trial)
+_slopes_rows = _updated(_slopes)
+_finish_rows = jax.jit(_on_rows(_finish))
+
+
+def _fit_together(theta, scenes, n_scenes, n_iter, sig_floor, chunk, *shared):
+    """Fit the first ``n_scenes`` in batches of ``chunk``, as a GPU does.
+
+    All stay on the device; each round takes the scenes that have not converged,
+    and computes derivatives for those whose last step was better.
+    """
+    room = len(theta)
+    small = max(chunk // 8, 8)
+
+    def batches(rows, small=small):
+        while len(rows):
+            size = small if len(rows) <= chunk // 2 else chunk
+            part, rows = rows[:size], rows[size:]
+            yield np.pad(part, (0, size - len(part)), constant_values=room)
+
+    states = _start_rows(theta, *scenes.data.shape[1:3])
+    rows = np.arange(n_scenes)
+    for _ in range(n_iter + 1):
+        for part in batches(rows):
+            states = _trial_rows(states, scenes, part, *shared)
+        for part in batches(rows[np.asarray(states.better)[rows]]):
+            states = _slopes_rows(states, scenes, part, *shared)
+        rows = rows[~np.asarray(states.converged)[rows]]
+        if not len(rows):
+            break
+    # One size of batch, since compiling another costs more than it saves.
+    return [
+        _finish_rows(states, scenes, part, *shared, sig_floor)
+        for part in batches(np.arange(n_scenes), small=chunk)
+    ]
 
 
 def chunk_for(
@@ -869,8 +781,8 @@ def chunk_for(
     (``"cpu"`` or ``"gpu"``, by default JAX's own).
 
     Uses powers of two bounded in ``[8, 1024]`` so persistent XLA cache hits
-    are maximised across tiles. A CPU gains nothing from a batch, in which every
-    scene waits for the slowest: it takes one scene at a time.
+    are maximised across tiles. A CPU takes one scene at a time, which lets it
+    skip empty slots and derivatives that are not needed.
 
     """
     if budget is None:
@@ -885,6 +797,11 @@ def chunk_for(
     return int(2**exp_val)
 
 
+def room_for(chunk: int) -> int:
+    """How many scenes to hold on a device so that batches of ``chunk`` are full."""
+    return chunk * max(256 // chunk, 4)
+
+
 def fit_scenes(
     data: np.ndarray,
     ivar: np.ndarray,
@@ -896,141 +813,87 @@ def fit_scenes(
     point: np.ndarray,
     active: np.ndarray,
     free: np.ndarray | None = None,
-    morph_bands: np.ndarray | None = None,
     n_iter: int = MAX_STEPS,
     chunk: int | None = None,
-    keep_images: bool = False,
     sky: bool = False,
     sig_w: np.ndarray | None = None,
     device=None,
     sig_floor: float = 0.0,
     start: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
-    """Fit ``N`` multi-band scenes on GPU or CPU in compiled fixed batches.
+    """Fit ``N`` multi-band scenes of ``K`` sources on a GPU or a CPU.
 
     Each scene is fitted until it converges, in at most ``n_iter`` steps from
     ``start`` (by default ``theta0``, the centre of the priors); ``converged``
-    and ``n_steps`` say how it went.
+    and ``n_steps`` say how it went. A ``chunk`` of 1 fits one scene after the
+    other, a larger one that many at once.
 
-    When ``sig_w`` is provided, ideal pixel-PSF GAaP photometry is fused into
-    the same device pass (avoiding a second host-to-device copy of stamps),
-    on the stamp less the sky fitted under ``sky=True``.
+    ``sig_w`` is the width of the GAaP apertures, whose fluxes are taken on the
+    stamp less the sky fitted under ``sky=True``; without it they are zero.
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
-    n_src = x0.shape[1]
-    fft_n = fft_size(stamp_s)
-    if chunk is None:
-        platform = None if device is None else device.platform
-        chunk = chunk_for(stamp_s, n_src, n_bands, platform=platform)
-
-    wm = (
-        np.ones(n_bands, dtype=np.float32)
-        if morph_bands is None
-        else np.asarray(morph_bands, dtype=np.float32)
-    )
-    with_gaap = sig_w is not None
     dev = device if device is not None else jax.devices()[0]
-
-    def _cache_key(ch):
-        return (
-            str(dev),
-            stamp_s,
-            n_src,
-            n_bands,
-            tuple(wm.tolist()),
-            bool(keep_images),
-            bool(with_gaap),
-            ch,
+    if chunk is None:
+        chunk = chunk_for(
+            stamp_s, x0.shape[1], n_bands, platform=dev.platform
         )
 
-    # Reuse an already-compiled full-chunk executable instead of compiling a
-    # smaller chunk variant (e.g. during sky=True refits of flagged subsets).
-    small = min(chunk, max(chunk // 8, 8))
-    if _cache_key(chunk) not in _COMPILED_FIT and n_scenes <= small:
-        chunk = small
-    key = _cache_key(chunk)
-    if key not in _COMPILED_FIT:
-        kx, ky = (jax.device_put(k, dev) for k in kgrid(fft_n))
-        tbl = jax.device_put(
-            jnp.asarray(hankel_table()["s_hat"], dtype=jnp.float32),
-            dev,
-        )
-        wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
+    def on_device(x, dtype):
+        return jax.device_put(np.asarray(x, dtype=dtype), dev)
 
-        def _batch_fn(psfk_cells, limit, sfl, sky_f, scenes):
-            def one(pidx, st, lam, t0, a, b, pt, ac, fr, d, w, sw):
-                return _fit_one(
-                    st, lam, t0, a, b, pt, ac, fr, psfk_cells[pidx], d, w, wm_j,
-                    kx, ky, tbl, stamp_s, fft_n, limit, sky_f,
-                    keep_images=bool(keep_images),
-                    sig_w=sw if with_gaap else None, sig_floor=sfl,
-                )
-
-            return jax.vmap(one)(*scenes)
-
-        _COMPILED_FIT[key] = jax.jit(_batch_fn)
-
-    fn = _COMPILED_FIT[key]
-    psf_k_dev = jax.device_put(psf_k, dev)
-    sfl_dev = jax.device_put(np.float32(sig_floor), dev)
-    sky_dev = jax.device_put(np.bool_(sky), dev)
-
-    def _round(rows, start, lam, limit):
-        """Fit the scenes ``rows`` with up to ``limit`` steps from ``start``."""
-        columns = (
-            (psf_index, np.int32),
-            (start, np.float32),
-            (lam, np.float32),
-            (theta0, np.float32),
-            (x0, np.float32),
-            (y0, np.float32),
-            (point, np.bool_),
-            (active, np.bool_),
-            (active if free is None else free, np.bool_),
-            (data, np.float32),
-            (ivar, np.float32),
-            (np.zeros(n_scenes) if sig_w is None else sig_w, np.float32),
-        )
-        outs, inflight = [], None
-        for first in range(0, len(rows), chunk):
-            sub = rows[first : first + chunk]
-            # A short batch repeats its last scene.
-            full = np.concatenate([sub, np.repeat(sub[-1:], chunk - len(sub))])
-            scenes = [
-                jax.device_put(np.asarray(c[full], dtype=t), dev)
-                for c, t in columns
-            ]
-            res = fn(psf_k_dev, np.int32(limit), sfl_dev, sky_dev, scenes)
-            if inflight is not None:
-                outs.append(_to_host(*inflight))
-            inflight = (len(sub), res)
-        outs.append(_to_host(*inflight))
-        return {k: np.concatenate([o[k] for o in outs]) for k in outs[0]}
-
-    limit = n_iter if chunk == 1 else min(FIRST_ROUND, n_iter)
-    lam0 = np.full(n_scenes, LAMBDA_START, dtype=np.float32)
-    out = _round(
-        np.arange(n_scenes), theta0 if start is None else start, lam0, limit
+    theta = np.asarray(theta0 if start is None else start, np.float32)
+    scenes = Scene(
+        psf_index=np.asarray(psf_index, np.int32),
+        x0=np.asarray(x0, np.float32),
+        y0=np.asarray(y0, np.float32),
+        theta0=np.asarray(theta0, np.float32),
+        point=np.asarray(point, bool),
+        active=np.asarray(active, bool),
+        free=np.asarray(active if free is None else free, bool),
+        data=np.asarray(data, np.float32),
+        ivar=np.asarray(ivar, np.float32),
+        sig_w=np.zeros(n_scenes, np.float32)
+        if sig_w is None
+        else np.asarray(sig_w, np.float32),
     )
-    done = limit
-    while done < n_iter and not out["converged"].all():
-        rows = np.flatnonzero(~out["converged"])
-        limit = min(2 * limit, n_iter - done)
-        again = _round(rows, out["theta"], out["lam"], limit)
-        again["n_steps"] += out["n_steps"][rows]
-        for k, v in again.items():
-            out[k][rows] = v
-        done += limit
-    out.pop("lam")
-    if with_gaap:
-        gv = np.maximum(out.pop("gaap_var"), 0.0)
-        out["gaap_err"] = np.sqrt(gv).astype(np.float32)
-    return out
+    tables = (
+        *kgrid(fft_size(stamp_s)),
+        on_device(hankel_table()["s_hat"], np.float32),
+    )
+    shared = (
+        jax.device_put(psf_k, dev),
+        jax.device_put(tables, dev),
+        on_device(sky, bool),
+    )
+    sig_floor = on_device(sig_floor, np.float32)
 
+    if chunk == 1:
+        fits = [
+            jax.tree.map(lambda x: x[None], jax.device_get(_fit_alone(
+                *jax.device_put(jax.tree.map(lambda x: x[i], (theta, scenes)), dev),
+                n_iter, sig_floor, *shared,
+            )))
+            for i in range(n_scenes)
+        ]
+    else:
+        # Always the same number of scenes, for which the code is compiled.
+        room = room_for(chunk)
+        fits = []
+        for first in range(0, n_scenes, room):
+            def fill(x):
+                part = x[first : first + room]
+                full = np.zeros((room, *x.shape[1:]), x.dtype)
+                full[: len(part)] = part
+                return jax.device_put(full, dev)
 
-def _to_host(n_cur, res):
-    """The first ``n_cur`` rows of a batch's result, as writable arrays."""
-    return {k: np.array(v)[:n_cur] for k, v in jax.device_get(res).items()}
+            fits += jax.device_get(_fit_together(
+                *jax.tree.map(fill, (theta, scenes)),
+                min(n_scenes - first, room), n_iter, sig_floor, chunk, *shared,
+            ))
+    return {
+        k: np.concatenate([fit[k] for fit in fits])[:n_scenes]
+        for k in fits[0]
+    }
 
 
 def _gaap_one(data, ivar, psf_k, x0, y0, sig_w, kx, ky, stamp_s, fft_n):

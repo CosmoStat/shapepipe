@@ -42,11 +42,11 @@ ALWAYS = persist.ALWAYS
 LAYOUT = {
     "star_selection": ("setools", "mask", "star_selection-2079614-5.fits"),
     "star_train": ("setools", "rand_split",
-                   "star_split_ratio_80-2079614-5.fits"),
+                   "star_split_ratio_90-2079614-5.fits"),
     "star_test": ("setools", "rand_split",
-                  "star_split_ratio_20-2079614-5.fits"),
+                  "star_split_ratio_10-2079614-5.fits"),
     "star_stats": ("setools", "stat", "star_stat-2079614-5.txt"),
-    "psf_model": ("psfex", "", "star_split_ratio_80-2079614-5.psf"),
+    "psf_model": ("psfex", "", "star_split_ratio_90-2079614-5.psf"),
     "psf_validation": ("psfex_interp", "", "validation_psf-2079614-5.fits"),
 }
 EXP = "2079614"

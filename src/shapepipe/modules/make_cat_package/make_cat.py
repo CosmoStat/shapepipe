@@ -226,43 +226,6 @@ def drop_doubles(final_cat):
         final_cat[f"NGMIX_FLAGS_{shear}"][repeated] = get_type_flags({})
 
 
-def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
-    """Record which colour each object's PSF was evaluated at.
-
-    Adds ``PSF_COLOUR_OWN`` (int8): 1 where the object's PhotoPipe DR6 BPZ
-    match gives a valid colour, so the chromatic PSF correction used the
-    object's own colour; 0 where it has none (no PhotoPipe tile, no match
-    within 0.5", or too few filters), so its PSF is the model's
-    reference-colour PSF. The match is the one ``PSFExInterpolator`` makes at
-    the same ``XWIN_WORLD``, ``YWIN_WORLD`` positions with the same table.
-
-    ``B_LN`` and ``V_DCR`` are the r-band spectral moments the object's PSF was
-    evaluated at: its own, or the reference colour of its PSF models, averaged
-    over epochs (:meth:`SaveCatalogue._save_psf_data`); NaN without either.
-    """
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-        BPZChromaticTable,
-        load_tile_bpz,
-    )
-
-    bpz = load_tile_bpz(
-        bpz_dir,
-        tile_token,
-        np.asarray(final_cat["XWIN_WORLD"], dtype=float),
-        np.asarray(final_cat["YWIN_WORLD"], dtype=float),
-        BPZChromaticTable(bpz_table),
-    )
-    final_cat["PSF_COLOUR_OWN"] = bpz["valid"].astype("int8")
-    for name, key in (("B_LN", "b_ln"), ("V_DCR", "v_dcr_45")):
-        final_cat[name] = np.where(
-            bpz["valid"], bpz[key], final_cat.get(name, np.nan)
-        )
-    w_log.info(
-        f"PSF colour: own {bpz['n_valid']}/{len(bpz['valid'])}, "
-        f"PhotoPipe tile found={bpz['tile_found']}"
-    )
-
-
 def save_tile_table(final_cat, path, tile_token, w_log):
     """Carry a per-tile Parquet table into the final catalogue.
 
@@ -831,10 +794,6 @@ class SaveCatalogue:
         ``"empty"``. An epoch whose PSF shape fit failed
         (``HSM_FLAG_PSF != 0``) still counts: its PSF exists.
 
-        Where the epochs carry the reference colour of their PSF model
-        (``COLOUR_REF``), its mean over the object's epochs is written as
-        ``B_LN`` and ``V_DCR``.
-
         @sc [label:schema] psf-epoch-slot-columns
         The per-epoch families are ``psf_shape_cols`` plus ``EXP_ID``/``CCD``,
         all slot-aligned by the producer's epoch enumeration; the names must
@@ -898,7 +857,6 @@ class SaveCatalogue:
         for idx, id_tmp in enumerate(self._obj_id.tolist()):
             key_to_idx.setdefault(str(id_tmp), []).append(idx)
         seen = np.zeros(n_obj, dtype=bool)
-        colour_ref = np.full((n_obj, 2), np.nan)
         conn = sqlite3.connect(
             f"file:{galaxy_psf_path}?immutable=1", uri=True
         )
@@ -916,9 +874,6 @@ class SaveCatalogue:
                 n_ep = len(obj_epochs)
                 for idx in idxs:
                     n_epoch[idx] = n_ep
-                refs = [e["COLOUR_REF"] for e in obj_epochs.values() if "COLOUR_REF" in e]
-                if refs:
-                    colour_ref[idxs] = np.mean(refs, axis=0)
                 if not epoch_slots:
                     continue
                 if n_ep > n_slots:
@@ -954,8 +909,6 @@ class SaveCatalogue:
             )
 
         self._output_dict = {"N_EPOCH": n_epoch, **self._output_dict}
-        if np.isfinite(colour_ref).any():
-            self._output_dict["B_LN"], self._output_dict["V_DCR"] = colour_ref.T
 
     def _save_genshear_data(self, genshear_cat_path):
         """Save GENSHEAR Data into the final tile catalogue, matched by NUMBER."""

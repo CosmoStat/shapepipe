@@ -742,61 +742,34 @@ def true_psf_path(exp_name, ccd):
     return paths[0]
 
 
-def load_tile_sed(data, pos, tile, w_log, frostz_sed=None, bpz_dir=None,
-                  bpz_table=None):
-    """The colour of every tile object, for a colour-dependent PSF model.
+def load_tile_sed(data, tile, frostz_sed, w_log):
+    """The colour of every tile object, for a PSF model with a colour term.
 
     Parameters
     ----------
     data : numpy.ndarray
         The tile catalogue's rows.
-    pos : numpy.ndarray
-        Their ``(ra, dec)`` [deg].
     tile : str
         Tile number.
+    frostz_sed : str
+        The tile's ``frostz_sed`` file; empty for a model without a colour term.
     w_log : logging.Logger
-    frostz_sed : str, optional
-        The tile's ``frostz_sed`` file, used in place of the PhotoPipe lookup.
-    bpz_dir, bpz_table : str, optional
-        PhotoPipe BPZ catalogues and the table of their spectral moments.
 
     Returns
     -------
     dict of numpy.ndarray or None
-        ``b_ln``, ``v_dcr_45`` and ``valid`` per row; ``None`` without either
-        source.
+        ``b_ln``, ``v_dcr_45`` and ``valid`` per row; ``None`` without a file.
     """
-    if frostz_sed:
-        from shapepipe.modules.frostz_package.frostz import load_frostz_sed
-
-        sed = load_frostz_sed(frostz_sed, data, tile)
-        w_log.info(
-            f"frostz chromatic SED for tile {tile}: "
-            f"valid={int(sed['valid'].sum())}/{len(pos)}"
-        )
-    elif bpz_dir and bpz_table:
-        from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-            BPZChromaticTable,
-            load_tile_bpz,
-        )
-
-        sed = load_tile_bpz(
-            bpz_dir, tile, pos[:, 0], pos[:, 1], BPZChromaticTable(bpz_table)
-        )
-        w_log.info(
-            f"BPZ chromatic SED for tile {tile}: "
-            f"found={sed['tile_found']}, "
-            f"matched={sed['n_matched']}/{len(pos)}, "
-            f"valid={sed['n_valid']}/{len(pos)}"
-        )
-        if not sed["tile_found"]:
-            w_log.warning(
-                f"Tile {tile} has no photo-z in {bpz_dir}: all {len(pos)} "
-                "objects take the PSF at the PSF model's reference colour"
-            )
-    else:
+    if not frostz_sed:
         return None
-    return {k: np.asarray(sed[k]) for k in ("b_ln", "v_dcr_45", "valid")}
+    from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+
+    sed = load_frostz_sed(frostz_sed, data, tile)
+    w_log.info(
+        f"frostz chromatic SED for tile {tile}: "
+        f"valid={int(sed['valid'].sum())}/{len(data)}"
+    )
+    return sed
 
 
 def evaluate_psfex(
@@ -805,21 +778,17 @@ def evaluate_psfex(
     *,
     star_thresh,
     chi2_thresh,
-    default_colour=None,
     offsets=None,
-    colour=None,
     reserve_verdict=False,
     star_field_slot=GALAXY_SLOT,
     chrom_sed=None,
-    star_shift=None,
     w_log=None,
 ):
     """PSFEx model stamps at CCD positions, or the sentinel of a declining gate.
 
     The evaluation behind :meth:`PSFExInterpolator.interpsfex`, which documents
-    the parameters and the gates; ``star_thresh``, ``chi2_thresh`` and
-    ``default_colour`` are the interpolator's settings of the same name. ``pos``
-    are 1-indexed CCD pixels, as SExtractor's ``XWIN_IMAGE``.
+    the parameters and the gates; ``star_thresh`` and ``chi2_thresh`` are the
+    interpolator's settings of the same name. ``pos`` are 1-indexed CCD pixels, as SExtractor's ``XWIN_IMAGE``.
     """
     if not os.path.exists(dotpsfpath):
         return FILE_NOT_FOUND
@@ -864,38 +833,19 @@ def evaluate_psfex(
                 PSFs, sampling, offsets, lanczos_a=lanczos_a
             )
 
-        n_dim = hdr.get("POLNAXIS", 2)
-
-        # context per object: position, then any further PSFVAR_KEYS (a
-        # colour is evaluated at each object's value, or at the configured
-        # default colour where the catalogue has none)
-        context = [pos[:, 0], pos[:, 1]]
-        for idx in range(2, n_dim):
-            if colour is None:
-                if default_colour is None:
-                    raise ValueError(
-                        f"{dotpsfpath} has a colour context; set DEFAULT_COLOUR"
-                    )
-                colour = np.full(len(pos), default_colour)
-            context.append(np.asarray(colour, dtype=float))
         context = np.column_stack(
             [
-                (context[idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
-                for idx in range(n_dim)
+                (pos[:, idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
+                for idx in range(2)
             ]
         )
         expo = psfex_monomials(
-            [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(n_dim)],
-            degs,
+            [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(2)], degs
         )
         coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
 
-        # compute interpolated PSF (cap at PSF_basis length for stack-5
-        # chromatic models evaluated at reference colour)
-        n_b = min(coeffs.shape[1], PSF_basis.shape[0])
-        PSFs = np.sum(
-            coeffs[:, :n_b, None, None] * PSF_basis[None, :n_b], axis=1
-        )
+        # compute interpolated PSF
+        PSFs = np.sum(coeffs[:, :, None, None] * PSF_basis[None], axis=1)
         if "STAR_FIELD" in hdu_list:
             PSFs = PSFs + star_field_stamps(hdu_list, pos, star_field_slot)
 
@@ -907,7 +857,7 @@ def evaluate_psfex(
                     f"but PSF lacks active chromaticity (JPSF_CM={hdr.get('JPSF_CM')!r}, "
                     f"has_stamps={'STAR_FIELD_STAMPS' in hdu_list})"
                 )
-            from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+            from shapepipe.modules.jax_psf_package.colour_term import (
                 evaluate_chromatic_3_from_header,
                 focal_plane_arcmin,
             )
@@ -920,15 +870,6 @@ def evaluate_psfex(
             )
             sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
             PSFs = PSFs + np.einsum("ni,ijk->njk", delta3, sf_deriv3)
-
-        if star_shift is not None:
-            if "STAR_FIELD_STAMPS" not in hdu_list:
-                raise ValueError(
-                    f"Per-star model shift requested for {dotpsfpath}, "
-                    "but PSF lacks STAR_FIELD_STAMPS"
-                )
-            sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
-            PSFs = PSFs + np.einsum("ni,ijk->njk", np.asarray(star_shift, dtype=np.float64), sf_deriv3)
 
     return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
 
@@ -1016,8 +957,8 @@ class PSFExInterpolator(object):
         the model. See :meth:`_judge_reserve`.
     frostz_sed : str, optional
         The tile's ``frostz_sed`` file. Its ``B_LN`` and ``V_DCR`` set the
-        colour at which each galaxy's PSF is evaluated, in place of the
-        PhotoPipe BPZ lookup (``bpz_dir``, ``bpz_table``).
+        colour at which each galaxy's PSF is evaluated, for a model with a
+        colour term.
     galaxies_held_out : bool, optional
         If ``True``, galaxies receive the model fitted without the held-out
         stars; the validation pass then records that model as theirs.
@@ -1036,13 +977,9 @@ class PSFExInterpolator(object):
         star_thresh=20,
         chi2_thresh=2,
         stamp_phase=True,
-        default_colour=None,
         reserve_gate=None,
-        bpz_dir=None,
-        bpz_table=None,
         frostz_sed=None,
         gaia_cat=None,
-        own_star_cat=None,
         galaxies_held_out=False,
     ):
 
@@ -1071,16 +1008,9 @@ class PSFExInterpolator(object):
         self._chi2_thresh = chi2_thresh
 
         self._stamp_phase = stamp_phase
-        # Colour at which a colour-dependent model is evaluated for objects
-        # whose catalogue carries no GI_COLOR (galaxies)
-        self._default_colour = default_colour
-
         self._reserve_gate = reserve_gate
-        self._bpz_dir = bpz_dir or None
-        self._bpz_table = bpz_table or None
         self._frostz_sed = frostz_sed or None
         self._gaia_cat = gaia_cat or None
-        self._own_star_cat = own_star_cat or None
         self._galaxies_held_out = galaxies_held_out
 
         # Logging
@@ -1098,8 +1028,6 @@ class PSFExInterpolator(object):
         else:
             self._pos_params = None
         self.gal_pos = None
-        self.gal_colour = None
-        self._val_row_idx = None
         self.interp_PSFs = None
         self.galaxy_PSFs = None
         self.galaxy_zeroflux_PSFs = None
@@ -1175,8 +1103,6 @@ class PSFExInterpolator(object):
                 if len(x_col) > 0
                 else np.empty((0, 2), dtype=float)
             )
-            if "GI_COLOR" in data.dtype.names:
-                self.gal_colour = np.array(data["GI_COLOR"])
             self._w_log.info(
                 f"Read {self.gal_pos.shape[0]} positions from galaxy catalog"
             )
@@ -1198,11 +1124,9 @@ class PSFExInterpolator(object):
         dotpsfpath,
         pos,
         offsets=None,
-        colour=None,
         reserve_verdict=False,
         star_field_slot=GALAXY_SLOT,
         chrom_sed=None,
-        star_shift=None,
     ):
         """Interpolate PSFEx.
 
@@ -1232,9 +1156,6 @@ class PSFExInterpolator(object):
         offsets : numpy.ndarray, optional
             ``(N, 2)`` sub-pixel ``(dx, dy)`` of each PSF centre from its
             stamp centre; ``None`` centres every stamp
-        colour : numpy.ndarray, optional
-            Colour of each object, for a model with a colour context
-            (``PSFVAR_KEYS`` beyond position); defaults to ``default_colour``
         reserve_verdict : bool, optional
             If ``True``, also decline a model whose header carries a failed
             reserve-star verdict (``RSV_OK = F``)
@@ -1255,17 +1176,14 @@ class PSFExInterpolator(object):
             pos,
             star_thresh=self._star_thresh,
             chi2_thresh=self._chi2_thresh,
-            default_colour=getattr(self, "_default_colour", None),
             offsets=offsets,
-            colour=colour,
             reserve_verdict=reserve_verdict,
             star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
-            star_shift=star_shift,
             w_log=self._w_log,
         )
 
-    def _interpolate(self, star_field_slot, chrom_sed=None, star_shift=None):
+    def _interpolate(self, star_field_slot, chrom_sed=None):
         """Interpolate.
 
         Run Sheldon and Rykoff's PSFEx interpolator method at the desired
@@ -1276,10 +1194,8 @@ class PSFExInterpolator(object):
             self._dotpsf_path,
             self.gal_pos,
             offsets=self._stamp_offsets() if self._stamp_phase else None,
-            colour=self.gal_colour,
             star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
-            star_shift=star_shift,
         )
 
     def _interpolate_galaxy_psf(self, chrom_sed=None, reference_flux=False):
@@ -1296,8 +1212,6 @@ class PSFExInterpolator(object):
             offsets=self._stamp_offsets() if self._stamp_phase else None,
             star_thresh=self._star_thresh,
             chi2_thresh=self._chi2_thresh,
-            default_colour=self._default_colour,
-            colour=self.gal_colour,
             chrom_sed=chrom_sed,
             w_log=self._w_log,
         )
@@ -1326,8 +1240,6 @@ class PSFExInterpolator(object):
         data = galcat.get_data()
         barycentre = np.column_stack((data["X_IMAGE"], data["Y_IMAGE"]))
         galcat.close()
-        if self._val_row_idx is not None:
-            barycentre = barycentre[self._val_row_idx]
         return sextractor_vignet_offsets(self.gal_pos, barycentre)
 
     def _get_psfshapes(self, wcs_list=None):
@@ -1376,35 +1288,17 @@ class PSFExInterpolator(object):
             data = {"VIGNET": self.interp_PSFs}
         output.save_as_fits(data, sex_cat_path=self._galcat_path)
 
-    def _no_reserve_star_fit(self):
-        """Return ``STAR_FIT`` rows when the ``.psf`` was fitted with no reserve,
-        else ``None``."""
-        if not self._dotpsf_path or not os.path.isfile(self._dotpsf_path):
-            return None
-        with fits.open(self._dotpsf_path, memmap=False) as hdul:
-            if "STAR_FIT" not in hdul:
-                return None
-            hdu = hdul["STAR_FIT"]
-            if bool(hdu.header.get("SF_RSV", True)):
-                return None
-            return np.array(hdu.data)
-
     def process_validation(self, psfex_cat_path=None):
         """Process Validation.
 
         Measure the validation stars and three PSFs at each of them, rendered at
         the star's position, sub-pixel phase and colour:
 
-        - ``interp_PSFs``, the model without this star (without the reserve when
-          a reserve is held out, or with this star's saved leave-one-out shift
-          from ``STAR_FIT`` added before rendering when every star is fitted);
-          this feeds the validation gate. When made with one star left out,
-          ``HSM_*_PSF`` residuals must not be correlated across star pairs as if
-          stars were independent — that gives the wrong sign; use pairs left out
-          together from ``STAR_FIT``.
+        - ``interp_PSFs``, the model fitted without the reserve; this feeds the
+          validation gate;
         - ``galaxy_PSFs``, the model galaxies receive, at the reference
           magnitude ``interp_PSFs`` is evaluated at, so that the two differ by
-          the pull of the star (or reserve) alone;
+          the pull of the reserve alone;
         - ``galaxy_zeroflux_PSFs``, the model galaxies receive as
           :meth:`process_me` evaluates it, in the zero-flux limit of the
           brighter-fatter effect.
@@ -1426,96 +1320,13 @@ class PSFExInterpolator(object):
         if psfex_cat_path is not None and not os.path.isfile(psfex_cat_path):
             raise ValueError(f"Cound not find file {psfex_cat_path}.")
 
-        star_fit_rows = self._no_reserve_star_fit()
-        loo_shift = None
-        if star_fit_rows is not None:
-            # In no-reserve mode (RATIO=0), star_split_ratio_0 is empty and
-            # every fitted star lives in the matching training catalogue beside it.
-            with fits.open(self._galcat_path, memmap=False) as hdul:
-                n_gal = len(hdul[2].data) if len(hdul) > 2 else len(hdul[1].data)
-            if n_gal == 0:
-                stem = os.path.splitext(os.path.basename(self._dotpsf_path))[0]
-                train_cat = os.path.join(
-                    os.path.dirname(self._galcat_path), f"{stem}.fits"
-                )
-                if os.path.isfile(train_cat):
-                    self._galcat_path = train_cat
-
         if self.gal_pos is None:
             self._get_galaxy_positions()
 
-        if star_fit_rows is not None:
-            if len(star_fit_rows) == 0 or len(self.gal_pos) == 0:
-                self._val_row_idx = np.empty(0, dtype=np.int64)
-                self.gal_pos = np.empty((0, 2), dtype=float)
-                if self.gal_colour is not None:
-                    self.gal_colour = self.gal_colour[:0]
-                loo_shift = np.empty((0, 3), dtype=np.float64)
-            else:
-                from scipy.spatial import cKDTree
-
-                sf_xy = np.column_stack(
-                    [star_fit_rows["X"], star_fit_rows["Y"]]
-                ).astype(np.float64)
-                dist, idx = cKDTree(self.gal_pos).query(sf_xy)
-                matched = dist < 0.5
-                self._val_row_idx = np.asarray(idx[matched], dtype=np.int64)
-                self.gal_pos = self.gal_pos[self._val_row_idx]
-                if self.gal_colour is not None:
-                    self.gal_colour = self.gal_colour[self._val_row_idx]
-                loo_shift = np.column_stack(
-                    [
-                        star_fit_rows["DG1_LOO"][matched],
-                        star_fit_rows["DG2_LOO"][matched],
-                        star_fit_rows["DT_LOO"][matched],
-                    ]
-                ).astype(np.float64)
-
         if self.interp_PSFs is None:
             chrom_sed = None
-            if self._own_star_cat:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    gaia_star_spectral_moments,
-                    load_exposure_gaia_colours,
-                    load_exposure_own_star_colours,
-                    star_spectral_moments,
-                )
-
-                cat_tmp = file_io.FITSCatalogue(
-                    self._galcat_path, SEx_catalogue=True
-                )
-                cat_tmp.open()
-                data_tmp = cat_tmp.get_data()
-                if self._val_row_idx is not None:
-                    data_tmp = data_tmp[self._val_row_idx]
-                ra_s = np.copy(data_tmp["XWIN_WORLD"])
-                dec_s = np.copy(data_tmp["YWIN_WORLD"])
-                mag_s = (
-                    np.copy(data_tmp["MAG_AUTO"])
-                    if "MAG_AUTO" in data_tmp.dtype.names
-                    else None
-                )
-                cat_tmp.close()
-                scols = load_exposure_own_star_colours(
-                    self._own_star_cat, ra_s, dec_s
-                )
-                b_ln, v_dcr, valid = star_spectral_moments(
-                    r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
-                )
-                if self._gaia_cat and not np.all(valid):
-                    bp_rp = load_exposure_gaia_colours(
-                        self._gaia_cat, ra_s, dec_s, w_log=self._w_log
-                    )
-                    gb, gv, gok = gaia_star_spectral_moments(
-                        bp_rp, mag_r=mag_s
-                    )
-                    fill = (~valid) & gok
-                    b_ln = np.where(fill, gb, b_ln)
-                    v_dcr = np.where(fill, gv, v_dcr)
-                    valid = valid | fill
-                chrom_sed = (b_ln, v_dcr, valid)
-            elif self._gaia_cat:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+            if self._gaia_cat:
+                from shapepipe.modules.jax_psf_package.colour_term import (
                     gaia_star_spectral_moments,
                     load_exposure_gaia_colours,
                 )
@@ -1523,38 +1334,14 @@ class PSFExInterpolator(object):
                 cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
                 cat_tmp.open()
                 data_tmp = cat_tmp.get_data()
-                if self._val_row_idx is not None:
-                    data_tmp = data_tmp[self._val_row_idx]
                 ra_s = np.copy(data_tmp["XWIN_WORLD"])
                 dec_s = np.copy(data_tmp["YWIN_WORLD"])
-                mag_s = (
-                    np.copy(data_tmp["MAG_AUTO"])
-                    if "MAG_AUTO" in data_tmp.dtype.names
-                    else None
-                )
+                mag_s = np.copy(data_tmp["MAG_AUTO"])
                 cat_tmp.close()
                 bp_rp = load_exposure_gaia_colours(
                     self._gaia_cat, ra_s, dec_s, w_log=self._w_log
                 )
                 chrom_sed = gaia_star_spectral_moments(bp_rp, mag_r=mag_s)
-            elif self._bpz_dir:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    load_exposure_star_colours,
-                    star_spectral_moments,
-                )
-
-                cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
-                cat_tmp.open()
-                data_tmp = cat_tmp.get_data()
-                if self._val_row_idx is not None:
-                    data_tmp = data_tmp[self._val_row_idx]
-                ra_s = np.copy(data_tmp["XWIN_WORLD"])
-                dec_s = np.copy(data_tmp["YWIN_WORLD"])
-                cat_tmp.close()
-                scols = load_exposure_star_colours(self._bpz_dir, ra_s, dec_s)
-                chrom_sed = star_spectral_moments(
-                    r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
-                )
             self.galaxy_zeroflux_PSFs = self._interpolate_galaxy_psf(chrom_sed)
             try:
                 self.galaxy_PSFs = self._interpolate_galaxy_psf(
@@ -1562,12 +1349,7 @@ class PSFExInterpolator(object):
                 )
             except MissingStarFieldSlot as err:
                 self._w_log.warning(f"No HSM_*_PSF_GAL moments: {err}")
-            if loo_shift is not None:
-                self._interpolate(
-                    GALAXY_REFERENCE_FLUX_SLOT, chrom_sed, star_shift=loo_shift
-                )
-            else:
-                self._interpolate(HELD_OUT_SLOT, chrom_sed)
+            self._interpolate(HELD_OUT_SLOT, chrom_sed)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
             self._w_log.info(
@@ -1590,8 +1372,6 @@ class PSFExInterpolator(object):
             )
             star_cat.open()
             raw_cat = star_cat.get_data()
-            if self._val_row_idx is not None:
-                raw_cat = raw_cat[self._val_row_idx]
             star_dict = {}
             star_vign = np.copy(raw_cat["VIGNET"])
             star_dict["NUMBER"] = np.copy(raw_cat["NUMBER"])
@@ -1819,11 +1599,8 @@ class PSFExInterpolator(object):
         test_validation_writer_emits_star_keys checks the emitter.
 
         @sc [label:schema] psfex-validation-hsm-columns
-        Writes ``_hsm_columns`` for ``PSF`` (the model without this star:
-        without the held-out reserve when a reserve is used, or with the saved
-        leave-one-out shift applied when every star is fitted — do not correlate
-        one-star-out ``HSM_*_PSF`` residuals directly as if stars were
-        independent), ``PSF_GAL`` (the model galaxies receive, at the same
+        Writes ``_hsm_columns`` for ``PSF`` (the model fitted without the
+        held-out reserve), ``PSF_GAL`` (the model galaxies receive, at the same
         reference magnitude), ``PSF_GAL_ZEROFLUX`` (that model in the zero-flux
         limit galaxies receive it in) and ``STAR``, the exact ``HSM_*`` set
         ``MergeStarCatPSFEX.process`` reads; add or rename on both sides
@@ -1958,9 +1735,7 @@ class PSFExInterpolator(object):
         ]
 
         tile_sed = load_tile_sed(
-            cat.get_data(), self.gal_pos, self._img_number, self._w_log,
-            frostz_sed=self._frostz_sed, bpz_dir=self._bpz_dir,
-            bpz_table=self._bpz_table,
+            cat.get_data(), self._img_number, self._frostz_sed, self._w_log
         )
 
         from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
@@ -2026,7 +1801,6 @@ class PSFExInterpolator(object):
             self._stamp_phase,
             self._star_thresh,
             self._chi2_thresh,
-            self._default_colour,
             self._compute_shape,
             self._galaxies_held_out,
         )
@@ -2106,20 +1880,12 @@ class PSFExInterpolator(object):
             exp_meta[exp_name]["n_ccd_valid"] += 1
             exp_meta[exp_name]["n_psf"] += len(obj_id)
             key = f"{exp_name}-{ccd}"
-            # (b_ln, V_DCR) of the PSF an object without its own colour gets;
-            # make_cat writes it in the B_LN and V_DCR columns.
-            colour_ref = None
-            if tile_sed is not None and not self._frostz_sed:
-                psf_hdr = fits.getheader(dot_psf_path, 1)
-                colour_ref = (psf_hdr["JPSF_RBL"], psf_hdr["JPSF_RVD"])
             for k in range(len(obj_id)):
                 entry = {"VIGNET": psfs[k]}
                 if off_rc is not None:
                     entry["OFFSET"] = off_rc[k]
                 if shapes is not None:
                     entry["SHAPES"] = _hsm_columns(shapes[k], "PSF")
-                if colour_ref is not None:
-                    entry["COLOUR_REF"] = colour_ref
                 output_dict[obj_id[k]][key] = entry
 
         for exp_name, m in exp_meta.items():
@@ -2190,7 +1956,6 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         stamp_phase,
         star_thresh,
         chi2_thresh,
-        default_colour,
         compute_shape,
         galaxies_held_out,
     ) = ctx_data
@@ -2229,7 +1994,6 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         held_out=galaxies_held_out,
         star_thresh=star_thresh,
         chi2_thresh=chi2_thresh,
-        default_colour=default_colour,
         offsets=stamp_off,
         reserve_verdict=True,
         chrom_sed=chrom_sed,

@@ -6,18 +6,6 @@ import pytest
 
 from tests.workflow.harness import EXAMPLES, Campaign
 
-# The science settings of the 50-tile test run on real sky that the PSF, detection
-# and shapes seats measured, those that are still keys. Its engines were all
-# `cpu`, which on a node without a GPU is what the default `auto` runs.
-TESTED = {
-    "psf_star_selection": "star_selection_gaia_single",
-    "psfex_reg_prior": "stack5",
-    "tractor_photometry": True,
-    "frostz_photoz": True,
-}
-TESTED_TRACTOR = {"n_workers": 8}
-
-
 def _plan(campaign, resolve_dag):
     """Rules, tile_ngmix's shell, and the merge's shell."""
     with resolve_dag(campaign) as dag:
@@ -63,37 +51,27 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
     assert data == sims
 
 
-def _self_contained(tmp_path):
-    """The five-band example, with the fixture's own paths and staged aux files."""
+def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag):
+    """Photometry, photo-z, shapes in r and z, and photometry on each image."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    del campaign.config["tractor"], campaign.config["gaia_binary_cat"]
     campaign.apply_example("self_contained")
-    return campaign
-
-
-def test_the_minimal_config_plans_the_tested_configuration(tmp_path, resolve_dag):
-    """Writing out every science setting of the tested configuration over an
-    example that names only tiles, inputs and bands changes no command."""
-    campaign = _self_contained(tmp_path)
-    assert not ({*TESTED, *TESTED_TRACTOR} - {"frostz_photoz"}) & {
-        *campaign.config, *campaign.config.get("tractor", {})}
-    with resolve_dag(campaign) as dag:
-        minimal = dag.commands()
-    campaign.config.update(TESTED)
-    campaign.config.setdefault("tractor", {}).update(TESTED_TRACTOR)
+    # What `sp stream` writes into the config of a shard.
+    campaign.config["tractor"] = {"bands": "u,g,r,i,z"}
     campaign.write_config()
     with resolve_dag(campaign) as dag:
-        assert dag.commands() == minimal
-
-
-def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
-    """The default's detection and fits, with Tractor and frostz in the
-    final catalogue."""
-    campaign = _self_contained(tmp_path)
-    rules, ngmix, merge = _plan(campaign, resolve_dag)
-    assert "tile_tractor" in rules
-    assert "config_tile_Ng_per_image.ini" in ngmix
-    for name in ("native", "per_image", "tractor", "frostz"):
+        rules = dag.rule_names
+        tiles = campaign.root / "inputs" / campaign.name / "tiles"
+        ngmix = dag.jobs_for("tile_ngmix")[0].params.pre
+        psf = dag.jobs_for("exp_psf")[0].params.pre
+        merge = dag.jobs_for("final_cat_merge")[0].shellcmd
+    assert {"tile_tractor", "tile_aperture"} <= rules
+    assert f"export SP_HSC_Z_DIR='{tiles}'" in ngmix
+    assert "export SP_PSFEX_REG_PRIOR='stack5'" in psf
+    assert f"export SP_GAIA_COLOUR_CAT='{campaign.root}/inputs/aux/gaia_dr3_unions.h5'" in psf
+    for name in ("hsc_z", "native", "per_image", "colour", "tractor", "frostz"):
         assert f"final_cat_{name}.param" in merge
+    assert "--aperture-param" in merge
 
 
 def test_every_example_is_tested():

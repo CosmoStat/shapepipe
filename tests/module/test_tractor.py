@@ -56,13 +56,14 @@ def _gaussian_psf(
 
 def _templates(thetas, x0, y0, psf_k, kx, ky, tbl, stamp_s, fft_n):
     """Unit-flux images of the sources and their derivatives, as arrays."""
-    drawn = [
-        jax_backend._template_and_grad_one(
-            np.asarray(theta, np.float32), np.float32(a), np.float32(b), False,
-            psf_k, kx, ky, tbl, stamp_s, fft_n)
-        for theta, a, b in zip(thetas, x0, y0)
-    ]
-    return tuple(np.stack(part) for part in zip(*drawn))
+    return tuple(
+        np.stack([
+            draw(np.asarray(theta, np.float32), np.float32(a), np.float32(b),
+                 False, psf_k, kx, ky, tbl, stamp_s, fft_n)
+            for theta, a, b in zip(thetas, x0, y0)
+        ])
+        for draw in (jax_backend._template_one, jax_backend._gradient_one)
+    )
 
 
 def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
@@ -127,18 +128,14 @@ def test_analytic_kspace_derivatives_match_jax_jacfwd():
         )
         x0 = jnp.float32(rng.uniform(8.0, 24.0))
         y0 = jnp.float32(rng.uniform(8.0, 24.0))
-        t_an, dt_an = jax_backend._template_and_grad_one(
+        dt_an = jax_backend._gradient_one(
             theta, x0, y0, jnp.bool_(point), psf_k, kx, ky, tbl, stamp_s, fft_n
         )
-        fn = lambda th: jax_backend._template_only_one(  # noqa: E731
+        fn = lambda th: jax_backend._template_one(  # noqa: E731
             th, x0, y0, jnp.bool_(point), psf_k, kx, ky, tbl, stamp_s, fft_n
         )
-        t_ref = fn(theta)
         dt_ref = jnp.moveaxis(jax.jacfwd(fn)(theta), -1, 0)
 
-        np.testing.assert_allclose(
-            np.asarray(t_an), np.asarray(t_ref), atol=1e-6
-        )
         np.testing.assert_allclose(
             np.asarray(dt_an), np.asarray(dt_ref), atol=2e-5, rtol=1e-4
         )
@@ -178,25 +175,13 @@ def test_schur_shape_covariance_matches_full_block_inverse():
 
     active = np.ones(n_src, dtype=bool)
     point = np.zeros(n_src, dtype=bool)
-    out = jax_backend._final_eval(
-        theta,
-        x0,
-        y0,
-        point,
-        active,
-        active,
-        psf_k,
-        noisy.reshape(n_bands, -1),
-        ivar.reshape(n_bands, -1),
-        kx,
-        ky,
-        tbl,
-        stamp_s,
-        fft_n,
-        sky=False,
-        with_shape_cov=True,
-        with_skysig=True,
-    )
+    # No step: the fluxes and errors at these shapes, the priors' centres.
+    out = {
+        k: v[0] for k, v in jax_backend.fit_scenes(
+            noisy[None], ivar[None], psf_k[None], [0], x0[None], y0[None],
+            theta[None], point[None], active[None], n_iter=0,
+        ).items()
+    }
 
     # Brute-force full normal matrix M of size (6K + B*K) x (6K + B*K).
     t_img, dt_img = _templates(
@@ -207,9 +192,9 @@ def test_schur_shape_covariance_matches_full_block_inverse():
     d_flat = noisy.reshape(n_bands, -1).astype(np.float64)
     f_hat, gram, _, _ = jax_backend._solve_fluxes(
         t_flat.astype(np.float32),
+        active,
         d_flat.astype(np.float32),
         w_flat.astype(np.float32),
-        active,
     )
     dim_th = n_src * NPAR
     dim_f = n_bands * n_src
@@ -404,7 +389,7 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
     cells = np.zeros(2, dtype=np.int64)
     rmag = np.array([21.5, 21.5], dtype=np.float64)
     fr = np.array([2.5, 2.5], dtype=np.float64)
-    raw_flag, _, _ = fit_tile_arrays(
+    raw_flag, _ = fit_tile_arrays(
         img,
         ivar,
         psfs[None],
@@ -422,7 +407,7 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
     assert raw_flag["skysig"][0, 2] > 10.0
     assert abs(raw_flag["skysig"][1, 2]) < 3.5
 
-    raw_refit, _, _ = fit_tile_arrays(
+    raw_refit, _ = fit_tile_arrays(
         img,
         ivar,
         psfs[None],
@@ -561,7 +546,7 @@ def test_a_band_without_data_on_the_galaxy_is_not_measured():
     ivar[1, 26:39, 100:113] = 0.0
     img[ivar == 0] = 0.0
 
-    raw, _, _ = fit_tile_arrays(
+    raw, _ = fit_tile_arrays(
         img, ivar, psfs[None], np.zeros(3, dtype=np.int64), x, y,
         np.full(3, 21.5), np.full(3, 2.5), fr_star=1.8,
         noise_corr=np.ones(2, dtype=np.float32), backend="cpu",
@@ -1064,7 +1049,7 @@ def test_bright_bcg_buffer_recovers_faint_cluster_member():
     ivar = np.full_like(img, 100.0)
     cells = np.zeros(2, dtype=np.int32)
 
-    raw, _, _ = fit_tile_arrays(
+    raw, _ = fit_tile_arrays(
         img,
         ivar,
         psfs[None],
@@ -1293,7 +1278,7 @@ def test_shape_weighted_colour_gradient_deblending_and_variance():
     # Single-band (r-only) tile runs cleanly through fit_tile_arrays
     r_img = img_clean[:1]
     r_ivar = ivar[0, :1]
-    raw_r, _, _ = fit_tile_arrays(
+    raw_r, _ = fit_tile_arrays(
         r_img,
         r_ivar,
         psfs[:1][None],
@@ -1328,13 +1313,7 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
             seen["process_calls"] = seen.get("process_calls", 0) + 1
             return {"n_psf_stars_sel": 30}
 
-    def _forbid_second_frostz(*args, **kwargs):
-        raise AssertionError("tractor_runner must not invoke FrostzPhotoz twice")
-
     monkeypatch.setattr(tr_mod, "TractorPhotometry", _FakeTractor)
-    import shapepipe.modules.frostz_package.frostz as fz_mod
-
-    monkeypatch.setattr(fz_mod, "FrostzPhotoz", _forbid_second_frostz)
 
     cfg = CustomParser()
     cfg["TRACTOR_RUNNER"] = {

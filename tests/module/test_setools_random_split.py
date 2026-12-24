@@ -87,14 +87,3 @@ def test_max_train_caps_dense_chip_and_keeps_sparse_identical():
     )
     # Random draw spans the full catalogue, not just the first 200 rows
     assert dense["ratio_90"].max() > 350
-
-    # Dense chip under RATIO=0 (no-reserve mode): 200 train, 0 ratio_0, 240 dropped
-    dense_all = _run(cat_dense, ["RATIO=0", "MAX_TRAIN=200", "MASK=selected"])
-    assert len(dense_all["ratio_100"]) == 200
-    assert len(dense_all["ratio_0"]) == 0
-    assert len(dense_all["dropped"]) == 240
-    assert set(dense_all["ratio_100"]).isdisjoint(dense_all["dropped"])
-    np.testing.assert_array_equal(
-        np.sort(np.concatenate((dense_all["ratio_100"], dense_all["dropped"]))),
-        np.arange(n_dense),
-    )

@@ -149,8 +149,8 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
         shared = prior_mode == "stack5_shared_optics"
         entries = pipeline.fit_and_write_nonaffine_exposure(
             star_catalogues[90], star_catalogues[10], {},
-            cfg=pipeline.default_shared_optics_config(
-                chromatic_mode="phys_prior") if shared else None,
+            cfg=(pipeline.default_shared_optics_config if shared
+                 else pipeline.default_nonaffine_config)("phys_prior"),
             prior_mode=prior_mode, backend=platform)
         return entries, np.concatenate([np.hstack(h) for h in own])
 
@@ -232,18 +232,18 @@ def _objective(psfs, scenes, i, theta, sky):
     """Scene ``i``'s objective at ``theta`` and the inverse covariance of its
     parameters, from one evaluator with float64 sums."""
     size = scenes["data"].shape[-1]
-    n_bands = scenes["data"].shape[1]
     fft_n = jax_backend.fft_size(size)
-    active = scenes["active"][i]
-    value, hessian, _ = jax_backend._eval_lm(
-        theta.astype(float), scenes["theta0"][i].astype(float),
-        scenes["x0"][i], scenes["y0"][i], scenes["point"][i], active, active,
-        jax_backend.precompute_psf_k(psfs, fft_n)[0],
-        scenes["data"][i].reshape(n_bands, -1).astype(float),
-        scenes["ivar"][i].reshape(n_bands, -1).astype(float),
-        np.ones(n_bands), *jax_backend.kgrid(fft_n),
-        jax.numpy.asarray(jax_backend.hankel_table()["s_hat"]), size, fft_n, sky)
-    return value, hessian
+    one = {k: v[i] for k, v in scenes.items()}
+    scene = jax_backend.Scene(
+        **{k: v.astype(float) if v.dtype == np.float32 else v
+           for k, v in one.items()}, free=one["active"], sig_w=0.0)
+    given = (scene, jax_backend.precompute_psf_k(psfs, fft_n)[0],
+             (*jax_backend.kgrid(fft_n),
+              jax.numpy.asarray(jax_backend.hankel_table()["s_hat"])), sky)
+    state = jax_backend._start_state(
+        jax.numpy.asarray(theta, float), len(scene.data), size)
+    state = jax_backend._slopes(jax_backend._trial(state, *given), *given)
+    return state.chi2, state.hess
 
 
 @pytest.mark.parametrize("brighter", [1, 100])
@@ -329,6 +329,27 @@ def test_tractor_fits_reach_the_same_minimum(pair, sky):
                 most * PRIOR_SIG[4])
 
 
+@pytest.mark.parametrize("n_iter", [2, 40])
+def test_tractor_fits_together_as_one_by_one(n_iter):
+    """Batches, as a GPU takes them, and one scene after the other, as a CPU
+    does, stop at the same place, at the minimum or after ``n_iter`` steps;
+    bound as for two devices."""
+    psfs, scenes = _tractor_scenes(0, n_scenes=11)
+    alone, together = (
+        _fit_scenes("cpu", psfs, scenes, chunk=chunk, n_iter=n_iter)
+        for chunk in (1, 8))
+    assert alone.keys() == together.keys()
+    np.testing.assert_array_equal(together["converged"], alone["converged"])
+    if n_iter == 2:
+        assert not alone["converged"].all()
+        np.testing.assert_array_equal(together["n_steps"], alone["n_steps"])
+    else:
+        assert alone["converged"].all()
+    _within("flux, in its error",
+            (together["flux"] - alone["flux"]) / alone["flux_var_tot"] ** 0.5,
+            np.sqrt(20 * np.spacing(np.float32(3000))) * 2)
+
+
 @pairs("cpu", "gpu")
 def test_tractor_fits_beside_a_bright_star(pair):
     """Galaxies next to a source of S/N 3e4: most fits agree, a few do not.
@@ -375,7 +396,7 @@ def test_tractor_on_a_tile(pair, monkeypatch):
 
         with monkeypatch.context() as patch:
             patch.setattr(jax_backend, "precompute_psf_k", precompute_psf_k)
-            raw, _, label = fit_tile_arrays(
+            raw, label = fit_tile_arrays(
                 img, np.ones_like(img), psfs[None], np.zeros(4, dtype=np.int64),
                 x, y, np.full(4, 21.5), np.full(4, 2.5), fr_star=1.8,
                 noise_corr=np.ones(n_bands, dtype=np.float32), backend=name,

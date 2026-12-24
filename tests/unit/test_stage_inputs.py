@@ -311,11 +311,14 @@ def test_images_held_elsewhere_are_linked(tmp_path, archive):
 
 
 def _data_config(tmp_path, **config):
-    """A data run whose inputs are under tmp_path."""
+    """A data run in r alone whose inputs are under tmp_path, with stars of its own."""
+    stars = tmp_path / "stars.npz"
+    stars.touch()
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "masks", "aux")}
-    return run_config.apply_defaults(
-        {"run": "r", "machine": "m", "tile_detection": "sextractor",
-         "inputs": inputs, **config})
+    return run_config.load(SCRIPTS.parent / "config.yaml", {
+        "run": "r", "machine": "candide", "inputs": inputs,
+        "tractor": {"bands": None}, "gaia_binary_cat": "none",
+        "gaia_star_cat": str(stars), "gaia_colour_cat": "none", **config})
 
 
 @pytest.fixture
@@ -383,7 +386,7 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
     loaded = []
     monkeypatch.setattr(stage_cadc.ssl.SSLContext, "load_cert_chain",
                         lambda self, cert: loaded.append(self))
-    cfg = _data_config(tmp_path, tractor={"bands": "u,r"})
+    cfg = _data_config(tmp_path, tractor={"bands": "u,r"}, frostz={"bundle": ""})
     dust = [f for f in stage_cadc.shared_files(cfg) if f.dest.name == "sfd_ebv.fits"]
     assert f"{dust[0].dest} is missing; `sp stage` fetches it." in (
         stage_cadc.missing_inputs(cfg))
@@ -391,9 +394,9 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
     assert Path(cfg["tractor"]["dust_map"]).read_bytes() == data
     assert contexts and not set(contexts) & set(loaded)
 
-    for config in ({}, {"tractor": {"bands": "r", "dust_map": ""}},
-                   {"tractor": {"bands": "r", "dust_map": "/my/map.fits"}}):
-        cfg = _data_config(tmp_path, **config)
+    for tractor in ({"bands": None}, {"bands": "r", "dust_map": ""},
+                    {"bands": "r", "dust_map": "/my/map.fits"}):
+        cfg = _data_config(tmp_path, tractor=tractor, frostz={"bundle": ""})
         assert len(stage_cadc.shared_files(cfg)) == len(small_masks)
     assert "/my/map.fits does not exist" in stage_cadc.missing_inputs(cfg)[-1]
 
@@ -409,8 +412,7 @@ def test_photoz_gets_the_pinned_weights(
                         (url, len(data), hashlib.md5(data).hexdigest()))
     monkeypatch.setattr(stage_cadc, "VAULT", "http://vault")
 
-    cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""},
-                       frostz_photoz=True)
+    cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": "/my/map.fits"})
     weights = [f for f in stage_cadc.shared_files(cfg)
                if f.dest.name == run_config.FROSTZ_BUNDLE]
     assert len(weights) == 1
@@ -426,11 +428,21 @@ def test_photoz_gets_the_pinned_weights(
     assert Path(cfg["frostz"]["bundle"]).read_bytes() == b"stale-weights"
 
     # Custom bundle path: not fetched, and reported missing if absent.
-    custom = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""},
+    custom = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": "/my/map.fits"},
                           frostz={"bundle": "/my/custom_bundle.npz"})
     assert len(stage_cadc.shared_files(custom)) == len(small_masks)
     assert "frostz.bundle: /my/custom_bundle.npz does not exist" in (
         stage_cadc.missing_inputs(custom)[-1])
+
+
+def test_gaias_stars_are_pinned_in_the_vault():
+    """Each table once, though DR3's gives both the masks' stars and the colours."""
+    cfg = run_config.load(SCRIPTS.parent / "config.yaml", {"run": "r", "machine": "fir"})
+    assert cfg["gaia_star_cat"] == cfg["gaia_colour_cat"]
+    for key, pin in (("gaia_star_cat", stage_cadc.GAIA_DR3),
+                     ("gaia_binary_cat", stage_cadc.GAIA_DR4)):
+        assert [f.url for f in stage_cadc.shared_files(cfg) if str(f.dest) == cfg[key]
+                ] == [pin[0]]
 
 
 def test_the_masks_staged_are_those_the_catalogue_reads():

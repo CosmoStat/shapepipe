@@ -8,7 +8,6 @@ Module runner for ``ngmix``.
 
 import os
 
-import numpy as np
 from astropy.io import fits
 from sqlitedict import SqliteDict
 
@@ -46,9 +45,8 @@ def open_exposures(
     wrote each kind of image (``ME_IMAGE_EXP_DIR``, ``ME_IMAGE_EXP_RUNNERS``,
     ``ME_IMAGE_PATTERN``, as ``vignetmaker_runner``) and the PSFs. With
     ``PSF_MODEL`` ``psfex`` these are fitted models (``ME_DOT_PSF_PATTERN``,
-    ``STAR_THRESH``, ``CHI2_THRESH``, ``DEFAULT_COLOUR``, ``BPZ_DIR``,
-    ``BPZ_TABLE``, ``FROSTZ_SED``, as ``psfex_interp_runner``); with ``fake``,
-    the stamps of a simulation's dictionary (``PSF_DICT_PATH``, as
+    ``STAR_THRESH``, ``CHI2_THRESH``, ``FROSTZ_SED``, as
+    ``psfex_interp_runner``); with ``fake``, the stamps of a simulation's dictionary (``PSF_DICT_PATH``, as
     ``fake_interp_runner``).
 
     Returns
@@ -77,7 +75,6 @@ def open_exposures(
             dict(
                 star_thresh=float(config.getexpanded(section, "STAR_THRESH")),
                 chi2_thresh=config.getfloat(section, "CHI2_THRESH"),
-                default_colour=config.getfloat(section, "DEFAULT_COLOUR"),
                 held_out=config.getexpandedboolean(section, "GALAXIES_HELD_OUT"),
             ),
             w_log,
@@ -85,13 +82,9 @@ def open_exposures(
     exposures = Exposures(ExposureWCSLog(f_wcs_path), image_dirs, psfs, w_log)
     if given:
         return exposures, None
-    data = fits.getdata(cat_path, 2)
     sed = load_tile_sed(
-        data, np.column_stack([data["XWIN_WORLD"], data["YWIN_WORLD"]]), tile, w_log,
-        **{
-            key.lower(): config.getexpanded(section, key).strip()
-            for key in ("FROSTZ_SED", "BPZ_DIR", "BPZ_TABLE")
-        },
+        fits.getdata(cat_path, 2), tile,
+        config.getexpanded(section, "FROSTZ_SED").strip(), w_log,
     )
     return exposures, sed
 

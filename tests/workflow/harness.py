@@ -70,29 +70,15 @@ class Campaign:
                 manifest = self.tile_manifest(tile, stage)
                 manifest.parent.mkdir(parents=True, exist_ok=True)
                 manifest.write_text("{}\n")
-        machine_defaults = {
-            "tile_list": "$base_dir/tiles.txt",
-            "container": str(self.image),
-            # The committed entry for candide names a file on its disks.
-            "gaia_binary_cat": "",
-            "inputs": {
-                "tiles": "$base_dir/inputs/$run/tiles",
-                "exposures": "$base_dir/inputs/$run/exposures",
-                "gaia": "",
-            },
-            "outputs": {
-                "run_dir": "$base_dir/scratch/$run",
-                "products_dir": "$base_dir/persistent/$run/products",
-            },
-        }
-        # The files all tiles read, where candide's entry says.
+        # The files all tiles read, where config.yaml says.
         masks = self.root / "masks"
         masks.mkdir()
         for name in stage_cadc.MASKS:
             (masks / name).touch()
         aux = self.root / "inputs" / "aux"
         aux.mkdir(parents=True)
-        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.FROSTZ_BUNDLE):
+        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.FROSTZ_BUNDLE,
+                     stage_cadc.run_config.GAIA_DR3, stage_cadc.run_config.GAIA_DR4):
             (aux / name).touch()
         (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"
@@ -100,21 +86,28 @@ class Campaign:
         self.config = {
             "run": self.name,
             "machine": "candide",
+            "base_dir": str(self.root),
+            "container": str(self.image),
+            "tile_list": str(self.tile_list),
+            # r alone, unless a test names bands.
+            "tractor": {"bands": None},
+            "inputs": {
+                "tiles": "$base_dir/inputs/$run/tiles",
+                "exposures": "$base_dir/inputs/$run/exposures",
+            },
+            "outputs": {
+                "run_dir": "$base_dir/scratch/$run",
+                "products_dir": "$base_dir/persistent/$run/products",
+            },
             "input_type": self.input_type,
             "psf_model": self.psf_model,
             "psf_dict": str(self.root / "psf_dict.pickle")
             if self.psf_model == "fake" else "",
             "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
-            # Data runs fetch each tile's stars; a simulation names its own.
+            # Data read those of the survey; a simulation names its own.
             **({"gaia_star_cat": str(gaia_cat)}
                if (self.input_type, self.psf_model) == ("image_sims", "psfex") else {}),
             "clean": True,
-            "machines": {"candide": {
-                "binds": "/scratch",
-                "base_dir": str(self.root),
-                "data": machine_defaults,
-                "image_sims": machine_defaults,
-            }},
         }
         self.write_config()
 
@@ -135,13 +128,10 @@ class Campaign:
     def omit_run(self):
         """Omit run: while keeping every path explicit and resolvable."""
         self.config.pop("run")
-        for mode in ("data", "image_sims"):
-            defaults = self.config["machines"]["candide"][mode]
-            # Resolve only fixture templates, not the production config reader.
-            text = yaml.safe_dump(defaults)
-            text = text.replace("$base_dir", str(self.root))
-            text = text.replace("$run", self.name)
-            self.config["machines"]["candide"][mode] = yaml.safe_load(text)
+        # Resolve only fixture templates, not the production config reader.
+        text = yaml.safe_dump(self.config)
+        text = text.replace("$base_dir", str(self.root)).replace("$run", self.name)
+        self.config = yaml.safe_load(text)
         self.write_config()
 
     def tile_manifest(self, tile, stage):
@@ -228,9 +218,6 @@ def resolve(campaign, monkeypatch, launch_env=None, target="all"):
                 patch.delenv(name)
         for name, value in {
             "SP_RUN_CONFIG": campaign.config_path,
-            "SP_CONTAINER": campaign.image,
-            "SP_CACHE_DIR": campaign.root / "cache",
-            "SP_SANDBOX": campaign.root / "no-sandbox",
             "XDG_CACHE_HOME": campaign.root / "cache",
         }.items():
             patch.setenv(name, str(value))

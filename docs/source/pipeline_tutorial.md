@@ -178,11 +178,7 @@ exposures that were used to create the tile image via the `find_exposures`
 runner, and `exp_get_images` retrieves each of those exposures' image, weight
 and flag files.
 
-For the retrieval method the user can choose between
-- download from VOspace (`RETRIEVE = vos` in the config);
-- create symbolic link to existing file on disk (`RETRIEVE = symlink`).
-
-Note that internet access is required for this step if the download method is `vos`.
+The files are links to those `sp stream` or `sp stage` fetched, so a job needs no internet.
 
 These three rules are the workflow's PREPARE phase. The exposure half of the run
 cannot be scheduled before them, because which exposures exist is something
@@ -196,7 +192,10 @@ invocations over one Snakefile (see [the workflow page](workflow.md)).
 
 `exp_split` splits each single-exposure image, weight and flag into
 single-exposure single-CCD files (one FITS file per CCD) with `split_exp`, and
-writes that exposure's WCS information to `headers-<exposure_number>.npy`.
+writes that exposure's WCS information to `headers-<exposure_number>.npy`. On the
+way it subtracts the streaks, one column wide, that MegaCam's readout electronics
+leave in most exposures since January 2021; an exposure without them is split as
+it was delivered.
 
 `tile_merge_headers` then merges the headers of the exposures overlapping one
 tile into a single `sqlite` file, so the tile-side modules can look up the WCS of
@@ -226,7 +225,7 @@ sits, not that its pixels are broken, so what to do about one is an analysis
 decision and is made downstream.
 
 **One queried mask cuts inside the pipeline: the manual mask, on PSF stars.**
-`star_selection.setools` rejects candidates with `IMAFLAGS_ISO != 0` or
+`star_selection_gaia_single.setools` rejects candidates with `IMAFLAGS_ISO != 0` or
 `MASK_EXT != 0`. Outlier rejection handles crowded star fields on its own, but
 where compact extended sources outnumber stars on a CCD (the HII regions and
 clusters of M33) they pass selection and inflate the PSF model, so the manual
@@ -234,7 +233,7 @@ mask, which covers those objects, keeps them out of the PSF fit
 ([#993](https://github.com/CosmoStat/shapepipe/issues/993)). The final
 catalogue's `MASK_<band>` columns are written unfiltered. Without `MASK_PATHS`,
 `mask_query` is a strict no-op that writes no `MASK_EXT` column, so dropping
-the map means dropping the `MASK_EXT` lines in `star_selection.setools` too.
+the map means dropping the `MASK_EXT` lines in `star_selection_gaia_single.setools` too.
 
 No internet access is needed at any point, and there is no reference star
 catalogue to download.
@@ -257,13 +256,13 @@ with `FLAG_IMAGE = False`.
 - The PSF model is interpolated to star positions for validation, via a call to
   `psfex_interp`.
 
-The output directory is `run_sp_exp_SxSePsfPi`, holding the output of detection
+The output directory is `run_sp_exp_SxSePsf`, holding the output of detection
 on the exposures (`Sx`), `setools` (`Se`), the PSF model (`Psf`) and the
 validation interpolation (`Pi`).
 
-`exp_persist` then copies the products named by `persist_exp:` in
-`workflow/config.yaml` — by default the `validation_psf-*.fits` that the rho and
-tau statistics are computed from — before `clean_exposure` deletes the rest.
+`exp_persist` then copies the `validation_psf-*.fits` that the rho and tau statistics are
+computed from, and what `persist_exp:` in `workflow/config.yaml` names besides, before
+`clean_exposure` deletes the rest.
 
 The following plots show an example of a single CCD, in the center of the focal plane.
 
@@ -329,8 +328,7 @@ once every tile made of an exposure has read it, its files are deleted.
 `ngmix`. At the same time, shapes of artificially sheared galaxies are obtained
 for metacalibration.
 
-Shape measurement is split into parallel chunks: `ngmix_chunks:` in
-`workflow/config.yaml` sets how many, and each chunk is its own rule instance
+Shape measurement is split into 16 parallel chunks. Each is its own rule instance,
 writing its own `run_sp_tile_ngmix_Ng<X>u` output directory.
 
 
@@ -344,5 +342,5 @@ shape catalogue via `make_cat`, in `run_sp_Mc`. Included are galaxy detection
 and basic measurement parameters, the PSF model at galaxy positions, and the
 shape measurement. The rule publishes that
 catalogue onto the persistent root as
-`<products_dir>/tiles/<prefix>/<ID>/final_cat-<ID>.fits` — the campaign's
+`<products_dir>/tiles/<prefix>/<ID>/final_cat-<ID>.hdf5` — the campaign's
 product, and also the marker that says this tile is finished.

@@ -135,35 +135,8 @@ def test_stars_without_a_recorded_galaxy_psf_merge_as_unmeasured(tmp_path):
         np.testing.assert_array_equal(rows["HSM_G1_PSF"], 0)
 
 
-def _ldac(path, **columns):
-    """A FITS_LDAC catalogue: the star rows live in LDAC_OBJECTS."""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    cols = [fits.Column(n, "J" if np.asarray(a).dtype.kind == "i" else "E", array=a)
-            for n, a in columns.items()]
-    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(
-        [fits.Column("Field Header Card", "80A", array=[""])], name="LDAC_IMHEAD"),
-        fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")]
-                 ).writeto(path, overwrite=True)
-
-
-def test_psfex_catalogue_gets_the_stars_photometry(tmp_path):
-    """SNR_WIN and MAG_AUTO follow SOURCE_NUMBER into the input catalogue."""
-    from shapepipe.modules.psfex_package.psfex_script import add_star_photometry
-
-    stars, out = tmp_path / "stars.fits", tmp_path / "psfex_cat.cat"
-    _ldac(stars, SNR_WIN=[10., 20., 30.], MAG_AUTO=[21., 20., 19.])
-    _ldac(out, SOURCE_NUMBER=[3, 1], SNR_PSF=[300., 100.])
-    add_star_photometry(str(out), str(stars))
-    with fits.open(out) as hdul:
-        assert [h.name for h in hdul] == ["PRIMARY", "LDAC_IMHEAD", "LDAC_OBJECTS"]
-        rows = hdul[2].data
-        assert list(rows["SNR_PSF"]) == [300, 100]
-        assert list(rows["SNR_WIN"]) == [30, 10]
-        assert list(rows["MAG_AUTO"]) == [19, 21]
-
-
-def test_star_fit_in_psf_merges_without_psfex_cat_and_rebuilds_precision(tmp_path):
-    """A standalone pixel-PSF tar with *.psf (carrying STAR_FIT) and no psfex_cat
+def test_star_fit_in_psf_merges_and_rebuilds_precision(tmp_path):
+    """A tar with *.psf files (carrying STAR_FIT)
     populates psfex_stars/<exp> with sky coordinates, fit values, LOO shifts, and
     sf_* kernel attributes sufficient to rebuild (P, u) directly from the HDF5."""
     from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
@@ -193,7 +166,7 @@ def test_star_fit_in_psf_merges_without_psfex_cat_and_rebuilds_precision(tmp_pat
             run / "psfex_interp_runner/output" / f"validation_psf-{EXP}-{ccd}.fits",
             0.5,
         )
-        psf_p = run / "psfex_runner/output" / f"star_split_ratio_100-{EXP}-{ccd}.psf"
+        psf_p = run / "psfex_runner/output" / f"star_split_ratio_90-{EXP}-{ccd}.psf"
         psf_p.parent.mkdir(parents=True, exist_ok=True)
         tbl = sf_fit.make_star_fit_table(
             x=np.array([400.0, 1000.0, 1600.0]),

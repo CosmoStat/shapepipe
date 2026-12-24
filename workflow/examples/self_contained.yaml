@@ -1,17 +1,6 @@
-# From exposures, coadds and public catalogues to shapes, photometry and
-# photo-z, on two real tiles. It names the run, the tiles and the bands; every
-# science setting is a default of workflow/config.yaml.
+# A survey run on two tiles, from the archive's images to shapes, photometry and photo-z:
 #
 #     sp stream -c self_contained.yaml     # on a node with internet
-#
-# `run` and `tile_list` are all that a run of shapes in r needs.
 run: two-tiles
-tile_list: /n23data1/cdaley/unions-pipeline/two-tiles/tiles.txt
+tile_list: /path/to/tiles.txt          # one tile a line, such as 186.307
 machine: candide
-
-# Photometry. Every tile must have every band listed.
-tractor:
-  bands: u,g,r,i,z
-
-# Photo-z from that photometry, whose colours the PSF model also uses.
-frostz_photoz: true

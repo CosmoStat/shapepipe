@@ -32,7 +32,7 @@ def mask_query_runner(
     Without MASK_PATHS the catalogue passes through with no MASK_EXT column;
     with it, MASK_EXT is written and nothing here removes a star. With
     ``MASK_PATHS = none`` no position is masked and MASK_EXT is 0. The PSF-star
-    veto is the ``MASK_EXT == 0`` cut in star_selection.setools.
+    veto is the ``MASK_EXT == 0`` cut in star_selection_gaia_single.setools.
 
     """
     sexcat_path = input_file_list[0]

@@ -1,7 +1,6 @@
 """Unit & physics invariant tests for unified standalone zero-PSFEx Rung 2 non-affine PSF."""
 
 import logging
-from unittest import mock
 
 import numpy as np
 import pytest
@@ -11,20 +10,19 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package import data as jax_data
+from shapepipe.modules.jax_psf_package.colour_term import gaia_star_spectral_moments
 from shapepipe.modules.jax_psf_package.chromatic import (
     MEGACAM_CALIBRATED_PHYS,
     REF_BLN_MEAN_PSF_STAR,
-    ChromaticConfig,
     observing_geometry,
     predict_physical_chromatic_moments,
-    spectral_moments_from_powerlaw_gi,
 )
 from shapepipe.modules.jax_psf_package.data import ARCMIN, ExposureData
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     BF_X_FAINT,
     flux_linear_bf_coord,
 )
+from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
 from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     render_lanczos_batch,
@@ -232,7 +230,6 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
             sky_std=np.full(nt, sky_std, dtype=np.float64),
             gain=np.full(nt, gain, dtype=np.float64),
             offsets_fp=off_fp,
-            offsets_ccd=off_ccd,
             pos_ccd=pos_ccd,
             u_fp=u_fp,
             v_fp=v_fp,
@@ -245,10 +242,8 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
             acc=np.ones(nt, dtype=bool),
             snr=snr,
             mag=mag,
-            flux_auto=flux,
             ra=np.zeros(nt),
             dec=np.zeros(nt),
-            wcs_jac=np.broadcast_to(np.diag([0.187, 0.187]), (nt, 2, 2)).copy(),
         ))
 
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
@@ -383,7 +378,6 @@ def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
             sky_std=np.full(nt, sky_std, dtype=np.float64),
             gain=np.full(nt, gain, dtype=np.float64),
             offsets_fp=off_fp,
-            offsets_ccd=off_ccd,
             pos_ccd=pos_ccd,
             u_fp=u_fp,
             v_fp=v_fp,
@@ -396,10 +390,8 @@ def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
             acc=np.ones(nt, dtype=bool),
             snr=snr,
             mag=mag,
-            flux_auto=flux,
             ra=np.zeros(nt),
             dec=np.zeros(nt),
-            wcs_jac=np.broadcast_to(np.diag([0.187, 0.187]), (nt, 2, 2)).copy(),
         ))
 
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
@@ -438,13 +430,11 @@ def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():
 
 def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_path):
     """End-to-end Stack-5 unified verification:
-    1. Standalone zero-PSFEx psfex_reg(prior_mode='jax_nonaffine_chromatic', out_psf_dir=...)
-       reads star catalogues (including GI_COLOR), fits 40-CCD non-affine + 12-param chromatic,
-       and emits .psf files readable directly by PSFExInterpolator.interpsfex!
-    2. Star-split half='A'/'B' writes PSFSPLIT/SFTRNONY headers and NEVER opens reserve files.
-    3. Both star-colour-fitted (JPSF_RBL=0) and no-star-colour (JPSF_RBL=REF_BLN_MEAN_PSF_STAR)
+    1. The fit reads star catalogues and their Gaia colours, fits 40-CCD non-affine + 12-param
+       chromatic, and emits .psf files readable directly by PSFExInterpolator.interpsfex.
+    2. Both star-colour-fitted (JPSF_RBL=0) and no-star-colour (JPSF_RBL=REF_BLN_MEAN_PSF_STAR)
        header paths work cleanly.
-    4. The stars' size grows with their flux, and the two zero-flux STAR_FIELD slots,
+    3. The stars' size grows with their flux, and the two zero-flux STAR_FIELD slots,
        of every star and without the held-out ones, both take that growth out.
     """
     import galsim
@@ -458,7 +448,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
     geom = observing_geometry(ha_deg=18.0, dec_deg=52.0)
     bf_size = -0.02  # d(ln T) per unit of the brighter-fatter coordinate
 
-    def _write_star_cat(path, x, y, vig, snr, mag, gi=None):
+    def _write_star_cat(path, x, y, vig, snr, mag, ra, dec):
         cards = [
             "SIMPLE  =                    T",
             "GAIN    =                1.585",
@@ -478,11 +468,10 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             fits.Column(name="Y_IMAGE", format="D", array=y),
             fits.Column(name="SNR_WIN", format="D", array=snr),
             fits.Column(name="MAG_AUTO", format="D", array=mag),
-            fits.Column(name="FLUX_AUTO", format="D", array=np.full(len(x), 6e4)),
+            fits.Column(name="XWIN_WORLD", format="D", array=ra),
+            fits.Column(name="YWIN_WORLD", format="D", array=dec),
             fits.Column(name="VIGNET", format=f"{n_nat*n_nat}E", dim=f"({n_nat},{n_nat})", array=vig.astype(np.float32)),
         ]
-        if gi is not None:
-            cols.append(fits.Column(name="GI_COLOR", format="D", array=gi))
         h2 = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
         fits.HDUList([fits.PrimaryHDU(), h1, h2]).writeto(path, overwrite=True)
 
@@ -497,7 +486,7 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
     T_psf = float(2.0 * (m0.moments_sigma * 0.187) ** 2)
 
     train_paths, res_paths = [], []
-    train_paths_nocol = []
+    gaia = {"ra": [], "dec": [], "bp_rp": []}
     for ccd in (4, 22):
         n_tr, n_te = 36, 10
         nt = n_tr + n_te
@@ -512,11 +501,14 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
         offs_ccd = np.column_stack([off_x, off_y])
         u_loc, v_loc = R.ccd_coordinates(pos)
         fx, fy = cx + sign * u_loc * R.LX, cy + sign * v_loc * R.LY
-        gi = rng.uniform(0.5, 2.3, size=nt)
         mag = 20.0 + 1.5 * np.sin(np.arange(nt))
-        moms = spectral_moments_from_powerlaw_gi(gi)
+        bp_rp = rng.uniform(0.6, 2.6, size=nt)
+        b_ln, v_dcr, _ = gaia_star_spectral_moments(bp_rp, mag_r=mag)
+        ra, dec = 210.0 + x * 5.2e-5, 52.0 + 0.01 * ccd + y * 5.2e-5
+        for key, column in (("ra", ra), ("dec", dec), ("bp_rp", bp_rp)):
+            gaia[key].append(column)
         d3 = predict_physical_chromatic_moments(
-            moms["b_ln"], moms["v_dcr_45"],
+            b_ln, v_dcr,
             geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
             xa_arcmin=fx * ARCMIN, ya_arcmin=fy * ARCMIN,
             params=MEGACAM_CALIBRATED_PHYS,
@@ -534,36 +526,27 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
         vig = 6e4 * st_loc + rng.normal(0.0, 6.0, size=st_loc.shape)
         snr = np.full(nt, 160.0)
 
-        p_tr = str(tmp_path / f"star_split_ratio_80-2236653-{ccd}.fits")
-        p_te = str(tmp_path / f"star_split_ratio_20-2236653-{ccd}.fits")
-        p_tr_nc = str(tmp_path / f"nocol/star_split_ratio_80-2236653-{ccd}.fits")
-        (tmp_path / "nocol").mkdir(exist_ok=True)
-        _write_star_cat(p_tr, x[:n_tr], y[:n_tr], vig[:n_tr], snr[:n_tr], mag[:n_tr], gi=gi[:n_tr])
-        _write_star_cat(p_te, x[n_tr:], y[n_tr:], vig[n_tr:], snr[n_tr:], mag[n_tr:], gi=gi[n_tr:])
-        _write_star_cat(p_tr_nc, x[:n_tr], y[:n_tr], vig[:n_tr], snr[:n_tr], mag[:n_tr], gi=None)
+        p_tr = str(tmp_path / f"star_split_ratio_90-2236653-{ccd}.fits")
+        p_te = str(tmp_path / f"star_split_ratio_10-2236653-{ccd}.fits")
+        for path, s in ((p_tr, slice(n_tr)), (p_te, slice(n_tr, nt))):
+            _write_star_cat(path, x[s], y[s], vig[s], snr[s], mag[s], ra[s], dec[s])
         train_paths.append(p_tr)
         res_paths.append(p_te)
-        train_paths_nocol.append(p_tr_nc)
+    gaia_cat = tmp_path / "gaia.npz"
+    np.savez(gaia_cat, **{key: np.concatenate(columns) for key, columns in gaia.items()})
 
-    # 1. Standalone zero-PSFEx run with star colours + chromatic headers + interpsfex roundtrip
+    # 1. With star colours + chromatic headers + interpsfex roundtrip
     out_dir = tmp_path / "psf_out"
-    out_dir.mkdir()
-    summary = R.regularize_exposure_psfs(
-        psf_paths=[],
-        cat_paths=[],
-        lambda_quad=0.0,
-        prior_mode="jax_nonaffine_chromatic",
-        star_paths=[train_paths, res_paths],
-        out_psf_dir=str(out_dir),
-    )
+    summary = run_standalone_rung2_exposure(
+        train_paths, res_paths, out_dir, prior_mode="stack5", gaia_cat=str(gaia_cat))
     assert summary["status"] == "ok"
     assert summary["n_regularized"] == 2
 
     for ccd in (4, 22):
-        psf_path = str(out_dir / f"star_split_ratio_80-2236653-{ccd}.psf")
+        psf_path = str(out_dir / f"star_split_ratio_90-2236653-{ccd}.psf")
         with fits.open(psf_path) as hdul:
             hdr = hdul[1].header
-            assert hdr["PSFREG_P"] == "jax_nonaffine_chromatic"
+            assert hdr["PSFREG_P"] == "stack5"
             assert hdr["JPSF_MOD"] == "rung2_nonaffine"
             assert hdr["JPSF_CM"] == "phys_prior"
             assert hdr["JPSF_RBL"] == pytest.approx(0.0, abs=1e-6)
@@ -607,34 +590,11 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
         assert abs(m.observed_shape.g1 - g1_true) < 4e-3
         assert abs(m.observed_shape.g2 - g2_true) < 4e-3
 
-    # 2. Star-split half='A' without star colours -> reserve NEVER opened, JPSF_RBL == REF_BLN_MEAN_PSF_STAR
-    out_split = tmp_path / "psf_split_A"
-    out_split.mkdir()
-    orig_reader = jax_data.read_star_fits
-    forbidden = set(res_paths)
-
-    def _guarded_reader(path, *args, **kwargs):
-        if str(path) in forbidden:
-            raise AssertionError(f"Reserve file {path} must NEVER be read in star-split mode!")
-        return orig_reader(path, *args, **kwargs)
-
-    with mock.patch.object(jax_data, "read_star_fits", side_effect=_guarded_reader):
-        sum_a = R.regularize_exposure_psfs(
-            psf_paths=[],
-            cat_paths=[],
-            lambda_quad=0.0,
-            prior_mode="jax_nonaffine_chromatic",
-            star_paths=[train_paths_nocol, res_paths],
-            star_split_half="A",
-            out_psf_dir=str(out_split),
-        )
-    assert sum_a["status"] == "ok" and sum_a["star_split_half"] == "A"
-    with fits.open(out_split / "star_split_ratio_80-2236653-22.psf") as hdul:
-        hdr = hdul[1].header
-        assert hdr["PSFSPLIT"] == "A"
-        assert hdr["SFTRNONY"] is True
-        assert hdr["JPSF_SPL"] == "A"
-        assert hdr["JPSF_RBL"] == pytest.approx(REF_BLN_MEAN_PSF_STAR, abs=1e-5)
+    # 2. Without star colours the stored PSF is the mean star's: JPSF_RBL == REF_BLN_MEAN_PSF_STAR
+    out_mean = tmp_path / "psf_mean_star"
+    run_standalone_rung2_exposure(train_paths, res_paths, out_mean, prior_mode="stack5")
+    hdr = fits.getheader(out_mean / "star_split_ratio_90-2236653-22.psf", 1)
+    assert hdr["JPSF_RBL"] == pytest.approx(REF_BLN_MEAN_PSF_STAR, abs=1e-5)
 
 
 def test_shared_optics_prior_and_vonkarman_kernel():
@@ -686,10 +646,9 @@ def test_shared_optics_prior_and_vonkarman_kernel():
     assert ctx["ccd_rms_shape"][2] < 1e-6
 
 
-def test_shared_optics_pipeline_roundtrip_and_override(tmp_path):
+def test_shared_optics_pipeline_roundtrip(tmp_path):
     import galsim
     from astropy.io import fits
-    from shapepipe.modules.jax_psf_package.optics_prior import DEFAULT_OPTICS_PRIOR_PATH
 
     rng = np.random.default_rng(707)
     n_nat = 51
@@ -748,39 +707,29 @@ def test_shared_optics_pipeline_roundtrip_and_override(tmp_path):
                 fits.Column(name="VIGNET", format=f"{n_nat * n_nat}E", dim=f"({n_nat},{n_nat})", array=vig[sl]),
                 fits.Column(name="SNR_WIN", format="D", array=snr[sl]),
                 fits.Column(name="MAG_AUTO", format="D", array=mag[sl]),
-                fits.Column(name="FLUX_AUTO", format="D", array=flux[sl]),
                 fits.Column(name="ALPHAWIN_J2000", format="D", array=ra[sl]),
                 fits.Column(name="DELTAWIN_J2000", format="D", array=dec[sl]),
-                fits.Column(name="GI_COLOR", format="D", array=np.full(len(x_ccd[sl]), 1.1)),
             ]
             objs = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
             fits.HDUList([fits.PrimaryHDU(), imhead, objs]).writeto(path, overwrite=True)
 
-        p_tr = str(tmp_path / f"star_split_ratio_80-2236654-{ccd}.fits")
-        p_te = str(tmp_path / f"star_split_ratio_20-2236654-{ccd}.fits")
+        p_tr = str(tmp_path / f"star_split_ratio_90-2236654-{ccd}.fits")
+        p_te = str(tmp_path / f"star_split_ratio_10-2236654-{ccd}.fits")
         _write_cat(p_tr, slice(0, n_tr))
         _write_cat(p_te, slice(n_tr, nt))
         train_paths.append(p_tr)
         res_paths.append(p_te)
 
     out_dir = tmp_path / "psf_shared"
-    out_dir.mkdir()
-    summary = R.regularize_exposure_psfs(
-        psf_paths=[],
-        cat_paths=[],
-        lambda_quad=0.0,
-        prior_mode="stack5_shared_optics",
-        static_template_path=str(DEFAULT_OPTICS_PRIOR_PATH),
-        star_paths=[train_paths, res_paths],
-        out_psf_dir=str(out_dir),
-    )
+    summary = run_standalone_rung2_exposure(
+        train_paths, res_paths, out_dir, prior_mode="stack5_shared_optics")
     assert summary["status"] == "ok"
     assert summary["n_regularized"] == 2
     assert summary["prior_mode"] == "stack5_shared_optics"
     assert summary["chromatic_mode"] == "phys_prior"
 
     for ccd in (4, 22):
-        psf_path = str(out_dir / f"star_split_ratio_80-2236654-{ccd}.psf")
+        psf_path = str(out_dir / f"star_split_ratio_90-2236654-{ccd}.psf")
         with fits.open(psf_path) as hdul:
             hdr = hdul[1].header
             assert hdr["PSFREG_P"] == "stack5_shared_optics"
@@ -823,10 +772,9 @@ def test_leftover_sky_is_taken_off_each_star():
     x, y = rng.uniform(200, 1800, n), rng.uniform(200, 4400, n)
     exp = ExposureData(
         eid=0, vignets=vignets.astype(np.float32), masks=masks, sky_std=np.full(n, sigma), gain=np.full(n, 1.6),
-        offsets_fp=offsets, offsets_ccd=offsets, pos_ccd=np.column_stack([x, y]), u_fp=np.zeros(n), v_fp=np.zeros(n),
+        offsets_fp=offsets, pos_ccd=np.column_stack([x, y]), u_fp=np.zeros(n), v_fp=np.zeros(n),
         fx=x, fy=y, xa=x * ARCMIN, ya=y * ARCMIN, ccd=np.zeros(n, np.int32), reserve=np.zeros(n, bool),
-        acc=np.ones(n, bool), snr=flux / 60.0, mag=30.0 - 2.5 * np.log10(flux), flux_auto=flux, ra=x, dec=y,
-        wcs_jac=np.zeros((n, 2, 2)),
+        acc=np.ones(n, bool), snr=flux / 60.0, mag=30.0 - 2.5 * np.log10(flux), ra=x, dec=y,
     )
     out = without_leftover_sky(exp, Rung2NonAffineConfig(), np.ones(n, bool))
     removed = (exp.vignets - out.vignets)[:, 25, 25]

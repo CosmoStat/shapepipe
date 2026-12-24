@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 """Fetch a campaign's DR6 inputs from the CADC vault.
 
-`sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It
-fetches every tile it is given (image and weight in r and in each of the bands
-measured into `inputs.tiles`) and the exposures the tile was stacked from
-(image, weight, flag) into `inputs.exposures`. The HISTORY cards of the r coadd's header name them, which come from the archive
-without the image. Files come shard by shard, so that the first shards can run
-while the rest stage. A run that masks Gaia stars itself (run_config.fetches_gaia)
-also gets the stars around each tile, and one that chooses or colours its PSF
-stars with Gaia (run_config.fetches_exposure_gaia) those around each exposure,
-from ESA's Gaia archive into `inputs.gaia` where it is set, for compute nodes that
-cannot reach the archive. The files all
-tiles read (`shared_files`) come first, each checked against the md5 held here:
-the UNIONS sky masks, into `inputs.masks`, and into `inputs.aux` the dust map from
-Zenodo, for photometry, and the photo-z weights from a GitHub release, for photo-z.
+`sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It fetches
+every tile it is given, image and weight in r and in each band measured, into
+`inputs.tiles`, and the exposures the tile was stacked from, image, weight and flag, into
+`inputs.exposures`. The HISTORY cards of the r coadd's header name the exposures; the
+archive sends that header without the image.
+
+The files all tiles read (`shared_files`) come first, each checked against the md5 held
+here: the UNIONS sky masks into `inputs.masks`, and into `inputs.aux` Gaia's stars over the
+whole survey from the vault, the dust map from Zenodo and the photo-z weights from a GitHub
+release.
 
 One thread holds all connections (200 unless told otherwise), each of which
 fetches one 32 MB piece of a file at a time. The archive's speed differs more than
@@ -49,7 +46,6 @@ from typing import NamedTuple
 from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import build_gaia_binaries  # noqa: E402
 import run_config  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
@@ -95,6 +91,12 @@ MASKS = {f"mask_ugriz_nside131072_{name}.hsp": pin for name, pin in {
     "patches-over-16px_n1024": (345741120, "3e4773527272f011e8526ebd0d035cec"),
     "n2048": (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
 }.items()}
+# Gaia's stars over the whole survey, DR3's with their colours (build_gaia_dr3_unions.py)
+# and DR4's with their binaries marked (build_gaia_dr4_unions.py): address, size and md5.
+GAIA_DR3 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR3}",
+            646498882, "282642630bfe4a2dc6984d32fa0c84ec")
+GAIA_DR4 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR4}",
+            1670051631, "76701ac3c1167ab8b10f14501bdb8e12")
 # E(B-V) of Schlegel, Finkbeiner & Davis (1998) as a HEALPix map (NSIDE 2048),
 # from Chiang (2023), Zenodo record 8207175: address, size and md5.
 DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
@@ -121,61 +123,42 @@ class SharedFile(NamedTuple):
     md5: str
 
 
-def _in_aux(cfg, name):
-    return Path(cfg["inputs"].get("aux") or "") / name
-
-
 def shared_files(cfg):
     """The files `sp stage` fetches once for all tiles of a run."""
-    if cfg.get("input_type", "data") != "data":
+    if cfg["input_type"] != "data":
         return []
-    masks = Path(cfg["inputs"]["masks"])
+    masks, aux = (Path(cfg["inputs"][k]) for k in ("masks", "aux"))
     files = [SharedFile(masks / name, f"{VAULT}/{MASKS_DIR}/{name}", size, md5)
              for name, (size, md5) in MASKS.items()]
-    dust = _in_aux(cfg, run_config.DUST_MAP)
-    if _dust_map(cfg) == dust:
-        files.append(SharedFile(dust, *DUST_MAP))
-    bundle = _in_aux(cfg, run_config.FROSTZ_BUNDLE)
-    if _frostz_bundle(cfg) == bundle:
-        files.append(SharedFile(bundle, *FROSTZ_BUNDLE))
-    return files
+    for path, name, pin in (
+            (cfg.get("gaia_star_cat"), run_config.GAIA_DR3, GAIA_DR3),
+            (cfg.get("gaia_colour_cat"), run_config.GAIA_DR3, GAIA_DR3),
+            (cfg.get("gaia_binary_cat"), run_config.GAIA_DR4, GAIA_DR4),
+            (_dust_map(cfg), run_config.DUST_MAP, DUST_MAP),
+            (run_config.photoz_bundle(cfg), run_config.FROSTZ_BUNDLE, FROSTZ_BUNDLE)):
+        if path == str(aux / name):
+            files.append(SharedFile(aux / name, *pin))
+    return list(dict.fromkeys(files))
 
 
 def _dust_map(cfg):
     """The dust map the run's photometry reads, or None."""
-    path = cfg["tractor_photometry"] and cfg["tractor"].get("dust_map")
-    return Path(path) if path else None
-
-
-def _frostz_bundle(cfg):
-    """The photo-z weights the run reads, or None."""
-    path = cfg["frostz_photoz"] and cfg["frostz"].get("bundle")
-    return Path(path) if path else None
+    return cfg["tractor"].get("bands") and cfg["tractor"].get("dust_map")
 
 
 def missing_by_hand(cfg):
-    """One line for each file that is not on disk and that `sp stage` does not
-    fetch: what it is and where to get it."""
-    lines = []
-    dust = _dust_map(cfg)
-    if dust and dust not in (f.dest for f in shared_files(cfg)) and not dust.is_file():
-        lines.append(f"tractor.dust_map: {dust} does not exist. Leave the key out to use "
-                     "the map `sp stage` fetches.")
-    bundle = _frostz_bundle(cfg)
-    if bundle and bundle not in (f.dest for f in shared_files(cfg)) and not bundle.is_file():
-        lines.append(
-            f"frostz.bundle: {bundle} does not exist. Leave the key out to use "
-            "the weights `sp stage` fetches, or train new ones with "
-            "`python -m shapepipe.modules.frostz_package.train`.")
-    selection, binaries = cfg.get("psf_star_selection"), cfg.get("gaia_binary_cat")
-    if (selection in run_config.GAIA_DR4_SELECTIONS
-            and binaries not in (None, "", "none") and not Path(binaries).is_file()):
-        lines.append(
-            f"{binaries} is missing: the Gaia DR4 stars of the whole survey, whose "
-            f"binaries psf_star_selection: {selection} rejects. Build it once with "
-            "workflow/scripts/build_gaia_dr4_unions.py, or name another file in "
-            "gaia_binary_cat.")
-    return lines
+    """One line for each file the run config names that is not on disk."""
+    named = {"gaia_star_cat": cfg.get("gaia_star_cat"),
+             "gaia_binary_cat": cfg.get("gaia_binary_cat"),
+             "gaia_colour_cat": cfg.get("gaia_colour_cat"),
+             "tractor.dust_map": _dust_map(cfg),
+             "frostz.bundle": run_config.photoz_bundle(cfg)}
+    fetched = {str(f.dest) for f in shared_files(cfg)}
+    return [f"{key}: {path} does not exist." + (
+                " Leave the key out to use the one `sp stage` fetches."
+                if cfg["input_type"] == "data" else "")
+            for key, path in named.items()
+            if path and path != "none" and path not in fetched and not Path(path).is_file()]
 
 
 def missing_inputs(cfg):
@@ -202,46 +185,15 @@ def exp_paths(exp, inputs):
     return [Path(inputs["exposures"]) / f"{exp}p{suf}" for suf, _ in EXP_FILES]
 
 
-def gaia_path(field, inputs):
-    """The staged Gaia stars around a tile (XXX.YYY) or an exposure (7 digits),
-    which rules tile_gaia_stars and exp_gaia_stars copy."""
-    return Path(inputs["gaia"]) / f"gaia-{field}.npz"
-
-
-def fetch_gaia(field, inputs):
-    """Fetch the stars around a tile, or an exposure that is on disk, to
-    inputs.gaia atomically; an existing file is kept."""
-    dest = gaia_path(field, inputs)
-    if dest.is_file():
-        return 0
-    if "." in field:
-        center = build_gaia_binaries.tile_center_radec(field)
-        pad_deg = build_gaia_binaries.TILE_PAD_DEG
-    else:
-        center = build_gaia_binaries.pointing(exp_paths(field, inputs)[0])
-        pad_deg = build_gaia_binaries.EXPOSURE_PAD_DEG
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(f".part.{dest.name}.{os.getpid()}")
-    build_gaia_binaries.build_catalogue([center], part, pad_deg=pad_deg, include_stars=True)
-    os.replace(part, dest)
-    return dest.stat().st_size
-
-
-def fetch_gaia_stars(fields, inputs, streams=8):
-    """Fetch the Gaia stars of the tiles and exposures that have no file in
-    inputs.gaia."""
-    missing = [f for f in fields if not gaia_path(f, inputs).is_file()]
-    if missing:
-        print(f"[gaia] fetching the stars around {len(missing)} tile(s) and exposure(s) "
-              f"into {inputs['gaia']}", flush=True)
-    with concurrent.futures.ThreadPoolExecutor(streams) as ex:
-        list(ex.map(lambda f: fetch_gaia(f, inputs), missing))
+def held_dirs(inputs):
+    """The directories whose images are linked instead of fetched."""
+    return [*(inputs.get("held") or ()), *filter(None, [inputs.get("compressed")])]
 
 
 def header_exposures(f, name):
     """Exposure ids (7 digits) from the HISTORY cards of the CFIS tile header that
-    the open file `f` starts with."""
-    ids = set()
+    the open file `f` starts with, after an empty one if the image is compressed."""
+    ids, empty = set(), False
     while True:
         block = f.read(2880)
         if len(block) != 2880:
@@ -250,8 +202,12 @@ def header_exposures(f, name):
             card = block[i:i + 80].decode("ascii", errors="ignore")
             if card.startswith("HISTORY"):
                 ids.update(re.findall(r"\b(\d{7})p\b", card[8:]))
+            elif card.startswith("NAXIS   ="):
+                empty = int(card[10:30]) == 0
             elif card.startswith("END "):
-                return sorted(ids)
+                if not empty:
+                    return sorted(ids)
+                break
 
 
 def exposure_ids(tile_fits):
@@ -588,8 +544,8 @@ def check_certificate(cert):
     """Stop unless the proxy certificate is valid for six more hours."""
     if subprocess.run(["openssl", "x509", "-in", str(cert), "-noout", "-checkend", "21600"],
                       capture_output=True).returncode:
-        sys.exit(f"sp stage: {cert} is missing or expires within six hours. Make a new "
-                 "CADC certificate with `cadc-get-cert -u <CADC user>`.")
+        sys.exit(f"sp stage: {cert} is missing or expires within six hours. Make "
+                 "one with `uvx --from cadcutils cadc-get-cert -u <CADC user>`.")
 
 
 def check_shared(shared):
@@ -616,8 +572,7 @@ def check_archive(blocks, inputs, cert):
 
 
 def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
-          gaia=False, exposure_gaia=False, held=(),
-          exposure_list=None):
+          held=(), exposure_list=None):
     """Fetch the images of blocks of tiles, [(tiles, bands), ...], in their order.
 
     A file that one of the directories `held` has is linked instead. The exposures
@@ -656,10 +611,6 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
               + ", ".join(sorted(p.name for p in refused))
               + ". Run it again: it fetches only what is missing.", file=sys.stderr)
         sys.exit(REFUSED)
-    if gaia:
-        fetch_gaia_stars(tiles, inputs)
-    if exposure_gaia:
-        fetch_gaia_stars(sorted({e for es in exposures.values() for e in es}), inputs)
     if tiles:
         print(f"[stage] complete: {len(tiles)} tiles, "
               f"{len({e for es in exposures.values() for e in es})} exposures")

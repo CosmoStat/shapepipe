@@ -947,9 +947,6 @@ class Postage_stamp():
         )
         # The exposure-CCD name of each kept epoch, for the log.
         self.epoch_names = []
-        # Each kept epoch's CCD pixel position of the object (1-based FITS
-        # convention), for the single-epoch refit catalogue.
-        self.xy = []
         # ``(epoch name, exception)`` for each kept epoch whose observation
         # raised while being built; :func:`do_ngmix_metacal` drops the epoch
         # and records it here (failed-epoch-dropped).
@@ -2027,18 +2024,6 @@ class Ngmix(object):
         n_hsc_z = 0
 
         final_res = []
-        # Directory for the per-epoch refit catalogue; unset, no refits.
-        single_epoch_dir = os.environ.get("SP_SINGLE_EPOCH_DIR")
-        # A second set of refits with this noise correction, written to the
-        # directory's subdirectory of that name.
-        second_noise = os.environ.get("SP_SINGLE_EPOCH_METACAL_NOISE")
-        # (backend, directory, rows) of each set of refits.
-        single_epoch_sets = []
-        if self._per_image and single_epoch_dir:
-            raise ValueError(
-                "SP_SINGLE_EPOCH_DIR refits the tile's rows; per-image"
-                + " detection has none to refit"
-            )
         n_ngmix_fail = 0
         n_fitted = 0
         n_flagged = 0
@@ -2051,7 +2036,6 @@ class Ngmix(object):
             nonlocal n_ngmix_fail, n_fitted, n_flagged, count_batch
             nonlocal saved_batch_cumul, final_res, n_hsc_z
             results = backend.fit(jobs)
-            fitted = []
             for job, result in zip(jobs, results):
                 obj_id, i_tile, stamp = job.obj_id, job.i_tile, job.stamp
                 # Epochs build_observations dropped (failed-epoch-dropped).
@@ -2085,7 +2069,6 @@ class Ngmix(object):
                     res, psf_res, psf_orig_res = result
                     rows = [res]
                 n_fitted += 1
-                fitted.append(job)
                 if rows and all(get_mcal_flags(r) != 0 for r in rows):
                     n_flagged += 1
                 for res in rows:
@@ -2143,10 +2126,6 @@ class Ngmix(object):
                         final_res = []
                         count_batch = 0
 
-            for epoch_backend, _, epoch_rows in single_epoch_sets:
-                for rows in epoch_backend.single_epoch(fitted):
-                    epoch_rows.extend(rows)
-
         # A batched backend fits one batch in a worker thread while this loop
         # prepares the next (the fit mostly waits on the device); batches are
         # recorded in order, so the output is as if fitted inline.
@@ -2174,17 +2153,6 @@ class Ngmix(object):
         backend = make_backend(
             self._backend, per_image=self._per_image, **fit_options
         )
-        if single_epoch_dir:
-            single_epoch_sets.append((backend, single_epoch_dir, []))
-            if second_noise:
-                self._w_log.info(f"second single-epoch set: {second_noise}")
-                single_epoch_sets.append((
-                    make_backend(
-                        self._backend,
-                        **{**fit_options, "metacal_noise": second_noise},
-                    ),
-                    os.path.join(single_epoch_dir, second_noise), [],
-                ))
         worker = ThreadPoolExecutor(1)
         pending = []
         jobs = (
@@ -2235,14 +2203,6 @@ class Ngmix(object):
 
         # Log mean ellipticity statistics
         self.log_mean_ellipticity()
-
-        for _, epoch_dir, epoch_rows in single_epoch_sets:
-            os.makedirs(epoch_dir, exist_ok=True)
-            write_single_epoch(
-                f"{epoch_dir}/ngmix_1ep{self._file_number_string}"
-                + f"_{self._id_obj_min}.fits",
-                epoch_rows,
-            )
 
     def _open_hsc_z(self, ra, dec):
         """The tile's :class:`HscZBand` around these positions, ``None`` without one."""
@@ -2635,7 +2595,6 @@ def prepare_postage_stamps(
         stamp.epoch_names.append(expccd_name)
         stamp.segs.append(tile_seg)
         stamp.jacobs.append(jacob)
-        stamp.xy.append(xy_pix)
         # Coadd-centroid offset the stamp extractor used, propagated on the
         # galaxy vignette. Consumed only by the "wcs" centroid source (see
         # make_ngmix_observation), which raises if it is missing; the "hsm"
@@ -3909,78 +3868,6 @@ def _run_fusion_metacal(
     return resdict, obsdict
 
 
-MCAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
-
-
-def single_epoch_jobs(stamp, obj_id):
-    """Split an object into one-epoch jobs for the single-epoch refits.
-
-    Every epoch becomes a one-epoch stamp with its own RNG, seeded from the
-    object's position seed and the epoch's index, so the refits are
-    reproducible and independent of the multi-epoch fit's noise realisation.
-
-    Returns
-    -------
-    list of (dict, ObjectJob)
-        Per epoch, the identifying part of its output row and its job.
-    """
-    seed0 = stamp_seed(stamp)
-    jobs = []
-    for n_e in range(len(stamp.gals)):
-        exp_name, ccd_n = re.split("-", stamp.epoch_names[n_e])
-        one = Postage_stamp(bkg_sub=stamp.bkg_sub)
-        for key in (
-            "gals", "psfs", "weights", "flags", "neighbours", "bkg_rms",
-            "segs", "jacobs", "offsets", "psf_offsets", "ra", "dec",
-            "epoch_names",
-        ):
-            values = getattr(stamp, key)
-            if n_e < len(values):
-                getattr(one, key).append(values[n_e])
-        one.ccd = int(ccd_n)
-        rng = np.random.RandomState((seed0 + 7919 * (n_e + 1)) % 2 ** 32)
-        prior = get_prior(stamp_pixel_scale(one.jacobs), rng)
-        row = {
-            "id": obj_id, "exp": int(exp_name), "ccd": int(ccd_n),
-            "i_epoch": n_e, "n_epoch": len(stamp.gals),
-            "x": stamp.xy[n_e][0], "y": stamp.xy[n_e][1],
-        }
-        jobs.append((row, ObjectJob(obj_id, -1, one, prior, rng)))
-    return jobs
-
-
-def single_epoch_row(row, result):
-    """Complete a single-epoch row from its fit (an exception if it failed).
-
-    A failed refit keeps its row with ``flags_noshear = -1``.
-    """
-    if isinstance(result, Exception):
-        res, psf_res, psf_orig_res = {}, None, None
-    else:
-        res, psf_res, psf_orig_res = result
-    for name in MCAL_TYPES:
-        fit = res.get(name, {})
-        g = np.asarray(fit.get("g", (np.nan, np.nan)))
-        g_cov = np.asarray(fit.get("g_cov", np.full((2, 2), np.nan)))
-        row[f"g1_{name}"] = g[0]
-        row[f"g2_{name}"] = g[1]
-        row[f"g1g1_cov_{name}"] = g_cov[0, 0]
-        row[f"g2g2_cov_{name}"] = g_cov[1, 1]
-        row[f"g1g2_cov_{name}"] = g_cov[0, 1]
-        row[f"T_{name}"] = fit.get("T", np.nan)
-        row[f"s2n_{name}"] = fit.get("s2n", fit.get("s2n_r", np.nan))
-        row[f"flux_{name}"] = fit.get("flux", np.nan)
-        row[f"flags_{name}"] = get_type_flags(fit) if fit else -1
-    for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
-        psf = psf or {
-            "g_psf": (np.nan, np.nan), "T_psf": np.nan,
-        }
-        row[f"g1_psf_{family}"] = psf["g_psf"][0]
-        row[f"g2_psf_{family}"] = psf["g_psf"][1]
-        row[f"T_psf_{family}"] = psf["T_psf"]
-    return row
-
-
 class ObjectJob(NamedTuple):
     """One object queued for a backend: its stamps and per-object priors.
 
@@ -4101,14 +3988,6 @@ class StockBackend:
                 rows = err
             out.append(rows)
         return out
-
-    def single_epoch(self, jobs):
-        """Single-epoch refit rows of each job."""
-        return [
-            [single_epoch_row(row, self._fit(one))
-             for row, one in single_epoch_jobs(job.stamp, job.obj_id)]
-            for job in jobs
-        ]
 
 
 class JaxBackend(StockBackend):
@@ -4249,24 +4128,6 @@ class JaxBackend(StockBackend):
             ))
         return results
 
-    def single_epoch(self, jobs):
-        per_job = [
-            single_epoch_jobs(job.stamp, job.obj_id)
-            for job in jobs
-        ]
-        flat = [one for parts in per_job for _, one in parts]
-        results = iter(self.fit(flat))
-        return [
-            [single_epoch_row(row, next(results)) for row, _ in parts]
-            for parts in per_job
-        ]
-
-
-def single_epoch_fits(stamp, obj_id, **kwargs):
-    """Single-epoch refit rows of one object with the stock backend."""
-    job = ObjectJob(obj_id, -1, stamp, None, None)
-    return StockBackend(**kwargs).single_epoch([job])[0]
-
 
 def make_backend(name, per_image=False, **kwargs):
     """The ngmix backend called ``name`` (one of ``NGMIX_BACKENDS``).
@@ -4281,24 +4142,6 @@ def make_backend(name, per_image=False, **kwargs):
     raise ValueError(
         f"Unknown NGMIX_BACKEND {name!r}; expected one of {NGMIX_BACKENDS}"
     )
-
-
-def write_single_epoch(path, rows):
-    """Write the single-epoch refit rows as one FITS table."""
-    if not rows:
-        return
-    cols = [
-        fits.Column(
-            name=key,
-            format="K" if np.issubdtype(np.asarray(rows[0][key]).dtype,
-                                        np.integer) else "D",
-            array=np.array([row[key] for row in rows]),
-        )
-        for key in rows[0]
-    ]
-    tmp = path + ".tmp"
-    fits.BinTableHDU.from_columns(cols).writeto(tmp, overwrite=True)
-    os.replace(tmp, path)
 
 
 def build_observations(
