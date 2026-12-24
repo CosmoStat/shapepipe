@@ -20,6 +20,8 @@ from typing import Any, Iterable
 import numpy as np
 from astropy.io import fits
 
+from shapepipe.utilities import threads
+
 from . import calibration, cpu_backend, scenes, tile
 from .constants import (
     BAND_ZP,
@@ -36,7 +38,7 @@ from .constants import (
 LOGGER = logging.getLogger(__name__)
 
 
-def _select_backend(backend: str):
+def _select_backend(backend: str, cpu_threads: int | None = None):
     """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax', 'numpy'}``.
 
     Returns ``(engine_module, label, jax_device_or_None)``.
@@ -57,6 +59,7 @@ def _select_backend(backend: str):
         try:
             from . import jax_backend
 
+            threads.start_jax_on_cpu(cpu_threads)
             cpus = jax_backend.jax.devices("cpu")
             return jax_backend, "jax_cpu", cpus[0]
         except Exception:
@@ -64,12 +67,16 @@ def _select_backend(backend: str):
     if mode == "jax":
         from . import jax_backend
 
+        if jax_backend.jax.config.jax_platforms == "cpu":
+            threads.start_jax_on_cpu(cpu_threads)
         dev = jax_backend.jax.devices()[0]
         return jax_backend, f"jax_{dev.platform}", dev
     if mode == "auto":
         try:
             from . import jax_backend
 
+            if jax_backend.jax.config.jax_platforms == "cpu":
+                threads.start_jax_on_cpu(cpu_threads)
             gpus = [d for d in jax_backend.jax.devices() if d.platform == "gpu"]
             if gpus:
                 return jax_backend, "jax_gpu", gpus[0]
@@ -181,13 +188,13 @@ def load_detection_catalogue(
 def _fit_bucket_chunk_worker(args):
     """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
     os.environ["JAX_PLATFORMS"] = "cpu"
-    os.environ["XLA_FLAGS"] = (
-        "--xla_cpu_multi_thread_eigen=false "
-        "intra_op_parallelism_threads=1"
-    )
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["NUMBA_NUM_THREADS"] = "1"
     from . import jax_backend
+
+    threads.start_jax_on_cpu(1)
 
     (
         data,
@@ -374,7 +381,9 @@ def fit_tile_arrays(
         blend_id=blend_id,
         re_pix=fr_clean,
     )
-    eng, eng_name, jax_dev = _select_backend(backend)
+    eng, eng_name, jax_dev = _select_backend(
+        backend, cpu_threads=1 if n_workers > 1 else None
+    )
     use_mp = (
         n_workers > 1
         and eng_name == "jax_cpu"
@@ -915,7 +924,7 @@ class TractorPhotometry:
             del ic, ivc
             return bn, infb
 
-        n_io_workers = min(4, n_avail)
+        n_io_workers = min(4, n_avail, threads.claimed())
         if n_avail > 1:
             with ThreadPoolExecutor(
                 max_workers=min(n_io_workers, n_avail - 1)

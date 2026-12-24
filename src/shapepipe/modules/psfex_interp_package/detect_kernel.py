@@ -341,6 +341,8 @@ def _hat(centres, n):
 
 
 def _has_jax_gpu():
+    if os.environ.get("JAX_PLATFORMS", "").strip().lower() == "cpu":
+        return False
     try:
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         import jax
@@ -414,7 +416,10 @@ def _detection_image_jax(
     """Exact per-cell float32 FFT cross-correlation on a JAX device."""
     import jax
     import jax.numpy as jnp
+    from shapepipe.utilities import threads
 
+    if platform == "cpu" or jax.config.jax_platforms == "cpu":
+        threads.start_jax_on_cpu()
     dev = jax.devices(platform)[0]
     ny, nx = src.shape
     max_rh = max(r1 - r0 for r0, r1, _ in row_spans)

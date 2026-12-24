@@ -22,7 +22,7 @@ from shapepipe.modules.sextractor_package import match_catalogue as mc
 from shapepipe.modules.sextractor_package import native_detection as nd
 from shapepipe.modules.sextractor_package import sextractor_script as ss
 from shapepipe.pipeline.execute import execute
-from shapepipe.utilities import cfis
+from shapepipe.utilities import cfis, threads
 
 
 # The trailing log_exp_headers input (merged WCS headers from
@@ -207,10 +207,37 @@ def sextractor_runner(
         run2_seg_path = None
         if psf_dot_sex:
             run2_tmp = os.path.join(work_dir, f"decouple{file_number_string}")
-            with ThreadPoolExecutor(max_workers=2) as pool:
-                f_r1 = pool.submit(execute, command_line)
-                f_r2 = pool.submit(
-                    dd.run_psf_detection,
+            if threads.claimed() >= 2:
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    f_r1 = pool.submit(execute, command_line)
+                    f_r2 = pool.submit(
+                        dd.run_psf_detection,
+                        image_path,
+                        weight_path,
+                        detect_path,
+                        exec_path,
+                        psf_dot_sex,
+                        dot_conv,
+                        run2_tmp,
+                        file_number_string,
+                        w_log,
+                    )
+                    stderr, stdout = f_r1.result()
+                    stdout, stderr = ss_inst.parse_errors(stderr, stdout)
+                    if stderr:
+                        # Wait for Run 2 to settle before leaving work_dir context.
+                        try:
+                            f_r2.result()
+                        except Exception:
+                            pass
+                        return stdout, stderr
+                    run2_seg_path = f_r2.result()
+            else:
+                stderr, stdout = execute(command_line)
+                stdout, stderr = ss_inst.parse_errors(stderr, stdout)
+                if stderr:
+                    return stdout, stderr
+                run2_seg_path = dd.run_psf_detection(
                     image_path,
                     weight_path,
                     detect_path,
@@ -221,16 +248,6 @@ def sextractor_runner(
                     file_number_string,
                     w_log,
                 )
-                stderr, stdout = f_r1.result()
-                stdout, stderr = ss_inst.parse_errors(stderr, stdout)
-                if stderr:
-                    # Wait for Run 2 to settle before leaving work_dir context.
-                    try:
-                        f_r2.result()
-                    except Exception:
-                        pass
-                    return stdout, stderr
-                run2_seg_path = f_r2.result()
         else:
             stderr, stdout = execute(command_line)
             stdout, stderr = ss_inst.parse_errors(stderr, stdout)
