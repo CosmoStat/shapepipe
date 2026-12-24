@@ -425,7 +425,7 @@ def load_bundle(path: str | Path) -> FrostzBundle:
 
 
 class FrostzBundle:
-    """Trained frostz weights, as written by ``frostz_package.bundle``."""
+    """Trained frostz weights, as written by ``frostz_package.train``."""
 
     def __init__(self, path):
         self.path = str(path)

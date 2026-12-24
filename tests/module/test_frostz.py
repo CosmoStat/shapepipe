@@ -407,11 +407,11 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
 def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path):
     """FrostzTrainer fits zero points, template corrections and priors from
     photometry and spectra, and writes a bundle FrostzBundle loads and scores."""
-    from shapepipe.modules.frostz_package.bundle import (
+    from shapepipe.modules.frostz_package.train import (
         N_GROUPS,
+        FrostzTrainer,
         r_band_moments,
     )
-    from shapepipe.modules.frostz_package.train import FrostzTrainer
 
     wave_um = np.geomspace(0.0912, 2.0, 240)
     lam_band = np.array([0.368, 0.482, 0.640, 0.754, 0.891, 0.868])
