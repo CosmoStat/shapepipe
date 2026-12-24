@@ -24,7 +24,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_NOISE,
     METACAL_PSF,
     NGMIX_BACKEND,
-    SEED_BOX_RANK,
     WEIGHT_SOURCE,
     WEIGHT_SOURCES,
     ExposureWCSLog,
@@ -366,14 +365,6 @@ def ngmix_runner(
         )
     w_log.info(f"NGMIX_BACKEND = {backend}")
 
-    # SEED_BOX_RANK (optional, environment-expanded boolean): objects sharing
-    # a position-seed box get their own random streams. Absent takes
-    # SEED_BOX_RANK; the workflow sets it from `ngmix_seed_box_rank`.
-    seed_box_rank = config.getexpandedboolean(
-        module_config_sec, "SEED_BOX_RANK", fallback=SEED_BOX_RANK
-    )
-    w_log.info(f"SEED_BOX_RANK = {seed_box_rank}")
-
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -395,7 +386,6 @@ def ngmix_runner(
         defect_fill=defect_fill,
         weight_source=weight_source,
         backend=backend,
-        seed_box_rank=seed_box_rank,
         hsc_z_path=hsc_z_path,
         exposures=exposures,
         sed=sed,

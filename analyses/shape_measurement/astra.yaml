@@ -272,7 +272,7 @@ decisions:
       galaxy_weight_sum:
         label: Weighted by summed galaxy inverse variance
   galaxy_pixel_weights:
-    label: Per-pixel inverse variance from exposure weight maps (weightmask) or background-RMS vignets
+    label: Per-pixel inverse variance from exposure weight maps (weightmask) or background-RMS maps
     rationale: >-
       Under exposure_masking=weightmask (the committed data default), tile_ngmix exports
       SP_NGMIX_WEIGHT_SOURCE=exposure_weight so ngmix reads calibrated per-pixel inverse-variance
@@ -423,8 +423,9 @@ decisions:
     rationale: >-
       Covers only pixels shared with a neighbour; defect_fill does not depend on it: defects
       are filled the same way under every BLEND_HANDLING, and the epoch cuts never count neighbour
-      pixels. The committed choice is uberseg (the workflow's default blend_handling), which
-      partitions the registered full-tile labels and zeroes the weight of pixels nearer a
+      pixels. It is ngmix_runner's BLEND_HANDLING, for shapes at the tile catalogue's
+      positions; the workflow masks neighbours on each metacalibrated image instead, from that
+      image's own detections (detection.per_image_detection). uberseg partitions the registered full-tile labels and zeroes the weight of pixels nearer a
       neighbour's sampled footprint than the target's (DILATE_NEIGHBOUR, default 1), leaving
       the neighbour side's image untouched, as official uberseg does:
       esheldon/meds get_uberseg returns a weight map (a nearest-segment-pixel Voronoi split).
@@ -444,8 +445,7 @@ decisions:
       exposure grid and replaces its light with noise. Off-tile cells are defects, not
       neighbours. Both handlings use the full tile segmentation, independent of the finite
       VIGNET marker support. CLEAN-merged own fragments and sky blobs retain their light
-      because their labels are own or zero. The workflow selects uberseg, with defect_fill
-      held independently.
+      because their labels are own or zero.
     options:
       noisefill:
         label: Noise-fill foreign segmentation footprints

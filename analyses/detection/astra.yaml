@@ -59,7 +59,7 @@ decisions:
       or 0 if it was not asked), BLEND_ID and N_BLEND (footprints that touch), MASK_NATIVE
       (bits 1 Gaia DR3 star halo, 2 Gaia DR3 star body, 4 pixel defect or saturation, 8 no
       r-band data), and STAR_FLAG (the tile's stellar locus, for Tractor's PSF; not vetoed on
-      the star bits). final_cat_native.param carries them to final_cat.
+      the star bits). final_cat_per_image.param carries them to final_cat.
     options:
       disabled:
         label: Measurements alone

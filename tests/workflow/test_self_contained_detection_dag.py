@@ -27,7 +27,6 @@ def test_default_detection_reads_the_psf(tmp_path, resolve_dag):
         assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
         assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
         m = r.jobs_for("final_cat_merge")[0]
-        assert "final_cat_native.param" in m.shellcmd
         assert "final_cat_per_image.param" in m.shellcmd
         for ng in r.jobs_for("tile_ngmix"):
             assert "config_tile_Ng.ini" in ng.shellcmd

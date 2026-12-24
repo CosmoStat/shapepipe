@@ -181,8 +181,6 @@ def resolve_ngmix_backend(backend):
                 pass
         return "numba"
     return norm
-# Objects sharing a position_seed box get their own streams (box_ranks).
-SEED_BOX_RANK = True
 
 # Columns per-image detection adds to every HDU (see per_image_detection):
 # whether the image detected something in the row's slot, how, its existence
@@ -1388,10 +1386,6 @@ class Ngmix(object):
     backend : str, optional
         Metacal and fitting engine, one of ``NGMIX_BACKENDS`` (see
         :func:`do_ngmix_metacal`); the default is ``NGMIX_BACKEND``.
-    seed_box_rank : bool, optional
-        Give objects sharing a seed box their own random streams
-        (:func:`box_ranks`); ``False`` gives every object rank 0, the box's
-        one stream. The default is ``SEED_BOX_RANK``.
     hsc_z_path : str, optional
         The tile's WISHES HSC z coadd. Given, the catalogue carries the z
         columns and every object with a usable z stamp (:class:`HscZBand`)
@@ -1431,7 +1425,6 @@ class Ngmix(object):
 
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
-    _seed_box_rank = SEED_BOX_RANK
     _hsc_z_path = None
     _per_image = False
 
@@ -1456,7 +1449,6 @@ class Ngmix(object):
         defect_fill=DEFECT_FILL,
         weight_source=WEIGHT_SOURCE,
         backend=NGMIX_BACKEND,
-        seed_box_rank=SEED_BOX_RANK,
         hsc_z_path=None,
         exposures=None,
         sed=None,
@@ -1574,7 +1566,6 @@ class Ngmix(object):
         self._defect_fill = defect_fill
         self._weight_source = weight_source
         self._backend = backend
-        self._seed_box_rank = seed_box_rank
         self._hsc_z_path = hsc_z_path
         self._per_image = per_image_detection
 
@@ -1999,8 +1990,6 @@ class Ngmix(object):
             # per-image detection's chunks are ranges of patches, not of rows
             seg=not self._per_image,
         )
-        if not self._seed_box_rank:
-            tile_cat.box_rank = np.zeros(len(tile_cat.obj_id), dtype=int)
         vignet_cat = self._vignet_cat
 
         # Fail before the per-object loop, whose try/except would otherwise

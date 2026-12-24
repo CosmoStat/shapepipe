@@ -212,7 +212,7 @@ if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
     note("the fitted PSF assumes a smooth focal-plane PSF and MegaCam's "
          "180-degree top-CCD rotation, which SKiLLS images do not have.")
 # Whether the PSF model has a colour term, so that exp_psf reads its stars'
-# colours and tile_vignets evaluates it at each galaxy's own. A model without one
+# colours, and tile_vignets and tile_ngmix evaluate it at each galaxy's own. A model without one
 # refuses colours, so it is given none.
 CHROMATIC_PSF = (PSF_MODEL == "psfex"
                  and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
@@ -356,7 +356,6 @@ if not TRACTOR_PHOTOMETRY:
 FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
         ("hsc_z", HSC_Z_DIR),
-        ("native", True),
         ("per_image", True),
         ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),
@@ -451,8 +450,7 @@ _THREAD_CAPS = " ".join(
         ("MALLOC_ARENA_MAX", 2), ("MALLOC_TRIM_THRESHOLD_", 0)))
 
 
-def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
-             pre_run=()):
+def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None):
     """A stage's prologue, as bash: the variables its ini file reads, its directories
     and the list of image numbers, tiles with a dot for survey file names and a dash
     for simulated ones, exposures by their name in the archive.
@@ -491,7 +489,6 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
         lines += [f'mkdir -p "{fe}"',
                   f"printf '%s\\n' '{exp_name or unit}' > \"{fe}/exp_numbers-000-000.txt\""]
 
-    lines += list(pre_run)
     # A second attempt starts over: ShapePipe does not write into an old directory.
     lines.append(f'rm -rf "$SP_RUN/output/{subdir}"')
     lines.append('cd "$SP_RUN"')

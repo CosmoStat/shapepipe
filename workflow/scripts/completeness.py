@@ -101,7 +101,7 @@ COMPLETENESS = {
 
     # --- tile post ---
     "tile_merge_headers": {"merge_headers_runner": dict(expect=1)},
-    "tile_detect":        {"tile_detection_runner": dict(expect=2)},
+    "tile_detect":        {"tile_detection_runner": dict(expect=1)},
     # Tractor's table, and frostz's where the rule gives it photo-z to fit too.
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
     "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},

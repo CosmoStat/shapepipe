@@ -10,15 +10,16 @@ This package contains the modules ``detection`` (a CCD of an exposure) and
     their names
 
 :Output: FITS_LDAC catalogue of the objects (``sexcat``), with maps of the sky for
-    a CCD and the map of the footprints (``segmentation``) for a coadd
+    a CCD
 
 Description
 ===========
 
 Finds and measures the objects of an image with
 :mod:`shapepipe.utilities.detection`. The catalogue uses SExtractor's column
-names, and its measurements follow SExtractor's definitions. ``VIGNET`` is
-``-1e30`` on pixels without data or of another object.
+names, and its measurements follow SExtractor's definitions. A CCD's
+catalogue holds a stamp of each object, ``VIGNET``, ``-1e30`` on pixels without data or
+of another object.
 
 A coadd is detected through filters made from its exposures' PSF models
 (:mod:`~shapepipe.modules.detection_package.psf_filter`): the coadd filtered with
@@ -26,9 +27,8 @@ its PSF decides which objects exist
 (:mod:`~shapepipe.modules.detection_package.choice`), and a Gaussian stretched
 across the PSF draws their outlines. Its catalogue also holds object IDs, blend
 groups and star masks
-(:mod:`~shapepipe.modules.detection_package.native_detection`), ``SEG_VIGNET``
-(the footprints' numbers on the stamp) and, as extensions ``EPOCH_<i>``, the CCD of
-each exposure that covers each object
+(:mod:`~shapepipe.modules.detection_package.native_detection`) and, as extensions
+``EPOCH_<i>``, the CCD of each exposure that covers each object
 (:mod:`~shapepipe.modules.detection_package.epochs`).
 
 Module-specific config file entries
@@ -47,11 +47,11 @@ SKY_MESH : int
     Side of a sky mesh, in pixels
 SKY_FILTER : int
     Side of the median filter of the sky meshes, in meshes
-STAMP_SIZE : int
-    Side of ``VIGNET``, in pixels
 
 ``detection``:
 
+STAMP_SIZE : int
+    Side of ``VIGNET``, in pixels
 ZP_KEY : str
     Header key of the magnitude zero point
 MAPS : list

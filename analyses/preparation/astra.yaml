@@ -13,7 +13,7 @@ outputs:
   epoch_stamps:
     type: data
     format: sqlite
-    description: Per-object multi-epoch vignets + per-CCD WCS log feeding ngmix.
+    description: The PSF of each exposure at each object of the tile, and the exposures' WCS log.
     inputs:
     - root.dr6_exposures
     - detection.tile_sexcat
@@ -126,8 +126,8 @@ decisions:
       uses as the Jacobian origin (shape_measurement.centroid_source), so extraction and centroid
       prior share one rounding. Multi-epoch stamps map the tile world coordinate through the
       stored per-CCD WCS. Stamps overrunning an image edge are kept, zero-filled outside the
-      image; a stamp centre that rounds outside the image raises and fails the vignet run
-      for the whole tile.
+      image; ngmix leaves out a CCD on which the centre falls outside the
+      image, and vignetmaker, which the workflow does not run, fails there.
     options:
       round_and_zero_pad:
         label: Nearest-pixel extraction, zero padding, no edge rejection

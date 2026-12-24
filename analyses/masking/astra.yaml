@@ -112,9 +112,8 @@ decisions:
       Setting exposure_masking: survey (also the default for image_sims) skips
       exp_weightmask and reads delivered split_exp flags directly. Tiles have no flag
       image, and their catalogue has no IMAFLAGS_ISO
-      (detection.detection_source_mode). Neighbour pixels are masked separately, from full-tile
-      segmentation labels sampled on each native exposure grid: noisefill fills foreign nonzero
-      footprints, and UberSeg partitions the registered labels (shape_measurement.blend_handling).
+      (detection.detection_source_mode). Neighbour pixels are masked separately, on each
+      metacalibrated image, from its own detections (detection.per_image_detection).
       Sky-fixed masks never touch pixels: a star halo
       changes no stamp. Values: DETECTION_RUNNER.FILE_PATTERN = image, weight, flag;
       config_tile_Ng.ini#NGMIX_RUNNER.ME_IMAGE_PATTERN = flag, image, weight, background, background_rms.
@@ -129,7 +128,7 @@ decisions:
           dynamic_objlim=False), masking satellite trails by default, and stripping
           DETECTED. Resolves unflagged clipped saturated cores and bleed trails (#943)
           and sharp-seeing faint-star CR starvation (#1030), feeding both exp_psf and
-          tile_vignets.
+          tile_ngmix.
       instrument_flags_only:
         label: Instrument flags gate pixels; sky masks stay at catalogue level
         description: >-

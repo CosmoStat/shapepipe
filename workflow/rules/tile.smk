@@ -150,8 +150,8 @@ if TRACTOR_PHOTOMETRY:
                           + "fi\n")
 
 
-# The tables tile_make_cat joins to the catalogue. tile_vignets reads the galaxies' colours
-# in them, where the PSF has a colour term.
+# The tables tile_make_cat joins to the catalogue. tile_vignets and tile_ngmix read the
+# galaxies' colours in them, where the PSF has a colour term.
 PHOTOMETRY_INPUTS = {
     **({"tractor": rules.tile_tractor.output.manifest}
        if TRACTOR_PHOTOMETRY else {}),

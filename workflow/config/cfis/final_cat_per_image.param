@@ -55,3 +55,11 @@ NGMIX_DEC_1P
 NGMIX_DEC_2M
 NGMIX_DEC_2P
 NGMIX_DEC_NOSHEAR
+
+# made by tile_detect from the tile and Gaia, for the tile object
+OBJECT_ID
+PSF_DET
+BLEND_ID
+N_BLEND
+MASK_NATIVE
+STAR_FLAG

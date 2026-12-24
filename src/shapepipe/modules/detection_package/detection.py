@@ -101,8 +101,8 @@ def detect_image(
         Its threshold, in sigma of its own noise.
     flags : numpy.ndarray, optional
         Flag image, OR'ed over each footprint as ``IMAFLAGS_ISO``.
-    stamp : int
-        Side of ``VIGNET``; 0 leaves it out.
+    stamp : int, optional
+        Side of ``VIGNET``; without it there is none.
     zero_point : float
         Magnitude of a flux of 1.
 
