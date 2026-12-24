@@ -755,6 +755,8 @@ class TractorPhotometry:
             cat["MAG_AUTO"],
             cat["FLUX_RADIUS"],
             cat["FLAGS"],
+            x_pix,
+            y_pix,
             star_flag=cat.get("STAR_FLAG"),
         )
 

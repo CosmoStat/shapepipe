@@ -14,7 +14,7 @@ mask ladders:
 * ``MASK_NATIVE`` (int32): bitmask —
   ``1`` Gaia DR3 star halo, ``2`` Gaia DR3 star body,
   ``4`` pixel defect or saturation, ``8`` no r-band data
-* ``STAR_FLAG`` (bool): clean unsaturated point sources on the tile's
+* ``STAR_FLAG`` (bool): clean unsaturated point sources on the local
   ``FLUX_RADIUS`` stellar locus (for Tractor PSF stacking; does not veto on
   star-body or star-halo bits)
 """
@@ -27,6 +27,7 @@ from scipy.signal import find_peaks
 from scipy.spatial import cKDTree
 
 from shapepipe.utilities import cfis
+from shapepipe.utilities.stellar_locus import local_star_size
 
 # MASK_NATIVE bit definitions (Stage 2 interface contract).
 MASK_STAR_HALO = 1
@@ -457,6 +458,8 @@ def select_tile_stars(
     flux_radius,
     flags,
     mask_native,
+    x,
+    y,
     *,
     ra=None,
     dec=None,
@@ -467,7 +470,7 @@ def select_tile_stars(
     half_width=0.12,
     binary_veto_arcsec=1.0,
 ):
-    """Select clean unsaturated point sources on the tile's stellar locus.
+    """Select clean unsaturated point sources on the stellar locus around them.
 
     Excludes SExtractor-flagged objects and ``MASK_PIXEL_DEFECT`` /
     ``MASK_NO_R_DATA`` but explicitly does **not** veto on ``MASK_STAR_BODY``
@@ -524,7 +527,10 @@ def select_tile_stars(
     else:
         mode = float(centres[int(np.argmax(smooth))])
 
-    star_flag = base & (np.abs(fr - mode) < half_width)
+    local = local_star_size(
+        fr, np.asarray(x, float), np.asarray(y, float), bright, mode
+    )
+    star_flag = base & (np.abs(fr - local) < half_width)
 
     if (
         star_flag.any()
@@ -668,6 +674,8 @@ def add_native_detection_columns_in_memory(
         data["FLUX_RADIUS"],
         data["FLAGS"],
         mask_native,
+        data[x_col],
+        data[y_col],
         ra=ra,
         dec=dec,
         bin_ra=bin_ra,

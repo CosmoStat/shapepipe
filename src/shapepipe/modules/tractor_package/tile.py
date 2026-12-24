@@ -28,6 +28,7 @@ from scipy.ndimage import median_filter
 from scipy.spatial import cKDTree
 
 from shapepipe.utilities.hsc import wishes_z_names
+from shapepipe.utilities.stellar_locus import local_star_size
 
 from .constants import BANDS, EXT_COEFF, NPSF, PIX_SCALE
 
@@ -628,6 +629,8 @@ def select_stars(
     mag_auto: np.ndarray,
     flux_radius: np.ndarray,
     flags: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
     star_flag: np.ndarray | None = None,
     rlo: float = 18.0,
     rhi: float = 21.5,
@@ -647,6 +650,8 @@ def select_stars(
         ``FLUX_RADIUS`` in pixels.
     flags : numpy.ndarray
         SExtractor ``FLAGS``.
+    x, y : numpy.ndarray
+        Pixel positions.
     star_flag : numpy.ndarray or None, optional
         Boolean ``STAR_FLAG`` column from ``det_cat``.
     rlo, rhi : float, optional
@@ -682,7 +687,8 @@ def select_stars(
     hist, edges = np.histogram(sample, bins=np.arange(1.0, 4.0, 0.02))
     idx_peak = int(np.argmax(np.convolve(hist, np.ones(5), "same")))
     mode = float(edges[idx_peak] + 0.01)
-    return base & (np.abs(fr - mode) < 0.12), mode
+    local = local_star_size(fr, x, y, bright, mode)
+    return base & (np.abs(fr - local) < 0.12), mode
 
 
 def _fourier_shift_stamps(
