@@ -129,21 +129,32 @@ def split(tiles, n, bands=None):
     The tiles are walked along strips 2 rows high, by right ascension, back and
     forth: a block is then 2 rows by n/2 tiles, and shares exposures with the next.
     An exposure covers about 2 by 2 tiles, so flatter or taller blocks would
-    process more of them twice. `bands` gives the bands of each tile, which the
-    tiles of a block share.
+    process more of them twice. A block ends early where the next tile is more than
+    1.2 degrees away. `bands` gives the bands of each tile, which the tiles of a block
+    share.
     """
-    def place(tile):
+    def sky(tile):
         x, y = map(int, tile.split("."))
-        ra = x / max(math.cos(math.radians(y / 2 - 90)), 1e-6)
-        return y // 2, -ra if y // 2 % 2 else ra, y
+        dec = y / 2 - 90
+        return x / 2 / max(math.cos(math.radians(dec)), 1e-6), dec
 
-    walk = sorted(tiles, key=place)
-    alike = collections.defaultdict(list)
-    for t in walk:
-        alike[bands and bands[t]].append(t)
-    rank = {t: i for i, t in enumerate(walk)}
-    return sorted(((g[i:i + n], b) for b, g in alike.items() for i in range(0, len(g), n)),
-                  key=lambda block: rank[block[0][0]])
+    def place(tile):
+        (ra, dec), strip = sky(tile), int(tile.split(".")[1]) // 2
+        return strip, -ra if strip % 2 else ra, dec
+
+    def apart(a, b):
+        (ra, dec), (ra_b, dec_b) = sky(a), sky(b)
+        return math.hypot((ra - ra_b) * math.cos(math.radians(dec)), dec - dec_b) > 1.2
+
+    blocks, last = [], {}  # last: {bands: the block that grows}
+    for t in sorted(tiles, key=place):
+        b = bands and bands[t]
+        block = last.get(b)
+        if block is None or len(block) == n or apart(block[-1], t):
+            block = last[b] = []
+            blocks.append((block, b))
+        block.append(t)
+    return blocks
 
 
 def split_by_rows(tiles, n):

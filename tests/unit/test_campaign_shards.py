@@ -49,6 +49,8 @@ def test_blocks_are_two_rows_high_and_share_their_bands():
     assert sorted(t for block, _ in blocks for t in block) == sorted(tiles)
     assert all(bands[t] == b for block, b in blocks for t in block)
     assert [len(t) for t, b in blocks if b == "z2"] == [2]
+    far = shards.split(["200.180", "201.180", "206.180", "207.180"], 4)
+    assert [t for t, _ in far] == [["200.180", "201.180"], ["206.180", "207.180"]]
 
 
 def test_a_campaign_keeps_its_blocks(tmp_path, monkeypatch):
