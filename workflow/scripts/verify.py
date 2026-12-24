@@ -15,6 +15,8 @@ Environment defaults (overridden by CLI flags):
     SP_VERIFY_BASELINE   Known-good run directory to compare against
     SP_CONTAINER         ShapePipe container image (.sif)
     SP_SNAKEMAKE_ENV     Snakemake virtualenv (passed through to workflow/bin/sp)
+
+It runs inside a Slurm allocation, as `sp run` does, with the job's cores and memory.
 """
 from __future__ import annotations
 
@@ -38,7 +40,15 @@ import matplotlib.pyplot as plt  # noqa: E402
 
 SIGMA_TO_FWHM = 2.3548
 DEFAULT_TILES = ["592.232"]
-STAGES = ("prepare", "psf", "detect", "vignets", "all")
+# The rules a stage ends with; `all` runs to the end.
+STAGES = {
+    "prepare": ["tile_find_exposures"],
+    "psf": ["star_cat_merge"],
+    "detect": ["tile_detect"],
+    "vignets": ["star_cat_merge", "tile_vignets"],
+    "all": [],
+}
+SEXCAT = "tiles/{0:.2}/{0}/output/run_sp_tile_Sx/tile_detection_runner/output/sexcat-{1}.fits"
 
 # Fir defaults — used only when the corresponding env var and CLI flag are unset
 # and the path exists on this machine.
@@ -84,19 +94,16 @@ def deep_merge(base: dict, extra: dict) -> dict:
 
 def build_config(
     out_dir: Path,
-    work_dir: Path,
     inputs_dir: Path,
     masks_dir: Path,
     container: str,
-    ngmix_chunks: int,
+    ngmix_chunks: int | None,
     overrides_path: Path | None,
-    profile: str,
+    machine: str,
 ) -> Path:
     cfg = {
         "run": "verify",
-        "machine": profile,
-        "input_type": "data",
-        "retrieve": "symlink",
+        "machine": machine,
         "container": container,
         "tile_list": str(out_dir / "tiles.txt"),
         "inputs": {
@@ -104,20 +111,11 @@ def build_config(
             "exposures": str(inputs_dir / "exposures"),
             "masks": str(masks_dir),
         },
-        "outputs": {
-            "run_dir": str(work_dir),
-            "products_dir": str(out_dir / "products"),
-            "index_db": str(out_dir / "products/index/run_index.sqlite"),
-        },
-        "tile_store_root": str(work_dir / "tile-store"),
-        "ngmix_chunks": ngmix_chunks,
-        "persist_exp": [
-            "star_selection", "star_train", "star_test",
-            "star_stats", "psf_model",
-        ],
+        "outputs": {"products_dir": str(out_dir)},
         "clean": False,
-        "clean_tiles": False,
     }
+    if ngmix_chunks:
+        cfg["ngmix_chunks"] = ngmix_chunks
     if overrides_path:
         cfg = deep_merge(cfg, yaml.safe_load(overrides_path.read_text()) or {})
     cfg_path = out_dir / "config.yaml"
@@ -125,105 +123,35 @@ def build_config(
     return cfg_path
 
 
-def run_launcher(
-    stage: str,
-    tiles: list[str],
-    repo: Path,
-    out_dir: Path,
-    work_dir: Path,
-    inputs_dir: Path,
-    masks_dir: Path,
-    container: str,
-    cfg_path: Path,
-    cores: int,
-    profile: str,
-) -> dict:
-    sp_bin = repo / "workflow/bin/sp"
-    if not sp_bin.exists():
-        sys.exit(f"verify: launcher not found at {sp_bin}")
-
-    state_dir = work_dir / "state"
-    for sub in ("tmp", "cache", "state", "tile-store", "exp-store"):
-        (work_dir / sub).mkdir(parents=True, exist_ok=True)
-    (out_dir / "logs").mkdir(parents=True, exist_ok=True)
-    (out_dir / "products").mkdir(parents=True, exist_ok=True)
-
-    env = os.environ.copy()
-    env["TMPDIR"] = str(work_dir / "tmp")
-    env["APPTAINER_TMPDIR"] = str(work_dir / "tmp")
-    env["APPTAINER_CACHEDIR"] = str(work_dir / "cache")
-    env["SP_STATE_DIR"] = str(state_dir)
-    env["SP_MISSING_THRESHOLD"] = "0"
-    env["SP_PROFILE"] = profile
-    env["SP_CONTAINER"] = container
+def run_launcher(stage: str, tiles: list[str], repo: Path, out_dir: Path, cfg_path: Path) -> dict:
+    """`sp run` to the stage's last rules, in this job. The products are in
+    out_dir/products; the tiles' detections, which a run does not
+    publish, are copied to out_dir/work."""
+    env = dict(os.environ)
     if "SP_SNAKEMAKE_ENV" not in env and Path(FIR_DEFAULTS["snakemake_env"]).exists():
         env["SP_SNAKEMAKE_ENV"] = FIR_DEFAULTS["snakemake_env"]
-
-    # sp run snapshots code into $SP_STATE_DIR/code; targeted stages run from the live repo.
-    pypath = str(state_dir / "code/src") if stage == "all" else str(repo / "src")
-    bind_paths = sorted({
-        str(repo.resolve()),
-        str(inputs_dir.resolve()),
-        str(masks_dir.resolve()),
-        str(out_dir.resolve()),
-        str(work_dir.resolve()),
-    })
-    binds = [
-        "--cleanenv",
-        "--env", "OMP_NUM_THREADS=1",
-        "--env", "MALLOC_ARENA_MAX=2",
-        "--env", f"PYTHONPATH={pypath}",
-        "--env", f"SP_EXP_STORE={work_dir / 'exp-store'}",
-        "--home", str(Path.home()),
-    ]
-    for bp in bind_paths:
-        binds.extend(["--bind", bp])
-    binds.extend(["--bind", f"{work_dir / 'tile-store'}:/local/scratch"])
-    if env.get("SP_STAR_COLOURS"):
-        sc_path = Path(env["SP_STAR_COLOURS"]).resolve()
-        binds.extend(["--env", f"SP_STAR_COLOURS={sc_path}", "--bind", str(sc_path.parent)])
-    apptainer_args = " ".join(binds)
-
-    psf_threads = min(8, max(1, cores // max(1, min(3, len(tiles) * 3))))
-    common = [
-        "--executor", "local",
-        "--cores", str(cores),
-        "--apptainer-args", apptainer_args,
-        "--set-threads", f"exp_split=4", f"exp_psf={psf_threads}", "tile_merge_headers=1",
-        "--set-resources", "exp_psf:mem_mb=10000*attempt", "tile_ngmix:mem_mb=4000*attempt",
-    ]
-
-    log_path = out_dir / "logs/pipeline.log"
+    env.setdefault("SLURM_TMPDIR", f"/scratch/{env['USER']}/{env['SLURM_JOB_ID']}")
+    cmd = [str(repo / "workflow/bin/sp"), "run", "-c", str(cfg_path)]
+    if STAGES[stage]:
+        cmd += ["--until", *STAGES[stage]]
+    log_path = out_dir / "verify.log"
     t0 = time.time()
     with open(log_path, "w") as logf:
-        def invoke(cmd: list[str], extra_env: dict | None = None) -> int:
-            call_env = env if extra_env is None else {**env, **extra_env}
-            logf.write(f"$ {' '.join(cmd)}\n")
-            logf.flush()
-            p = subprocess.run(cmd, env=call_env, stdout=logf, stderr=subprocess.STDOUT)
-            return p.returncode
-
-        if stage == "all":
-            rc = invoke([str(sp_bin), "run", "-c", str(cfg_path), *common])
-        else:
-            rc = invoke(
-                [str(sp_bin), "-c", str(cfg_path), "prepare_all_tiles", *common],
-                extra_env={"SP_PHASE": "prepare"},
-            )
-            if rc == 0 and stage != "prepare":
-                targets = stage_targets(stage, tiles, work_dir, out_dir / "products")
-                rc = invoke(
-                    [str(sp_bin), "-c", str(cfg_path), *targets, *common],
-                    extra_env={"SP_PHASE": "compute"},
-                )
-
+        rc = subprocess.run(cmd, env=env, stdout=logf, stderr=subprocess.STDOUT).returncode
     elapsed = time.time() - t0
+    local = Path(env["SLURM_TMPDIR"]) / "sp-verify"
+    for tile in tiles:
+        name = SEXCAT.format(tile, tile.replace(".", "-"))
+        if (local / "work" / name).exists():
+            (out_dir / "work" / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(local / "work" / name, out_dir / "work" / name)
+    shutil.rmtree(local, ignore_errors=True)
     if rc != 0:
         print(f"[verify] FAILED (exit {rc}) after {elapsed:.1f}s — see {log_path}", file=sys.stderr)
-        tail = log_path.read_text(errors="replace").splitlines()[-40:]
-        print("\n".join(tail), file=sys.stderr)
+        print("\n".join(log_path.read_text(errors="replace").splitlines()[-40:]), file=sys.stderr)
         sys.exit(rc)
 
+    cores = len(os.sched_getaffinity(0))
     return {
         "stage": stage,
         "tiles": tiles,
@@ -232,19 +160,6 @@ def run_launcher(
         "core_hours": round(elapsed * cores / 3600.0, 3),
         "log": str(log_path),
     }
-
-
-def stage_targets(stage: str, tiles: list[str], work_dir: Path, prod_dir: Path) -> list[str]:
-    if stage == "psf":
-        return [str(prod_dir / "full_starcat_verify.hdf5")]
-    if stage == "detect":
-        return [str(work_dir / f"tiles/{t[:2]}/{t}/manifests/tile_detect.json") for t in tiles]
-    if stage == "vignets":
-        return [
-            str(prod_dir / "full_starcat_verify.hdf5"),
-            *[str(work_dir / f"tiles/{t[:2]}/{t}/manifests/tile_vignets.json") for t in tiles],
-        ]
-    raise ValueError(f"Unknown targeted stage: {stage}")
 
 
 # --- loading ----------------------------------------------------------------
@@ -259,14 +174,9 @@ def find_final_cat(run_dir: Path, tile: str) -> Path | None:
     return hits[0] if hits else None
 
 
-def find_sexcat(run_dir: Path, tile: str, extra_work: Path | None = None) -> Path | None:
-    dashed = tile.replace(".", "-")
-    roots = [r for r in (extra_work, run_dir / "work", run_dir / "products") if r is not None]
-    for root in roots:
-        p = root / f"tiles/{tile[:2]}/{tile}/output/run_sp_tile_Sx/tile_detection_runner/output/sexcat-{dashed}.fits"
-        if p.exists():
-            return p
-    return None
+def find_sexcat(run_dir: Path, tile: str) -> Path | None:
+    p = run_dir / "work" / SEXCAT.format(tile, tile.replace(".", "-"))
+    return p if p.exists() else None
 
 
 def load_exposures(run_dir: Path, tiles: list[str]) -> dict[str, list[str]]:
@@ -305,10 +215,10 @@ def load_final_cat(run_dir: Path, tile: str) -> dict[str, np.ndarray]:
         return {k: f[k][()] for k in f.keys() if f[k].ndim == 1}
 
 
-def load_sexcat(run_dir: Path, tile: str, extra_work: Path | None = None) -> tuple[dict[str, np.ndarray], dict[str, tuple]]:
+def load_sexcat(run_dir: Path, tile: str) -> tuple[dict[str, np.ndarray], dict[str, tuple]]:
     from astropy.io import fits
 
-    path = find_sexcat(run_dir, tile, extra_work=extra_work)
+    path = find_sexcat(run_dir, tile)
     if path is None:
         return {}, {}
     scalars, arrays = {}, {}
@@ -646,7 +556,6 @@ def inspect_and_report(
     out_dir: Path,
     run_meta: dict,
     git_meta: dict,
-    work_dir: Path | None = None,
 ) -> tuple[dict, bool]:
     summary: dict = {"git": git_meta, "run": run_meta, "baseline": str(base_dir) if base_dir else None}
     any_diff = False
@@ -674,7 +583,7 @@ def inspect_and_report(
     # 2. Detect
     if stage in ("detect", "vignets"):
         tile = tiles[0]
-        run_sx, run_arr = load_sexcat(run_dir, tile, extra_work=work_dir)
+        run_sx, run_arr = load_sexcat(run_dir, tile)
         base_sx, base_arr = load_sexcat(base_dir, tile) if base_dir else ({}, {})
         require(bool(run_sx), f"sexcat {tile}", "run")
         if base_dir:
@@ -841,7 +750,7 @@ def print_report(s: dict) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--stage", choices=STAGES, default="all", help="Stage to verify (default: all)")
+    ap.add_argument("--stage", choices=list(STAGES), default="all", help="Stage to verify (default: all)")
     ap.add_argument("--tiles", nargs="+", default=DEFAULT_TILES, help="Fixture tile ID(s) (default: 592.232)")
     ap.add_argument("--inputs", default=default_path("SP_VERIFY_INPUTS", "inputs"), help="Staged inputs root")
     ap.add_argument("--masks", default=default_path("SP_VERIFY_MASKS", "masks"), help="External sky masks dir")
@@ -851,10 +760,8 @@ def main() -> None:
     ap.add_argument("--out", default=None, help="Output directory")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]), help="ShapePipe checkout to run")
     ap.add_argument("--overrides", default=None, help="Optional YAML overrides for run config")
-    ap.add_argument("--cores", type=int, default=None, help="Cores for local execution")
     ap.add_argument("--ngmix-chunks", type=int, default=None, help="Scatter chunks for tile_ngmix")
-    ap.add_argument("--profile", default=os.environ.get("SP_PROFILE", "nibi"), help="Snakemake profile")
-    ap.add_argument("--keep-work", action="store_true", help="Keep scratch work directory after run")
+    ap.add_argument("--machine", default="fir", help="Entry of workflow/config.yaml's machines (default: fir)")
     ap.add_argument("--compare-only", default=None, help="Skip running; compare existing run dir against --baseline")
     ap.add_argument("--strict", action="store_true", help="Exit 1 if any difference vs baseline is detected or a compared product is missing")
     args = ap.parse_args()
@@ -877,33 +784,20 @@ def main() -> None:
         if not val or not Path(val).exists():
             sys.exit(f"verify: --{name} not found ({val!r}); pass --{name} or set the env var.")
 
-    cores = args.cores or min(32, int(os.environ.get("SLURM_CPUS_PER_TASK") or os.cpu_count() or 8))
-    ngmix_chunks = args.ngmix_chunks or min(16, cores)
-    tmp_root = Path(os.environ.get("SLURM_TMPDIR") or "/tmp")
-    out_dir = Path(args.out).resolve() if args.out else (tmp_root / f"sp-verify-{args.stage}-{int(time.time())}")
+    if not os.environ.get("SLURM_JOB_ID"):
+        sys.exit("verify: run it inside a Slurm allocation, never on a login node")
+    out_dir = Path(args.out or f"sp-verify-{args.stage}-{int(time.time())}").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    work_dir = out_dir / "work" if args.keep_work else (tmp_root / f"sp-verify-work-{os.getpid()}")
-    work_dir.mkdir(parents=True, exist_ok=True)
 
     (out_dir / "tiles.txt").write_text("\n".join(args.tiles) + "\n")
     cfg_path = build_config(
-        out_dir, work_dir, Path(args.inputs), Path(args.masks),
-        args.container, ngmix_chunks,
-        Path(args.overrides) if args.overrides else None, args.profile,
+        out_dir, Path(args.inputs).resolve(), Path(args.masks).resolve(), args.container,
+        args.ngmix_chunks, Path(args.overrides) if args.overrides else None, args.machine,
     )
-
-    run_meta = run_launcher(
-        args.stage, args.tiles, repo, out_dir, work_dir,
-        Path(args.inputs), Path(args.masks), args.container,
-        cfg_path, cores, args.profile,
-    )
+    run_meta = run_launcher(args.stage, args.tiles, repo, out_dir, cfg_path)
     _, any_diff = inspect_and_report(
-        args.stage, args.tiles, out_dir, base_dir, out_dir, run_meta, git_info(repo), work_dir=work_dir,
+        args.stage, args.tiles, out_dir, base_dir, out_dir, run_meta, git_info(repo),
     )
-
-    if not args.keep_work and work_dir != out_dir / "work":
-        shutil.rmtree(work_dir, ignore_errors=True)
-
     sys.exit(1 if (args.strict and any_diff) else 0)
 
 

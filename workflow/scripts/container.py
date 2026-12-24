@@ -28,18 +28,17 @@ Subcommands, exposed as ``sp container <verb>``::
 none, so run it on a login node or inside an ``salloc`` allocation -- never
 from a batch job.
 
-Deliberately **stdlib-only**: it runs on the bare host, outside the container,
-where the science stack is not installed, and so must import without it.
 """
 
 import argparse
 import os
-import re
 import shlex
 import shutil
 import subprocess
 import sys
 from pathlib import Path
+
+import run_config
 
 
 class ContainerError(Exception):
@@ -54,19 +53,9 @@ class ContainerError(Exception):
 # same image CI tested.
 CONTAINER_URI = "docker://ghcr.io/cosmostat/shapepipe:develop"
 
-# The fallback image is the run config's resolved `container:` (config.yaml,
-# SP_RUN_CONFIG on top, then the machine default; see run_config.py).
+# The fallback image and the machine are those of the run config (SP_RUN_CONFIG).
 BASE_CONFIG = Path(__file__).resolve().parents[1] / "config.yaml"
 CONFIG_FILE = Path(os.environ.get("SP_RUN_CONFIG") or BASE_CONFIG)
-CONFIG_KEY = "container"
-
-# The profile whose `apptainer-args:` every workflow job runs under. `exec` reads
-# it at runtime rather than restating it, so a one-off `sp container exec` and a
-# job see the same environment (the PYTHONPATH pin above all: a divergence there
-# means the one-off imports a different src/ than the workflow does).
-# SP_PROFILE names it (profiles/<name>/, default nibi), as it does for bin/sp.
-PROFILE_FILE = (Path(__file__).resolve().parents[2] / "profiles"
-                / os.environ.get("SP_PROFILE", "nibi") / "config.yaml")
 
 # ~/.cache/shapepipe by default; SP_CACHE_DIR moves the whole cache (e.g. onto
 # a filesystem with room), XDG_CACHE_HOME moves it with everything else.
@@ -81,52 +70,21 @@ DEFAULT_SIF = CACHE_DIR / "shapepipe.sif"
 # The optional writable unpacking of it. Override with ``SP_SANDBOX``.
 DEFAULT_SANDBOX = CACHE_DIR / "sandbox"
 
-# Bind mounts for `exec`, matching the nibi profile's apptainer-args (the two
-# cluster filesystems this workflow reads and writes, plus the home that holds
-# ~/.ssl/cadcproxy.pem). Override wholesale with ``SP_APPTAINER_BINDS``.
-DEFAULT_BINDS = "/project,/scratch,/home"
-
-
 def configured_default():
-    """Return the resolved ``container:`` of the run config, or ``None``.
-
-    Via run_config.py when PyYAML is available; on a bare host without it,
-    a top-level ``container:`` line in the run config file is still read.
-    """
-    try:
-        import run_config
-    except ImportError:
-        try:
-            text = CONFIG_FILE.read_text()
-        except OSError:
-            return None
-        match = re.search(rf"^{CONFIG_KEY}:[ \t]*(\S+)", text, re.MULTILINE)
-        return match.group(1) if match else None
-    run = os.environ.get("SP_RUN_CONFIG")
-    return run_config.load(BASE_CONFIG, run).get(CONFIG_KEY) or None
+    """The resolved ``container:`` of the run config, or ``None``."""
+    return run_config.load(BASE_CONFIG, os.environ.get("SP_RUN_CONFIG")).get("container")
 
 
-def profile_apptainer_args(profile=None):
-    """Return the profile's ``apptainer-args`` as a token list, or ``[]``.
-
-    Minimal scalar read again (stdlib-only); a missing or unreadable profile
-    yields ``[]``, which callers replace with their own defaults. The bind of
-    the tile store over /local/scratch is left out: only the workflow's own jobs
-    read it, and `sp run` creates its source.
-    """
-    pfile = (
-        Path(__file__).resolve().parents[2] / "profiles" / profile / "config.yaml"
-        if profile
-        else PROFILE_FILE
-    )
-    try:
-        text = pfile.read_text()
-    except OSError:
-        return []
-    match = re.search(r'^apptainer-args:[ \t]*"(.*)"[ \t]*$', text, re.MULTILINE)
-    if not match:
-        return []
-    return shlex.split(re.sub(r"--bind \S+:/local/scratch(?=\s|$)", "", match.group(1)))
+def apptainer_args(cfg, src=None):
+    """What every ``apptainer exec`` of a run takes: the machine's disks and home, the
+    source tree the code is imported from, this checkout's unless given, and the run
+    config's ``pythonpath`` and ``apptainer_args``."""
+    src = src or Path(__file__).resolve().parents[2] / "src"
+    path = ":".join(p for p in (str(src), cfg.get("pythonpath")) if p)
+    machine = cfg["machines"][cfg["machine"]]
+    return ["--cleanenv", "--env", "OMP_NUM_THREADS=1", "--env", "MALLOC_ARENA_MAX=2",
+            "--env", f"PYTHONPATH={path}", "--home", str(Path.home()),
+            "--bind", machine["binds"], *shlex.split(cfg.get("apptainer_args") or "")]
 
 
 def local_sif():
@@ -404,22 +362,10 @@ def cmd_exec(args):
     if not command:
         sys.exit("nothing to run; pass a command after `exec`")
 
-    # Same environment the workflow's jobs get: the profile's apptainer-args
-    # verbatim (--cleanenv, the PYTHONPATH pin, --home, its binds). Explicit
-    # binds still win; an unreadable profile uses the standalone defaults.
-    env_args = profile_apptainer_args()
-    explicit_binds = args.bind or os.environ.get("SP_APPTAINER_BINDS")
-    if not env_args:
-        print(
-            f"warning: could not read apptainer-args from {PROFILE_FILE}; "
-            "falling back to --cleanenv and the default binds, which may not "
-            "match what jobs run under",
-            file=sys.stderr,
-        )
-        env_args = ["--cleanenv"]
-        explicit_binds = explicit_binds or DEFAULT_BINDS
-    if explicit_binds:
-        env_args += ["--bind", explicit_binds]
+    # The environment of the workflow's own jobs.
+    env_args = apptainer_args(run_config.load(BASE_CONFIG, os.environ.get("SP_RUN_CONFIG")))
+    if args.bind:
+        env_args += ["--bind", args.bind]
 
     if args.writable:
         # A SIF is a read-only filesystem, so `--writable` against one fails
@@ -487,7 +433,7 @@ def build_parser():
     p_sandbox.set_defaults(func=cmd_sandbox)
 
     p_exec = sub.add_parser("exec", help="run a command inside the resolved image")
-    p_exec.add_argument("--bind", help=f"bind mounts (default: {DEFAULT_BINDS})")
+    p_exec.add_argument("--bind", help="more bind mounts")
     p_exec.add_argument(
         "--writable",
         action="store_true",

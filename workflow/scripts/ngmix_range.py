@@ -44,9 +44,7 @@ boundaries silently duplicate or drop objects, and ``merge_sep_cats`` merely
 concatenates the results.
 
 Integer weights make partitioning reproducible across attempts. Missing EPOCH
-extensions fail write mode. See the Snakefile's ``NGMIX_RANGE_HASH`` for
-invalidation across resumes after splitter edits, and ``bin/sp`` for launch
-code snapshots.
+extensions fail write mode.
 """
 
 import argparse
@@ -256,11 +254,7 @@ def read_ranges(path: Path) -> dict:
     except FileNotFoundError:
         raise SystemExit(
             f"[ngmix_range] FATAL: no ranges file at {path}.\n"
-            "  tile_vignets writes it once per tile, on the node-local scratch "
-            "this group job shares.\n"
-            "  Its absence means tile_vignets did NOT run in this group job "
-            "(same cause as a missing vignette store).\n"
-            "  FIX: rm the tile's tile_vignets.json and resume.\n"
+            "  tile_vignets writes it once per tile.\n"
             "  NOT recomputed here on purpose: a per-chunk fallback would let "
             "chunks disagree about the partition."
         )

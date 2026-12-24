@@ -1,15 +1,6 @@
 # Main configuration for the ShapePipe Snakemake workflow.
 
-# To run, first set the profile env variable to the desired machine/architecture:
-
-# SP_PROFILE=nibi|candide
-
-# Then, run in /path/to/shapepipe:
-
-# ./workflow/bin/sp run -c /path/to/my_run.yaml
-#
-# The config file my_run.yaml can contain user- or run-specific entries
-# that overwrite the main config file workflow/config.yaml .
+# A run config, `sp stream -c my_run.yaml`, sets on top of it what is its own.
 
 # Main keys, global for all machines. A key without a value is unset: the comment above
 # it says what a run then does. A run config that sets a key this file does not list stops.
@@ -21,16 +12,17 @@ input_type: data
 # campaign's merged catalogues. Required, and set by the run config.
 run:
 
-# Which entry of `machines:` below applies. Unset, $SP_PROFILE.
+# Which entry of `machines:` below applies. Required, and set by the run config.
 machine:
 
 # Extra arguments of every `apptainer exec`, such as --nv or --bind.
 apptainer_args:
 
-# Detect, deblend, centre and mask neighbours again on each metacalibrated image
-# (ngmix PER_IMAGE_DETECTION); the tile's detections then only say where to look.
-# The catalogue holds one row per object found in a tile row's cell (NGMIX_SLOT)
-# and each image's own detections (final_cat_per_image.param). On unless set.
+# Detect, deblend, centre and mask neighbours again on each metacalibrated image of the
+# whole sky the tile covers (config_tile_Ng_per_image.ini); the tile's detections then
+# only say where to look. A row carries the photometry of the nearest tile object, however
+# far; NGMIX_SLOT numbers the rows that share one, and final_cat_per_image.param lists
+# each image's own detections. On unless set.
 per_image_detection:
 
 # Default settings per input_type, can be overridden by a user-defined run config file.
@@ -58,15 +50,12 @@ input_types:
     # @sc [decision:detection.epoch_membership_ccd_bounds]
     ccd_size: 0,2047,0,4611
 
-# Entries per machine (SP_PROFILE, default nibi; implemented: fir, nibi,
-# narval, rorqual, trillium, candide) and input_type. A run config may instead
-# state `machine:`, which must then agree with SP_PROFILE.
+# What differs between machines: where things are, and the shape of a job.
+# - binds: the disks the image sees (candide's reaches its GPUs through /lib/firmware)
 # - base_dir: available as `$base_dir` in the paths; `$USER` is whoever runs
-# - shards: how `sp submit` cuts a campaign into `sp run --in-allocation` jobs
-#   on this machine (workflow/scripts/shards.py documents each key); a run
+# - shards: how `sp stream` cuts a campaign into jobs on this machine (workflow/scripts/shards.py documents each key); a run
 #   config's own `shards:` overrides it key by key
 # - tile_list: text file with tile IDs
-# - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
 # - inputs.held (optional): directories with images that `sp stage` links into
 #   inputs.tiles and inputs.exposures instead of fetching them
@@ -82,7 +71,7 @@ input_types:
 #   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
 #   star_colour_runner to drop impure PSF training stars and give each star
 #   GI_COLOR. Unset, the star splits pass through unchanged.
-# - inputs.gaia (optional): directory `sp stage` and `sp submit` fill with the
+# - inputs.gaia (optional): directory `sp stage` and `sp stream` fill with the
 #   Gaia stars around each tile, gaia-<tile>.npz, and, where the PSF fit needs
 #   them, each exposure, gaia-<exposure>.npz; one without its file queries the
 #   Gaia archive from the node Snakemake runs on. The files do not say how they
@@ -93,9 +82,7 @@ input_types:
 # - psf_dict: simulation PSF stamps (psf_model: fake)
 # - outputs.run_dir: (scratch) run directory, where tmp files will be stored, and
 #   the images of `sp stream`
-# - outputs.products_dir: path to final products (default run_dir; one root
-#   needs clean: false and clean_tiles: false)
-# - outputs.index_db: path to bookkeeping index sqlite file
+# - outputs.products_dir: path to final products
 # - container: image fallback; see workflow/scripts/container.py for resolution
 #
 # Every cluster has one data layout under base_dir, filled by `sp stage` (tiles,
@@ -119,10 +106,10 @@ machines:
     # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
     # Jobs bill max(cores, GB/4), and a 2-tile shard takes 2-3 h on 48 cores,
     # so small shards start sooner under a spent fairshare.
+    binds: /project,/scratch,/localscratch
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 2
-      per_job: 1
       cpus: 48
       mem_gb: 200
       walltime: "4:00:00"
@@ -130,7 +117,6 @@ machines:
       sbatch: --exclude=fc20632
     data: &alliance_data
       tile_list: $base_dir/runs/$run/tiles.txt
-      retrieve: symlink
       inputs:
         tiles: $base_dir/inputs/tiles
         exposures: $base_dir/inputs/exposures
@@ -140,17 +126,16 @@ machines:
       outputs:
         run_dir: $base_dir/work/$run
         products_dir: $base_dir/runs/$run
-        index_db: $base_dir/runs/$run/index/run_index.sqlite
       container: $base_dir/containers/shapepipe.sif
 
   nibi:
     # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
     # internet. /scratch is over quota, so the campaign lives on /project.
     # (/project/6001537/cdaley/shapepipe is a symlink to a home checkout, so not there.)
+    binds: /project,/scratch,/local
     base_dir: /project/6001537/cdaley/v2-1-0-edge/sp
     shards:
       tiles: 6
-      per_job: 1
       cpus: 56
       mem_gb: 480
       walltime: "12:00:00"
@@ -160,10 +145,10 @@ machines:
   narval:
     # 64-core nodes, 249 GB, ~800 GB at $SLURM_TMPDIR, 7-day cap. Memory sets
     # the shard: one 6-tile shard takes a whole node.
+    binds: /project,/lustre06,/scratch,/localscratch
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
-      per_job: 1
       cpus: 64
       mem_gb:
       walltime: "20:00:00"
@@ -176,10 +161,10 @@ machines:
     # have no internet. A 6-tile shard on 56 cores spends ~1 h before
     # ngmix and ~3 h in it, and peaks at ~160 GB of local disk, so ask for 8 h
     # and reserve the disk.
+    binds: /project,/scratch,/localscratch
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
-      per_job: 1
       cpus: 56
       mem_gb: 480
       walltime: "8:00:00"
@@ -192,10 +177,10 @@ machines:
     # disk, so each shard holds tmp_reserve_gb of memory back for it. A 6-tile
     # shard's tree peaks near 230 GB (~9 GB of intermediates per exposure plus
     # the tile store), so one shard fills a node. Jobs write only to /scratch.
+    binds: /scratch
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
-      per_job: 1
       cpus: 192
       mem_gb:
       tmp_reserve_gb: 260
@@ -214,10 +199,11 @@ machines:
     # shard of 8 tiles peaks near 240 GB of /scratch, so two fit on the 894 GB of
     # n29 to n35, the fastest nodes, where it takes an hour and a half; two and a
     # half on the nodes of 48 cores.
+    # /lib/firmware: the first process to open n03's GPU has the driver load it.
+    binds: /home,/automnt,/n17data,/n23data1,/n09data,/scratch,/lib/firmware
     base_dir: /n23data1/$USER/unions-pipeline
     shards:
       tiles: 8
-      per_job: 1
       cpus: 24
       mem_gb: 160
       min_free_gb: 300
@@ -230,7 +216,6 @@ machines:
       attempts: 2
     data:
       tile_list: $base_dir/runs/$run/tiles.txt
-      retrieve: symlink
       inputs:
         tiles: $base_dir/inputs/tiles
         exposures: $base_dir/inputs/exposures
@@ -241,12 +226,10 @@ machines:
       outputs: &candide_outputs
         run_dir: $base_dir/work/$run
         products_dir: $base_dir/runs/$run
-        index_db: $base_dir/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
       # JAX for CPUs, which the PSF fit needs and neither of candide's images has.
       pythonpath: &candide_jax /n23data1/cdaley/unions-pipeline/self-contained-default/jaxcpu
     image_sims:
-      retrieve: symlink
       inputs:
         # $run is the branch dir (e.g. 1p2z_grid_1), so a run config
         # picks the grid by setting `run:` alone.
@@ -259,95 +242,18 @@ machines:
       container: /n17data/cdaley/containers/shapepipe_im_sims-runtime.sif
       pythonpath: *candide_jax
 
-# Optional per-exposure retention, in addition to mandatory psf_validation.
-# Entries name products in workflow/scripts/persist_exp.py's PRODUCTS table;
-# that file owns product meanings, sizes, glob syntax and additive retention.
-# Print the catalogue with:
-#
-#     workflow/bin/sp container exec python workflow/scripts/persist_exp.py --list-products
-#
-#   product         glob                        size/exposure
-#   --------------  --------------------------  -------------
-#   star_selection  star_selection-*.fits       24.5 MB
-#                       setools' PRE-SPLIT selection. The only file that answers which
-#                       stars the selection cuts rejected and why; the split samples have
-#                       already lost the rejects.
-#   star_train      star_split_ratio_[89]0-*.fits  19.9 MB
-#                       the TRAINING sample (90% or 80%), the stars the PSF is fitted to.
-#                       Rows duplicate star_selection.
-#   star_test       star_split_ratio_[12]0-*.fits  7.1 MB
-#                       the VALIDATION sample (10% or 20%) — the positions psf_validation's
-#                       rows correspond to. Rows duplicate star_selection.
-#   star_stats      star_stat-*.txt             unmeasured
-#                       setools' per-CCD STAT block: star counts, FWHM mode and cuts.
-#                       The selection's summary without its catalogue.
-#   psf_model       *.psf                       2.8 MB
-#                       the PSF model itself. Keeping it means the PSF can be
-#                       re-interpolated at ANY position later without rebuilding the
-#                       exposure chain — the single most capability-adding entry here.
-#   psf_validation  validation_psf-*.fits       2.0 MB
-#                       the psfex_interp validation catalogue, one per CCD: the input to
-#                       the rho/tau statistics, and to the star_cat_merge rule that stacks
-#                       them into the campaign's full_starcat.
-#
-# A RAW GLOB IS STILL ACCEPTED, as an escape hatch for a file the catalogue does
-# not name yet: anything carrying a glob metacharacter or a dot is taken as a
-# glob rather than a name (`*.psf` is a glob, `psf_model` is the name for it).
-# An unknown NAME is a parse-time error listing the valid ones.
-#
-# Matches are packed, flat, into ONE uncompressed tar per exposure:
-# <products_dir>/exp/<shard>/<exp>/psf/<exp>.tar, with a manifest listing the
-# members (and the product each came from) beside it. One tar rather than loose
-# copies because inodes, not bytes, bind on /project. FITS members read straight
-# from the tar: fits.open(io.BytesIO(tarfile.open(t).extractfile(m).read())).
-#
-# WHY COPY RATHER THAN EXEMPT THESE FROM CLEANUP. Reclamation is not the threat.
-# run_dir is /scratch and is PURGED on a 60-day window whether or not
-# clean_exposure ever ran; products_dir is /project, backed up and not purged.
-# The only way a per-exposure product outlives its campaign is to leave the
-# filesystem. (Ordering is free: clean_exposure takes the exp_persist manifest
-# as an input, so a store is never reclaimed before its keepers are written.)
-#
-# EDITING THIS LIST IS CHEAP. It rides on exp_persist's `params`, so a change
-# reruns the packing (seconds) and NOT exp_psf (four hours per exposure). That
-# separation is the whole reason exp_persist is a rule of its own.
-#
-# THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0),
-# the model that lets the PSF be re-interpolated at any position later without
-# rebuilding the exposure chain from VOS. The star_* products are for selection
-# studies and cost an order of magnitude more.
-#
-# THIS LIST IS EXPOSURE-SIDE ONLY. Tile-side retention is not configurable: the
-# tile products that persist are final_cat and tile_make_cat.json, written by
-# tile_make_cat straight to products_dir. The manifest contains epoch-cut
-# counts summed over all ngmix chunks. A tile keep list is #844 follow-up.
-#
-# @sc [label:hazard] shared-run-products-root-requires-no-clean
-# A one-root fixture (products_dir == run_dir) must disable both clean flags:
-# otherwise cleanup deletes persistent products. The Snakefile enforces this.
+# What `shards.publish_exp: true` keeps of each exposure besides the PSF at its validation
+# stars, by the names of PRODUCTS in workflow/scripts/persist_exp.py, which describes
+# each: star_selection, star_train, star_test, star_stats, psf_model. A pattern such as
+# '*.psf' names any other file of the PSF stage. All go into one tar per exposure,
+# <products_dir>/exp/<prefix>/<exposure>/psf/<exposure>.tar.
 persist_exp:
   - psf_model
 
-# Per-exposure store reclamation once every tile reading it has its vignets.
+# Delete an exposure's files once every tile has read them and a tile's once it has its
+# catalogue, which bounds the node's disk, and the rest at the end. With false `sp run` leaves
+# all of it on the node's disk, to look at.
 clean: true
-
-# Per-tile store reclamation after the tile's final_cat. Needed above ~850
-# tiles (scratch quota); deletes the per-tile data sp_tilecost/sp_costmodel
-# read. Epoch-cut counts survive in products_dir/tiles/<shard>/<tile>/
-# tile_make_cat.json; keeping module logs does NOT require disabling cleaning.
-# Cleaning refuses a tile without this complete durable count record.
-# Set both false for a small control run you want to re-measure timings on.
-clean_tiles: true
-
-# Failed tiles that should not keep their exposures from being cleaned.
-# Their exposures are rebuilt from scratch if the tile is retried.
-clean_ignore_tiles: []
-
-# Memory-request ceiling: 750000 MB leaves OS/SLURM headroom on nibi's
-# 766 GB standard nodes. An above-partition request stays PENDING indefinitely.
-# Snakefile::capped_mem limits merge requests and warns when sizing exceeds the
-# cap; it does not guarantee that the job fits in the capped memory.
-max_mem_mb: 750000
 
 # ngmix chunks per tile.
 ngmix_chunks: 8
@@ -444,18 +350,6 @@ hsc_z_dir:
 # them, mask no stars.
 gaia_star_cat:
 
-# Detect, deblend, centre and mask neighbours on each metacalibrated image of
-# the whole sky the tile covers (config_tile_Ng_per_image.ini). A row carries
-# the photometry of the nearest tile object, however far; NGMIX_SLOT numbers
-# the rows that share one, and final_cat_per_image.param lists each image's own
-# detections. On unless set.
-
-# Tile store (vignets, WCS). Unset, `sp run --in-allocation` keeps it with the
-# work on the job's node-local disk, and a run of one Slurm job per rule in the
-# profile's /local/scratch bind (nibi node NVMe; candide a shared NFS directory,
-# see profiles/candide/config.yaml). Set, here or in a machine's entry, both use it.
-tile_store_root:
-
 # Tractor forced photometry of every detection (tractor_runner,
 # config_tile_Tr.ini). Naming tractor.bands turns it on; without it a run
 # measures r-band shapes only. The r image is the one tile_detect ran on;
@@ -465,18 +359,15 @@ tile_store_root:
 # naming the files looked for, so that no tile is measured otherwise unnoticed
 # (g and z hold their own variance). The tile's final catalogue records the bands
 # (PHOTOMETRY_BANDS) and the stars its PSFs were made from
-# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and `sp report` warns).
+# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and the run's report warns).
 # Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
 # to tractor_phot-<tile>.parquet. tractor_photometry: false turns it off with bands
 # named.
-# Every key but n_workers, here and under frostz, is part of the campaign: a
-# change reruns the photometry and the shapes of every finished tile, which
-# reclaimed exposures make destructive, so it needs its own `run:`.
 tractor_photometry:
 tractor:
   bands:                 # such as u,g,r,i,z: of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z);
-                         # z/z2 takes z2 for the tiles without z (stage, submit and
+                         # z/z2 takes z2 for the tiles without z (stage and
                          # stream, whose shards share their bands)
   band_dirs:             # such as [/path/to/multiband_tiles]
   dust_map:              # HEALPix E(B-V) map; unset, the SFD map `sp stage` puts
@@ -504,14 +395,12 @@ frostz:
 # config_tile_Ap.ini), to aperture_phot-<tile>.parquet beside it, row for row:
 # with them a redshift bin responds to shear as the sky's does. Naming the block
 # turns it on: `aperture_photometry: true` reads what Tractor and the photo-z read,
-# and a key below names something else. It needs per_image_detection, reads the catalogue and the coadds
-# alone, and can be added to a finished campaign; no shape is measured again.
+# and a key below names something else. It needs per_image_detection.
 aperture_photometry:
   band_dirs:             # u, g, i and z; r comes from the shape fit
   bands:
   dust_map:
   bundle:
-  n_workers:             # threads for the photo-z; 1 unless set
 
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
 # FLUX_SW_{g,r,i} or r_i/g_r/g_i) for a PSF with a colour term, its fit and its
@@ -520,6 +409,6 @@ own_star_colour_cat:
 
 # Where the pixel PSF fit (psfex_reg_prior rung2_nonaffine, stack5, ...) runs:
 # auto, the default, takes a GPU when the job has one, through the JAX server
-# `sp run --in-allocation` starts, and the CPU otherwise; gpu fails without
+# `sp run` starts, and the CPU otherwise; gpu fails without
 # one; cpu never uses one.
 psf_backend:

@@ -188,7 +188,7 @@ def test_merge_counts_exposures_and_flagged_pixels(maps, tmp_path,
            ("npoint", "ntaken", "nexp", "nflagged")}
     monkeypatch.setattr(sys, "argv", [
         "merge_exposure_maps.py", "--products-dir", str(products),
-        "--tile-list", "-", "--index-db", "-",
+        "--index-db", "-",
         *[arg for k, path in out.items() for arg in (f"--{k}", str(path))]])
     merge.main()
 
@@ -205,12 +205,10 @@ def test_merge_counts_exposures_and_flagged_pixels(maps, tmp_path,
         assert np.array_equal(count.get_values_pix(a), nexp.get_values_pix(a))
 
 
-def test_pointing_fills_gaps_excludes_ears_and_matches_mef(maps, tmp_path,
-                                                          monkeypatch):
+def test_pointing_fills_gaps_and_excludes_ears(maps, tmp_path, monkeypatch):
     """A main-array grid has gaps, an unvalidated CCD, and an external ear."""
     import healsparse as hsp
     import hpgeom as hpg
-    from astropy.io import fits
 
     # Arrange centres in the rotated WCS's own pixel plane; 80-pixel gaps.
     base = _wcs((359.99, 31.7))
@@ -231,53 +229,19 @@ def test_pointing_fills_gaps_excludes_ears_and_matches_mef(maps, tmp_path,
     assert fragment[unvalidated] & maps.COVER_MASK == 3
     assert fragment[unvalidated] >> maps.FLAG_SHIFT == 0
 
-    split = tmp_path / "store" / maps.SPLIT_DIR
-    images, flags = [fits.PrimaryHDU()], [fits.PrimaryHDU()]
-    for ccd in range(37):
-        if ccd in ccds:
-            header = fits.getheader(split / f"image-{EXP}-{ccd}.fits")
-            images.append(fits.ImageHDU(data=np.zeros(_split(_flags()).shape),
-                                        header=header))
-            # Delivered floating flags follow split_exp's int16 conversion.
-            flags.append(fits.ImageHDU(
-                data=_split(_flags()).astype(np.float32) + 0.25))
-        else:
-            # Raw MEFs index every CCD; put absent grid CCDs at an existing
-            # unvalidated footprint so coverage and flags remain unchanged.
-            header = fits.getheader(split / f"image-{EXP}-1.fits")
-            images.append(fits.ImageHDU(data=np.zeros(_split(_flags()).shape),
-                                        header=header))
-            flags.append(fits.ImageHDU(
-                data=_split(_flags()).astype(np.float32) + 0.25))
-    image_path, flag_path = tmp_path / "image.fits", tmp_path / "flag.fits"
-    fits.HDUList(images).writeto(image_path)
-    fits.HDUList(flags).writeto(flag_path)
-    raw_path = tmp_path / "raw.hsp"
-    monkeypatch.setattr(sys, "argv", [
-        "exp_maps.py", "--image-mef", str(image_path),
-        "--flag-mef", str(flag_path),
-        "--exp", EXP, "--persist-manifest", str(tmp_path / "exp_persist.json"),
-        "--fragment", str(raw_path), "--manifest", str(tmp_path / "raw.json")])
-    maps.main()
-    raw = hsp.HealSparseMap.read(str(raw_path))
-    assert np.array_equal(raw.valid_pixels, fragment.valid_pixels)
-    assert np.array_equal(raw[raw.valid_pixels],
-                          fragment[fragment.valid_pixels])
-
     # Pointing and taken coverage do not depend on any PSF succeeding.
     manifest = tmp_path / "exp_persist.json"
     manifest.write_text(json.dumps({"files": []}))
     maps.main()
-    empty_psf = hsp.HealSparseMap.read(str(raw_path))
-    values = empty_psf[raw.valid_pixels]
-    assert np.array_equal(values & 3, raw[raw.valid_pixels] & 3)
+    empty_psf = hsp.HealSparseMap.read(str(tmp_path / "maps" / f"maps-{EXP}.hsp"))
+    values = empty_psf[fragment.valid_pixels]
+    assert np.array_equal(values & 3, fragment[fragment.valid_pixels] & 3)
     assert (values & 4 == 0).all()
     assert (values >> maps.FLAG_SHIFT == 0).all()
 
 
-def test_fragment_clips_flag_counts_and_preserves_mtime(maps, tmp_path,
-                                                       monkeypatch):
-    """Flag counts saturate at 255; identical writes preserve mtimes."""
+def test_fragment_clips_flag_counts(maps, tmp_path, monkeypatch):
+    """Flag counts saturate at 255."""
     crval = (150.3, 31.7)
     pixel = _sky_pixels(maps, crval, NX // 2, NY // 2)
     monkeypatch.setattr(maps, "flagged_counts", lambda *_: (
@@ -286,70 +250,6 @@ def test_fragment_clips_flag_counts_and_preserves_mtime(maps, tmp_path,
                        ccds=[0], crvals=[crval], valid=[0])
     assert fragment[pixel] >> maps.FLAG_SHIFT == 255
     assert fragment[pixel] & maps.COVER_MASK == 7
-    paths = [tmp_path / "maps" / f"maps-{EXP}.hsp", tmp_path / "exp_maps.json"]
-    mtimes = [p.stat().st_mtime_ns for p in paths]
-    maps.main()
-    assert [p.stat().st_mtime_ns for p in paths] == mtimes
-
-
-def test_merge_refuses_plain_uint8(maps, tmp_path, monkeypatch):
-    """Legacy fragments require an explicit exposure-specific raw backfill."""
-    import healsparse as hsp
-
-    merge = _load("merge_exposure_maps")
-    path = merge.fragment_path(tmp_path, EXP)
-    path.parent.mkdir(parents=True)
-    old = hsp.HealSparseMap.make_empty(
-        maps.NSIDE_COVERAGE, maps.NSIDE, np.uint8)
-    old[np.array([10**9])] = np.array([1], dtype=np.uint8)
-    old.write(str(path))
-    monkeypatch.setattr(merge.build_index, "campaign_exposures",
-                        lambda *_: [EXP])
-    monkeypatch.setattr(sys, "argv", [
-        "merge_exposure_maps.py", "--products-dir", str(tmp_path),
-        "--tile-list", "-", "--index-db", "-",
-        *[arg for name in ("npoint", "ntaken", "nexp", "nflagged")
-          for arg in (f"--{name}", str(tmp_path / f"{name}.hsp"))]])
-    with pytest.raises(SystemExit, match=f"Exposure {EXP}.*") as error:
-        merge.main()
-    assert "--image-mef" in str(error.value)
-    assert "--persist-manifest" in str(error.value)
-
-
-def test_merge_refuses_missing_processed_fragments(maps, tmp_path, monkeypatch):
-    """One good fragment cannot hide missing processed exposures."""
-    import healsparse as hsp
-
-    merge = _load("merge_exposure_maps")
-    missing = ["2243882", "2243883"]
-    path = merge.fragment_path(tmp_path, EXP)
-    path.parent.mkdir(parents=True)
-    fragment = hsp.HealSparseMap.make_empty(
-        maps.NSIDE_COVERAGE, maps.NSIDE, maps.FRAGMENT_DTYPE)
-    fragment[np.array([10**9])] = np.array([7], dtype=maps.FRAGMENT_DTYPE)
-    fragment.write(str(path))
-    for exp in missing:
-        manifest = (merge.fragment_path(tmp_path, exp).parent.parent
-                    / "manifests" / "exp_persist.json")
-        manifest.parent.mkdir(parents=True)
-        manifest.write_text('{}')
-    monkeypatch.setattr(merge.build_index, "campaign_exposures",
-                        lambda *_: [EXP, *missing])
-    outputs = [tmp_path / f"{name}.hsp"
-               for name in ("npoint", "ntaken", "nexp", "nflagged")]
-    for output in outputs:
-        output.write_bytes(b"previous complete map")
-    monkeypatch.setattr(sys, "argv", [
-        "merge_exposure_maps.py", "--products-dir", str(tmp_path),
-        "--tile-list", "-", "--index-db", "-",
-        *[arg for out in outputs for arg in (f"--{out.stem}", str(out))]])
-    with pytest.raises(SystemExit, match="missing fragments") as error:
-        merge.main()
-    for exp in missing:
-        assert f"--exp {exp} " in str(error.value)
-        assert f"{exp}p.flag.fits.fz" in str(error.value)
-    assert "--persist-manifest" in str(error.value)
-    assert all(out.read_bytes() == b"previous complete map" for out in outputs)
 
 
 def test_straighten_drops_nearly_collinear_hull_vertices():

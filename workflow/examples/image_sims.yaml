@@ -18,4 +18,3 @@ psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pick
 outputs:
   run_dir: /path/to/$run/run
   products_dir: /path/to/$run/product
-  index_db: /path/to/$run/run/index.sqlite

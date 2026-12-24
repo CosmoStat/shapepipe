@@ -28,8 +28,8 @@ TABLES = ("input_types", "machines")
 # `run` is required in its own right, not only through `$run` in the paths:
 # it names the campaign's merged catalogues, so a run config whose paths
 # never mention `$run` must still set it.
-REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
-            "outputs.run_dir", "outputs.index_db")
+REQUIRED = ("run", "machine", "tile_list", "inputs.tiles", "inputs.exposures",
+            "outputs.run_dir", "outputs.products_dir")
 # tractor_package.constants.BANDS, copied because the Snakefile reads this file
 # outside the container.
 BANDS = ("u", "g", "r", "i", "z", "z2")
@@ -94,8 +94,7 @@ def _expand(value, variables):
 def apply_defaults(config):
     """Fill unset keys from the input_types: and machines: tables, in place.
 
-    The machine is `machine:` when the run config states one, else SP_PROFILE
-    (default nibi) -- the same value bin/sp picks the SLURM profile with.
+    The machine is the run config's `machine:`, else SP_MACHINE.
     input_types[input_type] holds what follows from the kind of input alone
     (the PSF model, the tile detection); machines[machine][input_type] holds
     where things are on that machine, and wins where the two overlap.
@@ -116,7 +115,7 @@ def apply_defaults(config):
     selection with Gaia DR4's binaries the catalogue there.
     """
     input_type = config.get("input_type", "data")
-    machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
+    machine = config["machine"] = config.get("machine") or os.environ.get("SP_MACHINE")
     entry = (config.get("machines") or {}).get(machine) or {}
     defaults = merge((config.get("input_types") or {}).get(input_type) or {},
                      entry.get(input_type) or {})
@@ -204,8 +203,8 @@ def unresolved(config):
 
 
 def band_choices(config):
-    """The band lists in which `sp stage`, `sp submit` and `sp stream` may measure a
-    tile, the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
+    """The band lists in which `sp stage` and `sp stream` may measure a tile,
+    the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
     archive has no z."""
     bands = get(config, "tractor.bands") or ""
     bands = bands.split(",") if isinstance(bands, str) else bands
