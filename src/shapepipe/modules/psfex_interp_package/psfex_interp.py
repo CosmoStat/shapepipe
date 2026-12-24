@@ -1638,6 +1638,9 @@ class PSFExInterpolator(object):
         header and, with a ``reserve_gate``, judge the model.
 
         @sc [decision:star_selection_psf.psf_reserve_gate]
+        Reserve stars are those the fit left out, binaries (``GAIA_BINARY`` = 1)
+        apart; those not certainly single (2) count, because a CCD may hold out
+        no certain single star.
         The header gains ``RSV_N``, ``RSV_DG`` and ``RSV_DT`` (the star count
         and median residuals) and, when the gate is configured, the verdict
         ``RSV_OK``, which the multi-epoch pass obeys (see
@@ -1655,7 +1658,7 @@ class PSFExInterpolator(object):
         if os.environ.get("SP_GIVEN_PSF_DIR"):
             return fits.getheader(self._dotpsf_path, 1).get("RSV_OK", True)
         if gaia_binary is not None:
-            clean = np.asarray(gaia_binary) == 0
+            clean = np.asarray(gaia_binary) != 1
             n, median_dg, median_dT = reserve_star_stats(
                 self.star_shapes[clean], self.psf_shapes[clean]
             )
