@@ -382,6 +382,7 @@ def decline_full_node(need_gb):
     Slurm changes that list for a pending job only, which this one is once
     requeued: hence the order, with the TERM of the requeue ignored meanwhile.
     """
+    Path(os.environ["SLURM_TMPDIR"]).mkdir(parents=True, exist_ok=True)
     free_gb = shutil.disk_usage(os.environ["SLURM_TMPDIR"]).free / 1e9
     if free_gb >= need_gb:
         return
@@ -415,7 +416,6 @@ def main():
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
     share = int(os.environ.get("SP_ALLOC_SHARE", "1"))
-    os.makedirs(os.environ["SLURM_TMPDIR"], exist_ok=True)
     if shards.get("min_free_gb"):
         decline_full_node(float(shards["min_free_gb"]) * share)
     cores = len(os.sched_getaffinity(0)) // share

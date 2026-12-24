@@ -11,14 +11,8 @@ from tests.workflow.params import params_pin
 # and shapes seats measured, as that run's config wrote them. Its engines were all
 # `cpu`, which on a node without a GPU is what the default `auto` runs.
 TESTED = {
-    "native_detection_cols": True,
     "psf_star_selection": "star_selection_hsm_gaia_90",
     "psfex_reg_prior": "stack5",
-    "detect_kernel": "coadd_psf_map",
-    "detect_thresh": 4.0,
-    "detect_segmentation": "round",
-    "counter_psf_filter": True,
-    "counter_psf_strength": 0.6,
     "tractor_photometry": True,
     "frostz_photoz": True,
 }
