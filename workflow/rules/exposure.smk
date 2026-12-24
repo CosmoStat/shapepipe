@@ -100,18 +100,9 @@ if EXPOSURE_MASKING == "weightmask":
         log:
             f"{EXP_DIR}/logs/exp_weightmask.json"
         params:
-<<<<<<< HEAD
             pre = lambda wc: unit_pre("exp_weightmask", wc.exp),
             script_hash = SCRIPT_HASH
-        priority: 3
-=======
-            pre = lambda wc: unit_pre("exp_weightmask", wc.exp,
-                                      env=_weightmask_env()),
-            script_hash = SCRIPT_HASH,
-            wm_config_hash = (path_hash(WEIGHTMASK_CONFIG)
-                              if WEIGHTMASK_CONFIG else "")
         priority: 36
->>>>>>> origin/edge
         # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
         # with four.
         threads: 4
@@ -206,13 +197,8 @@ rule exp_psf:
     params:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp)),
         script_hash = SCRIPT_HASH
-<<<<<<< HEAD
-    priority: 2
-    threads: 8
-=======
     priority: 16
-    threads: 2 if PSF_MODEL == "mccd" else 8
->>>>>>> origin/edge
+    threads: 8
     retries: 2
     benchmark:
         # Keep the memory-sizing benchmark outside manifests/, which
