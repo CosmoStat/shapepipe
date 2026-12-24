@@ -312,7 +312,11 @@ def fit_tile_arrays(
         "sersic_n": np.full(n_cat, np.nan, dtype=np.float32),
         "g1": np.full(n_cat, np.nan, dtype=np.float32),
         "g2": np.full(n_cat, np.nan, dtype=np.float32),
+        "dx": np.full(n_cat, np.nan, dtype=np.float32),
+        "dy": np.full(n_cat, np.nan, dtype=np.float32),
+        "chi2": np.full(n_cat, np.nan, dtype=np.float32),
         "dchi2_psf": np.full(n_cat, np.nan, dtype=np.float32),
+        "more": np.full((n_cat, 2, 5 + 3 * n_bands), np.nan, dtype=np.float32),
         "flags": np.full(n_cat, FLAG_NOT_FITTED, dtype=np.int32),
         "stamp_s": np.zeros(n_cat, dtype=np.int32),
         "k_cap": np.zeros(n_cat, dtype=np.int32),
@@ -448,6 +452,12 @@ def fit_tile_arrays(
         out["sersic_n"][idx] = th_t[:, 3]
         out["g1"][idx] = th_t[:, 4]
         out["g2"][idx] = th_t[:, 5]
+        out["dx"][idx] = th_t[:, 0]
+        out["dy"][idx] = th_t[:, 1]
+        out["chi2"][idx] = res["chi2"]
+        out["more"][idx] = res["more"]
+        out["more"][idx, :, 0] += (np.round(x[idx]) - bucket.S // 2)[:, None]
+        out["more"][idx, :, 1] += (np.round(y[idx]) - bucket.S // 2)[:, None]
         out["dchi2_psf"][idx] = np.sum(
             res["psf_chi2"] - res["chi2b"], axis=1
         )

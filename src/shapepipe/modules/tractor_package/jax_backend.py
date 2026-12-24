@@ -709,6 +709,63 @@ def _psf_eval_from_templates(
     )
 
 
+# A point source is looked for in what a fit leaves, up to LOOK_REACH pixels
+# from the target, among the pixels nearer to the target than to any other source.
+# PSF_ERROR is the share of the fitted light that the PSF model may have wrong.
+LOOK_REACH = 12.0
+PSF_ERROR = 0.02
+
+
+def _look_again(resid, model, ivar, psf_k, x, y, active, stamp_s, fft_n):
+    """The likeliest further source near the target, in a scene's residuals.
+
+    At each pixel, the flux a point source there would take from the residuals and
+    its significance, by the matched filter of each band. Returns, for the highest
+    peak in band 2 (r) and the highest peak of all bands together (the root of the
+    summed squares of the positive significances), a row: x and y in the stamp, the two
+    significances, distance to the target, then per band flux, inverse variance and
+    the fitted light under the same filter.
+    """
+    shape = (len(psf_k), stamp_s, stamp_s)
+    resid, model, ivar = (a.reshape(shape) for a in (resid, model, ivar))
+    s2 = (fft_n, fft_n)
+
+    def through(image, kernel_k):
+        k = jnp.fft.rfft2(image, s=s2, axes=(-2, -1)) * jnp.conj(kernel_k)
+        return jnp.fft.irfft2(k, s=s2, axes=(-2, -1))[:, :stamp_s, :stamp_s]
+
+    psf2_k = jnp.fft.rfft2(
+        jnp.fft.irfft2(psf_k, s=s2, axes=(-2, -1)) ** 2, axes=(-2, -1)
+    )
+    num = through(resid * ivar, psf_k)
+    den = jnp.maximum(through(ivar, psf2_k), 0.0)
+    light = through(model * ivar, psf_k)
+    seen = den > 0.2 * den.max(axis=(-2, -1), keepdims=True)
+    nu = jnp.where(
+        seen, num / jnp.sqrt(jnp.maximum(den + (PSF_ERROR * light) ** 2, 1e-30)), 0.0
+    )
+    both = jnp.sqrt((jnp.maximum(nu, 0.0) ** 2).sum(axis=0))
+    yy, xx = jnp.mgrid[:stamp_s, :stamp_s]
+    d2 = jnp.where(
+        active[:, None, None],
+        (xx - x[:, None, None]) ** 2 + (yy - y[:, None, None]) ** 2,
+        jnp.inf,
+    )
+    # Off the stamp's rim, where a peak may be the wing of a source outside.
+    inner = (jnp.minimum(xx, yy) >= 4) & (jnp.maximum(xx, yy) < stamp_s - 4)
+    ours = inner & (d2[0] <= d2.min(axis=0)) & (d2[0] < LOOK_REACH**2)
+    rows = []
+    for stat in (nu[2], both):
+        top = jax.lax.reduce_window(stat, -jnp.inf, jax.lax.max, (3, 3), (1, 1), "SAME")
+        at = jnp.argmax(jnp.where(ours & (stat == top), stat, -jnp.inf))
+        j, i = at // stamp_s, at % stamp_s
+        rows.append(jnp.concatenate([
+            jnp.array([i, j, nu[2, j, i], both[j, i], jnp.sqrt(d2[0, j, i])]),
+            num[:, j, i] / jnp.maximum(den[:, j, i], 1e-30), den[:, j, i], light[:, j, i],
+        ]))
+    return jnp.stack(rows).astype(jnp.float32)
+
+
 def _fit_one(
     start,
     lam,
@@ -812,9 +869,14 @@ def _fit_one(
         sky=sky,
         with_shape_cov=True,
         with_skysig=True,
-        keep_images=keep_images,
+        keep_images=True,
         return_templates=True,
         sig_floor=sig_floor,
+    )
+    images = {k: out[k] if keep_images else out.pop(k) for k in ("resid", "model")}
+    more = _look_again(
+        images["resid"], images["model"], w_flat, psf_k,
+        x0 + theta[:, 0], y0 + theta[:, 1], active, stamp_s, fft_n,
     )
     # Target as point source at converged neighbours (reuses neighbours' t_flat[1:]).
     pout = _psf_eval_from_templates(
@@ -840,6 +902,7 @@ def _fit_one(
         converged=converged,
         n_steps=n_steps,
         bound_hit=_bound_hit_target(theta[0]),
+        more=more,
         psf_flux=pout["flux"],
         psf_flux_ivar=pout["flux_ivar"],
         psf_chi2=pout["chi2b"],
