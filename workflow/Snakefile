@@ -243,8 +243,7 @@ _gaia_cats = {"gaia_binary_cat": GAIA_BINARY_CAT}
 if INPUT_TYPE == "image_sims":
     # Simulated stars are in no archive: the simulation names them for the tile's
     # star masks too.
-    if config["native_detection_cols"]:
-        _gaia_cats["gaia_star_cat"] = GAIA_STAR_CAT
+    _gaia_cats["gaia_star_cat"] = GAIA_STAR_CAT
 elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
     _gaia_cats = {}
     note("gaia_binary_cat: none — PSF stars are selected without rejecting "
@@ -389,93 +388,10 @@ if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):
     raise WorkflowError(
         f"Invalid psf_backend={PSF_BACKEND!r}; expected auto, gpu, or cpu."
     )
-DETECT_BACKEND = str(config.get("detect_backend") or "").strip().lower()
-if DETECT_BACKEND and DETECT_BACKEND not in ("auto", "gpu", "cpu"):
-    raise WorkflowError(
-        f"Invalid detect_backend={DETECT_BACKEND!r}; expected auto, gpu, or cpu."
-    )
-
-# Tile detection filter (config.yaml detect_kernel / detect_thresh; unset keys are
-# filled by run_config.detection_defaults): null, SExtractor detects through the
-# committed round gauss_3.0_7x7; set, tile.smk's detect_kernel_pre builds the
-# tile's kernel from its exposures' PSF models and runs SExtractor through
-# node-local copies of the Sx ini and default_tile.sex with the kernel and the
-# threshold.
-# @sc [decision:detection.detection_threshold_policy]
-DETECT_KERNEL = config.get("detect_kernel")
-if PSF_MODEL == "fake" and "detect_kernel" not in config:
-    note("psf_model: fake fits no PSF to make a detection kernel from: the tile is "
-         "detected through SExtractor's round filter.")
-DETECT_THRESH = config.get("detect_thresh")
-# detect_segmentation: `map` also segments and deblends on coadd_psf_map's image;
-# `round` takes only the choice of objects from it.
-DETECT_SEGMENTATION = config.get("detect_segmentation", "map")
-if DETECT_SEGMENTATION not in ("map", "round"):
-    raise WorkflowError(
-        f"Invalid detect_segmentation={DETECT_SEGMENTATION!r}; expected map or round.")
-if DETECT_SEGMENTATION == "round" and DETECT_KERNEL != "coadd_psf_map":
-    raise WorkflowError("detect_segmentation: round needs detect_kernel: coadd_psf_map.")
-if DETECT_KERNEL is None:
-    if DETECT_THRESH is not None:
-        raise WorkflowError("detect_thresh is set without detect_kernel.")
-else:
-    if DETECT_KERNEL not in ("coadd_psf", "gauss3_psf_e", "coadd_psf_map"):
-        raise WorkflowError(
-            f"Invalid detect_kernel={DETECT_KERNEL!r}; expected coadd_psf, gauss3_psf_e "
-            "or coadd_psf_map.")
-    if isinstance(DETECT_THRESH, bool) or not isinstance(DETECT_THRESH, (int, float)) \
-            or not DETECT_THRESH > 0:
-        raise WorkflowError(
-            f"detect_kernel needs detect_thresh, a positive number; got {DETECT_THRESH!r}.")
-    if PSF_MODEL != "psfex":
-        raise WorkflowError("detect_kernel is implemented for psf_model psfex only.")
-
-# Tile-mean counter-stretched SExtractor filter: replaces gauss_3.0_7x7.conv in
-# tile_detect with a 15x15 Gaussian stretched across the tile-mean coadd PSF so
-# PSF * filter is round (within ~1.5% of gauss_3.0_7x7.conv L2 noise norm).
-# Can be combined with detect_kernel: coadd_psf_map + detect_segmentation: round
-# so PSF-matched detection gates whole footprints of the counter-stretched
-# segmentation.
-_counter_psf_cfg = config.get("counter_psf_filter", False)
-if not isinstance(_counter_psf_cfg, bool):
-    raise WorkflowError(
-        f"counter_psf_filter must be true or false, got {_counter_psf_cfg!r}.")
-if _counter_psf_cfg and PSF_MODEL != "psfex":
-    raise WorkflowError(
-        "counter_psf_filter: true is implemented for psf_model psfex only.")
-if _counter_psf_cfg and DETECT_KERNEL is not None and not (
-    DETECT_KERNEL == "coadd_psf_map" and DETECT_SEGMENTATION == "round"
-):
-    raise WorkflowError(
-        "counter_psf_filter: true only combines with detect_kernel: coadd_psf_map "
-        "and detect_segmentation: round.")
-COUNTER_PSF_FILTER = _counter_psf_cfg
-_cps_raw = config.get("counter_psf_strength")
-if _cps_raw is not None and not COUNTER_PSF_FILTER:
-    raise WorkflowError(
-        "counter_psf_strength requires counter_psf_filter: true.")
-COUNTER_PSF_STRENGTH = 0.6 if _cps_raw is None else _cps_raw
-if (
-    isinstance(COUNTER_PSF_STRENGTH, bool)
-    or not isinstance(COUNTER_PSF_STRENGTH, (int, float))
-    or not (0.0 < COUNTER_PSF_STRENGTH <= 1.0)
-):
-    raise WorkflowError(
-        f"counter_psf_strength must be in (0, 1]; got {COUNTER_PSF_STRENGTH!r}.")
-
-# The self-contained catalogue's own columns (OBJECT_ID with 10^12 offset,
-# PSF_DET, BLEND_ID, N_BLEND, MASK_NATIVE, STAR_FLAG); on unless set false.
-NATIVE_DETECTION_COLS = config["native_detection_cols"]
-if not isinstance(NATIVE_DETECTION_COLS, bool):
-    raise WorkflowError(
-        f"native_detection_cols must be true or false, got {NATIVE_DETECTION_COLS!r}.")
 if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
     raise WorkflowError(
         f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk; build one "
         "with workflow/scripts/build_gaia_binaries.py --include-stars.")
-if GAIA_STAR_CAT and not NATIVE_DETECTION_COLS:
-    raise WorkflowError(
-        "gaia_star_cat requires native_detection_cols: true.")
 # Unset, a data run fetches each tile's stars (rule tile_gaia_stars).
 FETCH_GAIA = run_config.fetches_gaia(config)
 
@@ -553,8 +469,7 @@ NGMIX_CHUNKS = workflow._scatter["ngmix"]
 # Detection, deblending, centres and neighbour masks decided on each
 # metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
 # tile_ngmix then reads the exposures themselves, tile_vignets cuts no galaxy
-# stamps, and the exposures stay until the tile's final_cat exists. Unset, it
-# follows native_detection_cols (run_config.apply_defaults).
+# stamps, and the exposures stay until the tile's final_cat exists. On unless set.
 # @sc [decision:detection.per_image_detection]
 PER_IMAGE_DETECTION = config["per_image_detection"]
 if not isinstance(PER_IMAGE_DETECTION, bool):
@@ -763,16 +678,6 @@ def path_hash(path):
 # Epoch-count parsing/aggregation is part of the completeness contract too.
 SCRIPT_HASH = ":".join((script_hash("completeness.py"),
                         script_hash("epoch_cuts.py")))
-_detect_hashes = [SCRIPT_HASH]
-if DETECT_KERNEL:
-    _detect_hashes.append(script_hash("detect_kernel.py"))
-if COUNTER_PSF_FILTER:
-    _detect_hashes.append(script_hash("counter_psf_filter.py"))
-if NATIVE_DETECTION_COLS:
-    _detect_hashes.append(
-        path_hash(Path(workflow.basedir).parent / "src" / "shapepipe"
-                  / "modules" / "sextractor_package" / "native_detection.py"))
-DETECT_SCRIPT_HASH = ":".join(_detect_hashes)
 FOREST_HASH = ":".join((script_hash("build_forest.py"),
                         script_hash("persist_exp.py")))
 CLEAN_HASH  = script_hash("clean_exposure.py")
@@ -885,17 +790,16 @@ if APERTURE_CFG:
         if not APERTURE_CFG.get(_key):
             raise WorkflowError(
                 f"aperture_photometry needs aperture_photometry.{_key}.")
-    if not (PER_IMAGE_DETECTION and NATIVE_DETECTION_COLS):
+    if not PER_IMAGE_DETECTION:
         raise WorkflowError(
             "aperture_photometry needs per_image_detection: true, whose "
-            "catalogues hold each image's own positions, and "
-            "native_detection_cols: true, for OBJECT_ID.")
+            "catalogues hold each image's own positions.")
 
 # The column lists that optional stages append to final_cat.param, in order.
 FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
         ("hsc_z", HSC_Z_DIR),
-        ("native", NATIVE_DETECTION_COLS),
+        ("native", True),
         ("per_image", PER_IMAGE_DETECTION),
         ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
         ("photoz_table", BPZ_DIR and BPZ_TABLE and not FROSTZ_PHOTOZ),
@@ -1043,7 +947,7 @@ def clean_targets():
 PERSIST_EXP = config.get("persist_exp") or []
 
 # Whether exposures have PSF products to persist at all. psf_model=fake (the
-# image-simulation true PSF) fits no model: exp_psf runs SExtractor only and
+# image-simulation true PSF) fits no model: exp_psf only detects and
 # writes no validation_psf-*.fits, so exp_persist would find nothing to pack
 # and star_cat_merge nothing to stack. Under fake both drop out of the DAG,
 # and clean_exposure stops waiting on exp_persist; final_cat_merge is
@@ -1594,7 +1498,7 @@ def sp_shell(stage, config_name, *, pre="", check_args="", post="",
 # `threads`: exposures use densities 1..12 (exp_split 1, exp_psf 16 for 2..8
 # threads, exp_weightmask 36 for 4 threads = 9/core, exp_persist/maps/clean 12),
 # and tiles use densities 20..80 (tile_ngmix 20, tile_vignets 240 for 8 threads,
-# tile_tractor 40*threads, tile_detect and setup 60, tile_aperture
+# tile_tractor 40*threads, tile_detect 240 for 4 threads, setup 60, tile_aperture
 # 70*threads, tile_merge_cats/tile_make_cat/clean_tile 80). A ready tile always
 # outranks exposures per core, multi-core tile stages outrank single-core ngmix
 # chunks so no tile's Tractor is starved into a late tail, and masking outranks

@@ -264,7 +264,7 @@ def find_sexcat(run_dir: Path, tile: str, extra_work: Path | None = None) -> Pat
     dashed = tile.replace(".", "-")
     roots = [r for r in (extra_work, run_dir / "work", run_dir / "products") if r is not None]
     for root in roots:
-        p = root / f"tiles/{tile[:2]}/{tile}/output/run_sp_tile_Sx/sextractor_runner/output/sexcat-{dashed}.fits"
+        p = root / f"tiles/{tile[:2]}/{tile}/output/run_sp_tile_Sx/tile_detection_runner/output/sexcat-{dashed}.fits"
         if p.exists():
             return p
     return None

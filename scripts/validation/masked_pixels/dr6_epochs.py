@@ -4,8 +4,7 @@ and find epochs with each kind of defect.
 Inputs:
   * one MegaCam exposure with its weight and flag maps (vos:cfis/pitcairn,
     vos:cfis/weights, vos:cfis/flags), e.g. 2086786p.fits.fz;
-  * the tile catalogue with SEG_LABEL and its matching full segmentation
-    check image in the same directory (sexcat-<xxx>-<yyy>.fits and
+  * the tile catalogue and its matching full segmentation in the same directory (sexcat-<xxx>-<yyy>.fits and
     segmentation-<xxx>-<yyy>.fits).
 
 The epoch stamps are cut as vignetmaker does: 51x51 around the rounded
@@ -15,7 +14,7 @@ sampled on each native exposure grid with register_categories; off-tile
 pixels get zero weight as in prepare_postage_stamps. The background is a sigma-clipped
 median over the clean pixels of a 257x257 box around the object, and the
 background RMS is constant over the stamp; the pipeline takes both from
-SExtractor's maps instead. Only the survey flag and weight maps mark
+detection's maps instead. Only the survey flag and weight maps mark
 defects here: the pipeline's mask step adds star halos and borders.
 
 Run from the shapepipe checkout root inside the shapepipe container:
@@ -38,7 +37,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     defect_mask,
 )
 from shapepipe.modules.vignetmaker_package.vignetmaker import get_stamps, register_categories
-from shapepipe.modules.sextractor_package.match_catalogue import relabel
 
 RAD = 25
 N = 2 * RAD + 1
@@ -50,10 +48,10 @@ def read_tile(sexcat):
     with fitsio.FITS(sexcat) as f:
         hdu = [h for h in f if h.get_extname() == "LDAC_OBJECTS"][0]
         data = hdu.read(columns=["NUMBER", "XWIN_WORLD", "YWIN_WORLD",
-                                 "MAG_AUTO", "FLUX_RADIUS", "SEG_LABEL"])
+                                 "MAG_AUTO", "FLUX_RADIUS"])
     seg_path = sexcat.replace("sexcat-", "segmentation-")
     tile = {name: data[name] for name in data.dtype.names}
-    tile["segmentation"] = relabel(fits.getdata(seg_path), data["SEG_LABEL"], data["NUMBER"])
+    tile["segmentation"] = fits.getdata(seg_path)
     tile["wcs"] = WCS(fits.getheader(seg_path))
     return tile
 

@@ -84,12 +84,12 @@ COMPLETENESS = {
     "exp_get_images": {"get_images_runner": dict(expect=3)},
     "exp_split":      {"split_exp_runner":  dict(expect=121)},
     "exp_weightmask": {"weightmask_runner": dict(expect=80)},
-    # SExtractor writes sexcat plus each configured checkimage per CCD (default
-    # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_SX_CHECKIMAGE
+    # detection writes sexcat plus each configured sky map per CCD (default
+    # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_MAPS
     # selects BACKGROUND only). mask_query writes one sexcat_ext per CCD.
     "exp_psf": {
         "psfex": {
-            "sextractor_runner":   dict(expect=120),
+            "detection_runner":  dict(expect=120),
             "mask_query_runner":   dict(expect=40),
             # A CCD whose star split leaves either sample empty writes neither
             # file and has no model downstream; the exposure keeps its other CCDs.
@@ -101,17 +101,17 @@ COMPLETENESS = {
             "psfex_interp_runner":  dict(expect=40, warn=True),
         },
         # Image simulations with the true PSF (psf_model: fake): no PSF fit on
-        # the exposures, only the SExtractor pass whose background/background_rms
-        # checkimages the tile vignets read (config_exp_fake.ini in
+        # the exposures, only the detection, whose background/background_rms
+        # maps the tile vignets read (config_exp_fake.ini in
         # config/cfis_image_sims). Same 40 CCDs x (sexcat, background, rms).
         "fake": {
-            "sextractor_runner":   dict(expect=120),
+            "detection_runner":  dict(expect=120),
         },
     },
 
     # --- tile post ---
     "tile_merge_headers": {"merge_headers_runner": dict(expect=1)},
-    "tile_detect":        {"sextractor_runner":     dict(expect=2)},
+    "tile_detect":        {"tile_detection_runner": dict(expect=2)},
     # Tractor's table, and frostz's where the rule gives it photo-z to fit too.
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
     "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
@@ -185,8 +185,8 @@ def check_counts(stage, run_dir):
         n = count_products(run_dir, runner, spec)
         warn = spec.get("warn", False)
         expect = spec["expect"]
-        if stage == "exp_psf" and runner == "sextractor_runner":
-            ci_env = os.environ.get("SP_EXP_SX_CHECKIMAGE", "").strip()
+        if stage == "exp_psf" and runner == "detection_runner":
+            ci_env = os.environ.get("SP_EXP_MAPS", "").strip()
             if ci_env:
                 n_ci = sum(
                     1
@@ -359,24 +359,7 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
                 "reasons": ["no star for Tractor's PSF: no object of the tile "
                             "has photometry"],
             })
-    # Capture the join before detection scratch is reclaimed, and carry it
-    # into the existing published make-cat manifest beside final_cat.
-    if ok and stage == "tile_detect":
-        from shapepipe.modules.sextractor_package.match_catalogue import (
-            read_match_record,
-        )
-        cats = sorted(stage_dir.glob("sextractor_runner/output/sexcat*.fits"))
-        if len(cats) == 1:
-            record = read_match_record(cats[0])
-            if record is not None:
-                manifest["catalogue_match"] = record
     if ok and stage == "tile_make_cat":
-        detect = run_dir / "manifests" / "tile_detect.json"
-        if detect.exists():
-            record = json.loads(detect.read_text()).get("catalogue_match")
-            if record is not None:
-                manifest["catalogue_match"] = record
-
         without = run_dir / "exp_forest" / "exposures_without_psf.json"
         if without.exists():
             manifest["exposures_without_psf"] = json.loads(without.read_text())

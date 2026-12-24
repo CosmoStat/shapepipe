@@ -1,25 +1,21 @@
-"""SELF-CONTAINED NATIVE DETECTION COLUMNS FOR STAGE 2.
+"""COLUMNS OF A SELF-CONTAINED TILE.
 
-Adds the native Stage 2 columns to a tile's SExtractor FITS-LDAC catalogue
-(``sexcat-XXX-YYY.fits``) under ``tile_detection: sextractor``, eliminating
-dependence on external MegaPipe catalogues and external bright-star/coverage
-mask ladders:
+What a tile's catalogue holds beyond the measurements, made from the tile and
+Gaia alone (:func:`native_columns`):
 
 * ``OBJECT_ID`` (int64): ``10**12 + TILE_ID * 10**6 + NUMBER``
-* ``PSF_DET`` (int32): Option A detection status (1..4 when decoupled PSF
-  detection ran, 0 otherwise)
+* ``PSF_DET`` (int32): how the PSF-filtered image detected the object (1 to 4,
+  :mod:`~shapepipe.modules.detection_package.choice`; 0 if it was not asked)
 * ``BLEND_ID`` (int32): smallest ``NUMBER`` in the 8-connected group of
-  touching kept footprints in ``SEGMENTATION``
-* ``N_BLEND`` (int32): number of kept objects in that blend group
-* ``MASK_NATIVE`` (int32): bitmask —
+  touching footprints
+* ``N_BLEND`` (int32): number of objects in that group
+* ``MASK_NATIVE`` (int32): bitmask,
   ``1`` Gaia DR3 star halo, ``2`` Gaia DR3 star body,
   ``4`` pixel defect or saturation, ``8`` no r-band data
 * ``STAR_FLAG`` (bool): clean unsaturated point sources on the tile's
   ``FLUX_RADIUS`` stellar locus (for Tractor PSF stacking; does not veto on
   star-body or star-halo bits)
 """
-
-import time
 
 import numpy as np
 from astropy.io import fits
@@ -564,214 +560,75 @@ def select_tile_stars(
     return star_flag, mode
 
 
-def add_native_detection_columns_in_memory(
-    hdus,
-    tile_id,
-    *,
-    seg=None,
-    seg_path=None,
-    weight=None,
-    weight_path=None,
-    image=None,
-    image_path=None,
-    saturate=None,
-    gaia_path=None,
-    w_log=None,
+def native_columns(
+    columns, labels, weight, image, saturate, tile_id, gaia_path=None, w_log=None
 ):
-    """Add Stage 2 self-contained columns to ``hdus`` in memory.
-
-    Accepts preloaded ``seg``, ``weight``, and ``image`` arrays so callers that
-    already hold them avoid redundant FITS reads. Returns ``(new_hdus, summary)``.
-    """
-    t0 = time.perf_counter()
-    objects = next(h for h in hdus if h.name == "LDAC_OBJECTS")
-    data = objects.data
-    n_obj = len(data)
-    numbers = np.asarray(data["NUMBER"], dtype=np.int32)
-
-    object_id = cfis.get_native_object_id(int(tile_id), numbers).astype(
-        np.int64
-    )
-    has_psf_det = "PSF_DET" in objects.columns.names
-    psf_det = (
-        np.asarray(data["PSF_DET"], dtype=np.int32)
-        if has_psf_det
-        else np.full(n_obj, PSF_DET_UNFILTERED, dtype=np.int32)
-    )
-
-    loaded_seg = seg is None
-    if loaded_seg:
-        seg = fits.getdata(seg_path)
-    loaded_weight = weight is None
-    if loaded_weight:
-        weight = fits.getdata(weight_path)
-    loaded_image = image is None and image_path is not None
-    if loaded_image:
-        with fits.open(image_path, memmap=False) as ihdul:
-            ihdu = ihdul[0] if ihdul[0].data is not None else ihdul[1]
-            image = ihdu.data
-            if saturate is None and "SATURATE" in ihdu.header:
-                try:
-                    saturate = float(ihdu.header["SATURATE"])
-                except (TypeError, ValueError):
-                    saturate = None
-
-    t_blend = time.perf_counter()
-    blend_id, n_blend = compute_blend_groups(seg, numbers)
-    blend_s = time.perf_counter() - t_blend
-
-    t_mask = time.perf_counter()
-    col_names = set(objects.columns.names)
-    x_col = "XWIN_IMAGE" if "XWIN_IMAGE" in col_names else "X_IMAGE"
-    y_col = "YWIN_IMAGE" if "YWIN_IMAGE" in col_names else "Y_IMAGE"
-    mask_native = compute_pixel_masks(
-        np.asarray(data[x_col], dtype=np.float64) - 1.0,
-        np.asarray(data[y_col], dtype=np.float64) - 1.0,
-        data["FLAGS"],
-        seg,
-        numbers,
-        weight,
-        image=image,
-        saturate=saturate,
-    )
-    if loaded_seg:
-        del seg
-    if loaded_weight:
-        del weight
-    if loaded_image:
-        del image
-
-    bin_ra = bin_dec = None
-    ra_col = "XWIN_WORLD" if "XWIN_WORLD" in col_names else "X_WORLD"
-    dec_col = "YWIN_WORLD" if "YWIN_WORLD" in col_names else "Y_WORLD"
-    ra = np.asarray(data[ra_col], dtype=np.float64)
-    dec = np.asarray(data[dec_col], dtype=np.float64)
-
-    if gaia_path:
-        gaia = load_gaia_catalogue(gaia_path)
-        if len(gaia["star_ra"]):
-            mask_native |= compute_gaia_star_masks(
-                ra, dec, gaia["star_ra"], gaia["star_dec"], gaia["star_g"]
-            )
-        elif w_log is not None:
-            w_log.warning(
-                "gaia_star_cat=%s contains 0 magnitude-bearing stars; "
-                "MASK_NATIVE star halo/body bits remain 0",
-                gaia_path,
-            )
-        if len(gaia["bin_ra"]):
-            bin_ra, bin_dec = gaia["bin_ra"], gaia["bin_dec"]
-    mask_s = time.perf_counter() - t_mask
-
-    star_flag, locus_mode = select_tile_stars(
-        data["MAG_AUTO"],
-        data["FLUX_RADIUS"],
-        data["FLAGS"],
-        mask_native,
-        ra=ra,
-        dec=dec,
-        bin_ra=bin_ra,
-        bin_dec=bin_dec,
-    )
-
-    extra_names = {
-        "OBJECT_ID",
-        "PSF_DET",
-        "BLEND_ID",
-        "N_BLEND",
-        "MASK_NATIVE",
-        "STAR_FLAG",
-    }
-    cols = [
-        fits.Column(
-            name=c.name,
-            format=c.format,
-            unit=c.unit,
-            dim=c.dim,
-            array=data[c.name],
-        )
-        for c in objects.columns
-        if c.name not in extra_names
-    ]
-    cols.extend(
-        [
-            fits.Column(name="OBJECT_ID", format="K", array=object_id),
-            fits.Column(name="PSF_DET", format="J", array=psf_det),
-            fits.Column(name="BLEND_ID", format="J", array=blend_id),
-            fits.Column(name="N_BLEND", format="J", array=n_blend),
-            fits.Column(name="MASK_NATIVE", format="J", array=mask_native),
-            fits.Column(name="STAR_FLAG", format="L", array=star_flag),
-        ]
-    )
-    new_table = fits.BinTableHDU.from_columns(
-        cols, header=objects.header, name="LDAC_OBJECTS"
-    )
-    new_hdus = [new_table if h is objects else h for h in hdus]
-
-    elapsed_s = time.perf_counter() - t0
-    summary = {
-        "n_obj": int(n_obj),
-        "n_blended": int(np.sum(n_blend > 1)),
-        "max_n_blend": int(n_blend.max()) if n_obj else 0,
-        "n_mask_halo": int(np.sum((mask_native & MASK_STAR_HALO) != 0)),
-        "n_mask_body": int(np.sum((mask_native & MASK_STAR_BODY) != 0)),
-        "n_mask_defect": int(np.sum((mask_native & MASK_PIXEL_DEFECT) != 0)),
-        "n_mask_no_r": int(np.sum((mask_native & MASK_NO_R_DATA) != 0)),
-        "n_stars": int(np.sum(star_flag)),
-        "star_locus_fr": float(locus_mode),
-        "blend_s": float(blend_s),
-        "mask_s": float(mask_s),
-        "elapsed_s": float(elapsed_s),
-    }
-    if w_log is not None:
-        w_log.info(
-            "Native detection columns: n=%d, blended=%d (max_group=%d), "
-            "stars=%d (locus_fr=%.3f), "
-            "masks[halo=%d body=%d defect=%d no_r=%d], "
-            "time=%.2fs (blend=%.2fs mask=%.2fs)",
-            summary["n_obj"],
-            summary["n_blended"],
-            summary["max_n_blend"],
-            summary["n_stars"],
-            summary["star_locus_fr"],
-            summary["n_mask_halo"],
-            summary["n_mask_body"],
-            summary["n_mask_defect"],
-            summary["n_mask_no_r"],
-            summary["elapsed_s"],
-            summary["blend_s"],
-            summary["mask_s"],
-        )
-    return new_hdus, summary
-
-
-def add_native_detection_columns(
-    cat_path,
-    seg_path,
-    tile_id,
-    weight_path,
-    image_path=None,
-    gaia_path=None,
-    w_log=None,
-):
-    """Add Stage 2 self-contained columns to a tile ``sexcat`` FITS-LDAC file.
-
-    Appends (or updates) ``OBJECT_ID``, ``PSF_DET`` (if absent), ``BLEND_ID``,
-    ``N_BLEND``, ``MASK_NATIVE``, and ``STAR_FLAG`` on ``LDAC_OBJECTS`` in one
-    rewrite. Returns a summary dict with counts and wall time.
+    """The columns that a tile's catalogue adds to the measurements.
 
     @sc [decision:detection.native_detection_columns]
+
+    Parameters
+    ----------
+    columns : dict
+        The measured columns, ``PSF_DET`` among them if the PSF-filtered image
+        chose the objects
+    labels : numpy.ndarray
+        Footprints, labelled with ``NUMBER``
+    weight, image : numpy.ndarray
+        The tile
+    saturate : float
+        Level at which its pixels are saturated
+    tile_id : int
+        The tile's number, in ``OBJECT_ID``
+    gaia_path : str, optional
+        Gaia stars, for the bright-star bits and the binaries' veto
+
+    Returns
+    -------
+    dict
     """
-    with fits.open(cat_path) as hdul:
-        hdus = [hdu.copy() for hdu in hdul]
-    hdus, summary = add_native_detection_columns_in_memory(
-        hdus,
-        tile_id,
-        seg_path=seg_path,
-        weight_path=weight_path,
-        image_path=image_path,
-        gaia_path=gaia_path,
-        w_log=w_log,
+    numbers = columns["NUMBER"]
+    ra, dec = columns["XWIN_WORLD"], columns["YWIN_WORLD"]
+    blend_id, n_blend = compute_blend_groups(labels, numbers)
+    mask = compute_pixel_masks(
+        columns["XWIN_IMAGE"] - 1, columns["YWIN_IMAGE"] - 1, columns["FLAGS"],
+        labels, numbers, weight, image=image, saturate=saturate,
     )
-    fits.HDUList(hdus).writeto(cat_path, overwrite=True)
-    return summary
+    gaia = {}
+    if gaia_path:
+        gaia = load_gaia_catalogue(gaia_path)
+        if len(gaia["star_ra"]) == 0 and w_log is not None:
+            w_log.warning(
+                f"{gaia_path} holds no star with a magnitude: MASK_NATIVE marks"
+                " no bright star"
+            )
+        mask |= compute_gaia_star_masks(
+            ra, dec, gaia["star_ra"], gaia["star_dec"], gaia["star_g"]
+        )
+    stars, locus = select_tile_stars(
+        columns["MAG_AUTO"], columns["FLUX_RADIUS"], columns["FLAGS"], mask,
+        ra=ra, dec=dec, bin_ra=gaia.get("bin_ra"), bin_dec=gaia.get("bin_dec"),
+    )
+    if w_log is not None:
+        w_log.info(
+            f"{len(numbers)} objects, {np.sum(n_blend > 1)} in blends of up to"
+            f" {n_blend.max(initial=0)}; {stars.sum()} stars of FLUX_RADIUS"
+            f" {locus:.3f}; masked: " + ", ".join(
+                f"{np.sum(mask & bit > 0)} {name}" for name, bit in (
+                    ("star halo", MASK_STAR_HALO), ("star body", MASK_STAR_BODY),
+                    ("defect", MASK_PIXEL_DEFECT), ("no data", MASK_NO_R_DATA),
+                )
+            )
+        )
+    return {
+        "OBJECT_ID": cfis.get_native_object_id(int(tile_id), numbers).astype(
+            np.int64
+        ),
+        "PSF_DET": columns.get(
+            "PSF_DET", np.full(len(numbers), PSF_DET_UNFILTERED, np.int32)
+        ),
+        "BLEND_ID": blend_id,
+        "N_BLEND": n_blend,
+        "MASK_NATIVE": mask,
+        "STAR_FLAG": stars,
+    }

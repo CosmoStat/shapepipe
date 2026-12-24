@@ -91,7 +91,7 @@ then `compare` the two summaries.
 |---|---|---|
 | masks and weights | `exp_split`, `exp_weightmask` | splits an exposure by CCD, masks saturation, bleed trails and cosmic rays, makes inverse-variance weights |
 | PSF | `exp_psf` | selects stars and fits the PSF to their pixels, all 40 CCDs together, with a term for each star's colour |
-| detection | `tile_detect` | finds the coadd's objects on the coadd filtered with its own PSF |
+| detection | `exp_psf`, `tile_detect` | finds, splits and measures the stars of each CCD and the objects of the coadd, which is filtered with its own PSF, with ShapePipe's own code (`utilities/detection.py`) |
 | photometry, photo-z | `tile_tractor` | fits every object in every band with Tractor, then frostz's redshift and spectrum |
 | PSF at the galaxies | `tile_vignets` | the PSF of each exposure at each galaxy's position and colour |
 | shapes | `tile_ngmix` | metacalibration; detects again on each of the five images, and fits |
@@ -111,7 +111,7 @@ remain, and a run config that sets any other stops.
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise and stars |
 | `psf_star_selection`, `psfex_reg_prior` | PSF stars and the PSF's focal-plane prior are being compared |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
-| `detect_*`, `counter_psf_*`, `native_detection_cols`, `per_image_detection` | SExtractor's detection against our own |
+| `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
 | `ngmix_backend`, `psf_backend`, `tractor.backend`, `frostz.backend` | a CPU or a GPU; the answers agree to rounding (`tests/module/test_jax_cpu_gpu_parity.py`) |
 
 `config.yaml` describes each beside its default. Without photometry galaxies have no colour,

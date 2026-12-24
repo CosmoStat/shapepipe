@@ -81,7 +81,7 @@ HEADER_STR_KEYS = (
 
 # --- product catalogue ----------------------------------------------------
 # Entries are (glob, per-exposure size, retention benefit), ordered by the
-# chain: sextractor, setools, psfex, psfex_interp. Sizes cover 40 CCDs, measured
+# chain: detection, setools, psfex, psfex_interp. Sizes cover 40 CCDs, measured
 # on a nibi run of 127 exposures and 64 tiles; None means unmeasured.
 # --list-products renders this source table for users and config.yaml.
 #

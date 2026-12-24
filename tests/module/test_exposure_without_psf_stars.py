@@ -76,7 +76,7 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
         tmp_path, monkeypatch, selection):
     exp = tmp_path / "exp" / DECLINED[:2] / DECLINED
     stage = exp / "output" / "run_sp_exp_SxSePsf"
-    detected = stage / "sextractor_runner" / "output"
+    detected = stage / "detection_runner" / "output"
     detected.mkdir(parents=True)
     # CCDs with no detection, one star, and two stars. The windowed-size
     # selection keeps the two, which split into one to fit and one in reserve.
@@ -87,7 +87,7 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
     if selection == "star_selection_hsm_gaia_90":
         # A stage that lost its detections still stops.
         lost = tmp_path / "lost"
-        (lost / "output/run_sp_exp_SxSePsf/sextractor_runner/output").mkdir(parents=True)
+        (lost / "output/run_sp_exp_SxSePsf/detection_runner/output").mkdir(parents=True)
         run = _run_exp_psf(lost, AFTER_DETECTION, env)
         assert run.returncode == 1 and "No files found matching" in run.stdout + run.stderr
     run = _run_exp_psf(exp, AFTER_DETECTION, env)
@@ -96,7 +96,7 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
     assert (not list(stage.glob("psfex_runner/output/*"))) is no_split
 
     # The verdict of the stage, given the other CCDs' detection and mask files.
-    for runner, n in (("sextractor_runner", 120), ("mask_query_runner", 40)):
+    for runner, n in (("detection_runner", 120), ("mask_query_runner", 40)):
         for i in range(n - 3):
             (stage / runner / "output" / f"f{i}").touch()
     monkeypatch.setenv("SP_PSF", "psfex")

@@ -171,7 +171,7 @@ decisions:
       jax_pixel_nonaffine), without PSFEx. Image simulations read the true PSF (fake) unless
       they ask for the fit. PSFEx and MCCD (Liaudat+2021), which fits one hybrid local+global
       model per exposure, stay as ShapePipe modules; the workflow runs neither. Values:
-      config_exp_jax_psf.ini#EXECUTION.MODULE = sextractor_runner,mask_query_runner,setools_runner,star_colour_runner,psfex_reg_runner,psfex_interp_runner.
+      config_exp_jax_psf.ini#EXECUTION.MODULE = detection_runner,mask_query_runner,setools_runner,star_colour_runner,psfex_reg_runner,psfex_interp_runner.
     options:
       psfex:
         label: PSFEx, independent per-CCD models

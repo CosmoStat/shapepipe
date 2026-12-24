@@ -106,64 +106,13 @@ outputs:
       command: >-
         shapepipe_run -c workflow/config/cfis/config_tile_Git.ini --tiles {inputs.tile_list}
         --out {output}
-  unions_tile_catalogues:
-    label: UNIONS DR6 tile catalogues
-    type: data
-    format: cat
-    description: >-
-      Source: vos:cfis/tiles_DR6/CFIS.<xxx.yyy>.r.cat. MegaPipe's SExtractor catalogue of
-      each DR6 tile (median 7.3 MB; about 0.17 TB for run 1). tile_detect joins ShapePipe's
-      own detections to it by mutual nearest neighbour within 1 px and takes its NUMBER, so
-      TILE_UNIQUE_ID and the PhotoPipe join (TILE_ID, NUMBER) = (tile, SeqNr) come from it,
-      and detections with no partner are dropped (detection.tile_detection). Read by tile_get_catalogue
-      (config_tile_Gic.ini) into MATCH_CATALOGUE (config_tile_Sx.ini).
-    inputs:
-    - tile_list
-    recipe:
-      command: >-
-        shapepipe_run -c workflow/config/cfis/config_tile_Gic.ini --tiles {inputs.tile_list}
-        --out {output}
-  dr6_exposures:
-    label: DR6 exposures, weights and flag images
-    type: data
-    format: fits
-    description: >-
-      Source: vos:cfis/pitcairn/<expid>p.fits.fz, vos:cfis/weights/<expid>p.weight.fits.fz,
-      vos:cfis/flags/<expid>p.flag.fits.fz. The Elixir-processed 40-CCD MegaCam exposures
-      behind each tile, with their weight maps and instrument flag images: medians 339 MB,
-      15 MB and 16 MB per exposure, 16,872 exposures and about 6.3 TB in run 1. The PSF is
-      modelled on them and ngmix fits their postage stamps; the flag image is the only mask
-      that reaches pixels (masking.pixel_mask_source). Read by exp_get_images (config_exp_Gie.ini),
-      exp_split (config_exp_Sp.ini), exp_psf, exp_maps and tile_vignets. Fir fetched them
-      from CADC; Nibi symlinked /project/def-mjhudson/unions-wl/exposures.
-    inputs:
-    - dr6_tile_stacks
-    recipe:
-      command: shapepipe_run -c workflow/config/cfis/config_exp_Gie.ini --out {output}
-  healsparse_masks:
-    label: DR6 sky-fixed mask ladder (dr6-2026-09-29)
-    type: data
-    format: hsp
-    description: >-
-      Source: vos:cfis/weak_lensing/ShapePipe/masks/ (ladder dr6-2026-09-29; Fir copy /project/def-waerbeke/cdaley/fir-assets/masks/dr6-2026-09-29/).
-      Eleven boolean healsparse maps (nside 131072, True = masked), one per bit of the UNIONS
-      mask: 1 and 2 star halos, 4 star bodies, 8 manual, 1024 MaxiMask without its
-      patches of up to 16 map pixels (scripts/python/drop_small_mask_patches.py), and 16, 32, 64, 128,
-      256, 2048 for no u, g, r, i, Subaru z or Pan-STARRS z data. Made by the mask group (Mike
-      Hudson) and declared final on 29 Sep 2026. make_cat queries them at each object's XWIN_WORLD/YWIN_WORLD
-      into MASK_<bit>_<name> columns (config_tile_Mc.ini MASK_EXT_PATHS); nothing in ShapePipe
-      cuts on them (masking.sky_mask_application). Every Fir batch records the same SHA-256s
-      (ASSETS.json); a re-query of these maps on 14 tiles from every commit and both sites
-      matches the catalogue's mask columns exactly.
-    recipe:
-      command: vcp vos:cfis/weak_lensing/ShapePipe/masks/ {output}
   container_image:
     label: ShapePipe runtime image
     type: data
     format: sif
     description: >-
       Source: shapepipe-develop-240b37e4.sif, sha256 94a791efd3de4eb585e95b5bb5c014f7ae3f5d3771bb46b41dffa4728ab43032.
-      The Apptainer image that supplies SExtractor, PSFEx and the Python stack (816 MB, built
+      The Apptainer image that supplies the binaries and the Python stack (816 MB, built
       from develop 240b37e4 on 28 Sep 2026). Run 1 ran each campaign's own ShapePipe source
       on top of it through PYTHONPATH, so the binaries and libraries are this image's and
       the code is the campaign's commit (universes.baseline_run1). Fir verified the SHA-256
@@ -253,14 +202,14 @@ decisions:
   postage_stamp_size:
     label: Postage-stamp size shared by vignets, ngmix stamps and PSF models
     rationale: >-
-      Every stamp width is 51 px (about 9.5 arcsec): the tile VIGNET (cut by the tile SExtractor
-      run), the multi-epoch vignetmaker stamps ngmix fits, and the exposure SExtractor VIGNET
-      the PSF is fitted to. Exposure-grid categories are sampled from
+      Every stamp width is 51 px (about 9.5 arcsec): the VIGNET that detection cuts on tiles
+      and on exposures, where the PSF is fitted to it, and the multi-epoch vignetmaker stamps ngmix
+      fits. Exposure-grid categories are sampled from
       the full tile segmentation, independently of the tile VIGNET width; categorical
       registration does not couple tile and exposure stamp widths. The stamp truncates the
-      wings of large galaxies. No rationale for 51 px is recorded.
-      Values: default_noimaflags.param#VIGNET = 51; default.param#VIGNET = 51;
-      VIGNETMAKER_RUNNER.STAMP_SIZE = 51.
+      wings of large galaxies. No rationale for 51 px is recorded. Values:
+      TILE_DETECTION_RUNNER.STAMP_SIZE = 51; config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; VIGNETMAKER_RUNNER.STAMP_SIZE
+      = 51.
     options:
       px_51:
         label: 51x51 px everywhere
@@ -276,10 +225,8 @@ decisions:
       exposure's own scale. Epochs are multiplied by header FSCALE before the joint fit, which
       puts them on zero-point 30 only if FSCALE = 10^(-0.4 (PHOTZP - 30)). Nothing in the
       repo checks this, but it held to 0.02% on a sampled exposure (2114045p). ngmix magnitudes
-      use MAG_ZP = 30. The tile SExtractor run uses a fixed zero-point of 30 (ZP_FROM_HEADER=False),
-      which assumes the MegaPipe stacks are calibrated to 30. Values: MAG_ZEROPOINT = 30.0;
-      config_tile_Sx.ini#SEXTRACTOR_RUNNER.ZP_FROM_HEADER = False; NGMIX_RUNNER.MAG_ZP = 30.0;
-      config_exp_jax_psf.ini#SEXTRACTOR_RUNNER.ZP_FROM_HEADER = True; SEXTRACTOR_RUNNER.ZP_KEY
+      use MAG_ZP = 30. Tile detection uses 30 too, which
+      assumes the MegaPipe stacks are calibrated to 30. Values: NGMIX_RUNNER.MAG_ZP = 30.0; config_exp_jax_psf.ini#DETECTION_RUNNER.ZP_KEY
       = PHOTZP.
     options:
       fixed_30_tiles_header_exposures:
@@ -287,7 +234,7 @@ decisions:
       header_everywhere:
         label: Per-image header zero-points on tiles too
         description: >-
-          ZP_FROM_HEADER=True for tile SExtractor; changes tile magnitudes only where a tile's
+          Changes tile magnitudes only where a tile's
           header zero-point differs from 30. ngmix MAG_ZP stays 30.
 prior_insights:
   des_psf_blacklist:
@@ -347,6 +294,7 @@ universes:
       masking.nexp_map_valid_psf_ccds: valid_psf_ccds
       masking.defect_map_from_flags: count_flagged_pixels
       detection.tile_detection: unions_catalogue
+      detection.detection_kernel: round
       detection.detection_threshold_policy: megapipe_tiles
       detection.deblending_policy: megapipe_tiles
       detection.background_model: auto_megapipe_tiles
@@ -425,10 +373,14 @@ universes:
       star_selection_psf.psf_brighter_fatter: flux_linear_x_bf
       shape_measurement.metacal_scheme: fusion_filter
       shape_measurement.metacal_engine: numba
-      detection.tile_detection: sextractor
+      detection.tile_detection: own
+      detection.detection_kernel: psf_and_counter_stretched
+      detection.detection_threshold_policy: psf_matched_tiles
+      detection.deblending_policy: saddle_2sigma
+      detection.zero_weight_interpolation: left_out
+      detection.spurious_detection_cleaning: light_it_stands_on
       detection.native_detection_columns: enabled
       detection.per_image_detection: per_image
-      detection.detection_threshold_policy: psf_matched_tiles
   v2_1_0_rc2:
     label: v2.1.0-rc.2 (stack-4)
     description: >-
@@ -449,9 +401,13 @@ universes:
       star_selection_psf.psf_brighter_fatter: none
       star_selection_psf.psf_rendering: stamp_phase
       detection.tile_detection: unions_catalogue
+      detection.detection_kernel: round
+      detection.detection_threshold_policy: megapipe_tiles
+      detection.deblending_policy: megapipe_tiles
+      detection.zero_weight_interpolation: interp_all
+      detection.spurious_detection_cleaning: clean_1
       detection.native_detection_columns: disabled
       detection.per_image_detection: tile
-      detection.detection_threshold_policy: megapipe_tiles
       shape_measurement.metacal_engine: auto_jax_numba
       shape_measurement.lm_max_iterations: cap_100
   stack_5_candidate:

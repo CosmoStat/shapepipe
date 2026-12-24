@@ -114,8 +114,6 @@ def apply_defaults(config):
     `hsc_z_fit: true` the z coadds in `inputs.tiles`, `aperture_photometry: true`
     what Tractor and the photo-z read, and a star
     selection with Gaia DR4's binaries the catalogue there.
-    A tile's own detections follow a PSF fitted to its exposures
-    (detection_defaults).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -145,7 +143,6 @@ def apply_defaults(config):
         if key not in TABLES:
             config[key] = _expand(config[key], variables)
     for key, value in (
-            ("native_detection_cols", True),
             ("tractor_photometry", bool(get(config, "tractor.bands")
                                         or get(config, "tractor.band_dirs"))),
             ("frostz_photoz", bool(get(config, "frostz.bundle")))):
@@ -172,25 +169,8 @@ def apply_defaults(config):
             and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
             and not config.get("gaia_binary_cat")):
         config["gaia_binary_cat"] = f"{get(config, 'inputs.aux')}/{GAIA_DR4}"
-    config.setdefault("per_image_detection", config["native_detection_cols"])
-    detection_defaults(config)
+    config.setdefault("per_image_detection", True)
     return config
-
-
-def detection_defaults(config):
-    """Fill the unset detection keys, in place, each from the one before it, so
-    that a run config can change or switch off one of them alone.
-
-    A run with the simulations' known PSF keeps SExtractor's round filter, since
-    the kernel is made from fitted PSF models.
-    """
-    if config.get("psf_model") == "psfex":
-        config.setdefault("detect_kernel", "coadd_psf_map")
-    if config.get("detect_kernel") == "coadd_psf_map":
-        config.setdefault("detect_thresh", 4.0)
-        config.setdefault("detect_segmentation", "round")
-        if config["detect_segmentation"] == "round":
-            config.setdefault("counter_psf_filter", True)
 
 
 def get(config, dotted):
@@ -295,9 +275,8 @@ def fitted_psf_prior(config):
 def fetches_gaia(config):
     """Whether the run gets each tile's Gaia stars itself: its catalogue
     masks them, on real sky, and no `gaia_star_cat` holds them already."""
-    return bool(config["native_detection_cols"]
-                and config.get("input_type", "data") == "data"
-                and not config.get("gaia_star_cat"))
+    return (config.get("input_type", "data") == "data"
+            and not config.get("gaia_star_cat"))
 
 
 def lacks_gaia_binaries(config):

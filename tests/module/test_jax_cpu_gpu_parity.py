@@ -35,7 +35,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,
     make_backend,
 )
-from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
     fit_tile_arrays,
     jax_backend,
@@ -179,63 +178,6 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
         _within(f"CCD {ccd} header terms",
                 [meta_b[k] - meta_a[k] for k in numbers],
                 [bound * max(abs(meta_a[k]), 1.0) for k in numbers])
-
-
-# --------------------------------------------------------------------------- #
-# PSF-matched detection image
-# --------------------------------------------------------------------------- #
-
-@pairs("scipy", "cpu", "gpu")
-def test_detection_image(pair, monkeypatch):
-    """Noise and a star 2e4 times the noise of the filtered image.
-
-    float32 Fourier transforms of one cell at a time, with the margin of
-    half a PSF stamp around it. A transform of N pixels rounds each output by
-    about ``EPS32 sqrt(log2 N)``, 4 ``EPS32`` here, of the largest value it
-    takes in; there is one forward and one back. So 8 ``EPS32`` of the
-    largest value in the cell and its margin: 0.02 of the noise in the star's
-    cell and in the one whose margin the star falls in, 1e-5 of it elsewhere.
-    The GPU transforms a row of cells as one batch, and a faint cell's
-    rounding there grows with the brightest cell of its row, so with a GPU
-    the largest value is the row's.
-    """
-    rng = np.random.default_rng(11)
-    img = rng.normal(size=(256, 256)).astype(np.float32)
-    weight = np.ones_like(img)
-    weight[:8] = 0.0
-    yy, xx = np.mgrid[-7:8, -7:8]
-    x, y = (a.ravel() for a in np.meshgrid([32.0, 128.0, 224.0],
-                                           [32.0, 128.0, 224.0]))
-    psf = np.array([np.exp(-0.5 * ((xx / (1.5 + a / 900)) ** 2
-                                   + (yy / (1.5 + b / 900)) ** 2))
-                    for a, b in zip(x, y)])
-    psf /= psf.sum(axis=(1, 2), keepdims=True)
-    grid = {"psf": psf, "x": x, "y": y, "n_exp": np.ones(9, dtype=int)}
-    noise = np.sqrt((psf[4] ** 2).sum())
-    img[83:98, 130:145] += 2e4 * noise * psf[4] / (psf[4] ** 2).sum()
-    engine = dk._detection_image_jax
-
-    def stage(name):
-        if name == "scipy":
-            return dk.detection_image(img, weight, grid, 15, backend="cpu")
-        monkeypatch.setattr(dk, "_resolve_detect_backend", lambda _: "gpu")
-        monkeypatch.setattr(dk, "_detection_image_jax",
-                            functools.partial(engine, platform=name))
-        return dk.detection_image(img, weight, grid, 15)
-
-    a, b = (stage(name) for name in pair)
-    assert 1.8e4 < a.max() / noise < 2.2e4
-    spans = [[(c0, c1) for c0, c1, _ in dk._cell_spans(np.unique(c), 256)]
-             for c in (y, x)]
-    largest, margin = np.empty_like(a), 15 // 2
-    for r0, r1 in spans[0]:
-        for c0, c1 in spans[1]:
-            columns = slice(None) if "gpu" in pair else slice(
-                max(c0 - margin, 0), c1 + margin)
-            largest[r0:r1, c0:c1] = np.abs(
-                a[max(r0 - margin, 0):r1 + margin, columns]).max()
-    _within("filtered image, in its noise", (b - a) / noise,
-            8 * EPS32 * largest / noise)
 
 
 # --------------------------------------------------------------------------- #

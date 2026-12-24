@@ -416,6 +416,7 @@ def main():
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
     share = int(os.environ.get("SP_ALLOC_SHARE", "1"))
+    os.makedirs(os.environ["SLURM_TMPDIR"], exist_ok=True)
     if shards.get("min_free_gb"):
         decline_full_node(float(shards["min_free_gb"]) * share)
     cores = len(os.sched_getaffinity(0)) // share

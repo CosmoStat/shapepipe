@@ -18,25 +18,17 @@ def _make_campaign(path, mode="data", psf="psfex", **extra):
 
 
 def test_default_detection_reads_the_psf(tmp_path, resolve_dag):
-    """By default objects are chosen on the PSF-filtered tile and outlined through
-    the counter-stretched filter, with the native columns and detection on each
-    metacalibrated image."""
+    """By default the tile is detected with filters made from its exposures'
+    PSFs, and detected again on each metacalibrated image."""
     gaia = tmp_path / "gaia_stars.npz"
     gaia.write_bytes(b"placeholder")
     c = _make_campaign(tmp_path / "selfdet", gaia_star_cat=str(gaia))
     with resolve_dag(c) as r:
         j = r.jobs_for("tile_detect")[0]
         assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
-        assert "SP_NATIVE_DETECTION_COLS='True'" in j.params.pre
         assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
-        assert "detect_kernel.py --kind coadd_psf_map" in j.params.pre
-        assert "DETECT_THRESH    4.0" in j.params.pre
-        assert "PSF_DETECTION_DOT_SEX" in j.params.pre
-        assert "--counter-strength 0.6" in j.params.pre
-        assert j.resources["mem_mb"] == 5000
         m = r.jobs_for("final_cat_merge")[0]
         assert "final_cat_native.param" in m.shellcmd
-        # Detection repeated on each metacalibrated image comes with it.
         assert "final_cat_per_image.param" in m.shellcmd
         for ng in r.jobs_for("tile_ngmix"):
             assert "config_tile_Ng_per_image.ini" in ng.shellcmd
@@ -90,52 +82,9 @@ def test_per_image_detection_on_simulations_with_the_true_psf(tmp_path, resolve_
             assert "SP_TILE_VIGNETS_MODULES='fake_interp_runner'" in job.params.pre
 
 
-@pytest.mark.parametrize("extra, args", [
-    ({}, ["--pattern star_split_ratio_90"]),
-    ({"psf_star_selection": "star_selection_hsm_gaia"}, []),
-])
-@pytest.mark.parametrize("kernel", ["coadd_psf_map", None])
-def test_detection_takes_the_psf_models_the_shapes_take(
-        tmp_path, resolve_dag, extra, args, kernel):
-    """The detection scripts are told how the PSF files are named, which follows
-    the held-out fraction."""
-    c = _make_campaign(tmp_path / "campaign", detect_kernel=kernel,
-                       counter_psf_filter=True, **extra)
-    with resolve_dag(c) as r:
-        pre = r.jobs_for("tile_detect")[0].params.pre
-    assert pre.count("--pattern") == len(args)
-    assert all(a in pre for a in args)
-
-
-@pytest.mark.parametrize(
-    "overrides,match",
-    [
-        (
-            {"native_detection_cols": "yes"},
-            "must be true or false",
-        ),
-        (
-            {"gaia_star_cat": "/nonexistent/gaia.npz"},
-            "does not exist on disk",
-        ),
-        (
-            {"counter_psf_filter": False,
-             "counter_psf_strength": 0.6},
-            "requires counter_psf_filter: true",
-        ),
-        (
-            {"counter_psf_filter": True,
-             "counter_psf_strength": 0.0},
-            "must be in",
-        ),
-    ],
-)
-def test_self_contained_validation_rejects_bad_configs(
-    overrides, match, tmp_path, resolve_dag
-):
-    """Parse-time guards reject invalid self-contained detection configs."""
-    c = _make_campaign(tmp_path / "bad", mode="data", **overrides)
-    with pytest.raises(WorkflowError, match=match):
+def test_a_gaia_file_that_is_not_there_stops_the_run(tmp_path, resolve_dag):
+    c = _make_campaign(tmp_path / "bad", gaia_star_cat="/nonexistent/gaia.npz")
+    with pytest.raises(WorkflowError, match="does not exist on disk"):
         with resolve_dag(c):
             pass
 

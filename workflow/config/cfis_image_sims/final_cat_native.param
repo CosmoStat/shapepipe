@@ -1,6 +1,4 @@
-# Self-contained Stage 2 detection columns (run config native_detection_cols: true):
-# appended to final_cat.param when native_detection_cols is enabled under
-# tile_detection: sextractor.
+# Columns tile_detect makes from the tile and Gaia, appended to final_cat.param.
 
 OBJECT_ID
 PSF_DET
