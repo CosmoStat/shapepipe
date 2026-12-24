@@ -1149,6 +1149,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("native", NATIVE_DETECTION_COLS),
         ("per_image", PER_IMAGE_DETECTION),
         ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
+        ("photoz_table", BPZ_DIR and BPZ_TABLE and not FROSTZ_PHOTOZ),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
         ("genshear", SHAPE_ESTIMATOR in ("genshear", "both")),

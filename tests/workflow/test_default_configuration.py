@@ -279,7 +279,17 @@ def test_the_r_band_with_a_photoz_table_fits_the_colour_term(plan, colours, phot
         assert exports[rule]["SP_BPZ_DIR"] == photoz_table["bpz_dir"]
         assert exports[rule]["SP_BPZ_TABLE"] == photoz_table["bpz_table"]
     assert exports["tile_make_cat"]["SP_CHROMATIC_PSF"] == "True"
-    assert "final_cat_colour.param" in jobs["final_cat_merge"].shellcmd
+    merge = jobs["final_cat_merge"].shellcmd
+    assert "final_cat_colour.param" in merge and "final_cat_photoz_table.param" in merge
+    assert "final_cat_frostz.param" not in merge
+
+
+def test_frostz_brings_the_colour_columns_beside_a_photoz_table(
+        plan, colours, photometry, photoz_table):
+    _, jobs, _ = plan(gaia_colour_cat=colours, **photometry, **photoz_table)
+    merge = jobs["final_cat_merge"].shellcmd
+    assert "final_cat_frostz.param" in merge
+    assert "final_cat_photoz_table.param" not in merge
 
 
 @pytest.mark.parametrize("key", ["bpz_dir", "bpz_table"])

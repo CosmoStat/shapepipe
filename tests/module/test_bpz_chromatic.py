@@ -5,6 +5,7 @@ import logging
 import math
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -25,11 +26,16 @@ from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     parse_tile_id,
     star_spectral_moments,
 )
+from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     PSFExInterpolator,
     native_psf_stamps,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.pipeline.config import CustomParser
+from tests.module.test_make_cat import _write_ngmix_cat
+
+CONFIG = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
 
 
 def _write_synthetic_bpz_npz(path: Path, lam0: float = 640.0):
@@ -372,6 +378,38 @@ def test_a_tile_without_photoz_says_so_in_its_log(tmp_path, status):
     assert len(said) == (status == "missing")
     with SqliteDict(str(store)) as db:
         assert [list(db[k]) for k in ("1", "2", "3")] == [["2236653-22"]] * 3
+
+
+def test_the_catalogue_keeps_the_colour_each_psf_was_evaluated_at(tmp_path):
+    """B_LN and V_DCR are the object's own from the photo-z table, and the
+    reference colour of its PSF model where it has none."""
+    table = tmp_path / "bpz.npz"
+    _write_synthetic_bpz_npz(table)
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    _, _, ra, dec, _ = _tile_psf(
+        probe, _write_extract(probe / "e", "144.300", np.zeros(1), np.zeros(1)), table)
+    extract = _write_extract(tmp_path / "extract", "144.300", ra[:2], dec[:2])
+    cat, store, _, _, log = _tile_psf(tmp_path, extract, table)
+    ngmix = tmp_path / "ngmix-144-300.fits"
+    _write_ngmix_cat(ngmix, [1, 2, 3])
+    config = CustomParser()
+    config.read_dict({"MAKE_CAT_RUNNER": {
+        "SHAPE_MEASUREMENT_TYPE": "ngmix", "SAVE_PSF_DATA": "True", "N_EPOCH_SLOTS": "3",
+        "CHROMATIC_PSF": "True", "BPZ_DIR": str(extract), "BPZ_TABLE": str(table)}})
+    make_cat_runner([str(cat), str(store), str(ngmix)], {"output": str(tmp_path)},
+                    "-144-300", config, "MAKE_CAT_RUNNER", log)
+    b_own, v_own, _ = BPZChromaticTable(table).evaluate(np.array([0.6]), np.array([2.5]))
+    with h5py.File(tmp_path / "final_cat-144-300.hdf5") as final:
+        assert final["PSF_COLOUR_OWN"][()].tolist() == [1, 1, 0]
+        # The synthetic model's header puts its reference at the mean star.
+        np.testing.assert_allclose(final["B_LN"][()], [*b_own, *b_own, MEAN_STAR_BLN_644])
+        np.testing.assert_allclose(final["V_DCR"][()], [*v_own, *v_own, MEAN_STAR_VDCR])
+        assert abs(b_own[0] - MEAN_STAR_BLN_644) > 1e-4
+        listed = [line for p in ("final_cat_colour", "final_cat_photoz_table")
+                  for line in (CONFIG / f"{p}.param").read_text().split()
+                  if line in final]
+        assert set(listed) >= {"PSF_COLOUR_OWN", "B_LN", "V_DCR"}
 
 
 def test_chromatic_guardrails_reject_silent_noop(tmp_path):

@@ -2081,12 +2081,20 @@ class PSFExInterpolator(object):
             exp_meta[exp_name]["n_ccd_valid"] += 1
             exp_meta[exp_name]["n_psf"] += len(obj_id)
             key = f"{exp_name}-{ccd}"
+            # (b_ln, V_DCR) of the PSF an object without its own colour gets;
+            # make_cat writes it in the B_LN and V_DCR columns.
+            colour_ref = None
+            if tile_sed is not None and not self._frostz_sed:
+                psf_hdr = fits.getheader(dot_psf_path, 1)
+                colour_ref = (psf_hdr["JPSF_RBL"], psf_hdr["JPSF_RVD"])
             for k in range(len(obj_id)):
                 entry = {"VIGNET": psfs[k]}
                 if off_rc is not None:
                     entry["OFFSET"] = off_rc[k]
                 if shapes is not None:
                     entry["SHAPES"] = _hsm_columns(shapes[k], "PSF")
+                if colour_ref is not None:
+                    entry["COLOUR_REF"] = colour_ref
                 output_dict[obj_id[k]][key] = entry
 
         for exp_name, m in exp_meta.items():
