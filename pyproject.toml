@@ -43,7 +43,7 @@ dependencies = [
     "termcolor",
     "tqdm>=4.68.1",
     "vos>=3.6",
-    "weightmask>=0.3.0",
+    "weightmask>=0.4.0",
     "ngmix>=2.4",
     "metacal",               # METACAL_NOISE=fusion (FusionFilter)
     "jax>=0.12.1",           # CPU build; the `cuda` extra adds the GPU plugin
@@ -105,6 +105,8 @@ metacal = { git = "https://github.com/cailmdaley/metacal", rev = "808cb2934fe3e0
 # The column grammar uses cs_util's size (T = 2*sigma^2) and ellipticity
 # conversions. Resolve develop at lock generation; uv.lock pins the commit.
 cs_util = { git = "https://github.com/CosmoStat/cs_util", branch = "develop" }
+# Pin astroai/weightmask to the PR #82 merge commit until 0.4.0 is on PyPI.
+weightmask = { git = "https://github.com/astroai/weightmask", rev = "50c80acdce38de6260a7ba3f46365cb4f9317e3d" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv
