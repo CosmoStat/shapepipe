@@ -116,6 +116,13 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
     of the peak, and 1e-10 in ellipticity and ln T, 1e-7 of the errors the
     fit reports (1e-3 and 8e-3).
 
+    The stamps come from conjugate gradients stopped after a fixed number of
+    steps, and how much those amplify the rounding depends on the stars. Of
+    three real exposures, one agrees between a CPU and a GPU to 4e-12 of the
+    peak and two to 2e-8 and 3e-8, 5e-6 of the ellipticity's error; changing
+    the last digit of the pixels on one CPU moves the first by 3e-12 and one
+    of the others by 5e-9.
+
     The Gaussian process's hyperparameters come from an optimizer that stops
     at a relative tolerance of 1e-5. They are compared on their own, and both
     devices then take the first one's, so that the optimizer's stopping point
@@ -187,11 +194,15 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
 def test_detection_image(pair, monkeypatch):
     """Noise and a star 2e4 times the noise of the filtered image.
 
-    float32 Fourier transforms of one cell at a time. A transform of N pixels
-    rounds each output by about ``EPS32 sqrt(log2 N)``, 4 ``EPS32`` here, of
-    the cell's largest value; there is one forward and one back. So 8
-    ``EPS32`` of the cell's largest value: 0.02 of the noise in the star's
-    cell, and 1e-5 of it elsewhere.
+    float32 Fourier transforms of one cell at a time, with the margin of
+    half a PSF stamp around it. A transform of N pixels rounds each output by
+    about ``EPS32 sqrt(log2 N)``, 4 ``EPS32`` here, of the largest value it
+    takes in; there is one forward and one back. So 8 ``EPS32`` of the
+    largest value in the cell and its margin: 0.02 of the noise in the star's
+    cell and in the one whose margin the star falls in, 1e-5 of it elsewhere.
+    The GPU transforms a row of cells as one batch, and a faint cell's
+    rounding there grows with the brightest cell of its row, so with a GPU
+    the largest value is the row's.
     """
     rng = np.random.default_rng(11)
     img = rng.normal(size=(256, 256)).astype(np.float32)
@@ -206,7 +217,7 @@ def test_detection_image(pair, monkeypatch):
     psf /= psf.sum(axis=(1, 2), keepdims=True)
     grid = {"psf": psf, "x": x, "y": y, "n_exp": np.ones(9, dtype=int)}
     noise = np.sqrt((psf[4] ** 2).sum())
-    img[83:98, 73:88] += 2e4 * noise * psf[4] / (psf[4] ** 2).sum()
+    img[83:98, 130:145] += 2e4 * noise * psf[4] / (psf[4] ** 2).sum()
     engine = dk._detection_image_jax
 
     def stage(name):
@@ -221,10 +232,13 @@ def test_detection_image(pair, monkeypatch):
     assert 1.8e4 < a.max() / noise < 2.2e4
     spans = [[(c0, c1) for c0, c1, _ in dk._cell_spans(np.unique(c), 256)]
              for c in (y, x)]
-    largest = np.empty_like(a)
+    largest, margin = np.empty_like(a), 15 // 2
     for r0, r1 in spans[0]:
         for c0, c1 in spans[1]:
-            largest[r0:r1, c0:c1] = np.abs(a[r0:r1, c0:c1]).max()
+            columns = slice(None) if "gpu" in pair else slice(
+                max(c0 - margin, 0), c1 + margin)
+            largest[r0:r1, c0:c1] = np.abs(
+                a[max(r0 - margin, 0):r1 + margin, columns]).max()
     _within("filtered image, in its noise", (b - a) / noise,
             8 * EPS32 * largest / noise)
 
@@ -233,9 +247,13 @@ def test_detection_image(pair, monkeypatch):
 # Tractor photometry
 # --------------------------------------------------------------------------- #
 
-def _tractor_scenes(seed, n_scenes=4):
+NEIGHBOUR = np.array([250, 180, 120], np.float32)
+
+
+def _tractor_scenes(seed, n_scenes=4, brighter=1):
     """Noisy stamps of two blended galaxies (one, in the first scene) in three
-    bands: the arguments of ``fit_scenes`` after the PSF, and the PSF stamps."""
+    bands: the arguments of ``fit_scenes`` after the PSF, and the PSF stamps.
+    The second galaxy has ``brighter`` times the fluxes ``NEIGHBOUR``."""
     rng = np.random.default_rng(seed)
     size, n_bands, n_src = 32, 3, 2
     psfs = np.stack(
@@ -249,7 +267,7 @@ def _tractor_scenes(seed, n_scenes=4):
           + rng.uniform(-1, 1, (n_scenes, 2)) * [0.5, 1]).astype(np.float32)
     theta = np.array([[0.2, -0.15, np.log(2.2), 1.6, 0.12, -0.08],
                       [-0.1, 0.2, np.log(1.5), 1.0, -0.1, 0.1]], np.float32)
-    flux = np.array([[400, 700, 900], [250, 180, 120]], np.float32)
+    flux = np.stack([[400, 700, 900], brighter * NEIGHBOUR]).astype(np.float32)
     data = rng.normal(size=(n_scenes, n_bands, size, size)).astype(np.float32)
     for i in range(n_scenes):
         data[i] += _render_scene(
@@ -298,25 +316,38 @@ def _objective(psfs, scenes, i, theta, sky):
     return value, hessian
 
 
+@pytest.mark.parametrize("brighter", [1, 100])
 @pytest.mark.parametrize("sky", [False, True])
 @pairs("numpy", "cpu", "gpu")
-def test_tractor_at_the_same_parameters(pair, sky):
+def test_tractor_at_the_same_parameters(pair, sky, brighter):
     """Fluxes, errors and chi2 of given galaxy shapes: those NumPy fits.
 
     The stamps, templates and sums are float32 and the linear solves float64.
-    A sum over a template, itself a transform of an interpolated table, is
-    good to some 20 ``EPS32``. A flux F known to s then moves by 20 ``EPS32``
-    F, 2e-4 of s at the brightest, F/s = 70: bound 1e-3 of s. A variance is one over such a
-    sum, bound 1e-5; the variance with the shape marginalized subtracts two
-    of them that nearly cancel, bound 2e-4. chi2, a plain sum over the
-    pixels, is good to 20 ``EPS32``.
+    A source's template, a transform of an interpolated table, is good to 20
+    to 60 ``EPS32``, depending on the processor, and so is what its light adds
+    to the sums; the bounds take 100. A flux of error s then moves by 100
+    ``EPS32`` (F/s) s, with F/s that of the brightest source in the scene:
+    8e-4 of s at F/s = 70, 0.04 of s next to a source at 3000. chi2, a sum
+    over the pixels, rounds by 20 ``EPS32``, and the light subtracted, off by
+    that shift, moves it by up to twice the shift times sqrt(chi2). A variance
+    is one over a sum of templates, bound 1e-5; the variance with the shapes
+    marginalized subtracts two of them that nearly cancel, bound 2e-4, and
+    5e-4 with the bright neighbour's shape among them.
+
+    The two sources overlap by less than half. Where two templates are nearly
+    the same (0.3% of the fluxes of a real tile), the solve amplifies the
+    rounding with the variance it returns.
     """
     for seed in range(4):
-        psfs, scenes = _tractor_scenes(seed)
+        psfs, scenes = _tractor_scenes(seed, brighter=brighter)
         theta = _fit_scenes("numpy", psfs, scenes, n_iter=12, sky=sky)["theta"]
         a, b = (_fit_scenes(e, psfs, {**scenes, "theta0": theta}, n_iter=0,
                             sky=sky) for e in pair)
         np.testing.assert_array_equal(a["theta"], b["theta"])
+        shift = 100 * EPS32 * np.maximum(
+            a["flux"] * a["flux_ivar"] ** 0.5,
+            brighter * NEIGHBOUR * a["flux_ivar_iso"] ** 0.5
+            * scenes["active"][:, 1:])
         for flux, err in (
             ("flux", a["flux_ivar"] ** -0.5),
             ("psf_flux", a["psf_flux_ivar"] ** -0.5),
@@ -324,16 +355,18 @@ def test_tractor_at_the_same_parameters(pair, sky):
             ("gaap", a["gaap_err"]),
             ("skysig", 1.0),
         ):
-            _within(f"{flux}, in its error", (b[flux] - a[flux]) / err, 1e-3)
+            _within(f"{flux}, in its error", (b[flux] - a[flux]) / err, shift)
         for name, bound in (
             ("flux_ivar", 1e-5), ("flux_ivar_iso", 1e-5),
             ("psf_flux_ivar", 1e-5), ("gaap_err", 1e-5), ("sw_var", 1e-5),
-            ("flux_var_tot", 2e-4), ("chi2b", 20 * EPS32),
-            ("psf_chi2", 20 * EPS32),
+            ("flux_var_tot", 2e-4 if brighter == 1 else 5e-4),
+            ("chi2b", 20 * EPS32 + 2 * shift / a["chi2b"] ** 0.5),
+            ("psf_chi2", 20 * EPS32 + 2 * shift / a["psf_chi2"] ** 0.5),
         ):
             _within(f"{name}, relative", b[name] / a[name] - 1, bound)
-        for name in ("rchisq", "fracflux", "fracmasked"):
-            _within(name, b[name] - a[name], 1e-5)
+        if brighter == 1:
+            for name in ("rchisq", "fracflux", "fracmasked"):
+                _within(name, b[name] - a[name], 1e-5)
 
 
 @pytest.mark.parametrize("sky", [False, True])
@@ -372,6 +405,30 @@ def test_tractor_fits_reach_the_same_minimum(pair, sky):
         _within("ellipticity", b["theta"][:, 0, 4:] - a["theta"][:, 0, 4:],
                 most * PRIOR_SIG[4])
     assert n_smooth >= 8
+
+
+@pairs("numpy", "cpu", "gpu")
+def test_tractor_fits_beside_a_bright_star(pair):
+    """Galaxies next to a source of S/N 3e4: most fits agree, a few do not.
+
+    chi2 is then dominated by how well the star is modeled, and twelve steps
+    do not always bring such a fit to its minimum. Where it stops depends on
+    the rounding: NumPy and JAX on one CPU stop more than 0.14 of the flux's
+    error apart in about 4% of these scenes, by up to 1.5 times the error,
+    and a CPU and a GPU in 4 to 10%. On a real tile 2% of all scenes do
+    between a CPU and a GPU, and 1% on one device when the positions move by
+    4e-7 arcsec. The median here is near 0.03 of the error.
+    """
+    shift = []
+    for seed in range(30):
+        psfs, scenes = _tractor_scenes(seed, brighter=1000)
+        a, b = (_fit_scenes(e, psfs, scenes, n_iter=12) for e in pair)
+        shift.extend(np.abs(
+            (b["flux"] - a["flux"]) / a["flux_var_tot"] ** 0.5).max(1))
+    print(f"flux, in its error: median {np.median(shift):.2g}, largest"
+          f" {np.max(shift):.2g}; {np.mean(np.array(shift) > 0.14):.1%} above 0.14")
+    assert np.median(shift) < 0.1
+    assert np.mean(np.array(shift) > 0.14) < 0.2
 
 
 @pairs("numpy", "cpu", "gpu")
