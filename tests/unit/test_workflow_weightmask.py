@@ -4,7 +4,7 @@ Verifies that:
 - Setting `exposure_masking: survey` expands every exposure and tile config
   identically to `split_exp_runner`.
 - `exposure_masking: weightmask` (data default) switches
-  `SEXTRACTOR_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
+  `DETECTION_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
   `exp_maps.py --flag-dir` without breaking any committed config or
   completeness invariant.
 """
@@ -46,14 +46,14 @@ def test_exp_psf_config_switches_weight_and_flag_dir(monkeypatch):
 
     parser = CustomParser()
     parser.read(CONFIG_DIR / "config_exp_jax_psf.ini")
-    default_dirs = parser.getlist("SEXTRACTOR_RUNNER", "INPUT_DIR")
+    default_dirs = parser.getlist("DETECTION_RUNNER", "INPUT_DIR")
     assert default_dirs == [
         "/tmp/run/output/run_sp_exp_Sp/split_exp_runner/output",
         "/tmp/run/output/run_sp_exp_Sp/split_exp_runner/output",
     ]
 
     monkeypatch.setenv("SP_EXP_MASK_SUBDIR", "run_sp_exp_Wm/weightmask_runner")
-    wm_dirs = parser.getlist("SEXTRACTOR_RUNNER", "INPUT_DIR")
+    wm_dirs = parser.getlist("DETECTION_RUNNER", "INPUT_DIR")
     assert wm_dirs == [
         "/tmp/run/output/run_sp_exp_Wm/weightmask_runner/output",
         "/tmp/run/output/run_sp_exp_Sp/split_exp_runner/output",
@@ -88,7 +88,7 @@ def test_file_handler_resolves_weight_and_flag_from_weightmask_first(
     monkeypatch.setenv("SP_EXP_MASK_SUBDIR", "run_sp_exp_Wm/weightmask_runner")
     parser = CustomParser()
     parser.read(CONFIG_DIR / "config_exp_jax_psf.ini")
-    dir_list = parser.getlist("SEXTRACTOR_RUNNER", "INPUT_DIR")
+    dir_list = parser.getlist("DETECTION_RUNNER", "INPUT_DIR")
 
     fh = FileHandler.__new__(FileHandler)
     fh._verbose = False
@@ -118,8 +118,8 @@ def test_tile_vignets_config_switches_mask_runner(monkeypatch):
         "split_exp_runner",
         "split_exp_runner",
         "split_exp_runner",
-        "sextractor_runner",
-        "sextractor_runner",
+        "detection_runner",
+        "detection_runner",
     ]
 
     monkeypatch.setenv("SP_EXP_MASK_RUNNER", "weightmask_runner")
@@ -127,8 +127,8 @@ def test_tile_vignets_config_switches_mask_runner(monkeypatch):
         "weightmask_runner",
         "split_exp_runner",
         "weightmask_runner",
-        "sextractor_runner",
-        "sextractor_runner",
+        "detection_runner",
+        "detection_runner",
     ]
 
 

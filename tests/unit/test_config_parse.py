@@ -238,13 +238,13 @@ def test_module_sections_check_catches_a_missing_singleton_section():
 
     parser = configparser.ConfigParser()
     parser.read(config_path)
-    assert parser.has_section("SEXTRACTOR_RUNNER")
+    assert parser.has_section("DETECTION_RUNNER")
 
-    parser.remove_section("SEXTRACTOR_RUNNER")
+    parser.remove_section("DETECTION_RUNNER")
 
     problems = _missing_required_keys(parser)
 
-    assert any("SEXTRACTOR_RUNNER" in problem for problem in problems)
+    assert any("DETECTION_RUNNER" in problem for problem in problems)
 
 
 def _expanded(value):

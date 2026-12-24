@@ -228,20 +228,18 @@ def test_optional_path_with_an_unknown_variable_is_reported():
 
 
 @pytest.mark.parametrize("over, on", [
-    ({}, {"native_detection_cols", "per_image_detection"}),
-    ({"native_detection_cols": False}, set()),
-    ({"per_image_detection": False}, {"native_detection_cols"}),
-    ({"native_detection_cols": False, "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
-    ({"native_detection_cols": False, "tractor": {"bands": "u,r"},
+    ({}, {"per_image_detection"}),
+    ({"per_image_detection": False}, set()),
+    ({"per_image_detection": False, "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
+    ({"per_image_detection": False, "tractor": {"bands": "u,r"},
       "frostz": {"bundle": "/b.npz"}},
      {"tractor_photometry", "frostz_photoz"}),
-    ({"native_detection_cols": False, "tractor": {"n_workers": 8},
+    ({"per_image_detection": False, "tractor": {"n_workers": 8},
       "frostz": {"n_workers": 8}, "inputs": {"aux": "/aux"}}, set()),
 ])
 def test_switches_follow_the_key_they_depend_on(over, on):
     cfg = run_config.apply_defaults(_machine_config("/b", **over))
-    switches = ("native_detection_cols", "per_image_detection",
-                "tractor_photometry", "frostz_photoz")
+    switches = ("per_image_detection", "tractor_photometry", "frostz_photoz")
     assert {k for k in switches if cfg[k]} == on
 
 
@@ -269,25 +267,6 @@ def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(
 def test_an_unknown_band_is_refused():
     with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
         run_config.photometry_bands({"tractor": {"bands": "r,y"}})
-
-
-FITTED = {"psf_model": "psfex"}
-ALL_FOUR = {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
-            "detect_segmentation": "round", "counter_psf_filter": True}
-
-
-@pytest.mark.parametrize("over, detection", [
-    (FITTED, ALL_FOUR),
-    ({**FITTED, "psf_model": "fake"}, {}),
-    ({**FITTED, "detect_kernel": None}, {"detect_kernel": None}),
-    ({**FITTED, "detect_segmentation": "map"},
-     {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
-      "detect_segmentation": "map"}),
-    ({**FITTED, "counter_psf_filter": False}, {**ALL_FOUR, "counter_psf_filter": False}),
-])
-def test_each_detection_key_follows_the_one_before_it(over, detection):
-    cfg = run_config.apply_defaults(_machine_config("/b", **over))
-    assert {k: cfg[k] for k in ALL_FOUR if k in cfg} == detection
 
 
 COLOURS = {"tractor": {"bands": "g,r"}, "frostz": {"bundle": "/b.npz"}}
