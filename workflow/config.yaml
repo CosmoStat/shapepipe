@@ -546,7 +546,8 @@ psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 # Colours of the PSF stars, for a PSF with a colour term: a table (.npz, Parquet,
-# FITS or CSV) of ra, dec and bp_rp from Gaia, one row per star. Leaving it unset
+# FITS or CSV) of ra, dec and Gaia DR3 bp_rp (the 2D gaia2d_desi table is
+# calibrated on DR3 BP-RP), one row per star. Leaving it unset
 # when the colour term is active stops the run; write gaia_colour_cat: none to
 # give every star the mean UNIONS star's colour.
 # gaia_colour_cat: /path/to/gaia_colours.npz
