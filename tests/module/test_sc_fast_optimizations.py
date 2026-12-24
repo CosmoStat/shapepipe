@@ -514,7 +514,7 @@ def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
         "psfex_reg_prior": "stack5",
     })
     allocation.check_jax(cfg, "/tmp/sandbox", {})
-    assert seen and "PYTHONPATH=/opt/jaxcpu" in seen[0]
+    assert any(a.startswith("PYTHONPATH=") and a.endswith(":/opt/jaxcpu") for a in seen[0])
     assert "JAX_PLATFORMS=cpu" in seen[0]
     assert seen[0][-3:] == ["python", "-c", "import jax"]
 
