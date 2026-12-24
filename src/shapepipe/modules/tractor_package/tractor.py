@@ -357,7 +357,10 @@ def fit_tile_arrays(
         A second fit starts from the shapes the first one found.
         """
         bucket = buckets[b]
-        chunk = eng.chunk_for(bucket.S, bucket.K, n_bands, budget=budget)
+        chunk = eng.chunk_for(
+            bucket.S, bucket.K, n_bands, budget=budget,
+            platform=jax_dev.platform,
+        )
         if pool is not None:
             # Several parts a worker, since some scenes take far more steps.
             parts = np.array_split(loc, min(len(loc), 4 * n_workers))
@@ -660,6 +663,7 @@ class TractorPhotometry:
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
+        grid: dict[str, np.ndarray] = {}
 
         def _load_and_prep(band_name: str):
             loaded = tile.load_band_image(
@@ -667,8 +671,13 @@ class TractorPhotometry:
                 weightless=self.weightless_bands,
             )
             img_b, iv_b, hdr_b, good_b = loaded
+            if not grid:  # the first band sets the grid of all
+                x, y = tile.pixel_xy(hdr_b, ra, dec)
+                grid.update(x=x, y=y, clear=tile.clear_of_objects(
+                    img_b.shape, x, y, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
+                ))
             img_c, iv_c, inf = tile.calibrate_band(
-                img_b, iv_b, good_b, inplace=True
+                img_b, iv_b, good_b, inplace=True, clear=grid["clear"]
             )
             del good_b
             return band_name, img_c, iv_c, hdr_b, inf
@@ -739,7 +748,8 @@ class TractorPhotometry:
                 for bn, infb in pool.map(_load_into_slot, range(1, n_avail)):
                     band_info[bn] = infb
 
-        x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
+        x_pix, y_pix = grid["x"], grid["y"]
+        del grid["clear"]
         stars, fr_star = tile.select_stars(
             cat["MAG_AUTO"],
             cat["FLUX_RADIUS"],
