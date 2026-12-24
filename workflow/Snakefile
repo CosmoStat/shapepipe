@@ -48,6 +48,12 @@ if _unresolved:
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
         "your run config.")
 
+try:
+    TRACTOR_BANDS = run_config.photometry_bands(config)
+    FETCHED_BANDS = run_config.fetched_bands(config)
+except ValueError as err:
+    raise WorkflowError(str(err)) from None
+
 # The image, which allocation.py has unpacked on the node.
 container: config["container"]
 
@@ -419,11 +425,6 @@ TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
 FROSTZ_BUNDLE = run_config.photoz_bundle(config)
 FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
 APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
-try:
-    TRACTOR_BANDS = run_config.photometry_bands(config)
-    FETCHED_BANDS = run_config.fetched_bands(config)
-except ValueError as err:
-    raise WorkflowError(str(err)) from None
 if FROSTZ_PHOTOZ and not TRACTOR_CFG.get("dust_map"):
     raise WorkflowError("frostz.bundle needs tractor.dust_map: photo-z are fitted to "
                         "dereddened fluxes.")

@@ -89,16 +89,17 @@ def derive(config):
     """Fill, in place, the paths that follow from other keys. With photometry the bands'
     coadds are in `inputs.tiles`, where the joint fit finds Subaru's z too, on data; the
     files all tiles read are in `inputs.aux`."""
-    inputs = config["inputs"]
+    inputs = config.setdefault("inputs", {})
     aux, data = inputs.get("aux"), config["input_type"] == "data"
     tractor = config.setdefault("tractor", {})
     if tractor.get("bands"):
-        tractor.setdefault("band_dirs", [inputs["tiles"]])
+        tractor.setdefault("band_dirs", [inputs.get("tiles")])
         if aux:
             tractor.setdefault("dust_map", f"{aux}/{DUST_MAP}")
+        if aux and tractor["dust_map"]:
             config.setdefault("frostz", {}).setdefault("bundle", f"{aux}/{FROSTZ_BUNDLE}")
         if data:
-            config.setdefault("hsc_z_dir", inputs["tiles"])
+            config.setdefault("hsc_z_dir", inputs.get("tiles"))
     if not config["hsc_z_fit"]:
         config.pop("hsc_z_dir", None)
     if aux and config["psf_star_selection"] != "star_selection":

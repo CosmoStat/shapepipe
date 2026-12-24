@@ -434,8 +434,7 @@ def test_photoz_gets_the_pinned_weights(
 
 def test_the_stars_of_gaia_dr4_are_pinned_in_the_vault(tmp_path, small_masks):
     """For whatever star selection rejects binaries, unless the run names its own."""
-    names = [f.dest.name for f in stage_cadc.shared_files(
-        _data_config(tmp_path, gaia_binary_cat=None))]
+    names = [f.dest.name for f in stage_cadc.shared_files(_data_config(tmp_path))]
     assert run_config.GAIA_DR4 not in names
     cfg = run_config.load(SCRIPTS.parent / "config.yaml", {"run": "r", "machine": "fir"})
     assert [f.url for f in stage_cadc.shared_files(cfg) if str(f.dest) == cfg["gaia_binary_cat"]

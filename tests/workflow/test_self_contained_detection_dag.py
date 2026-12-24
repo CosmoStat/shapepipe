@@ -133,7 +133,7 @@ def test_photometry_and_photoz_follow_their_inputs(
     tractor, frostz = _phot_fixtures(tmp_path)
     extra = {
         "none": {},
-        "dust_only": {"tractor": {"dust_map": tractor["dust_map"]}},
+        "dust_only": {"tractor": {"bands": None, "dust_map": tractor["dust_map"]}},
         "tractor": {"tractor": tractor},
         "photoz": {"tractor": tractor, "frostz": frostz, "gaia_colour_cat": "none"},
         "photoz_default_bundle": {
@@ -149,7 +149,8 @@ def test_photometry_and_photoz_follow_their_inputs(
 
 @pytest.mark.parametrize("extra, missing", [
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
-    ({"tractor": {"bands": "r,i", "dust_map": ""}}, r"needs tractor\.dust_map"),
+    ({"tractor": {"bands": "r,i", "dust_map": ""}, "frostz": {"bundle": "/b.npz"}},
+     r"needs tractor\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
         tmp_path, resolve_dag, extra, missing):
@@ -165,8 +166,7 @@ def test_photometry_without_an_input_names_the_missing_key(
 def test_photometry_reads_what_sp_stage_fetched(
         tmp_path, resolve_dag, tractor, dust):
     """The bands and the dust map, unless the run config asks for no map."""
-    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor},
-                       frostz={"bundle": None})
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor}, gaia_colour_cat="none")
     with resolve_dag(c) as r:
         tiles = f"{c.root}/inputs/{c.name}/tiles"
         for job in r.jobs_for("tile_tractor"):
@@ -206,7 +206,8 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     the catalogue clean_tile waits for reads Tractor's table."""
     tractor, frostz_cfg = _phot_fixtures(tmp_path)
     c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=tractor,
-                       **({"frostz": frostz_cfg, "gaia_colour_cat": "none"} if frostz else {}))
+                       gaia_colour_cat="none",
+                       frostz=frostz_cfg if frostz else {"bundle": None})
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
         for job in r.jobs_for("tile_tractor"):
