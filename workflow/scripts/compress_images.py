@@ -9,7 +9,10 @@ its place. An image alone in its file moves to the first extension, since FITS h
 no compressed image before it. A file the archive delivers compressed (.fz) is copied.
 """
 
+import contextlib
+import os
 import shutil
+import signal
 import sys
 import uuid
 from pathlib import Path
@@ -36,14 +39,20 @@ def compress(source, folder):
     if dest.exists():
         return
     part = folder / f".part.{source.name}.{uuid.uuid4().hex}"
-    if source.suffix == ".fz":
-        shutil.copyfile(source, part)
-    else:
-        with fits.open(source, memmap=False) as hdus:
-            fits.HDUList([h for hdu in hdus for h in compressed(hdu)]).writeto(part)
-    part.replace(dest)
+    try:
+        if source.suffix == ".fz":
+            shutil.copyfile(source, part)
+        else:
+            with fits.open(source, memmap=False) as hdus:
+                fits.HDUList([h for hdu in hdus for h in compressed(hdu)]).writeto(part)
+        # Another job may have put it there meanwhile, and a third be reading that.
+        with contextlib.suppress(FileExistsError):
+            os.link(part, dest)
+    finally:
+        part.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # and delete the part
     for name in sys.argv[2:]:
         compress(Path(name), Path(sys.argv[1]))

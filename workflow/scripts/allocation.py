@@ -133,9 +133,11 @@ def container_args(cfg):
 
 def compress_images(cfg, tiles, sandbox, env, log):
     """Start writing compressed copies of the tiles' images to `inputs.compressed`,
-    on cores the campaign leaves idle. None without that key.
+    on cores the campaign leaves idle. None if there is nothing to copy.
 
-    An image that is a link is elsewhere on disk, and not copied.
+    An image that is a link is elsewhere on disk, and not copied. Losing a copy costs
+    a later run a download, less than the campaign costs, so it does not fail the
+    campaign: STATUS.json says whether all came (`compressed`).
     """
     inputs = cfg["inputs"]
     folder = inputs.get("compressed")
@@ -145,13 +147,15 @@ def compress_images(cfg, tiles, sandbox, env, log):
         t, inputs, run_config.fetched_bands(cfg), False)]
     images += [p for e in stage_cadc.tile_exposures(tiles, inputs)
                for p in stage_cadc.exp_paths(e, inputs)]
+    images = [str(p) for p in images if not p.is_symlink()]
+    if not images:
+        return None
     binds = ",".join(map(str, (HERE, folder, inputs["tiles"], inputs["exposures"])))
     log.parent.mkdir(parents=True, exist_ok=True)
     with open(log, "w") as out:
         return subprocess.Popen(
             ["nice", "-n", "19", "apptainer", "exec", *container_args(cfg), "--bind", binds,
-             sandbox, "python", str(HERE / "compress_images.py"), folder,
-             *(str(p) for p in images if not p.is_symlink())],
+             sandbox, "python", str(HERE / "compress_images.py"), folder, *images],
             env=env, stdout=out, stderr=subprocess.STDOUT)
 
 
@@ -528,11 +532,13 @@ def _run_snakemake_pass(local, env, cmd, status, compressing=None):
         time.sleep(2)
     if status["partial"]:
         rc = 143
-    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     if compressing:
-        if status["partial"]:
+        # Near the walltime the catalogues matter more.
+        signal.signal(signal.SIGTERM, lambda *_: compressing.terminate())
+        if rc:
             compressing.terminate()
         status["compressed"] = compressing.wait() == 0
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
     snapshot = local / "state" / "code" / "snapshot.json"
     code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
     status.update(exit_code=rc, seconds=round(time.time() - start),
@@ -626,6 +632,8 @@ def main():
     if split != "finish":
         drop_keep(dest)
     dest.mkdir(parents=True, exist_ok=True)
+    if folder := cfg["inputs"].get("compressed"):
+        Path(folder).mkdir(parents=True, exist_ok=True)  # containers bind it
 
     # The campaign as launched, with every path it writes moved onto the node.
     raw["outputs"] = {**(raw.get("outputs") or {}),
@@ -660,7 +668,7 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
     if split != "finish" and uses_pixel_psf(cfg):
         check_jax(cfg, env["SP_SANDBOX"], env)
-    compressing = None if split == "finish" else compress_images(
+    compressing = compress_images(
         cfg, tiles, env["SP_SANDBOX"], env, dest / "logs" / "compress.log")
 
     passes = raw.pop("star_split_passes", None)

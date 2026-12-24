@@ -263,6 +263,11 @@ class Campaign:
         return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
                                  self.fetched_bands(shard), self.catalogues)
 
+    def status(self, shard):
+        """What the shard's job published last, written whole before COMPLETE.json."""
+        f = self.root / shard / "STATUS.json"
+        return json.loads(f.read_text()) if f.exists() else {}
+
     def missing_gaia(self, shards):
         """The tiles and exposures of shards with images on disk whose Gaia stars a
         run reads in `inputs.gaia`, which lacks them."""
@@ -440,8 +445,6 @@ def submit_shards(c, a, shards):
     first = [s for s in shards if s not in finish]
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
-    if folder := c.cfg["inputs"].get("compressed"):
-        Path(folder).mkdir(parents=True, exist_ok=True)  # which the jobs bind
     if first:
         submit(c, a, log, first, c.spec, "prep" if ngmix_job else "")
     if finish:
@@ -576,7 +579,10 @@ class Stream:
         ended = self.find_done(self.running)
         self.running -= ended
         for s in ended:
-            print(f"[done] {s}", flush=True)
+            lost = c.status(s).get("compressed") is False
+            print(f"[done] {s}" + (f", but not all its images were compressed: "
+                                   f"{c.root / s / 'logs' / 'compress.log'}" if lost else ""),
+                  flush=True)
             for e in self.exposures(s) or ():  # now last used
                 for p in stage_cadc.exp_paths(e, c.cfg["inputs"]):
                     os.utime(p, follow_symlinks=False)
@@ -733,7 +739,7 @@ def cmd_status(c, a):
     per_shard, counts = {}, {}
     for s, tiles in c.shards.items():
         d, j = c.root / s, last.get(s)
-        st = json.loads((d / "STATUS.json").read_text()) if (d / "STATUS.json").exists() else {}
+        st = c.status(s)
         job_state = acct.get(j["jobid"], {}).get("state") if j else None
         if (d / "COMPLETE.json").exists():
             state = "complete"
@@ -751,8 +757,6 @@ def cmd_status(c, a):
         counts[state.split()[0]] = counts.get(state.split()[0], 0) + 1
         per_shard[s] = {"tiles": tiles, "state": state, "jobid": j and j["jobid"],
                         "seconds": st.get("seconds"), "head": st.get("head")}
-        if st.get("compressed") is False:
-            print(f"  {s}: not all its images were compressed: {d / 'logs' / 'compress.log'}")
     # Cost: every job that ran, split evenly over its shards.
     jobs = [{**j, **acct[j["jobid"]],
              "core_h": acct[j["jobid"]]["elapsed_s"] * acct[j["jobid"]]["cpus"] / 3600,
