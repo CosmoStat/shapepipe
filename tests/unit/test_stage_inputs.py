@@ -92,6 +92,7 @@ def archive(monkeypatch):
     monkeypatch.setattr(stage_cadc.time, "sleep", lambda s: None)
     monkeypatch.setattr(stage_cadc, "LISTINGS", f"{stage_cadc.VAULT}/nodes")
     monkeypatch.setattr(stage_cadc, "PIECE", 5000)
+    monkeypatch.setattr(stage_cadc, "BLOCK", 1000)
     monkeypatch.setattr(stage_cadc.asyncio, "sleep", _soon)
     stage_cadc.archive_names.cache_clear()
     server.files, server.sent, server.asked, server.cut = files, sent, asked, None

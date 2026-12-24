@@ -75,7 +75,9 @@ CATALOGUE_FILES = ("tiles_DR6/CFIS.{x:03d}.{y:03d}.r.cat",
 CERT = Path.home() / ".ssl" / "cadcproxy.pem"
 CONNECTIONS = 200
 PIECE = 32 << 20  # bytes asked of one connection
-STALL_S = 60      # a connection that sends nothing for so long is replaced
+BLOCK = 1 << 18   # bytes written at once: whole pages, since a shared disk first
+                  # reads, and waits for, a page that is written in part
+STALL_S = 60      # a connection that takes longer for a block is replaced
 SILENCE_S = 600   # the archive is taken to be down after so long without a byte
 REFUSED = 2       # exit status when the archive does not have a file as it should be
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
@@ -448,9 +450,8 @@ async def _fetch_round(files, cert, connections, md5s, refused):
                 for i in range(1, d.left):
                     queue.put_nowait((n, i))
             while d.at[k] < d.end(k):
-                block = await asyncio.wait_for(reader.read(1 << 20), STALL_S)
-                if not block:
-                    raise OSError("the connection was cut")
+                block = await asyncio.wait_for(reader.readexactly(
+                    min(BLOCK, d.end(k) - d.at[k])), STALL_S)
                 os.pwrite(d.fd, block, d.at[k])
                 d.at[k] += len(block)
                 nbytes += len(block)
@@ -484,7 +485,7 @@ async def _fetch_round(files, cert, connections, md5s, refused):
                 # The next connection goes on where this one stopped, through the
                 # redirects again: the address they gave may have expired.
                 if d.dest not in refused:
-                    print(f"[retry] {d.dest.name}: {e or type(e).__name__}", flush=True)
+                    print(f"[retry] {d.dest.name}: {str(e) or type(e).__name__}", flush=True)
                     d.link = d.url
                     await asyncio.sleep(3)
                     queue.put_nowait((n, k))
