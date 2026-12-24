@@ -237,12 +237,12 @@ decisions:
     label: Postage-stamp size shared by vignets, ngmix stamps and PSF models
     rationale: >-
       Every stamp width is 51 px (about 9.5 arcsec): the VIGNET that detection cuts on tiles
-      and on exposures, where the PSF is fitted to it, and the multi-epoch vignetmaker stamps ngmix
+      and on exposures, where the PSF is fitted to it, and the exposure stamps ngmix
       fits. Exposure-grid categories are sampled from
       the full tile segmentation, independently of the tile VIGNET width; categorical
       registration does not couple tile and exposure stamp widths. The stamp truncates the
       wings of large galaxies. No rationale for 51 px is recorded. Values:
-      TILE_DETECTION_RUNNER.STAMP_SIZE = 51; config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; VIGNETMAKER_RUNNER.STAMP_SIZE
+      TILE_DETECTION_RUNNER.STAMP_SIZE = 51; config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; ngmix.py::STAMP_SIZE
       = 51.
     options:
       px_51:

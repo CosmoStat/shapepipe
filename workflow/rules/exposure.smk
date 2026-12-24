@@ -182,7 +182,7 @@ rule exp_maps:
 # An exposure's files take 4 GB of the node's disk; its verdicts stay for the report.
 rule clean_exposure:
     input:
-        lambda wc: [exposure_read(t) for t in EXP_TILES[wc.exp]],
+        lambda wc: [final_cat(t) for t in EXP_TILES[wc.exp]],
         lambda wc: [persisted(wc.exp), exp_map(wc.exp)] if PERSISTS_PSF else []
     output:
         touch(f"{EXP_DIR}/cleaned")

@@ -49,11 +49,12 @@ PER_IMAGE_DETECTION : bool, optional
     Detect, deblend, centre and mask on each of the five metacalibrated
     images of the whole tile (``exposures``, ``per_image_detection``), so that
     the catalogue's selection response covers detection and deblending and its
-    rows carry no PSF direction from the tile's detection. ``ID_OBJ_MIN`` and
-    ``ID_OBJ_MAX`` then count patches of the tile's grid, the inputs are the
+    rows carry no PSF direction from the tile's detection. ``CHUNK`` of
+    ``N_CHUNKS``, from 1, then says which patches of the tile's grid to
+    process instead of ``ID_OBJ_MIN`` and ``ID_OBJ_MAX``, the inputs are the
     tile catalogue, the WCS log and the exposure numbers, and the options that
     locate the exposures' images and PSF models are those of
-    ``config_tile_Ng_per_image.ini``. A row takes the ``NUMBER`` of the nearest
+    ``workflow/config/cfis/config_tile_Ng.ini``. A row takes the ``NUMBER`` of the nearest
     tile object; ``SLOT`` numbers the rows that share one, each image with its
     own ``DETECTED`` flag. Needs ``NGMIX_BACKEND`` numba or jax and
     ``METACAL_NOISE`` fusion. Default ``False``.

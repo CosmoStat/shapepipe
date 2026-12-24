@@ -70,9 +70,8 @@ decisions:
     rationale: >-
       Detection, deblending, centring and neighbour masking are selections. Taken once on the
       tile coadd, whose PSF is not round, they put the PSF's direction into the selected sample,
-      and metacalibration cannot respond to them, so close pairs carry a shear bias. With
-      per_image_detection: true (the default) ngmix takes all
-      four on each of the five metacalibrated images of the sky, where the PSF is round and
+      and metacalibration cannot respond to them, so close pairs carry a shear bias. The
+      workflow has ngmix take all four on each of the five metacalibrated images of the sky, where the PSF is round and
       the noise isotropic. The tile is searched in 255-pixel patches cut from the exposures, on a
       regular grid whose square cells of 144 pixels each own the objects centred in them, so
       neither where one looks nor whose light is cut depends on another detection. Every object
@@ -91,7 +90,7 @@ decisions:
       own detected and selected rows, with no object matched across images. This is metadetection
       (Sheldon et al. 2020) inside the multi-epoch fit. In simulated pairs within 3 arcsec it
       takes the shear bias from about -0.11 to -0.002 +- 0.007. Photometry and photometric
-      redshifts stay the tile row's. Values: config_tile_Ng_per_image.ini#NGMIX_RUNNER.PER_IMAGE_DETECTION
+      redshifts stay the tile row's. Values: config_tile_Ng.ini#NGMIX_RUNNER.PER_IMAGE_DETECTION
       = True.
     options:
       tile:

@@ -108,9 +108,8 @@ decisions:
       outside the tile. Tile and exposure positions differ by 0.56 px (median) and 1.1 px
       (P95) on tile 188.307, with up to 1.8 degrees of rotation, so the flipped tile stamp
       misplaces masks; registering them shifts the response-only m-like estimate of resolved
-      objects by -1.9e-3 +- 0.9e-3, with no detectable additive shift. Values:
-      cfis/config_tile_PiViVi_psfex.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
-      cfis_image_sims/config_tile_PiViVi_fake.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
+      objects by -1.9e-3 +- 0.9e-3, with no detectable additive shift. The workflow cuts no such stamps: there ngmix
+      detects on each metacalibrated image (detection.per_image_detection). Values:
       config_tile_PiViVi_canfar_sx.ini#VIGNETMAKER_RUNNER_RUN_2.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation.
     options:
       native_grid_nearest:

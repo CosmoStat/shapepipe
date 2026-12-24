@@ -307,23 +307,18 @@ several runs.
 
 ## Galaxy selection
 
-`tile_vignets` selects galaxies as extended objects compared to the PSF.
-First, the PSF model is interpolated to galaxy positions with `psfex_interp`.
-Next, postage stamps around galaxies of the weight maps are created via
-`vignetmaker`. Finally, postage stamps around galaxies of single-exposure data
-are extracted with another call to `vignetmaker` — `Pi`, `Vi`, `Vi`, hence the
-config name `config_tile_PiViVi_psfex.ini`.
-
-`tile_vignets` reads the exposure products through the symlink forest that
-`tile_exp_forest` built for this tile, and is the last stage that touches them:
-once every tile made of an exposure has read it, its files are deleted.
+`tile_vignets` interpolates the PSF model of each exposure to the galaxies' positions with
+`psfex_interp`. It reads the exposure products through the symlink forest that
+`tile_exp_forest` built for this tile.
 
 
 ## Shape measurement
 
 `tile_ngmix` computes galaxy shapes using the multi-epoch model-fitting method
 `ngmix`. At the same time, shapes of artificially sheared galaxies are obtained
-for metacalibration.
+for metacalibration, and objects are detected again on each of the five images. It reads
+the exposures themselves, whose files are deleted once every tile made of them has its
+catalogue.
 
 Shape measurement is split into 16 parallel chunks. Each is its own rule instance,
 writing its own `run_sp_tile_ngmix_Ng<X>u` output directory.

@@ -469,25 +469,6 @@ def test_completeness_dynamic_counts(tmp_path, monkeypatch):
     sx_row = [d for d in details if d[0] == "detection_runner"][0]
     assert sx_row[1] == 80 and sx_row[2] == 80
 
-    # tile_vignets dynamic vignetmaker count when background_rms is skipped
-    vig_dir = tmp_path / "vig_run"
-    (vig_dir / "psfex_interp_runner" / "output").mkdir(parents=True)
-    (vig_dir / "psfex_interp_runner" / "output" / "psf.sqlite").write_bytes(b"x")
-    vm_out = vig_dir / "vignetmaker_runner" / "output"
-    vm_out.mkdir(parents=True)
-    for name in ("image", "weight", "flag", "background"):
-        (vm_out / f"{name}.sqlite").write_bytes(b"x")
-
-    monkeypatch.delenv("SP_VIGNET_SKIP_BKG_RMS", raising=False)
-    ok_v_default, _ = completeness.check_counts("tile_vignets", vig_dir)
-    assert not ok_v_default
-
-    monkeypatch.setenv("SP_VIGNET_SKIP_BKG_RMS", "1")
-    ok_v_skip, v_details = completeness.check_counts("tile_vignets", vig_dir)
-    assert ok_v_skip
-    vm_row = [d for d in v_details if d[0] == "vignetmaker_runner"][0]
-    assert vm_row[1] == 4 and vm_row[2] == 4
-
 
 @pytest.mark.parametrize("band, name", [
     ("g", "calexp-CFIS_97_331.fits"),

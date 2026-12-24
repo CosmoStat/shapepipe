@@ -4,7 +4,7 @@ Verifies that:
 - Setting `exposure_masking: survey` expands every exposure and tile config
   identically to `split_exp_runner`.
 - `exposure_masking: weightmask` (data default) switches
-  `DETECTION_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
+  `DETECTION_RUNNER.INPUT_DIR`, `NGMIX_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
   `exp_maps.py --flag-dir` without breaking any committed config or
   completeness invariant.
 """
@@ -174,14 +174,14 @@ def test_exp_maps_source_ccds_honors_flag_dir(tmp_path):
 def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(
     tmp_path, monkeypatch
 ):
-    """config_tile_Ng_template.ini expands SP_NGMIX_WEIGHT_SOURCE and
+    """config_tile_Ng.ini expands SP_NGMIX_WEIGHT_SOURCE and
     ngmix_runner skips opening BKG_RMS_VIGNET_PATH under exposure_weight."""
     from types import SimpleNamespace
     from sqlitedict import SqliteDict
     import shapepipe.modules.ngmix_runner as ngmix_runner_mod
 
     parser = CustomParser()
-    parser.read(CONFIG_DIR / "config_tile_Ng_template.ini")
+    parser.read(CONFIG_DIR / "config_tile_Ng.ini")
     monkeypatch.setenv("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight")
     assert (
         parser.getexpanded("NGMIX_RUNNER", "WEIGHT_SOURCE")

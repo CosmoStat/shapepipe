@@ -63,13 +63,6 @@ shards:
   # Also keep the products of each exposure, its PSF model among them (persist_exp).
   publish_exp:
 
-# Detect, deblend, centre and mask neighbours again on each metacalibrated image of the
-# whole sky the tile covers (config_tile_Ng_per_image.ini); the tile's detections then
-# only say where to look. A row carries the photometry of the nearest tile object, however
-# far; NGMIX_SLOT numbers the rows that share one, and final_cat_per_image.param lists
-# each image's own detections.
-per_image_detection: true
-
 # What differs between real and simulated images. Detection, metacalibration and the
 # fitting engine are the same, but for the detection filter, which is made from the fitted
 # PSF, or round where psf_model is fake (config_tile_Sx.ini).
@@ -264,8 +257,8 @@ gaia_colour_cat:
 
 # Shapes fitted in r and Subaru z together, for each object that the tile's z coadd
 # covers; the catalogue then has the z columns (config/*/final_cat_hsc_z.param). Detection
-# stays in r; with per_image_detection each row takes its centre and neighbour mask in z
-# from its own image's r detection. A row keeps to r where the coadd's mask plane REJECTED
+# stays in r: each row takes its centre and neighbour mask in z from its own image's r
+# detection. A row keeps to r where the coadd's mask plane REJECTED
 # says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the
 # S/N of both bands, NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's
 # detection limit that pass only through z bias the shear.
@@ -305,5 +298,5 @@ frostz:
 # Fluxes in every band and a photo-z for each row of the finished catalogue on each of its
 # five metacalibrated images (aperture_photometry_runner, config_tile_Ap.ini), to
 # aperture_phot-<tile>.parquet beside it, row for row: with them a redshift bin responds to
-# shear as the sky's does. Made wherever there is photo-z and per_image_detection.
+# shear as the sky's does. Made wherever there is photo-z.
 aperture_photometry: true

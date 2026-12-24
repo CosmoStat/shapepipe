@@ -30,13 +30,13 @@ from tests.module.test_ngmix_empty_tile import _RecordingLogger, _runner_config
 
 @pytest.mark.parametrize("epoch_slots", [None, 12])
 def test_zero_object_tile_modules_and_publication(
-        tmp_path, monkeypatch, epoch_slots, *, tile="177.257", n_chunks=2,
-        products_dir=None, exposure="2360341"):
+        tmp_path, monkeypatch, epoch_slots):
+    tile, n_chunks, exp = "177.257", 2, "2360341"
     scripts = Path(__file__).resolve().parents[2] / "workflow/scripts"
     monkeypatch.syspath_prepend(str(scripts))
     complete = importlib.import_module("completeness")
     number = "-" + tile.replace(".", "-")
-    products_dir = products_dir or tmp_path / "products"
+    products_dir = tmp_path / "products"
     run = tmp_path / tile
     log = _RecordingLogger()
 
@@ -55,7 +55,6 @@ def test_zero_object_tile_modules_and_publication(
         return record
 
     # Fir 177.257's one exposure, on an image without objects.
-    exp = exposure
     npy = tmp_path / f"headers-{exp}.npy"
     _write_exposure_headers(npy)
     merge_headers([[str(npy)]], str(tmp_path), tile_number=number)

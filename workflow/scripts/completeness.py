@@ -92,7 +92,7 @@ COMPLETENESS = {
         },
         # Image simulations with the true PSF (psf_model: fake): no PSF fit on
         # the exposures, only the detection, whose background/background_rms
-        # maps the tile vignets read (config_exp_fake.ini in
+        # maps ngmix reads (config_exp_fake.ini in
         # config/cfis_image_sims). Same 40 CCDs x (sexcat, background, rms).
         "fake": {
             "detection_runner":  dict(expect=120),
@@ -108,15 +108,11 @@ COMPLETENESS = {
     "tile_vignets": {
         "psfex": {
             "psfex_interp_runner": dict(expect=1),
-            # 5 sqlites/tile (image/weight/flag/background/background_rms), or
-            # 4 when SP_VIGNET_SKIP_BKG_RMS skips background_rms.
-            "vignetmaker_runner": dict(expect=5),
         },
         # Image simulations: fake_interp_runner writes the same galaxy_psf
         # sqlite psfex_interp_runner writes, from the simulation's PSF dictionary.
         "fake": {
             "fake_interp_runner": dict(expect=1),
-            "vignetmaker_runner": dict(expect=5),
         },
     },
     # One check runs inside run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u per chunk,
@@ -167,9 +163,6 @@ def check_counts(stage, run_dir):
             raise ValueError(
                 f"Invalid SP_PSF={psf_model!r}; expected one of {sorted(table)}."
             ) from exc
-    # Per-image detection cuts its stamps from the exposures (tile.smk).
-    if stage == "tile_vignets" and os.environ.get("SP_PER_IMAGE_DETECTION"):
-        table = {k: v for k, v in table.items() if k != "vignetmaker_runner"}
     details, ok = [], True
     for runner, spec in table.items():
         n = count_products(run_dir, runner, spec)
@@ -186,13 +179,6 @@ def check_counts(stage, run_dir):
                 expect = 40 * (1 + n_ci)
         elif stage == "tile_tractor":
             expect = 2 if os.environ.get("SP_FROSTZ_BUNDLE") else 1
-        elif stage == "tile_vignets" and runner == "vignetmaker_runner":
-            if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
-                "1",
-                "true",
-                "yes",
-            ):
-                expect = max(1, expect - 1)
         details.append((runner, n, expect, warn))
         if not warn and n < expect:
             ok = False

@@ -266,15 +266,6 @@ if INPUT_TYPE == "data":
 # ngmix fits a tile in chunks, one job each.
 NGMIX_CHUNKS = 16
 
-# Detection, deblending, centres and neighbour masks decided on each
-# metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
-# tile_ngmix then reads the exposures themselves, tile_vignets cuts no galaxy
-# stamps, and the exposures stay until the tile's final_cat exists. On unless set.
-# @sc [decision:detection.per_image_detection]
-PER_IMAGE_DETECTION = config["per_image_detection"]
-if not isinstance(PER_IMAGE_DETECTION, bool):
-    raise WorkflowError(
-        f"per_image_detection must be true or false, got {PER_IMAGE_DETECTION!r}.")
 # Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
 HSC_Z_DIR = config.get("hsc_z_dir") or ""
 NGMIX_BACKEND = config["ngmix_backend"]
@@ -366,7 +357,7 @@ FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
         ("hsc_z", HSC_Z_DIR),
         ("native", True),
-        ("per_image", PER_IMAGE_DETECTION),
+        ("per_image", True),
         ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
@@ -413,14 +404,6 @@ def aperture_phot(tile):
 
 def aperture_targets():
     return [aperture_phot(t) for t in TILES] if APERTURE_PHOTOMETRY else []
-
-
-def exposure_read(tile):
-    """The file that says a tile no longer needs its exposures: its stamps'
-    manifest, or, where ngmix itself reads the exposures (per_image_detection),
-    its final catalogue."""
-    return (final_cat(tile) if PER_IMAGE_DETECTION
-            else tile_manifest(tile, "tile_vignets"))
 
 
 # Whether exposures have a fitted PSF to keep and to stack: psf_model fake fits none.

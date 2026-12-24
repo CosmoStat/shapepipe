@@ -125,8 +125,7 @@ def photoz_bundle(config):
 
 def aperture_photometry(config):
     """Whether the run measures each row on its own five images."""
-    return bool(config["aperture_photometry"] and photoz_bundle(config)
-                and config["per_image_detection"])
+    return bool(config["aperture_photometry"] and photoz_bundle(config))
 
 
 def get(config, dotted):

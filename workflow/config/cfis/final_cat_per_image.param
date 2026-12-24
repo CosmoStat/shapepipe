@@ -1,4 +1,4 @@
-# Per-image detection's columns (run config per_image_detection: true),
+# Columns of the detection on each metacalibrated image,
 # appended to final_cat.param. A row is one (TILE_UNIQUE_ID, NGMIX_SLOT); each
 # metacalibrated image has its own detections, so select on
 # NGMIX_DETECTED_<TYPE> of the image whose shapes are averaged.
