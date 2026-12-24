@@ -64,6 +64,7 @@ def test_sp_runs_where_the_user_is_over_the_soft_process_limit(sp):
     assert soft == limit, res.stderr
 
 
+@pytest.mark.skipif(not (SP.parents[2] / ".github").exists(), reason="the image holds no .github")
 def test_the_image_is_that_of_the_checkouts_environment(tmp_path):
     """CI tags it by the same sum (.github/workflows/deploy-image.yml)."""
     sys.path.insert(0, str(SP.parents[1] / "scripts"))

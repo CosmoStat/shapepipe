@@ -94,7 +94,7 @@ MASKS = {f"mask_ugriz_nside131072_{name}.hsp": pin for name, pin in {
 # Gaia's stars over the whole survey, DR3's with their colours (build_gaia_dr3_unions.py)
 # and DR4's with their binaries marked (build_gaia_dr4_unions.py): address, size and md5.
 GAIA_DR3 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR3}",
-            0, "PIN")
+            646498882, "282642630bfe4a2dc6984d32fa0c84ec")
 GAIA_DR4 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR4}",
             1670051631, "76701ac3c1167ab8b10f14501bdb8e12")
 # E(B-V) of Schlegel, Finkbeiner & Davis (1998) as a HEALPix map (NSIDE 2048),
