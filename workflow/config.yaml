@@ -509,7 +509,8 @@ tile_store_root:
 # (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and `sp report` warns).
 # Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
-# to tractor_phot-<tile>.parquet. To turn it off with bands named:
+# to tractor_phot-<tile>.parquet. tractor_photometry: false turns it off with bands
+# named.
 # Every key but n_workers, here and under frostz, is part of the campaign: a
 # change reruns the photometry and the shapes of every finished tile, which
 # reclaimed exposures make destructive, so it needs its own `run:`.
