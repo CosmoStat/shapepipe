@@ -321,12 +321,12 @@ def test_allocation_psf_gate_reads_the_tile_config():
         / "config_tile_PiViVi_psfex.ini"
     )
     headers = {
-        "1000-0": {"ACCEPTED": 15, "CHI2": 1.1, "RSV_OK": True},
-        "1000-1": {"ACCEPTED": 10, "CHI2": 1.1, "RSV_OK": True},
+        "1000-0": {"ACCEPTED": 10, "CHI2": 1.1, "RSV_OK": True},
+        "1000-1": {"ACCEPTED": 9, "CHI2": 1.1, "RSV_OK": True},
     }
     gate_default = allocation.psf_gate(headers, tile_ini)
     assert gate_default["thresholds"]["STAR_THRESH"] == 10.0
-    assert set(gate_default["declined"]) == {"1000-0", "1000-1"}
+    assert set(gate_default["declined"]) == {"1000-1"}
 
 
 def test_file_handler_allow_existing_run_dir(tmp_path, monkeypatch):
