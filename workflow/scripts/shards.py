@@ -156,8 +156,8 @@ class Campaign:
 
     def blocks(self, tiles):
         """[(tiles, bands)] of the shards: those recorded, then blocks of the other
-        tiles. The bands are None where the run config names one choice. `sp stream` leaves out a tile that the archive
-        lacks in every choice; `sp stage` stops at it."""
+        tiles. The bands are None where the run config names one choice. `sp stream`
+        leaves out a tile that the archive lacks in every choice; `sp stage` stops at it."""
         record, n = self.root / "SHARDS.json", int(self.spec["tiles"])
         blocks = []
         if record.exists():

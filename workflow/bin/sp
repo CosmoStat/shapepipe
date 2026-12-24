@@ -13,9 +13,8 @@
 #   sp container pull|path|exec      the image everything runs in (scripts/container.py)
 #
 # FILE is the run config, on top of workflow/config.yaml. The image and Snakemake are kept
-# in ~/.cache/shapepipe, which all nodes see. Any command
-# makes the second when it is not there, and sp stream and sp stage fetch both, on a node
-# with internet.
+# in ~/.cache/shapepipe, which all nodes see. Any command makes the second when it is not
+# there, and sp stream and sp stage fetch both, on a node with internet.
 
 # Slurm gives a job the submitting shell's soft limit on processes, which counts
 # the user's threads on the whole node. Raise it before the first fork.

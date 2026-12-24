@@ -48,9 +48,9 @@ uvx --from cadcutils cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy
 
 Everything else comes by itself. The first command makes an environment for Snakemake, and
 `sp stream` pulls the image that CI built from this checkout's `Dockerfile` and `uv.lock`.
-Both are kept in `~/.cache/shapepipe`, which all nodes see; `sp container pull` fetches them ahead, for `sp run` alone. To run on another machine,
-give its `base_dir`, `binds` and `shards`, as an entry of `config.yaml` has them, in the run
-config.
+Both are kept in `~/.cache/shapepipe`, which all nodes see; `sp container pull` fetches them
+ahead, for `sp run` alone. To run on another machine, give its `base_dir`, `binds` and
+`shards`, as an entry of `config.yaml` has them, in the run config.
 
 Login nodes take short commands only. On Narval, Rorqual, Trillium and Candide the compute
 nodes have no internet, so what fetches runs on a login or data-transfer node.
@@ -58,7 +58,8 @@ nodes have no internet, so what fetches runs on a login or data-transfer node.
 ## What goes in
 
 `sp stream` and `sp stage` fetch everything, once for all campaigns, into directories under
-the machine's `base_dir`, and compare each file with its checksum. A run that lacks a file stops before any job and names it.
+the machine's `base_dir`, and compare each file with its checksum. A run that lacks a file
+stops before any job and names it.
 
 | input | from |
 |---|---|
@@ -113,12 +114,13 @@ remain, and a run config that sets any other stops.
 | `ngmix_backend` | shapes on the CPU or a GPU |
 
 `config.yaml` describes each beside its default. `tractor: {bands: }` measures shapes in r
-alone. Without photometry galaxies have no colour, so the PSF is then fitted without its colour term, and the log says so.
+alone. Without photometry galaxies have no colour, so the PSF is then fitted without its
+colour term, and the log says so.
 
 **On a GPU.** `sp run` starts a JAX server on each GPU of its job, and the
 rules send it their exposures and tiles. The run config asks for the GPU (`shards.sbatch`),
-names an account that may use GPUs (`shards.accounts`)
-where the cluster has them apart, adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
+names an account that may use GPUs (`shards.accounts`) where the cluster has them apart,
+adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
 `jax-cuda12-plugin[with-cuda]` in the version of the image's JAX. `ngmix_backend: jax` fits
 shapes there too, in r alone.
 

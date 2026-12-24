@@ -1,20 +1,19 @@
 #!/usr/bin/env python3
 """Fetch a campaign's DR6 inputs from the CADC vault.
 
-`sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It
-fetches every tile it is given (image and weight in r and in each of the bands
-measured into `inputs.tiles`) and the exposures the tile was stacked from
-(image, weight, flag) into `inputs.exposures`. The HISTORY cards of the r coadd's header name them, which come from the archive
-without the image. Files come shard by shard, so that the first shards can run
-while the rest stage. A run that masks Gaia stars itself (run_config.fetches_gaia)
-also gets the stars around each tile, and one that chooses or colours its PSF
-stars with Gaia (run_config.fetches_exposure_gaia) those around each exposure,
-from ESA's Gaia archive into `inputs.gaia` where it is set, for compute nodes that
-cannot reach the archive. The files all
-tiles read (`shared_files`) come first, each checked against the md5 held here:
-the UNIONS sky masks, into `inputs.masks`, and into `inputs.aux` the stars of Gaia DR4
-from the vault, the dust map from Zenodo, for photometry, and the photo-z weights from a
-GitHub release, for photo-z.
+`sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It fetches
+every tile it is given, image and weight in r and in each band measured, into
+`inputs.tiles`, and the exposures the tile was stacked from, image, weight and flag, into
+`inputs.exposures`. The HISTORY cards of the r coadd's header name the exposures; the
+archive sends that header without the image.
+
+A run that masks Gaia's stars itself (run_config.fetches_gaia) also gets the stars around
+each tile, and one that colours its PSF stars with Gaia (run_config.fetches_exposure_gaia)
+those around each exposure, from ESA's archive into `inputs.gaia`, for compute nodes that
+cannot reach it. The files all tiles read (`shared_files`) come first, each checked against
+the md5 held here: the UNIONS sky masks into `inputs.masks`, and into `inputs.aux` the stars
+of Gaia DR4 from the vault, the dust map from Zenodo and the photo-z weights from a GitHub
+release.
 
 One thread holds all connections (200 unless told otherwise), each of which
 fetches one 32 MB piece of a file at a time. The archive's speed differs more than
