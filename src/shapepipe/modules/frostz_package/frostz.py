@@ -845,8 +845,8 @@ class FrostzBundle:
     ) -> dict[str, np.ndarray]:
         """Fit an in-memory Tractor photometry dict and optionally write Parquet.
 
-        Used both by standalone :class:`FrostzPhotoz` and by fused Stage 3->4
-        execution inside :class:`~shapepipe.modules.tractor_package.TractorPhotometry`.
+        :class:`~shapepipe.modules.tractor_package.TractorPhotometry` calls it with the
+        photometry it has just made.
         """
         mode = str(flux_mode).strip().lower()
         if mode not in FLUX_MODES:
@@ -872,7 +872,7 @@ class FrostzBundle:
             stack(f_pref).astype(float),
             stack(e_pref).astype(float),
             stack("OK").astype(bool),
-            FrostzPhotoz.prior_magnitude(cat),
+            prior_magnitude(cat),
             seed=int(object_id[0]) if len(object_id) else 0,
             n_workers=n_workers,
             backend=backend,
@@ -886,6 +886,24 @@ class FrostzBundle:
             out_p.parent.mkdir(parents=True, exist_ok=True)
             pq.write_table(pa.table({"OBJECT_ID": object_id, **res}), out_p)
         return res
+
+
+def prior_magnitude(cat):
+    """Return the dereddened aperture magnitude in r, else i, else g.
+
+    The prior was trained on GAaP magnitudes. The likelihood sees only
+    flux ratios, so this is the one place the flux scale enters.
+    """
+    mag = np.full(len(cat["OBJECT_ID"]), np.nan)
+    for band in ("r", "i", "g"):
+        for prefix in ("FLUX_GAAP", "FLUX_SW", "FLUX"):
+            key = f"{prefix}_{band}"
+            if key not in cat:
+                continue
+            flux = cat[key].astype(float)
+            use = np.isnan(mag) & cat[f"OK_{band}"] & (flux > 0)
+            mag[use] = 23.9 - 2.5 * np.log10(flux[use])
+    return mag
 
 
 def object_ids(cat, tile_token):
@@ -925,63 +943,3 @@ def load_frostz_sed(path, cat, tile_token):
         v_dcr_45=sed["V_DCR"].to_numpy(),
         valid=sed["CHROM_VALID"].to_numpy(),
     )
-
-
-class FrostzPhotoz:
-    """Read ``tractor_phot``, fit it, and write ``frostz_sed`` row for row."""
-
-    def __init__(
-        self,
-        phot_path,
-        bundle_path,
-        output_path,
-        n_workers=1,
-        backend="auto",
-        flux_mode="shape_weighted",
-        min_bands=MIN_BANDS,
-    ):
-        mode = str(flux_mode).strip().lower()
-        if mode not in FLUX_MODES:
-            raise ValueError(
-                f"Unknown flux_mode={flux_mode!r}; expected one of {FLUX_MODES}"
-            )
-        self._phot_path = phot_path
-        self._bundle_path = bundle_path
-        self._output_path = Path(output_path)
-        self._n_workers = n_workers
-        self._backend = backend
-        self._flux_mode = mode
-        self._min_bands = int(min_bands)
-
-    @staticmethod
-    def prior_magnitude(cat):
-        """Return the dereddened aperture magnitude in r, else i, else g.
-
-        The prior was trained on GAaP magnitudes. The likelihood sees only
-        flux ratios, so this is the one place the flux scale enters.
-        """
-        mag = np.full(len(cat["OBJECT_ID"]), np.nan)
-        for band in ("r", "i", "g"):
-            for prefix in ("FLUX_GAAP", "FLUX_SW", "FLUX"):
-                key = f"{prefix}_{band}"
-                if key not in cat:
-                    continue
-                flux = cat[key].astype(float)
-                use = np.isnan(mag) & cat[f"OK_{band}"] & (flux > 0)
-                mag[use] = 23.9 - 2.5 * np.log10(flux[use])
-        return mag
-
-    def process(self):
-        """Run the module."""
-        import pyarrow.parquet as pq
-
-        table = pq.read_table(self._phot_path)
-        cat = {name: table[name].to_numpy() for name in table.column_names}
-        return load_bundle(self._bundle_path).fit_catalogue(
-            cat,
-            output_path=self._output_path,
-            n_workers=self._n_workers,
-            backend=self._backend,
-            flux_mode=self._flux_mode,
-            min_bands=self._min_bands,
-        )

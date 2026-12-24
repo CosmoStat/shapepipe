@@ -149,8 +149,8 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
         shared = prior_mode == "stack5_shared_optics"
         entries = pipeline.fit_and_write_nonaffine_exposure(
             star_catalogues[90], star_catalogues[10], {},
-            cfg=pipeline.default_shared_optics_config(
-                chromatic_mode="phys_prior") if shared else None,
+            cfg=(pipeline.default_shared_optics_config if shared
+                 else pipeline.default_nonaffine_config)("phys_prior"),
             prior_mode=prior_mode, backend=platform)
         return entries, np.concatenate([np.hstack(h) for h in own])
 

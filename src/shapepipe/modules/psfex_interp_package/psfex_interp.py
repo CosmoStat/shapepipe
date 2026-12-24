@@ -811,7 +811,6 @@ def evaluate_psfex(
     reserve_verdict=False,
     star_field_slot=GALAXY_SLOT,
     chrom_sed=None,
-    star_shift=None,
     w_log=None,
 ):
     """PSFEx model stamps at CCD positions, or the sentinel of a declining gate.
@@ -920,15 +919,6 @@ def evaluate_psfex(
             )
             sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
             PSFs = PSFs + np.einsum("ni,ijk->njk", delta3, sf_deriv3)
-
-        if star_shift is not None:
-            if "STAR_FIELD_STAMPS" not in hdu_list:
-                raise ValueError(
-                    f"Per-star model shift requested for {dotpsfpath}, "
-                    "but PSF lacks STAR_FIELD_STAMPS"
-                )
-            sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
-            PSFs = PSFs + np.einsum("ni,ijk->njk", np.asarray(star_shift, dtype=np.float64), sf_deriv3)
 
     return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
 
@@ -1099,7 +1089,6 @@ class PSFExInterpolator(object):
             self._pos_params = None
         self.gal_pos = None
         self.gal_colour = None
-        self._val_row_idx = None
         self.interp_PSFs = None
         self.galaxy_PSFs = None
         self.galaxy_zeroflux_PSFs = None
@@ -1202,7 +1191,6 @@ class PSFExInterpolator(object):
         reserve_verdict=False,
         star_field_slot=GALAXY_SLOT,
         chrom_sed=None,
-        star_shift=None,
     ):
         """Interpolate PSFEx.
 
@@ -1261,11 +1249,10 @@ class PSFExInterpolator(object):
             reserve_verdict=reserve_verdict,
             star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
-            star_shift=star_shift,
             w_log=self._w_log,
         )
 
-    def _interpolate(self, star_field_slot, chrom_sed=None, star_shift=None):
+    def _interpolate(self, star_field_slot, chrom_sed=None):
         """Interpolate.
 
         Run Sheldon and Rykoff's PSFEx interpolator method at the desired
@@ -1279,7 +1266,6 @@ class PSFExInterpolator(object):
             colour=self.gal_colour,
             star_field_slot=star_field_slot,
             chrom_sed=chrom_sed,
-            star_shift=star_shift,
         )
 
     def _interpolate_galaxy_psf(self, chrom_sed=None, reference_flux=False):
@@ -1326,8 +1312,6 @@ class PSFExInterpolator(object):
         data = galcat.get_data()
         barycentre = np.column_stack((data["X_IMAGE"], data["Y_IMAGE"]))
         galcat.close()
-        if self._val_row_idx is not None:
-            barycentre = barycentre[self._val_row_idx]
         return sextractor_vignet_offsets(self.gal_pos, barycentre)
 
     def _get_psfshapes(self, wcs_list=None):
@@ -1376,35 +1360,17 @@ class PSFExInterpolator(object):
             data = {"VIGNET": self.interp_PSFs}
         output.save_as_fits(data, sex_cat_path=self._galcat_path)
 
-    def _no_reserve_star_fit(self):
-        """Return ``STAR_FIT`` rows when the ``.psf`` was fitted with no reserve,
-        else ``None``."""
-        if not self._dotpsf_path or not os.path.isfile(self._dotpsf_path):
-            return None
-        with fits.open(self._dotpsf_path, memmap=False) as hdul:
-            if "STAR_FIT" not in hdul:
-                return None
-            hdu = hdul["STAR_FIT"]
-            if bool(hdu.header.get("SF_RSV", True)):
-                return None
-            return np.array(hdu.data)
-
     def process_validation(self, psfex_cat_path=None):
         """Process Validation.
 
         Measure the validation stars and three PSFs at each of them, rendered at
         the star's position, sub-pixel phase and colour:
 
-        - ``interp_PSFs``, the model without this star (without the reserve when
-          a reserve is held out, or with this star's saved leave-one-out shift
-          from ``STAR_FIT`` added before rendering when every star is fitted);
-          this feeds the validation gate. When made with one star left out,
-          ``HSM_*_PSF`` residuals must not be correlated across star pairs as if
-          stars were independent — that gives the wrong sign; use pairs left out
-          together from ``STAR_FIT``.
+        - ``interp_PSFs``, the model fitted without the reserve; this feeds the
+          validation gate;
         - ``galaxy_PSFs``, the model galaxies receive, at the reference
           magnitude ``interp_PSFs`` is evaluated at, so that the two differ by
-          the pull of the star (or reserve) alone;
+          the pull of the reserve alone;
         - ``galaxy_zeroflux_PSFs``, the model galaxies receive as
           :meth:`process_me` evaluates it, in the zero-flux limit of the
           brighter-fatter effect.
@@ -1426,50 +1392,8 @@ class PSFExInterpolator(object):
         if psfex_cat_path is not None and not os.path.isfile(psfex_cat_path):
             raise ValueError(f"Cound not find file {psfex_cat_path}.")
 
-        star_fit_rows = self._no_reserve_star_fit()
-        loo_shift = None
-        if star_fit_rows is not None:
-            # In no-reserve mode (RATIO=0), star_split_ratio_0 is empty and
-            # every fitted star lives in the matching training catalogue beside it.
-            with fits.open(self._galcat_path, memmap=False) as hdul:
-                n_gal = len(hdul[2].data) if len(hdul) > 2 else len(hdul[1].data)
-            if n_gal == 0:
-                stem = os.path.splitext(os.path.basename(self._dotpsf_path))[0]
-                train_cat = os.path.join(
-                    os.path.dirname(self._galcat_path), f"{stem}.fits"
-                )
-                if os.path.isfile(train_cat):
-                    self._galcat_path = train_cat
-
         if self.gal_pos is None:
             self._get_galaxy_positions()
-
-        if star_fit_rows is not None:
-            if len(star_fit_rows) == 0 or len(self.gal_pos) == 0:
-                self._val_row_idx = np.empty(0, dtype=np.int64)
-                self.gal_pos = np.empty((0, 2), dtype=float)
-                if self.gal_colour is not None:
-                    self.gal_colour = self.gal_colour[:0]
-                loo_shift = np.empty((0, 3), dtype=np.float64)
-            else:
-                from scipy.spatial import cKDTree
-
-                sf_xy = np.column_stack(
-                    [star_fit_rows["X"], star_fit_rows["Y"]]
-                ).astype(np.float64)
-                dist, idx = cKDTree(self.gal_pos).query(sf_xy)
-                matched = dist < 0.5
-                self._val_row_idx = np.asarray(idx[matched], dtype=np.int64)
-                self.gal_pos = self.gal_pos[self._val_row_idx]
-                if self.gal_colour is not None:
-                    self.gal_colour = self.gal_colour[self._val_row_idx]
-                loo_shift = np.column_stack(
-                    [
-                        star_fit_rows["DG1_LOO"][matched],
-                        star_fit_rows["DG2_LOO"][matched],
-                        star_fit_rows["DT_LOO"][matched],
-                    ]
-                ).astype(np.float64)
 
         if self.interp_PSFs is None:
             chrom_sed = None
@@ -1486,8 +1410,6 @@ class PSFExInterpolator(object):
                 )
                 cat_tmp.open()
                 data_tmp = cat_tmp.get_data()
-                if self._val_row_idx is not None:
-                    data_tmp = data_tmp[self._val_row_idx]
                 ra_s = np.copy(data_tmp["XWIN_WORLD"])
                 dec_s = np.copy(data_tmp["YWIN_WORLD"])
                 mag_s = (
@@ -1523,8 +1445,6 @@ class PSFExInterpolator(object):
                 cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
                 cat_tmp.open()
                 data_tmp = cat_tmp.get_data()
-                if self._val_row_idx is not None:
-                    data_tmp = data_tmp[self._val_row_idx]
                 ra_s = np.copy(data_tmp["XWIN_WORLD"])
                 dec_s = np.copy(data_tmp["YWIN_WORLD"])
                 mag_s = (
@@ -1546,8 +1466,6 @@ class PSFExInterpolator(object):
                 cat_tmp = file_io.FITSCatalogue(self._galcat_path, SEx_catalogue=True)
                 cat_tmp.open()
                 data_tmp = cat_tmp.get_data()
-                if self._val_row_idx is not None:
-                    data_tmp = data_tmp[self._val_row_idx]
                 ra_s = np.copy(data_tmp["XWIN_WORLD"])
                 dec_s = np.copy(data_tmp["YWIN_WORLD"])
                 cat_tmp.close()
@@ -1562,12 +1480,7 @@ class PSFExInterpolator(object):
                 )
             except MissingStarFieldSlot as err:
                 self._w_log.warning(f"No HSM_*_PSF_GAL moments: {err}")
-            if loo_shift is not None:
-                self._interpolate(
-                    GALAXY_REFERENCE_FLUX_SLOT, chrom_sed, star_shift=loo_shift
-                )
-            else:
-                self._interpolate(HELD_OUT_SLOT, chrom_sed)
+            self._interpolate(HELD_OUT_SLOT, chrom_sed)
 
         if isinstance(self.interp_PSFs, str) and self.interp_PSFs == NOT_ENOUGH_STARS:
             self._w_log.info(
@@ -1590,8 +1503,6 @@ class PSFExInterpolator(object):
             )
             star_cat.open()
             raw_cat = star_cat.get_data()
-            if self._val_row_idx is not None:
-                raw_cat = raw_cat[self._val_row_idx]
             star_dict = {}
             star_vign = np.copy(raw_cat["VIGNET"])
             star_dict["NUMBER"] = np.copy(raw_cat["NUMBER"])

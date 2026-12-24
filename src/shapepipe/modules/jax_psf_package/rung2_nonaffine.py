@@ -126,7 +126,7 @@ class Rung2NonAffineConfig:
     optics_poly_deg: int = 4
     optics_ccd_res_scale: float = 0.4
     fit_gp_hyper: bool = True       # Empirical-Bayes GP + (c_noise, floor)
-    fit_ccd_jumps: bool = False     # False anchors per-CCD residual jumps to star_field priors
+    fit_ccd_jumps: bool = False     # False anchors per-CCD residual jumps to the starting values
     eb_max_stars: int = 1024        # CCD-stratified EB subsample size (0 uses all training stars)
     aperture_radius: float = 10.0
     aperture_sigma_mult: float = 4.5

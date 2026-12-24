@@ -9,8 +9,9 @@ import pytest
 from shapepipe.modules.frostz_package.frostz import (
     BANDS,
     FrostzBundle,
-    FrostzPhotoz,
+    load_bundle,
     load_frostz_sed,
+    prior_magnitude,
 )
 
 N_TEMPLATE = 12
@@ -161,7 +162,6 @@ def test_each_bundle_is_fitted_with_its_own_templates(
 
 def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
     """Rows keep the order of the input, unfitted objects included."""
-    pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     n = len(galaxies["z"])
     cols = {"OBJECT_ID": 10**12 + np.arange(n)[::-1]}
@@ -174,11 +174,8 @@ def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
     cols["OK_r"][3] = False
     for band in BANDS:
         cols[f"OK_{band}"][7] = False
-    pq.write_table(pa.table(cols), tmp_path / "tractor_phot-000-000.parquet")
     out = tmp_path / "frostz_sed-000-000.parquet"
-    FrostzPhotoz(
-        tmp_path / "tractor_phot-000-000.parquet", bundle_path, out
-    ).process()
+    load_bundle(bundle_path).fit_catalogue(cols, output_path=out)
     table = pq.read_table(out).to_pydict()
     assert table["OBJECT_ID"] == cols["OBJECT_ID"].tolist()
     assert np.isnan(table["Z_PHOT"][7]) and not table["CHROM_VALID"][7]
@@ -194,7 +191,7 @@ def test_prior_magnitude_is_gaap_r_then_i():
     cat["OK_r"][1] = False
     for band in "rig":
         cat[f"OK_{band}"][2] = False
-    mag = FrostzPhotoz.prior_magnitude(cat)
+    mag = prior_magnitude(cat)
     np.testing.assert_allclose(
         mag, [23.9 - 2.5, 23.9 - 2.5 * np.log10(20), np.nan]
     )
@@ -319,18 +316,15 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
 def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     bundle_path, tmp_path
 ):
-    """FrostzPhotoz reads FLUX_SW in shape_weighted mode, handles 2-band
+    """frostz reads FLUX_SW in shape_weighted mode, handles 2-band
     partial tiles, marks r-only rows CHROM_VALID=False, and make_cat carries
     its columns and Tractor's into the final catalogue, row for row."""
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
-    from shapepipe.modules.frostz_package.frostz import BANDS, FrostzPhotoz
     from shapepipe.modules.make_cat_package.make_cat import (
         save_tile_table,
         write_final_cat,
     )
-
-    bundle = bundle_path
 
     # 3 objects: (0) 5-band with distinct SW vs Tractor colour, (1) 2-band r+i,
     # (2) r-only (single band -> CHROM_VALID=False, PSF_COLOUR_OWN=0).
@@ -374,13 +368,9 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     )
 
     sw_out = tmp_path / "frostz_sw.parquet"
-    tr_out = tmp_path / "frostz_tr.parquet"
-    res_sw = FrostzPhotoz(
-        phot_path, bundle, sw_out, flux_mode="shape_weighted"
-    ).process()
-    res_tr = FrostzPhotoz(
-        phot_path, bundle, tr_out, flux_mode="tractor"
-    ).process()
+    fit = load_bundle(bundle_path).fit_catalogue
+    res_sw = fit(cols, output_path=sw_out, flux_mode="shape_weighted")
+    res_tr = fit(cols, flux_mode="tractor")
 
     np.testing.assert_array_equal(res_sw["CHROM_VALID"], [True, True, False])
     np.testing.assert_array_equal(res_sw["NBAND"], [5, 2, 1])

@@ -1,13 +1,9 @@
 """The psfex_reg runner takes given PSF models instead of fitting."""
 
-import configparser
 import io
-import logging
 import tarfile
 
-import pytest
-
-from shapepipe.modules.psfex_reg_runner import psfex_reg_runner, use_given_models
+from shapepipe.modules.psfex_reg_runner import split_star_paths, use_given_models
 
 
 def test_given_models_are_unpacked_for_the_stars_exposure(tmp_path):
@@ -27,13 +23,8 @@ def test_given_models_are_unpacked_for_the_stars_exposure(tmp_path):
     assert (out / "star_split_ratio_90-2236653-3.psf").read_bytes() == b"right"
 
 
-@pytest.mark.parametrize("prior", ["zero", "fp_global", "joint_stars", "jax_pixel"])
-def test_a_psf_fitted_with_psfex_refuses_given_models(tmp_path, monkeypatch, prior):
-    """These options would measure the galaxies with their own fit."""
-    monkeypatch.setenv("SP_GIVEN_PSF_DIR", str(tmp_path))
-    config = configparser.ConfigParser()
-    config.getexpanded = config.get
-    config["PSFEX_REG_RUNNER"] = {"PRIOR_MODE": prior}
-    with pytest.raises(ValueError, match=f"SP_GIVEN_PSF_DIR .*{prior}"):
-        psfex_reg_runner([], {"output": str(tmp_path)}, "-1", config,
-                         "PSFEX_REG_RUNNER", logging.getLogger(__name__))
+def test_star_catalogues_are_told_apart_by_their_percentage():
+    a, b = (f"/x/star_split_ratio_{r}-2243443-{{}}.fits" for r in (90, 10))
+    paths = [a.format(0), b.format(0), "/x/star_split_ratio_90-2243443-0.psf",
+             a.format(1), b.format(1)]
+    assert split_star_paths(paths) == [[a.format(0), a.format(1)], [b.format(0), b.format(1)]]

@@ -101,10 +101,7 @@ def choose_bands(cfg, tiles):
 
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
-PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
-                   "FPEB_NL", "FPEB_NQ", "FPEB_W1", "FPEB_W2", "FPEB_NCC",
-                   "REG_MODE", "REG_LAM", "REG_FP", "PSFREG_P",
-                   "PSFSPLIT", "SFTRNONY",
+PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "PSFREG_P",
                    "JPSF_CNG", "JPSF_FLG", "JPSF_BFT", "JPSF_SG1", "JPSF_ST",
                    "JPSF_LA", "JPSF_CM", "JPSF_NCV", "JPSF_SCT", "JPSF_PSE",
                    "JPSF_TZ2", "JPSF_DU1", "JPSF_DU2",

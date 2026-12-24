@@ -253,5 +253,5 @@ def test_the_fit_reads_no_flagged_star(tmp_path):
     stars = fits.BinTableHDU.from_columns(columns, name="LDAC_OBJECTS")
     fits.HDUList([fits.PrimaryHDU(), imhead, stars]).writeto(path)
     np.testing.assert_array_equal(
-        read_star_fits(path, compute_wcs_jac=False)["snr"], [100.0, 102.0, 104.0]
+        read_star_fits(path)["snr"], [100.0, 102.0, 104.0]
     )

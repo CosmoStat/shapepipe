@@ -12,6 +12,6 @@ Photometric redshifts and r-band spectral moments from Tractor photometry.
 fluxes. ``bundle`` builds, once, the file of trained weights it runs on.
 """
 
-from .frostz import BANDS, FrostzBundle, FrostzPhotoz
+from .frostz import BANDS, FrostzBundle
 
-__all__ = ["BANDS", "FrostzBundle", "FrostzPhotoz"]
+__all__ = ["BANDS", "FrostzBundle"]

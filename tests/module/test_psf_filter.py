@@ -19,7 +19,6 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     NOT_ENOUGH_STARS,
     evaluate_psfex,
 )
-from shapepipe.modules.psfex_reg_package.psfex_reg import regularize_exposure_psfs
 
 
 def _gauss_stamp(size, sigma=1.8, g1=0.0, g2=0.0, sampling=1.0):
@@ -99,7 +98,7 @@ def _make_wcs(crval=(180.0, 30.0), scale_arcsec=0.187, rot_deg=0.0, flip_x=False
     return w
 
 
-def test_evaluate_psfex_gates_star_field_and_regularized_in_place(tmp_path):
+def test_evaluate_psfex_gates_and_star_field(tmp_path):
     base = np.zeros((6, 25, 25), dtype=np.float64)
     base[0] = _gauss_stamp(25, sigma=1.8, g1=0.05)
     base[2] = 0.02 * _gauss_stamp(25, sigma=2.2, g1=-0.05)
@@ -138,35 +137,6 @@ def test_evaluate_psfex_gates_star_field_and_regularized_in_place(tmp_path):
     _write_psf(p_sf, base, star_field=(sf_grid, sf_stamps))
     st_sf = evaluate_psfex(str(p_sf), pos, star_thresh=22, chi2_thresh=2.0)
     assert pf.moments(st_sf[0])[0] == pytest.approx(-0.05, abs=2e-3)
-
-    # Regularized in place by psfex_reg_runner: evaluate_psfex reads the updated basis.
-    p_reg = tmp_path / "star_split_ratio_80-2365220-0.psf"
-    p_cat = tmp_path / "psfex_cat-2365220-0.cat"
-    _write_psf(p_reg, base, n_acc=40)
-    rng = np.random.default_rng(42)
-    vc = np.column_stack([rng.uniform(100, 1900, 40), rng.uniform(100, 4500, 40)])
-    imhead = fits.BinTableHDU.from_columns(
-        [fits.Column(name="Field Header Card", format="80A", array=["SIMPLE  = T"])],
-        name="LDAC_IMHEAD",
-    )
-    objs = fits.BinTableHDU.from_columns(
-        [
-            fits.Column(name="FLAGS_PSF", format="I", array=np.zeros(40, dtype=np.int16)),
-            fits.Column(name="SNR_PSF", format="E", array=np.full(40, 100.0, dtype=np.float32)),
-            fits.Column(name="VECTOR_CONTEXT", format="2D", array=vc),
-        ],
-        name="LDAC_OBJECTS",
-    )
-    fits.HDUList([fits.PrimaryHDU(), imhead, objs]).writeto(p_cat, overwrite=True)
-
-    before = evaluate_psfex(str(p_reg), np.array([[1500.0, 1500.0]]), star_thresh=22, chi2_thresh=2.0)
-    summary = regularize_exposure_psfs(
-        [str(p_reg)], [str(p_cat)], lambda_quad=120.0, prior_mode="zero"
-    )
-    assert summary["n_regularized"] == 1
-    after = evaluate_psfex(str(p_reg), np.array([[1500.0, 1500.0]]), star_thresh=22, chi2_thresh=2.0)
-    assert fits.getheader(p_reg, 1)["PSFREG_L"] == pytest.approx(120.0)
-    assert not np.allclose(before, after)
 
 
 def test_evaluate_psfex_constant_oversampled_and_chromatic(tmp_path):

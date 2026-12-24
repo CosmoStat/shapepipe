@@ -402,3 +402,15 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
     monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", None)
     again = shards.Campaign(run, streaming=True)
     assert (again.shards, again.bands, again.left_out) == (c.shards, c.bands, c.left_out)
+
+
+def test_psf_gate_reads_the_tile_config():
+    """A shard's list of declined CCDs takes the thresholds its tiles took."""
+    tile_ini = SCRIPTS.parent / "config" / "cfis" / "config_tile_PiViVi_psfex.ini"
+    gate = allocation.psf_gate({
+        "1000-0": {"ACCEPTED": 15, "CHI2": 1.1, "RSV_OK": True},
+        "1000-1": {"ACCEPTED": 9, "CHI2": 1.1, "RSV_OK": True},
+        "1000-2": {"ACCEPTED": 15, "CHI2": 1.1, "RSV_OK": False},
+    }, tile_ini)
+    assert gate["thresholds"] == {"STAR_THRESH": 10.0, "CHI2_THRESH": 2.0}
+    assert gate["declined"] == {"1000-1": "not_enough_stars", "1000-2": "bad_reserve"}

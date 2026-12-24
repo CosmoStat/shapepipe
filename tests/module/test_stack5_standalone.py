@@ -10,6 +10,7 @@ import time
 from pathlib import Path
 
 import galsim
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from astropy.io import fits
@@ -20,10 +21,12 @@ from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     MEAN_STAR_VDCR,
 )
 from shapepipe.modules.jax_psf_package.gpu_server import submit_to_server
+from shapepipe.modules.jax_psf_package.pipeline import write_jax_star_field
+from shapepipe.modules.jax_psf_package.render import model_basis_derivatives
 from shapepipe.modules.psfex_interp_package import psfex_interp
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.psfex_reg_package import star_field as sf
-from shapepipe.modules.psfex_reg_runner import psfex_reg_runner
+from shapepipe.modules.psfex_reg_runner import fit_psf, psfex_reg_runner
 from shapepipe.pipeline.config import CustomParser, SetUpParser
 from workflow.scripts import run_config
 
@@ -118,8 +121,6 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert cfg.getlist("PSFEX_REG_RUNNER", "FILE_EXT") == [".fits", ".fits"]
     assert cfg.getlist("PSFEX_INTERP_RUNNER", "FILE_EXT") == [".psf", ".fits"]
     assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
-    # These PSF options fix their polynomial degree in the code.
-    assert not cfg.has_option("PSFEX_REG_RUNNER", "FP_DEGREE")
 
 
 def _write_model(path, star_field, g1=0.03, **cards):
@@ -145,7 +146,8 @@ def _write_model(path, star_field, g1=0.03, **cards):
             np.array(star_field)[:, :, None, None],
             (len(star_field), 3, sf.GRID_NY, sf.GRID_NX),
         )
-        sf.write_star_field(hdul, grid, model)
+        write_jax_star_field(hdul, {
+            "grid": grid, "stamps": np.asarray(model_basis_derivatives(jnp.asarray(model)))})
     hdul.writeto(path)
 
 
@@ -280,19 +282,12 @@ def test_a_given_model_without_every_slot(tmp_path):
 def test_the_psf_server_gets_the_backend_the_run_asked_for(
         tmp_path, monkeypatch, backend):
     from shapepipe.modules.jax_psf_package import gpu_server
-    from shapepipe.modules.psfex_reg_package.psfex_reg import (
-        regularize_exposure_psfs,
-    )
 
     sent = []
     monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
     monkeypatch.setattr(gpu_server, "submit_to_server",
                         lambda _sock, req: sent.append(req) or {"status": "ok"})
-    regularize_exposure_psfs(
-        psf_paths=[], cat_paths=[], prior_mode="stack5", backend=backend,
-        star_paths=[["star_split_ratio_90-2236653-5.fits"], []],
-        output_psf_dir=str(tmp_path),
-    )
+    fit_psf(["star_split_ratio_90-2236653-5.fits"], [], str(tmp_path), "stack5", backend)
     assert [req["backend"] for req in sent] == [backend]
 
 
@@ -449,8 +444,8 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
         assert srv_summary["status"] == "ok"
         # A server without a GPU refuses a stage that asks for one.
         with pytest.raises(RuntimeError, match="no GPU device"):
-            submit_to_server(sock, {"train_paths": train_paths,
-                                    "out_psf_dir": str(srv_out), "backend": "gpu"})
+            submit_to_server(sock, {"train_paths": train_paths, "reserve_paths": [],
+                                    "prior_mode": "stack5", "out_psf_dir": str(srv_out), "backend": "gpu"})
         assert (srv_out / "star_split_ratio_90-2236653-5.psf").is_file()
     finally:
         proc.terminate()

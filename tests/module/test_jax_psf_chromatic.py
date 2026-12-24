@@ -6,20 +6,17 @@ import numpy as np
 import pytest
 
 import jax
-import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
 from shapepipe.modules.jax_psf_package.chromatic import (
     BPZ_TABLE_LAM0_NM,
     LAM_REF_NM,
-    MEGACAM_CALIBRATED_PHYS,
     REF_BLN_MEAN_PSF_STAR,
     REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
     ChromaticConfig,
     PhysicalChromaticParams,
-    apply_chromatic_psf_shift,
     evaluate_chromatic_from_header,
     fit_joint_bf_and_chromatic_3,
     maunakea_refraction_arcsec,
@@ -30,13 +27,6 @@ from shapepipe.modules.jax_psf_package.chromatic import (
     spectral_moments_from_powerlaw_gi,
     spectral_moments_from_sed,
 )
-from shapepipe.modules.jax_psf_package.data import ExposureData
-from shapepipe.modules.jax_psf_package.render import render_lanczos_batch
-from shapepipe.modules.jax_psf_package.rung1_fisher import (
-    Rung1Config,
-    fit_rung1_exposure,
-)
-from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 
 def _make_moffat(n=73, fwhm=4.5, beta=3.0, g1=0.0, g2=0.0):
@@ -254,183 +244,6 @@ def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
     assert abs(fit_null["chrom_delta_coef"][1, 0]) < 0.015
 
 
-def test_rung1_chromatic_switch_off_and_blue_galaxy_recovery():
-    """End-to-end Rung 1 test on a 2-CCD (top + bottom) synthetic chromatic exposure."""
-    import galsim
-
-    rng = np.random.default_rng(202612)
-    n_mod, n_nat, samp = 73, 51, 0.7
-    fwhm_nat = 3.8
-    base_mod = _make_moffat(n_mod, fwhm=fwhm_nat / samp, beta=3.2)
-    base_mod /= float(np.sum(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3)))
-
-    geom = observing_geometry(ha_deg=20.0, dec_deg=55.0)
-    base_nat0 = np.asarray(render_lanczos_batch(jnp.asarray(base_mod)[None], jnp.zeros((1, 2)), samp, n_nat, 3)[0])
-    m_base0 = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(base_nat0)))
-    T_psf = float(2.0 * (m_base0.moments_sigma * 0.187) ** 2)
-    true_phys = PhysicalChromaticParams(
-        p_see=0.78, dT_opt_arcsec2=0.010, dT_opt_x_arcsec2=0.041, dT_opt_y_arcsec2=0.034,
-        c_dcr_size=1.13, c_dcr_ellip=1.00,
-        M1_opt_arcsec2=-0.008, M1_opt_x_arcsec2=0.018,
-        M2_opt_arcsec2=-0.002, M2_opt_x_arcsec2=-0.009, M2_opt_y_arcsec2=0.006,
-    )
-
-    rows = []
-    ccd_info = {}
-    for ccd in (4, 22):
-        L_loc = np.zeros((6, n_mod, n_mod), dtype=np.float64)
-        L_loc[0] = base_mod
-        L_glob = R.local_to_global(L_loc, ccd)
-        ccd_info[ccd] = dict(
-            L_loc=L_loc, L_glob=L_glob, sampling=samp,
-            star_field=None, star_field_stamps=None,
-        )
-        n_tr, n_te = 80, 30
-        n_tot = n_tr + n_te
-        x = rng.uniform(150.0, 1900.0, size=n_tot)
-        y = rng.uniform(150.0, 4450.0, size=n_tot)
-        pos = np.column_stack([x, y])
-        off_fp = rng.uniform(-0.45, 0.45, size=(n_tot, 2))
-        mag = rng.uniform(18.5, 21.8, size=n_tot)
-        gi = np.concatenate([
-            rng.uniform(0.6, 2.3, size=n_tr),
-            rng.uniform(0.35, 0.75, size=n_te),
-        ])
-        u_loc, v_loc = R.ccd_coordinates(pos)
-        sign = -1.0 if R.is_top_ccd(ccd) else 1.0
-        u_fp, v_fp = sign * u_loc, sign * v_loc
-        cx, cy = R.ccd_center_fp(ccd)
-        fx, fy = cx + u_fp * R.LX, cy + v_fp * R.LY
-        xa = fx * (0.187 / 60.0)
-        ya = fy * (0.187 / 60.0)
-        moms = spectral_moments_from_powerlaw_gi(gi)
-        true_d3 = predict_physical_chromatic_moments(
-            moms["b_ln"], moms["v_dcr_45"],
-            geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
-            xa_arcmin=xa, ya_arcmin=ya,
-            params=true_phys,
-        )
-        true_d3[:, 2] += -0.002 * (mag - 20.0)
-
-        stamps = np.empty((n_tot, n_nat, n_nat), dtype=np.float64)
-        for i in range(n_tot):
-            m_i = _make_moffat(
-                n_mod,
-                fwhm=(fwhm_nat * np.exp(0.5 * true_d3[i, 2])) / samp,
-                beta=3.2,
-                g1=true_d3[i, 0],
-                g2=true_d3[i, 1],
-            )
-            m_i /= float(np.sum(render_lanczos_batch(jnp.asarray(m_i)[None], jnp.zeros((1, 2)), samp, n_nat, 3)))
-            stamps[i] = np.asarray(
-                render_lanczos_batch(jnp.asarray(m_i)[None], jnp.asarray(off_fp[i : i + 1]), samp, n_nat, 3)[0]
-            )
-
-        flux = 8e4
-        vig = (flux * stamps + rng.normal(0.0, 2.0, size=stamps.shape)).astype(np.float32)
-        res_flag = np.zeros(n_tot, dtype=bool)
-        res_flag[n_tr:] = True
-
-        rows.append(dict(
-            vignets=vig, masks=np.ones((n_tot, n_nat, n_nat), dtype=bool),
-            sky_std=np.full(n_tot, 2.0), gain=np.full(n_tot, 1.6),
-            offsets_fp=off_fp, offsets_ccd=off_fp * sign, pos_ccd=pos,
-            u_fp=u_fp, v_fp=v_fp, fx=fx, fy=fy,
-            xa=xa, ya=ya,
-            ccd=np.full(n_tot, ccd, dtype=np.int32),
-            reserve=res_flag, acc=np.ones(n_tot, dtype=bool),
-            snr=np.full(n_tot, 160.0), mag=mag, flux_auto=np.full(n_tot, flux),
-            ra=np.zeros(n_tot), dec=np.zeros(n_tot),
-            wcs_jac=np.broadcast_to(np.diag([0.187, 0.187]), (n_tot, 2, 2)).copy(),
-            g_i=gi, b_ln=moms["b_ln"], v_dcr_45=moms["v_dcr_45"],
-            chrom_valid=np.ones(n_tot, dtype=bool),
-            true_stamps=stamps,
-        ))
-
-    true_stamps_all = np.concatenate([r.pop("true_stamps") for r in rows], axis=0)
-    merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    exp = ExposureData(eid=999999, ccd_info=ccd_info, obs_geom=geom, **merged)
-
-    cfg_base = Rung1Config(use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only")
-    cfg_none = Rung1Config(use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only", chromatic=ChromaticConfig(mode="none"))
-    r_base = fit_rung1_exposure(exp, cfg_base)
-    r_none = fit_rung1_exposure(exp, cfg_none)
-    assert np.array_equal(r_base["pred_native_fp"], r_none["pred_native_fp"])
-
-    cfg_prior = Rung1Config(
-        use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only",
-        chromatic=ChromaticConfig(mode="phys_prior", phys=true_phys),
-    )
-    cfg_ch = Rung1Config(
-        use_brighter_fatter=True, kernel="exp", fit_gp_hyper=False, fit_gp_noise=True, gp_eb_mode="noise_only",
-        chromatic=ChromaticConfig(
-            mode="phys_eb",
-            phys=true_phys,
-            fit_size_slope=True, fit_ellip_slopes=True, prior_sigma_g_slope=0.005,
-        ),
-    )
-    r_prior = fit_rung1_exposure(exp, cfg_prior)
-    r_ch = fit_rung1_exposure(exp, cfg_ch)
-
-    te = np.flatnonzero(exp.reserve)
-
-    def _mean_bias(pred_stamps):
-        dg1, dT = [], []
-        for idx in te:
-            mt = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(true_stamps_all[idx])))
-            mp = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(pred_stamps[idx])))
-            dg1.append(mt.observed_shape.g1 - mp.observed_shape.g1)
-            Tt = 2.0 * mt.moments_sigma**2
-            Tp = 2.0 * mp.moments_sigma**2
-            dT.append((Tt - Tp) / Tp)
-        return float(np.mean(dg1)), float(np.mean(dT))
-
-    dg1_ach, dT_ach = _mean_bias(r_base["pred_native_fp"])
-    dg1_pr, dT_pr = _mean_bias(r_prior["pred_native_fp"])
-    dg1_chr, dT_chr = _mean_bias(r_ch["pred_native_fp"])
-
-    assert abs(dT_ach) > 0.005
-    assert abs(dg1_ach) > 3e-4
-    assert abs(dT_pr) < 0.15 * abs(dT_ach), f"phys_prior dT bias: {dT_ach:.5f} -> {dT_pr:.5f}"
-    assert abs(dg1_pr) < 0.15 * abs(dg1_ach), f"phys_prior dg1 bias: {dg1_ach:.5e} -> {dg1_pr:.5e}"
-    assert abs(dT_chr) < 0.20 * abs(dT_ach), f"phys_eb dT bias: {dT_ach:.5f} -> {dT_chr:.5f}"
-    assert abs(dg1_chr) < 0.25 * abs(dg1_ach), f"phys_eb dg1 bias: {dg1_ach:.5e} -> {dg1_chr:.5e}"
-
-
-def test_apply_chromatic_psf_shift_exact_moment_recovery():
-    import galsim
-
-    n_nat = 51
-    base = _make_moffat(n_nat, fwhm=3.8, beta=3.2)
-    m0 = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(base)))
-    T_psf = float(2.0 * (m0.moments_sigma * 0.187) ** 2)
-    geom = observing_geometry(ha_deg=25.0, dec_deg=53.0)
-
-    stamps = np.broadcast_to(base[None], (3, n_nat, n_nat)).copy()
-    offs = np.zeros((3, 2))
-    b_ln = np.array([+0.010, -0.010, np.nan])
-    v_dcr = np.array([56.0e-4, 41.0e-4, np.nan])
-    xa = np.array([-20.0, +20.0, 0.0])
-    ya = np.array([+10.0, -10.0, 0.0])
-    valid = np.array([True, True, False])
-
-    shifted = apply_chromatic_psf_shift(
-        stamps, offs, b_ln, v_dcr, xa, ya, geom, T_psf,
-        params=MEGACAM_CALIBRATED_PHYS, chrom_valid=valid,
-    )
-    assert np.array_equal(shifted[2], stamps[2])
-    mb = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(shifted[0])))
-    mr = galsim.hsm.FindAdaptiveMom(galsim.Image(np.ascontiguousarray(shifted[1])))
-    assert mb.moments_sigma > mr.moments_sigma
-    pred_d3 = predict_physical_chromatic_moments(
-        b_ln[:2], v_dcr[:2], geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
-        xa_arcmin=xa[:2], ya_arcmin=ya[:2], params=MEGACAM_CALIBRATED_PHYS,
-    )
-    got_dlnT_diff = np.log((mb.moments_sigma / mr.moments_sigma) ** 2)
-    assert abs(got_dlnT_diff - (pred_d3[0, 2] - pred_d3[1, 2])) < 5e-4
-    assert abs((mb.observed_shape.g1 - mr.observed_shape.g1) - (pred_d3[0, 0] - pred_d3[1, 0])) < 3e-4
-
-
 def test_chromatic_header_guardrails_and_single_mean_star_source():
     """Single mean-star source of truth, case-insensitive NONE, required JPSF_RBL/RVD,
     and safe handling of empty/invalid HA and AIRMASS header cards."""
@@ -469,4 +282,3 @@ def test_chromatic_header_guardrails_and_single_mean_star_source():
         assert g["dcr_u1"] == 0.0
         assert g["dcr_u2"] == 0.0
         assert g["tan2_z"] == 0.0
-

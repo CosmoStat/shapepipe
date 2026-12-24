@@ -29,7 +29,6 @@ def _job(seed, shear, n_epochs, noise=1e-5, psf_shear=(0.0, 0.0)):
     stamp.ra, stamp.dec = [150.0] * n_epochs, [2.0] * n_epochs
     stamp.ccd = 4
     stamp.epoch_names = [f"200000{k}-{k + 3}" for k in range(n_epochs)]
-    stamp.xy = [np.array([100.0 * k, 200.0 * k]) for k in range(n_epochs)]
     rng = np.random.RandomState(seed)
     prior = get_prior(stamp_pixel_scale(stamp.jacobs), rng)
     return ObjectJob(seed, 0, stamp, prior, rng)

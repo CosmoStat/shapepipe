@@ -8,19 +8,13 @@ aberration is continuous across the full 40-CCD focal plane.
 
 from dataclasses import dataclass, field
 import io
-import os
 import re
 import tarfile
-import warnings
 from pathlib import Path
 from typing import Dict, Optional, Sequence
 
 import numpy as np
 from astropy.io import fits
-from astropy.wcs import FITSFixedWarning, WCS
-from scipy.spatial import cKDTree
-
-warnings.filterwarnings("ignore", category=FITSFixedWarning)
 
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     sextractor_vignet_offsets,
@@ -37,7 +31,7 @@ class EmptyExposureError(RuntimeError):
 
 @dataclass
 class ExposureData:
-    """All stars and optional PSFEx/rc.2 models for one MegaCam exposure."""
+    """All stars of one MegaCam exposure."""
 
     eid: int
     vignets: np.ndarray        # (N, H, W) float32, sky-aligned FP frame, masked=0
@@ -45,7 +39,6 @@ class ExposureData:
     sky_std: np.ndarray        # (N,) float64, per-CCD robust sky noise [ADU]
     gain: np.ndarray           # (N,) float64, header GAIN [e-/ADU]
     offsets_fp: np.ndarray     # (N, 2) float64, sub-pixel (dx, dy) in FP frame
-    offsets_ccd: np.ndarray    # (N, 2) float64, sub-pixel (dx, dy) in CCD frame
     pos_ccd: np.ndarray        # (N, 2) float64, (XWIN_IMAGE, YWIN_IMAGE)
     u_fp: np.ndarray           # (N,) float64, FP-aligned CCD u in [-1, 1]
     v_fp: np.ndarray           # (N,) float64, FP-aligned CCD v in [-1, 1]
@@ -55,14 +48,11 @@ class ExposureData:
     ya: np.ndarray             # (N,) float64, focal-plane y [arcmin]
     ccd: np.ndarray            # (N,) int32, MegaCam CCD id [0..39]
     reserve: np.ndarray        # (N,) bool, True=held-out reserve, False=train
-    acc: np.ndarray            # (N,) bool, PSFEx FLAGS_PSF==0 (True for reserve)
+    acc: np.ndarray            # (N,) bool, True=may be fitted
     snr: np.ndarray            # (N,) float64, SNR_WIN
     mag: np.ndarray            # (N,) float64, MAG_AUTO
-    flux_auto: np.ndarray      # (N,) float64, FLUX_AUTO
     ra: np.ndarray             # (N,) float64, XWIN_WORLD
     dec: np.ndarray            # (N,) float64, YWIN_WORLD
-    wcs_jac: np.ndarray        # (N, 2, 2) float64, local sky Jacobian in CCD frame
-    ccd_info: Dict[int, dict] = field(default_factory=dict)
     obs_geom: Dict[str, float] = field(default_factory=dict)
     r_i: Optional[np.ndarray] = None
     g_r: Optional[np.ndarray] = None
@@ -91,52 +81,6 @@ def _ccd_id(name: str) -> int:
 def _exp_id(name: str) -> int:
     m = re.search(r"(\d{7})", name)
     return int(m.group(1)) if m is not None else 0
-
-
-def _local_jacobians(imhead_cards, pos_ccd: np.ndarray) -> np.ndarray:
-    """Vectorized local 2x2 WCS Jacobian ``[[dudx, dudy], [dvdx, dvdy]]`` [arcsec/pix].
-
-    Matches ``galsim.AstropyWCS(wcs=WCS(hdr)).local(pos).jacobian().getMatrix()``
-    (where ``u = -dRA * cos(Dec)``, ``v = +dDec`` in arcsec) to < 1e-7 in a
-    single vectorized ``all_pix2world`` call (~500x faster than per-star GalSim
-    loops).
-    """
-    n = len(pos_ccd)
-    if n == 0:
-        return np.zeros((0, 2, 2), dtype=np.float64)
-    hdr = (
-        imhead_cards
-        if isinstance(imhead_cards, fits.Header)
-        else fits.Header.fromstring("\n".join(imhead_cards), sep="\n")
-    )
-    w = WCS(hdr)
-    eps = 0.01  # 0.01 px central difference -> ~1e-10 truncation error
-    x = pos_ccd[:, 0]
-    y = pos_ccd[:, 1]
-    # Stack 5 evaluation points per star into one vectorized wcslib call
-    xs = np.concatenate([x, x + eps, x - eps, x, x])
-    ys = np.concatenate([y, y, y, y + eps, y - eps])
-    ra, dec = w.all_pix2world(xs, ys, 1)
-
-    ra0, dec0 = ra[:n], dec[:n]
-    ra_xp, dec_xp = ra[n : 2 * n], dec[n : 2 * n]
-    ra_xm, dec_xm = ra[2 * n : 3 * n], dec[2 * n : 3 * n]
-    ra_yp, dec_yp = ra[3 * n : 4 * n], dec[3 * n : 4 * n]
-    ra_ym, dec_ym = ra[4 * n : 5 * n], dec[4 * n : 5 * n]
-
-    def _dra(a, b):
-        d = a - b
-        return (d + 180.0) % 360.0 - 180.0
-
-    cos_dec = np.cos(np.deg2rad(dec0))
-    scale = 3600.0 / (2.0 * eps)
-    # GalSim tangent-plane convention: u increases West (-RA * cos(Dec)), v increases North (+Dec)
-    jacs = np.empty((n, 2, 2), dtype=np.float64)
-    jacs[:, 0, 0] = -_dra(ra_xp, ra_xm) * cos_dec * scale
-    jacs[:, 0, 1] = -_dra(ra_yp, ra_ym) * cos_dec * scale
-    jacs[:, 1, 0] = (dec_xp - dec_xm) * scale
-    jacs[:, 1, 1] = (dec_yp - dec_ym) * scale
-    return jacs
 
 
 def _robust_sky_std(vignets: np.ndarray, valid: np.ndarray, r_min: float = 20.0) -> float:
@@ -184,7 +128,7 @@ def _vignet_valid_mask(
     return valid & in_y[:, :, None] & in_x[:, None, :]
 
 
-def read_star_fits(source: str | Path | bytes, *, compute_wcs_jac: bool = True) -> Optional[dict]:
+def read_star_fits(source: str | Path | bytes) -> Optional[dict]:
     """Read one CCD's star FITS_LDAC catalogue from a path or raw bytes, without the stars flagged in ``GAIA_BINARY``."""
     from shapepipe.modules.jax_psf_package.chromatic import exposure_geometry_from_header
 
@@ -207,64 +151,17 @@ def read_star_fits(source: str | Path | bytes, *, compute_wcs_jac: bool = True) 
         off = sextractor_vignet_offsets(pos, bary)
         snr = np.asarray(d["SNR_WIN"], dtype=np.float64)
         mag = np.asarray(d["MAG_AUTO"], dtype=np.float64) if "MAG_AUTO" in names else np.full(n, 20.0)
-        flux = np.asarray(d["FLUX_AUTO"], dtype=np.float64) if "FLUX_AUTO" in names else np.full(n, 1e4)
         ra = np.asarray(d["XWIN_WORLD"], dtype=np.float64) if "XWIN_WORLD" in names else np.zeros(n)
         dec = np.asarray(d["YWIN_WORLD"], dtype=np.float64) if "YWIN_WORLD" in names else np.zeros(n)
         g_i = np.asarray(d["GI_COLOR"], dtype=np.float64) if "GI_COLOR" in names else None
         r_i = np.asarray(d["RI_COLOR"], dtype=np.float64) if "RI_COLOR" in names else None
         g_r = np.asarray(d["GR_COLOR"], dtype=np.float64) if "GR_COLOR" in names else None
-        jacs = _local_jacobians(imhead_cards, pos) if compute_wcs_jac else np.zeros((n, 2, 2), dtype=np.float64)
         obs_geom = exposure_geometry_from_header(hdr)
     return dict(
-        vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
-        ra=ra, dec=dec, jacs=jacs, gain=gain, datasec=datasec, obs_geom=obs_geom,
+        vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag,
+        ra=ra, dec=dec, gain=gain, datasec=datasec, obs_geom=obs_geom,
         g_i=g_i, r_i=r_i, g_r=g_r,
     )
-
-
-def _read_psf_bytes(raw_bytes: bytes, ccd: int):
-    with fits.open(io.BytesIO(raw_bytes)) as hdul:
-        hdr = hdul[1].header
-        deg = int(hdr.get("POLDEG1") or 0)
-        n_acc = int(hdr.get("ACCEPTED", 0))
-        chi2 = float(hdr.get("CHI2", 999.0))
-        if deg != 2 or n_acc < 20 or chi2 > 10.0:
-            return None
-        B_loc = np.array(hdul[1].data[0][0], dtype=np.float64)
-        z = (
-            float(hdr["POLZERO1"]),
-            float(hdr["POLSCAL1"]),
-            float(hdr["POLZERO2"]),
-            float(hdr["POLSCAL2"]),
-        )
-        samp = float(hdr["PSF_SAMP"])
-        M = R.psfex_to_ortho_matrix(*z)
-        L_loc = np.tensordot(M, B_loc, axes=(1, 0))
-        L_glob = R.local_to_global(L_loc, ccd)
-        info = dict(
-            B_loc=B_loc,
-            L_loc=L_loc,
-            L_glob=L_glob,
-            M=M,
-            z=z,
-            sampling=samp,
-            n_acc=n_acc,
-            chi2=chi2,
-            star_field=np.array(hdul["STAR_FIELD"].data, dtype=np.float64)
-            if "STAR_FIELD" in hdul
-            else None,
-            star_field_stamps=np.array(hdul["STAR_FIELD_STAMPS"].data, dtype=np.float64)
-            if "STAR_FIELD_STAMPS" in hdul
-            else None,
-        )
-    return info
-
-
-def _read_psfex_cat_bytes(raw_bytes: bytes) -> np.ndarray:
-    with fits.open(io.BytesIO(raw_bytes)) as hdul:
-        o = hdul["LDAC_OBJECTS"].data
-        acc = o["VECTOR_CONTEXT"][o["FLAGS_PSF"] == 0]
-        return np.asarray(acc, dtype=np.float64)[:, :2]
 
 
 def _append_ccd_rows(
@@ -272,7 +169,6 @@ def _append_ccd_rows(
     c: int,
     tr: dict,
     te: Optional[dict],
-    acc_xy: Optional[np.ndarray],
 ) -> None:
     """Transform one CCD's train (and optional reserve) catalogues into sky-aligned FP rows."""
     tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
@@ -302,12 +198,6 @@ def _append_ccd_rows(
         fx = cx + u_fp * R.LX
         fy = cy + v_fp * R.LY
 
-        if not is_res and acc_xy is not None and len(acc_xy) > 0:
-            dists = cKDTree(acc_xy).query(block["pos"])[0]
-            acc = dists < 0.5
-        else:
-            acc = np.ones(k, dtype=bool)
-
         rows.append(
             dict(
                 vignets=vig,
@@ -315,7 +205,6 @@ def _append_ccd_rows(
                 sky_std=np.full(k, ccd_sky, dtype=np.float64),
                 gain=np.full(k, block["gain"], dtype=np.float64),
                 offsets_fp=off_fp,
-                offsets_ccd=off_ccd,
                 pos_ccd=block["pos"],
                 u_fp=u_fp,
                 v_fp=v_fp,
@@ -325,13 +214,11 @@ def _append_ccd_rows(
                 ya=fy * ARCMIN,
                 ccd=np.full(k, c, dtype=np.int32),
                 reserve=np.full(k, is_res, dtype=bool),
-                acc=acc,
+                acc=np.ones(k, dtype=bool),
                 snr=block["snr"],
                 mag=block["mag"],
-                flux_auto=block["flux"],
                 ra=block["ra"],
                 dec=block["dec"],
-                wcs_jac=block["jacs"],
                 g_i=block["g_i"] if block.get("g_i") is not None else np.full(k, np.nan, dtype=np.float64),
                 r_i=block["r_i"] if block.get("r_i") is not None else np.full(k, np.nan, dtype=np.float64),
                 g_r=block["g_r"] if block.get("g_r") is not None else np.full(k, np.nan, dtype=np.float64),
@@ -360,53 +247,26 @@ def _subsample_star_dict(d: Optional[dict], max_n: int, seed: int) -> Optional[d
 def _assemble_exposure(
     eid: int,
     train_sources: Dict[int, str | Path | bytes],
-    reserve_sources: Optional[Dict[int, str | Path | bytes]] = None,
-    psf_bytes_by_ccd: Optional[Dict[int, bytes]] = None,
-    cat_bytes_by_ccd: Optional[Dict[int, bytes]] = None,
-    require_psf: bool = True,
-    train_only: bool = False,
-    compute_wcs_jac: bool = True,
+    reserve_sources: Dict[int, str | Path | bytes],
     max_stars_per_ccd: Optional[int] = None,
 ) -> ExposureData:
-    ccds = sorted(train_sources.keys())
-    if require_psf and psf_bytes_by_ccd is not None:
-        ccds = sorted(set(ccds) & set(psf_bytes_by_ccd))
-
-    ccd_info: Dict[int, dict] = {}
     obs_geom: Dict[str, float] = {}
     external_reserve_ccds = set()
     rows = []
-    for c in ccds:
-        info = None
-        if psf_bytes_by_ccd is not None and c in psf_bytes_by_ccd:
-            info = _read_psf_bytes(psf_bytes_by_ccd[c], c)
-            if require_psf and info is None:
-                continue
-        tr = read_star_fits(train_sources[c], compute_wcs_jac=compute_wcs_jac)
+    for c in sorted(train_sources):
+        tr = read_star_fits(train_sources[c])
         if tr is None:
             continue
-        te = (
-            None
-            if (train_only or not reserve_sources or c not in reserve_sources)
-            else read_star_fits(reserve_sources[c], compute_wcs_jac=compute_wcs_jac)
-        )
-        if te is not None and len(te["pos"]) > 0:
+        te = read_star_fits(reserve_sources[c]) if c in reserve_sources else None
+        if te is not None:
             external_reserve_ccds.add(c)
-        if max_stars_per_ccd is not None and max_stars_per_ccd > 0:
+        if max_stars_per_ccd is not None:
             tr = _subsample_star_dict(tr, max_stars_per_ccd, eid * 100 + c)
             rem = max(0, max_stars_per_ccd - len(tr["pos"]))
             te = _subsample_star_dict(te, rem, eid * 100 + c + 1000)
-        if not obs_geom and tr.get("obs_geom"):
+        if not obs_geom:
             obs_geom = tr["obs_geom"]
-        if info is not None:
-            ccd_info[c] = info
-
-        acc_xy = (
-            _read_psfex_cat_bytes(cat_bytes_by_ccd[c])
-            if (cat_bytes_by_ccd is not None and c in cat_bytes_by_ccd)
-            else None
-        )
-        _append_ccd_rows(rows, c, tr, te, acc_xy)
+        _append_ccd_rows(rows, c, tr, te)
 
     if not rows:
         raise EmptyExposureError(f"No valid CCDs/stars loaded for exposure {eid}")
@@ -415,7 +275,6 @@ def _assemble_exposure(
     return _finalize_exposure_colours(
         ExposureData(
             eid=eid,
-            ccd_info=ccd_info,
             obs_geom=obs_geom,
             external_reserve_ccds=frozenset(external_reserve_ccds),
             **merged,
@@ -423,69 +282,29 @@ def _assemble_exposure(
     )
 
 
-def load_exposure_from_tar(
-    tar_path: str | Path,
-    require_psf: bool = True,
-    *,
-    train_only: bool = False,
-    compute_wcs_jac: bool = True,
-) -> ExposureData:
+def load_exposure_from_tar(tar_path: str | Path) -> ExposureData:
     """Load an exposure directly from a captured exposure tar archive."""
     tar_path = Path(tar_path)
-    eid = _exp_id(tar_path.name)
-    tr_b, te_b, psf_b, cat_b = {}, {}, {}, {}
+    split = {"90": {}, "10": {}}
     with tarfile.open(tar_path) as tf:
         for member in tf.getmembers():
-            if not member.isfile():
-                continue
-            bn = Path(member.name).name
-            if bn.startswith(("star_split_ratio_90-", "star_split_ratio_100-")) and bn.endswith(".fits"):
-                tr_b[_ccd_id(bn)] = tf.extractfile(member).read()
-            elif (not train_only) and bn.startswith("star_split_ratio_10-") and bn.endswith(".fits"):
-                te_b[_ccd_id(bn)] = tf.extractfile(member).read()
-            elif bn.endswith(".psf"):
-                psf_b[_ccd_id(bn)] = tf.extractfile(member).read()
-            elif bn.startswith("psfex_cat-") and bn.endswith(".cat"):
-                cat_b[_ccd_id(bn)] = tf.extractfile(member).read()
-    return _assemble_exposure(
-        eid, tr_b, te_b if not train_only else None, psf_b, cat_b,
-        require_psf=require_psf, train_only=train_only, compute_wcs_jac=compute_wcs_jac,
-    )
+            name = re.match(r"star_split_ratio_(90|10)-.*\.fits$", Path(member.name).name)
+            if name:
+                split[name.group(1)][_ccd_id(name.group(0))] = tf.extractfile(member).read()
+    return _assemble_exposure(_exp_id(tar_path.name), split["90"], split["10"])
 
 
 def load_exposure_from_files(
     train_paths: Sequence[str | Path],
-    reserve_paths: Optional[Sequence[str | Path]] = None,
-    psf_paths: Optional[Sequence[str | Path]] = None,
-    cat_paths: Optional[Sequence[str | Path]] = None,
-    require_psf: bool = False,
-    *,
-    train_only: bool = False,
-    compute_wcs_jac: bool = False,
-    max_stars_per_ccd: Optional[int] = DEFAULT_MAX_STARS_PER_CCD,
+    reserve_paths: Sequence[str | Path],
 ) -> ExposureData:
     """Load an exposure from ShapePipe's per-CCD file paths."""
     eid = _exp_id(Path(train_paths[0]).name) if train_paths else 0
-    tr_map = {_ccd_id(Path(p).name): Path(p) for p in train_paths}
-    te_map = (
-        None
-        if (train_only or not reserve_paths)
-        else {_ccd_id(Path(p).name): Path(p) for p in reserve_paths}
-    )
-    psf_b = (
-        {_ccd_id(Path(p).name): Path(p).read_bytes() for p in psf_paths}
-        if psf_paths
-        else None
-    )
-    cat_b = (
-        {_ccd_id(Path(p).name): Path(p).read_bytes() for p in cat_paths}
-        if cat_paths
-        else None
-    )
     return _assemble_exposure(
-        eid, tr_map, te_map, psf_b, cat_b,
-        require_psf=require_psf, train_only=train_only, compute_wcs_jac=compute_wcs_jac,
-        max_stars_per_ccd=max_stars_per_ccd,
+        eid,
+        {_ccd_id(Path(p).name): Path(p) for p in train_paths},
+        {_ccd_id(Path(p).name): Path(p) for p in reserve_paths},
+        max_stars_per_ccd=DEFAULT_MAX_STARS_PER_CCD,
     )
 
 
@@ -493,75 +312,9 @@ def load_exposure(source: str | Path) -> ExposureData:
     """Load an exposure's stars from a tar or a directory of ``star_split_ratio_*`` catalogues."""
     source = Path(source)
     if not source.is_dir():
-        return load_exposure_from_tar(source, require_psf=False, compute_wcs_jac=False)
-    fitted = [p for r in (90, 100) for p in sorted(source.glob(f"star_split_ratio_{r}-*.fits"))]
-    reserve = sorted(source.glob("star_split_ratio_10-*.fits"))
+        return load_exposure_from_tar(source)
+    fitted, reserve = (sorted(source.glob(f"star_split_ratio_{r}-*.fits")) for r in (90, 10))
     return load_exposure_from_files(fitted, reserve)
-
-
-def load_exposure_from_ccds(
-    ccds: Dict[int, dict],
-    *,
-    train_only: bool = False,
-    max_stars_per_ccd: Optional[int] = DEFAULT_MAX_STARS_PER_CCD,
-) -> ExposureData:
-    """Assemble sky-aligned ExposureData from ``psfex_reg``'s per-CCD dict.
-
-    When ``train_only=True``, reserve star catalogues are never opened or read,
-    guaranteeing strict zero star overlap between disjoint star-split halves.
-    """
-    ccd_info = {}
-    obs_geom = {}
-    external_reserve_ccds = set()
-    rows = []
-    for c in sorted(ccds):
-        item = ccds[c]
-        if item.get("modes") is not None:
-            L_loc = np.asarray(item["modes"], dtype=np.float64)
-            ccd_info[c] = dict(
-                L_loc=L_loc,
-                L_glob=R.local_to_global(L_loc, c),
-                sampling=float(item["sampling"]),
-            )
-        tr = read_star_fits(item["train"], compute_wcs_jac=False)
-        if tr is None:
-            continue
-        te = (
-            None
-            if train_only
-            else (
-                read_star_fits(item["reserve"], compute_wcs_jac=False)
-                if item.get("reserve") and os.path.exists(item["reserve"])
-                else None
-            )
-        )
-        if te is not None and len(te["pos"]) > 0:
-            external_reserve_ccds.add(c)
-        if max_stars_per_ccd is not None and max_stars_per_ccd > 0:
-            tr = _subsample_star_dict(tr, max_stars_per_ccd, c)
-            rem = max(0, max_stars_per_ccd - len(tr["pos"]))
-            te = _subsample_star_dict(te, rem, c + 1000)
-        if not obs_geom and tr.get("obs_geom"):
-            obs_geom = tr["obs_geom"]
-        acc_xy = (
-            np.asarray(item["accepted"], dtype=np.float64)
-            if item.get("accepted") is not None
-            else None
-        )
-        _append_ccd_rows(rows, c, tr, te, acc_xy)
-
-    if not rows:
-        raise RuntimeError("No valid stars found across exposure CCDs")
-    merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    return _finalize_exposure_colours(
-        ExposureData(
-            eid=0,
-            ccd_info=ccd_info,
-            obs_geom=obs_geom,
-            external_reserve_ccds=frozenset(external_reserve_ccds),
-            **merged,
-        )
-    )
 
 
 def _finalize_exposure_colours(exp: ExposureData) -> ExposureData:
@@ -585,64 +338,4 @@ def _finalize_exposure_colours(exp: ExposureData) -> ExposureData:
             return exp
     exp.r_i = exp.g_r = exp.g_i = None
     exp.b_ln = exp.v_dcr_45 = exp.chrom_valid = None
-    return exp
-
-
-def attach_star_colours(
-    exp: ExposureData,
-    colour_rows,
-    *,
-    max_pix_sep: float = 1.0,
-) -> ExposureData:
-    """Attach per-star colours ``(r_i, g_r, g_i)`` and MegaCam r-band spectral moments
-    ``(b_ln, v_dcr_45)`` to ``exp`` from a per-exposure DataFrame or dict matching
-    ``star_colours_716`` (columns: ``ccd, reserve, x_img, y_img, r_i, g_r, g_i``).
-    """
-    from shapepipe.modules.jax_psf_package.chromatic import (
-        V_DCR_REF_ARCSEC2,
-        spectral_moments_for_stars,
-    )
-
-    N = exp.n_stars
-    r_i = np.full(N, np.nan, dtype=np.float64)
-    g_r = np.full(N, np.nan, dtype=np.float64)
-    g_i = np.full(N, np.nan, dtype=np.float64)
-
-    if colour_rows is not None and len(colour_rows["ccd"]) > 0:
-        if "eid" in colour_rows and int(exp.eid) != 0:
-            sel_e_id = np.asarray(colour_rows["eid"], dtype=np.int64) == int(exp.eid)
-        else:
-            sel_e_id = slice(None)
-        c_ccd = np.asarray(colour_rows["ccd"], dtype=np.int32)[sel_e_id]
-        c_res = np.asarray(colour_rows["reserve"], dtype=bool)[sel_e_id]
-        c_xy = np.column_stack([
-            np.asarray(colour_rows["x_img"], dtype=np.float64)[sel_e_id],
-            np.asarray(colour_rows["y_img"], dtype=np.float64)[sel_e_id],
-        ])
-        c_ri = np.asarray(colour_rows["r_i"], dtype=np.float64)[sel_e_id]
-        c_gr = np.asarray(colour_rows["g_r"], dtype=np.float64)[sel_e_id]
-        c_gi = np.asarray(colour_rows["g_i"], dtype=np.float64)[sel_e_id]
-
-        for c_id in np.unique(exp.ccd):
-            for is_res in (False, True):
-                sel_e = np.flatnonzero((exp.ccd == c_id) & (exp.reserve == is_res))
-                sel_c = np.flatnonzero((c_ccd == c_id) & (c_res == is_res))
-                if len(sel_e) == 0 or len(sel_c) == 0:
-                    continue
-                d, idx = cKDTree(c_xy[sel_c]).query(exp.pos_ccd[sel_e])
-                ok = d <= max_pix_sep
-                if np.any(ok):
-                    matched = sel_c[idx[ok]]
-                    r_i[sel_e[ok]] = c_ri[matched]
-                    g_r[sel_e[ok]] = c_gr[matched]
-                    g_i[sel_e[ok]] = c_gi[matched]
-
-    valid = np.isfinite(r_i) | np.isfinite(g_r) | np.isfinite(g_i)
-    moms = spectral_moments_for_stars(r_i=r_i, g_r=g_r, g_i=g_i)
-    exp.r_i = r_i
-    exp.g_r = g_r
-    exp.g_i = g_i
-    exp.b_ln = np.where(valid, moms["b_ln"], 0.0)
-    exp.v_dcr_45 = np.where(valid, moms["v_dcr_45"], V_DCR_REF_ARCSEC2)
-    exp.chrom_valid = valid
     return exp

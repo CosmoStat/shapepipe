@@ -65,16 +65,13 @@ def _dispatch_request(req: dict) -> dict:
 
         return run_standalone_rung2_exposure(
             train_paths=req["train_paths"],
-            reserve_paths=req.get("reserve_paths") or [],
+            reserve_paths=req["reserve_paths"],
             out_psf_dir=req["out_psf_dir"],
-            prior_mode=req.get("prior_mode", "stack5"),
+            prior_mode=req["prior_mode"],
             bpz_dir=req.get("bpz_dir", ""),
             gaia_cat=req.get("gaia_cat", ""),
             own_star_cat=req.get("own_star_cat", ""),
-            star_split_half=req.get("star_split_half", ""),
-            chromatic_mode=req.get("chromatic_mode"),
             backend=req["backend"],
-            optics_prior_path=req.get("optics_prior_path"),
         )
     if op == "tractor":
         from shapepipe.modules.tractor_package import TractorPhotometry

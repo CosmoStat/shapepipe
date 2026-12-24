@@ -41,7 +41,6 @@ from shapepipe.modules.jax_psf_package.render import (
     orthogonalize_against_base6,
     render_lanczos_batch,
     solve_weighted_pixel_image_cg,
-    stamp_lie_derivatives,
 )
 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     LAM_REF_NM,
@@ -1020,53 +1019,3 @@ def fit_chromatic_pixel_mode_cg(
         dtype=np.float64,
     )
     return orthogonalize_against_base6(dP_dc, mean_model)
-
-
-def apply_chromatic_psf_shift(
-    stamps_fp: np.ndarray,
-    offsets_fp: np.ndarray,
-    b_ln: np.ndarray,
-    v_dcr_45: np.ndarray,
-    xa_arcmin: np.ndarray,
-    ya_arcmin: np.ndarray,
-    obs_geom: dict,
-    T_psf_arcsec2: float,
-    *,
-    params: PhysicalChromaticParams = MEGACAM_CALIBRATED_PHYS,
-    chrom_cfg: Optional[ChromaticConfig] = None,
-    chrom_fit: Optional[dict] = None,
-    ccd: Optional[np.ndarray] = None,
-    chrom_valid: Optional[np.ndarray] = None,
-    dP_dc_native: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Apply chromatic PSF shifts to sky-aligned focal-plane stamps."""
-    N = len(stamps_fp)
-    cfg = chrom_cfg if chrom_cfg is not None else ChromaticConfig(mode="phys_prior", phys=params)
-    fit = chrom_fit if chrom_fit is not None else dict(
-        chrom_delta_coef=np.zeros((3, 3 if cfg.fit_fp_wedge else 1), dtype=np.float64),
-        chrom_ccd_coef={},
-    )
-    ccd_arr = np.zeros(N, dtype=np.int32) if ccd is None else np.asarray(ccd, dtype=np.int32)
-    delta3 = evaluate_chromatic_3(
-        b_ln, v_dcr_45, xa_arcmin, ya_arcmin, ccd_arr,
-        float(obs_geom.get("tan2_z", 0.0)),
-        float(obs_geom.get("dcr_u1", 0.0)),
-        float(obs_geom.get("dcr_u2", 0.0)),
-        float(T_psf_arcsec2),
-        fit, cfg, chrom_valid=chrom_valid,
-    )
-    _, _, dg1, dg2, dlnT = stamp_lie_derivatives(
-        jnp.asarray(stamps_fp, dtype=jnp.float64),
-        jnp.asarray(offsets_fp, dtype=jnp.float64),
-    )
-    out = (
-        np.asarray(stamps_fp, dtype=np.float64)
-        + delta3[:, 0, None, None] * np.asarray(dg1)
-        + delta3[:, 1, None, None] * np.asarray(dg2)
-        + delta3[:, 2, None, None] * np.asarray(dlnT)
-    )
-    if dP_dc_native is not None:
-        valid = np.isfinite(b_ln) if chrom_valid is None else (np.isfinite(b_ln) & np.asarray(chrom_valid, dtype=bool))
-        db = np.where(valid, np.asarray(b_ln, dtype=np.float64) - cfg.ref_b_ln, 0.0)
-        out = out + db[:, None, None] * np.asarray(dP_dc_native, dtype=np.float64)[None, :, :]
-    return out
