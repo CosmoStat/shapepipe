@@ -139,7 +139,7 @@ decisions:
       and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
       fitgauss and moves the response directly. Image simulations run the same scheme, so m
       calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
-      Values: NGMIX_RUNNER.METACAL_NOISE = fusion; NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
+      Values: config_tile_Ng_template.ini#NGMIX_RUNNER.METACAL_NOISE = fusion; config_tile_Ng_template.ini#NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
       = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
       = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
       = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
@@ -178,7 +178,7 @@ decisions:
       them inside the release cuts.
       The workflow runs numba, in data and image simulations alike:
       per-image detection (detection.per_image_detection) needs numba or jax, and numba needs no
-      GPU. Values: NGMIX_RUNNER.NGMIX_BACKEND = numba; ngmix.py::NGMIX_BACKEND = "stock".
+      GPU. Values: config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
     options:
       stock:
         label: ngmix + esheldon/metacal (GalSim)

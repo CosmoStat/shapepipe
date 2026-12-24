@@ -319,7 +319,6 @@ def fetch_shared(c):
     can put there, before hours of downloads."""
     if lines := stage_cadc.missing_by_hand(c.cfg):
         sys.exit("sp stage: " + "\n  ".join(lines))
-    stage_cadc.refuse_other_bundle(c.cfg)
     shared = stage_cadc.shared_files(c.cfg)
     stage_cadc.check_shared(shared)
     stage_cadc.stage([], c.cfg["inputs"], shared=shared)

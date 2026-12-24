@@ -43,7 +43,8 @@ or the machine's entry, may name a `tile_store_root` on another disk: the
 postage stamps of ten star-rich tiles do not fit in the RAM beside 26 exposures.
 
 Where the PSF fit or Tractor may use a GPU and the job has some, one JAX server
-per GPU starts before Snakemake and stops before publishing (gpu_servers.py).
+per GPU starts before Snakemake and stops before publishing (gpu_servers.py), and
+one for ngmix under ``ngmix_backend: jax``.
 """
 
 import contextlib
@@ -72,9 +73,9 @@ import gpu_servers  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
-# One tile_ngmix job, and what it needs more with HSC z (hsc_z_dir), whose coadd each
-# job reads: peaks of 1.3 and 2.5 GB.
-NGMIX_MEM_MB = 2000
+# One tile_ngmix job on each engine, and what it needs more with HSC z (hsc_z_dir),
+# whose coadd each job reads: numba peaks at 1.3 and 2.5 GB.
+NGMIX_MEM_MB = {"numba": 2000, "jax": 4000}
 HSC_Z_MEM_MB = 1500
 
 
@@ -135,7 +136,9 @@ def packing_args(cfg, cores, has_jax_gpu):
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.
         set_threads.append("tile_tractor=2")
-    ngmix_mem_mb = NGMIX_MEM_MB + (HSC_Z_MEM_MB if cfg.get("hsc_z_dir") else 0)
+    ngmix_mem_mb = NGMIX_MEM_MB[cfg.get("ngmix_backend", "numba")]
+    if cfg.get("hsc_z_dir"):
+        ngmix_mem_mb += HSC_Z_MEM_MB
     return [
         "--set-threads",
         *set_threads,
@@ -469,15 +472,20 @@ def main():
         os.environ.get("SP_JAX_SERVER") or os.environ.get("SP_JAX_PSF_SERVER")
     )
 
-    psf_servers = []
+    servers = []
     if needs_jax_gpu:
-        psf_servers, psf_socks = gpu_servers.start(cfg, dest / "logs")
+        servers, psf_socks = gpu_servers.start(cfg, dest / "logs")
         env.update(
             SP_JAX_SERVER=psf_socks,
             APPTAINERENV_SP_JAX_SERVER=psf_socks,
             SP_JAX_PSF_SERVER=psf_socks,
             APPTAINERENV_SP_JAX_PSF_SERVER=psf_socks,
         )
+
+    if cfg.get("ngmix_backend") == "jax" and gpu_servers.gpus():
+        ngmix, socks = gpu_servers.start_ngmix(cfg, dest / "logs")
+        servers += ngmix
+        env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
 
     status = {"run": cfg["run"], "exit_code": None, "partial": False,
               "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
@@ -491,7 +499,7 @@ def main():
     print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
     rc = _run_snakemake(local, env, cmd, status)
-    gpu_servers.stop(psf_servers)
+    gpu_servers.stop(servers)
     complete = publish(local, dest, status, with_exp=bool(shards.get("publish_exp")))
     for root in (*own_stores(store_root, local), local):
         shutil.rmtree(root, ignore_errors=True)

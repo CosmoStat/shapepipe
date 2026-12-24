@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""The GPU servers of an allocation, for the PSF fit and Tractor.
+"""The GPU servers of an allocation: for the PSF fit and Tractor, and for ngmix.
 
 One JAX server per GPU the allocation holds (CUDA_VISIBLE_DEVICES) does the PSF
 fits and the Tractor (with photo-z) tiles of a campaign in one CUDA context
 (src/shapepipe/modules/jax_psf_package/gpu_server.py). SP_JAX_SERVER names every
 server's socket, colon-separated. Sockets live in /dev/shm, which every container
 shares. Each server's statistics and log go to the given logs directory, as
-jax-psf-server-<job>-<i>.json and .log. `sp run --in-allocation` starts them
+<name>-server-<job>-<i>.json and .log. With ``ngmix_backend: jax`` one more per GPU
+(src/shapepipe/modules/ngmix_package/gpu_server.py, SP_NGMIX_SERVER) fits every ngmix
+process's objects in batches, and the tile_ngmix jobs only feed it. `sp run --in-allocation` starts them
 before Snakemake and stops them before publishing.
 """
 
@@ -81,6 +83,13 @@ def start(cfg, logs):
     Returns (processes, SP_JAX_SERVER value)."""
     return _launch(cfg, logs, "jax-psf",
                    "shapepipe.modules.jax_psf_package.gpu_server")
+
+
+def start_ngmix(cfg, logs):
+    """Start one ngmix server per GPU.
+
+    Returns (processes, SP_NGMIX_SERVER value)."""
+    return _launch(cfg, logs, "ngmix", "shapepipe.modules.ngmix_package.gpu_server")
 
 
 def stop(procs):
