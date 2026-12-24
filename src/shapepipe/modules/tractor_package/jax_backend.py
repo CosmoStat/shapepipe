@@ -839,8 +839,8 @@ def chunk_for(
     (``"cpu"`` or ``"gpu"``, by default JAX's own).
 
     Uses powers of two bounded in ``[8, 1024]`` so persistent XLA cache hits
-    are maximised across tiles. A CPU gains nothing from a batch, in which every
-    scene waits for the slowest: it takes one scene at a time.
+    are maximised across tiles. A CPU takes one scene at a time, which lets it
+    skip empty slots and derivatives that are not needed.
 
     """
     if budget is None:
@@ -853,6 +853,11 @@ def chunk_for(
     per_scene = n_src * (NPAR + 1) * n_bands * fft_n * (fft_n // 2 + 1) * 8 * 5
     exp_val = np.clip(np.floor(np.log2(max(budget / per_scene, 1.0))), 3, 10)
     return int(2**exp_val)
+
+
+def room_for(chunk: int) -> int:
+    """How many scenes to hold on a device so that batches of ``chunk`` are full."""
+    return chunk * max(256 // chunk, 4)
 
 
 def fit_scenes(
@@ -882,7 +887,7 @@ def fit_scenes(
     other, a larger one that many at once.
 
     ``sig_w`` is the width of the GAaP apertures, whose fluxes are taken on the
-    stamp less the sky fitted under ``sky=True``.
+    stamp less the sky fitted under ``sky=True``; without it they are zero.
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
     dev = device if device is not None else jax.devices()[0]
@@ -929,9 +934,8 @@ def fit_scenes(
             for i in range(n_scenes)
         ]
     else:
-        # Enough scenes on the device to keep its batches full, always the same
-        # number of them, for which the code is compiled.
-        room = chunk * max(256 // chunk, 4)
+        # Always the same number of scenes, for which the code is compiled.
+        room = room_for(chunk)
         fits = []
         for first in range(0, n_scenes, room):
             def fill(x):

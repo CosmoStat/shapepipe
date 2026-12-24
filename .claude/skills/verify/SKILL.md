@@ -55,24 +55,11 @@ all exposure and tile rules.
 
 Pixels are never committed to the repository.
 
-- **On Fir:** inputs are already staged at
-  `/project/rrg-kyi/cdaley/unions/analyses/shapepipe-patch-testbed/inputs`,
-  sky masks at `/project/def-waerbeke/cdaley/fir-assets/masks/dr6-2026-09-29`,
-  the container at
-  `/project/def-waerbeke/cdaley/fir-assets/shapepipe-develop-240b37e4.sif`,
-  and the `develop` baseline at
-  `/project/rrg-kyi/cdaley/unions/analyses/shapepipe-verify-skill/baseline_develop`.
-  `verify.py` picks these up automatically when present; override with
-  `--inputs`, `--masks`, `--container`, `--baseline` (or `SP_VERIFY_INPUTS`,
-  `SP_VERIFY_MASKS`, `SP_CONTAINER`, `SP_VERIFY_BASELINE`). Create a fresh
-  baseline with `--no-baseline`.
-- **Elsewhere:** stage tile `592.232` and its three exposures (`2514827p`,
-  `2780860p`, `2780862p`) from CADC/VOSpace into `<root>/{tiles,exposures}`
-  (tile image + weight, and each exposure's
-  `.fits.fz`, `.flag.fits.fz`, `.weight.fits.fz`), then point `--inputs <root>`
-  at it and run once on an unmodified `develop` checkout with
-  `--no-baseline` to create your `--baseline` directory. `--machine` names the entry of
-  `workflow/config.yaml` to use (default `fir`).
+Stage tile `592.232` and its three exposures (`2514827p`, `2780860p`, `2780862p`) with
+`sp stage`, or name directories that hold them under `inputs:` in a file given with
+`--overrides`. Run once on an unmodified checkout, and give its output directory as
+`--baseline` to the run on your own. `--machine` names the entry of `workflow/config.yaml`
+to use (default `fir`).
 
 ## What to look at before committing
 

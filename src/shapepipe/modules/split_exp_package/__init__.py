@@ -19,6 +19,10 @@ Each CCD of a single-exposure mosaic image is stored in a HDU. This module
 saves each HDU in a separate single-exposure single-HDU FITS file, such
 that each resulting file only contains data from one CCD.
 
+Before the split, the interference that MegaCam's readout electronics add to
+most exposures since January 2021 is subtracted from the image, where it is
+significant (see ``readout_pickup``).
+
 Module-specific config file entries
 ===================================
 

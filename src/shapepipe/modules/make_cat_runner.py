@@ -123,24 +123,9 @@ def make_cat_runner(
         )
 
     # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
-    # own colour (1) or the reference colour (0), with that colour in B_LN and
-    # V_DCR, which frostz's table brings itself. frostz's colours take
-    # precedence over PhotoPipe BPZ's when both are configured.
-    bpz = {
-        key: config.getexpanded(module_config_sec, key).strip()
-        if config.has_option(module_config_sec, key)
-        else ""
-        for key in ("BPZ_DIR", "BPZ_TABLE")
-    }
-    chromatic = config.getexpandedboolean(
-        module_config_sec, "CHROMATIC_PSF", fallback=False
-    )
-    if chromatic and tables["FROSTZ_SED"]:
+    # own colour (1), the table's B_LN and V_DCR, or the reference colour (0).
+    if config.getexpandedboolean(module_config_sec, "CHROMATIC_PSF", fallback=False):
         final_cat["PSF_COLOUR_OWN"] = final_cat["CHROM_VALID"].astype("int8")
-    elif bpz["BPZ_DIR"] and bpz["BPZ_TABLE"]:
-        make_cat.save_psf_colour(
-            final_cat, bpz["BPZ_DIR"], bpz["BPZ_TABLE"], file_number_string, w_log
-        )
 
     make_cat.write_final_cat(
         make_cat.get_output_name(run_dirs["output"], file_number_string),

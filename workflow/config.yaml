@@ -1,40 +1,103 @@
-# Main configuration for the ShapePipe Snakemake workflow.
+# Defaults of the ShapePipe workflow. With them a survey run takes three lines,
+#
+#     run: my_campaign
+#     tile_list: /path/to/tiles.txt
+#     machine: candide
+#
+# in a file of its own, `sp stream -c my_run.yaml`, which may set any other key below.
+# On top of the keys of the whole file come those of its input_type, then those of its
+# machine, then its own. A key without a value is unset: the comment above it says what a
+# run then does. A run config that sets a key this file does not list stops.
+#
+# `$name` in a value stands for the top-level key of that name, as `$run` and `$base_dir`,
+# or `$USER`, whoever runs.
 
-# A run config, `sp stream -c my_run.yaml`, sets on top of it what is its own.
-
-# Main keys, global for all machines. A key without a value is unset: the comment above
-# it says what a run then does. A run config that sets a key this file does not list stops.
-
-# input_type: allowed are data or image_sims
+# data: UNIONS images. image_sims: simulated ones (README.md, "Image simulations").
 input_type: data
 
-# Run name, available as `$run` in the paths below; it also names the
-# campaign's merged catalogues. Required, and set by the run config.
+# The campaign's name, which its merged catalogues carry. Required.
 run:
 
-# Which entry of `machines:` below applies. Required, and set by the run config.
+# The tiles, one a line, such as 186.307. Required.
+tile_list:
+
+# One of `machines:` below. Required.
 machine:
 
-# Extra arguments of every `apptainer exec`, such as --nv or --bind.
+# What a run reads.
+# - tiles, exposures: the images. `sp stage` fills them; `sp stream` only links what they
+#   already hold, and keeps what it fetches in run_dir.
+# - held: more directories whose images are linked instead of fetched.
+# - compressed: a directory where each job leaves compressed copies of the images fetched
+#   for it, a third of their size, and whose images are linked instead of fetched.
+# - masks: the UNIONS sky masks, one boolean HealSparse map per bit (nside 131072, True =
+#   masked), looked up at each object's position and never drawn on pixels.
+#   config_tile_Mc.ini has the table of bits; PSF stars avoid the manual mask, bit 8.
+# - aux: the other files all tiles read: Gaia's stars, the dust map and the photo-z weights.
+inputs:
+  tiles:
+  exposures:
+  held:
+  compressed:
+  masks:
+  aux:
+
+# Where a run writes: its work and, under `sp stream`, its images; and its products.
+outputs:
+  run_dir: $base_dir/work/$run
+  products_dir: $base_dir/runs/$run
+
+# The image of the jobs: a file or an unpacked directory. Unset, the one CI built from this
+# checkout's Dockerfile and uv.lock, which `sp stream` pulls (scripts/container.py).
+container:
+
+# More arguments of every `apptainer exec`, such as --nv for a GPU or --bind for a disk, and
+# directories of Python packages that come before the image's.
 apptainer_args:
+pythonpath:
+
+# How `sp stream` cuts a campaign into jobs. scripts/shards.py documents each key; the
+# machine's entry has the shape of its jobs.
+shards:
+  jobs: 16
+  ahead: 8
+  images_gb: 1200
+  attempts: 2
+  # Also keep the products of each exposure, its PSF model among them (persist_exp).
+  publish_exp:
 
 # Detect, deblend, centre and mask neighbours again on each metacalibrated image of the
 # whole sky the tile covers (config_tile_Ng_per_image.ini); the tile's detections then
 # only say where to look. A row carries the photometry of the nearest tile object, however
 # far; NGMIX_SLOT numbers the rows that share one, and final_cat_per_image.param lists
-# each image's own detections. On unless set.
-per_image_detection:
+# each image's own detections.
+per_image_detection: true
 
-# Default settings per input_type, can be overridden by a user-defined run config file.
-# Detection, metacalibration and the fitting engine are the same for both, but for
-# the detection filter, which is made from the fitted PSF, or round where psf_model
-# is fake (config_tile_Sx.ini).
-# The shape fit's pixel weights are not: they follow exposure_masking, the
-# exposure weight map on data and the background RMS on image_sims.
-# - psf_model: `psfex` (data default), fitted to the exposures' stars; `fake`
-#   (image_sims default), read from psf_dict.
+# What differs between real and simulated images. Detection, metacalibration and the
+# fitting engine are the same, but for the detection filter, which is made from the fitted
+# PSF, or round where psf_model is fake (config_tile_Sx.ini).
+# - psf_model: `psfex`, fitted to the exposures' stars; `fake`, read from psf_dict.
+# - exposure_masking: `weightmask` masks saturation, bleed trails, cosmic rays and satellite
+#   trails and scales the inverse-variance maps by which ngmix then weights pixels
+#   (astroai/weightmask);
+#   `survey` reads the weights and flags delivered with the images, and ngmix weights by
+#   1/BACKGROUND_RMS^2. Simulated exposures drawn with a sky level take `weightmask`, which
+#   reads the noise from the sky.
+# - psf_dict: the simulation's PSF stamps, a pickled dictionary, for `fake`.
+# - ccd_size: the bounds within which an object is on a CCD (config_tile_Sx.ini CCD_SIZE,
+#   0-based, strict). Data keep the ini's, MegaCam's DATASEC. Simulated CCDs are 2048 x 4612
+#   without overscan, so a stamp centre rounds onto the image for 0 < x < 2047, 0 < y < 4611.
+psf_dict:
 input_types:
   data:
+    inputs:
+      tiles: $base_dir/inputs/tiles
+      exposures: $base_dir/inputs/exposures
+      aux: $base_dir/inputs/aux
+      masks: $base_dir/masks
+    # Photometry in five bands: z is Subaru's, or Pan-STARRS's (z2) where a tile lacks it.
+    tractor:
+      bands: u,g,r,i,z/z2
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: psfex
     # @sc [decision:masking.pixel_mask_source]
@@ -43,110 +106,44 @@ input_types:
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fake
     exposure_masking: survey
-    # Epoch-membership CCD bounds (config_tile_Sx.ini CCD_SIZE, 0-based,
-    # strict): the simulated CCDs are 2048x4612 with no overscan, so a stamp
-    # centre rounds onto the image only for 0 < x < 2047, 0 < y < 4611. Data
-    # keeps the ini's MegaCam DATASEC default.
     # @sc [decision:detection.epoch_membership_ccd_bounds]
     ccd_size: 0,2047,0,4611
 
-# What differs between machines: where things are, and the shape of a job.
-# - binds: the disks the image sees (candide's reaches its GPUs through /lib/firmware)
-# - base_dir: available as `$base_dir` in the paths; `$USER` is whoever runs
-# - shards: how `sp stream` cuts a campaign into jobs on this machine (workflow/scripts/shards.py documents each key); a run
-#   config's own `shards:` overrides it key by key
-# - tile_list: text file with tile IDs
-# - inputs.tiles, .exposures: path for input tile and exposure
-# - inputs.held (optional): directories with images that `sp stage` links into
-#   inputs.tiles and inputs.exposures instead of fetching them
-# - inputs.masks: the UNIONS sky-fixed masks, one boolean healsparse map per
-#   bit of the band-combined ugriz mask (nside 131072, True = masked), queried
-#   per object -- never rasterized. Data tiles consume them through
-#   MASK_EXT_PATHS in config/cfis/config_tile_Mc.ini, which carries the bit
-#   table; PSF-star selection vetoes the manual mask (bit 8) through MASK_PATHS
-#   in the exposure configs, which the simulations share. Required for data,
-#   where `sp stage` fetches them (scripts/stage_cadc.py pins their version); a
-#   simulation without it vetoes no star (star_mask in the Snakefile).
-# - inputs.star_colours (optional): FITS table of RA, DEC, GI (dereddened
-#   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
-#   star_colour_runner to drop impure PSF training stars and give each star
-#   GI_COLOR. Unset, the star splits pass through unchanged.
-# - inputs.gaia (optional): directory `sp stage` and `sp stream` fill with the
-#   Gaia stars around each tile, gaia-<tile>.npz, and, where the PSF fit needs
-#   them, each exposure, gaia-<exposure>.npz; one without its file queries the
-#   Gaia archive from the node Snakemake runs on. The files do not say how they
-#   were selected: after a change of build_gaia_binaries.py's limits, use another
-#   directory
-# - inputs.aux: directory of the other files all tiles read, which `sp stage`
-#   fetches: the dust map and the photo-z weights
-# - psf_dict: simulation PSF stamps (psf_model: fake)
-# - outputs.run_dir: (scratch) run directory, where tmp files will be stored, and
-#   the images of `sp stream`
-# - outputs.products_dir: path to final products
-# - container: image fallback; see workflow/scripts/container.py for resolution
-#
-# Every cluster has one data layout under base_dir, filled by `sp stage` (tiles,
-# exposures and masks from the CADC
-# vault, the Gaia stars from ESA, the dust map from Zenodo, photo-z weights from GitHub):
-# inputs/{tiles,exposures,gaia,aux}/ and masks/. A campaign
-# is runs/<run>/: its tile list (tiles.txt, unless the run config names
-# another `tile_list:`) and its products.
-#
-# shards: the shape of the campaign's jobs, key by key over the machine's entry
-# (scripts/shards.py says what each key means). `publish_exp: true` also keeps
-# the products of each exposure, its PSF files among them.
-shards:
-  publish_exp:
-inputs:
-  held:
-  star_colours:
-
+# - base_dir: where the paths above are, on a disk all nodes see
+# - binds: the disks the image sees
+# - shards: the shape of a job
 machines:
   fir:
     # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
-    # Jobs bill max(cores, GB/4), and a 2-tile shard takes 2-3 h on 48 cores,
-    # so small shards start sooner under a spent fairshare.
+    # Jobs bill max(cores, GB/4), and a shard of 8 tiles peaks near 60 GB and takes
+    # a little over an hour on 24 of these cores.
+    base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch,/localscratch
-    base_dir: /scratch/cdaley/shapepipe
     shards:
-      tiles: 2
-      cpus: 48
-      mem_gb: 200
-      walltime: "4:00:00"
+      tiles: 8
+      cpus: 24
+      mem_gb: 96
+      walltime: "3:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
-    data: &alliance_data
-      tile_list: $base_dir/runs/$run/tiles.txt
-      inputs:
-        tiles: $base_dir/inputs/tiles
-        exposures: $base_dir/inputs/exposures
-        gaia: $base_dir/inputs/gaia
-        aux: $base_dir/inputs/aux
-        masks: $base_dir/masks
-      outputs:
-        run_dir: $base_dir/work/$run
-        products_dir: $base_dir/runs/$run
-      container: $base_dir/containers/shapepipe.sif
 
   nibi:
     # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
-    # internet. /scratch is over quota, so the campaign lives on /project.
-    # (/project/6001537/cdaley/shapepipe is a symlink to a home checkout, so not there.)
+    # internet. /scratch is small, so runs are on /project.
+    base_dir: /project/6001537/$USER/unions-pipeline
     binds: /project,/scratch,/local
-    base_dir: /project/6001537/cdaley/v2-1-0-edge/sp
     shards:
       tiles: 6
       cpus: 56
       mem_gb: 480
       walltime: "12:00:00"
       accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
-    data: *alliance_data
 
   narval:
     # 64-core nodes, 249 GB, ~800 GB at $SLURM_TMPDIR, 7-day cap. Memory sets
     # the shard: one 6-tile shard takes a whole node.
+    base_dir: /scratch/$USER/shapepipe
     binds: /project,/lustre06,/scratch,/localscratch
-    base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
       cpus: 64
@@ -154,15 +151,14 @@ machines:
       walltime: "20:00:00"
       accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
       sbatch: --nodes=1 --mem=0
-    data: *alliance_data
 
   rorqual:
     # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
     # have no internet. A 6-tile shard on 56 cores spends ~1 h before
     # ngmix and ~3 h in it, and peaks at ~160 GB of local disk, so ask for 8 h
     # and reserve the disk.
+    base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch,/localscratch
-    base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
       cpus: 56
@@ -170,24 +166,22 @@ machines:
       walltime: "8:00:00"
       sbatch: --tmp=300G
       accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
-    data: *alliance_data
 
   trillium:
     # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
-    # disk, so each shard holds tmp_reserve_gb of memory back for it. A 6-tile
-    # shard's tree peaks near 230 GB (~9 GB of intermediates per exposure plus
-    # the tile store), so one shard fills a node. Jobs write only to /scratch.
-    binds: /scratch
-    base_dir: /scratch/cdaley/shapepipe
+    # disk, so each shard holds tmp_reserve_gb of memory back for it. A shard of
+    # 8 tiles takes 30 minutes, 210 GB of that disk and 330 GB of memory with it;
+    # each tile more adds 19 and 30. Jobs write only to /scratch.
+    base_dir: /scratch/$USER/shapepipe
+    binds: /project,/scratch
     shards:
-      tiles: 6
+      tiles: 12
       cpus: 192
       mem_gb:
-      tmp_reserve_gb: 260
-      walltime: "24:00:00"
+      tmp_reserve_gb: 320
+      walltime: "3:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
-    data: *alliance_data
 
   candide:
     # pscomp nodes have 48-64 cores, 515 GB-1 TB and at least 0.9 TB of
@@ -200,8 +194,8 @@ machines:
     # n29 to n35, the fastest nodes, where it takes an hour and a half; two and a
     # half on the nodes of 48 cores.
     # /lib/firmware: the first process to open n03's GPU has the driver load it.
-    binds: /home,/automnt,/n17data,/n23data1,/n09data,/scratch,/lib/firmware
     base_dir: /n23data1/$USER/unions-pipeline
+    binds: /home,/automnt,/n17data,/n23data1,/n08data,/n09data,/scratch,/lib/firmware
     shards:
       tiles: 8
       cpus: 24
@@ -210,37 +204,6 @@ machines:
       walltime: "4:30:00"
       accounts: [cusers]
       sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE
-      jobs: 16
-      ahead: 8
-      images_gb: 1200
-      attempts: 2
-    data:
-      tile_list: $base_dir/runs/$run/tiles.txt
-      inputs:
-        tiles: $base_dir/inputs/tiles
-        exposures: $base_dir/inputs/exposures
-        gaia: $base_dir/inputs/gaia
-        aux: $base_dir/inputs/aux
-        masks: $base_dir/masks
-      gaia_binary_cat: /n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5
-      outputs: &candide_outputs
-        run_dir: $base_dir/work/$run
-        products_dir: $base_dir/runs/$run
-      container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
-      # JAX for CPUs, which the PSF fit needs and neither of candide's images has.
-      pythonpath: &candide_jax /n23data1/cdaley/unions-pipeline/self-contained-default/jaxcpu
-    image_sims:
-      inputs:
-        # $run is the branch dir (e.g. 1p2z_grid_1), so a run config
-        # picks the grid by setting `run:` alone.
-        tiles: /n09data/hervas/skills_out/$run/images/SP_tiles
-        exposures: /n09data/hervas/skills_out/$run/images/SP_exp
-      outputs: *candide_outputs
-      # Dictionary of PSF model stamps, which psf_model: fake reads in place
-      # of an exposure PSF fit.
-      psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pickle 
-      container: /n17data/cdaley/containers/shapepipe_im_sims-runtime.sif
-      pythonpath: *candide_jax
 
 # What `shards.publish_exp: true` keeps of each exposure besides the PSF at its validation
 # stars, by the names of PRODUCTS in workflow/scripts/persist_exp.py, which describes
@@ -255,9 +218,6 @@ persist_exp:
 # all of it on the node's disk, to look at.
 clean: true
 
-# ngmix chunks per tile.
-ngmix_chunks: 8
-
 # Engine of metacalibration and the Gaussian fits: numba, on the CPU, or jax, the same
 # estimator on GPUs, which fits r alone. A jax run needs a job with GPUs (shards.sbatch),
 # apptainer_args: --nv and JAX's CUDA plugin on pythonpath.
@@ -271,53 +231,26 @@ ngmix_backend: numba
 # tile's detection filters keep the fit to every star.
 psf_galaxies_held_out:
 
-# Per-exposure weight map and defect mask source: `weightmask` (default for
-# real data; astroai/weightmask per-CCD histogram saturation, bleed trails,
-# L.A.Cosmic CRs, satellite trails, and rescaled inverse-variance weights;
-# preserves delivered survey static bad pixels less compact value-8 CR islands)
-# or `survey` (delivered survey weight/flag images; default for image_sims).
-# Set `weightmask` for simulated exposures drawn with a sky level, whose photon
-# noise it needs for the weights.
-# Under `weightmask`, ngmix weights pixels by its inverse-variance maps; under
-# `survey`, by 1/BACKGROUND_RMS^2.
-
-# PSF star selection (config/<input>/<psf_star_selection>.setools), read where
-# psf_model is psfex:
-# - star_selection_gaia_single, the default: adaptive-moment size within 12% of the
-#   bright-star locus, 18 < r < 22.5; the PSF is fitted only to those that Gaia DR4
-#   shows to be single stars (they move, nothing lies within 4 arcsec, no binary, no
-#   galaxy candidate). The others stay in the star catalogue, with GAIA_BINARY = 1
-#   (a binary) or 2 (not certainly single); the 10% held out as a test have 0.
-# - star_selection_hsm_gaia_90: adaptive-moment size within 12% of the bright-star
-#   locus and no Gaia binary within 1 arcsec; 10% of the stars are held out.
-# - star_selection_hsm_gaia: the same stars, 20% held out.
-# - star_selection_hsm_gaia_all: the same stars, none held out; validation covers
-#   every fitted star through the leave-one-out shift saved in STAR_FIT.
-# - star_selection_hsm_gaia_dr4: adaptive-moment size within 12% of the
-#   bright-star locus, 18 < r < 22.5; Gaia DR4 binaries (Cut A of
-#   build_gaia_dr4_unions.py) are kept out of the PSF fit and stay in the
-#   validation star catalogue with GAIA_BINARY = 1; 10% held out.
-# - star_selection_locus_gaia_dr4: the same DR4 veto and flag on the
-#   windowed-size 4-sigma stellar locus; 10% held out.
-# - star_selection: windowed size within 4 sigma of the stellar locus, 20% held
-#   out; it is there to reproduce older runs.
+# The PSF stars, where psf_model is psfex: adaptive-moment size within 12% of the
+# bright-star locus, 18 < r < 22.5 (config/<input>/star_selection_gaia_single.setools).
+# The PSF is fitted only to those that Gaia DR4 shows to be single stars (they move,
+# nothing lies within 4 arcsec, no binary, no galaxy candidate). The others stay in the
+# star catalogue, with GAIA_BINARY = 1 (a binary) or 2 (not certainly single); the 10%
+# held out as a test have 0.
 # gaia_binary_cat names the binaries (.h5, or .npz or FITS with ra, dec in
-# degrees; one with no rows vetoes nothing). candide's entry above names the
-# whole-survey Gaia DR4 file for data. Where unset on data, the three DR4
-# selections read gaia_dr4_unions.h5 in inputs.aux, built once with
-# workflow/scripts/build_gaia_dr4_unions.py, and the others fetch the DR3
-# binaries around each exposure (rule exp_gaia_stars); write
-# gaia_binary_cat: none on data to keep binaries. Simulations fetch none and
-# must name a file (README.md, "Image simulations").
+# degrees; one with no rows vetoes nothing). Unset, data read gaia_dr4_unions.h5 in
+# inputs.aux, Gaia DR4's stars over the whole survey (build_gaia_dr4_unions.py); write
+# gaia_binary_cat: none to keep binaries. Simulations must name a file (README.md,
+# "Image simulations").
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
-psf_star_selection: star_selection_gaia_single
+gaia_binary_cat:
 
 # PSF model of each exposure, where psf_model is psfex. One fit to the pixels of all
-# 40 CCDs' stars together, without PSFEx, by JAX on a GPU or the CPU (psf_backend).
+# 40 CCDs' stars together, without PSFEx, by JAX on a GPU where the job has one, or the CPU.
 # Assumes a smooth focal-plane PSF with MegaCam's 180-degree top-CCD rotation:
 # - stack5, the default: pixel PSF plus a colour term, the response of the
 #   telescope and the atmosphere to an object's colour. Stars take their colours
-#   from gaia_colour_cat, galaxies from photo-z (frostz) or bpz_dir. Without
+#   from gaia_colour_cat, galaxies from photo-z (frostz). Without
 #   galaxy colours (no photometry, or simulated images) the term is left out,
 #   which is rung2_nonaffine, and the log says so.
 # - rung2_nonaffine: the same pixel PSF without a colour term.
@@ -326,94 +259,54 @@ psf_star_selection: star_selection_gaia_single
 #   first stage (degree 4 across the focal plane) and a Von Karman atmosphere.
 # @sc [decision:star_selection_psf.psf_regularisation]
 psfex_reg_prior: stack5
-# Colours of the PSF stars, for a PSF model with a colour term: Gaia DR3's BP-RP
-# (the table that turns it into a mean wavelength is calibrated on DR3, not DR4),
-# fetched around each exposure of real sky (rule exp_gaia_stars) unless a file
-# (.npz, Parquet, FITS or CSV with ra, dec, bp_rp) or directory of them is named.
-# Write gaia_colour_cat: none to give every PSF star the mean UNIONS star's colour.
+# Colours of the PSF stars, for a PSF model with a colour term: Gaia DR3's BP-RP, from
+# gaia_dr3_unions.h5 in inputs.aux on data, or a simulation's .npz with ra, dec, bp_rp.
+# The table that turns it into a mean wavelength is calibrated on DR3, not DR4. Write gaia_colour_cat: none to give every PSF star the mean
+# UNIONS star's colour.
 gaia_colour_cat:
-bpz_dir:                          # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
-bpz_table:                        # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
 
-# Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
-# HSC z coadds, WISHES.<x>.<yyy>.z.fits. Set, ngmix fits each object the tile's z
-# coadd covers on its r epochs and its z stamp, and the catalogue carries the
-# z columns (config/*/final_cat_hsc_z.param). Detection stays in r; with
-# per_image_detection each row takes its centre and neighbour mask in z from
-# its own image's r detection. A row keeps to r where the coadd's mask plane
-# REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
-# NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
-# limit that pass only through z bias the shear. Unset: r only.
-# hsc_z_fit: true reads them in inputs.tiles, where z in tractor.bands puts them.
-hsc_z_fit:
+# Shapes fitted in r and Subaru z together, for each object that the tile's z coadd
+# covers; the catalogue then has the z columns (config/*/final_cat_hsc_z.param). Detection
+# stays in r; with per_image_detection each row takes its centre and neighbour mask in z
+# from its own image's r detection. A row keeps to r where the coadd's mask plane REJECTED
+# says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the
+# S/N of both bands, NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's
+# detection limit that pass only through z bias the shear.
+# hsc_z_dir holds the coadds, WISHES.<x>.<yyy>.z.fits: inputs.tiles unless set, on data with
+# photometry; a simulation names it, or is fitted in r alone.
+hsc_z_fit: true
 hsc_z_dir:
 
-# One Gaia DR3 star file (.npz from build_gaia_binaries.py --include-stars, or
-# FITS with RA, DEC, PHOT_G_MEAN_MAG) for MASK_NATIVE bits 1/2 and STAR_FLAG's
-# binary veto. Unset, a data run fetches each tile's stars from ESA's Gaia
-# archive (rule tile_gaia_stars), and image simulations, which have none of
-# them, mask no stars.
+# The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
+# gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its
+# own (.npz with ra, dec, phot_g_mean_mag), or masks none.
 gaia_star_cat:
 
-# Tractor forced photometry of every detection (tractor_runner,
-# config_tile_Tr.ini). Naming tractor.bands turns it on; without it a run
-# measures r-band shapes only. The r image is the one tile_detect ran on;
-# `sp stage` fetches the other bands' tiles into inputs.tiles. band_dirs names
-# the directories that hold them instead, and `sp stage` then leaves them to
-# you. A tile without an image or a weight in one of the bands fails,
-# naming the files looked for, so that no tile is measured otherwise unnoticed
-# (g and z hold their own variance). The tile's final catalogue records the bands
-# (PHOTOMETRY_BANDS) and the stars its PSFs were made from
-# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and the run's report warns).
-# Its columns
-# (final_cat_tractor.param) go into the final catalogue, and each tile's table
-# to tractor_phot-<tile>.parquet. tractor_photometry: false turns it off with bands
-# named.
-tractor_photometry:
+# Tractor's photometry of every detection (tractor_runner, config_tile_Tr.ini), which
+# goes into the final catalogue (final_cat_tractor.param) and to tractor_phot-<tile>.parquet.
+# `tractor: {bands: }` measures no photometry, and so shapes in r alone.
+# - bands: of u, g (Subaru), r, i, z (Subaru) and z2 (Pan-STARRS). z/z2 takes z2 for the
+#   tiles without z. A tile without an image or a weight in a band stops, so that none is
+#   measured otherwise unnoticed; PHOTOMETRY_BANDS in its catalogue names them, and
+#   PHOTOMETRY_PSF_STARS counts the stars its PSFs were made from (0: no photometry).
+# - band_dirs: the directories of the coadds; unset, inputs.tiles, where `sp stage` puts them.
+# - dust_map: a HEALPix map of E(B-V); unset, on data, SFD's in inputs.aux; with "", as for
+#   simulations, fluxes keep the Galactic extinction (EXTINCTION_b = 0).
 tractor:
-  bands:                 # such as u,g,r,i,z: of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z);
-                         # z/z2 takes z2 for the tiles without z (stage and
-                         # stream, whose shards share their bands)
-  band_dirs:             # such as [/path/to/multiband_tiles]
-  dust_map:              # HEALPix E(B-V) map; unset, the SFD map `sp stage` puts
-                         # in inputs.aux; "", as for simulations, fluxes keep
-                         # the Galactic extinction (EXTINCTION_b = 0)
-  backend:               # auto (unset) | gpu | cpu | jax
-  n_workers: 8           # processes fitting one tile, photo-z's threads included
+  bands:
+  band_dirs:
+  dust_map:
 
-# frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
-# model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
-# stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them.
-# frostz_photoz: true turns it on, with the versioned weights `sp stage` puts in
-# inputs.aux (frostz_bundle-v1-own.npz; README.md, "What goes in"), and so does
-# naming other weights in frostz.bundle. It needs tractor.bands and
-# tractor.dust_map. Its columns (final_cat_frostz.param) go into the final
-# catalogue, and each tile's table to frostz_sed-<tile>.parquet.
-# It runs in memory inside tile_tractor.
-frostz_photoz:
+# frostz's photo-z and each galaxy's spectral moments in r, from Tractor's photometry, into
+# the final catalogue (final_cat_frostz.param) and frostz_sed-<tile>.parquet. A PSF model with
+# a colour term is evaluated at each galaxy's moments. Made wherever there is photometry with
+# a dust map and trained weights: unset, on data, those `sp stage` puts in inputs.aux; with
+# "", none is made.
 frostz:
   bundle:
-  backend:               # auto (unset) | gpu | cpu | jax | numba | numpy
 
-# Fluxes in every band and a photo-z for each row of the finished catalogue on
-# each of its five metacalibrated images (aperture_photometry_runner,
-# config_tile_Ap.ini), to aperture_phot-<tile>.parquet beside it, row for row:
-# with them a redshift bin responds to shear as the sky's does. Naming the block
-# turns it on: `aperture_photometry: true` reads what Tractor and the photo-z read,
-# and a key below names something else. It needs per_image_detection.
-aperture_photometry:
-  band_dirs:             # u, g, i and z; r comes from the shape fit
-  bands:
-  dust_map:
-  bundle:
-
-# Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
-# FLUX_SW_{g,r,i} or r_i/g_r/g_i) for a PSF with a colour term, its fit and its
-# validation; takes precedence over gaia_colour_cat (with Gaia fallback).
-own_star_colour_cat:
-
-# Where the pixel PSF fit (psfex_reg_prior rung2_nonaffine, stack5, ...) runs:
-# auto, the default, takes a GPU when the job has one, through the JAX server
-# `sp run` starts, and the CPU otherwise; gpu fails without
-# one; cpu never uses one.
-psf_backend:
+# Fluxes in every band and a photo-z for each row of the finished catalogue on each of its
+# five metacalibrated images (aperture_photometry_runner, config_tile_Ap.ini), to
+# aperture_phot-<tile>.parquet beside it, row for row: with them a redshift bin responds to
+# shear as the sky's does. Made wherever there is photo-z and per_image_detection.
+aperture_photometry: true

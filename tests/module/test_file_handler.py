@@ -69,3 +69,35 @@ def test_no_number_list_uses_scanned(tmp_path):
     assert process_list == [
         ["-277-282", f"{tmp_path}/image-277-282.fits"],
     ]
+
+
+def test_file_handler_allow_existing_run_dir(tmp_path, monkeypatch):
+    from shapepipe.pipeline.config import create_config_parser
+
+    out_dir = tmp_path / "output"
+    existing = out_dir / "run_reuse"
+    (existing / "kept_runner" / "output").mkdir(parents=True)
+    (existing / "kept_runner" / "output" / "sentinel.txt").write_text("ok")
+
+    ini = tmp_path / "test.ini"
+    ini.write_text(
+        "[DEFAULT]\nRUN_NAME = run_reuse\nRUN_DATETIME = False\n"
+        "[EXECUTION]\nMODULE = setools_runner\nMODE = SMP\n"
+        f"[FILE]\nLOG_NAME = log_sp\nRUN_LOG_NAME = log_run\n"
+        f"INPUT_DIR = {existing / 'kept_runner' / 'output'}\nOUTPUT_DIR = {out_dir}\n"
+        "[JOB]\nSMP_BATCH_SIZE = 1\n"
+        "[SETOOLS_RUNNER]\nFILE_PATTERN = sentinel\nFILE_EXT = .txt\n"
+    )
+    config = create_config_parser(str(ini))
+
+    monkeypatch.delenv("SP_ALLOW_EXISTING_RUN_DIR", raising=False)
+    fh1 = FileHandler("run_reuse", ["setools_runner"], config)
+    with pytest.raises(OSError, match="already exists"):
+        fh1.create_global_run_dirs()
+
+    monkeypatch.setenv("SP_ALLOW_EXISTING_RUN_DIR", "1")
+    fh2 = FileHandler("run_reuse", ["setools_runner"], config)
+    fh2.create_global_run_dirs()
+    assert (existing / "kept_runner" / "output" / "sentinel.txt").read_text() == "ok"
+    assert (existing / "logs").is_dir()
+    assert (existing / "tmp").is_dir()

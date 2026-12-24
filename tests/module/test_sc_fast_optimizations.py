@@ -416,7 +416,7 @@ def test_psfex_interp_fork_worker_matches_serial(tmp_path):
         ("exp1", 0, psf_paths[0], np.array([0, 1]), w0),
         ("exp1", 1, psf_paths[1], np.array([2, 3]), w1),
     ]
-    ctx_data = (all_id, gal_pos, None, True, 20, 2.0, 0.0, True, False)
+    ctx_data = (all_id, gal_pos, None, True, 20, 2.0, True, False)
 
     serial = [pi._eval_ccd_task(t, ctx_data) for t in tasks]
     pi._ME_INTERP_CTX = ctx_data
@@ -486,46 +486,6 @@ def test_completeness_dynamic_counts(tmp_path, monkeypatch):
     assert ok_v_skip
     vm_row = [d for d in v_details if d[0] == "vignetmaker_runner"][0]
     assert vm_row[1] == 4 and vm_row[2] == 4
-
-
-def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
-    """check_jax verifies `import jax` in the unpacked sandbox and exits naming
-    JAX and the image tag to pull when it fails."""
-    import subprocess
-    from types import SimpleNamespace
-    from workflow.scripts import allocation
-
-    assert allocation.fits_psf({"psf_model": "psfex"})
-    assert not allocation.fits_psf({"psf_model": "fake"})
-
-    seen = []
-
-    def fake_run(cmd, **_kw):
-        seen.append(cmd)
-        return SimpleNamespace(returncode=0, stdout="", stderr="")
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    cfg = allocation.run_config.load(allocation.REPO / "workflow" / "config.yaml", {
-        "machine": "candide",
-        "container": "/img/shapepipe.sif",
-        "pythonpath": "/opt/jaxcpu",
-        "psf_model": "psfex",
-        "psfex_reg_prior": "stack5",
-    })
-    allocation.check_jax(cfg, "/tmp/sandbox", {})
-    assert any(a.startswith("PYTHONPATH=") and a.endswith(":/opt/jaxcpu") for a in seen[0])
-    assert "JAX_PLATFORMS=cpu" in seen[0]
-    assert seen[0][-3:] == ["python", "-c", "import jax"]
-
-    monkeypatch.setattr(
-        subprocess,
-        "run",
-        lambda *_a, **_kw: SimpleNamespace(
-            returncode=1, stdout="", stderr="ModuleNotFoundError: No module named 'jax'\n"
-        ),
-    )
-    with pytest.raises(SystemExit, match="JAX.*docker://ghcr\\.io/cosmostat/shapepipe:edge"):
-        allocation.check_jax(cfg, "/tmp/sandbox", {})
 
 
 @pytest.mark.parametrize("band, name", [

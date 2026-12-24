@@ -34,7 +34,7 @@ def _launch(cfg, logs, name, module):
     The sockets are this process's own: campaigns side by side in one job each
     start their servers, and a server unlinks its socket when it starts and
     when it stops. Returns (processes, sockets joined by colons)."""
-    image = os.environ.get("SP_SANDBOX") or container.resolve_image(cfg.get("container"))[0]
+    image = cfg["container"]
     args = [*container.apptainer_args(cfg), "--nv",
             "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false", "--env", "SP_NGMIX_SERVER="]
     logs = Path(logs)

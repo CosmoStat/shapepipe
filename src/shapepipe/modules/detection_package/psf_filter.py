@@ -132,7 +132,6 @@ def coadd_psf_grid(
     ccds,
     n_grid=16,
     size=25,
-    default_colour=1.1,
     star_thresh=22,
     chi2_thresh=2.0,
     reserve_verdict=True,
@@ -152,8 +151,6 @@ def coadd_psf_grid(
         Lattice points per side (cell centres)
     size : int
         Side of the tile-pixel stamps, odd
-    default_colour : float, optional
-        Colour at which chromatic PSFEx models are evaluated (default 1.1)
     star_thresh : int, optional
         Minimum ACCEPTED stars for a PSFEx model (default 22)
     chi2_thresh : float, optional
@@ -194,7 +191,6 @@ def coadd_psf_grid(
             np.column_stack([cx + 1.0, cy + 1.0]),
             star_thresh=star_thresh,
             chi2_thresh=chi2_thresh,
-            default_colour=default_colour,
             reserve_verdict=reserve_verdict,
         )
         if not isinstance(stamps, np.ndarray):
@@ -401,8 +397,7 @@ def tile_filters(image, weight, wcs, ccds, **gates):
     ccds : list of dict
         The exposures' CCDs (:func:`collect_ccds`)
     gates
-        ``star_thresh``, ``chi2_thresh`` and ``default_colour`` of
-        :func:`coadd_psf_grid`
+        ``star_thresh`` and ``chi2_thresh`` of :func:`coadd_psf_grid`
 
     Returns
     -------

@@ -10,20 +10,23 @@ import time
 from pathlib import Path
 
 import galsim
+import jax.numpy as jnp
 import numpy as np
 import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+from shapepipe.modules.jax_psf_package.colour_term import (
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
 )
 from shapepipe.modules.jax_psf_package.gpu_server import submit_to_server
+from shapepipe.modules.jax_psf_package.pipeline import write_jax_star_field
+from shapepipe.modules.jax_psf_package.render import model_basis_derivatives
 from shapepipe.modules.psfex_interp_package import psfex_interp
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.psfex_reg_package import star_field as sf
-from shapepipe.modules.psfex_reg_runner import psfex_reg_runner
+from shapepipe.modules.psfex_reg_runner import fit_psf, psfex_reg_runner
 from shapepipe.pipeline.config import CustomParser, SetUpParser
 from workflow.scripts import run_config
 
@@ -107,9 +110,7 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     monkeypatch.setenv("SP_RUN", "/tmp/sp_run")
     monkeypatch.setenv("SP_CONFIG", str(cfg_path.parent))
     monkeypatch.setenv("SP_STAR_MASK", "none")
-    monkeypatch.setenv("SP_STAR_TRAIN_RATIO", "90")
-    monkeypatch.setenv("SP_STAR_TEST_RATIO", "10")
-    monkeypatch.setenv("SP_BPZ_DIR", "/tmp/bpz")
+    monkeypatch.setenv("SP_GAIA_COLOUR_CAT", "/gaia.h5")
     parser = SetUpParser(str(cfg_path))
     cfg = parser.config
     cfg.read(str(cfg_path))
@@ -119,9 +120,7 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert "psfex_interp_runner" in mods
     assert cfg.getlist("PSFEX_REG_RUNNER", "FILE_EXT") == [".fits", ".fits"]
     assert cfg.getlist("PSFEX_INTERP_RUNNER", "FILE_EXT") == [".psf", ".fits"]
-    assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
-    # These PSF options fix their polynomial degree in the code.
-    assert not cfg.has_option("PSFEX_REG_RUNNER", "FP_DEGREE")
+    assert cfg.getexpanded("PSFEX_REG_RUNNER", "GAIA_COLOUR_CAT") == "/gaia.h5"
 
 
 def _write_model(path, star_field, g1=0.03, **cards):
@@ -147,7 +146,8 @@ def _write_model(path, star_field, g1=0.03, **cards):
             np.array(star_field)[:, :, None, None],
             (len(star_field), 3, sf.GRID_NY, sf.GRID_NX),
         )
-        sf.write_star_field(hdul, grid, model)
+        write_jax_star_field(hdul, {
+            "grid": grid, "stamps": np.asarray(model_basis_derivatives(jnp.asarray(model)))})
     hdul.writeto(path)
 
 
@@ -235,7 +235,7 @@ def test_star_catalogue_records_the_psf_the_tiles_measure_with(
     ids = np.arange(len(table))
     stamps, shapes = psfex_interp._eval_ccd_task(
         ("1234567", 5, str(tmp_path / "model" / "model-1234567-5.psf"), ids, wcs),
-        (ids, sky, None, True, 20, 2, None, True, held_out),
+        (ids, sky, None, True, 20, 2, True, held_out),
     )[4:6]
     assert len(stamps) == 6
     galaxy = psfex_interp._hsm_columns(shapes, "PSF")
@@ -282,19 +282,12 @@ def test_a_given_model_without_every_slot(tmp_path):
 def test_the_psf_server_gets_the_backend_the_run_asked_for(
         tmp_path, monkeypatch, backend):
     from shapepipe.modules.jax_psf_package import gpu_server
-    from shapepipe.modules.psfex_reg_package.psfex_reg import (
-        regularize_exposure_psfs,
-    )
 
     sent = []
     monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
     monkeypatch.setattr(gpu_server, "submit_to_server",
                         lambda _sock, req: sent.append(req) or {"status": "ok"})
-    regularize_exposure_psfs(
-        psf_paths=[], cat_paths=[], prior_mode="stack5", backend=backend,
-        star_paths=[["star_split_ratio_90-2236653-5.fits"], []],
-        output_psf_dir=str(tmp_path),
-    )
+    fit_psf(["star_split_ratio_90-2236653-5.fits"], [], str(tmp_path), "stack5", "", backend)
     assert [req["backend"] for req in sent] == [backend]
 
 
@@ -445,13 +438,15 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
                 "reserve_paths": reserve_paths,
                 "out_psf_dir": str(srv_out),
                 "prior_mode": "stack5",
+                "gaia_cat": "",
                 "backend": "auto",
             },
         )
         assert srv_summary["status"] == "ok"
         # A server without a GPU refuses a stage that asks for one.
         with pytest.raises(RuntimeError, match="no GPU device"):
-            submit_to_server(sock, {"train_paths": train_paths,
+            submit_to_server(sock, {"train_paths": train_paths, "reserve_paths": [],
+                                    "prior_mode": "stack5", "gaia_cat": "",
                                     "out_psf_dir": str(srv_out), "backend": "gpu"})
         assert (srv_out / "star_split_ratio_90-2236653-5.psf").is_file()
     finally:
@@ -480,7 +475,6 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
         "detection_runner/output",
         "mask_query_runner/output",
         "setools_runner/output/rand_split",
-        "star_colour_runner/output",
         "psfex_runner/output",
         "psfex_reg_runner/output",
         "psfex_interp_runner/output",
@@ -495,8 +489,8 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
     rng = np.random.default_rng(19)
     train_paths, reserve_paths = [], []
     for ccd in (5, 22):
-        tr = stage_dir / "star_colour_runner/output" / f"star_split_ratio_90-{exp_id}-{ccd}.fits"
-        te = stage_dir / "star_colour_runner/output" / f"star_split_ratio_10-{exp_id}-{ccd}.fits"
+        tr = stage_dir / "setools_runner/output/rand_split" / f"star_split_ratio_90-{exp_id}-{ccd}.fits"
+        te = stage_dir / "setools_runner/output/rand_split" / f"star_split_ratio_10-{exp_id}-{ccd}.fits"
         _write_synthetic_star_ldac(tr, ccd, rng, n_stars=9)
         _write_synthetic_star_ldac(te, ccd, rng, n_stars=2)
         train_paths.append(str(tr))
@@ -696,7 +690,8 @@ def test_the_exposure_log_names_the_star_colour_source(tmp_path, key, source, wi
         "PRIOR_MODE": "stack5", "OUTPUT_PSF_DIR": str(tmp_path / "psf"), "BACKEND": "cpu",
         **({key: str(table)} if key else {})}})
     log = _Log()
-    psfex_reg_runner([str(p) for p in paths], {"output": str(tmp_path)}, "", config,
+    pairs = np.array([str(p) for p in paths], dtype=object).reshape(2, 2)
+    psfex_reg_runner(pairs, {"output": str(tmp_path)}, "", config,
                      "PSFEX_REG_RUNNER", log)
     (line,) = [m for m in log.lines if m.startswith("PSF stars' colours from")]
     assert source.format(path=table) in line
@@ -729,3 +724,11 @@ def test_a_ccd_past_the_edge_of_the_gaia_colours_keeps_its_validation(tmp_path):
     ).process_validation(psfex_cat_path=None)
     assert any("no rows inside the CCD footprint" in m for m in log.lines)
     assert len(fits.getdata(tmp_path / "validation_psf-2236653-5.fits", 2)) == 8
+
+
+def test_the_stars_of_two_exposures_are_refused():
+    from shapepipe.modules.jax_psf_package.data import load_exposure_from_files
+
+    with pytest.raises(ValueError, match="3141866, 3141867"):
+        load_exposure_from_files(
+            ["star_split_ratio_90-3141866-0.fits", "star_split_ratio_90-3141867-1.fits"], [])

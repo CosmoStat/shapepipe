@@ -7,7 +7,7 @@ Config ([APERTURE_PHOTOMETRY_RUNNER]):
     BAND_DIRS       comma-separated directories holding the tile's coadds
     BANDS           comma-separated bands to measure
     DUST_MAP_PATH   HEALPix map of E(B-V)
-    BUNDLE_PATH     trained weights, from ``frostz_package.bundle``
+    BUNDLE_PATH     trained weights, from ``frostz_package.train``
     N_WORKERS       threads for the photo-z (default 1)
 
 """

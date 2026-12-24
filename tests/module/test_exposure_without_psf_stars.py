@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "workflow" / "scripts"
 CONFIG = REPO / "workflow" / "config" / "cfis"
 DECLINED, GOOD, TILE = "2236653", "2236654", "254.289"
-AFTER_SELECTION = "star_colour_runner, psfex_reg_runner, psfex_interp_runner"
+AFTER_SELECTION = "psfex_reg_runner, psfex_interp_runner"
 AFTER_DETECTION = f"mask_query_runner, setools_runner, {AFTER_SELECTION}"
 
 
@@ -42,7 +42,7 @@ def _script(name, *args):
                           capture_output=True, text=True)
 
 
-def _run_exp_psf(run, modules, env):
+def _run_exp_psf(run, modules):
     """The stage's later modules, on what the earlier ones would have left."""
     text = (CONFIG / "config_exp_jax_psf.ini").read_text()
     config = run / "config.ini"
@@ -50,8 +50,7 @@ def _run_exp_psf(run, modules, env):
     return subprocess.run(
         [sys.executable, "-m", "shapepipe.shapepipe_run", "-c", str(config), "-b", "2"],
         env={**os.environ, "SP_RUN": str(run), "SP_CONFIG": str(CONFIG), "SP_STAR_MASK": "none",
-             "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10",
-             "SP_GAIA_BINARY_CAT": "none", "SP_PSFEX_REG_PRIOR": "stack5", "SP_ALLOW_EXISTING_RUN_DIR": "1", **env},
+             "SP_GAIA_BINARY_CAT": "none", "SP_PSFEX_REG_PRIOR": "stack5", "SP_ALLOW_EXISTING_RUN_DIR": "1"},
         capture_output=True, text=True)
 
 
@@ -60,37 +59,33 @@ def test_a_star_split_under_another_ratio_stops_the_stage(tmp_path):
     an exposure without any."""
     split = tmp_path / "output/run_sp_exp_SxSePsf/setools_runner/output/rand_split"
     split.mkdir(parents=True)
-    for ratio in (90, 10):
+    for ratio in (80, 20):
         _detections(split / f"star_split_ratio_{ratio}-{DECLINED}-3.fits", 3, 30)
-    run = _run_exp_psf(tmp_path, AFTER_SELECTION, {
-        "SP_STAR_TRAIN_RATIO": "80", "SP_STAR_TEST_RATIO": "20"})
+    run = _run_exp_psf(tmp_path, AFTER_SELECTION)
     assert run.returncode == 1
-    assert 'No files found matching "star_split_ratio_80"' in run.stdout + run.stderr
-    assert not (tmp_path / "output/run_sp_exp_SxSePsf/psfex_reg_runner").exists()
+    assert 'No files found matching "star_split_ratio_90"' in run.stdout + run.stderr
+    assert not (tmp_path / "output/run_sp_exp_SxSePsf/psfex_runner").exists()
 
 
-@pytest.mark.parametrize("selection", [
-    "star_selection_hsm_gaia_90", "star_selection_hsm_gaia_dr4",
-    "star_selection_locus_gaia_dr4"])
+@pytest.mark.parametrize("most_stars", [2, 5])
 def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
-        tmp_path, monkeypatch, selection):
+        tmp_path, monkeypatch, most_stars):
     exp = tmp_path / "exp" / DECLINED[:2] / DECLINED
     stage = exp / "output" / "run_sp_exp_SxSePsf"
     detected = stage / "detection_runner" / "output"
     detected.mkdir(parents=True)
-    # CCDs with no detection, one star, and two stars. The windowed-size
-    # selection keeps the two, which split into one to fit and one in reserve.
-    for ccd in range(3):
-        _detections(detected / f"sexcat-{DECLINED}-{ccd}.fits", ccd, ccd)
-    no_split = "locus" not in selection
-    env = {"SP_STAR_SELECTION": selection}
-    if selection == "star_selection_hsm_gaia_90":
+    # CCDs with no detection, one star, and most_stars. Three place a size locus, so
+    # that five are selected and split; two are not.
+    for ccd, n_stars in enumerate((0, 1, most_stars)):
+        _detections(detected / f"sexcat-{DECLINED}-{ccd}.fits", ccd, n_stars)
+    no_split = most_stars < 3
+    if no_split:
         # A stage that lost its detections still stops.
         lost = tmp_path / "lost"
         (lost / "output/run_sp_exp_SxSePsf/detection_runner/output").mkdir(parents=True)
-        run = _run_exp_psf(lost, AFTER_DETECTION, env)
+        run = _run_exp_psf(lost, AFTER_DETECTION)
         assert run.returncode == 1 and "No files found matching" in run.stdout + run.stderr
-    run = _run_exp_psf(exp, AFTER_DETECTION, env)
+    run = _run_exp_psf(exp, AFTER_DETECTION)
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
     assert (not list(stage.glob("setools_runner/output/rand_split/*"))) is no_split
     assert (not list(stage.glob("psfex_runner/output/*"))) is no_split

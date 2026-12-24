@@ -31,18 +31,19 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from shapepipe.modules.frostz_package.bundle import (
+from shapepipe.modules.frostz_package.frostz import (
     BANDS,
-    FILTERS,
-    KNOT_STEP,
-    LAM_MAX_REST_UM,
-    N_GROUPS,
-    PRIOR_KEYS,
-    igm_transmission,
-    r_band_moments,
-    redshift_grid,
+    MAG_PIVOT,
+    MAG_RANGE,
 )
-from shapepipe.modules.frostz_package.frostz import MAG_PIVOT, MAG_RANGE
+from shapepipe.modules.jax_psf_package.chromatic import (
+    spectral_moments_from_sed,
+)
+
+N_GROUPS = 6
+LAM_MAX_REST_UM = 1.2
+KNOT_STEP = 0.05
+PRIOR_KEYS = ("lnw", "pc", "pd", "pal", "pz0", "pzk", "pdb")
 
 SVO_IDS = {
     "u": "CFHT/MegaCam.u",
@@ -74,6 +75,42 @@ SFHZ_FILES = (
 )
 
 
+def redshift_grid(z_max=3.5, step=0.008):
+    """Return the redshift nodes, uniform in ``ln(1 + z)``."""
+    return np.expm1(np.arange(np.log(1.005), np.log1p(z_max), step))
+
+
+def igm_transmission(lam_obs_um, z):
+    """Return the Madau (1995) mean Lyman-series transmission."""
+    lam = lam_obs_um * 1e4
+    tau = np.zeros_like(lam)
+    for line, coeff in (
+        (1216.0, 0.0036),
+        (1026.0, 0.0017),
+        (973.0, 0.0012),
+        (950.0, 0.00093),
+    ):
+        tau += np.where(
+            lam < line * (1 + z), coeff * (lam / line) ** 3.46, 0.0
+        )
+    return np.exp(-tau)
+
+
+def r_band_moments(wave, f_nu, z_grid):
+    """Return ``(b_ln, V_DCR)`` of every template at every redshift node.
+
+    Uses the same function as the PSF stars, so both sit on one scale.
+    """
+    f_lam = f_nu / wave**2
+    b_ln = np.empty((len(z_grid), len(f_nu)), np.float32)
+    v_dcr = np.empty_like(b_ln)
+    for iz, z in enumerate(z_grid):
+        for k, sed in enumerate(f_lam):
+            mom = spectral_moments_from_sed(wave * 1e3, sed, redshift=z)
+            b_ln[iz, k], v_dcr[iz, k] = mom["b_ln"], mom["v_dcr_45"]
+    return b_ln, v_dcr
+
+
 def _calzetti_k(wave_um: np.ndarray) -> np.ndarray:
     """Calzetti et al. (2000) dust attenuation curve k(lambda), R_V = 4.05."""
     w = np.clip(wave_um, 0.0912, 2.2)
@@ -98,8 +135,8 @@ def fetch_public_inputs(work_dir: Path) -> tuple[Path, Path]:
     filt_dir.mkdir(parents=True, exist_ok=True)
     eazy_dir.mkdir(parents=True, exist_ok=True)
 
-    for band, svo_id in SVO_IDS.items():
-        dest = filt_dir / f"{FILTERS[band]}.dat"
+    for svo_id in SVO_IDS.values():
+        dest = filt_dir / f"{svo_id.replace('/', '_')}.dat"
         if not dest.is_file():
             url = f"https://svo2.cab.inta-csic.es/theory/fps/getdata.php?format=ascii&id={svo_id}"
             txt = urllib.request.urlopen(url, timeout=30).read().decode()
@@ -198,7 +235,7 @@ def build_template_library(
     )
     raw_flux = np.zeros((len(z_grid), n_tpl, len(BANDS)), dtype=np.float32)
     for ib, band in enumerate(BANDS):
-        table = np.loadtxt(filt_dir / f"{FILTERS[band]}.dat")
+        table = np.loadtxt(filt_dir / f"{SVO_IDS[band].replace('/', '_')}.dat")
         lam, trans = table[:, 0] / 1e4, np.clip(table[:, 1], 0.0, None)
         norm = np.trapezoid(trans / lam, lam)
         for iz, z in enumerate(z_grid):
