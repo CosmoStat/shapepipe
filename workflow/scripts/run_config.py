@@ -210,7 +210,7 @@ def fitted_psf_prior(config):
     elif not photoz_bundle(config):
         why = "galaxies have no colours without photo-z (tractor.bands, frostz.bundle)"
     else:
-        bands = photometry_bands(with_bands(config, band_choices(config)[0]))
+        bands = band_choices(config)[0].split(",")
         if len(bands) < 2:
             return PIXEL_PSF_PRIORS[prior], (
                 "photo-z needs at least 2 bands for galaxy colours "

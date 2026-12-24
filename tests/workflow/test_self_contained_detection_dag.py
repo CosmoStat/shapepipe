@@ -84,7 +84,7 @@ def test_per_image_detection_on_simulations_with_the_true_psf(tmp_path, resolve_
 
 def test_a_gaia_file_that_is_not_there_stops_the_run(tmp_path, resolve_dag):
     c = _make_campaign(tmp_path / "bad", gaia_star_cat="/nonexistent/gaia.npz")
-    with pytest.raises(WorkflowError, match="does not exist on disk"):
+    with pytest.raises(WorkflowError, match="gaia_star_cat: /nonexistent/gaia.npz does not exist"):
         with resolve_dag(c):
             pass
 
@@ -158,7 +158,7 @@ def test_photometry_without_an_input_names_the_missing_key(
 
 @pytest.mark.parametrize("tractor, dust", [
     ({}, "{root}/inputs/aux/sfd_ebv.fits"), ({"dust_map": ""}, ""),
-    ({"dust_map": None}, "")])
+    ({"dust_map": None}, "{root}/inputs/aux/sfd_ebv.fits")])
 def test_photometry_reads_what_sp_stage_fetched(
         tmp_path, resolve_dag, tractor, dust):
     """The bands and the dust map, unless the run config asks for no map."""
@@ -203,7 +203,7 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     tractor, frostz_cfg = _phot_fixtures(tmp_path)
     c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=tractor,
                        gaia_colour_cat="none",
-                       frostz=frostz_cfg if frostz else {"bundle": None})
+                       frostz=frostz_cfg if frostz else {"bundle": ""})
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
         for job in r.jobs_for("tile_tractor"):
@@ -252,7 +252,7 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
 ])
 def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, name):
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
-                       gaia_binary_cat="", gaia_colour_cat="none")
+                       gaia_binary_cat=None, gaia_colour_cat="none")
     (c.root / name).unlink()
     with pytest.raises(WorkflowError, match=f"{name} is missing; `sp stage` fetches"):
         with resolve_dag(c):

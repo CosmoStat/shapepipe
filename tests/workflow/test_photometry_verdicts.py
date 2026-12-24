@@ -65,7 +65,7 @@ def test_photometry_reports_its_verdict(
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     tractor, frostz = _phot_fixtures(tmp_path)
     campaign.config.update(
-        tractor=tractor, gaia_colour_cat="none", frostz=frostz if photoz else {"bundle": None})
+        tractor=tractor, gaia_colour_cat="none", frostz=frostz if photoz else {"bundle": ""})
     campaign.write_config()
     files = {"phot": "tractor_phot-124-220.parquet",
              "sed": "frostz_sed-124-220.parquet"}

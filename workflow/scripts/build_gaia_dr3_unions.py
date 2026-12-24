@@ -91,7 +91,7 @@ def assemble(stage, output, footprint):
         h["footprint_pix6"] = np.flatnonzero(footprint)
         for name, column, kind in (("ra", ra, "f8"), ("dec", dec, "f8"),
                                    ("phot_g_mean_mag", g, "f4"), ("bp_rp", colour, "f4")):
-            h.create_dataset(name, data=column[order].astype(kind), chunks=(65536,),
+            h.create_dataset(name, data=column[order].astype(kind), chunks=(min(65536, len(order)),),
                              compression="gzip", shuffle=True)
     os.replace(part, output)
     print(f"{output}: {len(order)} stars, {np.isnan(colour).sum()} without a colour")
