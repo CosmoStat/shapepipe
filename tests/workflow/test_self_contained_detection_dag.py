@@ -123,23 +123,21 @@ def _phot_fixtures(root):
     ("none", False),
     ("dust_only", False),
     ("tractor", True),
-    ("tractor_off", False),
     ("photoz", True),
     ("photoz_default_bundle", True),
 ])
 def test_photometry_and_photoz_follow_their_inputs(
         tmp_path, resolve_dag, case, measured):
-    """Naming tractor.bands and frostz.bundle (or frostz_photoz) turns those
-    stages on; without them the campaign measures shapes alone."""
+    """Naming tractor.bands turns those stages on; without it the campaign measures
+    shapes alone."""
     tractor, frostz = _phot_fixtures(tmp_path)
     extra = {
         "none": {},
         "dust_only": {"tractor": {"dust_map": tractor["dust_map"]}},
         "tractor": {"tractor": tractor},
-        "tractor_off": {"tractor": tractor, "tractor_photometry": False},
         "photoz": {"tractor": tractor, "frostz": frostz, "gaia_colour_cat": "none"},
         "photoz_default_bundle": {
-            "tractor": {"bands": "u,r"}, "frostz_photoz": True,
+            "tractor": {"bands": "u,r"},
             "gaia_colour_cat": "none",
         },
     }[case]
@@ -150,16 +148,8 @@ def test_photometry_and_photoz_follow_their_inputs(
 
 
 @pytest.mark.parametrize("extra, missing", [
-    ({"tractor_photometry": True}, r"needs tractor\.bands"),
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
-    ({"frostz_photoz": True, "inputs": {"aux": ""}}, r"needs frostz\.bundle"),
-    ({"frostz_photoz": True}, r"frostz\.bundle needs photometry"),
-    ({"frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle-v1-own.npz"}},
-     r"frostz\.bundle needs photometry"),
-    ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
-    ({"tractor": {"bands": "r,i", "dust_map": ""},
-      "frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle-v1-own.npz"}},
-     r"needs tractor\.dust_map"),
+    ({"tractor": {"bands": "r,i", "dust_map": ""}}, r"needs tractor\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
         tmp_path, resolve_dag, extra, missing):
@@ -260,10 +250,11 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
     "masks/mask_ugriz_nside131072_n8.hsp",
     "inputs/aux/sfd_ebv.fits",
     "inputs/aux/frostz_bundle-v1-own.npz",
+    "inputs/aux/gaia_dr4_unions.h5",
 ])
 def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, name):
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
-                       frostz_photoz=True, gaia_colour_cat="none")
+                       gaia_binary_cat="", gaia_colour_cat="none")
     (c.root / name).unlink()
     with pytest.raises(WorkflowError, match=f"{name} is missing; `sp stage` fetches"):
         with resolve_dag(c):
@@ -273,7 +264,7 @@ def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, nam
 def test_default_photoz_weights_resolve_to_inputs_aux_and_custom_path_is_checked(
         tmp_path, resolve_dag):
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
-                       frostz_photoz=True, gaia_colour_cat="none")
+                       gaia_colour_cat="none")
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_tractor"):
             assert (f"export SP_FROSTZ_BUNDLE='{c.root}/inputs/aux/frostz_bundle-v1-own.npz'"

@@ -7,8 +7,7 @@ from snakemake.exceptions import WorkflowError
 from tests.workflow.harness import Campaign
 
 VETO = {"psf_star_selection": "star_selection_hsm_gaia_90", "gaia_binary_cat": ""}
-COLOUR = {"psfex_reg_prior": "stack5", "tractor": {"bands": "u,r"},
-          "frostz_photoz": True}
+COLOUR = {"psfex_reg_prior": "stack5", "tractor": {"bands": "u,r"}}
 
 
 def _campaign(path, mode="data", psf="psfex", **config):
@@ -24,22 +23,18 @@ def _exports(job):
                 for line in job.params.pre.split("\n") if line.startswith("export SP_GAIA_"))
 
 
-@pytest.mark.parametrize("config, names", [
-    (VETO, ["SP_GAIA_BINARY_CAT"]),
-    (COLOUR, ["SP_GAIA_COLOUR_CAT"]),
-    ({**VETO, **COLOUR}, ["SP_GAIA_BINARY_CAT", "SP_GAIA_COLOUR_CAT"]),
-])
-def test_the_psf_fit_reads_the_stars_fetched_around_its_exposure(
-        tmp_path, resolve_dag, config, names):
-    campaign = _campaign(tmp_path / "campaign", **config)
+def test_the_psf_fit_reads_the_stars_fetched_around_its_exposure(tmp_path, resolve_dag):
+    """For their colours; the binaries are in the one file of the whole survey."""
+    campaign = _campaign(tmp_path / "campaign", **VETO, **COLOUR)
     with resolve_dag(campaign) as dag:
         assert len(dag.jobs_for("exp_gaia_stars")) == len(campaign.exposures)
         for job in dag.jobs_for("exp_psf"):
             exp = job.wildcards.exp
             stars = str(campaign.run_dir / "exp" / exp[:2] / exp / "gaia_stars.npz")
             assert stars in map(str, job.input)
-            fetched = {k: v for k, v in _exports(job).items() if v == stars}
-            assert fetched == dict.fromkeys(names, stars)
+            assert _exports(job) == {
+                "SP_GAIA_COLOUR_CAT": stars,
+                "SP_GAIA_BINARY_CAT": f"{campaign.root}/inputs/aux/gaia_dr4_unions.h5"}
         for job in dag.jobs_for("exp_gaia_stars"):
             assert f"image-{job.wildcards.exp}.fitsfz" in job.shellcmd
         for job in dag.jobs_for("tile_vignets"):
@@ -61,22 +56,6 @@ def test_files_the_run_config_names_are_read_instead(tmp_path, resolve_dag):
                                  {"own_star_colour_cat": str(mine)})):
         with resolve_dag(_campaign(tmp_path / f"all{k}", **config, **colours)) as dag:
             assert "exp_gaia_stars" not in dag.declared_rule_names
-
-
-def test_a_dr4_selection_reads_the_file_of_the_whole_survey(tmp_path, resolve_dag):
-    """Never the DR3 binaries fetched around the exposure, whose veto is another."""
-    campaign = _campaign(tmp_path / "campaign", gaia_binary_cat="",
-                         psf_star_selection="star_selection_hsm_gaia_dr4", **COLOUR)
-    dr4 = campaign.root / "inputs/aux/gaia_dr4_unions.h5"
-    with pytest.raises(WorkflowError, match=f"{dr4} is missing.*build_gaia_dr4_unions.py"):
-        with resolve_dag(campaign):
-            pass
-    dr4.touch()
-    with resolve_dag(campaign) as dag:
-        for job in dag.jobs_for("exp_psf"):
-            exports = _exports(job)
-            assert exports["SP_GAIA_BINARY_CAT"] == str(dr4)
-            assert exports["SP_GAIA_COLOUR_CAT"].endswith("/gaia_stars.npz")
 
 
 @pytest.mark.parametrize("mode, psf", [

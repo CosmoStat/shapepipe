@@ -182,7 +182,7 @@ def test_before_the_exposures_are_known_only_the_images_are_planned(
 STALE = {"SP_SEG_VIGNET": "True", "SP_BLEND_HANDLING": "uberseg",
          "SP_EXP_MASK_RUNNER": "weightmask_runner",
          "SP_NGMIX_WEIGHT_SOURCE": "exposure_weight",
-         "SP_GIVEN_PSF_DIR": "/psf", "SP_PSF_BACKEND": "cpu"}
+         "SP_GIVEN_PSF_DIR": "/psf"}
 
 
 @pytest.mark.parametrize("prefix", ["APPTAINERENV_", "SINGULARITYENV_"])

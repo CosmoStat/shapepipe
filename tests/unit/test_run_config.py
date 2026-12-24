@@ -1,12 +1,10 @@
-"""``workflow/scripts/run_config.py``: the resolver's layering (config.yaml <
-input_types < machines < run config, with $variables expanded across every
-layer), `run:` as a required key, and every path expanding fully or being
-reported.
+"""``workflow/scripts/run_config.py``: config.yaml's own keys < those of the input type <
+those of the machine < the run config, with $variables expanded across all of them;
+`run:` as a required key; and every path expanding fully or being reported.
 
 `run:` names the campaign's merged catalogues (``final_cat_<run>.hdf5``,
 ``full_starcat_<run>.hdf5``), so a run config whose paths never mention
-``$run`` is refused too, and the shipped ``config.yaml`` leaves the name to
-the run config.
+``$run`` is refused too.
 
 Container-free: run_config.py needs only PyYAML.
 """
@@ -28,79 +26,70 @@ run_config = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(run_config)
 
 BASE = {
-    "input_type": "data",
-    "run": "r1",
+    "input_type": "data", "run": None, "tile_list": None, "machine": None,
+    "hsc_z_fit": True, "psf_star_selection": "star_selection_hsm_gaia_90",
+    "psf_model": "psfex", "psf_dict": None, "exposure_masking": "survey",
+    "inputs": {"tiles": None, "exposures": None},
+    "outputs": {"run_dir": "/scratch/$run", "products_dir": "$base_dir/out/$run"},
     "input_types": {
-        "data": {"psf_model": "psfex", "exposure_masking": "weightmask"},
-        "image_sims": {"psf_model": "psfex", "exposure_masking": "survey"},
+        "data": {"exposure_masking": "weightmask",
+                 "inputs": {"tiles": "$base_dir/tiles", "exposures": "$base_dir/exp"}},
+        "image_sims": {"psf_model": "fake", "psf_dict": "$base_dir/$run.pkl"},
     },
-    "machines": {
-        "m": {
-            "base_dir": "/base",
-            "data": {
-                "tile_list": "$base_dir/$run/tiles.txt",
-                "inputs": {"tiles": "$base_dir/tiles",
-                           "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "/scratch/$run", "products_dir": "/out/$run"},
-            },
-            "image_sims": {"psf_model": "fake",
-                           "inputs": {"tiles": "/sims/$run"}},
-        },
-    },
+    "machines": {"m": {"base_dir": "/base/$USER", "exposure_masking": "machine's"},
+                 "n": {"base_dir": "/n"}},
 }
 
 
-def _resolve(tmp_path, monkeypatch, over, base=BASE):
-    monkeypatch.setenv("SP_MACHINE", "m")
+def _resolve(tmp_path, over):
     base_path = tmp_path / "config.yaml"
-    base_path.write_text(yaml.safe_dump(base))
+    base_path.write_text(yaml.safe_dump(BASE))
     run_path = tmp_path / "run.yaml"
-    run_path.write_text(yaml.safe_dump(over))
+    run_path.write_text(yaml.safe_dump(
+        {"run": "r1", "tile_list": "/tiles.txt", "machine": "n", **over}))
     return run_config.load(str(base_path), str(run_path))
 
 
-def test_input_type_table_supplies_its_defaults(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch, {})
-    assert config["psf_model"] == "psfex"
-    assert config["exposure_masking"] == "weightmask"
+def test_each_layer_is_over_the_last(tmp_path):
+    assert _resolve(tmp_path, {"input_type": "image_sims"})["exposure_masking"] == "survey"
+    assert _resolve(tmp_path, {})["exposure_masking"] == "weightmask"
+    assert _resolve(tmp_path, {"machine": "m"})["exposure_masking"] == "machine's"
+    assert _resolve(tmp_path, {"machine": "m", "exposure_masking": "x"})["exposure_masking"] == "x"
 
 
-def test_machine_entry_beats_input_type_table(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch, {"input_type": "image_sims"})
-    assert config["psf_model"] == "fake"
-    assert config["exposure_masking"] == "survey"
+def test_the_input_types_values_expand(tmp_path):
+    assert _resolve(tmp_path, {"input_type": "image_sims"})["psf_dict"] == "/n/r1.pkl"
 
 
-def test_run_config_beats_both_tables(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch, {
-        "input_type": "image_sims", "psf_model": "psfex",
-        "exposure_masking": "weightmask"})
-    assert config["psf_model"] == "psfex"
-    assert config["exposure_masking"] == "weightmask"
+def test_a_machine_of_the_run_configs_own(tmp_path):
+    """Needs no entry in config.yaml."""
+    config = _resolve(tmp_path, {"machine": "new", "base_dir": "/new"})
+    assert config["outputs"]["products_dir"] == "/new/out/r1"
+    assert run_config.unresolved(config) == []
+    assert "outputs.products_dir" in run_config.unresolved(_resolve(tmp_path, {"machine": "new"}))
 
 
-def test_dicts_merge_per_subkey_and_expand(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch, {
+def test_dicts_merge_per_subkey_and_expand(tmp_path):
+    config = _resolve(tmp_path, {
         "run": "r2", "inputs": {"exposures": "$base_dir/own_exp"}})
-    assert config["inputs"] == {"tiles": "/base/tiles",
-                                "exposures": "/base/own_exp"}
-    assert config["tile_list"] == "/base/r2/tiles.txt"
+    assert config["inputs"] == {"tiles": "/n/tiles", "exposures": "/n/own_exp"}
+    assert config["outputs"]["run_dir"] == "/scratch/r2"
     assert run_config.unresolved(config) == []
 
 
-def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path, monkeypatch):
+def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path):
     """Unless the run config uses it as a $variable of its own."""
-    config = _resolve(tmp_path, monkeypatch, {
+    config = _resolve(tmp_path, {
         "disk": "/big", "outputs": {"run_dir": "$disk/run"}})
     assert config["outputs"]["run_dir"] == "/big/run"
     assert "disk" not in config
     with pytest.raises(SystemExit, match="sets inputs.exposure, psf_modle, which"):
-        _resolve(tmp_path, monkeypatch, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
+        _resolve(tmp_path, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
 
 
 @pytest.mark.parametrize("key, value", [
     ("inputs", {"catalogues": "/path"}), ("tractor", {"sky": True}),
-    ("frostz", {"n_workers": 4}), ("machines", {"nibi": {"gpu": {}}})])
+    ("frostz", {"n_workers": 4})])
 def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
     with pytest.raises(SystemExit, match=f"sets {key}\\."):
         run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi", key: value})
@@ -108,8 +97,7 @@ def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
 
 def test_a_key_without_a_value_is_unset():
     config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi"})
-    assert "frostz" not in config and "gaia_star_cat" not in config
-    assert config["tractor"] == {"n_workers": 8}
+    assert "gaia_star_cat" not in config and "container" not in config
     assert set(config["inputs"]) == {"tiles", "exposures", "gaia", "aux", "masks"}
 
 
@@ -124,158 +112,88 @@ def test_every_key_the_workflow_reads_is_one_a_run_may_set():
         run_config.listed(run_config.read(CONFIG_YAML)), dict.fromkeys(read)) == []
 
 
-def test_input_type_table_values_expand(tmp_path, monkeypatch):
-    base = dict(BASE, input_types={"data": {"psf_dict": "$base_dir/$run.pkl"}})
-    config = _resolve(tmp_path, monkeypatch, {}, base=base)
-    assert config["psf_dict"] == "/base/r1.pkl"
+def test_a_name_that_nothing_sets_is_reported(tmp_path):
+    for key, over in (
+            ("outputs.run_dir", {"outputs": {"run_dir": "$nowhere/x"}}),
+            ("run", {"run": "$nope"}), ("psf_dict", {"psf_dict": "/c/$nope.sif"}),
+            ("tile_list", {"tile_list": None}), ("run", {"run": None})):
+        assert key in run_config.unresolved(_resolve(tmp_path, over))
 
 
-def test_unexpanded_variable_is_unresolved(tmp_path, monkeypatch):
-    config = _resolve(tmp_path, monkeypatch,
-                      {"outputs": {"run_dir": "$nowhere/x"}})
-    assert run_config.unresolved(config) == ["outputs.run_dir"]
-
-
-def test_committed_top_level_sets_no_table_key():
-    """config.yaml's top level sits beneath both tables only because it sets
-    none of their keys: one that did would shadow them, since the tables fill
-    only what is unset."""
-    config = run_config.read(CONFIG_YAML)
-    table_keys = set()
-    for entry in config["input_types"].values():
-        table_keys |= set(entry)
-    for machine in config["machines"].values():
-        for input_type in config["input_types"]:
-            table_keys |= set(machine.get(input_type) or {})
-    assert not table_keys & set(run_config.with_values(config))
-
-
-# Every other REQUIRED key, as literal paths with no `$run` in them.
-LITERAL = {
-    "tile_list": "/data/tiles.txt",
-    "inputs": {"tiles": "/data/tiles", "exposures": "/data/exp"},
-    "outputs": {"run_dir": "/scratch/run", "products_dir": "/data/out"},
-    "machine": "nibi",
-}
-
-
-def test_run_is_required():
-    assert "run" in run_config.REQUIRED
-
-
-def test_literal_paths_without_run_are_refused():
-    assert run_config.unresolved(dict(LITERAL)) == ["run"]
-
-
-def test_literal_paths_with_run_resolve():
-    assert run_config.unresolved({**LITERAL, "run": "smk-g6"}) == []
-
-
-def test_shipped_config_leaves_run_to_the_run_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_MACHINE", "nibi")
-    assert run_config.read(CONFIG_YAML)["run"] is None
-
-    no_run = tmp_path / "no_run.yaml"
-    no_run.write_text(yaml.safe_dump(LITERAL))
-    assert "run" in run_config.unresolved(
-        run_config.load(CONFIG_YAML, no_run))
-
-    with_run = tmp_path / "with_run.yaml"
-    with_run.write_text(yaml.safe_dump({"run": "smk-test"}))
-    cfg = run_config.load(CONFIG_YAML, with_run)
-    assert run_config.unresolved(cfg) == []
-    assert cfg["outputs"]["run_dir"].endswith("/smk-test")
-
-
-def _machine_config(base_dir, **over):
-    return {"run": "smk-g6", "machine": "m", "input_type": "data",
-            "machines": {"m": {"base_dir": base_dir, "data": {
-                "tile_list": "$base_dir/tiles.txt",
-                "inputs": {"tiles": "$base_dir/tiles",
-                           "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "$base_dir/run", "products_dir": "$base_dir/out"}}}},
-            **over}
-
-
-def test_base_dir_holding_run_expands_fully():
-    cfg = run_config.apply_defaults(_machine_config("/b/$run"))
-    assert cfg["outputs"]["run_dir"] == "/b/smk-g6/run"
-    assert run_config.unresolved(cfg) == []
-
-
-def test_run_config_shorthands_nest_and_run_is_written_back():
+def test_shorthands_nest_and_run_is_written_back(tmp_path):
     """Top-level scalars are variables, ${name} delimits, nesting resolves."""
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", shear="1p2z", grid="grid_2", run="${shear}_${grid}",
-        outputs={"run_dir": "/o/$run/scratch"}))
+    cfg = _resolve(tmp_path, {
+        "shear": "1p2z", "grid": "grid_2", "run": "${shear}_${grid}",
+        "base_dir": "/b/$run", "outputs": {"run_dir": "/o/$run/scratch"}})
     assert cfg["run"] == "1p2z_grid_2"
-    assert cfg["outputs"]["run_dir"] == "/o/1p2z_grid_2/scratch"
+    assert cfg["outputs"] == {"run_dir": "/o/1p2z_grid_2/scratch",
+                              "products_dir": "/b/1p2z_grid_2/out/1p2z_grid_2"}
     assert run_config.unresolved(cfg) == []
 
 
-def test_candide_writes_under_whoever_runs(monkeypatch):
-    """The candide entry's output paths are the invoking user's."""
-    monkeypatch.setenv("SP_MACHINE", "candide")
+def load(**over):
+    """A three-line run on Candide, with `over`."""
+    return run_config.load(CONFIG_YAML, {
+        "run": "r", "tile_list": "/tiles.txt", "machine": "candide", **over})
+
+
+ROOT = "/n23data1/someone/unions-pipeline"
+
+
+@pytest.fixture(autouse=True)
+def someone(monkeypatch):
     for name in ("LOGNAME", "USER"):
         monkeypatch.setenv(name, "someone")
-    for input_type in ("data", "image_sims"):
-        config = yaml.safe_load(CONFIG_YAML.read_text())
-        cfg = run_config.apply_defaults(
-            {**config, "run": "r1", "input_type": input_type})
-        assert cfg["outputs"] == {
-            "run_dir": "/n23data1/someone/unions-pipeline/work/r1",
-            "products_dir": "/n23data1/someone/unions-pipeline/runs/r1",
-        }
 
 
-def test_run_holding_an_unknown_variable_is_reported():
-    cfg = run_config.apply_defaults(_machine_config("/b", run="$nope"))
-    assert "run" in run_config.unresolved(cfg)
+def test_three_lines_are_a_whole_run():
+    """Under whoever runs, on every machine."""
+    for machine in run_config.read(CONFIG_YAML)["machines"]:
+        cfg = load(machine=machine)
+        assert run_config.unresolved(cfg) == []
+        assert "cdaley" not in str(cfg)
+    cfg = load()
+    assert cfg["outputs"] == {"run_dir": f"{ROOT}/work/r", "products_dir": f"{ROOT}/runs/r"}
+    assert cfg["tractor"] == {
+        "bands": "u,g,r,i,z/z2", "band_dirs": [f"{ROOT}/inputs/tiles"],
+        "dust_map": f"{ROOT}/inputs/aux/sfd_ebv.fits"}
+    assert run_config.band_choices(cfg) == ["u,g,r,i,z", "u,g,r,i,z2"]
+    assert run_config.photoz_bundle(cfg) == f"{ROOT}/inputs/aux/{run_config.FROSTZ_BUNDLE}"
+    assert run_config.aperture_photometry(cfg)
+    assert cfg["hsc_z_dir"] == f"{ROOT}/inputs/tiles"
+    assert cfg["gaia_binary_cat"] == f"{ROOT}/inputs/aux/gaia_dr4_unions.h5"
 
 
-def test_optional_path_with_an_unknown_variable_is_reported():
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", outputs={"products_dir": "/p/$nope/products"},
-        inputs={"masks": "/m/$nope"}, container="/c/$nope.sif"))
-    assert set(run_config.unresolved(cfg)) == {
-        "outputs.products_dir", "inputs.masks", "container"}
-
-
-@pytest.mark.parametrize("over, on", [
-    ({}, {"per_image_detection"}),
-    ({"per_image_detection": False}, set()),
-    ({"per_image_detection": False, "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
-    ({"per_image_detection": False, "tractor": {"bands": "u,r"},
-      "frostz": {"bundle": "/b.npz"}},
-     {"tractor_photometry", "frostz_photoz"}),
-    ({"per_image_detection": False, "tractor": {"n_workers": 8},
-      "frostz": {"n_workers": 8}, "inputs": {"aux": "/aux"}}, set()),
+@pytest.mark.parametrize("over, photoz, aperture, joint", [
+    ({"tractor": {"bands": None}}, False, False, False),
+    ({"frostz": {"bundle": None}}, False, False, True),
+    ({"per_image_detection": False}, True, False, True),
+    ({"aperture_photometry": False, "hsc_z_fit": False}, True, False, False),
+    ({"input_type": "image_sims", "tractor": {"bands": "u,r"}}, False, False, False),
+    ({"input_type": "image_sims", "tractor": {"bands": "u,r"}, "hsc_z_dir": "/z",
+      "frostz": {"bundle": "/b.npz"}}, True, True, True),
 ])
-def test_switches_follow_the_key_they_depend_on(over, on):
-    cfg = run_config.apply_defaults(_machine_config("/b", **over))
-    switches = ("per_image_detection", "tractor_photometry", "frostz_photoz")
-    assert {k for k in switches if cfg[k]} == on
+def test_what_a_run_computes_follows_its_bands(over, photoz, aperture, joint):
+    cfg = load(**over)
+    assert bool(run_config.photoz_bundle(cfg)) is photoz
+    assert run_config.aperture_photometry(cfg) is aperture
+    assert ("hsc_z_dir" in cfg) is joint
 
 
 def test_a_list_of_paths_expands_and_reports_unknown_variables():
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]}))
-    assert cfg["tractor"]["band_dirs"] == ["/b/ugiz", "$nope/z2"]
+    cfg = load(tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]})
+    assert cfg["tractor"]["band_dirs"] == [f"{ROOT}/ugiz", "$nope/z2"]
     assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
 
 
-@pytest.mark.parametrize("tractor, band_dirs, fetched", [
-    ({}, None, ["r"]),
-    ({"bands": "u,g,r,i,z"}, ["/b/tiles"], ["u", "g", "r", "i", "z"]),
-    ({"bands": ["r", "z2"]}, ["/b/tiles"], ["r", "z2"]),
-    ({"bands": "u,r", "band_dirs": ["/elsewhere"]}, ["/elsewhere"], ["r"]),
+@pytest.mark.parametrize("tractor, fetched", [
+    ({"bands": None}, ["r"]),
+    ({"bands": "u,g,r,i,z"}, ["u", "g", "r", "i", "z"]),
+    ({"bands": ["r", "z2"]}, ["r", "z2"]),
+    ({"bands": "u,r", "band_dirs": ["/elsewhere"]}, ["r"]),
 ])
-def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(
-        tractor, band_dirs, fetched):
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", tractor=tractor, inputs={"tiles": "$base_dir/tiles"}))
-    assert (cfg["tractor"] or {}).get("band_dirs") == band_dirs
-    assert run_config.fetched_bands(cfg) == fetched
+def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(tractor, fetched):
+    assert run_config.fetched_bands(load(tractor=tractor)) == fetched
 
 
 def test_an_unknown_band_is_refused():
@@ -283,44 +201,32 @@ def test_an_unknown_band_is_refused():
         run_config.photometry_bands({"tractor": {"bands": "r,y"}})
 
 
-COLOURS = {"tractor": {"bands": "g,r"}, "frostz": {"bundle": "/b.npz"}}
+R_ALONE = {"tractor": {"bands": None}}
+SIMS = {"input_type": "image_sims", "tractor": {"bands": "g,r"}, "frostz": {"bundle": "/b.npz"}}
 
 
 @pytest.mark.parametrize("over, fitted", [
-    ({"psfex_reg_prior": "stack5"}, "rung2_nonaffine"),
-    ({"psfex_reg_prior": "stack5", **COLOURS}, "stack5"),
-    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b", "bpz_table": "/t.npz"}, "stack5"),
-    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b"}, "rung2_nonaffine"),
-    ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS},
-     "rung2_nonaffine"),
-    ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS,
-      "gaia_colour_cat": "/c.npz"}, "stack5"),
-    ({"psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
+    (R_ALONE, "rung2_nonaffine"),
+    ({"tractor": {"bands": "g,r"}}, "stack5"),
+    ({**R_ALONE, "bpz_dir": "/b", "bpz_table": "/t.npz"}, "stack5"),
+    ({**R_ALONE, "bpz_dir": "/b"}, "rung2_nonaffine"),
+    (SIMS, "rung2_nonaffine"),
+    ({**SIMS, "gaia_colour_cat": "/c.npz"}, "stack5"),
+    ({**R_ALONE, "psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
 ])
 def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
-    config = _machine_config("/b", **over)
-    config["machines"]["m"]["image_sims"] = config["machines"]["m"]["data"]
-    prior, why = run_config.fitted_psf_prior(run_config.apply_defaults(config))
+    cfg = load(**over)
+    prior, why = run_config.fitted_psf_prior(cfg)
     assert prior == fitted
-    assert bool(why) == (prior != over["psfex_reg_prior"])
+    assert bool(why) == (prior != cfg["psfex_reg_prior"])
 
 
 @pytest.mark.parametrize("over, lacks", [
-    ({"psfex_reg_prior": "stack5"}, False),
-    ({"psfex_reg_prior": "stack5", **COLOURS}, True),
-    ({"psfex_reg_prior": "stack5", **COLOURS, "gaia_colour_cat": "none"}, False),
-    ({"psfex_reg_prior": "stack5", **COLOURS, "gaia_colour_cat": "/c.npz"}, False),
-    ({"psfex_reg_prior": "stack5", **COLOURS, "tractor": {"bands": "r"}}, False),
+    (R_ALONE, False),
+    ({"tractor": {"bands": "g,r"}}, True),
+    ({"gaia_colour_cat": "none", "tractor": {"bands": "g,r"}}, False),
+    ({"gaia_colour_cat": "/c.npz", "tractor": {"bands": "g,r"}}, False),
+    ({"tractor": {"bands": "r"}}, False),
 ])
 def test_star_colours_are_fetched_only_when_fitted_psf_is_chromatic(over, lacks):
-    cfg = run_config.apply_defaults(_machine_config("/b", **over))
-    assert run_config.lacks_star_colours(cfg) is lacks
-
-
-def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_MACHINE", "candide")
-    run_cfg = tmp_path / "run.yaml"
-    run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
-    cfg = run_config.load(CONFIG_YAML, run_cfg)
-    assert cfg["inputs"]["masks"].endswith("/unions-pipeline/masks")
-    assert cfg["gaia_binary_cat"] == "/n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5"
+    assert run_config.lacks_star_colours(load(**over)) is lacks

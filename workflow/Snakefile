@@ -435,8 +435,7 @@ if TRACTOR_PHOTOMETRY:
 if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
                           or OWN_STAR_COLOUR_CAT or BPZ_DIR
                           or INPUTS.get("star_colours")
-                          or (FETCH_EXP_GAIA
-                              and run_config.lacks_star_colours(config))):
+                          or FETCH_EXP_GAIA):
     raise WorkflowError(
         f"psfex_reg_prior={PSFEX_REG_PRIOR!r} fits a colour term, so "
         "gaia_colour_cat must name a Gaia star-colour table on disk (or set "

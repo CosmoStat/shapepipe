@@ -19,7 +19,6 @@ from tests.workflow.harness import Campaign, resolve
 
 def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatch):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config["ngmix_chunks"] = 16
     # A per-image chunk is a range of sky patches, tested in test_ngmix_per_image.
     campaign.config["per_image_detection"] = False
     campaign.write_config()

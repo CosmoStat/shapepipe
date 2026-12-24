@@ -174,8 +174,6 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
 
 
 @pytest.mark.parametrize("mode, drop, use_phot, config, named", [
-    ("data", ("gaia_binary_cat",), False,
-     {"psf_star_selection": "star_selection_hsm_gaia_dr4"}, "gaia_dr4_unions.h5"),
     ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False, {},
      "gaia_binary_cat .*and gaia_star_cat"),
     ("image_sims", ("gaia_star_cat",), False, {}, "so gaia_star_cat"),
@@ -194,18 +192,9 @@ def test_a_file_the_psf_needs_and_nothing_makes_stops_the_run(
         plan(mode, drop=drop, **merged)
 
 
-def test_a_machine_supplies_the_binaries_a_run_does_not_name(
-        tmp_path, resolve_dag):
-    """As candide's entry in config.yaml does for data."""
-    binaries = tmp_path / "gaia_dr4_unions.h5"
-    binaries.touch()
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    del campaign.config["gaia_binary_cat"]
-    campaign.config["machines"]["candide"]["data"]["gaia_binary_cat"] = str(binaries)
-    campaign.write_config()
-    with resolve_dag(campaign) as dag:
-        assert (f"export SP_GAIA_BINARY_CAT='{binaries}'"
-                in dag.jobs_for("exp_psf")[0].params.pre)
+def test_data_read_gaia_dr4s_binaries_unless_told_otherwise(plan):
+    exports, _, _ = plan(drop=("gaia_binary_cat",))
+    assert exports["exp_psf"]["SP_GAIA_BINARY_CAT"].endswith("/inputs/aux/gaia_dr4_unions.h5")
 
 
 @pytest.mark.parametrize("bad_key, patch", [

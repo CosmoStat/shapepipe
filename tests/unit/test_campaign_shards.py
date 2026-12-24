@@ -69,7 +69,7 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     run.write_text(yaml.safe_dump({
         "run": "patch", "machine": "fir", "tile_list": str(tiles),
         "outputs": {"products_dir": str(tmp_path / "out")},
-        "shards": {"tiles": 2}}))
+        "tractor": {"bands": None}, "shards": {"tiles": 2}}))
     c = shards.Campaign(run)
     assert list(c.shards) == ["shard_000", "shard_001"]
     assert c.spec["accounts"] and c.spec["tiles"] == 2
@@ -103,11 +103,10 @@ def test_job_scripts_name_disks_by_their_link(monkeypatch):
 
 
 @pytest.mark.parametrize("inputs", [
-    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "$sky/$run/images/SP_exp"}])
+    {"tiles": "/sims/$run/images/SP_tiles", "exposures": "$sky/$run/images/SP_exp"}])
 def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
-    """Simulation inputs named by `$run`, in the machine's entry or the run
-    config, are the branch's in every shard, and a shorthand of the run config
-    (`sky`) is written out."""
+    """Simulation inputs named by `$run` are the branch's in every shard, and a
+    shorthand of the run config (`sky`) is written out."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", run="1z2z_grid_1",
                   input_type="image_sims", shards={"tiles": 1}, inputs=inputs,
                   sky="/sims", tractor={"band_dirs": ["$sky/$run/images/bands"]})
@@ -128,7 +127,7 @@ def _campaign(tmp_path, monkeypatch, **config):
     run.write_text(yaml.safe_dump({
         "run": "patch", "machine": "fir", "tile_list": str(tiles),
         "outputs": {"products_dir": str(tmp_path / "out")},
-        **config}))
+        "tractor": {"bands": None}, **config}))
     c = shards.Campaign(run)
     monkeypatch.setattr(c, "queued", dict)
     return c
@@ -144,11 +143,10 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
                     'for a in "$@"; do [[ $a == *.sock ]] && : > "$a"; done\n')
     stub.chmod(0o755)
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import gpu_servers, run_config;"
-            "cfg = run_config.load(sys.argv[3], {'machine': 'fir'});"
+            "cfg = run_config.load(sys.argv[3], {'machine': 'fir', 'container': '/image'});"
             "print(gpu_servers.start(cfg, sys.argv[2])[1])")
     env = dict(os.environ, PATH=f"{stub.parent}:{os.environ['PATH']}",
-               SLURM_JOB_ID="77", CUDA_VISIBLE_DEVICES="0,1",
-               SP_SANDBOX=str(tmp_path))
+               SLURM_JOB_ID="77", CUDA_VISIBLE_DEVICES="0,1")
     socks = []
     for shard in ("a", "b"):
         out = subprocess.run(
@@ -161,21 +159,26 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
     assert len(set(socks)) == 4
 
 
-BANDS = {"tractor_photometry": True, "tractor": {"bands": "u,r"}}
-
-
-@pytest.mark.parametrize("config, starts", [
-    ({}, False),
-    ({"psf_model": "psfex"}, True),
-    ({"psf_model": "psfex", "psf_backend": "cpu"}, False),
-    (BANDS, True),
-    ({**BANDS, "tractor": {"bands": "u,r", "backend": "cpu"}}, False),
-])
-def test_a_jax_server_starts_only_for_the_stages_that_call_it(config, starts):
+@pytest.mark.parametrize("psf_model, bands, starts", [
+    ("fake", None, False), ("psfex", None, True), ("fake", "u,r", True)])
+def test_a_jax_server_starts_only_for_the_stages_that_call_it(psf_model, bands, starts):
     """The pixel PSF fit and Tractor go to the server."""
-    cfg = {"tractor_photometry": False, "psf_model": "fake", **config}
-    assert (allocation.psf_uses_server(cfg)
-            or allocation.tractor_uses_server(cfg)) is starts
+    cfg = {"psf_model": psf_model, "tractor": {"bands": bands}}
+    assert allocation.uses_jax_server(cfg) is starts
+
+
+def test_a_run_measures_the_first_bands_its_tiles_all_have(tmp_path):
+    """`sp run` on a config that leaves the choice open, over images on disk."""
+    cfg = {"tractor": {"bands": "r,z/z2", "band_dirs": [str(tmp_path)]},
+           "inputs": {"tiles": str(tmp_path)}}
+    tiles = ["202.273", "203.273"]
+    for tile, bands in zip(tiles, (("r", "z", "z2"), ("r", "z2"))):
+        for path in allocation.stage_cadc.tile_files(tile, cfg["inputs"], bands):
+            path.touch()
+    assert allocation.choose_bands(cfg, tiles[:1])["tractor"]["bands"] == "r,z"
+    assert allocation.choose_bands(cfg, tiles)["tractor"]["bands"] == "r,z2"
+    with pytest.raises(SystemExit, match="in none of these bands"):
+        allocation.choose_bands(cfg, ["204.273"])
 
 
 def _psf_tar(path, exp, ccd, header):
@@ -312,6 +315,7 @@ def stream(tmp_path, monkeypatch):
         "run": "s", "machine": "candide", "tile_list": str(tmp_path / "tiles.txt"),
         "inputs": {k: str(tmp_path / "held" / k) for k in ("tiles", "exposures")},
         "outputs": {"products_dir": str(tmp_path / "out"), "run_dir": str(tmp_path / "work")},
+        "tractor": {"bands": None},
         "shards": {"tiles": 1, "jobs": 1, "ahead": 1, "images_gb": 13}}))
 
     def submit(c, shard):
@@ -443,7 +447,7 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
     run = tmp_path / "run.yaml"
     run.write_text(yaml.safe_dump({
         "run": "s", "machine": "fir", "tile_list": str(tmp_path / "tiles.txt"),
-        "tractor": {"bands": "u,r,z/z2"}, "aperture_photometry": True, "hsc_z_fit": True,
+        "tractor": {"bands": "u,r,z/z2"},
         "outputs": {"products_dir": str(tmp_path / "out")}}))
     c = shards.Campaign(run, streaming=True)
     assert c.left_out == ["203.273"]
@@ -451,8 +455,8 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
                                ("shard_001", "202.273", "u,r,z2")):
         assert c.shards[shard] == [tile]
         cfg = yaml.safe_load(c.write_shard(shard).read_text())
-        assert cfg["tractor"]["bands"] == cfg["aperture_photometry"]["bands"] == bands
-        assert cfg["aperture_photometry"]["band_dirs"] == [cfg["inputs"]["tiles"]]
+        assert cfg["tractor"]["bands"] == bands
+        assert cfg["tractor"]["band_dirs"] == [cfg["inputs"]["tiles"]]
     monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", None)
     again = shards.Campaign(run, streaming=True)
     assert (again.shards, again.bands, again.left_out) == (c.shards, c.bands, c.left_out)

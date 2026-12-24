@@ -2,9 +2,8 @@
 
 One command takes UNIONS exposures and coadds to a catalogue of shapes, photometry and
 photo-z. Snakemake plans the steps; each step is one `shapepipe_run` on one tile or one
-exposure. `workflow/bin/sp` is the only entry point: it sets the machine's profile and the
-state directory, and runs from a copy of the code taken at launch, so that editing the
-checkout never reaches a running job.
+exposure. `workflow/bin/sp` is the only entry point, and a job runs from a copy of the code
+taken when it starts, so that editing the checkout never reaches it.
 
 What the catalogues hold, column by column, is in [PRODUCTS.md](PRODUCTS.md). Why each
 choice was made is in `analyses/*/astra.yaml`.
@@ -16,10 +15,6 @@ choice was made is in `analyses/*/astra.yaml`.
 run: my_campaign
 tile_list: /path/to/tiles.txt      # one tile per line, 186.307
 machine: candide                   # or fir, nibi, narval, rorqual, trillium
-tractor: {bands: "u,g,r,i,z/z2"}   # photometry; z/z2 takes Pan-STARRS z where Subaru's is missing
-frostz_photoz: true                # photo-z from it, and each galaxy's own colour in its PSF
-hsc_z_fit: true                    # shapes fitted in r and Subaru z
-aperture_photometry: true          # photometry and photo-z on each metacalibrated image
 ```
 
 ```bash
@@ -43,36 +38,37 @@ survey, 68 TB, takes 1.2 TB at a time.
 `sp stage -c my_run.yaml` fetches every image into `inputs.tiles` and `inputs.exposures`
 first, for tiles whose images should stay. `sp run -c my_run.yaml` runs a tile list as one
 shard inside the Slurm job it is called from, which is what `sp stream` submits.
-`workflow/examples/` has two complete run configs, of real tiles and of a simulation.
+`workflow/examples/` has a run config of real tiles and one of a simulation.
 
-**Once per machine:** Snakemake on a disk all nodes see, the image, and a CADC certificate
-of a member of the collaboration.
+**Once per user:** a certificate of a member of the collaboration, which the archive asks for.
 
 ```bash
-export SP_SNAKEMAKE_ENV=/shared/disk/snakemake-env
-uv venv $SP_SNAKEMAKE_ENV --python 3.12
-VIRTUAL_ENV=$SP_SNAKEMAKE_ENV uv pip install 'snakemake>=9,<10'
-workflow/bin/sp container pull           # `sp container --help` for other images and a writable one
-cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy.pem
+uvx --from cadcutils cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy.pem
 ```
+
+Everything else comes by itself. The first command makes an environment for Snakemake, and
+`sp stream` pulls the image that CI built from this checkout's `Dockerfile` and `uv.lock`.
+Both are kept in `~/.cache/shapepipe`, or under `$XDG_CACHE_HOME`, on a disk that all nodes
+see; `sp container pull` fetches them ahead, for `sp run` alone. To run on another machine,
+give its `base_dir`, `binds` and `shards`, as an entry of `config.yaml` has them, in the run
+config.
 
 Login nodes take short commands only. On Narval, Rorqual, Trillium and Candide the compute
 nodes have no internet, so what fetches runs on a login or data-transfer node.
 
 ## What goes in
 
-`sp stream` and `sp stage` fetch everything but the file marked "by hand", once for all
-campaigns, into the directories of the machine's entry in `config.yaml`, and compare each
-with its checksum. A run that lacks a file stops before any job and names it.
+`sp stream` and `sp stage` fetch everything, once for all campaigns, into directories under
+the machine's `base_dir`, and compare each file with its checksum. A run that lacks a file stops before any job and names it.
 
 | input | from |
 |---|---|
 | r coadds and weights; the exposures named in their headers, with weights and flags | CADC |
 | coadds of the other bands: u, g and z (Subaru), i and z2 (Pan-STARRS) | CADC |
 | UNIONS sky masks, 11 HealSparse maps | CADC |
-| Gaia DR3 stars around each tile and exposure: star masks, binaries, star colours | ESA |
+| Gaia DR3 stars around each tile and exposure: star masks, star colours | ESA |
 | dust map, SFD E(B−V) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175) |
-| Gaia DR4 binaries of the whole survey, `gaia_dr4_unions.h5` | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, into `inputs.aux`; only for the DR4 star selections and Candide's default |
+| Gaia DR4 stars of the whole survey, binaries marked (`scripts/build_gaia_dr4_unions.py`) | CADC |
 | photo-z weights, trained on this pipeline's own photometry (`python -m shapepipe.modules.frostz_package.train`) | [GitHub release](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) |
 
 ## What comes out
@@ -106,20 +102,19 @@ remain, and a run config that sets any other stops.
 
 | key | why it is a choice |
 |---|---|
-| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `shards`, `container`, `apptainer_args`, `pythonpath` | what to run, and where |
-| `tractor.bands`, `frostz_photoz`, `frostz.bundle` | the bands of a tile; photo-z weights are being retrained |
-| `hsc_z_fit`, `aperture_photometry` | their effect on the shear bias is being measured |
-| `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise and stars |
+| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `base_dir`, `binds`, `shards`, `container`, `apptainer_args`, `pythonpath` | what to run, and where |
+| `tractor`, `frostz` | the bands of a tile and where a simulation's are; photo-z weights are being retrained |
+| `hsc_z_fit`, `hsc_z_dir`, `aperture_photometry` | their effect on the shear bias is being measured |
+| `psf_model`, `exposure_masking`, `ccd_size`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise, CCDs and stars |
 | `psf_star_selection`, `psfex_reg_prior` | PSF stars and the PSF's focal-plane prior are being compared |
 | `clean`, `persist_exp` | what a run deletes and keeps |
-| `ngmix_chunks`, `tractor.n_workers`, `ccd_size` | the size of a job; the CCDs of a simulation |
 | `own_star_colour_cat`, `inputs.star_colours`, `bpz_dir`, `bpz_table` | other sources of colours; they go when the PSF star comparison ends |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
 | `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
-| `ngmix_backend`, `psf_backend`, `tractor.backend`, `frostz.backend` | a CPU or a GPU; the answers agree to rounding (`tests/module/test_jax_cpu_gpu_parity.py`) |
+| `ngmix_backend` | shapes on the CPU or a GPU |
 
-`config.yaml` describes each beside its default. Without photometry galaxies have no colour,
-so the PSF is then fitted without its colour term, and the log says so.
+`config.yaml` describes each beside its default. `tractor: {bands: }` measures shapes in r
+alone. Without photometry galaxies have no colour, so the PSF is then fitted without its colour term, and the log says so.
 
 **On a GPU.** `sp run` starts a JAX server on each GPU of its job, and the
 rules send it their exposures and tiles. The run config asks for the GPU (`shards.sbatch`),
@@ -140,6 +135,8 @@ measured there is that of the catalogue. What differs from data:
   take `exposure_masking: weightmask`, as data do.
 - **Detection** under the known PSF uses a round filter, because the filter of the data is
   made from fitted PSFs. The bias measured that way is not that of the data's detection.
+- **Photometry** is measured where `tractor.bands`, `tractor.band_dirs` and `frostz.bundle`
+  are named, and shapes in r and z together where `hsc_z_dir` is.
 - **Nothing is fetched.** A fitted PSF needs the simulated stars, in `.npz` files:
 
 | key | what it holds | arrays |

@@ -102,7 +102,7 @@ def derive(config):
     if not config["hsc_z_fit"]:
         config.pop("hsc_z_dir", None)
     if aux and config["psf_star_selection"] != "star_selection":
-        config.setdefault("gaia_binary_cat", f"{aux}/{GAIA_DR4}")
+        config["gaia_binary_cat"] = config.get("gaia_binary_cat") or f"{aux}/{GAIA_DR4}"
     return config
 
 
@@ -215,13 +215,6 @@ def fetches_gaia(config):
             and not config.get("gaia_star_cat"))
 
 
-def lacks_gaia_binaries(config):
-    """Whether the PSF star selection vetoes Gaia's binaries and no
-    `gaia_binary_cat` holds them."""
-    return (config["psf_star_selection"] != "star_selection"
-            and not config.get("gaia_binary_cat"))
-
-
 def lacks_star_colours(config):
     """Whether the fitted PSF model has a colour term and no file named in the
     run config holds the stars' colours."""
@@ -234,10 +227,9 @@ def lacks_star_colours(config):
 
 def fetches_exposure_gaia(config):
     """Whether the run gets the Gaia stars around each exposure itself: on real
-    sky, where the PSF fit lacks them."""
-    return (config.get("input_type", "data") == "data"
-            and (config.get("psf_model") or "psfex") == "psfex"
-            and (lacks_gaia_binaries(config) or lacks_star_colours(config)))
+    sky, where the PSF fit needs their colours."""
+    return (config["input_type"] == "data" and config["psf_model"] == "psfex"
+            and lacks_star_colours(config))
 
 
 def listed(defaults):
