@@ -15,7 +15,7 @@ SP = Path(__file__).resolve().parents[2] / "workflow" / "bin" / "sp"
 def sp(tmp_path):
     """Run sp with a python that prints what it is given, in an environment it finds."""
     snakemake = SP.read_text().split("\nSNAKEMAKE=")[1].split()[0].replace("==", "-")
-    programs = tmp_path / "shapepipe" / snakemake / "bin"
+    programs = tmp_path / ".cache" / "shapepipe" / snakemake / "bin"
     programs.mkdir(parents=True)
     (programs / "activate").touch()
     for name, body in (("apptainer", ""), ("snakemake", ""), ("python", """
@@ -29,7 +29,7 @@ echo "$(basename "$1") ${*:2}"; echo "${SLURM_TMPDIR:-}"; ulimit -Su; ulimit -Hu
         return subprocess.run(
             [SP, *args], cwd=tmp_path, capture_output=True, text=True,
             env={**kept, "PATH": f"{programs}:{os.environ['PATH']}",
-                 "XDG_CACHE_HOME": str(tmp_path), **env},
+                 "HOME": str(tmp_path), **env},
             preexec_fn=limit)
     return run
 

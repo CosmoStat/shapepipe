@@ -13,7 +13,7 @@
 #   sp container pull|path|exec      the image everything runs in (scripts/container.py)
 #
 # FILE is the run config, on top of workflow/config.yaml. The image and Snakemake are kept
-# in ~/.cache/shapepipe, or under $XDG_CACHE_HOME, a place all nodes must see. Any command
+# in ~/.cache/shapepipe, which all nodes see. Any command
 # makes the second when it is not there, and sp stream and sp stage fetch both, on a node
 # with internet.
 
@@ -41,7 +41,7 @@ set -- ${args[@]+"${args[@]}"}
 
 # Snakemake runs outside the image, whose jobs it starts, in an environment of its own.
 SNAKEMAKE=snakemake==9.23.1
-cache="${XDG_CACHE_HOME:-$HOME/.cache}/shapepipe"
+cache="$HOME/.cache/shapepipe"
 env="$cache/${SNAKEMAKE/==/-}"
 if [ ! -x "$env/bin/snakemake" ]; then
   echo "[snakemake] $env" >&2

@@ -8,8 +8,7 @@
 The image holds what the code depends on, and the code itself runs from the checkout. CI
 builds one for each state of the Dockerfile and uv.lock and publishes it under their
 checksum, so a checkout names its image and a commit keeps it. `sp stream` and `sp stage`
-pull it when it is not in the cache, ~/.cache/shapepipe (or under $XDG_CACHE_HOME), a
-place that all nodes see.
+pull it when it is not in ~/.cache/shapepipe, which all nodes see.
 
 A run config's `container:` names another, a file or an unpacked directory. To try a
 package the image lacks, unpack it (`apptainer build --sandbox DIR $(sp container path)`),
@@ -28,7 +27,7 @@ import run_config
 
 REPO = Path(__file__).resolve().parents[2]
 IMAGES = "docker://ghcr.io/cosmostat/shapepipe"
-CACHE = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "shapepipe"
+CACHE = Path.home() / ".cache" / "shapepipe"
 
 
 def tag(repo=REPO):

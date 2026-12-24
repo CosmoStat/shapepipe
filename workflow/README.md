@@ -48,8 +48,7 @@ uvx --from cadcutils cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy
 
 Everything else comes by itself. The first command makes an environment for Snakemake, and
 `sp stream` pulls the image that CI built from this checkout's `Dockerfile` and `uv.lock`.
-Both are kept in `~/.cache/shapepipe`, or under `$XDG_CACHE_HOME`, on a disk that all nodes
-see; `sp container pull` fetches them ahead, for `sp run` alone. To run on another machine,
+Both are kept in `~/.cache/shapepipe`, which all nodes see; `sp container pull` fetches them ahead, for `sp run` alone. To run on another machine,
 give its `base_dir`, `binds` and `shards`, as an entry of `config.yaml` has them, in the run
 config.
 
