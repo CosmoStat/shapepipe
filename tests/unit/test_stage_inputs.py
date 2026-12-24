@@ -409,7 +409,7 @@ def test_photoz_gets_the_pinned_weights(
                         (url, len(data), hashlib.md5(data).hexdigest()))
     monkeypatch.setattr(stage_cadc, "VAULT", "http://vault")
 
-    cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""})
+    cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": "/my/map.fits"})
     weights = [f for f in stage_cadc.shared_files(cfg)
                if f.dest.name == run_config.FROSTZ_BUNDLE]
     assert len(weights) == 1
@@ -425,7 +425,7 @@ def test_photoz_gets_the_pinned_weights(
     assert Path(cfg["frostz"]["bundle"]).read_bytes() == b"stale-weights"
 
     # Custom bundle path: not fetched, and reported missing if absent.
-    custom = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""},
+    custom = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": "/my/map.fits"},
                           frostz={"bundle": "/my/custom_bundle.npz"})
     assert len(stage_cadc.shared_files(custom)) == len(small_masks)
     assert "frostz.bundle: /my/custom_bundle.npz does not exist" in (

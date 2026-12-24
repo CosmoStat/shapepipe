@@ -149,7 +149,8 @@ def test_photometry_and_photoz_follow_their_inputs(
 
 @pytest.mark.parametrize("extra, missing", [
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
-    ({"tractor": {"bands": "r,i", "dust_map": ""}, "frostz": {"bundle": "/b.npz"}},
+    ({"tractor": {"bands": "r,i", "dust_map": ""},
+      "frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle-v1-own.npz"}},
      r"needs tractor\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
