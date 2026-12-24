@@ -344,7 +344,7 @@ _from_shell = sorted(
     name for name in os.environ
     if name.startswith(("APPTAINERENV_SP_", "SINGULARITYENV_SP_"))
     and name.split("ENV_", 1)[1] not in (
-        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER"))
+        "SP_JAX_SERVER", "SP_NGMIX_SERVER"))
 if _from_shell:
     raise WorkflowError(
         f"The launching shell sets {', '.join(_from_shell)}, which every job would "

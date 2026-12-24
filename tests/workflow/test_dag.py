@@ -202,7 +202,7 @@ def test_the_gpu_servers_addresses_enter_the_container(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.write_config()
     servers = {f"APPTAINERENV_{name}": "server.sock" for name in (
-        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER")}
+        "SP_JAX_SERVER", "SP_NGMIX_SERVER")}
     with resolve_dag(campaign, launch_env=servers):
         assert {name: os.environ.get(name) for name in servers} == servers
 

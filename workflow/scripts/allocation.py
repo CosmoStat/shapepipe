@@ -420,12 +420,7 @@ def main():
     servers = []
     if gpu_servers.gpus() and (psf_uses_server(cfg) or tractor_uses_server(cfg)):
         servers, psf_socks = gpu_servers.start(cfg, dest / "logs")
-        env.update(
-            SP_JAX_SERVER=psf_socks,
-            APPTAINERENV_SP_JAX_SERVER=psf_socks,
-            SP_JAX_PSF_SERVER=psf_socks,
-            APPTAINERENV_SP_JAX_PSF_SERVER=psf_socks,
-        )
+        env.update(SP_JAX_SERVER=psf_socks, APPTAINERENV_SP_JAX_SERVER=psf_socks)
 
     if cfg.get("ngmix_backend") == "jax" and gpu_servers.gpus():
         ngmix, socks = gpu_servers.start_ngmix(cfg, dest / "logs")
