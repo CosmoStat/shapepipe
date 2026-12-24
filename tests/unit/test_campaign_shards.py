@@ -96,7 +96,26 @@ def test_a_job_runs_on_the_campaigns_machine(tmp_path, monkeypatch):
     submitting shell's SP_PROFILE."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", shards={"tiles": 1})
     monkeypatch.delenv("SP_PROFILE")
-    assert "export SP_PROFILE=candide " in c.job_script(["shard_000"])
+    script = c.job_script(["shard_000"])
+    assert "export SP_PROFILE=candide " in script
+    assert "unset SLURM_TMPDIR" in script
+
+
+def test_submit_strips_stale_slurm_tmpdir(tmp_path, monkeypatch):
+    """`sp submit` never hands the submitting shell's SLURM_TMPDIR to sbatch."""
+    c = _campaign(tmp_path, monkeypatch, machine="fir", shards={"tiles": 1})
+    assert "unset SLURM_TMPDIR" not in c.job_script(["shard_000"])
+    monkeypatch.setenv("SLURM_TMPDIR", "/scratch/someone/stale")
+    seen_env = {}
+
+    def fake_sbatch(cmd, *, text=True, env=None, **kwargs):
+        seen_env.update(env or {})
+        return "12345\n"
+
+    (c.root / "jobs").mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(shards.subprocess, "check_output", fake_sbatch)
+    shards.submit(c, Namespace(dry_run=False), [], ["shard_000"], c.spec, "")
+    assert seen_env and "SLURM_TMPDIR" not in seen_env
 
 
 def test_job_scripts_name_disks_by_their_link(monkeypatch):

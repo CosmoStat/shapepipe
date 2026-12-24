@@ -68,8 +68,9 @@
 #
 # Environment:
 #
-#   SP_PROFILE        profiles/<name> to use (default nibi); also selects the
-#                     machines: entry, and must match `machine:` if set
+#   SP_PROFILE        profiles/<name> to use (when unset, takes `machine:` from
+#                     the run config, else nibi); also selects the machines:
+#                     entry, and must match `machine:` if both are set
 #   SP_SNAKEMAKE_ENV  venv that holds snakemake (default: Nibi's), made once per
 #                     machine as in README.md, "Quick start"; without it, the
 #                     snakemake on PATH
@@ -84,11 +85,14 @@ ulimit -Su hard
 
 set -euo pipefail
 
+# Outside a Slurm job, any SLURM_TMPDIR in the shell is stale; drop it so
+# submitted jobs do not inherit it.
+[ -n "${SLURM_JOB_ID:-}" ] || unset SLURM_TMPDIR
+
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"   # workflow/
 REPO="$(dirname "$HERE")"
 VENV="${SP_SNAKEMAKE_ENV:-/project/def-mjhudson/cdaley/snakemake-env}"
 SCRIPTS="$HERE/scripts"
-PROFILE="${SP_PROFILE:-nibi}"
 
 # Consume -c as SP_RUN_CONFIG for shared config resolution and snapshotting.
 # Stop at -- or container exec so delegated commands keep their own -c.
@@ -125,9 +129,6 @@ if [ -n "$RUN_CONFIG" ]; then
   export SP_RUN_CONFIG="$RUN_CONFIG"
 fi
 
-[ -d "$REPO/profiles/$PROFILE" ] || {
-  echo "sp: no profile $REPO/profiles/$PROFILE (SP_PROFILE=$PROFILE)" >&2; exit 2; }
-
 # Load a module only if apptainer is absent from PATH; candide supplies it in
 # /usr/bin without a modulefile. Suppress both module output streams because
 # environment-modules and Lmod report errors on different streams.
@@ -144,6 +145,18 @@ elif ! command -v snakemake >/dev/null 2>&1; then
   echo "sp: no venv at $VENV and no snakemake on PATH (set SP_SNAKEMAKE_ENV)" >&2
   exit 2
 fi
+
+if [ -n "${SP_PROFILE:-}" ]; then
+  PROFILE="$SP_PROFILE"
+elif [ -n "$RUN_CONFIG" ]; then
+  PROFILE="$(python "$SCRIPTS/run_config.py" "$HERE/config.yaml" "$RUN_CONFIG" machine)"
+  PROFILE="${PROFILE:-nibi}"
+  export SP_PROFILE="$PROFILE"
+else
+  PROFILE="nibi"
+fi
+[ -d "$REPO/profiles/$PROFILE" ] || {
+  echo "sp: no profile $REPO/profiles/$PROFILE (SP_PROFILE=$PROFILE)" >&2; exit 2; }
 
 # candide's prolog gives each job a node-local /scratch/$USER/$SLURM_JOB_ID,
 # deleted when the job ends, and sets no SLURM_TMPDIR. The login shell's TMPDIR
@@ -288,7 +301,8 @@ f, root, alloc, inputs = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3], sy
 if alloc:
     # sp run --in-allocation: the campaign's node-local root (work, products,
     # state) is a path the profile cannot name, and so are input images on the
-    # node's own disk; bind each as itself.
+    # node's own disk; bind each as itself. `jobs:` caps Slurm submissions, and
+    # with it set Snakemake ignores --cores; no command-line flag unsets it.
     binds = "".join(f" --bind {d}" for d in [alloc, *filter(os.path.isdir, inputs)])
     text, n = re.subn(r'(apptainer-args:\s*"[^"]*)"',
                       lambda m: m.group(1) + binds + '"',
@@ -296,6 +310,7 @@ if alloc:
     if not n:
         sys.exit("sp: the profile has no quoted apptainer-args to bind "
                  f"{alloc} with")
+    text = re.sub(r"^jobs:.*\n", "", text, flags=re.M)
     f.write_text(text)
 if not root:
     # Unset: the profile's own store, created and spelled out below.

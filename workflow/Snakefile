@@ -1546,7 +1546,13 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     return "\n".join(lines)
 
 
-def sp_shell(stage, config_name, *, check_args="", post="",
+THREADS_ENV = (
+    "export SP_THREADS={threads} NUMBA_NUM_THREADS={threads}"
+    " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
+)
+
+
+def sp_shell(stage, config_name, *, pre="", check_args="", post="",
              config_dir="$SP_CONFIG", batch="{threads}"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
@@ -1556,14 +1562,18 @@ def sp_shell(stage, config_name, *, check_args="", post="",
 
     Format rule placeholders here, not inside params.pre (see unit_pre).
     -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request;
-    a stage whose module starts its own processes passes batch="1".
+    a stage whose module starts its own processes passes batch="1", and
+    THREADS_ENV matches its modules' own pools (shapepipe.utilities.threads,
+    numba, BLAS).
 
     Capture ShapePipe's exit status so completeness still runs after failure.
     Pass it as --job-rc to combine process status with product counts; see
     scripts/completeness.py's docstring for the verdict contract.
     """
     return (
-        "{params.pre}\n"
+        THREADS_ENV
+        + pre
+        + "{params.pre}\n"
         "rc=0\n"
         f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {batch} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
@@ -1574,6 +1584,14 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     )
 
 
+# Start order. When more steps are ready than the cores can hold, the rule with the
+# higher `priority` starts first: exp_split 1, exp_psf 2, exp_weightmask 3, what
+# follows an exposure's PSF 4, tile_ngmix 5, tile_tractor 6, the stamps 7,
+# everything up to tile_detect 8, the last steps of a tile 9. A tile that can
+# finish does so before new exposures are opened, which frees its disk and leaves
+# no long chain for the end of a shard. Masking, the longest step of an exposure,
+# goes before the PSF fits: fits that overtake it leave a last round of masks
+# that cannot fill the cores.
 include: "rules/prepare.smk"
 include: "rules/exposure.smk"
 include: "rules/tile.smk"
