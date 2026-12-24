@@ -146,6 +146,36 @@ def precompute_psf_k(psf: np.ndarray, fft_n: int) -> jax.Array:
     )
 
 
+def _sersic_amp_only(kx, ky, logre, n, g1, g2, point, tbl):
+    """Fourier amplitude of one Sersic or point source."""
+    re = jnp.exp(logre)
+    g_sq = g1 * g1 + g2 * g2
+    inv = 1.0 / jnp.maximum(1.0 - g_sq, 1e-3)
+    mxx = ((1.0 + g1) ** 2 + g2 * g2) * inv
+    myy = ((1.0 - g1) ** 2 + g2 * g2) * inv
+    mxy = 2.0 * g2 * inv
+
+    u_raw = mxx * (kx * kx) + mxy * (2.0 * kx * ky) + myy * (ky * ky)
+    q = re * jnp.sqrt(jnp.maximum(u_raw, 0.0) + 1e-30)
+    logq = jnp.log10(jnp.maximum(q, _Q_MIN))
+
+    pn = jnp.clip((n - HN_MIN) / _DN, 0.0, HN_KNOTS - 1.0001)
+    i0 = jnp.floor(pn).astype(jnp.int32)
+    fn = pn - i0.astype(jnp.float32)
+
+    pq = jnp.clip((logq - LOGQ_MIN) / _DQ, 0.0, Q_KNOTS - 1.0001)
+    j0 = jnp.floor(pq).astype(jnp.int32)
+    fq = pq - j0.astype(jnp.float32)
+
+    val = (1.0 - fn) * (
+        (1.0 - fq) * tbl[i0, j0] + fq * tbl[i0, j0 + 1]
+    ) + fn * ((1.0 - fq) * tbl[i0 + 1, j0] + fq * tbl[i0 + 1, j0 + 1])
+    amp_sersic = jnp.where(
+        q < _Q_MIN, 1.0, jnp.where(logq > LOGQ_MAX, 0.0, val)
+    )
+    return jnp.where(point, 1.0, amp_sersic)
+
+
 def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     """Fourier amplitude and analytic derivatives in ``(logre, n, g1, g2)``."""
     re = jnp.exp(logre)
@@ -190,10 +220,11 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     )
     amp = jnp.where(point, 1.0, amp_sersic)
 
+    not_point = jnp.logical_not(point)
     damp_dn_raw = ((1.0 - fq) * (v10 - v00) + fq * (v11 - v01)) / _DN
     damp_dq_raw = ((1.0 - fn) * (v01 - v00) + fn * (v11 - v10)) / _DQ
-    damp_dn = jnp.where((~point) & in_q & in_n, damp_dn_raw, 0.0)
-    damp_dlogq = jnp.where((~point) & in_q, damp_dq_raw, 0.0)
+    damp_dn = jnp.where(not_point & in_q & in_n, damp_dn_raw, 0.0)
+    damp_dlogq = jnp.where(not_point & in_q, damp_dq_raw, 0.0)
 
     in_g = (1.0 - g_sq) > 1e-3
     dmxx_dg1 = jnp.where(in_g, (2.0 * (1.0 + g1) + 2.0 * g1 * mxx) * inv, 0.0)
@@ -220,9 +251,7 @@ def _template_only_one(
 ):
     """Unit-flux PSF-convolved image ``(B, S, S)`` of one source."""
     dx, dy, logre, n, g1, g2 = theta
-    amp, _, _, _, _ = _sersic_amp_and_grad(
-        kx, ky, logre, n, g1, g2, point, tbl
-    )
+    amp = _sersic_amp_only(kx, ky, logre, n, g1, g2, point, tbl)
     sx, sy = x0 + dx, y0 + dy
     ph = kx * sx + ky * sy
     phase = jnp.cos(ph) - 1j * jnp.sin(ph)
@@ -233,6 +262,36 @@ def _template_only_one(
         axes=(-2, -1),
     )
     return im[:, :stamp_s, :stamp_s]
+
+
+def _grad_only_one(
+    theta, x0, y0, point, psf_k, kx, ky, tbl, stamp_s, fft_n
+):
+    """Shape Jacobian ``(6, B, S, S)`` of one source without its primal FFT."""
+    dx, dy, logre, n, g1, g2 = theta
+    amp, da_dl, da_dn, da_dg1, da_dg2 = _sersic_amp_and_grad(
+        kx, ky, logre, n, g1, g2, point, tbl
+    )
+    sx, sy = x0 + dx, y0 + dy
+    ph = kx * sx + ky * sy
+    phase = jnp.cos(ph) - 1j * jnp.sin(ph)
+    gk = amp * phase
+    dk = jnp.stack(
+        [
+            (-1j * kx) * gk,
+            (-1j * ky) * gk,
+            da_dl * phase,
+            da_dn * phase,
+            da_dg1 * phase,
+            da_dg2 * phase,
+        ],
+        axis=0,
+    )
+    return jnp.fft.irfft2(
+        dk[:, None] * psf_k[None],
+        s=(fft_n, fft_n),
+        axes=(-2, -1),
+    )[:, :, :stamp_s, :stamp_s]
 
 
 def _template_and_grad_one(
@@ -274,6 +333,89 @@ def _template_and_grad_one(
         axes=(-2, -1),
     )[:, :, :stamp_s, :stamp_s]
     return im[0], im[1:]
+
+
+def _templates_for_scene(
+    theta, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n,
+    skip_inactive: bool = False,
+):
+    """Render unit-flux templates ``(K, B, S, S)`` for one scene."""
+    if skip_inactive and theta.shape[0] > 1:
+        zero_t = jnp.zeros((psf_k.shape[0], stamp_s, stamp_s), dtype=jnp.float32)
+        return jax.lax.map(
+            lambda args: jax.lax.cond(
+                args[4],
+                lambda _: _template_only_one(
+                    args[0], args[1], args[2], args[3],
+                    psf_k, kx, ky, tbl, stamp_s, fft_n,
+                ),
+                lambda _: zero_t,
+                None,
+            ),
+            (theta, x0, y0, point, active),
+        )
+    return jax.vmap(
+        lambda th, a, b, p: _template_only_one(
+            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+    )(theta, x0, y0, point)
+
+
+def _grads_for_scene(
+    theta, x0, y0, point, mask, psf_k, kx, ky, tbl, stamp_s, fft_n,
+    skip_inactive: bool = False,
+):
+    """Render shape Jacobians ``(K, 6, B, S, S)`` for one scene."""
+    if skip_inactive and theta.shape[0] > 1:
+        zero_dt = jnp.zeros(
+            (NPAR, psf_k.shape[0], stamp_s, stamp_s), dtype=jnp.float32
+        )
+        return jax.lax.map(
+            lambda args: jax.lax.cond(
+                args[4],
+                lambda _: _grad_only_one(
+                    args[0], args[1], args[2], args[3],
+                    psf_k, kx, ky, tbl, stamp_s, fft_n,
+                ),
+                lambda _: zero_dt,
+                None,
+            ),
+            (theta, x0, y0, point, mask),
+        )
+    return jax.vmap(
+        lambda th, a, b, p: _grad_only_one(
+            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+    )(theta, x0, y0, point)
+
+
+def _templates_and_grads_for_scene(
+    theta, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n,
+    skip_inactive: bool = False,
+):
+    """Render unit-flux templates and shape Jacobians for one scene."""
+    if skip_inactive and theta.shape[0] > 1:
+        zero_t = jnp.zeros((psf_k.shape[0], stamp_s, stamp_s), dtype=jnp.float32)
+        zero_dt = jnp.zeros(
+            (NPAR, psf_k.shape[0], stamp_s, stamp_s), dtype=jnp.float32
+        )
+        return jax.lax.map(
+            lambda args: jax.lax.cond(
+                args[4],
+                lambda _: _template_and_grad_one(
+                    args[0], args[1], args[2], args[3],
+                    psf_k, kx, ky, tbl, stamp_s, fft_n,
+                ),
+                lambda _: (zero_t, zero_dt),
+                None,
+            ),
+            (theta, x0, y0, point, active),
+        )
+    return jax.vmap(
+        lambda th, a, b, p: _template_and_grad_one(
+            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+    )(theta, x0, y0, point)
 
 
 def _solve_fluxes(templates, data, ivar, active):
@@ -361,6 +503,50 @@ def _bound_hit_target(theta0):
     )
 
 
+def _build_lm_hg(
+    theta,
+    theta0,
+    active,
+    free,
+    ta,
+    flux,
+    gram,
+    resid,
+    dt_img,
+    ivar,
+    wm,
+    stamp_s: int,
+):
+    """Build variable-projection Hessian, gradient, and raw ``(h_tt, cross)``."""
+    n_src = theta.shape[0]
+    n_bands = dt_img.shape[2]
+    psig = jnp.asarray(_PRIOR_SIG)
+    dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
+        active & free
+    )[:, None, None, None]
+    jac_c = (dt_flat * flux.T[:n_src, None, :, None]).reshape(
+        n_src * NPAR, n_bands, stamp_s * stamp_s
+    )
+    jac_cw = jac_c * (ivar * wm[:, None])[None]
+    h_tt = jac_cw.reshape(n_src * NPAR, -1) @ jac_c.reshape(n_src * NPAR, -1).T
+    cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta)
+    gi_cross = jnp.linalg.solve(
+        gram.astype(jnp.float64),
+        jnp.swapaxes(cross, 1, 2).astype(jnp.float64),
+    ).astype(h_tt.dtype)
+    hess = h_tt - jnp.einsum(
+        "bik,bkj->ij",
+        cross,
+        gi_cross / jnp.maximum(wm, 1e-12)[:, None, None],
+    )
+    grad = jnp.einsum("ibp,bp->i", jac_cw, resid)
+
+    pw = (free[:, None] / (psig * psig)[None, :]).reshape(-1)
+    hess = hess + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
+    grad = grad - pw * (theta - theta0).reshape(-1)
+    return hess, grad, h_tt, cross
+
+
 def _eval_lm(
     theta,
     theta0,
@@ -382,10 +568,9 @@ def _eval_lm(
 ):
     """Evaluate total chi2, variable-projection Hessian H, and gradient g."""
     n_src = theta.shape[0]
-    fn_tg = lambda th, a, b, p: _template_and_grad_one(  # noqa: E731
-        th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
+    t_img, dt_img = _templates_and_grads_for_scene(
+        theta, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n
     )
-    t_img, dt_img = jax.vmap(fn_tg)(theta, x0, y0, point)
     t_img = t_img * active[:, None, None, None]
     n_bands = t_img.shape[1]
     t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
@@ -396,29 +581,10 @@ def _eval_lm(
     prior_res = (theta - theta0) / psig
     chi2 = jnp.sum(chi2b * wm) + jnp.sum(prior_res * prior_res * free[:, None])
 
-    dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
-        active & free
-    )[:, None, None, None]
-    jac_c = (dt_flat * flux.T[:n_src, None, :, None]).reshape(
-        n_src * NPAR, n_bands, stamp_s * stamp_s
+    hess, grad, _, _ = _build_lm_hg(
+        theta, theta0, active, free, ta, flux, gram, resid, dt_img,
+        ivar, wm, stamp_s,
     )
-    jac_cw = jac_c * (ivar * wm[:, None])[None]
-    hess = jnp.einsum("ibp,jbp->ij", jac_cw, jac_c)
-    cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta)
-    gi_cross = jnp.linalg.solve(
-        gram.astype(jnp.float64),
-        jnp.swapaxes(cross, 1, 2).astype(jnp.float64),
-    ).astype(hess.dtype)
-    hess = hess - jnp.einsum(
-        "bik,bkj->ij",
-        cross,
-        gi_cross / jnp.maximum(wm, 1e-12)[:, None, None],
-    )
-    grad = jnp.einsum("ibp,bp->i", jac_cw, resid)
-
-    pw = (free[:, None] / (psig * psig)[None, :]).reshape(-1)
-    hess = hess + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
-    grad = grad - pw * (theta - theta0).reshape(-1)
     return chi2, hess, grad
 
 
@@ -528,7 +694,7 @@ def _shape_weighted_one(
     )
 
 
-def _final_eval(
+def _finalize_from_state(
     theta,
     x0,
     y0,
@@ -540,58 +706,42 @@ def _final_eval(
     ivar,
     kx,
     ky,
-    tbl,
     stamp_s,
     fft_n,
     sky: bool,
+    t_flat,
+    flux_all,
+    gram,
+    resid,
+    chi2b,
+    h_tt=None,
+    cross=None,
     with_shape_cov: bool = True,
     with_skysig: bool = True,
     keep_images: bool = False,
-    return_templates: bool = False,
     sig_floor: float = 0.0,
 ):
-    """Evaluate final fluxes, Fisher errors, Schur shape covariance, flags."""
+    """Build final fluxes, Fisher/Schur errors, skysig, SW fluxes, and flags."""
     n_src = theta.shape[0]
-    if with_shape_cov:
-        fn_tg = lambda th, a, b, p: _template_and_grad_one(  # noqa: E731
-            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
-        )
-        t_img, dt_img = jax.vmap(fn_tg)(theta, x0, y0, point)
-    else:
-        fn_t = lambda th, a, b, p: _template_only_one(  # noqa: E731
-            th, a, b, p, psf_k, kx, ky, tbl, stamp_s, fft_n
-        )
-        t_img = jax.vmap(fn_t)(theta, x0, y0, point)
-        dt_img = None
-
-    t_img = t_img * active[:, None, None, None]
-    n_bands = t_img.shape[1]
-    t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
+    n_bands = t_flat.shape[1]
     ta, act = _augment_sky(t_flat, active, sky)
-    flux_all, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
 
     gram_f64 = gram.astype(jnp.float64)
     cov_f64 = jnp.linalg.inv(gram_f64)
     dcov_f64 = jnp.diagonal(cov_f64, axis1=1, axis2=2)
     var_fixed = jnp.maximum(dcov_f64[:, 0], 1e-30)
 
-    if with_shape_cov and dt_img is not None:
+    if with_shape_cov and h_tt is not None and cross is not None:
         psig = jnp.asarray(_PRIOR_SIG, dtype=jnp.float64)
         pw = (
             free[:, None].astype(jnp.float64) / (psig * psig)[None, :]
         ).reshape(-1)
-        dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
-            active & free
-        )[:, None, None, None]
-        jac_c = (dt_flat * flux_all[:, :n_src].T[:, None, :, None]).reshape(
-            n_src * NPAR, n_bands, stamp_s * stamp_s
+        h_tt_f64 = h_tt.astype(jnp.float64) + jnp.diag(
+            jnp.where(pw > 0.0, pw, 1.0)
         )
-        jac_cw = jac_c * ivar[None]
-        h_tt = jnp.einsum("ibp,jbp->ij", jac_cw, jac_c).astype(jnp.float64)
-        h_tt = h_tt + jnp.diag(jnp.where(pw > 0.0, pw, 1.0))
-        cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta).astype(jnp.float64)
-        x_mat = jnp.linalg.solve(gram_f64, jnp.swapaxes(cross, 1, 2))
-        s_theta = h_tt - jnp.einsum("bik,bkj->ij", cross, x_mat)
+        cross_f64 = cross.astype(jnp.float64)
+        x_mat = jnp.linalg.solve(gram_f64, jnp.swapaxes(cross_f64, 1, 2))
+        s_theta = h_tt_f64 - jnp.einsum("bik,bkj->ij", cross_f64, x_mat)
         s_theta = 0.5 * (s_theta + s_theta.T) + 1e-12 * jnp.eye(
             n_src * NPAR, dtype=jnp.float64
         )
@@ -668,6 +818,90 @@ def _final_eval(
         )
         res["sw_flux"] = sw_flux
         res["sw_var"] = sw_var
+    return res
+
+
+def _final_eval(
+    theta,
+    x0,
+    y0,
+    point,
+    active,
+    free,
+    psf_k,
+    data,
+    ivar,
+    kx,
+    ky,
+    tbl,
+    stamp_s,
+    fft_n,
+    sky: bool,
+    with_shape_cov: bool = True,
+    with_skysig: bool = True,
+    keep_images: bool = False,
+    return_templates: bool = False,
+    sig_floor: float = 0.0,
+):
+    """Evaluate final fluxes, Fisher errors, Schur shape covariance, flags."""
+    n_src = theta.shape[0]
+    if with_shape_cov:
+        t_img, dt_img = _templates_and_grads_for_scene(
+            theta, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+    else:
+        t_img = _templates_for_scene(
+            theta, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n
+        )
+        dt_img = None
+
+    t_img = t_img * active[:, None, None, None]
+    n_bands = t_img.shape[1]
+    t_flat = t_img.reshape(n_src, n_bands, stamp_s * stamp_s)
+    ta, act = _augment_sky(t_flat, active, sky)
+    flux_all, gram, resid, chi2b = _solve_fluxes(ta, data, ivar, act)
+
+    h_tt = cross = None
+    if with_shape_cov and dt_img is not None:
+        dt_flat = dt_img.reshape(n_src, NPAR, n_bands, stamp_s * stamp_s) * (
+            active & free
+        )[:, None, None, None]
+        jac_c = (dt_flat * flux_all[:, :n_src].T[:, None, :, None]).reshape(
+            n_src * NPAR, n_bands, stamp_s * stamp_s
+        )
+        jac_cw = jac_c * ivar[None]
+        h_tt = jac_cw.reshape(n_src * NPAR, -1) @ jac_c.reshape(
+            n_src * NPAR, -1
+        ).T
+        cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta)
+
+    res = _finalize_from_state(
+        theta,
+        x0,
+        y0,
+        point,
+        active,
+        free,
+        psf_k,
+        data,
+        ivar,
+        kx,
+        ky,
+        stamp_s,
+        fft_n,
+        sky=sky,
+        t_flat=t_flat,
+        flux_all=flux_all,
+        gram=gram,
+        resid=resid,
+        chi2b=chi2b,
+        h_tt=h_tt,
+        cross=cross,
+        with_shape_cov=with_shape_cov,
+        with_skysig=with_skysig,
+        keep_images=keep_images,
+        sig_floor=sig_floor,
+    )
     if return_templates:
         return res, t_flat
     return res
@@ -709,6 +943,23 @@ def _psf_eval_from_templates(
     )
 
 
+def _lm_trial_theta(theta, h_mat, g_vec, lam):
+    """Compute bounded Levenberg-Marquardt trial shape and expected chi2 gain."""
+    held = _held_directions(theta, g_vec.reshape(theta.shape))
+    keep = jnp.eye(len(held)) - held
+    h_free = keep @ h_mat.astype(jnp.float64) @ keep + held
+    g_free = keep @ g_vec.astype(jnp.float64)
+    gain = g_free @ jnp.linalg.solve(h_free, g_free)
+    dh = jnp.maximum(jnp.diag(h_free), 1e-12)
+    step = (
+        jnp.linalg.solve(h_free + jnp.diag(lam * dh), g_free)
+        .astype(theta.dtype)
+        .reshape(theta.shape)
+    )
+    step = jnp.where(jnp.isfinite(step), step, 0.0)
+    return _clip_theta(theta + step), gain
+
+
 def _fit_one(
     start,
     lam,
@@ -732,6 +983,9 @@ def _fit_one(
     keep_images: bool = False,
     sig_w=None,
     sig_floor: float = 0.0,
+    skip_inactive: bool = False,
+    cheap_trial: bool = False,
+    uniform_wm: bool = False,
 ):
     """Run Levenberg-Marquardt variable projection on one scene.
 
@@ -739,83 +993,205 @@ def _fit_one(
     the centre of the priors. A parameter at a bound that the data push
     outwards is held there, so that it does not spoil the step of the others.
     """
-    d_flat = data.reshape(data.shape[0], -1)
-    w_flat = ivar.reshape(ivar.shape[0], -1)
-    ev = partial(
-        _eval_lm,
-        theta0=theta0,
-        x0=x0,
-        y0=y0,
-        point=point,
-        active=active,
-        free=free,
-        psf_k=psf_k,
-        data=d_flat,
-        ivar=w_flat,
-        wm=wm,
-        kx=kx,
-        ky=ky,
-        tbl=tbl,
-        stamp_s=stamp_s,
-        fft_n=fft_n,
-        sky=sky,
-    )
+    n_src = start.shape[0]
+    n_bands = data.shape[0]
+    d_flat = data.reshape(n_bands, -1)
+    w_flat = ivar.reshape(n_bands, -1)
+    psig = jnp.asarray(_PRIOR_SIG)
 
-    def _step(state):
-        theta, c2, h_mat, g_vec, lam, _, k = state
-        # `held` projects onto the directions that would leave the bounds.
-        held = _held_directions(theta, g_vec.reshape(theta.shape))
-        keep = jnp.eye(len(held)) - held
-        h_free = keep @ h_mat.astype(jnp.float64) @ keep + held
-        g_free = keep @ g_vec.astype(jnp.float64)
-        gain = g_free @ jnp.linalg.solve(h_free, g_free)
-        dh = jnp.maximum(jnp.diag(h_free), 1e-12)
-        step = jnp.linalg.solve(
-            h_free + jnp.diag(lam * dh), g_free
-        ).astype(theta.dtype).reshape(theta.shape)
-        step = jnp.where(jnp.isfinite(step), step, 0.0)
-        trial = _clip_theta(theta + step)
-        c2_new, h_new, g_new = ev(trial)
-        ok = jnp.isfinite(c2_new) & (c2_new < c2)
-        lam = jnp.clip(jnp.where(ok, lam * 0.3, lam * 8.0), 1e-6, 1e8)
-        return (
-            jnp.where(ok, trial, theta),
-            jnp.where(ok, c2_new, c2),
-            jnp.where(ok, h_new, h_mat),
-            jnp.where(ok, g_new, g_vec),
-            lam,
-            (jnp.abs(gain) < CHI2_TOL) | (lam > LAMBDA_STOP),
-            k + 1,
+    if cheap_trial:
+        t0_img, dt0_img = _templates_and_grads_for_scene(
+            start, x0, y0, point, active, psf_k, kx, ky, tbl, stamp_s, fft_n,
+            skip_inactive=skip_inactive,
+        )
+        tf0 = (t0_img * active[:, None, None, None]).reshape(
+            n_src, n_bands, stamp_s * stamp_s
+        )
+        ta0, act0 = _augment_sky(tf0, active, sky)
+        fl0, gr0, rs0, c2b0 = _solve_fluxes(ta0, d_flat, w_flat, act0)
+        pr0 = (start - theta0) / psig
+        c20 = jnp.sum(c2b0 * wm) + jnp.sum(pr0 * pr0 * free[:, None])
+        h0, g0, htt0, cr0 = _build_lm_hg(
+            start, theta0, active, free, ta0, fl0, gr0, rs0, dt0_img,
+            w_flat, wm, stamp_s,
         )
 
-    theta, chi2, _, _, lam, converged, n_steps = jax.lax.while_loop(
-        lambda state: ~state[5] & (state[6] < n_iter),
-        _step,
-        (start, *ev(start), lam, jnp.bool_(False), jnp.int32(0)),
-    )
+        def _step_cheap(state):
+            (
+                theta, c2, h_mat, g_vec, lam_cur, _, k,
+                tf, fl, gr, rs, c2b, htt, cr,
+            ) = state
+            trial, gain = _lm_trial_theta(theta, h_mat, g_vec, lam_cur)
+            t_tr = _templates_for_scene(
+                trial, x0, y0, point, active, psf_k, kx, ky, tbl,
+                stamp_s, fft_n, skip_inactive=skip_inactive,
+            )
+            tf_tr = (t_tr * active[:, None, None, None]).reshape(
+                n_src, n_bands, stamp_s * stamp_s
+            )
+            ta_tr, act_tr = _augment_sky(tf_tr, active, sky)
+            fl_tr, gr_tr, rs_tr, c2b_tr = _solve_fluxes(
+                ta_tr, d_flat, w_flat, act_tr
+            )
+            pr = (trial - theta0) / psig
+            c2_new = jnp.sum(c2b_tr * wm) + jnp.sum(pr * pr * free[:, None])
+            ok = jnp.isfinite(c2_new) & (c2_new < c2)
+            lam_next = jnp.clip(
+                jnp.where(ok, lam_cur * 0.3, lam_cur * 8.0), 1e-6, 1e8
+            )
+            h_next, g_next, htt_next, cr_next = jax.lax.cond(
+                ok,
+                lambda _: _build_lm_hg(
+                    trial, theta0, active, free, ta_tr, fl_tr, gr_tr, rs_tr,
+                    _grads_for_scene(
+                        trial, x0, y0, point, active & free, psf_k, kx, ky,
+                        tbl, stamp_s, fft_n, skip_inactive=skip_inactive,
+                    ),
+                    w_flat, wm, stamp_s,
+                ),
+                lambda _: (h_mat, g_vec, htt, cr),
+                None,
+            )
+            return (
+                jnp.where(ok, trial, theta),
+                jnp.where(ok, c2_new, c2),
+                h_next,
+                g_next,
+                lam_next,
+                (jnp.abs(gain) < CHI2_TOL) | (lam_next > LAMBDA_STOP),
+                k + 1,
+                jnp.where(ok, tf_tr, tf),
+                jnp.where(ok, fl_tr, fl),
+                jnp.where(ok, gr_tr, gr),
+                jnp.where(ok, rs_tr, rs),
+                jnp.where(ok, c2b_tr, c2b),
+                htt_next,
+                cr_next,
+            )
 
-    out, t_flat = _final_eval(
-        theta,
-        x0,
-        y0,
-        point,
-        active,
-        free,
-        psf_k,
-        d_flat,
-        w_flat,
-        kx,
-        ky,
-        tbl,
-        stamp_s,
-        fft_n,
-        sky=sky,
-        with_shape_cov=True,
-        with_skysig=True,
-        keep_images=keep_images,
-        return_templates=True,
-        sig_floor=sig_floor,
-    )
+        (
+            theta, chi2, _, _, lam, converged, n_steps,
+            t_flat, flux_all, gram, resid, chi2b, h_tt, cross,
+        ) = jax.lax.while_loop(
+            lambda state: ~state[5] & (state[6] < n_iter),
+            _step_cheap,
+            (
+                start, c20, h0, g0, lam, jnp.bool_(False), jnp.int32(0),
+                tf0, fl0, gr0, rs0, c2b0, htt0, cr0,
+            ),
+        )
+        if not uniform_wm:
+            dt_fin = _grads_for_scene(
+                theta, x0, y0, point, active & free, psf_k, kx, ky, tbl,
+                stamp_s, fft_n, skip_inactive=skip_inactive,
+            )
+            ta_fin, _ = _augment_sky(t_flat, active, sky)
+            dt_flat = dt_fin.reshape(
+                n_src, NPAR, n_bands, stamp_s * stamp_s
+            ) * (active & free)[:, None, None, None]
+            jac_c = (
+                dt_flat * flux_all[:, :n_src].T[:, None, :, None]
+            ).reshape(n_src * NPAR, n_bands, stamp_s * stamp_s)
+            jac_cw = jac_c * w_flat[None]
+            h_tt = jac_cw.reshape(n_src * NPAR, -1) @ jac_c.reshape(
+                n_src * NPAR, -1
+            ).T
+            cross = jnp.einsum("ibp,kbp->bik", jac_cw, ta_fin)
+
+        out = _finalize_from_state(
+            theta,
+            x0,
+            y0,
+            point,
+            active,
+            free,
+            psf_k,
+            d_flat,
+            w_flat,
+            kx,
+            ky,
+            stamp_s,
+            fft_n,
+            sky=sky,
+            t_flat=t_flat,
+            flux_all=flux_all,
+            gram=gram,
+            resid=resid,
+            chi2b=chi2b,
+            h_tt=h_tt,
+            cross=cross,
+            with_shape_cov=True,
+            with_skysig=True,
+            keep_images=keep_images,
+            sig_floor=sig_floor,
+        )
+    else:
+        ev = partial(
+            _eval_lm,
+            theta0=theta0,
+            x0=x0,
+            y0=y0,
+            point=point,
+            active=active,
+            free=free,
+            psf_k=psf_k,
+            data=d_flat,
+            ivar=w_flat,
+            wm=wm,
+            kx=kx,
+            ky=ky,
+            tbl=tbl,
+            stamp_s=stamp_s,
+            fft_n=fft_n,
+            sky=sky,
+        )
+
+        def _step(state):
+            theta, c2, h_mat, g_vec, lam_cur, _, k = state
+            trial, gain = _lm_trial_theta(theta, h_mat, g_vec, lam_cur)
+            c2_new, h_new, g_new = ev(trial)
+            ok = jnp.isfinite(c2_new) & (c2_new < c2)
+            lam_next = jnp.clip(
+                jnp.where(ok, lam_cur * 0.3, lam_cur * 8.0), 1e-6, 1e8
+            )
+            return (
+                jnp.where(ok, trial, theta),
+                jnp.where(ok, c2_new, c2),
+                jnp.where(ok, h_new, h_mat),
+                jnp.where(ok, g_new, g_vec),
+                lam_next,
+                (jnp.abs(gain) < CHI2_TOL) | (lam_next > LAMBDA_STOP),
+                k + 1,
+            )
+
+        theta, chi2, _, _, lam, converged, n_steps = jax.lax.while_loop(
+            lambda state: ~state[5] & (state[6] < n_iter),
+            _step,
+            (start, *ev(start), lam, jnp.bool_(False), jnp.int32(0)),
+        )
+
+        out, t_flat = _final_eval(
+            theta,
+            x0,
+            y0,
+            point,
+            active,
+            free,
+            psf_k,
+            d_flat,
+            w_flat,
+            kx,
+            ky,
+            tbl,
+            stamp_s,
+            fft_n,
+            sky=sky,
+            with_shape_cov=True,
+            with_skysig=True,
+            keep_images=keep_images,
+            return_templates=True,
+            sig_floor=sig_floor,
+        )
     # Target as point source at converged neighbours (reuses neighbours' t_flat[1:]).
     pout = _psf_eval_from_templates(
         t_flat,
@@ -956,6 +1332,8 @@ def fit_scenes(
             dev,
         )
         wm_j = jax.device_put(jnp.asarray(wm, dtype=jnp.float32), dev)
+        is_single = chunk == 1
+        uniform_wm = bool(np.all(wm == 1.0))
 
         def _batch_fn(psfk_cells, limit, sfl, sky_f, scenes):
             def one(pidx, st, lam, t0, a, b, pt, ac, fr, d, w, sw):
@@ -964,8 +1342,16 @@ def fit_scenes(
                     kx, ky, tbl, stamp_s, fft_n, limit, sky_f,
                     keep_images=bool(keep_images),
                     sig_w=sw if with_gaap else None, sig_floor=sfl,
+                    skip_inactive=is_single,
+                    cheap_trial=is_single,
+                    uniform_wm=uniform_wm,
                 )
 
+            if is_single:
+                return jax.tree.map(
+                    lambda x: x[None],
+                    one(*(s[0] for s in scenes)),
+                )
             return jax.vmap(one)(*scenes)
 
         _COMPILED_FIT[key] = jax.jit(_batch_fn)
