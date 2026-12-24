@@ -316,3 +316,12 @@ def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeyp
     cfg = run_config.load(CONFIG_YAML, run_cfg)
     assert cfg["inputs"]["masks"].endswith("/unions-pipeline/masks")
     assert cfg["gaia_binary_cat"] == "/n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5"
+
+
+def test_release_candidate_example_fetches_dr3_binaries_on_candide(monkeypatch):
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    example = CONFIG_YAML.parent / "examples" / "release_v2.1.0-rc.2.yaml"
+    cfg = run_config.load(CONFIG_YAML, example)
+    assert cfg["gaia_binary_cat"] == ""
+    assert run_config.lacks_gaia_binaries(cfg)
+    assert run_config.fetches_exposure_gaia(cfg)

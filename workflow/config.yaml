@@ -557,10 +557,10 @@ psfex_reg_prior: stack5
 psfex_reg_fp_degree: 6            # focal-plane polynomial degree
 psfex_reg_lambda: 120             # quadratic penalty (0 = off)
 psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
-# Colours of the PSF stars, for a PSF with a colour term: a table (.npz, Parquet,
-# FITS or CSV) of ra, dec and bp_rp from Gaia, one row per star. Leaving it unset
-# when the colour term is active stops the run; write gaia_colour_cat: none to
-# give every star the mean UNIONS star's colour.
+# Colours of the PSF stars, for a PSF model with a colour term: Gaia's BP-RP,
+# fetched around each exposure of real sky (rule exp_gaia_stars) unless a file
+# (.npz, Parquet, FITS or CSV with ra, dec, bp_rp) or directory of them is named.
+# Write gaia_colour_cat: none to give every PSF star the mean UNIONS star's colour.
 # gaia_colour_cat: /path/to/gaia_colours.npz
 bpz_dir: ""                       # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
 bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
@@ -733,11 +733,6 @@ tractor:
 #   tractor_dir: /path/to/tractor_tables     # only without Tractor in the run
 #   flux_mode: shape_weighted   # shape_weighted | tractor | gaap
 #   min_bands: 2
-
-# Colours of the PSF stars, for a PSF model with a colour term: Gaia's BP-RP,
-# fetched around each exposure of real sky (rule exp_gaia_stars) unless a file
-# (.npz, Parquet, FITS or CSV with ra, dec, bp_rp) or directory of them is named.
-# gaia_colour_cat: /path/to/gaia_colours.npz
 
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
 # FLUX_SW_{g,r,i} or r_i/g_r/g_i) for a PSF with a colour term, its fit and its
