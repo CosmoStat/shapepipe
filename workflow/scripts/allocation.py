@@ -150,6 +150,19 @@ def tractor_uses_server(cfg):
         cfg["tractor"].get("backend") or "auto") != "cpu"
 
 
+def aperture_threads(cfg, cores):
+    """Threads for ``tile_aperture`` inside an allocation of ``cores`` CPUs.
+
+    Four coadd bands and five-shear photo-z scale cleanly to 4 threads,
+    shrinking the final tile's end-of-shard tail. Returns ``None`` when
+    aperture photometry is disabled or the allocation has fewer than 8 cores.
+    """
+    ap_cfg = cfg.get("aperture_photometry")
+    if not (isinstance(ap_cfg, dict) and ap_cfg and cores >= 8):
+        return None
+    return max(int(ap_cfg.get("n_workers", 1)), min(4, cores))
+
+
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
     """Build Snakemake thread and resource packing flags for one allocation."""
     psf_backend = str(pass_cfg.get("psf_backend") or "auto").strip().lower()
@@ -169,12 +182,6 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.
         set_threads.append("tile_tractor=2")
-    ap_cfg = pass_cfg.get("aperture_photometry")
-    if isinstance(ap_cfg, dict) and ap_cfg and cores >= 8:
-        # Four coadd bands and five-shear photo-z scale cleanly to 4 threads,
-        # shrinking the final tile's end-of-shard tail.
-        ap_threads = max(int(ap_cfg.get("n_workers", 1)), min(4, cores))
-        set_threads.append(f"tile_aperture={ap_threads}")
     ngmix_mem_mb = NGMIX_MEM_MB.get(pass_cfg.get("ngmix_backend"), 14000)
     if pass_cfg.get("hsc_z_dir"):
         ngmix_mem_mb += HSC_Z_MEM_MB
@@ -576,6 +583,9 @@ def main():
                       "index_db": str(local / "products" / "index" / "run_index.sqlite")}
     store_root = tile_store_root(cfg, local, split)
     raw["tile_store_root"] = str(store_root)
+    if (ap_threads := aperture_threads(cfg, cores)) is not None:
+        raw["aperture_photometry"] = {**cfg["aperture_photometry"], "n_workers": ap_threads}
+        cfg["aperture_photometry"]["n_workers"] = ap_threads
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,

@@ -533,21 +533,12 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
         tr_wants_gpu=False,
     )
     assert "exp_psf:mem_mb=8000*attempt" in args_fake
-    assert not any(a.startswith("tile_aperture=") for a in args_fake)
 
-    args_ap = allocation.packing_args(
-        {
-            "psf_model": "psfex",
-            "psfex_reg_prior": "stack5",
-            "psf_backend": "cpu",
-            "ngmix_backend": "numba",
-            "aperture_photometry": {"n_workers": 2},
-        },
-        cores=24,
-        has_jax_gpu=False,
-        tr_wants_gpu=False,
-    )
-    assert "tile_aperture=4" in args_ap
+    assert allocation.aperture_threads({}, cores=24) is None
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 2}}, cores=4) is None
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 1}}, cores=24) == 4
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 2}}, cores=24) == 4
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 8}}, cores=24) == 8
 
 
 def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):

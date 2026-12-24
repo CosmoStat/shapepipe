@@ -197,7 +197,7 @@ def test_parallel_bands_match_serial(tmp_path, monkeypatch):
     monkeypatch.setattr(ap_mod, "load_bundle", lambda _p: FakeBundle())
 
     def fake_measure(self, band, cat):
-        base = float(ord(band))
+        base = float(ap_mod.BANDS.index(band) + 10)
         for i, _t in enumerate(TYPES):
             yield np.full(n, base + i, dtype=float), np.full(n, 0.25, dtype=float)
 

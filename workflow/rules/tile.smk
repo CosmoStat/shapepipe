@@ -1391,10 +1391,12 @@ if APERTURE_CFG:
             pre = lambda wc: unit_pre(
                 "tile_aperture", wc.tile, env=aperture_env()
             ),
-        priority: 70 * max(2, int(APERTURE_CFG.get("n_workers", 1)))
+        priority: 70 * int(APERTURE_CFG.get("n_workers", 1))
         threads: int(APERTURE_CFG.get("n_workers", 1))
         resources:
-            mem_mb = lambda wc, attempt: 8000 * attempt,
+            mem_mb = lambda wc, attempt: (
+                max(8000, 3000 * min(int(APERTURE_CFG.get("n_workers", 1)), 5)) * attempt
+            ),
             runtime = lambda wc, attempt: 40 * attempt,
         shell:
             THREADS_ENV

@@ -256,6 +256,7 @@ class AperturePhotometry:
             self.tile_id, band, self.band_dirs
         )
         image, ivar, _ = tile.calibrate_band(image, ivar, good, inplace=True)
+        del good
         stars = is_star(cat)
         psf, x, y = nearest_star_psfs(image, ivar, *tile.pixel_xy(
             header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
