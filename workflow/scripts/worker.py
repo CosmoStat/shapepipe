@@ -2428,7 +2428,8 @@ class PullWorker:
                     / f"config_tile_PiViVi_{self.psf_model}.ini"
                 )
                 if tile_ini.is_file():
-                    gate = _alloc.psf_gate(headers, tile_ini, self.cfg.get("psf_star_thresh"))
+                    gate = _alloc.psf_gate(
+                        headers, tile_ini, run_config.psf_star_thresh(self.cfg))
                     atomic_write_json(self.shared_products_dir / "psf_gate.json", gate)
             self.queue.mark_done(fin_id, self.worker_id, {"wall_s": round(wall_s, 2)})
             self.queue.append_telemetry(

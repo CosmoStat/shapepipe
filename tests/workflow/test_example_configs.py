@@ -19,7 +19,6 @@ TESTED = {
     "psf_star_selection": "star_selection_gaia_single",
     "psfex_reg_prior": "stack5",
     "psf_reserve_ref_n": 12,
-    "psf_star_thresh": 10,
     "detect_kernel": "coadd_psf_map",
     "detect_thresh": 4.0,
     "detect_segmentation": "round",

@@ -679,7 +679,8 @@ def main():
                   f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
             rc = _run_snakemake_pass(local, env, cmd, pstatus)
             complete = publish(local, pdest, pstatus,
-                               star_thresh=pass_raw.get("psf_star_thresh"),
+                               star_thresh=run_config.psf_star_thresh(
+                                   {**cfg, "psf_star_thresh": None, **pass_raw}),
                                with_exp=bool(shards.get("publish_exp")))
             timings[pname] = {
                 "seconds": pstatus["seconds"], "exit_code": rc,
@@ -722,7 +723,7 @@ def main():
     rc = _run_snakemake_pass(local, env, cmd, status)
     gpu_servers.stop(servers)
     gpu_servers.stop(psf_servers)
-    complete = publish(local, dest, status, star_thresh=cfg.get("psf_star_thresh"),
+    complete = publish(local, dest, status, star_thresh=run_config.psf_star_thresh(cfg),
                        with_exp=bool(shards.get("publish_exp")))
     if (split == "prep" and rc == 0) or (shards.get("keep_work") and not split):
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \

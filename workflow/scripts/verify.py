@@ -411,10 +411,17 @@ def compare_columns(a: dict[str, np.ndarray], b: dict[str, np.ndarray], key: str
     }
 
 
+def _held_out(d):
+    """Measured stars held out of the fit as a test: not those kept out of it
+    because they are binaries or not certainly single (GAIA_BINARY > 0)."""
+    ok = (d["HSM_FLAG_PSF"] == 0) & (d["HSM_FLAG_STAR"] == 0)
+    return ok & (d["GAIA_BINARY"] == 0) if "GAIA_BINARY" in d else ok
+
+
 def star_metrics(stars_by_exp: dict[str, dict[str, np.ndarray]]) -> dict:
     per_exp = {}
     for e, d in sorted(stars_by_exp.items()):
-        ok = (d["HSM_FLAG_PSF"] == 0) & (d["HSM_FLAG_STAR"] == 0)
+        ok = _held_out(d)
         n = int(ok.sum())
         if n == 0:
             per_exp[e] = {"n_good": 0, "n_total": int(len(ok))}
@@ -480,7 +487,7 @@ def plot_psf(run_stars: dict, base_stars: dict | None, out_path: Path) -> None:
             if e not in stars_dict:
                 continue
             d = stars_dict[e]
-            ok = (d["HSM_FLAG_PSF"] == 0) & (d["HSM_FLAG_STAR"] == 0)
+            ok = _held_out(d)
             v_dT = (d["HSM_T_STAR"][ok] - d["HSM_T_PSF"][ok]) / d["HSM_T_STAR"][ok]
             v_de1 = d["HSM_G1_STAR"][ok] - d["HSM_G1_PSF"][ok]
             v_de2 = d["HSM_G2_STAR"][ok] - d["HSM_G2_PSF"][ok]

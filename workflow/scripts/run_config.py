@@ -307,6 +307,16 @@ def fitted_psf_prior(config):
     return PIXEL_PSF_PRIORS[prior], why
 
 
+def psf_star_thresh(config):
+    """Fewest fitted stars with which a CCD keeps its PSF: `psf_star_thresh`, or
+    10 for a PSF fitted to the pixels of all CCDs together; "" leaves the 22 of
+    the configuration files, for PSFEx, or means that no PSF is fitted."""
+    if (config.get("psf_model") or "psfex") != "psfex":
+        return ""
+    pixel = config.get("psfex_reg_prior") in PIXEL_PSF_PRIORS
+    return str(config.get("psf_star_thresh") or (10 if pixel else ""))
+
+
 def fetches_gaia(config):
     """Whether the run gets each tile's Gaia stars itself: its catalogue
     masks them, on real sky, and no `gaia_star_cat` holds them already."""

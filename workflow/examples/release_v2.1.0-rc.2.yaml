@@ -15,4 +15,3 @@ psf_star_selection: star_selection_hsm_gaia_90
 gaia_binary_cat: ""
 # The reserve-star gate widens as 1/sqrt(n) below 12 held-out stars on a CCD.
 psf_reserve_ref_n: 12
-psf_star_thresh: null   # the 22 of the configuration files

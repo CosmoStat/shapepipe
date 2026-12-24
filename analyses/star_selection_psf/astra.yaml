@@ -518,8 +518,9 @@ decisions:
   psf_acceptance_thresholds:
     label: Per-CCD PSF-model quality gate
     rationale: >-
-      The committed psf_star_thresh is 10 (option stars10_chi2_2), exported as SP_PSF_STAR_THRESH;
-      the 22 of the configuration files holds where it is unset. A CCD whose model has ACCEPTED < STAR_THRESH or CHI2 > CHI2_THRESH is not interpolated
+      A PSF fitted to the pixels of all CCDs together takes 10 (option stars10_chi2_2;
+      run_config.py#psf_star_thresh, exported as SP_PSF_STAR_THRESH); PSFEx takes the 22 of the
+      configuration files. A CCD whose model has ACCEPTED < STAR_THRESH or CHI2 > CHI2_THRESH is not interpolated
       on either the validation or multi-epoch pass. ACCEPTED counts stars that survive PSFEx's
       own sample cuts; PSFEx fits the 80% training split, so STAR_THRESH applies the published
       22-star floor to that accepted count. In the science path the CCD's epoch is dropped
@@ -537,10 +538,10 @@ decisions:
       stars10_chi2_2:
         label: '>= 10 stars and chi2 <= 2 on both passes, for the PSF fitted to 40 CCDs together'
         description: >-
-          Of 4,280 CCDs of 107 exposures, 2.3% have fewer than 22 certain single stars to fit and none
-          fewer than 10. The squared ellipticity error of held-out stars does not grow as the count
-          falls: against the PSF fitted to all stars it changes by +1.5 +- 2.5e-6 below 20 stars,
-          +0.6 +- 0.7e-6 at 20-25 and +1.3 +- 0.3e-6 at 35-45, out of 42 to 61e-6.
+          Of 4,280 CCDs of 107 exposures, about 6% have fewer than 22 certain single stars left to
+          fit, and one fewer than 10. The squared ellipticity error of the 132 held-out stars on CCDs
+          with fewer than 22 is not seen to grow, to about 2e-6; only two of them lie on CCDs with
+          fewer than 15.
       stars22_chi2_2:
         label: '>= 22 stars and chi2 <= 2 on both passes'
         insights:

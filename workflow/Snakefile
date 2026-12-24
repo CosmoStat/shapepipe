@@ -258,6 +258,12 @@ elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
 elif FETCH_EXP_GAIA and run_config.lacks_gaia_binaries(config):
     # exp_gaia_stars fetches the DR3 binaries around each exposure on data.
     _gaia_cats = {}
+if (INPUT_TYPE == "data" and PSF_STAR_SELECTION == "star_selection_gaia_single"
+        and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5"))):
+    note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so "
+         "psf_star_selection: star_selection_gaia_single fits every star it does "
+         "not call a binary; gaia_dr4_unions.h5 tells which stars are certainly "
+         "single.", "warning")
 refuse_missing_gaia_cats(
     PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
     f"machine={MACHINE!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
@@ -524,9 +530,7 @@ if PSF_STAR_SPLIT_MODE not in ("sky", "exposure"):
         f"Invalid psf_star_split_mode={PSF_STAR_SPLIT_MODE!r}; expected 'sky' or 'exposure'.")
 # Factor on the star noise the joint_stars star field assumes (1 = fitted).
 PSF_STAR_FIELD_EPS = str(config.get("psf_star_field_eps") or "1")
-# Only a fitted PSF has stars to count.
-PSF_STAR_THRESH = str(
-    config.get("psf_star_thresh") or "") if PSF_MODEL == "psfex" else ""
+PSF_STAR_THRESH = run_config.psf_star_thresh(config)
 PSFEX_REG_STAR_THRESH = str(config.get("psfex_reg_star_thresh") or "")
 PSF_BACKEND = str(config.get("psf_backend") or "").strip().lower()
 if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):
