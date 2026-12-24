@@ -87,14 +87,14 @@ def load_create_final_cat():
     return mod
 
 
-def catalogues(products_dir: Path, tile_list: Path, index_db: Path) -> list:
+def catalogues(products_dir: Path, index_db: Path) -> list:
     """``(tile ID, path)`` for the campaign's tiles, in ID order.
 
     Not a glob over the products root: see the module docstring on why the set
     is the campaign's and not the filesystem's.
     """
     out, missing = [], []
-    for tile in sorted(build_index.campaign_tiles(tile_list, index_db)):
+    for tile in build_index.campaign_tiles(index_db):
         path = (products_dir / "tiles" / tile[:2] / tile
                 / f"final_cat-{tile}.hdf5")
         if path.exists():
@@ -131,8 +131,6 @@ def main() -> None:
     p.add_argument("--products-dir", required=True, type=Path,
                    help="the persistent root; per-tile catalogues are found "
                         "beneath it")
-    p.add_argument("--tile-list", required=True, type=Path,
-                   help="the campaign's tile list (config tile_list)")
     p.add_argument("--index-db", required=True, type=Path,
                    help="the campaign's run index (config outputs.index_db)")
     p.add_argument("--output", required=True, type=Path)
@@ -159,7 +157,7 @@ def main() -> None:
     apertures = (cfc.read_param_file(str(args.aperture_param), verbose=False)
                  if args.aperture_param else [])
 
-    tiles = catalogues(args.products_dir, args.tile_list, args.index_db)
+    tiles = catalogues(args.products_dir, args.index_db)
     if not tiles:
         # An empty hdf5 would satisfy every downstream existence check and
         # produce an empty shear catalogue.

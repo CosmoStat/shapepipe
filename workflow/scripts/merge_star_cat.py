@@ -156,14 +156,14 @@ def is_member(entry: dict) -> bool:
             or fnmatch(entry["name"], MEMBER_PATTERN))
 
 
-def manifests(products_dir: Path, tile_list: Path, index_db: Path) -> list:
+def manifests(products_dir: Path, index_db: Path) -> list:
     """``(exposure, manifest path)`` for the campaign's packed exposures.
 
     Not a glob over the products root: see the module docstring on why the set
     is the campaign's and not the filesystem's.
     """
     out = []
-    for exp in build_index.campaign_exposures(tile_list, index_db):
+    for exp in build_index.campaign_exposures(index_db):
         path = (products_dir / "exp" / exp[:2] / exp / "manifests"
                 / "exp_persist.json")
         if path.exists():
@@ -419,8 +419,6 @@ def main() -> None:
     p.add_argument("--products-dir", required=True, type=Path,
                    help="the persistent root; exp_persist manifests and tars "
                         "are found beneath it")
-    p.add_argument("--tile-list", required=True, type=Path,
-                   help="the campaign's tile list (config tile_list)")
     p.add_argument("--index-db", required=True, type=Path,
                    help="the campaign's run index (config outputs.index_db)")
     p.add_argument("--output", required=True, type=Path)
@@ -431,7 +429,7 @@ def main() -> None:
                         "$STATE_DIR/code/snapshot.json); absent outside sp run")
     args = p.parse_args()
 
-    manifest_paths = manifests(args.products_dir, args.tile_list, args.index_db)
+    manifest_paths = manifests(args.products_dir, args.index_db)
     chosen, empty = tars(manifest_paths)
     if not chosen:
         # Not a no-op: an empty star catalogue would pass every downstream

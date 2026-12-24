@@ -1,49 +1,35 @@
 #!/usr/bin/env python3
-"""Run a campaign as shards, one Slurm job each: `sp stage`, `sp submit`,
-`sp stream` and `sp status`.
+"""Run a campaign as shards, one Slurm job each: `sp stream`, `sp stage` and `sp status`.
 
 A shard is a block of `shards.tiles` neighboring tiles, 2 rows high, all measured
-in the same bands (`split`), run end to end by `sp run --in-allocation` in one
-allocation (workflow/scripts/allocation.py). The exposure chain is per
-exposure, so a tile's catalogue does not depend on its shard; exposures
-shared by two shards are processed in both, so larger shards waste less.
-
-    sp stage  -c <run config> [--connections 200]
-    sp submit -c <run config> [--shards 0,3] [--dry-run]
-    sp stream -c <run config>
-    sp status -c <run config> [-v]
+in the same bands (`split`), run end to end by `sp run` in one job
+(workflow/scripts/allocation.py). The exposure chain is per exposure, so a tile's
+catalogue does not depend on its shard; exposures shared by two shards are
+processed in both, so larger shards waste less.
 
 The run config is the campaign's: its `tile_list`, and `outputs.products_dir`
 as the root under which each shard publishes:
 
     <products_dir>/
       SHARDS.json                         each shard's tiles and bands, fixed when
-                                          the first is submitted
-      shard_NNN/tiles.txt, run.yaml       written by submit
-      shard_NNN/exposures.txt             written by stream's fetches
+                                          the first is written
+      shard_NNN/tiles.txt, run.yaml, exposures.txt    written by stream
       shard_NNN/products/, psf_headers.json, STATUS.json,
                COMPLETE.json, ...          published by the shard's job
       jobs/<job name>.sh, logs/slurm-<id>.out, SUBMITTED.json, status.json
 
-`submit` submits every shard that is not complete, not queued and, for
-`retrieve: symlink`, fully staged (`sp stage`); rerun it to pick up the rest.
-A failed shard is resubmitted whole. The Gaia stars that a run gets itself, and
-that `inputs.gaia` lacks for its shards' tiles and exposures, are fetched first,
-since a compute node may not reach the archive.
-
-`stage` fetches the images of all shards (stage_cadc.py). `stream` does the work of
-both without holding all images at once, for a survey: see `Stream`.
+`stage` fetches the images of all shards (stage_cadc.py), to keep them. `stream`
+runs the campaign without holding all images at once: see `Stream`.
 
 The shard shape and the Slurm accounts
 come from the machine entry's `shards:` block in workflow/config.yaml, which
 a run config's own top-level `shards:` overrides key by key:
 
     tiles            tiles per shard
-    per_job          shards side by side in one job (whole-node clusters)
     cpus             cores per shard
     mem_gb           memory per shard; empty asks for the whole node's
     walltime         per job
-    accounts         used round-robin, one job each
+    accounts         used round-robin
     sbatch           extra sbatch flags
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
     min_free_gb      free node-local disk a shard needs when it starts; on a
@@ -137,13 +123,6 @@ def split(tiles, n, bands=None):
     return blocks
 
 
-def split_by_rows(tiles, n):
-    """The blocks of a campaign under way that has no SHARDS.json: n tiles after
-    one another by (Dec, RA) index."""
-    tiles = sorted(tiles, key=lambda t: (int(t.split(".")[1]), int(t.split(".")[0])))
-    return [(tiles[i:i + n], None) for i in range(0, len(tiles), n)]
-
-
 class Campaign:
     """A campaign's shards. With `streaming` it reads the image directory of its own
     that `sp stream` fills, `<outputs.run_dir>/images`, in place of `inputs.tiles` and
@@ -166,20 +145,18 @@ class Campaign:
                                   "exposures": str(self.images / "exposures")}
             self.cfg = run_config.apply_defaults(run_config.merge(
                 yaml.safe_load(config_yaml.read_text()), self.raw))
-        self.machine = self.cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
+        self.machine = self.cfg["machine"]
         machine = self.cfg.get("machines", {}).get(self.machine) or {}
         self.spec = run_config.merge(machine.get("shards") or {}, self.cfg.get("shards") or {})
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
-        self.recorded = True   # in SHARDS.json, once a shard is written
         self.left_out = []     # tiles the archive has in none of the band choices
         blocks = self.blocks(stage_cadc.tile_ids(self.cfg["tile_list"]))
         self.shards = {f"shard_{i:03d}": tiles for i, (tiles, _) in enumerate(blocks)}
         self.bands = {f"shard_{i:03d}": bands for i, (_, bands) in enumerate(blocks)}
 
     def blocks(self, tiles):
-        """[(tiles, bands)] of the shards: those recorded, or of a campaign under
-        way, then blocks of the other tiles. The bands are None where the run
+        """[(tiles, bands)] of the shards: those recorded, then blocks of the other tiles. The bands are None where the run
         config names one choice. `sp stream` leaves out a tile that the archive
         lacks in every choice; `sp stage` stops at it."""
         record, n = self.root / "SHARDS.json", int(self.spec["tiles"])
@@ -188,9 +165,6 @@ class Campaign:
             doc = json.loads(record.read_text())
             blocks = [(b["tiles"], b["bands"]) for b in doc["shards"]]
             self.left_out = doc["left_out"]
-        elif begun := list(self.root.glob("shard_*/tiles.txt")):
-            self.recorded = False
-            return split_by_rows(tiles, max(len(stage_cadc.tile_ids(f)) for f in begun))
         placed = {t for block, _ in blocks for t in block}.union(self.left_out)
         new = [t for t in tiles if t not in placed]
         choices = run_config.band_choices(self.cfg)
@@ -250,18 +224,17 @@ class Campaign:
             fields = fields + stage_cadc.tile_exposures(tiles, inputs)
         return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
 
-    def job_name(self, group):
-        return f"sp-{self.run}-" + "+".join(s[len("shard_"):] for s in group)
+    def job_name(self, shard):
+        return f"sp-{self.run}-{shard.removeprefix('shard_')}"
 
     def queued(self):
         """{shard: (jobid, state)} for this campaign's queued and running jobs."""
         out = subprocess.run(["squeue", "--me", "-h", "-o", "%j|%i|%T"],
                              capture_output=True, text=True, check=True).stdout
         prefix = f"sp-{self.run}-"
-        return {f"shard_{n}": (i, s) for name, i, s in
+        return {f"shard_{name.removeprefix(prefix)}": (i, s) for name, i, s in
                 (line.split("|") for line in out.splitlines() if line)
-                if name.startswith(prefix)
-                for n in name[len(prefix):].split("+")}
+                if name.startswith(prefix)}
 
     def submitted(self):
         f = self.root / "SUBMITTED.json"
@@ -272,11 +245,9 @@ class Campaign:
         it reads is written resolved, since `$run` there is the campaign's."""
         d = self.root / shard
         d.mkdir(parents=True, exist_ok=True)
-        if self.recorded:
-            write_json(self.root / "SHARDS.json", {
-                "shards": [{"tiles": t, "bands": self.bands[s]}
-                           for s, t in self.shards.items()],
-                "left_out": self.left_out})
+        write_json(self.root / "SHARDS.json", {
+            "shards": [{"tiles": t, "bands": self.bands[s]} for s, t in self.shards.items()],
+            "left_out": self.left_out})
         (d / "tiles.txt").write_text("".join(t + "\n" for t in self.shards[shard]))
         shard_cfg = self.shard_cfg(shard)
         cfg = {k: shard_cfg[k] for k in self.raw}
@@ -286,31 +257,13 @@ class Campaign:
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
 
-    def job_script(self, group):
-        """The batch script for one job: its shards side by side, TERM forwarded."""
-        k = len(group)
-        lines = ["#!/bin/bash",
-                 f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
-                 f"export SP_PROFILE={shlex.quote(self.machine)}"
-                 f" SP_ALLOC_SHARE={k}",
-                 # As bin/sp does, before the forks that start several shards.
-                 "ulimit -Su hard"]
-        if held := self.cfg["inputs"].get("held"):
-            # The container follows the links to them.
-            lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(held))}")
+    def job_script(self, shard):
+        lines = ["#!/bin/bash", f"# {shard} of {self.run_cfg}, written by `sp stream`"]
+        # The container follows the links to them.
+        lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(self.cfg['inputs']['held']))}")
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
-        if k == 1:
-            lines.append(f"exec {SP} run --in-allocation -c {self.root / group[0] / 'run.yaml'}")
-        else:
-            lines.append("pids=()")
-            for s in group:
-                lines.append(f"{SP} run --in-allocation -c {self.root / s / 'run.yaml'} "
-                             f"> {self.root / s}.out 2>&1 & pids+=($!)")
-            lines += ["trap 'kill -TERM \"${pids[@]}\"; wait' TERM INT",
-                      "rc=0",
-                      'for p in "${pids[@]}"; do wait "$p" || rc=$?; done',
-                      "exit $rc"]
+        lines.append(f"exec {SP} run -c {self.root / shard / 'run.yaml'}")
         return "\n".join(lines) + "\n"
 
 
@@ -342,65 +295,29 @@ def cmd_stage(c, a):
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
 
-def cmd_submit(c, a):
-    want = [s for s in c.shards
-            if not a.shards or int(s[len("shard_"):]) in {int(x) for x in a.shards.split(",")}]
-    queued = c.queued()
-    # Image simulations are read where they are; `sp stage` names only survey files.
-    symlink = (c.cfg.get("retrieve") == "symlink"
-               and c.cfg.get("input_type") != "image_sims")
-    todo = []
-    for s in want:
-        if (c.root / s / "COMPLETE.json").exists():
-            continue
-        if s in queued:
-            print(f"[queued] {s} ({queued[s][0]} {queued[s][1]})")
-            continue
-        if symlink and not c.staged(s):
-            print(f"[not staged] {s}")
-            continue
-        todo.append(s)
-    if todo and not a.dry_run and (missing := stage_cadc.missing_inputs(c.cfg)):
-        sys.exit("sp submit: nothing submitted.\n  " + "\n  ".join(missing))
-    if not a.dry_run:
-        stage_cadc.fetch_gaia_stars(c.missing_gaia(todo), c.cfg["inputs"])
-    submit(c, a, todo)
-
-
-def submit(c, a, todo):
-    log, spec = c.submitted(), c.spec
-    (c.root / "logs").mkdir(parents=True, exist_ok=True)
+def submit(c, shard):
+    """Submit the shard's job, and record it."""
+    log, spec, name = c.submitted(), c.spec, c.job_name(shard)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
-    k = int(spec.get("per_job") or 1)
     accounts = spec["accounts"]
-    for i in range(0, len(todo), k):
-        group = todo[i:i + k]
-        n = len(group)
-        name = c.job_name(group)
-        account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
-        cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
-               "-t", str(spec["walltime"]), "-n", "1", "-c", str(int(spec["cpus"]) * n),
-               "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
-        if spec.get("mem_gb"):
-            cmd.append(f"--mem={int(spec['mem_gb']) * n}G")
-        if spec.get("min_free_gb"):
-            cmd += ["--requeue", "--open-mode=append"]
-        cmd += shlex.split(spec.get("sbatch") or "")
-        script = c.root / "jobs" / f"{name}.sh"
-        if a.dry_run:
-            print("[dry-run]", shlex.join(cmd + [str(script)]))
-            continue
-        for s in group:
-            c.write_shard(s)
-        script.write_text(c.job_script(group))
-        # Not the allocation this may run in: its SLURM_TMPDIR is not the job's.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
-        jobid = subprocess.check_output(cmd + [str(script)], text=True, env=env
-                                        ).strip().split(";")[0]
-        log.append({"jobid": jobid, "shards": group, "account": account,
-                    "submitted_at": now()})
-        write_json(c.root / "SUBMITTED.json", log)
-        print(f"[submit] {'+'.join(group)} -> {jobid} ({account})")
+    account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
+    cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
+           "-t", str(spec["walltime"]), "-n", "1", "-c", str(spec["cpus"]),
+           "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
+    if spec.get("mem_gb"):
+        cmd.append(f"--mem={spec['mem_gb']}G")
+    if spec.get("min_free_gb"):
+        cmd += ["--requeue", "--open-mode=append"]
+    cmd += shlex.split(spec.get("sbatch") or "")
+    c.write_shard(shard)
+    script = c.root / "jobs" / f"{name}.sh"
+    script.write_text(c.job_script(shard))
+    # Not the allocation this may run in: its SLURM_TMPDIR is not the job's.
+    env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
+    jobid = subprocess.check_output([*cmd, str(script)], text=True, env=env).strip().split(";")[0]
+    log.append({"jobid": jobid, "shards": [shard], "account": account, "submitted_at": now()})
+    write_json(c.root / "SUBMITTED.json", log)
+    print(f"[submit] {shard} -> {jobid} ({account})", flush=True)
 
 
 class Stream:
@@ -531,7 +448,7 @@ class Stream:
         for s in [s for s in c.shards if s in self.ready]:
             if len(self.running) >= self.jobs:
                 break
-            submit(c, argparse.Namespace(dry_run=False), [s])
+            submit(c, s)
             self.running.add(s)
             self.ready.remove(s)
 
@@ -703,10 +620,8 @@ def cmd_status(c, a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("verb", choices=["stage", "submit", "stream", "status"])
+    p.add_argument("verb", choices=["stage", "stream", "status"])
     p.add_argument("run_config")
-    p.add_argument("--shards", default="", help="shard numbers, comma-separated (submit)")
-    p.add_argument("--dry-run", action="store_true")
     p.add_argument("--connections", type=int, default=stage_cadc.CONNECTIONS,
                    help="connections to the archive at once (stage)")
     # A shard of `sp stream`, which has looked for its files in the archive.
@@ -714,8 +629,7 @@ def main():
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
     c = Campaign(a.run_config, {"stream": True, "status": None}.get(a.verb, False))
-    {"stage": cmd_stage, "submit": cmd_submit, "stream": cmd_stream,
-     "status": cmd_status}[a.verb](c, a)
+    {"stage": cmd_stage, "stream": cmd_stream, "status": cmd_status}[a.verb](c, a)
 
 
 if __name__ == "__main__":

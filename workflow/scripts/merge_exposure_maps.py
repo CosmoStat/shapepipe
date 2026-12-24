@@ -44,7 +44,6 @@ def main() -> None:
     """Sum compatible fragments into the four campaign maps."""
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--products-dir", required=True, type=Path)
-    parser.add_argument("--tile-list", required=True, type=Path)
     parser.add_argument("--index-db", required=True, type=Path)
     parser.add_argument("--npoint", required=True, type=Path)
     parser.add_argument("--ntaken", required=True, type=Path)
@@ -52,7 +51,7 @@ def main() -> None:
     parser.add_argument("--nflagged", required=True, type=Path)
     args = parser.parse_args()
 
-    exposures = build_index.campaign_exposures(args.tile_list, args.index_db)
+    exposures = build_index.campaign_exposures(args.index_db)
     missing = [exp for exp in exposures
                if not fragment_path(args.products_dir, exp).exists()]
     if missing:

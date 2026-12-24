@@ -10,7 +10,7 @@ while the rest stage. A run that masks Gaia stars itself (run_config.fetches_gai
 also gets the stars around each tile, and one that chooses or colours its PSF
 stars with Gaia (run_config.fetches_exposure_gaia) those around each exposure,
 from ESA's Gaia archive into `inputs.gaia` where it is set, for compute nodes that
-cannot reach the archive; `sp submit` fetches those still missing. The files all
+cannot reach the archive. The files all
 tiles read (`shared_files`) come first, each checked against the md5 held here:
 the UNIONS sky masks, into `inputs.masks`, and into `inputs.aux` the dust map from
 Zenodo, for photometry, and the photo-z weights from a GitHub release, for photo-z.
@@ -26,7 +26,7 @@ the same file wait for it. Inputs are keyed by tile and exposure id, never by
 campaign, and shared by many.
 
 The exposure list of a tile is the same one `tile_find_exposures` derives in
-the workflow, read here without astropy: `sp submit` imports this module on
+the workflow, read here without astropy: shards.py imports this module on
 the host to decide which shards are staged.
 """
 
