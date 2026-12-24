@@ -19,8 +19,9 @@ from scipy import fft
 # Side [pixels] of the square the weights cover. A PSF stamp has 41.
 STAMP = 64
 
-# Galaxies measured at a time.
-BATCH = 1024
+# Galaxies measured at a time (sized so the 64x64 complex/real scratch stays
+# cache-resident).
+BATCH = 128
 
 
 def frequencies():

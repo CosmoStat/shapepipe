@@ -19,18 +19,16 @@ import time
 from pathlib import Path
 from typing import Dict, Optional, Sequence
 
+from shapepipe.utilities import threads
+
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 _SP_PSF_BACKEND_ENV = os.environ.get("SP_PSF_BACKEND", "").strip().lower()
 if (
     _SP_PSF_BACKEND_ENV == "cpu"
     or os.environ.get("SP_NGMIX_SERVER")
-    or (not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"))
+    or not threads.jax_gpu_visible()
 ):
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
-    os.environ.setdefault(
-        "XLA_FLAGS",
-        "--xla_cpu_multi_thread_eigen=true intra_op_parallelism_threads=2",
-    )
 
 import jax
 import jax.numpy as jnp
@@ -100,6 +98,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
+from shapepipe.utilities import threads
 
 jax.config.update("jax_enable_x64", True)
 
@@ -671,6 +670,7 @@ def jax_pixel_star_fields(
 ) -> Dict[int, dict]:
     """Fit Rung 1 3-parameter JAX pixel-Fisher PSF grids on top of PSFEx."""
     t0 = time.time()
+    resolve_jax_device()
     norm_half = _normalize_half(star_split_half)
     effective_train_only = bool(train_only or norm_half)
 
@@ -1078,6 +1078,8 @@ def resolve_jax_device(backend: str = "auto"):
         raise ValueError(
             f"Unsupported JAX PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
         )
+    if norm == "cpu" or not threads.jax_gpu_visible():
+        threads.start_jax_on_cpu()
     if norm == "cpu":
         return "cpu", jax.devices("cpu")[0]
     try:

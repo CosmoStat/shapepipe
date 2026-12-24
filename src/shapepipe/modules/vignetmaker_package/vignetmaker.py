@@ -21,18 +21,7 @@ from shapepipe.pipeline.sqlite_store import (
     ImmutableSqliteDict,
     write_sqlitedict,
 )
-
-
-def _me_workers():
-    """Bounded worker count for multi-epoch extraction/registration."""
-    n = os.cpu_count() or 1
-    env = os.environ.get("SP_VIGNET_WORKERS")
-    if env:
-        try:
-            return max(1, int(env))
-        except ValueError:
-            pass
-    return max(1, min(8, n))
+from shapepipe.utilities import threads
 
 
 def get_stamps(image, positions, rad):
@@ -634,7 +623,7 @@ class VignetMaker(object):
                 cat_list,
             )
 
-        n_workers = min(_me_workers(), max(1, len(tasks)))
+        n_workers = min(8, threads.claimed(), max(1, len(tasks)))
         if n_workers > 1 and len(tasks) > 1:
             with ThreadPoolExecutor(max_workers=n_workers) as pool:
                 results = list(pool.map(_extract_ccd, tasks))

@@ -3,7 +3,8 @@
 Loads UNIONS multi-band coadds on the shared 10,000 x 10,000 TAN grid
 (``u, g, r, i, z, z2``), verifies pixel-grid alignment, subtracts a smooth
 mesh background, rescales inverse variance to measured correlated sky noise,
-stacks an empirical pixel PSF per tile cell at the r-band positions across all
+stacks an empirical pixel PSF per tile cell from the nearest stars at their
+r-band positions, across all
 bands uniformly, and queries HEALPix Galactic dust maps for ``E(B-V)``.
 
 """
@@ -24,10 +25,16 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
 from scipy.ndimage import median_filter
+from scipy.spatial import cKDTree
 
 from shapepipe.utilities.hsc import wishes_z_names
 
 from .constants import BANDS, EXT_COEFF, NPSF, PIX_SCALE
+
+# The PSF map of a coadd (:func:`nearest_star_psfs`).
+PSF_CELLS: int = 10
+PSF_STARS: int = 20
+PSF_SNR: float = 30.0
 
 HSC_BAD_PLANES: tuple[str, ...] = (
     "BAD",
@@ -489,12 +496,40 @@ def _fill_nan(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+def clear_of_objects(
+    shape: tuple[int, int],
+    x: np.ndarray,
+    y: np.ndarray,
+    mag: np.ndarray,
+    flux_radius: np.ndarray,
+) -> np.ndarray:
+    """Pixels without the light of catalogued objects, where the sky is measured.
+
+    Leaves out a disk of five ``FLUX_RADIUS`` around every object, 5 pixels
+    more for each magnitude brighter than 22, and at most 80 pixels.
+    """
+    height, width = shape
+    size = np.nan_to_num(5.0 * flux_radius, nan=10.0)
+    size += 5.0 * np.nan_to_num(np.clip(22.0 - mag, 0.0, None))
+    size = np.clip(size, 5.0, 80.0)
+    clear = np.ones(shape, dtype=bool)
+    near = (x > -80.0) & (x < width + 80.0) & (y > -80.0) & (y < height + 80.0)
+    for x0, y0, r in zip(x[near], y[near], size[near]):
+        rows = slice(max(int(y0 - r), 0), max(int(y0 + r) + 2, 0))
+        cols = slice(max(int(x0 - r), 0), max(int(x0 + r) + 2, 0))
+        box = clear[rows, cols]
+        yy, xx = np.ogrid[: box.shape[0], : box.shape[1]]
+        box &= (xx + cols.start - x0) ** 2 + (yy + rows.start - y0) ** 2 > r**2
+    return clear
+
+
 def calibrate_band(
     img: np.ndarray,
     ivar: np.ndarray | None,
     good: np.ndarray,
     cell: int = 200,
     inplace: bool = False,
+    clear: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float | str]]:
     """Subtract smooth mesh background and rescale inverse variance.
 
@@ -515,6 +550,10 @@ def calibrate_band(
     inplace : bool, optional
         When ``True`` and inputs are float32, subtract background and rescale
         ``ivar`` in place to avoid duplicating full-tile arrays in host RAM.
+    clear : numpy.ndarray, optional
+        Pixels that show sky (:func:`clear_of_objects`): the background and
+        the noise are measured on these. On all pixels, the clipped median
+        takes the light of faint galaxies for sky.
 
     Returns
     -------
@@ -522,7 +561,8 @@ def calibrate_band(
         ``(img_sub, ivar_cal, info_dict)``.
 
     """
-    med, sig = mesh_stats(img, good, cell=cell)
+    sky = good if clear is None else good & clear
+    med, sig = mesh_stats(img, sky, cell=cell)
     bkg = median_filter(_fill_nan(med), size=3)
     bkg_full = _upsample_bilinear(bkg, img.shape)
     if inplace and img.dtype == np.float32:
@@ -543,7 +583,7 @@ def calibrate_band(
     blk = img_sub[:hh, :ww].reshape(hh // nblock, nblock, ww // nblock, nblock)
     blk = blk.sum(axis=(1, 3))
     gblk = (
-        good[:hh, :ww]
+        sky[:hh, :ww]
         .reshape(hh // nblock, nblock, ww // nblock, nblock)
         .all(axis=(1, 3))
     )
@@ -820,61 +860,45 @@ def typical_stars(stamps: np.ndarray) -> np.ndarray:
     return dev < dev_med + 3.0 * max(dev_mad, 1e-6)
 
 
-def build_empirical_psf(
+def nearest_star_psfs(
     img: np.ndarray,
     ivar: np.ndarray,
     x_star: np.ndarray,
     y_star: np.ndarray,
-    ncell: int = 5,
-    min_stars: int = 12,
-    psf_size: int = NPSF,
-    r_norm: float = 12.0,
-    r_sky: tuple[float, float] = (32.0, 40.0),
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Stack an empirical pixel PSF per tile cell at r-band star positions.
+    """PSF of each cell of a coadd, and the positions of the stars used.
+
+    A coadd's PSF changes where one of its exposures ends. Each of
+    ``PSF_CELLS`` x ``PSF_CELLS`` cells (:func:`cell_index`) has the stack of
+    the ``PSF_STARS`` stars nearest to its middle whose light in the band is
+    above ``PSF_SNR``, or of the tile's brightest where fewer are.
 
     Parameters
     ----------
-    img, ivar, x_star, y_star, psf_size, r_norm, r_sky
+    img, ivar, x_star, y_star
         As for :func:`star_stamps`.
-    ncell : int, optional
-        Grid divisions per tile axis (``ncell**2`` cells), default ``5``.
-    min_stars : int, optional
-        Minimum stars required to build a cell-specific PSF, default ``12``.
 
     Returns
     -------
     tuple of numpy.ndarray
-        ``(psf, n_stars_per_cell, fwhm_arcsec)`` with ``psf`` shaped
-        ``(ncell**2, psf_size, psf_size)`` float32.
+        ``(psf, x, y)`` with ``psf`` shaped ``(PSF_CELLS**2, NPSF, NPSF)``.
 
     """
-    stamps, xs, ys, _ = star_stamps(
-        img, ivar, x_star, y_star, psf_size, r_norm, r_sky
-    )
+    stamps, x, y, snr = star_stamps(img, ivar, x_star, y_star)
     if len(stamps) == 0:
         raise ValueError("No clean stars available to construct empirical PSF")
-
-    keep = typical_stars(stamps)
-    if np.sum(keep) >= 5:
-        stamps, xs, ys = stamps[keep], xs[keep], ys[keep]
-    cid = cell_index(xs, ys, img.shape, ncell)
-
-    all_psf = stack_stars(stamps)
-    n_cells = ncell * ncell
-    psf = np.zeros((n_cells, psf_size, psf_size), dtype=np.float32)
-    n_per_cell = np.bincount(cid, minlength=n_cells)
-    for c_idx in range(n_cells):
-        psf[c_idx] = (
-            stack_stars(stamps[cid == c_idx])
-            if n_per_cell[c_idx] >= min_stars
-            else all_psf
-        )
-    fwhm_arcsec = np.array(
-        [psf_fwhm_pix(p) * PIX_SCALE for p in psf],
-        dtype=np.float64,
+    bright = snr >= min(PSF_SNR, *np.sort(snr)[-PSF_STARS:])
+    stamps, x, y = stamps[bright], x[bright], y[bright]
+    row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
+    middles = np.column_stack([col, row]) * img.shape[::-1] / PSF_CELLS
+    _, near = cKDTree(np.column_stack([x, y])).query(
+        middles, np.arange(1, min(PSF_STARS, len(x)) + 1)
     )
-    return psf, n_per_cell, fwhm_arcsec
+    psf = [
+        stack_stars(own[typical_stars(own)])
+        for own in (stamps[stars] for stars in near)
+    ]
+    return np.array(psf, dtype=np.float32), x, y
 
 
 def psf_wing_correction(
@@ -969,7 +993,7 @@ def cell_index(
     x_pix: np.ndarray,
     y_pix: np.ndarray,
     shape: tuple[int, int],
-    ncell: int = 5,
+    ncell: int = PSF_CELLS,
 ) -> np.ndarray:
     """Assign each ``(x, y)`` pixel position to a flat ``ncell x ncell`` id."""
     height, width = shape

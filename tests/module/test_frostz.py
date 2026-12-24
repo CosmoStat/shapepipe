@@ -447,3 +447,88 @@ def test_load_exposure_own_star_colours(tmp_path):
     np.testing.assert_allclose(got["g_r"][:2], [1.5, 1.0], atol=1e-5)
     np.testing.assert_allclose(got["g_i"][:2], [2.5, 1.5], atol=1e-5)
     assert np.isnan(got["r_i"][2])
+
+
+def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path):
+    """FrostzTrainer fits zero points, template corrections and priors from
+    photometry and spectra, and writes a bundle FrostzBundle loads and scores."""
+    from shapepipe.modules.frostz_package.bundle import (
+        N_GROUPS,
+        r_band_moments,
+    )
+    from shapepipe.modules.frostz_package.train import FrostzTrainer
+
+    wave_um = np.geomspace(0.0912, 2.0, 240)
+    lam_band = np.array([0.368, 0.482, 0.640, 0.754, 0.891, 0.868])
+    slope = np.linspace(-1.0, 2.5, N_TEMPLATE)
+    step = 1.0 / (1.0 + np.exp(-(wave_um - 0.40) / 0.015))
+    f_nu_raw = (wave_um[None, :] / 0.64) ** slope[:, None] * (0.2 + step[None, :])
+    group = (np.arange(N_TEMPLATE) * N_GROUPS // N_TEMPLATE).astype(np.int64)
+    z_grid = Z_GRID.astype(np.float64)
+
+    # Narrow Gaussian response per band at each redshift.
+    resp_cube = np.zeros((len(z_grid), len(BANDS), len(wave_um)), dtype=np.float32)
+    for ib, lam0 in enumerate(lam_band):
+        rest = lam0 / (1.0 + z_grid)[:, None]
+        w = np.exp(-0.5 * ((wave_um[None, :] - rest) / (0.04 * rest)) ** 2)
+        resp_cube[:, ib, :] = w / np.maximum(w.sum(axis=1, keepdims=True), 1e-30)
+    raw_flux = np.einsum("zbw,kw->zkb", resp_cube, f_nu_raw).astype(np.float32)
+    b_ln, v_dcr = r_band_moments(wave_um, f_nu_raw, z_grid)
+
+    lib_path = tmp_path / "tpl_lib.npz"
+    np.savez_compressed(
+        lib_path,
+        wave_um=wave_um,
+        f_nu_raw=f_nu_raw.astype(np.float32),
+        group=group,
+        z_grid=z_grid,
+        b_ln=b_ln.astype(np.float32),
+        v_dcr=v_dcr.astype(np.float32),
+        resp_cube=resp_cube,
+        raw_flux=raw_flux,
+    )
+
+    rng = np.random.default_rng(7)
+    n_obj = 160
+    iz = rng.integers(8, len(z_grid) - 10, n_obj)
+    ik = rng.integers(0, N_TEMPLATE, n_obj)
+    scale_true = np.array([1.0, 1.10, 1.0, 0.92, 1.0, 1.0], dtype=np.float32)
+    flux_obs = raw_flux[iz, ik, :] * 10.0 * scale_true[None, :]
+    err_obs = 0.02 * flux_obs
+    ok = np.ones_like(flux_obs, dtype=bool)
+    mag = np.full(n_obj, 21.5, dtype=np.float32)
+    zs = z_grid[iz].astype(np.float64)
+    w_unif = np.ones(n_obj, dtype=np.float32)
+
+    trainer = FrostzTrainer(lib_path)
+    lik = trainer.fit_stage(
+        flux_obs, err_obs, ok, mag, zs, w_unif,
+        learn=("g", "err", "w"), epochs=12, batch_size=64, lr=1e-2, seed=0,
+    )
+    lik = trainer.fit_stage(
+        flux_obs, err_obs, ok, mag, zs, w_unif,
+        learn=("g", "err", "a0", "ag", "w"), init=lik,
+        epochs=12, batch_size=64, lr=6e-3, seed=1,
+    )
+    prior0 = trainer.fit_stage(
+        flux_obs[:80], err_obs[:80], ok[:80], mag[:80], zs[:80], w_unif[:80],
+        learn=("prior", "w"), init=lik, prior_mode="learnt",
+        epochs=12, batch_size=32, lr=8e-3, seed=2,
+    )
+    prior1 = trainer.fit_stage(
+        flux_obs, err_obs, ok, mag, zs, w_unif,
+        learn=("prior", "w"), init=lik, prior_mode="learnt",
+        epochs=12, batch_size=64, lr=8e-3, seed=3,
+    )
+
+    out = tmp_path / "trained.npz"
+    nbytes, md5 = trainer.write_bundle(
+        out, lik, prior0, prior1, prior_mix=0.5, mode="ag",
+        corrected_moments=True,
+    )
+    assert out.is_file() and nbytes == out.stat().st_size and len(md5) == 32
+
+    trained = FrostzBundle(out)
+    res = trained.fit(flux_obs, err_obs, ok, mag)
+    assert np.median(np.abs(res["Z_PHOT"] - zs)) < 0.03
+    assert res["CHROM_VALID"].all()

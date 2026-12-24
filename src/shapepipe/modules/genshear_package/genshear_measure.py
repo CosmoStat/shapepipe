@@ -39,6 +39,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.ngmix_package.ngmix import chunk_rows, uberseg_mask
+from shapepipe.utilities import threads
 
 DEFAULT_SIZE_CUTS: tuple[float, ...] = (0.4, 0.707)
 DEFAULT_SNR_LO: float = 10.0
@@ -478,11 +479,8 @@ def measure_stamp_batches(
 ) -> dict[str, Any]:
     """Run un-dilated ``genshear`` across all objects in memory-bounded chunks."""
     ensure_galsim_odd_stamp_compat()
-    if os.environ.get("JAX_PLATFORMS", "").strip().lower() == "cpu":
-        os.environ.setdefault(
-            "XLA_FLAGS",
-            "--xla_cpu_multi_thread_eigen=true intra_op_parallelism_threads=4",
-        )
+    if not threads.jax_gpu_visible():
+        threads.start_jax_on_cpu()
     from genshear.api import MIN_FOOTPRINT, Config, measure
     from genshear.interface import StampBatch
     from genshear.multiepoch import usable_epochs

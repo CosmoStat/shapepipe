@@ -21,6 +21,8 @@ from typing import Any, Iterable
 import numpy as np
 from astropy.io import fits
 
+from shapepipe.utilities import threads
+
 from . import calibration, scenes, tile
 from .constants import (
     BAND_ZP,
@@ -38,7 +40,7 @@ from .constants import (
 LOGGER = logging.getLogger(__name__)
 
 
-def _select_backend(backend: str):
+def _select_backend(backend: str, cpu_threads: int | None = None):
     """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax'}``.
 
     Returns ``(engine_module, label, jax_device)``.
@@ -51,8 +53,11 @@ def _select_backend(backend: str):
     from . import jax_backend
 
     if mode == "cpu":
+        threads.start_jax_on_cpu(cpu_threads)
         devices = jax_backend.jax.devices("cpu")
     else:
+        if not threads.jax_gpu_visible():
+            threads.start_jax_on_cpu(cpu_threads)
         devices = jax_backend.jax.devices()
         gpus = [d for d in devices if d.platform == "gpu"]
         if mode == "gpu" and not gpus:
@@ -162,13 +167,13 @@ def load_detection_catalogue(
 def _fit_in_worker(psf, arguments):
     """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
     os.environ["JAX_PLATFORMS"] = "cpu"
-    os.environ["XLA_FLAGS"] = (
-        "--xla_cpu_multi_thread_eigen=false "
-        "intra_op_parallelism_threads=1"
-    )
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["NUMBA_NUM_THREADS"] = "1"
     from . import jax_backend
+
+    threads.start_jax_on_cpu(1)
 
     fft_n = jax_backend.fft_size(arguments["data"].shape[-1])
     return jax_backend.fit_scenes(
@@ -323,7 +328,9 @@ def fit_tile_arrays(
         blend_id=blend_id,
         re_pix=fr_clean,
     )
-    eng, eng_name, jax_dev = _select_backend(backend)
+    eng, eng_name, jax_dev = _select_backend(
+        backend, cpu_threads=1 if n_workers > 1 else None
+    )
     use_mp = (
         n_workers > 1
         and eng_name == "jax_cpu"
@@ -357,7 +364,10 @@ def fit_tile_arrays(
         A second fit starts from the shapes the first one found.
         """
         bucket = buckets[b]
-        chunk = eng.chunk_for(bucket.S, bucket.K, n_bands, budget=budget)
+        chunk = eng.chunk_for(
+            bucket.S, bucket.K, n_bands, budget=budget,
+            platform=jax_dev.platform,
+        )
         if pool is not None:
             # Several parts a worker, since some scenes take far more steps.
             parts = np.array_split(loc, min(len(loc), 4 * n_workers))
@@ -551,10 +561,6 @@ class TractorPhotometry:
         Jointly fit a constant stamp sky in every band, default ``False``.
     sky_refit_sigma : float or None, optional
         Optional ``|SKYSIG_b|`` threshold triggering a ``sky=True`` refit.
-    ncell : int, optional
-        Spatial PSF cell grid per tile side, default ``5``.
-    min_psf_stars : int, optional
-        Minimum stars for a cell-specific PSF, default ``12``.
     n_workers : int, optional
         Single-threaded CPU workers when running on JAX CPU, default ``1``.
     max_targets : int, optional
@@ -577,8 +583,6 @@ class TractorPhotometry:
         backend: str = "auto",
         sky: bool = False,
         sky_refit_sigma: float | None = None,
-        ncell: int = 5,
-        min_psf_stars: int = 12,
         n_workers: int = 1,
         max_targets: int = 0,
         frostz_bundle_path: str | Path | None = None,
@@ -611,8 +615,6 @@ class TractorPhotometry:
         self.backend = backend
         self.sky = bool(sky)
         self.sky_refit_sigma = sky_refit_sigma
-        self.ncell = int(ncell)
-        self.min_psf_stars = int(min_psf_stars)
         self.n_workers = int(n_workers)
         self.max_targets = int(max_targets)
         self.frostz_bundle_path = (
@@ -660,6 +662,7 @@ class TractorPhotometry:
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
+        grid: dict[str, np.ndarray] = {}
 
         def _load_and_prep(band_name: str):
             loaded = tile.load_band_image(
@@ -667,8 +670,13 @@ class TractorPhotometry:
                 weightless=self.weightless_bands,
             )
             img_b, iv_b, hdr_b, good_b = loaded
+            if not grid:  # the first band sets the grid of all
+                x, y = tile.pixel_xy(hdr_b, ra, dec)
+                grid.update(x=x, y=y, clear=tile.clear_of_objects(
+                    img_b.shape, x, y, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
+                ))
             img_c, iv_c, inf = tile.calibrate_band(
-                img_b, iv_b, good_b, inplace=True
+                img_b, iv_b, good_b, inplace=True, clear=grid["clear"]
             )
             del good_b
             return band_name, img_c, iv_c, hdr_b, inf
@@ -682,21 +690,18 @@ class TractorPhotometry:
                 inf["psf_source"] = "override"
                 inf["psf_wing_corr"] = 1.0
             elif not np.any(stars):
-                psf_b = np.zeros((self.ncell**2, NPSF, NPSF), np.float32)
+                psf_b = np.zeros((tile.PSF_CELLS**2, NPSF, NPSF), np.float32)
                 fw = np.array([np.nan])
                 inf["psf_source"] = "none"
             else:
-                psf_b, nst, fw = tile.build_empirical_psf(
-                    img_c,
-                    iv_c,
-                    x_pix[stars],
-                    y_pix[stars],
-                    ncell=self.ncell,
-                    min_stars=self.min_psf_stars,
+                psf_b, x_used, _ = tile.nearest_star_psfs(
+                    img_c, iv_c, x_pix[stars], y_pix[stars]
+                )
+                fw = np.array(
+                    [tile.psf_fwhm_pix(p) * PIX_SCALE for p in psf_b]
                 )
                 inf["psf_source"] = "empirical_stack"
-                inf["psf_stars"] = int(nst.sum())
-                inf["psf_cells_own"] = int((nst >= self.min_psf_stars).sum())
+                inf["psf_stars"] = len(x_used)
                 inf["psf_wing_corr"] = tile.psf_wing_correction(
                     img_c, iv_c, x_pix[stars], y_pix[stars]
                 )
@@ -731,15 +736,20 @@ class TractorPhotometry:
             del ic, ivc
             return bn, infb
 
-        n_io_workers = min(4, n_avail)
-        if n_avail > 1:
+        n_io_workers = min(4, n_avail, threads.claimed())
+        if n_avail > 1 and n_io_workers > 1:
             with ThreadPoolExecutor(
                 max_workers=min(n_io_workers, n_avail - 1)
             ) as pool:
                 for bn, infb in pool.map(_load_into_slot, range(1, n_avail)):
                     band_info[bn] = infb
+        else:
+            for slot in range(1, n_avail):
+                bn, infb = _load_into_slot(slot)
+                band_info[bn] = infb
 
-        x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
+        x_pix, y_pix = grid["x"], grid["y"]
+        del grid["clear"]
         stars, fr_star = tile.select_stars(
             cat["MAG_AUTO"],
             cat["FLUX_RADIUS"],
@@ -757,7 +767,7 @@ class TractorPhotometry:
             with ThreadPoolExecutor(max_workers=n_io_workers) as pool:
                 psfs = list(pool.map(_psf_slot, range(n_avail)))
         else:
-            psfs = [_psf_slot(0)]
+            psfs = [_psf_slot(slot) for slot in range(n_avail)]
 
         psf_stack = np.stack(psfs, axis=1)
         del psfs
@@ -801,7 +811,7 @@ class TractorPhotometry:
             )
 
         cells = tile.cell_index(
-            x_pix, y_pix, (height, width), ncell=self.ncell
+            x_pix, y_pix, (height, width)
         )
         noise_corr = np.array(
             [float(band_info[b]["noise_corr"]) for b in bands_loaded],

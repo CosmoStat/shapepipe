@@ -39,6 +39,9 @@ workflow/bin/sp stage  -c my_run.yaml    # fetch its inputs, on a node with inte
 workflow/bin/sp submit -c my_run.yaml    # run it: "Campaigns as shards" below
 ```
 
+More tiles than there is disk for, up to the whole survey, take one command instead of
+the last two, [`sp stream`](#a-survey-sp-stream).
+
 Each shard, a block of a few tiles in one Slurm job, ends in
 `<products_dir>/shard_NNN/products/`: `final_cat_<run>_shard_NNN.hdf5` (shapes,
 photometry, photo-z) and `full_starcat_<run>_shard_NNN.hdf5` (PSF stars). `sp run` and
@@ -73,7 +76,7 @@ compiled programs, and the rules send it their exposures and tiles.
 
 ### What a run reads
 
-`sp stage` fetches everything below but the two files marked "by hand" into the directories
+`sp stage` fetches everything below but the file marked "by hand" into the directories
 of the machine's entry in `config.yaml`, once for all campaigns. It needs a CADC
 certificate of a member of the collaboration in `~/.ssl/cadcproxy.pem`
 (`cadc-get-cert -u <CADC user>`, of the Python package cadcutils), and compares each
@@ -91,7 +94,7 @@ submit` holds back a shard whose images are not all there.
 | Gaia DR4 stars of the whole survey, `gaia_dr4_unions.h5` (1.7 GB): the certain single stars that the default `psf_star_selection: star_selection_gaia_single` fits the PSF to, and the binaries that candide's default `gaia_binary_cat`, `star_selection_hsm_gaia_dr4` and `star_selection_locus_gaia_dr4` reject | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, its `fetch` where there is internet and its `assemble` in a job, into `inputs.aux` (candide's `machines:` entry names its copy) | no | its veto needs every star's neighbours and Gaia's tables of pairs over the whole survey, a download and a computing job that no single run should repeat |
 | UNIONS sky masks, 11 HealSparse maps (4.4 GB) | CADC, `weak_lensing/ShapePipe/masks` | into `inputs.masks`, the version of 29 Sep 2026, MaxiMask's without its small patches (`scripts/python/drop_small_mask_patches.py`) | the regions around M33 and other large objects were drawn by hand, and keep their stars out of the PSF model |
 | dust map (200 MB) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175), SFD E(B−V) | for photometry, into `inputs.aux` | public map, measured from infrared sky surveys |
-| photo-z weights, `frostz_bundle.npz` (5 MB) | **by hand**: ask Calum Murray or Cail Daley, and put it in `inputs.aux` | no | trained once by a collaborator on UNIONS photometry matched to spectroscopic redshifts, and in no shared archive |
+| photo-z weights, `frostz_bundle-v1-own.npz` (2.7 MB) | [GitHub Release `frostz-weights-v1`](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) | for photo-z, into `inputs.aux` | trained on ShapePipe's five-band photometry and public spectroscopic redshifts (`python -m shapepipe.modules.frostz_package.train`) |
 | MegaCam optics and colour terms | in the code | no | the pixel PSF fit's prior on the focal plane, measured once on UNIONS stars |
 | UNIONS tile catalogues | CADC, `tiles_DR6` | into `inputs.catalogues`, only for `tile_detection: unions_catalogue` | they are the catalogue that option joins |
 | simulated PSF stamps | the simulation, `psf_dict` | no; only for `psf_model: fake` | the simulation's truth |
@@ -99,12 +102,15 @@ submit` holds back a shard whose images are not all there.
 A key names a file of your own instead: `tractor.band_dirs`, `tractor.dust_map`,
 `frostz.bundle`, `gaia_star_cat` (all tiles' stars), `gaia_binary_cat` and
 `gaia_colour_cat` (all exposures'). Writing `gaia_binary_cat: none` on data
-keeps binaries and every doubtful star among the PSF stars, and `gaia_colour_cat: none` takes every PSF
-star at the mean star's colour, each with a warning in the log. `hsc_z_dir`,
-for shapes fitted in r and z, can name `inputs.tiles` when z is one of
-`tractor.bands`. `frostz_package.bundle` makes a bundle of newly trained
-weights. The masks and the dust map change version with the code; the stage
-stops at another version of a map rather than using or replacing it. An image
+keeps binaries and every doubtful star among the PSF stars, and
+`gaia_colour_cat: none` takes every PSF star at the mean star's colour, each
+with a warning in the log. `hsc_z_fit: true` fits shapes in r and z with the z coadds of `inputs.tiles`, there when z is one of
+`tractor.bands`; `hsc_z_dir` names another directory.
+`python -m shapepipe.modules.frostz_package.train` builds
+the template grid and trains a new bundle of weights, and `frostz_package.bundle`
+packs an existing fit. The masks, the dust map and the photo-z weights change
+version with the code; the stage stops at another version of a file rather than
+using or replacing it. An image
 that the archive has replaced since it was staged is not noticed: delete it to
 fetch it again.
 
@@ -254,10 +260,12 @@ tile_list: /path/to/tiles.txt
   cards, its exposures, over parallel HTTPS streams with the CADC proxy
   (`~/.ssl/cadcproxy.pem`), with the other inputs of "What a run reads" above.
   A cut connection goes on where it stopped; files that did not come are named at the
-  end, and a rerun fetches those alone. `--streams` sets how many files come at once
-  (8), `--ranges` the connections per large file (4). Where it may run: see below.
+  end, and a rerun fetches those alone. One thread holds all connections
+  (`--connections`, 200); on candide's login node they bring about 140 MB/s. Where it
+  may run: see below.
 - **`sp submit`** (`scripts/shards.py`) splits the tile list into shards of
-  `shards.tiles` tiles (ordered by Dec index, then RA index), writes each
+  `shards.tiles` neighboring tiles, 2 rows high, whose division
+  `<products_dir>/SHARDS.json` keeps for the campaign's life, writes each
   shard's tile list and run config under `<products_dir>/shard_NNN/`, and
   submits every shard that is not complete, not queued and fully staged,
   round-robin over the machine's accounts. It first fetches the Gaia stars that
@@ -276,13 +284,50 @@ tile_list: /path/to/tiles.txt
 - **`sp run --in-allocation -c FILE`** (`scripts/allocation.py`) is one shard:
   the work tree, products, Snakemake state, tile store and an unpacked copy of
   the image all live under `$SLURM_TMPDIR`, the local executor runs with the
-  allocation's cores and memory, and at the end (or on the TERM Slurm sends
-  before the walltime) the compact products are published once to
+  allocation's cores and memory, starting steps while the threads and memory
+  they declare fit, those of a tile near its end first (`priority:` in the
+  rules), and at the end (or on the TERM Slurm sends before the walltime) the
+  compact products are published once to
   `outputs.products_dir`: `products/` without the per-exposure trees,
   `single_epoch/`, `psf_headers.json`, `logs/sp.log`, `STATUS.json` (exit code,
   seconds, cores, memory, node, job, code snapshot HEAD, image and its
   revision), `MANIFEST.sha256`, and `COMPLETE.json` when every tile has its
   final catalogue. A shard starts clean and nothing resumes inside it.
+
+### A survey: `sp stream`
+
+```bash
+workflow/bin/sp stream -c survey.yaml    # on a node with internet, in tmux or a one-core job
+workflow/bin/sp status -c survey.yaml    # shards done, running and waiting; GB of images on disk
+```
+
+```yaml
+run: survey
+tile_list: /path/to/18894_tiles.txt
+tractor: {bands: "u,g,r,i,z/z2"}   # Pan-STARRS z where there is no Subaru z
+frostz_photoz: true
+hsc_z_fit: true                    # shapes fitted in r and Subaru z
+aperture_photometry: true          # photometry on each metacalibrated image
+```
+
+This is the ordinary way to run a survey. It ends in the same shards and catalogues as
+`sp stage` and `sp submit`, but the images are on disk only while they are needed: each
+shard's are fetched shortly before its job and deleted after it. The whole five-band
+survey, 68 TB, then takes 1.2 TB at a time. The loop repeats three steps: submit the
+shards whose images are on disk, up to `shards.jobs` jobs; fetch those of the next, up to
+`shards.ahead` shards; delete the coadds of finished shards and, when a fetch needs the
+room within `shards.images_gb`, the exposures unused longest. The exposures stay that long
+because neighboring shards share them.
+
+- **Stopping it loses nothing.** Its state is what is on disk and in the queue. The same
+  command goes on after a kill or a reboot, while its jobs run on.
+- **It deletes only what it fetched.** The images are in `<outputs.run_dir>/images`. One
+  that `inputs.tiles` or `inputs.exposures` already hold is linked there, not fetched, and
+  only the link is deleted.
+- **A shard that fails `shards.attempts` times is set aside**, and named at the end. Running
+  the command again tries it again. A tile that the archive lacks in one of the bands is
+  named at the start and left out.
+- **Logs** are in `<products_dir>/logs`: `fetch-shard_NNN.log` and `slurm-<job>.out`.
 
 **Login nodes take short commands only**: `sp submit`, `sp status`, a look at
 `squeue`. The Alliance limit is about 10 CPU-minutes and 4 GB per task, and
@@ -565,7 +610,7 @@ stops before any job:
 | key | what it holds | `.npz` arrays, or columns of a FITS table |
 |---|---|---|
 | `gaia_star_cat` | the simulated stars, which the tile's star masks and `STAR_FLAG` read | `ra`, `dec` (degrees), `phot_g_mean_mag`, one entry per star |
-| `gaia_binary_cat` | the stars to keep out of the PSF fit | `ra`, `dec` (degrees); empty arrays reject none |
+| `gaia_binary_cat` | the stars to keep out of the PSF fit. Every star not in it counts as single, so with empty arrays the PSF is fitted to stars down to r = 22.5, where on data Gaia is sure of few beyond r = 21.3; list the faint ones in the same proportion to fit the stars the data are fitted to | `ra`, `dec` (degrees); empty arrays reject none |
 
 `psf_star_selection: star_selection` needs neither. `mccd` is refused until
 `persist_exp.py` and `merge_star_cat.py` read MCCD products.
@@ -727,7 +772,8 @@ never calls apptainer directly. Snakemake feeds the queue as jobs finish, so
 the full campaign's job count never needs to queue at once, and multi-node
 scaling is inherent. `jobs:` in the profile caps concurrent submissions at a
 fraction of the cluster's per-user submit limit (queried, not invented — see
-the comment in the profile file for the query and date).
+the comment in the profile file for the query and date). Inside an allocation it
+would switch Snakemake's core limit off, so `sp run --in-allocation` drops it.
 
 The profile intentionally sets no `set-resources` / `set-threads` overrides:
 those replace a rule's own values wholesale, which would kill the
@@ -745,7 +791,7 @@ workflow/
   Snakefile              parse-time index load; global container:; onsuccess/onerror report hooks
   config.yaml            every option and its default; the machines' paths and job shapes
   examples/              complete run configs
-  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/status)
+  bin/sp                 committed launcher (module load + /project venv + launch code snapshot + run/report/container/cancel/stage/submit/stream/status)
   rules/
     prepare.smk          tile get_images/uncompress/find_exposures
     exposure.smk         per-exposure: get_images, gaia_stars, split, weightmask, psf, persist, maps (no temp()); campaign star_cat_merge, exposure_maps
@@ -766,8 +812,8 @@ workflow/
     merge_exposure_maps.py  ALL fragments -> nexp_<run>.hsp, nflagged_<run>.hsp (the exposure_maps rule)
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
     allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
-    shards.py            `sp submit` / `sp status`: a campaign as shards, one Slurm job each
-    stage_cadc.py        `sp stage`: tiles in every band, exposures, catalogues and masks from the CADC vault, stars from Gaia, the dust map from Zenodo
+    shards.py            `sp stage` / `submit` / `stream` / `status`: a campaign as shards, one Slurm job each
+    stage_cadc.py        what `sp stage` and `sp stream` fetch, and how: tiles in every band, exposures, catalogues and masks from the CADC vault, stars from Gaia, the dust map from Zenodo
     build_gaia_binaries.py  the Gaia stars and binaries around tiles or an exposure (rules tile_gaia_stars, exp_gaia_stars)
     compare_runs.py      summarize a run's products; compare two summaries
 profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trillium, candide): SLURM executor; apptainer SDM and binds

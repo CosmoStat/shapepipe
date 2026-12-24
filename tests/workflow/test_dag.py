@@ -274,7 +274,7 @@ def test_mccd_is_refused_during_parse(tmp_path, resolve_dag):
 
 # First-attempt memory of the stages that hold SEG_VIGNET, under every
 # blend_handling: the base plus the seg stamps' share.
-SEG_MEM_MB = {"tile_detect": 4000 + 3000, "tile_ngmix": 5000 + 500}
+SEG_MEM_MB = {"tile_detect": 2500 + 1500, "tile_ngmix": 5000 + 500}
 # The exports every blend_handling sets, and those uberseg adds.
 SEG_EXPORTS = {"tile_detect": {"SP_SEG_VIGNET": "True"}}
 BLEND_EXPORTS = {"tile_ngmix": {"SP_BLEND_HANDLING": "uberseg"}}
@@ -379,7 +379,7 @@ def test_blend_handling_reaches_ngmix_only_under_uberseg(
                                     monkeypatch) == value
         assert mem == nf_mem, key
         if rule in SEG_MEM_MB:
-            kernel = 6000 if (rule, detection) == ("tile_detect", "sextractor") else 0
+            kernel = 1000 if (rule, detection) == ("tile_detect", "sextractor") else 0
             assert mem == SEG_MEM_MB[rule] + kernel, key
         seg_exports = SEG_EXPORTS.get(rule, {})
         if seg_exports:
@@ -498,3 +498,56 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
         with resolve_dag(jax):
             pytest.fail("a joint r + z fit on jax must fail at parse time")
+
+
+def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
+    """The modules' pools follow the rule's threads, not the node's cores, from
+    the first command of its shell on."""
+    bands = tmp_path / "bands"
+    bands.mkdir()
+    dust = tmp_path / "dust.fits"
+    dust.touch()
+    bundle = tmp_path / "frostz.npz"
+    bundle.touch()
+    campaign = Campaign(tmp_path / "threads", "data", "psfex")
+    campaign.config.update(
+        tractor={"band_dirs": [str(bands)], "bands": "r,i", "dust_map": str(dust)},
+        frostz={"bundle": str(bundle), "fused_with_tractor": False},
+        aperture_photometry={
+            "band_dirs": [str(bands)],
+            "bands": "r,i",
+            "dust_map": str(dust),
+            "bundle": str(bundle),
+            "n_workers": 2,
+        },
+    )
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        steps = [job for job in dag.jobs if "shapepipe_run" in (job.shellcmd or "")]
+        assert {"exp_psf", "tile_detect", "tile_tractor", "tile_frostz", "tile_aperture"} <= {
+            job.rule.name for job in steps}
+        for job in steps:
+            assert job.shellcmd.startswith(
+                f"export SP_THREADS={job.threads} NUMBA_NUM_THREADS={job.threads}"
+                " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
+            )
+        density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
+        assert density["tile_aperture"] > density["tile_tractor"] > density["tile_vignets"] > density["tile_ngmix"]
+        assert density["tile_frostz"] > density["tile_ngmix"]
+
+
+def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
+    """Per-core priority density (priority / threads) puts every tile stage
+    ahead of exposures, masks ahead of splits, and multi-core tile stages
+    ahead of single-core ngmix chunks under Snakemake's MILP objective."""
+    density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
+    exposure = {r: d for r, d in density.items() if r.startswith("exp_")}
+    tile = {r: d for r, d in density.items() if r.startswith("tile_")
+            and r not in ("tile_get_images", "tile_uncompress", "tile_find_exposures")}
+    exposure.pop("exp_get_images")
+    assert min(tile.values()) > max(exposure.values())
+    assert exposure["exp_split"] > 0
+    if "exp_weightmask" in exposure:
+        assert exposure["exp_weightmask"] > exposure["exp_split"]
+    assert density["tile_vignets"] > density["tile_ngmix"]
+    assert density["tile_make_cat"] == max(density.values())
