@@ -7,6 +7,7 @@ import pytest
 from shapepipe.modules.aperture_photometry_package import apertures
 from shapepipe.modules.aperture_photometry_package.aperture_photometry import (
     PSF_CELLS,
+    fitted_flux,
     nearest_star_psfs,
     sky_level,
 )
@@ -135,3 +136,26 @@ def test_stars_keep_their_flux_where_the_seeing_changes():
     ratio = flux[alone] / true[alone]
     assert alone.sum() > 40
     assert np.std(ratio) < 0.02 and abs(np.mean(ratio) - 1) < 0.01
+
+
+def test_fitted_flux_is_each_bands_own():
+    """A Gaussian's light in the aperture, with each band's S/N in a joint fit."""
+    g, size = 0.4, 0.6
+    cat = {f"NGMIX_{k}_1P": np.array([v]) for k, v in dict(
+        FLUX=90.0, FLUX_Z=50.0, SNR=13.0, SNR_R=12.0, T=size, G1=g, G2=0.0,
+        FLAGS=0).items()}
+    # drawn: the Gaussian times the aperture
+    x = np.arange(-6, 6, 0.02)
+    e = 2 * g / (1 + g**2)
+    a, b = size / 2 * (1 + e), size / 2 * (1 - e)
+    share = np.prod([
+        np.sum(np.exp(-x**2 / 2 * (1 / s + 1 / 0.65**2))) * 0.02
+        / np.sqrt(2 * np.pi * s) for s in (a, b)
+    ])
+    for band, flux, snr in (("r", 90.0, 12.0), ("z", 50.0, 5.0)):
+        f, v = fitted_flux(cat, "1P", band)
+        assert f[0] == pytest.approx(flux * share, rel=1e-6)
+        assert f[0] / np.sqrt(v[0]) == pytest.approx(snr)
+    del cat["NGMIX_SNR_R_1P"]
+    f, v = fitted_flux(cat, "1P")
+    assert f[0] / np.sqrt(v[0]) == pytest.approx(13.0)

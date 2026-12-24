@@ -1043,10 +1043,11 @@ if APERTURE_CFG:
         if not APERTURE_CFG.get(_key):
             raise WorkflowError(
                 f"aperture_photometry needs aperture_photometry.{_key}.")
-    if not PER_IMAGE_DETECTION:
+    if not (PER_IMAGE_DETECTION and NATIVE_DETECTION_COLS):
         raise WorkflowError(
             "aperture_photometry needs per_image_detection: true, whose "
-            "catalogues hold each image's own positions.")
+            "catalogues hold each image's own positions, and "
+            "native_detection_cols: true, for OBJECT_ID.")
 
 # The column lists that optional stages append to final_cat.param, in order.
 FINAL_CAT_EXTRA_PARAMS = [

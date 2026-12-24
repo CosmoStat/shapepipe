@@ -38,7 +38,7 @@ def aperture_photometry_runner(
         value = config.getexpanded(module_config_sec, key)
         return [item.strip() for item in value.split(",") if item.strip()]
 
-    out = AperturePhotometry(
+    stage = AperturePhotometry(
         input_file_list[0],
         file_number_string,
         names("BAND_DIRS"),
@@ -51,6 +51,10 @@ def aperture_photometry_runner(
             if config.has_option(module_config_sec, "N_WORKERS")
             else 1
         ),
-    ).process()
-    w_log.info(f"aperture photometry of {len(out['OBJECT_ID'])} rows")
+    )
+    out = stage.process()
+    w_log.info(
+        f"aperture photometry of {len(out['OBJECT_ID'])} rows; zeros of the "
+        f"coadds [counts]: {stage.sky}"
+    )
     return None, None

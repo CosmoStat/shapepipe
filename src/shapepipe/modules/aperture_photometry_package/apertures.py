@@ -43,12 +43,16 @@ def weight_transforms(psf_k, cov):
     """Transforms of the pixel weights of one aperture, centred on pixel 0.
 
     ``psf_k`` is :func:`psf_transforms`, one per PSF; ``cov`` the aperture's
-    covariance ``(2, 2)`` [pixels^2], ``x`` first.
+    covariance ``(2, 2)`` [pixels^2], ``x`` first. Waves the PSF wipes out carry
+    no weight.
     """
     kx, ky = frequencies()
     quad = cov[0, 0] * kx**2 + 2 * cov[0, 1] * kx * ky + cov[1, 1] * ky**2
     area = 2 * np.pi * np.sqrt(np.linalg.det(cov))
-    return area * np.exp(-0.5 * quad) / np.conj(psf_k)
+    weight = np.zeros_like(psf_k)
+    seen = np.abs(psf_k) > 1e-3
+    np.divide(area * np.exp(-0.5 * quad), np.conj(psf_k), out=weight, where=seen)
+    return weight
 
 
 def _images(transform, x, y):
