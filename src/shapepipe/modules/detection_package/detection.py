@@ -104,7 +104,7 @@ def detect_image(
         Footprints (``NUMBER``, 0 for sky, -1 for one without a row), sky
         level and noise per pixel.
     """
-    image = image.astype(np.float32)
+    image, weight = image.astype(np.float32), weight.astype(np.float32)
     level, noise, scale = detection.sky(image, weight, mesh, mesh_filter)
     image -= level
     good = (weight > 0) & np.isfinite(image)
@@ -114,6 +114,7 @@ def detect_image(
     labels, _ = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
     status = None
     if chooser is not None:
+        chooser = chooser.astype(np.float32)
         level_c, _, scale_c = detection.sky(chooser, weight, mesh, mesh_filter)
         chooser = chooser - level_c
         found, _ = detection.detect(
@@ -146,7 +147,7 @@ def detect_image(
         abs(np.linalg.det(wcs.pixel_scale_matrix))
     )
     if flags is not None:
-        cat["IMAFLAGS_ISO"] = flags_under(labels, flags, n)
+        cat["IMAFLAGS_ISO"] = flags_under(labels, flags.astype(np.int32), n)
     if stamp:
         cat["VIGNET"] = stamps(
             image, var, labels, cat["X_IMAGE"], cat["Y_IMAGE"], stamp
