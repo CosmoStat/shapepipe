@@ -1,7 +1,7 @@
 """HIGH-LEVEL MULTI-BAND TRACTOR PHOTOMETRY ORCHESTRATOR.
 
 Coordinates tile loading, uniform empirical PSF construction across all bands,
-streaming scene fitting on GPU (JAX) or CPU (JAX CPU / pure NumPy fallback),
+streaming scene fitting on GPU or CPU,
 optional high-``SKYSIG`` stray-light refitting, star zero-point calibration,
 and contract-compliant Parquet output.
 
@@ -14,18 +14,20 @@ import multiprocessing
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from itertools import repeat
 from pathlib import Path
 from typing import Any, Iterable
 
 import numpy as np
 from astropy.io import fits
 
-from . import calibration, cpu_backend, scenes, tile
+from . import calibration, scenes, tile
 from .constants import (
     BAND_ZP,
     BANDS,
     FLAG_BOUND_HIT,
     FLAG_NEIGHBOURS_DROPPED,
+    FLAG_NOT_CONVERGED,
     FLAG_NOT_FITTED,
     MAX_FRACMASKED,
     NPSF,
@@ -37,49 +39,28 @@ LOGGER = logging.getLogger(__name__)
 
 
 def _select_backend(backend: str):
-    """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax', 'numpy'}``.
+    """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax'}``.
 
-    Returns ``(engine_module, label, jax_device_or_None)``.
+    Returns ``(engine_module, label, jax_device)``.
     """
     mode = backend.lower().strip()
-    if mode == "numpy":
-        return cpu_backend, "numpy", None
-    if mode == "gpu":
-        from . import jax_backend
+    if mode not in ("auto", "gpu", "cpu", "jax"):
+        raise ValueError(
+            f"Unknown Tractor backend {backend!r}; expected auto, gpu, cpu, or jax"
+        )
+    from . import jax_backend
 
-        gpus = [d for d in jax_backend.jax.devices() if d.platform == "gpu"]
-        if not gpus:
+    if mode == "cpu":
+        devices = jax_backend.jax.devices("cpu")
+    else:
+        devices = jax_backend.jax.devices()
+        gpus = [d for d in devices if d.platform == "gpu"]
+        if mode == "gpu" and not gpus:
             raise RuntimeError(
                 "Tractor backend='gpu' requested, but no JAX GPU device is visible"
             )
-        return jax_backend, "jax_gpu", gpus[0]
-    if mode == "cpu":
-        try:
-            from . import jax_backend
-
-            cpus = jax_backend.jax.devices("cpu")
-            return jax_backend, "jax_cpu", cpus[0]
-        except Exception:
-            return cpu_backend, "numpy", None
-    if mode == "jax":
-        from . import jax_backend
-
-        dev = jax_backend.jax.devices()[0]
-        return jax_backend, f"jax_{dev.platform}", dev
-    if mode == "auto":
-        try:
-            from . import jax_backend
-
-            gpus = [d for d in jax_backend.jax.devices() if d.platform == "gpu"]
-            if gpus:
-                return jax_backend, "jax_gpu", gpus[0]
-            dev = jax_backend.jax.devices()[0]
-            return jax_backend, f"jax_{dev.platform}", dev
-        except ImportError:
-            return cpu_backend, "numpy", None
-    raise ValueError(
-        f"Unknown Tractor backend {backend!r}; expected auto, gpu, cpu, jax, or numpy"
-    )
+        devices = gpus or devices
+    return jax_backend, f"jax_{devices[0].platform}", devices[0]
 
 
 def load_detection_catalogue(
@@ -178,7 +159,7 @@ def load_detection_catalogue(
     return out
 
 
-def _fit_bucket_chunk_worker(args):
+def _fit_in_worker(psf, arguments):
     """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
     os.environ["JAX_PLATFORMS"] = "cpu"
     os.environ["XLA_FLAGS"] = (
@@ -189,43 +170,10 @@ def _fit_bucket_chunk_worker(args):
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     from . import jax_backend
 
-    (
-        data,
-        ivar,
-        psf,
-        psf_idx,
-        x0,
-        y0,
-        theta0,
-        active,
-        free,
-        sig_w,
-        n_iter,
-        sky,
-        chunk,
-        sig_floor,
-    ) = args
-    stamp_s = data.shape[-1]
-    fft_n = jax_backend.fft_size(stamp_s)
-    psf_k = jax_backend.precompute_psf_k(psf, fft_n)
-    fit_out = jax_backend.fit_scenes(
-        data,
-        ivar,
-        psf_k,
-        psf_idx,
-        x0,
-        y0,
-        theta0,
-        np.zeros_like(active),
-        active,
-        free=free,
-        n_iter=n_iter,
-        chunk=chunk,
-        sky=sky,
-        sig_w=sig_w,
-        sig_floor=sig_floor,
+    fft_n = jax_backend.fft_size(arguments["data"].shape[-1])
+    return jax_backend.fit_scenes(
+        psf_k=jax_backend.precompute_psf_k(psf, fft_n), **arguments
     )
-    return fit_out
 
 
 def fit_tile_arrays(
@@ -242,7 +190,7 @@ def fit_tile_arrays(
     targets: np.ndarray | None = None,
     blend_id: np.ndarray | None = None,
     backend: str = "auto",
-    n_iter: int = 12,
+    n_iter: int | None = None,
     sky: bool = False,
     sky_refit_sigma: float | None = None,
     n_workers: int = 1,
@@ -276,10 +224,11 @@ def fit_tile_arrays(
         Indices of catalogue rows to fit; defaults to interior finite rows.
     blend_id : numpy.ndarray, optional
         Connected-component blend IDs prioritising co-blended neighbours.
-    backend : {'auto', 'jax', 'numpy'}, optional
+    backend : {'auto', 'gpu', 'cpu', 'jax'}, optional
         Compute backend, default ``'auto'``.
     n_iter : int, optional
-        Number of Levenberg-Marquardt iterations, default ``12``.
+        Most Levenberg-Marquardt steps of one scene, default
+        ``jax_backend.MAX_STEPS``; a scene stops when it has converged.
     sky : bool, optional
         Fit a free constant stamp sky jointly during LM, default ``False``.
     sky_refit_sigma : float or None, optional
@@ -362,7 +311,7 @@ def fit_tile_arrays(
         "flags": np.full(n_cat, FLAG_NOT_FITTED, dtype=np.int32),
         "stamp_s": np.zeros(n_cat, dtype=np.int32),
         "k_cap": np.zeros(n_cat, dtype=np.int32),
-        "n_acc": np.zeros(n_cat, dtype=np.int32),
+        "n_steps": np.zeros(n_cat, dtype=np.int32),
     }
 
     buckets = scenes.plan_scenes(
@@ -384,8 +333,7 @@ def fit_tile_arrays(
 
     psf_k_cache: dict[int, Any] = {}
     timing: list[dict[str, Any]] = []
-    seen_buckets: set[tuple[int, int]] = set()
-    refit_records: list[tuple[scenes.SceneBucket, np.ndarray]] = []
+    fitted: dict[int, np.ndarray] = {}
     pool = (
         ProcessPoolExecutor(
             max_workers=n_workers,
@@ -397,13 +345,68 @@ def fit_tile_arrays(
 
     def _get_psfk(stamp_s: int):
         if stamp_s not in psf_k_cache:
-            fft_n = eng.fft_size(stamp_s)
-            if jax_dev is None:
-                psf_k_cache[stamp_s] = eng.precompute_psf_k(psf, fft_n)
-            else:
-                with eng.jax.default_device(jax_dev):
-                    psf_k_cache[stamp_s] = eng.precompute_psf_k(psf, fft_n)
+            with eng.jax.default_device(jax_dev):
+                psf_k_cache[stamp_s] = eng.precompute_psf_k(
+                    psf, eng.fft_size(stamp_s)
+                )
         return psf_k_cache[stamp_s]
+
+    def _fit(b, loc, sky, store):
+        """Fit rows ``loc`` of bucket ``b`` and ``store`` each part of the result.
+
+        A second fit starts from the shapes the first one found.
+        """
+        bucket = buckets[b]
+        chunk = eng.chunk_for(bucket.S, bucket.K, n_bands, budget=budget)
+        if pool is not None:
+            # Several parts a worker, since some scenes take far more steps.
+            parts = np.array_split(loc, min(len(loc), 4 * n_workers))
+        else:
+            step = max(chunk * 4, 256)
+            parts = np.split(loc, range(step, len(loc), step))
+
+        def _arguments(part):
+            idx = bucket.idx[part]
+            data, iv = scenes.extract_chunk_stamps(
+                img, ivar, bucket.corner[part], bucket.S
+            )
+            sig_w = np.minimum(
+                np.sqrt((fr_clean[idx] / 1.1774) ** 2 + (0.7 / PIX_SCALE) ** 2),
+                bucket.S / 6.0,
+            )
+            return dict(
+                data=data,
+                ivar=iv,
+                psf_index=cells[idx],
+                x0=bucket.x0[part],
+                y0=bucket.y0[part],
+                theta0=scenes.start_params(bucket.nbr[part], re0),
+                point=np.zeros_like(bucket.active[part]),
+                active=bucket.active[part],
+                free=bucket.free[part],
+                start=fitted[b][part] if b in fitted else None,
+                n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
+                chunk=chunk,
+                sky=sky,
+                sig_w=sig_w.astype(np.float32),
+                sig_floor=sw_sig_floor,
+            )
+
+        if pool is not None:
+            results = pool.map(
+                _fit_in_worker, repeat(psf), map(_arguments, parts)
+            )
+        else:
+            psf_k = _get_psfk(bucket.S)
+            results = (
+                eng.fit_scenes(psf_k=psf_k, device=jax_dev, **_arguments(part))
+                for part in parts
+            )
+        theta = []
+        for part, res in zip(parts, results):
+            store(bucket.idx[part], res, bucket, bucket.dropped[part])
+            theta.append(res["theta"])
+        fitted[b] = np.concatenate(theta)
 
     def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         out["flux"][idx] = res["flux"]
@@ -440,11 +443,12 @@ def fit_tile_arrays(
         )
         out["stamp_s"][idx] = bucket.S
         out["k_cap"][idx] = bucket.K
-        out["n_acc"][idx] = res["n_acc"]
+        out["n_steps"][idx] = res["n_steps"]
 
         flg = np.zeros(len(idx), dtype=np.int32)
         flg |= np.where(dropped_sub, FLAG_NEIGHBOURS_DROPPED, 0)
         flg |= np.where(res["bound_hit"], FLAG_BOUND_HIT, 0)
+        flg |= np.where(res["converged"], 0, FLAG_NOT_CONVERGED)
         any_valid = np.any(
             (res["npix"] > 0) & np.isfinite(res["flux"]), axis=1
         )
@@ -467,208 +471,24 @@ def fit_tile_arrays(
         _store(idx, res, bucket, dropped_sub)
 
     try:
-        for bucket in buckets:
-            n_b = len(bucket.idx)
+        for b, bucket in enumerate(buckets):
             t_start = time.perf_counter()
-            sig_w_all = np.minimum(
-                np.sqrt(
-                    (fr_clean[bucket.idx] / 1.1774) ** 2
-                    + (0.7 / PIX_SCALE) ** 2
-                ),
-                bucket.S / 6.0,
-            ).astype(np.float32)
-
-            if pool is not None and n_b >= n_workers:
-                chunk_mp = eng.chunk_for(
-                    bucket.S, bucket.K, n_bands, budget=budget or 4.0e8
-                )
-                splits = np.array_split(np.arange(n_b), n_workers)
-                tasks = []
-                for sp in splits:
-                    d_sub, v_sub = scenes.extract_chunk_stamps(
-                        img, ivar, bucket.corner[sp], bucket.S
-                    )
-                    th0_sub = scenes.start_params(bucket.nbr[sp], re0)
-                    tasks.append(
-                        (
-                            d_sub,
-                            v_sub,
-                            psf,
-                            cells[bucket.idx[sp]],
-                            bucket.x0[sp],
-                            bucket.y0[sp],
-                            th0_sub,
-                            bucket.active[sp],
-                            bucket.free[sp],
-                            sig_w_all[sp],
-                            n_iter,
-                            sky,
-                            chunk_mp,
-                            sw_sig_floor,
-                        )
-                    )
-                parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
-                for sp, part in zip(splits, parts):
-                    _store(bucket.idx[sp], part, bucket, bucket.dropped[sp])
-                sec = time.perf_counter() - t_start
-                key = (bucket.S, bucket.K)
-                timing.append(
-                    {
-                        "S": bucket.S,
-                        "K": bucket.K,
-                        "N": int(n_b),
-                        "sec": float(sec),
-                        "compiled": key not in seen_buckets,
-                    }
-                )
-                seen_buckets.add(key)
-                if (not sky) and (sky_refit_sigma is not None):
-                    ss = out["skysig"][bucket.idx]
-                    flagged_local = np.flatnonzero(
-                        np.any(np.abs(ss) > float(sky_refit_sigma), axis=1)
-                    )
-                    if len(flagged_local) > 0:
-                        refit_records.append((bucket, flagged_local))
-                continue
-
-            psf_k = _get_psfk(bucket.S)
-            if eng_name.startswith("jax"):
-                chunk_sz = eng.chunk_for(
-                    bucket.S, bucket.K, n_bands, budget=budget
-                )
-                host_step = max(chunk_sz * 4, 256)
-            else:
-                chunk_sz = None
-                host_step = 256
-
-            for offset in range(0, n_b, host_step):
-                sl = slice(offset, min(offset + host_step, n_b))
-                idx_sub = bucket.idx[sl]
-                d_sub, v_sub = scenes.extract_chunk_stamps(
-                    img, ivar, bucket.corner[sl], bucket.S
-                )
-                th0_sub = scenes.start_params(bucket.nbr[sl], re0)
-                res = eng.fit_scenes(
-                    d_sub,
-                    v_sub,
-                    psf_k,
-                    cells[idx_sub],
-                    bucket.x0[sl],
-                    bucket.y0[sl],
-                    th0_sub,
-                    np.zeros_like(bucket.active[sl]),
-                    bucket.active[sl],
-                    free=bucket.free[sl],
-                    n_iter=n_iter,
-                    chunk=chunk_sz,
-                    sky=sky,
-                    sig_w=sig_w_all[sl],
-                    device=jax_dev,
-                    sig_floor=sw_sig_floor,
-                )
-                _store(idx_sub, res, bucket, bucket.dropped[sl])
-
-            sec = time.perf_counter() - t_start
-            key = (bucket.S, bucket.K)
+            _fit(b, np.arange(len(bucket.idx)), sky, _store)
             timing.append(
                 {
                     "S": bucket.S,
                     "K": bucket.K,
-                    "N": int(n_b),
-                    "sec": float(sec),
-                    "compiled": key not in seen_buckets,
+                    "N": len(bucket.idx),
+                    "sec": time.perf_counter() - t_start,
                 }
             )
-            seen_buckets.add(key)
-
-            if (not sky) and (sky_refit_sigma is not None):
-                ss = out["skysig"][bucket.idx]
-                flagged_local = np.flatnonzero(
-                    np.any(np.abs(ss) > float(sky_refit_sigma), axis=1)
-                )
-                if len(flagged_local) > 0:
-                    refit_records.append((bucket, flagged_local))
-
         # Optional second pass with sky=True only for SKYSIG-flagged targets.
-        for bucket, loc in refit_records:
-            idx_sub = bucket.idx[loc]
-            if pool is not None and len(loc) >= n_workers:
-                chunk_mp = eng.chunk_for(
-                    bucket.S, bucket.K, n_bands, budget=budget or 4.0e8
-                )
-                splits = np.array_split(loc, n_workers)
-                tasks = []
-                for sp in splits:
-                    d_sub, v_sub = scenes.extract_chunk_stamps(
-                        img, ivar, bucket.corner[sp], bucket.S
-                    )
-                    th0_sub = scenes.start_params(bucket.nbr[sp], re0)
-                    sig_w_sp = np.minimum(
-                        np.sqrt(
-                            (fr_clean[bucket.idx[sp]] / 1.1774) ** 2
-                            + (0.7 / PIX_SCALE) ** 2
-                        ),
-                        bucket.S / 6.0,
-                    ).astype(np.float32)
-                    tasks.append(
-                        (
-                            d_sub,
-                            v_sub,
-                            psf,
-                            cells[bucket.idx[sp]],
-                            bucket.x0[sp],
-                            bucket.y0[sp],
-                            th0_sub,
-                            bucket.active[sp],
-                            bucket.free[sp],
-                            sig_w_sp,
-                            n_iter,
-                            True,
-                            chunk_mp,
-                            sw_sig_floor,
-                        )
-                    )
-                parts = list(pool.map(_fit_bucket_chunk_worker, tasks))
-                for sp, part in zip(splits, parts):
-                    _store_refit(bucket.idx[sp], part, bucket, bucket.dropped[sp])
-                continue
-
-            psf_k = _get_psfk(bucket.S)
-            d_sub, v_sub = scenes.extract_chunk_stamps(
-                img, ivar, bucket.corner[loc], bucket.S
-            )
-            th0_sub = scenes.start_params(bucket.nbr[loc], re0)
-            chunk_sz = (
-                eng.chunk_for(bucket.S, bucket.K, n_bands, budget=budget)
-                if eng_name.startswith("jax")
-                else None
-            )
-            sig_w_loc = np.minimum(
-                np.sqrt(
-                    (fr_clean[idx_sub] / 1.1774) ** 2
-                    + (0.7 / PIX_SCALE) ** 2
-                ),
-                bucket.S / 6.0,
-            ).astype(np.float32)
-            res = eng.fit_scenes(
-                d_sub,
-                v_sub,
-                psf_k,
-                cells[idx_sub],
-                bucket.x0[loc],
-                bucket.y0[loc],
-                th0_sub,
-                np.zeros_like(bucket.active[loc]),
-                bucket.active[loc],
-                free=bucket.free[loc],
-                n_iter=n_iter,
-                chunk=chunk_sz,
-                sky=True,
-                sig_w=sig_w_loc,
-                device=jax_dev,
-                sig_floor=sw_sig_floor,
-            )
-            _store_refit(idx_sub, res, bucket, bucket.dropped[loc])
+        if (not sky) and (sky_refit_sigma is not None):
+            for b, bucket in enumerate(buckets):
+                level = np.abs(out["skysig"][bucket.idx])
+                loc = np.flatnonzero(np.any(level > sky_refit_sigma, axis=1))
+                if len(loc) > 0:
+                    _fit(b, loc, True, _store_refit)
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
@@ -725,10 +545,8 @@ class TractorPhotometry:
         HEALPix FITS dust map for ``E(B-V)`` lookup (e.g. ``sfd_ebv.fits``).
     dust_scale : float, optional
         Multiplicative dust-map recalibration factor, default ``1.0``.
-    backend : {'auto', 'jax', 'numpy'}, optional
+    backend : {'auto', 'gpu', 'cpu', 'jax'}, optional
         Fitting backend, default ``'auto'``.
-    n_iter : int, optional
-        Levenberg-Marquardt iterations per scene, default ``12``.
     sky : bool, optional
         Jointly fit a constant stamp sky in every band, default ``False``.
     sky_refit_sigma : float or None, optional
@@ -757,7 +575,6 @@ class TractorPhotometry:
         dust_map_path: str | Path | None = None,
         dust_scale: float = 1.0,
         backend: str = "auto",
-        n_iter: int = 12,
         sky: bool = False,
         sky_refit_sigma: float | None = None,
         ncell: int = 5,
@@ -792,7 +609,6 @@ class TractorPhotometry:
         )
         self.dust_scale = float(dust_scale)
         self.backend = backend
-        self.n_iter = int(n_iter)
         self.sky = bool(sky)
         self.sky_refit_sigma = sky_refit_sigma
         self.ncell = int(ncell)
@@ -1007,7 +823,6 @@ class TractorPhotometry:
             targets=targets,
             blend_id=cat.get("BLEND_ID"),
             backend=self.backend,
-            n_iter=self.n_iter,
             sky=self.sky,
             sky_refit_sigma=self.sky_refit_sigma,
             n_workers=self.n_workers,
