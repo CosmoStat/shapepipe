@@ -730,8 +730,6 @@ tractor:
   sky_refit_sigma: 5.0   # objects whose fitted sky is off by more than this many
                          # sigma in a band are refitted with a free sky; "", off, is
                          # there to reproduce older runs
-#   n_cell: 5            # PSF cells per tile side
-#   min_psf_stars: 12    # stars for a cell to have its own PSF
   n_workers: 8           # processes fitting one tile, photo-z's threads included
 
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
