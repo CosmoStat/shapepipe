@@ -11,10 +11,11 @@ CONFIG_DIR = Path(__file__).resolve().parents[2] / "workflow/config/cfis"
 CONFIG = CONFIG_DIR / "star_selection.setools"
 HSM_GAIA = CONFIG_DIR / "star_selection_hsm_gaia.setools"
 HSM_GAIA_DR4 = CONFIG_DIR / "star_selection_hsm_gaia_dr4.setools"
+GAIA_SINGLE = CONFIG_DIR / "star_selection_gaia_single.setools"
 LOCUS_GAIA_DR4 = CONFIG_DIR / "star_selection_locus_gaia_dr4.setools"
 
 
-@pytest.fixture(params=[CONFIG, HSM_GAIA, HSM_GAIA_DR4, LOCUS_GAIA_DR4], ids=lambda p: p.stem)
+@pytest.fixture(params=[CONFIG, HSM_GAIA, HSM_GAIA_DR4, LOCUS_GAIA_DR4, GAIA_SINGLE], ids=lambda p: p.stem)
 def selection(request):
     """Each committed PSF star selection keeps the stars on the locus."""
     return request.param
@@ -260,31 +261,67 @@ def test_setools_train_veto_preserves_float32_vignet_dtype_and_units(tmp_path, m
         assert h[1].columns["GAIA_BINARY"].format == "1I"
 
 
-def test_jax_psf_data_excludes_gaia_binaries_from_both_train_and_reserve_acc():
-    """jax_psf_package.data._append_ccd_rows sets acc=False for GAIA_BINARY != 0
-    on both training and reserve stars so all-star galaxy fits also exclude binaries."""
-    from shapepipe.modules.jax_psf_package.data import _append_ccd_rows
+def test_only_certain_singles_are_fitted_and_every_other_star_is_kept(
+    tmp_path, monkeypatch
+):
+    """star_selection_gaia_single: singles are fitted or held out (flag 0), and
+    all others are in the validation file as binaries (1) or doubtful (2)."""
+    from astropy.io import fits
 
-    def _block(flags):
-        k = len(flags)
-        return dict(
-            vig=np.ones((k, 15, 15), dtype=np.float32),
-            bary=np.full((k, 2), 7.0, dtype=np.float64),
-            datasec=(0, 2048, 0, 4612),
-            off=np.zeros((k, 2), dtype=np.float64),
-            pos=np.column_stack([np.linspace(100, 900, k), np.linspace(200, 800, k)]),
-            snr=np.full(k, 100.0, dtype=np.float64),
-            mag=np.full(k, 20.0, dtype=np.float64),
-            flux=np.full(k, 1e4, dtype=np.float64),
-            ra=np.full(k, 150.0, dtype=np.float64),
-            dec=np.full(k, 30.0, dtype=np.float64),
-            jacs=np.broadcast_to(np.eye(2), (k, 2, 2)).copy(),
-            gain=1.6,
-            gaia_binary=np.asarray(flags, dtype=np.int16),
+    from shapepipe.pipeline import str_handler
+
+    catalogue, _ = _catalogue(np.full(60, 0.75), np.random.default_rng(5))
+    kind = np.arange(60) % 3
+    monkeypatch.setattr(
+        str_handler, "gaia_single", lambda ra, dec: (kind == 0).astype(np.int8)
+    )
+    binary = kind == 1
+    selected = _run(
+        catalogue,
+        tmp_path,
+        monkeypatch,
+        gaia_ra=catalogue["XWIN_WORLD"][binary],
+        gaia_dec=catalogue["YWIN_WORLD"][binary],
+        config=GAIA_SINGLE,
+    )
+    assert selected.all()
+    flag_at = dict(zip(catalogue["XWIN_WORLD"], kind))
+    fitted, tested = (
+        fits.getdata(tmp_path / f"rand_split/star_split_ratio_{r}.fits") for r in (90, 10)
+    )
+    assert len(fitted) + len(tested) == 60
+    assert np.all(fitted["GAIA_BINARY"] == 0)
+    assert 0 < np.sum(tested["GAIA_BINARY"] == 0) <= 6
+    for part in (fitted, tested):
+        np.testing.assert_array_equal(
+            part["GAIA_BINARY"], [flag_at[x] for x in part["XWIN_WORLD"]]
         )
 
-    rows = []
-    _append_ccd_rows(rows, 0, _block([0, 1, 0]), _block([0, 1]), acc_xy=None)
-    assert len(rows) == 2
-    np.testing.assert_array_equal(rows[0]["acc"], [True, False, True])
-    np.testing.assert_array_equal(rows[1]["acc"], [True, False])
+
+def test_the_fit_reads_no_flagged_star(tmp_path):
+    """read_star_fits leaves out the stars flagged in GAIA_BINARY."""
+    from astropy.io import fits
+
+    from shapepipe.modules.jax_psf_package.data import read_star_fits
+
+    n = 5
+    flags = np.array([0, 1, 0, 2, 0], dtype=np.int16)
+    header = fits.Header()
+    header["GAIN"] = 1.6
+    cards = np.array([[c.image for c in header.cards]])
+    names = ("XWIN_IMAGE", "YWIN_IMAGE", "X_IMAGE", "Y_IMAGE", "SNR_WIN", "MAG_AUTO")
+    columns = [fits.Column(c, "1D", array=np.arange(n) + 100.0) for c in names]
+    columns += [
+        fits.Column("VIGNET", "225E", dim="(15,15)", array=np.ones((n, 15, 15))),
+        fits.Column("GAIA_BINARY", "1I", array=flags),
+    ]
+    imhead = fits.BinTableHDU.from_columns(
+        [fits.Column("Field Header Card", f"{cards.size * 80}A", dim=f"(80,{cards.size})", array=cards)],
+        name="LDAC_IMHEAD",
+    )
+    path = tmp_path / "stars-0000000-0.fits"
+    stars = fits.BinTableHDU.from_columns(columns, name="LDAC_OBJECTS")
+    fits.HDUList([fits.PrimaryHDU(), imhead, stars]).writeto(path)
+    np.testing.assert_array_equal(
+        read_star_fits(path, compute_wcs_jac=False)["snr"], [100.0, 102.0, 104.0]
+    )
