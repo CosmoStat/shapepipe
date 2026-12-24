@@ -1589,14 +1589,16 @@ def sp_shell(stage, config_name, *, pre="", check_args="", post="",
     )
 
 
-# Start order. When more steps are ready than the cores can hold, the rule with the
-# higher `priority` starts first: exp_split 1, exp_psf 2, exp_weightmask 3, what
-# follows an exposure's PSF 4, tile_ngmix 5, tile_tractor 6, the stamps 7,
-# everything up to tile_detect 8, the last steps of a tile 9. A tile that can
-# finish does so before new exposures are opened, which frees its disk and leaves
-# no long chain for the end of a shard. Masking, the longest step of an exposure,
-# goes before the PSF fits: fits that overtake it leave a last round of masks
-# that cannot fill the cores.
+# Start order. Snakemake's MILP scheduler maximizes sum(priority) across
+# started jobs, so each rule's `priority` is its per-core density times its
+# `threads`: exposures use densities 1..12 (exp_split 1, exp_psf 16 for 2..8
+# threads, exp_weightmask 36 for 4 threads = 9/core, exp_persist/maps/clean 12),
+# and tiles use densities 20..80 (tile_ngmix 20, tile_vignets 240 for 8 threads,
+# tile_tractor/tile_frostz 40*threads, tile_detect and setup 60, tile_aperture
+# 70*threads, tile_merge_cats/tile_make_cat/clean_tile 80). A ready tile always
+# outranks exposures per core, multi-core tile stages outrank single-core ngmix
+# chunks so no tile's Tractor is starved into a late tail, and masking outranks
+# PSF fits across every thread override.
 include: "rules/prepare.smk"
 include: "rules/exposure.smk"
 include: "rules/tile.smk"

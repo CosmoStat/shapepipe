@@ -382,6 +382,7 @@ def decline_full_node(need_gb):
     Slurm changes that list for a pending job only, which this one is once
     requeued: hence the order, with the TERM of the requeue ignored meanwhile.
     """
+    Path(os.environ["SLURM_TMPDIR"]).mkdir(parents=True, exist_ok=True)
     free_gb = shutil.disk_usage(os.environ["SLURM_TMPDIR"]).free / 1e9
     if free_gb >= need_gb:
         return

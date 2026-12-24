@@ -87,14 +87,17 @@ def test_photometry_runs_eight_processes(plan, photometry, colours):
 ])
 @pytest.mark.parametrize("mode, use_phot, why", [
     ("data", False, "galaxies have no colours"),
-    ("image_sims", False, "share one colour"),
-    ("image_sims", True, "share one colour"),
+    ("image_sims", False, "galaxies have no colours"),
+    ("image_sims", True, "the simulated stars have no colours"),
 ])
 def test_without_galaxy_colours_the_psf_has_no_colour_term(
         plan, photometry, colours, prior, fitted, mode, use_phot, why):
-    """On r alone and on simulated images, whatever colour files are named: stars
-    corrected to a colour the galaxies do not have would shift the galaxies' PSF."""
+    """On r alone, whatever colour files are named, and on simulations that name no
+    star colours: stars corrected to a colour the galaxies do not have would shift
+    the galaxies' PSF."""
     extra = photometry if use_phot else {}
+    if use_phot:
+        colours = "none"
     exports, jobs, log = plan(
         mode, gaia_colour_cat=colours, **extra,
         **({"bpz_dir": "/bpz"} if mode == "image_sims" else {}),

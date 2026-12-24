@@ -266,7 +266,10 @@ rule tile_exp_forest:
                           f"--run-dir {RUN_DIR} --index {INDEX_DB}"),
         # build_forest.py's own content hash rides here and nowhere else.
         script_hash = FOREST_HASH
-    priority: 8
+    # Tile priorities are scaled by threads (density 20..80 per core) so
+    # Snakemake's MILP objective sum(priority) ranks multi-core stages above
+    # single-core chunks and every tile stage above exposures (density <= 12).
+    priority: 60
     threads: 1
     resources:
         mem_mb = 2000,
@@ -296,7 +299,7 @@ rule tile_merge_headers:
         pre = lambda wc: unit_pre("tile_merge_headers", wc.tile,
                                   forest=forest_dir(wc.tile)),
         script_hash = SCRIPT_HASH
-    priority: 8
+    priority: 60
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 1000 * attempt,
@@ -319,7 +322,7 @@ if FETCH_GAIA:
         params:
             staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.tile}.npz",
             script_hash = script_hash("build_gaia_binaries.py")
-        priority: 8
+        priority: 60
         threads: 1
         retries: 3
         resources:
@@ -545,7 +548,7 @@ rule tile_detect:
     # on idle /scratch, and 36 s through WORK_DIR. nibi bills
     # max(cores, mem_GB/4), so the job bills 1 core-equivalent; plus
     # DETECT_SEG_MEM_MB above.
-    priority: 8
+    priority: 60
     threads: 1
     retries: 1
     resources:
@@ -598,7 +601,7 @@ if TRACTOR_PHOTOMETRY:
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_PHOTOZ else "",
             script_hash = SCRIPT_HASH,
-        priority: 6
+        priority: 40 * int(TRACTOR_CFG.get("n_workers", 1))
         threads: int(TRACTOR_CFG.get("n_workers", 1))
         resources:
             # 23 to 26 GB with eight processes.
@@ -723,7 +726,7 @@ rule tile_vignets:
     # unchanged either way (nibi is MAX_TRES and the 112 GB memory term is
     # 28 core-equivalents, well above both), but the group now packs onto a
     # node in 8 cores instead of 16.
-    priority: 7
+    priority: 240
     threads: 8
     resources:
         mem_mb = lambda wc, attempt: 8000 * attempt,
@@ -875,7 +878,7 @@ rule tile_ngmix:
     # One core per chunk: ShapePipe's -b controls parallelism over input file
     # sets (pipeline/args.py), and a chunk is one catalogue. ngmix has no internal
     # worker pool; the prologue and profile pin OMP/BLAS to one thread.
-    priority: 5
+    priority: 20
     threads: 1
     retries: 2
     benchmark:
@@ -975,7 +978,7 @@ rule tile_merge_cats:
         pre = lambda wc: unit_pre("tile_merge_cats", wc.tile,
                                   env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}),
         script_hash = SCRIPT_HASH
-    priority: 9
+    priority: 80
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 1000 * attempt,
@@ -1022,7 +1025,7 @@ rule tile_make_cat:
             ],
         ),
         script_hash = SCRIPT_HASH
-    priority: 9
+    priority: 80
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 1000 * attempt,
@@ -1068,7 +1071,7 @@ if APERTURE_CFG:
             pre = lambda wc: unit_pre(
                 "tile_aperture", wc.tile, env=aperture_env()
             ),
-        priority: 9
+        priority: 70 * int(APERTURE_CFG.get("n_workers", 1))
         threads: int(APERTURE_CFG.get("n_workers", 1))
         resources:
             mem_mb = lambda wc, attempt: 8000 * attempt,
@@ -1113,7 +1116,7 @@ rule clean_tile:
         # clean_tile.py is external to the shell string, so the `code`
         # rerun-trigger cannot see it — same reason SCRIPT_HASH exists.
         script_hash = CLEAN_TILE_HASH
-    priority: 9
+    priority: 80
     threads: 1
     resources:
         mem_mb = 2000,

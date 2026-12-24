@@ -491,19 +491,19 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
 
     # allocation.packing_args respects psf_backend=cpu even when GPU server runs Tractor
     args_gpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "jax"},
+        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "jax",
+         "tractor_photometry": True, "tractor": {}},
         cores=8,
         has_jax_gpu=True,
-        tr_wants_gpu=True,
     )
     assert "exp_psf=4" in args_gpu
     assert "tile_tractor=2" in args_gpu
 
     args_psf_cpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "jax"},
+        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "jax",
+         "tractor_photometry": True, "tractor": {}},
         cores=8,
         has_jax_gpu=True,
-        tr_wants_gpu=True,
     )
     assert "exp_psf=2" in args_psf_cpu
     assert "tile_tractor=2" in args_psf_cpu
@@ -512,25 +512,15 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
         {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "numba"},
         cores=16,
         has_jax_gpu=False,
-        tr_wants_gpu=False,
     )
     assert "exp_psf=2" in args_cpu
     assert "exp_psf:mem_mb=12000*attempt" in args_cpu
     assert not any(a.startswith("tile_tractor=") for a in args_cpu)
 
-    args_psfex = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "fp_global", "psf_backend": "auto", "ngmix_backend": "numba"},
-        cores=16,
-        has_jax_gpu=False,
-        tr_wants_gpu=False,
-    )
-    assert "exp_psf:mem_mb=8000*attempt" in args_psfex
-
     args_fake = allocation.packing_args(
         {"psf_model": "fake", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "numba"},
         cores=16,
         has_jax_gpu=False,
-        tr_wants_gpu=False,
     )
     assert "exp_psf:mem_mb=8000*attempt" in args_fake
 
@@ -542,9 +532,8 @@ def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
     from types import SimpleNamespace
     from workflow.scripts import allocation
 
-    assert allocation.uses_pixel_psf({"psf_model": "psfex", "psfex_reg_prior": "stack5"})
-    assert not allocation.uses_pixel_psf({"psf_model": "psfex", "psfex_reg_prior": "fp_global"})
-    assert not allocation.uses_pixel_psf({"psf_model": "fake", "psfex_reg_prior": "stack5"})
+    assert allocation.fits_psf({"psf_model": "psfex"})
+    assert not allocation.fits_psf({"psf_model": "fake"})
 
     seen = []
 

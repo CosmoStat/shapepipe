@@ -74,6 +74,9 @@ rule exp_split:
     params:
         pre = lambda wc: unit_pre("exp_split", wc.exp),
         script_hash = SCRIPT_HASH
+    # Priorities are scaled by threads (per-core density) because Snakemake's
+    # MILP scheduler maximizes sum(priority) across started jobs. Exposure
+    # densities stay below tile densities (20+) so ready tiles always go first.
     priority: 1
     # One exposure is one input set, split by one process: 12 CPU-s, 1.4 GB.
     threads: 1
@@ -97,9 +100,18 @@ if EXPOSURE_MASKING == "weightmask":
         log:
             f"{EXP_DIR}/logs/exp_weightmask.json"
         params:
+<<<<<<< HEAD
             pre = lambda wc: unit_pre("exp_weightmask", wc.exp),
             script_hash = SCRIPT_HASH
         priority: 3
+=======
+            pre = lambda wc: unit_pre("exp_weightmask", wc.exp,
+                                      env=_weightmask_env()),
+            script_hash = SCRIPT_HASH,
+            wm_config_hash = (path_hash(WEIGHTMASK_CONFIG)
+                              if WEIGHTMASK_CONFIG else "")
+        priority: 36
+>>>>>>> origin/edge
         # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
         # with four.
         threads: 4
@@ -194,8 +206,13 @@ rule exp_psf:
     params:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp)),
         script_hash = SCRIPT_HASH
+<<<<<<< HEAD
     priority: 2
     threads: 8
+=======
+    priority: 16
+    threads: 2 if PSF_MODEL == "mccd" else 8
+>>>>>>> origin/edge
     retries: 2
     benchmark:
         # Keep the memory-sizing benchmark outside manifests/, which
@@ -227,7 +244,7 @@ rule exp_persist:
         exp_dir     = lambda wc: exp_dir(wc.exp),
         dest        = lambda wc: f"{prod_exp_dir(wc.exp)}/psf",
         script_hash = PERSIST_HASH
-    priority: 4
+    priority: 12
     threads: 1
     retries: 2
     resources:
@@ -269,7 +286,7 @@ rule exp_maps:
         script_hash = EXP_MAPS_HASH
     wildcard_constraints:
         exp = exp_maps_live_pattern()
-    priority: 4
+    priority: 12
     threads: 1
     retries: 2
     resources:
@@ -312,7 +329,7 @@ rule clean_exposure:
     params:
         consumers   = lambda wc: ",".join(clean_consumers(wc.exp)),
         script_hash = CLEAN_HASH
-    priority: 4
+    priority: 12
     threads: 1
     resources:
         mem_mb = 2000,
