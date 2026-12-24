@@ -34,12 +34,39 @@ shards = _load("shards")
 allocation = _load("allocation")
 
 
-def test_split_is_contiguous_in_dec_then_ra():
-    tiles = ["205.272", "202.273", "204.273", "206.272", "203.273", "204.272", "100.300"]
-    out = shards.split(tiles, 3)
-    assert out == {"shard_000": ["204.272", "205.272", "206.272"],
-                   "shard_001": ["202.273", "203.273", "204.273"],
-                   "shard_002": ["100.300"]}
+def test_blocks_are_two_rows_high_and_share_their_bands():
+    """On the equator, where columns of tiles line up; the walk turns back at the
+    end of a strip, and a tile in other bands joins a block of its own kind."""
+    tiles = [f"{x}.{y}" for y in (180, 181, 182, 183) for x in range(200, 204)]
+    blocks = shards.split(tiles, 4)
+    assert [b for _, b in blocks] == [None] * 4
+    assert [set(t) for t, _ in blocks] == [
+        {f"{x}.{y}" for x in xs for y in ys} for ys, xs in (
+            ((180, 181), (200, 201)), ((180, 181), (202, 203)),
+            ((182, 183), (202, 203)), ((182, 183), (200, 201)))]
+    bands = dict.fromkeys(tiles, "z") | {"201.180": "z2", "200.183": "z2"}
+    blocks = shards.split(tiles, 4, bands)
+    assert sorted(t for block, _ in blocks for t in block) == sorted(tiles)
+    assert all(bands[t] == b for block, b in blocks for t in block)
+    assert [len(t) for t, b in blocks if b == "z2"] == [2]
+
+
+def test_a_campaign_keeps_its_blocks(tmp_path, monkeypatch):
+    """Those of its first submission, whatever the tile list becomes; one that was
+    cut by rows, before blocks were recorded, stays so in its own size."""
+    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1})
+    assert list(c.shards.values()) == [["202.273"], ["203.273"]]
+    c.write_shard("shard_000")
+    (tmp_path / "tiles.txt").write_text("202.272\n202.273\n203.273\n")
+    assert list(shards.Campaign(c.run_cfg).shards.values()) == [
+        ["202.273"], ["203.273"], ["202.272"]]
+
+    (c.root / "SHARDS.json").unlink()
+    (c.root / "shard_000" / "tiles.txt").write_text("202.272\n202.273\n")
+    c = shards.Campaign(c.run_cfg)
+    assert list(c.shards.values()) == [["202.272", "202.273"], ["203.273"]]
+    c.write_shard("shard_001")
+    assert not (c.root / "SHARDS.json").exists()
 
 
 def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
@@ -222,27 +249,6 @@ def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     assert not (dest / "COMPLETE.json").exists()
 
 
-def test_stage_fetches_shard_by_shard(tmp_path, monkeypatch):
-    """The second shard's tiles are requested only after the first's exposures."""
-    stage_cadc = _load("stage_cadc")
-    order = []
-
-    def fake_fetch(url, dest, cert, ranges=1):
-        order.append(dest.name)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"x")
-        return 1
-
-    monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
-    monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: [p.name[5:8] + "0000"])
-    monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
-    monkeypatch.setattr(stage_cadc, "absent_from_archive", lambda files, cert: [])
-    inputs = {k: str(tmp_path / k) for k in ("tiles", "catalogues", "exposures")}
-    stage_cadc.stage(["202.273", "204.272", "203.273"], inputs, "cert", streams=1, group=1)
-    assert order.index("2040000p.fits.fz") < order.index("CFIS.202.273.r.fits")
-    assert order.index("2020000p.fits.fz") < order.index("CFIS.203.273.r.fits")
-
-
 @pytest.fixture
 def gaia_service(monkeypatch):
     """Stand in for the Gaia archive: the (fields, padding) asked for; `down`
@@ -269,23 +275,23 @@ def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
     stage_cadc = _load("stage_cadc")
     gaia = gaia_service(stage_cadc.build_gaia_binaries)
 
-    def fake_fetch(url, dest, cert, ranges=1):
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_bytes(b"x")
-        return 1
+    def fake_fetch(files, *args):
+        for dest in files:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"x")
 
     monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
-    monkeypatch.setattr(stage_cadc, "exposure_ids", lambda p: ["2040000"])
+    monkeypatch.setattr(stage_cadc, "exposures_of",
+                        lambda tiles, *a: {t: ["2040000"] for t in tiles})
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
-    monkeypatch.setattr(stage_cadc, "absent_from_archive", lambda files, cert: [])
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "gaia")}
 
     def stage():
-        stage_cadc.stage(["202.273", "203.273"], inputs, "cert", streams=2,
+        stage_cadc.stage([(["202.273", "203.273"], ("r",))], inputs,
                          include_catalogues=False, gaia=True, exposure_gaia=True)
 
     gaia.down.add("gaia-2040000")
-    with pytest.raises(SystemExit, match="did not come: gaia-2040000.npz"):
+    with pytest.raises(RuntimeError, match="query failed"):
         stage()
     assert (tmp_path / "exposures/2040000p.weight.fits.fz").is_file()
     assert sorted(p.name for p in (tmp_path / "gaia").iterdir()) == [
@@ -395,3 +401,159 @@ def test_a_job_on_a_full_node_requeues_without_it(monkeypatch):
         allocation.decline_full_node(460)
     assert calls == [["scontrol", "requeue", "42"],
                      ["scontrol", "update", "JobId=42", "ExcNodeList=n[17,36],n30"]]
+
+
+@pytest.fixture
+def stream(tmp_path, monkeypatch):
+    """`sp stream` on four one-tile shards of 3 GB, each with one exposure of 1.5 GB
+    that it shares with the next or the last, over a queue and an archive that are
+    dictionaries. `held` tiles' images are elsewhere on disk."""
+    tiles = ["200.180", "202.180", "204.180", "206.180"]
+    exposure = dict(zip(tiles, ("2000000", "2000000", "2000001", "2000001")))
+    queue, fetched, submitted = {}, [], []
+    stage = shards.stage_cadc
+    monkeypatch.setattr(stage, "absent_from_archive", lambda files, cert: [])
+    monkeypatch.setattr(stage, "exposure_ids", lambda p: [exposure[p.name[5:12]]])
+    monkeypatch.setattr(shards.Campaign, "queued", lambda self: dict(queue))
+    (tmp_path / "tiles.txt").write_text("\n".join(tiles))
+    run = tmp_path / "run.yaml"
+    run.write_text(yaml.safe_dump({
+        "run": "s", "machine": "candide", "tile_list": str(tmp_path / "tiles.txt"),
+        "inputs": {k: str(tmp_path / "held" / k) for k in ("tiles", "exposures")},
+        "outputs": {"products_dir": str(tmp_path / "out"), "run_dir": str(tmp_path / "work")},
+        "shards": {"tiles": 1, "jobs": 1, "ahead": 1, "images_gb": 13}}))
+
+    def submit_shards(c, a, group):
+        submitted.extend(group)
+        queue.update((s, ("1", "RUNNING")) for s in group)
+        log = c.submitted() + [{"jobid": "1", "shards": group, "split": None}]
+        shards.write_json(c.root / "SUBMITTED.json", log)
+
+    def fetch(self, shard):
+        cfg = yaml.safe_load(self.c.write_shard(shard).read_text())
+        (tile,) = self.c.shards[shard]
+        (self.c.root / shard / "exposures.txt").write_text(exposure[tile])
+        coadds = stage.tile_files(tile, cfg["inputs"], ("r",), False)
+        for paths, size in ((coadds, 3), (stage.exp_paths(exposure[tile], cfg["inputs"]), 1.5)):
+            for n, path in enumerate(paths):
+                if not path.exists():
+                    fetched.append(path.name)
+                    path.touch()
+                    os.truncate(path, 0 if n else int(size * 1e9))
+        self.fetching[shard] = SimpleNamespace(poll=lambda: 0, returncode=0)
+
+    monkeypatch.setattr(shards, "submit_shards", submit_shards)
+    monkeypatch.setattr(shards.Stream, "fetch", fetch)
+
+    def start():
+        c = shards.Campaign(run, streaming=True)
+        for d in (c.images / "tiles", c.images / "exposures", c.root / "logs"):
+            d.mkdir(parents=True, exist_ok=True)
+        return shards.Stream(c)
+
+    def end(shard, complete=True):
+        del queue[shard]
+        if complete:
+            (tmp_path / "out" / shard / "COMPLETE.json").touch()
+
+    return SimpleNamespace(start=start, end=end, queue=queue, fetched=fetched,
+                           submitted=submitted, images=tmp_path / "work" / "images")
+
+
+def _on_disk(images):
+    return sorted(p.name for p in images.glob("*/*") if p.stat().st_size)
+
+
+def test_stream_deletes_what_is_done_and_keeps_shared_exposures(stream):
+    s = stream.start()
+    for _ in range(2):
+        assert not s.step()
+    assert stream.submitted == ["shard_000"]
+    assert _on_disk(stream.images) == [
+        "2000000p.fits.fz", "CFIS.200.180.r.fits", "CFIS.202.180.r.fits"]
+    s.step()
+    stream.end("shard_000")
+    s.step()
+    assert "CFIS.200.180.r.fits" not in _on_disk(stream.images)
+    assert stream.submitted == ["shard_000", "shard_001"]
+    s.step()
+    stream.end("shard_001")
+    for _ in range(3):
+        s.step()
+    # Room for the last shard is made of the exposure that no shard needs.
+    assert _on_disk(stream.images) == [
+        "2000001p.fits.fz", "CFIS.204.180.r.fits", "CFIS.206.180.r.fits"]
+    stream.end("shard_002")
+    s.step()
+    stream.end("shard_003")
+    assert s.step()
+    assert len(stream.fetched) == len(set(stream.fetched))
+
+
+def test_stream_goes_on_after_a_kill(stream):
+    """Neither a job in the queue, nor a finished shard, nor an image on disk is
+    repeated."""
+    s = stream.start()
+    for _ in range(3):
+        s.step()
+    fetched = list(stream.fetched)
+    stream.end("shard_000")
+    s = stream.start()
+    s.step()
+    assert stream.submitted == ["shard_000", "shard_001"]
+    s = stream.start()
+    s.step()
+    assert stream.submitted == ["shard_000", "shard_001"]
+    assert stream.fetched[:len(fetched)] == fetched
+    assert len(stream.fetched) == len(set(stream.fetched))
+
+
+def test_stream_sets_a_shard_aside_after_two_failures(stream, capsys):
+    s = stream.start()
+    for _ in range(2):
+        s.step()
+    for _ in range(2):
+        stream.end("shard_000", complete=False)
+        s.step()
+        assert not s.set_aside() and stream.submitted[-1] == "shard_000"
+        s.step()
+    assert s.set_aside() == {"shard_000"}
+    assert stream.submitted == ["shard_000", "shard_000", "shard_001"]
+    assert "job 1 ended without its catalogues, 2 of 2" in capsys.readouterr().out
+
+
+def test_a_stream_reads_its_own_images_and_binds_those_it_links(tmp_path, stream):
+    (tmp_path / "held" / "tiles").mkdir(parents=True)
+    c = stream.start().c
+    cfg = yaml.safe_load(c.write_shard("shard_002").read_text())
+    assert cfg["inputs"]["tiles"] == str(stream.images / "tiles")
+    assert cfg["inputs"]["held"] == [str(tmp_path / "held" / "tiles")]
+    assert f"export APPTAINER_BIND={tmp_path}/held/tiles\n" in c.job_script(["shard_002"])
+
+
+def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
+        tmp_path, monkeypatch):
+    """A block's config names its bands, and a tile with none of them is left out."""
+    def absent(files, cert):
+        return [p for p in files if p.name in (
+            "WISHES.202.273.z.fits", "WISHES.203.273.z.fits",
+            "PSS.DR4gold.203.273.z.fits")]
+    monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", absent)
+    monkeypatch.setenv("SP_PROFILE", "fir")
+    (tmp_path / "tiles.txt").write_text("201.273\n202.273\n203.273\n")
+    run = tmp_path / "run.yaml"
+    run.write_text(yaml.safe_dump({
+        "run": "s", "machine": "fir", "tile_list": str(tmp_path / "tiles.txt"),
+        "tractor": {"bands": "u,r,z/z2"}, "aperture_photometry": True, "hsc_z_fit": True,
+        "outputs": {"products_dir": str(tmp_path / "out")}}))
+    c = shards.Campaign(run, streaming=True)
+    assert c.left_out == ["203.273"]
+    for shard, tile, bands in (("shard_000", "201.273", "u,r,z"),
+                               ("shard_001", "202.273", "u,r,z2")):
+        assert c.shards[shard] == [tile]
+        cfg = yaml.safe_load(c.write_shard(shard).read_text())
+        assert cfg["tractor"]["bands"] == cfg["aperture_photometry"]["bands"] == bands
+        assert cfg["aperture_photometry"]["band_dirs"] == [cfg["inputs"]["tiles"]]
+    monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", None)
+    again = shards.Campaign(run, streaming=True)
+    assert (again.shards, again.bands, again.left_out) == (c.shards, c.bands, c.left_out)

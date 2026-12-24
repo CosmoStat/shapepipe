@@ -114,6 +114,8 @@ input_types:
 # - tile_list: text file with tile IDs
 # - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
+# - inputs.held (optional): directories with images that `sp stage` links into
+#   inputs.tiles and inputs.exposures instead of fetching them
 # - inputs.masks: the UNIONS sky-fixed masks, one boolean healsparse map per
 #   bit of the band-combined ugriz mask (nside 131072, True = masked), queried
 #   per object -- never rasterized. Data tiles consume them through
@@ -138,7 +140,8 @@ input_types:
 # - inputs.aux: directory of the other files all tiles read: the dust map, which
 #   `sp stage` fetches, and the photo-z weights, which the user puts there
 # - psf_dict: simulation PSF stamps (psf_model: fake)
-# - outputs.run_dir: (scratch) run directory, where tmp files will be stored
+# - outputs.run_dir: (scratch) run directory, where tmp files will be stored, and
+#   the images of `sp stream`
 # - outputs.products_dir: path to final products (default run_dir; one root
 #   needs clean: false and clean_tiles: false)
 # - outputs.index_db: path to bookkeeping index sqlite file
@@ -290,19 +293,25 @@ machines:
     # pscomp nodes have 48-64 cores, 515 GB-1 TB and at least 0.9 TB of
     # node-local /scratch; comp nodes 24-48 cores and 128-386 GB. n17 serves
     # /n17data and has no /automnt/n17data, the path the login node resolves
-    # it to; n36 is not for ShapePipe jobs. Compute nodes without internet
-    # (n34, n35) reach neither the CADC vault nor the Gaia archive, so runs read
-    # what `sp stage` fetched on the login node. /n23data1 has the bandwidth and
-    # the room; /n17data does not.
+    # it to; n36 is not for ShapePipe jobs. No compute node reaches the internet,
+    # so runs read what `sp stream` or `sp stage` fetched on the login node.
+    # /n23data1 has the bandwidth and the room; /n17data does not. A five-band
+    # shard of 8 tiles peaks near 230 GB of /scratch and 125 GB of memory, so two
+    # fit on the 894 GB of n29 to n35, the fastest nodes.
     base_dir: /n23data1/$USER/unions-pipeline
     shards:
-      tiles: 2
+      tiles: 8
       per_job: 1
-      cpus: 48
-      mem_gb: 200
-      walltime: "12:00:00"
+      cpus: 24
+      mem_gb: 160
+      min_free_gb: 300
+      walltime: "6:00:00"
       accounts: [cusers]
-      sbatch: --partition=comp,pscomp --exclude=n17,n36
+      sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE
+      jobs: 16
+      ahead: 8
+      images_gb: 1200
+      attempts: 2
     # n03, whole: one RTX 8000 48 GB, 24 cores, 125 GB.
     gpu:
       sbatch: --partition=comp --gres=gpu:RTX8000:1
@@ -617,6 +626,7 @@ single_epoch_metacal_noise: ""
 # REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
 # NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
 # limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
+# hsc_z_fit: true reads them in inputs.tiles, where z in tractor.bands puts them.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
 # Tile detection (tile_detect). The defaults below apply where tile_detection is
@@ -705,7 +715,9 @@ single_epoch_metacal_noise: ""
 # change reruns the photometry and the shapes of every finished tile, which
 # reclaimed exposures make destructive, so it needs its own `run:`.
 tractor:
-#   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
+#   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z);
+#                      # z/z2 takes z2 for the tiles without z (stage, submit and
+#                      # stream, whose shards share their bands)
 #   band_dirs: [/path/to/multiband_tiles]
 #   weightless_bands: ""
 #   dust_map: ""       # HEALPix E(B-V) map; unset, the SFD map `sp stage` puts
@@ -747,7 +759,8 @@ tractor:
 # each of its five metacalibrated images (aperture_photometry_runner,
 # config_tile_Ap.ini), to aperture_phot-<tile>.parquet beside it, row for row:
 # with them a redshift bin responds to shear as the sky's does. Naming the block
-# turns it on. It needs per_image_detection, reads the catalogue and the coadds
+# turns it on: `aperture_photometry: true` reads what Tractor and the photo-z read,
+# and a key below names something else. It needs per_image_detection, reads the catalogue and the coadds
 # alone, and can be added to a finished campaign; no shape is measured again.
 # aperture_photometry:
 #   band_dirs: [/path/to/tiles]       # u, g, i and z; r comes from the shape fit

@@ -15,6 +15,7 @@ prints the resolved value, or an empty line if unset. RUN_CONFIG may be "".
 """
 
 import getpass
+import itertools
 import os
 import re
 import sys
@@ -121,7 +122,9 @@ def apply_defaults(config):
     follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
     in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
     sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set;
-    `frostz_photoz: true` alone reads the weights in `inputs.aux`, and a star
+    `frostz_photoz: true` alone reads the weights in `inputs.aux`,
+    `hsc_z_fit: true` the z coadds in `inputs.tiles`, `aperture_photometry: true`
+    what Tractor and the photo-z read, and a star
     selection with Gaia DR4's binaries the catalogue there.
     `ngmix_backend` takes its engine's name (gpu is jax, cpu is numba). A tile's
     own detections follow a PSF fitted to its exposures (detection_defaults).
@@ -172,6 +175,15 @@ def apply_defaults(config):
         frostz = config["frostz"] = config.get("frostz") or {}
         if get(config, "inputs.aux"):
             frostz.setdefault("bundle", f"{get(config, 'inputs.aux')}/{FROSTZ_BUNDLE}")
+    if config.get("hsc_z_fit"):
+        config.setdefault("hsc_z_dir", get(config, "inputs.tiles"))
+    if config.get("aperture_photometry"):
+        aperture = config["aperture_photometry"]
+        aperture = config["aperture_photometry"] = {} if aperture is True else aperture
+        for key, source in (("band_dirs", "tractor.band_dirs"), ("bands", "tractor.bands"),
+                            ("dust_map", "tractor.dust_map"), ("bundle", "frostz.bundle")):
+            if get(config, source):
+                aperture.setdefault(key, get(config, source))
     if (input_type == "data" and get(config, "inputs.aux")
             and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
             and not config.get("gaia_binary_cat")):
@@ -248,6 +260,24 @@ def catalogue_source(config):
             "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
             "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
     return source, "vos" if source.startswith("vos:") else "symlink"
+
+
+def band_choices(config):
+    """The band lists in which `sp stage`, `sp submit` and `sp stream` may measure a
+    tile, the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
+    archive has no z."""
+    bands = get(config, "tractor.bands") or ""
+    bands = bands.split(",") if isinstance(bands, str) else bands
+    return [",".join(choice) for choice in itertools.product(
+        *([b.strip() for b in band.split("/")] for band in bands))]
+
+
+def with_bands(config, bands):
+    """The config of tiles measured in `bands`, one of its band_choices."""
+    listed = get(config, "tractor.bands")
+    return {**config, **{key: {**config[key], "bands": bands}
+                         for key in ("tractor", "aperture_photometry")
+                         if get(config, f"{key}.bands") == listed and listed}}
 
 
 def photometry_bands(config):

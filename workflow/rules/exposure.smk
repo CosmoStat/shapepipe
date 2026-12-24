@@ -39,6 +39,12 @@ exp_split, whose numbering scheme is the exposure id. The implementing config
 is config_exp_Sp.ini; get_images and exp_psf use different numbering schemes.
 """
 
+# XFS, a compute node's file system, reserves space past the end of a file that
+# grows and holds it long after the file is closed: more than half of what an
+# exposure's files take. Cutting each at its own size gives that back.
+RELEASE_RESERVED = (
+    'find "$SP_RUN/output" -type f -exec truncate -s +0 {{}} +\n')
+
 rule exp_get_images:
     output:
         manifest = f"{EXP_DIR}/manifests/exp_get_images.json"
@@ -73,7 +79,7 @@ rule exp_split:
         mem_mb = lambda wc, attempt: 8000 * attempt,
         runtime = 120
     shell:
-        sp_shell("exp_split", "config_exp_Sp.ini")
+        sp_shell("exp_split", "config_exp_Sp.ini", post=RELEASE_RESERVED)
 
 # Per-exposure weightmap & defect-mask generation via astroai/weightmask
 # (default for real data). Setting `exposure_masking: survey` skips this stage
@@ -113,7 +119,7 @@ if EXPOSURE_MASKING == "weightmask":
             mem_mb = lambda wc, attempt: 16000 * attempt,
             runtime = 60
         shell:
-            sp_shell("exp_weightmask", "config_exp_Wm.ini")
+            sp_shell("exp_weightmask", "config_exp_Wm.ini", post=RELEASE_RESERVED)
 
 
 # PSFEx: SExtractor -> mask_query -> setools -> PSFEx -> psfex_interp, per CCD.
@@ -262,7 +268,7 @@ rule exp_psf:
         mem_mb = lambda wc, attempt: 16000 * attempt,
         runtime = 240
     shell:
-        sp_shell("exp_psf", _EXP_PSF_CONFIG)
+        sp_shell("exp_psf", _EXP_PSF_CONFIG, post=RELEASE_RESERVED)
 
 
 # --- persistence -----------------------------------------------------------
