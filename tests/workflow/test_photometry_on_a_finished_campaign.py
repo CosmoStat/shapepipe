@@ -70,7 +70,8 @@ def test_photometry_that_reruns_remakes_the_stamps_too(
     a changed option schedules the same rule) takes the stamps along."""
     tractor, frostz = _phot_paths(finished.root)
     finished.config.update(
-        tractor=tractor, frostz={**frostz, "fused_with_tractor": fused})
+        tractor=tractor, frostz={**frostz, "fused_with_tractor": fused},
+        gaia_colour_cat="none")
     finished.write_config()
     seed_outputs(finished, resolve_dag)
     with resolve_dag(finished) as dag:

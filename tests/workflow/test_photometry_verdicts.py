@@ -11,9 +11,8 @@ import pytest
 
 from shapepipe.modules.tractor_package import calibration
 from tests.workflow.harness import REPO, Campaign
+from tests.workflow.test_photometry_on_a_finished_campaign import _phot_paths
 
-TRACTOR = {"band_dirs": ["/bands"], "bands": "r,i", "dust_map": "/dust.fits"}
-FROSTZ = {"bundle": "/frostz.npz"}
 TILE = "124.220"
 
 
@@ -68,8 +67,10 @@ def test_photometry_reports_its_verdict(
     """A tile without photo-z it should have, or whose module died, fails; one
     without a PSF star, which has no photometry, warns and is published."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    tractor, frostz = _phot_paths(tmp_path)
     campaign.config.update(
-        tractor=TRACTOR, frostz={**FROSTZ, "fused_with_tractor": fused})
+        tractor=tractor, frostz={**frostz, "fused_with_tractor": fused},
+        gaia_colour_cat="none")
     campaign.write_config()
     files = {"phot": "tractor_phot-124-220.parquet",
              "sed": "frostz_sed-124-220.parquet"}
@@ -99,7 +100,11 @@ def test_photometry_reports_its_verdict(
 
 def test_photoz_of_its_own_stage_reports_its_verdict(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config.update(frostz={**FROSTZ, "tractor_dir": "/tables"})
+    _, frostz = _phot_paths(tmp_path)
+    tables = tmp_path / "tables"
+    tables.mkdir()
+    campaign.config.update(
+        frostz={**frostz, "tractor_dir": str(tables)}, gaia_colour_cat="none")
     campaign.write_config()
     (tmp_path / "module").mkdir()
     (tmp_path / "module" / "frostz_sed-124-220.parquet").write_text("photo-z")

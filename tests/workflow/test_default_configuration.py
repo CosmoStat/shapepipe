@@ -245,6 +245,20 @@ def test_a_file_the_psf_needs_and_nothing_makes_stops_the_run(
         plan(mode, drop=drop, **merged)
 
 
+def test_a_machine_supplies_the_binaries_a_run_does_not_name(
+        tmp_path, resolve_dag):
+    """As candide's entry in config.yaml does for data."""
+    binaries = tmp_path / "gaia_dr4_unions.h5"
+    binaries.touch()
+    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    del campaign.config["gaia_binary_cat"]
+    campaign.config["machines"]["candide"]["data"]["gaia_binary_cat"] = str(binaries)
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        assert (f"export SP_GAIA_BINARY_CAT='{binaries}'"
+                in dag.jobs_for("exp_psf")[0].params.pre)
+
+
 @pytest.mark.parametrize("bad_key, patch", [
     ("tractor.band_dirs", lambda p: {"tractor": {**p["tractor"], "band_dirs": ["/no/such/bands"]}}),
     ("tractor.dust_map", lambda p: {"tractor": {**p["tractor"], "dust_map": "/no/such/dust.fits"}}),

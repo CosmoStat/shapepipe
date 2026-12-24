@@ -86,6 +86,8 @@ class Campaign:
             "tile_list": "$base_dir/tiles.txt",
             "retrieve": "symlink",
             "container": str(self.image),
+            # The committed entry for candide names a file on its disks.
+            "gaia_binary_cat": "",
             "inputs": {
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",
