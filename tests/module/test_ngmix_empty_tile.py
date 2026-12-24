@@ -137,7 +137,7 @@ def test_empty_preflight_stops_at_first_populated_entry(tmp_path, monkeypatch, s
 
 
 class _RecordingLogger:
-    """Minimal logger that records messages passed to warning/error/info."""
+    """Minimal logger that records messages it is given."""
 
     def __init__(self):
         self.messages = []
@@ -149,6 +149,9 @@ class _RecordingLogger:
         self.messages.append(msg)
 
     def error(self, msg, *_args, **_kwargs):
+        self.messages.append(msg)
+
+    def debug(self, msg, *_args, **_kwargs):
         self.messages.append(msg)
 
 
