@@ -3,7 +3,6 @@
 import json
 from pathlib import Path
 
-import pytest
 
 from tests.workflow.harness import Campaign
 from tests.workflow.params import params_pin

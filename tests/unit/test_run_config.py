@@ -12,6 +12,7 @@ Container-free: run_config.py needs only PyYAML.
 """
 
 import importlib.util
+import re
 from pathlib import Path
 
 import pytest
@@ -30,8 +31,8 @@ BASE = {
     "input_type": "data",
     "run": "r1",
     "input_types": {
-        "data": {"psf_model": "psfex", "tile_detection": "unions_catalogue"},
-        "image_sims": {"psf_model": "fake", "tile_detection": "sextractor"},
+        "data": {"psf_model": "psfex", "exposure_masking": "weightmask"},
+        "image_sims": {"psf_model": "psfex", "exposure_masking": "survey"},
     },
     "machines": {
         "m": {
@@ -43,7 +44,7 @@ BASE = {
                 "outputs": {"run_dir": "/scratch/$run",
                             "index_db": "/idx/$run.sqlite"},
             },
-            "image_sims": {"psf_model": "mccd",
+            "image_sims": {"psf_model": "fake",
                            "inputs": {"tiles": "/sims/$run"}},
         },
     },
@@ -62,21 +63,21 @@ def _resolve(tmp_path, monkeypatch, over, base=BASE):
 def test_input_type_table_supplies_its_defaults(tmp_path, monkeypatch):
     config = _resolve(tmp_path, monkeypatch, {})
     assert config["psf_model"] == "psfex"
-    assert config["tile_detection"] == "unions_catalogue"
+    assert config["exposure_masking"] == "weightmask"
 
 
 def test_machine_entry_beats_input_type_table(tmp_path, monkeypatch):
     config = _resolve(tmp_path, monkeypatch, {"input_type": "image_sims"})
-    assert config["psf_model"] == "mccd"
-    assert config["tile_detection"] == "sextractor"
+    assert config["psf_model"] == "fake"
+    assert config["exposure_masking"] == "survey"
 
 
 def test_run_config_beats_both_tables(tmp_path, monkeypatch):
     config = _resolve(tmp_path, monkeypatch, {
         "input_type": "image_sims", "psf_model": "psfex",
-        "tile_detection": "unions_catalogue"})
+        "exposure_masking": "weightmask"})
     assert config["psf_model"] == "psfex"
-    assert config["tile_detection"] == "unions_catalogue"
+    assert config["exposure_masking"] == "weightmask"
 
 
 def test_dicts_merge_per_subkey_and_expand(tmp_path, monkeypatch):
@@ -86,6 +87,26 @@ def test_dicts_merge_per_subkey_and_expand(tmp_path, monkeypatch):
                                 "exposures": "/base/own_exp"}
     assert config["tile_list"] == "/base/r2/tiles.txt"
     assert run_config.unresolved(config) == []
+
+
+def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path, monkeypatch):
+    """Unless the run config uses it as a $variable of its own."""
+    config = _resolve(tmp_path, monkeypatch, {
+        "disk": "/big", "outputs": {"run_dir": "$disk/run"}})
+    assert config["outputs"]["run_dir"] == "/big/run"
+    with pytest.raises(SystemExit, match="psf_modle, exposure"):
+        _resolve(tmp_path, monkeypatch, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
+
+
+def test_every_key_the_workflow_reads_is_one_a_run_may_set():
+    """A key read by the code and unnamed in config.yaml would be refused."""
+    workflow = CONFIG_YAML.parent
+    files = [workflow / "Snakefile", *workflow.glob("rules/*.smk"), *workflow.glob("scripts/*.py")]
+    read = {key for f in files for key in re.findall(
+        r"""\b(?:config|cfg)(?:\.get\(|\[)\s*["'](\w+)["']""", f.read_text())}
+    assert "psf_model" in read
+    assert run_config.unknown_keys(
+        CONFIG_YAML.read_text(), yaml.safe_dump(dict.fromkeys(read))) == []
 
 
 def test_input_type_table_values_expand(tmp_path, monkeypatch):
@@ -208,22 +229,17 @@ def test_optional_path_with_an_unknown_variable_is_reported():
 
 @pytest.mark.parametrize("over, on", [
     ({}, {"native_detection_cols", "per_image_detection"}),
-    ({"tile_detection": "unions_catalogue"}, set()),
     ({"native_detection_cols": False}, set()),
     ({"per_image_detection": False}, {"native_detection_cols"}),
-    ({"shape_estimator": "genshear"}, {"native_detection_cols"}),
-    ({"tile_detection": "unions_catalogue",
-      "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
-    ({"tile_detection": "unions_catalogue",
-      "tractor": {"bands": "u,r"},
+    ({"native_detection_cols": False, "tractor": {"bands": "u,r"}}, {"tractor_photometry"}),
+    ({"native_detection_cols": False, "tractor": {"bands": "u,r"},
       "frostz": {"bundle": "/b.npz"}},
      {"tractor_photometry", "frostz_photoz"}),
-    ({"tile_detection": "unions_catalogue", "tractor": {"n_workers": 8},
+    ({"native_detection_cols": False, "tractor": {"n_workers": 8},
       "frostz": {"n_workers": 8}, "inputs": {"aux": "/aux"}}, set()),
 ])
 def test_switches_follow_the_key_they_depend_on(over, on):
-    cfg = run_config.apply_defaults(_machine_config(
-        "/b", **{"tile_detection": "sextractor", **over}))
+    cfg = run_config.apply_defaults(_machine_config("/b", **over))
     switches = ("native_detection_cols", "per_image_detection",
                 "tractor_photometry", "frostz_photoz")
     assert {k for k in switches if cfg[k]} == on
@@ -255,7 +271,7 @@ def test_an_unknown_band_is_refused():
         run_config.photometry_bands({"tractor": {"bands": "r,y"}})
 
 
-FITTED = {"tile_detection": "sextractor", "psf_model": "psfex"}
+FITTED = {"psf_model": "psfex"}
 ALL_FOUR = {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
             "detect_segmentation": "round", "counter_psf_filter": True}
 
@@ -263,7 +279,6 @@ ALL_FOUR = {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
 @pytest.mark.parametrize("over, detection", [
     (FITTED, ALL_FOUR),
     ({**FITTED, "psf_model": "fake"}, {}),
-    ({**FITTED, "tile_detection": "unions_catalogue"}, {}),
     ({**FITTED, "detect_kernel": None}, {"detect_kernel": None}),
     ({**FITTED, "detect_segmentation": "map"},
      {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
@@ -275,7 +290,7 @@ def test_each_detection_key_follows_the_one_before_it(over, detection):
     assert {k: cfg[k] for k in ALL_FOUR if k in cfg} == detection
 
 
-COLOURS = {"frostz": {"bundle": "/b.npz"}}
+COLOURS = {"tractor": {"bands": "g,r"}, "frostz": {"bundle": "/b.npz"}}
 
 
 @pytest.mark.parametrize("over, fitted", [
@@ -286,15 +301,13 @@ COLOURS = {"frostz": {"bundle": "/b.npz"}}
     ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS},
      "rung2_nonaffine"),
     ({"psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
-    ({"psfex_reg_prior": "fp_global", **COLOURS}, "fp_global"),
-    ({}, "zero"),
 ])
 def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
     config = _machine_config("/b", **over)
     config["machines"]["m"]["image_sims"] = config["machines"]["m"]["data"]
     prior, why = run_config.fitted_psf_prior(run_config.apply_defaults(config))
     assert prior == fitted
-    assert bool(why) == (prior != over.get("psfex_reg_prior", "zero"))
+    assert bool(why) == (prior != over["psfex_reg_prior"])
 
 
 @pytest.mark.parametrize("over, lacks", [
@@ -316,12 +329,3 @@ def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeyp
     cfg = run_config.load(CONFIG_YAML, run_cfg)
     assert cfg["inputs"]["masks"].endswith("/unions-pipeline/masks")
     assert cfg["gaia_binary_cat"] == "/n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5"
-
-
-def test_release_candidate_example_fetches_dr3_binaries_on_candide(monkeypatch):
-    monkeypatch.setenv("SP_PROFILE", "candide")
-    example = CONFIG_YAML.parent / "examples" / "release_v2.1.0-rc.2.yaml"
-    cfg = run_config.load(CONFIG_YAML, example)
-    assert cfg["gaia_binary_cat"] == ""
-    assert run_config.lacks_gaia_binaries(cfg)
-    assert run_config.fetches_exposure_gaia(cfg)

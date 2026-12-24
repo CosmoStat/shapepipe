@@ -103,6 +103,10 @@ input_types:
 # inputs/{tiles,exposures,gaia,aux}/ and masks/. A campaign
 # is runs/<run>/: its tile list (tiles.txt, unless the run config names
 # another `tile_list:`) and its products.
+#
+# shards: the shape of the campaign's jobs, key by key over the machine's entry
+# (scripts/shards.py says what each key means). `publish_exp: true` also keeps
+# the products of each exposure, its PSF files among them.
 
 machines:
   fir:

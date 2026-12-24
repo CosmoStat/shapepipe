@@ -4,7 +4,6 @@ import re
 
 import pytest
 
-from shapepipe.modules.ngmix_package.ngmix import WEIGHT_SOURCE
 from tests.workflow.harness import EXAMPLES, Campaign
 from tests.workflow.params import params_pin
 
@@ -23,7 +22,7 @@ TESTED = {
     "tractor_photometry": True,
     "frostz_photoz": True,
 }
-TESTED_TRACTOR = {"sky_refit_sigma": 5.0, "n_workers": 8}
+TESTED_TRACTOR = {"n_workers": 8}
 
 
 def _plan(campaign, resolve_dag):
@@ -67,9 +66,8 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
             r"\w*)='(.*)'$", ngmix, re.MULTILINE))
     data, sims = options["data"], options["image_sims"]
     assert data.pop("SP_NGMIX_WEIGHT_SOURCE") == "exposure_weight"
+    assert sims.pop("SP_NGMIX_WEIGHT_SOURCE") == "bkg_rms"
     assert data == sims
-    # Unset, the module takes its own default.
-    assert WEIGHT_SOURCE == "bkg_rms"
 
 
 def _self_contained(tmp_path):

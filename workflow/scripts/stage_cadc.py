@@ -3,8 +3,8 @@
 
 `sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It
 fetches every tile it is given (image and weight in r and in each of the bands
-measured into `inputs.tiles`) and the exposures the tile was stacked from (image, weight, flag) into `inputs.exposures`. The
-HISTORY cards of the r coadd's header name them, which come from the archive
+measured into `inputs.tiles`) and the exposures the tile was stacked from
+(image, weight, flag) into `inputs.exposures`. The HISTORY cards of the r coadd's header name them, which come from the archive
 without the image. Files come shard by shard, so that the first shards can run
 while the rest stage. A run that masks Gaia stars itself (run_config.fetches_gaia)
 also gets the stars around each tile, and one that chooses or colours its PSF

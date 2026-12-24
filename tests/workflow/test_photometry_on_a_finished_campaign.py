@@ -59,19 +59,14 @@ def test_the_catalogue_is_remade_with_its_stamps(finished, resolve_dag, mode):
         assert ("tile_ngmix", tile) in needed
 
 
-@pytest.mark.parametrize("fused, table, rule", [
-    (True, "tractor_phot", "tile_tractor"),
-    (True, "frostz_sed", "tile_tractor"),
-    (False, "frostz_sed", "tile_frostz"),
-])
+@pytest.mark.parametrize("table", ["tractor_phot", "frostz_sed"])
 def test_photometry_that_reruns_remakes_the_stamps_too(
-        finished, resolve_dag, fused, table, rule):
+        finished, resolve_dag, table):
     """On tiles that have photometry, whatever reruns it (here a deleted table;
     a changed option schedules the same rule) takes the stamps along."""
     tractor, frostz = _phot_paths(finished.root)
     finished.config.update(
-        tractor=tractor, frostz={**frostz, "fused_with_tractor": fused},
-        gaia_colour_cat="none")
+        tractor=tractor, frostz=frostz, gaia_colour_cat="none")
     finished.write_config()
     seed_outputs(finished, resolve_dag)
     with resolve_dag(finished) as dag:
@@ -81,7 +76,7 @@ def test_photometry_that_reruns_remakes_the_stamps_too(
     with resolve_dag(finished) as dag:
         needed = _needed(dag)
     for tile in finished.ready:
-        assert {(rule, tile), ("tile_vignets", tile),
+        assert {("tile_tractor", tile), ("tile_vignets", tile),
                 ("tile_ngmix", tile), ("tile_make_cat", tile)} <= needed
 
 
@@ -90,21 +85,19 @@ def test_more_workers_rerun_nothing(tmp_path, resolve_dag):
     Snakemake rerun a finished job, its params and its shell template, alone."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     tractor, frostz = _phot_paths(tmp_path)
-    workers = {"tile_tractor": "SP_TRACTOR_N_WORKERS", "tile_frostz": "SP_FROSTZ_WORKERS"}
     triggers = []
     for n in (1, 5):
         campaign.config.update(
             tractor={**tractor, "n_workers": n},
-            frostz={**frostz, "fused_with_tractor": False, "n_workers": n},
+            frostz=frostz,
             gaia_colour_cat="none")
         campaign.write_config()
         with resolve_dag(campaign) as dag:
             triggers.append(sorted(
                 (job.rule.name, str(job.wildcards), str(job.rule.shellcmd),
                  str(dict(job.params.items()))) for job in dag.jobs))
-            for rule, name in workers.items():
-                for job in dag.jobs_for(rule):
-                    assert f"export {name}={n}\n" in job.shellcmd
+            for job in dag.jobs_for("tile_tractor"):
+                assert f"export SP_TRACTOR_N_WORKERS={n}\n" in job.shellcmd
     assert triggers[0] == triggers[1]
 
 

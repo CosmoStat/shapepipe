@@ -302,11 +302,17 @@ def fetches_exposure_gaia(config):
 
 
 def unknown_keys(defaults_text, run_text):
-    """The top-level keys of a run config that config.yaml does not name, set or
-    commented out, and that no value of the run config uses as $key."""
-    known = set(re.findall(r"^\W*(\w+):", defaults_text, re.M))
+    """The keys of a run config, those inside its mappings included, that config.yaml
+    mentions nowhere and that no value of the run config uses as $key."""
+    known = set(re.findall(r"\w+", defaults_text))
     used = {name for match in _VAR_RE.findall(run_text) for name in match}
-    return [k for k in yaml.safe_load(run_text) or {} if k not in known | used]
+
+    def keys(mapping):
+        for key, value in mapping.items():
+            yield key
+            if isinstance(value, dict):
+                yield from keys(value)
+    return [k for k in keys(yaml.safe_load(run_text) or {}) if k not in known | used]
 
 
 def load(config_yaml, run_config=None):
