@@ -106,6 +106,8 @@ class HscStampBundle:
         ``(N, S, S)`` float32 inverse-variance stamps (zero on masked pixels).
     flag : numpy.ndarray
         ``(N, S, S)`` int32 bitmask stamps (0 on clean pixels).
+    mask : numpy.ndarray
+        ``(N, S, S)`` int32 LSST bitmask stamps, every plane (0 off the coadd).
     psf : numpy.ndarray or None
         ``(N, S, S)`` float64 native ``CoaddPsf`` stamps, or ``None`` if
         ``eval_psf=False``.
@@ -125,6 +127,7 @@ class HscStampBundle:
     image: np.ndarray
     weight: np.ndarray
     flag: np.ndarray
+    mask: np.ndarray
     psf: Optional[np.ndarray]
     int_pos: np.ndarray
     offsets: np.ndarray
@@ -999,12 +1002,13 @@ class HscCoaddPsf:
         return stamps, valid
 
 
-def slice_stamps(image, positions_rc, rad):
+def slice_stamps(image, positions_rc, rad, corner=(0, 0)):
     """Extract ``(2*rad+1)`` stamps with zero padding at image edges.
 
     Uses the same ``round`` centring convention as
     ``vignetmaker.get_stamps`` (``int_pos = round(pos)``,
     ``offsets = pos - int_pos``) without copying the full coadd array.
+    ``image`` begins at pixel ``corner`` of the frame the positions are in.
     """
     rad = int(rad)
     size = 2 * rad + 1
@@ -1014,8 +1018,8 @@ def slice_stamps(image, positions_rc, rad):
     offsets = pos - int_pos
     stamps = np.zeros((len(pos), size, size), dtype=image.dtype)
     for k, (row, col) in enumerate(int_pos):
-        r0, r1 = row - rad, row + rad + 1
-        c0, c1 = col - rad, col + rad + 1
+        r0, c0 = row - rad - corner[0], col - rad - corner[1]
+        r1, c1 = r0 + size, c0 + size
         sr0, sr1 = max(r0, 0), min(r1, ny)
         sc0, sc1 = max(c0, 0), min(c1, nx)
         if sr0 < sr1 and sc0 < sc1:
@@ -1048,6 +1052,8 @@ class HscCoadd:
         self._image = None
         self._mask = None
         self._variance = None
+        # Pixel (row, col) of the coadd where the planes in memory begin.
+        self._corner = (0, 0)
 
         if fitsio is not None:
             with fitsio.FITS(self.path, "r") as f:
@@ -1127,30 +1133,19 @@ class HscCoadd:
                 bits |= 1 << self.mask_bits[name]
         return bits
 
-    def weight_and_flag(self, bad_mask_planes=DEFAULT_BAD_MASK_PLANES):
-        """Build inverse-variance weight and ShapePipe-style bad-pixel flag.
-
-        Returns
-        -------
-        weight : numpy.ndarray
-            float32 inverse variance, zeroed on masked or invalid pixels.
-        flag : numpy.ndarray
-            int32 mask (0 on clean pixels, non-zero on bad pixels).
-
-        """
-        bad_bits = self.bad_bitmask(bad_mask_planes)
-        bad_mask = (self.mask & bad_bits) != 0
-        var = self.variance
-        good = (
-            (~bad_mask)
-            & np.isfinite(self.image)
-            & np.isfinite(var)
-            & (var > 0)
+    def crop(self, ra_deg, dec_deg, reach):
+        """Keep in memory only the pixels within ``reach`` of the box that these positions span."""
+        x, y = self.wcs.all_world2pix(ra_deg, dec_deg, 0)
+        (r0, r1), (c0, c1) = (
+            np.clip([np.floor(p.min()) - reach, np.ceil(p.max()) + reach + 1], 0, n)
+            .astype(int)
+            for p, n in zip((y, x), self.shape)
         )
-        weight = np.zeros_like(var, dtype=np.float32)
-        weight[good] = 1.0 / var[good]
-        flag = np.where(good, 0, (self.mask & bad_bits) | np.where(good, 0, 1))
-        return weight, flag.astype(np.int32)
+        self._image, self._mask, self._variance = (
+            plane[r0:r1, c0:c1].copy()
+            for plane in (self.image, self.mask, self.variance)
+        )
+        self._corner = (r0, c0)
 
     def extract_stamps(
         self,
@@ -1219,6 +1214,7 @@ class HscCoadd:
         img_stamps = np.zeros((n, stamp_size, stamp_size), dtype=np.float32)
         wt_stamps = np.zeros((n, stamp_size, stamp_size), dtype=np.float32)
         flg_stamps = np.ones((n, stamp_size, stamp_size), dtype=np.int32)
+        mask_stamps = np.zeros((n, stamp_size, stamp_size), dtype=np.int32)
         psf_stamps = (
             np.zeros((n, stamp_size, stamp_size), dtype=np.float64)
             if eval_psf
@@ -1233,6 +1229,7 @@ class HscCoadd:
                 image=img_stamps,
                 weight=wt_stamps,
                 flag=flg_stamps,
+                mask=mask_stamps,
                 psf=psf_stamps,
                 int_pos=int_pos,
                 offsets=offsets,
@@ -1242,20 +1239,23 @@ class HscCoadd:
 
         idx = np.where(in_bounds)[0]
         pos_rc = np.column_stack((y_pix[idx], x_pix[idx]))
-        weight, flag = self.weight_and_flag(bad_mask_planes=bad_mask_planes)
+        (im_v, ip_rc, off_rc), (mask_v, _, _), (var_v, _, _) = (
+            slice_stamps(plane, pos_rc, rad, self._corner)
+            for plane in (self.image, self.mask, self.variance)
+        )
 
-        im_v, ip_rc, off_rc = slice_stamps(self.image, pos_rc, rad)
-        wt_v, _, _ = slice_stamps(weight, pos_rc, rad)
-        fl_v, _, _ = slice_stamps(flag, pos_rc, rad)
-
-        # Clean any non-finite pixels inside zero-padded science stamps
-        bad_pix = ~np.isfinite(im_v) | (wt_v <= 0)
-        im_v = np.where(np.isfinite(im_v), im_v, 0.0)
-        fl_v = np.where(bad_pix, np.where(fl_v != 0, fl_v, 1), 0)
-
-        img_stamps[idx] = im_v
-        wt_stamps[idx] = wt_v
-        flg_stamps[idx] = fl_v
+        # Inverse variance, 0 on flagged pixels: masked, not finite, or
+        # beyond the coadd, where the variance is 0.
+        bad_bits = mask_v & self.bad_bitmask(bad_mask_planes)
+        good = (
+            (bad_bits == 0) & np.isfinite(im_v) & np.isfinite(var_v) & (var_v > 0)
+        )
+        img_stamps[idx] = np.where(np.isfinite(im_v), im_v, 0.0)
+        wt_stamps[idx] = np.divide(
+            1.0, var_v, out=np.zeros_like(var_v), where=good
+        )
+        flg_stamps[idx] = np.where(good, 0, bad_bits | 1)
+        mask_stamps[idx] = mask_v
         int_pos[idx] = ip_rc
         offsets[idx] = off_rc
         valid[idx] = True
@@ -1273,6 +1273,7 @@ class HscCoadd:
             image=img_stamps,
             weight=wt_stamps,
             flag=flg_stamps,
+            mask=mask_stamps,
             psf=psf_stamps,
             int_pos=int_pos,
             offsets=offsets,

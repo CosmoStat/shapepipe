@@ -30,13 +30,9 @@ import pytest
 
 from shapepipe.modules.frostz_package.frostz import FrostzBundle
 from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
-from shapepipe.modules.ngmix_package import numba_metacal
-from shapepipe.modules.ngmix_package import per_image_detection as pid
-from shapepipe.modules.ngmix_package.batches import obs_arrays
 from shapepipe.modules.ngmix_package.gpu_server import Server
 from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,
-    _average_psf_fits,
     make_backend,
 )
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
@@ -681,55 +677,58 @@ def test_ngmix_on_the_tile_detections(pair, metacal_noise):
         _same_psf(one.reconv, other.reconv)
 
 
+@pytest.fixture(scope="module")
+def field(tmp_path_factory):
+    """Exposures of galaxies alone, in a pair and on a border between patches;
+    a cosmic ray crosses one of them on the first exposure."""
+    return per_image_cases.draw(
+        tmp_path_factory.mktemp("field") / "exp", per_image_cases.FIELD, ray=2)
+
+
 @functools.cache
-def _rows_detected_on_each_image(engine):
-    """Each scene's rows, reconvolution PSF and original PSF."""
-    scene, pair = per_image_cases.scene, per_image_cases.PAIR
-    scenes = [
-        (scene(pair, seed=11), pid.Candidate()),
-        (scene(pair, centre=(-1.0, 0.0), seed=12), pid.Candidate([(2.0, 0.0)])),
-        (scene([(0.3, -0.2, 400.0, 0.4, 0.2, -0.1)], seed=13), pid.Candidate()),
-        (scene(pair, seed=14, streak=(25, 30)), pid.Candidate()),
-    ]
-    prior = per_image_cases.PRIOR
-    if engine == "numba":
-        fits = [numba_metacal.metacal_fit_per_image(
-            obs, prior, "fusion", candidate) for obs, candidate in scenes]
-        return [(rows, _average_psf_fits(reconv), _average_psf_fits(orig))
-                for rows, reconv, orig in fits]
-    with (_ngmix_server() if engine == "server"
-          else jax.default_device(_device(engine))):
-        backend = make_backend("jax", per_image=True, metacal_noise="fusion",
-                               metacal_psf="fitgauss")
-        return [(r.rows, r.reconv, r.orig) for r in backend._fit_per_image(
-            [candidate for _, candidate in scenes],
-            [obs_arrays(obs) for obs, _ in scenes],
-            [pid.flagged_pixels(obs) for obs, _ in scenes],
-            [prior.cen_prior.sigma1] * len(scenes))]
+def _rows_detected_on_each_image(engine, field):
+    """Each image's catalogue of the module run on two patches."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(per_image_cases.ex, "evaluate_galaxy_psf",
+                      per_image_cases.drawn_psf)
+        run = functools.partial(per_image_cases.run, field, [(0.0, 3.0), (9.0, -8.0)])
+        if engine == "numba":
+            return run()
+        with (_ngmix_server() if engine == "server"
+              else jax.default_device(_device(engine))):
+            return run(backend="jax")
 
 
 def _same_rows(a, b):
-    """The rows detected on each image, their fits, and the PSF columns."""
-    for (_, *psfs_a), (_, *psfs_b) in zip(a, b):
-        for one, other in zip(psfs_a, psfs_b):
-            _same_psf(one, other)
-    a, b = ([rows for rows, *_ in results] for results in (a, b))
-    assert [len(rows) for rows in a] == [len(rows) for rows in b] == [2, 1, 1, 2]
-    fits_a, fits_b = ([row[t] for rows in results for row in rows
-                       for t in METACAL_TYPES if row[t]["detected"]]
-                      for results in (a, b))
-    assert len(fits_a) == 5 * 6
-    for one, other in zip(fits_a, fits_b, strict=True):
-        for key in ("det_status", "det_area", "det_n_seg", "det_central"):
-            assert one[key] == other[key], key
-    for key in ("det_u", "det_v"):
-        _within(f"{key} [arcsec]",
-                [other[key] - one[key] for one, other in zip(fits_a, fits_b)],
-                1e-12)
-    _same_fits(fits_a, fits_b)
+    """The rows detected on each image, their fits, and the PSF columns.
+
+    Patches are searched in float32, so a row's center [arcsec] carries a
+    rounding error of ``EPS32``. The galaxy's stamp and its PSFs are cut there
+    and fitted in float64: the PSF columns [1, arcsec^2] move by as much, and
+    the fits by less than 1e-5 of their errors.
+    """
+    for t in METACAL_TYPES:
+        one, other = a[t], b[t]
+        assert np.sum(one["detected"]) >= len(per_image_cases.FIELD), t
+        for key in one.dtype.names:
+            if one[key].dtype.kind != "f":
+                assert np.array_equal(one[key], other[key]), (t, key)
+        on = one["detected"] == 1
+        one, other = one[on], other[on]
+        assert np.all(one["flags"] == 0), t
+        for key in ("ra", "dec", "ra_stamp", "dec_stamp"):
+            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, EPS32)
+        for key in ("g1", "g2", "T", "flux"):
+            err = one[f"{key}_err"]
+            _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, 1e-5)
+            _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, 1e-6)
+        for key in ("s2n", "det_nu"):
+            _within(f"{t} {key}, relative", other[key] / one[key] - 1, 1e-6)
+        for key in ("g1_psf_orig", "g2_psf_orig", "T_psf_orig", "T_psf_reconv"):
+            _within(f"{t} {key}", other[key] - one[key], EPS32)
 
 
-def test_ngmix_through_its_server():
+def test_ngmix_through_its_server(field):
     """The path a job with GPUs takes: one server cuts the objects of several
     ngmix processes into its own batches. Each object's numbers are those of
     a direct fit, on whichever device JAX uses by default."""
@@ -737,16 +736,16 @@ def test_ngmix_through_its_server():
     a, b = (_fits_on_the_tile_detections(e, "fusion") for e in (device, "server"))
     _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
                  for results in (a, b)))
-    a, b = (_rows_detected_on_each_image(e) for e in (device, "server"))
+    a, b = (_rows_detected_on_each_image(e, field) for e in (device, "server"))
     _same_rows(a, b)
 
 
 @pairs("numba", "cpu", "gpu")
-def test_ngmix_detecting_on_each_image(pair):
+def test_ngmix_detecting_on_each_image(pair, field):
     """Rows detected on each metacalibrated image: the same rows and fits.
 
     A row's outline is a set of pixels above a threshold in units of the
-    noise, so it is identical unless a pixel lies within rounding, 1e-13, of
-    the threshold; its center is a float64 mean over them.
+    noise, so it is identical unless a pixel lies within rounding, ``EPS32``,
+    of the threshold.
     """
-    _same_rows(*(_rows_detected_on_each_image(engine) for engine in pair))
+    _same_rows(*(_rows_detected_on_each_image(engine, field) for engine in pair))

@@ -641,14 +641,17 @@ def test_make_cat_runner_ships_every_detection_unclassified(tmp_path):
 def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
     """Each object per-image detection found is a row beside its tile row.
 
-    Tile row 1 has two slots, 2 none and 3 one. The 1P image found nothing in
-    row 1's second slot. The ngmix rows arrive in another order than the
-    tile's.
+    Two are nearest to tile row 1, none to 2 and one to 3. The 1P image found
+    nothing in row 1's second. The ngmix rows arrive in another order than the
+    tile's. Each row's position and masks are its own, not the tile object's.
     """
-    slots = [(3, 0), (1, 1), (1, 0)]
+    slots = [(3, 0), (1, 0), (1, 1)]
     tile_sexcat_path = tmp_path / "tile_sexcat-350-100.fits"
-    sexcat = _numbered_data([1, 2, 3])
-    sexcat["X_IMAGE"] = [10.0, 20.0, 30.0]
+    sexcat = np.array(
+        [(1, 10.0, 150.1, 30.1), (2, 20.0, 150.2, 30.2), (3, 30.0, 150.3, 30.3)],
+        dtype=[("NUMBER", "i8"), ("X_IMAGE", "f8"), ("XWIN_WORLD", "f8"),
+               ("YWIN_WORLD", "f8")],
+    )
     _write_sex_like_cat(tile_sexcat_path, sexcat)
     galaxy_psf_path = tmp_path / "galaxy_psf-350-100.sqlite"
     _write_galaxy_psf_cat(galaxy_psf_path, dict.fromkeys([1, 2, 3], "empty"))
@@ -663,10 +666,12 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
                 name: np.full(len(slots), fill, dtype=dtype)
                 for name, (fill, dtype) in PER_IMAGE_COLUMNS.items()
             }
-            columns["slot"][:] = [slot for _, slot in slots]
             columns["detected"][:] = seen
-            columns["det_nu"][:] = np.where(seen, [30.0, 11.0, 10.0], np.nan)
-            hdu.data["g1"] = [0.3, 0.11, 0.1]
+            columns["ra_stamp"] = np.array([150.31, 150.11, 150.12])
+            columns["dec_stamp"] = np.array([30.31, 30.11, 30.12])
+            columns["ra"], columns["dec"] = columns["ra_stamp"], columns["dec_stamp"]
+            columns["det_nu"][:] = np.where(seen, [30.0, 10.0, 11.0], np.nan)
+            hdu.data["g1"] = [0.3, 0.1, 0.11]
             tables.append(fits.BinTableHDU.from_columns(
                 hdu.columns + fits.ColDefs([
                     fits.Column(name=k, format=fits.column._convert_record2fits(v.dtype), array=v)
@@ -675,8 +680,16 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
             ))
         fits.HDUList(tables).writeto(ngmix_path, overwrite=True)
 
+    healsparse = pytest.importorskip("healsparse")
+    mask = healsparse.HealSparseMap.make_empty(32, 32768, bool)
+    mask.update_values_pos(np.array([150.12]), np.array([30.12]), True, lonlat=True)
+    mask.write(str(tmp_path / "stars.hsp"))
+
     config = CustomParser()
-    config.read_dict({"MAKE_CAT_RUNNER": {"SHAPE_MEASUREMENT_TYPE": "ngmix"}})
+    config.read_dict({"MAKE_CAT_RUNNER": {
+        "SHAPE_MEASUREMENT_TYPE": "ngmix",
+        "MASK_EXT_PATHS": f"Stars:{tmp_path}/stars.hsp",
+    }})
     make_cat_runner(
         [str(tile_sexcat_path), str(galaxy_psf_path), str(ngmix_path)],
         {"output": str(tmp_path)}, "-350-100", config, "MAKE_CAT_RUNNER",
@@ -687,6 +700,11 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
         npt.assert_array_equal(cat["NUMBER"][()], [1, 1, 2, 3])
         npt.assert_array_equal(cat["X_IMAGE"][()], [10.0, 10.0, 20.0, 30.0])
         npt.assert_array_equal(cat["NGMIX_SLOT"][()], [0, 1, 0, 0])
+        npt.assert_array_equal(cat["RA"][()], [150.11, 150.12, 150.2, 150.31])
+        npt.assert_array_equal(cat["DEC"][()], [30.11, 30.12, 30.2, 30.31])
+        npt.assert_allclose(cat["TILE_OBJECT_DIST"][()], [47.6, 95.2, 0.0, 47.5], atol=0.2)
+        # The map masks one square around the second row of tile object 1.
+        npt.assert_array_equal(cat["MASK_Stars"][()], [False, True, False, False])
         npt.assert_array_equal(cat["NGMIX_DETECTED_NOSHEAR"][()], [1, 1, 0, 1])
         npt.assert_array_equal(cat["NGMIX_DETECTED_1P"][()], [1, 0, 0, 1])
         npt.assert_allclose(cat["NGMIX_G1_NOSHEAR"][()], [0.1, 0.11, -10.0, 0.3])
@@ -699,9 +717,26 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
         }
         assert asked == {
             name for name in cat
-            if name == "NGMIX_SLOT"
+            if name in ("NGMIX_SLOT", "RA", "DEC", "TILE_OBJECT_DIST")
             or name.startswith(("NGMIX_DET", "NGMIX_RA_", "NGMIX_DEC_"))
         }
+
+
+def test_a_galaxy_found_from_two_patches_is_one_row_per_image():
+    """The later row of a pair within 0.3 arcsec goes, on each image on its
+    own; a galaxy 1 arcsec away, and one the other image alone repeats, stay."""
+    n = 4
+    ra = 10.0 + np.array([0.0, 0.05, 1.0, 5.0]) / 3600 / np.cos(np.radians(30.0))
+    cat = {"NGMIX_SLOT": np.zeros(n)}
+    for t in ("1M", "1P", "2M", "2P", "NOSHEAR"):
+        cat[f"NGMIX_DETECTED_{t}"] = np.ones(n, dtype=int)
+        cat[f"NGMIX_FLAGS_{t}"] = np.zeros(n)
+        cat[f"NGMIX_RA_{t}"], cat[f"NGMIX_DEC_{t}"] = ra.copy(), np.full(n, 30.0)
+    cat["NGMIX_DETECTED_1P"][0] = 0
+    make_cat.drop_doubles(cat)
+    npt.assert_array_equal(cat["NGMIX_DETECTED_NOSHEAR"], [1, 0, 1, 1])
+    npt.assert_array_equal(cat["NGMIX_FLAGS_NOSHEAR"] != 0, [False, True, False, False])
+    npt.assert_array_equal(cat["NGMIX_DETECTED_1P"], [0, 1, 1, 1])
 
 
 def test_make_cat_runner_n_epoch_excludes_unvalidated_psf_epochs(tmp_path):

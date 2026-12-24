@@ -62,13 +62,14 @@ def test_tile_detect_joins_the_catalogue_iff_unions(
 
 
 def test_clean_exposure_waits_on_persist_iff_psf(campaign, dag):
-    """Reclamation waits for persistence and exactly its in-scope readers."""
+    """Reclamation waits for persistence and exactly its in-scope readers,
+    which read the exposures until their final catalogue exists."""
     jobs = dag.jobs_for("clean_exposure")
     assert {job.wildcards.exp for job in jobs} == set(campaign.exposures)
     for job in jobs:
         exp = job.wildcards.exp
         expected = [
-            campaign.tile_manifest(tile, "tile_vignets")
+            campaign.final_cat(tile)
             for tile, exposures in campaign.ready.items() if exp in exposures
         ]
         if campaign.psf_model != "fake":
@@ -338,7 +339,7 @@ def test_blend_handling_reaches_ngmix_only_under_uberseg(
     surfaces = {}
     for blend in (None, "noisefill", "uberseg"):
         campaign = Campaign(tmp_path / str(blend), "data", "psfex")
-        campaign.config["tile_detection"] = detection
+        campaign.config.update(tile_detection=detection, per_image_detection=False)
         if blend is not None:
             campaign.config["blend_handling"] = blend
         campaign.write_config()

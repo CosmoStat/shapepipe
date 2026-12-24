@@ -13,6 +13,11 @@ from ngmix import Jacobian
 from ngmix.observation import Observation, ObsList
 
 from shapepipe.modules.ngmix_package import numba_metacal as nm
+from shapepipe.modules.ngmix_package.batches import obs_arrays
+from shapepipe.modules.ngmix_package.per_image_detection import (
+    coadder_from_arrays,
+    defect_masks,
+)
 
 DIM = 51
 SCALE = 0.187
@@ -44,13 +49,17 @@ def coadd_epochs(constant=(), once=(), seed=0, fwhm=FWHM):
             psf=Observation(pim, weight=np.full_like(pim, 1e10), jacobian=jac),
             noise=rng.normal(size=img.shape),
         ))
-    ims, _, _, coadder = nm.per_image_decisions(obs, "fusion")
-    return ims, coadder
+    arrays = obs_arrays(obs)
+    ims, sigma, nvf, tables = nm._metacal_epochs(arrays, noise_table=True)
+    return ims, coadder_from_arrays(
+        arrays["jac"], arrays["offset"], arrays["weight"], defect_masks(obs),
+        nvf, tables, sigma,
+    )
 
 
-def detected_at(coadder, images, u, v):
-    """The label within an arcsecond of ``(u, v)``: positive detected, negative not, 0 none."""
-    labels, status, _, _ = coadder.decisions(images)
+def detected_at(coadder, ims, t, u, v):
+    """The label on image ``t`` within an arcsecond of ``(u, v)``: positive detected, negative not, 0 none."""
+    labels, status, _, _ = coadder.decisions(ims[t], t)
     near = labels[np.hypot(coadder.grid.u - u, coadder.grid.v - v) < 0.4]
     near = near[near != 0]
     if near.size == 0:
@@ -65,9 +74,9 @@ def test_a_trail_in_one_epoch_is_no_detection_and_masks_its_neighbours(flux):
     trail = (0.0, 0.0, flux, 0.5, 0.6)
     galaxy = (3.0, 0.0, 1500.0, 0.3, 0.0)
     ims, coadder = coadd_epochs(constant=[galaxy], once=[trail])
-    for images in ims:
-        assert detected_at(coadder, images, 0.0, 0.0) < 0
-        assert detected_at(coadder, images, 3.0, 0.0) > 0
+    for t in range(5):
+        assert detected_at(coadder, ims, t, 0.0, 0.0) < 0
+        assert detected_at(coadder, ims, t, 3.0, 0.0) > 0
 
 
 @pytest.mark.parametrize("flux", [300.0, 3000.0, 30000.0])
@@ -75,11 +84,11 @@ def test_a_constant_source_passes_in_any_seeing(flux):
     pair = [(-1.2, 0.0, flux, 0.3, 0.2), (1.2, 0.0, 0.5 * flux, 0.2, 0.0)]
     for seed in range(5):
         ims, coadder = coadd_epochs(constant=pair, seed=seed)
-        for images in ims:
-            assert detected_at(coadder, images, -1.2, 0.0) > 0
-            assert detected_at(coadder, images, 1.2, 0.0) > 0
+        for t in range(5):
+            assert detected_at(coadder, ims, t, -1.2, 0.0) > 0
+            assert detected_at(coadder, ims, t, 1.2, 0.0) > 0
 
 
 def test_a_detection_with_one_epoch_passes():
     ims, coadder = coadd_epochs(once=[(0.0, 0.0, 1500.0, 0.3, 0.0)], fwhm=(0.7,))
-    assert all(detected_at(coadder, images, 0.0, 0.0) > 0 for images in ims)
+    assert all(detected_at(coadder, ims, t, 0.0, 0.0) > 0 for t in range(5))

@@ -21,8 +21,9 @@ run config's `outputs.products_dir`:
                           tile has a final catalogue
       MANIFEST.sha256     every published file
       work_keep.tar       the node-local root minus the image, the Snakemake
-                          state and the exposures' split images: everything
-                          tile_ngmix and its successors read. Written when
+                          state and, unless ngmix detects on each image and
+                          so reads the exposures, their split images:
+                          everything tile_ngmix and its successors read. Written when
                           `shards.keep_work` is set, and by the prep half of
                           a split shard (below). With `shards.keep_dir` the
                           tar is written to <keep_dir>/<shard>.tar and
@@ -94,6 +95,9 @@ import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
+# More with HSC z (hsc_z_dir): each ngmix process reads the tile's z coadd,
+# and peaks at 2.5 GB on the numba engine, against 1.3 GB without.
+HSC_Z_MEM_MB = 1500
 
 
 def uses_pixel_psf(cfg):
@@ -169,12 +173,15 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         # GPU Tractor/frostz executes inside the persistent server; reserve
         # 2 CPU threads for concurrent band loading without locking the node.
         set_threads.append("tile_tractor=2")
+    ngmix_mem_mb = NGMIX_MEM_MB.get(pass_cfg.get("ngmix_backend"), 14000)
+    if pass_cfg.get("hsc_z_dir"):
+        ngmix_mem_mb += HSC_Z_MEM_MB
     return [
         "--set-threads",
         *set_threads,
         "--set-resources",
         f"exp_psf:mem_mb={exp_psf_mem_mb}*attempt",
-        f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
+        f"tile_ngmix:mem_mb={ngmix_mem_mb}*attempt",
     ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.
 MEM_FRACTION = 0.88
@@ -188,9 +195,11 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "FPEB_DEG",
                    "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "single_epoch", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
-# Left out of work_keep.tar: rebuilt by every job, or read by nothing from
-# tile_ngmix on (the split exposure images are ~9 GB per exposure).
-KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state", "./work/exp/*/*/output")
+# Left out of work_keep.tar: rebuilt by every job.
+KEEP_EXCLUDE = ("./image", "./tmp", "./cache", "./state")
+# Left out too unless ngmix detects on each image: the split exposure images,
+# ~9 GB per exposure, which nothing else reads from tile_ngmix on.
+KEEP_EXCLUDE_EXPOSURES = "./work/exp/*/*/output"
 
 
 def allocation_mem_mb():
@@ -718,8 +727,10 @@ def main():
         tar = Path(shards["keep_dir"]) / f"{dest.name}.tar" if shards.get("keep_dir") \
             else dest / "work_keep.tar"
         tar.parent.mkdir(parents=True, exist_ok=True)
+        exclude = KEEP_EXCLUDE if cfg["per_image_detection"] \
+            else (*KEEP_EXCLUDE, KEEP_EXCLUDE_EXPOSURES)
         subprocess.run(["tar", "--format=posix", "-cf", str(tar), "-C", str(local),
-                        *(f"--exclude={x}" for x in KEEP_EXCLUDE), "."], check=True)
+                        *(f"--exclude={x}" for x in exclude), "."], check=True)
         if tar.parent != dest:
             (dest / "work_keep.tar").symlink_to(tar)
     if split == "finish" and complete and not shards.get("keep_work"):

@@ -16,6 +16,7 @@ import h5py
 import numpy as np
 from sqlitedict import decode as _sqlite_decode
 
+from shapepipe.modules.ngmix_package.exposures import doubles
 from shapepipe.modules.ngmix_package.ngmix import (
     HSC_Z_COLUMNS,
     PER_IMAGE_COLUMNS,
@@ -129,18 +130,41 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     return columns
 
 
+def slots(numbers):
+    """How many earlier entries of ``numbers`` equal each one: the slot of
+    every ngmix row among those of its tile object."""
+    seen = Counter()
+    out = np.empty(len(numbers), dtype=np.int16)
+    for i, number in enumerate(numbers):
+        out[i] = seen[number]
+        seen[number] += 1
+    return out
+
+
 def expand_slots(final_cat, ngmix_cat_path):
     """Give every row of per-image detection its row of the final catalogue.
 
-    With ``PER_IMAGE_DETECTION`` ngmix returns zero, one or several rows per
-    tile row, numbered by ``slot``. Each tile row is repeated once per slot,
-    so its tile-level columns (position, photometry, masks) stand beside
-    every shape measured in its cell; a tile row without any keeps one row,
-    which no image detected. Adds ``NGMIX_SLOT``; the rows with slot 0 are
-    the tile catalogue in its own order.
+    With ``PER_IMAGE_DETECTION`` an ngmix row names the tile object nearest
+    to it, which can have none, one or several. Each tile row is repeated once
+    per ngmix row, so its photometry stands beside every shape measured
+    nearest to it; a tile row without any keeps one row, which no image
+    detected. The photometry is the galaxy's own only where ``RA``, ``DEC``
+    fall on the tile object. Adds
 
-    A catalogue made from the tile's own detections has no ``slot`` column,
-    and ``final_cat`` is left as it is.
+    - ``NGMIX_SLOT`` (:func:`slots`); the rows with slot 0 are the tile
+      catalogue in its own order;
+    - ``RA``, ``DEC`` [deg]: the centre of the stamp the row's five images are
+      fitted on, within 0.4 arcsec of each image's own ``NGMIX_RA_<TYPE>``,
+      ``NGMIX_DEC_<TYPE>``; the tile object's where nothing was fitted. Sky
+      masks and tile overlaps are decided there;
+    - ``TILE_OBJECT_DIST`` [arcsec]: from there to the tile object. A
+      diagnostic, not a cut: the rows far from a tile object are the galaxies
+      the tile's one detection missed, and dropping them selects on that
+      detection, which does not respond to shear. They keep the photo-z they
+      have, and the n(z) describes them with it.
+
+    A catalogue made from the tile's own detections has no ``detected``
+    column, and ``final_cat`` is left as it is.
 
     Parameters
     ----------
@@ -154,19 +178,52 @@ def expand_slots(final_cat, ngmix_cat_path):
     ngmix_cat = file_io.FITSCatalogue(ngmix_cat_path)
     ngmix_cat.open()
     data = ngmix_cat.get_data()
-    if "slot" not in data.dtype.names:
+    if "detected" not in data.dtype.names:
         ngmix_cat.close()
         return
-    counts = Counter(data["id"].tolist())
+    numbers = data["id"].tolist()
+    counts = Counter(numbers)
+    stamps = dict(zip(
+        zip(numbers, slots(numbers).tolist()),
+        zip(data["ra_stamp"].tolist(), data["dec_stamp"].tolist()),
+    ))
     ngmix_cat.close()
 
     repeats = [max(counts[number], 1) for number in final_cat["NUMBER"].tolist()]
     for name, values in final_cat.items():
         final_cat[name] = np.repeat(values, repeats, axis=0)
-    final_cat["NGMIX_SLOT"] = np.concatenate(
-        [np.arange(n, dtype=np.int16) for n in repeats]
-        or [np.zeros(0, dtype=np.int16)]
+    final_cat["NGMIX_SLOT"] = slots(final_cat["NUMBER"].tolist())
+    rows = zip(final_cat["NUMBER"].tolist(), final_cat["NGMIX_SLOT"].tolist())
+    tile = zip(final_cat["XWIN_WORLD"].tolist(), final_cat["YWIN_WORLD"].tolist())
+    final_cat["RA"], final_cat["DEC"] = np.array(
+        [stamps.get(row, sky) for row, sky in zip(rows, tile)], dtype=float
+    ).reshape(-1, 2).T
+    ddec = final_cat["DEC"] - final_cat["YWIN_WORLD"]
+    dra = (final_cat["RA"] - final_cat["XWIN_WORLD"] + 180) % 360 - 180
+    final_cat["TILE_OBJECT_DIST"] = 3600 * np.hypot(
+        dra * np.cos(np.radians(final_cat["DEC"])), ddec
     )
+
+
+def drop_doubles(final_cat):
+    """Keep one of the rows that two patches of per-image detection give one galaxy.
+
+    On each metacalibrated image on its own, a detection that repeats an
+    earlier row's (:func:`.exposures.doubles`) becomes one the image does not
+    hold: ``NGMIX_DETECTED_<TYPE>`` 0, and ``NGMIX_FLAGS_<TYPE>`` as for a
+    row never fitted.
+
+    @sc [decision:detection.per_image_detection]
+    """
+    for shear in ("1M", "1P", "2M", "2P", "NOSHEAR"):
+        detected = final_cat[f"NGMIX_DETECTED_{shear}"]
+        rows = np.flatnonzero(detected == 1)
+        repeated = rows[doubles(
+            final_cat[f"NGMIX_RA_{shear}"][rows],
+            final_cat[f"NGMIX_DEC_{shear}"][rows],
+        )]
+        detected[repeated] = 0
+        final_cat[f"NGMIX_FLAGS_{shear}"][repeated] = get_type_flags({})
 
 
 def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
@@ -295,8 +352,9 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
 
     Query per-band external healsparse masks at each object's world position
     and write one ``MASK_<BAND>`` column per band into the final catalogue.
-    Object positions are read from the SExtractor windowed world coordinates
-    (``XWIN_WORLD`` = RA, ``YWIN_WORLD`` = Dec, both in degrees). Objects
+    Positions are the rows' own ``RA``, ``DEC`` in a catalogue of per-image
+    detection (:func:`expand_slots`), else the SExtractor windowed world
+    coordinates ``XWIN_WORLD``, ``YWIN_WORLD`` [deg]. Objects
     falling outside a map's coverage receive that map's sentinel value
     (``healsparse.HealSparseMap.get_values_pos`` returns the map's sentinel —
     ``-1`` for integer maps — verbatim), which is the documented off-map
@@ -306,8 +364,8 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
     shared with the ``mask_query`` module: one primitive, two consumers.
 
     @sc [decision:masking.sky_mask_application,label:scope] mask-columns-verbatim
-    Query ``XWIN_WORLD`` and ``YWIN_WORLD`` in catalogue order and pass the
-    ``query_map`` result to ``MASK_<BAND>`` unchanged.
+    Query the positions in catalogue order and pass the ``query_map`` result
+    to ``MASK_<BAND>`` unchanged.
 
     @sc [decision:masking.sky_mask_application,label:convention] mask-ext-ladder-columns
     The labels in ``MASK_EXT_PATHS`` are ``<flag value>_<name>`` for each map
@@ -327,8 +385,10 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
         Logging instance
 
     """
-    ra = final_cat["XWIN_WORLD"]
-    dec = final_cat["YWIN_WORLD"]
+    ra, dec = (
+        (final_cat["RA"], final_cat["DEC"]) if "RA" in final_cat
+        else (final_cat["XWIN_WORLD"], final_cat["YWIN_WORLD"])
+    )
     items = list(band_paths.items())
     for band, path in items:
         w_log.info(f"Query external mask for band {band}: {path}")
@@ -643,8 +703,7 @@ class SaveCatalogue:
         per_image = "NGMIX_SLOT" in self._final_cat
         ngmix_key, obj_key = ngmix_id.tolist(), self._obj_id.tolist()
         if per_image:
-            ngmix_slot = ngmix_cat_file.get_data()["slot"]
-            ngmix_key = list(zip(ngmix_key, ngmix_slot.tolist()))
+            ngmix_key = list(zip(ngmix_key, slots(ngmix_key).tolist()))
             obj_key = list(zip(obj_key, self._final_cat["NGMIX_SLOT"].tolist()))
         row_by_id = {}
         for row_i, nid in enumerate(ngmix_key):
@@ -723,8 +782,6 @@ class SaveCatalogue:
             for key in self._key_ends:
                 data = ngmix_cat_file.get_data(key)
                 for col, (fill, dtype) in PER_IMAGE_COLUMNS.items():
-                    if col == "slot":
-                        continue
                     values = np.full(n_obj, fill, dtype=dtype)
                     values[found] = data[col][src_idx]
                     self._add2dict(f"NGMIX_{col.upper()}_{key}", values)

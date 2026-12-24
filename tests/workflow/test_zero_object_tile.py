@@ -20,6 +20,8 @@ from tests.workflow.harness import Campaign, resolve
 def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatch):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.config["ngmix_chunks"] = 16  # Fir's configured static fan-out
+    # A per-image chunk is a range of sky patches, tested in test_ngmix_per_image.
+    campaign.config["per_image_detection"] = False
     campaign.write_config()
     tile = "124.220"  # one exposure in the campaign fixture
     run = campaign.run_dir / "tiles" / tile[:2] / tile

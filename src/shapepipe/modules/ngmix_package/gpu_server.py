@@ -44,6 +44,8 @@ from multiprocessing.connection import Client, Listener
 
 import numpy as np
 
+from shapepipe.modules.ngmix_package.batches import lanes
+
 # How long a partly filled batch waits for more objects of its bucket while
 # nothing else is queued.
 LINGER_S = 0.05
@@ -118,11 +120,12 @@ class Server:
                 sizes = {k: v for k, v in sizes.items() if v}
                 if sizes:
                     key = max(sizes, key=sizes.get)
-                    if sizes[key] >= self.batch or not self.cond.wait(LINGER_S):
+                    batch = lanes(self.batch, key[1][2])
+                    if sizes[key] >= batch or not self.cond.wait(LINGER_S):
                         break
                 else:
                     self.cond.wait()
-            pieces, room = [], self.batch
+            pieces, room = [], batch
             q = self.queues[key]
             while room and q:
                 req = q[0]
@@ -137,17 +140,17 @@ class Server:
     def device_loop(self):
         while True:
             (_, (program, n_e, n)), pieces = self.next_batch()
-            filled = sum(p[2] for p in pieces)
+            filled, batch = sum(p[2] for p in pieces), lanes(self.batch, n)
             arrays = []
             for k in pieces[0][0].arrays:
                 parts = [req.arrays[k][s:s + c] for req, s, c in pieces]
-                if filled < self.batch:
-                    pad = np.repeat(parts[0][:1], self.batch - filled, axis=0)
+                if filled < batch:
+                    pad = np.repeat(parts[0][:1], batch - filled, axis=0)
                     if k == "weight":
                         pad = np.zeros_like(pad)
                     parts.append(pad)
                 arrays.append(np.concatenate(parts))
-            cs = np.ones(self.batch)
+            cs = np.ones(batch)
             cs[:filled] = np.concatenate(
                 [req.cen_sigmas[s:s + c] for req, s, c in pieces])
             # Release input buffers once a request's last slice has been copied
@@ -158,7 +161,7 @@ class Server:
             out = pieces[0][0].engine._fn(n, program)(*arrays, cs)
             self.inflight.put((t0, out, pieces))
             self.stats["objects"] += filled
-            self.stats["padded"] += self.batch - filled
+            self.stats["padded"] += batch - filled
             self.stats["batches"] += 1
 
     def result_loop(self):

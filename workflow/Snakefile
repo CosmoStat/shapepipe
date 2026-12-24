@@ -750,9 +750,11 @@ DEFECT_FILL = config.get("defect_fill") or ""
 DEFECT_WEIGHTING = config.get("defect_weighting") or ""
 METACAL_NOISE = config.get("metacal_noise") or ""
 METACAL_PSF = config.get("metacal_psf") or ""
-# Detection, deblending, centres and neighbour masks decided again on each
-# metacalibrated image (SP_PER_IMAGE_DETECTION -> PER_IMAGE_DETECTION). Unset,
-# it follows native_detection_cols where metacal alone measures shapes
+# Detection, deblending, centres and neighbour masks decided on each
+# metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
+# tile_ngmix then reads the exposures themselves, tile_vignets cuts no galaxy
+# stamps, and the exposures stay until the tile's final_cat exists. Unset, it
+# follows native_detection_cols where metacal alone measures shapes
 # (run_config.apply_defaults).
 # @sc [decision:detection.per_image_detection]
 PER_IMAGE_DETECTION = config["per_image_detection"]
@@ -833,13 +835,15 @@ if METACAL_PSF and METACAL_PSF not in _KERNELS.get(NGMIX_BACKEND, METACAL_PSFS):
 if PER_IMAGE_DETECTION and (
         NGMIX_BACKEND == "stock"
         or METACAL_NOISE != "fusion"
+        or (PSF_MODEL == "psfex" and not STAMP_PHASE)
         or SHAPE_ESTIMATOR != "metacal"):
     raise WorkflowError(
         "per_image_detection (on by default under tile_detection: sextractor)"
-        " needs ngmix_backend: numba or jax, metacal_noise: fusion and"
-        " shape_estimator: metacal; got"
-        f" {NGMIX_BACKEND}, {METACAL_NOISE or 'fixnoise'},"
-        f" {SHAPE_ESTIMATOR}. Change those, or set"
+        " needs ngmix_backend: numba or jax, metacal_noise: fusion,"
+        " stamp_phase (with psf_model: psfex) and shape_estimator: metacal;"
+        f" got {NGMIX_BACKEND},"
+        f" {METACAL_NOISE or 'fixnoise'}, {PSF_MODEL}"
+        f" (stamp_phase {STAMP_PHASE}), {SHAPE_ESTIMATOR}. Change those, or set"
         " per_image_detection: false to measure the tile's own detections.")
 
 # --- parse-time index build + load (D1) ------------------------------------
@@ -1228,7 +1232,7 @@ def frostz_targets():
 
 # Tiles that must not pin an exposure's store. See config.yaml: a permanently
 # failed tile otherwise holds every exposure it touches (~80) forever, because
-# its vignets manifest will never exist and its exposures are therefore never
+# its exposure_read file will never exist and its exposures are therefore never
 # eligible. Listing it here drops it from the consumer sets.
 CLEAN_IGNORE_TILES = set(config.get("clean_ignore_tiles") or [])
 
@@ -1242,10 +1246,21 @@ def tombstone(exp):
 
 
 def clean_consumers(exp):
-    """Every tile in the campaign that reads this exposure — the set whose
-    vignets must all exist before the store may go — minus the ignored tiles."""
+    """Every tile in the campaign that reads this exposure — the set that must
+    all be done with it (exposure_read) before the store may go — minus the
+    ignored tiles."""
     return sorted(t for t in exp_consumers(exp)
                   if t not in CLEAN_IGNORE_TILES)
+
+
+def exposure_read(tile):
+    """The file that says a tile no longer needs its exposures.
+
+    Its stamps' manifest, or, where ngmix itself reads the exposures
+    (per_image_detection), its final catalogue.
+    """
+    return (final_cat(tile) if PER_IMAGE_DETECTION
+            else tile_manifest(tile, "tile_vignets"))
 
 
 @functools.lru_cache(maxsize=1)
@@ -1256,7 +1271,7 @@ def clean_exposures():
     from campaign history, not just from this invocation's ready tiles.
 
     An exposure is eligible only when every consuming tile is either in this
-    run's scope or has already produced its vignets on disk. Without that test,
+    run's scope or is done with it (exposure_read). Without that test,
     requesting a tombstone for an exposure shared with a LATER batch would drag
     that batch's whole tile chain into this DAG through the clean rule's input —
     cleanup would otherwise expand the scope. Ineligible
@@ -1279,7 +1294,7 @@ def clean_exposures():
             continue
         # All consumers ignored: all([]) makes the exposure eligible.
         tiles = clean_consumers(exp)
-        if all(t in READY_SET or Path(tile_manifest(t, "tile_vignets")).exists()
+        if all(t in READY_SET or Path(exposure_read(t)).exists()
                for t in tiles):
             out.append(exp)
     return sorted(out)

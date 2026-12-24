@@ -11,6 +11,8 @@ import os
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from itertools import repeat
+from threading import Lock
 from typing import NamedTuple
 
 import galsim
@@ -24,12 +26,27 @@ from ngmix.gexceptions import GMixRangeError
 from ngmix.gmix import gmix_nb as _gmix_nb
 from ngmix.observation import Observation, ObsList
 from scipy.ndimage import binary_dilation, distance_transform_edt
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.ngmix_package.defect_interpolation import (
     fourfold,
     interpolable_defects,
     interpolate_defects,
+)
+from shapepipe.modules.ngmix_package.exposures import (
+    DOUBLE,
+    N_PATCHES,
+    PATCH_SIZE,
+    PatchGrid,
+    offset_sky,
+    sky_offset,
+)
+from shapepipe.modules.ngmix_package.per_image_detection import (
+    INTERPOLATED,
+    MISSING,
+    place,
 )
 from shapepipe.pipeline import file_io
 from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
@@ -168,26 +185,28 @@ def resolve_ngmix_backend(backend):
 SEED_BOX_RANK = True
 
 # Columns per-image detection adds to every HDU (see per_image_detection):
-# the row's slot within its tile row, whether the image detected it, how,
-# its existence significance, footprint area, the detected footprints in
-# its stamp, whether it is the footprint at the tile position, and the sky
-# position of the fitted centre. Each with its value where the image detected
-# nothing, and the final catalogue's type.
+# whether the image detected something in the row's slot, how, its existence
+# significance, footprint area, and the sky position of the fitted centre.
+# Each with its value where the image detected nothing, and the final
+# catalogue's type.
 PER_IMAGE_COLUMNS = {
-    'slot': (-1, 'int16'),
     'detected': (0, 'int8'),
     'det_status': (-1, 'int8'),
     'det_nu': (np.nan, 'float32'),
-    'det_area': (-1, 'int16'),
-    'det_n_seg': (-1, 'int16'),
-    'det_central': (-1, 'int8'),
+    'det_area': (-1, 'int32'),
     'ra': (np.nan, 'float64'),
     'dec': (np.nan, 'float64'),
 }
 
-# Tile rows farther than this [arcsec] from an object cannot bound its
-# Voronoi cell inside its 51-pixel stamp.
-PER_IMAGE_NEIGHBOUR_RADIUS = 15.0
+# The centre [deg] of the stamp a row's five images are fitted on.
+STAMP_COLUMNS = ('ra_stamp', 'dec_stamp')
+
+# Per-image detection: side [pixels] of the stamps its rows are fitted on, how
+# far [pixels] a patch's centre may lie off a CCD that still sees the patch's
+# cell, and the patches searched together.
+STAMP_SIZE = 51
+PATCH_MARGIN = 78
+PATCH_BATCH = 24
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
@@ -445,7 +464,7 @@ def empty_metacal_output(hsc_z=False, per_image=False):
         'T_psf_reconv',
         'T_err_psf_reconv',
     ] + (HSC_Z_COLUMNS if hsc_z else []) + (
-        list(PER_IMAGE_COLUMNS) if per_image else []
+        [*PER_IMAGE_COLUMNS, *STAMP_COLUMNS] if per_image else []
     )
     return {k: {kk: [] for kk in names2} for k in names}
 
@@ -455,14 +474,15 @@ def per_image_entries(out, fit, row):
 
     ``ra`` and ``dec`` are the fitted centre, or the detection centre when
     the fit failed, on the unsheared sky (metacalibration shears positions
-    about the tile position; a cut on position must not respond to it). An
+    about the stamp's centre; a cut on position must not respond to it). An
     image that detected nothing in this slot takes the fill values of
-    ``PER_IMAGE_COLUMNS``.
+    ``PER_IMAGE_COLUMNS``. ``STAMP_COLUMNS`` are the same for the five images.
     """
-    out["slot"].append(row["slot"])
+    for key in STAMP_COLUMNS:
+        out[key].append(row[key])
     detected = int(fit.get("detected", 0))
     out["detected"].append(detected)
-    for key in ("status", "area", "n_seg", "central"):
+    for key in ("status", "area"):
         out[f"det_{key}"].append(int(fit.get(f"det_{key}", -1)))
     out["det_nu"].append(float(fit.get("det_nu", np.nan)))
     ra = dec = np.nan
@@ -471,11 +491,7 @@ def per_image_entries(out, fit, row):
         if fit.get("flags", 1) == 0:
             u, v = u + fit["pars"][1], v + fit["pars"][0]
         u, v = fit["det_unshear"] @ (u, v)
-        dec0 = row["dec_tile"]
-        ra = (row["ra_tile"] - u / 3600.0 / np.cos(np.radians(dec0))) % 360.0
-        if ra >= 360.0:
-            ra = 0.0
-        dec = dec0 + v / 3600.0
+        ra, dec = offset_sky(row["ra_stamp"], row["dec_stamp"], u, v)
     out["ra"].append(ra)
     out["dec"].append(dec)
 
@@ -515,7 +531,6 @@ def write_ngmix_fits(output_path, output_dict):
 
 def write_empty_tile_output(
     output_dir, file_number_string, w_log, count, hsc_z=False,
-    per_image=False,
 ):
     """Write Empty Tile Output.
 
@@ -543,14 +558,12 @@ def write_empty_tile_output(
         for these guards, the number of entries in the empty store.
     hsc_z : bool, optional
         Carry the HSC z columns, as a joint r + z run's catalogue does.
-    per_image : bool, optional
-        Carry ``PER_IMAGE_COLUMNS``, as per-image detection's catalogue does.
     """
     log_run_health(w_log, count, n_fitted=0, n_flagged=0)
     output_path = f"{output_dir}/ngmix{file_number_string}.fits"
     if not os.path.exists(output_path):
         write_ngmix_fits(
-            output_path, empty_metacal_output(hsc_z=hsc_z, per_image=per_image)
+            output_path, empty_metacal_output(hsc_z=hsc_z)
         )
 
 
@@ -845,6 +858,8 @@ class Tile_cat():
         First and last catalogue row of the chunk (1-based, inclusive; see
         :func:`chunk_rows`). The default, ``-1``, is unbounded, so the whole
         catalogue.
+    seg : bool, optional
+        Whether to read ``SEG_VIGNET``; without, ``self.seg`` is ``None``.
 
     """
     def __init__(
@@ -852,10 +867,12 @@ class Tile_cat():
         cat_path,
         row_min=-1,
         row_max=-1,
+        seg=True,
     ):
         self.cat_path = cat_path
         self.row_min = row_min
         self.row_max = row_max
+        self._read_seg = seg
         if cat_path:
             self.get_data(cat_path)
 
@@ -880,7 +897,7 @@ class Tile_cat():
         # Per-epoch registered labels are read from the image vignette store.
         self.seg = (
             ChunkStamps(data['SEG_VIGNET'], self.rows)
-            if 'SEG_VIGNET' in cols
+            if self._read_seg and 'SEG_VIGNET' in cols
             else None
         )
 
@@ -937,6 +954,10 @@ class Postage_stamp():
         # raised while being built; :func:`do_ngmix_metacal` drops the epoch
         # and records it here (failed-epoch-dropped).
         self.epoch_failures = []
+        # Per-epoch pair of unit-variance noise stamps, for metacalibration's
+        # noise image and for filled defects; empty, both are drawn from the
+        # object's random stream.
+        self.unit_noise = []
         # Defect diagnostics over the epochs kept (see
         # :meth:`record_defects`).
         self.n_epoch_interp = 0
@@ -945,7 +966,7 @@ class Postage_stamp():
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
-        # HSC z coadd stamp (HscZBand.stamp), fitted jointly with the
+        # HSC z coadd stamp (HscZBand.stamps), fitted jointly with the
         # epochs above as a second band; None fits the epochs alone. A
         # joint fit sets z_psf, the z band's PSF fits ({"reconv", "orig"}). A
         # joint fit that raised leaves its exception in z_failure, and the
@@ -963,7 +984,9 @@ class Postage_stamp():
         ``min_dist_interp`` (``min_dist_noisefill``) is the smallest distance
         in pixels from the stamp centre to an interpolated (noise-filled)
         defect pixel (:func:`centre_distance`). A distance is -1 when no
-        kept epoch has such a pixel. These detector-mask diagnostics are
+        kept epoch has such a pixel. Under per-image detection they cover
+        every epoch of the row's stamp, also one that a defect near the
+        centre keeps out of the fit. These detector-mask diagnostics are
         conditional on the footprint-based epoch selection; downstream cuts
         on them also need selection calibration.
 
@@ -974,6 +997,8 @@ class Postage_stamp():
         interpolated : numpy.ndarray of bool
             Its interpolated defect pixels (:func:`interpolated_defects`).
         """
+        if not defect.any():
+            return
         distance = centre_distance(defect.shape)
         noisefill = defect & ~interpolated
         if interpolated.any():
@@ -1100,10 +1125,10 @@ def resample_to_grid(src, src_jac, src_off, dst_jac, dst_off):
 class HscZBand():
     """The tile's WISHES HSC z coadd, a second band in the ngmix fit.
 
-    Holds one chunk's z stamps: the coadd's image, inverse-variance and
-    mask planes around each catalogue object, with the native LSST
-    ``CoaddPsf`` rendered at the object's sub-pixel phase
-    (:class:`shapepipe.utilities.hsc.HscCoadd`). Objects are placed on the
+    Cuts z stamps at any sky position near those of one chunk: the coadd's
+    image, inverse-variance and mask planes, with the native LSST
+    ``CoaddPsf`` rendered at the position's sub-pixel phase
+    (:class:`shapepipe.utilities.hsc.HscCoadd`). Positions are placed on the
     coadd through the tile's galaxy-calibrated astrometric offset
     (:func:`shapepipe.utilities.hsc.galaxy_astrometric_offset`), measured on
     the tile catalogue's bright resolved objects.
@@ -1114,25 +1139,18 @@ class HscZBand():
         HSC z coadd of the tile.
     cat_path : str
         Tile SExtractor catalogue.
-    rows : range
-        0-based catalogue rows of the chunk (:func:`chunk_rows`).
-    stamp_size : int, optional
-        Stamp side in coadd pixels; the default is 51.
+    ra, dec : numpy.ndarray
+        Positions [deg] of the chunk's objects or patches. Only the pixels
+        within half a patch of the box they span stay in memory.
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
-    def __init__(self, path, cat_path, rows, stamp_size=51):
-        from shapepipe.utilities.hsc import (
-            HscCoadd,
-            galaxy_astrometric_offset,
-            slice_stamps,
-        )
+    def __init__(self, path, cat_path, ra, dec):
+        from shapepipe.utilities.hsc import HscCoadd, galaxy_astrometric_offset
 
         cat = file_io.FITSCatalogue(cat_path, SEx_catalogue=True, memmap=True)
         cat.open()
         data = cat.get_data()
-        ra = np.copy(data["XWIN_WORLD"])
-        dec = np.copy(data["YWIN_WORLD"])
         # Bright, unflagged and resolved: FLUX_RADIUS above 1.3 times the
         # stellar locus, the peak of bright objects' FLUX_RADIUS.
         bright = (data["FLAGS"] == 0) & (data["SNR_WIN"] > 50)
@@ -1142,110 +1160,89 @@ class HscZBand():
         )
         locus = edges[np.argmax(counts)] + 0.025
         reference = bright & (radius > 1.3 * locus)
+        galaxies = [data[c][reference] for c in ("XWIN_WORLD", "YWIN_WORLD")]
         cat.close()
 
-        coadd = HscCoadd(path)
-        self.offset = galaxy_astrometric_offset(
-            coadd, ra[reference], dec[reference]
-        )
-        self.rows = rows
-        chunk = slice(rows.start, rows.stop)
-        self._bundle = coadd.extract_stamps(
-            ra[chunk], dec[chunk], stamp_size=stamp_size,
-            astrometric_offset=self.offset,
-        )
-        # Pixels outside every HSC detection, for the sky variance.
-        self._sky = slice_stamps(
-            coadd.mask & coadd.bad_bitmask(("DETECTED",)),
-            self._bundle.int_pos, stamp_size // 2,
-        )[0] == 0
-        self._psf_wrong = slice_stamps(
-            coadd.mask & coadd.bad_bitmask(("REJECTED",)),
-            self._bundle.int_pos, stamp_size // 2,
-        )[0] != 0
-        self._wcs = galsim.fitswcs.AstropyWCS(wcs=coadd.wcs)
-        self._world = coadd.wcs.all_pix2world(
-            self._bundle.pixel_pos[:, 0], self._bundle.pixel_pos[:, 1], 0
-        )
+        self._coadd = HscCoadd(path)
+        self.offset = galaxy_astrometric_offset(self._coadd, *galaxies)
+        self._coadd.crop(ra, dec, PATCH_SIZE // 2)
+        self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
 
-    def stamp(self, i_tile, stamp, object_number, per_image=False):
-        """The object's z stamp, or ``None`` if it has none fit to use.
+    def stamps(self, ra, dec, noise=None):
+        """The z stamp at each position, ``None`` where none is fit to use.
 
-        An object has no usable z stamp outside the coadd or when more than
-        ``EPOCH_MASKED_FRACTION_CUT`` of its stamp is masked. Under per-image
-        detection the rest is decided for each row of each image
-        (:class:`.per_image_detection.SecondBand`). Otherwise a masked pixel
-        on the object's own footprint leaves the stamp out too
-        (:func:`footprint_defect_vetoes`), as it does an epoch, and so does
-        a wrong PSF at its centre; the
-        stamp's segmentation and neighbour maps are the first epoch's,
-        sampled onto the z grid (:func:`resample_to_grid`). The weight is the
-        sky inverse variance, the stamp's median weight over unmasked pixels
-        outside every HSC detection, so that bright objects are not
+        A position has no usable z stamp outside the coadd or when more than
+        ``EPOCH_MASKED_FRACTION_CUT`` of its stamp is masked. The weight is
+        the sky inverse variance, the stamp's median weight over unmasked
+        pixels outside every HSC detection, so that bright objects are not
         down-weighted by their own photon noise.
 
         Parameters
         ----------
-        i_tile : int
-            Catalogue row of the object.
-        stamp : Postage_stamp
-            The object's epoch stamps (at least one).
-        object_number : int
-            The object's SExtractor ``NUMBER``.
-        per_image : bool, optional
-            The fit detects on each metacalibrated image.
+        ra, dec : numpy.ndarray
+            Stamp centres [deg].
+        noise : callable, optional
+            Two unit-variance noise stamps for the coadd pixel ``(row, col)``
+            at a stamp's centre; without it they come from the object's
+            random stream.
 
-        Returns
-        -------
+        Yields
+        ------
         dict or None
             Keyword arguments for :func:`make_ngmix_observation`, and
             ``psf_wrong``: the pixels where the coadd left out a visit
             (``REJECTED``), whose light the ``CoaddPsf`` still counts.
         """
-        from shapepipe.utilities.hsc import psf_wrong_at
-
-        k = i_tile - self.rows.start
-        b = self._bundle
-        if not b.valid[k]:
-            return None
-        weight = b.weight[k]
-        defect = (weight <= 0) | (b.flag[k] != 0)
-        if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
-            return None
-
-        jacob = self._wcs.jacobian(world_pos=galsim.CelestialCoord(
-            self._world[0][k] * galsim.degrees,
-            self._world[1][k] * galsim.degrees,
-        ))
-        offset = b.offsets[k]
-        seg = neighbour = None
-        if not per_image:
-            epoch_offset = (
-                stamp.offsets[0] if stamp.offsets[0] is not None else (0.0, 0.0)
-            )
-            seg, neighbour = (
-                resample_to_grid(a[0], stamp.jacobs[0], epoch_offset, jacob, offset)
-                for a in (stamp.segs, stamp.neighbours)
-            )
-            centre = (np.array(defect.shape) - 1) / 2 + offset
-            if footprint_defect_vetoes(defect, seg, object_number) or psf_wrong_at(
-                self._psf_wrong[k], *centre
-            ):
-                return None
-        sky = ~defect & self._sky[k]
-        w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
-        return dict(
-            gal=b.image[k].astype(np.float64),
-            weight=np.where(defect, 0.0, w_sky),
-            flag=defect.astype(np.int32),
-            psf=b.psf[k],
-            wcs=jacob,
-            offset=offset,
-            psf_offset=offset,
-            seg=seg,
-            neighbour=neighbour,
-            psf_wrong=self._psf_wrong[k],
+        b = self._coadd.extract_stamps(
+            ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
         )
+        world = self._coadd.wcs.all_pix2world(b.pixel_pos, 0)
+        rejected = b.mask & self._coadd.bad_bitmask(("REJECTED",)) != 0
+        detected = b.mask & self._coadd.bad_bitmask(("DETECTED",)) != 0
+        for k in range(len(b.valid)):
+            weight = b.weight[k]
+            defect = (weight <= 0) | (b.flag[k] != 0)
+            if not b.valid[k] or defect.mean() > EPOCH_MASKED_FRACTION_CUT:
+                yield None
+                continue
+            sky = ~defect & ~detected[k]
+            w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
+            yield dict(
+                gal=b.image[k].astype(np.float64),
+                weight=np.where(defect, 0.0, w_sky),
+                flag=defect.astype(np.int32),
+                psf=b.psf[k],
+                wcs=self._wcs.jacobian(world_pos=galsim.CelestialCoord(
+                    *(x * galsim.degrees for x in world[k])
+                )),
+                offset=b.offsets[k],
+                psf_offset=b.offsets[k],
+                unit_noise=None if noise is None else noise(*b.int_pos[k]),
+                psf_wrong=rejected[k],
+            )
+
+
+def z_with_footprints(z, stamp, object_number):
+    """A z stamp with the tile's footprints, or ``None`` if a defect is on the object's.
+
+    The segmentation and neighbour maps are the first epoch's, sampled onto
+    the z grid (:func:`resample_to_grid`). A masked pixel on the object's own
+    footprint leaves the stamp out, as it does an epoch
+    (:func:`footprint_defect_vetoes`), and so does a wrong PSF at its centre.
+    """
+    from shapepipe.utilities.hsc import psf_wrong_at
+
+    centre = (np.array(z["gal"].shape) - 1) / 2 + z["offset"]
+    if psf_wrong_at(z["psf_wrong"], *centre):
+        return None
+    epoch_offset = stamp.offsets[0] if stamp.offsets[0] is not None else (0.0, 0.0)
+    seg, neighbour = (
+        resample_to_grid(a[0], stamp.jacobs[0], epoch_offset, z["wcs"], z["offset"])
+        for a in (stamp.segs, stamp.neighbours)
+    )
+    if footprint_defect_vetoes(z["flag"] != 0, seg, object_number):
+        return None
+    return dict(z, seg=seg, neighbour=neighbour)
 
 
 class ExposureWCSLog(dict):
@@ -1259,6 +1256,10 @@ class ExposureWCSLog(dict):
     def __init__(self, path):
         super().__init__()
         self._db = ImmutableSqliteDict(path)
+
+    def names(self):
+        """Every exposure in the log."""
+        return list(self._db.keys())
 
     def __missing__(self, exp_name):
         self[exp_name] = self._db[exp_name]
@@ -1392,17 +1393,19 @@ class Ngmix(object):
         gives the z columns with every object fitted on its epochs. Needs
         the numba backend. The default, ``None``, is the epochs-only fit and
         catalogue.
-    per_image_detection : bool, optional
-        Decide each object's existence, outline and centre again on each of
-        its five metacalibrated images (:mod:`.per_image_detection`). The
-        tile catalogue then only says where to cut stamps; each image's
-        rows are the footprints it detects in the tile row's Voronoi cell,
-        one row per ``slot``, each fitted with its own centre and
-        neighbour mask, and the catalogue gains ``PER_IMAGE_COLUMNS``. The
-        observations are built with no neighbour treatment
-        (``blend_handling="none"``). Needs the numba or jax backend and the
-        minimal-power FusionFilter (``fusion``). The default, ``False``,
-        is the tile catalogue's rows, centres and masks.
+    exposures : .exposures.Exposures, optional
+        The tile's exposures. Given, detection, deblending, centring and
+        neighbour masking are decided on the five metacalibrated images of
+        the sky (:mod:`.per_image_detection`) and ``input_file_list`` holds
+        the tile catalogue only, whose rows lend detections their number.
+        ``id_obj_min`` and ``id_obj_max`` then count patches of the tile's
+        grid (:class:`.exposures.PatchGrid`), and the catalogue gains
+        ``PER_IMAGE_COLUMNS``. Needs the numba or jax backend and the
+        minimal-power FusionFilter (``fusion``). The default, ``None``, is
+        the tile catalogue's rows, centres and masks.
+    sed : dict of numpy.ndarray, optional
+        With ``exposures``, the tile objects' colours
+        (:func:`.psfex_interp.load_tile_sed`), for a colour-dependent PSF.
 
     Notes
     -----
@@ -1449,15 +1452,22 @@ class Ngmix(object):
         backend=NGMIX_BACKEND,
         seed_box_rank=SEED_BOX_RANK,
         hsc_z_path=None,
-        per_image_detection=False,
+        exposures=None,
+        sed=None,
     ):
+
+        # Per-image detection cuts its stamps from the exposures and reads
+        # only the tile catalogue; ``sed`` is its objects' colours.
+        per_image_detection = exposures is not None
+        self._exposures = exposures
+        self._sed = sed
 
         # Base count = catalogue + vignets, excluding the f_wcs headers (passed
         # separately). One fewer when the background vignet is absent
         # (``bkg_sub=False``, image sims). An extra trailing slot may carry the
         # optional background-rms vignet (#779), so both counts are valid.
         n_base = 6 if bkg_sub else 5
-        if len(input_file_list) not in {n_base, n_base + 1}:
+        if not per_image_detection and len(input_file_list) not in {n_base, n_base + 1}:
             raise IndexError(
                 f"Input file list has length {len(input_file_list)},"
                 + f" required is {n_base} or {n_base + 1}"
@@ -1526,30 +1536,17 @@ class Ngmix(object):
             blend_handling = "none"
 
         self._tile_cat_path = input_file_list[0]
-        if bkg_sub:
-            bkg_path, psf_path, weight_path, flag_path = (
-                input_file_list[2], input_file_list[3],
-                input_file_list[4], input_file_list[5],
+        self._vignet_cat = None
+        if not per_image_detection:
+            bkg_path = input_file_list[2] if bkg_sub else None
+            self._vignet_cat = Vignet(
+                input_file_list[1],
+                bkg_path,
+                *input_file_list[n_base - 3:n_base],
+                f_wcs_path,
+                input_file_list[n_base]
+                if len(input_file_list) == n_base + 1 else None,
             )
-        else:
-            bkg_path, psf_path, weight_path, flag_path = (
-                None, input_file_list[2],
-                input_file_list[3], input_file_list[4],
-            )
-        bkg_rms_vignet_path = (
-            input_file_list[n_base]
-            if len(input_file_list) == n_base + 1
-            else None
-        )
-        self._vignet_cat = Vignet(
-            input_file_list[1],
-            bkg_path,
-            psf_path,
-            weight_path,
-            flag_path,
-            f_wcs_path,
-            bkg_rms_vignet_path,
-        )
 
         self._output_dir = output_dir
         self._file_number_string = file_number_string
@@ -1993,6 +1990,8 @@ class Ngmix(object):
             self._tile_cat_path,
             self._id_obj_min,
             self._id_obj_max,
+            # per-image detection's chunks are ranges of patches, not of rows
+            seg=not self._per_image,
         )
         if not self._seed_box_rank:
             tile_cat.box_rank = np.zeros(len(tile_cat.obj_id), dtype=int)
@@ -2006,33 +2005,17 @@ class Ngmix(object):
                 + f" SEG_VIGNET column, which {self._tile_cat_path} lacks;"
                 + " write it at tile detection (SEG_VIGNET = True)."
             )
-        if tile_cat.seg is None:
+        if tile_cat.seg is None and not self._per_image:
             self._w_log.warning(
                 f"{self._tile_cat_path} has no SEG_VIGNET column:"
                 + " catalogue-level neighbour_flag is unknown (written 0)."
             )
 
-        check_wcs_centroid_offset(
-            self._centroid_source, tile_cat, vignet_cat.gal_vign_cat
-        )
+        if not self._per_image:
+            check_wcs_centroid_offset(
+                self._centroid_source, tile_cat, vignet_cat.gal_vign_cat
+            )
 
-        hsc_z = None
-        if self._hsc_z_path is not None:
-            if os.path.exists(self._hsc_z_path):
-                hsc_z = HscZBand(
-                    self._hsc_z_path, self._tile_cat_path, tile_cat.rows
-                )
-                self._w_log.info(
-                    f"HSC z band: {self._hsc_z_path}, galaxy-calibrated"
-                    + f" offset ({hsc_z.offset.dra_arcsec * 1e3:+.1f},"
-                    + f" {hsc_z.offset.ddec_arcsec * 1e3:+.1f}) mas from"
-                    + f" {hsc_z.offset.n_matched} galaxies"
-                )
-            else:
-                self._w_log.info(
-                    f"HSC z band: no coadd at {self._hsc_z_path};"
-                    + " every object fitted on its epochs alone"
-                )
         n_hsc_z = 0
 
         final_res = []
@@ -2048,21 +2031,11 @@ class Ngmix(object):
                 "SP_SINGLE_EPOCH_DIR refits the tile's rows; per-image"
                 + " detection has none to refit"
             )
-        cells = TileCells(tile_cat.ra, tile_cat.dec) if self._per_image else None
-
-        count = 0
-        n_empty_cat = 0
-        n_no_epoch = 0
         n_ngmix_fail = 0
         n_fitted = 0
         n_flagged = 0
-        id_first = -1
-        id_last = -1
         count_batch = 0
-        epoch_cuts = Counter(
-            considered=0, masked_fraction=0, footprint_defect=0, failed=0
-        )
-        n_emptied = 0
+        tally = Counter()
         saved_batch_cumul = 0
 
         def fit_and_record(jobs):
@@ -2074,7 +2047,7 @@ class Ngmix(object):
             for job, result in zip(jobs, results):
                 obj_id, i_tile, stamp = job.obj_id, job.i_tile, job.stamp
                 # Epochs build_observations dropped (failed-epoch-dropped).
-                epoch_cuts["failed"] += len(stamp.epoch_failures)
+                tally["failed"] += len(stamp.epoch_failures)
                 for epoch_name, err in stamp.epoch_failures:
                     self._w_log.warning(
                         f"ngmix: tile {self._file_number_string} object"
@@ -2097,9 +2070,8 @@ class Ngmix(object):
                 if isinstance(result, PerImageResult):
                     psf_res, psf_orig_res = result.reconv, result.orig
                     rows = [
-                        dict(row, slot=k, ra_tile=stamp.ra[0],
-                             dec_tile=stamp.dec[0])
-                        for k, row in enumerate(result.rows)
+                        dict(row, ra_stamp=stamp.ra[0], dec_stamp=stamp.dec[0])
+                        for row in result.rows
                     ]
                 else:
                     res, psf_res, psf_orig_res = result
@@ -2112,11 +2084,13 @@ class Ngmix(object):
                     res['obj_id'] = obj_id
                     # Neighbour flag: does the coadd seg stamp hold any non-central,
                     # non-zero label? Systematics-test hook (shapepipe#776); computed
-                    # from the raw coadd seg, 0 when the seg is absent.
-                    res['neighbour_flag'] = int(
-                        seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
-                        if getattr(tile_cat, "seg", None) is not None
-                        else 0
+                    # from the raw coadd seg, 0 when the seg is absent, -1 for a
+                    # row of per-image detection, which has no tile footprint.
+                    res['neighbour_flag'] = (
+                        -1 if self._per_image else int(
+                            getattr(tile_cat, "seg", None) is not None
+                            and seg_has_neighbour(tile_cat.seg[i_tile], obj_id)
+                        )
                     )
                     # epochs that survived the PSF fit and entered the model,
                     # not the number of epochs submitted (v1 contract)
@@ -2205,106 +2179,45 @@ class Ngmix(object):
                 ))
         worker = ThreadPoolExecutor(1)
         pending = []
-        rows = chunk_rows(
-            len(tile_cat.obj_id), self._id_obj_min, self._id_obj_max
+        jobs = (
+            self._patch_jobs(tile_cat, backend, tally) if self._per_image
+            else self._tile_jobs(tile_cat, vignet_cat, tally)
         )
-        for i_tile in rows:
-            obj_id = tile_cat.obj_id[i_tile]
-            if id_first == -1:
-                id_first = obj_id
-            id_last = obj_id
-            count += 1
-
-            # Skip objects with no multi-epoch PSF or vignet data.
-            # Read each store once here and pass the dicts down: every
-            # sqlitedict access unpickles the object's whole all-epoch dict.
-            psf_obj = vignet_cat.psf_vign_cat[str(obj_id)]
-            # Avoid allocating galaxy stamp arrays when there is no PSF coverage.
-            if psf_obj == 'empty' or not psf_obj:
-                n_empty_cat += 1
-                continue
-            gal_obj = vignet_cat.gal_vign_cat[str(obj_id)]
-            if gal_obj == 'empty' or not gal_obj:
-                n_empty_cat += 1
-                continue
-
-            stamp = prepare_postage_stamps(
-                vignet_cat,
-                obj_id,
-                i_tile,
-                tile_cat,
-                self._bkg_sub,
-                psf_obj,
-                gal_obj,
-                blend_handling=self._blend_handling,
-                defect_fill=self._defect_fill,
-                weight_source=self._weight_source,
-            )
-            epoch_cuts.update(stamp.epoch_cuts)
-
-            if len(stamp.gals) == 0:
-                n_no_epoch += 1
-                n_emptied += stamp.epoch_cuts["considered"] > 0
-                continue
-
-            obj_prior, obj_rng = object_prior(stamp)
-
-            # The central object's segmentation label IS its SExtractor
-            # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
-            # that produced the tile catalogue, so obj_id is authoritative
-            # and is used for both the uberseg mask and the neighbour flag.
-            # NUMBER defines the target even if its tile-stamp centre
-            # falls on sky or a neighbour. The central label is diagnostic.
-            if self._blend_handling in ("uberseg", "uberseg_noisefill"):
-                self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
-            if hsc_z is not None:
-                stamp.z = hsc_z.stamp(
-                    i_tile, stamp, obj_id, per_image=self._per_image
-                )
-            pending.append(ObjectJob(
-                obj_id, i_tile, stamp, obj_prior, obj_rng,
-                cells.candidate(i_tile) if cells is not None else None,
-            ))
+        for job in jobs:
+            pending.append(job)
             if len(pending) >= backend.batch_size:
                 finish(pending)
                 pending = []
-
-            if count % 1000 == 0:
-                self._w_log.info(
-                    f"Progress: {count} iterated, {n_empty_cat} empty catalog,"
-                    + f" {n_no_epoch} no valid epoch, {n_ngmix_fail} fit failed,"
-                    + f" {n_fitted} fitted"
-                )
         finish(pending)
         if inflight is not None:
             inflight.result()
         worker.shutdown()
 
         self._w_log.info(
-            f"ngmix loop finished: {count} iterated"
-            + f" (id {id_first}/{id_last}),"
-            + f" {n_empty_cat} empty catalog,"
-            + f" {n_no_epoch} no valid epoch,"
+            f"ngmix loop finished: {tally['iterated']} iterated,"
+            + f" {tally['empty_cat']} empty catalog,"
+            + f" {tally['no_epoch']} no valid epoch,"
             + f" {n_ngmix_fail} fit failed,"
             + f" {n_fitted} fitted"
         )
 
         self._w_log.info(
             "epoch cuts:"
-            + f" considered={epoch_cuts['considered']}"
-            + f" masked_fraction={epoch_cuts['masked_fraction']}"
-            + f" footprint_defect={epoch_cuts['footprint_defect']}"
-            + f" failed={epoch_cuts['failed']}"
-            + f" objects_emptied={n_emptied}"
+            + f" considered={tally['considered']}"
+            + f" masked_fraction={tally['masked_fraction']}"
+            + f" footprint_defect={tally['footprint_defect']}"
+            + f" failed={tally['failed']}"
+            + f" objects_emptied={tally['emptied']}"
         )
-        log_run_health(self._w_log, count, n_fitted, n_flagged)
+        log_run_health(self._w_log, tally['iterated'], n_fitted, n_flagged)
         if self._hsc_z_path is not None:
             self._w_log.info(
                 f"HSC z band: {n_hsc_z} unsheared fits joint with z,"
                 + f" of {n_fitted} fitted objects"
             )
 
-        vignet_cat.close()
+        if not self._per_image:
+            vignet_cat.close()
 
         # Put all results together
         res_dict = self.compile_results(final_res)
@@ -2322,6 +2235,203 @@ class Ngmix(object):
                 + f"_{self._id_obj_min}.fits",
                 epoch_rows,
             )
+
+    def _open_hsc_z(self, ra, dec):
+        """The tile's :class:`HscZBand` around these positions, ``None`` without one."""
+        if self._hsc_z_path is None:
+            return None
+        if not os.path.exists(self._hsc_z_path):
+            self._w_log.info(
+                f"HSC z band: no coadd at {self._hsc_z_path};"
+                + " every object fitted on its epochs alone"
+            )
+            return None
+        hsc_z = HscZBand(self._hsc_z_path, self._tile_cat_path, ra, dec)
+        self._w_log.info(
+            f"HSC z band: {self._hsc_z_path}, galaxy-calibrated"
+            + f" offset ({hsc_z.offset.dra_arcsec * 1e3:+.1f},"
+            + f" {hsc_z.offset.ddec_arcsec * 1e3:+.1f}) mas from"
+            + f" {hsc_z.offset.n_matched} galaxies"
+        )
+        return hsc_z
+
+    def _tile_jobs(self, tile_cat, vignet_cat, tally):
+        """An :class:`ObjectJob` for each tile row of this chunk with an epoch.
+
+        ``tally`` counts the rows seen (``iterated``), those without vignets
+        (``empty_cat``) or left without epochs by the cuts (``no_epoch``,
+        ``emptied``), and the epochs each cut drops.
+        """
+        rows = chunk_rows(len(tile_cat.obj_id), self._id_obj_min, self._id_obj_max)
+        z_stamps = repeat(None)
+        if self._hsc_z_path is not None:
+            sky = [a[rows.start:rows.stop] for a in (tile_cat.ra, tile_cat.dec)]
+            hsc_z = self._open_hsc_z(*sky)
+            if hsc_z is not None:
+                z_stamps = hsc_z.stamps(*sky)
+        for i_tile, z in zip(rows, z_stamps):
+            obj_id = tile_cat.obj_id[i_tile]
+            tally["iterated"] += 1
+
+            # Skip objects with no multi-epoch PSF or vignet data.
+            # Read each store once here and pass the dicts down: every
+            # sqlitedict access unpickles the object's whole all-epoch dict.
+            psf_obj = vignet_cat.psf_vign_cat[str(obj_id)]
+            # Avoid allocating galaxy stamp arrays when there is no PSF coverage.
+            if psf_obj == 'empty' or not psf_obj:
+                tally["empty_cat"] += 1
+                continue
+            gal_obj = vignet_cat.gal_vign_cat[str(obj_id)]
+            if gal_obj == 'empty' or not gal_obj:
+                tally["empty_cat"] += 1
+                continue
+
+            stamp = prepare_postage_stamps(
+                vignet_cat,
+                obj_id,
+                i_tile,
+                tile_cat,
+                self._bkg_sub,
+                psf_obj,
+                gal_obj,
+                blend_handling=self._blend_handling,
+                defect_fill=self._defect_fill,
+                weight_source=self._weight_source,
+            )
+            tally.update(stamp.epoch_cuts)
+
+            if len(stamp.gals) == 0:
+                tally["no_epoch"] += 1
+                tally["emptied"] += stamp.epoch_cuts["considered"] > 0
+                continue
+
+            # The central object's segmentation label IS its SExtractor
+            # NUMBER (obj_id): seg labels are the NUMBERs of the same SE run
+            # that produced the tile catalogue, so obj_id is authoritative
+            # and is used for both the uberseg mask and the neighbour flag.
+            # NUMBER defines the target even if its tile-stamp centre
+            # falls on sky or a neighbour. The central label is diagnostic.
+            if self._blend_handling in ("uberseg", "uberseg_noisefill"):
+                self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
+            if z is not None:
+                stamp.z = z_with_footprints(z, stamp, obj_id)
+            yield ObjectJob(obj_id, i_tile, stamp, *object_prior(stamp))
+
+    def _patch_jobs(self, tile_cat, backend, tally):
+        """An :class:`ObjectJob` for each stamp that per-image detection fits.
+
+        Searches this chunk's patches of the tile's grid, groups detections
+        within :data:`.exposures.DOUBLE` across all five images into one stamp
+        per galaxy, and cuts a stamp at each group's mean position. A job takes
+        the ``NUMBER`` of the nearest tile object, whose photometry stands
+        beside its shapes in the final catalogue and whose colour its PSF
+        takes; nothing else of the tile's detection enters.
+
+        @sc [decision:detection.per_image_detection]
+        """
+        grid = PatchGrid(self._file_number_string)
+        if len(tile_cat.obj_id) == 0:
+            return
+        objects = cKDTree(grid.plane(tile_cat.ra, tile_cat.dec))
+        patches = chunk_rows(N_PATCHES, self._id_obj_min, self._id_obj_max)
+        hsc_z = self._open_hsc_z(*grid.sky(grid.xy[patches]))
+        for start in range(0, len(patches), PATCH_BATCH):
+            batch = patches[start:start + PATCH_BATCH]
+            ra, dec = grid.sky(grid.xy[batch])
+            stamps = self._exposures.stamps(ra, dec, PATCH_SIZE, margin=PATCH_MARGIN)
+            tally["iterated"] += len(batch)
+            seen = [k for k, stamp in enumerate(stamps) if stamp.gals]
+            tally["no_epoch"] += len(batch) - len(seen)
+
+            def owner(k):
+                return lambda uv: grid.owns(
+                    batch[k], grid.plane(*offset_sky(ra[k], dec[k], *uv.T))
+                )
+
+            found = backend.detect([stamps[k] for k in seen], [owner(k) for k in seen])
+            items = []
+            for k, rows in zip(seen, found):
+                for name, err in stamps[k].epoch_failures:
+                    self._w_log.warning(
+                        f"ngmix: tile {self._file_number_string} patch"
+                        + f" {batch[k]} epoch {name} dropped:"
+                        + f" {type(err).__name__}: {err}"
+                    )
+                if isinstance(rows, Exception):
+                    self._w_log.warning(
+                        f"ngmix: tile {self._file_number_string} patch"
+                        + f" {batch[k]} not searched:"
+                        + f" {type(rows).__name__}: {rows}"
+                    )
+                    tally["no_epoch"] += 1
+                    continue
+                for row in rows:
+                    items.append((row, offset_sky(ra[k], dec[k], *row["sky"])))
+            if not items:
+                continue
+            pts = grid.plane(
+                [sky[0] for _, sky in items], [sky[1] for _, sky in items]
+            )
+            groups = _group_detections(pts, DOUBLE)
+            xy = np.array([pts[g].mean(axis=0) for g in groups])
+            ra_s, dec_s = grid.sky(xy)
+            _, nearest = objects.query(xy)
+            sed = self._sed and {k: v[nearest] for k, v in self._sed.items()}
+            fitted = self._exposures.stamps(ra_s, dec_s, STAMP_SIZE, sed=sed)
+            z_stamps = repeat(None) if hsc_z is None else hsc_z.stamps(
+                ra_s, dec_s,
+                noise=lambda r, c: self._exposures.noise_at("z", r, c, STAMP_SIZE),
+            )
+            for idx_group, stamp, z, i_tile, ra0, dec0 in zip(
+                groups, fitted, z_stamps, nearest, ra_s, dec_s
+            ):
+                if not stamp.gals:
+                    tally["no_epoch"] += 1
+                    continue
+                tally["considered"] += len(stamp.gals)
+                stamp.z = z
+                for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
+                    defect = defect_mask(*planes, weight_source=self._weight_source)
+                    stamp.record_defects(defect, interpolated_defects(
+                        defect, None, self._blend_handling, self._defect_fill,
+                        planes[1],
+                    ))
+                # No tile footprint says which defects touch the galaxy.
+                stamp.imaflags_iso = stamp.n_epoch_interp_iso = -1
+                rows = [items[i] for i in idx_group]
+                for row, sky in rows:
+                    place(row, *sky_offset(ra0, dec0, *sky))
+                yield ObjectJob(
+                    tile_cat.obj_id[i_tile], i_tile, stamp, *object_prior(stamp),
+                    [row for row, _ in rows],
+                )
+
+
+def _group_detections(pts, radius, max_offset=1.0):
+    """Group tangent-plane positions ``pts`` [arcsec] into one stamp per galaxy.
+
+    Detections linked by steps shorter than ``radius`` form a group, whichever
+    of the five images they come from. A group that reaches farther than
+    ``max_offset`` from its mean is split into half-arcsecond cells.
+
+    Returns
+    -------
+    list of numpy.ndarray
+        The indices of each group's positions.
+    """
+    pairs = cKDTree(pts).query_pairs(radius, output_type="ndarray")
+    links = coo_array((np.ones(len(pairs)), pairs.T), shape=(len(pts), len(pts)))
+    n_group, label = connected_components(links, directed=False)
+    groups = []
+    for k in range(n_group):
+        group = np.nonzero(label == k)[0]
+        if np.hypot(*(pts[group] - pts[group].mean(axis=0)).T).max() <= max_offset:
+            groups.append(group)
+            continue
+        _, cell = np.unique(np.rint(2 * pts[group]), axis=0, return_inverse=True)
+        groups += [group[cell.ravel() == c] for c in range(cell.max() + 1)]
+    return groups
+
 
 def prepare_postage_stamps(
     vignet,
@@ -2917,9 +3027,10 @@ def grown_cosmic_rays(flag):
     The epoch cuts and the defect diagnostics read the flags as delivered.
     """
     flag = np.asarray(flag).astype(np.int64)
-    ray = binary_dilation(
-        (flag & COSMIC_RAY) != 0, structure=np.ones((3, 3), dtype=bool)
-    )
+    ray_src = (flag & COSMIC_RAY) != 0
+    if not ray_src.any():
+        return flag
+    ray = binary_dilation(ray_src, structure=np.ones((3, 3), dtype=bool))
     return flag | ray * COSMIC_RAY
 
 
@@ -2970,13 +3081,16 @@ def interpolated_defects(defect, neighbour, blend_handling,
             f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
             + f" {DEFECT_FILLS}"
         )
-    if defect_fill == "noise":
-        return np.zeros_like(np.asarray(defect, dtype=bool))
+    defect = np.asarray(defect, dtype=bool)
+    if defect_fill == "noise" or not defect.any():
+        return np.zeros_like(defect)
     removed = neighbour if blend_handling == "noisefill" else None
     short = interpolable_defects(defect, removed)
     if flag is None:
         return short
     ray = (np.asarray(flag).astype(np.int64) & COSMIC_RAY) != 0
+    if not (ray & defect).any():
+        return short
     return short | (
         ray & interpolable_defects(defect, removed, MAX_COSMIC_RAY_RUN)
     )
@@ -3089,6 +3203,7 @@ def prepare_ngmix_weights(
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE, noise_rot_k=1,
+    unit_noise=None,
 ):
     """Build one epoch's image, weight map and noise image for ngmix.
 
@@ -3188,6 +3303,9 @@ def prepare_ngmix_weights(
         ``bkg_rms`` is ``None``). ``"exposure_weight"`` uses ``weight``
         directly (with ``sig_noise = 1 / sqrt(weight)`` on valid pixels and
         the clean-pixel median on defects) and ignores ``bkg_rms``.
+    unit_noise : sequence of numpy.ndarray, optional
+        Unit-variance realisations for the noise image and for the filled
+        pixels, instead of two draws from ``rng``.
 
     Returns
     -------
@@ -3297,8 +3415,9 @@ def prepare_ngmix_weights(
     if not np.all(sig_noise > 0):
         return np.zeros_like(gal), np.zeros_like(weight_map), np.zeros_like(gal)
 
-    noise_img = rng.standard_normal(gal.shape) * sig_noise
-    noise_img_gal = rng.standard_normal(gal.shape) * sig_noise
+    if unit_noise is None:
+        unit_noise = [rng.standard_normal(gal.shape) for _ in range(2)]
+    noise_img, noise_img_gal = (unit * sig_noise for unit in unit_noise)
     gal_filled = np.where(clean, gal, noise_img_gal).astype(gal.dtype)
     interpolated = interpolated_defects(
         defect, neighbour, blend_handling, defect_fill, flag
@@ -3334,7 +3453,7 @@ def make_ngmix_observation(
     blend_handling="noisefill", seg=None, object_number=None,
     dilate_neighbour=0, neighbour=None, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
-    metacal_noise=METACAL_NOISE,
+    metacal_noise=METACAL_NOISE, unit_noise=None,
 ):
     """Build an ngmix Observation for a single galaxy epoch.
 
@@ -3399,6 +3518,8 @@ def make_ngmix_observation(
     weight_source : str, optional
         Per-pixel inverse-variance weight source passed through to
         :func:`prepare_ngmix_weights`.
+    unit_noise : sequence of numpy.ndarray, optional
+        Noise realisations passed through to :func:`prepare_ngmix_weights`.
 
     Returns
     -------
@@ -3443,12 +3564,15 @@ def make_ngmix_observation(
             noise_rot_k = -1
 
     flag = grown_cosmic_rays(flag)
-    # The coadd that per-image detection runs on leaves the marked pixels out.
+    # Per-image detection reads here where an epoch shows the sky.
     bmask = None
     if blend_handling == "none":
-        bmask = defect_mask(
-            weight, flag, bkg_rms, weight_source=weight_source
-        ).astype(np.int32)
+        defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+        interpolated = interpolated_defects(
+            defect, neighbour, blend_handling, defect_fill, flag
+        )
+        bmask = np.where(interpolated, INTERPOLATED, MISSING * defect)
+        bmask = bmask.astype(np.int32)
 
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
@@ -3458,6 +3582,7 @@ def make_ngmix_observation(
         defect_fill=defect_fill,
         weight_source=weight_source,
         noise_rot_k=noise_rot_k,
+        unit_noise=unit_noise,
     )
 
     if centroid_source == "hsm":
@@ -3845,14 +3970,14 @@ def single_epoch_row(row, result):
 class ObjectJob(NamedTuple):
     """One object queued for a backend: its stamps and per-object priors.
 
-    ``candidate`` (per-image detection only) bounds the rows it owns.
+    ``rows`` (per-image detection only) are the detections its stamp fits.
     """
     obj_id: int
     i_tile: int
     stamp: "Postage_stamp"
     prior: object
     rng: np.random.RandomState
-    candidate: object = None
+    rows: object = None
 
 
 class PerImageResult(NamedTuple):
@@ -3872,44 +3997,31 @@ class PerImageResult(NamedTuple):
     orig: dict
 
 
-class TileCells:
-    """The tile rows' positions, for the Voronoi cell each row owns.
+def fitted_epochs(stamp):
+    """The names of the epochs :func:`build_observations` kept."""
+    failed = {name for name, _ in stamp.epoch_failures}
+    return [name for name in stamp.epoch_names if name not in failed]
 
-    Parameters
-    ----------
-    ra, dec : numpy.ndarray
-        Every tile row's position [deg], whatever chunk is processed.
+
+def patch_observations(stamp, options):
+    """A patch's observations: every pixel's light kept, defects marked.
+
+    ``defect_weighting`` symmetrizes a defect about the galaxy at a stamp's
+    centre, and a patch has none.
     """
-
-    def __init__(self, ra, dec):
-        self.ra = np.asarray(ra, dtype=float)
-        self.dec = np.asarray(dec, dtype=float)
-        self._tree = cKDTree(_unit_vectors(self.ra, self.dec))
-
-    def candidate(self, i_tile, radius=PER_IMAGE_NEIGHBOUR_RADIUS):
-        """Row ``i_tile`` and the sky offsets ``(u, v)`` [arcsec] of its neighbours.
-
-        The offsets are in GalSim's local frame, the epochs' Jacobians':
-        ``u = -dRA cos(Dec)``, ``v = dDec``.
-        """
-        from shapepipe.modules.ngmix_package.per_image_detection import Candidate
-
-        ra0, dec0 = self.ra[i_tile], self.dec[i_tile]
-        idx = self._tree.query_ball_point(
-            _unit_vectors(ra0, dec0), 2.0 * np.sin(np.radians(radius / 3600.0) / 2.0)
-        )
-        idx = np.array([i for i in idx if i != i_tile], dtype=int)
-        dra = (self.ra[idx] - ra0 + 180.0) % 360.0 - 180.0
-        u = -dra * np.cos(np.radians(dec0)) * 3600.0
-        v = (self.dec[idx] - dec0) * 3600.0
-        return Candidate(np.column_stack([u, v]))
+    keep = ("defect_fill", "weight_source", "metacal_noise")
+    return build_observations(
+        stamp, None, blend_handling="none", defect_weighting="hole",
+        **{k: options[k] for k in keep}
+    )
 
 
-def _unit_vectors(ra, dec):
-    ra, dec = np.radians(ra), np.radians(dec)
-    return np.stack([
-        np.cos(dec) * np.cos(ra), np.cos(dec) * np.sin(ra), np.sin(dec)
-    ], axis=-1)
+def named_epochs(rows, stamp):
+    """``rows`` with their epochs' indices on ``stamp`` turned into names."""
+    names = fitted_epochs(stamp)
+    for row in rows:
+        row["epochs"] = {names[e] for e in row["epochs"]}
+    return rows
 
 
 class StockBackend:
@@ -3930,7 +4042,7 @@ class StockBackend:
 
     def _fit(self, job):
         fit = do_per_image_metacal if self._per_image else do_ngmix_metacal
-        extra = {"candidate": job.candidate} if self._per_image else {}
+        extra = {"rows": job.rows} if self._per_image else {}
         try:
             return fit(
                 job.stamp, job.prior, job.rng,
@@ -3947,6 +4059,34 @@ class StockBackend:
     def fit(self, jobs):
         """Fit each job: a MetacalResult, or the exception it raised."""
         return [self._fit(job) for job in jobs]
+
+    def detect(self, stamps, owners):
+        """Per-image detection's rows on each patch.
+
+        Parameters
+        ----------
+        stamps : list of Postage_stamp
+            One per patch (:meth:`.exposures.Exposures.stamps`).
+        owners : list of callable
+            Each patch's ``owns`` (:func:`.per_image_detection.patch_rows`).
+
+        Returns
+        -------
+        list
+            Per patch, its list of :class:`.per_image_detection.Row`, or the
+            exception that kept it from being searched.
+        """
+        from shapepipe.modules.ngmix_package import numba_metacal
+
+        out = []
+        for stamp, owns in zip(stamps, owners):
+            try:
+                obs = patch_observations(stamp, self._kwargs)
+                rows = named_epochs(numba_metacal.detect_patch(obs, owns), stamp)
+            except Exception as err:
+                rows = err
+            out.append(rows)
+        return out
 
     def single_epoch(self, jobs):
         """Single-epoch refit rows of each job."""
@@ -3990,15 +4130,45 @@ class JaxBackend(StockBackend):
             from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
 
             self._run = JaxEngine(**engine).run
+        # The patches of the next batch are searched while one is fitted.
+        run, lock = self._run, Lock()
+
+        def one_at_a_time(*args):
+            with lock:
+                return run(*args)
+
+        self._run = one_at_a_time
+
+    def detect(self, stamps, owners):
+        from shapepipe.modules.ngmix_package import per_image_detection as pid
+        from shapepipe.modules.ngmix_package.batches import obs_arrays
+
+        out = [None] * len(stamps)
+        built = {}
+        for k, stamp in enumerate(stamps):
+            try:
+                built[k] = patch_observations(stamp, self._obs_kwargs)
+            except Exception as err:
+                out[k] = err
+        objs = [obs_arrays(o) for o in built.values()]
+        for (k, gal_obs), o, m in zip(
+            built.items(), objs, self._run(objs, [1.0] * len(objs), "patches"),
+        ):
+            n_e = len(gal_obs)
+            coadder = pid.coadder_from_arrays(
+                o["jac"], o["offset"], o["weight"], pid.defect_masks(gal_obs),
+                m["nvf"][:n_e], m["tables"][:n_e], m["sigma"][:n_e],
+            )
+            out[k] = named_epochs(
+                pid.patch_rows(coadder, m["images"][:, :n_e], owners[k]), stamps[k]
+            )
+        return out
 
     def fit(self, jobs):
         from shapepipe.modules.ngmix_package.batches import obs_arrays
-        from shapepipe.modules.ngmix_package.per_image_detection import (
-            flagged_pixels,
-        )
 
         out = [None] * len(jobs)
-        idx, objs, cen_sigmas, defects = [], [], [], []
+        idx, objs, cen_sigmas = [], [], []
         for k, job in enumerate(jobs):
             try:
                 obs = build_observations(
@@ -4010,12 +4180,10 @@ class JaxBackend(StockBackend):
                 continue
             idx.append(k)
             objs.append(obs_arrays(obs))
-            if self._per_image:
-                defects.append(flagged_pixels(obs))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
         if self._per_image:
             results = self._fit_per_image(
-                [jobs[k].candidate for k in idx], objs, defects, cen_sigmas
+                [jobs[k] for k in idx], objs, cen_sigmas
             )
         else:
             results = [
@@ -4026,9 +4194,8 @@ class JaxBackend(StockBackend):
             out[k] = r
         return out
 
-    def _fit_per_image(self, candidates, objs, defects, cen_sigmas):
-        """Per-image detection on the device: metacal of every object, the
-        decisions on the host, then the cold fits of every row.
+    def _fit_per_image(self, jobs, objs, cen_sigmas):
+        """Metacal of every stamp, then the cold fits of every row on it.
 
         @sc [decision:detection.per_image_detection]
         """
@@ -4041,26 +4208,23 @@ class JaxBackend(StockBackend):
 
         mcal = self._run(objs, cen_sigmas, "metacal")
         rows, row_cs, owners = [], [], []
-        for k, (cand, o, bad, m) in enumerate(
-            zip(candidates, objs, defects, mcal)
-        ):
+        for k, (job, o, m) in enumerate(zip(jobs, objs, mcal)):
             n_e, n = o["image"].shape[:2]
             c = (n - 1) / 2.0
-            ims, wts = m["images"][:, :n_e], m["weights"][:n_e]
-            sigma = m["sigma"][:n_e]
-            coadder = pid.coadder_from_arrays(
-                o["jac"], o["offset"], o["weight"], bad, m["nvf"][:n_e],
-                m["tables"][:n_e], sigma,
-            )
-            for t, seg, masks, origins in pid.rows_to_fit(coadder, ims, cand):
+            wts, sigma = m["weights"][:n_e], m["sigma"][:n_e]
+            epochs = pid.stamp_epochs(o["jac"], o["offset"], (n, n))
+            names = fitted_epochs(job.stamp)
+            for row in job.rows:
+                masks, origins = pid.row_on_stamp(row, epochs, names, (n, n))
                 rows.append(row_arrays(
-                    ims[t], wts * ~masks, o["jac"], origins - c, sigma * sigma,
+                    m["images"][row["type"], :n_e], wts * ~masks, o["jac"],
+                    origins - c, sigma * sigma,
                 ))
                 row_cs.append(cen_sigmas[k])
-                owners.append((k, t, seg))
+                owners.append((k, row["type"], row))
         per_type = [[[] for _ in TYPES] for _ in objs]
-        for (k, t, seg), fit in zip(owners, self._run(rows, row_cs, "fit_rows")):
-            fit.update(pid.detection_columns(seg))
+        for (k, t, row), fit in zip(owners, self._run(rows, row_cs, "fit_rows")):
+            fit.update(pid.detection_columns(row))
             per_type[k][t].append(fit)
         results = []
         for k, m in enumerate(mcal):
@@ -4181,6 +4345,7 @@ def build_observations(
                 defect_fill=defect_fill,
                 weight_source=weight_source,
                 metacal_noise=metacal_noise,
+                unit_noise=stamp.unit_noise[n_e] if stamp.unit_noise else None,
             )
         except Exception as err:
             stamp.epoch_failures.append((
@@ -4202,7 +4367,7 @@ def z_observation(stamp, rng, blend_handling, **kwargs):
 
     Built as an epoch's is (:func:`make_ngmix_observation`), after the
     epochs' so that their random numbers do not depend on it. Its weight is
-    the sky inverse variance :meth:`HscZBand.stamp` gives it.
+    the sky inverse variance :meth:`HscZBand.stamps` gives it.
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
@@ -4230,13 +4395,13 @@ def split_z_psf(stamp, reconv_fits, orig_fits):
 
 
 def do_per_image_metacal(
-    stamp, prior, rng, candidate, centroid_source="wcs",
+    stamp, prior, rng, rows, centroid_source="wcs",
     blend_handling="none", object_number=None, dilate_neighbour=0,
     metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
     metacal_noise="fusion", backend="numba",
 ):
-    """Metacalibrate one object and detect, mask and fit on each image.
+    """Metacalibrate one stamp and fit the rows detected on each image.
 
     The per-image detection counterpart of :func:`do_ngmix_metacal`, on the
     numba engine (:func:`.numba_metacal.metacal_fit_per_image`). The
@@ -4247,8 +4412,8 @@ def do_per_image_metacal(
 
     Parameters
     ----------
-    candidate : per_image_detection.Candidate
-        The tile row's neighbours, which bound the rows it owns.
+    rows : list of per_image_detection.Row
+        The detections the stamp fits.
     The others
         As :func:`do_ngmix_metacal`; ``blend_handling`` must be ``"none"``
         and ``backend`` ``"numba"``.
@@ -4279,7 +4444,7 @@ def do_per_image_metacal(
         metacal_noise=metacal_noise,
     )
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
-        gal_obs_list, prior, metacal_noise, candidate, z_obs
+        gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs
     )
     reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
     return PerImageResult(rows=rows, reconv=reconv, orig=orig)

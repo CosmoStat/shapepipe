@@ -1,274 +1,496 @@
-"""Per-image detection decides rows on each metacalibrated image, never on the tile.
+"""Per-image detection finds and fits galaxies on each metacalibrated image of
+the sky, wherever the tile's own catalogue has its objects.
 
-The tile catalogue only says where stamps are cut. These tests render
-multi-epoch scenes with an elliptical PSF and check that each image's rows
-are the objects it detects, each found exactly once whatever the tile rows
-around it, and that the noise the thresholds use is the noise the filtered
-coadd carries.
+The tests draw a few exposures of a small field with an elliptical PSF, write
+them as the exposure runners do, and run the ngmix module on some patches of
+the tile's grid: every galaxy must be one row on each image, whatever the cell
+borders and the tile rows around it, and both engines must agree. The noise
+the thresholds use must be the noise the filtered coadd carries.
 """
 
 import logging
+import pickle
+import tempfile
+from pathlib import Path
 
 import galsim
 import numpy as np
 import pytest
-from ngmix import Jacobian
-from ngmix.observation import Observation, ObsList
+from astropy.io import fits
+from astropy.wcs import WCS
+from sqlitedict import SqliteDict
 
+from shapepipe.modules.ngmix_package import exposures as ex
+from shapepipe.modules.ngmix_package import ngmix as sp
 from shapepipe.modules.ngmix_package import numba_metacal as nm
-from shapepipe.modules.ngmix_package.ngmix import (
-    COSMIC_RAY,
-    get_prior,
-    make_ngmix_observation,
-)
 from shapepipe.modules.ngmix_package import per_image_detection as pid
 
-DIM = 51
+TILE = "-182-277"
+NX, NY = 620, 700
 SCALE = 0.187
-SIGMA_PIX = 1.0
 PSF = galsim.Moffat(beta=3.0, fwhm=0.7).shear(g1=0.08, g2=0.03)
+LOG = logging.getLogger("test")
+GRID = ex.PatchGrid(TILE)
+MID = (ex.N_SIDE // 2) * (ex.N_SIDE + 1)  # the patch at the tile's centre
+CELL = ex.CELL
+# x, y [arcsec, West and North of the tile's centre], flux, half-light radius, g1, g2
+PAIR = [(-1.0, 3.0, 1500.0, 0.3, 0.1, 0.0), (1.0, 3.0, 1200.0, 0.3, -0.1, 0.05)]
+# two cells' common border runs through x = 0, y = CELL / 2
+FIELD = PAIR + [
+    (9.0, -8.0, 3000.0, 0.4, 0.2, 0.0),
+    (-6.0, CELL / 2 - 0.004, 20000.0, 0.3, 0.0, 0.0),
+    (4.0, CELL / 2 + 0.004, 20000.0, 0.3, 0.0, 0.0),
+    (3.0, CELL - 2.0, 2500.0, 0.3, 0.0, 0.2),
+]
 
 
-def _jacobians(n_epoch):
-    """Epoch Jacobians: rotated, slightly rescaled and flipped like MegaCam's."""
-    out = []
-    for e in range(n_epoch):
-        th = 0.4 * e
-        s = SCALE * (1.0 + 0.01 * e)
-        c, d = np.cos(th), np.sin(th)
-        out.append(galsim.JacobianWCS(-s * c, s * d, s * d, s * c))
-    return out
+def _wcs(e):
+    """Exposures dithered, rotated, slightly rescaled, and flipped like MegaCam's."""
+    th, s = 0.3 * e, SCALE * (1 + 0.01 * e) / 3600
+    w = WCS(naxis=2)
+    w.wcs.ctype = "RA---TAN", "DEC--TAN"
+    w.wcs.crval = GRID.wcs.wcs.crval
+    w.wcs.crpix = NX / 2 + 7.3 * e, NY / 2 - 60 + 5.1 * e
+    c, d = np.cos(th), np.sin(th)
+    w.wcs.cd = [[s * c, s * d], [s * d, -s * c]]
+    return w
 
 
-def scene(objects, centre=(0.0, 0.0), seed=0, n_epoch=3, streak=None):
-    """Observations of ``objects`` on stamps centred on ``centre``.
-
-    ``objects`` are ``(u, v, flux, hlr, g1, g2)`` with ``(u, v)`` [arcsec] on
-    the sky; ``centre`` is the tile row's sky position, the Jacobian origin
-    at the stamp centre. ``streak``, ``(row, col)``, puts a cosmic ray 13
-    pixels long there in the first epoch, whose flags miss the pixels at its
-    edge, and builds that epoch's observation as the module does.
-    """
+def draw(root, galaxies, n_exp=3, seed=0, ray=None, columns=NX):
+    """Write ``n_exp`` one-CCD exposures and the WCS log. ``ray``: a galaxy's
+    index, across which the first exposure has a cosmic ray. ``columns``: how
+    many the first exposure's CCD has."""
     rng = np.random.RandomState(seed)
-    cen = (DIM - 1) / 2.0
-    obs = ObsList()
-    for wcs in _jacobians(n_epoch):
-        img = rng.normal(scale=SIGMA_PIX, size=(DIM, DIM))
-        for u, v, f, h, g1, g2 in objects:
-            gal = galsim.Exponential(half_light_radius=h, flux=f).shear(g1=g1, g2=g2)
-            img += galsim.Convolve(gal.shift(u - centre[0], v - centre[1]), PSF).drawImage(
-                nx=DIM, ny=DIM, wcs=wcs
-            ).array
-        pim = PSF.drawImage(nx=DIM, ny=DIM, wcs=wcs).array
-        jac = Jacobian(row=cen, col=cen, wcs=wcs)
-        psf = Observation(pim, weight=np.full((DIM, DIM), 1e10), jacobian=jac)
-        if streak is not None and len(obs) == 0:
-            row, col = streak
-            flag = np.zeros((DIM, DIM), dtype=int)
-            flag[row, col - 6 : col + 7] = COSMIC_RAY
-            img[row - 1 : row + 2, col - 7 : col + 8] += 300.0
-            obs.append(make_ngmix_observation(
-                img, np.ones_like(img), flag, pim, wcs, rng,
-                bkg_rms=np.full_like(img, SIGMA_PIX), offset=(0.0, 0.0),
-                blend_handling="none", metacal_noise="fusion",
-            ))
-            continue
-        obs.append(Observation(
-            img, weight=np.full((DIM, DIM), 1.0 / SIGMA_PIX ** 2), jacobian=jac,
-            psf=psf, noise=rng.normal(scale=SIGMA_PIX, size=img.shape),
-        ))
-    return obs
+    root.mkdir()
+    with SqliteDict(str(root / "wcs.sqlite")) as log:
+        for e in range(n_exp):
+            w = _wcs(e)
+            image = galsim.ImageD(rng.normal(size=(NY, NX)), xmin=0, ymin=0)
+            flag = np.zeros((NY, NX), dtype=np.int16)
+            for i, (x, y, flux, hlr, g1, g2) in enumerate(galaxies):
+                ra, dec = GRID.sky((x, y))
+                px, py = w.all_world2pix(np.column_stack([ra, dec]), 0)[0]
+                local = sp.get_galsim_jacobian(w, ra[0], dec[0])
+                gal = galsim.Exponential(half_light_radius=hlr, flux=flux)
+                galsim.Convolve(gal.shear(g1=g1, g2=g2), PSF).drawImage(
+                    image=image, wcs=local, center=galsim.PositionD(px, py),
+                    add_to_image=True,
+                )
+                if ray == i and e == 0:
+                    r, c = int(round(py)), int(round(px))
+                    flag[r, c - 6:c + 7] = sp.COSMIC_RAY
+                    image.array[r - 1:r + 2, c - 7:c + 8] += 300.0
+            header = w.to_header()
+            header["FSCALE"] = 1.0
+            planes = {"image": image.array, "flag": flag,
+                      "weight": np.ones((NY, NX)), "background_rms": np.ones((NY, NX))}
+            for kind, plane in planes.items():
+                plane = plane[:, :columns if e == 0 else NX]
+                fits.writeto(root / f"{kind}-20{e}-0.fits",
+                             plane.astype(flag.dtype if kind == "flag" else np.float32), header)
+            (root / f"model-20{e}-0.psf").touch()
+            header = fits.getheader(root / f"image-20{e}-0.fits")
+            log[f"20{e}"] = [{"WCS": WCS(header), "header": header.tostring()}]
+        log.commit()
+    return root
 
 
-def rows_of(obs, neighbours=None):
-    """Each image's rows as sky positions [arcsec] relative to the stamp centre."""
-    rows, _, _ = nm.metacal_fit_per_image(
-        obs, PRIOR, "fusion", pid.Candidate(neighbours)
+def drawn_psf(path, exp, ccd, pos, offsets=None, **_):
+    """The PSF the exposures were drawn with, in place of a ``.psf`` model."""
+    w = _wcs(int(exp) - 200)
+    local = sp.get_galsim_jacobian(w, *w.wcs.crval)
+    shift = np.zeros((len(pos), 2)) if offsets is None else offsets
+    return np.stack([
+        PSF.drawImage(nx=51, ny=51, wcs=local, offset=tuple(o)).array for o in shift
+    ])
+
+
+@pytest.fixture(autouse=True)
+def true_psf(monkeypatch):
+    monkeypatch.setattr(ex, "evaluate_galaxy_psf", drawn_psf)
+
+
+def exposures(root, psfs=None):
+    kinds = ("image", "flag", "weight", "background_rms")
+    return ex.Exposures(
+        sp.ExposureWCSLog(str(root / "wcs.sqlite")), {k: [str(root)] for k in kinds},
+        psfs or ex.PsfexModels(
+            [str(root)], "model",
+            dict(star_thresh=0, chi2_thresh=9, default_colour=None), LOG,
+        ), LOG,
     )
-    for r in rows:
-        for t in nm.METACAL_TYPES:
-            assert not r[t].get("detected") or r[t]["flags"] == 0, (t, r[t])
-    return {
-        t: [
-            (r[t]["det_u"], r[t]["det_v"]) for r in rows if r[t].get("detected")
-        ]
-        for t in nm.METACAL_TYPES
+
+
+def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None, z=None):
+    """Each image's catalogue of the module run on a range of patches."""
+    ra, dec = GRID.sky(np.array(tile_rows, dtype=float))
+    n = len(tile_rows)
+    out = Path(tempfile.mkdtemp(dir=root))
+    cat = out / "cat.fits"
+    table = fits.BinTableHDU.from_columns([
+        fits.Column("NUMBER", "K", array=np.arange(1, n + 1)),
+        fits.Column("XWIN_WORLD", "D", array=ra), fits.Column("YWIN_WORLD", "D", array=dec),
+        fits.Column("VIGNET", "2601E", dim="(51,51)", array=np.zeros((n, 51, 51))),
+        fits.Column("SEG_VIGNET", "2601J", dim="(51,51)", array=np.ones((n, 51, 51))),
+        fits.Column("FLUX_AUTO", "D", array=np.ones(n)),
+    ])
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns([]), table]).writeto(cat)
+    module = sp.Ngmix(
+        [str(cat)], str(out), TILE, 30.0, str(root / "wcs.sqlite"), LOG, bkg_sub=False,
+        id_obj_min=patches[0] + 1, id_obj_max=patches[-1] + 1, backend=backend,
+        metacal_noise="fusion", exposures=exposures(root, psfs), hsc_z_path=z,
+    )
+    module.process()
+    with fits.open(module.get_output_path(str(out))) as hdus:
+        return {t: np.array(hdus[t.upper()].data) for t in nm.METACAL_TYPES}
+
+
+def positions(rows):
+    rows = rows[rows["detected"] == 1]
+    rows = rows[~ex.doubles(rows["ra"], rows["dec"])]
+    assert np.all(rows["flags"] == 0)
+    return GRID.plane(rows["ra"], rows["dec"])
+
+
+def near(found, x, y, tol=0.15):
+    return int(np.sum(np.hypot(*(found - (x, y)).T) < tol))
+
+
+@pytest.fixture(scope="module")
+def field(tmp_path_factory):
+    return draw(tmp_path_factory.mktemp("field") / "exp", FIELD)
+
+
+def test_the_cells_cover_the_sky():
+    """Every point of the tile lies in one cell, or near a border in two or four."""
+    side = ex.N_SIDE * CELL / 2
+    xy = np.random.default_rng(1).uniform(-side, side, (200, 2))
+    n = sum(GRID.owns(k, xy).astype(int) for k in range(ex.N_PATCHES))
+    from_border = np.min(np.abs((xy + side + CELL / 2) % CELL - CELL / 2), axis=1)
+    inside = np.max(np.abs(xy), axis=1) < side - 1
+    assert np.array_equal(n[inside] > 1, from_border[inside] < ex.CELL_MARGIN)
+    assert np.all(n >= 1)
+    assert 2 * side >= ex.TILE_SIDE
+
+
+def test_every_galaxy_is_one_row_on_each_image(field):
+    """Merged by the tile, on a cell border, or alone: metacalibration moves a
+    galaxy at the border by 70 mas between the images, in opposite senses in
+    the two patches that see it."""
+    for t, rows in run(field, [(0.0, 3.0), (9.0, -8.0)]).items():
+        found = positions(rows)
+        assert len(found) == len(FIELD), (t, found)
+        for x, y, *_ in FIELD:
+            assert near(found, x, y) == 1, (t, x, y, found)
+
+
+def test_a_tile_without_objects_gives_an_empty_catalogue(field):
+    """Its columns are a per-image catalogue's, which make_cat tells by
+    ``detected``."""
+    for rows in run(field, np.zeros((0, 2)), (MID,)).values():
+        assert len(rows) == 0 and "detected" in rows.dtype.names
+
+
+def test_a_simulation_can_give_one_psf_stamp_per_ccd(field, tmp_path):
+    """A centred stamp of the true PSF gives the isolated galaxies the shapes
+    that the PSF at their own sub-pixel phase does (a neighbour mask falls on
+    other pixels at another phase); without any stamp the catalogue is empty."""
+    path = tmp_path / "psf.pickle"
+    stamps = {
+        f"20{e}-0": {"VIGNET": PSF.drawImage(
+            nx=51, ny=51, wcs=sp.get_galsim_jacobian(_wcs(e), *GRID.wcs.wcs.crval),
+        ).array} for e in range(3)
     }
+    tile = [(0.0, 3.0), (9.0, -8.0)]
+    path.write_bytes(pickle.dumps(stamps))
+    a, b = run(field, tile), run(field, tile, psfs=ex.GivenPsfs(path))
+    for t in nm.METACAL_TYPES:
+        assert np.array_equal(a[t]["detected"], b[t]["detected"])
+        alone = np.hypot(*(GRID.plane(a[t]["ra"], a[t]["dec"]) - (0.0, 3.0)).T) > 3
+        once = ~ex.doubles(a[t]["ra"], a[t]["dec"])
+        assert np.sum(alone & once) == len(FIELD) - len(PAIR)
+        for key in ("g1", "g2"):
+            assert np.allclose(a[t][key][alone], b[t][key][alone], atol=2e-3), (t, key)
+    path.write_bytes(pickle.dumps({}))
+    assert len(run(field, tile, psfs=ex.GivenPsfs(path))["noshear"]) == 0
 
 
-PRIOR = get_prior(SCALE, np.random.RandomState(1))
-PAIR = [(-1.0, 0.0, 1500.0, 0.3, 0.1, 0.0), (1.0, 0.0, 1200.0, 0.3, -0.1, 0.05)]
+def test_rows_do_not_depend_on_the_tile_catalogue(field):
+    """The tile's rows lend their number to the nearest detections and change
+    no detection and no fit."""
+    a = run(field, [(0.0, 3.0), (9.0, -8.0)])
+    b = run(field, [(0.0, 3.0), (9.0, -8.0), (-1.0, 3.0), (5.0, 20.0)])
+    for t in nm.METACAL_TYPES:
+        for key in ("detected", "ra", "dec", "g1", "g2", "flux"):
+            assert np.array_equal(a[t][key], b[t][key], equal_nan=True), (t, key)
+        found = GRID.plane(b[t]["ra"], b[t]["dec"])
+        pair_left = np.hypot(*(found - (-1.0, 3.0)).T) < 0.15
+        assert b[t]["id"][pair_left].tolist() == [3]
 
 
-def _near(found, u, v, tol=0.25):
-    return sum(np.hypot(a - u, b - v) < tol for a, b in found)
+def test_the_psf_model_is_given_one_based_pixels(field, monkeypatch):
+    """A PSFEx model's polynomial is fitted at SExtractor's positions, on which
+    a CCD's first pixel is (1, 1)."""
+    seen = []
+    monkeypatch.setattr(
+        ex, "evaluate_galaxy_psf", lambda path, exp, ccd, pos, **_: seen.append(pos) or "stop"
+    )
+    exposures(field).stamps(*GRID.sky((3.0, 4.0)), 51)
+    for e, pos in enumerate(seen):
+        assert np.allclose(pos, _wcs(e).all_world2pix([np.ravel(GRID.sky((3.0, 4.0)))], 1))
+    assert len(seen) == 3
 
 
-@pytest.mark.parametrize("streak", [None, (25, 25)])
-def test_filtered_noise_is_the_noise_of_the_filtered_coadd(streak):
+def test_right_ascension_wraps(tmp_path, monkeypatch):
+    """On a tile centred at right ascension 0, galaxies on either side and next
+    to the meridian have the shapes drawn, at positions between 0 and 360."""
+    monkeypatch.setattr(f"{__name__}.TILE", "-000-277")
+    monkeypatch.setattr(f"{__name__}.GRID", ex.PatchGrid("-000-277"))
+    galaxies = [(x, 0.0, 20000.0, 0.5, 0.2, 0.0) for x in (-7.0, 0.05, 7.0)]
+    root = draw(tmp_path / "meridian", galaxies)
+    for t, rows in run(root, [(-7.0, 0.0), (7.0, 0.0)], (MID,)).items():
+        found = positions(rows)
+        assert np.all((rows["ra"] >= 0) & (rows["ra"] < 360)), t
+        assert [near(found, x, y) for x, y, *_ in galaxies] == [1, 1, 1], (t, found)
+        assert np.allclose(rows["g1"], 0.2, atol=0.05), (t, rows["g1"])
+
+
+def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
+    """A cosmic ray across a galaxy in one exposure, whose flags miss its
+    edge, neither splits the galaxy nor enters its fit; the catalogue records
+    where it is."""
+    galaxy = [(2.0, 1.0, 6000.0, 0.4, 0.2, 0.0)]
+    hit = run(draw(tmp_path / "hit", galaxy, ray=0), [(2.0, 1.0)], (MID,))
+    clean = run(draw(tmp_path / "clean", galaxy), [(2.0, 1.0)], (MID,))
+    for t in nm.METACAL_TYPES:
+        assert len(positions(hit[t])) == len(positions(clean[t])) == 1, t
+        assert hit[t]["g1"] == pytest.approx(clean[t]["g1"], abs=0.03), t
+        assert hit[t]["flux"] == pytest.approx(clean[t]["flux"], rel=0.04), t
+        assert hit[t]["n_epoch_interp"] == 1 and hit[t]["min_dist_interp"] <= 2
+        assert clean[t]["n_epoch_interp"] == 0 and clean[t]["min_dist_interp"] == -1
+
+
+def test_the_workflow_accepts_a_chunk_with_a_failed_epoch(field, monkeypatch, caplog):
+    """An epoch that fails to build is dropped and counted among the epochs
+    considered, as the workflow's check of the log requires."""
+    build, failed = sp.make_ngmix_observation, []
+
+    def fail_once(gal, *args, **kwargs):
+        if gal.shape == (sp.STAMP_SIZE,) * 2 and not failed:
+            failed.append(True)
+            raise RuntimeError("poisoned")
+        return build(gal, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "make_ngmix_observation", fail_once)
+    with caplog.at_level("INFO", logger=LOG.name):
+        run(field, [(0.0, 3.0)], (MID,))
+    line = next(m for m in caplog.messages if m.startswith("epoch cuts:"))
+    counts = {k: int(v) for k, v in (w.split("=") for w in line.split()[2:])}
+    assert counts["failed"] == 1 < counts["considered"]
+
+
+def test_light_from_beyond_a_ccd_edge_gives_no_row(tmp_path):
+    """Patches that a CCD's edge crosses find what the exposures that reach
+    there show, and nothing along the edge."""
+    x = 0.45 * NX * SCALE
+    galaxies = [(x, 0.0, 4000.0, 0.3, 0.0, 0.0)]
+    root = draw(tmp_path / "edge", galaxies)
+    k = MID + round(x / CELL) * ex.N_SIDE
+    for t, rows in run(root, [(x, 0.0)], (k - ex.N_SIDE, k)).items():
+        found = positions(rows)
+        assert near(found, x, 0.0) == 1 and len(found) <= 2, (t, found)
+
+
+@pytest.mark.parametrize("ra0, u, expected", [
+    (0.0001, 2.0, 359.9995), (359.9999, -2.0, 0.0005), (0.0, 1e-14, 0.0),
+])
+def test_right_ascension_stays_between_0_and_360(ra0, u, expected):
+    ra, _ = ex.offset_sky(ra0, 45.0, u, 0.0)
+    assert 0.0 <= ra < 360.0
+    assert abs((ra - expected + 180.0) % 360.0 - 180.0) < 1e-3
+
+
+def test_a_galaxy_whose_centre_no_exposure_shows_gives_no_row(tmp_path):
+    """The only exposure ends 8 pixels from a bright galaxy: the part of its
+    light that is still shown is brightest at the border of what is shown, and
+    is no galaxy of its own."""
+    x = _wcs(0).all_world2pix(*GRID.sky((0.0, 0.0)), 0)[0].item()
+    for gap, n in ((8, 0), (20, 1)):
+        root = draw(tmp_path / str(gap), [(0.0, 0.0, 4000.0, 0.3, 0.0, 0.0)],
+                    n_exp=1, columns=round(x) + gap)
+        for t, rows in run(root, [(0.0, 0.0)], (MID,)).items():
+            found = positions(rows) if len(rows) else np.zeros((0, 2))
+            assert (np.hypot(*found.T) < 3).sum() == n, (gap, t, found)
+
+
+@pytest.mark.parametrize("gap", [6, 14])
+@pytest.mark.parametrize("hlr", [0.3, 0.8])
+def test_a_ccd_edge_beside_a_galaxy_leaves_its_shape(tmp_path, hlr, gap):
+    """The first exposure's CCD ends ``gap`` pixels from a galaxy measured almost
+    without noise. Metacalibration carries the missing light into the pixels
+    beside the edge: an exposure that ends 6 pixels away takes no part, and one
+    that ends 14 away does, so shapes and response are those of a CCD that
+    goes on."""
+    galaxy = [(0.0, 0.0, 1e6, hlr, 0.2, 0.1)]
+    x = _wcs(0).all_world2pix(*GRID.sky((0.0, 0.0)), 0)[0].item()
+    ends, goes_on = (
+        run(draw(tmp_path / name, galaxy, columns=n), [(0.0, 0.0)], (MID,))
+        for name, n in (("ends", round(x) + gap), ("goes_on", NX))
+    )
+
+    def shapes(cat):
+        g = {t: [cat[t][k][np.nanargmax(cat[t]["flux"])] for k in ("g1", "g2")]
+             for t in nm.METACAL_TYPES}
+        return np.array(g["noshear"]), np.array([
+            (g["1p"][0] - g["1m"][0]) / 0.02, (g["2p"][1] - g["2m"][1]) / 0.02,
+        ])
+
+    (g_a, r_a), (g_b, r_b) = shapes(ends), shapes(goes_on)
+    assert g_a == pytest.approx(g_b, abs=1e-3)
+    assert r_a == pytest.approx(r_b, abs=5e-3)
+
+
+@pytest.mark.parametrize("ray", [None, 0])
+def test_filtered_noise_is_the_noise_of_the_filtered_coadd(tmp_path, ray):
     """The thresholds' noise, from the metacalibration operator, is what a
-    filtered coadd of pure-noise epochs measures, and the same on all five
-    images, also where one epoch is left out."""
-    vals = {t: {"out": [], "ex": []} for t in range(5)}
-    coadder = None
-    for k in range(60):
-        obs = scene([], seed=100 + k, streak=streak)
-        ims, _, _, coadder = nm.per_image_decisions(obs, "fusion")
-        for t in range(5):
-            vals[t]["out"].append((coadder.coadd(ims[t], coadder.sigma_out) / coadder.sig_out)[10:-10, 10:-10])
-            vals[t]["ex"].append((coadder.coadd(ims[t], coadder.sigma_ex) / coadder.sig_ex)[10:-10, 10:-10])
-    for t in range(5):
-        for key in ("out", "ex"):
-            measured = np.std(np.array(vals[t][key]))
-            # 60 stamps of 31 x 31 correlated pixels: a few percent.
-            assert abs(measured - 1.0) < 0.05, (t, key, measured)
-    left_out = coadder.wmap[0] == 0
-    assert left_out[25, 25] == (streak is not None)
+    filtered coadd of pure noise measures, and the same on all five images,
+    also where one epoch is left out."""
+    root = draw(tmp_path / "noise", [(0.0, 0.0, 1e-6, 0.3, 0.0, 0.0)], ray=ray)
+    ks = [MID + i * ex.N_SIDE + j for i in range(-1, 2) for j in range(-1, 2)]
+    values = {(t, s): [] for t in range(5) for s in ("sigma_out", "sigma_ex")}
+    for stamp in exposures(root).stamps(*GRID.sky(GRID.xy[ks]), ex.PATCH_SIZE, margin=sp.PATCH_MARGIN):
+        obs = sp.build_observations(stamp, None, blend_handling="none", metacal_noise="fusion")
+        coadders = []
+
+        def look(coadder, ims, owns):
+            coadders.append((coadder, ims))
+            return []
+
+        with pytest.MonkeyPatch.context() as m:
+            m.setattr(nm, "patch_rows", look)
+            nm.detect_patch(obs, None)
+        (coadder, ims), = coadders
+        for (t, s), v in values.items():
+            f_out, f_ex, _ = coadder.coadds(ims[t], t)
+            f, sig = (f_out, coadder.sig_out) if s == "sigma_out" else (f_ex, coadder.sig_ex)
+            v.append((f / sig[t])[30:-30, 30:-30])
+    for key, v in values.items():
+        assert np.std(v) == pytest.approx(1.0, abs=0.03), key
 
 
-def test_a_cosmic_ray_is_no_row():
-    """A cosmic ray of one epoch whose flags miss its edge gives no row, and
-    the galaxy beside it keeps its one row."""
-    galaxy = (0.0, 0.0) + PAIR[0][2:]
-    for t, pos in rows_of(scene([galaxy], seed=8, streak=(37, 25))).items():
-        assert len(pos) == 1 and _near(pos, 0.0, 0.0) == 1, (t, pos)
+@pytest.mark.parametrize("kind, radius", [(pid.INTERPOLATED, 4), (pid.MISSING, 12.5)])
+def test_an_epoch_is_left_out_at_the_same_sky_on_all_five_images(kind, radius):
+    """Metacalibration shears an epoch's defects with the light around them:
+    taken back to the unsheared sky, the hole in its weights sits on them on
+    every image, also far from the patch's centre. Around missing light it
+    reaches ``MISSING_LIGHT_REACH`` from the defect's edge."""
+    n, at = ex.PATCH_SIZE, (127 + 70, 127 - 66)
+    bmasks = np.zeros((2, n, n), dtype=np.int32)
+    bmasks[1, at[0] - 1:at[0] + 2, at[1] - 1:at[1] + 2] = kind
+    epochs = [pid.Epoch(np.eye(2) * SCALE, (127, 127))] * 2
+    table = np.ones(len(pid.NOISE_SIGMAS))
+    coadder = pid.Coadder(epochs, [1, 1], [1, 1], [table] * 2, [0.3] * 2, (n, n), bmasks)
+    for wmap, unshear in zip(coadder.wmap, np.linalg.inv(pid.shear_matrices())):
+        inside = np.argwhere(wmap[1, 5:-5, 5:-5] == 0) + 5
+        assert np.sqrt(len(inside) / np.pi) == pytest.approx(radius, abs=1.5)
+        v, u = (inside.mean(axis=0) - 127) * SCALE
+        found = unshear @ (u, v) / SCALE + 127
+        assert found[::-1] == pytest.approx(at, abs=0.35)
 
 
-def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs():
-    """A cosmic ray across a galaxy in one epoch neither splits it nor
-    enters its fit: the row and its shape are those of the other epochs."""
-    galaxy = (0.0, 0.0, 6000.0, 0.4, 0.2, 0.0)
-    hit = scene([galaxy], seed=9, streak=(25, 25))
-    clean = ObsList()
-    for o in hit[1:]:
-        clean.append(o)
-    got, want = (
-        nm.metacal_fit_per_image(o, PRIOR, "fusion", pid.Candidate())[0]
-        for o in (hit, clean)
-    )
-    assert len(got) == len(want) == 1
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_a_patch_that_fails_leaves_the_others(field, monkeypatch, caplog, backend):
+    pytest.importorskip("jax") if backend == "jax" else None
+    build, failed = sp.make_ngmix_observation, []
+
+    def fail(gal, *args, **kwargs):
+        if gal.shape == (ex.PATCH_SIZE,) * 2 and len(failed) < 3:
+            failed.append(True)
+            raise RuntimeError("poisoned")
+        return build(gal, *args, **kwargs)
+
+    monkeypatch.setattr(sp, "make_ngmix_observation", fail)
+    with caplog.at_level("INFO", logger=LOG.name):
+        rows = run(field, [(0.0, 3.0)], backend=backend)["noshear"]
+    assert any(f"patch {MID} not searched" in m for m in caplog.messages)
+    y = GRID.plane(rows["ra"], rows["dec"])[:, 1]
+    assert len(y) and np.all(y > CELL / 2 - 1)
+
+
+def test_z_joins_every_row_where_it_is(field, monkeypatch):
+    """z stamps cut where the module asks for them hold each row's galaxy at
+    the row's centre: the rows stay, their centres and shapes too, and their z
+    fluxes are twice their r fluxes. Beyond the z coadd the fit is r's."""
+    wcs, z_psf = _wcs(1), galsim.Moffat(beta=3.0, fwhm=0.55).shear(g1=-0.05, g2=0.0)
+
+    class ZBand:
+        offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
+
+        def __init__(self, path, cat_path, ra, dec):
+            pass
+
+        def stamps(self, ra, dec, noise):
+            for a, d, (x, y) in zip(ra, dec, GRID.plane(ra, dec)):
+                if y > CELL / 2 + 5:
+                    yield None
+                    continue
+                pix = wcs.all_world2pix([[a, d]], 0)[0]
+                offset = (pix - np.round(pix))[::-1]
+                local = sp.get_galsim_jacobian(wcs, a, d)
+                draw = dict(wcs=local, offset=tuple(offset[::-1]))
+                image = galsim.ImageD(51, 51)
+                for gx, gy, flux, hlr, g1, g2 in FIELD:
+                    if np.hypot(gx - x, gy - y) < 12:
+                        gal = galsim.Exponential(half_light_radius=hlr, flux=2 * flux)
+                        gal = gal.shear(g1=g1, g2=g2).shift(gx - x, gy - y)
+                        galsim.Convolve(gal, z_psf).drawImage(image, add_to_image=True, **draw)
+                units = noise(*np.round(pix).astype(int)[::-1])
+                yield dict(
+                    gal=image.array, weight=np.ones((51, 51)),
+                    flag=np.zeros((51, 51), dtype=np.int32),
+                    psf=z_psf.drawImage(nx=51, ny=51, **draw).array, wcs=local,
+                    offset=offset, psf_offset=offset, unit_noise=units,
+                    psf_wrong=np.zeros((51, 51), dtype=bool),
+                )
+
+    monkeypatch.setattr(sp, "HscZBand", ZBand)
+    tile = [g[:2] for g in FIELD]
+    r, rz = run(field, tile), run(field, tile, z=str(field / "wcs.sqlite"))
     for t in nm.METACAL_TYPES:
-        assert np.allclose(got[0][t]["g"], want[0][t]["g"], atol=5e-3), t
-        assert got[0][t]["flux"] == pytest.approx(want[0][t]["flux"], rel=1e-2), t
+        a, b = r[t], rz[t]
+        for key in ("detected", "ra_stamp", "dec_stamp", "det_nu", "det_area", "id"):
+            np.testing.assert_array_equal(a[key], b[key])
+        on = b["detected"] == 1
+        joint = b["hsc_z"][on] == 1
+        assert np.array_equal(joint, GRID.plane(b["ra"][on], b["dec"][on])[:, 1] < CELL / 2 + 5)
+        assert joint.any() and not joint.all()
+        a, b, off = a[on][joint], b[on][joint], b[on][~joint]
+        assert np.allclose(b["flux_z"] / b["flux"], 2, rtol=0.1), t
+        for key, tol in (("g1", 0.06), ("g2", 0.06), ("ra", 5e-6), ("dec", 3e-6)):
+            assert np.allclose(a[key], b[key], rtol=0, atol=tol), (t, key)
+        assert np.all(b["s2n"] > b["s2n_r"])
+        assert np.array_equal(off["g1"], r[t]["g1"][on][~joint])
+        assert np.isnan(off["flux_z"]).all()
 
 
-def test_a_pair_the_tile_merged_gives_two_rows():
-    """One tile row at the pair's midpoint: each image finds both members."""
-    found = rows_of(scene(PAIR, seed=1))
-    for t, pos in found.items():
-        assert len(pos) == 2, (t, pos)
-        assert _near(pos, -1.0, 0.0) == 1 and _near(pos, 1.0, 0.0) == 1, (t, pos)
+def test_every_pixel_keeps_its_noise():
+    """Overlapping stamps of any size see the same noise."""
+    e = ex.Exposures.__new__(ex.Exposures)
+    e._noise = np.random.default_rng(0).standard_normal((2, ex.NOISE_FIELD, ex.NOISE_FIELD))
+    big, small = e.noise_at("1-2", 300, 40, 255), e.noise_at("1-2", 310, 37, 51)
+    for b, s in zip(big, small):
+        assert np.array_equal(b[112:163, 99:150], s)
 
 
-def test_each_object_is_a_row_of_exactly_one_tile_row():
-    """Two tile rows on the pair: each member is a row of the row whose
-    Voronoi cell holds it, and of no other."""
-    a = rows_of(scene(PAIR, centre=(-1.0, 0.0), seed=2), neighbours=[(2.0, 0.0)])
-    b = rows_of(scene(PAIR, centre=(1.0, 0.0), seed=2), neighbours=[(-2.0, 0.0)])
-    for t in nm.METACAL_TYPES:
-        assert len(a[t]) == 1 and _near(a[t], 0.0, 0.0) == 1, (t, a[t])
-        assert len(b[t]) == 1 and _near(b[t], 0.0, 0.0) == 1, (t, b[t])
-
-
-def test_a_spurious_tile_row_changes_no_row():
-    """A tile row on empty sky beside an object owns nothing, and the
-    object's rows are those it has without that tile row."""
-    obs = scene([(0.0, 0.0) + PAIR[0][2:]], seed=3)
-    alone = rows_of(obs)
-    with_spurious = rows_of(obs, neighbours=[(4.0, 3.0)])
-    assert alone == with_spurious
-    spurious = rows_of(
-        scene([(0.0, 0.0) + PAIR[0][2:]], centre=(4.0, 3.0), seed=3),
-        neighbours=[(-4.0, -3.0)],
-    )
-    assert all(len(p) == 0 for p in spurious.values()), spurious
-
-
-def test_light_cut_by_the_stamp_edge_is_no_row():
-    """A bright galaxy outside the stamp, in its own tile row's cell, shows a
-    wing at the stamp's edge that is nearer this tile row than its own: no
-    image makes a row of it."""
-    obs = scene([(0.0, 0.0) + PAIR[0][2:], (9.6, 0.0, 4e6, 1.5, 0.0, 0.0)], seed=6)
-    for t, pos in rows_of(obs, neighbours=[(9.6, 0.0)]).items():
-        assert len(pos) == 1 and _near(pos, 0.0, 0.0) == 1, (t, pos)
-
-
-@pytest.mark.parametrize("shift", [(0.4, 0.0), (0.0, -0.7), (0.5, 0.5)])
-def test_rows_do_not_depend_on_where_the_tile_put_the_object(shift):
-    """Moving the tile row (and so the stamp) leaves each image's rows where
-    they are on the sky."""
-    ref = rows_of(scene(PAIR, seed=4))
-    moved = rows_of(scene(PAIR, centre=shift, seed=4))
-    for t in nm.METACAL_TYPES:
-        assert len(moved[t]) == len(ref[t]) == 2, t
-        for u, v in ref[t]:
-            assert _near(moved[t], u - shift[0], v - shift[1], tol=0.05) == 1, (t, u, v)
-
-
-def test_the_tile_segmentation_masks_nothing(tmp_path, monkeypatch):
-    """With the switch on, the observations carry no neighbour treatment from
-    the tile's segmentation: every mask comes from the image's own decisions."""
-    from shapepipe.modules.ngmix_package import ngmix as sp
-    from shapepipe.pipeline.sqlite_store import write_sqlitedict
-
-    monkeypatch.chdir(tmp_path)
-    # The vignette stores and the WCS log open read-only, so they must exist.
-    for store in ("gal", "bkg", "psf", "wt", "flag", "wcs"):
-        write_sqlitedict(store, {})
-    ng = sp.Ngmix(
-        ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
-        "wcs", logging.getLogger("test"), blend_handling="uberseg", backend="numba",
-        metacal_noise="fusion", per_image_detection=True,
-    )
-    assert ng._blend_handling == "none"
-
-
-@pytest.mark.parametrize("axis", [(1.0, 0.0), (0.0, 1.0)])
-def test_the_cells_partition_the_sky_on_the_sheared_images(axis):
-    """An object 10 mas from the midpoint of two tile rows is a row of the
-    nearer one on every image. Metacalibration moves it by up to 20 mas from
-    that midpoint, in opposite senses in the two stamps."""
-    a = np.array(axis)
-    bright = (20000.0, 0.3, 0.0, 0.0)
-    for obj, near in ((1.99, "origin"), (2.01, "far")):
-        counts = {}
-        for name, centre in (("origin", 0.0 * a), ("far", 4.0 * a)):
-            other = 4.0 * a - 2.0 * centre
-            found = rows_of(
-                scene([tuple(obj * a) + bright], centre=tuple(centre), seed=5),
-                neighbours=[tuple(other)],
-            )
-            counts[name] = {t: _near(p, *(obj * a - centre)) for t, p in found.items()}
-        for t in nm.METACAL_TYPES:
-            assert counts[near][t] == 1, (t, obj, counts)
-            assert sum(c[t] for c in counts.values()) == 1, (t, obj, counts)
-
-
-def test_per_image_entries_wraps_ra_across_zero():
-    """Right ascension wraps cleanly into [0, 360) across the RA = 0 meridian."""
-    from shapepipe.modules.ngmix_package.ngmix import (
-        PER_IMAGE_COLUMNS,
-        per_image_entries,
-    )
-
-    eye = np.eye(2)
-    cases = [
-        # West of RA=0 (positive u moves RA below 0)
-        (0.0001, 45.0, 2.0, 0.0, 359.999),
-        # East of RA=360 (negative u moves RA above 360)
-        (359.9999, 45.0, -2.0, 0.0, 0.0005),
-        # Tiny negative rounding right at RA=0 must not produce 360.0
-        (0.0, 0.0, 1e-14, 0.0, 0.0),
-    ]
-    for ra_tile, dec_tile, det_u, det_v, expected_near in cases:
-        out = {k: [] for k in PER_IMAGE_COLUMNS}
-        fit = dict(
-            detected=1, flags=1,
-            det_u=det_u, det_v=det_v, det_unshear=eye,
-            det_status=0, det_area=10, det_n_seg=1, det_central=1, det_nu=12.0,
-        )
-        per_image_entries(out, fit, dict(slot=0, ra_tile=ra_tile, dec_tile=dec_tile))
-        ra = out["ra"][0]
-        assert 0.0 <= ra < 360.0, f"unwrapped ra={ra!r} for ra_tile={ra_tile}"
-        dra = (ra - expected_near + 180.0) % 360.0 - 180.0
-        assert abs(dra) < 0.002, f"unexpected ra={ra!r} vs ~{expected_near}"
+def test_a_neighbour_mask_follows_its_row():
+    """On an epoch aligned with the patch's grid the mask is the patch's own."""
+    labels = np.zeros((101, 101), dtype=int)
+    labels[48:53, 48:53], labels[48:53, 60:64] = 1, 2
+    mask = pid.neighbour_mask(pid.window(labels, 50, 50, pid.MASK_HALF), 1)
+    row = pid.place(pid.Row(unshear=np.eye(2), mask=mask, scale=SCALE,
+                            frac=np.zeros(2), epochs={"a"}), 0.0, 0.0)
+    stamp = pid.Epoch(np.eye(2) * SCALE, (25, 25))
+    masks, origins = pid.row_on_stamp(row, [stamp, stamp], ["a", "b"], (51, 51))
+    assert np.array_equal(masks[0], mask[15:66, 15:66]) and masks[1].all()
+    assert np.allclose(origins, 25)

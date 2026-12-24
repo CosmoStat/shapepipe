@@ -334,7 +334,7 @@ Measured on candide (n03, RTX 8000; n36, L40S; CPU engines on n35 and n36, EPYC 
 | detection map (`detect_kernel: coadd_psf_map`) | `detect_backend` | SciPy / JAX | `test_detection_image`: 0.003 of the map's noise | real image, simulated PSFs: 0.008 of the noise, beside a star of 2e4; 99.9% of pixels within 0.0005 | CPU: 1.8 s on one core, 3 to 4 s on the L40S with JAX's start, so `auto` is the CPU |
 | Tractor | `tractor.backend` | JAX, or NumPy / JAX | `test_tractor_*`: same shapes, flux 2e-4, and 2e-3 next to a source at S/N 3000 | same shapes: flux 4e-6 (median), at most 0.003 below S/N 70 outside close blends; GAaP at most 2e-4 there. Fitted shapes: see below | GPU: two tiles with photo-z in 547 s on the RTX 8000, 808 s on 8 cores |
 | frostz | `frostz.backend` | numba / JAX | `test_frostz`: Z_PHOT 0.0005, B_LN 2e-6 absolute | Z_PHOT 1e-7 absolute (median), within 0.01 for all but 48 of 37,237 galaxies | GPU: 37,000 galaxies in 4 s on the L40S, 48 s with numba on 2 cores |
-| ngmix | `ngmix_backend` | numba / JAX | `test_ngmix_*`, the GPU server's path included: 2e-12, same steps and flags | 9e-12 over 6,277 rows, same detections, steps and flags | **CPU** on the RTX 8000: 81,000 objects took 8,556 s, against 6,999 s summed over one-core jobs, so it does less than one core. The L40S does the work of about four cores |
+| ngmix | `ngmix_backend` | numba / JAX | `test_ngmix_*`, the GPU server's path included: 2e-12, and 4e-6 with per-image detection, which searches in float32; same detections, steps and flags | stamps around the tile's objects: 9e-12 over 6,277 rows, same detections, steps and flags | **CPU** on the RTX 8000: 81,000 objects took 8,556 s, against 6,999 s summed over one-core jobs, so it does less than one core. The L40S does the work of about four cores |
 
 The stamps of a colour-dependent PSF are made on the CPU in every run.
 
@@ -415,8 +415,7 @@ sets the batch (default 512, the optimum on an H100; use 256 on a 40 GB A100).
 
 **Job shapes.** Each machine's `machines.<m>.gpu:` entry (request flag, cores,
 memory, accounts, walltime per GPU) shapes jax jobs, so a run config needs no
-Slurm detail. The DAG has one clean cut, between `tile_vignets` (the last rule
-that reads the exposures' working files) and `tile_ngmix`, so exposures and
+Slurm detail. The DAG has one clean cut, before `tile_ngmix`, so exposures and
 tile prep always share a disk and a shard runs in one of two shapes:
 
 - **Whole** (no `shards.ngmix_job`): the shard runs end to end in one
@@ -438,7 +437,11 @@ shards:
 
 `shards.keep_work: true` publishes `work_keep.tar` for any shard, so its
 `tile_ngmix` can be rerun later with another backend. Kept work is ~12 GB per
-tile (mostly the vignet stores); `shards.keep_dir:` writes each shard's tar to
+tile (mostly the vignet stores). With `per_image_detection` ngmix cuts its own
+stamps from the exposures, so the kept work holds no stamps but every exposure's
+split images, ~9 GB each: about the same per tile for a wide shard, whose tiles
+share exposures, and several times more for a shard of a few tiles.
+`shards.keep_dir:` writes each shard's tar to
 another filesystem, linked from `work_keep.tar`.
 
 Wide prep shards repeat less exposure work: a tile list cut into contiguous
@@ -473,7 +476,7 @@ After a rejection, pull and recompute the proposal; the script never runs git.
 
 `workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues, per-pixel exposure metadata slice, and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
 It refuses a pixel whose order-2 parent is not assigned to the supplied cluster in `claims.yaml`.
-Every galaxy row is keyed by `OBJECT_ID` (int64), the tile catalogue's own where it has one and its `TILE_UNIQUE_ID` otherwise (`tile_detection: unions_catalogue`), and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and `(XWIN_WORLD, YWIN_WORLD)` alone: true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+Every galaxy row is keyed by `OBJECT_ID` (int64), the tile catalogue's own where it has one and its `TILE_UNIQUE_ID` otherwise (`tile_detection: unions_catalogue`), and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and the row's position alone (`RA`, `DEC` under `per_image_detection`, else `XWIN_WORLD`, `YWIN_WORLD`): true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
 Every star row matches within 0.5" on the unit sphere against pre-slice `PRIMARY == True` tile detections for the pixel to carry the same nullable `int64` `OBJECT_ID` across exposures and tile overlaps (Parquet `NULL` when unmatched), while keeping `(EXP_ID, CCD_NB, SOURCE_ORDINAL)` as its per-row key.
 `persist_exp.py` captures FITS header telemetry (`MJD_OBS`, `AIRMASS`, `EXPTIME`, `QRUNID`, `CRUNID`, `RUNID`, `PHOTZP`, `SPOZPMED`, weather telemetry) under `exposure_header` in `exp_persist.json` before scratch cleanup; exposures reclaimed without that key carry null header columns.
 `build_hats_pixel.py` combines `exposure_header` with sky-coordinate validation-star HSM seeing (`FWHM_STAR_MEDIAN`/`P16`/`P84`/`IQR` and `FWHM_PSF_MEDIAN` in arcsec, `T_STAR_MEDIAN`/`T_PSF_MEDIAN` in arcsec², ratio-of-sums `DT_FRAC`, reduced-shear `G1_STAR_MEDIAN`/`G2_STAR_MEDIAN`/`DG1_MEAN`/`DG2_MEAN`, `N_STARS_CLEAN`, `N_CCDS_VALID`) into a write-once per-pixel slice `exposures/by_pixel/Npix=<p>.parquet`.
@@ -856,7 +859,8 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
 - **Exposure products are not `temp()`.** Exposures overlap tiles, so
   `temp()` would cascade destructive reruns when a tile is appended later.
   Reclamation is the in-DAG `clean_exposure` rule instead: one job per
-  exposure, taking every consuming tile's `tile_vignets` manifest as input
+  exposure, taking every consuming tile's `tile_vignets` manifest as input, or
+  its `final_cat` under `per_image_detection`, where ngmix reads the exposures
   (the campaign-wide consumer set comes from the accumulating index), which
   deletes the store *and* the exposure's `manifests/` and `logs/`, and leaves a
   `cleaned.json` tombstone. Deleting the manifests is what makes a late append
@@ -1040,6 +1044,25 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   row per `NGMIX_SLOT`, which repeats them, so `OBJECT_ID` alone is not unique:
   `NGMIX_SLOT == 0` keeps each detection once, and (`OBJECT_ID`, `NGMIX_SLOT`)
   names a row.
+
+  Per-image detection (`per_image_detection: true`) finds galaxies on the whole
+  sky of the tile, whatever the tile detection found, and adds
+  (`<TYPE>` is `NOSHEAR`, `1P`, `1M`, `2P` or `2M`; the full list is
+  `config/cfis/final_cat_per_image.param`):
+
+  | column | meaning |
+  |---|---|
+  | `NGMIX_SLOT` | the row's place among those that share a tile object, from 0; a tile object with no galaxy nearest to it keeps one row, which no image detected |
+  | `RA`, `DEC` | the row's own position [deg]; the `MASK_*` columns of the UNIONS sky maps and `PRIMARY` are read there |
+  | `NGMIX_DETECTED_<TYPE>` | whether this image has a galaxy in the row: select on it for the image whose shapes are averaged |
+  | `NGMIX_RA_<TYPE>`, `NGMIX_DEC_<TYPE>` | the centre fitted on this image, on the unsheared sky [deg] |
+  | `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how it was found, its peak significance, and its outline's area [pixels] |
+  | `TILE_OBJECT_DIST` | from (`RA`, `DEC`) to the nearest tile object [arcsec], at any distance: the object whose `NUMBER`, `OBJECT_ID`, `XWIN_WORLD`, photometry and photo-z the row carries |
+
+  `TILE_OBJECT_DIST` is a diagnostic: **never cut or bin on it**. The rows far
+  from a tile object are the galaxies the tile's one detection missed, so
+  dropping them selects on that detection, which does not respond to shear, and
+  biases the shear.
   Both reconcile through one shared module (`hdf5_reconcile.py`) so the
   campaign's two products cannot disagree about what an output owes its inputs.
   Each adds the units that have no dataset, drops datasets whose unit left the

@@ -687,7 +687,7 @@ def test_process_counts_flagged_fits_across_batches(tmp_path, monkeypatch, flags
         result["1p"]["flags"] = flag
         results.append((result, psf, psf))
     fits_to_return = iter(results)
-    monkeypatch.setattr(module, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(module, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(
         module, "prepare_postage_stamps", lambda *args, **kwargs: stamp,
     )
@@ -786,7 +786,7 @@ def test_process_centroid_prior_is_each_objects_own_pixel_scale(monkeypatch):
         seen[kwargs["object_number"]] = (stamp, prior, rng)
         raise RuntimeError("captured")
 
-    monkeypatch.setattr(module, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(module, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(
         module, "prepare_postage_stamps",
         lambda vignet, obj_id, *args, **kwargs: stamps[obj_id],
@@ -1387,7 +1387,7 @@ def test_process_logs_and_counts_failed_epochs(tmp_path, monkeypatch):
         stamp.epoch_failures.append(("2000002-1", RuntimeError("poisoned")))
         return _fake_metacal_result(.18, .02, .09, .001), psf, psf
 
-    monkeypatch.setattr(module, "Tile_cat", lambda *args: tile)
+    monkeypatch.setattr(module, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(
         module, "prepare_postage_stamps", lambda *args, **kwargs: stamp,
     )

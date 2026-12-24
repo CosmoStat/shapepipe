@@ -22,7 +22,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .batches import DECONV_FLOOR, SHEAR_STEP, shear_matrices
+from .batches import DECONV_FLOOR, SHEAR_STEP, lanes, shear_matrices
 from .per_image_detection import NOISE_SIGMAS
 
 # Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
@@ -59,9 +59,9 @@ def good_fft_size(n: int) -> int:
 
 
 def default_pad_and_npix(dim: int) -> tuple[int, int]:
-    """Match GalSim's (npad, npix) for UNIONS stamp sizes 32, 48, 51, 64."""
+    """As :func:`.numba_metacal.default_pad_and_npix`."""
     npad = good_fft_size(4 * dim)
-    npix = max(128, good_fft_size(2 * dim)) if dim > 64 else 128
+    npix = max(128, good_fft_size(3 * dim // 2)) if dim > 64 else 128
     return npad, npix
 
 
@@ -794,8 +794,10 @@ def make_batched_metacal_fn(
         ims_5, nvf = out[:2]
         return (ims_5, wt / nvf, sig_t, nvf) + tuple(out[2:])
 
-    # Micro-batch across epochs (chunk <= 256 epochs) so H100 SMs stay 100% saturated while
-    # peak VRAM stays bounded (~4-8 GB) even at B=1024+ galaxies!
+    # Micro-batch across epochs, at most 256 of 51 pixels at a time and fewer larger ones, so
+    # H100 SMs stay 100% saturated while peak VRAM stays bounded (~4-8 GB) even at B=1024+ galaxies!
+    most = lanes(256, stamp_size)
+
     def _one_epoch_packed(args):
         return _one_epoch(*args)
 
@@ -810,8 +812,8 @@ def make_batched_metacal_fn(
             weights.reshape(BE, N, N),
             jacobs.reshape(BE, 2, 2),
         )
-        if BE > 256:
-            mb = 256 if (BE % 256 == 0) else (128 if (BE % 128 == 0) else 64)
+        if BE > most:
+            mb = next((m for m in (most, most // 2) if m and BE % m == 0), max(most // 4, 1))
             flat = jax.lax.map(_one_epoch_packed, packed, batch_size=mb)
         else:
             flat = jax.vmap(_one_epoch_packed)(packed)

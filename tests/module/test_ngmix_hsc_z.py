@@ -173,7 +173,9 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
     stamps, zs = {}, {}
     for obj_id in (1, 2):
         stamps[obj_id], zs[obj_id] = _stamp_and_z(seed=obj_id)
-    zs[2]["offset"] = None
+        zs[obj_id]["psf"] = zs[obj_id]["psf"] if obj_id == 1 else None
+        stamps[obj_id].segs = [obj_id * zs[obj_id].pop("seg")] * 3
+        del zs[obj_id]["neighbour"]
     galaxies = {str(i): {"0-1": {"OFFSET": [0.0, 0.0]}} for i in stamps}
 
     class FakeZBand:
@@ -182,11 +184,13 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
         def __init__(self, *args):
             pass
 
-        def stamp(self, i_tile, stamp, obj_id, per_image=False):
-            return zs[obj_id]
+        def stamps(self, ra, dec):
+            return iter(zs.values())
 
-    tile = SimpleNamespace(obj_id=[1, 2], seg=None, rows=range(2))
-    monkeypatch.setattr(sp_ngmix, "Tile_cat", lambda *args: tile)
+    tile = SimpleNamespace(
+        obj_id=[1, 2], seg=None, rows=range(2), ra=np.zeros(2), dec=np.zeros(2),
+    )
+    monkeypatch.setattr(sp_ngmix, "Tile_cat", lambda *args, **kwargs: tile)
     monkeypatch.setattr(sp_ngmix, "HscZBand", FakeZBand)
     monkeypatch.setattr(
         sp_ngmix, "prepare_postage_stamps",
@@ -278,6 +282,7 @@ def _scene(objects, seed=5, z_phase=(0.3, -0.4)):
         stamp.psf_offsets.append(None)
         stamp.neighbours.append(np.zeros((N, N), bool))
         stamp.epoch_names.append(f"{k}-1")
+        stamp.unit_noise.append(rng.normal(size=(2, N, N)))
     wcs, phase = _jac(0.187, flip=True), np.array(z_phase)
     psf = Z_PSF.drawImage(
         nx=N, ny=N, wcs=wcs, offset=(phase[1], phase[0])
@@ -285,24 +290,25 @@ def _scene(objects, seed=5, z_phase=(0.3, -0.4)):
     z = dict(
         gal=draw(Z_PSF, wcs, 1, phase), weight=np.ones((N, N)),
         flag=np.zeros((N, N), np.int32), psf=psf, wcs=wcs, offset=phase,
-        psf_offset=phase, seg=None, neighbour=None,
+        psf_offset=phase, unit_noise=rng.normal(size=(2, N, N)),
         psf_wrong=np.zeros((N, N), bool),
     )
     return stamp, z
 
 
 def _rows(stamp):
-    """Each image's detected rows, through the backend."""
-    from shapepipe.modules.ngmix_package.per_image_detection import Candidate
-
+    """Each image's detected rows, through the backend: the stamp is searched
+    as a patch is, and fits every row found on it."""
     backend = sp_ngmix.make_backend(
         "numba", per_image=True, metacal_noise="fusion",
         weight_source="exposure_weight",
+        defect_weighting=sp_ngmix.DEFECT_WEIGHTING, defect_fill=sp_ngmix.DEFECT_FILL,
     )
+    rows = backend.detect([stamp], [lambda uv: np.ones(len(uv), bool)])[0]
+    for row in rows:
+        sp_ngmix.place(row, *row["sky"])
     prior, rng = sp_ngmix.object_prior(stamp)
-    out = backend.fit([
-        sp_ngmix.ObjectJob(1, 0, stamp, prior, rng, Candidate())
-    ])[0]
+    out = backend.fit([sp_ngmix.ObjectJob(1, 0, stamp, prior, rng, rows)])[0]
     assert isinstance(out, sp_ngmix.PerImageResult), out
     return {
         t: [r[t] for r in out.rows if r[t].get("detected")]
@@ -392,3 +398,13 @@ def test_a_rejected_visit_takes_z_from_the_rows_on_it():
             assert a["hsc_z"] == int(a["det_u"] > 0), (t, a["det_u"])
             if a["det_u"] < 0:
                 np.testing.assert_array_equal(a["pars"], b["pars"])
+
+
+def test_a_rejected_visit_at_the_centre_leaves_the_whole_object_in_r():
+    stamp, z = _stamp_and_z()
+    stamp.segs = [z.pop("seg")] * 3
+    del z["neighbour"]
+    z["psf_wrong"][25, 27] = True  # two pixels from the centre
+    assert sp_ngmix.z_with_footprints(z, stamp, 1) is not None
+    z["psf_wrong"][25, 26] = True
+    assert sp_ngmix.z_with_footprints(z, stamp, 1) is None

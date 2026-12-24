@@ -5,6 +5,17 @@
 
 NGMIX_SLOT
 
+# the row's own position, where its masks are read [deg]
+RA
+DEC
+
+# from there to the tile object whose photometry the row carries [arcsec]
+# A diagnostic: never cut or bin on it. The rows far from a tile object are
+# the galaxies the tile's one detection missed; dropping them selects on that
+# detection, which does not respond to shear, and biases m. They keep the
+# photo-z they have, and the n(z) describes them with it.
+TILE_OBJECT_DIST
+
 # whether this image has an object in the slot
 NGMIX_DETECTED_1M
 NGMIX_DETECTED_1P
@@ -32,20 +43,6 @@ NGMIX_DET_AREA_1P
 NGMIX_DET_AREA_2M
 NGMIX_DET_AREA_2P
 NGMIX_DET_AREA_NOSHEAR
-
-# detected footprints in the stamp
-NGMIX_DET_N_SEG_1M
-NGMIX_DET_N_SEG_1P
-NGMIX_DET_N_SEG_2M
-NGMIX_DET_N_SEG_2P
-NGMIX_DET_N_SEG_NOSHEAR
-
-# whether it is the footprint at the tile position
-NGMIX_DET_CENTRAL_1M
-NGMIX_DET_CENTRAL_1P
-NGMIX_DET_CENTRAL_2M
-NGMIX_DET_CENTRAL_2P
-NGMIX_DET_CENTRAL_NOSHEAR
 
 # fitted centre on the unsheared sky [deg]
 NGMIX_RA_1M

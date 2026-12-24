@@ -32,11 +32,11 @@ TESTED_FROSTZ = {"fused_with_tractor": True}
 
 
 def _plan(campaign, resolve_dag):
-    """Rules, tile_ngmix's and exp_psf's prologues, and the merge's shell."""
+    """Rules, tile_ngmix's shell, exp_psf's prologue, and the merge's shell."""
     with resolve_dag(campaign) as dag:
         return (
             dag.rule_names,
-            dag.jobs_for("tile_ngmix")[0].params.pre,
+            dag.jobs_for("tile_ngmix")[0].shellcmd,
             dag.jobs_for("exp_psf")[0].params.pre,
             dag.jobs_for("final_cat_merge")[0].shellcmd,
         )
@@ -57,7 +57,7 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     assert "tile_get_catalogue" not in rules
     assert not {"tile_tractor", "tile_frostz"} & rules
     assert "export SP_NGMIX_BACKEND='numba'" in ngmix
-    assert "export SP_PER_IMAGE_DETECTION='True'" in ngmix
+    assert "config_tile_Ng_per_image.ini" in ngmix
     assert "export SP_METACAL_NOISE='fusion'" in ngmix
     assert "final_cat_native.param" in merge
     assert "final_cat_per_image.param" in merge
@@ -113,7 +113,7 @@ def test_self_contained_adds_photometry_and_photoz(tmp_path, resolve_dag):
     assert "tile_get_catalogue" not in rules
     assert "tile_tractor" in rules
     assert "export SP_NGMIX_BACKEND='numba'" in ngmix
-    assert "export SP_PER_IMAGE_DETECTION='True'" in ngmix
+    assert "config_tile_Ng_per_image.ini" in ngmix
     for name in ("native", "per_image", "tractor", "frostz"):
         assert f"final_cat_{name}.param" in merge
 
@@ -125,7 +125,7 @@ def test_catalogue_joined_measures_the_tile_detections_with_stock_ngmix(
     rules, ngmix, _, merge = _plan(campaign, resolve_dag)
     assert "tile_get_catalogue" in rules
     assert "SP_NGMIX_BACKEND" not in ngmix
-    assert "SP_PER_IMAGE_DETECTION" not in ngmix
+    assert "config_tile_Ng_per_image.ini" not in ngmix
     assert "SP_SINGLE_EPOCH_DIR" in ngmix
     assert "final_cat_native.param" not in merge
 
@@ -148,7 +148,7 @@ def test_release_candidate_psf_settings_reach_the_psf_fit(
         "export SP_PSF_RESERVE_REF_N='12'",
     ):
         assert line in psf.split("\n")
-    assert "SP_PER_IMAGE_DETECTION" not in ngmix
+    assert "config_tile_Ng_per_image.ini" not in ngmix
 
 
 @pytest.mark.parametrize("sims", [False, True])
@@ -169,7 +169,7 @@ def test_release_candidate_psf_settings_run_under_the_default_detection(
     rules, ngmix, psf, _ = _plan(campaign, resolve_dag)
     assert "export SP_PSFEX_REG_PRIOR='joint_stars'" in psf
     assert "export SP_STAR_TEST_RATIO='10'" in psf
-    assert "export SP_PER_IMAGE_DETECTION='True'" in ngmix
+    assert "config_tile_Ng_per_image.ini" in ngmix
 
 
 def test_every_example_is_tested():

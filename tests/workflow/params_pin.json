@@ -19,15 +19,15 @@
     "tile_find_exposures": "81cd0cb0870c3f07ac8b7ed0d5eba1d0186030c960fab0c2c0977c621e30094b",
     "tile_gaia_stars": "bb88a06ddb5546c543e2d2c7d3d1eb5034250cbccbf6c235cf248648f72d330a",
     "tile_get_images": "dc2a5e2329e73840d35c3b716a880f900c9fcc18ee4751baad98bff9d1be144f",
-    "tile_make_cat": "629b4bba8fa4bad99d0f19233e945c321db5c287e50ca52db90e44130fc2cd13",
+    "tile_make_cat": "5a2ad2840221030c4b4dba6a060c5db92ee70c1fe39fb36db802f576aa62a75a",
     "tile_merge_cats": "11f8d51f57725d6c5717c24786b2914c150814c65aaf30faef18ba8f95559bba",
     "tile_merge_headers": "45e99e9d1d6071a5811fa112871d8f8bdecbc628bd561b0ffb20d0516987f834",
-    "tile_ngmix": "b1a8b13748773f20858be8d14fff5683f2310b6474f1f6d5ae89b127f1c06c1e",
+    "tile_ngmix": "4afdb382af6518434f9ef34282c03c337cb16f0cb8b21a77e468d7794c37bc68",
     "tile_uncompress": "b1c8ca1d5a6e59385efb7a774a2c9f15f558820a166db0e2045d3f82dbc80115",
-    "tile_vignets": "90eadc8342fa5d500d74303b0de105aa9f85932097114164b4bca9e448bad478"
+    "tile_vignets": "298f6a289ea851f137e9f0bded274373e9aa2f55593967b64ed8c769e26ceb7a"
   },
   "schema": 1,
-  "sha256": "2dcaa5c9bad12e774454152e41ff8d8fb314cfaf9451ee4ad99ef48e27282934",
+  "sha256": "62d07219c5cb45df0918a5e92d63c9d0b46bea46094274cfa3d4d3776c5ba656",
   "unit_pre": {
     "exp_get_images": "4e67c01572d44534a52ab108943fdac16b6011b2e4e33aab189f332d3ed02067",
     "exp_psf": "a4fa65c115fc684ce5c5e5f6dcf3c7f5df77b0b182d8caa30a6da0ded1f7cf69",

@@ -188,8 +188,10 @@ rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi"
 # The input sexcat is on the shared root; the ranges are group-local plumbing,
 # not a rule output. See ngmix_range.py for the partition algorithm.
 NGMIX_RANGES = "$SP_LOCAL/ngmix_ranges.json"
+# Per-image detection splits the patches of the tile's grid, not its catalogue.
+_NGMIX_ROWS = "--patches" if PER_IMAGE_DETECTION else '--run-dir "$SP_RUN"'
 TILE_NGMIX_RANGES = (
-    f'python {SCRIPTS}/ngmix_range.py --run-dir "$SP_RUN" '
+    f'python {SCRIPTS}/ngmix_range.py {_NGMIX_ROWS} '
     f'--n-chunks {NGMIX_CHUNKS} --write "{NGMIX_RANGES}" || exit 1'
 )
 
@@ -198,8 +200,9 @@ TILE_NGMIX_RANGES = (
 # leaving readers without a store. Delete tile_vignets.json and resume to put
 # the writer back in the group. An in-flight retry keeps the original member set.
 # Keep the manifest non-temp: clean_exposure uses it to establish eligibility.
+# Under per_image_detection the store holds only the interpolated PSFs.
 TILE_VIGNET_REQUIRED = r"""
-if [ ! -d "$NGMIX_VIGNET_DIR/vignetmaker_runner/output" ]; then
+if [ ! -d "$NGMIX_VIGNET_DIR/@RUNNER@/output" ]; then
   echo "tile_shape: the node-local vignette store is missing." >&2
   echo "  expected: $NGMIX_VIGNET_DIR" >&2
   echo "  This means tile_vignets did NOT run in this group job — its manifest" >&2
@@ -209,9 +212,8 @@ if [ ! -d "$NGMIX_VIGNET_DIR/vignetmaker_runner/output" ]; then
   echo "  FIX: rm \"\$SP_RUN/manifests/tile_vignets.json\" and resume." >&2
   exit 1
 fi
-"""
-
-
+""".replace("@RUNNER@", f"{PSF_MODEL}_interp_runner" if PER_IMAGE_DETECTION
+            else "vignetmaker_runner")
 
 
 # Preserve run and module logs before temporary or node-local directories go.
@@ -792,7 +794,8 @@ if PHOTOMETRY_INPUTS and PHASE == "compute" and workflow.is_main_process:
     refuse_photometry_without_exposures()
 
 
-def _tile_vignets_env(tile=None):
+def _exposure_reader_env(tile):
+    """What a stage exports to read the exposures' images and PSF models."""
     env = {}
     if PSF_MODEL == "psfex" and not STAMP_PHASE:
         env["SP_STAMP_PHASE"] = "False"
@@ -808,14 +811,22 @@ def _tile_vignets_env(tile=None):
         env["SP_BPZ_TABLE"] = BPZ_TABLE
     if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
-    if PSF_REUSE_PREP:
-        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
-        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
-    if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+    return env
+
+
+def _tile_vignets_env(tile):
+    env = _exposure_reader_env(tile)
+    if PSF_REUSE_PREP or PER_IMAGE_DETECTION:
+        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
+    if PSF_REUSE_PREP:
+        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
+    if PER_IMAGE_DETECTION:
+        env["SP_PER_IMAGE_DETECTION"] = "True"
+    elif NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
         env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
-    return env or None
+    return env
 
 
 def _genshear_vignets_ini():
@@ -833,7 +844,9 @@ p.write_text(txt.replace("STAMP_SIZE = 51", "STAMP_SIZE = {GENSHEAR_STAMP_SIZE}"
 PYGSSTAMP''']
 
 
-# PSF interpolation and galaxy postage stamps: the last exposure-product reader.
+# PSF interpolation and galaxy postage stamps: the last exposure-product reader,
+# except under per_image_detection, where it interpolates the PSFs that make_cat
+# stores per epoch and tile_ngmix cuts its own stamps from the exposures.
 # The vignette store is node-local (see tile_local()).
 rule tile_vignets:
     group: TILE_GROUP
@@ -933,7 +946,9 @@ rule tile_ngmix:
         f"{TILE_DIR}/logs/tile_ngmix_{{chunk}}.json"
     params:
         pre = lambda wc: unit_pre("tile_ngmix", wc.tile,
-            env={"SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+            forest=forest_dir(wc.tile) if PER_IMAGE_DETECTION else None,
+            env={**(_exposure_reader_env(wc.tile) if PER_IMAGE_DETECTION else {}),
+                 "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_DEFECT_FILL": DEFECT_FILL,
                  "SP_DEFECT_WEIGHTING": DEFECT_WEIGHTING,
                  # Exported only when set, so a default campaign's
@@ -948,8 +963,6 @@ rule tile_ngmix:
                      ("SP_NGMIX_BACKEND",
                       NGMIX_BACKEND != "stock" and NGMIX_BACKEND),
                      ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
-                     ("SP_PER_IMAGE_DETECTION",
-                      PER_IMAGE_DETECTION and "True"),
                      ("SP_HSC_Z_DIR", HSC_Z_DIR),
                      # numba caches compiled kernels beside its source,
                      # read-only in the container: one cache per run.
@@ -1122,7 +1135,9 @@ rule tile_ngmix:
         runtime = lambda wc, attempt: 120 * attempt,
         slurm_extra = TILE_SLURM_EXTRA
     shell:
-        sp_shell("tile_ngmix", "config_tile_Ng_template.ini",
+        sp_shell("tile_ngmix",
+                 "config_tile_Ng_per_image.ini" if PER_IMAGE_DETECTION
+                 else "config_tile_Ng_template.ini",
                  post=keep_module_logs("{output.chunkdir}",
                                        "run_sp_tile_ngmix_Ng{wildcards.chunk}u"))
 

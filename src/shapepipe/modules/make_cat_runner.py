@@ -87,6 +87,9 @@ def make_cat_runner(
             w_log.info(err_msg)
             return None, None
 
+    if "NGMIX_SLOT" in final_cat:
+        make_cat.drop_doubles(final_cat)
+
     # N_EPOCH (epochs with a validated PSF) always; the per-epoch PSF
     # columns only when SAVE_PSF_DATA is set.
     sc_inst.process(

@@ -5,7 +5,8 @@ import re
 import pytest
 from snakemake.exceptions import WorkflowError
 
-from tests.workflow.harness import MODES, Campaign
+from shapepipe.pipeline.config import CustomParser
+from tests.workflow.harness import MODES, REPO, Campaign
 
 
 def _make_campaign(path, mode="data", psf="psfex", **extra):
@@ -70,8 +71,61 @@ def test_default_detection_reads_the_psf_and_no_catalogue(tmp_path, resolve_dag)
         # Detection repeated on each metacalibrated image comes with it.
         assert "final_cat_per_image.param" in m.shellcmd
         for ng in r.jobs_for("tile_ngmix"):
-            assert "SP_PER_IMAGE_DETECTION='True'" in ng.params.pre
+            assert "config_tile_Ng_per_image.ini" in ng.shellcmd
             assert "SP_SINGLE_EPOCH_DIR" not in ng.params.pre
+
+
+def test_per_image_detection_reads_the_exposures(tmp_path, resolve_dag):
+    """ngmix sees the exposure forest and a split of the patches, only the PSFs
+    are interpolated at the tile's objects, and an exposure is cleaned only
+    after the final catalogue of every tile on it."""
+    c = _make_campaign(
+        tmp_path, per_image_detection=True, ngmix_backend="numba",
+        metacal_noise="fusion", psf_star_thresh=17,
+    )
+    with resolve_dag(c) as r:
+        for ng in r.jobs_for("tile_ngmix"):
+            forest = c.tile_manifest(ng.wildcards.tile, "x").parents[1] / "exp_forest"
+            assert f"export SP_EXP='{forest}'" in ng.params.pre
+            assert "export SP_PSF_STAR_THRESH='17'" in ng.params.pre
+            assert "SP_TILE_VIGNETS_MODULES" not in ng.params.pre
+        for job in r.jobs_for("tile_vignets"):
+            assert "--patches --n-chunks" in job.params.pre
+            assert "SP_TILE_VIGNETS_MODULES='psfex_interp_runner'" in job.params.pre
+        cleaned = r.jobs_for("clean_exposure")
+        assert {j.wildcards.exp for j in cleaned} <= set(c.exposures)
+        for job in cleaned:
+            tiles = [t for t, e in c.ready.items() if job.wildcards.exp in e]
+            inputs = set(map(str, job.input))
+            assert {str(c.final_cat(t)) for t in tiles} <= inputs
+            assert not any("tile_vignets" in i for i in inputs)
+
+
+@pytest.mark.parametrize("chain,psf", [("cfis", "psfex"), ("cfis_image_sims", "fake")])
+def test_the_vignettes_stage_can_interpolate_the_psfs_alone(chain, psf, monkeypatch):
+    """Its modules are the PSF's interpolation and the stamps, or the first."""
+    config = CustomParser()
+    config.read(REPO / f"workflow/config/{chain}/config_tile_PiViVi_{psf}.ini")
+    modules = lambda: config.getexpanded("EXECUTION", "MODULE").split(", ")
+    monkeypatch.delenv("SP_TILE_VIGNETS_MODULES", raising=False)
+    assert modules() == [f"{psf}_interp_runner", "vignetmaker_runner"]
+    monkeypatch.setenv("SP_TILE_VIGNETS_MODULES", f"{psf}_interp_runner")
+    assert modules() == [f"{psf}_interp_runner"]
+
+
+def test_per_image_detection_on_simulations_with_the_true_psf(tmp_path, resolve_dag):
+    """Simulated tiles with a given PSF are searched the same way."""
+    c = _make_campaign(
+        tmp_path, mode="image_sims", psf="fake", per_image_detection=True,
+        ngmix_backend="numba", metacal_noise="fusion",
+    )
+    with resolve_dag(c) as r:
+        for ng in r.jobs_for("tile_ngmix"):
+            assert "config_tile_Ng_per_image.ini" in ng.shellcmd
+            assert "export SP_PSF='fake'" in ng.params.pre
+            assert "export PSF_DICT=" in ng.params.pre
+        for job in r.jobs_for("tile_vignets"):
+            assert "SP_TILE_VIGNETS_MODULES='fake_interp_runner'" in job.params.pre
 
 
 def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
@@ -146,6 +200,11 @@ def test_detection_takes_the_psf_models_the_shapes_take(
             {"per_image_detection": True, "ngmix_backend": "numba",
              "metacal_noise": "fixnoise"},
             "per_image_detection .* needs ngmix_backend",
+        ),
+        (
+            {"per_image_detection": True, "ngmix_backend": "numba",
+             "metacal_noise": "fusion", "stamp_phase": False},
+            "needs .* stamp_phase",
         ),
     ],
 )

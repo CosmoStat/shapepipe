@@ -93,6 +93,15 @@ def test_stage_counts(tmp_path, stage, runner, expect):
     assert ok and details == [(runner, expect, expect, False)]
 
 
+def test_per_image_detection_makes_no_vignettes(tmp_path, monkeypatch):
+    """Without the galaxy stamps tile_vignets is complete only where ngmix
+    cuts its own."""
+    run_dir = _stage_dir(tmp_path, "psfex_interp_runner", 1)
+    assert not completeness.check_counts("tile_vignets", run_dir)[0]
+    monkeypatch.setenv("SP_PER_IMAGE_DETECTION", "True")
+    assert completeness.check_counts("tile_vignets", run_dir)[0]
+
+
 @pytest.mark.parametrize("mode, present", [
     ("sextractor", False), ("unions_catalogue", True), (None, False),
 ])

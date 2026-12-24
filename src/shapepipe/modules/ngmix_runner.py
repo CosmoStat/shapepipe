@@ -8,9 +8,16 @@ Module runner for ``ngmix``.
 
 import os
 
+import numpy as np
+from astropy.io import fits
 from sqlitedict import SqliteDict
 
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.modules.ngmix_package.exposures import (
+    Exposures,
+    GivenPsfs,
+    PsfexModels,
+)
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
     DEFECT_WEIGHTING,
@@ -20,10 +27,73 @@ from shapepipe.modules.ngmix_package.ngmix import (
     SEED_BOX_RANK,
     WEIGHT_SOURCE,
     WEIGHT_SOURCES,
+    ExposureWCSLog,
     Ngmix,
     write_empty_tile_output,
 )
+from shapepipe.modules.psfex_interp_package.psfex_interp import load_tile_sed
+from shapepipe.pipeline.exp_utils import get_exp_output_dirs
 from shapepipe.utilities.hsc import wishes_z_names
+
+
+def open_exposures(
+    config, section, cat_path, f_wcs_path, exp_numbers, tile, bkg_sub,
+    weight_source, w_log,
+):
+    """The exposures per-image detection searches, and the tile objects' colours.
+
+    Reads, from the module's config section, where the per-exposure runners
+    wrote each kind of image (``ME_IMAGE_EXP_DIR``, ``ME_IMAGE_EXP_RUNNERS``,
+    ``ME_IMAGE_PATTERN``, as ``vignetmaker_runner``) and the PSFs. With
+    ``PSF_MODEL`` ``psfex`` these are fitted models (``ME_DOT_PSF_PATTERN``,
+    ``STAR_THRESH``, ``CHI2_THRESH``, ``DEFAULT_COLOUR``, ``BPZ_DIR``,
+    ``BPZ_TABLE``, ``FROSTZ_SED``, as ``psfex_interp_runner``); with ``fake``,
+    the stamps of a simulation's dictionary (``PSF_DICT_PATH``, as
+    ``fake_interp_runner``).
+
+    Returns
+    -------
+    exposures : .exposures.Exposures
+    sed : dict of numpy.ndarray or None
+        :func:`.psfex_interp.load_tile_sed`.
+    """
+    base = config.getexpanded(section, "ME_IMAGE_EXP_DIR")
+    kinds = config.getlist(section, "ME_IMAGE_PATTERN")
+    runners = config.getlist(section, "ME_IMAGE_EXP_RUNNERS")
+    unused = set() if bkg_sub else {"background"}
+    if weight_source != "bkg_rms":
+        unused.add("background_rms")
+    image_dirs = {
+        kind: get_exp_output_dirs(base, exp_numbers, runner, w_log)
+        for kind, runner in zip(kinds, runners) if kind not in unused
+    }
+    given = config.getexpanded(section, "PSF_MODEL") == "fake"
+    if given:
+        psfs = GivenPsfs(config.getexpanded(section, "PSF_DICT_PATH"))
+    else:
+        psfs = PsfexModels(
+            get_exp_output_dirs(base, exp_numbers, "psfex_runner", w_log),
+            config.getexpanded(section, "ME_DOT_PSF_PATTERN"),
+            dict(
+                star_thresh=float(config.getexpanded(section, "STAR_THRESH")),
+                chi2_thresh=config.getfloat(section, "CHI2_THRESH"),
+                default_colour=config.getfloat(section, "DEFAULT_COLOUR"),
+                held_out=config.getexpandedboolean(section, "GALAXIES_HELD_OUT"),
+            ),
+            w_log,
+        )
+    exposures = Exposures(ExposureWCSLog(f_wcs_path), image_dirs, psfs, w_log)
+    if given:
+        return exposures, None
+    data = fits.getdata(cat_path, 2)
+    sed = load_tile_sed(
+        data, np.column_stack([data["XWIN_WORLD"], data["YWIN_WORLD"]]), tile, w_log,
+        **{
+            key.lower(): config.getexpanded(section, key).strip()
+            for key in ("FROSTZ_SED", "BPZ_DIR", "BPZ_TABLE")
+        },
+    )
+    return exposures, sed
 
 
 @module_runner(
@@ -80,6 +150,18 @@ def ngmix_runner(
     bkg_sub = config.getboolean(module_config_sec, "BKG_SUB", fallback=True)
     wcs_idx = 6 if bkg_sub else 5
 
+    # PER_IMAGE_DETECTION (optional boolean): detect,
+    # deblend, centre and mask on the five metacalibrated images of the sky
+    # (ngmix_package.per_image_detection), on stamps cut from the exposures
+    # (ngmix_package.exposures) instead of the vignette stores. The inputs are
+    # then the tile catalogue, the WCS log and the exposure numbers.
+    per_image_detection = config.getexpandedboolean(
+        module_config_sec, "PER_IMAGE_DETECTION", fallback=False
+    )
+    w_log.info(f"PER_IMAGE_DETECTION = {per_image_detection}")
+    if per_image_detection:
+        wcs_idx = 1
+
     # Path to merged single-exposure single-HDU headers
     f_wcs_path = input_file_list[wcs_idx]
 
@@ -105,7 +187,9 @@ def ngmix_runner(
     # all-or-nothing under weight_source="bkg_rms". Appended as the final
     # positional input after the wcs slice. Under "exposure_weight", ngmix
     # reads weight_vignet directly and does not open the background-RMS store.
-    if weight_source == "bkg_rms" and config.has_option(
+    if per_image_detection:
+        input_file_list, exp_numbers = input_file_list[:1], input_file_list[2]
+    elif weight_source == "bkg_rms" and config.has_option(
         module_config_sec, "BKG_RMS_VIGNET_PATH"
     ):
         bkg_rms_vignet_path = config.getexpanded(
@@ -207,52 +291,50 @@ def ngmix_runner(
             hsc_z_path = next(filter(os.path.exists, paths), paths[0])
             w_log.info(f"HSC z coadd = {hsc_z_path}")
 
-    # PER_IMAGE_DETECTION (optional, environment-expanded boolean): decide
-    # each object's existence, outline and centre again on each of its five
-    # metacalibrated images (ngmix_package.per_image_detection). Absent is
-    # False: the tile catalogue's rows, centres and masks.
-    per_image_detection = config.getexpandedboolean(
-        module_config_sec, "PER_IMAGE_DETECTION", fallback=False
-    )
-    w_log.info(f"PER_IMAGE_DETECTION = {per_image_detection}")
+    exposures = sed = None
+    if per_image_detection:
+        exposures, sed = open_exposures(
+            config, module_config_sec, input_file_list[0], f_wcs_path,
+            exp_numbers, file_number_string, bkg_sub, weight_source, w_log,
+        )
+    else:
+        # Check PSF vignets first: if all are empty dicts {}, the exposures for this
+        # tile are absent from the PSF dictionary and no shape measurement is possible.
+        # This check must come before reading image vignets to avoid a C-level malloc
+        # crash that occurs when large numbers of numpy arrays are allocated then freed.
+        psf_idx = 3 if bkg_sub else 2
+        psf_vignet_path = input_file_list[psf_idx]
+        # all() stops at the first populated entry: every ngmix chunk runs this
+        # check, and reading every payload of a tile's store over NFS takes ~15 min.
+        with SqliteDict(psf_vignet_path, flag="r") as db:
+            psf_keys = list(db.keys())
+            all_empty_psf = all(len(db[k]) == 0 for k in psf_keys)
+        if psf_keys and all_empty_psf:
+            w_log.warning(
+                f"All {len(psf_keys)} PSF vignet entries are empty in "
+                f"{psf_vignet_path} — no PSF coverage for this tile. Skipping ngmix."
+            )
+            write_empty_tile_output(
+                run_dirs["output"], file_number_string, w_log, len(psf_keys),
+                hsc_z=hsc_z_path is not None,
+            )
+            return None, None
 
-    # Check PSF vignets first: if all are empty dicts {}, the exposures for this
-    # tile are absent from the PSF dictionary and no shape measurement is possible.
-    # This check must come before reading image vignets to avoid a C-level malloc
-    # crash that occurs when large numbers of numpy arrays are allocated then freed.
-    psf_idx = 3 if bkg_sub else 2
-    psf_vignet_path = input_file_list[psf_idx]
-    # all() stops at the first populated entry: every ngmix chunk runs this
-    # check, and reading every payload of a tile's store over NFS takes ~15 min.
-    with SqliteDict(psf_vignet_path, flag="r") as db:
-        psf_keys = list(db.keys())
-        all_empty_psf = all(len(db[k]) == 0 for k in psf_keys)
-    if psf_keys and all_empty_psf:
-        w_log.warning(
-            f"All {len(psf_keys)} PSF vignet entries are empty in "
-            f"{psf_vignet_path} — no PSF coverage for this tile. Skipping ngmix."
-        )
-        write_empty_tile_output(
-            run_dirs["output"], file_number_string, w_log, len(psf_keys),
-            hsc_z=hsc_z_path is not None, per_image=per_image_detection,
-        )
-        return None, None
-
-    # Check that image vignets are not all empty before initialising ngmix
-    image_vignet_path = input_file_list[1]
-    with SqliteDict(image_vignet_path, flag="r") as db:
-        keys = list(db.keys())
-        all_empty = all(db[k] == "empty" for k in keys)
-    if keys and all_empty:
-        w_log.warning(
-            f"All {len(keys)} image vignets are 'empty' in {image_vignet_path} "
-            "— no valid CCD coverage for this tile. Skipping ngmix."
-        )
-        write_empty_tile_output(
-            run_dirs["output"], file_number_string, w_log, len(keys),
-            hsc_z=hsc_z_path is not None, per_image=per_image_detection,
-        )
-        return None, None
+        # Check that image vignets are not all empty before initialising ngmix
+        image_vignet_path = input_file_list[1]
+        with SqliteDict(image_vignet_path, flag="r") as db:
+            keys = list(db.keys())
+            all_empty = all(db[k] == "empty" for k in keys)
+        if keys and all_empty:
+            w_log.warning(
+                f"All {len(keys)} image vignets are 'empty' in {image_vignet_path} "
+                "— no valid CCD coverage for this tile. Skipping ngmix."
+            )
+            write_empty_tile_output(
+                run_dirs["output"], file_number_string, w_log, len(keys),
+                hsc_z=hsc_z_path is not None,
+            )
+            return None, None
 
     # Metacal reconvolution-kernel scheme (optional, environment-expanded).
     metacal_psf = METACAL_PSF
@@ -316,7 +398,8 @@ def ngmix_runner(
         backend=backend,
         seed_box_rank=seed_box_rank,
         hsc_z_path=hsc_z_path,
-        per_image_detection=per_image_detection,
+        exposures=exposures,
+        sed=sed,
     )
 
     # Process ngmix shape measurement and metacalibration

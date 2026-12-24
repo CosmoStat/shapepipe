@@ -78,6 +78,8 @@ class Campaign:
                           "tile_find_exposures"):
                 self._manifest(tile, stage)
         self._manifest(self.outside, "tile_vignets")
+        self.final_cat(self.outside).parent.mkdir(parents=True)
+        self.final_cat(self.outside).touch()
         # Seed out-of-scope history; the compute parse indexes ready tiles.
         build_index.build(
             [self.outside, self.ignored], self.run_dir, self.index_db,
