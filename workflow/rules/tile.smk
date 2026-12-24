@@ -365,7 +365,7 @@ rule tile_detect:
     threads: 4
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: 6000 * attempt,
+        mem_mb = lambda wc, attempt: 9000 * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
         sp_shell("tile_detect", "config_tile_Sx.ini")

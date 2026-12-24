@@ -346,7 +346,7 @@ def _moffat_stamp(fwhm, g1, g2):
     (5.5, -0.07, -0.03),
 ])
 def test_counter_kernel_rounds_the_psf_and_keeps_the_noise(fwhm, g1, g2):
-    """At full strength the filtered PSF is round, and the noise that of the
+    """At full strength the filtered PSF is round, and the noise is that of the
     round filter."""
     psf = _moffat_stamp(fwhm, g1, g2)
     kernel = pf.counter_kernel(psf, strength=1.0)
@@ -357,5 +357,7 @@ def test_counter_kernel_rounds_the_psf_and_keeps_the_noise(fwhm, g1, g2):
     )
     round_filter /= round_filter.sum()
     assert np.sum(kernel**2) == pytest.approx(np.sum(round_filter**2), rel=0.05)
-    k1, k2, _ = pf.moments(pf.counter_kernel(psf))
-    assert k1 * g1 + k2 * g2 <= 0
+    # The default strength leaves 0.4 of what the round filter does.
+    left = pf.moments(fftconvolve(psf, pf.counter_kernel(psf)))
+    alone = pf.moments(fftconvolve(psf, pf.counter_kernel(psf, strength=0)))
+    np.testing.assert_allclose(left[:2], 0.4 * np.array(alone[:2]), atol=3e-3)
