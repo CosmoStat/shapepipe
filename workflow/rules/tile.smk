@@ -671,10 +671,6 @@ if TRACTOR_PHOTOMETRY:
             "SP_TRACTOR_SKY_REFIT_SIGMA": str(
                 TRACTOR_CFG.get("sky_refit_sigma") or ""
             ),
-            "SP_TRACTOR_N_CELL": str(TRACTOR_CFG.get("n_cell", "5")),
-            "SP_TRACTOR_MIN_PSF_STARS": str(
-                TRACTOR_CFG.get("min_psf_stars", "12")
-            ),
         }
         if FROSTZ_FUSED:
             env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG.get("bundle", ""))

@@ -561,10 +561,6 @@ class TractorPhotometry:
         Jointly fit a constant stamp sky in every band, default ``False``.
     sky_refit_sigma : float or None, optional
         Optional ``|SKYSIG_b|`` threshold triggering a ``sky=True`` refit.
-    ncell : int, optional
-        Spatial PSF cell grid per tile side, default ``5``.
-    min_psf_stars : int, optional
-        Minimum stars for a cell-specific PSF, default ``12``.
     n_workers : int, optional
         Single-threaded CPU workers when running on JAX CPU, default ``1``.
     max_targets : int, optional
@@ -587,8 +583,6 @@ class TractorPhotometry:
         backend: str = "auto",
         sky: bool = False,
         sky_refit_sigma: float | None = None,
-        ncell: int = 5,
-        min_psf_stars: int = 12,
         n_workers: int = 1,
         max_targets: int = 0,
         frostz_bundle_path: str | Path | None = None,
@@ -621,8 +615,6 @@ class TractorPhotometry:
         self.backend = backend
         self.sky = bool(sky)
         self.sky_refit_sigma = sky_refit_sigma
-        self.ncell = int(ncell)
-        self.min_psf_stars = int(min_psf_stars)
         self.n_workers = int(n_workers)
         self.max_targets = int(max_targets)
         self.frostz_bundle_path = (
@@ -698,21 +690,18 @@ class TractorPhotometry:
                 inf["psf_source"] = "override"
                 inf["psf_wing_corr"] = 1.0
             elif not np.any(stars):
-                psf_b = np.zeros((self.ncell**2, NPSF, NPSF), np.float32)
+                psf_b = np.zeros((tile.PSF_CELLS**2, NPSF, NPSF), np.float32)
                 fw = np.array([np.nan])
                 inf["psf_source"] = "none"
             else:
-                psf_b, nst, fw = tile.build_empirical_psf(
-                    img_c,
-                    iv_c,
-                    x_pix[stars],
-                    y_pix[stars],
-                    ncell=self.ncell,
-                    min_stars=self.min_psf_stars,
+                psf_b, x_used, _ = tile.nearest_star_psfs(
+                    img_c, iv_c, x_pix[stars], y_pix[stars]
+                )
+                fw = np.array(
+                    [tile.psf_fwhm_pix(p) * PIX_SCALE for p in psf_b]
                 )
                 inf["psf_source"] = "empirical_stack"
-                inf["psf_stars"] = int(nst.sum())
-                inf["psf_cells_own"] = int((nst >= self.min_psf_stars).sum())
+                inf["psf_stars"] = len(x_used)
                 inf["psf_wing_corr"] = tile.psf_wing_correction(
                     img_c, iv_c, x_pix[stars], y_pix[stars]
                 )
@@ -822,7 +811,7 @@ class TractorPhotometry:
             )
 
         cells = tile.cell_index(
-            x_pix, y_pix, (height, width), ncell=self.ncell
+            x_pix, y_pix, (height, width)
         )
         noise_corr = np.array(
             [float(band_info[b]["noise_corr"]) for b in bands_loaded],

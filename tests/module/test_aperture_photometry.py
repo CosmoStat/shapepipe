@@ -6,13 +6,15 @@ import pytest
 
 from shapepipe.modules.aperture_photometry_package import apertures
 from shapepipe.modules.aperture_photometry_package.aperture_photometry import (
-    PSF_CELLS,
     fitted_flux,
-    nearest_star_psfs,
     sky_level,
 )
 from shapepipe.modules.ngmix_package.batches import shear_matrices
-from shapepipe.modules.tractor_package.tile import cell_index
+from shapepipe.modules.tractor_package.tile import (
+    PSF_CELLS,
+    cell_index,
+    nearest_star_psfs,
+)
 
 PIXEL = 0.1857
 SIGMA = 0.65 / PIXEL

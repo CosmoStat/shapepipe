@@ -42,13 +42,6 @@ SIGMA = 0.65
 # galaxy with its core missing that is too much, by up to 0.1 mag at this share.
 MAX_MISSING = 0.15
 
-# A coadd's PSF changes where one of its exposures ends. Each of 10 x 10 cells
-# has the PSF of the PSF_STARS stars nearest to its middle whose light in the
-# band is above PSF_SNR, or of the tile's brightest where fewer are.
-PSF_CELLS = 10
-PSF_STARS = 20
-PSF_SNR = 30
-
 # A coadd's zero is read on a grid of places this far apart [pixels], where no
 # row of the catalogue lies within EMPTY [arcsec].
 GRID = 100
@@ -95,27 +88,6 @@ def is_star(cat):
     )
 
 
-def nearest_star_psfs(image, ivar, x, y):
-    """PSF of each cell of a coadd, and the positions of the stars used.
-
-    ``image, ivar`` are as for :func:`.apertures.aperture_fluxes`; ``x, y``
-    are the pixel positions of the tile's stars.
-    """
-    stamps, x, y, snr = tile.star_stamps(image, ivar, x, y)
-    bright = snr >= min(PSF_SNR, *np.sort(snr)[-PSF_STARS:])
-    stamps, x, y = stamps[bright], x[bright], y[bright]
-    row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
-    middles = np.column_stack([col, row]) * image.shape[::-1] / PSF_CELLS
-    _, near = cKDTree(np.column_stack([x, y])).query(
-        middles, np.arange(1, min(PSF_STARS, len(x)) + 1)
-    )
-    psf = [
-        tile.stack_stars(own[tile.typical_stars(own)])
-        for own in (stamps[stars] for stars in near)
-    ]
-    return np.array(psf), x, y
-
-
 def sky_level(image, ivar, x, y, psf_k):
     """Median flux of the aperture at empty places of a coadd.
 
@@ -141,7 +113,7 @@ def sky_level(image, ivar, x, y, psf_k):
     px, py = px[empty], py[empty]
     flux, _, missing = apertures.aperture_fluxes(
         image, ivar, px, py,
-        tile.cell_index(px, py, image.shape, ncell=PSF_CELLS), psf_k,
+        tile.cell_index(px, py, image.shape), psf_k,
         apertures.weight_transforms(psf_k, (SIGMA / PIX_SCALE) ** 2 * np.eye(2)),
     )
     return np.median(flux[missing < 0.01])
@@ -258,7 +230,7 @@ class AperturePhotometry:
         image, ivar, _ = tile.calibrate_band(image, ivar, good, inplace=True)
         del good
         stars = is_star(cat)
-        psf, x, y = nearest_star_psfs(image, ivar, *tile.pixel_xy(
+        psf, x, y = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(
             header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
         ))
         wings = tile.psf_wing_correction(image, ivar, x, y)
@@ -280,7 +252,7 @@ class AperturePhotometry:
                 cat[f"NGMIX_RA_{name}"][rows],
                 cat[f"NGMIX_DEC_{name}"][rows],
             )
-            cell = tile.cell_index(x, y, image.shape, ncell=PSF_CELLS)
+            cell = tile.cell_index(x, y, image.shape)
             weight_k = apertures.weight_transforms(
                 psf_k,
                 (SIGMA / PIX_SCALE) ** 2 * np.linalg.inv(shear.T @ shear),
