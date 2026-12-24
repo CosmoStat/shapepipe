@@ -11,7 +11,7 @@ import os
 import re
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from itertools import repeat
+from itertools import compress, repeat
 from threading import Lock
 from typing import NamedTuple
 
@@ -974,6 +974,14 @@ class Postage_stamp():
         self.z = None
         self.z_psf = None
         self.z_failure = None
+
+    def keep_epochs(self, names):
+        """Drop the epochs that are not in ``names``; the defect diagnostics
+        recorded so far stay."""
+        keep = [name in names for name in self.epoch_names]
+        for key in ("gals", "psfs", "weights", "flags", "bkg_rms", "jacobs", "offsets",
+                    "psf_offsets", "unit_noise", "ra", "dec", "epoch_names"):
+            setattr(self, key, list(compress(getattr(self, key), keep)))
 
     def record_defects(self, defect, interpolated):
         """Add one kept epoch to the defect diagnostics.
@@ -2388,7 +2396,7 @@ class Ngmix(object):
                 if not stamp.gals:
                     tally["no_epoch"] += 1
                     continue
-                tally["considered"] += len(stamp.gals)
+                tally["considered"] += len(stamp.gals) + len(stamp.epoch_failures)
                 stamp.z = z
                 for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
                     defect = defect_mask(*planes, weight_source=self._weight_source)
@@ -2401,8 +2409,14 @@ class Ngmix(object):
                 rows = [items[i] for i in idx_group]
                 for row, sky in rows:
                     place(row, *sky_offset(ra0, dec0, *sky))
+                prior, rng = object_prior(stamp)
+                # Only the epochs a fit uses count in its PSF and epoch columns.
+                stamp.keep_epochs(set().union(*(row["epochs"] for row, _ in rows)))
+                if not stamp.gals:
+                    tally["no_epoch"] += 1
+                    continue
                 yield ObjectJob(
-                    tile_cat.obj_id[i_tile], i_tile, stamp, *object_prior(stamp),
+                    tile_cat.obj_id[i_tile], i_tile, stamp, prior, rng,
                     [row for row, _ in rows],
                 )
 

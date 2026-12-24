@@ -297,6 +297,9 @@ class Exposures:
         Returns
         -------
         list of Postage_stamp
+            A CCD whose PSF has no adaptive moments at a position, which
+            metacalibration needs for its reconvolution, is left out there and
+            recorded in ``epoch_failures``.
         """
         from shapepipe.modules.ngmix_package.ngmix import (
             Postage_stamp,
@@ -304,6 +307,10 @@ class Exposures:
             get_galsim_jacobian,
             parse_header,
             rescale_epoch_fluxes,
+        )
+        from shapepipe.modules.ngmix_package.numba_metacal import (
+            BootPSFFailure,
+            psf_sigma,
         )
 
         ra, dec = np.asarray(ra, dtype=float), np.asarray(dec, dtype=float)
@@ -343,6 +350,17 @@ class Exposures:
                 weight = cut(planes["weight"], row, col, size)
                 if not np.any((flag == 0) & (weight > 0)):
                     continue
+                stamp = out[i]
+                jacob = get_galsim_jacobian(
+                    wcs, *(wcs.all_pix2world([np.clip((x, y), 0, [nx - 1, ny - 1])], 0)[0])
+                )
+                if not psf_sigma(np.array(psf, dtype=float), np.array([
+                    [jacob.dudx, jacob.dudy], [jacob.dvdx, jacob.dvdy],
+                ]))[1]:
+                    stamp.epoch_failures.append(
+                        (name, BootPSFFailure("adaptive moments failed on the PSF stamp"))
+                    )
+                    continue
                 gal = cut(planes["image"], row, col, size)
                 if "background" in planes:
                     gal = background_subtract(gal, cut(planes["background"], row, col, size))
@@ -352,15 +370,12 @@ class Exposures:
                 )
                 gal, weight, rms = rescale_epoch_fluxes(gal, weight, header, rms)
                 pad = (size - psf.shape[0]) // 2
-                stamp = out[i]
                 stamp.gals.append(gal)
                 stamp.weights.append(weight)
                 stamp.flags.append(flag)
                 stamp.bkg_rms.append(rms)
                 stamp.psfs.append(np.pad(psf, pad) if pad > 0 else psf)
-                stamp.jacobs.append(get_galsim_jacobian(
-                    wcs, *(wcs.all_pix2world([np.clip((x, y), 0, [nx - 1, ny - 1])], 0)[0])
-                ))
+                stamp.jacobs.append(jacob)
                 stamp.offsets.append(np.array([y - row, x - col]))
                 stamp.psf_offsets.append(
                     np.array([y - row, x - col])

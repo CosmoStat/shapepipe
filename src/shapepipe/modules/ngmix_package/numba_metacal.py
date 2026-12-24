@@ -525,8 +525,9 @@ def _cpu_static_grids(dim: int, npad: int, npix: int):
 
 
 @njit(cache=True)
-def _admom_psf_nb(psf_img, jmat):
-    """Adaptive moments of the PSF stamp: the fitgauss reconvolution sigma [arcsec], dilated by (1 + 2 step)."""
+def psf_sigma(psf_img, jmat):
+    """Adaptive moments of the PSF stamp: the fitgauss reconvolution sigma
+    [arcsec] before its dilation by ``1 + 2 step``, and whether they converged."""
     n = psf_img.shape[0]
     cen = (n - 1.0) / 2.0
     area = abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
@@ -631,7 +632,7 @@ def _admom_psf_nb(psf_img, jmat):
     T_out = irr + icc
     emag = math.hypot((icc - irr) / T_out, 2.0 * irc / T_out)
     dil = min(1.0 + 2.0 * (math.sqrt(1.0 + emag) - 1.0), 1.1)
-    return math.sqrt(0.5 * T_out * dil) * (1.0 + 2.0 * SHEAR_STEP), True
+    return math.sqrt(0.5 * T_out * dil), True
 
 
 def _pad_shifted(src: np.ndarray, pad: np.ndarray, dim: int, r: int):
@@ -686,9 +687,10 @@ def metacal_epoch(
     frac = (dim - 1.0) / 2.0 - r
 
     if sigma_target is None:
-        sigma_target, ok = _admom_psf_nb(psf, jmat)
+        sigma_target, ok = psf_sigma(psf, jmat)
         if not ok:
             raise BootPSFFailure("adaptive moments failed on the PSF stamp")
+        sigma_target *= 1.0 + 2.0 * SHEAR_STEP
     psf_flux = float(psf.sum())
 
     def table(stamp, flux):
@@ -1459,8 +1461,8 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     rows : list of per_image_detection.Row
         The detections this stamp fits.
     z_obs : ngmix.observation.Observation, optional
-        The HSC z stamp, metacalibrated as an epoch. A row whose centre it
-        shows (:func:`.per_image_detection.visible`)
+        The HSC z stamp, metacalibrated as an epoch. A row with an r epoch,
+        whose centre it shows (:func:`.per_image_detection.visible`)
         and whose z PSF is right (:func:`shapepipe.utilities.hsc.psf_wrong_at`)
         is fitted on the epochs and z together, with that row's centre and
         neighbour mask in both bands.
@@ -1486,7 +1488,7 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     names = list(names) + ["z"]
     per_type = [[] for _ in METACAL_TYPES]
     for row in rows:
-        joint = z_obs is not None and visible(
+        joint = z_obs is not None and not row["epochs"].isdisjoint(names) and visible(
             row, epochs[-1], defect_masks([z_obs])[0], sigma[-1]
         ) and not psf_wrong_at(
             z_obs.meta["psf_wrong"],

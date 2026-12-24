@@ -215,6 +215,22 @@ def test_a_simulation_can_give_one_psf_stamp_per_ccd(field, tmp_path):
     assert len(run(field, tile, psfs=ex.GivenPsfs(path))["noshear"]) == 0
 
 
+def test_an_exposure_with_an_unusable_psf_leaves_the_sky_to_the_others(field, tmp_path):
+    """A PSF stamp without moments takes its own exposure out of the search and
+    of the fits, and the catalogue counts it as failed."""
+    path = tmp_path / "psf.pickle"
+    stamps = {
+        f"20{e}-0": {"VIGNET": PSF.drawImage(
+            nx=51, ny=51, wcs=sp.get_galsim_jacobian(_wcs(e), *GRID.wcs.wcs.crval),
+        ).array * (e != 1)} for e in range(3)
+    }
+    path.write_bytes(pickle.dumps(stamps))
+    for t, rows in run(field, [(0.0, 3.0)], psfs=ex.GivenPsfs(path)).items():
+        assert len(positions(rows)) == len(FIELD), t
+        assert np.all(rows["n_epoch_model"] == 2), t
+        assert np.all(rows["n_epoch_failed"] == 1), t
+
+
 def test_rows_do_not_depend_on_the_tile_catalogue(field):
     """The tile's rows lend their number to the nearest detections and change
     no detection and no fit."""
@@ -267,6 +283,7 @@ def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
         assert hit[t]["g1"] == pytest.approx(clean[t]["g1"], abs=0.03), t
         assert hit[t]["flux"] == pytest.approx(clean[t]["flux"], rel=0.04), t
         assert hit[t]["n_epoch_interp"] == 1 and hit[t]["min_dist_interp"] <= 2
+        assert hit[t]["n_epoch_model"] == 2 and clean[t]["n_epoch_model"] == 3
         assert clean[t]["n_epoch_interp"] == 0 and clean[t]["min_dist_interp"] == -1
 
 
@@ -345,6 +362,8 @@ def test_a_ccd_edge_beside_a_galaxy_leaves_its_shape(tmp_path, hlr, gap):
             (g["1p"][0] - g["1m"][0]) / 0.02, (g["2p"][1] - g["2m"][1]) / 0.02,
         ])
 
+    n_epoch = ends["noshear"]["n_epoch_model"][np.nanargmax(ends["noshear"]["flux"])]
+    assert n_epoch == (2 if gap == 6 else 3)
     (g_a, r_a), (g_b, r_b) = shapes(ends), shapes(goes_on)
     assert g_a == pytest.approx(g_b, abs=1e-3)
     assert r_a == pytest.approx(r_b, abs=5e-3)
