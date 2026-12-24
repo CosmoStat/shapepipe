@@ -37,7 +37,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
 )
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
-    cpu_backend,
     fit_tile_arrays,
     jax_backend,
 )
@@ -254,7 +253,7 @@ def _tractor_scenes(seed, n_scenes=4, brighter=1):
     size, n_bands, n_src = 32, 3, 2
     psfs = np.stack(
         [_gaussian_psf(21, s, 0.04, -0.02) for s in (1.7, 2.1, 2.7)])[None]
-    psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(size))
+    psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(size))
     active = np.ones((n_scenes, n_src), bool)
     active[0, 1] = False
     x0 = (np.array([15.5, 21.2])
@@ -281,9 +280,6 @@ def _fit_scenes(engine, psfs, scenes, **kwargs):
     """``fit_scenes`` and the aperture fluxes, PSF spectra included, on ``engine``."""
     size = scenes["data"].shape[-1]
     sig_w = np.full(len(scenes["data"]), 4.0, np.float32)
-    if engine == "numpy":
-        psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(size))
-        return cpu_backend.fit_scenes(psf_k=psf_k, sig_w=sig_w, **scenes, **kwargs)
     with jax.default_device(_device(engine)):
         psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(size))
         return jax_backend.fit_scenes(
@@ -295,24 +291,24 @@ def _objective(psfs, scenes, i, theta, sky):
     parameters, from one evaluator with float64 sums."""
     size = scenes["data"].shape[-1]
     n_bands = scenes["data"].shape[1]
-    fft_n = cpu_backend.fft_size(size)
+    fft_n = jax_backend.fft_size(size)
     active = scenes["active"][i]
-    value, hessian, _ = cpu_backend._eval_lm(
+    value, hessian, _ = jax_backend._eval_lm(
         theta.astype(float), scenes["theta0"][i].astype(float),
         scenes["x0"][i], scenes["y0"][i], scenes["point"][i], active, active,
-        cpu_backend.precompute_psf_k(psfs, fft_n)[0],
+        jax_backend.precompute_psf_k(psfs, fft_n)[0],
         scenes["data"][i].reshape(n_bands, -1).astype(float),
         scenes["ivar"][i].reshape(n_bands, -1).astype(float),
-        np.ones(n_bands), *cpu_backend.kgrid(fft_n),
-        cpu_backend.hankel_table()["s_hat"], size, fft_n, sky)
+        np.ones(n_bands), *jax_backend.kgrid(fft_n),
+        jax_backend.hankel_table()["s_hat"], size, fft_n, sky)
     return value, hessian
 
 
 @pytest.mark.parametrize("brighter", [1, 100])
 @pytest.mark.parametrize("sky", [False, True])
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_at_the_same_parameters(pair, sky, brighter):
-    """Fluxes, errors and chi2 of given galaxy shapes: those NumPy fits.
+    """Fluxes, errors and chi2 of given galaxy shapes.
 
     The stamps, templates and sums are float32 and the linear solves float64.
     A source's template, a transform of an interpolated table, is good to 20
@@ -332,7 +328,7 @@ def test_tractor_at_the_same_parameters(pair, sky, brighter):
     """
     for seed in range(4):
         psfs, scenes = _tractor_scenes(seed, brighter=brighter)
-        theta = _fit_scenes("numpy", psfs, scenes, n_iter=12, sky=sky)["theta"]
+        theta = _fit_scenes("cpu", psfs, scenes, n_iter=12, sky=sky)["theta"]
         a, b = (_fit_scenes(e, psfs, {**scenes, "theta0": theta}, n_iter=0,
                             sky=sky) for e in pair)
         np.testing.assert_array_equal(a["theta"], b["theta"])
@@ -362,7 +358,7 @@ def test_tractor_at_the_same_parameters(pair, sky, brighter):
 
 
 @pytest.mark.parametrize("sky", [False, True])
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_fits_reach_the_same_minimum(pair, sky):
     """Fits from one start, scored where each stops.
 
@@ -399,7 +395,7 @@ def test_tractor_fits_reach_the_same_minimum(pair, sky):
     assert n_smooth >= 8
 
 
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_fits_beside_a_bright_star(pair):
     """Galaxies next to a source of S/N 3e4: most fits agree, a few do not.
 
@@ -423,7 +419,7 @@ def test_tractor_fits_beside_a_bright_star(pair):
     assert np.mean(np.array(shift) > 0.14) < 0.2
 
 
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_on_a_tile(pair, monkeypatch):
     """The tile's stamps, scenes and PSF spectra, before any step of the fit.
 
@@ -442,23 +438,21 @@ def test_tractor_on_a_tile(pair, monkeypatch):
         img[:, iy:iy + 21, ix:ix + 21] += flux * psfs
 
     def stage(name):
-        engine = cpu_backend if name == "numpy" else jax_backend
-        transform, spectra = engine.precompute_psf_k, []
+        transform, spectra = jax_backend.precompute_psf_k, []
 
         def precompute_psf_k(*args):
             spectra.append(transform(*args))
             return spectra[-1]
 
         with monkeypatch.context() as patch:
-            patch.setattr(engine, "precompute_psf_k", precompute_psf_k)
+            patch.setattr(jax_backend, "precompute_psf_k", precompute_psf_k)
             raw, _, label = fit_tile_arrays(
                 img, np.ones_like(img), psfs[None], np.zeros(4, dtype=np.int64),
                 x, y, np.full(4, 21.5), np.full(4, 2.5), fr_star=1.8,
                 noise_corr=np.ones(n_bands, dtype=np.float32), backend=name,
                 n_iter=0)
-        if name != "numpy":
-            assert label == f"jax_{name}"
-            assert all(s.devices() == {_device(name)} for s in spectra)
+        assert label == f"jax_{name}"
+        assert all(s.devices() == {_device(name)} for s in spectra)
         return raw, [np.asarray(s) for s in spectra]
 
     (a, spectra_a), (b, spectra_b) = (stage(name) for name in pair)

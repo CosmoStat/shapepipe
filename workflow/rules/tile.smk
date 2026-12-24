@@ -658,7 +658,6 @@ if TRACTOR_PHOTOMETRY:
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map") or ""),
             "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
             "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
-            "SP_TRACTOR_N_ITER": str(TRACTOR_CFG.get("n_iter", "12")),
             "SP_TRACTOR_SKY": (
                 "True" if flag(TRACTOR_CFG.get("sky", False)) else "False"
             ),
