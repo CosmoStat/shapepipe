@@ -322,6 +322,30 @@ def _clip_theta(theta):
     return clipped.at[..., 4].multiply(scale).at[..., 5].multiply(scale)
 
 
+def _held_directions(theta, gradient):
+    """Projector, over all parameters, onto the directions held at a bound.
+
+    Held are each of position, size and index at an end of its range, and the
+    ellipticity along its own direction at ``|g| = G_MAX``, where the data push
+    them outwards.
+    """
+    box = (
+        ((theta <= _THETA_LO) & (gradient < 0.0))
+        | ((theta >= _THETA_HI) & (gradient > 0.0))
+    ).at[:, 4:6].set(False)
+    g = theta[:, 4:6].astype(jnp.float64)
+    size = jnp.sqrt((g**2).sum(axis=1, keepdims=True))
+    round_out = (size[:, 0] > G_MAX * (1.0 - 1e-5)) & (
+        (g * gradient[:, 4:6]).sum(axis=1) > 0.0
+    )
+    radial = jnp.zeros(theta.shape, jnp.float64).at[:, 4:6].set(
+        jnp.where(round_out[:, None], g / jnp.maximum(size, 1e-6), 0.0)
+    )
+    n_src = len(theta)
+    rows = (jnp.eye(n_src)[:, :, None] * radial[:, None, :]).reshape(n_src, -1)
+    return jnp.diag(box.reshape(-1).astype(jnp.float64)) + rows.T @ rows
+
+
 def _bound_hit_target(theta0):
     """Return True if the target's shape sits on any parameter bound."""
     dx, dy, logre, n, g1, g2 = theta0
@@ -739,15 +763,11 @@ def _fit_one(
 
     def _step(state):
         theta, c2, h_mat, g_vec, lam, _, k = state
-        g_par = g_vec.reshape(theta.shape)
-        held = (
-            ((theta <= _THETA_LO) & (g_par < 0.0))
-            | ((theta >= _THETA_HI) & (g_par > 0.0))
-        ).reshape(-1)
-        h_free = jnp.where(
-            held[:, None] | held[None, :], 0.0, h_mat
-        ).astype(jnp.float64) + jnp.diag(held.astype(jnp.float64))
-        g_free = jnp.where(held, 0.0, g_vec).astype(jnp.float64)
+        # `held` projects onto the directions that would leave the bounds.
+        held = _held_directions(theta, g_vec.reshape(theta.shape))
+        keep = jnp.eye(len(held)) - held
+        h_free = keep @ h_mat.astype(jnp.float64) @ keep + held
+        g_free = keep @ g_vec.astype(jnp.float64)
         gain = g_free @ jnp.linalg.solve(h_free, g_free)
         dh = jnp.maximum(jnp.diag(h_free), 1e-12)
         step = jnp.linalg.solve(
@@ -764,7 +784,7 @@ def _fit_one(
             jnp.where(ok, h_new, h_mat),
             jnp.where(ok, g_new, g_vec),
             lam,
-            (gain < CHI2_TOL) | (lam > LAMBDA_STOP),
+            (jnp.abs(gain) < CHI2_TOL) | (lam > LAMBDA_STOP),
             k + 1,
         )
 
@@ -843,8 +863,10 @@ def chunk_for(
     n_src: int,
     n_bands: int = 6,
     budget: float | None = None,
+    platform: str | None = None,
 ) -> int:
-    """Return canonical GPU/CPU batch size for a ``(S, K, B)`` bucket.
+    """Return canonical batch size for a ``(S, K, B)`` bucket on ``platform``
+    (``"cpu"`` or ``"gpu"``, by default JAX's own).
 
     Uses powers of two bounded in ``[8, 1024]`` so persistent XLA cache hits
     are maximised across tiles. A CPU gains nothing from a batch, in which every
@@ -852,7 +874,7 @@ def chunk_for(
 
     """
     if budget is None:
-        if jax.default_backend() != "gpu":
+        if (platform or jax.default_backend()) != "gpu":
             return 1
         budget = float(os.environ.get("SP_TRACTOR_BUDGET", 1.6e10))
     fft_n = fft_size(stamp_s)
@@ -898,7 +920,8 @@ def fit_scenes(
     n_src = x0.shape[1]
     fft_n = fft_size(stamp_s)
     if chunk is None:
-        chunk = chunk_for(stamp_s, n_src, n_bands)
+        platform = None if device is None else device.platform
+        chunk = chunk_for(stamp_s, n_src, n_bands, platform=platform)
 
     wm = (
         np.ones(n_bands, dtype=np.float32)

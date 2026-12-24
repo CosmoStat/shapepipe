@@ -357,7 +357,10 @@ def fit_tile_arrays(
         A second fit starts from the shapes the first one found.
         """
         bucket = buckets[b]
-        chunk = eng.chunk_for(bucket.S, bucket.K, n_bands, budget=budget)
+        chunk = eng.chunk_for(
+            bucket.S, bucket.K, n_bands, budget=budget,
+            platform=jax_dev.platform,
+        )
         if pool is not None:
             # Several parts a worker, since some scenes take far more steps.
             parts = np.array_split(loc, min(len(loc), 4 * n_workers))

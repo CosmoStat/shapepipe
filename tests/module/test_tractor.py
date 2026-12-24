@@ -443,6 +443,34 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
     )
 
 
+@pytest.mark.parametrize("angle", [0.0, 0.4, np.pi / 4])
+def test_an_ellipticity_at_its_bound_is_held_at_any_angle(angle):
+    """A streak thinner than any shape allowed converges, as well at 45 degrees as
+    along an axis, with the size and flux of the best allowed shape."""
+    fits_ = []
+    for a in (0.0, angle):
+        yy, xx = np.mgrid[:48, :48] - 23.5
+        along = xx * np.cos(a / 2) + yy * np.sin(a / 2)
+        across = yy * np.cos(a / 2) - xx * np.sin(a / 2)
+        streak = np.exp(-0.5 * ((along / 9.0) ** 2 + (across / 1.8) ** 2))
+        psf = _gaussian_psf(21, 1.75)[None, None].astype(np.float32)
+        theta0 = np.array([[[0, 0, np.log(4.0), 1.0, 0, 0]]], np.float32)
+        fits_.append(jax_backend.fit_scenes(
+            (30.0 * streak)[None, None].astype(np.float32),
+            np.ones((1, 1, 48, 48), np.float32),
+            jax_backend.precompute_psf_k(psf, jax_backend.fft_size(48)),
+            np.zeros(1, np.int32), np.full((1, 1), 23.5, np.float32),
+            np.full((1, 1), 23.5, np.float32), theta0,
+            np.zeros((1, 1), bool), np.ones((1, 1), bool),
+        ))
+    axis, turned = fits_
+    shape = turned["theta"][0, 0]
+    assert np.hypot(shape[4], shape[5]) == pytest.approx(0.9, abs=1e-3)
+    assert turned["converged"].all() and turned["n_steps"][0] < 40
+    np.testing.assert_allclose(shape[2:4], axis["theta"][0, 0, 2:4], atol=0.03)
+    np.testing.assert_allclose(turned["flux"], axis["flux"], rtol=0.01)
+
+
 def test_the_light_of_faint_galaxies_is_not_taken_for_sky():
     """Beside catalogued objects the sky is right to 1% of the noise."""
     rng = np.random.default_rng(12)
