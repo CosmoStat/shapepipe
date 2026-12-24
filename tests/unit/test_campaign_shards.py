@@ -456,3 +456,17 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
     monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", None)
     again = shards.Campaign(run, streaming=True)
     assert (again.shards, again.bands, again.left_out) == (c.shards, c.bands, c.left_out)
+
+
+def test_a_block_with_a_choice_of_bands_names_the_gaia_stars_it_lacks(tmp_path, monkeypatch):
+    """A stream that starts again asks this of every block whose images are on disk."""
+    monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", lambda files, cert: [])
+    monkeypatch.setattr(shards.stage_cadc, "tile_exposures", lambda tiles, inputs: ["2040000"])
+    gaia = tmp_path / "gaia"
+    gaia.mkdir()
+    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1}, frostz_photoz=True,
+                  tractor={"bands": "u,r,z/z2"}, inputs={"gaia": str(gaia)})
+    assert c.missing_gaia(["shard_000"]) == ["202.273", "2040000"]
+    for field in ("202.273", "2040000"):
+        (gaia / f"gaia-{field}.npz").touch()
+    assert c.missing_gaia(["shard_000"]) == []

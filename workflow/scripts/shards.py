@@ -215,11 +215,14 @@ class Campaign:
         inputs = self.cfg["inputs"]
         if not inputs.get("gaia"):
             return []
-        tiles = [t for s in shards for t in self.shards[s]]
-        fields = tiles if run_config.fetches_gaia(self.cfg) else []
-        # Image simulations are read where they are; `sp stage` names only survey files.
-        if self.cfg.get("input_type") != "image_sims" and run_config.fetches_exposure_gaia(self.cfg):
-            fields = fields + stage_cadc.tile_exposures(tiles, inputs)
+        fields = []
+        for s in shards:
+            cfg, tiles = self.shard_cfg(s), self.shards[s]
+            if run_config.fetches_gaia(cfg):
+                fields += tiles
+            # Image simulations are read where they are; `sp stage` names only survey files.
+            if cfg.get("input_type") != "image_sims" and run_config.fetches_exposure_gaia(cfg):
+                fields += stage_cadc.tile_exposures(tiles, inputs)
         return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
 
     def job_name(self, shard):
@@ -285,7 +288,7 @@ def cmd_stage(c, a):
         blocks, inputs, connections=a.connections,
         gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(c.cfg),
         exposure_gaia=(bool(inputs.get("gaia"))
-                       and run_config.fetches_exposure_gaia(c.cfg)),
+                       and any(run_config.fetches_exposure_gaia(c.shard_cfg(s)) for s in c.shards)),
         held=inputs.get("held") or (),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
