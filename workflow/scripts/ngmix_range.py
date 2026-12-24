@@ -143,15 +143,14 @@ def _min_feasible_capacity(weights: list[int], n_chunks: int) -> int:
 def object_epochs(run_dir: Path):
     """Per-object geometric epoch count, from this tile's own sexcat.
 
-    tile_detect's SExtractor post-process (``MAKE_POST_PROCESS`` in
-    ``config_tile_Sx.ini``) writes one ``EPOCH_<k>`` extension per exposure
+    tile_detect writes one ``EPOCH_<k>`` extension per exposure
     overlapping the tile — so the extension COUNT is tile-specific and is
     discovered by name, never assumed — each with ``n_obj`` rows in
     ``LDAC_OBJECTS`` row order and ``CCD_N < 0`` where the object misses that
     exposure. Summing
     ``CCD_N >= 0`` across them reproduces the sexcat's geometric
     ``N_EPOCH`` — verified on tile 186.307: 35,298 rows, 7 extensions,
-    116,727 pairs, mean 3.31. The post-process is upstream of the whole
+    116,727 pairs, mean 3.31. tile_detect is upstream of the whole
     tile_shape group, so the extensions always exist by the time ngmix runs;
     their absence is a broken tile, not a case to accommodate.
 
@@ -173,7 +172,7 @@ def object_epochs(run_dir: Path):
     from astropy.io import fits
 
     cats = sorted((run_dir / "output" / "run_sp_tile_Sx").glob(
-        "sextractor_runner/output/sexcat*.fits"))
+        "tile_detection_runner/output/sexcat*.fits"))
     if not cats:
         raise SystemExit(f"[ngmix_range] FATAL: no sexcat under {run_dir}")
     with fits.open(cats[0], memmap=True) as hdul:
@@ -181,7 +180,7 @@ def object_epochs(run_dir: Path):
         if not epoch_hdus:
             raise SystemExit(
                 f"[ngmix_range] FATAL: no EPOCH extensions in {cats[0]}; "
-                "tile_detect's SExtractor post-process did not run. "
+                "tile_detect writes one for each exposure. "
                 "Refusing to fall back to an equal-object split: it would "
                 "apply to only the chunks that saw this failure, and the "
                 "tile's objects would be double-measured or dropped."

@@ -625,31 +625,16 @@ def test_repository_decisions_have_sites_and_all_values_match():
             )
             for path in (
                 "workflow/config/cfis/config_tile_PiViVi_psfex.ini",
-                "workflow/config/cfis/config_tile_PiViVi_mccd.ini",
                 "workflow/config/cfis_image_sims/config_tile_PiViVi_fake.ini",
                 "example/cfis_image_sims/config_tile_PiViVi_canfar_sx.ini",
             )
         ],
         (
             "workflow/config/cfis/config_tile_Sx.ini",
-            "SEG_VIGNET = ${SP_SEG_VIGNET:-False}",
-            "SEG_VIGNET = False",
-            "preparation.categorical_registration",
-            "SEG_VIGNET",
-        ),
-        (
-            "workflow/config/cfis/config_tile_Sx.ini",
-            "WEIGHT_IMAGE = True",
-            "WEIGHT_IMAGE = False",
-            "detection.weight_map_usage",
-            "WEIGHT_IMAGE",
-        ),
-        (
-            "workflow/config/cfis/config_tile_Sx.ini",
-            "MAKE_POST_PROCESS = True",
-            "MAKE_POST_PROCESS = False",
-            "detection.epoch_membership_ccd_bounds",
-            "MAKE_POST_PROCESS",
+            "\nTHRESHOLD = 1.0",
+            "\nTHRESHOLD = 1.5",
+            "detection.detection_threshold_policy",
+            "TILE_DETECTION_RUNNER.THRESHOLD",
         ),
         (
             "workflow/config/cfis/star_selection.setools",
@@ -659,18 +644,11 @@ def test_repository_decisions_have_sites_and_all_values_match():
             "MASK_EXT",
         ),
         (
-            "workflow/config/cfis/config_exp_mccd.ini",
+            "workflow/config/cfis/config_exp_jax_psf.ini",
             "\nMASK_PATHS = ",
             "\n; MASK_PATHS = ",
             "masking.psf_star_mask_veto",
             "MASK_PATHS",
-        ),
-        (
-            "workflow/config/cfis/default_tile.sex",
-            "SATUR_KEY",
-            "SATUR_LEVEL      50000\nSATUR_KEY",
-            "detection.saturation_level",
-            "SATUR_LEVEL",
         ),
         (
             "src/shapepipe/modules/ngmix_package/ngmix.py",

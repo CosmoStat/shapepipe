@@ -9,17 +9,13 @@ from tests.workflow.harness import REPO, Campaign
 EXPORT = "export SP_PSF_GALAXIES_HELD_OUT='True'"
 
 
-@pytest.mark.parametrize("prior, exposure_ini", [
-    ("joint_stars", "config_exp_psfex.ini"),
-    ("stack5", "config_exp_jax_psf.ini"),
-])
-def test_every_psf_reader_takes_the_switch(
-        tmp_path, resolve_dag, monkeypatch, prior, exposure_ini):
+def test_every_psf_reader_takes_the_switch(tmp_path, resolve_dag, monkeypatch):
     """The star catalogue is written by exp_psf, the galaxies' PSF by
     tile_vignets, and tile_ngmix evaluates it for its own stamps: they get the
     export, no other stage, and their inis read it."""
+    exposure_ini = "config_exp_jax_psf.ini"
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config.update(psfex_reg_prior=prior, psf_galaxies_held_out=True)
+    campaign.config["psf_galaxies_held_out"] = True
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         exporting = {job.rule.name for job in dag.jobs
@@ -46,9 +42,9 @@ def test_simulated_true_psf_refuses_the_switch(tmp_path, resolve_dag):
             pytest.fail("the switch must be refused at parse time")
 
 
-@pytest.mark.parametrize("prior", ["joint_stars", "stack5", "stack5_shared_optics"])
+@pytest.mark.parametrize("prior", ["stack5", "stack5_shared_optics"])
 def test_no_reserve_star_selection_plans_all_stars(tmp_path, resolve_dag, prior):
-    """star_selection_hsm_gaia_all exports 100/0 split ratios for STAR_FIT priors."""
+    """star_selection_hsm_gaia_all exports 100/0 split ratios."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.config.update(
         psfex_reg_prior=prior,
@@ -64,7 +60,7 @@ def test_no_reserve_star_selection_plans_all_stars(tmp_path, resolve_dag, prior)
     assert "export SP_STAR_TRAIN_RATIO='100'" in vig_pre
 
 
-def test_no_reserve_refuses_galaxies_held_out_and_plain_psfex(tmp_path, resolve_dag):
+def test_no_reserve_refuses_galaxies_held_out(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "c1", "data", "psfex")
     campaign.config.update(
         psfex_reg_prior="stack5",
@@ -75,13 +71,3 @@ def test_no_reserve_refuses_galaxies_held_out_and_plain_psfex(tmp_path, resolve_
     with pytest.raises(WorkflowError, match="holds no stars out"):
         with resolve_dag(campaign):
             pytest.fail("must refuse psf_galaxies_held_out with no reserve")
-
-    campaign2 = Campaign(tmp_path / "c2", "data", "psfex")
-    campaign2.config.update(
-        psfex_reg_prior="fp_global",
-        psf_star_selection="star_selection_hsm_gaia_all",
-    )
-    campaign2.write_config()
-    with pytest.raises(WorkflowError, match="writes STAR_FIT"):
-        with resolve_dag(campaign2):
-            pytest.fail("must refuse no-reserve selection without a STAR_FIT prior")

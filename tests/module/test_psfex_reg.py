@@ -446,13 +446,6 @@ def test_joint_mode_rewrites_the_models_of_an_exposure(tmp_path):
 
 def test_the_workflow_offers_the_priors_the_module_has():
     """The workflow checks psfex_reg_prior before any job, from its own lists."""
-    assert set(run_config.PIXEL_PSF_PRIORS) == set(JAX_NONAFFINE_MODES)
-    # A PSFEx prior passes the module's check of the name: without penalties it
-    # does nothing, and the joint ones ask for the PSFEx files.
-    for prior in run_config.PSFEX_PRIORS:
-        try:
-            regularize_exposure_psfs(prior_mode=prior)
-        except Exception as exc:
-            assert "Unsupported prior_mode" not in str(exc)
+    assert set(run_config.PIXEL_PSF_PRIORS) < set(JAX_NONAFFINE_MODES)
     with pytest.raises(ValueError, match="Unsupported prior_mode"):
         regularize_exposure_psfs(prior_mode="stack-5")

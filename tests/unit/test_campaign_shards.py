@@ -96,15 +96,12 @@ def test_a_job_runs_on_the_campaigns_machine(tmp_path, monkeypatch):
     submitting shell's SP_PROFILE."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", shards={"tiles": 1})
     monkeypatch.delenv("SP_PROFILE")
-    script = c.job_script(["shard_000"])
-    assert "export SP_PROFILE=candide " in script
-    assert "unset SLURM_TMPDIR" in script
+    assert "export SP_PROFILE=candide " in c.job_script(["shard_000"])
 
 
 def test_submit_strips_stale_slurm_tmpdir(tmp_path, monkeypatch):
     """`sp submit` never hands the submitting shell's SLURM_TMPDIR to sbatch."""
     c = _campaign(tmp_path, monkeypatch, machine="fir", shards={"tiles": 1})
-    assert "unset SLURM_TMPDIR" not in c.job_script(["shard_000"])
     monkeypatch.setenv("SLURM_TMPDIR", "/scratch/someone/stale")
     seen_env = {}
 
@@ -112,9 +109,8 @@ def test_submit_strips_stale_slurm_tmpdir(tmp_path, monkeypatch):
         seen_env.update(env or {})
         return "12345\n"
 
-    (c.root / "jobs").mkdir(parents=True, exist_ok=True)
     monkeypatch.setattr(shards.subprocess, "check_output", fake_sbatch)
-    shards.submit(c, Namespace(dry_run=False), [], ["shard_000"], c.spec, "")
+    shards.submit(c, Namespace(dry_run=False), ["shard_000"])
     assert seen_env and "SLURM_TMPDIR" not in seen_env
 
 
@@ -125,13 +121,14 @@ def test_job_scripts_name_disks_by_their_link(monkeypatch):
 
 
 @pytest.mark.parametrize("inputs", [
-    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "/sims/$run/images/SP_exp"}])
+    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "$sky/$run/images/SP_exp"}])
 def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
     """Simulation inputs named by `$run`, in the machine's entry or the run
-    config, are the branch's in every shard."""
+    config, are the branch's in every shard, and a shorthand of the run config
+    (`sky`) is written out."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", run="1z2z_grid_1",
                   input_type="image_sims", shards={"tiles": 1}, inputs=inputs,
-                  tractor={"band_dirs": ["/sims/$run/images/bands"]})
+                  sky="/sims", tractor={"band_dirs": ["$sky/$run/images/bands"]})
     assert "/1z2z_grid_1/images/SP_tiles" in c.cfg["inputs"]["tiles"]
     for shard in c.shards:
         cfg = shards.run_config.load(
@@ -156,30 +153,6 @@ def _campaign(tmp_path, monkeypatch, **config):
     return c
 
 
-@pytest.mark.parametrize("backend, asks", [
-    ("jax", True), ("gpu", True), ("numba", False), ("cpu", False),
-    ("auto", False), (None, False)])
-def test_submit_asks_for_a_gpu_when_the_engine_needs_one(
-        tmp_path, monkeypatch, capsys, backend, asks):
-    """Either name of the GPU engine gets a GPU job; the default does not."""
-    c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1},
-                  **({"ngmix_backend": backend} if backend else {}))
-    shards.cmd_submit(c, Namespace(shards="", dry_run=True))
-    jobs = capsys.readouterr().out.splitlines()
-    assert len(jobs) == 2
-    assert all(("--gpus-per-node" in job) is asks for job in jobs)
-
-
-@pytest.mark.parametrize("backend, split, serves", [
-    ("gpu", "", True), ("auto", "", False), ("auto", "finish", True),
-    ("jax", "prep", False), ("numba", "finish", False)])
-def test_side_by_side_shards_share_their_ngmix_servers(
-        tmp_path, monkeypatch, backend, split, serves):
-    c = _campaign(tmp_path, monkeypatch, ngmix_backend=backend)
-    script = c.job_script(["shard_000", "shard_001"], split)
-    assert (" serve -c " in script) is serves
-
-
 def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
     """Two campaigns in one job each start a JAX server on the job's GPU: a
     shared path would be unlinked by the second as it starts, and by the first
@@ -190,7 +163,7 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
                     'for a in "$@"; do [[ $a == *.sock ]] && : > "$a"; done\n')
     stub.chmod(0o755)
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import gpu_servers;"
-            "print(gpu_servers.start_psf({'machine': 'fir'}, sys.argv[2])[1])")
+            "print(gpu_servers.start({'machine': 'fir'}, sys.argv[2])[1])")
     env = dict(os.environ, PATH=f"{stub.parent}:{os.environ['PATH']}",
                SLURM_JOB_ID="77", CUDA_VISIBLE_DEVICES="0,1",
                SP_SANDBOX=str(tmp_path))
@@ -210,21 +183,14 @@ BANDS = {"tractor_photometry": True, "tractor": {"bands": "u,r"}}
 
 @pytest.mark.parametrize("config, starts", [
     ({}, False),
-    ({"detect_kernel": "coadd_psf_map"}, False),
-    ({"detect_kernel": "coadd_psf_map", "detect_backend": "auto"}, False),
-    ({"psfex_reg_prior": "joint_stars"}, False),
-    ({"psfex_reg_prior": "stack5"}, True),
-    ({"psfex_reg_prior": "stack5", "psf_backend": "cpu"}, False),
-    ({"psfex_reg_prior": "stack5", "psf_model": "fake"}, False),
-    ({"star_split_passes": [{"name": "A"},
-                            {"name": "B", "psfex_reg_prior": "stack5"}]}, True),
+    ({"psf_model": "psfex"}, True),
+    ({"psf_model": "psfex", "psf_backend": "cpu"}, False),
     (BANDS, True),
     ({**BANDS, "tractor": {"bands": "u,r", "backend": "cpu"}}, False),
 ])
 def test_a_jax_server_starts_only_for_the_stages_that_call_it(config, starts):
-    """Detection runs on the CPU unless told otherwise, and never through the
-    server; the pixel PSF fit and Tractor go to it."""
-    cfg = {"tractor_photometry": False, "psfex_reg_prior": "fp_global", **config}
+    """The pixel PSF fit and Tractor go to the server."""
+    cfg = {"tractor_photometry": False, "psf_model": "fake", **config}
     assert (allocation.psf_uses_server(cfg)
             or allocation.tractor_uses_server(cfg)) is starts
 
@@ -251,14 +217,11 @@ def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     cat = local / "products/tiles/20/202.273/final_cat-202-273.hdf5"
     cat.parent.mkdir(parents=True)
     cat.write_bytes(b"x")
-    (local / "products/single_epoch").mkdir(parents=True)
-    (local / "products/single_epoch/ngmix_1ep-202-273_1.fits").write_bytes(b"y")
     (local / "sp.log").write_text("log\n")
     dest.mkdir()
     status = {"exit_code": 0, "partial": False, "n_tiles": 1}
     assert allocation.publish(local, dest, status)
     assert not (dest / "products/exp").exists()
-    assert (dest / "single_epoch/ngmix_1ep-202-273_1.fits").exists()
     headers = json.loads((dest / "psf_headers.json").read_text())
     assert headers == {"2104569-12": {k: v for k, v in header.items() if k != "OTHER"}}
     manifest = (dest / "MANIFEST.sha256").read_text()
@@ -309,7 +272,7 @@ def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
 
     def stage():
         stage_cadc.stage([(["202.273", "203.273"], ("r",))], inputs,
-                         include_catalogues=False, gaia=True, exposure_gaia=True)
+                         gaia=True, exposure_gaia=True)
 
     gaia.down.add("gaia-2040000")
     with pytest.raises(RuntimeError, match="query failed"):
@@ -341,7 +304,6 @@ def test_submit_fetches_the_gaia_stars_its_shards_lack(
     c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1}, retrieve=retrieve,
                   psf_star_selection="star_selection_hsm_gaia",
                   inputs={"gaia": str(gaia)})
-    c.cfg["inputs"].pop("catalogues")
     done = c.root / "shard_000" / "COMPLETE.json"
     done.parent.mkdir(parents=True)
     done.touch()
@@ -364,34 +326,18 @@ def test_submit_fetches_the_gaia_stars_its_shards_lack(
 
 def test_tile_store_goes_where_the_run_config_then_the_machine_says(tmp_path):
     """An allocation run's tile stores go to the resolved tile_store_root, else
-    with the work on the node; a split run's always stay with its work."""
+    with the work on the node."""
     local = tmp_path / "sp-run"
 
-    def root(machine, run, split=""):
+    def root(machine, run):
         cfg = allocation.run_config.apply_defaults(
             {"run": "r1", "machine": "m", "machines": {"m": {"data": machine}}, **run})
-        return allocation.tile_store_root(cfg, local, split)
+        return allocation.tile_store_root(cfg, local)
 
     machine, run = {"tile_store_root": "/big/$run"}, {"tile_store_root": "/mine/$run"}
     assert root({}, {}) == local / "tile-store"
     assert root(machine, {}) == Path("/big/r1")
     assert root(machine, run) == Path("/mine/r1")
-    assert root(machine, run, "prep") == local / "tile-store"
-
-
-def test_a_pass_resets_only_its_own_stores_on_a_shared_root(tmp_path):
-    """On a tile_store_root several campaigns share, a star-split pass clears the
-    PSF stamps of its own stores and leaves the others'."""
-    local, shared = tmp_path / "local", tmp_path / "shared"
-    local.mkdir()
-    own = shared / f"sp-{allocation.local_tag(local)}-202.273"
-    other = shared / "sp-01234567-202.273"
-    psf = Path("output/run_sp_tile_PiViVi/psfex_interp_runner")
-    for store in (own, other):
-        (store / psf).mkdir(parents=True)
-    assert allocation.own_stores(shared, local) == [own]
-    allocation._reset_local_for_psf_pass(local, shared)
-    assert not (own / psf).exists() and (other / psf).exists()
 
 
 def test_a_shard_with_a_disk_floor_may_requeue(tmp_path, monkeypatch, capsys):
@@ -445,17 +391,17 @@ def stream(tmp_path, monkeypatch):
         "outputs": {"products_dir": str(tmp_path / "out"), "run_dir": str(tmp_path / "work")},
         "shards": {"tiles": 1, "jobs": 1, "ahead": 1, "images_gb": 13}}))
 
-    def submit_shards(c, a, group):
+    def submit(c, a, group):
         submitted.extend(group)
         queue.update((s, ("1", "RUNNING")) for s in group)
-        log = c.submitted() + [{"jobid": "1", "shards": group, "split": None}]
+        log = c.submitted() + [{"jobid": "1", "shards": group}]
         shards.write_json(c.root / "SUBMITTED.json", log)
 
     def fetch(self, shard):
         cfg = yaml.safe_load(self.c.write_shard(shard).read_text())
         (tile,) = self.c.shards[shard]
         (self.c.root / shard / "exposures.txt").write_text(exposure[tile])
-        coadds = stage.tile_files(tile, cfg["inputs"], ("r",), False)
+        coadds = stage.tile_files(tile, cfg["inputs"], ("r",))
         for paths, size in ((coadds, 3), (stage.exp_paths(exposure[tile], cfg["inputs"]), 1.5)):
             for n, path in enumerate(paths):
                 if not path.exists():
@@ -464,7 +410,7 @@ def stream(tmp_path, monkeypatch):
                     os.truncate(path, 0 if n else int(size * 1e9))
         self.fetching[shard] = SimpleNamespace(poll=lambda: 0, returncode=0)
 
-    monkeypatch.setattr(shards, "submit_shards", submit_shards)
+    monkeypatch.setattr(shards, "submit", submit)
     monkeypatch.setattr(shards.Stream, "fetch", fetch)
 
     def start():
@@ -568,7 +514,7 @@ def test_a_job_compresses_what_was_fetched_and_not_what_is_linked(tmp_path, monk
     monkeypatch.setattr(allocation.stage_cadc, "exposure_ids", lambda p: ["2113873"])
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "compressed")}
     cfg = {"machine": "candide", "inputs": inputs}
-    image, weight = allocation.stage_cadc.tile_files("254.289", inputs, ("r",), False)
+    image, weight = allocation.stage_cadc.tile_files("254.289", inputs, ("r",))
     image.parent.mkdir()
     image.symlink_to(tmp_path / "compressed" / image.name)
     allocation.compress_images(cfg, ["254.289"], "box", {}, tmp_path / "logs" / "log")

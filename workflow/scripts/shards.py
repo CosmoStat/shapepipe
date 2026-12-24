@@ -21,7 +21,7 @@ as the root under which each shard publishes:
                                           the first is submitted
       shard_NNN/tiles.txt, run.yaml       written by submit
       shard_NNN/exposures.txt             written by stream's fetches
-      shard_NNN/products/, single_epoch/, psf_headers.json, STATUS.json,
+      shard_NNN/products/, psf_headers.json, STATUS.json,
                COMPLETE.json, ...          published by the shard's job
       jobs/<job name>.sh, logs/slurm-<id>.out, SUBMITTED.json, status.json
 
@@ -54,26 +54,7 @@ a run config's own top-level `shards:` overrides key by key:
                      before a job is free for them
     images_gb        stream: disk for images
     attempts         stream: failures after which a shard is set aside
-    keep_work        also publish shard_NNN/work_keep.tar, everything
-                     tile_ngmix and its successors read, to rerun them by hand;
-                     a split shard keeps it after its finish job
-    keep_dir         write each shard's kept work to <keep_dir>/<shard>.tar
-                     instead, linked from shard_NNN/work_keep.tar
-    ngmix_job        split each shard in two jobs: the shard's own runs
-                     everything before tile_ngmix and keeps its work, and a
-                     second job runs tile_ngmix onward from it on a GPU,
-                     shaped by the machine's `gpu:` entry (one GPU, its
-                     cores and memory shared by per_job shards) with this
-                     block's keys over it
-
-With `ngmix_backend: jax` (or its other name, gpu) and no ngmix_job, the whole
-campaign of each shard runs in one job shaped by the machine's `gpu:` entry,
-under the run's `shards:` (e.g. a whole patch on a whole GPU node).
-
-`submit` sends each shard where it stands: a split shard with a kept work
-tree from a successful first job goes to an ngmix job, any other incomplete
-shard to a first (or only) job.
-
+    publish_exp      also publish the products of each exposure (exp/)
 `status` reads each shard's published STATUS.json and the queue, and the
 cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,
 peak RSS), and writes `<products_dir>/status.json`.
@@ -108,7 +89,6 @@ HERE = resolved(__file__).parent
 REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
-import container  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
@@ -172,9 +152,9 @@ class Campaign:
 
     def __init__(self, run_cfg, streaming=False):
         self.run_cfg = resolved(run_cfg)
-        self.raw = yaml.safe_load(self.run_cfg.read_text()) or {}
+        self.raw = run_config.read(self.run_cfg)
         config_yaml = REPO / "workflow" / "config.yaml"
-        self.cfg = run_config.load(config_yaml, str(self.run_cfg))
+        self.cfg = run_config.load(config_yaml, self.raw)
         self.images = Path(self.cfg["outputs"]["run_dir"]) / "images"
         self.streaming = self.images.is_dir() if streaming is None else streaming
         self.held = inputs = self.cfg["inputs"]
@@ -184,15 +164,10 @@ class Campaign:
                                            if Path(d).is_dir()],
                                   "tiles": str(self.images / "tiles"),
                                   "exposures": str(self.images / "exposures")}
-            self.cfg = run_config.apply_defaults(run_config.merge(
-                yaml.safe_load(config_yaml.read_text()), self.raw))
+            self.cfg = run_config.load(config_yaml, self.raw)
         self.machine = self.cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
         machine = self.cfg.get("machines", {}).get(self.machine) or {}
-        self.gpu = machine.get("gpu") or {}
-        run = self.cfg.get("shards") or {}
-        self.spec = run_config.merge(machine.get("shards") or {}, run)
-        if self.cfg.get("ngmix_backend") == "jax" and not self.spec.get("ngmix_job"):
-            self.spec = run_config.merge(machine.get("shards") or {}, self.gpu_spec(run))
+        self.spec = run_config.merge(machine.get("shards") or {}, self.cfg.get("shards") or {})
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
         self.recorded = True   # in SHARDS.json, once a shard is written
@@ -223,7 +198,7 @@ class Campaign:
         bands = dict.fromkeys(new)
         for choice in choices:
             fetched = run_config.fetched_bands(run_config.with_bands(self.cfg, choice))
-            files = {t: stage_cadc.tile_files(t, self.held, fetched, self.catalogues)
+            files = {t: stage_cadc.tile_files(t, self.held, fetched)
                      for t in new if bands[t] is None}
             absent = set(stage_cadc.absent_from_archive(
                 {p: url for of in files.values() for p, url in of.items()}, stage_cadc.CERT))
@@ -234,10 +209,6 @@ class Campaign:
             bands = {t: choices[0] if b is None else b for t, b in bands.items()}
         return blocks + [(block, b if len(choices) > 1 else None) for block, b in
                          split([t for t in new if bands[t] is not None], n, bands)]
-
-    @property
-    def catalogues(self):
-        return self.cfg["tile_detection"] == "unions_catalogue"
 
     def shard_cfg(self, shard):
         """The campaign's config in the shard's bands."""
@@ -261,7 +232,7 @@ class Campaign:
 
     def staged(self, shard):
         return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
-                                 self.fetched_bands(shard), self.catalogues)
+                                 self.fetched_bands(shard))
 
     def status(self, shard):
         """What the shard's job published last, written whole before COMPLETE.json."""
@@ -282,22 +253,6 @@ class Campaign:
                 and run_config.fetches_exposure_gaia(self.cfg)):
             fields = fields + stage_cadc.tile_exposures(tiles, inputs)
         return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
-
-    def gpu_spec(self, over):
-        """A GPU job's shape: the machine's ``gpu`` entry (one GPU, its cores
-        and memory shared by the job's ``per_job`` shards), under ``over``."""
-        k = int(over.get("per_job") or 1)
-        g = dict(self.gpu)
-        for key in ("cpus", "mem_gb"):
-            if g.get(key):
-                g[key] = int(g[key]) // k
-        return run_config.merge(g, over)
-
-    def on_gpu(self, split):
-        """Whether the jobs of ``split`` ("", "prep" or "finish") hold a GPU:
-        the second job of a split shard, and an unsplit jax shard."""
-        return split == "finish" or (
-            not split and self.cfg.get("ngmix_backend") == "jax")
 
     def job_name(self, group):
         return f"sp-{self.run}-" + "+".join(s[len("shard_"):] for s in group)
@@ -328,26 +283,20 @@ class Campaign:
                 "left_out": self.left_out})
         (d / "tiles.txt").write_text("".join(t + "\n" for t in self.shards[shard]))
         shard_cfg = self.shard_cfg(shard)
-        cfg = {k: shard_cfg[k] for k in self.raw}
+        cfg = {k: shard_cfg[k] for k in self.raw if k in shard_cfg}
         cfg.update(run=f"{self.run}_{shard}", machine=self.machine,
                    tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
         cfg["outputs"] = {**(self.raw.get("outputs") or {}), "products_dir": str(d)}
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
 
-    def kept(self, shard):
-        """Whether the shard's first job of a split succeeded and kept its work
-        (only a successful first job writes the tar, and only a complete
-        second job removes it)."""
-        return (self.root / shard / "work_keep.tar").exists()
-
-    def job_script(self, group, split=""):
+    def job_script(self, group):
         """The batch script for one job: its shards side by side, TERM forwarded."""
         k = len(group)
         lines = ["#!/bin/bash",
                  f"# {self.job_name(group)}: written by `sp submit` from {self.run_cfg}",
                  f"export SP_PROFILE={shlex.quote(self.machine)}"
-                 f" SP_ALLOC_SHARE={k} SP_SPLIT={split}",
+                 f" SP_ALLOC_SHARE={k}",
                  # As bin/sp does, before the forks that start several shards.
                  "ulimit -Su hard"]
         if held := stage_cadc.held_dirs(self.cfg["inputs"]):
@@ -355,15 +304,6 @@ class Campaign:
             lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(held))}")
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
-        if self.machine == "candide":
-            lines.append("unset SLURM_TMPDIR")
-        # One set of ngmix GPU servers for all of the job's campaigns (a lone
-        # campaign's `sp run --in-allocation` starts its own).
-        server = (k > 1 and self.on_gpu(split)
-                  and self.cfg.get("ngmix_backend") in ("jax", "auto"))
-        if server:
-            lines += [f'eval "$({SP} serve -c {self.root / group[0] / "run.yaml"} {self.root / "logs"})"',
-                      "trap 'kill -TERM $gpu_servers 2>/dev/null; wait' EXIT"]
         if k == 1:
             lines.append(f"exec {SP} run --in-allocation -c {self.root / group[0] / 'run.yaml'}")
         else:
@@ -393,15 +333,12 @@ def cmd_stage(c, a):
         sys.exit("sp stage: stages for `retrieve: symlink`; this run retrieves "
                  f"with {c.cfg.get('retrieve')!r}")
     inputs = c.cfg["inputs"]
-    if c.catalogues and str(inputs.get("catalogues", "")).startswith("vos:"):
-        sys.exit("sp stage: inputs.catalogues is a vos: URL; set it to a "
-                 "directory to stage the catalogues into")
     blocks = [(tiles, c.fetched_bands(s)) for s, tiles in c.shards.items()]
     if not a.one_shard:
         fetch_shared(c)
-        stage_cadc.check_archive(blocks, inputs, stage_cadc.CERT, c.catalogues)
+        stage_cadc.check_archive(blocks, inputs, stage_cadc.CERT)
     stage_cadc.stage(
-        blocks, inputs, connections=a.connections, include_catalogues=c.catalogues,
+        blocks, inputs, connections=a.connections,
         gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(c.cfg),
         exposure_gaia=(bool(inputs.get("gaia"))
                        and run_config.fetches_exposure_gaia(c.cfg)),
@@ -423,42 +360,26 @@ def cmd_submit(c, a):
         if s in queued:
             print(f"[queued] {s} ({queued[s][0]} {queued[s][1]})")
             continue
-        if symlink and not (c.spec.get("ngmix_job") and c.kept(s)) and not c.staged(s):
+        if symlink and not c.staged(s):
             print(f"[not staged] {s}")
             continue
         todo.append(s)
     if todo and not a.dry_run and (missing := stage_cadc.missing_inputs(c.cfg)):
         sys.exit("sp submit: nothing submitted.\n  " + "\n  ".join(missing))
     if not a.dry_run:
-        stage_cadc.fetch_gaia_stars(
-            c.missing_gaia([s for s in todo if not (c.spec.get("ngmix_job") and c.kept(s))]),
-            c.cfg["inputs"])
-    submit_shards(c, a, todo)
+        stage_cadc.fetch_gaia_stars(c.missing_gaia(todo), c.cfg["inputs"])
+    submit(c, a, todo)
 
 
-def submit_shards(c, a, shards):
-    """Submit each shard to the job it needs next: of a campaign that splits its
-    shards in two (`ngmix_job`), those with kept work to the second."""
-    log = c.submitted()
-    ngmix_job = c.spec.get("ngmix_job")
-    finish = [s for s in shards if ngmix_job and c.kept(s)]
-    first = [s for s in shards if s not in finish]
+def submit(c, a, todo):
+    log, spec = c.submitted(), c.spec
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
-    if first:
-        submit(c, a, log, first, c.spec, "prep" if ngmix_job else "")
-    if finish:
-        submit(c, a, log, finish, run_config.merge(c.spec, c.gpu_spec(ngmix_job)), "finish")
-
-
-def submit(c, a, log, todo, spec, split):
     k = int(spec.get("per_job") or 1)
     accounts = spec["accounts"]
     for i in range(0, len(todo), k):
         group = todo[i:i + k]
-        # A GPU job asks for one GPU's share of the node whatever the number
-        # of shards in it; a CPU job asks per shard.
-        n = k if c.on_gpu(split) else len(group)
+        n = len(group)
         name = c.job_name(group)
         account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
         cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
@@ -475,15 +396,15 @@ def submit(c, a, log, todo, spec, split):
             continue
         for s in group:
             c.write_shard(s)
-        script.write_text(c.job_script(group, split))
+        script.write_text(c.job_script(group))
         # Not the allocation this may run in: its SLURM_TMPDIR is not the job's.
         env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
         jobid = subprocess.check_output(cmd + [str(script)], text=True, env=env
                                         ).strip().split(";")[0]
         log.append({"jobid": jobid, "shards": group, "account": account,
-                    "split": split or None, "submitted_at": now()})
+                    "submitted_at": now()})
         write_json(c.root / "SUBMITTED.json", log)
-        print(f"[submit{' ' + split if split else ''}] {'+'.join(group)} -> {jobid} ({account})")
+        print(f"[submit] {'+'.join(group)} -> {jobid} ({account})")
 
 
 class Stream:
@@ -517,7 +438,7 @@ class Stream:
         self.images_gb = float(spec["images_gb"])
         self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
                          for path in stage_cadc.tile_files(
-                             t, c.cfg["inputs"], c.fetched_bands(s), False)}
+                             t, c.cfg["inputs"], c.fetched_bands(s))}
         self.done = set()
         self.running = set()   # its job is, or was a pass ago, in the queue
         self.late = set()      # its job has left the queue without COMPLETE.json
@@ -596,9 +517,8 @@ class Stream:
             self.late.remove(s)
             # A stop between a submission and its record leaves none.
             last = next((j for j in reversed(c.submitted()) if s in j["shards"]),
-                        {"jobid": "?", "split": None})
-            if not (last["split"] == "prep" and c.kept(s)):
-                self.fail(s, f"job {last['jobid']} ended without its catalogues")
+                        {"jobid": "?"})
+            self.fail(s, f"job {last['jobid']} ended without its catalogues")
             self.ready.add(s)
         self.running |= (queued.keys() & c.shards.keys()) - self.done
         self.late -= queued.keys()
@@ -618,7 +538,7 @@ class Stream:
         for s in [s for s in c.shards if s in self.ready]:
             if len(self.running) >= self.jobs:
                 break
-            submit_shards(c, argparse.Namespace(dry_run=False), [s])
+            submit(c, argparse.Namespace(dry_run=False), [s])
             self.running.add(s)
             self.ready.remove(s)
 
@@ -744,9 +664,7 @@ def cmd_status(c, a):
         if (d / "COMPLETE.json").exists():
             state = "complete"
         elif job_state in ("PENDING", "RUNNING", "REQUEUED"):
-            state = job_state.lower() + (f" ({j['split']})" if j.get("split") else "")
-        elif c.kept(s) and c.spec.get("ngmix_job"):
-            state = "kept (ngmix job next)"
+            state = job_state.lower()
         elif j:
             state = (f"failed ({job_state}, exit {st.get('exit_code', '?')}, "
                      f"{st.get('n_final_tiles', 0)}/{len(tiles)} tiles)")

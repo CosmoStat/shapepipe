@@ -233,18 +233,18 @@ def test_workflow_config_module_sections_have_required_keys(config_path):
 def test_module_sections_check_catches_a_missing_singleton_section():
     """A module called once must have its configuration section checked."""
     config_path = next(
-        p for p in WORKFLOW_CONFIG_FILES if p.name == "config_tile_PiViVi_mccd.ini"
+        p for p in WORKFLOW_CONFIG_FILES if p.name == "config_exp_jax_psf.ini"
     )
 
     parser = configparser.ConfigParser()
     parser.read(config_path)
-    assert parser.has_section("VIGNETMAKER_RUNNER")
+    assert parser.has_section("DETECTION_RUNNER")
 
-    parser.remove_section("VIGNETMAKER_RUNNER")
+    parser.remove_section("DETECTION_RUNNER")
 
     problems = _missing_required_keys(parser)
 
-    assert any("VIGNETMAKER_RUNNER" in problem for problem in problems)
+    assert any("DETECTION_RUNNER" in problem for problem in problems)
 
 
 def _expanded(value):

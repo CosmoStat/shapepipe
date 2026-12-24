@@ -380,17 +380,6 @@ def test_genshear_shapepipe_wcs_vs_external_centroid_and_make_cat(tmp_path: Path
     final_cols = {"NUMBER": stores["numbers"].copy()}
     sc = make_cat.SaveCatalogue(final_cols, len(stores["numbers"]), logging.getLogger("test_mc"))
     assert sc.process("genshear", str(merged_gs)) is None
-
-    repo_root = Path(__file__).resolve().parents[2]
-    param_lines = [
-        ln.strip()
-        for ln in (repo_root / "workflow" / "config" / "cfis" / "final_cat_genshear.param")
-        .read_text()
-        .splitlines()
-        if ln.strip() and not ln.strip().startswith("#")
-    ]
-    for col in param_lines:
-        assert col in final_cols, f"Missing allow-listed column {col} in make_cat output"
     np.testing.assert_allclose(final_cols["GS_E1"], res_wcs["e"][:, 0], atol=1e-6)
     np.testing.assert_allclose(final_cols["GS_W_IV_S400"], res_wcs["w_iv"][0], atol=1e-6)
 
@@ -400,82 +389,3 @@ def test_galsim_compat_and_defaults():
     defs = genshear_column_defaults(5)
     assert defs["GS_FLAGS"].shape == (5,)
     assert np.all(defs["GS_FLAGS"] == -1)
-
-
-def test_genshear_completeness_and_epoch_cuts_lifecycle(tmp_path, monkeypatch):
-    """Verify tile_genshear -> tile_make_cat completeness & PR #922 epoch_cuts lifecycle."""
-    pytest.importorskip("genshear")
-    import json
-    import logging
-    import sys
-
-    repo = Path(__file__).resolve().parents[2]
-    scripts_dir = str(repo / "workflow" / "scripts")
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import completeness
-    import epoch_cuts
-
-    stores = _build_synthetic_tile_stores(tmp_path, stamp_size=31, n_obj=4)
-    tile_dir = tmp_path / "work" / "tiles" / "25" / "255.287"
-    chunk_stage_dir = tile_dir / "output" / "run_sp_tile_genshear_Gs1u"
-    gs_out = chunk_stage_dir / "genshear_runner" / "output"
-    gs_logs = chunk_stage_dir / "genshear_runner" / "logs"
-    gs_out.mkdir(parents=True)
-    gs_logs.mkdir(parents=True)
-
-    log_file = gs_logs / "process-255-287.log"
-    logger = logging.getLogger("test_gs_epoch_cuts")
-    logger.setLevel(logging.INFO)
-    logger.handlers.clear()
-    fh = logging.FileHandler(log_file)
-    logger.addHandler(fh)
-
-    cfg = GenshearShapePipeConfig(estimator="moments", size_cuts=(0.4, 0.707))
-    runner = GenshearShapePipe(
-        stores["sexcat"],
-        stores["image"],
-        stores["psf"],
-        stores["wgt"],
-        stores["flg"],
-        stores["wcs"],
-        gs_out,
-        "-255-287",
-        cfg,
-        bkg_vignet_path=stores["bkg"],
-        bkg_rms_vignet_path=stores["rms"],
-        w_log=logger,
-    )
-    runner.process()
-    fh.flush()
-    fh.close()
-    logger.handlers.clear()
-
-    monkeypatch.setenv("SP_GENSHEAR_CHUNK", "1")
-    monkeypatch.setenv("NGMIX_N_CHUNKS", "1")
-
-    m_gs, ok_gs = completeness.build_manifest("tile_genshear", tile_dir, "255.287")
-    assert ok_gs is True, m_gs
-    assert m_gs["status"] == "complete"
-    assert m_gs["epoch_cuts"]["considered"] >= 4
-    (tile_dir / "manifests").mkdir(parents=True, exist_ok=True)
-    (tile_dir / "manifests" / "tile_genshear_1.json").write_text(json.dumps(m_gs))
-
-    mc_out = tile_dir / "output" / "run_sp_tile_Mc" / "make_cat_runner" / "output"
-    mc_out.mkdir(parents=True)
-    fc_path = mc_out / "final_cat-255.287.hdf5"
-    fc_path.write_bytes(b"placeholder_hdf5")
-
-    m_mc, ok_mc = completeness.build_manifest("tile_make_cat", tile_dir, "255.287")
-    assert ok_mc is True, m_mc
-    assert m_mc["status"] == "complete"
-    assert m_mc["epoch_cuts"]["totals"]["considered"] == m_gs["epoch_cuts"]["considered"]
-
-    prod_dir = tmp_path / "products" / "tiles" / "25" / "255.287"
-    prod_dir.mkdir(parents=True)
-    prod_fc = prod_dir / "final_cat-255.287.hdf5"
-    prod_fc.write_bytes(b"placeholder_hdf5")
-    (prod_dir / "tile_make_cat.json").write_text(json.dumps(m_mc))
-
-    validated = epoch_cuts.require_durable_manifest(prod_fc, "255.287", n_chunks=1)
-    assert validated["status"] == "complete"

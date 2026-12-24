@@ -1,4 +1,4 @@
-"""What tile_tractor and tile_frostz record of their tiles, and what the run
+"""What tile_tractor records of its tiles, and what the run
 report says of them: the rules' own shells run on a stand-in shapepipe_run."""
 
 import json
@@ -27,8 +27,7 @@ def _run(job, tmp_path, products):
     store = tmp_path / "module"
     stub = tmp_path / "bin" / "shapepipe_run"
     stub.parent.mkdir(exist_ok=True)
-    stage = {"tile_tractor": "run_sp_tile_Tr/tractor_runner",
-             "tile_frostz": "run_sp_tile_Frostz/frostz_runner"}[job.rule.name]
+    stage = "run_sp_tile_Tr/tractor_runner"
     stub.write_text(
         "#!/bin/bash\n"
         f'out="$SP_RUN/output/{stage}/output"; mkdir -p "$out"\n'
@@ -50,12 +49,12 @@ def _report(dag, campaign, tmp_path):
         [sys.executable, REPO / "workflow/scripts/run_report.py", "--run-dir",
          campaign.run_dir, "--index", campaign.index_db, "--out", out],
         env={**os.environ, **{f"SP_{name}": str(ns[name]) for name in (
-            "TRACTOR_PHOTOMETRY", "FROSTZ_PHOTOZ", "FROSTZ_FUSED")}},
+            "TRACTOR_PHOTOMETRY", "FROSTZ_PHOTOZ")}},
         check=True, capture_output=True)
     return json.loads(out.read_text())
 
 
-@pytest.mark.parametrize("fused, n_stars, written, status", [
+@pytest.mark.parametrize("photoz, n_stars, written, status", [
     (True, 40, ("phot", "sed"), "complete"),
     (True, 0, ("phot", "sed"), "warn"),
     (True, 40, ("phot",), "failed"),
@@ -63,14 +62,13 @@ def _report(dag, campaign, tmp_path):
     (False, 40, ("phot",), "complete"),
 ])
 def test_photometry_reports_its_verdict(
-        tmp_path, resolve_dag, fused, n_stars, written, status):
+        tmp_path, resolve_dag, photoz, n_stars, written, status):
     """A tile without photo-z it should have, or whose module died, fails; one
     without a PSF star, which has no photometry, warns and is published."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     tractor, frostz = _phot_paths(tmp_path)
     campaign.config.update(
-        tractor=tractor, frostz={**frostz, "fused_with_tractor": fused},
-        gaia_colour_cat="none")
+        tractor=tractor, gaia_colour_cat="none", **({"frostz": frostz} if photoz else {}))
     campaign.write_config()
     files = {"phot": "tractor_phot-124-220.parquet",
              "sed": "frostz_sed-124-220.parquet"}
@@ -90,33 +88,8 @@ def test_photometry_reports_its_verdict(
     assert published == (declared if status != "failed" else set())
     stages = report["tile_stages"]
     assert stages["tile_tractor"][status] == [TILE]
-    assert ("tile_frostz" in stages) is (not fused)
     row = next(r for r in report["tiles"] if r["unit"] == TILE)
     assert row["n_bad_stages"] == len(stages) - (status == "complete")
     if not n_stars:
         manifest = json.loads(campaign.tile_manifest(TILE, "tile_tractor").read_text())
         assert "no object of the tile has photometry" in str(manifest["failures"])
-
-
-def test_photoz_of_its_own_stage_reports_its_verdict(tmp_path, resolve_dag):
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    _, frostz = _phot_paths(tmp_path)
-    tables = tmp_path / "tables"
-    tables.mkdir()
-    campaign.config.update(
-        frostz={**frostz, "tractor_dir": str(tables)}, gaia_colour_cat="none")
-    campaign.write_config()
-    (tmp_path / "module").mkdir()
-    (tmp_path / "module" / "frostz_sed-124-220.parquet").write_text("photo-z")
-    with resolve_dag(campaign) as dag:
-        for tile, products, status in (
-                (TILE, ["frostz_sed-124-220.parquet"], "complete"),
-                ("123.220", [], "failed")):
-            job, = [j for j in dag.jobs_for("tile_frostz")
-                    if j.wildcards.tile == tile]
-            assert (_run(job, tmp_path, products).returncode == 0) is (
-                status == "complete")
-            assert os.path.exists(job.output.sed) is (status == "complete")
-            stages = _report(dag, campaign, tmp_path)["tile_stages"]
-            assert tile in stages["tile_frostz"][status]
-        assert "tile_tractor" not in stages

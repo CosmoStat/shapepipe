@@ -2,9 +2,8 @@ spec_version: 0.1.0
 label: Object detection
 description: >-
   Object detection on r-band tiles (the galaxy sample) and on single-exposure CCDs (PSF-star
-  candidates), both by ShapePipe's own SExtractor runs. The tile run follows the MegaPipe
-  parameters of Gwyn's UNIONS tile catalogue, to which its detections can be joined
-  (tile_detection); exposures keep ShapePipe's stock values.
+  candidates), both by ShapePipe's own code (shapepipe.utilities.detection), whose columns
+  keep SExtractor's names and definitions.
 analyses:
   root:
     path: ../..
@@ -12,14 +11,14 @@ outputs:
   tile_sexcat:
     type: data
     format: fits
-    description: Per-tile SExtractor LDAC catalogue with per-epoch CCD membership.
+    description: Per-tile FITS_LDAC catalogue, under SExtractor's column names, with per-epoch CCD membership.
     inputs:
     - root.dr6_tile_stacks
-    - root.unions_tile_catalogues
     decisions:
     - tile_detection
     - native_detection_columns
     - per_image_detection
+    - detection_kernel
     - detection_threshold_policy
     - deblending_policy
     - background_model
@@ -35,75 +34,44 @@ outputs:
       command: shapepipe_run -c ../../workflow/config/cfis/config_tile_Sx.ini --out {output}
 decisions:
   tile_detection:
-    label: Object list and NUMBER of the tile galaxy sample
+    label: Which code detects, and whose object list and NUMBER the tile keeps
     rationale: >-
-      Both options run ShapePipe's tile SExtractor, so data and image simulations share one
-      detection and measurement path: windowed positions, segmentation labels and every
-      SExtractor column. The committed sextractor keeps its detections and NUMBER, in data and
-      image simulations alike, so the catalogue needs no external object list; Tractor and
-      frostz then measure photometry and photo-z on it (OBJECT_ID, native_detection_columns).
-      Under unions_catalogue (data only) each detection is paired with its mutual nearest
-      neighbour within 1 px in Gwyn's UNIONS per-tile catalogue and takes its NUMBER, so the
-      shapes share an object list and an ID (TILE_UNIQUE_ID) with PhotoPipe's photometry and
-      photo-z; unpaired detections leave the catalogue. The catalogue is MegaPipe's SExtractor run
-      on the same DR6 image with the configuration of default_tile.sex (detection_threshold_policy),
-      so pairs agree to 4e-5 px at the median. On tile 186.307 every one of the 41,201 detections
-      pairs; over eight DR6 tiles spanning a rich cluster, a bright star's halo, low latitude
-      and the survey edge, at least 99.7% of detections and 99.2% of catalogue objects pair.
-      The catalogue objects with no detection (0-0.7%, mostly fainter than MAG_AUTO 24.5)
-      are deblended children that ShapePipe's SExtractor leaves merged, concentrated around
-      very large objects; they have photometry but no shape. The join needs the tile image
-      to be the catalogue's release: on the DR5 image of a tile only ~95% of detections pair.
-      Unpaired detections still stop the run beyond both 2% and 20 objects, preserving the
-      check for other pixels. External-only losses never reject a tile: warn and record; no
-      cut is applied in the pipeline. The catalogue consumer keeps external_paired_fraction
-      diagnostic-only, with no additional tile cut: the mask_v2.0 selection (N_EPOCH >= 2)
-      retains no galaxies on the sampled tiles below 98% pairing (CosmoStat/sp_validation#446;
-      docs/catalogue-match-selection.md in sp_validation).
-      Hard rejection and an additive unpaired allowance both reject sparse edge tiles whose
-      losses are external-only (058.220: 71 external-only of 845 against an allowance of 66.9);
-      zero-weight or spatial exemptions would hide the losses the published counts expose.
-      The warning threshold is max(20, 0.02 N + 50), without the 50 if no pairs exist; it
-      is independent of the SExtractor guard settings. Sparse edge tiles 058.220 and 207.238
-      exceed it, despite almost every detection pairing. Local correlated deblending losses
-      need not scale with tile population. Every joined tile records the five match counts,
-      external paired fraction and warning budget in its detection catalogue headers, then
-      in tile_detect and the published tile_make_cat.json manifest beside final_cat. Join
-      its unit (RRR.DDD) as a float to TILE_ID in the final catalogue to select the population
-      downstream. No external-only object gains a shape. PSF stars come from the exposure-level
-      SExtractor run in both options. Values: config.yaml#tile_detection = sextractor;
-      config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_RADIUS = ${SP_MATCH_RADIUS:-1.0}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_MIN_FRACTION
-      = ${SP_MATCH_MIN_FRACTION:-0.98}; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_TOLERATED_UNPAIRED = 20; config_tile_Sx.ini#SEXTRACTOR_RUNNER.MATCH_EXTERNAL_UNPAIRED_ALLOWANCE
-      = absent.
+      One code detects and measures on exposures and on tiles, in data and image simulations
+      alike. Compared object by object on identical images with the same filter and threshold,
+      it measures unblended objects as SExtractor does (0.001 mag at r < 22, sizes to 0.1%,
+      windowed centres to 0.002 pixel on exposures), and the PSF fitted to the stars it finds has
+      the same area to 0.002 +- 0.010% over 440 CCDs. In the halos of bright stars it finds 87%
+      of painted galaxies of 21 < r < 22, SExtractor 18%. It has no scan order, and the tile's
+      filters, made from its exposures' PSFs, need no file. Tractor and frostz measure photometry
+      and photo-z on its objects (native_detection_columns).
     options:
-      unions_catalogue:
-        label: Tile SExtractor joined to Gwyn's UNIONS per-tile catalogue
+      own:
+        label: shapepipe.utilities.detection, with its own NUMBER
       sextractor:
-        label: Tile SExtractor with its own NUMBER
+        label: SExtractor with its own NUMBER
+      unions_catalogue:
+        label: SExtractor joined to Gwyn's UNIONS per-tile catalogue, whose NUMBER it takes
   native_detection_columns:
-    label: Self-contained Stage 2 columns written onto sexcat without MegaPipe
+    label: Object IDs, blend groups, star masks and stars from the tile and Gaia alone
     rationale: >-
-      Under tile_detection: sextractor, unless native_detection_cols: false,
-      sextractor_runner writes OBJECT_ID (= 10^12 + TILE_ID * 10^6 + NUMBER,
-      disjoint from MegaPipe-keyed TILE_UNIQUE_ID), PSF_DET (Option A status
-      1..4 or 0), BLEND_ID and N_BLEND (8-connected touching kept footprints
-      in SEGMENTATION), MASK_NATIVE (bits 1 Gaia DR3 star halo, 2 Gaia DR3
-      star body, 4 pixel defect/saturation, 8 no r-band data), and STAR_FLAG
-      (clean tile stellar locus for Tractor PSF stacking, not vetoed on star
-      body or halo bits). Powered by native_detection.py and exported to
-      final_cat via final_cat_native.param.
+      tile_detection_runner writes OBJECT_ID (= 10^12 + TILE_ID * 10^6 + NUMBER, disjoint
+      from TILE_UNIQUE_ID), PSF_DET (how the PSF-filtered tile detected the object, 1 to 4,
+      or 0 if it was not asked), BLEND_ID and N_BLEND (footprints that touch), MASK_NATIVE
+      (bits 1 Gaia DR3 star halo, 2 Gaia DR3 star body, 4 pixel defect or saturation, 8 no
+      r-band data), and STAR_FLAG (the tile's stellar locus, for Tractor's PSF; not vetoed on
+      the star bits). final_cat_native.param carries them to final_cat.
     options:
       disabled:
-        label: Standard sexcat schema (byte-identical switch-off parity)
+        label: Measurements alone
       enabled:
-        label: Write Stage 2 self-contained columns onto sexcat and final_cat
+        label: Columns written to the tile's catalogue and final_cat
   per_image_detection:
     label: Detection repeated on each metacalibrated image
     rationale: >-
       Detection, deblending, centring and neighbour masking are selections. Taken once on the
       tile coadd, whose PSF is not round, they put the PSF's direction into the selected sample,
       and metacalibration cannot respond to them, so close pairs carry a shear bias. With
-      per_image_detection: true (the default under tile_detection: sextractor) ngmix takes all
+      per_image_detection: true (the default) ngmix takes all
       four on each of the five metacalibrated images of the sky, where the PSF is round and
       the noise isotropic. The tile is searched in 255-pixel patches cut from the exposures, on a
       regular grid whose square cells of 144 pixels each own the objects centred in them, so
@@ -130,40 +98,45 @@ decisions:
         label: The tile catalogue's objects, centres and masks on every image
       per_image:
         label: Detected, deblended, centred and masked again on each metacalibrated image
-  detection_threshold_policy:
-    label: Detection significance, minimum area, matched filter
+  detection_kernel:
+    label: Filters through which a tile is detected
     rationale: >-
-      The committed tile detection of a run that fits its PSF decides which objects exist on the
-      tile filtered with its own coadd PSF, at 4.0 sigma of that image, and outlines them through
-      a round filter stretched against the PSF (option psf_matched_tiles;
-      run_config.detection_defaults). Runs joined to the UNIONS catalogue, and simulations with
-      their known PSF, detect with the MegaPipe values alone, which also set everything else
-      about the outlining run. Tile SExtractor uses the MegaPipe tile-catalogue threshold, minimum area and filter,
-      so that its galaxy sample reproduces the UNIONS catalogue, whose NUMBER it can adopt
-      (tile_detection). Run on the DR6 image of tile 186.307, it reproduces the DR6
-      catalogue to 99.89% completeness and 100% purity with identical segmentation pixels;
-      the 45 misses are faint deblended children of bright parents (#929). The pixel stack
-      (MEMORY_PIXSTACK) holds the largest object on every tested tile, a bright star's halo
-      included, so no object is truncated. Unexplained: on tiles with such a large object
-      (a cD galaxy, a bright star's halo) MAG_AUTO and FLUX_RADIUS differ from the catalogue
-      by more than 1% for 2-11% of objects, most of them past the large object in SExtractor's
-      scan order, and on one low-latitude tile for 2% of objects spread over the tile. The
-      catalogue's run must differ in a setting not recorded here (memory, version); shapes
-      use ShapePipe's measurements and photometry the catalogue's, so for those objects the
-      two differ. This validates the configuration on data pixels, not detection on simulated
-      images. The 7x7 Gaussian of FWHM 3 px is near the CFIS average seeing of 0.65 arcsec
-      (about 3.5 px at 0.187 arcsec/px). Exposures only feed star selection and keep stock
-      values with the 3x3 FWHM 2 px kernel. The tiles differ from Guinot+22 in all three.
-      Values: config_tile_Sx.ini#SEXTRACTOR_RUNNER.DOT_SEX_FILE = $SP_CONFIG/default_tile.sex;
-      default_tile.sex#DETECT_THRESH = 1.0; default_tile.sex#ANALYSIS_THRESH = 1.0; default_tile.sex#DETECT_MINAREA
-      = 3; default_tile.sex#FILTER = Y; default_tile.sex#MEMORY_PIXSTACK = 3000000; config_tile_Sx.ini#SEXTRACTOR_RUNNER.DOT_CONV_FILE
-      = $SP_CONFIG/gauss_3.0_7x7.conv; config_exp_psfex.ini#SEXTRACTOR_RUNNER.DOT_SEX_FILE
-      = $SP_CONFIG/default_exp.sex; default_exp.sex#DETECT_THRESH = 1.5; default_exp.sex#ANALYSIS_THRESH
-      = 1.5; default_exp.sex#DETECT_MINAREA = 5; default_exp.sex#FILTER = Y; config_exp_psfex.ini#SEXTRACTOR_RUNNER.DOT_CONV_FILE
+      Which objects exist is decided on the tile cross-correlated with its local coadd PSF: a
+      round filter selects noise excesses that deconvolve anti-aligned with the PSF, which
+      metacalibration cannot see. Outlines and splits come from a Gaussian stretched across
+      the tile's mean PSF, of the round filter's determinant: on the PSF-filtered tile, close
+      pairs along the PSF merge into one unflagged object, and through a round filter they
+      merge more often than pairs across it. On 16 real tiles the excess of pairs merged along
+      the PSF goes from +0.309 +- 0.081 with the round filter to -0.003 +- 0.088 at 0.6 of
+      the stretch that makes PSF * filter round. The coadd PSF is the mean of the exposures'
+      PSF models on a 16x16 grid, interpolated linearly. Simulations whose PSF is known have
+      no fitted model, and the round filter does both.
+    options:
+      psf_and_counter_stretched:
+        label: Existence on the PSF-filtered tile, outlines through the stretched Gaussian
+      round:
+        label: A round Gaussian of FWHM 3 pixels for both
+  detection_threshold_policy:
+    label: Detection significance and minimum area
+    rationale: >-
+      Existence is decided at 4.0 sigma of the PSF-filtered tile, which on simulated tiles
+      with a coadd's correlated noise matches the round filter's completeness. The outlines
+      are drawn at 1.0 sigma of a pixel of the tile, which is MegaPipe's value for the UNIONS
+      tile catalogue, as are the smallest area and the round filter of simulations
+      (gauss_3.0_7x7.conv, near the CFIS average seeing of 0.65 arcsec, 3.5 pixels).
+      Exposures only feed the star selection: 4.0 sigma of the image filtered with
+      default.conv, which is SExtractor's stock 1.5 sigma of a pixel. The noise is that
+      of the filtered image, propagated from the weights (weight_map_usage). Values:
+      config_tile_Sx.ini#TILE_DETECTION_RUNNER.PSF_FILTERED_THRESHOLD = 4.0; config_tile_Sx.ini#TILE_DETECTION_RUNNER.THRESHOLD
+      = 1.0; config_tile_Sx.ini#TILE_DETECTION_RUNNER.MIN_AREA = 3; config_tile_Sx.ini#TILE_DETECTION_RUNNER.KERNEL_FILE
+      = $SP_CONFIG/gauss_3.0_7x7.conv; config_exp_jax_psf.ini#DETECTION_RUNNER.THRESHOLD = 4.0;
+      config_exp_jax_psf.ini#DETECTION_RUNNER.MIN_AREA = 5; config_exp_jax_psf.ini#DETECTION_RUNNER.KERNEL_FILE
       = $SP_CONFIG/default.conv.
     options:
+      psf_matched_tiles:
+        label: 4 sigma of the PSF-filtered tile, outlines at 1 sigma of a pixel
       megapipe_tiles:
-        label: MegaPipe values on tiles; stock values on exposures
+        label: MegaPipe's values and round filter alone on tiles
         insights:
         - guinot22_cfis_seeing
       stock_tiles:
@@ -171,188 +144,136 @@ decisions:
         insights:
         - guinot22_sextractor_params
         excluded: >-
-          Triggers spuriously on about 10% of grid-placed Sersic galaxies in image simulations,
-          and does not match the MegaPipe tile catalogue.
-      psf_matched_tiles:
-        label: >-
-          Tile filter carrying the PSF's anisotropy (run key detect_kernel,
-          coadd_psf_map unless set; or
-          the tile-mean coadd PSF from the exposures' PSFEx models, or a
-          3 px Gaussian with its shape) at detect_thresh (under
-          tile_detection sextractor, or unions_catalogue with
-          detect_segmentation round). A round filter selects noise excesses
-          that deconvolve anti-aligned with the PSF, which metacal cannot
-          see; in simulation a PSF-shaped filter removes that faint-end
-          leakage. coadd_psf_map follows the PSF across the tile: detection
-          in SExtractor's dual-image mode on the tile cross-correlated with
-          the local coadd PSF (bilinear between 16x16 grid points), FILTER N,
-          measurement on the tile. With detect_segmentation round, that
-          image only decides which objects are detected; footprints,
-          deblending and flags stay those of the round filter, because on
-          the PSF-filtered image close pairs along the PSF axis merge.
-          With counter_psf_filter, on by default with it, those footprints
-          come from the counter-stretched filter below. On simulated tiles
-          with a coadd's correlated noise, 4.0 sigma matches the round
-          filter's completeness.
-      counter_psf_filter:
-        label: >-
-          Tile-mean counter-stretched 15x15 Gaussian filter (run key
-          counter_psf_filter: true, psf_model: psfex) stretched across the
-          tile-mean coadd PSF so PSF * filter is isotropic while keeping
-          constant Gaussian determinant (within ~1.5% of gauss_3.0_7x7.conv
-          L2 noise norm). Rounds pair-merging anisotropy on close galaxy
-          pairs; combines with detect_kernel: coadd_psf_map and
-          detect_segmentation: round so PSF-matched detection gates whole
-          footprints of the counter-stretched segmentation. On 16 real
-          tiles the excess of pairs merged along the PSF axis goes from
-          +0.309 +- 0.081 with the round filter to -0.003 +- 0.088 at the
-          default strength, 0.6.
+          Triggers spuriously on about 10% of grid-placed Sersic galaxies in image simulations.
   deblending_policy:
-    label: Deblending contrast
+    label: When two peaks are two objects
     rationale: >-
-      Tiles use the MegaPipe DEBLEND_MINCONT; exposures use a lower one, the value Guinot+22
-      lists. Both share DEBLEND_NTHRESH. Contrast sets object count, centroids, and blend
-      contamination in shapes; matching image simulations must preserve the stage-specific
-      settings. Values: default_tile.sex#DEBLEND_MINCONT = 0.002; default_exp.sex#DEBLEND_MINCONT
-      = 0.001; default_tile.sex#DEBLEND_NTHRESH = 32; default_exp.sex#DEBLEND_NTHRESH = 32.
+      A peak is an object of its own if it stands 2 sigma of the filtered noise above the
+      saddle that joins it to a brighter one. On a simulated tile this splits 55% of pairs 1.4
+      to 2 arcsec apart and 88% of those at 2 to 3 arcsec, against 48% and 85% with SExtractor
+      at MegaPipe's contrast, with fewer false objects away from bright stars (86 against 136).
+      Contrast sets object count, centroids and blend contamination in shapes. Values:
+      utilities/detection.py::DEPTH = 2.0.
     options:
+      saddle_2sigma:
+        label: Peak 2 sigma above its saddle, tiles and exposures
       megapipe_tiles:
-        label: MINCONT 0.002 tiles / 0.001 exposures
+        label: SExtractor's contrast, MINCONT 0.002 on tiles and 0.001 on exposures
         insights:
         - guinot22_sextractor_params
       mincont_5em4_tiles:
-        label: MINCONT 0.0005 on tiles
-        excluded: >-
-          Part of the stock tile parameter set rejected in favour of the MegaPipe values (see
-          detection_threshold_policy).
+        label: SExtractor's MINCONT 0.0005 on tiles
   background_model:
-    label: Background estimation and photometric background
+    label: Sky level and noise
     rationale: >-
-      Both passes use SExtractor AUTO backgrounds: tiles with the MegaPipe mesh and filter
-      sizes and a LOCAL photometric background, exposures with a finer mesh and a GLOBAL one.
-      ngmix subtracts the exposure BACKGROUND map from each epoch and weights its pixels by
-      BACKGROUND_RMS (shape_measurement.galaxy_pixel_weights). The header background path
-      is off. Residual sky offsets propagate into thresholds, fluxes, completeness and shapes.
-      Values: default_tile.sex#BACK_TYPE = AUTO; default_tile.sex#BACK_SIZE = 512; default_tile.sex#BACK_FILTERSIZE
-      = 9; default_tile.sex#BACKPHOTO_TYPE = LOCAL; BACKPHOTO_THICK = 30; default_exp.sex#BACK_TYPE
-      = AUTO; default_exp.sex#BACK_SIZE = 64; default_exp.sex#BACK_FILTERSIZE = 3; default_exp.sex#BACKPHOTO_TYPE
-      = GLOBAL; config_exp_psfex.ini#SEXTRACTOR_RUNNER.BKG_FROM_HEADER = False; config_tile_Sx.ini#SEXTRACTOR_RUNNER.BKG_FROM_HEADER
-      = False.
+      SExtractor's method: in each mesh 2.5 median - 1.5 mean after clipping at 3 sigma, a
+      median filter over meshes, and splines between them. Tiles use MegaPipe's mesh and
+      filter sizes, exposures a finer mesh. ngmix subtracts the exposures' BACKGROUND map
+      from each epoch and weights its pixels by BACKGROUND_RMS on image simulations
+      (shape_measurement.galaxy_pixel_weights). An object on the halo of a brighter one is
+      measured above the lower quartile of the filtered light in a ring of 7 to 11 pixels
+      around it, and no other local sky is taken off. Sky left over propagates into
+      thresholds, fluxes, completeness and shapes: the maps leave 0.12 ADU a pixel under PSF
+      stars. Values: config_tile_Sx.ini#TILE_DETECTION_RUNNER.SKY_MESH = 512; config_tile_Sx.ini#TILE_DETECTION_RUNNER.SKY_FILTER
+      = 9; config_exp_jax_psf.ini#DETECTION_RUNNER.SKY_MESH = 64; config_exp_jax_psf.ini#DETECTION_RUNNER.SKY_FILTER
+      = 3.
     options:
       auto_megapipe_tiles:
-        label: AUTO everywhere; MegaPipe mesh and LOCAL photometry on tiles
+        label: Estimated everywhere; MegaPipe's mesh on tiles
       manual_zero_tiles:
         label: Tile background fixed to 0, trusting the stack subtraction
-        excluded: >-
-          Part of the stock tile parameter set rejected in favour of the MegaPipe values (see
-          detection_threshold_policy).
   weight_map_usage:
     label: Weight map as inverse variance for detection
     rationale: >-
-      MAP_WEIGHT on both passes (SExtractor default NONE): the per-pixel variance sets the
-      effective SNR and so the detection set. RESCALE_WEIGHTS and WEIGHT_GAIN keep their SExtractor
-      defaults. Guinot+22 keeps every non-tabulated parameter at its default, which would
-      mean no weight map. Values: default_tile.sex#WEIGHT_TYPE = MAP_WEIGHT; default_exp.sex#WEIGHT_TYPE
-      = MAP_WEIGHT; default_tile.sex#RESCALE_WEIGHTS = Y; default_exp.sex#RESCALE_WEIGHTS
-      = Y; default_tile.sex#WEIGHT_GAIN = Y; default_exp.sex#WEIGHT_GAIN = Y; config_tile_Sx.ini#SEXTRACTOR_RUNNER.WEIGHT_IMAGE
-      = True; config_exp_psfex.ini#SEXTRACTOR_RUNNER.WEIGHT_IMAGE = True.
+      The weight sets each pixel's noise variance up to one factor per image, the median over
+      sky meshes of the measured variance times the median weight. The variance of the filtered
+      image follows from it by propagation, so the effective threshold varies with depth as the
+      noise does.
     options:
       map_weight:
-        label: MAP_WEIGHT
+        label: Inverse variance, scaled to the measured noise
       no_weight:
         label: No weight map (SExtractor default)
         insights:
         - guinot22_sextractor_params
   zero_weight_interpolation:
-    label: Interpolation across zero-weight pixels
+    label: Pixels without data
     rationale: >-
-      INTERP_TYPE ALL on both passes (SExtractor default NONE): SExtractor invents flux across
-      zero-weight pixels, changing detections and photometry near masked regions. Matching
-      image simulations must use the same interpolation operator; this is not a calibrated
-      pixel repair. Values: default_tile.sex#INTERP_TYPE = ALL; default_exp.sex#INTERP_TYPE
-      = ALL; default_tile.sex#INTERP_MAXXLAG = 16; default_tile.sex#INTERP_MAXYLAG = 16; default_exp.sex#INTERP_MAXXLAG
-      = 16; default_exp.sex#INTERP_MAXYLAG = 16.
+      A pixel of zero weight takes no part: the filter's weight goes to the pixels with data,
+      a measurement takes the pixel opposite the object's centre, and VIGNET holds -1e30
+      there, which the PSF fit masks. SExtractor instead copies the last good pixel to the left
+      or below, up to 16 pixels, which smears a star's light across a bad column.
     options:
+      left_out:
+        label: Left out
       interp_all:
-        label: INTERP_TYPE ALL
-      no_interpolation:
-        label: INTERP_TYPE NONE
+        label: SExtractor's INTERP_TYPE ALL
   spurious_detection_cleaning:
-    label: Cleaning of spurious detections
+    label: Noise lifted by the light of brighter objects
     rationale: >-
-      CLEAN on both passes deletes detections consistent with being wings of a brighter neighbour,
-      a post-deblend change to the object list. Keep the same cleaning prescription in matching
-      image simulations. Values: default_tile.sex#CLEAN_PARAM = 1.0; default_exp.sex#CLEAN_PARAM
-      = 1.0; default_tile.sex#CLEAN = Y; default_exp.sex#CLEAN = Y.
+      An object is dropped if its peak would be below threshold without the light it stands on:
+      the wings of brighter objects, Moffat profiles of slope 2 through each one's peak and
+      outline, and, inside the outline of a halo, a spike or a large galaxy, the median of a
+      ring of 7 to 11 pixels around it or the light opposite the brighter one's centre. Pixels
+      that only this light lifts above threshold belong to no object. Values: utilities/detection.py::WING_BETA
+      = 2.0; utilities/detection.py::RING = 7, 11.
     options:
+      light_it_stands_on:
+        label: Threshold applied above the light of brighter objects
       clean_1:
-        label: CLEAN Y, CLEAN_PARAM 1.0
+        label: SExtractor's CLEAN, CLEAN_PARAM 1.0
   blend_photometry_mask_type:
     label: Neighbour pixels in blend photometry
     rationale: >-
-      MASK_TYPE CORRECT on both passes replaces neighbour pixels by their mirror across the
-      object centre during photometry, changing blend fluxes and windowed moments. This SExtractor
-      photometry choice is separate from ngmix's neighbour-pixel weighting decision. Values:
-      default_tile.sex#MASK_TYPE = CORRECT; default_exp.sex#MASK_TYPE = CORRECT.
+      A pixel of another object takes the value of the one opposite the object's centre, or
+      nothing if that one is no better, in fluxes, sizes and windowed moments. This is SExtractor's
+      MASK_TYPE CORRECT, and separate from ngmix's neighbour-pixel weighting decision.
     options:
       correct:
-        label: MASK_TYPE CORRECT
+        label: The opposite pixel
       blank:
-        label: MASK_TYPE BLANK
+        label: Zero
   saturation_level:
     label: Saturation level read from each image's header
     rationale: >-
-      Each SExtractor pass takes the image's saturation level from its SATURATE header card
-      and sets FLAGS bit 4 on objects with saturated pixels. Neither .sex file sets SATUR_LEVEL,
-      so where the card is absent SExtractor falls back to its built-in level (50000 ADU per
-      its documentation). Delivered exposures carry the card (every CCD of 2114045p: 65535)
-      and split_exp keeps each CCD's header; a sampled tile (CFIS.186.307) has 9558.7. The
-      PSF-star masks require FLAGS == 0, so the level can remove bright stars from the PSF
-      sample. Changing the card or pinning a fixed level requires checking the resulting bright-star
-      selection. Values: default_exp.sex#SATUR_KEY = SATURATE; default_tile.sex#SATUR_KEY
-      = SATURATE; MASK:star_selection.FLAGS = "== 0"; MASK:flag.FLAGS
-      = "== 0"; default_tile.sex#SATUR_LEVEL = absent; default_exp.sex#SATUR_LEVEL = absent.
+      The level is the image's SATURATE header card, less the median sky, and an object with a
+      pixel above it has FLAGS bit 4; without the card nothing is saturated. Delivered
+      exposures carry it (every CCD of 2114045p: 65535) and split_exp keeps each CCD's header; a
+      sampled tile (CFIS.186.307) has 9558.7. The PSF-star masks require FLAGS == 0, so the level can
+      remove bright stars from the PSF sample. Values: MASK:star_selection.FLAGS = "== 0";
+      MASK:flag.FLAGS = "== 0".
     options:
       header_saturate:
-        label: SATURATE header card; SExtractor default level where absent
+        label: SATURATE header card
       fixed_level:
-        label: Fixed SATUR_LEVEL set in the .sex files
+        label: One level for every image
   photometry_parameters:
-    label: Kron and aperture photometry definitions
+    label: Kron photometry and half-light radius
     rationale: >-
-      Stock Kron, aperture and flux-fraction settings; no rationale recorded. On the exposure
-      pass MAG_AUTO is the axis of the star-selection magnitude windows and FLUX_AUTO is PSFEx's
-      photometric normalisation, so a different Kron factor moves stars across those cuts.
-      The reported apertures and flux-fraction measurements must match the simulated catalogue
-      they are compared with. Values: default_tile.sex#PHOT_AUTOPARAMS = 2.5,3.5; default_exp.sex#PHOT_AUTOPARAMS
-      = 2.5,3.5; default_tile.sex#PHOT_APERTURES = 5; default_exp.sex#PHOT_APERTURES = 5;
-      default_tile.sex#PHOT_FLUXFRAC = 0.5; default_exp.sex#PHOT_FLUXFRAC = 0.5;
-      default.psfex#PHOTFLUX_KEY = FLUX_AUTO; default_0p7.psfex#PHOTFLUX_KEY = FLUX_AUTO.
+      SExtractor's definitions and its stock Kron factor and smallest aperture, so that
+      MAG_AUTO and FLUX_RADIUS keep their meaning. MAG_AUTO is the axis of the star selection's
+      magnitude windows, so a different Kron factor moves stars across those cuts.
+      FLUX_RADIUS holds half of FLUX_AUTO. Values: utilities/detection.py::KRON_FACTOR = 2.5; utilities/detection.py::KRON_MIN
+      = 3.5; utilities/detection.py::REACH = 6.0.
     options:
       kron_25_35:
-        label: Kron 2.5/3.5, aperture 5 px, FLUXFRAC 0.5
+        label: Kron 2.5/3.5, half of the Kron flux
   detection_source_mode:
-    label: Single-image, unflagged detection on the r-band tile
+    label: Unflagged detection on the r-band tile
     rationale: >-
-      No detection image, no flag image, and the default_noimaflags.param column list: tiles
-      have no instrument flag image and no detection coadd exists, so detection sees every
-      tile pixel and the tile catalogue carries no IMAFLAGS_ISO; final_cat.param, the merge's
-      exact allow-list, does not request it. Without a detection image sextractor_runner calls
-      SExtractor in single-image mode, which on tile 186.307 reproduces the UNIONS catalogue's
-      MAG_AUTO to 0.01 mag for all but 0.03% of objects. Dual-image mode with the same image
-      twice is not equivalent: it changes the background, MAG_AUTO and FLUX_RADIUS of a fifth
-      of the objects (#936). Values: SEXTRACTOR_RUNNER.DETECTION_IMAGE = False; SEXTRACTOR_RUNNER.FLAG_IMAGE
-      = False.
+      The r-band tile is both detected and measured on. Tiles have no instrument flag image, so
+      detection sees every tile pixel with weight and the tile catalogue carries no
+      IMAFLAGS_ISO; final_cat.param, the merge's exact allow-list, does not request it.
     options:
       sx_nomask_single_image:
-        label: Unflagged single-image r-band detection
+        label: Unflagged r-band detection
         insights:
         - guinot22_stacked_detection
       masked_tile:
         label: Detection on a tile masked by rasterised sky masks
         description: Not implemented; no tile pixel mask exists (see masking.pixel_mask_source).
-      dual_image_coadd:
-        label: Dual-image mode with a detection coadd
+      multiband_coadd:
+        label: Detection on a coadd of several bands
         description: Not implemented; no UNIONS detection coadd exists.
   epoch_membership_ccd_bounds:
     label: Which exposure CCDs an object belongs to (N_EPOCH)
@@ -360,21 +281,21 @@ decisions:
       `all_world2pix(..., 0)` returns 0-based pixels, and the strict test accepts `33 < x
       < 2080`. In 1-based FITS coordinates this is x=35 through x=2080 inclusive: it trims
       DATASEC columns 33 and 34 but admits its upper endpoint, column 2080. [HARDCODED] The
-      comparisons are strict in make_post_process; CCD_SIZE sets only the bounds. A WCS inversion
+      comparisons are strict in detection_package.epochs; CCD_SIZE sets only the bounds. A WCS inversion
       failure skips that CCD, lowering N_EPOCH, which caps how many exposures enter each galaxy's
       multi-epoch fit. This geometric count remains internal; the final catalogue's N_EPOCH
       counts only epochs with a validated PSF. Image simulations' CCDs are trimmed to 2048x4612
       with no overscan, so their bounds are 0 < x < 2047, 0 < y < 4611 (input_types.image_sims
       ccd_size, exported as SP_CCD_SIZE): under the data bounds an object at 2048 < x < 2080
       gains an epoch on pixels that do not exist, and one at x < 33 loses a real one. Values:
-      SEXTRACTOR_RUNNER.CCD_SIZE = ${SP_CCD_SIZE:-33,2080,1,4612}; input_types.image_sims.ccd_size
-      = 0,2047,0,4611; SEXTRACTOR_RUNNER.MAKE_POST_PROCESS = True.
+      TILE_DETECTION_RUNNER.CCD_SIZE = ${SP_CCD_SIZE:-33,2080,1,4612}; input_types.image_sims.ccd_size
+      = 0,2047,0,4611.
     options:
       trimmed_bounds_33_2080:
         label: x in (33,2080), y in (1,4612), strict
       inclusive_bounds:
         label: Same bounds, inclusive
-        description: Not implemented; make_post_process uses strict comparisons.
+        description: Not implemented; the comparisons are strict.
 prior_insights:
   guinot22_sextractor_params:
     claim: >-

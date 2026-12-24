@@ -56,10 +56,6 @@ def test_jax_gpu_visible_distinguishes_cpu_slurm_jobs(monkeypatch):
     monkeypatch.setattr(threads.glob, "glob", lambda _pat: [])
     assert threads.jax_gpu_visible() is False
 
-    from shapepipe.modules.psfex_interp_package import detect_kernel
-
-    assert detect_kernel._has_jax_gpu() is False
-
 
 def test_external_masks_are_queried_on_the_claimed_threads(monkeypatch):
     from shapepipe.modules.make_cat_package import make_cat
