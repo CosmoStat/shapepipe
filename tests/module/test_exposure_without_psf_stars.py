@@ -1,4 +1,4 @@
-"""An exposure none of whose CCDs has PSF stars, from its SExtractor catalogues to
+"""An exposure none of whose CCDs has PSF stars, from its CCDs' catalogues to
 a tile that also has a good exposure."""
 
 import json
@@ -19,11 +19,11 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "workflow" / "scripts"
 CONFIG = REPO / "workflow" / "config" / "cfis"
 DECLINED, GOOD, TILE = "2236653", "2236654", "254.289"
-AFTER_SEXTRACTOR = "mask_query_runner, setools_runner, star_colour_runner, {}psfex_reg_runner, psfex_interp_runner"
+AFTER_DETECTION = "mask_query_runner, setools_runner, star_colour_runner, {}psfex_reg_runner, psfex_interp_runner"
 
 
 def _detections(path, ccd, n_stars):
-    """A CCD's SExtractor catalogue, holding ``n_stars`` round stars."""
+    """A CCD's catalogue, holding ``n_stars`` round stars."""
     _write_synthetic_star_ldac(path, ccd, np.random.default_rng(ccd), n_stars=n_stars)
     with fits.open(path) as hdus:
         columns = fits.ColDefs([
@@ -76,7 +76,7 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
         tmp_path, monkeypatch, config, prior, selection):
     exp = tmp_path / "exp" / DECLINED[:2] / DECLINED
     stage = exp / "output" / "run_sp_exp_SxSePsf"
-    detected = stage / "sextractor_runner" / "output"
+    detected = stage / "detection_runner" / "output"
     detected.mkdir(parents=True)
     # CCDs with no detection, one star, and two stars. The windowed-size
     # selection keeps the two, which split into one to fit and one in reserve.
@@ -84,12 +84,12 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
         _detections(detected / f"sexcat-{DECLINED}-{ccd}.fits", ccd, ccd)
     no_split = "locus" not in selection
     env = {"SP_PSFEX_REG_PRIOR": prior, "SP_STAR_SELECTION": selection,
-           "SP_EXP_PSF_MODULES": AFTER_SEXTRACTOR.format(
+           "SP_EXP_PSF_MODULES": AFTER_DETECTION.format(
                "psfex_runner, " if prior == "fp_global" else "")}
     if selection == "star_selection_hsm_gaia_90" and prior == "stack5":
         # A stage that lost its detections still stops.
         lost = tmp_path / "lost"
-        (lost / "output/run_sp_exp_SxSePsf/sextractor_runner/output").mkdir(parents=True)
+        (lost / "output/run_sp_exp_SxSePsf/detection_runner/output").mkdir(parents=True)
         run = _run_exp_psf(lost, config, env)
         assert run.returncode == 1 and "No files found matching" in run.stdout + run.stderr
     run = _run_exp_psf(exp, config, env)
@@ -97,8 +97,8 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
     assert (not list(stage.glob("setools_runner/output/rand_split/*"))) is no_split
     assert (not list(stage.glob("psfex_runner/output/*"))) is no_split
 
-    # The verdict of the stage, given the other CCDs' SExtractor and mask files.
-    for runner, n in (("sextractor_runner", 120), ("mask_query_runner", 40)):
+    # The verdict of the stage, given the other CCDs' detection and mask files.
+    for runner, n in (("detection_runner", 120), ("mask_query_runner", 40)):
         for i in range(n - 3):
             (stage / runner / "output" / f"f{i}").touch()
     monkeypatch.setenv("SP_PSF", "psfex")

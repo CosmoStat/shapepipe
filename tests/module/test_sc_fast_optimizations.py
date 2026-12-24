@@ -446,9 +446,9 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     import allocation
     import completeness
 
-    # exp_psf dynamic sextractor count when BACKGROUND_RMS is omitted
+    # exp_psf dynamic detection count when BACKGROUND_RMS is omitted
     exp_dir = tmp_path / "exp_run"
-    sx_out = exp_dir / "sextractor_runner" / "output"
+    sx_out = exp_dir / "detection_runner" / "output"
     sx_out.mkdir(parents=True)
     for i in range(80):
         (sx_out / f"f{i}.fits").write_bytes(b"x")
@@ -467,7 +467,7 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     monkeypatch.setenv("SP_EXP_MAPS", "BACKGROUND")
     ok_bg_only, details = completeness.check_counts("exp_psf", exp_dir)
     assert ok_bg_only
-    sx_row = [d for d in details if d[0] == "sextractor_runner"][0]
+    sx_row = [d for d in details if d[0] == "detection_runner"][0]
     assert sx_row[1] == 80 and sx_row[2] == 80
 
     # tile_vignets dynamic vignetmaker count when background_rms is skipped

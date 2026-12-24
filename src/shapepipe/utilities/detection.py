@@ -230,7 +230,7 @@ def _flood(filt, noise, order, depth, minarea):
     group = np.empty(cap, np.int32)   # connected group, named by its highest peak
     n = 0
     near = np.empty(8, np.int32)
-    where = np.empty(8, np.int64)
+    light = np.empty(8, filt.dtype)
     for p in order:
         y, x = p // nx, p % nx
         value = filt[y, x]
@@ -244,7 +244,7 @@ def _flood(filt, noise, order, depth, minarea):
                 if lab == 0:
                     continue
                 o = _find(obj, lab - 1)
-                near[m] = o
+                near[m], light[m] = o, filt[yy, xx]
                 m += 1
                 if filt[yy, xx] > brightest:
                     brightest, best = filt[yy, xx], o
@@ -258,13 +258,14 @@ def _flood(filt, noise, order, depth, minarea):
             n += 1
             labels[y, x] = n
             continue
-        # The group with the highest peak among those that meet here.
-        top = _find(group, near[0])
-        host = near[0]
+        # Of the groups that meet here the one with the highest peak, and its
+        # brightest pixel's object.
+        top, j = _find(group, near[0]), 0
         for k in range(1, m):
             g = _find(group, near[k])
-            if g < top:
-                top, host = g, near[k]
+            if g < top or (g == top and light[k] > light[j]):
+                top, j = g, k
+        host = near[j]
         for k in range(m):
             g = _find(group, near[k])
             if g == top:
@@ -644,13 +645,13 @@ def _windowed(image, level, var, labels, own, cy, cx, sigma, gain):
 
 
 @njit(cache=True)
-def _fwhm(image, level, labels, own, box, cy, cx, bottom, top, widest):
+def _fwhm(image, level, var, labels, own, box, cy, cx, bottom, top, widest):
     """FWHM of the Gaussian fitted to the footprint's pixels between two levels."""
     s = sx = sxx = sy = sxy = 0.0
     for y in range(box[0], box[1] + 1):
         for x in range(box[2], box[3] + 1):
             value = image[y, x] - level
-            if labels[y, x] != own or value <= bottom or value >= top:
+            if labels[y, x] != own or not bottom < value < top or var[y, x] == np.inf:
                 continue
             w, r2, log = value * value, (y - cy) ** 2 + (x - cx) ** 2, np.log(value)
             s += w
@@ -708,7 +709,7 @@ def _measure(image, var, labels, levels, moments, box, touches, gain, saturation
         peak = -np.inf
         for y in range(b[0], b[1] + 1):
             for x in range(b[2], b[3] + 1):
-                if labels[y, x] == own:
+                if labels[y, x] == own and var[y, x] < np.inf:
                     peak = max(peak, image[y, x])
         flag = MERGED if touches[k] else 0
         if peak >= saturation[k]:
@@ -747,8 +748,8 @@ def _measure(image, var, labels, levels, moments, box, touches, gain, saturation
         out[k, 8] = np.sqrt(noise)
         out[k, 9] = radius
         out[k, 10] = _fwhm(
-            image, level, labels, own, b, cy, cx, (peak - level) / 5, saturation[k] - level,
-            np.sqrt(a2 * b2),
+            image, level, var, labels, own, b, cy, cx, (peak - level) / 5,
+            saturation[k] - level, np.sqrt(a2 * b2),
         )
         flags[k] = flag, bad
     return out, flags
