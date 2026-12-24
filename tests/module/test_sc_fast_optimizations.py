@@ -343,12 +343,11 @@ def test_tractor_jax_unified_sky_cache():
     active = np.ones((n_scenes, 1), dtype=bool)
     sig_w = np.full(n_scenes, 3.0, dtype=np.float32)
 
-    jax_backend._COMPILED_FIT.clear()
     r_nosky = jax_backend.fit_scenes(
         data, ivar, psf_k, psf_idx, x0, y0, theta0, point, active,
         n_iter=8, chunk=8, sky=False, sig_w=sig_w,
     )
-    n_compiled_after_nosky = len(jax_backend._COMPILED_FIT)
+    n_compiled_after_nosky = jax_backend._trial_rows._cache_size()
     sky_pedestal = 0.25
     r_sky = jax_backend.fit_scenes(
         data + sky_pedestal, ivar, psf_k, psf_idx, x0, y0, theta0, point, active,
@@ -356,7 +355,7 @@ def test_tractor_jax_unified_sky_cache():
     )
     # sky=True must reuse the exact same compiled XLA executable and recover
     # the pedestal-free flux when a constant sky offset is added.
-    assert len(jax_backend._COMPILED_FIT) == n_compiled_after_nosky
+    assert jax_backend._trial_rows._cache_size() == n_compiled_after_nosky
     assert np.all(np.isfinite(r_nosky["flux"]))
     assert np.all(np.isfinite(r_sky["flux"]))
     np.testing.assert_allclose(r_sky["flux"], r_nosky["flux"], rtol=0.15, atol=5.0)
