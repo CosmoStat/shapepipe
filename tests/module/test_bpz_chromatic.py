@@ -18,6 +18,7 @@ from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     MEAN_STAR_VDCR,
     MEGACAM_CALIBRATED,
     BPZChromaticTable,
+    _read_photopipe_row_group,
     candidate_tiles_for_sky_box,
     evaluate_chromatic_3_from_header,
     focal_plane_arcmin,
@@ -277,41 +278,89 @@ def _write_extract(directory, tile, ra, dec, status="ok"):
         pa.table({"ALPHA_J2000": ra, "DELTA_J2000": dec, "Z_B": np.full(n, 0.6),
                   "T_B": np.full(n, 2.5), "NBPZ_FILT": np.full(n, 5)}),
         directory / f"ra={tile[:3]}.parquet")
-    entry = {"status": status, **({"row_group": 0} if status == "ok" else {})}
+    entry = {"status": status, "row_group": 0 if status == "ok" else None}
     (directory / f"ra={tile[:3]}.json").write_text(json.dumps({"tiles": {tile: entry}}))
     return directory
 
 
-def test_photoz_extract_tells_a_missing_tile_from_a_broken_extract(tmp_path):
-    """A tile the release has no photo-z for falls back; a tile the extract
-    should hold and does not stops the job, naming the tile and the path."""
-    table = tmp_path / "bpz.npz"
-    _write_synthetic_bpz_npz(table)
-    table = BPZChromaticTable(table)
-    ra, dec = np.array([144.0, 144.1]), np.array([60.0, 60.0])
+def _write_manifest(directory, **tiles):
+    """An extract of the strip ra=144 without a Parquet file."""
+    directory.mkdir()
+    (directory / "ra=144.json").write_text(json.dumps(
+        {"tiles": {name.replace("_", "."): entry for name, entry in tiles.items()}}))
+    return directory
 
-    def load(directory, tile="-144-300"):
-        return load_tile_bpz(directory, tile, ra, dec, table)
 
-    there = load(_write_extract(tmp_path / "ok", "144.300", ra[:1], dec[:1]))
-    assert there["tile_found"] and there["valid"].tolist() == [True, False]
-    gone = load(_write_extract(tmp_path / "missing", "144.300", ra, dec, "missing"))
-    assert not gone["tile_found"] and not gone["valid"].any()
+TILE_RA, TILE_DEC = np.array([144.0, 144.1]), np.array([60.0, 60.0])
 
-    with pytest.raises(ValueError, match=r"144\.301 is not listed .*ok/ra=144\.json"):
-        load(tmp_path / "ok", "-144-301")
-    with pytest.raises(ValueError, match=r"144\.300 is unreadable .*ra=144\.json"):
-        load(_write_extract(tmp_path / "bad", "144.300", ra, dec, "unreadable"))
-    with pytest.raises(FileNotFoundError, match=r"ok/ra=145\.json.*145\.300"):
-        load(tmp_path / "ok", "-145-300")
-    (tmp_path / "ok" / "ra=144.parquet").unlink()
-    with pytest.raises(FileNotFoundError, match=r"ok/ra=144\.parquet.*144\.300"):
-        load(tmp_path / "ok")
-    with pytest.raises(FileNotFoundError, match=r"nowhere/ra=144\.json"):
-        load(tmp_path / "nowhere")
-    # The PSF stars' colours, read from the tiles around an exposure.
-    with pytest.raises(NotADirectoryError, match="nowhere"):
-        load_exposure_star_colours(tmp_path / "nowhere", ra, dec)
+
+@pytest.fixture
+def load(tmp_path):
+    path = tmp_path / "bpz.npz"
+    _write_synthetic_bpz_npz(path)
+    table = BPZChromaticTable(path)
+    return lambda directory, tile="-144-300": load_tile_bpz(
+        directory, tile, TILE_RA, TILE_DEC, table)
+
+
+def test_a_listed_tile_gives_its_photoz(tmp_path, load):
+    got = load(_write_extract(tmp_path / "x", "144.300", TILE_RA[:1], TILE_DEC[:1]))
+    assert got["tile_found"] and got["valid"].tolist() == [True, False]
+
+
+@pytest.mark.parametrize("entry", [
+    {"status": "missing", "rows": 0, "row_group": None},
+    {"status": "ok", "rows": 0, "row_group": None},
+])
+def test_a_tile_the_release_has_no_photoz_for_falls_back(tmp_path, load, entry):
+    """Listed without a catalogue or without a row, whether or not its strip has
+    a Parquet file; the reader of star colours passes over it too."""
+    bare = _write_manifest(tmp_path / "bare", **{"144_300": entry})
+    beside = _write_extract(tmp_path / "beside", "144.301", TILE_RA, TILE_DEC)
+    manifest = json.loads((beside / "ra=144.json").read_text())
+    manifest["tiles"]["144.300"] = entry
+    (beside / "ra=144.json").write_text(json.dumps(manifest))
+    for extract in (bare, beside):
+        got = load(extract)
+        assert not got["tile_found"] and not got["valid"].any()
+        assert _read_photopipe_row_group(extract, "144", "144.300", ["Z_B"]) is None
+
+
+@pytest.mark.parametrize("tile", ["-144-301", "-145-300"])
+def test_an_unlisted_tile_falls_back_in_a_complete_extract_only(tmp_path, load, tile):
+    """PhotoPipe never processed it, or the extract stops short of it."""
+    extract = _write_extract(tmp_path / "x", "144.300", TILE_RA, TILE_DEC)
+    name = tile[1:].replace("-", ".")
+    with pytest.raises(ValueError, match=rf"{name} is not in .*/x', .*COMPLETE.*partial"):
+        load(extract, tile)
+    (extract / "COMPLETE").touch()
+    got = load(extract, tile)
+    assert not got["tile_found"] and not got["valid"].any()
+
+
+def test_a_damaged_extract_raises_even_when_complete(tmp_path, load):
+    for status in ("unreadable", "queued"):
+        extract = _write_manifest(
+            tmp_path / status, **{"144_300": {"status": status, "row_group": None}})
+        (extract / "COMPLETE").touch()
+        with pytest.raises(ValueError, match=rf"144\.300 is {status} .*ra=144\.json"):
+            load(extract)
+    extract = _write_manifest(tmp_path / "x", **{"144_300": {"status": "ok", "row_group": 0}})
+    (extract / "COMPLETE").touch()
+    with pytest.raises(FileNotFoundError, match=r"x/ra=144\.parquet.*144\.300"):
+        load(extract)
+
+
+def test_a_path_that_is_no_extract_raises(tmp_path, load):
+    """For the galaxies and for the PSF stars, which read the tiles around them."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "COMPLETE").touch()
+    for path, error in ((tmp_path / "nowhere", NotADirectoryError), (empty, FileNotFoundError)):
+        with pytest.raises(error, match=path.name):
+            load(path)
+        with pytest.raises(error, match=path.name):
+            load_exposure_star_colours(path, TILE_RA, TILE_DEC)
 
 
 class _Log:

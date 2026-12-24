@@ -599,6 +599,16 @@ class BPZChromaticTable:
         return b_out, v_out, valid
 
 
+def _photopipe_extract(bpz_dir: str | os.PathLike) -> Path:
+    """``bpz_dir`` as a path, raising where it is not a photo-z extract."""
+    base = Path(bpz_dir)
+    if not base.is_dir():
+        raise NotADirectoryError(f"bpz_dir={str(bpz_dir)!r} is not a directory.")
+    if not any(base.glob("ra=*.json")):
+        raise FileNotFoundError(f"bpz_dir={str(bpz_dir)!r} holds no ra=NNN.json file.")
+    return base
+
+
 def _read_photopipe_row_group(
     bpz_dir: str | os.PathLike,
     ra_pfx: str,
@@ -606,16 +616,14 @@ def _read_photopipe_row_group(
     columns: list[str],
 ):
     """Read a single tile row group from ``photopipe-dr6-extract``."""
-    base = Path(bpz_dir)
-    if not base.is_dir():
-        raise NotADirectoryError(f"bpz_dir={str(bpz_dir)!r} is not a directory.")
+    base = _photopipe_extract(bpz_dir)
     jpath = base / f"ra={ra_pfx}.json"
     ppath = base / f"ra={ra_pfx}.parquet"
     if not (jpath.is_file() and ppath.is_file()):
         return None
     meta = json.loads(jpath.read_text())
     tinfo = meta.get("tiles", {}).get(tile_id)
-    if not tinfo or tinfo.get("status") != "ok":
+    if not tinfo or tinfo.get("status") != "ok" or tinfo["row_group"] is None:
         return None
     import pyarrow.parquet as pq
 
@@ -624,23 +632,34 @@ def _read_photopipe_row_group(
 
 
 def _tile_has_photoz(bpz_dir: str | os.PathLike, ra_pfx: str, tile_id: str) -> bool:
-    """Whether ``bpz_dir`` holds photo-z for a tile.
+    """Whether ``bpz_dir`` holds photo-z for a tile, raising where it should and does not.
 
-    The manifest ``ra=NNN.json`` lists every tile of the release: ``ok``, or
-    ``missing`` where the release has no photo-z. Anything else is an incomplete
-    or damaged extract and raises.
+    The manifests ``ra=NNN.json`` list the tiles of the PhotoPipe release: ``ok``
+    with a row group, ``ok`` without one (no objects), ``missing`` (no photo-z
+    catalogue) or ``unreadable``. A tile PhotoPipe never processed is not listed,
+    and its strip may have no manifest. The extraction writes ``COMPLETE`` last,
+    so an extract with that file has nothing to say on an unlisted tile, and one
+    without it is taken to be partial.
     """
-    jpath = Path(bpz_dir) / f"ra={ra_pfx}.json"
-    if not jpath.is_file():
-        raise FileNotFoundError(f"No photo-z file {str(jpath)!r} for tile {tile_id}.")
-    tinfo = json.loads(jpath.read_text())["tiles"].get(tile_id)
-    status = tinfo["status"] if tinfo else "not listed"
+    base = _photopipe_extract(bpz_dir)
+    jpath = base / f"ra={ra_pfx}.json"
+    tiles = json.loads(jpath.read_text())["tiles"] if jpath.is_file() else {}
+    if tile_id not in tiles:
+        if (base / "COMPLETE").is_file():
+            return False
+        raise ValueError(
+            f"Tile {tile_id} is not in the photo-z extract {str(base)!r}, which has no "
+            "COMPLETE file and is taken to be partial."
+        )
+    status = tiles[tile_id]["status"]
     if status not in ("ok", "missing"):
         raise ValueError(f"Tile {tile_id} is {status} in the photo-z manifest {str(jpath)!r}.")
+    if status == "missing" or tiles[tile_id]["row_group"] is None:
+        return False
     ppath = jpath.with_suffix(".parquet")
-    if status == "ok" and not ppath.is_file():
+    if not ppath.is_file():
         raise FileNotFoundError(f"No photo-z file {str(ppath)!r} for tile {tile_id}.")
-    return status == "ok"
+    return True
 
 
 def load_tile_bpz(
@@ -655,8 +674,7 @@ def load_tile_bpz(
 ) -> dict:
     """Match a tile's galaxy positions to PhotoPipe DR6 BPZ and return
     per-object ``(b_ln, v_dcr_45, valid)`` arrays. No object of a tile the
-    release has no photo-z for is ``valid``; a tile the extract should hold and
-    does not raises (:func:`_tile_has_photoz`).
+    release has no photo-z for is ``valid``; a damaged or partial extract raises (:func:`_tile_has_photoz`).
     """
     n = len(ra_deg)
     empty = dict(
