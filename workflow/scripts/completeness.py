@@ -66,13 +66,7 @@ import re
 import sys
 from pathlib import Path
 
-import run_config
 from epoch_cuts import gather_manifests, read_chunk_logs
-
-# How the tile's galaxy sample is defined: SExtractor on the tile image alone,
-# or those detections joined to the UNIONS per-tile catalogue, whose NUMBER
-# they take. The run config's `tile_detection:` picks one.
-TILE_DETECTIONS = ("sextractor", "unions_catalogue")
 
 # stage -> {runner_subdir: {expect, [warn], [subpath]}}
 # exp_psf and tile_vignets are selected by $SP_PSF at check time.
@@ -101,30 +95,10 @@ COMPLETENESS = {
             # file and has no model downstream; the exposure keeps its other CCDs.
             "setools_runner":      dict(expect=80, warn=True, subpath="rand_split"),
             "star_colour_runner":   dict(expect=80, warn=True),
-            "psfex_runner":         dict(expect=80, warn=True),
+            # psfex_reg_runner writes one model per CCD where PSFEx would.
+            "psfex_runner":         dict(expect=40, warn=True),
             "psfex_reg_runner":     dict(expect=1),
             "psfex_interp_runner":  dict(expect=40, warn=True),
-        },
-        # MCCD shares the chain up to setools with PSFEx, then fits one
-        # focal-plane model per exposure. Preprocessing is a serial runner that
-        # merges the 40 CCDs' split catalogues into one training and one test
-        # catalogue; fit_val writes the model (fitted_model-<exp>.npy, what the
-        # tiles interpolate) and its validation catalogue; merge_starcat and
-        # mccd_plots add per-exposure diagnostics. Every runner here is :warn.
-        "mccd": {
-            "detection_runner":         dict(expect=120, warn=True),
-            "mask_query_runner":          dict(expect=40, warn=True),
-            "setools_runner":             dict(expect=80, warn=True,
-                                                subpath="rand_split"),
-            # mccd_preprocessing merges the exposure's per-CCD star catalogues
-            # into one train and one test catalogue, not one output per CCD.
-            "mccd_preprocessing_runner":  dict(expect=2, warn=True),
-            # Fit/validation is exposure-wide: one model and one validation
-            # catalogue.
-            "mccd_fit_val_runner":        dict(expect=2, warn=True),
-            "merge_starcat_runner":       dict(expect=1, warn=True),
-            # config_exp_mccd enables the ten meanshape and six histogram plots.
-            "mccd_plots_runner":          dict(expect=16, warn=True),
         },
         # Image simulations with the true PSF (psf_model: fake): no PSF fit on
         # the exposures, only the detection, whose background/background_rms
@@ -137,23 +111,15 @@ COMPLETENESS = {
 
     # --- tile post ---
     "tile_merge_headers": {"merge_headers_runner": dict(expect=1)},
-    # The fetched UNIONS catalogue.
-    "tile_get_catalogue": {"get_images_runner":     dict(expect=1)},
     "tile_detect":        {"sextractor_runner":     dict(expect=2)},
     # Tractor's table, and frostz's where the rule gives it photo-z to fit too.
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
-    "tile_frostz":        {"frostz_runner":         dict(expect=1)},
     "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
     "tile_vignets": {
         "psfex": {
             "psfex_interp_runner": dict(expect=1),
             # 5 sqlites/tile (image/weight/flag/background/background_rms), or
             # 4 when SP_VIGNET_SKIP_BKG_RMS skips background_rms.
-            "vignetmaker_runner": dict(expect=5),
-        },
-        # mccd_interp writes galaxy_psf from exposure-wide focal-plane models.
-        "mccd": {
-            "mccd_interp_runner": dict(expect=1),
             "vignetmaker_runner": dict(expect=5),
         },
         # Image simulations: fake_interp_runner writes the same galaxy_psf
@@ -166,7 +132,6 @@ COMPLETENESS = {
     # One check runs inside run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u per chunk,
     # so expect=1 is the correct per-chunk count.
     "tile_ngmix":     {"ngmix_runner":          dict(expect=1)},
-    "tile_genshear":  {"genshear_runner":       dict(expect=1)},
     "tile_merge_cats": {"merge_sep_cats_runner": dict(expect=1)},
     "tile_make_cat":  {"make_cat_runner":       dict(expect=1)},
 }
@@ -231,10 +196,6 @@ def check_counts(stage, run_dir):
                 expect = 40 * (1 + n_ci)
         elif stage == "tile_tractor":
             expect = 2 if os.environ.get("SP_FROSTZ_BUNDLE") else 1
-        elif stage == "exp_psf" and runner == "psfex_runner":
-            # A PSF fitted without PSFEx leaves a model per CCD and no psfex_cat.
-            if os.environ.get("SP_PSFEX_REG_PRIOR") in run_config.PIXEL_PSF_PRIORS:
-                expect = 40
         elif stage == "tile_vignets" and runner == "vignetmaker_runner":
             if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
                 "1",
@@ -266,14 +227,11 @@ STAGE_DIR = {
     "exp_weightmask":      ("exp",  "run_sp_exp_Wm"),
     "exp_psf":             ("exp",  "run_sp_exp_SxSePsf"),
     "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
-    "tile_get_catalogue":  ("tile", "run_sp_tile_Gic"),
     "tile_detect":         ("tile", "run_sp_tile_Sx"),
     "tile_tractor":        ("tile", "run_sp_tile_Tr"),
-    "tile_frostz":         ("tile", "run_sp_tile_Frostz"),
     "tile_aperture":       ("tile", "run_sp_tile_Ap"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
-    "tile_genshear":       ("tile", "run_sp_tile_genshear_Gs${SP_GENSHEAR_CHUNK}u"),
     "tile_merge_cats":     ("tile", "run_sp_tile_Ms"),
     "tile_make_cat":       ("tile", "run_sp_tile_Mc"),
 }
@@ -439,11 +397,10 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
 
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.
-    if ok and stage in ("tile_ngmix", "tile_genshear", "tile_make_cat"):
+    if ok and stage in ("tile_ngmix", "tile_make_cat"):
         try:
             manifest["epoch_cuts"] = (
                 read_chunk_logs(stage_dir, "ngmix_runner") if stage == "tile_ngmix" else
-                read_chunk_logs(stage_dir, "genshear_runner") if stage == "tile_genshear" else
                 gather_manifests(run_dir, int(os.environ["NGMIX_N_CHUNKS"]))
             )
         except (OSError, ValueError, KeyError) as exc:

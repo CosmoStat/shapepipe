@@ -83,19 +83,6 @@ rule exp_split:
 # @sc [decision:masking.pixel_mask_source]
 if EXPOSURE_MASKING == "weightmask":
 
-    def _weightmask_env():
-        return {
-            "SP_WEIGHTMASK_CONFIG": WEIGHTMASK_CONFIG,
-            "SP_WEIGHTMASK_STREAKS": (
-                "" if WEIGHTMASK_STREAKS is None
-                else ("True" if WEIGHTMASK_STREAKS else "False")
-            ),
-            "SP_WEIGHTMASK_PRESERVE_SURVEY": (
-                "True" if WEIGHTMASK_PRESERVE_SURVEY else "False"
-            ),
-            "SP_WEIGHTMASK_FLAT_DIR": WEIGHTMASK_FLAT_DIR,
-        }
-
     rule exp_weightmask:
         input:
             rules.exp_split.output.manifest
@@ -104,11 +91,8 @@ if EXPOSURE_MASKING == "weightmask":
         log:
             f"{EXP_DIR}/logs/exp_weightmask.json"
         params:
-            pre = lambda wc: unit_pre("exp_weightmask", wc.exp,
-                                      env=_weightmask_env()),
-            script_hash = SCRIPT_HASH,
-            wm_config_hash = (path_hash(WEIGHTMASK_CONFIG)
-                              if WEIGHTMASK_CONFIG else "")
+            pre = lambda wc: unit_pre("exp_weightmask", wc.exp),
+            script_hash = SCRIPT_HASH
         priority: 3
         # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
         # with four.
@@ -121,18 +105,10 @@ if EXPOSURE_MASKING == "weightmask":
             sp_shell("exp_weightmask", "config_exp_Wm.ini")
 
 
-# PSFEx: SExtractor -> mask_query -> setools -> PSFEx -> psfex_interp, per CCD.
-# For the fake PSF, this stage runs SExtractor only. Failure policy lives in
+# SExtractor -> mask_query -> setools -> star colours, per CCD, then one PSF fit to
+# the pixels of all CCDs' stars -> psfex_interp at the held-out stars. For the
+# fake PSF, this stage runs SExtractor only. Failure policy lives in
 # completeness.py's COMPLETENESS table.
-#
-# The MCCD branch reserves 2 cores: a measured ~85 min focal-plane fit for
-# ~2500 stars uses one thread (8.3 GB), with only 1.75x speedup on 8 BLAS threads.
-# The per-CCD stages run 2 wide without reserving 8 cores for the serial fit.
-# MCCD campaigns are refused by Snakefile::refuse_unpersistable_psf.
-STANDALONE_JAX_PSF = (PSF_MODEL == "psfex"
-                      and PSFEX_REG_PRIOR in run_config.PIXEL_PSF_PRIORS)
-
-
 # The Gaia DR3 stars around the exposure, one query of ESA's archive (~3 s,
 # ~200 kB) or the file `sp stage` put in inputs.gaia: the binaries the PSF star
 # selection rejects, and the colours of the PSF stars.
@@ -167,31 +143,9 @@ def _exp_psf_env(exp):
     env = {}
     fetched_stars = f"{exp_dir(exp)}/gaia_stars.npz"
     if PSF_MODEL == "psfex":
-        if PSFEX_CONFIG != "default_0p7.psfex":
-            env["SP_PSFEX_CONFIG"] = PSFEX_CONFIG
-        if not STAMP_PHASE:
-            env["SP_STAMP_PHASE"] = "False"
         if PSF_GALAXIES_HELD_OUT:
             env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
-        _joint_prior = PSFEX_REG_PRIOR in (
-            "joint",
-            "joint_stars",
-            "jax_pixel",
-            *run_config.PIXEL_PSF_PRIORS,
-        )
-        if _joint_prior or PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
-            if PSFEX_REG_LAMBDA not in ("0", "0.0"):
-                env["SP_PSFEX_REG_LAMBDA"] = PSFEX_REG_LAMBDA
-            if PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
-                env["SP_PSFEX_REG_LAMBDA_LIN"] = PSFEX_REG_LAMBDA_LIN
-            if PSFEX_REG_PRIOR != "zero":
-                env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
-            if PSFEX_REG_FP_DEGREE != "1":
-                env["SP_PSFEX_REG_FP_DEGREE"] = PSFEX_REG_FP_DEGREE
-            if PSFEX_REG_STATIC_TEMPLATE:
-                env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
-            if PSF_STATIC_CCD_MAP:
-                env["SP_PSF_STATIC_CCD_MAP"] = PSF_STATIC_CCD_MAP
+        env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
         # Read here for the stars' colours; gaia_colour_cat: none gives them none.
         if BPZ_DIR and not _gaia_colour_none:
             env["SP_BPZ_DIR"] = BPZ_DIR
@@ -207,40 +161,17 @@ def _exp_psf_env(exp):
         if STAR_TEST_RATIO != 20:
             env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
             env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
-        if float(PSF_RESERVE_REF_N) > 0:
-            env["SP_PSF_RESERVE_REF_N"] = PSF_RESERVE_REF_N
-    if PSF_STAR_SPLIT:
-        env["SP_STAR_SPLIT_HALF"] = PSF_STAR_SPLIT
-        env["SP_STAR_SPLIT_MODE"] = PSF_STAR_SPLIT_MODE
-    if float(PSF_STAR_FIELD_EPS) != 1.0:
-        env["SP_STAR_FIELD_EPS"] = PSF_STAR_FIELD_EPS
-    if PSF_STAR_THRESH:
-        env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
-    if PSFEX_REG_STAR_THRESH:
-        env["SP_PSFEX_REG_STAR_THRESH"] = PSFEX_REG_STAR_THRESH
     if PSF_BACKEND:
         env["SP_PSF_BACKEND"] = PSF_BACKEND
-    if PSF_REUSE_PREP and PSF_MODEL == "psfex":
-        if STANDALONE_JAX_PSF:
-            env["SP_EXP_PSF_MODULES"] = (
-                "setools_runner, star_colour_runner, "
-                "psfex_reg_runner, psfex_interp_runner"
-            )
-        else:
-            env["SP_EXP_PSF_MODULES"] = (
-                "setools_runner, star_colour_runner, psfex_runner, "
-                "psfex_reg_runner, psfex_interp_runner"
-            )
-        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
-    if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+    if NGMIX_WEIGHT_SOURCE == "exposure_weight":
         env["SP_EXP_MAPS"] = "BACKGROUND"
     return env or None
 
 
 _EXP_PSF_CONFIG = (
-    "config_exp_jax_psf.ini" if STANDALONE_JAX_PSF else f"config_exp_{PSF_MODEL}.ini"
+    "config_exp_jax_psf.ini" if PSF_MODEL == "psfex" else "config_exp_fake.ini"
 )
 
 
@@ -258,7 +189,7 @@ rule exp_psf:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp)),
         script_hash = SCRIPT_HASH
     priority: 2
-    threads: 2 if PSF_MODEL == "mccd" else 8
+    threads: 8
     retries: 2
     benchmark:
         # Keep the memory-sizing benchmark outside manifests/, which
