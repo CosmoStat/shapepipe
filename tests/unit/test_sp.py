@@ -1,6 +1,7 @@
 """The launcher, workflow/bin/sp, on stand-in programs."""
 
 import os
+import re
 import resource
 import subprocess
 import sys
@@ -74,3 +75,12 @@ def test_the_image_is_that_of_the_checkouts_environment(tmp_path):
     subprocess.run(["bash", "-c", line.split("run: ")[1]], cwd=repo, check=True,
                    env={**os.environ, "GITHUB_OUTPUT": str(out)})
     assert out.read_text() == f"tag={container.tag()}\n"
+
+
+def test_the_snakefile_imports_nothing_snakemakes_environment_lacks():
+    """It is read outside the image, where there is no numpy."""
+    scripts = SP.parents[1] / "scripts"
+    here = re.findall(r"^(?:import|from) (\w+)", (SP.parents[1] / "Snakefile").read_text(), re.M)
+    code = "import sys; sys.modules['numpy'] = None; import " + ", ".join(
+        name for name in here if (scripts / f"{name}.py").exists())
+    subprocess.run([sys.executable, "-c", code], cwd=scripts, check=True)
