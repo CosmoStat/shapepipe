@@ -9,12 +9,8 @@ Usage:
     uv run workflow/scripts/verify.py --stage psf
     uv run workflow/scripts/verify.py --stage all --baseline /path/to/baseline
 
-Environment defaults (overridden by CLI flags):
-    SP_VERIFY_INPUTS     Staged inputs root (tiles/, exposures/)
-    SP_VERIFY_MASKS      External sky masks directory
-    SP_VERIFY_BASELINE   Known-good run directory to compare against
-    SP_CONTAINER         ShapePipe container image (.sif)
-    SP_SNAKEMAKE_ENV     Snakemake virtualenv (passed through to workflow/bin/sp)
+The images are those of the machine's entry in workflow/config.yaml, where `sp stage` puts
+them, unless --overrides names others.
 
 It runs inside a Slurm allocation, as `sp run` does, with the job's cores and memory.
 """
@@ -50,25 +46,6 @@ STAGES = {
 }
 SEXCAT = "tiles/{0:.2}/{0}/output/run_sp_tile_Sx/tile_detection_runner/output/sexcat-{1}.fits"
 
-# Fir defaults — used only when the corresponding env var and CLI flag are unset
-# and the path exists on this machine.
-FIR_DEFAULTS = {
-    "inputs": "/project/rrg-kyi/cdaley/unions/analyses/shapepipe-patch-testbed/inputs",
-    "masks": "/project/def-waerbeke/cdaley/fir-assets/masks/dr6-2026-09-29",
-    "container": "/project/def-waerbeke/cdaley/fir-assets/shapepipe-develop-240b37e4.sif",
-    "baseline": "/project/rrg-kyi/cdaley/unions/analyses/shapepipe-verify-skill/baseline_develop",
-    "snakemake_env": str(Path.home() / "sp/snakemake-env"),
-}
-
-
-def default_path(env_key: str, fir_key: str) -> str | None:
-    val = os.environ.get(env_key)
-    if val:
-        return val
-    cand = FIR_DEFAULTS.get(fir_key)
-    return cand if cand and Path(cand).exists() else None
-
-
 def git_info(repo: Path) -> dict:
     def run(*args: str) -> str:
         p = subprocess.run(
@@ -92,30 +69,14 @@ def deep_merge(base: dict, extra: dict) -> dict:
     return out
 
 
-def build_config(
-    out_dir: Path,
-    inputs_dir: Path,
-    masks_dir: Path,
-    container: str,
-    ngmix_chunks: int | None,
-    overrides_path: Path | None,
-    machine: str,
-) -> Path:
+def build_config(out_dir: Path, overrides_path: Path | None, machine: str) -> Path:
     cfg = {
         "run": "verify",
         "machine": machine,
-        "container": container,
         "tile_list": str(out_dir / "tiles.txt"),
-        "inputs": {
-            "tiles": str(inputs_dir / "tiles"),
-            "exposures": str(inputs_dir / "exposures"),
-            "masks": str(masks_dir),
-        },
         "outputs": {"products_dir": str(out_dir)},
         "clean": False,
     }
-    if ngmix_chunks:
-        cfg["ngmix_chunks"] = ngmix_chunks
     if overrides_path:
         cfg = deep_merge(cfg, yaml.safe_load(overrides_path.read_text()) or {})
     cfg_path = out_dir / "config.yaml"
@@ -128,8 +89,6 @@ def run_launcher(stage: str, tiles: list[str], repo: Path, out_dir: Path, cfg_pa
     out_dir/products; the tiles' detections, which a run does not
     publish, are copied to out_dir/work."""
     env = dict(os.environ)
-    if "SP_SNAKEMAKE_ENV" not in env and Path(FIR_DEFAULTS["snakemake_env"]).exists():
-        env["SP_SNAKEMAKE_ENV"] = FIR_DEFAULTS["snakemake_env"]
     env.setdefault("SLURM_TMPDIR", f"/scratch/{env['USER']}/{env['SLURM_JOB_ID']}")
     cmd = [str(repo / "workflow/bin/sp"), "run", "-c", str(cfg_path)]
     if STAGES[stage]:
@@ -752,22 +711,17 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--stage", choices=list(STAGES), default="all", help="Stage to verify (default: all)")
     ap.add_argument("--tiles", nargs="+", default=DEFAULT_TILES, help="Fixture tile ID(s) (default: 592.232)")
-    ap.add_argument("--inputs", default=default_path("SP_VERIFY_INPUTS", "inputs"), help="Staged inputs root")
-    ap.add_argument("--masks", default=default_path("SP_VERIFY_MASKS", "masks"), help="External sky masks dir")
-    ap.add_argument("--container", default=default_path("SP_CONTAINER", "container"), help="ShapePipe SIF image")
-    ap.add_argument("--baseline", default=default_path("SP_VERIFY_BASELINE", "baseline"), help="Known-good run dir")
-    ap.add_argument("--no-baseline", action="store_true", help="Skip baseline comparison (e.g. when creating a baseline)")
+    ap.add_argument("--baseline", default=None, help="Known-good run dir to compare with")
     ap.add_argument("--out", default=None, help="Output directory")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]), help="ShapePipe checkout to run")
     ap.add_argument("--overrides", default=None, help="Optional YAML overrides for run config")
-    ap.add_argument("--ngmix-chunks", type=int, default=None, help="Scatter chunks for tile_ngmix")
     ap.add_argument("--machine", default="fir", help="Entry of workflow/config.yaml's machines (default: fir)")
     ap.add_argument("--compare-only", default=None, help="Skip running; compare existing run dir against --baseline")
     ap.add_argument("--strict", action="store_true", help="Exit 1 if any difference vs baseline is detected or a compared product is missing")
     args = ap.parse_args()
 
     repo = Path(args.repo).resolve()
-    base_dir = None if args.no_baseline else (Path(args.baseline).resolve() if args.baseline else None)
+    base_dir = Path(args.baseline).resolve() if args.baseline else None
 
     if args.compare_only:
         run_dir = Path(args.compare_only).resolve()
@@ -780,10 +734,6 @@ def main() -> None:
         )
         sys.exit(1 if (args.strict and any_diff) else 0)
 
-    for name, val in (("inputs", args.inputs), ("masks", args.masks), ("container", args.container)):
-        if not val or not Path(val).exists():
-            sys.exit(f"verify: --{name} not found ({val!r}); pass --{name} or set the env var.")
-
     if not os.environ.get("SLURM_JOB_ID"):
         sys.exit("verify: run it inside a Slurm allocation, never on a login node")
     out_dir = Path(args.out or f"sp-verify-{args.stage}-{int(time.time())}").resolve()
@@ -791,9 +741,7 @@ def main() -> None:
 
     (out_dir / "tiles.txt").write_text("\n".join(args.tiles) + "\n")
     cfg_path = build_config(
-        out_dir, Path(args.inputs).resolve(), Path(args.masks).resolve(), args.container,
-        args.ngmix_chunks, Path(args.overrides) if args.overrides else None, args.machine,
-    )
+        out_dir, Path(args.overrides) if args.overrides else None, args.machine)
     run_meta = run_launcher(args.stage, args.tiles, repo, out_dir, cfg_path)
     _, any_diff = inspect_and_report(
         args.stage, args.tiles, out_dir, base_dir, out_dir, run_meta, git_info(repo),

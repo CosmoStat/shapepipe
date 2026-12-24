@@ -12,8 +12,9 @@ stars with Gaia (run_config.fetches_exposure_gaia) those around each exposure,
 from ESA's Gaia archive into `inputs.gaia` where it is set, for compute nodes that
 cannot reach the archive. The files all
 tiles read (`shared_files`) come first, each checked against the md5 held here:
-the UNIONS sky masks, into `inputs.masks`, and into `inputs.aux` the dust map from
-Zenodo, for photometry, and the photo-z weights from a GitHub release, for photo-z.
+the UNIONS sky masks, into `inputs.masks`, and into `inputs.aux` the stars of Gaia DR4
+from the vault, the dust map from Zenodo, for photometry, and the photo-z weights from a
+GitHub release, for photo-z.
 
 One thread holds all connections (200 unless told otherwise), each of which
 fetches one 32 MB piece of a file at a time. The archive's speed differs more than
@@ -95,6 +96,10 @@ MASKS = {f"mask_ugriz_nside131072_{name}.hsp": pin for name, pin in {
     "patches-over-16px_n1024": (345741120, "3e4773527272f011e8526ebd0d035cec"),
     "n2048": (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
 }.items()}
+# The stars of Gaia DR4 over the whole survey, their binaries marked, of 23 Dec 2026
+# (build_gaia_dr4_unions.py): address, size and md5.
+GAIA_DR4 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR4}",
+            1670051631, "76701ac3c1167ab8b10f14501bdb8e12")
 # E(B-V) of Schlegel, Finkbeiner & Davis (1998) as a HEALPix map (NSIDE 2048),
 # from Chiang (2023), Zenodo record 8207175: address, size and md5.
 DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
@@ -121,61 +126,38 @@ class SharedFile(NamedTuple):
     md5: str
 
 
-def _in_aux(cfg, name):
-    return Path(cfg["inputs"].get("aux") or "") / name
-
-
 def shared_files(cfg):
     """The files `sp stage` fetches once for all tiles of a run."""
-    if cfg.get("input_type", "data") != "data":
+    if cfg["input_type"] != "data":
         return []
-    masks = Path(cfg["inputs"]["masks"])
+    masks, aux = (Path(cfg["inputs"][k]) for k in ("masks", "aux"))
     files = [SharedFile(masks / name, f"{VAULT}/{MASKS_DIR}/{name}", size, md5)
              for name, (size, md5) in MASKS.items()]
-    dust = _in_aux(cfg, run_config.DUST_MAP)
-    if _dust_map(cfg) == dust:
-        files.append(SharedFile(dust, *DUST_MAP))
-    bundle = _in_aux(cfg, run_config.FROSTZ_BUNDLE)
-    if _frostz_bundle(cfg) == bundle:
-        files.append(SharedFile(bundle, *FROSTZ_BUNDLE))
+    for path, name, pin in (
+            (cfg.get("gaia_binary_cat"), run_config.GAIA_DR4, GAIA_DR4),
+            (_dust_map(cfg), run_config.DUST_MAP, DUST_MAP),
+            (run_config.photoz_bundle(cfg), run_config.FROSTZ_BUNDLE, FROSTZ_BUNDLE)):
+        if path == str(aux / name):
+            files.append(SharedFile(aux / name, *pin))
     return files
 
 
 def _dust_map(cfg):
     """The dust map the run's photometry reads, or None."""
-    path = cfg["tractor_photometry"] and cfg["tractor"].get("dust_map")
-    return Path(path) if path else None
-
-
-def _frostz_bundle(cfg):
-    """The photo-z weights the run reads, or None."""
-    path = cfg["frostz_photoz"] and cfg["frostz"].get("bundle")
-    return Path(path) if path else None
+    return cfg["tractor"].get("bands") and cfg["tractor"].get("dust_map")
 
 
 def missing_by_hand(cfg):
-    """One line for each file that is not on disk and that `sp stage` does not
-    fetch: what it is and where to get it."""
-    lines = []
-    dust = _dust_map(cfg)
-    if dust and dust not in (f.dest for f in shared_files(cfg)) and not dust.is_file():
-        lines.append(f"tractor.dust_map: {dust} does not exist. Leave the key out to use "
-                     "the map `sp stage` fetches.")
-    bundle = _frostz_bundle(cfg)
-    if bundle and bundle not in (f.dest for f in shared_files(cfg)) and not bundle.is_file():
-        lines.append(
-            f"frostz.bundle: {bundle} does not exist. Leave the key out to use "
-            "the weights `sp stage` fetches, or train new ones with "
-            "`python -m shapepipe.modules.frostz_package.train`.")
-    selection, binaries = cfg.get("psf_star_selection"), cfg.get("gaia_binary_cat")
-    if (selection in run_config.GAIA_DR4_SELECTIONS and binaries
-            and not Path(binaries).is_file()):
-        lines.append(
-            f"{binaries} is missing: the Gaia DR4 stars of the whole survey, whose "
-            f"binaries psf_star_selection: {selection} rejects. Build it once with "
-            "workflow/scripts/build_gaia_dr4_unions.py, or name another file in "
-            "gaia_binary_cat.")
-    return lines
+    """One line for each file the run config names that is not on disk."""
+    named = {"gaia_binary_cat": cfg.get("gaia_binary_cat"),
+             "tractor.dust_map": _dust_map(cfg),
+             "frostz.bundle": run_config.photoz_bundle(cfg)}
+    fetched = {str(f.dest) for f in shared_files(cfg)}
+    return [f"{key}: {path} does not exist." + (
+                " Leave the key out to use the one `sp stage` fetches."
+                if cfg["input_type"] == "data" else "")
+            for key, path in named.items()
+            if path and path != "none" and path not in fetched and not Path(path).is_file()]
 
 
 def missing_inputs(cfg):

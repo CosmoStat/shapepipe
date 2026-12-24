@@ -78,37 +78,25 @@ def fits_psf(cfg):
     return cfg["psf_model"] == "psfex"
 
 
-def psf_uses_server(cfg):
-    """Whether the campaign fits its PSF on a GPU if there is one:
-    psfex_reg_runner sends each exposure to the JAX server."""
-    return cfg.get("psf_backend") != "cpu" and fits_psf(cfg)
+def uses_jax_server(cfg):
+    """Whether a stage sends its work to the JAX server where the job has a GPU: the PSF
+    fit, and Tractor with the photo-z."""
+    return fits_psf(cfg) or bool(cfg["tractor"].get("bands"))
 
 
-def check_jax(cfg, sandbox, env):
-    """Verify that JAX imports inside ``sandbox`` (with any configured
-    ``pythonpath``), exiting with the pull command if it does not."""
-    args = [*container.apptainer_args(cfg), "--env", "JAX_PLATFORMS=cpu"]
-    res = subprocess.run(
-        ["apptainer", "exec", *args, sandbox, "python", "-c", "import jax"],
-        env=env, capture_output=True, text=True,
-    )
-    if res.returncode != 0:
-        detail = (res.stderr or res.stdout).strip().splitlines()
-        tail = f"\n  {detail[-1]}" if detail else ""
-        sys.exit(
-            f"sp: the PSF fit needs JAX, but `import jax` failed in "
-            f"{sandbox} (image: {cfg.get('container') or 'cached'}):{tail}\n"
-            "  Pull an image with JAX (`sp container pull --tag "
-            "docker://ghcr.io/cosmostat/shapepipe:edge`) or set "
-            "`pythonpath:` to a JAX directory."
-        )
-
-
-def tractor_uses_server(cfg):
-    """Whether tractor_runner sends its tiles to the JAX server if there is
-    one, photo-z included."""
-    return bool(cfg["tractor_photometry"]) and (
-        cfg["tractor"].get("backend") or "auto") != "cpu"
+def choose_bands(cfg, tiles):
+    """The config in the first of its band choices whose images all tiles have on disk.
+    `sp stream` and `sp stage` give a shard one choice already."""
+    choices = run_config.band_choices(cfg)
+    if len(choices) == 1:
+        return cfg
+    for bands in choices:
+        one = run_config.with_bands(cfg, bands)
+        if all(path.is_file() for t in tiles for path in stage_cadc.tile_files(
+                t, cfg["inputs"], run_config.fetched_bands(one))):
+            return one
+    sys.exit(f"sp: tractor.bands: {cfg['tractor']['bands']}, but in none of these bands "
+             f"does {cfg['inputs']['tiles']} have the images of every tile")
 
 
 # Snakemake's packing budget, as a fraction of the allocation's memory.
@@ -367,10 +355,11 @@ def main():
     raw = run_config.read(run_cfg)
     cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
     machine = cfg["machine"]
-    entry = cfg.get("machines", {}).get(machine) or {}
-    shards = run_config.merge(entry.get("shards") or {}, cfg.get("shards") or {})
+    shards = cfg["shards"]
     dest = Path(cfg["outputs"]["products_dir"])
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
+    cfg = choose_bands(cfg, tiles)
+    image = container.image(cfg)
 
     os.makedirs(os.environ["SLURM_TMPDIR"], exist_ok=True)
     if shards.get("min_free_gb"):
@@ -392,9 +381,9 @@ def main():
     # The run config, with every path it writes moved onto the node.
     work, index = local / "work", local / "products" / "index" / "run_index.sqlite"
     raw = {k: cfg[k] for k in raw if k in cfg}
+    raw["tractor"] = cfg["tractor"]
     raw["outputs"] = {"run_dir": str(work), "products_dir": str(local / "products")}
     code = copy_code(local)
-    (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     env = dict(os.environ,
                TMPDIR=str(local / "tmp"), APPTAINER_TMPDIR=str(local / "tmp"),
@@ -403,22 +392,17 @@ def main():
                XDG_CACHE_HOME=str(local / "cache"),
                APPTAINERENV_XDG_CACHE_HOME=str(local / "cache"),
                SP_RUN_CONFIG=str(local / "run.yaml"))
-    image, kind = container.resolve_image(cfg.get("container"))
-    if kind == "none":
-        sys.exit("sp: no container image resolved (see `sp container status`)")
-    if Path(image).is_dir():
-        env["SP_SANDBOX"] = image
-    else:
-        env["SP_SANDBOX"] = str(local / "image")
-        subprocess.run(["apptainer", "build", "--sandbox", env["SP_SANDBOX"], image],
+    # The jobs read the image unpacked on the node.
+    raw["container"] = cfg["container"] = image
+    if not Path(image).is_dir():
+        raw["container"] = cfg["container"] = str(local / "image")
+        subprocess.run(["apptainer", "build", "--sandbox", cfg["container"], image],
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
-    os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
-    if fits_psf(cfg):
-        check_jax(cfg, env["SP_SANDBOX"], env)
+    (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 
     servers = []
-    if gpu_servers.gpus() and (psf_uses_server(cfg) or tractor_uses_server(cfg)):
+    if gpu_servers.gpus() and uses_jax_server(cfg):
         servers, psf_socks = gpu_servers.start(cfg, dest / "logs")
         env.update(SP_JAX_SERVER=psf_socks, APPTAINERENV_SP_JAX_SERVER=psf_socks)
 

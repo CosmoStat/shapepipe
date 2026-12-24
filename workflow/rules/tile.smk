@@ -4,8 +4,8 @@
                                                          -> tile_vignets -> tile_ngmix x N
                        -> tile_merge_cats -> tile_make_cat -> tile_aperture
 
-tile_gaia_stars runs on real data, tile_tractor when tractor.bands is named, tile_aperture
-with aperture_photometry (config.yaml).
+tile_gaia_stars runs on real data, tile_tractor with tractor.bands, tile_aperture with
+photo-z and aperture_photometry (config.yaml).
 
 A tile waits for the manifests of its exposures. ShapePipe finds their files through the
 "forest", a directory of links per tile (build_forest.py), which is $SP_EXP.
@@ -142,23 +142,18 @@ if TRACTOR_PHOTOMETRY:
 
     def tractor_env():
         """Environment exports for config_tile_Tr.ini."""
-        def commas(value):
-            return value if isinstance(value, str) else ",".join(value)
-
         env = {
-            "SP_TRACTOR_BAND_DIRS": commas(TRACTOR_CFG["band_dirs"]),
-            "SP_TRACTOR_BANDS": commas(TRACTOR_CFG["bands"]),
+            "SP_TRACTOR_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
+            "SP_TRACTOR_BANDS": ",".join(TRACTOR_BANDS),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map") or ""),
-            "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
         }
         if FROSTZ_PHOTOZ:
-            env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG["bundle"])
-            env["SP_FROSTZ_BACKEND"] = str(FROSTZ_CFG.get("backend", "auto"))
+            env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
         return env
 
-    # On a GPU the JAX server fits the tile, and two threads load its bands.
-    TRACTOR_THREADS = (2 if JAX_SERVER and TRACTOR_CFG.get("backend", "auto") != "cpu"
-                       else int(TRACTOR_CFG["n_workers"]))
+    # Processes fitting the tile, photo-z's threads included. On a GPU the JAX server
+    # fits it, and two threads load its bands.
+    TRACTOR_THREADS = 2 if JAX_SERVER else 8
 
     rule tile_tractor:
         input:
@@ -362,17 +357,14 @@ rule tile_make_cat:
 
 # --- photometry of each image -------------------------------------------------
 # Fluxes and photo-z of every row of the catalogue on its own five images.
-if APERTURE_CFG:
+if APERTURE_PHOTOMETRY:
 
     def aperture_env():
-        def commas(value):
-            return value if isinstance(value, str) else ",".join(value)
-
         return {
-            "SP_APERTURE_BAND_DIRS": commas(APERTURE_CFG["band_dirs"]),
-            "SP_APERTURE_BANDS": commas(APERTURE_CFG["bands"]),
-            "SP_APERTURE_DUST_MAP": str(APERTURE_CFG["dust_map"]),
-            "SP_APERTURE_BUNDLE": str(APERTURE_CFG["bundle"]),
+            "SP_APERTURE_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
+            "SP_APERTURE_BANDS": ",".join(TRACTOR_BANDS),
+            "SP_APERTURE_DUST_MAP": TRACTOR_CFG["dust_map"],
+            "SP_APERTURE_BUNDLE": FROSTZ_BUNDLE,
         }
 
     rule tile_aperture:
@@ -406,7 +398,7 @@ rule clean_tile:
     input:
         lambda wc: final_cat(wc.tile),
         rules.tile_make_cat.output.stats,
-        lambda wc: [aperture_phot(wc.tile)] if APERTURE_CFG else []
+        lambda wc: [aperture_phot(wc.tile)] if APERTURE_PHOTOMETRY else []
     output:
         touch(f"{TILE_DIR}/cleaned")
     params:
@@ -435,5 +427,5 @@ rule final_cat_merge:
         # final_cat.param followed by the optional stages' lists.
         f" --param-file <(cat '{CONFIG_DIR}/final_cat.param'"
         + "".join(f" '{path}'" for path in FINAL_CAT_EXTRA_PARAMS) + ")"
-        + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_CFG else "") +
+        + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_PHOTOMETRY else "") +
         f" --snapshot-json '{SNAPSHOT_JSON}'"

@@ -125,8 +125,6 @@ def _exp_psf_env(exp):
         if STAR_TEST_RATIO != 20:
             env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
             env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
-    if PSF_BACKEND:
-        env["SP_PSF_BACKEND"] = PSF_BACKEND
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     if NGMIX_WEIGHT_SOURCE == "exposure_weight":
@@ -153,7 +151,7 @@ rule exp_psf:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp))
     priority: 16
     # Four threads feed the JAX server.
-    threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" and PSF_BACKEND != "cpu" else 2
+    threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" else 2
     retries: 2
     resources:
         mem_mb = lambda wc, attempt: (12000 if PSF_MODEL == "psfex" else 8000) * attempt,

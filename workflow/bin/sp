@@ -10,15 +10,12 @@
 #   sp run    -c FILE [ARGS...]      run its tiles as one shard, here, inside a Slurm
 #                                    allocation (scripts/allocation.py); ARGS go to
 #                                    Snakemake, such as -n or --until tile_detect
-#   sp container VERB                the image everything runs in: pull, status, sandbox,
-#                                    exec, resolve (scripts/container.py)
+#   sp container pull|path|exec      the image everything runs in (scripts/container.py)
 #
-# FILE is the run config, on top of workflow/config.yaml. The environment:
-#
-#   SP_SNAKEMAKE_ENV  the virtual environment that holds snakemake; without it, the
-#                     snakemake on PATH
-#   SP_CONTAINER      the image to use, before the config's `container:`
-#   SP_MACHINE        the machine, for `sp container exec` without a run config
+# FILE is the run config, on top of workflow/config.yaml. The image and Snakemake are kept
+# in ~/.cache/shapepipe, or under $XDG_CACHE_HOME, a place all nodes must see. Any command
+# makes the second when it is not there, and sp stream and sp stage fetch both, on a node
+# with internet.
 
 # Slurm gives a job the submitting shell's soft limit on processes, which counts
 # the user's threads on the whole node. Raise it before the first fork.
@@ -42,7 +39,18 @@ done
 set -- ${args[@]+"${args[@]}"}
 [ -z "$config" ] || export SP_RUN_CONFIG="$config"
 
-[ -z "${SP_SNAKEMAKE_ENV:-}" ] || source "$SP_SNAKEMAKE_ENV/bin/activate"
+# Snakemake runs outside the image, whose jobs it starts, in an environment of its own.
+SNAKEMAKE=snakemake==9.23.1
+cache="${XDG_CACHE_HOME:-$HOME/.cache}/shapepipe"
+env="$cache/${SNAKEMAKE/==/-}"
+if [ ! -x "$env/bin/snakemake" ]; then
+  echo "[snakemake] $env" >&2
+  uv="$(command -v uv || echo "$cache/uv")"
+  [ -x "$uv" ] || curl -LsSf https://astral.sh/uv/install.sh | UV_UNMANAGED_INSTALL="$cache" sh >&2
+  "$uv" venv -q --clear --python 3.12 "$env" && VIRTUAL_ENV="$env" "$uv" pip install -q "$SNAKEMAKE" ||
+    { echo "sp: could not install $SNAKEMAKE: run any sp command on a node with internet first" >&2; exit 1; }
+fi
+source "$env/bin/activate"
 command -v apptainer >/dev/null || module load apptainer/1.4.5
 
 case "$verb" in

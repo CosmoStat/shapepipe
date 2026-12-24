@@ -35,7 +35,7 @@ config.update(run_config.load(
 # input_type picks where the pixels come from (and config/cfis vs
 # config/cfis_image_sims); everything after ingestion is the same chain.
 INPUT_TYPES = {"data", "image_sims"}
-INPUT_TYPE = config.get("input_type", "data")
+INPUT_TYPE = config["input_type"]
 if INPUT_TYPE not in INPUT_TYPES:
     raise WorkflowError(
         f"Invalid input_type={INPUT_TYPE!r}; expected one of "
@@ -44,26 +44,12 @@ if INPUT_TYPE not in INPUT_TYPES:
 _unresolved = run_config.unresolved(config)
 if _unresolved:
     raise WorkflowError(
-        f"Unset, {run_config.PLACEHOLDER!r}, or holding an unexpanded "
-        f"$variable for machine={config.get('machine')!r}, "
+        f"Unset or holding an unexpanded $variable for machine={config.get('machine')!r}, "
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
         "your run config.")
 
-# The image every job runs in: this user's sandbox, else their cached SIF,
-# else the run config's `container:`. Checked at parse time, since an empty
-# container directive passes a dry run and only fails on a node.
-import container as _container                          # noqa: E402
-
-try:
-    _image, _kind = _container.resolve_image(config.get("container"))
-except _container.ContainerError as _exc:
-    raise WorkflowError(str(_exc))
-if _kind == "none":
-    raise WorkflowError(
-        "No container image resolved: no sandbox, no cached SIF, and no "
-        "`container:` in the run config. Run `sp container pull`, or set it.")
-
-container: _image
+# The image, which allocation.py has unpacked on the node.
+container: config["container"]
 
 # `fake` is the image-simulation true PSF: no exposure PSF fit; the tile's
 # galaxy_psf comes from `psf_dict` via fake_interp_runner (read by the
@@ -190,7 +176,7 @@ def refuse_missing_gaia_cats(selection, psf_model, cats, where):
             "psf_star_selection: star_selection to need none.")
 
 
-GAIA_BINARY_CAT = str(config.get("gaia_binary_cat") or "")
+GAIA_BINARY_CAT = config.get("gaia_binary_cat") or ""
 GAIA_STAR_CAT = str(config.get("gaia_star_cat") or "")
 FETCH_EXP_GAIA = run_config.fetches_exposure_gaia(config)
 _gaia_cats = {"gaia_binary_cat": GAIA_BINARY_CAT}
@@ -202,9 +188,6 @@ elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
     _gaia_cats = {}
     note("gaia_binary_cat: none — PSF stars are selected without rejecting "
          "Gaia's binaries.", "warning")
-elif FETCH_EXP_GAIA and run_config.lacks_gaia_binaries(config):
-    # exp_gaia_stars fetches the DR3 binaries around each exposure on data.
-    _gaia_cats = {}
 refuse_missing_gaia_cats(
     PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
     f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
@@ -293,7 +276,7 @@ if (INPUT_TYPE == "data" and PSF_MODEL == "psfex"
     for _key, _there, _kind in (("bpz_dir", Path.is_dir, "a directory"),
                                 ("bpz_table", Path.is_file, "a file")):
         _path = str(config.get(_key) or "")
-        if (_path or not config.get("frostz_photoz")) and not (
+        if (_path or not run_config.photoz_bundle(config)) and not (
                 _path and _there(Path(_path))):
             raise WorkflowError(f"{_key}={_path!r} is not {_kind} on disk.")
 BPZ_DIR = psf_colours("bpz_dir")
@@ -310,11 +293,6 @@ for _key, _path in (("gaia_colour_cat", GAIA_COLOUR_CAT),
     if _path and not Path(_path).exists():
         raise WorkflowError(f"{_key}={_path!r} does not exist on disk.")
 
-PSF_BACKEND = str(config.get("psf_backend") or "").strip().lower()
-if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):
-    raise WorkflowError(
-        f"Invalid psf_backend={PSF_BACKEND!r}; expected auto, gpu, or cpu."
-    )
 if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
     raise WorkflowError(
         f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk; build one "
@@ -356,7 +334,7 @@ if INPUT_TYPE == "data":
     validate_tiles(TILES)
 
 # ngmix fits a tile in chunks, one job each.
-NGMIX_CHUNKS = int(config["ngmix_chunks"])
+NGMIX_CHUNKS = 16
 
 # Detection, deblending, centres and neighbour masks decided on each
 # metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
@@ -435,48 +413,25 @@ def unit_num(unit):
     NUMBER_LIST via set_config_number_list."""
     return "-" + unit.replace(".", "-")
 
-# Photometry is on when tractor.bands is named, and photo-z with frostz_photoz:
-# true or a named frostz.bundle (run_config.apply_defaults).
-TRACTOR_PHOTOMETRY = config["tractor_photometry"]
-TRACTOR_CFG = config.get("tractor") or {}
-FROSTZ_PHOTOZ = config["frostz_photoz"]
-FROSTZ_CFG = config.get("frostz") or {}
+# What a run computes from the coadds of its bands (run_config.py).
+TRACTOR_CFG = config["tractor"]
+TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
+FROSTZ_BUNDLE = run_config.photoz_bundle(config)
+FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
+APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
 try:
     TRACTOR_BANDS = run_config.photometry_bands(config)
     FETCHED_BANDS = run_config.fetched_bands(config)
 except ValueError as err:
     raise WorkflowError(str(err)) from None
-if TRACTOR_PHOTOMETRY and not TRACTOR_BANDS:
-    raise WorkflowError(
-        "Photometry needs tractor.bands, the bands to measure, which every "
-        "tile must have (e.g. u,g,r,i,z).")
-if FROSTZ_PHOTOZ:
-    if not FROSTZ_CFG.get("bundle"):
-        raise WorkflowError(
-            "frostz_photoz: true needs frostz.bundle, the trained weights, or "
-            "inputs.aux, the directory that holds them.")
-    if not TRACTOR_PHOTOMETRY:
-        raise WorkflowError(
-            "frostz.bundle needs photometry: name tractor.bands.")
-    if not TRACTOR_CFG.get("dust_map"):
-        raise WorkflowError(
-            "frostz.bundle needs tractor.dust_map: photo-z are fitted to "
-            "dereddened fluxes.")
+if FROSTZ_PHOTOZ and not TRACTOR_CFG.get("dust_map"):
+    raise WorkflowError("frostz.bundle needs tractor.dust_map: photo-z are fitted to "
+                        "dereddened fluxes.")
 if TRACTOR_PHOTOMETRY:
-    _band_dirs = TRACTOR_CFG["band_dirs"]
-    if isinstance(_band_dirs, (str, Path)):
-        _band_dirs = [_band_dirs]
-    for _bd in _band_dirs:
+    for _bd in TRACTOR_CFG["band_dirs"]:
         if not Path(_bd).is_dir():
             raise WorkflowError(
                 f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
-    if TRACTOR_CFG.get("dust_map") and not Path(TRACTOR_CFG["dust_map"]).is_file():
-        raise WorkflowError(
-            f"tractor.dust_map={TRACTOR_CFG['dust_map']!r} does not exist on disk.")
-if FROSTZ_PHOTOZ:
-    if not Path(FROSTZ_CFG["bundle"]).is_file():
-        raise WorkflowError(
-            f"frostz.bundle={FROSTZ_CFG['bundle']!r} does not exist on disk.")
 if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
                           or OWN_STAR_COLOUR_CAT or BPZ_DIR
                           or INPUTS.get("star_colours")
@@ -491,18 +446,6 @@ if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
 if not TRACTOR_PHOTOMETRY:
     logger.info("tractor.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
-
-# Photometry of every row on its own five images, from finished catalogues.
-APERTURE_CFG = config.get("aperture_photometry") or {}
-if APERTURE_CFG:
-    for _key in ("band_dirs", "bands", "dust_map", "bundle"):
-        if not APERTURE_CFG.get(_key):
-            raise WorkflowError(
-                f"aperture_photometry needs aperture_photometry.{_key}.")
-    if not PER_IMAGE_DETECTION:
-        raise WorkflowError(
-            "aperture_photometry needs per_image_detection: true, whose "
-            "catalogues hold each image's own positions.")
 
 # The column lists that optional stages append to final_cat.param, in order.
 FINAL_CAT_EXTRA_PARAMS = [
@@ -556,7 +499,7 @@ def aperture_phot(tile):
 
 
 def aperture_targets():
-    return [aperture_phot(t) for t in TILES] if APERTURE_CFG else []
+    return [aperture_phot(t) for t in TILES] if APERTURE_PHOTOMETRY else []
 
 
 def exposure_read(tile):

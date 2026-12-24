@@ -1,30 +1,16 @@
 #!/usr/bin/env python3
-"""Resolve a run config: config.yaml with SP_RUN_CONFIG merged on top, then
-two tables of defaults filling whatever is still unset -- `input_types:`
-entry for input_type, overridden by the `machines:` entry for
-(machine, input_type). One definition shared by the Snakefile, bin/sp and
-container.py.
-
-Precedence, lowest first: config.yaml's top level < input_types[input_type]
-< machines[machine][input_type] < the run config. config.yaml's top level
-sits beneath both tables only because it sets none of the keys they carry;
-tests/unit/test_run_config.py holds it to that.
-
-CLI (used by bin/sp): run_config.py CONFIG_YAML RUN_CONFIG KEY[.SUBKEY]
-prints the resolved value, or an empty line if unset. RUN_CONFIG may be "".
+"""Resolve a run config: workflow/config.yaml's own keys, then those it holds for the
+run's `input_type`, then those of its `machine`, then the run config's, each over the
+last, and what follows from them. One definition, for the Snakefile and the scripts.
 """
 
 import getpass
 import itertools
-import os
 import re
 import sys
 
 import yaml
 
-PLACEHOLDER = "TBD"
-# The tables themselves: read here, never defaults or $-expanded.
-TABLES = ("input_types", "machines")
 # `run` is required in its own right, not only through `$run` in the paths:
 # it names the campaign's merged catalogues, so a run config whose paths
 # never mention `$run` must still set it.
@@ -33,13 +19,11 @@ REQUIRED = ("run", "machine", "tile_list", "inputs.tiles", "inputs.exposures",
 # tractor_package.constants.BANDS, copied because the Snakefile reads this file
 # outside the container.
 BANDS = ("u", "g", "r", "i", "z", "z2")
-# Files of `inputs.aux`: the dust map and photo-z weights `sp stage` fetches,
-# and the Gaia DR4 catalogue of the whole survey a user builds once.
+# Files of `inputs.aux`, which `sp stage` fetches: the dust map, the photo-z weights and
+# the stars of Gaia DR4 over the whole survey.
 DUST_MAP = "sfd_ebv.fits"
 FROSTZ_BUNDLE = "frostz_bundle-v1-own.npz"
 GAIA_DR4 = "gaia_dr4_unions.h5"
-# The psf_star_selection values whose veto is defined on Gaia DR4.
-GAIA_DR4_SELECTIONS = ("star_selection_hsm_gaia_dr4", "star_selection_locus_gaia_dr4")
 # psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
 # its colour term. tests/module/test_psfex_reg.py holds them to psfex_reg.py.
 PIXEL_PSF_PRIORS = {
@@ -70,14 +54,8 @@ _VAR_RE = re.compile(r"\$\{(\w+)\}|\$(\w+)")
 
 
 def _expand(value, variables):
-    """Replace $name / ${name} for each set name in `variables`.
-
-    Names come from every top-level scalar in the config plus `base_dir` from
-    the machines: entry and `USER`, whoever runs, so a run config can name its own shorthands -- a long
-    output root written once and reused, rather than repeated per path. An
-    unknown name is left as-is, which is what makes the "unresolved" check
-    below able to see it.
-    """
+    """Replace $name / ${name} by each name set in `variables`. An unknown name is left
+    as it is, for `unresolved` to see."""
     if isinstance(value, str):
         return _VAR_RE.sub(
             lambda m: str(variables.get(m.group(1) or m.group(2))
@@ -91,85 +69,52 @@ def _expand(value, variables):
     return value
 
 
-def apply_defaults(config):
-    """Fill unset keys from the input_types: and machines: tables, in place.
-
-    The machine is the run config's `machine:`, else SP_MACHINE.
-    input_types[input_type] holds what follows from the kind of input alone
-    (the PSF model, the tile detection); machines[machine][input_type] holds
-    where things are on that machine, and wins where the two overlap.
-
-    A key already in `config` wins; for dict values (`inputs`, `outputs`) the
-    merge is per sub-key. Every resolved key then has `$name` / `${name}`
-    expanded: `$base_dir` is machines[machine].base_dir, `$USER` whoever runs,
-    and any top-level scalar is a variable too (`$run` is the top-level `run:`).
-
-    Last, the switches that follow another key are filled where unset: native
-    detection columns are on, per-image detection follows them, Tractor photometry
-    follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
-    in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
-    sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set;
-    `frostz_photoz: true` alone reads the weights in `inputs.aux`,
-    `hsc_z_fit: true` the z coadds in `inputs.tiles`, `aperture_photometry: true`
-    what Tractor and the photo-z read, and a star
-    selection with Gaia DR4's binaries the catalogue there.
-    """
-    input_type = config.get("input_type", "data")
-    machine = config["machine"] = config.get("machine") or os.environ.get("SP_MACHINE")
-    entry = (config.get("machines") or {}).get(machine) or {}
-    defaults = merge((config.get("input_types") or {}).get(input_type) or {},
-                     entry.get(input_type) or {})
-    # Resolve top-level scalar shorthands against each other before expanding
-    # paths: re.sub does not rescan substitutions in one pass. Stop at a
-    # fixpoint or ten passes; unresolved() catches remaining $ references,
-    # including cycles.
-    variables = {k: v for k, v in config.items()
-                 if isinstance(v, (str, int, float))}
-    variables["base_dir"] = entry.get("base_dir")
+def expand(config):
+    """The config with its $variables written out: any top-level scalar is one, such as
+    `$run` and `$base_dir`, and `$USER` is whoever runs. So a run config can name its own
+    shorthands, a long root written once."""
+    variables = {k: v for k, v in config.items() if isinstance(v, (str, int, float))}
     variables["USER"] = getpass.getuser()
+    # They may name one another, and re.sub does not rescan what it put in: repeat
+    # until nothing changes. A cycle keeps its `$`, which `unresolved` reports.
     for _ in range(10):
-        resolved = {k: (_expand(v, variables) if isinstance(v, str) else v)
-                    for k, v in variables.items()}
+        resolved = _expand(variables, variables)
         if resolved == variables:
             break
         variables = resolved
-    for key, default in defaults.items():
-        if isinstance(default, dict):
-            config[key] = merge(default, config.get(key) or {})
-        else:
-            config.setdefault(key, default)
-    for key in config:
-        if key not in TABLES:
-            config[key] = _expand(config[key], variables)
-    for key, value in (
-            ("tractor_photometry", bool(get(config, "tractor.bands")
-                                        or get(config, "tractor.band_dirs"))),
-            ("frostz_photoz", bool(get(config, "frostz.bundle")))):
-        config.setdefault(key, value)
-    if config["tractor_photometry"]:
-        tractor = config["tractor"] = config.get("tractor") or {}
-        tractor.setdefault("band_dirs", [get(config, "inputs.tiles")])
-        if input_type == "data" and get(config, "inputs.aux"):
-            tractor.setdefault("dust_map", f"{get(config, 'inputs.aux')}/{DUST_MAP}")
-    if config["frostz_photoz"]:
-        frostz = config["frostz"] = config.get("frostz") or {}
-        if get(config, "inputs.aux"):
-            frostz.setdefault("bundle", f"{get(config, 'inputs.aux')}/{FROSTZ_BUNDLE}")
-    if config.get("hsc_z_fit"):
-        config.setdefault("hsc_z_dir", get(config, "inputs.tiles"))
-    if config.get("aperture_photometry"):
-        aperture = config["aperture_photometry"]
-        aperture = config["aperture_photometry"] = {} if aperture is True else aperture
-        for key, source in (("band_dirs", "tractor.band_dirs"), ("bands", "tractor.bands"),
-                            ("dust_map", "tractor.dust_map"), ("bundle", "frostz.bundle")):
-            if get(config, source):
-                aperture.setdefault(key, get(config, source))
-    if (input_type == "data" and get(config, "inputs.aux")
-            and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
-            and not config.get("gaia_binary_cat")):
-        config["gaia_binary_cat"] = f"{get(config, 'inputs.aux')}/{GAIA_DR4}"
-    config.setdefault("per_image_detection", True)
+    return _expand(config, variables)
+
+
+def derive(config):
+    """Fill, in place, the paths that follow from other keys. With photometry the bands'
+    coadds are in `inputs.tiles`, where the joint fit finds Subaru's z too, on data; the
+    files all tiles read are in `inputs.aux`."""
+    inputs = config["inputs"]
+    aux, data = inputs.get("aux"), config["input_type"] == "data"
+    tractor = config.setdefault("tractor", {})
+    if tractor.get("bands"):
+        tractor.setdefault("band_dirs", [inputs["tiles"]])
+        if aux:
+            tractor.setdefault("dust_map", f"{aux}/{DUST_MAP}")
+            config.setdefault("frostz", {}).setdefault("bundle", f"{aux}/{FROSTZ_BUNDLE}")
+        if data:
+            config.setdefault("hsc_z_dir", inputs["tiles"])
+    if not config["hsc_z_fit"]:
+        config.pop("hsc_z_dir", None)
+    if aux and config["psf_star_selection"] != "star_selection":
+        config.setdefault("gaia_binary_cat", f"{aux}/{GAIA_DR4}")
     return config
+
+
+def photoz_bundle(config):
+    """The photo-z weights of a run that makes photo-z, or None: they need photometry."""
+    return (get(config, "tractor.bands") and get(config, "frostz.bundle")) or None
+
+
+def aperture_photometry(config):
+    """Whether the run measures each row on its own five images."""
+    return bool(config["aperture_photometry"] and photoz_bundle(config)
+                and config["per_image_detection"])
 
 
 def get(config, dotted):
@@ -190,15 +135,11 @@ def _dollar_keys(value, prefix):
 
 
 def unresolved(config):
-    """REQUIRED keys that are unset, the placeholder, or hold an unexpanded
-    $variable, then every other resolved value (recursively through
-    inputs/outputs; the tables themselves excluded) that still holds one
-    (e.g. `$run` with no `run:` set, or a misspelt name)."""
+    """The REQUIRED keys that are unset, then every key that holds a $variable nothing
+    sets, such as `$run` without `run:`, or a misspelt name."""
     missing = [k for k in REQUIRED
-               if get(config, k) in (None, "", PLACEHOLDER)
-               or "$" in str(get(config, k))]
-    dollar = [k for key in config if key not in TABLES
-              for k in _dollar_keys(config[key], key)]
+               if not get(config, k) or "$" in str(get(config, k))]
+    dollar = [k for key in config for k in _dollar_keys(config[key], key)]
     return missing + [k for k in dollar if k not in missing]
 
 
@@ -214,10 +155,7 @@ def band_choices(config):
 
 def with_bands(config, bands):
     """The config of tiles measured in `bands`, one of its band_choices."""
-    listed = get(config, "tractor.bands")
-    return {**config, **{key: {**config[key], "bands": bands}
-                         for key in ("tractor", "aperture_photometry")
-                         if get(config, f"{key}.bands") == listed and listed}}
+    return {**config, "tractor": {**config["tractor"], "bands": bands}}
 
 
 def photometry_bands(config):
@@ -234,8 +172,7 @@ def photometry_bands(config):
 def fetched_bands(config):
     """The bands whose tiles `sp stage` puts in `inputs.tiles`: r and, unless
     `tractor.band_dirs` says the others are elsewhere, those measured."""
-    here = (config.get("tractor_photometry")
-            and get(config, "tractor.band_dirs") == [get(config, "inputs.tiles")])
+    here = get(config, "tractor.band_dirs") == [get(config, "inputs.tiles")]
     return photometry_bands(config) if here else ["r"]
 
 
@@ -259,8 +196,8 @@ def fitted_psf_prior(config):
         why = "the simulated stars have no colours (gaia_colour_cat)"
     elif config.get("bpz_dir") and config.get("bpz_table"):
         return prior, ""
-    elif not config.get("frostz_photoz"):
-        why = "galaxies have no colours without photo-z (frostz.bundle)"
+    elif not photoz_bundle(config):
+        why = "galaxies have no colours without photo-z (tractor.bands, frostz.bundle)"
     else:
         bands = photometry_bands(config)
         if len(bands) < 2:
@@ -279,10 +216,9 @@ def fetches_gaia(config):
 
 
 def lacks_gaia_binaries(config):
-    """Whether the PSF star selection vetoes Gaia DR3's binaries and no
+    """Whether the PSF star selection vetoes Gaia's binaries and no
     `gaia_binary_cat` holds them."""
-    return ((config.get("psf_star_selection") or "star_selection")
-            not in ("star_selection", *GAIA_DR4_SELECTIONS)
+    return (config["psf_star_selection"] != "star_selection"
             and not config.get("gaia_binary_cat"))
 
 
@@ -305,20 +241,13 @@ def fetches_exposure_gaia(config):
 
 
 def listed(defaults):
-    """The keys a run config may set, as one tree: config.yaml's own and those its
-    tables hold."""
-    kinds = defaults["input_types"]
+    """The keys a run config may set, as one tree: config.yaml's own and those of its
+    input types and machines."""
     tree = {}
-    for entry in kinds.values():
+    for entry in (*defaults["input_types"].values(), *defaults["machines"].values()):
         tree = merge(tree, entry)
-    for machine in defaults["machines"].values():
-        tree = merge(tree, {"shards": machine.get("shards") or {}})
-        for kind in kinds:
-            tree = merge(tree, machine.get(kind) or {})
-    tree = merge(tree, defaults)
-    tree["machines"] = {name: {**machine, **dict.fromkeys(kinds, tree)}
-                        for name, machine in defaults["machines"].items()}
-    return tree
+    return merge(tree, {k: v for k, v in defaults.items()
+                        if k not in ("input_types", "machines")})
 
 
 def unknown_keys(tree, run, prefix=""):
@@ -352,18 +281,15 @@ def load(config_yaml, run=None):
     if not isinstance(run, dict):
         run = read(run) if run else {}
     used = {name for match in _VAR_RE.findall(str(run)) for name in match}
-    tree = listed(defaults)
-    unknown = unknown_keys(tree, run)
+    unknown = unknown_keys(listed(defaults), run)
     if refused := [k for k in unknown if k not in used]:
         sys.exit(f"sp: the run config sets {', '.join(refused)}, which "
                  "workflow/config.yaml does not have. A setting that is gone has "
                  "one value now, in the rule or ini file that uses it.")
-    tables = {k: defaults.pop(k) for k in TABLES}
-    config = apply_defaults(merge({**with_values(defaults), **tables}, run))
+    kinds, machines = defaults.pop("input_types"), defaults.pop("machines")
+    config = with_values(defaults)
+    for layer in (kinds.get(run.get("input_type") or defaults["input_type"], {}),
+                  machines.get(run.get("machine"), {}), run):
+        config = merge(config, layer)
+    config = derive(expand(config))
     return {k: v for k, v in config.items() if k not in unknown}
-
-
-if __name__ == "__main__":
-    config_yaml, run_config, key = sys.argv[1:4]
-    value = get(load(config_yaml, run_config or None), key)
-    print("" if value is None else value)
