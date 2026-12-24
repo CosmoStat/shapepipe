@@ -15,6 +15,8 @@ split them:
 * an island touching no footprint belongs to the nearest one if that is
   closer than ``MIN_SEP`` pixels: the same object with its noise peak
   displaced, or a companion the round image does not separate;
+* an island on light that no footprint holds but a brighter object spreads
+  there (``NO_ROW``) is that light;
 * any other island is a new object, at the island's peak.
 
 A new object's footprint is a disc of ``DISC_RADIUS`` pixels. The round image
@@ -27,6 +29,8 @@ import numpy as np
 from scipy import ndimage
 from scipy.spatial import cKDTree
 
+from shapepipe.utilities.detection import NO_ROW
+
 # Closest an island may lie to a round footprint (pixels, centre to centre)
 # and still be a new object. Larger than a new object's disc.
 MIN_SEP = 5.0
@@ -37,9 +41,6 @@ DISC_RADIUS = 2.5
 
 # PSF_DET column: how the PSF-filtered image detected the object.
 DET_OWN, DET_SHARED, DET_NEAR, DET_NEW = 1, 2, 3, 4
-
-# Label of a footprint whose object is not kept.
-NO_ROW = -1
 
 _EIGHT = np.ones((3, 3), int)
 
@@ -165,13 +166,15 @@ def draw_discs(seg, peaks, labels, radius=DISC_RADIUS):
         cut[((gx - x) ** 2 + (gy - y) ** 2 <= radius**2) & (cut == 0)] = lab
 
 
-def choose(labels, detected, image):
+def choose(labels, level, detected, image):
     """Keep the objects that the PSF-filtered image detects, and add its own.
 
     Parameters
     ----------
     labels : numpy.ndarray
         Footprints on the round image, 1 to n, 0 for sky
+    level : numpy.ndarray
+        Light each of the n stands on
     detected : numpy.ndarray of bool
         Pixels detected on the PSF-filtered image
     image : numpy.ndarray
@@ -182,19 +185,25 @@ def choose(labels, detected, image):
     labels : numpy.ndarray
         Footprints of the kept objects, then of the new ones, 1 to m;
         ``NO_ROW`` for those of the others
+    level : numpy.ndarray
+        Light each of the m objects stands on, 0 for a new one
     status : numpy.ndarray
         ``PSF_DET`` of the m objects
     """
     status, islands, new, boxes = assign_islands(
         labels, detected, return_boxes=True
     )
+    # An island on the light of a brighter object is that light.
+    lit = np.unique(islands[(labels == NO_ROW) & detected])
+    new = new[~np.isin(new, lit)]
     kept = np.array(sorted(status), int)
-    number = np.full(labels.max() + 1, NO_ROW, labels.dtype)
+    # The last entry is that of the label NO_ROW, -1.
+    number = np.full(labels.max() + 2, NO_ROW, labels.dtype)
     number[0] = 0
     number[kept] = np.arange(1, len(kept) + 1)
     labels = number[labels]
     added = np.arange(len(kept) + 1, len(kept) + len(new) + 1)
     draw_discs(labels, island_peaks(image, islands, new, boxes=boxes), added)
-    return labels, np.array(
+    return labels, np.r_[level[kept - 1], np.zeros(len(new))], np.array(
         [status[k] for k in kept] + [DET_NEW] * len(new), np.int32
     )

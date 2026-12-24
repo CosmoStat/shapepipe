@@ -29,8 +29,6 @@ from scipy.ndimage import median_filter
 from scipy.signal import oaconvolve
 from scipy.spatial import cKDTree
 
-FWHM_TO_SIGMA = 1.0 / 2.3548200450309493
-
 # How far a peak must stand above its saddle to be an object, in sigma of the
 # filtered noise.
 DEPTH = 2.0
@@ -410,12 +408,17 @@ RING = 7, 11
 
 @njit(cache=True)
 def _under(filt, labels, peaks, host):
-    """Light that each object connected to a brighter one stands on: the median
-    of the filtered image in a ring about its peak, or, if larger, the light
-    opposite that brighter one's centre, whose spikes and rings are alike on
-    both sides."""
+    """Light that each object connected to a brighter one stands on, 0 for the
+    others.
+
+    ``most``, for the choice of objects: the median of the filtered image in a
+    ring about its peak, or, if larger, the light opposite that brighter one's
+    centre, whose spikes and rings are alike on both sides. ``level``, for its
+    footprint and photometry: the ring's lower quartile, since a close
+    companion fills part of the ring."""
     ny, nx = filt.shape
-    out = np.zeros(len(peaks))
+    most = np.zeros(len(peaks))
+    level = np.zeros(len(peaks))
     ring = np.empty((2 * RING[1] + 1) ** 2)
     for k in range(len(peaks)):
         if host[k] == k or host[k] < 0:
@@ -427,11 +430,26 @@ def _under(filt, labels, peaks, host):
                 if RING[0] ** 2 <= (y - y0) ** 2 + (x - x0) ** 2 <= RING[1] ** 2:
                     ring[n] = filt[y, x]
                     n += 1
-        out[k] = np.median(ring[:n])
+        most[k] = np.median(ring[:n])
+        level[k] = np.percentile(ring[:n], 25)
         y, x = 2 * peaks[host[k]] - peaks[k]
         if 0 <= y < ny and 0 <= x < nx and labels[y, x] > 0:
-            out[k] = max(out[k], filt[y, x])
-    return out
+            most[k] = max(most[k], filt[y, x])
+    return most, np.maximum(level, 0)
+
+
+# Label of light that is no object's own.
+NO_ROW = -1
+
+
+@njit(cache=True)
+def _trim(labels, filt, threshold, level):
+    """Take the pixels that are below threshold without the light their object
+    stands on out of its footprint."""
+    for i in range(labels.size):
+        k = labels.flat[i] - 1
+        if k >= 0 and level[k] > 0 and filt.flat[i] - level[k] <= threshold.flat[i]:
+            labels.flat[i] = NO_ROW
 
 
 def detect(filt, noise, nsigma, **rule):
@@ -441,20 +459,24 @@ def detect(filt, noise, nsigma, **rule):
     Returns
     -------
     labels : numpy.ndarray
-        1 to n, 0 for sky.
+        1 to n, 0 for sky, :data:`NO_ROW` for the light a footprint would hold
+        only thanks to a brighter object.
     peaks : numpy.ndarray
         ``(n, 2)`` pixel ``(row, col)`` of each object's peak.
+    level : numpy.ndarray
+        Light each object stands on; 0 if no brighter one is connected to it.
     """
     labels, peaks, host = segment(filt, noise, nsigma, **rule)
     at = tuple(peaks.T)
     height, threshold = filt[at].astype(float), nsigma * noise[at].astype(float)
-    light = np.maximum(
-        wings(labels, peaks, height, threshold), _under(filt, labels, peaks, host)
-    )
+    most, level = _under(filt, labels, peaks, host)
+    light = np.maximum(wings(labels, peaks, height, threshold), most)
     keep = height - light > threshold
     number = np.zeros(len(peaks) + 1, labels.dtype)
     number[1:][keep] = np.arange(1, keep.sum() + 1)
-    return number[labels], peaks[keep]
+    labels = number[labels]
+    _trim(labels, filt, noise * np.float32(nsigma), level[keep])
+    return labels, peaks[keep], level[keep]
 
 
 # --------------------------------------------------------------------------- #
@@ -473,19 +495,19 @@ CROWDED, MERGED, SATURATED, TRUNCATED, APERTURE = 1, 2, 4, 8, 16
 
 
 @njit(cache=True)
-def _light(image, var, labels, own, y, x, cy, cx):
-    """Light and noise variance of a pixel, and whether they are its own. A
-    pixel of another object or without data takes those of the pixel opposite
+def _light(image, level, var, labels, own, y, x, cy, cx):
+    """Light above ``level`` and noise variance of a pixel, and whether they are
+    its own. A pixel of another object or without data takes those of the pixel opposite
     the centre ``(cy, cx)``, or nothing if that one is no better."""
     ny, nx = image.shape
     lab = labels[y, x]
     if (lab == 0 or lab == own) and var[y, x] < np.inf:
-        return image[y, x], var[y, x], True
+        return image[y, x] - level, var[y, x], True
     y, x = int(np.floor(2 * cy - y + 0.5)), int(np.floor(2 * cx - x + 0.5))
     if 0 <= y < ny and 0 <= x < nx:
         lab = labels[y, x]
         if (lab == 0 or lab == own) and var[y, x] < np.inf:
-            return image[y, x], var[y, x], False
+            return image[y, x] - level, var[y, x], False
     return 0.0, 0.0, False
 
 
@@ -500,7 +522,7 @@ def _box(cy, cx, ry, rx, shape):
 
 
 @njit(cache=True)
-def _kron(image, var, labels, own, cy, cx, cyy, cxx, cxy, gain):
+def _kron(image, level, var, labels, own, cy, cx, cyy, cxx, cxy, gain):
     """Kron flux, its variance, and the ``FLAGS`` it raises."""
     # Half-sizes of the ellipse of unit radius.
     ry = 1 / np.sqrt(cyy - cxy * cxy / (4 * cxx))
@@ -520,8 +542,8 @@ def _kron(image, var, labels, own, cy, cx, cyy, cxx, cxy, gain):
             area += 1
             lab = labels[y, x]
             if (lab == 0 or lab == own) and var[y, x] < np.inf:
-                first += np.sqrt(r2) * image[y, x]
-                total += image[y, x]
+                first += np.sqrt(r2) * (image[y, x] - level)
+                total += image[y, x] - level
             else:
                 lost += 1
     if 10 * lost > area:
@@ -539,7 +561,7 @@ def _kron(image, var, labels, own, cy, cx, cyy, cxx, cxy, gain):
             dy, dx = y - cy, x - cx
             if cyy * dy * dy + cxx * dx * dx + cxy * dx * dy > radius ** 2:
                 continue
-            value, v, good = _light(image, var, labels, own, y, x, cy, cx)
+            value, v, good = _light(image, level, var, labels, own, y, x, cy, cx)
             area += 1
             lost += not good
             flux += value
@@ -552,7 +574,7 @@ def _kron(image, var, labels, own, cy, cx, cyy, cxx, cxy, gain):
 
 
 @njit(cache=True)
-def _half_light(image, var, labels, own, cy, cx, flux, limit):
+def _half_light(image, level, var, labels, own, cy, cx, flux, limit):
     """Radius of the circle that holds half of ``flux``, out to ``limit``."""
     step = limit / GROWTH_STEPS
     growth = np.zeros(GROWTH_STEPS)
@@ -562,7 +584,7 @@ def _half_light(image, var, labels, own, cy, cx, flux, limit):
             dy, dx = y - cy, x - cx
             if np.hypot(dy, dx) > limit + 0.75:
                 continue
-            value, _, _ = _light(image, var, labels, own, y, x, cy, cx)
+            value, _, _ = _light(image, level, var, labels, own, y, x, cy, cx)
             value /= GROWTH_FINE ** 2
             for i in range(GROWTH_FINE):
                 fy = dy + (i + 0.5) / GROWTH_FINE - 0.5
@@ -581,7 +603,7 @@ def _half_light(image, var, labels, own, cy, cx, flux, limit):
 
 
 @njit(cache=True)
-def _windowed(image, var, labels, own, cy, cx, sigma, gain):
+def _windowed(image, level, var, labels, own, cy, cx, sigma, gain):
     """Centre, second moments, flux and its error under a Gaussian window of
     width ``sigma`` that is moved to the light's centre."""
     reach = 4 * sigma
@@ -598,7 +620,7 @@ def _windowed(image, var, labels, own, cy, cx, sigma, gain):
                 if r2 > reach * reach:
                     continue
                 w = np.exp(-0.5 * r2 / sigma ** 2)
-                value, v, _ = _light(image, var, labels, own, i, j, y, x)
+                value, v, _ = _light(image, level, var, labels, own, i, j, y, x)
                 if gain > 0 and value > 0:
                     v += value / gain
                 noise += w * w * v
@@ -622,12 +644,12 @@ def _windowed(image, var, labels, own, cy, cx, sigma, gain):
 
 
 @njit(cache=True)
-def _fwhm(image, labels, own, box, cy, cx, bottom, top, widest):
+def _fwhm(image, level, labels, own, box, cy, cx, bottom, top, widest):
     """FWHM of the Gaussian fitted to the footprint's pixels between two levels."""
     s = sx = sxx = sy = sxy = 0.0
     for y in range(box[0], box[1] + 1):
         for x in range(box[2], box[3] + 1):
-            value = image[y, x]
+            value = image[y, x] - level
             if labels[y, x] != own or value <= bottom or value >= top:
                 continue
             w, r2, log = value * value, (y - cy) ** 2 + (x - cx) ** 2, np.log(value)
@@ -670,7 +692,7 @@ def _boxes(labels, n):
 
 
 @njit(cache=True, parallel=True)
-def _measure(image, var, labels, moments, box, touches, gain, saturation):
+def _measure(image, var, labels, levels, moments, box, touches, gain, saturation):
     n = len(moments)
     out = np.zeros((n, 11))
     flags = np.zeros((n, 2), np.int32)
@@ -682,7 +704,7 @@ def _measure(image, var, labels, moments, box, touches, gain, saturation):
         cyy, cxx, cxy = xx / det, yy / det, -2 * xy / det
         half = np.sqrt(0.25 * (xx - yy) ** 2 + xy * xy)
         a2, b2 = 0.5 * (xx + yy) + half, 0.5 * (xx + yy) - half
-        b = box[k]
+        b, level = box[k], levels[k]
         peak = -np.inf
         for y in range(b[0], b[1] + 1):
             for x in range(b[2], b[3] + 1):
@@ -694,14 +716,14 @@ def _measure(image, var, labels, moments, box, touches, gain, saturation):
         if b[0] == 0 or b[2] == 0 or b[1] == ny - 1 or b[3] == nx - 1:
             flag |= TRUNCATED
         flux, noise, more = _kron(
-            image, var, labels, own, cy, cx, cyy, cxx, cxy, gain
+            image, level, var, labels, own, cy, cx, cyy, cxx, cxy, gain
         )
         flag |= more
         radius = _half_light(
-            image, var, labels, own, cy, cx, flux, REACH * np.sqrt(a2)
+            image, level, var, labels, own, cy, cx, flux, REACH * np.sqrt(a2)
         )
         w = _windowed(
-            image, var, labels, own, cy, cx, max(radius, 0.5) * 2 / 2.35, gain
+            image, level, var, labels, own, cy, cx, max(radius, 0.5) * 2 / 2.35, gain
         )
         if w[7]:
             flag |= APERTURE
@@ -725,14 +747,14 @@ def _measure(image, var, labels, moments, box, touches, gain, saturation):
         out[k, 8] = np.sqrt(noise)
         out[k, 9] = radius
         out[k, 10] = _fwhm(
-            image, labels, own, b, cy, cx, peak / 5, saturation[k],
+            image, level, labels, own, b, cy, cx, (peak - level) / 5, saturation[k] - level,
             np.sqrt(a2 * b2),
         )
         flags[k] = flag, bad
     return out, flags
 
 
-def measure(image, var, labels, filt, *, gain=0.0, saturation=np.inf):
+def measure(image, var, labels, level, filt, *, gain=0.0, saturation=np.inf):
     """Positions, fluxes and sizes of the objects of a segmented image.
 
     Light under another object's footprint, or where there are no data, is
@@ -746,6 +768,8 @@ def measure(image, var, labels, filt, *, gain=0.0, saturation=np.inf):
         Its noise variance; infinite where there are no data.
     labels : numpy.ndarray
         Footprints, 1 to n, from :func:`detect`.
+    level : numpy.ndarray
+        Light each object stands on, from :func:`detect`; it is subtracted.
     filt : numpy.ndarray
         The filtered image, whose light in the footprint gives the first
         centre and the apertures' ellipse.
@@ -764,7 +788,7 @@ def measure(image, var, labels, filt, *, gain=0.0, saturation=np.inf):
     moments = _moments(labels, filt, n)
     box, touches = _boxes(labels, n)
     out, flags = _measure(
-        image, var, labels, moments, box, touches, float(gain),
+        image, var, labels, level, moments, box, touches, float(gain),
         np.broadcast_to(np.asarray(saturation, float), n).copy(),
     )
     y, x, yy, xx, xy, win, win_err, auto, auto_err, radius, fwhm = out.T

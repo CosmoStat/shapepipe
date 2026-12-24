@@ -30,29 +30,35 @@ def flags_under(labels, flags, n):
     out = np.zeros(n + 1, np.int32)
     for y in range(labels.shape[0]):
         for x in range(labels.shape[1]):
-            out[labels[y, x]] |= flags[y, x]
+            if labels[y, x] > 0:
+                out[labels[y, x]] |= flags[y, x]
     return out[1:]
 
 
-def stamps(image, var, labels, x, y, size):
-    """``VIGNET``: a stamp of ``size`` pixels per object, whose pixel
-    ``size // 2`` is the one that holds the object's centre ``(x, y)``,
-    counted from 1. Pixels off the image, without data or of another object
-    are :data:`MASKED`."""
-    ny, nx = image.shape
-    half = size // 2
-    out = np.full((len(x), size, size), MASKED, np.float32)
+def cut(array, x, y, size, fill):
+    """A stamp of ``size`` pixels per object, whose pixel ``size // 2`` is the
+    one that holds the object's centre ``(x, y)``, counted from 1; ``fill`` off
+    the array."""
+    ny, nx = array.shape
+    out = np.full((len(x), size, size), fill, array.dtype)
     for k in range(len(x)):
-        x0 = int(x[k] - 1 + 0.49999) - half
-        y0 = int(y[k] - 1 + 0.49999) - half
+        x0 = int(x[k] - 1 + 0.49999) - size // 2
+        y0 = int(y[k] - 1 + 0.49999) - size // 2
         rows = slice(max(y0, 0), min(y0 + size, ny))
         cols = slice(max(x0, 0), min(x0 + size, nx))
-        lab = labels[rows, cols]
-        own = ((lab == 0) | (lab == k + 1)) & np.isfinite(var[rows, cols])
         out[k, rows.start - y0:rows.stop - y0, cols.start - x0:cols.stop - x0] = (
-            np.where(own, image[rows, cols], MASKED)
+            array[rows, cols]
         )
     return out
+
+
+def stamps(image, var, labels, x, y, size):
+    """``VIGNET``: a stamp per object (:func:`cut`), :data:`MASKED` off the
+    image, where there are no data and on other objects."""
+    label = cut(labels, x, y, size, detection.NO_ROW)
+    own = np.arange(1, len(x) + 1)[:, None, None]
+    good = ((label == 0) | (label == own)) & cut(np.isfinite(var), x, y, size, False)
+    return np.where(good, cut(image, x, y, size, 0), np.float32(MASKED))
 
 
 def magnitudes(flux, error, zero_point):
@@ -111,21 +117,21 @@ def detect_image(
     inverse = np.where(good, 1 / np.where(good, weight, 1), np.inf).astype(np.float32)
     var = scale * inverse
     filt, filt_noise = detection.smooth(image, var, kernel)
-    labels, _ = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
+    labels, _, under = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
     status = None
     if chooser is not None:
         chooser = chooser.astype(np.float32)
         level_c, _, scale_c = detection.sky(chooser, weight, mesh, mesh_filter)
         chooser = chooser - level_c
-        found, _ = detection.detect(
+        found, _, _ = detection.detect(
             chooser, np.sqrt(scale_c * inverse), chooser_nsigma, minarea=minarea
         )
-        labels, status = choice.choose(labels, found > 0, chooser)
+        labels, under, status = choice.choose(labels, under, found > 0, chooser)
     del filt_noise, inverse
     # A new object's disc may hold no light above the sky: equal weights then.
     light = np.maximum(filt, 1e-6 * np.median(noise))
     cat = detection.measure(
-        image, var, labels, light,
+        image, var, labels, under, light,
         gain=float(header.get("GAIN", 0)),
         saturation=float(header.get("SATURATE", np.inf)) - np.median(level),
     )
@@ -165,7 +171,7 @@ def ldac(columns, header):
         if value.dtype.kind == "f":
             kind = "D" if name[0] in "XY" and name[1:2] != "2" else "E"
         else:
-            kind = "J"
+            kind = {"b1": "L", "i8": "K"}.get(value.dtype.str[1:], "J")
         size = int(np.prod(value.shape[1:]))
         dim = None if value.ndim == 1 else str(value.shape[:0:-1]).replace(" ", "")
         table.append(fits.Column(name, f"{size}{kind}", dim=dim, array=value))
