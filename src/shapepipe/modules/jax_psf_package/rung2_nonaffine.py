@@ -5,6 +5,9 @@ arbitrary non-affine optical aberrations across all 40 MegaCam CCDs (critical
 below 0.60 arcsec seeing where 23-32% of focal-plane pixel PSF variance is
 strictly non-affine):
 
+Each star's leftover sky, measured on its own outskirts, is taken off first
+(``without_leftover_sky``).
+
 Stage 1 (Exact Joint 40-CCD Bayesian Non-Affine Pixel Field):
   - Solves exposure-mean PSF P_0 on an oversampled (0.7-px or 0.5-px) grid via
     matrix-free Conjugate Gradient using DATASEC-masked vignets, fixed
@@ -28,7 +31,7 @@ Stage 2 (Unified Fisher-Optimal Cross-CCD GP + Brighter-Fatter + Chromatic):
     MegaCam WFC chromatic + Maunakea DCR layer, exact LOO, and Sigma_PSF(x)).
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 import os
 import time
@@ -42,8 +45,6 @@ import numpy as np
 
 from shapepipe.modules.jax_psf_package.chromatic import (
     ChromaticConfig,
-    evaluate_chromatic_3,
-    fit_chromatic_pixel_mode_cg,
     resolve_exposure_chromatic,
 )
 from shapepipe.modules.jax_psf_package.data import ExposureData
@@ -116,14 +117,14 @@ class Rung2NonAffineConfig:
 
     # Stage 2: Unified Fisher-optimal cross-CCD GP + brighter-fatter + chromatic
     use_stage2_gp: bool = True      # False evaluates pure Stage-1 non-affine base
-    kernel: str = "aniso_exp"       # "exp" | "aniso_exp" | "vonkarman" | "aniso_vonkarman" | "matern32" | "aniso_matern32"
+    kernel: str = "aniso_exp"       # "exp" | "aniso_exp" | "vonkarman" | "aniso_vonkarman"
     use_shared_optics: bool = False # True replaces per-exposure poly8+CCD jumps with shared 40-CCD optics prior
     optics_prior_path: Optional[str] = None
     optics_k_dyn: int = 16
     optics_poly_deg: int = 4
     optics_ccd_res_scale: float = 0.4
     fit_gp_hyper: bool = True       # Empirical-Bayes GP + (c_noise, floor)
-    fit_ccd_jumps: bool = False     # False anchors per-CCD residual jumps to star_field priors
+    fit_ccd_jumps: bool = False     # False anchors per-CCD residual jumps to the starting values
     eb_max_stars: int = 1024        # CCD-stratified EB subsample size (0 uses all training stars)
     aperture_radius: float = 10.0
     aperture_sigma_mult: float = 4.5
@@ -444,30 +445,14 @@ def _pack_ccd_tensors(
     )
 
 
-def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
-    """Run Stage 1 of standalone zero-PSFEx non-affine 40-CCD pixel PSF (``P_0`` + ``L_glob_40``).
-
-    Returns padded exposure arrays, precomputed Lanczos ``(kx, ky)``, ``L_glob_40``,
-    ``P0``, Stage-1 native predictions ``s0_s1``, ``f_hat``, ``var``, ``chi2_s1``,
-    ``base_theta_np``, and Stage-1 diagnostics.
-    """
-    t0 = time.time()
+def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
+    """Exposure-mean PSF ``P0`` on the oversampled grid, with the padded arrays it is fitted from."""
     n_nat = exp.stamp_size
     sampling = float(cfg.sampling)
     a = int(cfg.lanczos_a)
     n_mod = int(round((n_nat - 1) / sampling)) + 1
     if n_mod % 2 == 0:
         n_mod += 1
-    n_c = min(int(cfg.n_nat_var), n_nat)
-    if n_c % 2 == 0:
-        n_c += 1
-    n_v = min(n_mod, int(np.ceil((n_c - 1 + 2 * a) / sampling)) + 1)
-    if n_v % 2 == 0:
-        n_v = min(n_mod, n_v + 1)
-    if n_v % 2 == 0:
-        n_v -= 1
-    v_start = (n_mod - n_v) // 2
-    v_end = v_start + n_v
 
     N = exp.n_stars
     N_pad = next_bucket(N, STAR_BUCKETS)
@@ -524,7 +509,67 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
     p0_nat0 = render_single_stamp_with_mats(P0, kx_zero, ky_zero)
     p0_sum = float(jnp.sum(p0_nat0))
     P0 = P0 / max(p0_sum, 1e-12)
-    _, _, T_p0_init = jax_adaptive_moments(p0_nat0 / max(p0_sum, 1e-12))
+
+    return dict(
+        P0=P0, p0_nat=p0_nat0 / max(p0_sum, 1e-12), sampling=sampling, lanczos_a=a, n_nat=n_nat, n_mod=n_mod,
+        N_pad=N_pad, vig_j=vig_j, msk_j=msk_j, sky_var_j=sky_var_j, inv_gain_j=inv_gain_j, off_j=off_j,
+        ccd_j=ccd_j, psi_j=psi_j, kx_all=kx_all, ky_all=ky_all, kx_zero=kx_zero, ky_zero=ky_zero,
+        alpha_all=alpha_all, ap20=ap20,
+    )
+
+
+# @sc [decision:star_selection_psf.psf_star_background]
+SKY_MIN_RADIUS = 18.0  # native px: where a star's leftover sky is measured
+
+
+def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> ExposureData:
+    """The exposure with each star's leftover sky taken off its stamp.
+
+    The sky is the star's own: the 3-sigma clipped mean, beyond
+    ``SKY_MIN_RADIUS``, of the stamp minus the exposure's mean PSF at the star's
+    flux. It does not depend on how the image's background was made.
+    """
+    m = _fit_mean_psf(exp, cfg, tr_base)
+    N = exp.n_stars
+    model = render_single_stamp_with_mats(m["P0"], m["kx_all"], m["ky_all"])
+    flux, _, _ = flux_and_smooth_var_jax(m["vig_j"], m["msk_j"], model, m["sky_var_j"], m["inv_gain_j"])
+    rest = exp.vignets - np.asarray(flux[:, None, None] * model)[:N]
+    x = np.arange(exp.stamp_size) - exp.stamp_size // 2
+    outskirts = exp.masks & (np.hypot(x[None, :], x[:, None]) > SKY_MIN_RADIUS)
+    sky = np.zeros((N, 1, 1))
+    for _ in range(6):
+        k = outskirts & (np.abs(rest - sky) < 3.0 * exp.sky_std[:, None, None])
+        sky = np.sum(rest * k, axis=(1, 2), keepdims=True) / np.maximum(np.sum(k, axis=(1, 2), keepdims=True), 1)
+    return replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
+
+
+def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
+    """Run Stage 1 of standalone zero-PSFEx non-affine 40-CCD pixel PSF (``P_0`` + ``L_glob_40``).
+
+    Returns padded exposure arrays, precomputed Lanczos ``(kx, ky)``, ``L_glob_40``,
+    ``P0``, Stage-1 native predictions ``s0_s1``, ``f_hat``, ``var``, ``chi2_s1``,
+    ``base_theta_np``, and Stage-1 diagnostics.
+    """
+    t0 = time.time()
+    m = _fit_mean_psf(exp, cfg, tr_base)
+    P0, sampling, a, n_nat, n_mod, N_pad = (m[k] for k in ("P0", "sampling", "lanczos_a", "n_nat", "n_mod", "N_pad"))
+    vig_j, msk_j, sky_var_j, inv_gain_j = (m[k] for k in ("vig_j", "msk_j", "sky_var_j", "inv_gain_j"))
+    off_j, ccd_j, psi_j, ap20 = (m[k] for k in ("off_j", "ccd_j", "psi_j", "ap20"))
+    kx_all, ky_all, kx_zero, ky_zero = (m[k] for k in ("kx_all", "ky_all", "kx_zero", "ky_zero"))
+    alpha_all = m["alpha_all"]
+    N = exp.n_stars
+    n_c = min(int(cfg.n_nat_var), n_nat)
+    if n_c % 2 == 0:
+        n_c += 1
+    n_v = min(n_mod, int(np.ceil((n_c - 1 + 2 * a) / sampling)) + 1)
+    if n_v % 2 == 0:
+        n_v = min(n_mod, n_v + 1)
+    if n_v % 2 == 0:
+        n_v -= 1
+    v_start = (n_mod - n_v) // 2
+    v_end = v_start + n_v
+
+    _, _, T_p0_init = jax_adaptive_moments(m["p0_nat"])
     sigma_psf_nat = float(np.sqrt(max(float(T_p0_init[0]) / 2.0, 0.7)))
 
     s0_p0 = render_single_stamp_with_mats(P0, kx_all, ky_all)
@@ -697,6 +742,7 @@ def fit_rung2_nonaffine_exposure(
     te_idx = np.flatnonzero(exp.reserve)
     N = exp.n_stars
 
+    exp = without_leftover_sky(exp, cfg, tr_base)
     s1 = fit_rung2_stage1(exp, cfg, tr_base)
     L_glob_40 = s1["L_glob_40"]
     P0 = s1["P0"]
@@ -775,20 +821,6 @@ def fit_rung2_nonaffine_exposure(
         if use_chrom
         else None
     )
-    chrom_tr = (
-        dict(
-            b_ln=chrom_ctx["b_ln"][tr_idx],
-            v_dcr_45=chrom_ctx["v_dcr_45"][tr_idx],
-            valid=chrom_ctx["valid"][tr_idx],
-            tan2_z=chrom_ctx["tan2_z"],
-            dcr_u1=chrom_ctx["dcr_u1"],
-            dcr_u2=chrom_ctx["dcr_u2"],
-            T_psf=chrom_ctx["T_psf"],
-        )
-        if use_chrom
-        else None
-    )
-
     optics_ctx = None
     if cfg.use_shared_optics:
         optics_prior = load_optics_prior(cfg.optics_prior_path)
@@ -809,9 +841,6 @@ def fit_rung2_nonaffine_exposure(
         base_theta_tr=base_theta_np[tr_idx],
         chi2_tr=chi2_np[tr_idx],
         mag_tr=exp.mag[tr_idx],
-        xa_tr=exp.xa[tr_idx],
-        ya_tr=exp.ya[tr_idx],
-        ccd_tr=exp.ccd[tr_idx],
         cov_idx=te_idx,
         kernel=cfg.kernel,
         fit_gp_hyper=cfg.fit_gp_hyper,
@@ -822,15 +851,13 @@ def fit_rung2_nonaffine_exposure(
         n_irls=cfg.n_irls,
         huber_z=cfg.huber_z,
         use_brighter_fatter=cfg.use_brighter_fatter,
-        chrom_cfg=cfg.chromatic,
-        chrom_tr=chrom_tr,
+        chrom_shift_tr=chrom_ctx["shift"][tr_idx] if use_chrom else None,
         eb_max_stars=cfg.eb_max_stars,
         optics_ctx=optics_ctx,
     )
 
     pred_tot_3 = s2["pred_mean"]
     bf_slopes_3 = s2["bf_slopes_3"]
-    chrom_fit = s2["chrom_fit"]
     rob_w_tr = s2["rob_w_tr"]
 
     x_bf_all = flux_linear_bf_coord(exp.mag)
@@ -839,13 +866,7 @@ def fit_rung2_nonaffine_exposure(
         x_eval = x_bf_all if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, BF_X_FAINT)
         delta_3 = delta_3 + x_eval[:, None] * bf_slopes_3[None, :]
     if use_chrom:
-        delta_chrom_all = evaluate_chromatic_3(
-            chrom_ctx["b_ln"], chrom_ctx["v_dcr_45"],
-            exp.xa, exp.ya, exp.ccd,
-            chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
-            chrom_fit, cfg.chromatic, chrom_valid=chrom_ctx["valid"],
-        )
-        delta_3 = delta_3 + delta_chrom_all
+        delta_3 = delta_3 + chrom_ctx["shift"]
 
     ccd_deriv3_40 = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
     delta_3_pad = np.zeros((N_pad, 3), dtype=np.float64)
@@ -864,7 +885,7 @@ def fit_rung2_nonaffine_exposure(
         else:
             d3_star = pred_tot_3 - base_theta_np + x_bf_all[:, None] * bf_slopes_3[None, :]
             if use_chrom:
-                d3_star = d3_star + delta_chrom_all
+                d3_star = d3_star + chrom_ctx["shift"]
             d3_star_pad = np.zeros((N_pad, 3), dtype=np.float64)
             d3_star_pad[:N] = d3_star
             pred_star_pad = render_stage2_with_mats(
@@ -879,22 +900,6 @@ def fit_rung2_nonaffine_exposure(
         )[:N]
         x_eval = x_bf_all if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, BF_X_FAINT)
         pred_native_fp = pred_native_fp + (x_eval - x_bar)[:, None, None] * bf_nat_fp
-
-    # Optional 2D pixel chromatic mode dP/d(b_ln) (orthogonalized against base 6)
-    chrom_dP_dc = np.zeros((n_mod, n_mod), dtype=np.float64)
-    if use_chrom and (cfg.chromatic.mode == "phys_pixel" or cfg.chromatic.fit_pixel_mode):
-        db_all = chrom_ctx["b_ln"] - cfg.chromatic.ref_b_ln
-        chrom_dP_dc = fit_chromatic_pixel_mode_cg(
-            exp.vignets[tr_idx], exp.masks[tr_idx], pred_native_fp[tr_idx],
-            f_np[tr_idx], np.asarray(var)[:N][tr_idx], exp.offsets_fp[tr_idx],
-            db_all[tr_idx], chrom_ctx["valid"][tr_idx],
-            P0_np, sampling, cfg.chromatic, lanczos_a=a,
-        )
-        c_nat_fp = np.asarray(
-            render_single_stamp_with_mats(jnp.asarray(chrom_dP_dc), s1["kx_all"], s1["ky_all"])
-        )[:N]
-        db_eff = np.where(chrom_ctx["valid"], db_all, 0.0)
-        pred_native_fp = pred_native_fp + db_eff[:, None, None] * c_nat_fp
 
     # What star_fit.rebuild_exposure_precision takes: the fitted stars and the kernel
     r_diag = np.diagonal(s2["R_blocks"], axis1=1, axis2=2)
@@ -926,9 +931,6 @@ def fit_rung2_nonaffine_exposure(
         reserve_idx=te_idx,
         bf_slopes_3=bf_slopes_3,
         bf_2d_ortho=bf_2d_ortho,
-        chrom_fit=chrom_fit,
-        chrom_dP_dc=chrom_dP_dc,
-        chrom_T_psf=chrom_ctx["T_psf"] if chrom_ctx is not None else np.nan,
         eb_noise=s2["eb_noise"],
         hyper=dict(shape=s2["hyper"]["shape"], size=s2["hyper"]["size"]),
         stage1_diag=diag,

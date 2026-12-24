@@ -111,16 +111,6 @@ def render_single_stamp_with_mats(
 
 
 @jax.jit
-def render_modes_with_mats(
-    modes_mod: jnp.ndarray,
-    kx: jnp.ndarray,
-    ky: jnp.ndarray,
-) -> jnp.ndarray:
-    """Render ``(K, n_mod, n_mod)`` mode stamps at all N precomputed ``(kx, ky)`` -> ``(N, K, n_nat, n_nat)``."""
-    return jnp.einsum("nij,kjl,nml->nkim", ky, modes_mod, kx)
-
-
-@jax.jit
 def render_ccd_basis_with_mats(
     L_glob_40: jnp.ndarray,
     ccd_idx: jnp.ndarray,
@@ -171,33 +161,6 @@ def fourier_shift_2d(stamps: jnp.ndarray, pad: int = 16, offsets: jnp.ndarray = 
     phase = jnp.exp(-2j * jnp.pi * (kx * dx + ky * dy))
     shifted = jnp.fft.irfft2(F * phase, s=(Hp, Wp), axes=(-2, -1))
     return shifted[..., pad : pad + H, pad : pad + W]
-
-
-@partial(jax.jit, static_argnums=(2,))
-def fourier_shift_and_grad(
-    stamps: jnp.ndarray,
-    offsets: jnp.ndarray,
-    pad: int = 16,
-):
-    """Return shifted ``(S, dS/d(dx), dS/d(dy))`` simultaneously via zero-padded FFT."""
-    H, W = stamps.shape[-2], stamps.shape[-1]
-    Hp, Wp = H + 2 * pad, W + 2 * pad
-    padded = jnp.pad(
-        stamps,
-        [(0, 0)] * (stamps.ndim - 2) + [(pad, pad), (pad, pad)],
-    )
-    F = jnp.fft.rfft2(padded, axes=(-2, -1))
-    ky = jnp.fft.fftfreq(Hp)[:, None]
-    kx = jnp.fft.rfftfreq(Wp)[None, :]
-    dx = offsets[..., 0][..., None, None]
-    dy = offsets[..., 1][..., None, None]
-    Fp = F * jnp.exp(-2j * jnp.pi * (kx * dx + ky * dy))
-    s_sl = slice(pad, pad + H)
-    w_sl = slice(pad, pad + W)
-    S = jnp.fft.irfft2(Fp, s=(Hp, Wp), axes=(-2, -1))[..., s_sl, w_sl]
-    dS_ddx = jnp.fft.irfft2(-2j * jnp.pi * kx * Fp, s=(Hp, Wp), axes=(-2, -1))[..., s_sl, w_sl]
-    dS_ddy = jnp.fft.irfft2(-2j * jnp.pi * ky * Fp, s=(Hp, Wp), axes=(-2, -1))[..., s_sl, w_sl]
-    return S, dS_ddx, dS_ddy
 
 
 @partial(jax.jit, static_argnums=(2,))
@@ -355,32 +318,6 @@ def solve_weighted_pixel_image_cg_with_mats(
 
     P_sol, _ = jax.scipy.sparse.linalg.cg(_matvec, b, maxiter=maxiter, tol=1e-6)
     return P_sol
-
-
-def solve_weighted_pixel_image_cg(
-    residuals: jnp.ndarray,
-    weights: jnp.ndarray,
-    scales: jnp.ndarray,
-    offsets: jnp.ndarray,
-    lap_reg: float,
-    outer_reg: float,
-    n_mod: int,
-    sampling: float,
-    a: int,
-    maxiter: int,
-    valid: Optional[jnp.ndarray] = None,
-) -> jnp.ndarray:
-    """Solve ``min_P 0.5 sum_s valid_s ||w_s^{1/2}(res_s - scales_s R_s P)||^2 + reg(P)``
-    on an oversampled ``(n_mod, n_mod)`` grid via matrix-free Conjugate Gradient.
-    """
-    n_nat = residuals.shape[-1]
-    kx, ky = precompute_lanczos_1d(offsets, n_mod, n_nat, float(sampling), int(a))
-    if valid is None:
-        valid = jnp.ones((residuals.shape[0],), dtype=jnp.float64)
-    return solve_weighted_pixel_image_cg_with_mats(
-        residuals, weights, scales, kx, ky, valid,
-        float(lap_reg), float(outer_reg), float(sampling), int(maxiter),
-    )
 
 
 def orthogonalize_against_base6(

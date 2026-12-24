@@ -13,6 +13,9 @@ import re
 
 import numpy as np
 from modopt.math.stats import sigma_mad
+from scipy.spatial import cKDTree
+
+from shapepipe.utilities.gaia import stars_near
 
 # Kernel bandwidth, in the input's units (px for FWHM_IMAGE): close to the
 # median stellar-locus width over 80 CCDs in 0.53 and 0.69 arcsec seeing.
@@ -132,17 +135,10 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
 
 
 # Stellar locus in windowed size T = X2WIN_IMAGE + Y2WIN_IMAGE (see
-# :func:`locus_nsigma`). The constants are medians over 140 r-band MegaCam
-# exposures (seeing 0.5-1.1 arcsec), fitted per exposure to the windowed size
-# of Gaia-confirmed single stars; 5-95% ranges: LOCUS_T_WIDTH 0.014-0.028,
-# LOCUS_T_NOISE 2.1-3.5, LOCUS_T_SLOPE -0.016 to -0.008.
-# Intrinsic relative width of the locus in size.
-# @sc [decision:star_selection_psf.star_selection_box]
-LOCUS_T_WIDTH = 0.022
-# Measurement noise: relative size scatter is LOCUS_T_NOISE / SNR.
-# @sc [decision:star_selection_psf.star_selection_box]
-LOCUS_T_NOISE = 2.8
-# Relative change of stellar size per magnitude, about LOCUS_T_MAG_PIVOT.
+# :func:`size_locus`).
+# Relative change of stellar size per magnitude, about LOCUS_T_MAG_PIVOT: the
+# median over 140 r-band MegaCam exposures (seeing 0.5-1.1 arcsec) of fits to
+# Gaia-confirmed single stars, 5-95% range -0.016 to -0.008.
 # @sc [decision:star_selection_psf.star_selection_box]
 LOCUS_T_SLOPE = -0.012
 # @sc [decision:star_selection_psf.star_selection_box]
@@ -189,55 +185,6 @@ def size_locus(size, mag, veto=None):
         return np.nan
     fwhm = FWHM_PER_SIGMA * np.sqrt(size[bright] / trend[bright] / 2.0)
     return 2.0 * (stellar_locus(fwhm)[0] / FWHM_PER_SIGMA) ** 2
-
-
-def locus_nsigma(size, mag, snr, veto=None):
-    """Distance of each object from the stellar locus, in sigma.
-
-    The locus is a line in size against magnitude, through
-    :func:`size_locus` of the objects without ``veto`` at
-    ``LOCUS_T_MAG_PIVOT``, with the relative slope
-    ``LOCUS_T_SLOPE``. An object's distance is its relative size offset
-    from that line in units of
-    ``sqrt(LOCUS_T_WIDTH**2 + (LOCUS_T_NOISE / snr)**2)``, the locus's own
-    width and the object's measurement noise, so the selection widens with
-    magnitude as the measurement does. Every object gets a distance, vetoed
-    or not. In SETools:
-    ``locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4``,
-    so the locus is placed on the unflagged objects the selection keeps. The
-    constants were measured for that size.
-
-    Parameters
-    ----------
-    size, mag, snr : numpy.ndarray
-        Windowed size, magnitude and signal-to-noise of every object.
-    veto : numpy.ndarray, optional
-        Nonzero for objects that may not place the locus; see
-        :func:`size_locus`.
-
-    Returns
-    -------
-    numpy.ndarray
-        Distance from the locus in sigma; ``inf`` for objects with no
-        positive size and on CCDs where the locus is undefined.
-
-    """
-    size = np.asarray(size, dtype=float)
-    mag = np.asarray(mag, dtype=float)
-    snr = np.asarray(snr, dtype=float)
-    out = np.full(len(size), np.inf)
-    centre = size_locus(size, mag, veto)
-    usable = (size > 0) & np.isfinite(centre)
-    trend = 1.0 + LOCUS_T_SLOPE * (mag[usable] - LOCUS_T_MAG_PIVOT)
-    sigma = np.sqrt(
-        LOCUS_T_WIDTH ** 2 + (LOCUS_T_NOISE / np.maximum(snr[usable], 1.0)) ** 2
-    )
-    out[usable] = np.abs(size[usable] / centre - trend) / sigma
-    return out
-
-
-_GAIA_BINARY_CACHE = {}
-_EMPTY_GAIA_TREE = object()
 
 
 def hsm_t_rel(vignets, mag, veto=None):
@@ -318,194 +265,129 @@ def hsm_t_rel(vignets, mag, veto=None):
     return out
 
 
-def _healpix_query_pixels(nside, ra_ok, dec_ok):
-    """Return sorted unique order-N nested pixels and their 8 neighbours."""
-    try:
-        import hpgeom
-
-        spix = np.unique(hpgeom.angle_to_pixel(nside, ra_ok, dec_ok, nest=True, lonlat=True))
-        nbrs = hpgeom.neighbors(nside, spix, nest=True).ravel()
-        qpix = set(int(x) for x in spix) | {int(x) for x in nbrs if x >= 0}
-        return sorted(qpix)
-    except ImportError:
-        import healpy as hp
-
-        spix = np.unique(hp.ang2pix(nside, ra_ok, dec_ok, nest=True, lonlat=True))
-        qpix = set(int(x) for x in spix)
-        for x in spix:
-            for nb in hp.get_all_neighbours(nside, int(x), nest=True):
-                if nb >= 0:
-                    qpix.add(int(nb))
-        return sorted(qpix)
+# A certain single star moves by more than this many times Gaia DR4's typical
+# proper-motion error at its magnitude, and has no other source this close.
+SINGLE_MIN_PM_SIGMA = 6.7
+SINGLE_MIN_SEP_ARCSEC = 4.0
+NSS_GALAXY_CANDIDATE = 32
+GAIA_DR4_EPOCH = 2017.5
 
 
-def _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok):
-    """Query a HEALPix-indexed Gaia DR4 HDF5 catalogue for Cut A binaries within 1 arcsec.
+def gaia_dr4_pm_error(g_mag):
+    """Typical Gaia DR4 proper-motion error along RA [mas/yr] at magnitude G.
 
-    ``footprint_pix6`` lists the pixels the catalogue was built for, with or
-    without a source in them. Positions none of whose pixels, nor their
-    neighbours (~0.9 deg), are among them lie off the catalogue, which raises.
+    ESA's performance model: 0.58 per year times the DR4 parallax error, which is
+    0.749 times DR3's.
     """
-    import h5py
-    from scipy.spatial import cKDTree
+    z = 10.0 ** (0.4 * (np.maximum(g_mag, 13.0) - 15.0))
+    return 0.58 * 0.749e-3 * np.sqrt(40.0 + 800.0 * z + 30.0 * z**2)
 
-    meta = _GAIA_BINARY_CACHE.get(cache_key)
-    if meta is None:
-        with h5py.File(cat_path, "r") as h:
-            offsets = np.asarray(h["hpx6_offsets"][:], dtype=np.int64)
-            covered = set(h["footprint_pix6"][:].tolist())
-            nside = int(h.attrs["healpix_nside"])
-            ref_epoch = float(h.attrs.get("ref_epoch", 2017.5))
-        meta = (offsets, covered, nside, ref_epoch)
-        _GAIA_BINARY_CACHE[cache_key] = meta
 
-    offsets, covered, nside, ref_epoch = meta
-    ra_ok = ra[ok]
-    dec_ok = dec[ok]
-    qpix = _healpix_query_pixels(nside, ra_ok, dec_ok)
-    if covered.isdisjoint(qpix):
-        raise ValueError(
-            f"SP_GAIA_BINARY_CAT={cat_path!r} does not cover the queried positions "
-            f"(RA [{ra_ok.min():.3f}, {ra_ok.max():.3f}], "
-            f"Dec [{dec_ok.min():.3f}, {dec_ok.max():.3f}] deg)."
-        )
+def gaia_single(ra, dec):
+    """Return 1 for objects that Gaia shows to be a single star, else 0.
 
-    gra_l, gdec_l, pmra_l, pmdec_l = [], [], [], []
-    with h5py.File(cat_path, "r") as h:
-        has_pm = "pmra" in h and "pmdec" in h
-        has_veto = "veto_cut_a" in h
-        for px in qpix:
-            lo, hi = int(offsets[px]), int(offsets[px + 1])
-            if hi == lo:
-                continue
-            if has_veto:
-                va = h["veto_cut_a"][lo:hi] != 0
-                if not np.any(va):
-                    continue
-                gra_l.append(h["ra"][lo:hi][va])
-                gdec_l.append(h["dec"][lo:hi][va])
-                if has_pm:
-                    pmra_l.append(h["pmra"][lo:hi][va])
-                    pmdec_l.append(h["pmdec"][lo:hi][va])
-            else:
-                gra_l.append(h["ra"][lo:hi])
-                gdec_l.append(h["dec"][lo:hi])
-                if has_pm:
-                    pmra_l.append(h["pmra"][lo:hi])
-                    pmdec_l.append(h["pmdec"][lo:hi])
+    Read from the whole-survey Gaia DR4 file (``.h5``) named by
+    ``$SP_GAIA_BINARY_CAT``: within 1 arcsec of a source that is not one of its
+    binaries (``veto_cut_a``) nor a galaxy candidate, moves by more than
+    ``SINGLE_MIN_PM_SIGMA`` typical errors, which no galaxy does, and has no
+    other source within ``SINGLE_MIN_SEP_ARCSEC``. A list of binaries (``.npz``
+    or FITS, as image simulations write) knows no stars: there, and with
+    ``none``, every object that is not a binary counts as single.
+    """
+    cat_path = os.environ["SP_GAIA_BINARY_CAT"]
+    if not cat_path.endswith((".h5", ".hdf5")):
+        return (gaia_binary(ra, dec) == 0).astype(np.int8)
+    out = np.zeros(len(ra), dtype=np.int8)
+    ok, ra, dec = _on_sky(ra, dec)
+    if not ok.any():
+        return out
+    src = _gaia_dr4_sources(cat_path, ra, dec)
+    dist, i = _nearest(src["ra"], src["dec"], ra, dec)
+    src = {name: values[i] for name, values in src.items()}
+    moves = np.hypot(src["pmra"], src["pmdec"]) > (
+        SINGLE_MIN_PM_SIGMA * gaia_dr4_pm_error(src["phot_g_mean_mag"])
+    )
+    out[ok] = (
+        (dist < 1.0)
+        & (src["veto_cut_a"] == 0)
+        & (src["nss_flags"] & NSS_GALAXY_CANDIDATE == 0)
+        & moves
+        & (src["sep2_arcsec"] > SINGLE_MIN_SEP_ARCSEC)
+    )
+    return out
 
-    if not gra_l:
-        return np.zeros(len(ra_ok), dtype=np.int8)
 
-    gra = np.concatenate(gra_l).astype(np.float64, copy=False)
-    gdec = np.concatenate(gdec_l).astype(np.float64, copy=False)
-    if pmra_l:
-        target_epoch = float(os.environ.get("SP_GAIA_EPOCH", "2020.0") or "2020.0")
-        dt = target_epoch - ref_epoch
-        if dt != 0.0:
-            pmra = np.nan_to_num(np.concatenate(pmra_l).astype(np.float64, copy=False))
-            pmdec = np.nan_to_num(np.concatenate(pmdec_l).astype(np.float64, copy=False))
-            cos_d = np.maximum(np.cos(np.deg2rad(gdec)), 1e-6)
-            gra = gra + pmra * dt / 3.6e6 / cos_d
-            gdec = gdec + pmdec * dt / 3.6e6
+def _on_sky(ra, dec):
+    """Which positions are on the sky, and those."""
+    ra, dec = np.asarray(ra, dtype=np.float64), np.asarray(dec, dtype=np.float64)
+    ok = np.isfinite(ra) & np.isfinite(dec) & (np.abs(dec) <= 90.0)
+    return ok, ra[ok], dec[ok]
 
-    r_rad, d_rad = np.deg2rad(gra), np.deg2rad(gdec)
-    c = np.cos(d_rad)
-    tree = cKDTree(np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)]))
 
-    sr, sd = np.deg2rad(ra_ok), np.deg2rad(dec_ok)
-    sc = np.cos(sd)
-    xyz = np.column_stack([sc * np.cos(sr), sc * np.sin(sr), np.sin(sd)])
-    rad_1as = np.deg2rad(1.0 / 3600.0)
-    dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
-    return (dist < rad_1as).astype(np.int8)
+def _unit_vectors(ra, dec):
+    r, d = np.deg2rad(np.asarray(ra, dtype=np.float64)), np.deg2rad(np.asarray(dec, dtype=np.float64))
+    c = np.cos(d)
+    return np.column_stack([c * np.cos(r), c * np.sin(r), np.sin(d)])
+
+
+def _nearest(cat_ra, cat_dec, ra, dec):
+    """Distance [arcsec] and index of the catalogue's entry nearest to each position."""
+    dist, i = cKDTree(_unit_vectors(cat_ra, cat_dec)).query(_unit_vectors(ra, dec))
+    return np.rad2deg(dist) * 3600.0, i
+
+
+def _gaia_dr4_sources(cat_path, ra, dec):
+    """The columns of Gaia DR4's sources around some positions, moved to 2020.0."""
+    names = ("ra", "dec", "pmra", "pmdec", "phot_g_mean_mag", "sep2_arcsec",
+             "nss_flags", "veto_cut_a")
+    src = dict(zip(names, stars_near(cat_path, ra, dec, names)))
+    years = 2020.0 - GAIA_DR4_EPOCH
+    cos_d = np.maximum(np.cos(np.deg2rad(src["dec"])), 1e-6)
+    src["ra"] = src["ra"] + np.nan_to_num(src["pmra"]) * years / 3.6e6 / cos_d
+    src["dec"] = src["dec"] + np.nan_to_num(src["pmdec"]) * years / 3.6e6
+    return src
+
+
+def _list_of_binaries(cat_path):
+    """``ra``, ``dec`` of a simulation's binaries, in an ``.npz`` or FITS file."""
+    if cat_path.endswith(".npz"):
+        with np.load(cat_path) as z:
+            return z["ra"], z["dec"]
+    from astropy.io import fits
+
+    data = fits.getdata(cat_path, 1)
+    return data["ra"], data["dec"]
 
 
 def gaia_binary(ra, dec):
     """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0.
 
-    Supports compact whole-footprint HEALPix-indexed Gaia DR4 HDF5 files
-    (``.h5``/``.hdf5``, built with ``workflow/scripts/build_gaia_dr4_unions.py``)
-    as well as per-patch ``.npz`` and FITS binary catalogues. ``none`` in place
-    of a catalogue marks no object. Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
-    ``FileNotFoundError`` if the configured catalogue file does not exist.
+    The file is the whole-survey Gaia DR4 table (``.h5``, built with
+    ``workflow/scripts/build_gaia_dr4_unions.py``) or a list of binaries (``.npz`` or
+    FITS). ``none`` in its place, or an empty list, marks no object; a file for another
+    part of the sky raises ``ValueError``.
     """
-    cat_path = os.environ.get("SP_GAIA_BINARY_CAT", "").strip()
-    if not cat_path:
-        raise ValueError(
-            "SP_GAIA_BINARY_CAT is not set; Gaia binary veto requires a "
-            "catalogue built with workflow/scripts/build_gaia_dr4_unions.py "
-            "or workflow/scripts/build_gaia_binaries.py."
-        )
-    if cat_path == "none":
-        return np.zeros(len(ra), dtype=np.int8)
-    if not os.path.isfile(cat_path):
-        raise FileNotFoundError(
-            f"SP_GAIA_BINARY_CAT={cat_path!r} does not exist."
-        )
-
-    ra = np.asarray(ra, dtype=np.float64)
-    dec = np.asarray(dec, dtype=np.float64)
-    n = len(ra)
-    out = np.zeros(n, dtype=np.int8)
-    if n == 0:
+    cat_path = os.environ["SP_GAIA_BINARY_CAT"]
+    out = np.zeros(len(ra), dtype=np.int8)
+    ok, ra, dec = _on_sky(ra, dec)
+    if cat_path == "none" or not ok.any():
         return out
-
-    ok = np.isfinite(ra) & np.isfinite(dec) & (dec >= -90.0) & (dec <= 90.0)
-    if not np.any(ok):
-        return out
-
-    cache_key = (cat_path, os.stat(cat_path).st_mtime_ns)
     if cat_path.endswith((".h5", ".hdf5")):
-        out[ok] = _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok)
-        return out
-
-    tree = _GAIA_BINARY_CACHE.get(cache_key)
-    if tree is None:
-        if cat_path.endswith(".npz"):
-            with np.load(cat_path) as z:
-                gra = np.asarray(z["ra"], dtype=np.float64)
-                gdec = np.asarray(z["dec"], dtype=np.float64)
-        else:
-            from astropy.io import fits
-
-            with fits.open(cat_path, memmap=True) as hdul:
-                d = hdul[1].data
-                gra = np.asarray(d["ra"], dtype=np.float64)
-                gdec = np.asarray(d["dec"], dtype=np.float64)
-        if gra.size == 0:
-            tree = _EMPTY_GAIA_TREE
-        else:
-            from scipy.spatial import cKDTree
-
-            r_rad, d_rad = np.deg2rad(gra), np.deg2rad(gdec)
-            c = np.cos(d_rad)
-            gxyz = np.column_stack(
-                [c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)]
-            )
-            tree = cKDTree(gxyz)
-        _GAIA_BINARY_CACHE[cache_key] = tree
-
-    if tree is _EMPTY_GAIA_TREE:
-        return out
-
-    r_rad, d_rad = np.deg2rad(ra[ok]), np.deg2rad(dec[ok])
-    c = np.cos(d_rad)
-    xyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])
-    rad_1as = np.deg2rad(1.0 / 3600.0)
-    dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
-    matched = dist < rad_1as
-    if not np.any(matched):
-        rad_1deg = 2.0 * np.sin(np.deg2rad(1.0) / 2.0)
-        d_cov, _ = tree.query(xyz, distance_upper_bound=rad_1deg)
-        if not np.any(np.isfinite(d_cov)):
+        src = _gaia_dr4_sources(cat_path, ra, dec)
+        binary = src["veto_cut_a"] != 0
+        dist, _ = _nearest(src["ra"][binary], src["dec"][binary], ra, dec)
+    else:
+        cat_ra, cat_dec = _list_of_binaries(cat_path)
+        if len(cat_ra) == 0:
+            return out
+        dist, _ = _nearest(cat_ra, cat_dec, ra, dec)
+        if dist.min() > 3600.0:
             raise ValueError(
                 f"SP_GAIA_BINARY_CAT={cat_path!r} has no entry within 1 deg of "
-                f"the queried positions (RA [{ra[ok].min():.3f}, "
-                f"{ra[ok].max():.3f}], Dec [{dec[ok].min():.3f}, "
-                f"{dec[ok].max():.3f}] deg)."
+                f"RA {ra.min():.3f} to {ra.max():.3f}, "
+                f"Dec {dec.min():.3f} to {dec.max():.3f}"
             )
-    out[ok] = matched.astype(np.int8)
+    out[ok] = dist < 1.0
     return out
 
 
@@ -716,10 +598,10 @@ class StrInterpreter(object):
         self._stat_func["median"] = np.median
         self._stat_func["mode"] = self._mode
         self._stat_func["locus_width"] = self._locus_width
-        self._stat_func["locus_nsigma"] = locus_nsigma
         self._stat_func["size_locus"] = size_locus
         self._stat_func["hsm_t_rel"] = hsm_t_rel
         self._stat_func["gaia_binary"] = gaia_binary
+        self._stat_func["gaia_single"] = gaia_single
         self._stat_func["sqrt"] = np.sqrt
         self._stat_func["pow"] = pow
         self._stat_func["log"] = np.log

@@ -1,0 +1,60 @@
+"""DETECTION RUNNER.
+
+Module runner for ``detection``.
+
+"""
+
+import numba
+import numpy as np
+from astropy.io import fits
+
+from shapepipe.modules.detection_package import detection
+from shapepipe.modules.module_decorator import module_runner
+
+
+@module_runner(
+    version="1.0",
+    input_module="split_exp_runner",
+    file_pattern=["image", "weight", "flag"],
+    file_ext=[".fits", ".fits", ".fits"],
+    depends=["numpy", "numba", "scipy", "astropy"],
+)
+def detection_runner(
+    input_file_list,
+    run_dirs,
+    file_number_string,
+    config,
+    module_config_sec,
+    w_log,
+):
+    """Define The Detection Runner."""
+    def option(name, kind=str):
+        return kind(config.getexpanded(module_config_sec, name))
+
+    # The pipeline runs a CCD on each of its cores.
+    numba.set_num_threads(1)
+    image, header = fits.getdata(input_file_list[0], header=True)
+    weight, flags = (fits.getdata(path) for path in input_file_list[1:])
+    columns, _, level, noise = detection.detect_image(
+        image,
+        weight,
+        header,
+        detection.read_kernel(option("KERNEL_FILE")),
+        nsigma=option("THRESHOLD", float),
+        minarea=option("MIN_AREA", int),
+        mesh=option("SKY_MESH", int),
+        mesh_filter=option("SKY_FILTER", int),
+        flags=flags,
+        stamp=option("STAMP_SIZE", int),
+        zero_point=float(header[option("ZP_KEY")]),
+    )
+    out = f"{run_dirs['output']}/{{}}{file_number_string}.fits".format
+    detection.ldac(columns, header).writeto(out("sexcat"))
+    maps = {"BACKGROUND": level, "BACKGROUND_RMS": noise}
+    for name in option("MAPS").replace(",", " ").split():
+        fits.writeto(out(name.lower()), maps[name], header)
+    w_log.info(
+        f"{len(columns['NUMBER'])} objects; sky {np.median(level):.2f},"
+        f" noise {np.median(noise):.3f}"
+    )
+    return None, None

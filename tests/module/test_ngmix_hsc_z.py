@@ -241,7 +241,6 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch, backend):
         lambda vignet, obj_id, *args, **kwargs: stamps[obj_id],
     )
     monkeypatch.setattr(sp_ngmix.Ngmix, "log_mean_ellipticity", lambda s: None)
-    monkeypatch.delenv("SP_SINGLE_EPOCH_DIR", raising=False)
     z_path = tmp_path / "WISHES.000.000.z.fits"
     z_path.touch()
 

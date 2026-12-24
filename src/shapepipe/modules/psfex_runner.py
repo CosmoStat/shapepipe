@@ -6,13 +6,8 @@ Module runner for ``psfex``.
 
 """
 
-import os
-
 from shapepipe.modules.module_decorator import module_runner
-from shapepipe.modules.psfex_package.psfex_script import (
-    PSFExCaller,
-    add_star_photometry,
-)
+from shapepipe.modules.psfex_package.psfex_script import PSFExCaller
 from shapepipe.pipeline.execute import execute
 
 
@@ -70,9 +65,6 @@ def psfex_runner(
 
     # Execute command line
     stderr, stdout = execute(command_line)
-
-    if os.path.exists(outcatalog_name):
-        add_star_photometry(outcatalog_name, input_file_path)
 
     # Parse psfex errors
     stdout, stderr = PSFExCaller.parse_errors(stderr, stdout)

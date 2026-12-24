@@ -44,9 +44,7 @@ boundaries silently duplicate or drop objects, and ``merge_sep_cats`` merely
 concatenates the results.
 
 Integer weights make partitioning reproducible across attempts. Missing EPOCH
-extensions fail write mode. See the Snakefile's ``NGMIX_RANGE_HASH`` for
-invalidation across resumes after splitter edits, and ``bin/sp`` for launch
-code snapshots.
+extensions fail write mode.
 """
 
 import argparse
@@ -143,15 +141,14 @@ def _min_feasible_capacity(weights: list[int], n_chunks: int) -> int:
 def object_epochs(run_dir: Path):
     """Per-object geometric epoch count, from this tile's own sexcat.
 
-    tile_detect's SExtractor post-process (``MAKE_POST_PROCESS`` in
-    ``config_tile_Sx.ini``) writes one ``EPOCH_<k>`` extension per exposure
+    tile_detect writes one ``EPOCH_<k>`` extension per exposure
     overlapping the tile — so the extension COUNT is tile-specific and is
     discovered by name, never assumed — each with ``n_obj`` rows in
     ``LDAC_OBJECTS`` row order and ``CCD_N < 0`` where the object misses that
     exposure. Summing
     ``CCD_N >= 0`` across them reproduces the sexcat's geometric
     ``N_EPOCH`` — verified on tile 186.307: 35,298 rows, 7 extensions,
-    116,727 pairs, mean 3.31. The post-process is upstream of the whole
+    116,727 pairs, mean 3.31. tile_detect is upstream of the whole
     tile_shape group, so the extensions always exist by the time ngmix runs;
     their absence is a broken tile, not a case to accommodate.
 
@@ -173,7 +170,7 @@ def object_epochs(run_dir: Path):
     from astropy.io import fits
 
     cats = sorted((run_dir / "output" / "run_sp_tile_Sx").glob(
-        "sextractor_runner/output/sexcat*.fits"))
+        "tile_detection_runner/output/sexcat*.fits"))
     if not cats:
         raise SystemExit(f"[ngmix_range] FATAL: no sexcat under {run_dir}")
     with fits.open(cats[0], memmap=True) as hdul:
@@ -181,7 +178,7 @@ def object_epochs(run_dir: Path):
         if not epoch_hdus:
             raise SystemExit(
                 f"[ngmix_range] FATAL: no EPOCH extensions in {cats[0]}; "
-                "tile_detect's SExtractor post-process did not run. "
+                "tile_detect writes one for each exposure. "
                 "Refusing to fall back to an equal-object split: it would "
                 "apply to only the chunks that saw this failure, and the "
                 "tile's objects would be double-measured or dropped."
@@ -257,11 +254,7 @@ def read_ranges(path: Path) -> dict:
     except FileNotFoundError:
         raise SystemExit(
             f"[ngmix_range] FATAL: no ranges file at {path}.\n"
-            "  tile_vignets writes it once per tile, on the node-local scratch "
-            "this group job shares.\n"
-            "  Its absence means tile_vignets did NOT run in this group job "
-            "(same cause as a missing vignette store).\n"
-            "  FIX: rm the tile's tile_vignets.json and resume.\n"
+            "  tile_vignets writes it once per tile.\n"
             "  NOT recomputed here on purpose: a per-chunk fallback would let "
             "chunks disagree about the partition."
         )

@@ -11,6 +11,8 @@ import os
 import re
 import subprocess
 
+from astropy.io import fits
+
 from shapepipe.modules.module_decorator import module_runner
 
 
@@ -64,6 +66,35 @@ def in2out_pattern(number):
     # make robust for more generalized file names
     number_final = re.sub(r"_", "", number_final)
     return number_final
+
+
+def uncompress(src, dst):
+    """Uncompress.
+
+    Write a compressed image that is alone in its ``.fits`` file as the plain image
+    it was made from (``workflow/scripts/compress_images.py``), which the modules
+    that read the first HDU need.
+
+    Parameters
+    ----------
+    src : str
+        Input file path
+    dst : str
+        Output file path
+
+    Returns
+    -------
+    bool
+        Whether ``src`` was such a file
+
+    """
+    if not src.endswith(".fits"):
+        return False
+    with fits.open(src, memmap=False) as hdus:
+        if len(hdus) != 2 or not isinstance(hdus[1], fits.CompImageHDU):
+            return False
+        fits.PrimaryHDU(hdus[1].data, hdus[1].header).writeto(dst)
+    return True
 
 
 class GetImages(object):
@@ -371,4 +402,5 @@ class GetImages(object):
                 else:
                     # dst is regular file
                     dst_name = dst
-                os.symlink(src, dst_name)
+                if not uncompress(src, dst_name):
+                    os.symlink(src, dst_name)

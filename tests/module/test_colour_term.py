@@ -1,0 +1,450 @@
+"""Unit and property tests for the colour term of the pixel PSF, without JAX."""
+
+import logging
+import math
+from pathlib import Path
+
+import h5py
+import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
+import pytest
+from astropy.io import fits
+from astropy.wcs import WCS
+from sqlitedict import SqliteDict
+
+from shapepipe.modules.jax_psf_package.colour_term import (
+    MEAN_STAR_BLN_644,
+    MEAN_STAR_VDCR,
+    MEGACAM_CALIBRATED,
+    evaluate_chromatic_3_from_header,
+    focal_plane_arcmin,
+)
+from shapepipe.modules.make_cat_runner import make_cat_runner
+from shapepipe.modules.psfex_interp_package.psfex_interp import (
+    PSFExInterpolator,
+    native_psf_stamps,
+)
+from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.pipeline.config import CustomParser
+from tests.module.test_make_cat import _write_ngmix_cat
+
+def _write_synthetic_psf_fits(path: Path, ccd: int, *, sampling: float = 0.7, lanczos_a: int = 7, chrom_mode: str = "phys_prior"):
+    n_mod = 73
+    yy, xx = np.mgrid[:n_mod, :n_mod]
+    c = n_mod // 2
+    sig = 2.0 / sampling
+    p0 = np.exp(-0.5 * ((xx - c) ** 2 + (yy - c) ** 2) / (sig**2))
+    p0 /= np.sum(native_psf_stamps(p0[None], sampling, lanczos_a=lanczos_a))
+
+    # Analytical Gaussian Lie derivatives on model grid:
+    # dP/dg1 = ((x^2 - y^2)/sig^2) * P0, dP/dg2 = (2xy/sig^2) * P0,
+    # dP/dlnT = ((r^2/(2*sig^2)) - 1) * P0
+    x = xx - c
+    y = yy - c
+    r2 = x * x + y * y
+    dg1 = ((x * x - y * y) / (sig**2)) * p0
+    dg2 = ((2.0 * x * y) / (sig**2)) * p0
+    dlnT = ((0.5 * r2 / (sig**2)) - 1.0) * p0
+
+    basis = np.zeros((6, n_mod, n_mod), dtype=np.float32)
+    basis[0] = p0.astype(np.float32)
+
+    col = fits.Column(
+        name="PSF_MASK",
+        format=f"{6 * n_mod * n_mod}E",
+        dim=f"({n_mod},{n_mod},6)",
+        array=basis[None, ...],
+    )
+    tbhdu = fits.BinTableHDU.from_columns([col], name="PSF_DATA")
+    hdr = tbhdu.header
+    hdr["POLNAXIS"] = 2
+    hdr["POLNGRP"] = 1
+    hdr["POLDEG1"] = 2
+    hdr["POLNAME1"] = "XWIN_IMAGE"
+    hdr["POLNAME2"] = "YWIN_IMAGE"
+    hdr["POLGRP1"] = 1
+    hdr["POLGRP2"] = 1
+    hdr["POLZERO1"] = R.XC
+    hdr["POLSCAL1"] = R.LX
+    hdr["POLZERO2"] = R.YC
+    hdr["POLSCAL2"] = R.LY
+    hdr["PSF_SAMP"] = sampling
+    hdr["ACCEPTED"] = 50
+    hdr["CHI2"] = 1.05
+    hdr["RSV_OK"] = True
+    hdr["JPSF_LA"] = lanczos_a
+    hdr["JPSF_CM"] = chrom_mode
+    hdr["JPSF_TZ2"] = 0.35
+    hdr["JPSF_DU1"] = -0.6
+    hdr["JPSF_DU2"] = 0.8
+    hdr["JPSF_TPS"] = 0.16
+    hdr["JPSF_RBL"] = MEAN_STAR_BLN_644
+    hdr["JPSF_RVD"] = MEAN_STAR_VDCR
+
+    sf_grid = np.zeros((2, 3, 12, 6), dtype=np.float32)
+    sf_stamps = np.stack([dg1, dg2, dlnT], axis=0).astype(np.float32)
+    hdul = fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            tbhdu,
+            fits.ImageHDU(sf_grid, name="STAR_FIELD"),
+            fits.ImageHDU(sf_stamps, name="STAR_FIELD_STAMPS"),
+        ]
+    )
+    hdul.writeto(path, overwrite=True)
+    return hdr
+
+
+def test_header_chromatic_matches_physical_formula_and_zero_fallback():
+    rng = np.random.default_rng(123)
+    n = 64
+    b_ln = rng.uniform(-0.03, 0.03, size=n)
+    v_dcr = rng.uniform(0.0035, 0.0058, size=n)
+    xa = rng.uniform(-30.0, 30.0, size=n)
+    ya = rng.uniform(-30.0, 30.0, size=n)
+    valid = rng.random(n) > 0.25
+
+    hdr = fits.Header(
+        {
+            "JPSF_CM": "phys_prior",
+            "JPSF_TZ2": 0.42,
+            "JPSF_DU1": -0.71,
+            "JPSF_DU2": 0.70,
+            "JPSF_TPS": 0.15,
+            "JPSF_RBL": MEAN_STAR_BLN_644,
+            "JPSF_RVD": MEAN_STAR_VDCR,
+        }
+    )
+    d3 = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+    assert d3.shape == (n, 3)
+    # Invalid objects receive exact zero shift
+    np.testing.assert_array_equal(d3[~valid], 0.0)
+    # Valid objects receive non-trivial shift
+    assert np.all(np.abs(d3[valid, 2]) > 0.0)
+
+    # JPSF_CM='none' gives exact zero for all objects
+    hdr_none = hdr.copy()
+    hdr_none["JPSF_CM"] = "none"
+    np.testing.assert_array_equal(
+        evaluate_chromatic_3_from_header(hdr_none, b_ln, v_dcr, valid, xa, ya), 0.0
+    )
+
+
+@pytest.mark.parametrize("ccd", [5, 22])
+def test_interpsfex_applies_chromatic_shift_on_top_and_bottom_ccds(tmp_path, ccd):
+    import galsim
+    import galsim.hsm as hsm
+
+    psf_path = tmp_path / f"star_split_ratio_90-2236653-{ccd}.psf"
+    hdr = _write_synthetic_psf_fits(psf_path, ccd, sampling=0.7, lanczos_a=7, chrom_mode="phys_prior")
+    galcat_path = tmp_path / "dummy.fits"
+    galcat_path.write_bytes(b"")
+
+    interp = PSFExInterpolator(
+        str(psf_path),
+        str(galcat_path),
+        str(tmp_path),
+        "-144-300",
+        logging.getLogger("test_colour_term"),
+    )
+
+    pos = np.array([[500.0, 1200.0], [1500.0, 3400.0], [1024.0, 2306.0]])
+    offs = np.array([[0.15, -0.22], [-0.30, 0.11], [0.0, 0.0]])
+    b_ln = np.array([MEAN_STAR_BLN_644 + 0.015, MEAN_STAR_BLN_644 - 0.015, MEAN_STAR_BLN_644 + 0.02])
+    v_dcr = np.array([0.0054, 0.0042, 0.0055])
+
+    # 1. chrom_valid=False must match chrom_sed=None bit-for-bit
+    s_base = interp.interpsfex(str(psf_path), pos, offsets=offs)
+    s_inv = interp.interpsfex(
+        str(psf_path), pos, offsets=offs, chrom_sed=(b_ln, v_dcr, np.zeros(3, dtype=bool))
+    )
+    np.testing.assert_array_equal(s_inv, s_base)
+
+    # 2. Valid chromatic shifts must move HSM (g1, g2, ln T) to match evaluate_chromatic_3_from_header
+    valid = np.array([True, True, False])
+    s_chr = interp.interpsfex(str(psf_path), pos, offsets=offs, chrom_sed=(b_ln, v_dcr, valid))
+    np.testing.assert_array_equal(s_chr[2], s_base[2])
+
+    xa, ya = focal_plane_arcmin(ccd, pos)
+    expected = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+
+    for i in (0, 1):
+        m0 = hsm.FindAdaptiveMom(galsim.Image(s_base[i]))
+        m1 = hsm.FindAdaptiveMom(galsim.Image(s_chr[i]))
+        dg1_meas = m1.observed_shape.g1 - m0.observed_shape.g1
+        dg2_meas = m1.observed_shape.g2 - m0.observed_shape.g2
+        dlnT_meas = 2.0 * math.log(m1.moments_sigma / m0.moments_sigma)
+        np.testing.assert_allclose(dg1_meas, expected[i, 0], atol=2e-4, rtol=0.05)
+        np.testing.assert_allclose(dg2_meas, expected[i, 1], atol=2e-4, rtol=0.05)
+        np.testing.assert_allclose(dlnT_meas, expected[i, 2], atol=1e-3, rtol=0.05)
+
+
+TILE_RA, TILE_DEC = np.array([144.0, 144.1]), np.array([60.0, 60.0])
+
+
+def _tile_psf(tmp_path, frostz_sed):
+    """The multi-epoch PSF of three objects on two exposures of tile 144.300,
+    the second without a PSF model; returns the tile's catalogue and its PSFs."""
+    good, declined = "2236653", "2236654"
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [1024.0, 2306.0]
+    wcs.wcs.cdelt = [-5.19e-5, 5.19e-5]
+    wcs.wcs.crval = [144.0, 60.0]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    dirs = [tmp_path / e / "psfex_runner" / "output" for e in (good, declined)]
+    for d in dirs:
+        d.mkdir(parents=True, exist_ok=True)
+    _write_synthetic_psf_fits(dirs[0] / f"star_split_ratio_90-{good}-22.psf", 22)
+    headers = tmp_path / "log_exp_headers.sqlite"
+    with SqliteDict(str(headers)) as db:
+        for e in (good, declined):
+            db[e] = [{"WCS": wcs}] * 40
+        db.commit()
+    ra, dec = wcs.all_pix2world([500.0, 1000.0, 1500.0], [1200.0, 2300.0, 3400.0], 0)
+    number = np.arange(1, 4)
+    epochs = [
+        fits.BinTableHDU(np.array(
+            [(i, e, 22) for i in number],
+            dtype=[("NUMBER", "i4"), ("EXP_NAME", "U7"), ("CCD_N", "i4")],
+        ), name=f"EPOCH_{k}")
+        for k, e in enumerate((good, declined))
+    ]
+    objects = np.array(
+        list(zip(number, np.full(3, 2), ra, dec)),
+        dtype=[("NUMBER", "i8"), ("N_EPOCH", "i4"), ("XWIN_WORLD", "f8"), ("YWIN_WORLD", "f8")])
+    cat = tmp_path / "sexcat-144-300.fits"
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(name="LDAC_IMHEAD"),
+                  fits.BinTableHDU(objects, name="LDAC_OBJECTS"), *epochs]).writeto(
+                      cat, overwrite=True)
+    PSFExInterpolator(
+        None, str(cat), str(tmp_path), "-144-300", logging.getLogger("test_colour_term"),
+        pos_params=["XWIN_WORLD", "YWIN_WORLD"], get_shapes=True, star_thresh=22,
+        chi2_thresh=2, frostz_sed=str(frostz_sed),
+    ).process_me([str(d) for d in dirs], "star_split_ratio_90", str(headers))
+    return cat, tmp_path / "galaxy_psf-144-300.sqlite"
+
+
+def test_the_catalogue_says_which_psfs_were_evaluated_at_the_objects_colour(tmp_path):
+    """An object without a colour takes the PSF at the model's reference colour, which
+    an object of that colour takes too."""
+    sed = tmp_path / "frostz_sed-144-300.parquet"
+    pq.write_table(pa.table({
+        "OBJECT_ID": [1_144_300_000_001 + i for i in range(3)],
+        "B_LN": [MEAN_STAR_BLN_644 + 0.02, MEAN_STAR_BLN_644, np.nan],
+        "V_DCR": [MEAN_STAR_VDCR, MEAN_STAR_VDCR, np.nan],
+        "CHROM_VALID": [True, True, False]}), sed)
+    cat, store = _tile_psf(tmp_path, sed)
+    with SqliteDict(str(store)) as db:
+        assert [list(db[k]) for k in ("1", "2", "3")] == [["2236653-22"]] * 3
+        size = [db[k]["2236653-22"]["SHAPES"]["HSM_T_PSF"] for k in ("1", "2", "3")]
+    assert size[0] > 1.01 * size[1] and size[2] == pytest.approx(size[1], rel=1e-3)
+    ngmix = tmp_path / "ngmix-144-300.fits"
+    _write_ngmix_cat(ngmix, [1, 2, 3])
+    config = CustomParser()
+    config.read_dict({"MAKE_CAT_RUNNER": {
+        "SHAPE_MEASUREMENT_TYPE": "ngmix", "SAVE_PSF_DATA": "True", "N_EPOCH_SLOTS": "3",
+        "CHROMATIC_PSF": "True", "FROSTZ_SED": str(sed)}})
+    make_cat_runner([str(cat), str(store), str(ngmix)], {"output": str(tmp_path)},
+                    "-144-300", config, "MAKE_CAT_RUNNER", logging.getLogger("test_colour_term"))
+    with h5py.File(tmp_path / "final_cat-144-300.hdf5") as final:
+        assert final["PSF_COLOUR_OWN"][()].tolist() == [1, 1, 0]
+        np.testing.assert_allclose(
+            final["B_LN"][()], [MEAN_STAR_BLN_644 + 0.02, MEAN_STAR_BLN_644, np.nan])
+
+
+def test_chromatic_guardrails_reject_silent_noop(tmp_path):
+    # 1. Active JPSF_CM without JPSF_RBL / JPSF_RVD must raise ValueError
+    hdr_missing = fits.Header({"JPSF_CM": "phys_prior", "JPSF_TPS": 0.16})
+    with pytest.raises(ValueError, match="JPSF_RBL"):
+        evaluate_chromatic_3_from_header(
+            hdr_missing,
+            np.array([0.0]),
+            np.array([0.0048]),
+            np.array([True]),
+            np.array([0.0]),
+            np.array([0.0]),
+        )
+
+    # 2. Requesting chrom_sed on an achromatic .psf must raise ValueError
+    psf_achrom = tmp_path / "star_split_ratio_90-2236653-22.psf"
+    _write_synthetic_psf_fits(psf_achrom, 22, chrom_mode="none")
+    dummy_cat = tmp_path / "dummy.fits"
+    dummy_cat.write_bytes(b"")
+    interp = PSFExInterpolator(
+        str(psf_achrom), str(dummy_cat), str(tmp_path), "-144-300", logging.getLogger("test_guard")
+    )
+    with pytest.raises(ValueError, match="lacks active chromaticity"):
+        interp.interpsfex(
+            str(psf_achrom),
+            np.array([[1000.0, 2000.0]]),
+            chrom_sed=(np.array([0.0]), np.array([0.0048]), np.array([True])),
+        )
+
+
+def test_header_p_see_and_star_colour_table_provenance():
+    """Header JPSF_PSE controls size scaling, and
+    JPSF_SCT / JPSF_PSE are written and harvested by the pipeline."""
+    from shapepipe.modules.jax_psf_package.chromatic import MEGACAM_CALIBRATED_PHYS
+    from shapepipe.modules.jax_psf_package.pipeline import _write_jpsf_headers
+
+    assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
+    assert MEGACAM_CALIBRATED_PHYS.p_see == pytest.approx(0.84)
+
+    hdr = fits.Header()
+    _write_jpsf_headers(
+        hdr,
+        dict(
+            c_noise_g=1.0,
+            floor_g=0.002,
+            bf_g1=0.0,
+            bf_t=-0.001,
+            sig_g1=0.003,
+            sig_t=0.01,
+            chrom_mode="phys_prior",
+            n_chrom_valid=1200,
+            star_colour_table="gaia2d_desi",
+            p_see=0.84,
+            tan2_z=0.3,
+            dcr_u1=-0.5,
+            dcr_u2=0.866,
+            T_psf=0.18,
+            ref_b_ln=0.0,
+            ref_v_dcr=MEAN_STAR_VDCR,
+        ),
+    )
+    assert hdr["JPSF_SCT"] == "gaia2d_desi"
+    assert hdr["JPSF_PSE"] == pytest.approx(0.84)
+
+    # Difference between JPSF_PSE=0.9504 and JPSF_PSE=0.84 must equal (0.9504-0.84)*db
+    rng = np.random.default_rng(77)
+    b_ln = rng.uniform(-0.02, 0.02, size=32)
+    v_dcr = np.full(32, MEAN_STAR_VDCR)
+    valid = np.ones(32, dtype=bool)
+    pos = np.column_stack([rng.uniform(200, 1800, 32), rng.uniform(200, 4400, 32)])
+    xa, ya = focal_plane_arcmin(10, pos)
+
+    hdr_old = hdr.copy()
+    hdr_old["JPSF_PSE"] = 0.9504
+    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+    d_old = evaluate_chromatic_3_from_header(hdr_old, b_ln, v_dcr, valid, xa, ya)
+    np.testing.assert_allclose(d_old[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+
+
+def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
+    """2D Gaia (BP-RP, r) table is smooth across magnitudes including r > 21.5,
+    shifts faint red stars redward relative to bright stars, and supplies
+    0.25-mag knots for unmatched stars beyond r = 21.0."""
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        FAINT_STAR_MAG_KNOTS,
+        GAIA_MAG_KNOTS,
+        GAIA_STAR_COLOUR_TABLE,
+        gaia_star_spectral_moments,
+    )
+
+    assert GAIA_STAR_COLOUR_TABLE == "gaia2d_desi"
+    assert GAIA_MAG_KNOTS[-1] > 22.0
+    assert FAINT_STAR_MAG_KNOTS[-1] > 22.2
+
+    r_grid = np.linspace(18.0, 22.5, 46)
+    b_grid, _, ok = gaia_star_spectral_moments(np.full_like(r_grid, 2.0), mag_r=r_grid)
+    assert np.all(ok)
+    assert np.all(np.isfinite(b_grid))
+    assert b_grid[32] < b_grid[10] - 0.005
+    assert b_grid[40] < b_grid[32] - 0.003
+    assert np.max(np.abs(np.diff(b_grid))) < 0.003
+
+    r_faint = np.array([21.0, 21.25, 21.5, 21.75, 22.0, 22.25, 22.5])
+    b_unm, _, ok_unm = gaia_star_spectral_moments(
+        np.full_like(r_faint, np.nan), mag_r=r_faint
+    )
+    assert np.all(ok_unm)
+    assert b_unm[0] > b_unm[3] > b_unm[-1]
+
+
+def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
+    """Headers lacking JPSF_PSE evaluate with 0.9504, and
+    _build_ccd_meta reports JPSF_SCT='none' when fewer than 20 stars have
+    valid colour and 'attached' when catalogue-attached colours are used."""
+    from shapepipe.modules.jax_psf_package.chromatic import ChromaticConfig
+    from shapepipe.modules.jax_psf_package.pipeline import (
+        _build_ccd_meta,
+        _write_jpsf_headers,
+    )
+
+    hdr = fits.Header()
+    _write_jpsf_headers(
+        hdr,
+        dict(
+            c_noise_g=1.0,
+            floor_g=0.002,
+            bf_g1=0.0,
+            bf_t=-0.001,
+            sig_g1=0.003,
+            sig_t=0.01,
+            chrom_mode="phys_prior",
+            n_chrom_valid=500,
+            star_colour_table="gaia2d_desi",
+            p_see=0.84,
+            tan2_z=0.3,
+            dcr_u1=-0.5,
+            dcr_u2=0.866,
+            T_psf=0.18,
+            ref_b_ln=0.0,
+            ref_v_dcr=MEAN_STAR_VDCR,
+        ),
+    )
+    hdr_no_pse = hdr.copy()
+    del hdr_no_pse["JPSF_PSE"]
+
+    rng = np.random.default_rng(19)
+    b_ln = rng.uniform(-0.02, 0.02, size=16)
+    v_dcr = np.full(16, MEAN_STAR_VDCR)
+    valid = np.ones(16, dtype=bool)
+    pos = np.column_stack([rng.uniform(200, 1800, 16), rng.uniform(200, 4400, 16)])
+    xa, ya = focal_plane_arcmin(10, pos)
+
+    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
+    d_abs = evaluate_chromatic_3_from_header(hdr_no_pse, b_ln, v_dcr, valid, xa, ya)
+    np.testing.assert_allclose(d_abs[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+
+    s2 = dict(
+        bf_slopes_3=np.zeros(3),
+        eb_noise=dict(c_noise_g=1.0, floor_g=0.002),
+    )
+    sig_c = np.full((10, 3), 0.003)
+    base_ctx = dict(
+        b_ln=np.zeros(25),
+        v_dcr_45=np.full(25, MEAN_STAR_VDCR),
+        tan2_z=0.2,
+        dcr_u1=0.0,
+        dcr_u2=1.0,
+        T_psf=0.18,
+    )
+    cfg = ChromaticConfig(mode="phys_prior")
+
+    # Fewer than 20 valid stars -> always "none", even if a table name was passed
+    ctx_low = {**base_ctx, "valid": np.array([True] * 10 + [False] * 15)}
+    m_low = _build_ccd_meta(
+        s2, sig_c, model_name="nonaffine", lanczos_a=7,
+        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_low,
+        star_colour_table="gaia2d_desi",
+    )
+    assert m_low["star_colour_table"] == "none"
+
+    # >= 20 valid stars with empty table name -> "attached"
+    ctx_hi = {**base_ctx, "valid": np.ones(25, dtype=bool)}
+    m_att = _build_ccd_meta(
+        s2, sig_c, model_name="nonaffine", lanczos_a=7,
+        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
+        star_colour_table="",
+    )
+    assert m_att["star_colour_table"] == "attached"
+
+    # >= 20 valid stars with explicit table name -> that name
+    m_gaia = _build_ccd_meta(
+        s2, sig_c, model_name="nonaffine", lanczos_a=7,
+        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
+        star_colour_table="gaia2d_desi",
+    )
+    assert m_gaia["star_colour_table"] == "gaia2d_desi"

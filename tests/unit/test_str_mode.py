@@ -1,7 +1,7 @@
 """The stellar locus of a one-dimensional size sample: its centre and width.
 
 ``stellar_locus`` (SETools' ``mode`` and ``locus_width``) places the locus
-from which ``locus_nsigma`` measures distance. The centre must land on the
+of ``hsm_t_rel`` and ``size_locus``. The centre must land on the
 stellar locus, not on a taller peak of compact galaxies, and not move when a
 few objects enter or leave the sample at its edges; the width must track the
 locus and not the galaxies beside it.

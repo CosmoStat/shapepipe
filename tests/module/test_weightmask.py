@@ -110,7 +110,6 @@ def test_processor_catches_saturation_strips_detected_and_preserves_survey(
         file_number_string="-2514827-0",
         weight_path=wgt_p,
         flag_path=flg_p,
-        streak_masking=False,
         preserve_survey_mask=True,
         w_log=logging.getLogger("test_weightmask"),
     )
@@ -127,7 +126,7 @@ def test_processor_catches_saturation_strips_detected_and_preserves_survey(
     # Output dtypes (FITS big-endian float32 / int16) and provenance headers
     assert (w_out.dtype.kind, w_out.dtype.itemsize) == ("f", 4)
     assert (f_out.dtype.kind, f_out.dtype.itemsize) == ("i", 2)
-    assert out_hdr["WM_STRK"] is False
+    assert out_hdr["WM_STRK"] is True
     assert out_hdr["WM_SRVM"] is True
     assert out_hdr["WM_FLAT"] is False
     assert out_hdr["WM_SATLV"] < 33000.0
@@ -253,27 +252,30 @@ def test_flat_dir_loads_matching_hdu_and_flags_dead_column(tmp_path):
 
 
 def test_config_loading_and_helpers(tmp_path):
-    """YAML overrides merge cleanly, streaks default off, bad inputs fail."""
+    """YAML overrides merge cleanly, streaks default on, bad inputs fail."""
     cfg_default = load_weightmask_config()
-    assert cfg_default["streak_masking"]["enable"] is False
+    assert cfg_default["streak_masking"]["enable"] is True
     assert cfg_default["cosmic_ray"]["objlim"] == 5.0
     assert cfg_default["cosmic_ray"]["dynamic_objlim"] is False
 
     override_yml = tmp_path / "wm.yml"
     override_yml.write_text(
-        "cosmic_ray:\n  sigclip: 7.5\nstreak_masking:\n  enable: true\n",
+        "cosmic_ray:\n  sigclip: 7.5\nstreak_masking:\n  enable: false\n",
         encoding="utf-8",
     )
     cfg_from_yml = load_weightmask_config(override_yml)
     assert cfg_from_yml["cosmic_ray"]["sigclip"] == 7.5
     assert cfg_from_yml["cosmic_ray"]["objlim"] == 5.0
+    assert cfg_from_yml["cosmic_ray"]["dynamic_objlim"] is False
+    assert cfg_from_yml["streak_masking"]["enable"] is False
     cfg_objlim = tmp_path / "objlim.yml"
     cfg_objlim.write_text("cosmic_ray:\n  objlim: 12.0\n", encoding="utf-8")
     assert load_weightmask_config(cfg_objlim)["cosmic_ray"]["objlim"] == 12.0
-    assert cfg_from_yml["streak_masking"]["enable"] is True
 
-    # Explicit streak_masking=False overrides YAML
-    cfg_forced_off = load_weightmask_config(override_yml, streak_masking=False)
+    # Explicit streak_masking overrides YAML (and works without YAML)
+    cfg_forced_on = load_weightmask_config(override_yml, streak_masking=True)
+    assert cfg_forced_on["streak_masking"]["enable"] is True
+    cfg_forced_off = load_weightmask_config(streak_masking=False)
     assert cfg_forced_off["streak_masking"]["enable"] is False
 
     with pytest.raises(FileNotFoundError):
@@ -301,7 +303,6 @@ def test_weightmask_runner_invocation(tmp_path):
             "WEIGHTMASK_RUNNER": {
                 "OUTPUT_SUFFIX": "weight, flag",
                 "WEIGHTMASK_CONFIG": "",
-                "STREAK_MASKING": "False",
                 "PRESERVE_SURVEY_MASK": "True",
                 "FLAT_DIR": "",
             }
@@ -319,10 +320,12 @@ def test_weightmask_runner_invocation(tmp_path):
     assert ret == (None, None)
     assert (out_dir / "weight-1000001-2.fits").is_file()
     assert (out_dir / "flag-1000001-2.fits").is_file()
+    with fits.open(out_dir / "flag-1000001-2.fits") as hf:
+        assert hf[0].header["WM_STRK"] is True
 
 
 def test_build_survey_badpix_mask_accepts_uint8_flag_image(tmp_path):
-    """Unsigned uint8 flag maps must not overflow on ~SURVEY_CR_FLAG (NumPy 2)."""
+    """Unsigned uint8 flag maps do not overflow on ~SURVEY_CR_FLAG."""
     flg = np.zeros((32, 32), dtype=np.uint8)
     flg[5:8, 5:8] = 8  # compact CR island (9 px <= 50) -> dropped
     flg[0, :] = 1  # static bad row -> preserved

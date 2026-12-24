@@ -14,19 +14,17 @@ import numpy as np
 import pytest
 from sqlitedict import SqliteDict
 
-from shapepipe.modules.sextractor_package import sextractor_script as sx
-from shapepipe.modules.sextractor_package import match_catalogue as mc
 from shapepipe.modules.merge_headers_package.merge_headers import merge_headers
 from shapepipe.modules.vignetmaker_package.vignetmaker import VignetMaker
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.ngmix_runner import ngmix_runner
 from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import MergeSep
 from shapepipe.modules.make_cat_runner import make_cat_runner
+from shapepipe.modules.tile_detection_runner import tile_detection_runner
 from shapepipe.pipeline.config import CustomParser
 from tests.module.test_sextractor_post_process import (
-    _write_exposure_headers, _write_sex_ldac,
+    _make_ccd_wcs, _write_exposure_headers,
 )
-from tests.module.test_match_catalogue import _external, _grid
 from tests.module.test_ngmix_empty_tile import _RecordingLogger, _runner_config
 
 
@@ -50,45 +48,42 @@ def test_zero_object_tile_modules_and_publication(
     mdir = run / "manifests"
     mdir.mkdir(parents=True, exist_ok=True)
 
-    def manifest(stage, subdir=None, suffix=""):
-        record, ok = complete.build_manifest(stage, run, tile, subdir)
+    def manifest(stage, suffix=""):
+        record, ok = complete.build_manifest(stage, run, tile)
         assert ok, record["failures"]
         (mdir / f"{stage}{suffix}.json").write_text(json.dumps(record))
         return record
 
-    # Fir 177.257's one exposure, but synthetic zero-row SExtractor output.
+    # Fir 177.257's one exposure, on an image without objects.
     exp = exposure
     npy = tmp_path / f"headers-{exp}.npy"
     _write_exposure_headers(npy)
     merge_headers([[str(npy)]], str(tmp_path), tile_number=number)
     headers = str(tmp_path / f"log_exp_headers{number}.sqlite")
-    detected = output("run_sp_tile_Sx", "sextractor_runner")
+    detected = output("run_sp_tile_Sx", "tile_detection_runner")
+    _, header = _make_ccd_wcs(0)
+    header["HISTORY"] = f"input image {exp}p.fits"
+    image, weight = str(tmp_path / "image.fits"), str(tmp_path / "weight.fits")
+    fits.writeto(image, np.zeros((100, 100), np.float32), header)
+    fits.writeto(weight, np.ones((100, 100), np.float32), header)
+    config = CustomParser()
+    config.read(scripts.parent / "config/cfis/config_tile_Sx.ini")
+    for name, value in dict(
+            SP_PSF="fake", SP_CONFIG=str(scripts.parent / "config/cfis"),
+            SP_CCD_SIZE="0,100,0,100").items():
+        monkeypatch.setenv(name, value)
+    tile_detection_runner(
+        [image, weight, headers, ""], {"output": str(detected)}, number, config,
+        "TILE_DETECTION_RUNNER", log,
+    )
     cat = detected / f"sexcat{number}.fits"
-    _write_sex_ldac(cat, [exp], np.empty((0, 2)))
-    with fits.open(cat, mode="update") as hdus:
-        cols = hdus["LDAC_OBJECTS"].columns + fits.ColDefs([
-            fits.Column(name=name, format="D", array=np.empty(0))
-            for name in ["X_IMAGE", "Y_IMAGE", "X_IMAGE_DBL", "Y_IMAGE_DBL"]
-        ] + [fits.Column(name="VIGNET", format="9E", dim="(3,3)",
-                         array=np.empty((0, 3, 3), np.float32))])
-        hdus[2] = fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")
-    seg = tmp_path / "seg.fits"
-    fits.writeto(seg, np.zeros((10, 10), np.int32))
-    sx.add_seg_vignet(str(cat), str(seg), w_log=log)
-    with fits.open(cat) as hdus:
-        assert hdus[2].data["SEG_VIGNET"].shape == (0, 3, 3)
-        assert hdus[2].data["SEG_VIGNET"].dtype.kind == "i"
-    x, y = _grid(30)
-    ext = _external(tmp_path / "external.cat", range(1, 31), x, y)
-    counts = mc.match_catalogue(str(cat), ext, w_log=log)
-    sx.make_post_process(str(cat), headers, ["XWIN_WORLD", "YWIN_WORLD"],
-                         ["0", "100", "0", "100"])
-    assert mc.read_match_record(cat) == counts
-    (detected / "background.fits").touch()
-    assert manifest("tile_detect")["catalogue_match"] == counts
+    seg = detected / f"segmentation{number}.fits"
+    manifest("tile_detect")
     with fits.open(cat) as hdus:
         assert len(hdus["EPOCH_0"].data) == 0
         assert len(hdus["LDAC_OBJECTS"].data) == 0
+        assert hdus["LDAC_OBJECTS"].data["SEG_VIGNET"].shape == (0, 51, 51)
+        assert hdus["LDAC_OBJECTS"].data["SEG_VIGNET"].dtype.kind == "i"
 
     # Real PSF interpolation and all four multi-epoch vignette stores.
     psfout = output("run_sp_tile_PiViVi", "psfex_interp_runner")
@@ -117,8 +112,8 @@ def test_zero_object_tile_modules_and_publication(
 
     # Run both chunks, merge their five empty shear HDUs, assemble HDF5.
     for k in range(1, n_chunks + 1):
-        subdir = f"run_sp_tile_ngmix_Ng{k}u"
-        ngout = output(subdir, "ngmix_runner")
+        monkeypatch.setenv("SP_NGMIX_CHUNK", str(k))
+        ngout = output(f"run_sp_tile_ngmix_Ng{k}u", "ngmix_runner")
         log.messages.clear()
         config = _runner_config()
         config.set("NGMIX_RUNNER", "BLEND_HANDLING", "uberseg")
@@ -132,7 +127,7 @@ def test_zero_object_tile_modules_and_publication(
         logs = ngout.parent / "logs"
         logs.mkdir()
         (logs / f"process{number}.log").write_text("\n".join(log.messages))
-        manifest("tile_ngmix", subdir, f"_{k}")
+        manifest("tile_ngmix", f"_{k}")
         with fits.open(ngout / f"ngmix{number}.fits") as hdus:
             assert len(hdus) == 6
             assert all(len(h.data) == 0 for h in hdus[1:])
@@ -158,34 +153,31 @@ def test_zero_object_tile_modules_and_publication(
         assert all(d.shape[0] == 0 for d in h5.values())
     monkeypatch.setenv("NGMIX_N_CHUNKS", str(n_chunks))
     made = manifest("tile_make_cat")
-    assert made["catalogue_match"] == counts
     assert made["epoch_cuts"]["totals"] == dict(
         considered=0, masked_fraction=0, footprint_defect=0, failed=0, objects_emptied=0)
-    # Same persistent products as the publication rule (whose commands are
-    # exercised separately by test_match_record_publication).
+    # Same persistent products as the publication rule.
     published = products_dir / "tiles" / tile[:2] / tile
     published.mkdir(parents=True)
     shutil.copyfile(final, published / f"final_cat-{tile}.hdf5")
     shutil.copyfile(mdir / "tile_make_cat.json", published / "tile_make_cat.json")
-    assert json.loads((published / "tile_make_cat.json").read_text())["catalogue_match"]["n_sextractor"] == 0
 
-    # Campaign merge uses the shipped reader and reconciler, also used by
-    # sp_latest; the tile remains present as a zero-length structured dataset.
-    tiles = tmp_path / "tiles.txt"
-    tiles.write_text(tile + "\n")
+    # In the merged catalogue the tile remains present as a zero-length structured dataset.
     index = tmp_path / "index.sqlite"
     with sqlite3.connect(index) as db:
         db.execute("CREATE TABLE tiles(tile_id TEXT PRIMARY KEY, ra_dir TEXT, n_exp INTEGER)")
         db.execute("INSERT INTO tiles VALUES (?, ?, 1)", (tile, tile.split(".")[0]))
     with h5py.File(final) as h5:
         columns = list(h5)
+    snapshot = tmp_path / "snapshot.json"
+    snapshot.write_text('{"head": "abc", "branch": null, "dirty": false, "taken_at": "now"}')
     params = tmp_path / "final_cat.param"
     params.write_text("\n".join(columns) + "\n")
     campaign_cat = products_dir / "final_cat_empty.hdf5"
     argv = [sys.executable, str(scripts / "merge_final_cat.py"),
-            "--products-dir", str(products_dir), "--tile-list", str(tiles),
+            "--products-dir", str(products_dir),
             "--index-db", str(index), "--output", str(campaign_cat),
-            "--campaign", "empty", "--param-file", str(params)]
+            "--campaign", "empty", "--param-file", str(params),
+            "--snapshot-json", str(snapshot)]
     merged = subprocess.run(argv, capture_output=True, text=True)
     assert merged.returncode == 0, merged.stdout + merged.stderr
     with h5py.File(campaign_cat) as h5:
@@ -193,7 +185,3 @@ def test_zero_object_tile_modules_and_publication(
         assert data.shape == (0,)
         assert set(data.dtype.names) == set(columns)
         assert h5.attrs["n_tiles"] == 1
-    # An unchanged campaign must also pass the incremental-merge path.
-    rerun = subprocess.run(argv, capture_output=True, text=True)
-    assert rerun.returncode == 0, rerun.stderr
-    assert "unchanged" in rerun.stdout

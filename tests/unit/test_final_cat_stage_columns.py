@@ -45,18 +45,12 @@ def test_aperture_list_is_every_image_and_band():
 
 
 def test_no_two_lists_name_the_same_column():
-    """final_cat_photoz_table.param stands in for frostz's list and has the same
-    names of the colours the PSF was evaluated at."""
-    names = [c for path in CONFIG.glob("final_cat*.param")
-             if path.name != "final_cat_photoz_table.param"
-             for c in _listed(path.name)]
+    names = [c for path in CONFIG.glob("final_cat*.param") for c in _listed(path.name)]
     assert len(names) == len(set(names))
-    assert _listed("final_cat_photoz_table.param") == ["B_LN", "V_DCR"]
-    assert {"B_LN", "V_DCR"} <= set(_listed("final_cat_frostz.param"))
 
 
 def test_the_columns_sp_validation_reads_are_listed():
-    """Their names are an interface (workflow/README.md): renaming one breaks
+    """Their names are an interface (workflow/PRODUCTS.md): renaming one breaks
     sp_validation's redshift bins."""
     assert "OBJECT_ID" in _listed("final_cat_native.param")
     assert "NGMIX_SLOT" in _listed("final_cat_per_image.param")

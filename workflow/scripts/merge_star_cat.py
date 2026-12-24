@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Collect the campaign's per-CCD PSF validation catalogues into one HDF5 file.
-
-Run as the shell of the campaign-level ``star_cat_merge`` rule, never by hand.
+"""The run's star catalogue: the PSF at the validation stars of every CCD.
 
 ``<products_dir>/full_starcat_<run>.hdf5``:
 one dataset per exposure at ``exposures/<exp>``, holding that exposure's every
@@ -11,29 +9,17 @@ statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
 Each row of ``exposures/<exp>`` is a validation star with the HSM moments of
-the star (``HSM_*_STAR``), of the PSF model without that star (``HSM_*_PSF``:
-without the held-out reserve when a reserve is used, or with the saved
-leave-one-out shift added before rendering when every star is fitted — do not
-correlate one-star-out residuals as if stars were independent, which gives
-``rho_1`` the wrong sign), of the PSF model galaxies receive at the same
-reference magnitude (``HSM_*_PSF_GAL``) and of that model in the zero-flux
+the star (``HSM_*_STAR``), of the PSF model fitted without the held-out reserve
+(``HSM_*_PSF``), of the PSF model galaxies receive at the same reference
+magnitude (``HSM_*_PSF_GAL``) and of that model in the zero-flux
 limit galaxies receive it in (``HSM_*_PSF_GAL_ZEROFLUX``).
 
 ``psfex_stars/<exp>`` holds every star used in the exposure's PSF fit: pixel
-position ``(X, Y)``, sky position ``(RA, DEC)``, ``SNR_PSF`` (when a PSFEx
-catalogue is present, NaN otherwise), ``SNR_WIN``, ``MAG_AUTO``, the
+position ``(X, Y)``, sky position ``(RA, DEC)``, ``SNR_WIN``, ``MAG_AUTO``, the
 second-stage fit values ``(Y_G1, Y_G2, Y_T)``, noise variances
 ``(N_G1, N_G2, N_T)``, leave-one-out model shifts
-``(DG1_LOO, DG2_LOO, DT_LOO)``, and ``CCD_NB``. When ``.psf`` members carry a
-``STAR_FIT`` table, ``psfex_stars/<exp>`` reads it directly without requiring a
-PSFEx catalogue and attaches the exposure's kernel parameters as dataset
-attributes (``sf_*``); otherwise it falls back to ``psfex_cat`` (leaving the
-``STAR_FIT`` columns NaN).
-
-Per-exposure datasets bound memory to one exposure and allow incremental
-updates rather than restacking ~40 GB of members at DR6 scale to add ~2 MB.
-See ``hdf5_reconcile.py`` for reconciliation semantics, shared with
-``merge_final_cat.py``.
+``(DG1_LOO, DG2_LOO, DT_LOO)``, ``CCD_NB``, and ``SNR_PSF``, which only PSFEx
+measures: NaN. The attributes ``sf_*`` hold the kernel of the fit.
 
 Required columns retain their stored dtypes; optional columns use ``OPTIONAL``'s
 fixed dtypes. ``CCD_NB`` is an int32 parsed from the member name
@@ -51,18 +37,8 @@ A member without a galaxy-PSF column holds stars whose galaxy PSF was not
 recorded: its moments are NaN and its flag 1, as for a model psfex_interp
 cannot evaluate.
 
-``build_index.campaign_exposures`` derives exposures from ``--tile-list`` and
-``--index-db`` rather than passing ~20k paths in a shell argument (limited to
-128 KiB by ``MAX_ARG_STRLEN``). See the Snakefile's ``star_cat_merge`` rule
-for dependencies and the membership fingerprint.
-
 @sc [label:coupling] star-merge-campaign-membership
-Consider only exposures used by the tile-list/index intersection, then select
-those with persistent manifests and matching validation members. Do not glob
-the shared products root: unrelated exposures would evade the rule's fingerprint.
-
-Manifests select archives; ``read_exposure`` selects matching member names from
-each archive. Member digests are not verified here.
+The exposures are those of the run's index whose archive holds validation members.
 """
 
 import argparse
@@ -77,20 +53,15 @@ from astropy.io import fits
 
 # Same directory; the rule invokes this file by path, so it is sys.path[0].
 import build_index
-import hdf5_reconcile
+import merged_hdf5
 import persist_exp
 
-# Use persist_exp's mandatory validation product and its pattern; see
-# persist_exp.py for the packing requirement.
-MEMBER_PRODUCT = persist_exp.ALWAYS
-MEMBER_PATTERN = persist_exp.resolve(MEMBER_PRODUCT)
+MEMBER_PATTERN = persist_exp.resolve(persist_exp.ALWAYS)
 
 # Group holding the per-exposure datasets.
 GROUP = "exposures"
 
-# Fitted stars: read from STAR_FIT in *.psf when present (no PSFEx catalogue
-# required for standalone pixel-PSF runs), falling back to psfex_cat-*.cat.
-FIT_PATTERN = persist_exp.resolve("psfex_cat")
+# The stars each CCD's PSF was fitted to, in the STAR_FIT table of its model.
 PSF_PATTERN = persist_exp.resolve("psf_model")
 FIT_GROUP = "psfex_stars"
 FIT_DTYPE = np.dtype([
@@ -145,57 +116,15 @@ def ccd_number(member_name: str) -> int:
     return int(ccd)
 
 
-def is_member(entry: dict) -> bool:
-    """Is this manifest entry one of the members this merge reads?
-
-    Accept the product label or matching filename. Filename matching supports
-    manifests with no product field and keep lists expressed as raw globs.
-    This check diagnoses labels; ``tars`` uses filenames for merge membership.
-    """
-    return (entry.get("product") == MEMBER_PRODUCT
-            or fnmatch(entry["name"], MEMBER_PATTERN))
-
-
-def manifests(products_dir: Path, tile_list: Path, index_db: Path) -> list:
-    """``(exposure, manifest path)`` for the campaign's packed exposures.
-
-    Not a glob over the products root: see the module docstring on why the set
-    is the campaign's and not the filesystem's.
-    """
+def archives(products_dir: Path, index_db: Path, pattern: str) -> list:
+    """``(exposure, tar)`` of the run's exposures with a member named ``pattern``."""
     out = []
-    for exp in build_index.campaign_exposures(tile_list, index_db):
-        path = (products_dir / "exp" / exp[:2] / exp / "manifests"
-                / "exp_persist.json")
-        if path.exists():
-            out.append((exp, path))
+    for exp in build_index.campaign_exposures(index_db):
+        manifest = json.loads((products_dir / "exp" / exp[:2] / exp / "manifests"
+                               / "exp_persist.json").read_text())
+        if any(fnmatch(f["name"], pattern) for f in manifest["files"]):
+            out.append((exp, Path(manifest["tar"])))
     return out
-
-
-def tars(manifest_paths: list) -> tuple:
-    """``[(exposure, tar path)]`` for the merge, and the exposures with nothing.
-
-    Check each selected tar's existence before reading rows. The tar is the
-    reconciliation source; see ``hdf5_reconcile.py`` for source stamps.
-    """
-    chosen, empty = [], []
-    for exp, man_path in manifest_paths:
-        man = json.loads(man_path.read_text())
-        # Select by filename, as read_exposure does; a product label alone
-        # does not guarantee a selectable member in the tar.
-        if not any(fnmatch(f["name"], MEMBER_PATTERN) for f in man["files"]):
-            if any(is_member(f) for f in man["files"]):
-                # Report a product label inconsistent with the member name.
-                print(f"[merge_star_cat] {exp}: manifest labels a "
-                      f"{MEMBER_PRODUCT} member whose name does not match "
-                      f"{MEMBER_PATTERN}; not merging it")
-            empty.append(exp)
-            continue
-        tar_path = Path(man["tar"])
-        if not tar_path.exists():
-            sys.exit(f"merge_star_cat: {man_path} names a tar that is not "
-                     f"there: {tar_path}")
-        chosen.append((exp, tar_path))
-    return chosen, empty
 
 
 def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
@@ -314,167 +243,47 @@ def _star_fit_attrs_from_header(hdr) -> dict:
 
 
 def read_fit_stars(exp: str, tar_path: Path) -> tuple[np.ndarray, dict]:
-    """The stars fitted on every CCD of one exposure, plus kernel attributes.
-
-    Prefers the ``STAR_FIT`` tables embedded in ``*.psf`` members (which carry
-    sky positions, second-stage values/variances, LOO shifts, and kernel
-    parameters and need no PSFEx catalogue). When ``psfex_cat`` is also present,
-    ``SNR_PSF`` is matched from it. Falls back to ``psfex_cat`` alone for
-    archives without ``STAR_FIT``.
-    """
+    """The stars fitted on every CCD of one exposure, and the kernel of the fit."""
+    rows, kernel = [np.empty(0, FIT_DTYPE)], {}
     with tarfile.open(tar_path) as tf:
-        all_names = sorted(tf.getnames())
-        psf_names = [n for n in all_names if fnmatch(n, PSF_PATTERN)]
-        cat_names = [n for n in all_names if fnmatch(n, FIT_PATTERN)]
-
-        sf_rows = []
-        kernel_attrs: dict = {}
-        for name in psf_names:
+        for name in sorted(n for n in tf.getnames() if fnmatch(n, PSF_PATTERN)):
             with fits.open(tf.extractfile(name), memmap=False) as hdul:
                 if "STAR_FIT" not in hdul:
                     continue
                 hdu = hdul["STAR_FIT"]
-                if not kernel_attrs:
-                    kernel_attrs = _star_fit_attrs_from_header(hdu.header)
-                ccd = (
-                    int(hdu.header["SF_CCD"])
-                    if "SF_CCD" in hdu.header
-                    else ccd_number(name)
-                )
-                d = hdu.data
-                stars = np.empty(len(d), FIT_DTYPE)
-                stars["X"] = d["X"]
-                stars["Y"] = d["Y"]
-                stars["RA"] = d["RA"]
-                stars["DEC"] = d["DEC"]
+                kernel = kernel or _star_fit_attrs_from_header(hdu.header)
+                stars = np.empty(len(hdu.data), FIT_DTYPE)
+                for col in FIT_DTYPE.names:
+                    if col not in ("SNR_PSF", "CCD_NB"):
+                        stars[col] = hdu.data[
+                            {"SNR_WIN": "SNR", "MAG_AUTO": "MAG"}.get(col, col)]
                 stars["SNR_PSF"] = np.nan
-                stars["SNR_WIN"] = d["SNR"]
-                stars["MAG_AUTO"] = d["MAG"]
-                for col in (
-                    "Y_G1", "Y_G2", "Y_T",
-                    "N_G1", "N_G2", "N_T",
-                    "DG1_LOO", "DG2_LOO", "DT_LOO",
-                ):
-                    stars[col] = d[col]
-                stars["CCD_NB"] = ccd
-                sf_rows.append(stars)
-
-        if sf_rows or kernel_attrs:
-            out = (
-                np.concatenate(sf_rows)
-                if sf_rows
-                else np.empty(0, FIT_DTYPE)
-            )
-            if cat_names and len(out):
-                from scipy.spatial import cKDTree
-
-                for name in cat_names:
-                    ccd = ccd_number(name)
-                    sel = np.flatnonzero(out["CCD_NB"] == ccd)
-                    if not len(sel):
-                        continue
-                    with fits.open(tf.extractfile(name), memmap=False) as hdul:
-                        cat = hdul["LDAC_OBJECTS"].data
-                        cat = cat[cat["FLAGS_PSF"] == 0]
-                        if not len(cat):
-                            continue
-                        cat_xy = np.column_stack(
-                            [cat["X_IMAGE"], cat["Y_IMAGE"]]
-                        ).astype(np.float64)
-                        sf_xy = np.column_stack(
-                            [out["X"][sel], out["Y"][sel]]
-                        ).astype(np.float64)
-                        dist, idx = cKDTree(cat_xy).query(sf_xy)
-                        hit = dist < 1.0
-                        out["SNR_PSF"][sel[hit]] = cat["SNR_PSF"][idx[hit]]
-            return out, kernel_attrs
-
-        # Fallback for archives without STAR_FIT: read psfex_cat directly.
-        rows = [np.empty(0, FIT_DTYPE)]
-        for name in cat_names:
-            with fits.open(tf.extractfile(name), memmap=False) as hdul:
-                cat = hdul["LDAC_OBJECTS"].data
-                cat = cat[cat["FLAGS_PSF"] == 0]
-                stars = np.empty(len(cat), FIT_DTYPE)
-                stars["X"], stars["Y"] = cat["X_IMAGE"], cat["Y_IMAGE"]
-                stars["RA"] = np.nan
-                stars["DEC"] = np.nan
-                stars["SNR_PSF"] = cat["SNR_PSF"]
-                # NaN where psfex_runner did not add the stars' photometry.
-                for col in ("SNR_WIN", "MAG_AUTO"):
-                    stars[col] = cat[col] if col in cat.names else np.nan
-                for col in (
-                    "Y_G1", "Y_G2", "Y_T",
-                    "N_G1", "N_G2", "N_T",
-                    "DG1_LOO", "DG2_LOO", "DT_LOO",
-                ):
-                    stars[col] = np.nan
-                stars["CCD_NB"] = ccd_number(name)
+                stars["CCD_NB"] = hdu.header["SF_CCD"]
                 rows.append(stars)
-        return np.concatenate(rows), {}
+    return np.concatenate(rows), kernel
 
 
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--products-dir", required=True, type=Path,
-                   help="the persistent root; exp_persist manifests and tars "
-                        "are found beneath it")
-    p.add_argument("--tile-list", required=True, type=Path,
-                   help="the campaign's tile list (config tile_list)")
+                   help="where the exposures' archives are")
     p.add_argument("--index-db", required=True, type=Path,
-                   help="the campaign's run index (config outputs.index_db)")
+                   help="the run's index (build_index.py)")
     p.add_argument("--output", required=True, type=Path)
-    p.add_argument("--campaign", required=True,
-                   help="named in the log; the group name is fixed")
-    p.add_argument("--snapshot-json", type=Path, default=None,
-                   help="sp run's code snapshot (bin/sp's "
-                        "$STATE_DIR/code/snapshot.json); absent outside sp run")
+    p.add_argument("--snapshot-json", required=True, type=Path,
+                   help="the commit of the code (allocation.py)")
     args = p.parse_args()
 
-    manifest_paths = manifests(args.products_dir, args.tile_list, args.index_db)
-    chosen, empty = tars(manifest_paths)
-    if not chosen:
-        # Not a no-op: an empty star catalogue would pass every downstream
-        # existence check and produce meaningless rho statistics.
-        sys.exit(f"merge_star_cat: no {MEMBER_PRODUCT} member in any of "
-                 f"{len(manifest_paths)} exp_persist manifest(s) for this "
-                 f"campaign. persist_exp packs {MEMBER_PRODUCT} for every "
-                 f"exposure, so this means the manifests are not what we think "
-                 f"they are.")
-    if empty:
-        print(f"[merge_star_cat] {len(empty)} exposure(s) persisted no "
-              f"{MEMBER_PRODUCT}: {', '.join(sorted(empty)[:5])}"
-              f"{' ...' if len(empty) > 5 else ''}")
-
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    fitted = {
-        exp
-        for exp, man in manifest_paths
-        if any(
-            fnmatch(f["name"], FIT_PATTERN) or fnmatch(f["name"], PSF_PATTERN)
-            for f in json.loads(man.read_text())["files"]
-        )
-    }
-    with_fit = [(exp, tar) for exp, tar in chosen if exp in fitted]
-    # One digest covers both groups, so both plans precede either write.
-    digest = hdf5_reconcile.schema_digest(
-        ALL_COLUMNS + (FIT_GROUP,) + FIT_DTYPE.names)
-    todo = hdf5_reconcile.plan(args.output, GROUP, chosen, digest)
-    todo_fit = hdf5_reconcile.plan(args.output, FIT_GROUP, with_fit, digest)
-    if todo.empty() and todo_fit.empty():
-        print(f"[merge_star_cat] unchanged: {args.output} "
-              f"({len(chosen)} exposure(s))")
-        return
-    provenance = hdf5_reconcile.code_provenance(args.snapshot_json)
-    for group, plan, units, read, count in (
-            (GROUP, todo, chosen, read_exposure, "n_exposures"),
-            (FIT_GROUP, todo_fit, with_fit, read_fit_stars,
-             "n_psfex_exposures")):
-        if not plan.empty():
-            hdf5_reconcile.apply(args.output, group, plan, units, read,
-                                 digest, count, provenance)
-        print(f"[merge_star_cat] {group}: {plan.describe()} -> {args.output} "
-              f"({len(units)} exposure(s), campaign {args.campaign})")
+    stars = archives(args.products_dir, args.index_db, MEMBER_PATTERN)
+    # An exposure whose CCDs were all rejected keeps its models and has no star.
+    fitted = [(exp, tar) for exp, tar
+              in archives(args.products_dir, args.index_db, PSF_PATTERN)
+              if exp in dict(stars)]
+    merged_hdf5.write(args.output, [
+        (GROUP, "n_exposures", stars, lambda e, tar: (read_exposure(e, tar), {})),
+        (FIT_GROUP, "n_psfex_exposures", fitted, read_fit_stars),
+    ], args.snapshot_json)
+    print(f"[merge_star_cat] {len(stars)} exposures -> {args.output}")
 
 
 if __name__ == "__main__":

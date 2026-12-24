@@ -175,8 +175,8 @@ def test_committed_blend_handling_fills_defects():
     decisions = _resolve_universe(record["universes"], "committed")
     blend_handling = decisions["shape_measurement.blend_handling"]
     assert blend_handling in ngmix_module.BLEND_HANDLINGS
-    workflow = load_yaml(repo / "workflow" / "config.yaml")
-    assert workflow["blend_handling"] == blend_handling
+    ini = (repo / "workflow/config/cfis/config_tile_Ng_template.ini").read_text()
+    assert f"\nBLEND_HANDLING = {blend_handling}\n" in ini
 
     n = 21
     gal = 1.0e3 + np.random.default_rng(1).normal(0.0, 1.0, (n, n))

@@ -7,18 +7,13 @@ A scalar map uses HealSparse's compressed image storage; record-array maps
 use uncompressed tables and cost about 13 times as much disk space.
 The maps use nside 131072 over coverage 128, aligned with the sky masks.
 
-Headers and flag arrays come from either the split scratch store or delivered
-image/flag MEFs (CCD + 1 is the HDU index). The exp_persist manifest names the
-validated CCDs. Both the fragment and exp_maps manifest are written, including
-in deliberate raw-MEF backfills outside the DAG after reclamation.
-Reclaimed fragments are immutable DAG leaves with no rasterization producer.
+Headers and flag arrays are those of the split exposure; exp_persist's manifest names
+the validated CCDs.
 """
 
 import argparse
-import filecmp
 import json
 import warnings
-from contextlib import ExitStack
 from fnmatch import fnmatch
 from pathlib import Path
 
@@ -174,68 +169,35 @@ def rasterize(ccds, validated):
     return fragment, records
 
 
-def source_ccds(args):
-    """Yield CCD headers and flags from splits or paired delivered MEFs."""
-    if args.exp_dir is not None:
-        split = args.exp_dir / SPLIT_DIR
-        flag_dir = args.flag_dir if getattr(args, "flag_dir", None) else split
-        images = sorted(split.glob(f"image-{args.exp}-*.fits"))
-        for image in images:
-            ccd = int(image.stem.rsplit("-", 1)[1])
-            yield ccd, fits.getheader(image), fits.getdata(
-                flag_dir / f"flag-{args.exp}-{ccd}.fits")
-    else:
-        with ExitStack() as stack:
-            images = stack.enter_context(fits.open(args.image_mef))
-            flags = stack.enter_context(fits.open(args.flag_mef))
-            if len(images) != len(flags):
-                raise ValueError(
-                    "Image and flag MEFs have different HDU counts")
-            for ccd in range(len(images) - 1):
-                # Match split_exp's flag conversion, including delivered
-                # floating-point arrays and int16 overflow semantics.
-                yield (ccd, images[ccd + 1].header,
-                       flags[ccd + 1].data.astype(np.int16))
-                # Release decompressed flag arrays between CCDs.
-                del flags[ccd + 1].data
-
-
-def write_stable(tmp: Path, dest: Path) -> None:
-    """Replace dest unless bytes match, preserving unchanged product mtimes."""
-    if dest.exists() and filecmp.cmp(tmp, dest, shallow=False):
-        tmp.unlink()
-    else:
-        tmp.replace(dest)
+def source_ccds(exp_dir, exp, flag_dir):
+    """Each CCD's number, header and flags, from the split exposure."""
+    split = exp_dir / SPLIT_DIR
+    for image in sorted(split.glob(f"image-{exp}-*.fits")):
+        ccd = int(image.stem.rsplit("-", 1)[1])
+        yield ccd, fits.getheader(image), fits.getdata(
+            (flag_dir or split) / f"flag-{exp}-{ccd}.fits")
 
 
 def main() -> None:
-    """Write a fragment and completion manifest from the selected source."""
+    """Write the exposure's map and its manifest."""
     parser = argparse.ArgumentParser(description=__doc__)
-    source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--exp-dir", type=Path)
-    source.add_argument("--image-mef", type=Path)
-    parser.add_argument("--flag-dir", type=Path, default=None)
-    parser.add_argument("--flag-mef", type=Path)
+    parser.add_argument("--exp-dir", required=True, type=Path)
+    parser.add_argument("--flag-dir", type=Path,
+                        help="weightmask's flags, where it ran")
     parser.add_argument("--exp", required=True)
     parser.add_argument("--persist-manifest", required=True, type=Path)
     parser.add_argument("--fragment", required=True, type=Path)
     parser.add_argument("--manifest", required=True, type=Path)
     args = parser.parse_args()
-    if (args.image_mef is not None) != (args.flag_mef is not None):
-        parser.error("--image-mef and --flag-mef must be supplied together")
-    fragment, ccds = rasterize(source_ccds(args),
+    fragment, ccds = rasterize(source_ccds(args.exp_dir, args.exp, args.flag_dir),
                                valid_ccds(args.persist_manifest, args.exp))
     args.fragment.parent.mkdir(parents=True, exist_ok=True)
-    tmp = args.fragment.with_name(f"{args.fragment.stem}.tmp.hsp")
-    fragment.write(str(tmp), clobber=True)
-    write_stable(tmp, args.fragment)
+    fragment.write(str(args.fragment), clobber=True)
     body = {"stage": "exp_maps", "level": "exp", "unit": args.exp,
             "status": "complete", "fragment": str(args.fragment),
             "format": "packed-cover-nflagged-v1", "nside": NSIDE, "ccds": ccds}
     args.manifest.parent.mkdir(parents=True, exist_ok=True)
-    tmp = args.manifest.with_name(args.manifest.name + ".tmp")
-    tmp.write_text(json.dumps(body, indent=1, sort_keys=True) + "\n")
-    write_stable(tmp, args.manifest)
+    args.manifest.write_text(json.dumps(body, indent=1, sort_keys=True) + "\n")
     print(f"[exp_maps] {args.exp}: {len(ccds)} CCD(s), "
           f"{sum(c['validated'] for c in ccds.values())} validated, "
           f"{fragment.valid_pixels.size} sky pixel(s)")

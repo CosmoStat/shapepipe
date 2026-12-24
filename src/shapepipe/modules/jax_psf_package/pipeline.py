@@ -1,17 +1,11 @@
-"""SHAPEPIPE PIPELINE INTEGRATION FOR UNIFIED JAX PIXEL PSF.
+"""AN EXPOSURE'S PIXEL PSF, FROM STAR CATALOGUES TO ``.psf`` FILES.
 
-Provides drop-in exposure PSF fitting and standard PSFEx-compatible ``.psf``
-writing for all JAX pixel PSF modes, selected via ``psfex_reg_prior``:
-- ``jax_nonaffine`` / ``jax_nonaffine_chromatic``: standalone zero-PSFEx,
-  zero-HSM 40-CCD non-affine pixel PSF (``rung2_nonaffine``) with Stage-2
-  Fisher GP, flux-linear brighter-fatter, and optional 12-param MegaCam WFC
-  chromatic optics + Maunakea DCR.
-- ``jax_pixel``: Rung 1 3-parameter pixel-Fisher layer on top of PSFEx.
-
-All modes compose cleanly with disjoint 50/50 per-sky star-split
-(``star_split_half`` in ``"", "full", "A", "B"``) and emit standard
-``PSF_DATA``, ``STAR_FIELD``, ``STAR_FIELD_STAMPS``, and ``JPSF_*`` headers
-consumed transparently by ``psfex_interp``, ``tile_vignets``, and ``ngmix``.
+Fits the 40-CCD non-affine pixel PSF (``rung2_nonaffine``), its Stage-2 Gaussian
+process between the stars, a flux-linear brighter-fatter term and, for the models with
+a colour term, the MegaCam WFC's chromatic optics and Maunakea's differential
+refraction, and writes one PSFEx-compatible ``.psf`` file a CCD: ``PSF_DATA``,
+``STAR_FIELD``, ``STAR_FIELD_STAMPS``, ``STAR_FIT`` and the ``JPSF_*`` headers that
+``psfex_interp`` reads. ``PRIORS`` holds the models, by their ``psfex_reg_prior``.
 """
 
 import os
@@ -22,12 +16,7 @@ from typing import Dict, Optional, Sequence
 from shapepipe.utilities import threads
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
-_SP_PSF_BACKEND_ENV = os.environ.get("SP_PSF_BACKEND", "").strip().lower()
-if (
-    _SP_PSF_BACKEND_ENV == "cpu"
-    or os.environ.get("SP_NGMIX_SERVER")
-    or not threads.jax_gpu_visible()
-):
+if os.environ.get("SP_NGMIX_SERVER") or not threads.jax_gpu_visible():
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
 import jax
@@ -36,20 +25,20 @@ import numpy as np
 from astropy.io import fits
 
 from shapepipe.modules.jax_psf_package.chromatic import (
-    MEGACAM_CALIBRATED_PHYS,
     REF_BLN_MEAN_PSF_STAR,
     REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
     ChromaticConfig,
-    PhysicalChromaticParams,
-    evaluate_chromatic_3,
     resolve_exposure_chromatic,
+)
+from shapepipe.modules.jax_psf_package.colour_term import (
+    GAIA_STAR_COLOUR_TABLE,
+    gaia_star_spectral_moments,
+    load_exposure_gaia_colours,
 )
 from shapepipe.modules.jax_psf_package.data import (
     EmptyExposureError,
     ExposureData,
-    attach_star_colours,
-    load_exposure_from_ccds,
     load_exposure_from_files,
 )
 from shapepipe.modules.jax_psf_package.gp_kernel import (
@@ -58,7 +47,6 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     flux_and_smooth_var_jax,
     flux_linear_bf_coord,
     safe_batch_inv,
-    schur_fisher_and_score_jax,
     schur_fisher_core3_padded,
     solve_stage2_fisher_gp,
 )
@@ -71,20 +59,14 @@ from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     model_basis_derivatives,
     render_ccd_basis_with_mats,
-    render_lanczos_batch,
     render_single_stamp_with_mats,
     render_stage2_with_mats,
-    stamp_lie_derivatives,
-)
-from shapepipe.modules.jax_psf_package.rung1_fisher import (
-    Rung1Config,
-    _refine_centroids_and_flux_jax,
-    compute_base_theta_vs_mean,
 )
 from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
     fit_2d_bf_stamp_stage1,
     fit_rung2_stage1,
+    without_leftover_sky,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     GALAXY_REFERENCE_FLUX_SLOT,
@@ -107,71 +89,21 @@ MEGACAM_POLSCAL1: float = R.LX
 MEGACAM_POLZERO2: float = R.YC
 MEGACAM_POLSCAL2: float = R.LY
 
-
-def _normalize_half(star_split_half: str) -> str:
-    norm = str(star_split_half or "").strip().upper()
-    if norm in ("", "FULL"):
-        return ""
-    if norm not in ("A", "B"):
-        raise ValueError(
-            f"Unsupported star_split_half={star_split_half!r}; expected '', 'full', 'A', or 'B'"
-        )
-    return norm
+# psfex_reg_prior: (reduced-DOF shared optics, chromatic mode)
+PRIORS = {
+    "rung2_nonaffine": (False, "none"),
+    "stack5": (False, "phys_prior"),
+    "jax_nonaffine_shared_optics": (True, "none"),
+    "stack5_shared_optics": (True, "phys_prior"),
+}
 
 
-def default_pipeline_config(
-    chromatic_mode: str = "none",
-    chromatic_params: Optional[PhysicalChromaticParams] = None,
-) -> Rung1Config:
-    """Return the validated 3-parameter Rung 1 configuration for ShapePipe."""
-    chrom_cfg = ChromaticConfig(
-        mode=chromatic_mode,
-        phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
-        fit_size_slope=True,
-        fit_ellip_slopes=True,
-        fit_fp_wedge=False,
-        prior_sigma_p_see=0.15,
-        prior_sigma_g_slope=0.008,
-    )
-    return Rung1Config(
-        gain_scale=1.0,
-        c_sys=0.0,
-        n_centroid_iters=0,
-        marginalize_centroid=True,
-        aperture_radius=10.0,
-        aperture_sigma_mult=4.5,
-        fit_mean_pixel_resid=False,
-        use_brighter_fatter=False,
-        kernel="aniso_exp",
-        fit_gp_hyper=True,
-        fit_gp_noise=True,
-        gp_eb_mode="atm_and_noise",
-        coupled_fisher=True,
-        n_irls=2,
-        huber_z=3.5,
-        chromatic=chrom_cfg,
-    )
+def default_nonaffine_config(chromatic_mode: str = "none") -> Rung2NonAffineConfig:
+    """The configuration of ``rung2_nonaffine`` and ``stack5``."""
+    return Rung2NonAffineConfig(chromatic=ChromaticConfig(mode=chromatic_mode))
 
 
-def default_nonaffine_config(
-    chromatic_mode: str = "none",
-    chromatic_params: Optional[PhysicalChromaticParams] = None,
-) -> Rung2NonAffineConfig:
-    """Return the validated standalone zero-PSFEx Rung 2 non-affine configuration."""
-    return Rung2NonAffineConfig(
-        chromatic=ChromaticConfig(
-            mode=chromatic_mode,
-            phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
-            fit_fp_wedge=False,
-        ),
-    )
-
-
-def default_shared_optics_config(
-    chromatic_mode: str = "none",
-    optics_prior_path: Optional[str] = None,
-    chromatic_params: Optional[PhysicalChromaticParams] = None,
-) -> Rung2NonAffineConfig:
+def default_shared_optics_config(chromatic_mode: str = "none") -> Rung2NonAffineConfig:
     """Return the reduced-DOF shared-optics + Von Karman standalone non-affine configuration.
 
     Tightens Stage 1 to degree-4 focal-plane and linear-only per-CCD non-affine terms
@@ -188,15 +120,10 @@ def default_shared_optics_config(
         ccd_rms_size=(0.020, 0.0040, 0.0),
         kernel="aniso_vonkarman",
         use_shared_optics=True,
-        optics_prior_path=optics_prior_path,
         optics_k_dyn=16,
         optics_poly_deg=4,
         optics_ccd_res_scale=0.4,
-        chromatic=ChromaticConfig(
-            mode=chromatic_mode,
-            phys=chromatic_params if chromatic_params is not None else MEGACAM_CALIBRATED_PHYS,
-            fit_fp_wedge=False,
-        ),
+        chromatic=ChromaticConfig(mode=chromatic_mode),
     )
 
 
@@ -218,14 +145,14 @@ def _chrom_reference_for_stars(
     return REF_BLN_MEAN_PSF_STAR, REF_VDCR_MEAN_PSF_STAR
 
 
-def _evaluated_slots(which: int, train_only: bool, use_brighter_fatter: bool) -> list:
+def _evaluated_slots(which: int, single_pass: bool, use_brighter_fatter: bool) -> list:
     """``(STAR_FIELD slot, brighter-fatter coordinate)`` pairs the fit of pass
     ``which`` fills: pass 0 the slots fitted to every star, pass 1 those fitted
-    without the reserve stars, and a train-only fit all of them."""
+    without the reserve stars, and a fit without a reserve all of them."""
     x_faint = BF_X_FAINT if use_brighter_fatter else 0.0
     every_star = [(GALAXY_SLOT, x_faint), (GALAXY_REFERENCE_FLUX_SLOT, 0.0)]
     without_reserve = [(HELD_OUT_SLOT, 0.0), (HELD_OUT_ZERO_FLUX_SLOT, x_faint)]
-    if train_only:
+    if single_pass:
         return every_star + without_reserve
     return every_star if which == 0 else without_reserve
 
@@ -236,17 +163,16 @@ def _build_ccd_meta(
     *,
     model_name: str,
     lanczos_a: int,
-    norm_half: str,
     n_train_ccd: int,
     use_chrom: bool,
     chrom_cfg: ChromaticConfig,
     chrom_ctx: Optional[dict],
+    star_colour_table: str = "",
 ) -> dict:
     bf3 = s2["bf_slopes_3"]
     meta = dict(
         model=model_name,
         lanczos_a=int(lanczos_a),
-        split_half=norm_half or "FULL",
         n_train_ccd=int(n_train_ccd),
         c_noise_g=float(s2["eb_noise"]["c_noise_g"]),
         floor_g=float(s2["eb_noise"]["floor_g"]),
@@ -259,18 +185,16 @@ def _build_ccd_meta(
     )
     if use_chrom and chrom_ctx is not None:
         ref_b_ln, ref_v_dcr = _chrom_reference_for_stars(chrom_ctx, chrom_cfg, use_chrom)
-        c_coef = s2["chrom_fit"]["chrom_delta_coef"]
         n_chrom_valid = int(np.sum(chrom_ctx["valid"]))
         meta.update(
             chrom_mode=str(chrom_cfg.mode),
             n_chrom_valid=n_chrom_valid,
+            star_colour_table="none" if n_chrom_valid < 20 else str(star_colour_table or "attached"),
+            p_see=float(chrom_cfg.phys.p_see),
             tan2_z=float(chrom_ctx["tan2_z"]),
             dcr_u1=float(chrom_ctx["dcr_u1"]),
             dcr_u2=float(chrom_ctx["dcr_u2"]),
             T_psf=float(chrom_ctx["T_psf"]),
-            chrom_dg1=float(c_coef[0, 0]),
-            chrom_dg2=float(c_coef[1, 0]),
-            chrom_dT=float(c_coef[2, 0]),
             ref_b_ln=float(ref_b_ln),
             ref_v_dcr=float(ref_v_dcr),
         )
@@ -278,44 +202,29 @@ def _build_ccd_meta(
 
 
 def jax_nonaffine_star_fields(
-    exp: ExposureData,
-    cfg: Optional[Rung2NonAffineConfig] = None,
-    *,
-    chromatic_mode: str = "none",
-    star_colours=None,
-    train_only: bool = False,
-    star_split_half: str = "",
+    exp: ExposureData, cfg: Rung2NonAffineConfig, star_colour_table: str = ""
 ) -> Dict[int, dict]:
     """Fit standalone zero-PSFEx non-affine 40-CCD PSF + Stage-2 GP grids for all 40 CCDs.
 
     Returns a dict keyed by CCD id ``0..39``, each holding:
-      - ``L_glob``: ``(6, n_mod, n_mod)`` sky-aligned Legendre basis,
-      - ``L_loc``: ``(6, n_mod, n_mod)`` CCD-local Legendre basis,
-      - ``B_loc``: ``(6, n_mod, n_mod)`` PSFEx degree-2 monomial basis,
+      - ``B_loc``: ``(6, n_mod, n_mod)`` PSFEx degree-2 monomial basis, CCD-local,
       - ``grid``: ``(4, M, 19, 9)`` ``STAR_FIELD`` (slot 0: full + F->0 BF; slot 1: train-only at the BF reference magnitude; slot 2: full at that magnitude; slot 3: train-only + F->0 BF),
       - ``stamps``: ``(3, n_mod, n_mod)`` CCD-local ``STAR_FIELD_STAMPS``,
       - ``sampling``, ``lanczos_a``, ``n_train``, ``chi2``, ``meta``, ``seconds``.
     """
     t0 = time.time()
-    norm_half = _normalize_half(star_split_half)
-    effective_train_only = bool(train_only or norm_half)
 
-    if cfg is None:
-        cfg = default_nonaffine_config(chromatic_mode=chromatic_mode)
-    if star_colours is not None:
-        attach_star_colours(exp, star_colours)
-
-    # In train_only (star-split A/B) or when no reserve stars are present,
-    # both Stage 1 and Stage 2 fit every selected star in a single pass.
-    # With a reserve, Stage 1 leaves the reserve out and Stage 2 fits pass 1
-    # (train-only) then pass 0 (all stars for galaxies).
-    has_reserve = bool(np.any(exp.reserve)) and not effective_train_only
-    single_pass = effective_train_only or not has_reserve
+    # When no reserve stars are present, both Stage 1 and Stage 2 fit every
+    # selected star in a single pass. With a reserve, Stage 1 leaves the reserve
+    # out and Stage 2 fits pass 1 (train-only) then pass 0 (all stars for galaxies).
+    has_reserve = bool(np.any(exp.reserve))
+    single_pass = not has_reserve
     tr_base_all = exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
     tr_base_s1 = tr_base_all if single_pass else (tr_base_all & (~exp.reserve))
     if int(np.sum(tr_base_s1)) < 20:
         return {}
 
+    exp = without_leftover_sky(exp, cfg, tr_base_s1)
     s1 = fit_rung2_stage1(exp, cfg, tr_base_s1)
     L_glob_40 = s1["L_glob_40"]
     P0 = s1["P0"]
@@ -411,7 +320,9 @@ def jax_nonaffine_star_fields(
         if use_chrom
         else None
     )
-    apply_star_chrom = bool(use_chrom and chrom_ctx is not None and int(np.sum(chrom_ctx["valid"])) >= 20)
+    # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).
+    if use_chrom:
+        chrom_shift = chrom_ctx["shift"] * (np.sum(chrom_ctx["valid"]) >= 20)
 
     ccd_deriv3_fp_j = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
     ccd_deriv3_fp = np.asarray(ccd_deriv3_fp_j)
@@ -445,23 +356,7 @@ def jax_nonaffine_star_fields(
         if len(tr_idx) < 20:
             continue
         fitted = True
-        chrom_tr = (
-            dict(
-                b_ln=chrom_ctx["b_ln"][tr_idx],
-                v_dcr_45=chrom_ctx["v_dcr_45"][tr_idx],
-                valid=(
-                    chrom_ctx["valid"][tr_idx]
-                    if apply_star_chrom
-                    else np.zeros(len(tr_idx), dtype=bool)
-                ),
-                tan2_z=chrom_ctx["tan2_z"],
-                dcr_u1=chrom_ctx["dcr_u1"],
-                dcr_u2=chrom_ctx["dcr_u2"],
-                T_psf=chrom_ctx["T_psf"],
-            )
-            if use_chrom
-            else None
-        )
+        chrom_shift_tr = chrom_shift[tr_idx] if use_chrom else None
         optics_ctx = (
             prepare_stage2_optics_context(
                 optics_prior,
@@ -483,9 +378,6 @@ def jax_nonaffine_star_fields(
             base_theta_tr=base_theta_stars[tr_idx],
             chi2_tr=chi2_np[tr_idx],
             mag_tr=exp.mag[tr_idx],
-            xa_tr=exp.xa[tr_idx],
-            ya_tr=exp.ya[tr_idx],
-            ccd_tr=exp.ccd[tr_idx],
             cov_idx=cov_idx_sample,
             kernel=cfg.kernel,
             fit_gp_hyper=cfg.fit_gp_hyper,
@@ -496,8 +388,7 @@ def jax_nonaffine_star_fields(
             n_irls=cfg.n_irls,
             huber_z=cfg.huber_z,
             use_brighter_fatter=cfg.use_brighter_fatter,
-            chrom_cfg=cfg.chromatic,
-            chrom_tr=chrom_tr,
+            chrom_shift_tr=chrom_shift_tr,
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
@@ -518,7 +409,7 @@ def jax_nonaffine_star_fields(
                 kernel=cfg.kernel,
                 p_shape=s2["hyper"]["p_shape"],
                 p_size=s2["hyper"]["p_size"],
-                has_reserve=has_reserve or effective_train_only,
+                has_reserve=has_reserve,
                 n_stars=len(tr_idx),
                 shared_optics=cfg.use_shared_optics,
                 k_dyn=cfg.optics_k_dyn,
@@ -557,11 +448,11 @@ def jax_nonaffine_star_fields(
                     s2, sig_c,
                     model_name="rung2_nonaffine_shared_optics" if cfg.use_shared_optics else "rung2_nonaffine",
                     lanczos_a=a,
-                    norm_half=norm_half,
                     n_train_ccd=n_c_tr,
                     use_chrom=use_chrom,
                     chrom_cfg=cfg.chromatic,
                     chrom_ctx=chrom_ctx,
+                    star_colour_table=star_colour_table,
                 )
 
         if use_bf_2d and which == bf_2d_pass:
@@ -573,13 +464,8 @@ def jax_nonaffine_star_fields(
                     continue
                 vals_3 = on_ccd_grid(grids[c][slot_ref, :3], exp.pos_ccd[tr_idx[sel_c]])
                 d3_star_tr[sel_c] = vals_3 + (x_bf_all[tr_idx[sel_c]] - x_ref_slot)[:, None] * bf3[None, :]
-            if apply_star_chrom:
-                d3_star_tr = d3_star_tr + evaluate_chromatic_3(
-                    chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
-                    exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
-                    chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
-                    s2["chrom_fit"], cfg.chromatic, chrom_valid=chrom_ctx["valid"][tr_idx],
-                )
+            if use_chrom:
+                d3_star_tr = d3_star_tr + chrom_shift_tr
             d3_star_pad = np.zeros((N_pad, 3), dtype=np.float64)
             d3_star_pad[tr_idx] = d3_star_tr
             pred_star_pad = render_stage2_with_mats(
@@ -615,8 +501,7 @@ def jax_nonaffine_star_fields(
     fwhm_pix_ref = float(2.3548200450309493 * np.sqrt(max(T_ref / 2.0, 0.25)))
     out = {}
     for c in node_ccds:
-        L_glob_c = L_glob_np[c]
-        L_loc_c = R.local_to_global(L_glob_c, c)
+        L_loc_c = R.local_to_global(L_glob_np[c], c)
         B_loc_c = np.tensordot(M_inv, L_loc_c, axes=(1, 0))
         stamps_fp = (
             np.concatenate([ccd_deriv3_fp[c], bf_2d_ortho[None]], axis=0)
@@ -630,8 +515,6 @@ def jax_nonaffine_star_fields(
         chi2_c = float(np.median(star_chi2_eff[ok_c])) if np.any(ok_c) else 1.0
         out[c] = dict(
             ccd=c,
-            L_glob=L_glob_c,
-            L_loc=L_loc_c,
             B_loc=B_loc_c,
             grid=grids[c],
             stamps=stamps_loc,
@@ -645,252 +528,7 @@ def jax_nonaffine_star_fields(
             lanczos_a=int(a),
             fwhm_pix=fwhm_pix_ref,
             n_train=n_c_tr,
-            n_acc=n_c_tr,
             chi2=chi2_c,
-            meta=meta_by_ccd.get(c, {}),
-            seconds=elapsed,
-        )
-    return out
-
-
-def jax_pixel_star_fields(
-    ccds: Dict[int, dict],
-    cfg: Optional[Rung1Config] = None,
-    star_colours=None,
-    chromatic_mode: str = "none",
-    train_only: bool = False,
-    star_split_half: str = "",
-) -> Dict[int, dict]:
-    """Fit Rung 1 3-parameter JAX pixel-Fisher PSF grids on top of PSFEx."""
-    t0 = time.time()
-    resolve_jax_device()
-    norm_half = _normalize_half(star_split_half)
-    effective_train_only = bool(train_only or norm_half)
-
-    if cfg is None:
-        cfg = default_pipeline_config(
-            chromatic_mode=chromatic_mode,
-        )
-
-    exp = load_exposure_from_ccds(ccds, train_only=effective_train_only)
-    if star_colours is not None:
-        attach_star_colours(exp, star_colours)
-    valid_ccds = sorted(exp.ccd_info.keys())
-    if not valid_ccds:
-        return {}
-
-    sampling = float(exp.ccd_info[valid_ccds[0]]["sampling"])
-    n_mod = exp.ccd_info[valid_ccds[0]]["L_glob"].shape[-1]
-    n_nat = exp.stamp_size
-    mean_model = np.mean([exp.ccd_info[c]["L_glob"][0] for c in valid_ccds], axis=0)
-
-    base_theta_stars, node_base_theta = compute_base_theta_vs_mean(exp, mean_model, sampling, n_nat)
-    node_ccds = sorted(node_base_theta.keys())
-    if not node_ccds:
-        return {}
-
-    u_g, v_g = sf.grid_nodes()
-    n_grid = len(u_g)
-    node_geom_parts = [sf.points(c, u_g, v_g) for c in node_ccds]
-    geom_nodes = {k: np.concatenate([g[k] for g in node_geom_parts], axis=0) for k in node_geom_parts[0]}
-
-    base_model_stars = np.zeros((exp.n_stars, n_mod, n_mod), dtype=np.float64)
-    for c in node_ccds:
-        sel = exp.ccd == c
-        if np.any(sel):
-            base_model_stars[sel] = np.tensordot(
-                R.ortho_design(exp.u_fp[sel], exp.v_fp[sel]), exp.ccd_info[c]["L_glob"], axes=(1, 0)
-            )
-
-    r_ap = float(cfg.aperture_radius)
-    mean_nat0 = render_lanczos_batch(jnp.asarray(mean_model)[None], jnp.zeros((1, 2)), sampling, n_nat, 3)
-    _, _, T_m = jax_adaptive_moments(mean_nat0)
-    t_ref_r1 = max(float(T_m[0]), 1e-6)
-    if cfg.aperture_sigma_mult > 0.0:
-        r_ap = float(np.clip(cfg.aperture_sigma_mult * np.sqrt(max(t_ref_r1 / 2.0, 0.8)), 5.0, 12.0))
-
-    in_valid_ccd = np.isin(exp.ccd, node_ccds)
-    vig_j = jnp.asarray(exp.vignets, dtype=jnp.float64)
-    msk_j = jnp.asarray(exp.masks, dtype=jnp.bool_)
-    off_j = jnp.asarray(exp.offsets_fp, dtype=jnp.float64)
-    sky_var_j = jnp.asarray(exp.sky_std**2, dtype=jnp.float64)
-    inv_gain_j = jnp.asarray(cfg.gain_scale / exp.gain, dtype=jnp.float64)
-
-    offsets_opt, f_hat, s0, var = _refine_centroids_and_flux_jax(
-        vig_j, msk_j, jnp.asarray(base_model_stars), off_j, sky_var_j, inv_gain_j,
-        float(cfg.c_sys), sampling, int(cfg.n_centroid_iters),
-    )
-    _, _, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets_opt)
-    F3, h3, chi2_core = schur_fisher_and_score_jax(
-        vig_j, msk_j, s0, f_hat, var, jnp.stack([dg1, dg2, dlnT], axis=1), offsets_opt,
-        cfg.marginalize_bg, r_ap, cfg.marginalize_centroid,
-    )
-    F3_np, h3_np, chi2_np, f_hat_np = np.asarray(F3), np.asarray(h3), np.asarray(chi2_core), np.asarray(f_hat)
-    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
-    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
-
-    good_star = (
-        in_valid_ccd
-        & exp.acc
-        & f3_spd
-        & (exp.mag > 18.0)
-        & (exp.mag < 22.5)
-        & (exp.snr > 10.0)
-        & np.isfinite(chi2_np)
-        & (chi2_np < 15.0)
-        & (f_hat_np > 100.0)
-        & np.all(np.isfinite(theta3_mle), axis=1)
-        & (np.abs(theta3_mle[:, 0]) < 0.10)
-        & (np.abs(theta3_mle[:, 1]) < 0.10)
-        & (np.abs(theta3_mle[:, 2]) < 0.35)
-    )
-
-    ccd_deriv3_fp = {c: np.asarray(model_basis_derivatives(jnp.asarray(exp.ccd_info[c]["L_glob"][0]))) for c in node_ccds}
-    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
-    use_chrom = cfg.chromatic.mode != "none"
-    chrom_ctx = resolve_exposure_chromatic(exp, mean_model, sampling, n_nat, cfg.chromatic, lanczos_a=3) if use_chrom else None
-    apply_star_chrom = bool(use_chrom and chrom_ctx is not None and int(np.sum(chrom_ctx["valid"])) >= 20)
-
-    cov_idx_sample = np.concatenate([
-        np.array([ci * n_grid, ci * n_grid + n_grid // 2, (ci + 1) * n_grid - 1], dtype=np.int32)
-        for ci in range(len(node_ccds))
-    ])
-
-    grids = {c: np.zeros((N_STAR_FIELD_SLOTS, 3, sf.GRID_NY, sf.GRID_NX), dtype=np.float64) for c in node_ccds}
-    meta_by_ccd = {}
-    star_fit_by_ccd = {}
-    star_fit_meta = None
-    pre_hyper = None
-    fit_sig = cfg.fit_gp_hyper and (cfg.gp_eb_mode != "noise_only")
-    fit_ccd = cfg.gp_eb_mode == "full"
-    has_reserve = bool(np.any(exp.reserve)) and not effective_train_only
-    single_pass = effective_train_only or not has_reserve
-
-    # Fit strictly train-only slot 1 first so EB hyperparameters never leak reserve stars.
-    passes = (
-        [(0, good_star)]
-        if single_pass
-        else [(1, good_star & (~exp.reserve)), (0, good_star)]
-    )
-    for which, use_mask in passes:
-        tr_idx = np.flatnonzero(use_mask)
-        if len(tr_idx) < 20:
-            continue
-        chrom_tr = (
-            dict(
-                b_ln=chrom_ctx["b_ln"][tr_idx],
-                v_dcr_45=chrom_ctx["v_dcr_45"][tr_idx],
-                valid=(
-                    chrom_ctx["valid"][tr_idx]
-                    if apply_star_chrom
-                    else np.zeros(len(tr_idx), dtype=bool)
-                ),
-                tan2_z=chrom_ctx["tan2_z"],
-                dcr_u1=chrom_ctx["dcr_u1"],
-                dcr_u2=chrom_ctx["dcr_u2"],
-                T_psf=chrom_ctx["T_psf"],
-            )
-            if use_chrom
-            else None
-        )
-        s2 = solve_stage2_fisher_gp(
-            geom_tr_raw={k: v[tr_idx] for k, v in geom_all.items()},
-            geom_te_raw=geom_nodes,
-            F3_tr=F3_np[tr_idx],
-            h3_tr=h3_np[tr_idx],
-            base_theta_tr=base_theta_stars[tr_idx],
-            chi2_tr=chi2_np[tr_idx],
-            mag_tr=exp.mag[tr_idx],
-            xa_tr=exp.xa[tr_idx],
-            ya_tr=exp.ya[tr_idx],
-            ccd_tr=exp.ccd[tr_idx],
-            cov_idx=cov_idx_sample,
-            kernel=cfg.kernel,
-            fit_gp_hyper=fit_sig,
-            fit_gp_noise=cfg.fit_gp_noise,
-            fit_ccd_jumps=fit_ccd,
-            shape_floor=cfg.shape_floor,
-            size_floor=cfg.size_floor,
-            n_irls=cfg.n_irls,
-            huber_z=cfg.huber_z,
-            anchor_mean_size=cfg.anchor_mean_size,
-            use_brighter_fatter=cfg.use_brighter_fatter,
-            chrom_cfg=cfg.chromatic,
-            chrom_tr=chrom_tr,
-            eb_max_stars=cfg.eb_max_stars,
-            pre_hyper=pre_hyper,
-            return_loo=(which == 0),
-        )
-        if pre_hyper is None:
-            pre_hyper = s2["hyper"]
-
-        pred_nodes_3 = s2["pred_mean"]
-        bf3 = s2["bf_slopes_3"]
-        pred_cov_nodes = s2["pred_cov"] if which == 0 else None
-        if which == 0:
-            r_diag = np.diagonal(s2["R_blocks"], axis1=1, axis2=2)
-            y_tr_all = s2["y_tr"]
-            loo_shift_all = s2["loo_shift"]
-            star_fit_meta = sf_fit.make_kernel_meta(
-                kernel=cfg.kernel,
-                p_shape=s2["hyper"]["p_shape"],
-                p_size=s2["hyper"]["p_size"],
-                has_reserve=has_reserve or effective_train_only,
-                n_stars=len(tr_idx),
-                shared_optics=False,
-                t_ref=float(t_ref_r1 * (0.187**2)),
-            )
-            for c in node_ccds:
-                sel_c = exp.ccd[tr_idx] == c
-                idx_c = tr_idx[sel_c]
-                star_fit_by_ccd[c] = sf_fit.make_star_fit_table(
-                    x=exp.pos_ccd[idx_c, 0],
-                    y=exp.pos_ccd[idx_c, 1],
-                    ra=exp.ra[idx_c],
-                    dec=exp.dec[idx_c],
-                    snr=exp.snr[idx_c],
-                    mag=exp.mag[idx_c],
-                    y_val=y_tr_all[sel_c],
-                    n_var=r_diag[sel_c],
-                    loo_shift=loo_shift_all[sel_c],
-                )
-        slots = _evaluated_slots(which, single_pass, cfg.use_brighter_fatter)
-
-        for ci, c in enumerate(node_ccds):
-            sl = slice(ci * n_grid, (ci + 1) * n_grid)
-            for slot, x_ev in slots:
-                delta_c = pred_nodes_3[sl] - node_base_theta[c] + x_ev * bf3[None, :]
-                grids[c][slot, :3] = delta_c.T.reshape(3, sf.GRID_NY, sf.GRID_NX)
-            if which == 0 and pred_cov_nodes is not None:
-                sig_c = np.sqrt(
-                    np.maximum(np.diagonal(pred_cov_nodes[3 * ci : 3 * (ci + 1)], axis1=1, axis2=2), 0.0)
-                )
-                meta_by_ccd[c] = _build_ccd_meta(
-                    s2, sig_c,
-                    model_name="jax_pixel",
-                    lanczos_a=3,
-                    norm_half=norm_half,
-                    n_train_ccd=int(np.sum((exp.ccd == c) & good_star & (~exp.reserve))),
-                    use_chrom=use_chrom,
-                    chrom_cfg=cfg.chromatic,
-                    chrom_ctx=chrom_ctx,
-                )
-
-    elapsed = round(time.time() - t0, 3)
-    out = {}
-    for c in node_ccds:
-        stamps_fp = ccd_deriv3_fp[c]
-        stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
-        out[c] = dict(
-            ccd=c,
-            grid=grids[c],
-            stamps=stamps_loc,
-            star_fit=star_fit_by_ccd.get(c),
-            star_fit_meta=(
-                {**star_fit_meta, "has_reserve": True}
-                if (star_fit_meta is not None and c in exp.external_reserve_ccds)
-                else star_fit_meta
-            ),
             meta=meta_by_ccd.get(c, {}),
             seconds=elapsed,
         )
@@ -904,8 +542,6 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
         hdr["JPSF_MOD"] = (str(m["model"]), "JAX pixel PSF model family")
     if "lanczos_a" in m:
         hdr["JPSF_LA"] = (int(m["lanczos_a"]), "JAX pixel PSF Lanczos resampling order")
-    if "split_half" in m:
-        hdr["JPSF_SPL"] = (str(m["split_half"]), "Star-split half (FULL, A, or B)")
     if "n_train_ccd" in m:
         hdr["JPSF_NTR"] = (int(m["n_train_ccd"]), "CCD training stars used in JAX PSF")
     hdr["JPSF_CNG"] = (round(m["c_noise_g"], 4), "JAX pixel PSF EB shape noise scale")
@@ -918,13 +554,14 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
         hdr["JPSF_CM"] = (m["chrom_mode"], "JAX pixel PSF chromatic mode")
         if "n_chrom_valid" in m:
             hdr["JPSF_NCV"] = (int(m["n_chrom_valid"]), "Training stars with valid colour")
+        if "star_colour_table" in m:
+            hdr["JPSF_SCT"] = (str(m["star_colour_table"]), "Star colour table used for chromatic PSF")
+        if "p_see" in m:
+            hdr["JPSF_PSE"] = (round(float(m["p_see"]), 4), "Chromatic seeing exponent p_see")
         hdr["JPSF_TZ2"] = (round(m["tan2_z"], 6), "Exposure tan^2(zenith) for DCR")
         hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
         hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
         hdr["JPSF_TPS"] = (round(m["T_psf"], 6), "Exposure median HSM T_psf [arcsec^2]")
-        hdr["JPSF_CDT"] = (round(m["chrom_dT"], 5), "EB delta p_see per b_ln")
-        hdr["JPSF_CG1"] = (round(m["chrom_dg1"], 5), "EB delta dg1 per b_ln")
-        hdr["JPSF_CG2"] = (round(m["chrom_dg2"], 5), "EB delta dg2 per b_ln")
         hdr["JPSF_RBL"] = (round(m.get("ref_b_ln", 0.0), 6), "Reference b_ln (644.20 nm scale) of stored PSF")
         hdr["JPSF_RVD"] = (round(m.get("ref_v_dcr", V_DCR_REF_ARCSEC2), 7), "Reference V_DCR [arcsec^2] of stored PSF")
 
@@ -941,21 +578,14 @@ def write_jax_star_field(hdul, entry: dict) -> None:
     _write_jpsf_headers(hdul[1].header, entry.get("meta", {}))
 
 
-def write_nonaffine_psf(
-    out_path: str | Path,
-    entry: dict,
-    *,
-    prior_mode: str = "jax_nonaffine",
-    star_split_half: str = "",
-) -> Path:
-    """Write a standalone PSFEx-compatible ``.psf`` file directly from a ``jax_nonaffine`` CCD entry."""
-    B_loc = np.asarray(entry["B_loc"], dtype=np.float32)
-    n_basis, n_mod, _ = B_loc.shape
+def _psf_table(stamps, sampling: float, n_stars: int, chi2: float, prior_mode: str):
+    """The ``PSF_DATA`` table of PSFEx's format, for a basis of model stamps."""
+    n_basis, n_mod, _ = stamps.shape
     col = fits.Column(
         name="PSF_MASK",
-        format=f"{B_loc.size}E",
+        format=f"{stamps.size}E",
         dim=f"({n_mod},{n_mod},{n_basis})",
-        array=B_loc[None, ...],
+        array=stamps[None, ...],
     )
     tbl = fits.BinTableHDU.from_columns([col], name="PSF_DATA")
     hdr = tbl.header
@@ -970,89 +600,46 @@ def write_nonaffine_psf(
     hdr["POLSCAL1"] = (MEGACAM_POLSCAL1, "Scale factor for axis 1")
     hdr["POLZERO2"] = (MEGACAM_POLZERO2, "Zero point for axis 2")
     hdr["POLSCAL2"] = (MEGACAM_POLSCAL2, "Scale factor for axis 2")
-    hdr["PSF_SAMP"] = (float(entry["sampling"]), "Sampling step of the PSF data [native px]")
-    if "fwhm_pix" in entry:
-        hdr["PSF_FWHM"] = (round(float(entry["fwhm_pix"]), 4), "Median PSF FWHM [native px]")
-    hdr["PSF_NAX1"] = (int(n_mod), "PSF stamp width")
-    hdr["PSF_NAX2"] = (int(n_mod), "PSF stamp height")
-    hdr["PSF_NAX3"] = (int(n_basis), "Number of PSF basis components")
-    hdr["LOADED"] = (int(entry["n_train"]), "Training stars loaded on CCD")
-    hdr["ACCEPTED"] = (int(entry["n_train"]), "Training stars used on CCD")
-    hdr["CHI2"] = (round(float(entry["chi2"]), 4), "Median core reduced chi2 on CCD")
-    hdr["PSFREG_L"] = (0.0, "Gram-Ridge quadratic penalty (0 for JAX nonaffine)")
-    hdr["PSFREG_1"] = (0.0, "Gram-Ridge linear penalty (0 for JAX nonaffine)")
-    hdr["PSFREG_P"] = (str(prior_mode), "JAX standalone non-affine 40-CCD model")
-    hdr["PSFREG_D"] = (8, "Focal-plane polynomial degree")
-    norm_half = _normalize_half(star_split_half)
-    if norm_half:
-        hdr["PSFSPLIT"] = (norm_half, "Disjoint 50/50 star-split half (A or B)")
-        hdr["SFTRNONY"] = (True, "STAR_FIELD trained on training half only")
+    hdr["PSF_SAMP"] = (sampling, "Sampling step of the PSF data [native px]")
+    hdr["PSF_NAX1"] = (n_mod, "PSF stamp width")
+    hdr["PSF_NAX2"] = (n_mod, "PSF stamp height")
+    hdr["PSF_NAX3"] = (n_basis, "Number of PSF basis components")
+    hdr["LOADED"] = (n_stars, "Training stars loaded on CCD")
+    hdr["ACCEPTED"] = (n_stars, "Training stars used on CCD")
+    hdr["CHI2"] = (round(chi2, 4), "Median core reduced chi2 on CCD")
+    hdr["PSFREG_P"] = (prior_mode, "JAX standalone non-affine 40-CCD model")
+    return tbl
 
-    hdul = fits.HDUList([fits.PrimaryHDU(), tbl])
-    write_jax_star_field(hdul, entry)
+
+def _write_psf(hdul: fits.HDUList, out_path: str | Path) -> None:
     out_p = Path(out_path)
     out_p.parent.mkdir(parents=True, exist_ok=True)
     tmp = Path(f"{out_p}.tmp.{os.getpid()}")
     hdul.writeto(tmp, overwrite=True)
     os.replace(tmp, out_p)
-    return out_p
 
 
-def write_rejected_psf(
-    out_path: str | Path,
-    *,
-    prior_mode: str = "jax_nonaffine",
-    star_split_half: str = "",
-) -> Path:
+def write_nonaffine_psf(out_path: str | Path, entry: dict, prior_mode: str) -> None:
+    """Write a CCD's entry of :func:`jax_nonaffine_star_fields` as a PSFEx-compatible ``.psf`` file."""
+    tbl = _psf_table(
+        np.asarray(entry["B_loc"], dtype=np.float32), float(entry["sampling"]),
+        int(entry["n_train"]), float(entry["chi2"]), prior_mode,
+    )
+    tbl.header["PSF_FWHM"] = (round(float(entry["fwhm_pix"]), 4), "Median PSF FWHM [native px]")
+    hdul = fits.HDUList([fits.PrimaryHDU(), tbl])
+    write_jax_star_field(hdul, entry)
+    _write_psf(hdul, out_path)
+
+
+def write_rejected_psf(out_path: str | Path, prior_mode: str) -> None:
     """Write a minimal PSFEx-compatible ``.psf`` file with ``ACCEPTED = 0``.
 
     Emitted when an exposure has too few usable PSF stars to fit a model, so
     ``psfex_interp`` rejects each CCD through its star-count gate and the
     workflow drops the exposure cleanly instead of failing the stage.
     """
-    dummy = np.zeros((1, 1, 1, 1), dtype=np.float32)
-    col = fits.Column(
-        name="PSF_MASK",
-        format="1E",
-        dim="(1,1,1)",
-        array=dummy,
-    )
-    tbl = fits.BinTableHDU.from_columns([col], name="PSF_DATA")
-    hdr = tbl.header
-    hdr["POLNAXIS"] = (2, "Number of context parameters")
-    hdr["POLNGRP"] = (1, "Number of context groups")
-    hdr["POLDEG1"] = (2, "Polynomial degree for group 1")
-    hdr["POLGRP1"] = (1, "Polynomial group for axis 1")
-    hdr["POLGRP2"] = (1, "Polynomial group for axis 2")
-    hdr["POLNAME1"] = ("XWIN_IMAGE", "Name of context parameter 1")
-    hdr["POLNAME2"] = ("YWIN_IMAGE", "Name of context parameter 2")
-    hdr["POLZERO1"] = (MEGACAM_POLZERO1, "Zero point for axis 1")
-    hdr["POLSCAL1"] = (MEGACAM_POLSCAL1, "Scale factor for axis 1")
-    hdr["POLZERO2"] = (MEGACAM_POLZERO2, "Zero point for axis 2")
-    hdr["POLSCAL2"] = (MEGACAM_POLSCAL2, "Scale factor for axis 2")
-    hdr["PSF_SAMP"] = (1.0, "Sampling step of the PSF data [native px]")
-    hdr["PSF_NAX1"] = (1, "PSF stamp width")
-    hdr["PSF_NAX2"] = (1, "PSF stamp height")
-    hdr["PSF_NAX3"] = (1, "Number of PSF basis components")
-    hdr["LOADED"] = (0, "Training stars loaded on CCD")
-    hdr["ACCEPTED"] = (0, "Training stars used on CCD")
-    hdr["CHI2"] = (0.0, "Median core reduced chi2 on CCD")
-    hdr["PSFREG_L"] = (0.0, "Gram-Ridge quadratic penalty (0 for JAX nonaffine)")
-    hdr["PSFREG_1"] = (0.0, "Gram-Ridge linear penalty (0 for JAX nonaffine)")
-    hdr["PSFREG_P"] = (str(prior_mode), "JAX standalone non-affine 40-CCD model")
-    hdr["PSFREG_D"] = (8, "Focal-plane polynomial degree")
-    norm_half = _normalize_half(star_split_half)
-    if norm_half:
-        hdr["PSFSPLIT"] = (norm_half, "Disjoint 50/50 star-split half (A or B)")
-        hdr["SFTRNONY"] = (True, "STAR_FIELD trained on training half only")
-
-    hdul = fits.HDUList([fits.PrimaryHDU(), tbl])
-    out_p = Path(out_path)
-    out_p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = Path(f"{out_p}.tmp.{os.getpid()}")
-    hdul.writeto(tmp, overwrite=True)
-    os.replace(tmp, out_p)
-    return out_p
+    tbl = _psf_table(np.zeros((1, 1, 1), dtype=np.float32), 1.0, 0, 0.0, prior_mode)
+    _write_psf(fits.HDUList([fits.PrimaryHDU(), tbl]), out_path)
 
 
 def resolve_jax_device(backend: str = "auto"):
@@ -1086,204 +673,68 @@ def resolve_jax_device(backend: str = "auto"):
 
 def fit_and_write_nonaffine_exposure(
     train_paths: Sequence[str | Path],
-    reserve_paths: Optional[Sequence[str | Path]],
+    reserve_paths: Sequence[str | Path],
     out_psf_paths_by_ccd: Dict[int, str | Path],
     *,
-    cfg: Optional[Rung2NonAffineConfig] = None,
-    chromatic_mode: str = "phys_prior",
-    star_colours=None,
-    bpz_dir: str = "",
+    cfg: Rung2NonAffineConfig,
+    prior_mode: str,
     gaia_cat: str = "",
-    own_star_cat: str = "",
-    prior_mode: Optional[str] = None,
-    star_split_half: str = "",
-    train_only: bool = False,
     backend: str = "auto",
 ) -> Dict[int, dict]:
-    """Standalone zero-PSFEx entry point: load exposure star catalogues, fit 40-CCD
-    non-affine JAX PSF (+ optional chromatic + star-split), and write ``.psf`` files.
-    """
+    """Load an exposure's star catalogues, fit its PSF and write the ``.psf`` files."""
     _, dev = resolve_jax_device(backend)
-    norm_half = _normalize_half(star_split_half)
-    effective_train_only = bool(train_only or norm_half)
-    eff_cm = cfg.chromatic.mode if cfg is not None else chromatic_mode
     try:
-        exp = load_exposure_from_files(
-            train_paths,
-            reserve_paths=None if effective_train_only else reserve_paths,
-            require_psf=False,
-            train_only=effective_train_only,
-            compute_wcs_jac=False,
-        )
+        exp = load_exposure_from_files(train_paths, reserve_paths)
     except EmptyExposureError:
         exp = None
 
     if exp is None:
         entries: Dict[int, dict] = {}
     else:
-        if eff_cm != "none" and star_colours is None:
-            if own_star_cat:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    gaia_star_spectral_moments,
-                    load_exposure_gaia_colours,
-                    load_exposure_own_star_colours,
-                    star_spectral_moments,
-                )
-
-                scols = load_exposure_own_star_colours(own_star_cat, exp.ra, exp.dec)
-                for col in ("r_i", "g_r", "g_i"):
-                    prev = getattr(exp, col)
-                    new_arr = scols[col]
-                    setattr(
-                        exp,
-                        col,
-                        np.where(np.isfinite(new_arr), new_arr, prev)
-                        if prev is not None
-                        else new_arr,
-                    )
-                b_ln, v_dcr, valid = star_spectral_moments(
-                    r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
-                )
-                if gaia_cat and not np.all(valid):
-                    bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
-                    gb, gv, gok = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
-                    fill = (~valid) & gok
-                    b_ln = np.where(fill, gb, b_ln)
-                    v_dcr = np.where(fill, gv, v_dcr)
-                    valid = valid | fill
-                if np.any(valid):
-                    exp.b_ln = b_ln
-                    exp.v_dcr_45 = v_dcr
-                    exp.chrom_valid = valid
-            elif gaia_cat:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    gaia_star_spectral_moments,
-                    load_exposure_gaia_colours,
-                )
-
-                bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
-                b_ln, v_dcr, valid = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
-                if np.any(valid):
-                    exp.b_ln = b_ln
-                    exp.v_dcr_45 = v_dcr
-                    exp.chrom_valid = valid
-            elif bpz_dir:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    load_exposure_star_colours,
-                )
-
-                scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
-                for col in ("r_i", "g_r", "g_i"):
-                    prev = getattr(exp, col)
-                    new_arr = scols[col]
-                    setattr(
-                        exp,
-                        col,
-                        np.where(np.isfinite(new_arr), new_arr, prev) if prev is not None else new_arr,
-                    )
-                from shapepipe.modules.jax_psf_package.data import (
-                    _finalize_exposure_colours,
-                )
-
-                _finalize_exposure_colours(exp)
+        star_colour_table = ""
+        if cfg.chromatic.mode != "none" and gaia_cat:
+            bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
+            b_ln, v_dcr, valid = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
+            if np.any(valid):
+                exp.b_ln, exp.v_dcr_45, exp.chrom_valid = b_ln, v_dcr, valid
+                star_colour_table = GAIA_STAR_COLOUR_TABLE
 
         with jax.default_device(dev):
-            entries = jax_nonaffine_star_fields(
-                exp, cfg=cfg, chromatic_mode=eff_cm,
-                star_colours=star_colours, train_only=effective_train_only,
-                star_split_half=norm_half,
-            )
-    p_mode = prior_mode or ("jax_nonaffine_chromatic" if eff_cm != "none" else "jax_nonaffine")
+            entries = jax_nonaffine_star_fields(exp, cfg, star_colour_table)
     for c, out_path in out_psf_paths_by_ccd.items():
         if c in entries:
-            write_nonaffine_psf(out_path, entries[c], prior_mode=p_mode, star_split_half=norm_half)
+            write_nonaffine_psf(out_path, entries[c], prior_mode)
         else:
-            write_rejected_psf(out_path, prior_mode=p_mode, star_split_half=norm_half)
+            write_rejected_psf(out_path, prior_mode)
     return entries
-
-
-def _star_colour_source(star_colours, own_star_cat, gaia_cat, bpz_dir, n_chrom_valid) -> str:
-    """Where :func:`fit_and_write_nonaffine_exposure` took the stars' colours."""
-    if star_colours is not None:
-        return "the star_colours table"
-    if own_star_cat:
-        return f"own_star_colour_cat {own_star_cat}" + (
-            f", then gaia_colour_cat {gaia_cat}" if gaia_cat else "")
-    if gaia_cat:
-        return f"gaia_colour_cat {gaia_cat}"
-    if bpz_dir:
-        return f"bpz_dir {bpz_dir}"
-    if n_chrom_valid:
-        return "the star catalogues' own columns"
-    return "none: every star has the mean UNIONS star's colour"
 
 
 def run_standalone_rung2_exposure(
     train_paths: Sequence[str | Path],
-    reserve_paths: Optional[Sequence[str | Path]],
+    reserve_paths: Sequence[str | Path],
     out_psf_dir: str | Path,
     *,
-    prior_mode: str = "stack5",
-    bpz_dir: str = "",
+    prior_mode: str,
     gaia_cat: str = "",
-    own_star_cat: str = "",
-    star_split_half: str = "",
-    chromatic_mode: Optional[str] = None,
-    star_colours=None,
-    out_psf_paths_by_ccd: Optional[Dict[int, str | Path]] = None,
     backend: str = "auto",
-    optics_prior_path: Optional[str] = None,
 ) -> dict:
-    """Fit standalone zero-PSFEx ``rung2_nonaffine`` (+ optional 12-param chromatic
-    + shared-optics reduced-DOF mode + star-split) across an exposure, write standard
-    ``.psf`` files directly, and return a structured JSON-ready summary dictionary.
-    """
+    """Fit the PSF ``prior_mode`` (``PRIORS``) of an exposure, write its ``.psf`` files
+    and return a JSON-ready summary."""
     t0 = time.time()
     resolved_backend, _ = resolve_jax_device(backend)
-    norm_half = _normalize_half(star_split_half)
-    train_by_ccd = {R._ccd_id_from_path(str(p)): str(p) for p in train_paths}
-    if not train_by_ccd:
-        return {"status": "no_valid_ccds", "prior_mode": prior_mode, "n_regularized": 0}
-
-    use_shared_optics = prior_mode in (
-        "jax_nonaffine_shared_optics",
-        "stack5_shared_optics",
-    )
-    if chromatic_mode is None:
-        chromatic_mode = (
-            "phys_prior"
-            if prior_mode in ("stack5", "jax_nonaffine_chromatic", "stack5_shared_optics")
-            else "none"
-        )
-    cfg = (
-        default_shared_optics_config(
-            chromatic_mode=chromatic_mode,
-            optics_prior_path=optics_prior_path,
-        )
-        if use_shared_optics
-        else None
-    )
-
-    if out_psf_paths_by_ccd is None:
-        out_dir = Path(out_psf_dir)
-        out_dir.mkdir(parents=True, exist_ok=True)
-        out_psf_paths_by_ccd = {
-            c: str(out_dir / f"{Path(p).stem}.psf")
-            for c, p in train_by_ccd.items()
-        }
-
+    shared_optics, chromatic_mode = PRIORS[prior_mode]
+    config = default_shared_optics_config if shared_optics else default_nonaffine_config
+    out_psf_paths_by_ccd = {
+        R._ccd_id_from_path(str(p)): Path(out_psf_dir) / f"{Path(p).stem}.psf"
+        for p in train_paths
+    }
     entries = fit_and_write_nonaffine_exposure(
         train_paths=train_paths,
         reserve_paths=reserve_paths,
         out_psf_paths_by_ccd=out_psf_paths_by_ccd,
-        cfg=cfg,
-        chromatic_mode=chromatic_mode,
-        star_colours=star_colours,
-        bpz_dir=bpz_dir,
+        cfg=config(chromatic_mode),
         gaia_cat=gaia_cat,
-        own_star_cat=own_star_cat,
         prior_mode=prior_mode,
-        star_split_half=norm_half,
         backend=resolved_backend,
     )
     written = [entries[c] for c in out_psf_paths_by_ccd if c in entries]
@@ -1292,27 +743,26 @@ def run_standalone_rung2_exposure(
 
     n_acc_med = float(np.median([e["n_train"] for e in written]))
     chi2_med = float(np.median([e["chi2"] for e in written]))
-    n_chrom_valid = int(written[0].get("meta", {}).get("n_chrom_valid", 0))
+    first_meta = written[0].get("meta", {})
+    n_chrom_valid = int(first_meta.get("n_chrom_valid", 0))
     return {
         "status": "ok",
         "backend": resolved_backend,
-        "lambda_quad": 0.0,
-        "lambda_lin": 0.0,
         "prior_mode": prior_mode,
         "chromatic_mode": chromatic_mode,
         "n_chrom_valid": n_chrom_valid,
+        "star_colour_table": first_meta.get("star_colour_table", "none"),
+        "p_see": first_meta.get("p_see"),
         "star_colour_source": (
             "none: the model has no colour term"
             if chromatic_mode == "none"
-            else _star_colour_source(
-                star_colours, own_star_cat, gaia_cat, bpz_dir, n_chrom_valid)
+            else f"gaia_colour_cat {gaia_cat}"
+            if gaia_cat
+            else "none: every star has the mean UNIONS star's colour"
         ),
-        "fp_degree": R.JOINT_FP_DEGREE,
-        "star_split_half": norm_half or "full",
         "n_regularized": len(written),
         "n_skipped": len(out_psf_paths_by_ccd) - len(written),
         "median_n_acc": n_acc_med,
         "median_chi2": round(chi2_med, 4),
-        "median_q_power_ratio": None,
         "seconds": round(time.time() - t0, 3),
     }

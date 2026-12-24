@@ -3,7 +3,7 @@ label: Survey publication
 description: >-
   The survey products: per-tile catalogues and per-exposure stars and maps partitioned into
   fixed order-5 HEALPix pixels and published as HATS (catalogues) and HEALSparse (maps),
-  built on Nibi and Fir from one rule-defined tile list.
+  from one rule-defined tile list.
 analyses:
   catalogue_assembly:
     path: ../catalogue_assembly
@@ -27,7 +27,7 @@ outputs:
     - row_partitioning
     - primary_overlap_flag
     recipe:
-      command: python workflow/scripts/publish_hats.py --out {output}
+      command: python workflow/scripts/publish_pixel.py --output {output}
 decisions:
   tile_universe:
     label: Dateline-redundant and polar-cap tiles are not in the catalogue
@@ -45,19 +45,17 @@ decisions:
         label: Keep dateline tiles, rows cut to their own RA range
         excluded: Needs code and recovers no sky the RA~0 tiles lack.
   seam_realization:
-    label: Closure; a pixel's rows come from its owner's own runs
+    label: Which run a pixel's rows come from
     rationale: >-
-      Each cluster processes every tile and exposure whose footprint touches one of its pixels
-      and publishes only rows in its pixels. A seam tile is computed on two clusters; each
-      published row comes from the run of its pixel's owner. Run 1 already mixes cluster
-      realizations between neighbouring tiles. The catalogue is built on Nibi and Fir, which
-      share one seam.
+      Every tile is run once, in one shard, and a pixel gathers the rows of all the tiles
+      that touch it. Run 1's v2.0.0 was built on Nibi and Fir, which each processed every
+      tile and exposure touching its own pixels and published only the rows in them, so
+      that a tile on the seam between the two was computed twice.
     options:
+      one_run_per_tile:
+        label: One run per tile; a pixel gathers the tiles that touch it
       closure:
-        label: Owner recomputes every source touching its pixels
-      fragment_exchange:
-        label: One run per tile; seam rows exchanged between clusters
-        description: Not implemented.
+        label: Each cluster recomputes every source touching the pixels it owns
   pixel_completeness:
     label: A pixel publishes once every source in its list has finished
     rationale: >-

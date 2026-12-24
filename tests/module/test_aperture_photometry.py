@@ -6,13 +6,15 @@ import pytest
 
 from shapepipe.modules.aperture_photometry_package import apertures
 from shapepipe.modules.aperture_photometry_package.aperture_photometry import (
-    PSF_CELLS,
     fitted_flux,
-    nearest_star_psfs,
     sky_level,
 )
 from shapepipe.modules.ngmix_package.batches import shear_matrices
-from shapepipe.modules.tractor_package.tile import cell_index
+from shapepipe.modules.tractor_package.tile import (
+    PSF_CELLS,
+    cell_index,
+    nearest_star_psfs,
+)
 
 PIXEL = 0.1857
 SIGMA = 0.65 / PIXEL
@@ -123,7 +125,9 @@ def test_stars_keep_their_flux_where_the_seeing_changes():
             -0.5 * ((xx - a) ** 2 + (yy - b) ** 2) / s**2
         )
     ivar = np.full_like(image, noise**-2)
-    psf, used, _ = nearest_star_psfs(image, ivar, x, y)
+    psf, used, _, scatter = nearest_star_psfs(image, ivar, x, y)
+    # Two PSFs side by side make the stars' fluxes scatter where they meet.
+    assert 0.0 <= scatter < 0.05
     assert len(used) < 320  # a few faint ones lie beside a bright one
     psf_k = apertures.psf_transforms(psf)
     flux, _, _ = apertures.aperture_fluxes(
@@ -159,3 +163,59 @@ def test_fitted_flux_is_each_bands_own():
     del cat["NGMIX_SNR_R_1P"]
     f, v = fitted_flux(cat, "1P")
     assert f[0] / np.sqrt(v[0]) == pytest.approx(13.0)
+
+
+def test_parallel_bands_match_serial(tmp_path, monkeypatch):
+    """Measuring coadd bands across threads matches serial execution bit for bit."""
+    import h5py
+    from shapepipe.modules.aperture_photometry_package import aperture_photometry as ap_mod
+    from shapepipe.modules.ngmix_package.batches import TYPES
+
+    cat_path = tmp_path / "final_cat.hdf5"
+    n = 6
+    with h5py.File(cat_path, "w") as f:
+        f["OBJECT_ID"] = np.arange(n, dtype=np.int64)
+        f["NGMIX_SLOT"] = np.zeros(n, dtype=np.int32)
+        f["XWIN_WORLD"] = np.linspace(10.0, 10.1, n)
+        f["YWIN_WORLD"] = np.linspace(20.0, 20.1, n)
+        f["MAG_AUTO"] = np.full(n, 21.0)
+        f["FLAGS"] = np.zeros(n, dtype=np.int32)
+        for t in TYPES:
+            u = t.upper()
+            f[f"NGMIX_T_{u}"] = np.full(n, 0.4)
+            f[f"NGMIX_G1_{u}"] = np.full(n, 0.1)
+            f[f"NGMIX_G2_{u}"] = np.full(n, -0.05)
+            f[f"NGMIX_FLUX_{u}"] = np.linspace(50.0, 100.0, n)
+            f[f"NGMIX_SNR_{u}"] = np.full(n, 20.0)
+            f[f"NGMIX_FLAGS_{u}"] = np.zeros(n, dtype=np.int32)
+            f[f"NGMIX_DETECTED_{u}"] = np.ones(n, dtype=np.int32)
+            f[f"NGMIX_RA_{u}"] = np.linspace(10.0, 10.1, n)
+            f[f"NGMIX_DEC_{u}"] = np.linspace(20.0, 20.1, n)
+
+    monkeypatch.setattr(ap_mod.tile, "lookup_ebv", lambda ra, dec, _p: np.full(len(ra), 0.02))
+
+    class FakeBundle:
+        def fit(self, flux, err, ok, mag, n_workers=1, backend="cpu"):
+            return {"Z_PHOT": np.nanmean(flux, axis=1).astype(np.float32)}
+
+    monkeypatch.setattr(ap_mod, "load_bundle", lambda _p: FakeBundle())
+
+    def fake_measure(self, band, cat):
+        base = float(ap_mod.BANDS.index(band) + 10)
+        for i, _t in enumerate(TYPES):
+            yield np.full(n, base + i, dtype=float), np.full(n, 0.25, dtype=float)
+
+    monkeypatch.setattr(ap_mod.AperturePhotometry, "measure_band", fake_measure)
+
+    out_serial = ap_mod.AperturePhotometry(
+        cat_path, "000.000", [str(tmp_path)], str(tmp_path / "ebv"),
+        str(tmp_path / "bundle"), tmp_path / "s.parquet", n_workers=1,
+    ).process()
+    out_par = ap_mod.AperturePhotometry(
+        cat_path, "000.000", [str(tmp_path)], str(tmp_path / "ebv"),
+        str(tmp_path / "bundle"), tmp_path / "p.parquet", n_workers=4,
+    ).process()
+
+    assert set(out_serial) == set(out_par)
+    for k in out_serial:
+        np.testing.assert_array_equal(out_serial[k], out_par[k])

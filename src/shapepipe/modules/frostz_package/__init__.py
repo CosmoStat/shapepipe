@@ -9,9 +9,9 @@ Photometric redshifts and r-band spectral moments from Tractor photometry.
 :Output: ``frostz_sed-XXX-YYY.parquet``
 
 ``frostz`` fits 1,000 galaxy templates on a redshift grid to the six-band
-fluxes. ``bundle`` builds, once, the file of trained weights it runs on.
+fluxes. ``train`` makes the file of trained weights it runs on.
 """
 
-from .frostz import BANDS, FrostzBundle, FrostzPhotoz
+from .frostz import BANDS, FrostzBundle
 
-__all__ = ["BANDS", "FrostzBundle", "FrostzPhotoz"]
+__all__ = ["BANDS", "FrostzBundle"]

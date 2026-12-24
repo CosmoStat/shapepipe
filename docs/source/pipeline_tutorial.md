@@ -3,11 +3,11 @@
 ## Quick start
 
 Production runs go through the [Snakemake workflow](workflow.md). Put the tile
-IDs in the file named by `tile_list` in `workflow/config.yaml`, one
-`IDra.IDdec` per line, and run
+IDs in a file, one `IDra.IDdec` per line, name it as `tile_list` in a run
+config, and run
 
 ```bash
-workflow/bin/sp run
+workflow/bin/sp stream -c my_run.yaml
 ```
 
 A single tile is a legal tile list and is the smallest useful end-to-end run.
@@ -147,7 +147,7 @@ shapepipe_run -c $SP_CONFIG/<config>.ini
 on a config file committed under `workflow/config/cfis/`, containing the
 configuration for one or more modules. See [Configuration](configuration.md) for
 what goes in one. To run a single rule and its prerequisites and nothing else,
-name it as a snakemake target: `sp exp_psf ...`.
+name it inside a Slurm job: `sp run -c my_run.yaml --until exp_psf`.
 
 Each unit directory holds an `output/` subdirectory with all pipeline outputs
 (log files, diagnostics, statistics, output images, catalogues, single-exposure
@@ -156,10 +156,7 @@ workflow's own bookkeeping.
 
 ### Select tiles
 
-The tiles to process are the lines of the tile list. The campaign grows by
-appending to that file: the tile-to-exposure index accumulates across
-invocations, so adding tiles later changes which jobs exist without invalidating
-completed work.
+The tiles to process are the lines of the tile list.
 
 If the tile IDs are not known a priori, they can be selected via sky coordinates, with the script `cfis_field_select`.
 For example, to find the tile number for a Planck cluster at R.A.=213.68 deg, dec=57.79 deg, run:
@@ -181,11 +178,7 @@ exposures that were used to create the tile image via the `find_exposures`
 runner, and `exp_get_images` retrieves each of those exposures' image, weight
 and flag files.
 
-For the retrieval method the user can choose between
-- download from VOspace (`RETRIEVE = vos` in the config);
-- create symbolic link to existing file on disk (`RETRIEVE = symlink`).
-
-Note that internet access is required for this step if the download method is `vos`.
+The files are links to those `sp stream` or `sp stage` fetched, so a job needs no internet.
 
 These three rules are the workflow's PREPARE phase. The exposure half of the run
 cannot be scheduled before them, because which exposures exist is something
@@ -199,7 +192,10 @@ invocations over one Snakefile (see [the workflow page](workflow.md)).
 
 `exp_split` splits each single-exposure image, weight and flag into
 single-exposure single-CCD files (one FITS file per CCD) with `split_exp`, and
-writes that exposure's WCS information to `headers-<exposure_number>.npy`.
+writes that exposure's WCS information to `headers-<exposure_number>.npy`. On the
+way it subtracts the streaks, one column wide, that MegaCam's readout electronics
+leave in most exposures since January 2021; an exposure without them is split as
+it was delivered.
 
 `tile_merge_headers` then merges the headers of the exposures overlapping one
 tile into a single `sqlite` file, so the tile-side modules can look up the WCS of
@@ -212,7 +208,7 @@ manual masks for large galaxies, per-band coverage, MaxiMask defects — are
 supplied as [healsparse](https://healsparse.readthedocs.io) maps and are
 consumed by *querying them at object positions*, never by rasterizing them onto
 pixels. Two modules do the querying, from the same shared lookup
-(`shapepipe.utilities.mask_query`): `mask_query` runs between `sextractor` and
+(`shapepipe.utilities.mask_query`): `mask_query` runs between detection and
 `setools` on the single-exposure single-CCD catalogues and writes one integer
 `MASK_EXT` column (0 = clean), recording the manual mask (bit 8) against every
 detection; `make_cat` writes one
@@ -229,7 +225,7 @@ sits, not that its pixels are broken, so what to do about one is an analysis
 decision and is made downstream.
 
 **One queried mask cuts inside the pipeline: the manual mask, on PSF stars.**
-`star_selection.setools` rejects candidates with `IMAFLAGS_ISO != 0` or
+`star_selection_gaia_single.setools` rejects candidates with `IMAFLAGS_ISO != 0` or
 `MASK_EXT != 0`. Outlier rejection handles crowded star fields on its own, but
 where compact extended sources outnumber stars on a CCD (the HII regions and
 clusters of M33) they pass selection and inflate the PSF model, so the manual
@@ -237,7 +233,7 @@ mask, which covers those objects, keeps them out of the PSF fit
 ([#993](https://github.com/CosmoStat/shapepipe/issues/993)). The final
 catalogue's `MASK_<band>` columns are written unfiltered. Without `MASK_PATHS`,
 `mask_query` is a strict no-op that writes no `MASK_EXT` column, so dropping
-the map means dropping the `MASK_EXT` lines in `star_selection.setools` too.
+the map means dropping the `MASK_EXT` lines in `star_selection_gaia_single.setools` too.
 
 No internet access is needed at any point, and there is no reference star
 catalogue to download.
@@ -245,29 +241,28 @@ catalogue to download.
 The one mask that still reaches pixels is the **instrument flag image**
 (`<exp>p.flag.fits.fz`) delivered with each exposure, which records bad columns
 and saturation. `split_exp` splits it per CCD beside the image and weight,
-`sextractor` reads it as `IMAFLAGS_ISO`, and `ngmix` zero-weights flagged
+detection reads it as `IMAFLAGS_ISO`, and `ngmix` zero-weights flagged
 pixels in its postage stamps. Tiles have no such image, so tile detection runs
 with `FLAG_IMAGE = False`.
 
 ## Detect objects on tiles and process stars on single exposures
 
-`tile_detect` detects objects on the tile with the `sextractor` runner.
+`tile_detect` detects objects on the tile with `tile_detection_runner`.
 
 `exp_psf` runs the single-exposure single-CCD chain:
-- Objects are detected with `sextractor`.
+- Objects are detected with `detection_runner`.
 - Star candidates are selected via `setools`.
 - The PSF model is created with `psfex`.
 - The PSF model is interpolated to star positions for validation, via a call to
   `psfex_interp`.
 
-The output directory is `run_sp_exp_SxSePsfPi`, holding the output of SExtractor
+The output directory is `run_sp_exp_SxSePsf`, holding the output of detection
 on the exposures (`Sx`), `setools` (`Se`), the PSF model (`Psf`) and the
 validation interpolation (`Pi`).
 
-`exp_persist` then copies the products named by `persist_exp:` in
-`workflow/config.yaml` — by default the `validation_psf-*.fits` that the rho and
-tau statistics are computed from — off scratch onto the persistent root, before
-the purge or `clean_exposure` can take them.
+`exp_persist` then copies the `validation_psf-*.fits` that the rho and tau statistics are
+computed from, and what `persist_exp:` in `workflow/config.yaml` names besides, before
+`clean_exposure` deletes the rest.
 
 The following plots show an example of a single CCD, in the center of the focal plane.
 
@@ -324,8 +319,7 @@ config name `config_tile_PiViVi_psfex.ini`.
 
 `tile_vignets` reads the exposure products through the symlink forest that
 `tile_exp_forest` built for this tile, and is the last stage that touches them:
-once every consuming tile has its vignets, an exposure store becomes
-reclaimable.
+once every tile made of an exposure has read it, its files are deleted.
 
 
 ## Shape measurement
@@ -334,8 +328,7 @@ reclaimable.
 `ngmix`. At the same time, shapes of artificially sheared galaxies are obtained
 for metacalibration.
 
-Shape measurement is split into parallel chunks: `ngmix_chunks:` in
-`workflow/config.yaml` sets how many, and each chunk is its own rule instance
+Shape measurement is split into 16 parallel chunks. Each is its own rule instance,
 writing its own `run_sp_tile_ngmix_Ng<X>u` output directory.
 
 
@@ -349,5 +342,5 @@ shape catalogue via `make_cat`, in `run_sp_Mc`. Included are galaxy detection
 and basic measurement parameters, the PSF model at galaxy positions, and the
 shape measurement. The rule publishes that
 catalogue onto the persistent root as
-`<products_dir>/tiles/<prefix>/<ID>/final_cat-<ID>.fits` — the campaign's
+`<products_dir>/tiles/<prefix>/<ID>/final_cat-<ID>.hdf5` — the campaign's
 product, and also the marker that says this tile is finished.

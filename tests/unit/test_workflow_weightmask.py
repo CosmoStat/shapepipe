@@ -4,14 +4,13 @@ Verifies that:
 - Setting `exposure_masking: survey` expands every exposure and tile config
   identically to `split_exp_runner`.
 - `exposure_masking: weightmask` (data default) switches
-  `SEXTRACTOR_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
+  `DETECTION_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
   `exp_maps.py --flag-dir` without breaking any committed config or
   completeness invariant.
 """
 
 from __future__ import annotations
 
-import argparse
 import importlib.util
 import sys
 from pathlib import Path
@@ -39,70 +38,21 @@ def _load_script(name: str):
     return mod
 
 
-def test_config_exp_wm_expands_defaults_and_overrides(monkeypatch):
-    """config_exp_Wm.ini parses with defaults and exported overrides."""
-    monkeypatch.setenv("SP_RUN", "/tmp/run")
-    for var in (
-        "SP_WEIGHTMASK_CONFIG",
-        "SP_WEIGHTMASK_STREAKS",
-        "SP_WEIGHTMASK_PRESERVE_SURVEY",
-        "SP_WEIGHTMASK_FLAT_DIR",
-    ):
-        monkeypatch.delenv(var, raising=False)
-
-    parser = CustomParser()
-    parser.read(CONFIG_DIR / "config_exp_Wm.ini")
-    assert parser["DEFAULT"]["RUN_NAME"].strip() == "run_sp_exp_Wm"
-    assert parser.getexpanded("WEIGHTMASK_RUNNER", "WEIGHTMASK_CONFIG") == ""
-    assert parser.getexpanded("WEIGHTMASK_RUNNER", "STREAK_MASKING") == ""
-    assert (
-        parser.getexpandedboolean("WEIGHTMASK_RUNNER", "PRESERVE_SURVEY_MASK")
-        is True
-    )
-    assert parser.getexpanded("WEIGHTMASK_RUNNER", "FLAT_DIR") == ""
-
-    monkeypatch.setenv("SP_WEIGHTMASK_CONFIG", "/tmp/wm.yml")
-    monkeypatch.setenv("SP_WEIGHTMASK_STREAKS", "True")
-    monkeypatch.setenv("SP_WEIGHTMASK_PRESERVE_SURVEY", "False")
-    monkeypatch.setenv("SP_WEIGHTMASK_FLAT_DIR", "/tmp/flats")
-    assert (
-        parser.getexpanded("WEIGHTMASK_RUNNER", "WEIGHTMASK_CONFIG")
-        == "/tmp/wm.yml"
-    )
-    assert (
-        parser.getexpandedboolean("WEIGHTMASK_RUNNER", "STREAK_MASKING")
-        is True
-    )
-    monkeypatch.setenv("SP_WEIGHTMASK_STREAKS", "False")
-    assert (
-        parser.getexpandedboolean("WEIGHTMASK_RUNNER", "STREAK_MASKING")
-        is False
-    )
-    assert (
-        parser.getexpandedboolean("WEIGHTMASK_RUNNER", "PRESERVE_SURVEY_MASK")
-        is False
-    )
-    assert parser.getexpanded("WEIGHTMASK_RUNNER", "FLAT_DIR") == "/tmp/flats"
-
-
-@pytest.mark.parametrize(
-    "cfg_name", ["config_exp_psfex.ini", "config_exp_mccd.ini"]
-)
-def test_exp_psf_configs_switch_weight_and_flag_dir(monkeypatch, cfg_name):
+def test_exp_psf_config_switches_weight_and_flag_dir(monkeypatch):
     """SP_EXP_MASK_SUBDIR comes first so weight/flag override split_exp."""
     monkeypatch.setenv("SP_RUN", "/tmp/run")
     monkeypatch.delenv("SP_EXP_MASK_SUBDIR", raising=False)
 
     parser = CustomParser()
-    parser.read(CONFIG_DIR / cfg_name)
-    default_dirs = parser.getlist("SEXTRACTOR_RUNNER", "INPUT_DIR")
+    parser.read(CONFIG_DIR / "config_exp_jax_psf.ini")
+    default_dirs = parser.getlist("DETECTION_RUNNER", "INPUT_DIR")
     assert default_dirs == [
         "/tmp/run/output/run_sp_exp_Sp/split_exp_runner/output",
         "/tmp/run/output/run_sp_exp_Sp/split_exp_runner/output",
     ]
 
     monkeypatch.setenv("SP_EXP_MASK_SUBDIR", "run_sp_exp_Wm/weightmask_runner")
-    wm_dirs = parser.getlist("SEXTRACTOR_RUNNER", "INPUT_DIR")
+    wm_dirs = parser.getlist("DETECTION_RUNNER", "INPUT_DIR")
     assert wm_dirs == [
         "/tmp/run/output/run_sp_exp_Wm/weightmask_runner/output",
         "/tmp/run/output/run_sp_exp_Sp/split_exp_runner/output",
@@ -136,8 +86,8 @@ def test_file_handler_resolves_weight_and_flag_from_weightmask_first(
     monkeypatch.setenv("SP_RUN", str(tmp_path))
     monkeypatch.setenv("SP_EXP_MASK_SUBDIR", "run_sp_exp_Wm/weightmask_runner")
     parser = CustomParser()
-    parser.read(CONFIG_DIR / "config_exp_psfex.ini")
-    dir_list = parser.getlist("SEXTRACTOR_RUNNER", "INPUT_DIR")
+    parser.read(CONFIG_DIR / "config_exp_jax_psf.ini")
+    dir_list = parser.getlist("DETECTION_RUNNER", "INPUT_DIR")
 
     fh = FileHandler.__new__(FileHandler)
     fh._verbose = False
@@ -157,21 +107,18 @@ def test_file_handler_resolves_weight_and_flag_from_weightmask_first(
     assert resolved["flag"] == str(wm_dir)
 
 
-@pytest.mark.parametrize(
-    "cfg_name", ["config_tile_PiViVi_psfex.ini", "config_tile_PiViVi_mccd.ini"]
-)
-def test_tile_vignets_configs_switch_mask_runner(monkeypatch, cfg_name):
+def test_tile_vignets_config_switches_mask_runner(monkeypatch):
     """ME_IMAGE_EXP_RUNNERS pairs flag and weight with SP_EXP_MASK_RUNNER."""
     monkeypatch.delenv("SP_EXP_MASK_RUNNER", raising=False)
 
     parser = CustomParser()
-    parser.read(CONFIG_DIR / cfg_name)
+    parser.read(CONFIG_DIR / "config_tile_PiViVi_psfex.ini")
     assert parser.getlist("VIGNETMAKER_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
         "split_exp_runner",
         "split_exp_runner",
         "split_exp_runner",
-        "sextractor_runner",
-        "sextractor_runner",
+        "detection_runner",
+        "detection_runner",
     ]
 
     monkeypatch.setenv("SP_EXP_MASK_RUNNER", "weightmask_runner")
@@ -179,8 +126,8 @@ def test_tile_vignets_configs_switch_mask_runner(monkeypatch, cfg_name):
         "weightmask_runner",
         "split_exp_runner",
         "weightmask_runner",
-        "sextractor_runner",
-        "sextractor_runner",
+        "detection_runner",
+        "detection_runner",
     ]
 
 
@@ -219,41 +166,9 @@ def test_exp_maps_source_ccds_honors_flag_dir(tmp_path):
         wm_dir / "flag-1234567-0.fits"
     )
 
-    args_default = argparse.Namespace(
-        exp_dir=exp_dir,
-        flag_dir=None,
-        exp="1234567",
-        image_mef=None,
-        flag_mef=None,
-    )
-    _, _, flg_default = next(exp_maps.source_ccds(args_default))
-    assert int(flg_default[0, 0]) == 1
-
-    args_wm = argparse.Namespace(
-        exp_dir=exp_dir,
-        flag_dir=wm_dir,
-        exp="1234567",
-        image_mef=None,
-        flag_mef=None,
-    )
-    _, _, flg_wm = next(exp_maps.source_ccds(args_wm))
-    assert int(flg_wm[0, 0]) == 2
-
-
-def test_run_report_includes_exp_weightmask_only_when_opted_in(monkeypatch):
-    """run_report.EXP_STAGES adds exp_weightmask iff opted in."""
-    monkeypatch.delenv("SP_EXPOSURE_MASKING", raising=False)
-    mod_default = _load_script("run_report")
-    assert mod_default.EXP_STAGES == ["exp_get_images", "exp_split", "exp_psf"]
-
-    monkeypatch.setenv("SP_EXPOSURE_MASKING", "weightmask")
-    mod_wm = _load_script("run_report")
-    assert mod_wm.EXP_STAGES == [
-        "exp_get_images",
-        "exp_split",
-        "exp_weightmask",
-        "exp_psf",
-    ]
+    for flag_dir, flag in ((None, 1), (wm_dir, 2)):
+        _, _, flags = next(exp_maps.source_ccds(exp_dir, "1234567", flag_dir))
+        assert int(flags[0, 0]) == flag
 
 
 def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(
@@ -265,11 +180,8 @@ def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(
     from sqlitedict import SqliteDict
     import shapepipe.modules.ngmix_runner as ngmix_runner_mod
 
-    monkeypatch.delenv("SP_NGMIX_WEIGHT_SOURCE", raising=False)
     parser = CustomParser()
     parser.read(CONFIG_DIR / "config_tile_Ng_template.ini")
-    assert parser.getexpanded("NGMIX_RUNNER", "WEIGHT_SOURCE") == ""
-
     monkeypatch.setenv("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight")
     assert (
         parser.getexpanded("NGMIX_RUNNER", "WEIGHT_SOURCE")

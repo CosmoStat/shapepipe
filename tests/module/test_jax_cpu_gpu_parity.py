@@ -35,7 +35,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,
     make_backend,
 )
-from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
     fit_tile_arrays,
     jax_backend,
@@ -151,8 +150,8 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
         shared = prior_mode == "stack5_shared_optics"
         entries = pipeline.fit_and_write_nonaffine_exposure(
             star_catalogues[90], star_catalogues[10], {},
-            cfg=pipeline.default_shared_optics_config(
-                chromatic_mode="phys_prior") if shared else None,
+            cfg=(pipeline.default_shared_optics_config if shared
+                 else pipeline.default_nonaffine_config)("phys_prior"),
             prior_mode=prior_mode, backend=platform)
         return entries, np.concatenate([np.hstack(h) for h in own])
 
@@ -180,63 +179,6 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
         _within(f"CCD {ccd} header terms",
                 [meta_b[k] - meta_a[k] for k in numbers],
                 [bound * max(abs(meta_a[k]), 1.0) for k in numbers])
-
-
-# --------------------------------------------------------------------------- #
-# PSF-matched detection image
-# --------------------------------------------------------------------------- #
-
-@pairs("scipy", "cpu", "gpu")
-def test_detection_image(pair, monkeypatch):
-    """Noise and a star 2e4 times the noise of the filtered image.
-
-    float32 Fourier transforms of one cell at a time, with the margin of
-    half a PSF stamp around it. A transform of N pixels rounds each output by
-    about ``EPS32 sqrt(log2 N)``, 4 ``EPS32`` here, of the largest value it
-    takes in; there is one forward and one back. So 8 ``EPS32`` of the
-    largest value in the cell and its margin: 0.02 of the noise in the star's
-    cell and in the one whose margin the star falls in, 1e-5 of it elsewhere.
-    The GPU transforms a row of cells as one batch, and a faint cell's
-    rounding there grows with the brightest cell of its row, so with a GPU
-    the largest value is the row's.
-    """
-    rng = np.random.default_rng(11)
-    img = rng.normal(size=(256, 256)).astype(np.float32)
-    weight = np.ones_like(img)
-    weight[:8] = 0.0
-    yy, xx = np.mgrid[-7:8, -7:8]
-    x, y = (a.ravel() for a in np.meshgrid([32.0, 128.0, 224.0],
-                                           [32.0, 128.0, 224.0]))
-    psf = np.array([np.exp(-0.5 * ((xx / (1.5 + a / 900)) ** 2
-                                   + (yy / (1.5 + b / 900)) ** 2))
-                    for a, b in zip(x, y)])
-    psf /= psf.sum(axis=(1, 2), keepdims=True)
-    grid = {"psf": psf, "x": x, "y": y, "n_exp": np.ones(9, dtype=int)}
-    noise = np.sqrt((psf[4] ** 2).sum())
-    img[83:98, 130:145] += 2e4 * noise * psf[4] / (psf[4] ** 2).sum()
-    engine = dk._detection_image_jax
-
-    def stage(name):
-        if name == "scipy":
-            return dk.detection_image(img, weight, grid, 15, backend="cpu")
-        monkeypatch.setattr(dk, "_resolve_detect_backend", lambda _: "gpu")
-        monkeypatch.setattr(dk, "_detection_image_jax",
-                            functools.partial(engine, platform=name))
-        return dk.detection_image(img, weight, grid, 15)
-
-    a, b = (stage(name) for name in pair)
-    assert 1.8e4 < a.max() / noise < 2.2e4
-    spans = [[(c0, c1) for c0, c1, _ in dk._cell_spans(np.unique(c), 256)]
-             for c in (y, x)]
-    largest, margin = np.empty_like(a), 15 // 2
-    for r0, r1 in spans[0]:
-        for c0, c1 in spans[1]:
-            columns = slice(None) if "gpu" in pair else slice(
-                max(c0 - margin, 0), c1 + margin)
-            largest[r0:r1, c0:c1] = np.abs(
-                a[max(r0 - margin, 0):r1 + margin, columns]).max()
-    _within("filtered image, in its noise", (b - a) / noise,
-            8 * EPS32 * largest / noise)
 
 
 # --------------------------------------------------------------------------- #
@@ -291,18 +233,18 @@ def _objective(psfs, scenes, i, theta, sky):
     """Scene ``i``'s objective at ``theta`` and the inverse covariance of its
     parameters, from one evaluator with float64 sums."""
     size = scenes["data"].shape[-1]
-    n_bands = scenes["data"].shape[1]
     fft_n = jax_backend.fft_size(size)
-    active = scenes["active"][i]
-    value, hessian, _ = jax_backend._eval_lm(
-        theta.astype(float), scenes["theta0"][i].astype(float),
-        scenes["x0"][i], scenes["y0"][i], scenes["point"][i], active, active,
-        jax_backend.precompute_psf_k(psfs, fft_n)[0],
-        scenes["data"][i].reshape(n_bands, -1).astype(float),
-        scenes["ivar"][i].reshape(n_bands, -1).astype(float),
-        np.ones(n_bands), *jax_backend.kgrid(fft_n),
-        jax.numpy.asarray(jax_backend.hankel_table()["s_hat"]), size, fft_n, sky)
-    return value, hessian
+    one = {k: v[i] for k, v in scenes.items()}
+    scene = jax_backend.Scene(
+        **{k: v.astype(float) if v.dtype == np.float32 else v
+           for k, v in one.items()}, free=one["active"], sig_w=0.0)
+    given = (scene, jax_backend.precompute_psf_k(psfs, fft_n)[0],
+             (*jax_backend.kgrid(fft_n),
+              jax.numpy.asarray(jax_backend.hankel_table()["s_hat"])), sky)
+    state = jax_backend._start_state(
+        jax.numpy.asarray(theta, float), len(scene.data), size)
+    state = jax_backend._slopes(jax_backend._trial(state, *given), *given)
+    return state.chi2, state.hess
 
 
 @pytest.mark.parametrize("brighter", [1, 100])
@@ -388,6 +330,27 @@ def test_tractor_fits_reach_the_same_minimum(pair, sky):
                 most * PRIOR_SIG[4])
 
 
+@pytest.mark.parametrize("n_iter", [2, 40])
+def test_tractor_fits_together_as_one_by_one(n_iter):
+    """Batches, as a GPU takes them, and one scene after the other, as a CPU
+    does, stop at the same place, at the minimum or after ``n_iter`` steps;
+    bound as for two devices."""
+    psfs, scenes = _tractor_scenes(0, n_scenes=11)
+    alone, together = (
+        _fit_scenes("cpu", psfs, scenes, chunk=chunk, n_iter=n_iter)
+        for chunk in (1, 8))
+    assert alone.keys() == together.keys()
+    np.testing.assert_array_equal(together["converged"], alone["converged"])
+    if n_iter == 2:
+        assert not alone["converged"].all()
+        np.testing.assert_array_equal(together["n_steps"], alone["n_steps"])
+    else:
+        assert alone["converged"].all()
+    _within("flux, in its error",
+            (together["flux"] - alone["flux"]) / alone["flux_var_tot"] ** 0.5,
+            np.sqrt(20 * np.spacing(np.float32(3000))) * 2)
+
+
 @pairs("cpu", "gpu")
 def test_tractor_fits_beside_a_bright_star(pair):
     """Galaxies next to a source of S/N 3e4: most fits agree, a few do not.
@@ -434,7 +397,7 @@ def test_tractor_on_a_tile(pair, monkeypatch):
 
         with monkeypatch.context() as patch:
             patch.setattr(jax_backend, "precompute_psf_k", precompute_psf_k)
-            raw, _, label = fit_tile_arrays(
+            raw, label = fit_tile_arrays(
                 img, np.ones_like(img), psfs[None], np.zeros(4, dtype=np.int64),
                 x, y, np.full(4, 21.5), np.full(4, 2.5), fr_star=1.8,
                 noise_corr=np.ones(n_bands, dtype=np.float32), backend=name,
@@ -558,26 +521,30 @@ def test_frostz(pair, monkeypatch, bundle_path):  # noqa: F811
 # ngmix metacalibration
 # --------------------------------------------------------------------------- #
 
-def _same_fits(a, b):
-    """Two lists of fit dicts: the same flags and steps, and the same values.
+def _same_fits(a, b, exact=False):
+    """Two lists of fit dicts: the same flags and values within rounding.
 
-    Everything is float64. The engines take the same number of steps from the
-    same start, so where each stops does not enter, and only rounding is
-    left: 2e-16 of a parameter, 1e-13 of its error at S/N 250, amplified by
-    the metacalibration's transforms and the fit's solves. Bound 1e-9 of the
-    error, and of the errors themselves.
+    JAX runs metacalibration FFTs and FusionFilter in IEEE float32 while
+    keeping target PSF moments, shear transforms, and the LM fit in float64.
+    Against numba's float64 metacalibration, fitted parameters agree to ~2e-5
+    of their errors (bound 5e-5) and relative errors / S/N to 2e-5. With
+    ``exact=True`` (two JAX runs of the same precision, e.g. direct vs server),
+    step counts match and values agree to 1e-9.
     """
     assert len(a) == len(b)
     for one, other in zip(a, b):
         assert one["flags"] == other["flags"] == 0
-        assert one["nfev"] == other["nfev"]
+        if exact:
+            assert one["nfev"] == other["nfev"]
     pars, cov, s2n = (np.array([[fit[key] for fit in fits] for fits in zip(a, b)])
                       for key in ("pars", "pars_cov", "s2n"))
     err = np.sqrt(np.diagonal(cov, axis1=-2, axis2=-1))
+    par_bound = 1e-9 if exact else 5e-5
+    rel_bound = 1e-9 if exact else 2e-5
     _within("fit parameters, in their errors",
-            (pars[:, 1] - pars[:, 0]) / err[:, 0], 1e-9)
-    _within("fit errors, relative", err[:, 1] / err[:, 0] - 1, 1e-9)
-    _within("S/N, relative", s2n[:, 1] / s2n[:, 0] - 1, 1e-9)
+            (pars[:, 1] - pars[:, 0]) / err[:, 0], par_bound)
+    _within("fit errors, relative", err[:, 1] / err[:, 0] - 1, rel_bound)
+    _within("S/N, relative", s2n[:, 1] / s2n[:, 0] - 1, rel_bound)
     print(f"  ellipticity: largest difference"
           f" {np.abs(pars[:, 1, 2:4] - pars[:, 0, 2:4]).max():.2g},"
           f" S/N {s2n.min():.0f} to {s2n.max():.0f}")
@@ -726,10 +693,11 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
 def _same_rows(a, b, with_z=False):
     """The rows detected on each image, their fits, and the PSF columns.
 
-    Patches are searched in float32, so a row's center [arcsec] carries a
-    rounding error of ``EPS32``. The galaxy's stamp and its PSFs are cut there
-    and fitted in float64: the PSF columns [1, arcsec^2] move by as much, and
-    the fits by less than 1e-5 of their errors.
+    Patches and galaxy stamps are metacalibrated in IEEE float32 in JAX and
+    float64 in numba, while PSF moments, shear transforms, and LM fits run in
+    float64. A row's stamp centre carries ~10 * EPS32 [arcsec] from the
+    float32 patch FFTs, and the fitted parameters agree within 5e-5 of their
+    errors.
     """
     for t in METACAL_TYPES:
         one, other = a[t], b[t]
@@ -740,19 +708,19 @@ def _same_rows(a, b, with_z=False):
         on = one["detected"] == 1
         one, other = one[on], other[on]
         assert np.all(one["flags"] == 0), t
-        for key in ("ra", "dec", "ra_stamp", "dec_stamp"):
-            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, EPS32)
-        # Joint fits add a bright z band (higher S/N, smaller error), so the
-        # float32 detection shift (EPS32) in ra_stamp moves g1/err ~2x further.
-        fit_bound = 3e-5 if with_z else 1e-5
+        for key in ("ra", "dec"):
+            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 10 * EPS32)
+        for key in ("ra_stamp", "dec_stamp"):
+            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 20 * EPS32)
+        fit_bound = 5e-5
         for key in ("g1", "g2", "T", "flux"):
             err = one[f"{key}_err"]
             _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, fit_bound)
-            _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, 1e-6)
+            _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, 2e-5)
         for key in ("s2n", "det_nu"):
-            _within(f"{t} {key}, relative", other[key] / one[key] - 1, 1e-6)
+            _within(f"{t} {key}, relative", other[key] / one[key] - 1, 2e-5)
         for key in ("g1_psf_orig", "g2_psf_orig", "T_psf_orig", "T_psf_reconv"):
-            _within(f"{t} {key}", other[key] - one[key], EPS32)
+            _within(f"{t} {key}", other[key] - one[key], 10 * EPS32)
         if with_z:
             joint = one["hsc_z"] == 1
             assert joint.any() and not joint.all(), t
@@ -764,17 +732,17 @@ def _same_rows(a, b, with_z=False):
             _within(
                 f"{t} flux_err_z, relative",
                 other["flux_err_z"][joint] / one["flux_err_z"][joint] - 1,
-                1e-6,
+                2e-5,
             )
             _within(
                 f"{t} s2n_r, relative",
                 other["s2n_r"] / one["s2n_r"] - 1,
-                1e-6,
+                2e-5,
             )
             assert np.isnan(other["flux_z"][~joint]).all(), t
             assert np.isnan(other["flux_err_z"][~joint]).all(), t
             for key in ("g1_psf_orig_z", "g2_psf_orig_z", "T_psf_orig_z", "T_psf_reconv_z"):
-                _within(f"{t} {key}", other[key][joint] - one[key][joint], EPS32)
+                _within(f"{t} {key}", other[key][joint] - one[key][joint], 10 * EPS32)
                 assert np.isnan(other[key][~joint]).all(), (t, key)
 
 
@@ -839,7 +807,7 @@ def test_ngmix_joint_r_and_z(pair):
                 _within(
                     f"{t} s2n_r, relative",
                     other.resdict[t]["s2n_r"] / one.resdict[t]["s2n_r"] - 1,
-                    1e-9,
+                    2e-5,
                 )
         _same_psf(one.orig, other.orig)
         _same_psf(one.reconv, other.reconv)
@@ -857,7 +825,7 @@ def test_ngmix_through_its_server(field):
     device = jax.devices()[0].platform
     a, b = (_fits_on_the_tile_detections(e, "fusion") for e in (device, "server"))
     _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
-                 for results in (a, b)))
+                 for results in (a, b)), exact=True)
     for with_z in (False, True):
         a, b = (_rows_detected_on_each_image(e, field, with_z=with_z) for e in (device, "server"))
         _same_rows(a, b, with_z=with_z)
