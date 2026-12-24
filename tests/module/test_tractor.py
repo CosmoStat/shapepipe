@@ -443,6 +443,60 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
     )
 
 
+@pytest.mark.parametrize("angle", [0.0, 0.4, np.pi / 4])
+def test_an_ellipticity_at_its_bound_is_held_at_any_angle(angle):
+    """A streak thinner than any shape allowed converges, as well at 45 degrees as
+    along an axis, with the size and flux of the best allowed shape."""
+    fits_ = []
+    for a in (0.0, angle):
+        yy, xx = np.mgrid[:48, :48] - 23.5
+        along = xx * np.cos(a / 2) + yy * np.sin(a / 2)
+        across = yy * np.cos(a / 2) - xx * np.sin(a / 2)
+        streak = np.exp(-0.5 * ((along / 9.0) ** 2 + (across / 1.8) ** 2))
+        psf = _gaussian_psf(21, 1.75)[None, None].astype(np.float32)
+        theta0 = np.array([[[0, 0, np.log(4.0), 1.0, 0, 0]]], np.float32)
+        fits_.append(jax_backend.fit_scenes(
+            (30.0 * streak)[None, None].astype(np.float32),
+            np.ones((1, 1, 48, 48), np.float32),
+            jax_backend.precompute_psf_k(psf, jax_backend.fft_size(48)),
+            np.zeros(1, np.int32), np.full((1, 1), 23.5, np.float32),
+            np.full((1, 1), 23.5, np.float32), theta0,
+            np.zeros((1, 1), bool), np.ones((1, 1), bool),
+        ))
+    axis, turned = fits_
+    shape = turned["theta"][0, 0]
+    assert np.hypot(shape[4], shape[5]) == pytest.approx(0.9, abs=1e-3)
+    assert turned["converged"].all() and turned["n_steps"][0] < 40
+    np.testing.assert_allclose(shape[2:4], axis["theta"][0, 0, 2:4], atol=0.03)
+    np.testing.assert_allclose(turned["flux"], axis["flux"], rtol=0.01)
+
+
+def test_the_light_of_faint_galaxies_is_not_taken_for_sky():
+    """Beside catalogued objects the sky is right to 1% of the noise."""
+    rng = np.random.default_rng(12)
+    side, n_obj, sky = 600, 250, 7.0
+    img = rng.normal(sky, 1.0, (side, side)).astype(np.float32)
+    x, y = rng.uniform(25.0, side - 25.0, (2, n_obj))
+    yy, xx = np.mgrid[-20:21, -20:21]
+    galaxy = np.exp(-np.hypot(xx, yy) / 4.0)
+    for i, j in zip(np.rint(x).astype(int), np.rint(y).astype(int)):
+        img[j - 20 : j + 21, i - 20 : i + 21] += galaxy
+    clear = tile.clear_of_objects(
+        img.shape, x, y, np.full(n_obj, 23.5), np.full(n_obj, 5.0)
+    )
+    # Every object is left out whole, and most of the sky is kept.
+    assert not clear[np.rint(y).astype(int), np.rint(x).astype(int)].any()
+    assert clear.mean() > 0.2
+    good, ivar = np.ones(img.shape, bool), np.ones_like(img)
+    left = {}
+    for name, where in (("all", None), ("clear", clear)):
+        out, _, info = tile.calibrate_band(img, ivar, good, clear=where)
+        left[name] = out[clear].mean()
+        assert info["sky_sigma"] == pytest.approx(1.0, abs=0.03)
+    assert abs(left["clear"]) < 0.01
+    assert left["all"] < -0.03
+
+
 @pytest.mark.parametrize("backend, n_workers", [("cpu", 1), ("cpu", 2)])
 @pytest.mark.parametrize("sky, sky_refit_sigma", [(False, 5.0), (True, None)])
 def test_a_fitted_sky_leaves_the_gaap_fluxes(
