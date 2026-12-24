@@ -3,11 +3,11 @@
 ## Quick start
 
 Production runs go through the [Snakemake workflow](workflow.md). Put the tile
-IDs in the file named by `tile_list` in `workflow/config.yaml`, one
-`IDra.IDdec` per line, and run
+IDs in a file, one `IDra.IDdec` per line, name it as `tile_list` in a run
+config, and run
 
 ```bash
-workflow/bin/sp run
+workflow/bin/sp stream -c my_run.yaml
 ```
 
 A single tile is a legal tile list and is the smallest useful end-to-end run.
@@ -147,7 +147,7 @@ shapepipe_run -c $SP_CONFIG/<config>.ini
 on a config file committed under `workflow/config/cfis/`, containing the
 configuration for one or more modules. See [Configuration](configuration.md) for
 what goes in one. To run a single rule and its prerequisites and nothing else,
-name it as a snakemake target: `sp exp_psf ...`.
+name it inside a Slurm job: `sp run -c my_run.yaml --until exp_psf`.
 
 Each unit directory holds an `output/` subdirectory with all pipeline outputs
 (log files, diagnostics, statistics, output images, catalogues, single-exposure
@@ -156,10 +156,7 @@ workflow's own bookkeeping.
 
 ### Select tiles
 
-The tiles to process are the lines of the tile list. The campaign grows by
-appending to that file: the tile-to-exposure index accumulates across
-invocations, so adding tiles later changes which jobs exist without invalidating
-completed work.
+The tiles to process are the lines of the tile list.
 
 If the tile IDs are not known a priori, they can be selected via sky coordinates, with the script `cfis_field_select`.
 For example, to find the tile number for a Planck cluster at R.A.=213.68 deg, dec=57.79 deg, run:
@@ -266,8 +263,7 @@ validation interpolation (`Pi`).
 
 `exp_persist` then copies the products named by `persist_exp:` in
 `workflow/config.yaml` — by default the `validation_psf-*.fits` that the rho and
-tau statistics are computed from — off scratch onto the persistent root, before
-the purge or `clean_exposure` can take them.
+tau statistics are computed from — before `clean_exposure` deletes the rest.
 
 The following plots show an example of a single CCD, in the center of the focal plane.
 
@@ -324,8 +320,7 @@ config name `config_tile_PiViVi_psfex.ini`.
 
 `tile_vignets` reads the exposure products through the symlink forest that
 `tile_exp_forest` built for this tile, and is the last stage that touches them:
-once every consuming tile has its vignets, an exposure store becomes
-reclaimable.
+once every tile made of an exposure has read it, its files are deleted.
 
 
 ## Shape measurement

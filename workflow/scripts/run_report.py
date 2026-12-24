@@ -1,44 +1,12 @@
-#!/usr/bin/env python3
-"""``sp report`` — the run's success/failure tables, read from the manifests.
+"""The report at the end of a run: which stage of which tile or exposure failed, and why.
 
-This is a plain script, not a DAG node: depending on all tile outputs would
-prevent reporting after a hard failure under ``--keep-going``. It can run
-mid-run; the Snakefile's onsuccess/onerror hooks call it at invocation end.
-
-It reads declared units and recorded verdicts:
-
-  * the **index** (``run_index.sqlite``) — the units the run declared, and the
-    tile->exposure edges that let an exposure failure be blamed on the tiles it
-    blocks;
-  * the **verdicts** written by ``completeness.py check`` — per-runner
-    found/expect and log-scraped failure reasons — in the unit's
-    ``logs/`` (every run) and ``manifests/`` (successes only; completeness.py
-    defines the record placement).
-
-Both directories are read and status comes from the file body. The manifest
-glob also accepts ``<stage>.failed.json`` records. No record means "not run"
-for reporting purposes; it is not evidence that no process executed.
-
-Reclaimed units' records come from ``cleaned.json`` tombstones. See
-``clean_exposure.py`` and ``clean_tile.py`` for reclamation and surviving
-manifests, and ``absorb_tombstones`` for the generation boundary. Cleaned
-exposures block no tile.
-
-No disk scanning: counting products is the *check's* job, done once at the moment
-the products were fresh. A unit with no manifest for a stage is "not run" — which
-is a real and distinct answer from "ran and produced nothing".
-
-Records are discovered by glob (``tiles/*/*/manifests/*.json`` and
-``tiles/*/*/logs/*.json``), not by constructed path: units are found rather than
-named, so a store holding a unit the index never heard of still reports. The
-depth is fixed at two, matching ``tiles/<prefix>/<ID>/`` and avoiding a
-recursive walk of unreclaimed ``output/`` trees. With an index, tallies cover
-indexed units; without one, they cover units discovered from records.
+It reads the index for the units of the run, and the verdicts completeness.py wrote for
+each, in its `logs/` (every attempt's last) and `manifests/` (successes). A unit without
+a verdict for a stage did not run it. allocation.py calls `report`; the tables go to
+sp.log, and all of it to run_report.json beside the index.
 """
 
-import argparse
 import json
-import os
 import sqlite3
 import sys
 from collections import defaultdict
@@ -49,19 +17,10 @@ from pathlib import Path
 TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
                "tile_merge_headers", "tile_detect", "tile_vignets",
                "tile_ngmix", "tile_merge_cats", "tile_make_cat"]
-# Photometry, with the photo-z it carries, runs where tractor.bands is named.
-if os.environ.get("SP_TRACTOR_PHOTOMETRY") == "True":
-    TILE_STAGES.insert(TILE_STAGES.index("tile_detect") + 1, "tile_tractor")
 EXP_STAGES = ["exp_get_images", "exp_split", "exp_psf"]
-if os.environ.get("SP_EXPOSURE_MASKING") == "weightmask":
-    EXP_STAGES.insert(EXP_STAGES.index("exp_psf"), "exp_weightmask")
 
 # exp_persist is excluded: its manifest lives on products_dir, while this
 # report reads only run_dir. Listing it would mark every exposure "not run".
-
-# See clean_tile.py for ownership of these surviving manifests. Their
-# presence alone is not evidence of a rebuilt chain (absorb_tombstones).
-SURVIVING_TILE_STAGES = frozenset({"tile_vignets", "tile_find_exposures"})
 
 STATUSES = ("complete", "warn", "failed", "not_run")
 
@@ -75,9 +34,8 @@ def keep_worst(records: dict, stage: str, m: dict) -> None:
     """Collapse a stage's records to the one with the worst status.
 
     @sc [label:operations] report-worst-stage-status
-    Use the same severity reduction for on-disk and tombstone records so a
-    warning or failure in any ngmix chunk survives reclamation. Chunks share
-    ``stage: "tile_ngmix"`` even though their filenames differ.
+    A warning or failure in any ngmix chunk is the tile's: chunks share
+    ``stage: "tile_ngmix"`` though their filenames differ.
 
     Product counts come from the retained record only, not the sum of chunks;
     ngmix attrition therefore describes one chunk, not a whole tile. Equal
@@ -123,43 +81,6 @@ def load_manifests(run_dir: Path, sub: str) -> dict:
     return out
 
 
-def absorb_tombstones(run_dir: Path, sub: str, manifests: dict,
-                      survivors: frozenset = frozenset()) -> set:
-    """Fill in reclaimed units from their ``cleaned.json``; return their ids.
-
-    @sc [label:provenance] report-tombstone-generation-boundary
-    Absorb a tombstone only if no on-disk record belongs to a stage outside
-    ``survivors``. Such a record marks a rebuilt chain; mixing in tombstone
-    stages could report a previous generation's success during a rerun or
-    failure. Surviving manifests alone do not mark a rebuilt tile.
-
-    This guard is all-or-nothing. A partially rebuilt tile can report prepare
-    stages as "not run" even when they executed before reclamation. Per-stage
-    recovery would need generation identifiers, which these records lack.
-    """
-    cleaned = set()
-    for path in sorted((run_dir / sub).glob("*/*/cleaned.json")):
-        unit = path.parent.name
-        try:
-            tomb = json.loads(path.read_text())
-        except (OSError, json.JSONDecodeError) as exc:
-            print(f"[run_report] unreadable tombstone {path}: {exc}", file=sys.stderr)
-            continue
-        if any(s not in survivors for s in manifests.get(unit, {})):
-            continue
-        # Reduce chunk records by severity before merging with live records.
-        absorbed: dict = {}
-        for key, m in (tomb.get("manifests") or {}).items():
-            if not isinstance(m, dict):
-                continue
-            keep_worst(absorbed, m.get("stage", key), m)
-        for stage, m in absorbed.items():
-            # Surviving on-disk records remain authoritative.
-            manifests[unit].setdefault(stage, m)
-        cleaned.add(unit)
-    return cleaned
-
-
 def shortfalls(m: dict) -> dict:
     """``{runner: (found, expect)}`` for every runner under expect."""
     return {r: (d["found"], d["expect"])
@@ -175,29 +96,21 @@ def reasons(m: dict) -> list:
     return out
 
 
-def tally_level(units, stages, manifests, cleaned=frozenset()) -> dict:
+def tally_level(units, stages, manifests) -> dict:
     """Per-stage counts + named unit lists, for one level.
-
-    ``cleaned`` units are counted by the status their absorbed manifests carry
-    and additionally listed under ``cleaned``, so a reclaimed campaign reads as
-    reclaimed rather than as a campaign that never ran. The STATUS is preserved
-    exactly, including a warn on any one of the eight ngmix chunks (keep_worst
-    is what makes that true on the tombstone path as well as on disk).
 
     See ``keep_worst`` for the single-record product-count limitation.
     """
     per_stage = {}
     for stage in stages:
         # All five status keys hold unit-ID lists; printed counts use len().
-        t = {"complete": [], "warn": [], "failed": [], "not_run": [], "cleaned": []}
+        t = {"complete": [], "warn": [], "failed": [], "not_run": []}
         agg = defaultdict(lambda: {"found": 0, "expect": 0, "by_unit": {}})
         for u in units:
             m = manifests.get(u, {}).get(stage)
             if m is None:
                 t["not_run"].append(u)
                 continue
-            if u in cleaned:
-                t["cleaned"].append(u)
             status = m.get("status", "failed")
             status = status if status in ("complete", "warn") else "failed"
             t[status].append(u)
@@ -258,70 +171,45 @@ def print_table(title, rows, limit=25):
 
 def print_stage_table(title, per_stage, n_units):
     print(f"\n{title}  ({n_units} units declared)")
-    print(f"  {'stage':<20} {'ok':>6} {'warn':>6} {'fail':>6} {'not run':>8} "
-          f"{'cleaned':>8}  attrition")
+    print(f"  {'stage':<20} {'ok':>6} {'warn':>6} {'fail':>6} {'not run':>8}  attrition")
     for stage, t in per_stage.items():
         att = [f"{r} {a['found']}/{a['expect']}"
                for r, a in t["products"].items() if a["found"] < a["expect"]]
         print(f"  {stage:<20} {len(t['complete']):>6} {len(t['warn']):>6} "
-              f"{len(t['failed']):>6} {len(t['not_run']):>8} "
-              f"{len(t.get('cleaned', [])):>8}  {', '.join(att)[:60]}")
+              f"{len(t['failed']):>6} {len(t['not_run']):>8}  "
+              f"{', '.join(att)[:60]}")
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--run-dir", required=True, type=Path)
-    p.add_argument("--index", required=True, type=Path)
-    p.add_argument("--status", default="manual")
-    p.add_argument("--out", type=Path, default=None)
-    p.add_argument("--limit", type=int, default=25,
-                   help="rows per stdout table (the JSON report is complete)")
-    args = p.parse_args()
+def report(cfg, run_dir, index, limit=25):
+    """Write run_report.json beside the index, and print its tables."""
+    tile_stages, exp_stages = list(TILE_STAGES), list(EXP_STAGES)
+    if cfg["tractor_photometry"]:
+        tile_stages.insert(tile_stages.index("tile_detect") + 1, "tile_tractor")
+    if cfg["exposure_masking"] == "weightmask":
+        exp_stages.insert(exp_stages.index("exp_psf"), "exp_weightmask")
+    tile_exp = defaultdict(list)
+    con = sqlite3.connect(index)
+    tiles = [r[0] for r in con.execute("SELECT tile_id FROM tiles ORDER BY 1")]
+    exps = [r[0] for r in con.execute("SELECT exp_id FROM exposures ORDER BY 1")]
+    for tile_id, exp_id in con.execute("SELECT tile_id, exp_id FROM tile_exposures"):
+        tile_exp[tile_id].append(exp_id)
+    con.close()
 
-    tiles, exps, tile_exp = [], [], defaultdict(list)
-    if args.index.exists():
-        con = sqlite3.connect(args.index, timeout=60)
-        tiles = [r[0] for r in con.execute("SELECT tile_id FROM tiles ORDER BY 1")]
-        exps = [r[0] for r in con.execute("SELECT exp_id FROM exposures ORDER BY 1")]
-        for tile_id, exp_id in con.execute("SELECT tile_id, exp_id FROM tile_exposures"):
-            tile_exp[tile_id].append(exp_id)
-        con.close()
-    else:
-        print(f"[run_report] no index at {args.index} — reporting manifests only",
-              file=sys.stderr)
-
-    tile_m = load_manifests(args.run_dir, "tiles")
-    exp_m = load_manifests(args.run_dir, "exp")
-    # See absorb_tombstones for the survivor-aware generation boundary.
-    cleaned_exp = absorb_tombstones(args.run_dir, "exp", exp_m)
-    cleaned_tiles = absorb_tombstones(args.run_dir, "tiles", tile_m,
-                                      SURVIVING_TILE_STAGES)
-    tiles = tiles or sorted(tile_m)
-    exps = exps or sorted(exp_m)
-
-    missing_json = args.index.parent / "missing.json"
-    missing = json.loads(missing_json.read_text()) if missing_json.exists() else []
-
+    tile_m = load_manifests(run_dir, "tiles")
+    exp_m = load_manifests(run_dir, "exp")
     report = {
-        "status": args.status,
         "n_tiles": len(tiles), "n_exposures": len(exps),
-        "missing_tiles": missing,
-        "tile_stages": tally_level(tiles, TILE_STAGES, tile_m, cleaned_tiles),
-        "exp_stages": tally_level(exps, EXP_STAGES, exp_m, cleaned_exp),
-        "cleaned_exposures": sorted(cleaned_exp),
-        "cleaned_tiles": sorted(cleaned_tiles),
-        "tiles": unit_rows(tiles, TILE_STAGES, tile_m),
-        "exposures": unit_rows(exps, EXP_STAGES, exp_m),
+        "tile_stages": tally_level(tiles, tile_stages, tile_m),
+        "exp_stages": tally_level(exps, exp_stages, exp_m),
+        "tiles": unit_rows(tiles, tile_stages, tile_m),
+        "exposures": unit_rows(exps, exp_stages, exp_m),
     }
 
     # An exposure blocks its consuming tiles if any stage is missing or failed,
     # not merely warned: per-CCD attrition is expected at production scale.
     # Check every stage so an early warning cannot hide a later failure.
-    # Cleaned exposures never block; see clean_exposure.py for deletion gates.
     def _blocks(unit):
-        if unit in cleaned_exp:
-            return False
-        for stage in EXP_STAGES:
+        for stage in exp_stages:
             m = exp_m.get(unit, {}).get(stage)
             if m is None or m.get("status", "failed") == "failed":
                 return True
@@ -334,26 +222,19 @@ def main() -> None:
     done = len(report["tile_stages"]["tile_make_cat"]["complete"])
     report["final_cats"] = {"present": done, "of": len(tiles)}
 
-    out = args.out or (args.index.parent / "run_report.json")
-    out.parent.mkdir(parents=True, exist_ok=True)
+    out = index.parent / "run_report.json"
     out.write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
 
-    print(f"[run_report] status={args.status}  {done}/{len(tiles)} final cats"
-          + (f"  ({len(missing)} tiles missing exposure lists)" if missing else "")
-          + (f"  ({len(cleaned_exp)} exposures reclaimed)" if cleaned_exp else "")
-          + (f"  ({len(cleaned_tiles)} tiles reclaimed)" if cleaned_tiles else ""))
+    print(f"[run_report] {done}/{len(tiles)} final cats")
     print_stage_table("EXPOSURES", report["exp_stages"], len(exps))
     print_stage_table("TILES", report["tile_stages"], len(tiles))
-    print_table("exposures not complete", report["exposures"], args.limit)
-    print_table("tiles not complete", report["tiles"], args.limit)
+    print_table("exposures not complete", report["exposures"], limit)
+    print_table("tiles not complete", report["tiles"], limit)
     nb = report["tiles_blocked_by_exposures"]
     if nb:
         print(f"\ntiles waiting on incomplete exposures  ({len(nb)})")
-        for t, e in list(nb.items())[:args.limit]:
+        for t, e in list(nb.items())[:limit]:
             print(f"  {t:<14} {', '.join(e[:6])}"
                   + (f" (+{len(e) - 6})" if len(e) > 6 else ""))
     print(f"\n[run_report] -> {out}")
 
-
-if __name__ == "__main__":
-    main()

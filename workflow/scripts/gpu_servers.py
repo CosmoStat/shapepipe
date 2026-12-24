@@ -8,12 +8,11 @@ server's socket, colon-separated. Sockets live in /dev/shm, which every containe
 shares. Each server's statistics and log go to the given logs directory, as
 <name>-server-<job>-<i>.json and .log. With ``ngmix_backend: jax`` one more per GPU
 (src/shapepipe/modules/ngmix_package/gpu_server.py, SP_NGMIX_SERVER) fits every ngmix
-process's objects in batches, and the tile_ngmix jobs only feed it. `sp run --in-allocation` starts them
+process's objects in batches, and the tile_ngmix jobs only feed it. `sp run` starts them
 before Snakemake and stops them before publishing.
 """
 
 import os
-import shlex
 import subprocess
 import sys
 import time
@@ -22,7 +21,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import container  # noqa: E402
 
-REPO = Path(__file__).resolve().parents[2]
 
 
 def gpus():
@@ -37,24 +35,14 @@ def _launch(cfg, logs, name, module):
     start their servers, and a server unlinks its socket when it starts and
     when it stops. Returns (processes, sockets joined by colons)."""
     image = os.environ.get("SP_SANDBOX") or container.resolve_image(cfg.get("container"))[0]
-    profile = container.profile_apptainer_args(cfg.get("machine"))
-    args = [t for i, t in enumerate(profile)
-            if not t.startswith("PYTHONPATH=")
-            and not (t == "--env" and profile[i + 1:i + 2] and
-                     profile[i + 1].startswith("PYTHONPATH="))]
-    path = ":".join(p for p in (str(REPO / "src"), cfg.get("pythonpath")) if p)
-    args += ["--nv", "--env", f"PYTHONPATH={path}",
-             "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false",
-             "--env", "SP_NGMIX_SERVER=",
-             *shlex.split(cfg.get("apptainer_args") or "")]
+    args = [*container.apptainer_args(cfg), "--nv",
+            "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false", "--env", "SP_NGMIX_SERVER="]
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
     job = os.environ.get("SLURM_JOB_ID", "local")
     procs, socks = [], []
     for i, gpu in enumerate(gpus()):
-        # /dev/shm is node-local, shared by every container Apptainer starts,
-        # and rebound by no profile (Nibi's binds a tile store over
-        # /local/scratch, which hides $SLURM_TMPDIR's real path).
+        # /dev/shm is the node's own, and every container Apptainer starts sees it.
         sock = f"/dev/shm/sp-{name}-{job}-{os.getpid()}-{i}.sock"
         cmd = ["apptainer", "exec", "--env", f"CUDA_VISIBLE_DEVICES={gpu}", *args, image,
                "python", "-m", module, sock,
