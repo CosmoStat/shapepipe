@@ -265,19 +265,8 @@ class AperturePhotometry:
             f, v, missing = apertures.aperture_fluxes(
                 image, ivar, x, y, cell, psf_k, weight_k
             )
-            f = np.where(missing <= MAX_MISSING, f / (1 - missing), np.nan) - sky
-            v = v / (1 - missing) ** 2
-            i, j, share = apertures.neighbours(
-                np.column_stack([x, y]) @ shear.T * PIX_SCALE,
-                source_shapes({k: c[rows] for k, c in cat.items()}, name),
-                SIGMA,
-            )
-            flux[rows], var[rows] = apertures.separate(
-                f, v, i, j, share,
-                apertures.noise_correlation(
-                    weight_k, cell[i], x[i] - x[j], y[i] - y[j]
-                ),
-            )
+            seen = np.where(missing <= MAX_MISSING, 1 - missing, np.nan)
+            flux[rows], var[rows] = f / seen - sky, v / seen**2
             yield flux * wings, var * wings**2
 
     def write(self, columns):

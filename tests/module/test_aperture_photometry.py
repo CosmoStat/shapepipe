@@ -70,38 +70,6 @@ def test_opposite_aperture_is_a_sheared_sky(gradient):
     assert change > 1e-3 if gradient else change < 1e-5
 
 
-def test_neighbours_are_taken_out():
-    """Two Gaussian galaxies keep the fluxes they have alone, in every band."""
-    shapes = np.array([[[0.09, 0.02], [0.02, 0.04]], [[0.16, 0], [0, 0.25]]])
-    xy = np.array([[0.0, 0.0], [1.1, 0.4]]) / PIXEL
-    profiles = [
-        galsim.Gaussian(sigma=1).transform(*np.linalg.cholesky(q).ravel())
-        for q in shapes
-    ]
-    for band, ratio in (("u", 3.0), ("i", 0.5)):
-        light = [1.0, ratio]
-        alone = [
-            flux(p.withFlux(f), band, at, SIGMA**2 * np.eye(2))
-            for p, f, at in zip(profiles, light, xy)
-        ]
-        both = np.array([
-            sum(
-                flux(p.withFlux(f).shift(*(PIXEL * (q - at))), band, at,
-                     SIGMA**2 * np.eye(2))
-                for p, f, q in zip(profiles, light, xy)
-            )
-            for at in xy
-        ])
-        i, j, share = apertures.neighbours(
-            xy * PIXEL, shapes, SIGMA * PIXEL
-        )
-        own, var = apertures.separate(
-            both, np.ones(2), i, j, share, np.zeros(len(i))
-        )
-        np.testing.assert_allclose(own, alone, rtol=2e-4)
-        assert np.all(var > 1)
-
-
 def test_missing_light_and_noise():
     """The share on missing pixels, and the error, are those of the weights."""
     stamp = psf("r").drawImage(nx=41, ny=41, scale=PIXEL, dtype=float).array

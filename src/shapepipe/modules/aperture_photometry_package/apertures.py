@@ -11,27 +11,16 @@ an elliptical aperture of covariance ``s^2 (A^T A)^-1`` on the unsheared sky.
 The PSF is divided out in the aperture instead of the image: the weight laid
 on the coadd's pixels is the aperture's transform over the PSF's
 (:func:`weight_transforms`), and a flux is one weighted sum.
-
-What a neighbour adds to an aperture follows from its place and shape alone.
-For a Gaussian source of covariance ``Q`` at distance ``d``, it is
-``exp(-d^T (s^2 + Q)^-1 d / 2)`` of the flux in the neighbour's own aperture,
-whatever the band and its PSF. :func:`separate` inverts these shares.
 """
 
 import numpy as np
 from scipy import fft
-from scipy.sparse import coo_matrix
-from scipy.sparse.csgraph import connected_components
-from scipy.spatial import cKDTree
 
 # Side [pixels] of the square the weights cover. A PSF stamp has 41.
 STAMP = 64
 
 # Galaxies measured at a time.
 BATCH = 1024
-
-# Smallest share of a neighbour's flux that is taken out of an aperture.
-MIN_SHARE = 1e-3
 
 
 def frequencies():
@@ -119,92 +108,3 @@ def aperture_fluxes(image, ivar, x, y, cell, psf_k, weight_k):
             weight[hole] * star * ~good[hole], axis=(1, 2)
         )
     return flux, var, missing
-
-
-def neighbours(xy, shape, sigma):
-    """The share each source adds to its neighbours' apertures.
-
-    Parameters
-    ----------
-    xy : numpy.ndarray
-        Source positions ``(n, 2)`` on the sheared sky.
-    shape : numpy.ndarray
-        Source covariances ``(n, 2, 2)`` before the PSF.
-    sigma : float
-        Width of the round aperture, in the units of ``xy``.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        ``(i, j, share)`` of every pair, ``i != j``: source ``j`` adds
-        ``share`` times the flux in its own aperture to that of ``i``.
-    """
-    cov = sigma**2 * np.eye(2) + shape
-    reach = np.sqrt(-2 * np.log(MIN_SHARE) * np.linalg.eigvalsh(cov)[:, 1])
-    found = cKDTree(xy).query_ball_point(xy, reach)
-    j = np.repeat(np.arange(len(xy)), [len(f) for f in found])
-    i = np.concatenate(found).astype(int)
-    i, j = i[i != j], j[i != j]
-    d = xy[i] - xy[j]
-    share = np.exp(-0.5 * np.einsum("na,nab,nb->n", d, np.linalg.inv(cov[j]), d))
-    keep = share > MIN_SHARE
-    return i[keep], j[keep], share[keep]
-
-
-def separate(flux, var, i, j, share, correlation):
-    """Take each neighbour's light out of every aperture.
-
-    ``flux = M own``, with ``M`` one on the diagonal and ``share`` elsewhere,
-    is solved for each group of sources that touch.
-
-    Parameters
-    ----------
-    flux, var : numpy.ndarray
-        :func:`aperture_fluxes`; a source without a flux (NaN) is left out.
-    i, j, share : numpy.ndarray
-        :func:`neighbours`.
-    correlation : numpy.ndarray
-        Of the noise of the two fluxes of each pair.
-
-    Returns
-    -------
-    tuple of numpy.ndarray
-        The flux of each source in its own aperture, and its variance.
-    """
-    flux, var = flux.copy(), var.copy()
-    use = np.isfinite(flux[i]) & np.isfinite(flux[j])
-    i, j, share, correlation = i[use], j[use], share[use], correlation[use]
-    n = len(flux)
-    _, group = connected_components(coo_matrix((share, (i, j)), (n, n)))
-    order = np.argsort(group[i], kind="stable")
-    i, j, share, correlation = (v[order] for v in (i, j, share, correlation))
-    starts = np.flatnonzero(np.diff(group[i], prepend=-1))
-    for pairs in np.split(np.arange(len(i)), starts[1:]):
-        if not len(pairs):
-            continue
-        members, at = np.unique([i[pairs], j[pairs]], return_inverse=True)
-        a, b = at.reshape(2, -1)
-        mix, noise = np.eye(len(members)), np.eye(len(members))
-        mix[a, b] = share[pairs]
-        noise[a, b] = noise[b, a] = correlation[pairs]
-        inverse = np.linalg.inv(mix)
-        sd = np.sqrt(var[members])
-        flux[members] = inverse @ flux[members]
-        var[members] = np.einsum(
-            "ab,bc,ac->a", inverse, noise * np.outer(sd, sd), inverse
-        )
-    return flux, var
-
-
-def noise_correlation(weight_k, cell, dx, dy):
-    """Correlation of the white-noise parts of two fluxes ``(dx, dy)`` apart."""
-    kx, ky = frequencies()
-    power = np.abs(weight_k) ** 2
-    power[:, :, 1:-1] *= 2
-    power /= power.sum(axis=(1, 2), keepdims=True)
-    out = np.empty(len(cell))
-    for start in range(0, len(cell), BATCH):
-        b = slice(start, start + BATCH)
-        phase = kx * dx[b, None, None] + ky * dy[b, None, None]
-        out[b] = np.sum(power[cell[b]] * np.cos(phase), axis=(1, 2))
-    return out
