@@ -206,7 +206,7 @@ STAMP_COLUMNS = ('ra_stamp', 'dec_stamp')
 # cell, and the patches searched together.
 STAMP_SIZE = 51
 PATCH_MARGIN = 78
-PATCH_BATCH = 24
+PATCH_BATCH = 48
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
 # 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);

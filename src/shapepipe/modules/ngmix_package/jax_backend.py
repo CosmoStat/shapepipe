@@ -42,6 +42,7 @@ import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
+jax.config.update("jax_default_matmul_precision", "highest")
 if os.environ.get("SP_JAX_CACHE_DIR"):
     jax.config.update("jax_compilation_cache_dir", os.environ["SP_JAX_CACHE_DIR"])
     jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
@@ -78,7 +79,8 @@ def _fit_psf(psfs, jacs, psf_offsets, cen_sigma, active_mask=None):
         psf_irr=z, psf_irc=z, psf_icc=z,
         band_ids=jnp.zeros((1,), dtype=jnp.int32), n_bands=1,
         init_pars=init, cen_sigma=jnp.repeat(cen_sigma, E),
-        active_mask=active_mask, **LM_PARS,
+        active_mask=active_mask,
+        **LM_PARS,
     )
     return {k: res[k].reshape((B, E) + res[k].shape[1:])
             for k in ("g", "g_err", "T", "T_err", "flags")}
@@ -91,7 +93,8 @@ def _fit_gal(images, weights, vs, us, areas, psf_irr, band_ids, n_bands,
         images=images, weights=weights, vs=vs, us=us, areas=areas,
         psf_irr=psf_irr, psf_irc=z, psf_icc=psf_irr,
         band_ids=band_ids, n_bands=n_bands,
-        init_pars=init, cen_sigma=cen_sigma, active_mask=active_mask, **LM_PARS,
+        init_pars=init, cen_sigma=cen_sigma, active_mask=active_mask,
+        **LM_PARS,
     )
 
 
@@ -110,8 +113,8 @@ def _psf_epoch_arrays(opsf, epoch_w, psf_irr, mw, psf_ok):
     }
 
 
-def _pipeline(mcal_fn, n_bands, images, weights, noises, psfs, jacs, offsets,
-              psf_offsets, band_ids, cen_sigma):
+def _pipeline(mcal_fn, n_bands, images, weights, noises, psfs, jacs,
+              offsets, psf_offsets, band_ids, cen_sigma):
     """Metacal and fits for one (B objects, E epochs, n_bands) batch."""
     B, E, N, _ = images.shape
     epoch_w = jnp.sum(weights, axis=(2, 3))  # (B, E); 0 on padding epochs
@@ -139,8 +142,8 @@ def _pipeline(mcal_fn, n_bands, images, weights, noises, psfs, jacs, offsets,
     return out
 
 
-def _metacal_program(mcal_fn, n_bands, images, weights, noises, psfs, jacs,
-                     offsets, psf_offsets, band_ids, cen_sigma):
+def _metacal_program(mcal_fn, n_bands, images, weights, noises, psfs,
+                     jacs, offsets, psf_offsets, band_ids, cen_sigma):
     """Per-image detection: metacal of a (B, E) batch of stamps.
 
     Returns the metacalibrated images (B, 5, E, N, N), their weights
@@ -157,8 +160,8 @@ def _metacal_program(mcal_fn, n_bands, images, weights, noises, psfs, jacs,
     return out
 
 
-def _patches_program(mcal_fn, n_bands, images, weights, noises, psfs, jacs,
-                     offsets, psf_offsets, band_ids, cen_sigma):
+def _patches_program(mcal_fn, n_bands, images, weights, noises, psfs,
+                     jacs, offsets, psf_offsets, band_ids, cen_sigma):
     """Metacal of the patches per-image detection searches: the
     images (B, 5, E, N, N), and the reconvolution sigmas, noise variance
     factors (B, E), PSF validity flags (B, E) and filtered-noise tables
@@ -175,11 +178,14 @@ def _fit_rows_program(n_bands, images, weights, jac, offset, psf_irr,
     (the detected centre on each epoch) and its neighbour mask in the weight.
     """
     vs, us, areas = make_sky_coords(images.shape[-1], jac, offset)
-    res = _fit_cold(images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma)
+    res = _fit_cold(
+        images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma,
+    )
     return {k: res[k] for k in ("pars", "pars_cov", "s2n", "s2n_band", "flags", "niter")}
 
 
-def _fit_cold(images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma):
+def _fit_cold(images, weights, vs, us, areas, psf_irr, band_ids, n_bands,
+              cen_sigma):
     """Fits of (M, E) stamps from the PSF-template flux, ``T = INIT_T``, round
     and centred, refit once from ``T = RETRY_T`` where they fail.
     """
@@ -191,19 +197,43 @@ def _fit_cold(images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_si
     )(images, weights, vs, us, areas, psf_irr, band_ids)
     init = jnp.zeros((M, 5 + n_bands)).at[:, 4].set(INIT_T).at[:, 5:].set(init_flux)
 
-    res = _fit_gal(images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma, init)
+    res = _fit_gal(
+        images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma, init,
+    )
     # Retry only failed real fits (padding lanes have zero weight and must not trigger retry).
     failed = (res["flags"] != 0) & (jnp.sum(weights, axis=(1, 2, 3)) > 0)
+    retry_init = init.at[:, 4].set(RETRY_T)
 
     def _run_retry(_):
-        retry = _fit_gal(
-            images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma,
-            init.at[:, 4].set(RETRY_T), active_mask=failed,
-        )
-        use_retry = failed & (retry["flags"] == 0)
-        return jax.tree_util.tree_map(
-            lambda a, b: jnp.where(
-                use_retry.reshape((M,) + (1,) * (a.ndim - 1)), b, a), res, retry)
+        def _full_retry(_):
+            retry = _fit_gal(
+                images, weights, vs, us, areas, psf_irr, band_ids, n_bands,
+                cen_sigma, retry_init, active_mask=failed,
+            )
+            use_retry = failed & (retry["flags"] == 0)
+            return jax.tree_util.tree_map(
+                lambda a, b: jnp.where(
+                    use_retry.reshape((M,) + (1,) * (a.ndim - 1)), b, a), res, retry)
+
+        if M >= 64:
+            K = max(M // 16, 16)
+
+            def _compact_retry(_):
+                n_fail = jnp.sum(failed)
+                idx = jnp.nonzero(failed, size=K, fill_value=0)[0]
+                slot_ok = jnp.arange(K) < n_fail
+                retry = _fit_gal(
+                    images[idx], weights[idx], vs[idx], us[idx], areas[idx],
+                    psf_irr[idx], band_ids[idx], n_bands, cen_sigma[idx],
+                    retry_init[idx], active_mask=slot_ok,
+                )
+                use_sub = slot_ok & (retry["flags"] == 0)
+                sc_idx = jnp.where(use_sub, idx, M)
+                return jax.tree_util.tree_map(
+                    lambda a, b: a.at[sc_idx].set(b, mode="drop"), res, retry)
+
+            return jax.lax.cond(jnp.sum(failed) <= K, _compact_retry, _full_retry, None)
+        return _full_retry(None)
 
     return jax.lax.cond(jnp.any(failed), _run_retry, lambda _: res, None)
 
@@ -220,11 +250,12 @@ class JaxEngine:
         51-pixel stamps per device call (:func:`.batches.lanes`; the last
         call of a bucket is padded).
     fp32_metacal : bool
-        Run the metacal FFTs in single precision (fits stay in double).
+        Run the metacal FFTs and FusionFilter in IEEE single precision
+        (target PSF moments, shear transforms, and LM fits stay in double).
     """
 
     def __init__(self, metacal_noise="fusion", metacal_psf="fitgauss",
-                 batch_size=512, fp32_metacal=False):
+                 batch_size=512, fp32_metacal=True):
         if metacal_psf not in ("fitgauss", "azgauss"):
             raise ValueError(
                 f"the jax backend supports metacal_psf fitgauss or azgauss,"
