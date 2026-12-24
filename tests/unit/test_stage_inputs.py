@@ -320,38 +320,46 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
     assert "/my/map.fits does not exist" in stage_cadc.missing_inputs(cfg)[-1]
 
 
-def test_the_stage_stops_without_the_photoz_weights_it_cannot_fetch(
+def test_photoz_gets_the_pinned_weights_without_the_certificate(
         tmp_path, archive, small_masks, monkeypatch):
-    """Before any download, saying where they come from; at their default place
-    only the pinned version is accepted, and a named file is the user's."""
-    run = tmp_path / "run.yaml"
-    config = {"run": "r", "machine": "fir", "tile_list": str(tmp_path / "tiles.txt"),
-              "frostz_photoz": True, "tractor": {"bands": "r", "dust_map": ""},
-              "inputs": {k: str(tmp_path / k) for k in
-                         ("tiles", "exposures", "masks", "aux", "gaia")}}
-    (tmp_path / "tiles.txt").touch()
-    staged = []
-    monkeypatch.setattr(stage_cadc, "stage", lambda *a, **k: staged.append(a))
-    monkeypatch.setattr(stage_cadc, "FROSTZ_BUNDLE_MD5", hashlib.md5(b"v1").hexdigest())
+    """From its public release, which states no md5 of its own; another version
+    at the default path stops the stage, and a custom path is not fetched."""
+    data = b"frostz-v1-own"
+    archive.files["/public/frostz"] = data
+    url = f"{stage_cadc.VAULT}/public/frostz"
+    monkeypatch.setattr(stage_cadc, "FROSTZ_BUNDLE",
+                        (url, len(data), hashlib.md5(data).hexdigest()))
+    monkeypatch.setattr(stage_cadc, "VAULT", "https://vault")
+    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, len(data), None))
+    certs = []
+    curl = stage_cadc._curl
+    monkeypatch.setattr(stage_cadc, "_curl", lambda url, out, cert, *a: (
+        certs.append(cert), curl(url, out, cert, *a))[1])
 
-    def stage(**extra):
-        run.write_text(yaml.safe_dump({**config, **extra}))
-        monkeypatch.setattr(sys, "argv", [
-            "sp stage", str(SCRIPTS.parent / "config.yaml"), str(run)])
-        stage_cadc.main()
+    cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""},
+                       frostz_photoz=True)
+    weights = [f for f in stage_cadc.shared_files(cfg)
+               if f.dest.name == run_config.FROSTZ_BUNDLE]
+    assert len(weights) == 1
+    assert f"{weights[0].dest} is missing; `sp stage` fetches it." in (
+        stage_cadc.missing_inputs(cfg))
+    stage_cadc.stage([], cfg["inputs"], "cert", 2, weights, include_catalogues=False)
+    assert Path(cfg["frostz"]["bundle"]).read_bytes() == data
+    assert certs == [None]
 
-    bundle = tmp_path / "aux" / "frostz_bundle.npz"
-    with pytest.raises(SystemExit, match=f"{bundle} is missing: the photo-z weights"):
-        stage()
-    bundle.parent.mkdir()
-    bundle.write_bytes(b"v2")
-    with pytest.raises(SystemExit, match="not the version of the photo-z weights"):
-        stage()
-    assert not staged
-    stage(frostz={"bundle": str(bundle.rename(tmp_path / "mine.npz"))})
-    bundle.write_bytes(b"v1")
-    stage()
-    assert len(staged) == 2
+    # A different file at the default path stops the stage without overwriting it.
+    Path(cfg["frostz"]["bundle"]).write_bytes(b"stale-weights")
+    with pytest.raises(SystemExit, match="not the version this run reads"):
+        stage_cadc.stage([], cfg["inputs"], "cert", 2, weights,
+                         include_catalogues=False)
+    assert Path(cfg["frostz"]["bundle"]).read_bytes() == b"stale-weights"
+
+    # Custom bundle path: not fetched, and reported missing if absent.
+    custom = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""},
+                          frostz={"bundle": "/my/custom_bundle.npz"})
+    assert len(stage_cadc.shared_files(custom)) == len(small_masks)
+    assert "frostz.bundle: /my/custom_bundle.npz does not exist" in (
+        stage_cadc.missing_inputs(custom)[-1])
 
 
 def test_the_masks_staged_are_those_the_catalogue_reads():

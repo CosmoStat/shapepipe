@@ -111,7 +111,7 @@ class Campaign:
             (masks / name).touch()
         aux = self.root / "inputs" / "aux"
         aux.mkdir(parents=True)
-        for name in ("sfd_ebv.fits", "frostz_bundle.npz"):
+        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.FROSTZ_BUNDLE):
             (aux / name).touch()
         (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"

@@ -73,7 +73,7 @@ compiled programs, and the rules send it their exposures and tiles.
 
 ### What a run reads
 
-`sp stage` fetches everything below but the two files marked "by hand" into the directories
+`sp stage` fetches everything below but the file marked "by hand" into the directories
 of the machine's entry in `config.yaml`, once for all campaigns. It needs a CADC
 certificate of a member of the collaboration in `~/.ssl/cadcproxy.pem`
 (`cadc-get-cert -u <CADC user>`, of the Python package cadcutils), and compares each
@@ -91,7 +91,7 @@ submit` holds back a shard whose images are not all there.
 | Gaia DR4 stars of the whole survey, `gaia_dr4_unions.h5` (1.7 GB): the binaries that candide's default `gaia_binary_cat` and `psf_star_selection: star_selection_hsm_gaia_dr4` / `star_selection_locus_gaia_dr4` reject | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, its `fetch` where there is internet and its `assemble` in a job, into `inputs.aux` (candide's `machines:` entry names its copy) | no | its veto needs every star's neighbours and Gaia's tables of pairs over the whole survey, a download and a computing job that no single run should repeat |
 | UNIONS sky masks, 11 HealSparse maps (4.4 GB) | CADC, `weak_lensing/ShapePipe/masks` | into `inputs.masks`, the version of 29 Sep 2026, MaxiMask's without its small patches (`scripts/python/drop_small_mask_patches.py`) | the regions around M33 and other large objects were drawn by hand, and keep their stars out of the PSF model |
 | dust map (200 MB) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175), SFD E(B−V) | for photometry, into `inputs.aux` | public map, measured from infrared sky surveys |
-| photo-z weights, `frostz_bundle.npz` (5 MB) | **by hand**: ask Calum Murray or Cail Daley, and put it in `inputs.aux` | no | trained once by a collaborator on UNIONS photometry matched to spectroscopic redshifts, and in no shared archive |
+| photo-z weights, `frostz_bundle-v1-own.npz` (2.7 MB) | [GitHub Release `frostz-weights-v1`](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) | for photo-z, into `inputs.aux` | trained on ShapePipe's five-band photometry and public spectroscopic redshifts (`python -m shapepipe.modules.frostz_package.train`) |
 | MegaCam optics and colour terms | in the code | no | the pixel PSF fit's prior on the focal plane, measured once on UNIONS stars |
 | UNIONS tile catalogues | CADC, `tiles_DR6` | into `inputs.catalogues`, only for `tile_detection: unions_catalogue` | they are the catalogue that option joins |
 | simulated PSF stamps | the simulation, `psf_dict` | no; only for `psf_model: fake` | the simulation's truth |
@@ -102,9 +102,11 @@ A key names a file of your own instead: `tractor.band_dirs`, `tractor.dust_map`,
 keeps binaries among the PSF stars, and `gaia_colour_cat: none` takes every PSF
 star at the mean star's colour, each with a warning in the log. `hsc_z_dir`,
 for shapes fitted in r and z, can name `inputs.tiles` when z is one of
-`tractor.bands`. `frostz_package.bundle` makes a bundle of newly trained
-weights. The masks and the dust map change version with the code; the stage
-stops at another version of a map rather than using or replacing it. An image
+`tractor.bands`. `python -m shapepipe.modules.frostz_package.train` builds
+the template grid and trains a new bundle of weights, and `frostz_package.bundle`
+packs an existing fit. The masks, the dust map and the photo-z weights change
+version with the code; the stage stops at another version of a file rather than
+using or replacing it. An image
 that the archive has replaced since it was staged is not noticed: delete it to
 fetch it again.
 

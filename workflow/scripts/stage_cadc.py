@@ -14,8 +14,9 @@ Gaia (run_config.fetches_exposure_gaia) those around each exposure, from ESA's
 Gaia archive into `inputs.gaia` where it is set, for compute nodes that cannot
 reach the archive; `sp submit` fetches those still missing. The files all tiles
 read (`shared_files`) come first, each checked against the md5 held here: the
-UNIONS sky masks, into `inputs.masks`, and for photometry the dust map, from
-Zenodo into `inputs.aux`.
+UNIONS sky masks, into `inputs.masks`, and into `inputs.aux` the dust map from
+Zenodo (for photometry) and the photo-z weights from GitHub Releases (for
+photo-z).
 
 Transfers are parallel HTTPS streams (`--streams` files at once, default 8;
 each file of 64 MB or more over `--ranges` byte ranges, default 4) authenticated
@@ -88,8 +89,17 @@ MASKS = {f"mask_ugriz_nside131072_{name}.hsp": pin for name, pin in {
 # from Chiang (2023), Zenodo record 8207175: address, size and md5.
 DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
             201335040, "37b0464c01a692a86f1714564f011432")
-# The photo-z weights of 12 Dec 2026, which no archive holds.
-FROSTZ_BUNDLE_MD5 = "9c89932706058bdb1442011ff5af57f7"
+# Photo-z weights trained on ShapePipe's own five-band photometry and public
+# spectroscopic redshifts (`shapepipe.modules.frostz_package.train`): version,
+# address, size and md5.
+FROSTZ_BUNDLE_VERSION = "frostz-weights-v1"
+FROSTZ_BUNDLE = (
+    "https://github.com/CosmoStat/shapepipe/releases/download/"
+    f"{FROSTZ_BUNDLE_VERSION}/{run_config.FROSTZ_BUNDLE}",
+    2796811,
+    "b28e298096e485acbce8f2a482b6e13b",
+)
+FROSTZ_BUNDLE_MD5 = FROSTZ_BUNDLE[2]
 
 
 class SharedFile(NamedTuple):
@@ -120,12 +130,21 @@ def shared_files(cfg):
     dust = _in_aux(cfg, run_config.DUST_MAP)
     if _dust_map(cfg) == dust:
         files.append(SharedFile(dust, *DUST_MAP))
+    bundle = _in_aux(cfg, run_config.FROSTZ_BUNDLE)
+    if _frostz_bundle(cfg) == bundle:
+        files.append(SharedFile(bundle, *FROSTZ_BUNDLE))
     return files
 
 
 def _dust_map(cfg):
     """The dust map the run's photometry reads, or None."""
     path = cfg["tractor_photometry"] and cfg["tractor"].get("dust_map")
+    return Path(path) if path else None
+
+
+def _frostz_bundle(cfg):
+    """The photo-z weights the run reads, or None."""
+    path = cfg["frostz_photoz"] and cfg["frostz"].get("bundle")
     return Path(path) if path else None
 
 
@@ -137,14 +156,12 @@ def missing_by_hand(cfg):
     if dust and dust not in (f.dest for f in shared_files(cfg)) and not dust.is_file():
         lines.append(f"tractor.dust_map: {dust} does not exist. Leave the key out to use "
                      "the map `sp stage` fetches.")
-    bundle = cfg["frostz_photoz"] and cfg["frostz"].get("bundle")
-    if bundle and not Path(bundle).is_file():
+    bundle = _frostz_bundle(cfg)
+    if bundle and bundle not in (f.dest for f in shared_files(cfg)) and not bundle.is_file():
         lines.append(
-            f"{bundle} is missing: the photo-z weights (frostz.bundle), trained by "
-            "Calum Murray on UNIONS photometry and spectroscopic redshifts. No "
-            f"archive holds them, so ask him or Cail Daley for {run_config.FROSTZ_BUNDLE} "
-            f"(md5 {FROSTZ_BUNDLE_MD5}) and put it there, or name another file in "
-            "frostz.bundle. `frostz_photoz: false` runs without photo-z.")
+            f"frostz.bundle: {bundle} does not exist. Leave the key out to use "
+            "the weights `sp stage` fetches, or train new ones with "
+            "`python -m shapepipe.modules.frostz_package.train`.")
     selection, binaries = cfg.get("psf_star_selection"), cfg.get("gaia_binary_cat")
     if (selection in run_config.GAIA_DR4_SELECTIONS and binaries
             and not Path(binaries).is_file()):
@@ -160,16 +177,6 @@ def missing_inputs(cfg):
     """One line for each file all tiles read that is not on disk."""
     return [f"{f.dest} is missing; `sp stage` fetches it."
             for f in shared_files(cfg) if not f.dest.is_file()] + missing_by_hand(cfg)
-
-
-def refuse_other_bundle(cfg):
-    """Stop if the file at the weights' default place is not the pinned one."""
-    path = _in_aux(cfg, run_config.FROSTZ_BUNDLE)
-    if (cfg["frostz_photoz"] and Path(cfg["frostz"].get("bundle") or "") == path
-            and _md5(path) != FROSTZ_BUNDLE_MD5):
-        sys.exit(f"sp stage: {path} is not the version of the photo-z weights this code "
-                 f"was tested with (md5 {FROSTZ_BUNDLE_MD5}). To use it, name it in "
-                 "frostz.bundle under another path.")
 
 
 def tile_ids(tile_list):
@@ -525,7 +532,6 @@ def main():
     # Before hours of downloads.
     if lines := missing_by_hand(cfg):
         sys.exit("sp stage: " + "\n  ".join(lines))
-    refuse_other_bundle(cfg)
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     group = int(run_config.merge(
         (cfg.get("machines", {}).get(machine) or {}).get("shards") or {},
