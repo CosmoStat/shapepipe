@@ -56,7 +56,6 @@ input_types:
 # - shards: how `sp stream` cuts a campaign into jobs on this machine (workflow/scripts/shards.py documents each key); a run
 #   config's own `shards:` overrides it key by key
 # - tile_list: text file with tile IDs
-# - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
 # - inputs.held (optional): directories with images that `sp stage` links into
 #   inputs.tiles and inputs.exposures instead of fetching them
@@ -84,7 +83,6 @@ input_types:
 # - outputs.run_dir: (scratch) run directory, where tmp files will be stored, and
 #   the images of `sp stream`
 # - outputs.products_dir: path to final products
-# - outputs.index_db: path to bookkeeping index sqlite file
 # - container: image fallback; see workflow/scripts/container.py for resolution
 #
 # Every cluster has one data layout under base_dir, filled by `sp stage` (tiles,
@@ -119,7 +117,6 @@ machines:
       sbatch: --exclude=fc20632
     data: &alliance_data
       tile_list: $base_dir/runs/$run/tiles.txt
-      retrieve: symlink
       inputs:
         tiles: $base_dir/inputs/tiles
         exposures: $base_dir/inputs/exposures
@@ -129,7 +126,6 @@ machines:
       outputs:
         run_dir: $base_dir/work/$run
         products_dir: $base_dir/runs/$run
-        index_db: $base_dir/runs/$run/index/run_index.sqlite
       container: $base_dir/containers/shapepipe.sif
 
   nibi:
@@ -220,7 +216,6 @@ machines:
       attempts: 2
     data:
       tile_list: $base_dir/runs/$run/tiles.txt
-      retrieve: symlink
       inputs:
         tiles: $base_dir/inputs/tiles
         exposures: $base_dir/inputs/exposures
@@ -231,12 +226,10 @@ machines:
       outputs: &candide_outputs
         run_dir: $base_dir/work/$run
         products_dir: $base_dir/runs/$run
-        index_db: $base_dir/runs/$run/index/run_index.sqlite
       container: /n17data/cdaley/unions/pipeline/cache/shapepipe.sif
       # JAX for CPUs, which the PSF fit needs and neither of candide's images has.
       pythonpath: &candide_jax /n23data1/cdaley/unions-pipeline/self-contained-default/jaxcpu
     image_sims:
-      retrieve: symlink
       inputs:
         # $run is the branch dir (e.g. 1p2z_grid_1), so a run config
         # picks the grid by setting `run:` alone.

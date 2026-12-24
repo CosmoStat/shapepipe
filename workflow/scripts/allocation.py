@@ -392,8 +392,7 @@ def main():
     # The run config, with every path it writes moved onto the node.
     work, index = local / "work", local / "products" / "index" / "run_index.sqlite"
     raw = {k: cfg[k] for k in raw if k in cfg}
-    raw["outputs"] = {"run_dir": str(work), "products_dir": str(local / "products"),
-                      "index_db": str(index)}
+    raw["outputs"] = {"run_dir": str(work), "products_dir": str(local / "products")}
     code = copy_code(local)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
 

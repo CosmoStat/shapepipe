@@ -72,7 +72,6 @@ class Campaign:
                 manifest.write_text("{}\n")
         machine_defaults = {
             "tile_list": "$base_dir/tiles.txt",
-            "retrieve": "symlink",
             "container": str(self.image),
             # The committed entry for candide names a file on its disks.
             "gaia_binary_cat": "",
@@ -84,9 +83,6 @@ class Campaign:
             "outputs": {
                 "run_dir": "$base_dir/scratch/$run",
                 "products_dir": "$base_dir/persistent/$run/products",
-                "index_db": (
-                    "$base_dir/persistent/$run/products/index/run_index.sqlite"
-                ),
             },
         }
         # The files all tiles read, where candide's entry says.

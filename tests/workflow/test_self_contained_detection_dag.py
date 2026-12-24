@@ -152,7 +152,6 @@ def test_photometry_and_photoz_follow_their_inputs(
 @pytest.mark.parametrize("extra, missing", [
     ({"tractor_photometry": True}, r"needs tractor\.bands"),
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
-    ({"tractor": {"bands": "u,r"}, "retrieve": "vos"}, r"`sp stage`"),
     ({"frostz_photoz": True, "inputs": {"aux": ""}}, r"needs frostz\.bundle"),
     ({"frostz_photoz": True}, r"frostz\.bundle needs photometry"),
     ({"frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle-v1-own.npz"}},

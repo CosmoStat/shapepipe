@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch a campaign's DR6 inputs from the CADC vault for `retrieve: symlink`.
+"""Fetch a campaign's DR6 inputs from the CADC vault.
 
 `sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It
 fetches every tile it is given (image and weight in r and in each of the bands

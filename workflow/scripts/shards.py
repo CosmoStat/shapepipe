@@ -218,9 +218,7 @@ class Campaign:
         tiles = [t for s in shards for t in self.shards[s]]
         fields = tiles if run_config.fetches_gaia(self.cfg) else []
         # Image simulations are read where they are; `sp stage` names only survey files.
-        if (self.cfg.get("retrieve") == "symlink"
-                and self.cfg.get("input_type") != "image_sims"
-                and run_config.fetches_exposure_gaia(self.cfg)):
+        if self.cfg.get("input_type") != "image_sims" and run_config.fetches_exposure_gaia(self.cfg):
             fields = fields + stage_cadc.tile_exposures(tiles, inputs)
         return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
 
@@ -278,9 +276,6 @@ def fetch_shared(c):
 
 
 def cmd_stage(c, a):
-    if c.cfg.get("retrieve") != "symlink":
-        sys.exit("sp stage: stages for `retrieve: symlink`; this run retrieves "
-                 f"with {c.cfg.get('retrieve')!r}")
     inputs = c.cfg["inputs"]
     blocks = [(tiles, c.fetched_bands(s)) for s, tiles in c.shards.items()]
     if not a.one_shard:
@@ -509,8 +504,8 @@ class Stream:
 
 
 def cmd_stream(c, a):
-    if c.cfg.get("retrieve") != "symlink" or c.cfg.get("input_type", "data") != "data":
-        sys.exit("sp stream: runs real sky with `retrieve: symlink`")
+    if c.cfg.get("input_type", "data") != "data":
+        sys.exit("sp stream: runs real sky; `sp run` runs simulated images")
     for d in (c.images / "tiles", c.images / "exposures", c.root / "logs"):
         d.mkdir(parents=True, exist_ok=True)
     lock = open(c.images / "lock", "w")

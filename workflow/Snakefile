@@ -209,17 +209,6 @@ refuse_missing_gaia_cats(
     PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
     f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
-# How images reach the run (exported as SP_RETRIEVE for the Git/Gie configs):
-# `symlink` to a local mirror, or `vos` download. Sims are always local.
-RETRIEVE_MODES = {"symlink", "vos"}
-RETRIEVE_MODE = config.get("retrieve", "symlink")
-if RETRIEVE_MODE not in RETRIEVE_MODES:
-    raise WorkflowError(
-        f"Invalid retrieve={RETRIEVE_MODE!r}; expected one of "
-        f"{sorted(RETRIEVE_MODES)}.")
-if INPUT_TYPE == "image_sims":
-    RETRIEVE_MODE = "symlink"
-
 
 # --- paths -----------------------------------------------------------------
 # RUN_DIR holds the work, deleted at the end; PRODUCTS_DIR what is published.
@@ -227,7 +216,7 @@ INPUTS = config["inputs"]
 OUTPUTS = config["outputs"]
 RUN_DIR    = Path(OUTPUTS["run_dir"])
 PRODUCTS_DIR = Path(OUTPUTS["products_dir"])
-INDEX_DB   = Path(OUTPUTS["index_db"])
+INDEX_DB   = PRODUCTS_DIR / "index" / "run_index.sqlite"
 # One campaign name for all merged products and their internal groups.
 # See workflow/CONTRACTS: campaign-name-is-run.
 CAMPAIGN = config["run"]
@@ -461,12 +450,6 @@ if TRACTOR_PHOTOMETRY and not TRACTOR_BANDS:
     raise WorkflowError(
         "Photometry needs tractor.bands, the bands to measure, which every "
         "tile must have (e.g. u,g,r,i,z).")
-if RETRIEVE_MODE == "vos" and set(FETCHED_BANDS) - {"r"}:
-    raise WorkflowError(
-        f"tractor.bands {','.join(TRACTOR_BANDS)} with retrieve: vos: the run's "
-        "jobs download r tiles only. Set retrieve: symlink and fetch every band "
-        "with `sp stage`, or name the directories that hold the others in "
-        "tractor.band_dirs.")
 if FROSTZ_PHOTOZ:
     if not FROSTZ_CFG.get("bundle"):
         raise WorkflowError(
@@ -647,7 +630,6 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
         f"export SP_CONFIG='{CONFIG_DIR}'",
         f"export SP_INPUT_TILES='{INPUTS['tiles']}'",
         f"export SP_INPUT_EXPOSURES='{INPUTS['exposures']}'",
-        f"export SP_RETRIEVE='{RETRIEVE_MODE}'",
         f"export SP_PSF='{PSF_MODEL}'",
         f"export {_THREAD_CAPS}",
         'mkdir -p "$SP_RUN/output" "$SP_RUN/manifests" "$SP_RUN/logs"',

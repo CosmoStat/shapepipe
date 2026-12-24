@@ -111,7 +111,7 @@ remain, and a run config that sets any other stops.
 | `hsc_z_fit`, `aperture_photometry` | their effect on the shear bias is being measured |
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise and stars |
 | `psf_star_selection`, `psfex_reg_prior` | PSF stars and the PSF's focal-plane prior are being compared |
-| `clean`, `persist_exp`, `retrieve` | what a run deletes and keeps |
+| `clean`, `persist_exp` | what a run deletes and keeps |
 | `ngmix_chunks`, `tractor.n_workers`, `ccd_size` | the size of a job; the CCDs of a simulation |
 | `own_star_colour_cat`, `inputs.star_colours`, `bpz_dir`, `bpz_table` | other sources of colours; they go when the PSF star comparison ends |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |

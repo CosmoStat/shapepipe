@@ -29,7 +29,7 @@ TABLES = ("input_types", "machines")
 # it names the campaign's merged catalogues, so a run config whose paths
 # never mention `$run` must still set it.
 REQUIRED = ("run", "machine", "tile_list", "inputs.tiles", "inputs.exposures",
-            "outputs.run_dir", "outputs.products_dir", "outputs.index_db")
+            "outputs.run_dir", "outputs.products_dir")
 # tractor_package.constants.BANDS, copied because the Snakefile reads this file
 # outside the container.
 BANDS = ("u", "g", "r", "i", "z", "z2")

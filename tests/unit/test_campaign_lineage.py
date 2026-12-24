@@ -62,11 +62,8 @@ def _machine_outputs():
 @pytest.mark.parametrize("where,outputs", list(_machine_outputs()))
 def test_machine_defaults_name_the_campaign_by_run(where, outputs):
     """Where a machine default sets the persistent root, the campaign in it
-    is ``$run``, and the index lives beneath it."""
+    is ``$run``."""
     products = outputs.get("products_dir")
     if products is None:
         pytest.skip(f"{where} sets no products_dir")
     assert products.rstrip("/").endswith("/$run"), products
-    index = outputs.get("index_db")
-    if index is not None:
-        assert index.startswith(products.rstrip("/") + "/"), (index, products)

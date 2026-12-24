@@ -41,8 +41,7 @@ BASE = {
                 "tile_list": "$base_dir/$run/tiles.txt",
                 "inputs": {"tiles": "$base_dir/tiles",
                            "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "/scratch/$run", "products_dir": "/out/$run",
-                            "index_db": "/idx/$run.sqlite"},
+                "outputs": {"run_dir": "/scratch/$run", "products_dir": "/out/$run"},
             },
             "image_sims": {"psf_model": "fake",
                            "inputs": {"tiles": "/sims/$run"}},
@@ -155,8 +154,7 @@ def test_committed_top_level_sets_no_table_key():
 LITERAL = {
     "tile_list": "/data/tiles.txt",
     "inputs": {"tiles": "/data/tiles", "exposures": "/data/exp"},
-    "outputs": {"run_dir": "/scratch/run", "products_dir": "/data/out",
-                "index_db": "/data/index.sqlite"},
+    "outputs": {"run_dir": "/scratch/run", "products_dir": "/data/out"},
     "machine": "nibi",
 }
 
@@ -195,8 +193,7 @@ def _machine_config(base_dir, **over):
                 "tile_list": "$base_dir/tiles.txt",
                 "inputs": {"tiles": "$base_dir/tiles",
                            "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "$base_dir/run", "products_dir": "$base_dir/out",
-                            "index_db": "$base_dir/index.sqlite"}}}},
+                "outputs": {"run_dir": "$base_dir/run", "products_dir": "$base_dir/out"}}}},
             **over}
 
 
@@ -228,7 +225,6 @@ def test_candide_writes_under_whoever_runs(monkeypatch):
         assert cfg["outputs"] == {
             "run_dir": "/n23data1/someone/unions-pipeline/work/r1",
             "products_dir": "/n23data1/someone/unions-pipeline/runs/r1",
-            "index_db": "/n23data1/someone/unions-pipeline/runs/r1/index/run_index.sqlite",
         }
 
 

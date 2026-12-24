@@ -127,7 +127,7 @@ def _campaign(tmp_path, monkeypatch, **config):
     run = tmp_path / "patch.yaml"
     run.write_text(yaml.safe_dump({
         "run": "patch", "machine": "fir", "tile_list": str(tiles),
-        "retrieve": "vos", "outputs": {"products_dir": str(tmp_path / "out")},
+        "outputs": {"products_dir": str(tmp_path / "out")},
         **config}))
     c = shards.Campaign(run)
     monkeypatch.setattr(c, "queued", dict)
