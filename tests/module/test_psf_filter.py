@@ -1,6 +1,7 @@
-"""Unit tests for shapepipe.modules.psfex_interp_package.detect_kernel."""
+"""Unit tests for shapepipe.modules.detection_package.psf_filter."""
 
 import math
+from pathlib import Path
 
 import galsim
 import numpy as np
@@ -8,8 +9,10 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 from scipy import ndimage
+from scipy.signal import fftconvolve
 
-from shapepipe.modules.psfex_interp_package import detect_kernel as dk
+from shapepipe.modules.detection_package import psf_filter as pf
+from shapepipe.modules.detection_package.detection import read_kernel
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     BAD_CHI2,
     BAD_RESERVE,
@@ -134,7 +137,7 @@ def test_evaluate_psfex_gates_star_field_and_regularized_in_place(tmp_path):
     p_sf = tmp_path / "star_field.psf"
     _write_psf(p_sf, base, star_field=(sf_grid, sf_stamps))
     st_sf = evaluate_psfex(str(p_sf), pos, star_thresh=22, chi2_thresh=2.0)
-    assert dk.moments(st_sf[0])[0] == pytest.approx(-0.05, abs=2e-3)
+    assert pf.moments(st_sf[0])[0] == pytest.approx(-0.05, abs=2e-3)
 
     # Regularized in place by psfex_reg_runner: evaluate_psfex reads the updated basis.
     p_reg = tmp_path / "star_split_ratio_80-2365220-0.psf"
@@ -175,7 +178,7 @@ def test_evaluate_psfex_constant_oversampled_and_chromatic(tmp_path):
         str(p0), np.array([[500.0, 500.0]]), star_thresh=22, chi2_thresh=2.0
     )
     assert out0.shape == (1, 25, 25)
-    g1, g2, sig = dk.moments(out0[0])
+    g1, g2, sig = pf.moments(out0[0])
     assert g1 == pytest.approx(0.06, abs=2e-3)
     assert g2 == pytest.approx(0.0, abs=2e-3)
     assert sig == pytest.approx(1.8, abs=0.05)
@@ -187,7 +190,7 @@ def test_evaluate_psfex_constant_oversampled_and_chromatic(tmp_path):
     out07 = evaluate_psfex(
         str(p07), np.array([[1000.0, 1000.0]]), star_thresh=22, chi2_thresh=2.0
     )
-    g1, g2, sig = dk.moments(out07[0])
+    g1, g2, sig = pf.moments(out07[0])
     assert g1 == pytest.approx(-0.04, abs=2e-3)
     assert g2 == pytest.approx(0.05, abs=2e-3)
     assert sig == pytest.approx(1.8, abs=0.05)
@@ -212,8 +215,8 @@ def test_evaluate_psfex_constant_oversampled_and_chromatic(tmp_path):
         chi2_thresh=2.0,
         default_colour=2.0,
     )
-    assert dk.moments(out_c1[0])[0] == pytest.approx(0.02, abs=2e-3)
-    assert dk.moments(out_c2[0])[0] == pytest.approx(0.08, abs=2e-3)
+    assert pf.moments(out_c1[0])[0] == pytest.approx(0.02, abs=2e-3)
+    assert pf.moments(out_c2[0])[0] == pytest.approx(0.08, abs=2e-3)
     with pytest.raises(ValueError, match="DEFAULT_COLOUR"):
         evaluate_psfex(
             str(pc),
@@ -229,33 +232,33 @@ def test_to_tile_grid_handles_wcs_rotation_and_flip():
     w_tile = _make_wcs(rot_deg=0.0, flip_x=False)
     # CCD rotated 45 deg: CCD +x aligns with tile +45 deg, so g1 -> g2
     w_ccd = _make_wcs(rot_deg=45.0, flip_x=False)
-    jt = dk.jacobian(w_tile, 500.0, 500.0)
-    jc = dk.jacobian(w_ccd, 500.0, 500.0)
-    res = dk.to_tile_grid(stamp, jc, jt, 25)
+    jt = pf.jacobians_batch(w_tile, [500.0], [500.0])[0]
+    jc = pf.jacobians_batch(w_ccd, [500.0], [500.0])[0]
+    res = pf.to_tile_grid(stamp, jc, jt, 25)
     assert res.sum() == pytest.approx(1.0)
-    g1, g2, _ = dk.moments(res)
+    g1, g2, _ = pf.moments(res)
     assert g1 == pytest.approx(0.0, abs=3e-3)
     assert g2 == pytest.approx(0.10, abs=3e-3)
 
     # CCD rotated 180 deg preserves (g1, g2)
     w_rot180 = _make_wcs(rot_deg=180.0, flip_x=False)
-    jr = dk.jacobian(w_rot180, 500.0, 500.0)
-    res_r = dk.to_tile_grid(stamp, jr, jt, 25)
-    g1r, g2r, _ = dk.moments(res_r)
+    jr = pf.jacobians_batch(w_rot180, [500.0], [500.0])[0]
+    res_r = pf.to_tile_grid(stamp, jr, jt, 25)
+    g1r, g2r, _ = pf.moments(res_r)
     assert g1r == pytest.approx(0.10, abs=3e-3)
     assert g2r == pytest.approx(0.0, abs=3e-3)
 
     # Genuine mirror reflection (flip_x=True) preserves g1 and negates g2
     stamp_oblique = _gauss_stamp(31, sigma=2.0, g1=0.06, g2=0.08)
     w_mirror = _make_wcs(rot_deg=0.0, flip_x=True)
-    jm = dk.jacobian(w_mirror, 500.0, 500.0)
-    res_m = dk.to_tile_grid(stamp_oblique, jm, jt, 25)
-    g1m, g2m, _ = dk.moments(res_m)
+    jm = pf.jacobians_batch(w_mirror, [500.0], [500.0])[0]
+    res_m = pf.to_tile_grid(stamp_oblique, jm, jt, 25)
+    g1m, g2m, _ = pf.moments(res_m)
     assert g1m == pytest.approx(0.06, abs=3e-3)
     assert g2m == pytest.approx(-0.08, abs=3e-3)
 
 
-def test_detection_image_uniform_matches_correlate_and_tracks_local_psf():
+def test_psf_filtered_uniform_matches_correlate_and_tracks_local_psf():
     ny, nx = 128, 128
     xs = (np.arange(4) + 0.5) * nx / 4
     ys = (np.arange(4) + 0.5) * ny / 4
@@ -272,7 +275,7 @@ def test_detection_image_uniform_matches_correlate_and_tracks_local_psf():
     rng = np.random.default_rng(123)
     img = rng.normal(size=(ny, nx))
     wt = np.ones((ny, nx), dtype=np.float32)
-    det = dk.detection_image(img, wt, grid_u, size=15)
+    det = pf.psf_filtered(img, wt, grid_u, size=15)
     assert det.dtype == np.float32
     ker15 = ker25[5:20, 5:20]
     ker15 = ker15 / ker15.sum()
@@ -284,7 +287,7 @@ def test_detection_image_uniform_matches_correlate_and_tracks_local_psf():
     wt_bad = wt.copy()
     img_bad[64, 64] = 1e9
     wt_bad[64, 64] = 0.0
-    det_masked = dk.detection_image(img_bad, wt_bad, grid_u, size=15)
+    det_masked = pf.psf_filtered(img_bad, wt_bad, grid_u, size=15)
     assert np.isfinite(det_masked).all()
     assert abs(det_masked[64, 64]) < 10.0
 
@@ -300,43 +303,59 @@ def test_detection_image_uniform_matches_correlate_and_tracks_local_psf():
     pt = np.zeros((ny, nx), dtype=np.float64)
     pt[64, 16] = 100.0
     pt[64, 112] = 100.0
-    det_v = dk.detection_image(pt, wt, grid_v, size=15)
+    det_v = pf.psf_filtered(pt, wt, grid_v, size=15)
     assert np.isfinite(det_v).all()
-    g1_left, _, _ = dk.moments(det_v[56:73, 8:25])
-    g1_right, _, _ = dk.moments(det_v[56:73, 104:121])
+    g1_left, _, _ = pf.moments(det_v[56:73, 8:25])
+    g1_right, _, _ = pf.moments(det_v[56:73, 104:121])
     assert g1_left > 0.08
     assert g1_right < -0.08
 
 
-def test_make_kernel_kinds_and_write_conv(tmp_path):
+def test_grid_averages_accepted_models(tmp_path):
     w = _make_wcs()
     basis = np.zeros((6, 25, 25))
     basis[0] = _gauss_stamp(25, sigma=1.8, g1=0.04, g2=0.06)
-    p = tmp_path / "m.psf"
-    _write_psf(p, basis)
-    p_bad = tmp_path / "bad.psf"
-    _write_psf(p_bad, basis, n_acc=5)
-    ccds = [
-        dict(exp="2365220", ccd=0, wcs=w, shape=(1000, 1000), psf_path=str(p)),
-        dict(exp="2365221", ccd=0, wcs=w, shape=(1000, 1000), psf_path=str(p_bad)),
-    ]
-    grid = dk.coadd_psf_grid(w, (1000, 1000), ccds, n_grid=4, size=25)
+    ccds = []
+    for k, gate in enumerate(({}, {"n_acc": 5}, {"chi2": 5.0})):
+        path = tmp_path / f"{k}.psf"
+        _write_psf(path, basis, **gate)
+        ccds.append(dict(
+            exp=f"236522{k}", ccd=0, wcs=w, shape=(1000, 1000), psf_path=str(path)
+        ))
+    grid = pf.coadd_psf_grid(w, (1000, 1000), ccds, n_grid=4, size=25)
     assert (grid["n_exp"] == 1).all()
     assert grid["n_ccd_models"] == 1
+    image = np.zeros((1000, 1000), np.float32)
+    kernel, filtered, mean = pf.tile_filters(image, image + 1, w, ccds)
+    assert filtered.shape == image.shape
+    assert pf.moments(mean)[:2] == pytest.approx((0.04, 0.06), abs=5e-3)
+    g1, g2, _ = pf.moments(kernel)
+    assert g1 < 0 and g2 < 0
+    with pytest.raises(ValueError, match="no accepted PSF"):
+        pf.tile_filters(image, image + 1, w, ccds[1:])
 
-    for kind, expected_size in (("coadd_psf", 15), ("coadd_psf_map", 15), ("gauss3_psf_e", 7)):
-        ker, summ = dk.make_kernel(grid, kind=kind, size=15)
-        assert ker.shape == (expected_size, expected_size)
-        assert ker.sum() == pytest.approx(1.0)
-        assert summ["kind"] == kind
-        assert summ["kernel"]["g1"] == pytest.approx(0.04, abs=5e-3)
-        assert summ["kernel"]["g2"] == pytest.approx(0.06, abs=5e-3)
 
-    conv_path = tmp_path / "detect.conv"
-    dk.write_conv(str(conv_path), ker, "line1\nline2")
-    lines = conv_path.read_text().splitlines()
-    assert lines[0] == "CONV NORM"
-    assert lines[1] == "# line1"
-    assert lines[2] == "# line2"
-    parsed = np.loadtxt(lines[3:])
-    np.testing.assert_allclose(parsed, ker, rtol=1e-5)
+def _moffat_stamp(fwhm, g1, g2):
+    psf = galsim.Moffat(beta=3.5, fwhm=fwhm).shear(g1=g1, g2=g2)
+    img = psf.drawImage(nx=25, ny=25, scale=1.0).array.astype(float)
+    return img / img.sum()
+
+
+@pytest.mark.parametrize("fwhm, g1, g2", [
+    (4.0, 0.0, 0.0), (3.5, 0.04, 0.0), (4.2, -0.05, 0.04), (5.0, 0.03, -0.06),
+    (5.5, -0.07, -0.03),
+])
+def test_counter_kernel_rounds_the_psf_and_keeps_the_noise(fwhm, g1, g2):
+    """At full strength the filtered PSF is round, and the noise that of the
+    round filter."""
+    psf = _moffat_stamp(fwhm, g1, g2)
+    kernel = pf.counter_kernel(psf, strength=1.0)
+    assert kernel.shape == (15, 15) and kernel.sum() == pytest.approx(1)
+    assert np.hypot(*pf.moments(fftconvolve(psf, kernel))[:2]) < 2e-4
+    round_filter = read_kernel(
+        Path(__file__).parents[2] / "workflow/config/cfis/gauss_3.0_7x7.conv"
+    )
+    round_filter /= round_filter.sum()
+    assert np.sum(kernel**2) == pytest.approx(np.sum(round_filter**2), rel=0.05)
+    k1, k2, _ = pf.moments(pf.counter_kernel(psf))
+    assert k1 * g1 + k2 * g2 <= 0

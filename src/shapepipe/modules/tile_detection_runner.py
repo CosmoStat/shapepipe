@@ -40,7 +40,8 @@ def tile_detection_runner(
 
     image_path, weight_path, headers, exp_numbers = input_file_list
     image, header = fits.getdata(image_path, header=True)
-    weight = fits.getdata(weight_path)
+    image = image.astype(np.float32)
+    weight = fits.getdata(weight_path).astype(np.float32)
     if option("PSF_MODEL") == "psfex":
         with open(exp_numbers) as f:
             exposures = f.read().split()

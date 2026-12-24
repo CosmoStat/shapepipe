@@ -22,12 +22,16 @@ Measurements follow SExtractor's definitions (Bertin & Arnouts 1996), so that
 ``MAG_AUTO``, ``FLUX_RADIUS``, ``XWIN_IMAGE`` and ``SNR_WIN`` keep their meaning.
 """
 
+from concurrent.futures import ThreadPoolExecutor
+
 import numpy as np
 from numba import njit, prange
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import median_filter
 from scipy.signal import oaconvolve
 from scipy.spatial import cKDTree
+
+from shapepipe.utilities import threads
 
 # How far a peak must stand above its saddle to be an object, in sigma of the
 # filtered noise.
@@ -167,6 +171,10 @@ def sky(image, weight, size, width=3):
 # Filter
 # --------------------------------------------------------------------------- #
 
+# Rows filtered at a time.
+STRIP = 512
+
+
 def smooth(image, var, kernel):
     """Filter an image for detection.
 
@@ -189,20 +197,33 @@ def smooth(image, var, kernel):
         no data.
     """
     kernel = np.asarray(kernel, np.float32) / np.sum(kernel, dtype=np.float32)
-    good = np.isfinite(var)
+    half = kernel.shape[0] // 2
+    filt = np.empty(image.shape, np.float32)
+    noise = np.empty(image.shape, np.float32)
 
-    def blur(values, weights):
-        return oaconvolve(np.where(good, values, 0).astype(np.float32), weights, "same")
+    def fill(top):
+        """Rows ``top`` to ``top + STRIP``."""
+        low = max(top - half, 0)
+        rows, own = slice(low, top + STRIP + half), slice(top - low, top - low + STRIP)
+        good = np.isfinite(var[rows])
 
-    filt = blur(image, kernel)
-    noise = np.sqrt(np.maximum(blur(var, kernel ** 2), 0))
-    if not good.all():
-        # The filter's weight on pixels with data, 1 but near those without.
-        share = blur(1, kernel)
-        some = share > 1e-3
-        share[~some] = 1
-        filt = np.where(some, filt / share, 0)
-        noise = np.where(some, noise / share, 0)
+        def blur(values, weights):
+            values = np.where(good, values, 0).astype(np.float32)
+            return oaconvolve(values, weights, "same")[own]
+
+        light = blur(image[rows], kernel)
+        sigma = np.sqrt(np.maximum(blur(var[rows], kernel ** 2), 0))
+        if not good.all():
+            # The filter's weight on pixels with data, 1 but near those without.
+            share = blur(1, kernel)
+            some = share > 1e-3
+            share[~some] = 1
+            light = np.where(some, light / share, 0)
+            sigma = np.where(some, sigma / share, 0)
+        filt[top:top + STRIP], noise[top:top + STRIP] = light, sigma
+
+    with ThreadPoolExecutor(threads.claimed()) as pool:
+        list(pool.map(fill, range(0, len(image), STRIP)))
     return filt, noise
 
 

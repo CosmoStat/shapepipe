@@ -110,12 +110,12 @@ def detect_image(
         Footprints (``NUMBER``, 0 for sky, -1 for one without a row), sky
         level and noise per pixel.
     """
-    image, weight = image.astype(np.float32), weight.astype(np.float32)
+    image = image.astype(np.float32, copy=False)
+    weight = weight.astype(np.float32, copy=False)
     level, noise, scale = detection.sky(image, weight, mesh, mesh_filter)
-    image -= level
+    image = image - level
     good = (weight > 0) & np.isfinite(image)
-    inverse = np.where(good, 1 / np.where(good, weight, 1), np.inf).astype(np.float32)
-    var = scale * inverse
+    var = np.where(good, np.float32(scale) / np.where(good, weight, 1), np.inf)
     filt, filt_noise = detection.smooth(image, var, kernel)
     labels, _, under = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
     status = None
@@ -124,10 +124,10 @@ def detect_image(
         level_f, _, scale_f = detection.sky(filtered, weight, mesh, mesh_filter)
         filtered = filtered - level_f
         found, _, _ = detection.detect(
-            filtered, np.sqrt(scale_f * inverse), filtered_nsigma, minarea=minarea
+            filtered, np.sqrt(np.float32(scale_f / scale) * var), filtered_nsigma, minarea=minarea
         )
         labels, under, status = choice.choose(labels, under, found > 0, filtered)
-    del filt_noise, inverse
+    del filt_noise
     # A new object's disc may hold no light above the sky: equal weights then.
     light = np.maximum(filt, 1e-6 * np.median(noise))
     cat = detection.measure(
