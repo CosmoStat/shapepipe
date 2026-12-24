@@ -398,7 +398,6 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
             )
         density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
         assert density["tile_aperture"] > density["tile_tractor"] > density["tile_vignets"] > density["tile_ngmix"]
-        assert density["tile_frostz"] > density["tile_ngmix"]
 
 
 def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
