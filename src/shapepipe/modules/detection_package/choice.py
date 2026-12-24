@@ -45,7 +45,7 @@ DET_OWN, DET_SHARED, DET_NEAR, DET_NEW = 1, 2, 3, 4
 _EIGHT = np.ones((3, 3), int)
 
 
-def assign_islands(seg, detected, min_sep=MIN_SEP, return_boxes=False):
+def assign_islands(seg, detected, min_sep=MIN_SEP):
     """Match the PSF-filtered image's islands to the round image's footprints.
 
     Parameters
@@ -56,9 +56,6 @@ def assign_islands(seg, detected, min_sep=MIN_SEP, return_boxes=False):
         Pixels detected on the PSF-filtered image
     min_sep : float
         An island closer than this to a footprint is not a new object
-    return_boxes : bool, optional
-        If True, also return ``ndimage.find_objects(islands)`` so callers can
-        reuse bounding boxes in :func:`island_peaks`.
 
     Returns
     -------
@@ -70,8 +67,8 @@ def assign_islands(seg, detected, min_sep=MIN_SEP, return_boxes=False):
         Island labels
     new : numpy.ndarray of int
         Islands that are new objects
-    boxes : list, optional
-        Returned only when ``return_boxes=True``
+    boxes : list
+        ``ndimage.find_objects(islands)``, for :func:`island_peaks`
     """
     islands, n_isl = ndimage.label(detected, structure=_EIGHT)
     over = detected & (seg > 0)
@@ -113,10 +110,7 @@ def assign_islands(seg, detected, min_sep=MIN_SEP, return_boxes=False):
                     status.setdefault(lab, DET_NEAR)
                     continue
         new.append(isl)
-    new_arr = np.array(new, int)
-    if return_boxes:
-        return status, islands, new_arr, boxes
-    return status, islands, new_arr
+    return status, islands, np.array(new, int), boxes
 
 
 def island_peaks(image, islands, which, boxes=None):
@@ -154,16 +148,25 @@ def island_peaks(image, islands, which, boxes=None):
     return np.column_stack([ix + dx, iy + dy])
 
 
-def draw_discs(seg, peaks, labels, radius=DISC_RADIUS):
-    """Write a disc of each label on the sky pixels of ``seg``, in place."""
+def draw_discs(seg, peaks, first, radius=DISC_RADIUS):
+    """Write a disc around each peak on the sky pixels of ``seg``, in place.
+
+    The labels count up from ``first``. Where discs overlap, a pixel goes to
+    the nearest peak.
+    """
     half = int(np.ceil(radius)) + 1
     ny, nx = seg.shape
-    for (x, y), lab in zip(peaks, labels):
+    for lab, (x, y) in enumerate(peaks, first):
         x0, x1 = max(int(x) - half, 0), min(int(x) + half + 2, nx)
         y0, y1 = max(int(y) - half, 0), min(int(y) + half + 2, ny)
         gy, gx = np.mgrid[y0:y1, x0:x1]
         cut = seg[y0:y1, x0:x1]
-        cut[((gx - x) ** 2 + (gy - y) ** 2 <= radius**2) & (cut == 0)] = lab
+        r2 = (gx - x) ** 2 + (gy - y) ** 2
+        free = cut == 0
+        ours = cut >= first
+        px, py = peaks[cut[ours] - first].T
+        free[ours] = r2[ours] < (gx[ours] - px) ** 2 + (gy[ours] - py) ** 2
+        cut[(r2 <= radius**2) & free] = lab
 
 
 def choose(labels, level, detected, image):
@@ -190,9 +193,7 @@ def choose(labels, level, detected, image):
     status : numpy.ndarray
         ``PSF_DET`` of the m objects
     """
-    status, islands, new, boxes = assign_islands(
-        labels, detected, return_boxes=True
-    )
+    status, islands, new, boxes = assign_islands(labels, detected)
     # An island on the light of a brighter object is that light.
     lit = np.unique(islands[(labels == NO_ROW) & detected])
     new = new[~np.isin(new, lit)]
@@ -202,8 +203,7 @@ def choose(labels, level, detected, image):
     number[0] = 0
     number[kept] = np.arange(1, len(kept) + 1)
     labels = number[labels]
-    added = np.arange(len(kept) + 1, len(kept) + len(new) + 1)
-    draw_discs(labels, island_peaks(image, islands, new, boxes=boxes), added)
+    draw_discs(labels, island_peaks(image, islands, new, boxes=boxes), len(kept) + 1)
     return labels, np.r_[level[kept - 1], np.zeros(len(new))], np.array(
         [status[k] for k in kept] + [DET_NEW] * len(new), np.int32
     )

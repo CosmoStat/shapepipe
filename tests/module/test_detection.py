@@ -248,6 +248,33 @@ def test_pixels_without_data_do_not_matter(scene, ours):
         assert cat["IMAFLAGS_ISO"][k] == np.bitwise_or.reduce(flags[labels == k + 1])
 
 
+def test_no_peak_lies_on_a_pixel_without_data():
+    """A star cut by a masked area peaks on its own light, and its footprint
+    reaches the mask, so that the star is flagged."""
+    y, x = np.mgrid[:80, :80]
+    image = 1000 * np.exp(-0.5 * ((x - 40) ** 2 + (y - 40) ** 2) / 1.5**2)
+    for first, last in ((41, 80), (42, 80), (43, 80), (41, 42), (42, 43)):
+        var = np.ones(image.shape, np.float32)
+        var[:, first:last] = np.inf
+        for kernel in (GAUSS, np.outer((1, 2, 1), (1, 2, 1))):
+            filt, noise = detection.smooth(image.astype(np.float32), var, kernel)
+            labels, peaks, _ = detection.detect(filt, noise, 4.0, minarea=5)
+            assert labels.max() == 1
+            assert np.isfinite(var.flat[np.argmax(filt)])
+            assert (labels[~np.isfinite(var)] == 1).any()
+
+
+def test_a_masked_pixel_changes_nothing_far_from_it():
+    image = np.random.default_rng(2).normal(0, 1, (600, 300)).astype(np.float32)
+    var = np.ones_like(image)
+    whole = detection.smooth(image, var, GAUSS)
+    var[100, 100] = np.inf
+    for a, b in zip(whole, detection.smooth(image, var, GAUSS)):
+        far = np.ones(image.shape, bool)
+        far[90:111, 90:111] = False
+        np.testing.assert_allclose(a[far], b[far], atol=1e-5)
+
+
 def test_an_image_without_objects_or_data():
     noise = np.random.default_rng(1).normal(0, 1, (300, 300)).astype(np.float32)
     for weight in (np.ones_like(noise), np.zeros_like(noise)):
