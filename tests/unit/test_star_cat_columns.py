@@ -41,7 +41,7 @@ SCRIPT = SCRIPTS / "merge_star_cat.py"
 def _load_workflow_merge():
     """Import the rule's script by path — ``workflow/scripts`` is not a package.
 
-    Its own imports (build_index, hdf5_reconcile, persist_exp) are siblings it
+    Its own imports (build_index, merged_hdf5, persist_exp) are siblings it
     reaches through ``sys.path[0]``, which is how the rule invokes it, so the
     directory goes on the path here too.
     """

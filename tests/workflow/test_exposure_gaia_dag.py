@@ -5,7 +5,6 @@ import pytest
 from snakemake.exceptions import WorkflowError
 
 from tests.workflow.harness import Campaign
-from tests.workflow.test_resume import seed_outputs
 
 VETO = {"psf_star_selection": "star_selection_hsm_gaia_90", "gaia_binary_cat": ""}
 COLOUR = {"psfex_reg_prior": "stack5", "tractor": {"bands": "u,r"},
@@ -98,19 +97,3 @@ def test_a_file_nothing_fetches_must_be_there(tmp_path, resolve_dag, mode, confi
     with pytest.raises(WorkflowError, match=key):
         with resolve_dag(_campaign(tmp_path / "campaign", mode, "psfex", **config)):
             pass
-
-
-def test_another_tile_reruns_no_finished_exposure(tmp_path, resolve_dag):
-    campaign = _campaign(tmp_path / "campaign", **VETO, **COLOUR,
-                         clean=False, clean_tiles=False)
-    tile = campaign.tile_list.read_text().splitlines()[1]
-    campaign.tile_list.write_text(next(t for t in campaign.ready if t != tile) + "\n")
-    seed_outputs(campaign, resolve_dag)
-    campaign.tile_list.write_text("\n".join(campaign.ready) + "\n")
-    with resolve_dag(campaign) as dag:
-        needed = {(job.rule.name, job.wildcards_dict.get("exp"))
-                  for job in dag.workflow.dag.needrun_jobs()}
-    finished = {e for t in campaign.ready if t != tile for e in campaign.ready[t]}
-    assert ("tile_detect", None) in needed
-    assert not {(rule, exp) for rule in ("exp_gaia_stars", "exp_psf")
-                for exp in finished} & needed

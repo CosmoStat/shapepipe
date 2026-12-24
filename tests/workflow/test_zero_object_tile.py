@@ -19,14 +19,12 @@ from tests.workflow.harness import Campaign, resolve
 
 def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatch):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config["ngmix_chunks"] = 16  # Fir's configured static fan-out
+    campaign.config["ngmix_chunks"] = 16
     # A per-image chunk is a range of sky patches, tested in test_ngmix_per_image.
     campaign.config["per_image_detection"] = False
     campaign.write_config()
     tile = "124.220"  # one exposure in the campaign fixture
     run = campaign.run_dir / "tiles" / tile[:2] / tile
-    local = tmp_path / "node-local"
-    local.mkdir()
     selected = lambda jobs: [j for j in jobs if j.wildcards.tile == tile]
     seen = []
     real_runner = modules.ngmix_runner
@@ -56,12 +54,12 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
             # The fixture has now produced its real zero-row LDAC/EPOCH tables.
             # Run the exact shell command Snakemake resolved for tile_vignets,
             # not partition() directly or a test copy of its CLI arguments.
-            env = dict(os.environ, SP_RUN=str(run), SP_LOCAL=str(local))
+            env = dict(os.environ, SP_RUN=str(run))
             if not seen:
                 written = subprocess.run(["bash", "-ec", writer], env=env,
                                          capture_output=True, text=True)
                 assert written.returncode == 0, written.stdout + written.stderr
-                doc = json.loads((local / "ngmix_ranges.json").read_text())
+                doc = json.loads((run / "ngmix_ranges.json").read_text())
                 assert doc["n_obj"] == 0 and doc["n_chunks"] == 16
                 assert len(doc["chunks"]) == len(chunks)
             k = len(seen) + 1
@@ -80,7 +78,7 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
         monkeypatch.setattr(modules, "ngmix_runner", scheduled_runner)
         modules.test_zero_object_tile_modules_and_publication(
             run.parent, monkeypatch, 12, tile=tile, n_chunks=len(chunks),
-            products_dir=campaign.products_dir, exposure=campaign.ready[tile][0])
+            products_dir=campaign.products_dir, exposure=campaign.tiles[tile][0])
         assert seen == list(range(1, 17))
         for job in [vignets, *chunks, merged, made]:
             manifest = Path(job.output.manifest)
