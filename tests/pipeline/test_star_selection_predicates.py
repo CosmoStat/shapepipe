@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 
 from shapepipe.modules.jax_psf_package.bpz_chromatic import load_exposure_gaia_colours
-from shapepipe.pipeline.str_handler import StrInterpreter, gaia_binary, hsm_t_rel
+from shapepipe.pipeline.str_handler import StrInterpreter, gaia_binary, gaia_single, hsm_t_rel
 
 BUILD_SCRIPT = (
     Path(__file__).resolve().parents[2]
@@ -351,3 +351,37 @@ def test_build_gaia_dr4_unions_region_decoding_and_cut_a():
     assert mod.CUT_A_FMP == 2
     assert mod.CUT_A_SEP2_ARCSEC == 1.5
     assert mod.CUT_A_NSS_MASK == 0x1F  # bits 0..4 (5 NSS/OpticalPair tables), excludes GalaxyCandidates bit 5
+
+
+def test_gaia_single_needs_a_moving_star_alone_in_the_dr4_file(tmp_path, monkeypatch):
+    """One source fails each condition; a list of binaries counts all others as single."""
+    h5py = pytest.importorskip("h5py")
+    hp = pytest.importorskip("healpy")
+
+    ra, dec = 185.0 + 0.01 * np.arange(6), np.full(6, 40.0)
+    #            single, binary, galaxy, still, neighbour, faint and slow for its error
+    columns = dict(
+        veto_cut_a=np.array([0, 1, 0, 0, 0, 0], np.uint8),
+        nss_flags=np.array([0, 0, 32, 0, 0, 0], np.uint8),
+        pmra=np.array([-3, 9, 9, 0.1, 9, 2], np.float32),
+        pmdec=np.array([2, 0, 0, 0.1, 0, 2], np.float32),
+        sep2_arcsec=np.array([30, 30, 30, 30, 3, 30], np.float32),
+        phot_g_mean_mag=np.array([20, 20, 20, 20, 20, 21], np.float32),
+    )
+    pix = hp.ang2pix(64, ra, dec, nest=True, lonlat=True)
+    order = np.argsort(pix, kind="stable")
+    path = tmp_path / "gaia_dr4_test.h5"
+    with h5py.File(path, "w") as h:
+        h.attrs["healpix_nside"] = 64
+        h["hpx6_offsets"] = np.searchsorted(pix[order], np.arange(12 * 64**2 + 1))
+        h["footprint_pix6"] = np.unique(pix)
+        for name, value in dict(columns, ra=ra, dec=dec).items():
+            h[name] = value[order]
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(path))
+    # The last position has no source near.
+    single = gaia_single(np.append(ra, 185.5), np.append(dec, 40.0))
+    np.testing.assert_array_equal(single, [1, 0, 0, 0, 0, 0, 0])
+
+    np.savez(tmp_path / "binaries.npz", ra=ra[1:2], dec=dec[1:2])
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(tmp_path / "binaries.npz"))
+    np.testing.assert_array_equal(gaia_single(ra, dec), [1, 0, 1, 1, 1, 1])

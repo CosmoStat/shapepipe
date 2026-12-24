@@ -10,7 +10,7 @@ its verdict (`psf_headers.json`, `psf_gate.json`).
 | `full_starcat_<run>.hdf5` | the PSF at its validation stars, one dataset per exposure in `exposures/`; the fitted stars in `psfex_stars/` |
 | `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>.hsp` | maps of the exposures |
 | `tiles/<prefix>/<tile>/` | each tile's own catalogue, `tractor_phot`, `frostz_sed` and `aperture_phot` tables, and `tile_make_cat.json` |
-| `exp/<prefix>/<exposure>/psf/<exposure>.tar` | with `shards.publish_exp: true`, the PSF models and validation catalogues of its CCDs; `scripts/persist_exp.py --list-products` names what else `persist_exp:` can keep |
+| `exp/<prefix>/<exposure>/psf/<exposure>.tar` | with `shards.publish_exp: true`, the PSF models and validation catalogues of its CCDs; `PRODUCTS` in `scripts/persist_exp.py` lists what else `persist_exp:` can keep |
 | `index/run_report.json` | what succeeded and what failed |
 
 ## Galaxies
@@ -23,7 +23,7 @@ meanings are fixed:**
 |---|---|
 | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER |
 | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction unless `tractor.dust_map` is empty; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
-| `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction |
+| `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction: pixel noise, and the scatter that the tile's PSF leaves in its own stars' fluxes |
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
 | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
 
@@ -69,6 +69,9 @@ cuts.
 Each row of `exposures/<exp>` is a validation star: every fitted star when
 no reserve is held out (`psf_star_selection: star_selection_hsm_gaia_all`),
 or each held-out reserve star when a split is used (every other selection).
+Under the default `star_selection_gaia_single`, stars kept out of the fit because they are not
+certainly single are rows too: `GAIA_BINARY` is 0 for the stars held out as a test, 1 for a
+binary and 2 for a star Gaia DR4 does not show to be single. Statistics of the PSF take 0.
 `HSM_*_STAR` are the star's moments; `HSM_*_PSF` are those of the PSF model without this star
 (without the held-out reserve when a reserve is used, or with the saved
 leave-one-out shift from `STAR_FIT` added before rendering when every star is
@@ -138,16 +141,15 @@ reads them.
 ## Publishing the survey, pixel by pixel
 
 `workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues, per-pixel exposure metadata slice, and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
-It refuses a pixel whose order-2 parent is not assigned to the supplied cluster in `claims.yaml`.
 Every galaxy row is keyed by `OBJECT_ID` (int64) and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and the row's position alone (`RA`, `DEC` under `per_image_detection`, else `XWIN_WORLD`, `YWIN_WORLD`): true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
 Every star row matches within 0.5" on the unit sphere against pre-slice `PRIMARY == True` tile detections for the pixel to carry the same nullable `int64` `OBJECT_ID` across exposures and tile overlaps (Parquet `NULL` when unmatched), while keeping `(EXP_ID, CCD_NB, SOURCE_ORDINAL)` as its per-row key.
-`persist_exp.py` captures FITS header telemetry (`MJD_OBS`, `AIRMASS`, `EXPTIME`, `QRUNID`, `CRUNID`, `RUNID`, `PHOTZP`, `SPOZPMED`, weather telemetry) under `exposure_header` in `exp_persist.json` before scratch cleanup; exposures reclaimed without that key carry null header columns.
+`persist_exp.py` captures FITS header telemetry (`MJD_OBS`, `AIRMASS`, `EXPTIME`, `QRUNID`, `CRUNID`, `RUNID`, `PHOTZP`, `SPOZPMED`, weather telemetry) under `exposure_header` in `exp_persist.json` ; exposures without that key carry null header columns.
 `build_hats_pixel.py` combines `exposure_header` with sky-coordinate validation-star HSM seeing (`FWHM_STAR_MEDIAN`/`P16`/`P84`/`IQR` and `FWHM_PSF_MEDIAN` in arcsec, `T_STAR_MEDIAN`/`T_PSF_MEDIAN` in arcsec², ratio-of-sums `DT_FRAC`, reduced-shear `G1_STAR_MEDIAN`/`G2_STAR_MEDIAN`/`DG1_MEAN`/`DG2_MEAN`, `N_STARS_CLEAN`, `N_CCDS_VALID`) into a write-once per-pixel slice `exposures/by_pixel/Npix=<p>.parquet`.
 All overlap rows remain in the catalogue; downstream consumers select `PRIMARY == True` instead of recomputing tile overlaps from whichever tiles happen to be present.
 Because `PRIMARY` is fixed by the tile grid rather than by processed neighbours, an unprocessed or abandoned tile's half of the overlap strip stays empty rather than being filled by its neighbour.
 Run it with `--help` for the explicit planning lists, product paths, masks, code SHA, and VOSpace root.
 Supply `--galaxy-schema-from` or `--star-schema-from` when all sources for that catalogue are abandoned and an empty pixel needs a schema.
-The root and CADC credentials must already be available; each pixel must have a single owner and publisher.
+The root and CADC credentials must already be available; publish each pixel from one place only.
 `partition_info.csv` is rebuilt on every publish, and concurrent rebuilds can temporarily omit a newly uploaded pixel until the next rebuild.
 Run `python workflow/scripts/index_vos.py <catalogue-root>` to rebuild `partition_info.csv`, and run `python workflow/scripts/index_vos.py --exposures <release-root>` once at release time to concatenate and deduplicate `exposures/by_pixel/Npix=*.parquet` into `<release-root>/exposure_metadata.parquet`.
 The uploader checks CADC's size and MD5 before and after the temporary-node move, re-reading lagging properties with up to 60 seconds of retry waits.

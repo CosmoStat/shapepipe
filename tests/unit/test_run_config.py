@@ -41,8 +41,7 @@ BASE = {
                 "tile_list": "$base_dir/$run/tiles.txt",
                 "inputs": {"tiles": "$base_dir/tiles",
                            "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "/scratch/$run",
-                            "index_db": "/idx/$run.sqlite"},
+                "outputs": {"run_dir": "/scratch/$run", "products_dir": "/out/$run"},
             },
             "image_sims": {"psf_model": "fake",
                            "inputs": {"tiles": "/sims/$run"}},
@@ -52,7 +51,7 @@ BASE = {
 
 
 def _resolve(tmp_path, monkeypatch, over, base=BASE):
-    monkeypatch.setenv("SP_PROFILE", "m")
+    monkeypatch.setenv("SP_MACHINE", "m")
     base_path = tmp_path / "config.yaml"
     base_path.write_text(yaml.safe_dump(base))
     run_path = tmp_path / "run.yaml"
@@ -155,7 +154,8 @@ def test_committed_top_level_sets_no_table_key():
 LITERAL = {
     "tile_list": "/data/tiles.txt",
     "inputs": {"tiles": "/data/tiles", "exposures": "/data/exp"},
-    "outputs": {"run_dir": "/scratch/run", "index_db": "/data/index.sqlite"},
+    "outputs": {"run_dir": "/scratch/run", "products_dir": "/data/out"},
+    "machine": "nibi",
 }
 
 
@@ -172,7 +172,7 @@ def test_literal_paths_with_run_resolve():
 
 
 def test_shipped_config_leaves_run_to_the_run_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_PROFILE", "nibi")
+    monkeypatch.setenv("SP_MACHINE", "nibi")
     assert run_config.read(CONFIG_YAML)["run"] is None
 
     no_run = tmp_path / "no_run.yaml"
@@ -193,8 +193,7 @@ def _machine_config(base_dir, **over):
                 "tile_list": "$base_dir/tiles.txt",
                 "inputs": {"tiles": "$base_dir/tiles",
                            "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "$base_dir/run",
-                            "index_db": "$base_dir/index.sqlite"}}}},
+                "outputs": {"run_dir": "$base_dir/run", "products_dir": "$base_dir/out"}}}},
             **over}
 
 
@@ -216,7 +215,7 @@ def test_run_config_shorthands_nest_and_run_is_written_back():
 
 def test_candide_writes_under_whoever_runs(monkeypatch):
     """The candide entry's output paths are the invoking user's."""
-    monkeypatch.setenv("SP_PROFILE", "candide")
+    monkeypatch.setenv("SP_MACHINE", "candide")
     for name in ("LOGNAME", "USER"):
         monkeypatch.setenv(name, "someone")
     for input_type in ("data", "image_sims"):
@@ -226,7 +225,6 @@ def test_candide_writes_under_whoever_runs(monkeypatch):
         assert cfg["outputs"] == {
             "run_dir": "/n23data1/someone/unions-pipeline/work/r1",
             "products_dir": "/n23data1/someone/unions-pipeline/runs/r1",
-            "index_db": "/n23data1/someone/unions-pipeline/runs/r1/index/run_index.sqlite",
         }
 
 
@@ -320,7 +318,7 @@ def test_star_colours_are_fetched_only_when_fitted_psf_is_chromatic(over, lacks)
 
 
 def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_PROFILE", "candide")
+    monkeypatch.setenv("SP_MACHINE", "candide")
     run_cfg = tmp_path / "run.yaml"
     run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
     cfg = run_config.load(CONFIG_YAML, run_cfg)

@@ -573,8 +573,7 @@ def regularize_exposure_psfs(
                 f"Unsupported PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
             )
         server_env = (
-            os.environ.get("SP_JAX_PSF_SERVER", "").strip()
-            or os.environ.get("SP_JAX_SERVER", "").strip()
+            os.environ.get("SP_JAX_SERVER", "").strip()
         )
         if norm_backend != "cpu" and server_env and star_colours is None and not psf_by_ccd:
             from shapepipe.modules.jax_psf_package import (

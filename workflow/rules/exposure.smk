@@ -1,42 +1,11 @@
-"""Exposure chain — per exposure, keyed by exp base id (dedup is structural).
+"""One exposure, from its image to its PSF:
 
-    exp_get_images -> exp_split -> exp_psf -> exp_persist -> exp_maps
-                   -> exp_gaia_stars ---^
+    exp_get_images -> exp_split -> exp_weightmask -> exp_psf -> exp_persist -> exp_maps
+                   -> exp_gaia_stars -----------------^
 
-exp_gaia_stars runs when the PSF fit needs Gaia's binaries or colours and no
-file in the run config holds them.
-
-Each in the exposure's own sharded work dir, chained by manifests; every config
-reads fixed ``$SP_RUN/output/run_sp_exp_*`` INPUT_DIRs, so nothing resolves a
-run log. There is no `prepare_exposures` aggregation target: these chains hang
-off the compute DAG (`all` <- final_cat <- tile chain <- exposure manifests).
-
-There is no mask-generation rule. ``exp_split`` splits the delivered instrument
-flag image per CCD alongside image and weight; the detection reads it directly.
-Sky-fixed masks are queried within the PSF and tile config chains, not fetched
-or rasterized by a separate rule. See ``config/cfis/star_selection.setools``
-for star-selection mask cuts and ``config/cfis/config_tile_Mc.ini`` for the
-catalogue mask columns.
-
-``exp_maps`` exports the pointing hull, all CCD DATASEC footprints,
-validated-PSF coverage and instrument flag counts into a HealSparse fragment.
-``exposure_maps`` sums these into four campaign maps; nothing in this
-workflow reads them back.
-
-NO temp() on exposure products: exposures overlap ~7-10 tiles each, so their
-consumer set spans the campaign, not one invocation. ``clean_exposure`` uses
-the accumulating index to reclaim them. A temp() would delete an exposure as
-soon as this invocation's readers finished, causing destructive reruns of
-neighbouring tiles when the tile list grows.
-
-The exposure rules are ungrouped: exp_get_images is a separately retried
-download, exp_split has no adjacent short compute rule to fuse with, and
-exp_psf is a heavy job (16 GB, 4 h). Group resource composition is documented
-in prepare.smk.
-
-NUMBER_LIST ($SP_UNIT_NUM, see unit_num in the Snakefile) is set only for
-exp_split, whose numbering scheme is the exposure id. The implementing config
-is config_exp_Sp.ini; get_images and exp_psf use different numbering schemes.
+exp_gaia_stars runs when the PSF fit needs Gaia's binaries or colours and no file in the
+run config holds them. Several tiles of the block read an exposure; clean_exposure
+deletes its images once they all have.
 """
 
 # XFS, a compute node's file system, reserves space past the end of a file that
@@ -52,13 +21,11 @@ rule exp_get_images:
         f"{EXP_DIR}/logs/exp_get_images.json"
     params:
         pre = lambda wc: unit_pre("exp_get_images", wc.exp,
-                                  exp_name=exp_name(wc.exp)),
-        script_hash = SCRIPT_HASH
+                                  exp_name=EXP_NAME[wc.exp])
     threads: 1
     retries: 2
     resources:
         mem_mb = lambda wc, attempt: 4000 * attempt,
-        runtime = 60
     shell:
         sp_shell("exp_get_images", "config_exp_Gie.ini")
 
@@ -72,17 +39,12 @@ rule exp_split:
     log:
         f"{EXP_DIR}/logs/exp_split.json"
     params:
-        pre = lambda wc: unit_pre("exp_split", wc.exp),
-        script_hash = SCRIPT_HASH
-    # Priorities are scaled by threads (per-core density) because Snakemake's
-    # MILP scheduler maximizes sum(priority) across started jobs. Exposure
-    # densities stay below tile densities (20+) so ready tiles always go first.
+        pre = lambda wc: unit_pre("exp_split", wc.exp)
     priority: 1
     # One exposure is one input set, split by one process: 16 CPU-s, 1.4 GB.
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 2000 * attempt,
-        runtime = 120
     shell:
         sp_shell("exp_split", "config_exp_Sp.ini", post=RELEASE_RESERVED)
 
@@ -101,7 +63,6 @@ if EXPOSURE_MASKING == "weightmask":
             f"{EXP_DIR}/logs/exp_weightmask.json"
         params:
             pre = lambda wc: unit_pre("exp_weightmask", wc.exp),
-            script_hash = SCRIPT_HASH
         priority: 36
         # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
         # with four.
@@ -109,7 +70,6 @@ if EXPOSURE_MASKING == "weightmask":
         retries: 2
         resources:
             mem_mb = lambda wc, attempt: 6000 * attempt,
-            runtime = 60
         shell:
             sp_shell("exp_weightmask", "config_exp_Wm.ini", post=RELEASE_RESERVED)
 
@@ -123,9 +83,6 @@ if EXPOSURE_MASKING == "weightmask":
 # selection rejects, and the colours of the PSF stars.
 if FETCH_EXP_GAIA:
 
-    # From the head process's node, as tile_gaia_stars.
-    localrules: exp_gaia_stars
-
     rule exp_gaia_stars:
         input:
             # Read for where the exposure points, which a new copy does not change.
@@ -136,12 +93,10 @@ if FETCH_EXP_GAIA:
             staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.exp}.npz",
             image = lambda wc: (f"{exp_dir(wc.exp)}/output/run_sp_exp_Gie/"
                                 f"get_images_runner/output/image-{wc.exp}.fitsfz"),
-            script_hash = script_hash("build_gaia_binaries.py")
         threads: 1
         retries: 3
         resources:
             mem_mb = 2000,
-            runtime = 30
         shell:
             "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
             f"python {SCRIPTS}/build_gaia_binaries.py --exposure '{{params.image}}'"
@@ -195,47 +150,34 @@ rule exp_psf:
     log:
         f"{EXP_DIR}/logs/exp_psf.json"
     params:
-        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp)),
-        script_hash = SCRIPT_HASH
+        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp))
     priority: 16
-    threads: 8
+    # Four threads feed the JAX server.
+    threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" and PSF_BACKEND != "cpu" else 2
     retries: 2
-    benchmark:
-        # Keep the memory-sizing benchmark outside manifests/, which
-        # clean_exposure deletes wholesale.
-        f"{EXP_DIR}/exp_psf.benchmark.tsv"
     resources:
-        mem_mb = lambda wc, attempt: 16000 * attempt,
-        runtime = 240
+        mem_mb = lambda wc, attempt: (12000 if PSF_MODEL == "psfex" else 8000) * attempt,
     shell:
         sp_shell("exp_psf", _EXP_PSF_CONFIG, post=RELEASE_RESERVED)
 
 
-# --- persistence -----------------------------------------------------------
-# Packs PSF products into a tar on the persistent root; see persist_exp.py for
-# retention, provenance and byte-stable manifest semantics. This is a localrule
-# (Snakefile): seconds of packing do not warrant ~20k SLURM submissions at DR6.
-# The keep list is a params rerun trigger, so an edit re-packs without refitting.
+# --- what is kept ------------------------------------------------------------
+# The PSF at the validation stars, and what `persist_exp` names besides, in one tar per
+# exposure (persist_exp.py).
 rule exp_persist:
     input:
         rules.exp_psf.output.manifest
     output:
         manifest = f"{PROD_EXP_DIR}/manifests/exp_persist.json"
-    # No `log:`: the script's only failure modes are "nothing matched" and a
-    # name collision, both of which it reports on stderr and neither of which
-    # has a per-CCD verdict worth a completeness record.
     params:
-        # Optional products only; persist_exp.py always packs psf_validation.
         patterns    = " ".join(f"--pattern '{p}'" for p in PERSIST_EXP),
         exp_dir     = lambda wc: exp_dir(wc.exp),
-        dest        = lambda wc: f"{prod_exp_dir(wc.exp)}/psf",
-        script_hash = PERSIST_HASH
+        dest        = lambda wc: f"{prod_exp_dir(wc.exp)}/psf"
     priority: 12
     threads: 1
     retries: 2
     resources:
         mem_mb = 2000,
-        runtime = 10
     shell:
         "set -euo pipefail\n"
         f"python {SCRIPTS}/persist_exp.py"
@@ -245,13 +187,9 @@ rule exp_persist:
 
 
 # --- the exposure's footprint and defects -----------------------------------
-# One HealSparse fragment per exposure on the persistent root: the sky pixels
-# covered by its pointing hull, all CCDs, and validated CCDs, with flag counts
-# (workflow/scripts/exp_maps.py). It reads the split images' headers and flag
-# splits from the live scratch store. Reclaimed fragments have no producer;
-# missing ones require deliberate raw-MEF backfill outside the DAG.
-# clean_exposure and the campaign merge both require the actual fragment.
-# exp_persist's manifest names the valid-PSF CCDs.
+# The sky covered by the exposure's pointing, by its CCDs and by those with a valid PSF,
+# with counts of flagged pixels: one HealSparse map (exp_maps.py). exp_persist's
+# manifest names the CCDs with a valid PSF.
 # @sc [decision:masking.defect_map_from_flags]
 # @sc [decision:masking.nexp_map_valid_psf_ccds]
 # @sc [decision:masking.pointing_square]
@@ -263,22 +201,18 @@ _EXP_MAPS_FLAG_ARG = (
 
 rule exp_maps:
     input:
-        persist = lambda wc: prod_exp_manifest(wc.exp, "exp_persist")
+        persist = rules.exp_persist.output.manifest
     output:
         manifest = f"{PROD_EXP_DIR}/manifests/exp_maps.json",
         fragment = f"{PROD_EXP_DIR}/maps/maps-{{exp}}.hsp"
     params:
-        exp_dir     = lambda wc: exp_dir(wc.exp),
-        script_hash = EXP_MAPS_HASH
-    wildcard_constraints:
-        exp = exp_maps_live_pattern()
+        exp_dir     = lambda wc: exp_dir(wc.exp)
     priority: 12
     threads: 1
     retries: 2
     resources:
         # 0.15 GB typical; 1.5 GB for a fully flagged CCD (9.4M pixels)
         mem_mb = 3000,
-        runtime = 20
     shell:
         "set -euo pipefail\n"
         f"python {SCRIPTS}/exp_maps.py"
@@ -287,127 +221,52 @@ rule exp_maps:
         " --fragment '{output.fragment}' --manifest {output.manifest}"
 
 
-# --- reclamation -----------------------------------------------------------
-# Reclaims exposure stores after their in-scope consumers finish reading them:
-# after tile_vignets, or after final_cat under per_image_detection
-# (exposure_read in the Snakefile). Deletion and consumer-set
-# staleness are documented in clean_exposure.py; tile.smk owns reclaimed-edge
-# handling. Inputs here are not ancient: rebuilt vignets must reschedule clean.
-# This is a localrule (Snakefile), serialized under local-cores.
+# --- cleaning ---------------------------------------------------------------
+# An exposure's files take 4 GB of the node's disk; its verdicts stay for the report.
 rule clean_exposure:
     input:
-        # In-scope consumers only; clean_targets checks out-of-scope ones
-        # at parse time. Declaring them here would pull finished tiles back
-        # into the DAG. See workflow/CONTRACTS:
-        # clean-exposure-waits-on-persist-iff-psf.
-        lambda wc: [exposure_read(t)
-                    for t in clean_consumers(wc.exp) if t in READY_SET],
-        # Preserve-before-delete ordering, gated by PERSISTS_PSF. durable_edge
-        # (Snakefile) uses the manifest for a live store and the durable product
-        # for a reclaimed store; the custody contract above governs this edge.
-        lambda wc: (durable_edge(wc.exp, "exp_persist", prod_exp_tar(wc.exp))
-                    if PERSISTS_PSF else []),
-        # Reclaimed maps are required leaves, never rasterization jobs.
-        lambda wc: ([exp_maps_edge(wc.exp)]
-                    if PERSISTS_PSF else [])
+        lambda wc: [exposure_read(t) for t in EXP_TILES[wc.exp]],
+        lambda wc: [persisted(wc.exp), exp_map(wc.exp)] if PERSISTS_PSF else []
     output:
-        tombstone = f"{EXP_DIR}/cleaned.json"
+        touch(f"{EXP_DIR}/cleaned")
     params:
-        consumers   = lambda wc: ",".join(clean_consumers(wc.exp)),
-        script_hash = CLEAN_HASH
+        exp_dir = lambda wc: exp_dir(wc.exp)
     priority: 12
     threads: 1
-    resources:
-        mem_mb = 2000,
-        runtime = 30
     shell:
-        f"python {SCRIPTS}/clean_exposure.py"
-        " --exp-dir $(dirname {output.tombstone}) --exp {wildcards.exp}"
-        " --tombstone {output.tombstone} --consumers '{params.consumers}'"
+        "rm -rf '{params.exp_dir}/output'"
 
 
-# --- the campaign's star catalogue ------------------------------------------
-# One compute job per campaign writes <products_dir>/full_starcat_<run>.hdf5,
-# the rho/tau statistics input. merge_star_cat.py owns the reconciled format
-# and tar reading; star_cat_inputs/targets (Snakefile) select durable inputs
-# and suppress the job when none remain. sp_validation reads this format once
-# CosmoStat/sp_validation#340 lands; until then it opens the flat FITS catalogue.
-#
-# Input paths are DAG edges, not shell arguments: ~20k paths exceed Linux's
-# 128 KiB limit for one argv entry. The script derives the same exposure set
-# from the tile list and index; params.inputs fingerprints that set for reruns.
-# See star_cat_inputs (Snakefile) for the matching-set constraint.
+# --- the run's star catalogue and exposure maps -------------------------------
 rule star_cat_merge:
     input:
-        lambda wc: star_cat_inputs()
+        [persisted(e) for e in PSF_EXPOSURES]
     output:
-        star_cat = full_starcat()
-    params:
-        products_dir = str(PRODUCTS_DIR),
-        tile_list    = str(config["tile_list"]),
-        index_db     = str(INDEX_DB),
-        campaign     = CAMPAIGN,
-        snapshot     = str(SNAPSHOT_JSON),
-        inputs       = unit_fingerprint(star_cat_exposures()),
-        script_hash  = MERGE_STAR_HASH
+        STAR_CAT
     threads: 1
     resources:
-        # Memory scales with the largest exposure, held one at a time;
-        # Snakefile's sizing block owns the measurements. Retry scaling allows
-        # for real catalogues exceeding the measured synthetic footprint.
-        mem_mb = lambda wc, attempt: capped_mem(attempt * (
-            STAR_MEM_BASE_MB
-            + STAR_MEM_FACTOR * star_cat_max_bytes() // 1_000_000),
-            "star_cat_merge"),
-        # Runtime scales with total member bytes: ~2 min/GB measured, doubled,
-        # plus a floor for opening the per-CCD members.
-        runtime = lambda wc, attempt: attempt * (
-            30 + 4 * star_cat_bytes() // 1_000_000_000)
+        mem_mb = lambda wc, attempt: 2000 * attempt
     shell:
-        "set -euo pipefail\n"
-        f"python {SCRIPTS}/merge_star_cat.py"
-        " --products-dir '{params.products_dir}'"
-        " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
-        " --output {output.star_cat}"
-        " --campaign '{params.campaign}'"
-        " --snapshot-json '{params.snapshot}'"
+        f"python {SCRIPTS}/merge_star_cat.py --products-dir '{PRODUCTS_DIR}'"
+        f" --index-db '{INDEX_DB}' --output {{output}}"
+        f" --snapshot-json '{SNAPSHOT_JSON}'"
 
 
-# --- the campaign's exposure maps -------------------------------------------
-# ONE job per campaign: every fragment of the campaign's exposures, summed into
-# <products_dir>/{npoint,ntaken,nexp,nflagged}_<run>.hsp: pointing hulls,
-# all CCD DATASEC exposures, validated exposures, and their flag counts. Rebuilt
-# whole when the exposure set or a fragment changes; inputs, fingerprint and
-# the job's own rediscovery of the set follow star_cat_merge. The four maps
-# require 5 MiB per nside-128 coverage pixel: ~13 per exposure, capped at
-# the ~23k of the UNIONS footprint.
+# npoint, ntaken, nexp and nflagged: how many exposures point at a place, have a CCD
+# there, one with a valid PSF, and one flagged there.
 # @sc [decision:masking.defect_map_from_flags]
 # @sc [decision:masking.nexp_map_valid_psf_ccds]
 rule exposure_maps:
     input:
-        lambda wc: exposure_maps_inputs()
+        [exp_map(e) for e in PSF_EXPOSURES]
     output:
-        npoint  = npoint_map(),
-        ntaken  = ntaken_map(),
-        nexp    = nexp_map(),
-        nflagged = nflagged_map()
-    params:
-        products_dir = str(PRODUCTS_DIR),
-        tile_list    = str(config["tile_list"]),
-        index_db     = str(INDEX_DB),
-        inputs       = unit_fingerprint(exposure_maps_exposures()),
-        script_hash  = MERGE_MAPS_HASH
+        **EXPOSURE_MAPS
     threads: 1
     resources:
-        mem_mb = lambda wc, attempt: capped_mem(attempt * (
-            1000 + 5.3 * min(13 * len(exposure_maps_exposures()), 23_000)),
-            "exposure_maps"),
-        runtime = lambda wc, attempt: attempt * (
-            30 + len(exposure_maps_exposures()) // 30)
+        # The four maps take 5 MiB per coverage pixel, about 13 of them an exposure.
+        mem_mb = lambda wc, attempt: attempt * (1000 + 70 * len(PSF_EXPOSURES))
     shell:
-        "set -euo pipefail\n"
-        f"python {SCRIPTS}/merge_exposure_maps.py"
-        " --products-dir '{params.products_dir}'"
-        " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
+        f"python {SCRIPTS}/merge_exposure_maps.py --products-dir '{PRODUCTS_DIR}'"
+        f" --index-db '{INDEX_DB}'"
         " --npoint {output.npoint} --ntaken {output.ntaken}"
         " --nexp {output.nexp} --nflagged {output.nflagged}"

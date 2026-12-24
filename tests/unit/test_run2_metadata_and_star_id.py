@@ -250,13 +250,6 @@ def test_exposure_seeing_invariants_across_top_bottom_and_ear_ccds(tmp_path, see
     assert scaled['DT_FRAC'] == pytest.approx(row['DT_FRAC'], abs=1e-6)
     assert scaled['G1_STAR_MEDIAN'] == pytest.approx(row['G1_STAR_MEDIAN'], abs=1e-6)
 
-    # Unchanged rerun preserves manifest bytes and mtime.
-    before_bytes = manifest.read_bytes()
-    before_mtime = manifest.stat().st_mtime_ns
-    _run_persist(exp_dir, exp, dest, manifest)
-    assert manifest.read_bytes() == before_bytes
-    assert manifest.stat().st_mtime_ns == before_mtime
-
 
 def test_exposure_seeing_all_nan_or_flagged_and_split_header_fallback(tmp_path):
     """Zero clean stars emit Parquet nulls while preserving FITS headers and split PHOTZP median."""

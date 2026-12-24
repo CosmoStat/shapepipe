@@ -356,6 +356,7 @@ universes:
       star_selection_psf.psf_chromaticity: achromatic
       star_selection_psf.psf_brighter_fatter: none
       star_selection_psf.psf_colour_purification: disabled
+      star_selection_psf.psf_star_background: background_map_only
       star_selection_psf.psf_rendering: centred
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2
       star_selection_psf.psf_reserve_gate: none
@@ -399,7 +400,9 @@ universes:
       shape_measurement.footprint_defect_veto: d0
       shape_measurement.galaxy_pixel_weights: exposure_weight
       star_selection_psf.psf_colour_purification: purify_and_colour
-      star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
+      star_selection_psf.star_selection_box: hsm_size_gaia_single
+      star_selection_psf.psf_star_background: per_star_outskirts
+      star_selection_psf.psf_acceptance_thresholds: stars10_chi2_2
       star_selection_psf.psf_train_validation_split: split_90_10_seeded
       star_selection_psf.psf_reserve_gate: median_residuals
       star_selection_psf.psf_modelling_software: jax_pixel_nonaffine
@@ -416,6 +419,7 @@ universes:
       detection.spurious_detection_cleaning: light_it_stands_on
       detection.native_detection_columns: enabled
       detection.per_image_detection: per_image
+      survey_publication.seam_realization: one_run_per_tile
   v2_1_0_rc2:
     label: v2.1.0-rc.2 (stack-4)
     description: >-
@@ -429,12 +433,15 @@ universes:
     derived_from: committed
     decisions:
       star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
+      star_selection_psf.psf_star_background: background_map_only
+      star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2
       star_selection_psf.psf_train_validation_split: split_90_10_seeded
       star_selection_psf.psf_modelling_software: psfex
       star_selection_psf.psf_regularisation: joint_stars
       star_selection_psf.psf_chromaticity: achromatic
       star_selection_psf.psf_brighter_fatter: none
       star_selection_psf.psf_rendering: stamp_phase
+      survey_publication.seam_realization: closure
       detection.tile_detection: unions_catalogue
       detection.detection_kernel: round
       detection.detection_threshold_policy: megapipe_tiles
