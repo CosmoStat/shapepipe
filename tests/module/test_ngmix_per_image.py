@@ -95,18 +95,19 @@ def draw(root, galaxies, n_exp=3, seed=0, ray=None, columns=NX):
     return root
 
 
+def drawn_psf(path, exp, ccd, pos, offsets=None, **_):
+    """The PSF the exposures were drawn with, in place of a ``.psf`` model."""
+    w = _wcs(int(exp) - 200)
+    local = sp.get_galsim_jacobian(w, *w.wcs.crval)
+    shift = np.zeros((len(pos), 2)) if offsets is None else offsets
+    return np.stack([
+        PSF.drawImage(nx=51, ny=51, wcs=local, offset=tuple(o)).array for o in shift
+    ])
+
+
 @pytest.fixture(autouse=True)
 def true_psf(monkeypatch):
-    """The PSF the exposures were drawn with, in place of a ``.psf`` model."""
-    def evaluate(path, exp, ccd, pos, offsets=None, **_):
-        w = _wcs(int(exp) - 200)
-        local = sp.get_galsim_jacobian(w, *w.wcs.crval)
-        shift = np.zeros((len(pos), 2)) if offsets is None else offsets
-        return np.stack([
-            PSF.drawImage(nx=51, ny=51, wcs=local, offset=tuple(o)).array for o in shift
-        ])
-
-    monkeypatch.setattr(ex, "evaluate_galaxy_psf", evaluate)
+    monkeypatch.setattr(ex, "evaluate_galaxy_psf", drawn_psf)
 
 
 def exposures(root, psfs=None):
@@ -415,23 +416,6 @@ def test_a_patch_that_fails_leaves_the_others(field, monkeypatch, caplog, backen
     assert any(f"patch {MID} not searched" in m for m in caplog.messages)
     y = GRID.plane(rows["ra"], rows["dec"])[:, 1]
     assert len(y) and np.all(y > CELL / 2 - 1)
-
-
-@pytest.mark.usefixtures("small_jax_batches")
-def test_jax_engine_finds_and_fits_the_rows_numba_does(field):
-    pytest.importorskip("jax")
-    tile = [(0.0, 3.0), (9.0, -8.0)]
-    a, b = run(field, tile), run(field, tile, backend="jax")
-    for t in nm.METACAL_TYPES:
-        assert np.array_equal(a[t]["detected"], b[t]["detected"])
-        on = a[t]["detected"] == 1
-        for key in ("ra", "dec"):
-            assert np.allclose(a[t][key][on], b[t][key][on], atol=1e-7), (t, key)
-        for key in ("det_area", "det_status", "flags", "id"):
-            assert np.array_equal(a[t][key], b[t][key]), (t, key)
-        for key in ("g1", "g2"):
-            assert np.allclose(a[t][key][on], b[t][key][on], atol=2e-3), (t, key)
-        assert np.allclose(a[t]["T"][on], b[t]["T"][on], atol=2e-3), t
 
 
 def test_z_joins_every_row_where_it_is(field, monkeypatch):

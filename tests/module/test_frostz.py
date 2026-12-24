@@ -143,6 +143,22 @@ def test_threads_and_batches_do_not_change_the_result(bundle_path, galaxies):
         np.testing.assert_array_equal(one[name], four[name])
 
 
+def test_each_bundle_is_fitted_with_its_own_templates(
+    bundle_path, galaxies, tmp_path
+):
+    """Two bundles of one shape in one process: JAX gives each its own."""
+    with np.load(bundle_path) as data:
+        mirrored = dict(data)
+    mirrored["b_ln"] = -mirrored["b_ln"]
+    np.savez(tmp_path / "mirrored.npz", **mirrored)
+    first, second = (
+        _fit(path, galaxies, backend="jax")["B_LN"]
+        for path in (bundle_path, tmp_path / "mirrored.npz")
+    )
+    assert np.abs(first).max() > 1e-3
+    np.testing.assert_allclose(second, -first, rtol=1e-5)
+
+
 def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
     """Rows keep the order of the input, unfitted objects included."""
     pa = pytest.importorskip("pyarrow")

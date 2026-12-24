@@ -292,6 +292,40 @@ sp container exec python workflow/scripts/compare_runs.py summarize <products_di
 sp container exec python workflow/scripts/compare_runs.py compare reference.json mine.json
 ```
 
+## CPU and GPU engines
+
+Each stage that can use a GPU gives the same answer there as on a CPU. "Same
+inputs" below is the stage run on both from one set of real inputs of tile
+254.289, so that nothing is carried over from the stage before; "tests" is the
+largest difference in `tests/module/test_jax_cpu_gpu_parity.py`, on simulated
+inputs. Differences are in units of each quantity's own error unless stated.
+Measured on candide (n03, RTX 8000; n36, L40S; CPU engines on n35 and n36, EPYC 9335).
+
+| stage | key | CPU / GPU engine | tests | same inputs, real tile | faster on candide |
+|---|---|---|---|---|---|
+| pixel PSF fit | `psf_backend` | JAX / JAX | `test_pixel_psf_fit`: 1e-11 of the stamp's peak | three real exposures: 3e-8 of the peak, 5e-6 of the ellipticity's error; on one CPU, changing the last digit of the pixels moves one of them by 5e-9 | GPU: 11 exposures in 286 s on the RTX 8000, 1,355 s one after another on 2 cores |
+| detection map (`detect_kernel: coadd_psf_map`) | `detect_backend` | SciPy / JAX | `test_detection_image`: 0.003 of the map's noise | real image, simulated PSFs: 0.008 of the noise, beside a star of 2e4; 99.9% of pixels within 0.0005 | CPU: 1.8 s on one core, 3 to 4 s on the L40S with JAX's start, so `auto` is the CPU |
+| Tractor | `tractor.backend` | JAX, or NumPy / JAX | `test_tractor_*`: same shapes, flux 2e-4, and 2e-3 next to a source at S/N 3000 | same shapes: flux 4e-6 (median), at most 0.003 below S/N 70 outside close blends; GAaP at most 2e-4 there. Fitted shapes: see below | GPU: two tiles with photo-z in 547 s on the RTX 8000, 808 s on 8 cores |
+| frostz | `frostz.backend` | numba / JAX | `test_frostz`: Z_PHOT 0.0005, B_LN 2e-6 absolute | Z_PHOT 1e-7 absolute (median), within 0.01 for all but 48 of 37,237 galaxies | GPU: 37,000 galaxies in 4 s on the L40S, 48 s with numba on 2 cores |
+| ngmix | `ngmix_backend` | numba / JAX | `test_ngmix_*`, the GPU server's path included: 2e-12, and 4e-6 with per-image detection, which searches in float32; same detections, steps and flags | stamps around the tile's objects: 9e-12 over 6,277 rows, same detections, steps and flags | **CPU** on the RTX 8000: 81,000 objects took 8,556 s, against 6,999 s summed over one-core jobs, so it does less than one core. The L40S does the work of about four cores |
+
+The stamps of a colour-dependent PSF are made on the CPU in every run.
+
+**Tractor's fitted shapes.** At the same shapes the engines agree to rounding.
+The fit takes twelve steps, and a scene with a bright star, or with a source at
+the lowest allowed Sersic index (0.5), often has not reached its minimum by
+then; where it stops depends on the last digits. Between a CPU and a GPU the
+median flux moves by 1e-4 of its error, but 2% of galaxies move by more than
+0.1 (1% of a shear selection), and photo-z and the PSF at the galaxy's colour
+move with them. Two CPU engines differ in the same way, and so does one engine
+when the positions change by 4e-7 arcsec. GAaP fluxes involve no fit and do not
+have this tail. End to end, the mean shear of the two tiles' selected galaxies
+moves by 3e-6 and the response by 4e-5.
+
+Two runs whose tables are compared row by row should use the same engine;
+`compare_runs.py` calls a CPU and a GPU run of the same tiles statistically
+identical.
+
 ## ngmix backends
 
 `ngmix_backend:` in a run config picks the engine that computes metacal and
