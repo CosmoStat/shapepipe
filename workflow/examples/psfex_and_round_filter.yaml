@@ -9,7 +9,7 @@ tile_list: /path/to/tiles.txt
 psf_star_selection: star_selection
 psfex_reg_prior: fp_global
 psf_reserve_ref_n: 0
-psf_star_thresh: 22
+psf_star_thresh: null   # the 22 of the configuration files
 detect_kernel: null
 
 # Read where a run names tractor.band_dirs: no second fit of objects on a bad sky.

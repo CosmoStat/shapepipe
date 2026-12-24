@@ -524,7 +524,9 @@ if PSF_STAR_SPLIT_MODE not in ("sky", "exposure"):
         f"Invalid psf_star_split_mode={PSF_STAR_SPLIT_MODE!r}; expected 'sky' or 'exposure'.")
 # Factor on the star noise the joint_stars star field assumes (1 = fitted).
 PSF_STAR_FIELD_EPS = str(config.get("psf_star_field_eps") or "1")
-PSF_STAR_THRESH = str(config.get("psf_star_thresh") or "")
+# Only a fitted PSF has stars to count.
+PSF_STAR_THRESH = str(
+    config.get("psf_star_thresh") or "") if PSF_MODEL == "psfex" else ""
 PSFEX_REG_STAR_THRESH = str(config.get("psfex_reg_star_thresh") or "")
 PSF_BACKEND = str(config.get("psf_backend") or "").strip().lower()
 if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):

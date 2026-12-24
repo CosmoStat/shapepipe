@@ -13,4 +13,4 @@ ngmix_backend: stock
 psf_star_selection: star_selection
 psfex_reg_prior: fp_global
 psf_reserve_ref_n: 0
-psf_star_thresh: 22
+psf_star_thresh: null   # the 22 of the configuration files

@@ -147,8 +147,8 @@ def test_per_image_detection_off_leaves_dag_unchanged(tmp_path, resolve_dag):
 
 
 @pytest.mark.parametrize("extra, args", [
-    ({}, ["--pattern star_split_ratio_90"]),
-    ({"psf_star_selection": "star_selection_hsm_gaia"}, []),
+    ({}, ["--pattern star_split_ratio_90", "--star-thresh 10"]),
+    ({"psf_star_selection": "star_selection_hsm_gaia", "psf_star_thresh": None}, []),
     ({"psf_star_thresh": 12}, ["--pattern star_split_ratio_90", "--star-thresh 12"]),
 ])
 @pytest.mark.parametrize("kernel", ["coadd_psf_map", None])
