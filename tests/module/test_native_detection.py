@@ -175,12 +175,31 @@ def test_pixel_masks_and_star_locus():
     mn[:30] = nd.MASK_STAR_BODY | nd.MASK_STAR_HALO
     mn[30:35] = nd.MASK_PIXEL_DEFECT
     binary = np.arange(n_stars + n_gals) == 0
-    sf, mode = nd.select_tile_stars(mag, fr, flg, mn, binary=binary)
+    sf, mode = nd.select_tile_stars(
+        mag, fr, flg, mn, *rng.uniform(0, 1e4, (2, len(mag))), binary=binary)
     assert abs(mode - 2.10) < 0.05
     assert not sf[0]
     assert sf[1:30].sum() >= 25
     assert not np.any(sf[30:35])
     assert sf[n_stars:].sum() <= 2
+
+
+def test_stars_are_found_on_both_sides_of_a_jump_in_seeing():
+    """Half a tile has stars 0.3 pixels larger, beyond the locus' width."""
+    rng = np.random.default_rng(3)
+    x, y = rng.uniform(0, 1e4, (2, 1600))
+    star = np.arange(1600) < 400
+    fr = np.where(
+        star, np.where(x < 5000, 2.35, 2.65) + rng.normal(0, 0.03, 1600),
+        rng.uniform(2.5, 7.0, 1600),
+    )
+    none = np.zeros(1600, np.int32)
+    chosen, _ = nd.select_tile_stars(
+        rng.uniform(18.0, 20.5, 1600), fr, none, none, x, y
+    )
+    for side in (x < 5000, x > 5000):
+        assert chosen[star & side].mean() > 0.9
+    assert chosen[~star].sum() < 0.15 * chosen.sum()
 
 
 def test_native_columns_through_the_catalogue(tmp_path, monkeypatch):

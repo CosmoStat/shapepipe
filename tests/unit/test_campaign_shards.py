@@ -250,6 +250,7 @@ def stream(tmp_path, monkeypatch):
     exposure = dict(zip(tiles, ("2000000", "2000000", "2000001", "2000001")))
     queue, fetched, submitted = {}, [], []
     stage = shards.stage_cadc
+    monkeypatch.setattr(stage, "check_certificate", lambda cert: None)
     monkeypatch.setattr(stage, "absent_from_archive", lambda files, cert: [])
     monkeypatch.setattr(stage, "exposure_ids", lambda p: [exposure[p.name[5:12]]])
     monkeypatch.setattr(shards.Campaign, "queued", lambda self: dict(queue))
@@ -384,6 +385,7 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
         return [p for p in files if p.name in (
             "WISHES.202.273.z.fits", "WISHES.203.273.z.fits",
             "PSS.DR4gold.203.273.z.fits")]
+    monkeypatch.setattr(shards.stage_cadc, "check_certificate", lambda cert: None)
     monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", absent)
     (tmp_path / "tiles.txt").write_text("201.273\n202.273\n203.273\n")
     run = tmp_path / "run.yaml"
