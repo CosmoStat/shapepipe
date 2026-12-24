@@ -216,7 +216,7 @@ PATCH_BATCH = 24
 # recovered PSF shape/size are flat across 1e-4..1e-6). See
 # make_ngmix_observation.
 # @sc [decision:shape_measurement.psf_likelihood_noise]
-PSF_NOISE = 1e-5
+from shapepipe.modules.ngmix_package.batches import PRIOR_PARS, PSF_NOISE
 
 
 class MetacalResult(NamedTuple):
@@ -639,16 +639,16 @@ def get_prior(pixel_scale, rng, T_range=None, F_range=None):
     @sc [decision:shape_measurement.fit_priors]
     """
     if T_range is None:
-        T_range = [-1.0, 1.0e3]
+        T_range = [PRIOR_PARS["T_min"], PRIOR_PARS["T_max"]]
     if F_range is None:
-        F_range = [-100.0, 1.0e9]
+        F_range = [PRIOR_PARS["F_min"], PRIOR_PARS["F_max"]]
 
     cen_prior = ngmix.priors.CenPrior(
         cen1=0.0, cen2=0.0,
         sigma1=pixel_scale, sigma2=pixel_scale,
         rng=rng,
     )
-    g_prior = ngmix.priors.GPriorBA(sigma=0.4, rng=rng)
+    g_prior = ngmix.priors.GPriorBA(sigma=PRIOR_PARS["g_sigma"], rng=rng)
     T_prior = ngmix.priors.FlatPrior(minval=T_range[0], maxval=T_range[1], rng=rng)
     F_prior = ngmix.priors.FlatPrior(minval=F_range[0], maxval=F_range[1], rng=rng)
 
@@ -1528,9 +1528,9 @@ class Ngmix(object):
                 "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
                 + f" only, not '{metacal_psf}'"
             )
-        if hsc_z_path is not None and backend != "numba":
+        if hsc_z_path is not None and backend not in ("numba", "jax"):
             raise ValueError(
-                f"the HSC z band needs NGMIX_BACKEND = numba, not {backend}"
+                f"the HSC z band needs NGMIX_BACKEND = numba or jax, not {backend}"
             )
 
         if per_image_detection and (
@@ -4154,6 +4154,7 @@ class JaxBackend(StockBackend):
         self._run = one_at_a_time
 
     def detect(self, stamps, owners):
+        from ngmix.gexceptions import BootPSFFailure
         from shapepipe.modules.ngmix_package import per_image_detection as pid
         from shapepipe.modules.ngmix_package.batches import obs_arrays
 
@@ -4169,6 +4170,9 @@ class JaxBackend(StockBackend):
             built.items(), objs, self._run(objs, [1.0] * len(objs), "patches"),
         ):
             n_e = len(gal_obs)
+            if not np.all(m["psf_ok"][:n_e]):
+                out[k] = BootPSFFailure("adaptive moments failed on the PSF stamp")
+                continue
             coadder = pid.coadder_from_arrays(
                 o["jac"], o["offset"], o["weight"], pid.defect_masks(gal_obs),
                 m["nvf"][:n_e], m["tables"][:n_e], m["sigma"][:n_e],
@@ -4178,11 +4182,47 @@ class JaxBackend(StockBackend):
             )
         return out
 
+    def _build_z_obs(self, job):
+        blend = (
+            "none" if self._per_image
+            else self._obs_kwargs.get("blend_handling", "noisefill")
+        )
+        z_kw = {
+            k: self._obs_kwargs[k]
+            for k in (
+                "centroid_source", "defect_weighting",
+                "defect_fill", "metacal_noise",
+            )
+            if k in self._obs_kwargs
+        }
+        if not self._per_image:
+            z_kw["object_number"] = job.obj_id
+            if "dilate_neighbour" in self._obs_kwargs:
+                z_kw["dilate_neighbour"] = self._obs_kwargs["dilate_neighbour"]
+        return z_observation(job.stamp, job.rng, blend, **z_kw)
+
+    def _retry_without_z(self, jobs, out, retry_items):
+        """Refit objects whose joint z step failed on their r epochs alone."""
+        if not retry_items:
+            return
+        retry_jobs = []
+        for k, err in retry_items:
+            job = jobs[k]
+            job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
+            job.stamp.epoch_failures.clear()
+            prior, rng = object_prior(job.stamp)
+            retry_jobs.append(job._replace(prior=prior, rng=rng))
+        for (k, _), res in zip(retry_items, self.fit(retry_jobs)):
+            out[k] = res
+
     def fit(self, jobs):
-        from shapepipe.modules.ngmix_package.batches import obs_arrays
+        from shapepipe.modules.ngmix_package.batches import (
+            obs_arrays,
+            psf_epoch_fits,
+        )
 
         out = [None] * len(jobs)
-        idx, objs, cen_sigmas = [], [], []
+        idx, objs, cen_sigmas, z_obs_list = [], [], [], []
         for k, job in enumerate(jobs):
             try:
                 obs = build_observations(
@@ -4192,23 +4232,52 @@ class JaxBackend(StockBackend):
             except Exception as err:
                 out[k] = err
                 continue
+            z_obs = None
+            if job.stamp.z is not None:
+                try:
+                    z_obs = self._build_z_obs(job)
+                except Exception as err:
+                    job.stamp.z = None
+                    job.stamp.z_psf = None
+                    job.stamp.z_failure = err
+            all_obs = list(obs) + ([z_obs] if z_obs is not None else [])
             idx.append(k)
-            objs.append(obs_arrays(obs))
+            objs.append(obs_arrays(all_obs, joint=z_obs is not None))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
+            z_obs_list.append(z_obs)
+        if not idx:
+            return out
+        retry_items = []
         if self._per_image:
             results = self._fit_per_image(
-                [jobs[k] for k in idx], objs, cen_sigmas
+                [jobs[k] for k in idx], objs, cen_sigmas, z_obs_list
             )
+            for k, r in zip(idx, results):
+                if isinstance(r, Exception) and jobs[k].stamp.z is not None:
+                    retry_items.append((k, r))
+                else:
+                    out[k] = r
         else:
-            results = [
-                MetacalResult(r["resdict"], r["reconv"], r["orig"])
-                for r in self._run(objs, cen_sigmas)
-            ]
-        for k, r in zip(idx, results):
-            out[k] = r
+            raw = self._run(objs, cen_sigmas)
+            for k, o, r in zip(idx, objs, raw):
+                try:
+                    reconv_fits, orig_fits = psf_epoch_fits(
+                        r["psf"], len(o["image"])
+                    )
+                    reconv, orig = split_z_psf(
+                        jobs[k].stamp, reconv_fits, orig_fits
+                    )
+                except Exception as err:
+                    if jobs[k].stamp.z is not None:
+                        retry_items.append((k, err))
+                    else:
+                        out[k] = err
+                    continue
+                out[k] = MetacalResult(r["resdict"], reconv, orig)
+        self._retry_without_z(jobs, out, retry_items)
         return out
 
-    def _fit_per_image(self, jobs, objs, cen_sigmas):
+    def _fit_per_image(self, jobs, objs, cen_sigmas, z_obs_list):
         """Metacal of every stamp, then the cold fits of every row on it.
 
         @sc [decision:detection.per_image_detection]
@@ -4216,37 +4285,56 @@ class JaxBackend(StockBackend):
         from shapepipe.modules.ngmix_package import per_image_detection as pid
         from shapepipe.modules.ngmix_package.batches import (
             TYPES,
-            psf_dicts,
+            psf_epoch_fits,
             row_arrays,
         )
 
         mcal = self._run(objs, cen_sigmas, "metacal")
+        results = [None] * len(jobs)
+        psfs = {}
         rows, row_cs, owners = [], [], []
-        for k, (job, o, m) in enumerate(zip(jobs, objs, mcal)):
+        for k, (job, o, m, z_obs) in enumerate(
+            zip(jobs, objs, mcal, z_obs_list)
+        ):
             n_e, n = o["image"].shape[:2]
+            try:
+                reconv_fits, orig_fits = psf_epoch_fits(m, n_e)
+                psfs[k] = split_z_psf(job.stamp, reconv_fits, orig_fits)
+            except Exception as err:
+                results[k] = err
+                continue
             c = (n - 1) / 2.0
             wts, sigma = m["weights"][:n_e], m["sigma"][:n_e]
             epochs = pid.stamp_epochs(o["jac"], o["offset"], (n, n))
-            names = fitted_epochs(job.stamp)
+            r_names = fitted_epochs(job.stamp)
+            z_bmask = pid.defect_masks([z_obs])[0] if z_obs is not None else None
+            z_sigma = sigma[-1] if z_obs is not None else None
+            z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
             for row in job.rows:
-                masks, origins = pid.row_on_stamp(row, epochs, names, (n, n))
+                joint, n_use, masks, origins = pid.prepare_row_for_stamp(
+                    row, epochs, r_names, (n, n),
+                    z_bmask, z_sigma, z_psf_wrong,
+                )
                 rows.append(row_arrays(
-                    m["images"][row["type"], :n_e], wts * ~masks, o["jac"],
-                    origins - c, sigma * sigma,
+                    m["images"][row["type"], :n_use], wts[:n_use] * ~masks,
+                    o["jac"][:n_use], origins - c, sigma[:n_use] ** 2,
+                    joint=joint,
                 ))
                 row_cs.append(cen_sigmas[k])
                 owners.append((k, row["type"], row))
         per_type = [[[] for _ in TYPES] for _ in objs]
-        for (k, t, row), fit in zip(owners, self._run(rows, row_cs, "fit_rows")):
-            fit.update(pid.detection_columns(row))
-            per_type[k][t].append(fit)
-        results = []
-        for k, m in enumerate(mcal):
-            psf = psf_dicts({key: [v] for key, v in m.items()}, 0)
-            results.append(PerImageResult(
+        if rows:
+            for (k, t, row), fit in zip(
+                owners, self._run(rows, row_cs, "fit_rows")
+            ):
+                fit.update(pid.detection_columns(row))
+                per_type[k][t].append(fit)
+        for k in psfs:
+            reconv, orig = psfs[k]
+            results[k] = PerImageResult(
                 rows=pid.slot_rows(per_type[k], TYPES),
-                reconv=psf["reconv"], orig=psf["orig"],
-            ))
+                reconv=reconv, orig=orig,
+            )
         return results
 
     def single_epoch(self, jobs):

@@ -616,7 +616,7 @@ single_epoch_metacal_noise: ""
 # its own image's r detection. A row keeps to r where the coadd's mask plane
 # REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
 # NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
-# limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
+# limit that pass only through z bias the shear. Needs ngmix_backend numba, jax or auto. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
 # Tile detection (tile_detect). The defaults below apply where tile_detection is

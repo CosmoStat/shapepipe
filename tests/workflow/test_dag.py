@@ -476,28 +476,29 @@ def test_a_metacal_kernel_the_engine_lacks_fails_during_parse(
 
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
-    to the merged catalogue's list, with per-image detection too; only the
-    numba engine takes it."""
-    campaign = Campaign(tmp_path / "rz", "data", "psfex")
-    campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
-                           ngmix_backend="numba")
-    campaign.write_config()
-    with resolve_dag(campaign) as dag:
-        for job in dag.jobs_for("tile_ngmix"):
-            assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
-        (merge,) = dag.jobs_for("final_cat_merge")
-        # The z columns follow final_cat.param in the composed list, however
-        # the composition is spelled (cat a b, or cat a; cat b).
-        assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
-                         merge.shellcmd)
+    to the merged catalogue's list, with per-image detection too; numba, jax
+    and auto take it, stock refuses it."""
+    for backend in ("numba", "jax", "auto"):
+        campaign = Campaign(tmp_path / f"rz-{backend}", "data", "psfex")
+        campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
+                               ngmix_backend=backend)
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            for job in dag.jobs_for("tile_ngmix"):
+                assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
+            (merge,) = dag.jobs_for("final_cat_merge")
+            # The z columns follow final_cat.param in the composed list, however
+            # the composition is spelled (cat a b, or cat a; cat b).
+            assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
+                             merge.shellcmd)
 
-    jax = Campaign(tmp_path / "rz-jax", "data", "psfex")
-    jax.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
-                      ngmix_backend="jax")
-    jax.write_config()
+    stock = Campaign(tmp_path / "rz-stock", "data", "psfex")
+    stock.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
+                        ngmix_backend="stock", per_image_detection=False)
+    stock.write_config()
     with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
-        with resolve_dag(jax):
-            pytest.fail("a joint r + z fit on jax must fail at parse time")
+        with resolve_dag(stock):
+            pytest.fail("a joint r + z fit on stock must fail at parse time")
 
 
 def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):

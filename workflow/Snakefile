@@ -820,10 +820,10 @@ for _key, _value, _allowed in (
     if _value and _value not in _allowed:
         raise WorkflowError(
             f"Invalid {_key}={_value!r}; expected one of {list(_allowed)}.")
-if HSC_Z_DIR and NGMIX_BACKEND != "numba":
+if HSC_Z_DIR and NGMIX_BACKEND not in ("numba", "jax", "auto"):
     raise WorkflowError(
-        "hsc_z_dir needs ngmix_backend: numba, the engine that fits two bands;"
-        f" got {NGMIX_BACKEND or 'stock'}.")
+        "hsc_z_dir needs ngmix_backend: numba, jax or auto, the engines that"
+        f" fit two bands; got {NGMIX_BACKEND or 'stock'}.")
 
 # stock runs every kernel; auto may take either engine.
 _KERNELS = {"numba": ("fitgauss",), "jax": ("fitgauss", "azgauss"),

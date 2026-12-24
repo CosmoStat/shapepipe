@@ -22,7 +22,20 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .batches import DECONV_FLOOR, SHEAR_STEP, lanes, shear_matrices
+from .batches import (
+    ADMOM_ETOL,
+    ADMOM_MAXITER,
+    ADMOM_TTOL,
+    DECONV_FLOOR,
+    LANCZOS15_KRANGE_PIX,
+    PSF_DILATION_MAX,
+    SHEAR_STEP,
+    TYPES,
+    default_pad_and_npix,
+    good_fft_size,
+    lanes,
+    shear_matrices,
+)
 from .per_image_detection import NOISE_SIGMAS
 
 # Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
@@ -37,32 +50,7 @@ _QUINTIC_COEFFS_NP = np.array(
 )
 
 # Standard 5 MetaCal views: noshear, 1p, 1m, 2p, 2m
-METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
-
-# Lanczos-15 interpolant k-range in pixel units (pi * (1 + 1/15) ~ 3.4375; exact
-# value from galsim.InterpolatedImage(x_interpolant='lanczos15', calculate_maxk=False).maxk)
-LANCZOS15_KRANGE_PIX = 12.683997213225977  # exact GalSim 2.8.5 lanczos15 maxk in pixel units
-
-
-def good_fft_size(n: int) -> int:
-    """GalSim-compatible good FFT size (2^a * 3^b >= n)."""
-    best = 1
-    while best < n:
-        best *= 2
-    for base in (1, 3):
-        v = base
-        while v < n:
-            v *= 2
-        if v < best:
-            best = v
-    return best
-
-
-def default_pad_and_npix(dim: int) -> tuple[int, int]:
-    """As :func:`.numba_metacal.default_pad_and_npix`."""
-    npad = good_fft_size(4 * dim)
-    npix = max(128, good_fft_size(3 * dim // 2)) if dim > 64 else 128
-    return npad, npix
+METACAL_TYPES = TYPES
 
 
 def _ring_mask_and_index_np(npad: int) -> tuple[np.ndarray, np.ndarray]:
@@ -340,9 +328,9 @@ def _fusion_filters_single_epoch(
 def admom_single_psf_jax(
     psf_img: jax.Array,
     jmat: jax.Array,
-    maxiter: int = 100,
-    etol: float = 1e-5,
-    Ttol: float = 1e-5,
+    maxiter: int = ADMOM_MAXITER,
+    etol: float = ADMOM_ETOL,
+    Ttol: float = ADMOM_TTOL,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
     """Exact pure-JAX port of ngmix.admom.AdmomFitter on a single PSF stamp.
 
@@ -463,6 +451,26 @@ def admom_single_psf_jax(
     return e1_out, e2_out, T_out, conv & (~failed)
 
 
+def _fitgauss_target_sigma_and_ok(
+    psf_img: jax.Array,
+    jmat: jax.Array,
+    step: float = SHEAR_STEP,
+) -> tuple[jax.Array, jax.Array]:
+    """Compute dilated fitgauss target PSF sigma [arcsec] and convergence flag."""
+    e1, e2, T, ok = admom_single_psf_jax(psf_img, jmat)
+    psf_ok = ok & (T > 0.0)
+    det = jnp.abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
+    T_safe = jnp.where(psf_ok, T, 4.0 * det)
+    e1_s = jnp.where(psf_ok, e1, 0.0)
+    e2_s = jnp.where(psf_ok, e2, 0.0)
+
+    e_mag = jnp.hypot(e1_s, e2_s)
+    dilation = jnp.sqrt(1.0 + e_mag)
+    dilation = jnp.minimum(1.0 + 2.0 * (dilation - 1.0), PSF_DILATION_MAX)
+    sigma_base = jnp.sqrt(0.5 * T_safe * dilation)
+    return sigma_base * (1.0 + 2.0 * step), psf_ok
+
+
 def fitgauss_target_sigma_jax(
     psf_img: jax.Array,
     jmat: jax.Array,
@@ -472,19 +480,7 @@ def fitgauss_target_sigma_jax(
 
     Mirrors ngmix.metacal.fitgauss_target_psf.get_fitgauss_target_psf + dilate(1 + 2*step).
     """
-    e1, e2, T, ok = admom_single_psf_jax(psf_img, jmat)
-    # Fallback to simple unweighted second moments if admom fails
-    det = jnp.abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
-    T_safe = jnp.where(ok & (T > 0.0), T, 4.0 * det)
-    e1_s = jnp.where(ok, e1, 0.0)
-    e2_s = jnp.where(ok, e2, 0.0)
-
-    # Largest eigenvalue of [[Irr, Irc], [Irc, Icc]] is (T/2) * (1 + |e|)
-    e_mag = jnp.hypot(e1_s, e2_s)
-    dilation = jnp.sqrt(1.0 + e_mag)
-    dilation = jnp.minimum(1.0 + 2.0 * (dilation - 1.0), 1.1)
-    sigma_base = jnp.sqrt(0.5 * T_safe * dilation)
-    return sigma_base * (1.0 + 2.0 * step)
+    return _fitgauss_target_sigma_and_ok(psf_img, jmat, step=step)[0]
 
 
 def azgauss_target_sigma_jax(
@@ -765,9 +761,10 @@ def make_batched_metacal_fn(
 
     def _one_epoch(img, noi, psf, wt, jmat):
         if psf_mode == "fitgauss":
-            sig_t = fitgauss_target_sigma_jax(psf, jmat, step=step)
+            sig_t, psf_ok = _fitgauss_target_sigma_and_ok(psf, jmat, step=step)
         elif psf_mode == "azgauss":
             sig_t = azgauss_target_sigma_jax(psf, jmat, npad=npad, step=step)
+            psf_ok = jnp.bool_(True)
         else:
             raise ValueError(f"Unsupported psf_mode={psf_mode!r}")
 
@@ -790,7 +787,7 @@ def make_batched_metacal_fn(
             noise_table=noise_table,
         )
         ims_5, nvf = out[:2]
-        return (ims_5, wt / nvf, sig_t, nvf) + tuple(out[2:])
+        return (ims_5, wt / nvf, sig_t, nvf, psf_ok) + tuple(out[2:])
 
     # Micro-batch across epochs, at most 256 of 51 pixels at a time and fewer larger ones, so
     # H100 SMs stay 100% saturated while peak VRAM stays bounded (~4-8 GB) even at B=1024+ galaxies!
@@ -815,7 +812,7 @@ def make_batched_metacal_fn(
             flat = jax.lax.map(_one_epoch_packed, packed, batch_size=mb)
         else:
             flat = jax.vmap(_one_epoch_packed)(packed)
-        ims_flat, wt_flat, sig_flat, nvf_flat = flat[:4]
+        ims_flat, wt_flat, sig_flat, nvf_flat, ok_flat = flat[:5]
         # Reshape (B*E, 5, N, N) -> (B, 5, E, N, N)
         mcal_images = ims_flat.reshape(B, E, 5, N, N).transpose(0, 2, 1, 3, 4)
         return (
@@ -823,6 +820,7 @@ def make_batched_metacal_fn(
             wt_flat.reshape(B, E, N, N),
             sig_flat.reshape(B, E),
             nvf_flat.reshape(B, E),
-        ) + tuple(t.reshape(B, E, -1) for t in flat[4:])
+            ok_flat.reshape(B, E),
+        ) + tuple(t.reshape(B, E, -1) for t in flat[5:])
 
     return run_batch

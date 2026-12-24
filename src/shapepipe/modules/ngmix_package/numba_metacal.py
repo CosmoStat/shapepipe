@@ -36,57 +36,56 @@ from ngmix.gexceptions import BootPSFFailure
 from numba import njit
 from scipy import fft as sp_fft
 
-from shapepipe.utilities.hsc import psf_wrong_at
-
 from .batches import (
+    ADMOM_ETOL,
+    ADMOM_MAXITER,
+    ADMOM_TTOL,
     DECONV_FLOOR,
+    DET_MIN,
     FIT_FAILED,
+    FLUX_INIT_MAX,
+    FLUX_INIT_MIN,
+    G_MAX,
+    INIT_T,
+    LANCZOS15_KRANGE_PIX,
     LM_PARS,
+    LM_STEP_PARS,
+    PSF_DILATION_MAX,
+    RETRY_T,
     SHEAR_STEP,
+    TYPES,
+    assemble_fit_result,
+    default_pad_and_npix,
+    good_fft_size as _good_fft_size,
     obs_arrays,
+    prior_bounds,
     shear_matrices,
+    start_pars as _start,
+    tag_band_result,
 )
 from .per_image_detection import (
     coadder_from_arrays,
+    defect_masks,
     detection_columns,
     filtered_noise,
-    defect_masks,
     patch_rows,
-    row_on_stamp,
+    prepare_row_for_stamp,
     slot_rows,
     stamp_epochs,
-    visible,
 )
 
-METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
+METACAL_TYPES = TYPES
 
-
-# galsim.InterpolatedImage(x_interpolant='lanczos15') maxk, in pixel units.
-LANCZOS15_KRANGE_PIX = 12.683997213225977
-
-
-def _good_fft_size(n):
-    """GalSim's good FFT size: the smallest 2^a or 3 * 2^a >= n."""
-    best = 1
-    while best < n:
-        best *= 2
-    v = 3
-    while v < n:
-        v *= 2
-    return min(best, v)
-
-
-def default_pad_and_npix(dim):
-    """(k-table size, output FFT size) for a ``dim`` stamp.
-
-    GalSim's, up to 64 pixels. A patch's output FFT is 1.5 times the patch:
-    in its cell the images are those of GalSim's size to 2e-3 of the pixel
-    noise.
-    """
-    npad = _good_fft_size(4 * dim)
-    npix = max(128, _good_fft_size(3 * dim // 2)) if dim > 64 else 128
-    return npad, npix
-
+_INIT_LAM = LM_STEP_PARS["init_lam"]
+_LAM_DOWN = LM_STEP_PARS["lam_down"]
+_LAM_UP = LM_STEP_PARS["lam_up"]
+_LAM_MIN = LM_STEP_PARS["lam_min"]
+_LAM_MAX = LM_STEP_PARS["lam_max"]
+_LAM_EXHAUSTED = LM_STEP_PARS["lam_exhausted"]
+_GRAD_TOL = LM_STEP_PARS["grad_tol"]
+_DIAG_FLOOR = LM_STEP_PARS["diag_floor"]
+_DIAG_REG = LM_STEP_PARS["diag_reg"]
+_COV_REG = LM_STEP_PARS["cov_reg"]
 
 _SHEAR_MATS = shear_matrices()
 
@@ -539,7 +538,7 @@ def psf_sigma(psf_img, jmat):
     e2_old = 1e9
     T_old = 1e9
     ok = False
-    for _ in range(100):
+    for _ in range(ADMOM_MAXITER):
         det = irr * icc - irc * irc
         if det <= 1e-200:
             break
@@ -605,7 +604,7 @@ def psf_sigma(psf_img, jmat):
         Irc = 0.5 * M2
         e1 = (Icc - Irr) / Tm
         e2 = 2.0 * Irc / Tm
-        if abs(e1 - e1_old) < 1e-5 and abs(e2 - e2_old) < 1e-5 and abs(Tm / T_old - 1.0) < 1e-5:
+        if abs(e1 - e1_old) < ADMOM_ETOL and abs(e2 - e2_old) < ADMOM_ETOL and abs(Tm / T_old - 1.0) < ADMOM_TTOL:
             ok = True
             break
         detm = Irr * Icc - Irc * Irc
@@ -630,7 +629,7 @@ def psf_sigma(psf_img, jmat):
         return 0.0, False
     T_out = irr + icc
     emag = math.hypot((icc - irr) / T_out, 2.0 * irc / T_out)
-    dil = min(1.0 + 2.0 * (math.sqrt(1.0 + emag) - 1.0), 1.1)
+    dil = min(1.0 + 2.0 * (math.sqrt(1.0 + emag) - 1.0), PSF_DILATION_MAX)
     return math.sqrt(0.5 * T_out * dil), True
 
 
@@ -755,9 +754,8 @@ def metacal_epoch(
 # failure handling are the same.
 
 # A fit's parameters are valid while |g| < G_MAX and every epoch's convolved
-# covariance is positive definite (det and trace above DET_MIN).
-G_MAX = 0.998
-DET_MIN = 1.0e-12
+# covariance is positive definite (det and trace above DET_MIN) — both in
+# batches.py.
 
 
 @njit(cache=True)
@@ -1110,14 +1108,14 @@ def _lm(
     cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
     if not math.isfinite(cost):
         return pars, False, 0, chi2, H, s2n_num, s2n_den
-    lam = 1.0e-3
+    lam = _INIT_LAM
     loose = False
     A = np.empty((n_par, n_par))
     for it in range(max_iter):
         for a in range(n_par):
             for b in range(n_par):
                 A[a, b] = H[a, b]
-            A[a, a] += lam * max(H[a, a], 1.0e-6) + 1.0e-12
+            A[a, a] += lam * max(H[a, a], _DIAG_FLOOR) + _DIAG_REG
         dp = np.linalg.solve(A, -grad)
         if not np.all(np.isfinite(dp)):
             dp[:] = 0.0
@@ -1138,14 +1136,14 @@ def _lm(
                 pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band
             )
             cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
-            lam = max(lam * 0.3, 1.0e-10)
+            lam = max(lam * _LAM_DOWN, _LAM_MIN)
             loose = rel_df < accept_tol or rel_dx < accept_tol
             if rel_df < ftol or rel_dx < xtol:
                 return pars, True, it + 1, chi2, H, s2n_num, s2n_den
-        elif lam >= 1.0e9:
+        elif lam >= _LAM_EXHAUSTED:
             return (
                 pars,
-                math.sqrt(np.sum(grad * grad)) < 1.0e-2,
+                math.sqrt(np.sum(grad * grad)) < _GRAD_TOL,
                 it + 1,
                 chi2,
                 H,
@@ -1153,7 +1151,7 @@ def _lm(
                 s2n_den,
             )
         else:
-            lam = min(lam * 5.0, 1.0e10)
+            lam = min(lam * _LAM_UP, _LAM_MAX)
     return pars, loose, max_iter, chi2, H, s2n_num, s2n_den
 
 
@@ -1186,58 +1184,40 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
         ``flux_err`` per band, and ``s2n_band``, the S/N of each band's
         epochs alone through the same fitted profile.
     """
-    cen_sigma = prior.cen_prior.sigma1
-    g_sigma = prior.g_prior.sigma
+    cen_sigma, g_sigma, T_min, T_max, F_min, F_max = prior_bounds(prior)
     if band is None:
         band = np.zeros(len(images), dtype=np.int64)
     pars, converged, n_iter, chi2, H, s2n_num, s2n_den = _lm(
         np.asarray(init, dtype=np.float64), images, weights, vs, us, areas,
-        psf_T, band, cen_sigma, g_sigma,
-        prior.T_prior.minval, prior.T_prior.maxval,
-        prior.F_priors[0].minval, prior.F_priors[0].maxval,
+        psf_T, band, cen_sigma, g_sigma, T_min, T_max, F_min, F_max,
         LM_PARS["max_iter"], LM_PARS["ftol"], LM_PARS["xtol"],
         LM_PARS["accept_tol"],
     )
     if not converged or not _det_ok(pars, psf_T):
-        return {"flags": FIT_FAILED, "nfev": n_iter}
+        return assemble_fit_result(None, None, 0.0, FIT_FAILED, n_iter)
     n_par = len(pars)
     n_pix = int(np.count_nonzero(weights > 0))
     try:
-        cov = np.linalg.inv(H + 1.0e-15 * np.eye(n_par)) * (
+        cov = np.linalg.inv(H + _COV_REG * np.eye(n_par)) * (
             chi2 / max(n_pix - n_par, 1)
         )
     except np.linalg.LinAlgError:
-        return {"flags": FIT_FAILED, "nfev": n_iter}
+        return assemble_fit_result(None, None, 0.0, FIT_FAILED, n_iter)
     if not (
         n_pix > n_par
         and np.all(np.isfinite(cov)) and np.all(np.diag(cov) > 0)
     ):
-        return {"flags": FIT_FAILED, "nfev": n_iter}
-    err = np.sqrt(np.diag(cov))
+        return assemble_fit_result(None, None, 0.0, FIT_FAILED, n_iter)
     num, den = s2n_num.sum(), s2n_den.sum()
-    res = {
-        "flags": 0,
-        "nfev": n_iter,
-        "pars": pars,
-        "pars_cov": cov,
-        "g": pars[2:4].copy(),
-        "g_cov": cov[2:4, 2:4].copy(),
-        "g_err": err[2:4].copy(),
-        "T": pars[4],
-        "T_err": err[4],
-        "flux": pars[5],
-        "flux_err": err[5],
-        "s2n": num / math.sqrt(den) if den > 0 else 0.0,
-    }
-    if n_par > 6:
-        res["flux"], res["flux_err"] = pars[5:].copy(), err[5:].copy()
-        res["s2n_band"] = s2n_num / np.sqrt(np.maximum(s2n_den, 1.0e-300))
-    return res
+    s2n = num / math.sqrt(den) if den > 0 else 0.0
+    s2n_band = s2n_num / np.sqrt(np.maximum(s2n_den, 1.0e-300)) if n_par > 6 else None
+    return assemble_fit_result(pars, cov, s2n, 0, n_iter, s2n_band=s2n_band)
 
 
 @njit(cache=True, fastmath=True)
 def _template_flux(images, weights, vs, us, areas, psf_T):
-    """Least-squares flux of a PSF-shaped template at the origin, in [1, 1e8]."""
+    """Least-squares flux of a PSF-shaped template at the origin, in
+    [FLUX_INIT_MIN, FLUX_INIT_MAX]."""
     xc = 0.0
     m2 = 0.0
     E, Ny, Nx = images.shape
@@ -1257,7 +1237,7 @@ def _template_flux(images, weights, vs, us, areas, psf_T):
                 tw = tpl * w
                 xc += tw * images[e, r, c]
                 m2 += tw * tpl
-    return min(max(xc / max(m2, 1.0e-30), 1.0), 1.0e8)
+    return min(max(xc / max(m2, 1.0e-30), FLUX_INIT_MIN), FLUX_INIT_MAX)
 
 
 @njit(cache=True, fastmath=True)
@@ -1281,16 +1261,11 @@ def _sky_grid(jacobian, shape):
     return _sky_grid_nb(*shape, *jacobian.get_cen(), *_jmat(jacobian).ravel())
 
 
-def _start(flux, T=0.25):
-    """Fit start: centred, round, size ``T``, the given flux of each band."""
-    return np.append([0.0, 0.0, 0.0, 0.0, T], flux)
-
-
 def fit_psf(psf_obs, prior):
     """Fit a Gaussian to an (original) PSF observation, as ngmix's PSFRunner.
 
     Same model and prior as the galaxy fit, no PSF, the PSF stamp's own
-    weight and Jacobian origin, started at T = 0.25 and the stamp's flux.
+    weight and Jacobian origin, started at T = INIT_T and the stamp's flux.
     """
     v, u = _sky_grid(psf_obs.jacobian, psf_obs.image.shape)
     image = np.asarray(psf_obs.image, dtype=np.float64)[None]
@@ -1302,7 +1277,7 @@ def fit_psf(psf_obs, prior):
 
 
 def fit_cold(images, weights, vs, us, areas, psf_T, prior, band=None):
-    """Fit from the PSF-template start, and once more from ``T = 1`` if it fails."""
+    """Fit from the PSF-template start, and once more from ``T = RETRY_T`` if it fails."""
     if band is None:
         band = np.zeros(len(images), dtype=np.int64)
     flux = [
@@ -1313,7 +1288,7 @@ def fit_cold(images, weights, vs, us, areas, psf_T, prior, band=None):
     res = fit_gauss(start, images, weights, vs, us, areas, psf_T, prior, band)
     if res["flags"] != 0:
         retry = fit_gauss(
-            _start(flux, T=1.0), images, weights, vs, us, areas, psf_T, prior, band
+            _start(flux, T=RETRY_T), images, weights, vs, us, areas, psf_T, prior, band
         )
         if retry["flags"] == 0:
             res = retry
@@ -1331,10 +1306,7 @@ def fit_bands(images, weights, vs, us, areas, psf_T, prior, joint):
     if joint:
         band[-1] = 1
     res = fit_cold(images, weights, vs, us, areas, psf_T, prior, band)
-    res["hsc_z"] = int(joint)
-    if "s2n_band" in res:
-        res["s2n_r"] = res.pop("s2n_band")[0]
-    return res
+    return tag_band_result(res, joint)
 
 
 def metacal_fit(gal_obs_list, prior, metacal_noise, z_obs=None):
@@ -1484,19 +1456,14 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     shape = ims.shape[2:]
     areas = np.array([obs.jacobian.area for obs in all_obs])
     epochs = stamp_epochs(arrays["jac"], arrays["offset"], shape)
-    names = list(names) + ["z"]
+    z_bmask = defect_masks([z_obs])[0] if z_obs is not None else None
+    z_sigma = sigma[-1] if z_obs is not None else None
+    z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
     per_type = [[] for _ in METACAL_TYPES]
     for row in rows:
-        joint = z_obs is not None and not row["epochs"].isdisjoint(names) and visible(
-            row, epochs[-1], defect_masks([z_obs])[0], sigma[-1]
-        ) and not psf_wrong_at(
-            z_obs.meta["psf_wrong"],
-            *epochs[-1].pixel(*row["unshear"] @ (row["u"], row["v"])),
+        joint, n, masks, origins = prepare_row_for_stamp(
+            row, epochs, names, shape, z_bmask, z_sigma, z_psf_wrong
         )
-        if joint:
-            row = dict(row, epochs=row["epochs"] | {"z"})
-        n = len(epochs) - (z_obs is not None and not joint)
-        masks, origins = row_on_stamp(row, epochs[:n], names, shape)
         vs, us = np.stack([
             _sky_grid_nb(*shape, *origin, *jac.ravel())
             for origin, jac in zip(origins, arrays["jac"])

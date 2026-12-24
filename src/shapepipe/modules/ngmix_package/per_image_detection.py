@@ -79,6 +79,8 @@ from numba import njit
 from scipy import fft, ndimage
 from scipy.special import chdtrc
 
+from shapepipe.utilities.hsc import psf_wrong_at
+
 from .batches import shear_matrices
 
 FWHM_TO_SIGMA = 1.0 / 2.3548200450309493
@@ -833,6 +835,53 @@ def row_on_stamp(row, epochs, names, shape):
             np.clip(j + MASK_HALF, 0, 2 * MASK_HALF),
         ]
     return masks, origins
+
+
+def row_takes_z(row, r_names, z_epoch, z_bmask, z_sigma, z_psf_wrong):
+    """Whether a detected row is fitted jointly with the HSC z stamp.
+
+    A row takes z when it has at least one r epoch, the z stamp shows its
+    unsheared centre (not hidden by z defects), and the z coadd PSF is right
+    there.
+    """
+    return (
+        not row["epochs"].isdisjoint(r_names)
+        and visible(row, z_epoch, z_bmask, z_sigma)
+        and not psf_wrong_at(
+            z_psf_wrong,
+            *z_epoch.pixel(*row["unshear"] @ (row["u"], row["v"])),
+        )
+    )
+
+
+def prepare_row_for_stamp(
+    row, epochs, r_names, shape, z_bmask=None, z_sigma=None, z_psf_wrong=None,
+):
+    """Decide whether ``row`` takes z and build its neighbour masks and origins.
+
+    Shared by the numba and JAX engines so the z-selection rule and stamp
+    masking exist once. When ``z_bmask`` is given, ``epochs[-1]`` is the z
+    epoch and ``r_names`` names the r epochs before it.
+
+    Returns
+    -------
+    joint : bool
+    n : int
+        Number of leading epochs in ``epochs`` that enter this row's fit.
+    masks : numpy.ndarray
+        ``(n, N, N)`` bool mask from :func:`row_on_stamp`.
+    origins : numpy.ndarray
+        ``(n, 2)`` row centres ``(row, col)`` on those epochs.
+    """
+    has_z = z_bmask is not None
+    joint = has_z and row_takes_z(
+        row, r_names, epochs[-1], z_bmask, z_sigma, z_psf_wrong
+    )
+    row_use = dict(row, epochs=row["epochs"] | {"z"}) if joint else row
+    n = len(epochs) - (has_z and not joint)
+    names = list(r_names) + (["z"] if has_z else [])
+    masks, origins = row_on_stamp(row_use, epochs[:n], names, shape)
+    return joint, n, masks, origins
 
 
 def stamp_epochs(jac, offset, shape):

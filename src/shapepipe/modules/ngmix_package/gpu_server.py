@@ -139,7 +139,9 @@ class Server:
 
     def device_loop(self):
         while True:
-            (_, (program, n_e, n)), pieces = self.next_batch()
+            (_, bucket), pieces = self.next_batch()
+            program, n_e, n = bucket[:3]
+            n_bands = bucket[3] if len(bucket) > 3 else 1
             filled, batch = sum(p[2] for p in pieces), lanes(self.batch, n)
             arrays = []
             for k in pieces[0][0].arrays:
@@ -158,7 +160,7 @@ class Server:
                 if req.taken == req.n:
                     req.arrays = req.cen_sigmas = None
             t0 = time.time()
-            out = pieces[0][0].engine._fn(n, program)(*arrays, cs)
+            out = pieces[0][0].engine._fn(n, program, n_bands)(*arrays, cs)
             self.inflight.put((t0, out, pieces))
             self.stats["objects"] += filled
             self.stats["padded"] += batch - filled
