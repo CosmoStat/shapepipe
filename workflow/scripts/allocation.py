@@ -149,7 +149,7 @@ def tractor_uses_server(cfg):
     """Whether tractor_runner sends its tiles to the JAX server if there is
     one, photo-z included when frostz is fused with it."""
     return bool(cfg["tractor_photometry"]) and (
-        cfg["tractor"].get("backend") or "auto") not in ("cpu", "numpy")
+        cfg["tractor"].get("backend") or "auto") != "cpu"
 
 
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):

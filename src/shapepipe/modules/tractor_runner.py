@@ -12,8 +12,7 @@ Config ([TRACTOR_RUNNER]):
                         estimated from the sky (default none)
     DUST_MAP_PATH       optional HEALPix dust map FITS path for E(B-V)
     DUST_SCALE          multiplicative dust recalibration factor (default 1.0)
-    BACKEND             ``auto`` (default), ``gpu``, ``cpu``, ``jax``, or ``numpy``
-    N_ITER              Levenberg-Marquardt iterations (default 12)
+    BACKEND             ``auto`` (default), ``gpu``, ``cpu``, or ``jax``
     SKY                 fit constant stamp sky jointly during LM (default False)
     SKY_REFIT_SIGMA     optional |SKYSIG| threshold for a sky=True refit
     N_CELL              PSF spatial cell grid per axis (default 5)
@@ -74,7 +73,6 @@ def tractor_runner(
     dust_map = _opt("DUST_MAP_PATH", "") or None
     dust_scale = float(_opt("DUST_SCALE", "1.0"))
     backend = _opt("BACKEND", "auto")
-    n_iter = int(_opt("N_ITER", "12"))
     sky = _opt("SKY", "False").strip().lower() in ("true", "1", "yes")
     sky_refit_raw = _opt("SKY_REFIT_SIGMA", "")
     sky_refit_sigma = float(sky_refit_raw) if sky_refit_raw else None
@@ -116,7 +114,6 @@ def tractor_runner(
             "dust_map_path": str(dust_map) if dust_map else None,
             "dust_scale": dust_scale,
             "backend": backend,
-            "n_iter": n_iter,
             "sky": sky,
             "sky_refit_sigma": sky_refit_sigma,
             "ncell": ncell,
@@ -141,7 +138,6 @@ def tractor_runner(
             dust_map_path=dust_map,
             dust_scale=dust_scale,
             backend=backend,
-            n_iter=n_iter,
             sky=sky,
             sky_refit_sigma=sky_refit_sigma,
             ncell=ncell,
