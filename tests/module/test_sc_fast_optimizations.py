@@ -446,9 +446,9 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     import allocation
     import completeness
 
-    # exp_psf dynamic sextractor count when BACKGROUND_RMS is omitted
+    # exp_psf dynamic detection count when BACKGROUND_RMS is omitted
     exp_dir = tmp_path / "exp_run"
-    sx_out = exp_dir / "sextractor_runner" / "output"
+    sx_out = exp_dir / "detection_runner" / "output"
     sx_out.mkdir(parents=True)
     for i in range(80):
         (sx_out / f"f{i}.fits").write_bytes(b"x")
@@ -460,14 +460,14 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     pr_out.mkdir(parents=True)
     (pr_out / "reg.json").write_bytes(b"{}")
 
-    monkeypatch.delenv("SP_EXP_SX_CHECKIMAGE", raising=False)
+    monkeypatch.delenv("SP_EXP_MAPS", raising=False)
     ok_default, _ = completeness.check_counts("exp_psf", exp_dir)
     assert not ok_default
 
-    monkeypatch.setenv("SP_EXP_SX_CHECKIMAGE", "BACKGROUND")
+    monkeypatch.setenv("SP_EXP_MAPS", "BACKGROUND")
     ok_bg_only, details = completeness.check_counts("exp_psf", exp_dir)
     assert ok_bg_only
-    sx_row = [d for d in details if d[0] == "sextractor_runner"][0]
+    sx_row = [d for d in details if d[0] == "detection_runner"][0]
     assert sx_row[1] == 80 and sx_row[2] == 80
 
     # tile_vignets dynamic vignetmaker count when background_rms is skipped
@@ -491,19 +491,19 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
 
     # allocation.packing_args respects psf_backend=cpu even when GPU server runs Tractor
     args_gpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "jax"},
+        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "jax",
+         "tractor_photometry": True, "tractor": {}},
         cores=8,
         has_jax_gpu=True,
-        tr_wants_gpu=True,
     )
     assert "exp_psf=4" in args_gpu
     assert "tile_tractor=2" in args_gpu
 
     args_psf_cpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "jax"},
+        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "jax",
+         "tractor_photometry": True, "tractor": {}},
         cores=8,
         has_jax_gpu=True,
-        tr_wants_gpu=True,
     )
     assert "exp_psf=2" in args_psf_cpu
     assert "tile_tractor=2" in args_psf_cpu
@@ -512,25 +512,15 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
         {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "numba"},
         cores=16,
         has_jax_gpu=False,
-        tr_wants_gpu=False,
     )
     assert "exp_psf=2" in args_cpu
     assert "exp_psf:mem_mb=12000*attempt" in args_cpu
     assert not any(a.startswith("tile_tractor=") for a in args_cpu)
 
-    args_psfex = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "fp_global", "psf_backend": "auto", "ngmix_backend": "numba"},
-        cores=16,
-        has_jax_gpu=False,
-        tr_wants_gpu=False,
-    )
-    assert "exp_psf:mem_mb=8000*attempt" in args_psfex
-
     args_fake = allocation.packing_args(
         {"psf_model": "fake", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "numba"},
         cores=16,
         has_jax_gpu=False,
-        tr_wants_gpu=False,
     )
     assert "exp_psf:mem_mb=8000*attempt" in args_fake
 
@@ -548,9 +538,8 @@ def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
     from types import SimpleNamespace
     from workflow.scripts import allocation
 
-    assert allocation.uses_pixel_psf({"psf_model": "psfex", "psfex_reg_prior": "stack5"})
-    assert not allocation.uses_pixel_psf({"psf_model": "psfex", "psfex_reg_prior": "fp_global"})
-    assert not allocation.uses_pixel_psf({"psf_model": "fake", "psfex_reg_prior": "stack5"})
+    assert allocation.fits_psf({"psf_model": "psfex"})
+    assert not allocation.fits_psf({"psf_model": "fake"})
 
     seen = []
 

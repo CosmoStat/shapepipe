@@ -302,11 +302,6 @@ def test_seg_vignet_is_relabelled(tmp_path):
 def test_relabel_rejects_unknown_negative_labels():
     with pytest.raises(ValueError):
         mc.relabel(np.array([[-1, 1]]), [1], [5])
-    # preserve_unmatched keeps prior UNMATCHED_LABEL (-1) but still rejects other negatives
-    got = mc.relabel(np.array([[-1, 0, 1]]), [1], [5], preserve_unmatched=True)
-    np.testing.assert_array_equal(got, np.array([[-1, 0, 5]], dtype=np.int32))
-    with pytest.raises(ValueError):
-        mc.relabel(np.array([[-2, 1]]), [1], [5], preserve_unmatched=True)
 
 
 def test_match_catalogue_key_expands_to_empty_when_unset(monkeypatch):

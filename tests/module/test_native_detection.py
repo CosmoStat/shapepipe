@@ -1,12 +1,12 @@
-"""Tests for Stage 2 native detection columns, stack-5 PSF, and counter."""
+"""Tests of detection_package.native_detection, and of evaluate_psfex on the pixel PSF."""
 
 import galsim
 import numpy as np
 from astropy.io import fits
+from shapepipe.modules.detection_package import native_detection as nd
+from shapepipe.modules.detection_package.detection import ldac
 from shapepipe.modules.make_cat_package import make_cat
-from shapepipe.modules.psfex_interp_package import counter_filter as cf
 from shapepipe.modules.psfex_interp_package import psfex_interp as pi
-from shapepipe.modules.sextractor_package import native_detection as nd
 
 
 def test_compute_blend_groups_8conn_strip_seam_and_dropped_bridge():
@@ -205,23 +205,15 @@ def test_stars_are_found_on_both_sides_of_a_jump_in_seeing():
     assert chosen[~star].sum() < 0.15 * chosen.sum()
 
 
-def test_add_native_detection_columns_fits_roundtrip_and_empty(tmp_path):
-    """Verify FITS-LDAC contract columns, make_cat reader, and 0-row safety."""
-    seg = np.zeros((64, 64), dtype=np.int32)
-    seg[10:15, 10:15] = 1
-    seg[10:15, 15:20] = 2
-    seg[40:45, 40:45] = 3
+def test_native_columns_through_the_catalogue(tmp_path):
+    """The columns' values, as make_cat reads them from the file; and a tile
+    without objects."""
+    labels = np.zeros((64, 64), dtype=np.int32)
+    labels[10:15, 10:15] = 1
+    labels[10:15, 15:20] = 2
+    labels[40:45, 40:45] = 3
     weight = np.ones((64, 64), dtype=np.float32)
-    img = np.zeros((64, 64), dtype=np.float32)
-    hdr = fits.Header({"SATURATE": 9000.0})
-
-    seg_path = tmp_path / "seg.fits"
-    wt_path = tmp_path / "wt.fits"
-    im_path = tmp_path / "im.fits"
-    fits.PrimaryHDU(seg).writeto(seg_path)
-    fits.PrimaryHDU(weight).writeto(wt_path)
-    fits.PrimaryHDU(img, header=hdr).writeto(im_path)
-
+    image = np.zeros((64, 64), dtype=np.float32)
     gaia_path = tmp_path / "gaia.npz"
     np.savez(
         gaia_path,
@@ -231,116 +223,46 @@ def test_add_native_detection_columns_fits_roundtrip_and_empty(tmp_path):
         star_dec=np.array([54.1]),
         phot_g_mean_mag=np.array([9.5]),
     )
+    # 7 objects: 5 clean stars, a Gaia binary and a galaxy, so that STAR_FLAG
+    # holds both values.
+    columns = {
+        "NUMBER": np.arange(1, 8, dtype=np.int32),
+        "XWIN_IMAGE": np.array([13.0, 18.0, 43.0, 25.0, 30.0, 35.0, 50.0]),
+        "YWIN_IMAGE": np.array([13.0, 13.0, 43.0, 25.0, 30.0, 35.0, 50.0]),
+        "XWIN_WORLD": np.array(
+            [210.0, 210.001, 210.1, 210.002, 210.003, 210.004, 210.005]
+        ),
+        "YWIN_WORLD": np.array([54.0, 54.0, 54.1, 54.0, 54.0, 54.0, 54.0]),
+        "MAG_AUTO": np.array([19.5, 20.0, 23.0, 19.2, 19.6, 19.8, 20.1]),
+        "FLUX_RADIUS": np.array([2.0, 2.0, 3.8, 2.0, 2.01, 1.99, 2.02]),
+        "FLAGS": np.zeros(7, np.int32),
+        "PSF_DET": np.array([1, 2, 4, 1, 1, 1, 1], np.int32),
+    }
 
-    # 7 objects: 5 clean stars + 1 Gaia binary + 1 galaxy so STAR_FLAG holds
-    # both True and False rows (verifies FITS 'L' bool decoding in make_cat).
-    cat_path = tmp_path / "sexcat-255-290.fits"
-    ra_arr = np.array(
-        [210.0, 210.001, 210.1, 210.002, 210.003, 210.004, 210.005]
-    )
-    dec_arr = np.array([54.0, 54.0, 54.1, 54.0, 54.0, 54.0, 54.0])
-    mag_arr = np.array(
-        [19.5, 20.0, 23.0, 19.2, 19.6, 19.8, 20.1], np.float32
-    )
-    fr_arr = np.array([2.0, 2.0, 3.8, 2.0, 2.01, 1.99, 2.02], np.float32)
-    cols = [
-        fits.Column(
-            name="NUMBER", format="J", array=np.arange(1, 8, dtype=np.int32)
-        ),
-        fits.Column(
-            name="XWIN_IMAGE",
-            format="D",
-            array=np.array([13.0, 18.0, 43.0, 25.0, 30.0, 35.0, 50.0]),
-        ),
-        fits.Column(
-            name="YWIN_IMAGE",
-            format="D",
-            array=np.array([13.0, 13.0, 43.0, 25.0, 30.0, 35.0, 50.0]),
-        ),
-        fits.Column(name="XWIN_WORLD", format="D", array=ra_arr),
-        fits.Column(name="YWIN_WORLD", format="D", array=dec_arr),
-        fits.Column(name="MAG_AUTO", format="E", array=mag_arr),
-        fits.Column(name="FLUX_RADIUS", format="E", array=fr_arr),
-        fits.Column(name="FLAGS", format="I", array=np.zeros(7, np.int16)),
-        fits.Column(
-            name="PSF_DET",
-            format="J",
-            array=np.array([1, 2, 4, 1, 1, 1, 1], np.int32),
-        ),
-    ]
-    imhead = fits.BinTableHDU.from_columns(
-        [fits.Column(name="Field Header Card", format="80A", array=["END"])],
-        name="LDAC_IMHEAD",
-    )
-    hdul = fits.HDUList(
-        [
-            fits.PrimaryHDU(),
-            imhead,
-            fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS"),
-        ]
-    )
-    hdul.writeto(cat_path)
+    def native(columns, labels):
+        return nd.native_columns(
+            columns, labels, weight, image, 9000.0, 255290, str(gaia_path)
+        )
 
-    summ = nd.add_native_detection_columns(
-        str(cat_path),
-        str(seg_path),
-        255290,
-        str(wt_path),
-        image_path=str(im_path),
-        gaia_path=str(gaia_path),
-    )
-    assert summ["n_obj"] == 7
-    assert summ["n_blended"] == 2
-    assert summ["n_mask_halo"] == 1
-    assert summ["n_mask_body"] == 1
-    assert summ["n_stars"] == 5
-
-    mc = make_cat.read_sextractor_data(str(cat_path))
-    expected_ids = np.array(
-        [10**12 + 255290 * 10**6 + n for n in range(1, 8)], np.int64
-    )
-    np.testing.assert_array_equal(mc["OBJECT_ID"], expected_ids)
-    np.testing.assert_array_equal(mc["PSF_DET"], [1, 2, 4, 1, 1, 1, 1])
-    np.testing.assert_array_equal(mc["BLEND_ID"], [1, 1, 3, 4, 5, 6, 7])
-    np.testing.assert_array_equal(mc["N_BLEND"], [2, 2, 1, 1, 1, 1, 1])
-    assert mc["MASK_NATIVE"][2] == (nd.MASK_STAR_HALO | nd.MASK_STAR_BODY)
-    assert mc["STAR_FLAG"].dtype == bool
+    path = tmp_path / "sexcat-255-290.fits"
+    ldac(columns | native(columns, labels), fits.Header()).writeto(path)
+    cat = make_cat.read_sextractor_data(str(path))
     np.testing.assert_array_equal(
-        mc["STAR_FLAG"], [False, True, False, True, True, True, True]
+        cat["OBJECT_ID"], 10**12 + 255290 * 10**6 + np.arange(1, 8)
+    )
+    np.testing.assert_array_equal(cat["PSF_DET"], [1, 2, 4, 1, 1, 1, 1])
+    np.testing.assert_array_equal(cat["BLEND_ID"], [1, 1, 3, 4, 5, 6, 7])
+    np.testing.assert_array_equal(cat["N_BLEND"], [2, 2, 1, 1, 1, 1, 1])
+    assert cat["MASK_NATIVE"][2] == nd.MASK_STAR_HALO | nd.MASK_STAR_BODY
+    assert cat["STAR_FLAG"].dtype == bool
+    np.testing.assert_array_equal(
+        cat["STAR_FLAG"], [False, True, False, True, True, True, True]
     )
 
-    empty_path = tmp_path / "sexcat-255-291.fits"
-    ecols = [
-        fits.Column(name=c.name, format=c.format, array=c.array[:0])
-        for c in cols[:-1]
-    ]
-    fits.HDUList(
-        [
-            fits.PrimaryHDU(),
-            fits.BinTableHDU.from_columns(ecols, name="LDAC_OBJECTS"),
-        ]
-    ).writeto(empty_path)
-    esumm = nd.add_native_detection_columns(
-        str(empty_path),
-        str(seg_path),
-        255291,
-        str(wt_path),
-        gaia_path=str(gaia_path),
+    empty = native({k: v[:0] for k, v in columns.items()}, 0 * labels)
+    assert {k: len(v) for k, v in empty.items()} == dict.fromkeys(
+        ("OBJECT_ID", "PSF_DET", "BLEND_ID", "N_BLEND", "MASK_NATIVE", "STAR_FLAG"), 0
     )
-    assert esumm["n_obj"] == 0
-    contract_cols = (
-        "OBJECT_ID",
-        "PSF_DET",
-        "BLEND_ID",
-        "N_BLEND",
-        "MASK_NATIVE",
-        "STAR_FLAG",
-    )
-    with fits.open(empty_path) as h:
-        d = h["LDAC_OBJECTS"].data
-        for col in contract_cols:
-            assert col in d.names
-            assert len(d[col]) == 0
 
 
 def test_evaluate_psfex_supports_stack5_lanczos_and_reference_colour(tmp_path):
@@ -396,33 +318,3 @@ def test_evaluate_psfex_supports_stack5_lanczos_and_reference_colour(tmp_path):
     assert stamps.shape == (2, 51, 51)
     assert np.all(np.isfinite(stamps))
     assert abs(stamps[0].sum() - 1.0) < 0.02
-
-
-def test_counter_kernel_partial_strength():
-    """Verify counter_kernel strength=1 rounds PSF*K and 0.6 leaves 40%."""
-    from scipy.signal import fftconvolve
-
-    psf = (
-        galsim.Moffat(beta=3.5, fwhm=3.6)
-        .shear(g1=0.05, g2=-0.03)
-        .drawImage(nx=25, ny=25, scale=1.0, method="no_pixel")
-        .array.astype(np.float64)
-    )
-    psf /= psf.sum()
-
-    k0, info0 = cf.counter_kernel(psf, strength=0.0)
-    kg1, kg2, _ = cf.measure_hsm(k0)
-    assert np.hypot(kg1, kg2) < 1e-3
-    rg1, rg2 = info0["residual_g1"], info0["residual_g2"]
-
-    k1, info1 = cf.counter_kernel(psf, strength=1.0)
-    assert info1["residual_g"] < 1e-3
-
-    k06, info06 = cf.counter_kernel(psf, strength=0.6)
-    g1_06, g2_06, _ = cf.measure_hsm(fftconvolve(psf, k06, mode="full"))
-    assert abs(g1_06 - 0.4 * rg1) < 3e-3
-    assert abs(g2_06 - 0.4 * rg2) < 3e-3
-    assert np.hypot(info06["g1"], info06["g2"]) < np.hypot(
-        info1["g1"], info1["g2"]
-    )
-    assert info06["strength"] == 0.6

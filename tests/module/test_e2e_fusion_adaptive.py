@@ -4,23 +4,13 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from astropy.io import fits
 from astropy.wcs import WCS
-from scipy import ndimage
 
 from shapepipe.modules.frostz_package.frostz import (
     _resolve_backend as resolve_frostz_backend,
 )
 from shapepipe.modules.frostz_package.frostz import load_bundle
 from shapepipe.modules.ngmix_package.ngmix import resolve_ngmix_backend
-from shapepipe.modules.psfex_interp_package.detect_kernel import (
-    _resolve_detect_backend as resolve_detect_backend,
-)
-from shapepipe.modules.psfex_interp_package.detect_kernel import (
-    detection_image,
-)
-from shapepipe.modules.sextractor_package import decouple_detection as dd
-from shapepipe.modules.sextractor_package import sextractor_script as ss
 from shapepipe.modules.tractor_package.tile import calibrate_band
 from shapepipe.modules.tractor_package.tractor import (
     _select_backend as resolve_tractor_backend,
@@ -113,110 +103,6 @@ def test_frostz_v2_numba_matches_numpy_exact_parity(tmp_path):
         assert np.max(np.abs(nb1[col][m] - nb[col][m])) < 1e-7
 
 
-def test_detect_kernel_per_cell_fft_cpu_parity_and_workers():
-    rng = np.random.default_rng(11)
-    ny, nx = 256, 256
-    img = rng.normal(0.0, 1.0, size=(ny, nx)).astype(np.float32)
-    wt = np.ones((ny, nx), dtype=np.float32)
-    wt[:8, :] = 0.0
-    yy, xx = np.mgrid[-7:8, -7:8]
-    stamps = []
-    xs_f, ys_f = [], []
-    coords = [32.0, 128.0, 224.0]
-    for iy, yv in enumerate(coords):
-        for ix, xv in enumerate(coords):
-            sx = 1.6 + 0.15 * ix
-            sy = 1.6 + 0.15 * iy
-            k = np.exp(-0.5 * ((xx / sx) ** 2 + (yy / sy) ** 2))
-            stamps.append(k / np.sqrt(np.sum(k * k)))
-            xs_f.append(xv)
-            ys_f.append(yv)
-    grid = {
-        "psf": np.asarray(stamps, dtype=np.float64),
-        "x": np.asarray(xs_f, dtype=np.float64),
-        "y": np.asarray(ys_f, dtype=np.float64),
-        "n_exp": np.ones(len(stamps), dtype=int),
-    }
-
-    d1 = detection_image(img, wt, grid, 15, backend="cpu", n_workers=1)
-    d4 = detection_image(img, wt, grid, 15, backend="cpu", n_workers=4)
-    assert d1.dtype == np.float32
-    assert np.allclose(d1, d4, atol=1e-6, rtol=1e-6)
-    assert np.all(np.isfinite(d1))
-    assert np.std(d1[20:-20, 20:-20]) > 0.1
-
-
-def test_decouple_assign_islands_and_fast_island_peaks_match_scipy():
-    rng = np.random.default_rng(23)
-    ny, nx = 128, 128
-    seg = np.zeros((ny, nx), dtype=np.int32)
-    seg[20:26, 20:26] = 1
-    seg[80:86, 80:86] = 2
-
-    detected = np.zeros((ny, nx), dtype=bool)
-    detected[21:25, 21:25] = True  # own (1)
-    detected[80:83, 88:91] = True  # near (2, within MIN_SEP=5)
-    detected[50:55, 50:55] = True  # new island A
-    detected[100:105, 30:35] = True  # new island B
-
-    img = rng.normal(0.0, 1.0, size=(ny, nx)).astype(np.float32)
-    img[52, 53] = 15.0
-    img[103, 31] = 20.0
-
-    status, islands, new, boxes = dd.assign_islands(seg, detected, return_boxes=True)
-    assert status[1] == dd.DET_OWN
-    assert status[2] == dd.DET_NEAR
-    assert len(new) == 2
-
-    peaks_fast = dd.island_peaks(img, islands, new, boxes=boxes)
-    iy_ref, ix_ref = np.array(ndimage.maximum_position(img, islands, new), int).T
-    assert np.allclose(np.round(peaks_fast[:, 0]), ix_ref)
-    assert np.allclose(np.round(peaks_fast[:, 1]), iy_ref)
-
-
-def test_fused_seg_vignet_keep_detected_matches_two_step(tmp_path):
-    seg = np.zeros((64, 64), dtype=np.int32)
-    seg[12:18, 12:18] = 1
-    seg[20:26, 20:26] = 2
-    seg[40:46, 40:46] = 3
-    seg_path = tmp_path / "seg.fits"
-    fits.PrimaryHDU(seg).writeto(seg_path)
-
-    n = 3
-    cols = [
-        fits.Column(name="NUMBER", format="J", array=np.array([1, 2, 3], np.int32)),
-        fits.Column(name="X_IMAGE_DBL", format="D", array=np.array([15.0, 23.0, 43.0])),
-        fits.Column(name="Y_IMAGE_DBL", format="D", array=np.array([15.0, 23.0, 43.0])),
-        fits.Column(
-            name="VIGNET",
-            format="225E",
-            dim="(15,15)",
-            array=np.zeros((n, 225), np.float32),
-        ),
-    ]
-    cat_ref = tmp_path / "ref.fits"
-    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")]).writeto(cat_ref)
-
-    status = {1: dd.DET_OWN, 3: dd.DET_NEW}  # drop NUMBER=2
-    # Reference 2-step rewrite
-    ss.add_seg_vignet(str(cat_ref), str(seg_path))
-    dd.keep_detected(str(cat_ref), status)
-
-    # Fused single-pass in-memory
-    cat_fused = tmp_path / "fused.fits"
-    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns(cols, name="LDAC_OBJECTS")]).writeto(cat_fused)
-    with fits.open(cat_fused) as hdul:
-        hdus = [h.copy() for h in hdul]
-    hdus = ss.add_seg_vignet_in_memory(hdus, seg, keep_status=status)
-
-    with fits.open(cat_ref) as h_ref:
-        d_ref = h_ref["LDAC_OBJECTS"].data
-        d_fus = next(h for h in hdus if h.name == "LDAC_OBJECTS").data
-        assert list(d_ref.names) == list(d_fus.names)
-        for name in d_ref.names:
-            assert np.array_equal(d_ref[name], d_fus[name]), f"mismatch in {name}"
-
-
 def test_vignetmaker_batch_register_and_get_stamps_exact_parity():
     rng = np.random.default_rng(99)
     img = rng.normal(0.0, 1.0, size=(120, 120)).astype(np.float32)
@@ -266,11 +152,6 @@ def test_adaptive_backend_resolution_contracts():
     assert resolve_ngmix_backend("auto") in ("jax", "numba")
     with pytest.raises(ValueError):
         resolve_ngmix_backend("bogus")
-
-    assert resolve_detect_backend("cpu") == "cpu"
-    assert resolve_detect_backend("auto") == "cpu"
-    with pytest.raises(ValueError):
-        resolve_detect_backend("bogus")
 
     assert resolve_frostz_backend("cpu") in ("numba", "numpy")
     assert resolve_frostz_backend("auto") in ("gpu", "numba", "numpy")

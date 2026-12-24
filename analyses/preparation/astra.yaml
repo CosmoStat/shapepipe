@@ -78,13 +78,13 @@ decisions:
     label: Windowed centroids (XWIN/YWIN) define every position
     rationale: >-
       PSF interpolation sites, tile and multi-epoch stamp centres, epoch membership and the
-      catalogue position all use the tile SExtractor run's windowed centroid, in data and
+      catalogue position all use tile detection's windowed centroid, in data and
       image simulations alike: in pixels for tile stamps and exposure-side PSF validation,
       in world coordinates for tile-side PSF interpolation and multi-epoch stamps. Windowed,
       isophotal and model centroids differ systematically for blends and asymmetric galaxies,
       and the centroid feeds the position seed and the centroid prior. Values: config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_WORLD,YWIN_WORLD; VIGNETMAKER_RUNNER.POSITION_PARAMS = XWIN_WORLD,YWIN_WORLD;
-      VIGNETMAKER_RUNNER.COORD = SPHE; config_exp_psfex.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
+      VIGNETMAKER_RUNNER.COORD = SPHE; config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_IMAGE,YWIN_IMAGE.
     options:
       xwin_windowed:
@@ -103,18 +103,15 @@ decisions:
       maps every exposure-stamp pixel centre through the exposure WCS to the sky and through
       the tile WCS onto the full tile segmentation, and takes the nearest tile pixel's label.
       Only integer labels are sampled; image, weight and flag stamps are not resampled.
-      SEG_LABEL carries each object's check-image label through the catalogue join so the
-      check image can be relabelled to NUMBER (-1 for detections the join drops). Neighbours
+      The labels are the objects' NUMBER, and -1 for light that is no object's own. Neighbours
       are every other nonzero label; off-tile pixels are those whose nearest tile pixel is
       outside the tile. Tile and exposure positions differ by 0.56 px (median) and 1.1 px
       (P95) on tile 188.307, with up to 1.8 degrees of rotation, so the flipped tile stamp
       misplaces masks; registering them shifts the response-only m-like estimate of resolved
       objects by -1.9e-3 +- 0.9e-3, with no detectable additive shift. Values:
       cfis/config_tile_PiViVi_psfex.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
-      cfis/config_tile_PiViVi_mccd.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
       cfis_image_sims/config_tile_PiViVi_fake.ini#VIGNETMAKER_RUNNER.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
-      config_tile_PiViVi_canfar_sx.ini#VIGNETMAKER_RUNNER_RUN_2.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation;
-      cfis/config_tile_Sx.ini#SEXTRACTOR_RUNNER.SEG_VIGNET = ${SP_SEG_VIGNET:-False}.
+      config_tile_PiViVi_canfar_sx.ini#VIGNETMAKER_RUNNER_RUN_2.FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation.
     options:
       native_grid_nearest:
         label: Nearest tile label at each exposure pixel centre, through both WCSs

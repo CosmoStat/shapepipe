@@ -10,7 +10,7 @@ Usage:
     uv run workflow/scripts/verify.py --stage all --baseline /path/to/baseline
 
 Environment defaults (overridden by CLI flags):
-    SP_VERIFY_INPUTS     Staged inputs root (tiles/, exposures/, catalogues/)
+    SP_VERIFY_INPUTS     Staged inputs root (tiles/, exposures/)
     SP_VERIFY_MASKS      External sky masks directory
     SP_VERIFY_BASELINE   Known-good run directory to compare against
     SP_CONTAINER         ShapePipe container image (.sif)
@@ -102,7 +102,6 @@ def build_config(
         "inputs": {
             "tiles": str(inputs_dir / "tiles"),
             "exposures": str(inputs_dir / "exposures"),
-            "catalogues": str(inputs_dir / "catalogues"),
             "masks": str(masks_dir),
         },
         "outputs": {
@@ -114,7 +113,7 @@ def build_config(
         "ngmix_chunks": ngmix_chunks,
         "persist_exp": [
             "star_selection", "star_train", "star_test",
-            "star_stats", "psf_model", "psfex_cat",
+            "star_stats", "psf_model",
         ],
         "clean": False,
         "clean_tiles": False,
@@ -264,7 +263,7 @@ def find_sexcat(run_dir: Path, tile: str, extra_work: Path | None = None) -> Pat
     dashed = tile.replace(".", "-")
     roots = [r for r in (extra_work, run_dir / "work", run_dir / "products") if r is not None]
     for root in roots:
-        p = root / f"tiles/{tile[:2]}/{tile}/output/run_sp_tile_Sx/sextractor_runner/output/sexcat-{dashed}.fits"
+        p = root / f"tiles/{tile[:2]}/{tile}/output/run_sp_tile_Sx/tile_detection_runner/output/sexcat-{dashed}.fits"
         if p.exists():
             return p
     return None

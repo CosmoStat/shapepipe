@@ -1,5 +1,5 @@
 """exp_psf completeness: a CCD lost to setools' star split warns, an exposure
-with no PSFEx-regularised product fails (astra: per_unit_completeness)."""
+without a PSF fit fails (astra: per_unit_completeness)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,6 @@ from pathlib import Path
 
 import h5py
 import numpy as np
-import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
 
@@ -27,7 +26,7 @@ def _completeness():
 
 def _exposure(tmp_path, n_ccd, reg=1):
     """An exp_psf run dir whose per-CCD runners produced n_ccd CCDs."""
-    counts = {"sextractor_runner": (120, ""), "mask_query_runner": (40, ""),
+    counts = {"detection_runner": (120, ""), "mask_query_runner": (40, ""),
               "setools_runner": (2 * n_ccd, "rand_split"), "star_colour_runner": (2 * n_ccd, ""),
               "psfex_runner": (2 * n_ccd, ""), "psfex_reg_runner": (reg, ""),
               "psfex_interp_runner": (n_ccd, "")}
@@ -44,21 +43,7 @@ def test_ccd_without_psf_stars_warns(tmp_path, monkeypatch):
     ok, details = _completeness().check_counts("exp_psf", _exposure(tmp_path, 38))
     assert ok
     short = {r for r, n, expect, warn in details if n < expect}
-    assert short == {"setools_runner", "star_colour_runner", "psfex_runner", "psfex_interp_runner"}
-
-
-@pytest.mark.parametrize("prior, short", [
-    ("stack5", set()), ("rung2_nonaffine", set()), ("fp_global", {"psfex_runner"})])
-def test_a_psf_fitted_without_psfex_leaves_one_file_per_ccd(
-        tmp_path, monkeypatch, prior, short):
-    monkeypatch.setenv("SP_PSF", "psfex")
-    monkeypatch.setenv("SP_PSFEX_REG_PRIOR", prior)
-    exp = _exposure(tmp_path, 40)
-    for i in range(40, 80):
-        (exp / "psfex_runner" / "output" / f"f{i}").unlink()
-    ok, details = _completeness().check_counts("exp_psf", exp)
-    assert ok
-    assert {r for r, n, expect, warn in details if n < expect} == short
+    assert short == {"setools_runner", "star_colour_runner", "psfex_interp_runner"}
 
 
 def test_exposure_without_regularised_psf_fails(tmp_path, monkeypatch):

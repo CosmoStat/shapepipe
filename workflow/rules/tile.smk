@@ -3,10 +3,10 @@
     tile_exp_forest
     tile_merge_headers -> tile_detect -> tile_vignets -> tile_ngmix x N
                                                       -> tile_merge_cats -> tile_make_cat
-    tile_gaia_stars ----> tile_detect -> tile_tractor (-> tile_frostz) -> tile_make_cat
+    tile_gaia_stars ----> tile_detect -> tile_tractor -> tile_make_cat
 
-tile_gaia_stars runs with native detection columns on real data, tile_tractor and
-tile_frostz when their inputs are named (config.yaml).
+tile_gaia_stars runs on real data, tile_tractor when tractor.bands is named
+(config.yaml).
 
 Exposure manifests, looked up through the index, provide the tile-to-exposure
 DAG edges. The per-tile exposure "forest" is a symlink view for ShapePipe's
@@ -34,35 +34,15 @@ See prepare.smk's docstring for Snakemake's group resource composition:
 tile_detect stays out: the shape chain does not need it co-scheduled, and
 folding it in would add its runtime to a sum that has no room.
 
-tile_detect runs SExtractor on the tile image (sextractor_runner,
-config_tile_Sx.ini) for data and image simulations alike, so both get the same
-detection, windowed positions, VIGNET neighbour marking and columns.
-``tile_detection: unions_catalogue`` (config.yaml) adds one
-rule and one step: tile_get_catalogue fetches the UNIONS per-tile catalogue
-(get_images_runner, config_tile_Gic.ini), and tile_detect joins its SExtractor
-rows to it before the multi-epoch post-processing (MATCH_CATALOGUE, set
-through SP_MATCH_CATALOGUE). Each row pairs with its mutual nearest catalogue
-object within 1 px and takes its NUMBER, from which make_cat builds
-``TILE_UNIQUE_ID``, the key shared with the photometry and photo-z
-catalogues; unpaired rows leave the catalogue. The catalogue is SExtractor run
-by MegaPipe on the same DR6 image with the same configuration, so the join is
-exact; on other pixels (a DR5 image) it fails loudly.
+tile_detect finds and measures the tile's objects (tile_detection_runner,
+config_tile_Sx.ini), for data and image simulations alike.
 
-``blend_handling: uberseg``, the default, gives ngmix UberSeg's hard mask
-instead of its own noise-fill default. Both read per-epoch neighbour masks
-that vignetmaker samples from the full tile segmentation onto each exposure
-stamp's own pixels: uberseg partitions those labels, noisefill fills every
-foreign footprint. tile_detect keeps SExtractor's pre-join label (SEG_LABEL)
-so vignetmaker can relabel the check image to the catalogue's NUMBER (-1 on
-the footprints of rows that leave the join, 0 on sky). The switch is one
-prologue variable and nothing else (blend_env, below).
+ngmix masks a stamp's neighbours with UberSeg, from the neighbour labels that
+vignetmaker samples from the full tile segmentation onto each exposure stamp's own
+pixels.
 
-There is no `tile_mask` rule, and there will not be one (PR #847). ShapePipe
-generates no masks: tiles have no instrument flag image of their own, so
-tile_detect runs SExtractor with FLAG_IMAGE = False against
-default_noimaflags.param (config_tile_Sx.ini — what used to be the "sx_nomask"
-variant, now the only one). Sky-fixed masks reach the tile as CATALOGUE columns
-instead: ``tile_make_cat``'s make_cat queries the configured healsparse maps at
+ShapePipe makes no masks for tiles. Sky-fixed masks reach the tile as CATALOGUE
+columns: ``tile_make_cat``'s make_cat queries the configured healsparse maps at
 every object's (RA, Dec) and writes one ``MASK_<band>`` column per band, which
 is what downstream selections cut on.
 """
@@ -321,56 +301,6 @@ rule tile_merge_headers:
     shell:
         sp_shell("tile_merge_headers", "config_tile_Mh_exp.ini")
 
-# --- blend handling -------------------------------------------------------
-
-# The blend-handling exports into a stage's prologue. tile_detect writes
-# SEG_VIGNET (config_tile_Sx.ini, SEG_VIGNET = ${SP_SEG_VIGNET:-False}) under
-# both handlings, with the SEG_LABEL vignetmaker needs to register the full
-# segmentation on each exposure grid. uberseg (the default) also sets BLEND_HANDLING (config_tile_Ng_template.ini,
-# ${SP_BLEND_HANDLING:-noisefill}), which reruns only tile_ngmix on a flip.
-BLEND_ENV = {
-    "tile_detect": {"SP_SEG_VIGNET": "True"},
-    **({"tile_ngmix": {"SP_BLEND_HANDLING": BLEND_HANDLING}}
-       if BLEND_HANDLING in ("uberseg", "uberseg_noisefill") else {}),
-    **({"tile_genshear": {"SP_BLEND_HANDLING": BLEND_HANDLING}}
-       if SHAPE_ESTIMATOR in ("genshear", "both") and BLEND_HANDLING in ("uberseg", "uberseg_noisefill") else {}),
-}
-
-
-def blend_env(stage):
-    return BLEND_ENV.get(stage, {})
-
-
-# The UNIONS per-tile catalogue (CFIS.<tile>.r.cat), from a local mirror or
-# from vos, the way tile_get_images fetches the image; tile_detect joins its
-# SExtractor detections to it. Reads only tile_numbers.txt, which unit_pre
-# writes; the edge on the image manifest is what puts it after the prepare
-# phase.
-if TILE_DETECTION == "unions_catalogue":
-
-    rule tile_get_catalogue:
-        input:
-            git = f"{TILE_DIR}/manifests/tile_get_images.json",
-        output:
-            manifest = f"{TILE_DIR}/manifests/tile_get_catalogue.json"
-        log:
-            f"{TILE_DIR}/logs/tile_get_catalogue.json"
-        params:
-            pre = lambda wc: unit_pre(
-                "tile_get_catalogue", wc.tile,
-                env={"SP_INPUT_CATALOGUES": CATALOGUES,
-                     "SP_RETRIEVE_CATALOGUES": CATALOGUE_RETRIEVE}),
-            script_hash = SCRIPT_HASH
-        priority: 60
-        threads: 1
-        retries: 2
-        resources:
-            mem_mb = lambda wc, attempt: 4000 * attempt,
-            runtime = 60
-        shell:
-            sp_shell("tile_get_catalogue", "config_tile_Gic.ini")
-
-
 # The Gaia DR3 stars around the tile, for MASK_NATIVE's star halo and body bits
 # and STAR_FLAG's binary veto: one query of ESA's archive (~20 s, ~100 kB), or
 # the file `sp stage` put in inputs.gaia. No ShapePipe stage: no manifest.
@@ -398,194 +328,30 @@ if FETCH_GAIA:
             f" --pad-deg {TILE_PAD_DEG} --include-stars --output {{output.stars}}; fi"
 
 
-# tile_detect's inputs: the catalogue manifest too when it joins one, and the
-# exposure PSFEx models when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
-                 "mh": rules.tile_merge_headers.output.manifest}
-if TILE_DETECTION == "unions_catalogue":
-    DETECT_INPUTS["cat"] = rules.tile_get_catalogue.output.manifest
+                 "mh": rules.tile_merge_headers.output.manifest,
+                 "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json"}
 if FETCH_GAIA:
     DETECT_INPUTS["gaia"] = rules.tile_gaia_stars.output.stars
-if COUNTER_PSF_FILTER:
+# The filters are made from the exposures' fitted PSFs.
+if PSF_MODEL == "psfex":
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
-    DETECT_INPUTS["fe"] = f"{TILE_DIR}/manifests/tile_find_exposures.json"
-
-
-def counter_psf_filter_pre(tile, *, write_ini=True):
-    """Build the tile's counter-stretched .conv (and a node-local Sx ini when standalone)."""
-    n = unit_num(tile)
-    out = "$SP_RUN/output"
-    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
-           if STAR_TEST_RATIO != 20 else "")
-    pat += f" --star-thresh {PSF_STAR_THRESH}" if PSF_STAR_THRESH else ""
-    cmd = f"""_cf="$SP_RUN/counter_psf_filter"
-rm -rf "$_cf"; mkdir -p "$_cf"
-python {SCRIPTS}/counter_psf_filter.py \\
-  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
-  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
-  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json" --strength {COUNTER_PSF_STRENGTH}{pat}
-"""
-    if not write_ini:
-        return cmd
-    return cmd + r"""
-sed 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_cf"'/counter.conv|' \
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_cf/config_tile_Sx.ini"
-[ "$(grep -c "^DOT_CONV_FILE = $_cf/counter.conv$" "$_cf/config_tile_Sx.ini")" = 1 ] \
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_cf/config_tile_Sx.ini" | grep -c '^[<>]')" = 2 ] || {
-  echo "tile_detect: counter_psf_filter could not rewrite DOT_CONV_FILE" >&2; exit 1; }"""
 
 
 def detect_env(tile):
-    """tile_detect's prologue exports: the catalogue to join, if any,
-    SP_SEG_VIGNET, and for image simulations the epoch-membership CCD bounds.
-
-    SP_MATCH_CATALOGUE is empty under tile_detection: sextractor, so that no
-    value left exported in the submitting shell reaches the job. SP_CCD_SIZE is
-    exported only for image simulations (their trimmed CCDs); data runs take
-    config_tile_Sx.ini's default.
-    """
-    env = {"SP_MATCH_CATALOGUE": "", **blend_env("tile_detect")}
-    if TILE_DETECTION == "unions_catalogue":
-        gic = f"{tile_dir(tile)}/output/run_sp_tile_Gic/get_images_runner/output"
-        env["SP_MATCH_CATALOGUE"] = f"{gic}/CFIS_cat{unit_num(tile)}.cat"
-        if UNIONS_MATCH_RADIUS != 1.0:
-            env["SP_MATCH_RADIUS"] = str(UNIONS_MATCH_RADIUS)
-        if UNIONS_MATCH_MIN_FRACTION != 0.98:
-            env["SP_MATCH_MIN_FRACTION"] = str(UNIONS_MATCH_MIN_FRACTION)
-    elif INPUT_TYPE == "image_sims":
+    """tile_detect's exports: which PSF models to read, the Gaia stars and, for
+    image simulations (their trimmed CCDs), the epoch-membership CCD bounds."""
+    env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
+    if INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
-    if NATIVE_DETECTION_COLS:
-        env["SP_NATIVE_DETECTION_COLS"] = "True"
+    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
+        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if GAIA_STAR_CAT or FETCH_GAIA:
         env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT or f"{tile_dir(tile)}/gaia_stars.npz"
     return env
 
 
-# tile_detect's extra memory for SEG_VIGNET: add_seg_vignet reads the 400 MB
-# SEGMENTATION check image and adds an int32 SEG_VIGNET column the size of
-# VIGNET, which the join then holds twice. MEASURED on DR6 tile 202.301
-# (36,022 detections; sextractor_runner as tile_detect runs it, without the
-# post-processing): peak RSS 1.53 GiB without SEG_VIGNET, 2.93 GiB with it.
-# Scaled to the 1.84 GiB worst tile below, it needs ~3.5 GiB, the 4000 MB
-# that tile_detect asks for with it.
-DETECT_SEG_MEM_MB = 1500
-
-
-# `detect_kernel` (Snakefile DETECT_KERNEL): tile_detect first writes the
-# tile's detection kernel from its exposures' PSFEx models (through the
-# forest, $SP_EXP; regularized in place when psfex_reg_* is active) and WCSs
-# (the merged headers), then runs SExtractor through node-local copies of
-# config_tile_Sx.ini (DOT_CONV_FILE, DOT_SEX_FILE) and default_tile.sex
-# (DETECT_THRESH = detect_thresh). Each copy fails the job unless exactly its
-# lines changed. The kernel's summary, with the coadd PSF's shape across the
-# tile, goes to logs/detect_kernel.json. `detect_kernel: null` leaves all of it
-# out of the rule's inputs, params and shell.
-def detect_kernel_pre(tile):
-    n = unit_num(tile)
-    out = "$SP_RUN/output"
-    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
-           if STAR_TEST_RATIO != 20 else "")
-    pat += f" --star-thresh {PSF_STAR_THRESH}" if PSF_STAR_THRESH else ""
-    b_arg = f" --backend {DETECT_BACKEND}" if DETECT_BACKEND else ""
-    cf_args = (
-        f' --counter-conv "$SP_RUN/counter_psf_filter/counter.conv"'
-        f' --counter-summary "$SP_RUN/logs/counter_psf_filter.json"'
-        f' --counter-strength {COUNTER_PSF_STRENGTH}'
-        if COUNTER_PSF_FILTER
-        else ""
-    )
-    cf_mkdir = (
-        'rm -rf "$SP_RUN/counter_psf_filter"; mkdir -p "$SP_RUN/counter_psf_filter"\n'
-        if COUNTER_PSF_FILTER
-        else ""
-    )
-    common = f"""{cf_mkdir}_kd="$SP_RUN/detect_kernel"
-rm -rf "$_kd"; mkdir -p "$_kd"
-python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
-  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
-  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
-  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}{b_arg}{cf_args}"""
-    if DETECT_KERNEL != "coadd_psf_map":
-        return common + f"""
-sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
-sed -e 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_kd"'/detect.conv|' \\
-    -e 's|^DOT_SEX_FILE = \\$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \\
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 2 ] \\
-  && [ "$(grep -c "^DOT_CONV_FILE = $_kd/detect.conv$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(grep -c "^DOT_SEX_FILE = $_kd/default_tile.sex$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = 4 ] || {{
-  echo "tile_detect: detect_kernel could not set the kernel and threshold" >&2; exit 1; }}"""
-    # coadd_psf_map: the detection image goes node-local (detect_map_dir,
-    # removed after the run); SExtractor reads it as a fourth input in
-    # dual-image mode with FILTER N, the tile weight weighting both images.
-    dd = detect_map_dir(tile)
-    git = "$SP_RUN/output/run_sp_tile_Git/get_images_runner/output"
-    uz = "$SP_RUN/output/run_sp_tile_Uz/uncompress_fits_runner/output"
-    mh = "$SP_RUN/output/run_sp_tile_Mh_exp/merge_headers_runner/output"
-    # detect_segmentation: round keeps the round run (DETECTION_IMAGE False,
-    # default_tile.sex) for everything but the choice of objects, which the
-    # appended PSF_DETECTION_DOT_SEX hands to the PSF-filtered image.
-    conv_check = ""
-    if DETECT_SEGMENTATION == "round":
-        if COUNTER_PSF_FILTER:
-            ini_edits = r"""    -e 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$SP_RUN"'/counter_psf_filter/counter.conv|' \
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
-"""
-            ini_check, n_diff = "^DETECTION_IMAGE = False$", 10
-            conv_check = "\n  && [ \"$(grep -c '^DOT_CONV_FILE = '\"$SP_RUN\"'/counter_psf_filter/counter.conv$' \"$_kd/config_tile_Sx.ini\")\" = 1 ] \\"
-        else:
-            ini_edits = r"""    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
-"""
-            ini_check, n_diff = "^DETECTION_IMAGE = False$", 8
-    else:
-        ini_edits = r"""    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \
-    -e 's|^DOT_SEX_FILE = \$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-"""
-        ini_check, n_diff = "^DETECTION_IMAGE = True$", 10
-    return f"""rm -rf "{dd}"; mkdir -p "{dd}"
-""" + common + f""" \\
-  --weight "{uz}/CFIS_weight{n}.fits" --det-out "{dd}/CFIS_detect{n}.fits"
-sed -e 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' -e 's|^FILTER           Y .*$|FILTER           N|' \\
-    "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
-sed -e 's|^INPUT_DIR = {git}, {uz}, {mh}$|INPUT_DIR = {git}, {uz}, {dd}, {mh}|' \\
-    -e 's|^FILE_PATTERN = CFIS_image, CFIS_weight, log_exp_headers$|FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers|' \\
-    -e 's|^FILE_EXT = .fits, .fits, .sqlite$|FILE_EXT = .fits, .fits, .fits, .sqlite|' \\
-{ini_edits}[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
-  && [ "$(grep -c '^FILTER           N$' "$_kd/default_tile.sex")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 4 ] \\
-  && [ "$(grep -c '{ini_check}' "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\{conv_check}
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = {n_diff} ] || {{
-  echo "tile_detect: detect_kernel coadd_psf_map could not set up dual-image detection" >&2; exit 1; }}"""
-
-
-def detect_map_dir(tile):
-    """Node-local home of a tile's coadd_psf_map detection image."""
-    return f"/local/scratch/sp-detect-{LOCAL_TAG}{tile}"
-
-
-# coadd_psf_map's detection image: the tile as float64 twice and the float32
-# result, ~2.4 GB for a 10000 x 10000 tile, held before SExtractor starts.
-# detect_segmentation: round then holds, after it, two label images, the
-# PSF-filtered tile and a copy of the catalogue. All told the step peaks at
-# 3.9 GB for a tile of 48,500 detections.
-DETECT_MAP_MEM_MB = 1000 if DETECT_KERNEL == "coadd_psf_map" else 0
-
-if DETECT_KERNEL:
-    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
-    DETECT_INPUTS["psf"] = tile_exp_psf
-
-
-# SExtractor object detection on the tile; under unions_catalogue joined to
-# the UNIONS catalogue (config_tile_Sx.ini, MATCH_CATALOGUE).
 rule tile_detect:
     input:
         **DETECT_INPUTS
@@ -594,57 +360,18 @@ rule tile_detect:
     log:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
-        pre = (lambda wc: unit_pre(
-                   "tile_detect", wc.tile,
-                   env=detect_env(wc.tile),
-                   forest=forest_dir(wc.tile),
-                   pre_run=(
-                       ([counter_psf_filter_pre(wc.tile, write_ini=True)]
-                        if (COUNTER_PSF_FILTER and not DETECT_KERNEL) else [])
-                       + ([detect_kernel_pre(wc.tile)] if DETECT_KERNEL else [])
-                   ),
-               ))
-              if (DETECT_KERNEL or COUNTER_PSF_FILTER) else
-              (lambda wc: unit_pre("tile_detect", wc.tile,
-                                   env=detect_env(wc.tile))),
-        script_hash = DETECT_SCRIPT_HASH
-    # One core: the container's SExtractor is built without threads
-    # (NTHREADS 4 warns and runs in the same 36 s), default_tile.sex sets
-    # NTHREADS 1, the join and the post-processing are serial Python, and
-    # `-b {threads}` only sets the SMP batch over input sets, of which a tile
-    # is one.
-    #
-    # MEASURED on eight DR6 tiles chosen to span conditions (high latitude,
-    # b = 18 deg, the A2199 cluster, Alioth's halo, two survey-edge tiles at
-    # 96% zero weight; 1-10 exposures), the step as shapepipe_run runs it on
-    # candide: wall time 23-160 s (SExtractor + join <= 93 s, post-processing
-    # <= 97 s), peak RSS 1.84 GiB, set by the join holding the ~430 MB
-    # catalogue twice. Image simulations run the same step on tiles of the same
-    # size (10000 x 10000 px); SExtractor alone on one takes 34 s and 0.74 GiB.
-    # 4000 MB is 2.1x the worst tile, and an OOM retries at 8000. The runtime
-    # is ~7x the slowest tile, for /scratch I/O on nibi (a 400 MB image and
-    # weight in, the catalogue and check images out). The SEG_VIGNET cut, the
-    # join and the post-processing each rewrite the whole catalogue, so
-    # config_tile_Sx.ini's WORK_DIR keeps them on node-local disk: MEASURED on
-    # DR6 191.307 under uberseg (31,736 rows, 8 epochs), the step took 44 min
-    # in the loaded smk-g13-us allocation with the rewrites on /scratch, 112 s
-    # on idle /scratch, and 36 s through WORK_DIR. nibi bills
-    # max(cores, mem_GB/4), so the job bills 1 core-equivalent; plus
-    # DETECT_SEG_MEM_MB above.
-    priority: 60
-    threads: 1
+        pre = lambda wc: unit_pre(
+            "tile_detect", wc.tile, env=detect_env(wc.tile),
+            forest=forest_dir(wc.tile) if PSF_MODEL == "psfex" else None),
+        script_hash = SCRIPT_HASH
+    priority: 240
+    threads: 4
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: (2500 + DETECT_SEG_MEM_MB + DETECT_MAP_MEM_MB) * attempt,
+        mem_mb = lambda wc, attempt: 9000 * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
-        sp_shell("tile_detect", "config_tile_Sx.ini",
-                 config_dir=(
-                     "$SP_RUN/detect_kernel" if DETECT_KERNEL
-                     else ("$SP_RUN/counter_psf_filter" if COUNTER_PSF_FILTER else "$SP_CONFIG")
-                 ),
-                 post=('rm -rf "/local/scratch/sp-detect-' + LOCAL_TAG + '{wildcards.tile}"\n'
-                       if DETECT_KERNEL == "coadd_psf_map" else ""))
+        sp_shell("tile_detect", "config_tile_Sx.ini")
 
 
 if TRACTOR_PHOTOMETRY:
@@ -659,26 +386,12 @@ if TRACTOR_PHOTOMETRY:
         env = {
             "SP_TRACTOR_BAND_DIRS": commas(TRACTOR_CFG["band_dirs"]),
             "SP_TRACTOR_BANDS": commas(TRACTOR_CFG["bands"]),
-            "SP_TRACTOR_WEIGHTLESS_BANDS": commas(
-                TRACTOR_CFG.get("weightless_bands", "")
-            ),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map") or ""),
-            "SP_TRACTOR_DUST_SCALE": str(TRACTOR_CFG.get("dust_scale", "1.0")),
             "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
-            "SP_TRACTOR_SKY": (
-                "True" if flag(TRACTOR_CFG.get("sky", False)) else "False"
-            ),
-            "SP_TRACTOR_SKY_REFIT_SIGMA": str(
-                TRACTOR_CFG.get("sky_refit_sigma") or ""
-            ),
         }
-        if FROSTZ_FUSED:
-            env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG.get("bundle", ""))
+        if FROSTZ_PHOTOZ:
+            env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG["bundle"])
             env["SP_FROSTZ_BACKEND"] = str(FROSTZ_CFG.get("backend", "auto"))
-            env["SP_FROSTZ_FLUX_MODE"] = str(
-                FROSTZ_CFG.get("flux_mode", "shape_weighted")
-            )
-            env["SP_FROSTZ_MIN_BANDS"] = str(FROSTZ_CFG.get("min_bands", "2"))
         return env
 
     rule tile_tractor:
@@ -688,7 +401,7 @@ if TRACTOR_PHOTOMETRY:
             manifest = f"{TILE_DIR}/manifests/tile_tractor.json",
             phot = f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet",
             **({"sed": f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet"}
-               if FROSTZ_FUSED else {}),
+               if FROSTZ_PHOTOZ else {}),
         log:
             f"{TILE_DIR}/logs/tile_tractor.json"
         params:
@@ -696,7 +409,7 @@ if TRACTOR_PHOTOMETRY:
                 "tile_tractor", wc.tile, env=tractor_env()
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
-            frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_FUSED else "",
+            frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_PHOTOZ else "",
             script_hash = SCRIPT_HASH,
         priority: 40 * int(TRACTOR_CFG.get("n_workers", 1))
         threads: int(TRACTOR_CFG.get("n_workers", 1))
@@ -710,57 +423,9 @@ if TRACTOR_PHOTOMETRY:
                      post="if [ $rc -eq 0 ]; then\n"
                           '  cp -f "{params.parquet}" "{output.phot}"\n'
                           + ('  cp -f "{params.frostz_pq}" "{output.sed}"\n'
-                             if FROSTZ_FUSED else "")
+                             if FROSTZ_PHOTOZ else "")
                           + "fi\n")
 
-
-if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
-
-    def frostz_env(tile):
-        tr_dir = (
-            f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output"
-            if TRACTOR_PHOTOMETRY
-            else str(FROSTZ_CFG.get("tractor_dir", ""))
-        )
-        return {
-            "SP_TRACTOR_DIR": tr_dir,
-            "SP_FROSTZ_BUNDLE": str(FROSTZ_CFG.get("bundle", "")),
-            "SP_FROSTZ_BACKEND": str(FROSTZ_CFG.get("backend", "auto")),
-            "SP_FROSTZ_FLUX_MODE": str(
-                FROSTZ_CFG.get("flux_mode", "shape_weighted")
-            ),
-            "SP_FROSTZ_MIN_BANDS": str(FROSTZ_CFG.get("min_bands", "2")),
-        }
-
-    rule tile_frostz:
-        input:
-            **(
-                {"tractor": rules.tile_tractor.output.manifest}
-                if TRACTOR_PHOTOMETRY
-                else {}
-            ),
-        output:
-            manifest = f"{TILE_DIR}/manifests/tile_frostz.json",
-            sed = f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet",
-        log:
-            f"{TILE_DIR}/logs/tile_frostz.json"
-        params:
-            pre = lambda wc: unit_pre(
-                "tile_frostz", wc.tile, env=frostz_env(wc.tile)
-            ),
-            parquet = lambda wc: frostz_sed(wc.tile),
-            script_hash = SCRIPT_HASH,
-        priority: 40 * int(FROSTZ_CFG.get("n_workers", 8))
-        threads: int(FROSTZ_CFG.get("n_workers", 8))
-        resources:
-            mem_mb = lambda wc, attempt: 8000 * attempt,
-            runtime = lambda wc, attempt: 15 * attempt,
-        shell:
-            sp_shell("tile_frostz", "config_tile_Frostz.ini",
-                     pre="export SP_FROSTZ_WORKERS={threads}\n", batch="1",
-                     post="if [ $rc -eq 0 ]; then\n"
-                          '  cp -f "{params.parquet}" "{output.sed}"\n'
-                          "fi\n")
 
 # The tables tile_make_cat joins to the catalogue. tile_vignets waits for them
 # too, whether or not its PSF model reads their colours: tile_make_cat also
@@ -770,8 +435,6 @@ if FROSTZ_PHOTOZ and not FROSTZ_FUSED:
 PHOTOMETRY_INPUTS = {
     **({"tractor": rules.tile_tractor.output.manifest}
        if TRACTOR_PHOTOMETRY else {}),
-    **({"frostz": rules.tile_frostz.output.manifest}
-       if FROSTZ_PHOTOZ and not FROSTZ_FUSED else {}),
 }
 
 
@@ -802,14 +465,10 @@ if PHOTOMETRY_INPUTS and PHASE == "compute" and workflow.is_main_process:
 def _exposure_reader_env(tile):
     """What a stage exports to read the exposures' images and PSF models."""
     env = {}
-    if PSF_MODEL == "psfex" and not STAMP_PHASE:
-        env["SP_STAMP_PHASE"] = "False"
     if PSF_GALAXIES_HELD_OUT:
         env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
     if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-    if PSF_STAR_THRESH:
-        env["SP_PSF_STAR_THRESH"] = PSF_STAR_THRESH
     if BPZ_DIR:
         env["SP_BPZ_DIR"] = BPZ_DIR
     if BPZ_TABLE:
@@ -823,30 +482,12 @@ def _exposure_reader_env(tile):
 
 def _tile_vignets_env(tile):
     env = _exposure_reader_env(tile)
-    if PSF_REUSE_PREP or PER_IMAGE_DETECTION:
-        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
-    if PSF_REUSE_PREP:
-        env["SP_ALLOW_EXISTING_RUN_DIR"] = "1"
     if PER_IMAGE_DETECTION:
+        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
         env["SP_PER_IMAGE_DETECTION"] = "True"
-    elif NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
+    elif NGMIX_WEIGHT_SOURCE == "exposure_weight":
         env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
     return env
-
-
-def _genshear_vignets_ini():
-    if SHAPE_ESTIMATOR not in ("genshear", "both"):
-        return []
-    ini_name = f"config_tile_PiViVi_{PSF_MODEL}.ini"
-    copy_cmd = f'cp -f "$SP_CONFIG/{ini_name}" "$SP_LOCAL/{ini_name}"\n'
-    return [f'''{copy_cmd}python3 - "$SP_LOCAL/{ini_name}" << "PYGSSTAMP"
-import sys
-from pathlib import Path
-p = Path(sys.argv[1])
-txt = p.read_text()
-assert "STAMP_SIZE = 51" in txt, f"expected STAMP_SIZE = 51 in {{p}}"
-p.write_text(txt.replace("STAMP_SIZE = 51", "STAMP_SIZE = {GENSHEAR_STAMP_SIZE}", 1))
-PYGSSTAMP''']
 
 
 # PSF interpolation and galaxy postage stamps: the last exposure-product reader,
@@ -878,25 +519,15 @@ rule tile_vignets:
             env=_tile_vignets_env(wc.tile),
             pre_run=[
                 tile_local(wc.tile),
-                (f'rm -rf "$SP_VIGNET_OUT/run_sp_tile_PiViVi/{PSF_MODEL}_interp_runner"\n'
-                 if PSF_REUSE_PREP else TILE_VIGNET_FRESH),
+                TILE_VIGNET_FRESH,
                 TILE_NGMIX_RANGES,
-            ] + _genshear_vignets_ini()),
+            ]),
         script_hash = SCRIPT_HASH,
         # tile_vignets now PRODUCES the chunk partition (TILE_NGMIX_RANGES), so
         # it carries the splitter's fingerprint too. Same hash, same constant —
         # the Snakefile's NGMIX_RANGE_HASH argues what it guards, and
         # tile_ngmix's copy below carries the mid-campaign-edit warning.
         range_hash = NGMIX_RANGE_HASH,
-        # tile_ngmix exports them, so they are a params change there; carried
-        # here too so that changing either reruns the whole group from
-        # tile_vignets, never the chunks alone (see the mid-campaign deletion
-        # note on tile_ngmix's range_hash).
-        defect_fill = DEFECT_FILL,
-        defect_weighting = DEFECT_WEIGHTING,
-        weight_source = NGMIX_WEIGHT_SOURCE,
-        metacal_noise = METACAL_NOISE,
-        metacal_psf = METACAL_PSF
     # 8, not 16, for the same reason tile_ngmix is 1: `-b {threads}` is SMP
     # batch size over input FILE SETS, and a tile is one set -- this run's own
     # log says "Batch size: 16 / Total number of processes: 1". 16 was the
@@ -917,7 +548,6 @@ rule tile_vignets:
         # The completeness check is pointed at the node-local run root; see
         # sp_shell's check_args for what the two flags do.
         sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini",
-                 config_dir="$SP_LOCAL" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG",
                  check_args=' --run-dir "$SP_LOCAL" --unit {wildcards.tile}',
                  post=keep_module_logs("$NGMIX_VIGNET_DIR", "run_sp_tile_PiViVi"))
 
@@ -955,27 +585,12 @@ rule tile_ngmix:
             forest=forest_dir(wc.tile) if PER_IMAGE_DETECTION else None,
             env={**(_exposure_reader_env(wc.tile) if PER_IMAGE_DETECTION else {}),
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
-                 "SP_DEFECT_FILL": DEFECT_FILL,
-                 "SP_DEFECT_WEIGHTING": DEFECT_WEIGHTING,
-                 # Exported only when set, so a default campaign's
-                 # params.pre (a rerun trigger) is unchanged.
-                 **{k: v for k, v in (
-                     ("SP_NGMIX_WEIGHT_SOURCE", NGMIX_WEIGHT_SOURCE),
-                     ("SP_METACAL_NOISE", METACAL_NOISE),
-                     ("SP_METACAL_PSF", METACAL_PSF),
-                     ("SP_SINGLE_EPOCH_DIR", SINGLE_EPOCH_DIR),
-                     ("SP_SINGLE_EPOCH_METACAL_NOISE",
-                      SINGLE_EPOCH_METACAL_NOISE),
-                     ("SP_NGMIX_BACKEND",
-                      NGMIX_BACKEND != "stock" and NGMIX_BACKEND),
-                     ("SP_SEED_BOX_RANK", SEED_BOX_RANK),
-                     ("SP_HSC_Z_DIR", HSC_Z_DIR),
-                     # numba caches compiled kernels beside its source,
-                     # read-only in the container: one cache per run.
-                     ("NUMBA_CACHE_DIR",
-                      NGMIX_BACKEND == "numba" and f"{RUN_DIR}/.numba-cache"))
-                     if v},
-                 **blend_env("tile_ngmix")},
+                 "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
+                 "SP_HSC_Z_DIR": HSC_Z_DIR,
+                 "SP_NGMIX_BACKEND": NGMIX_BACKEND,
+                 # numba caches compiled kernels beside its source,
+                 # read-only in the container: one cache per run.
+                 "NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"},
             # Two steps, not `eval "$(...)"`: a command substitution inside eval
             # discards the script's exit status, so a missing sexcat would fall
             # through to shapepipe_run with an unset range and fail as something
@@ -991,7 +606,6 @@ rule tile_ngmix:
             # something else. Capture, check, then eval — the lookup fails as
             # itself.
             pre_run=[tile_local(wc.tile), TILE_VIGNET_REQUIRED,
-                     *([f'mkdir -p "{SINGLE_EPOCH_DIR}"'] if SINGLE_EPOCH_DIR else []),
                      f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
                      f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
                      'eval "$ngmix_range_out"']),
@@ -1149,106 +763,14 @@ rule tile_ngmix:
                                        "run_sp_tile_ngmix_Ng{wildcards.chunk}u"))
 
 
-if SHAPE_ESTIMATOR in ("genshear", "both"):
-    rule tile_genshear:
-        group: TILE_GROUP
-        input:
-            vignets  = rules.tile_vignets.output.manifest,
-            sx       = rules.tile_detect.output.manifest,
-        output:
-            manifest = f"{TILE_DIR}/manifests/tile_genshear_{{chunk}}.json",
-            chunkdir = temp(directory(f"{TILE_DIR}/output/run_sp_tile_genshear_Gs{{chunk}}u")),
-        log:
-            f"{TILE_DIR}/logs/tile_genshear_{{chunk}}.json"
-        params:
-            pre = lambda wc: unit_pre(
-                "tile_genshear", wc.tile,
-                env={
-                    "SP_GENSHEAR_CHUNK": wc.chunk,
-                    "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
-                    "SP_GENSHEAR_ESTIMATOR": GENSHEAR_ESTIMATOR,
-                    "SP_GENSHEAR_IV_SNR_KNEE": GENSHEAR_IV_SNR_KNEE,
-                    "SP_GENSHEAR_SNR_LO": GENSHEAR_SNR_LO,
-                    "SP_GENSHEAR_CENTROID_SOURCE": GENSHEAR_CENTROID_SOURCE,
-                    "SP_GENSHEAR_SIZE_CUTS": GENSHEAR_SIZE_CUTS,
-                    **({"SP_GENSHEAR_EXTERNAL_CENTROIDS": GENSHEAR_EXTERNAL_CENTROIDS}
-                       if GENSHEAR_EXTERNAL_CENTROIDS else {}),
-                    **blend_env("tile_genshear"),
-                },
-                pre_run=[
-                    tile_local(wc.tile),
-                    TILE_VIGNET_REQUIRED,
-                    f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
-                    f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
-                    'eval "$ngmix_range_out"',
-                ],
-            ),
-            script_hash = SCRIPT_HASH,
-            range_hash = NGMIX_RANGE_HASH
-        priority: 20
-        threads: 1
-        retries: 2
-        benchmark:
-            f"{TILE_DIR}/manifests/tile_genshear_{{chunk}}.benchmark.tsv"
-        resources:
-            mem_mb = lambda wc, attempt: 4500 * attempt,
-            runtime = lambda wc, attempt: 45 * attempt,
-            slurm_extra = TILE_SLURM_EXTRA
-        shell:
-            sp_shell("tile_genshear", "config_tile_Gs_template.ini",
-                     post=keep_module_logs("{output.chunkdir}",
-                                           "run_sp_tile_genshear_Gs{wildcards.chunk}u"))
-
-
 def ngmix_manifests(wc):
-    out = []
-    if SHAPE_ESTIMATOR in ("metacal", "both"):
-        out.extend(f"{tile_dir(wc.tile)}/manifests/tile_ngmix_{k}.json"
-                   for k in range(1, NGMIX_CHUNKS + 1))
-    if SHAPE_ESTIMATOR in ("genshear", "both"):
-        out.extend(f"{tile_dir(wc.tile)}/manifests/tile_genshear_{k}.json"
-                   for k in range(1, NGMIX_CHUNKS + 1))
-    return out
+    return [f"{tile_dir(wc.tile)}/manifests/tile_ngmix_{k}.json"
+            for k in range(1, NGMIX_CHUNKS + 1)]
 
 
 def ngmix_chunkdirs(wc):
-    out = []
-    if SHAPE_ESTIMATOR in ("metacal", "both"):
-        out.extend(f"{tile_dir(wc.tile)}/output/run_sp_tile_ngmix_Ng{k}u"
-                   for k in range(1, NGMIX_CHUNKS + 1))
-    if SHAPE_ESTIMATOR in ("genshear", "both"):
-        out.extend(f"{tile_dir(wc.tile)}/output/run_sp_tile_genshear_Gs{k}u"
-                   for k in range(1, NGMIX_CHUNKS + 1))
-    return out
-
-
-def _merge_cats_pre():
-    if SHAPE_ESTIMATOR == "metacal":
-        return None
-    if SHAPE_ESTIMATOR == "genshear":
-        in_dir = "$SP_RUN/output/run_sp_tile_genshear_Gs1u/genshear_runner/output"
-        fpat = "genshear"
-        fext = ".fits"
-    else:
-        in_dir = "$SP_RUN/output/run_sp_tile_ngmix_Ng1u/ngmix_runner/output, $SP_RUN/output/run_sp_tile_genshear_Gs1u/genshear_runner/output"
-        fpat = "ngmix, genshear"
-        fext = ".fits, .fits"
-    return [
-        'mkdir -p "$SP_RUN/genshear_cfg"',
-        f'''python3 - "$SP_CONFIG/config_tile_Ms.ini" "$SP_RUN/genshear_cfg/config_tile_Ms.ini" << "PYMS"
-import sys
-from pathlib import Path
-txt = Path(sys.argv[1]).read_text()
-txt = txt.replace(
-    "INPUT_DIR = $SP_RUN/output/run_sp_tile_ngmix_Ng1u/ngmix_runner/output",
-    "INPUT_DIR = {in_dir}",
-    1,
-)
-txt = txt.replace("FILE_PATTERN = ngmix", "FILE_PATTERN = {fpat}", 1)
-txt = txt.replace("FILE_EXT = .fits", "FILE_EXT = {fext}", 1)
-Path(sys.argv[2]).write_text(txt)
-PYMS''',
-    ]
+    return [f"{tile_dir(wc.tile)}/output/run_sp_tile_ngmix_Ng{k}u"
+            for k in range(1, NGMIX_CHUNKS + 1)]
 
 
 # The gather: merge the N chunk catalogues. N_SPLIT_MAX comes from the workflow's
@@ -1263,14 +785,8 @@ rule tile_merge_cats:
     log:
         f"{TILE_DIR}/logs/tile_merge_cats.json"
     params:
-        pre = (
-            (lambda wc: unit_pre("tile_merge_cats", wc.tile,
-                                 env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS},
-                                 pre_run=_merge_cats_pre()))
-            if SHAPE_ESTIMATOR in ("genshear", "both")
-            else (lambda wc: unit_pre("tile_merge_cats", wc.tile,
-                                      env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}))
-        ),
+        pre = lambda wc: unit_pre("tile_merge_cats", wc.tile,
+                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}),
         script_hash = SCRIPT_HASH
     priority: 80
     threads: 1
@@ -1280,8 +796,7 @@ rule tile_merge_cats:
         runtime = 10,
         slurm_extra = TILE_SLURM_EXTRA
     shell:
-        sp_shell("tile_merge_cats", "config_tile_Ms.ini",
-                 config_dir="$SP_RUN/genshear_cfg" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG")
+        sp_shell("tile_merge_cats", "config_tile_Ms.ini")
 
 # The run's science product. make_cat also reads the vignette store's
 # configured PSF-interpolation output, so it — not ngmix — is the store's last reader.
@@ -1316,27 +831,7 @@ rule tile_make_cat:
             pre_run=[
                 tile_local(wc.tile),
                 TILE_VIGNET_REQUIRED,
-                *([f'''cp -f "$SP_CONFIG/config_tile_Mc.ini" "$SP_LOCAL/config_tile_Mc.ini"
-python3 - "$SP_LOCAL/config_tile_Mc.ini" << "PYMC"
-import sys
-from pathlib import Path
-p = Path(sys.argv[1])
-txt = p.read_text()
-if "{SHAPE_ESTIMATOR}" == "genshear":
-    txt = txt.replace("FILE_PATTERN = sexcat, galaxy_psf, ngmix", "FILE_PATTERN = sexcat, galaxy_psf, genshear", 1)
-    txt = txt.replace("SHAPE_MEASUREMENT_TYPE = ngmix", "SHAPE_MEASUREMENT_TYPE = genshear", 1)
-else:
-    txt = txt.replace(
-        "$SP_RUN/output/run_sp_tile_Ms/merge_sep_cats_runner/output",
-        "$SP_RUN/output/run_sp_tile_Ms/merge_sep_cats_runner/output, $SP_RUN/output/run_sp_tile_Ms/merge_sep_cats_runner/output",
-        1,
-    )
-    txt = txt.replace("FILE_PATTERN = sexcat, galaxy_psf, ngmix", "FILE_PATTERN = sexcat, galaxy_psf, ngmix, genshear", 1)
-    txt = txt.replace("FILE_EXT = .fits, .sqlite, .fits", "FILE_EXT = .fits, .sqlite, .fits, .fits", 1)
-    txt = txt.replace("SHAPE_MEASUREMENT_TYPE = ngmix", "SHAPE_MEASUREMENT_TYPE = ngmix, genshear", 1)
-p.write_text(txt)
-PYMC'''] if SHAPE_ESTIMATOR in ("genshear", "both") else []),
-                *([] if KEEP_TILE_LOCAL else [TILE_CLEAN]),
+                TILE_CLEAN,
             ],
         ),
         script_hash = SCRIPT_HASH
@@ -1353,7 +848,6 @@ PYMC'''] if SHAPE_ESTIMATOR in ("genshear", "both") else []),
         # publish is guarded on rc, so a job whose shapepipe_run died never
         # publishes a catalogue for a manifest snakemake is about to delete.
         sp_shell("tile_make_cat", "config_tile_Mc.ini",
-                 config_dir="$SP_LOCAL" if SHAPE_ESTIMATOR in ("genshear", "both") else "$SP_CONFIG",
                  post="if [ $rc -eq 0 ]; then\n"
                       '  cp -f "$(ls -1 "$SP_RUN"/output/run_sp_tile_Mc/make_cat_runner'
                       '/output/final_cat*.hdf5 | head -1)" {output.final_cat}\n'
@@ -1488,15 +982,8 @@ rule final_cat_merge:
         " --tile-list '{params.tile_list}' --index-db '{params.index_db}'"
         " --output {output.merged}"
         " --campaign '{params.campaign}'"
-        # final_cat.param followed by the optional stages' lists. genshear-only
-        # tiles carry no NGMIX_* column, so none is requested.
-        + (
-            " --param-file <("
-            + ("grep -v -E '^NGMIX_' '{params.param_file}'"
-               if SHAPE_ESTIMATOR == "genshear" else "cat '{params.param_file}'")
-            + "".join(f"; cat '{path}'" for path in FINAL_CAT_EXTRA_PARAMS)
-            + ")"
-            if FINAL_CAT_EXTRA_PARAMS else " --param-file '{params.param_file}'"
-        )
+        # final_cat.param followed by the optional stages' lists.
+        " --param-file <(cat '{params.param_file}'"
+        + "".join(f" '{path}'" for path in FINAL_CAT_EXTRA_PARAMS) + ")"
         + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_CFG else "") +
         " --snapshot-json '{params.snapshot}'"

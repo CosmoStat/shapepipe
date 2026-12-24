@@ -15,7 +15,6 @@ from astropy.wcs import WCS
 from numpy.lib.stride_tricks import sliding_window_view
 from scipy.interpolate import RectBivariateSpline
 
-from shapepipe.modules.sextractor_package.match_catalogue import relabel
 from shapepipe.pipeline import file_io
 from shapepipe.pipeline.sqlite_store import (
     ImmutableSqliteDict,
@@ -477,11 +476,6 @@ class VignetMaker(object):
         cat.open()
         data = cat.get_data()
         all_id = np.copy(data["NUMBER"])
-        seg_label = (
-            np.copy(data["SEG_LABEL"])
-            if "SEG_LABEL" in data.names
-            else None
-        )
         list_ext_name = cat.get_ext_name()
         hdu_ind = [
             i for i in range(len(list_ext_name)) if "EPOCH" in list_ext_name[i]
@@ -529,7 +523,6 @@ class VignetMaker(object):
         cat.close()
         return {
             "all_id": all_id,
-            "seg_label": seg_label,
             "epochs": epochs,
         }
 
@@ -562,15 +555,11 @@ class VignetMaker(object):
         all_id = plan["all_id"]
 
         # Image epochs also carry the tile segmentation registered on their
-        # own grid; SEG_LABEL maps check-image labels to the joined NUMBERs.
+        # own grid.
         tile_seg = None
         tile_wcs = None
         if image_pattern == "image":
-            tile_seg = relabel(
-                fits.getdata(self._segmentation_path),
-                plan["seg_label"],
-                all_id,
-            )
+            tile_seg = fits.getdata(self._segmentation_path)
             tile_wcs = WCS(fits.getheader(self._segmentation_path))
 
         # Resolve every CCD FITS path upfront so missing files fail fast.

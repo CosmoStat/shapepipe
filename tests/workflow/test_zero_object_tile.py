@@ -88,5 +88,4 @@ def test_zero_object_tile_dag_partition_through_publication(tmp_path, monkeypatc
         with h5py.File(campaign.final_cat(tile)) as cat:
             assert all(column.shape[0] == 0 for column in cat.values())
         stats = json.loads(Path(made.output.stats).read_text())
-        assert stats["catalogue_match"]["n_sextractor"] == 0
         assert stats["epoch_cuts"]["n_chunks"] == 16

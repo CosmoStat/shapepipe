@@ -63,14 +63,14 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
         for (_, _), (pre, shell, _) in _jobs(dag, survey).items():
             assert "SP_EXP_MASK_" not in (pre or "")
             assert "SP_WEIGHTMASK_" not in (pre or "")
-            assert "SP_NGMIX_WEIGHT_SOURCE" not in (pre or "")
+            assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in (pre or "")
             assert "--flag-dir" not in (shell or "")
 
     sims = Campaign(tmp_path / "sims-default", "image_sims", "fake")
     with resolve_dag(sims) as dag:
         assert "exp_weightmask" not in dag.rule_names
         for (_, _), (pre, _, _) in _jobs(dag, sims).items():
-            assert "SP_NGMIX_WEIGHT_SOURCE" not in (pre or "")
+            assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in (pre or "")
 
 
 def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
@@ -87,15 +87,8 @@ def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
 
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
     """exposure_masking=weightmask wires exp_weightmask and downstream jobs."""
-    wm_yaml = tmp_path / "wm_override.yml"
-    wm_yaml.write_text("streak_masking:\n  enable: true\n")
-    flat_dir = tmp_path / "flats"
-    flat_dir.mkdir()
-
     campaign = Campaign(tmp_path / "wm", "data", "psfex")
     campaign.config["exposure_masking"] = "weightmask"
-    campaign.config["weightmask_config"] = str(wm_yaml)
-    campaign.config["weightmask_flat_dir"] = str(flat_dir)
     campaign.write_config()
 
     with resolve_dag(campaign) as dag:
@@ -109,12 +102,6 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
                 f"/exp/{exp[:2]}/{exp}/manifests/exp_split.json" in str(p)
                 for p in job.input
             )
-            pre_lines = set(job.params.pre.splitlines())
-            assert f"export SP_WEIGHTMASK_CONFIG='{wm_yaml}'" in pre_lines
-            # Unset weightmask_streaks exports empty string so YAML wins.
-            assert "export SP_WEIGHTMASK_STREAKS=''" in pre_lines
-            assert "export SP_WEIGHTMASK_PRESERVE_SURVEY='True'" in pre_lines
-            assert f"export SP_WEIGHTMASK_FLAT_DIR='{flat_dir}'" in pre_lines
             assert (
                 'shapepipe_run -c "$SP_CONFIG/config_exp_Wm.ini"'
                 in job.shellcmd
@@ -136,7 +123,6 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
                 "export SP_EXP_MASK_RUNNER='weightmask_runner'"
                 in job.params.pre.splitlines()
             )
-            assert job.params.weight_source == "exposure_weight"
 
         for job in dag.jobs_for("tile_ngmix"):
             assert (
@@ -152,29 +138,8 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
             )
 
 
-@pytest.mark.parametrize(
-    ("cfg_val", "expected_export"),
-    [(True, "True"), (False, "False")],
-)
-def test_weightmask_streaks_explicit_override_exports_bool(
-    tmp_path, resolve_dag, cfg_val, expected_export
-):
-    """Explicit weightmask_streaks exports True/False to override YAML."""
-    campaign = Campaign(tmp_path / f"streaks-{cfg_val}", "data", "psfex")
-    campaign.config["exposure_masking"] = "weightmask"
-    campaign.config["weightmask_streaks"] = cfg_val
-    campaign.write_config()
-
-    with resolve_dag(campaign) as dag:
-        for job in dag.jobs_for("exp_weightmask"):
-            assert (
-                f"export SP_WEIGHTMASK_STREAKS='{expected_export}'"
-                in job.params.pre.splitlines()
-            )
-
-
 def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
-    """Invalid mode, missing config, or missing flat dir fail."""
+    """An unknown mode fails."""
     bad_mode = Campaign(tmp_path / "bad-mode", "data", "psfex")
     bad_mode.config["exposure_masking"] = "bogus"
     bad_mode.write_config()
@@ -183,59 +148,6 @@ def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
     ):
         with resolve_dag(bad_mode):
             pass
-
-    missing_cfg = Campaign(tmp_path / "missing-cfg", "data", "psfex")
-    missing_cfg.config["exposure_masking"] = "weightmask"
-    missing_cfg.config["weightmask_config"] = str(tmp_path / "nope.yml")
-    missing_cfg.write_config()
-    with pytest.raises(WorkflowError, match=r"Invalid weightmask_config"):
-        with resolve_dag(missing_cfg):
-            pass
-
-    missing_flat = Campaign(tmp_path / "missing-flat", "data", "psfex")
-    missing_flat.config["exposure_masking"] = "weightmask"
-    missing_flat.config["weightmask_flat_dir"] = str(tmp_path / "no-flats")
-    missing_flat.write_config()
-    with pytest.raises(WorkflowError, match=r"Invalid weightmask_flat_dir"):
-        with resolve_dag(missing_flat):
-            pass
-
-    bad_ws = Campaign(tmp_path / "bad-ws", "data", "psfex")
-    bad_ws.config["ngmix_weight_source"] = "bogus"
-    bad_ws.write_config()
-    with pytest.raises(
-        WorkflowError, match=r"Invalid ngmix_weight_source='bogus'"
-    ):
-        with resolve_dag(bad_ws):
-            pass
-
-
-def test_ngmix_weight_source_explicit_overrides(tmp_path, resolve_dag):
-    """ngmix_weight_source overrides the mode default on both data and sims."""
-    wm_bkg = Campaign(tmp_path / "wm-bkg", "data", "psfex")
-    wm_bkg.config["exposure_masking"] = "weightmask"
-    wm_bkg.config["ngmix_weight_source"] = "bkg_rms"
-    wm_bkg.write_config()
-    with resolve_dag(wm_bkg) as dag:
-        for job in dag.jobs_for("tile_ngmix"):
-            assert (
-                "export SP_NGMIX_WEIGHT_SOURCE='bkg_rms'"
-                in job.params.pre.splitlines()
-            )
-        for job in dag.jobs_for("tile_vignets"):
-            assert job.params.weight_source == "bkg_rms"
-
-    sims_ew = Campaign(tmp_path / "sims-ew", "image_sims", "fake")
-    sims_ew.config["ngmix_weight_source"] = "exposure_weight"
-    sims_ew.write_config()
-    with resolve_dag(sims_ew) as dag:
-        for job in dag.jobs_for("tile_ngmix"):
-            assert (
-                "export SP_NGMIX_WEIGHT_SOURCE='exposure_weight'"
-                in job.params.pre.splitlines()
-            )
-        for job in dag.jobs_for("tile_vignets"):
-            assert job.params.weight_source == "exposure_weight"
 
 
 def test_weightmask_exp_maps_reclaimed_when_wm_output_missing(

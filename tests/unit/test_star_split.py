@@ -1,6 +1,5 @@
 """Unit tests for disjoint 50/50 spatially-stratified star-split PSF mode."""
 
-import os
 from pathlib import Path
 from unittest import mock
 
@@ -306,7 +305,7 @@ def test_star_field_train_only_never_reads_reserve():
     np.testing.assert_array_equal(grids[0][0], grids[0][3])
 
 
-def test_allocation_psf_gate_expands_env_default():
+def test_allocation_psf_gate_reads_the_tile_config():
     import sys
 
     wf_scripts = str(Path(__file__).resolve().parents[2] / "workflow" / "scripts")
@@ -328,56 +327,6 @@ def test_allocation_psf_gate_expands_env_default():
     gate_default = allocation.psf_gate(headers, tile_ini)
     assert gate_default["thresholds"]["STAR_THRESH"] == 22.0
     assert set(gate_default["declined"]) == {"1000-0", "1000-1"}
-
-    gate_12 = allocation.psf_gate(headers, tile_ini, star_thresh=12)
-    assert gate_12["thresholds"]["STAR_THRESH"] == 12.0
-    assert set(gate_12["declined"]) == {"1000-1"}
-
-
-def test_config_ini_expansion_default_and_star_split(monkeypatch):
-    from shapepipe.pipeline.config import CustomParser
-
-    cfg_dir = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
-    for var in (
-        "SP_EXP_PSF_MODULES",
-        "SP_TILE_VIGNETS_MODULES",
-        "SP_PSF_STAR_THRESH",
-        "SP_PSFEX_REG_STAR_THRESH",
-        "SP_STAR_SPLIT_HALF",
-    ):
-        monkeypatch.delenv(var, raising=False)
-
-    exp_cfg = CustomParser()
-    exp_cfg.read(cfg_dir / "config_exp_psfex.ini")
-    assert exp_cfg.getlist("EXECUTION", "MODULE") == [
-        "sextractor_runner",
-        "mask_query_runner",
-        "setools_runner",
-        "star_colour_runner",
-        "psfex_runner",
-        "psfex_reg_runner",
-        "psfex_interp_runner",
-    ]
-    assert int(exp_cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_THRESH")) == 20
-    assert int(exp_cfg.getexpanded("PSFEX_INTERP_RUNNER", "STAR_THRESH")) == 22
-    assert exp_cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_SPLIT_HALF") == ""
-
-    tile_cfg = CustomParser()
-    tile_cfg.read(cfg_dir / "config_tile_PiViVi_psfex.ini")
-    assert tile_cfg.getlist("EXECUTION", "MODULE") == [
-        "psfex_interp_runner",
-        "vignetmaker_runner",
-    ]
-    assert int(tile_cfg.getexpanded("PSFEX_INTERP_RUNNER", "STAR_THRESH")) == 22
-
-    monkeypatch.setenv("SP_TILE_VIGNETS_MODULES", "psfex_interp_runner")
-    monkeypatch.setenv("SP_PSF_STAR_THRESH", "12")
-    monkeypatch.setenv("SP_PSFEX_REG_STAR_THRESH", "11")
-    monkeypatch.setenv("SP_STAR_SPLIT_HALF", "A")
-    assert tile_cfg.getlist("EXECUTION", "MODULE") == ["psfex_interp_runner"]
-    assert int(tile_cfg.getexpanded("PSFEX_INTERP_RUNNER", "STAR_THRESH")) == 12
-    assert int(exp_cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_THRESH")) == 11
-    assert exp_cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_SPLIT_HALF") == "A"
 
 
 def test_file_handler_allow_existing_run_dir(tmp_path, monkeypatch):
@@ -458,18 +407,6 @@ def test_star_field_eps_scales_star_noise():
         star_field.star_variance(snr, scales, 0.3),
         0.3 * star_field.star_variance(snr, scales),
     )
-
-
-def test_config_ini_star_field_eps(monkeypatch):
-    from shapepipe.pipeline.config import CustomParser
-
-    cfg_dir = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
-    monkeypatch.delenv("SP_STAR_FIELD_EPS", raising=False)
-    cfg = CustomParser()
-    cfg.read(cfg_dir / "config_exp_psfex.ini")
-    assert float(cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_FIELD_EPS")) == 1.0
-    monkeypatch.setenv("SP_STAR_FIELD_EPS", "0.3")
-    assert float(cfg.getexpanded("PSFEX_REG_RUNNER", "STAR_FIELD_EPS")) == 0.3
 
 
 def test_setools_sky_split_without_sky_coordinates_raises(tmp_path, monkeypatch):

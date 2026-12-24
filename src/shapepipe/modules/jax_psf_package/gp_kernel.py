@@ -57,7 +57,10 @@ BF_X_FAINT: float = 1.0 / BF_NORM  # exact zero-flux (F -> 0) asymptote (+1.0857
 
 
 def flux_linear_bf_coord(mag: np.ndarray) -> np.ndarray:
-    """Physical flux-linear brighter-fatter coordinate ``x_bf(mag)`` with exact ``F -> 0`` asymptote."""
+    """Physical flux-linear brighter-fatter coordinate ``x_bf(mag)`` with exact ``F -> 0`` asymptote.
+
+    @sc [decision:star_selection_psf.psf_brighter_fatter]
+    """
     dm = np.clip(np.asarray(mag, dtype=np.float64) - BF_MAG_REF, -2.5, 10.0)
     return (1.0 - np.power(10.0, -0.4 * dm)) / BF_NORM
 
