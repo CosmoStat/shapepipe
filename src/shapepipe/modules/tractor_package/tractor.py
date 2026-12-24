@@ -14,7 +14,6 @@ import functools
 import logging
 import multiprocessing
 import os
-import tempfile
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from pathlib import Path
@@ -169,13 +168,9 @@ def load_detection_catalogue(
     return out
 
 
-def _start_worker(psf, compiled):
-    """Make this process a single-threaded JAX-CPU worker with the tile's PSFs.
-
-    What one worker compiles, the others find in the directory ``compiled``.
-    """
+def _start_worker(psf):
+    """Make this process a single-threaded JAX-CPU worker with the tile's PSFs."""
     global _worker_psf_k
-    os.environ.setdefault("SP_JAX_CACHE_DIR", compiled)
     os.environ["JAX_PLATFORMS"] = "cpu"
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
@@ -496,9 +491,7 @@ def fit_tile_arrays(
                 n_workers,
                 mp_context=multiprocessing.get_context("spawn"),
                 initializer=_start_worker,
-                initargs=(
-                    psf, stack.enter_context(tempfile.TemporaryDirectory())
-                ),
+                initargs=(psf,),
             ))
             feeders = stack.enter_context(ThreadPoolExecutor(n_workers + 1))
         _fit([np.arange(len(bucket.idx)) for bucket in buckets], sky, _store)
