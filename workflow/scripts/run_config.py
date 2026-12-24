@@ -337,7 +337,10 @@ def listed(defaults):
         tree = merge(tree, {"shards": machine.get("shards") or {}})
         for kind in kinds:
             tree = merge(tree, machine.get(kind) or {})
-    return merge(tree, defaults)
+    tree = merge(tree, defaults)
+    tree["machines"] = {name: {**machine, **dict.fromkeys(kinds, tree)}
+                        for name, machine in defaults["machines"].items()}
+    return tree
 
 
 def unknown_keys(tree, run, prefix=""):

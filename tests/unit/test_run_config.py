@@ -95,7 +95,7 @@ def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path, monkeypatch):
         "disk": "/big", "outputs": {"run_dir": "$disk/run"}})
     assert config["outputs"]["run_dir"] == "/big/run"
     assert "disk" not in config
-    with pytest.raises(SystemExit, match="sets psf_modle, inputs.exposure, which"):
+    with pytest.raises(SystemExit, match="sets inputs.exposure, psf_modle, which"):
         _resolve(tmp_path, monkeypatch, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
 
 
@@ -173,7 +173,7 @@ def test_literal_paths_with_run_resolve():
 
 def test_shipped_config_leaves_run_to_the_run_config(tmp_path, monkeypatch):
     monkeypatch.setenv("SP_PROFILE", "nibi")
-    assert "run" not in (yaml.safe_load(CONFIG_YAML.read_text()) or {})
+    assert run_config.read(CONFIG_YAML)["run"] is None
 
     no_run = tmp_path / "no_run.yaml"
     no_run.write_text(yaml.safe_dump(LITERAL))

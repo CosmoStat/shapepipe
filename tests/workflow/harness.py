@@ -91,7 +91,6 @@ class Campaign:
             "inputs": {
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",
-                "catalogues": "$base_dir/inputs/$run/catalogues",
                 "gaia": "",
             },
             "outputs": {
