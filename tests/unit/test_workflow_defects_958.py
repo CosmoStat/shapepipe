@@ -169,6 +169,44 @@ def test_sp_on_candide_works_in_the_jobs_scratch(tmp_path):
         assert proc.stdout.split() == [want] * 3, proc.stderr
 
 
+def test_sp_picks_profile_from_run_config_machine(tmp_path):
+    """Without SP_PROFILE, `workflow/bin/sp` takes its profile from `machine:`
+    in the run config and exports SP_PROFILE for child processes."""
+    env, cfg, _, log = _sp_env(tmp_path)
+    env.pop("SP_PROFILE", None)
+    env.pop("SLURM_JOB_ID", None)
+    cfg.write_text(cfg.read_text() + f"machine: candide\ntile_store_root: {tmp_path / 'store'}\n")
+    _make_stub(
+        tmp_path / "bin" / "snakemake",
+        f'printf "PROF=%s ARGS=%s\\n" "${{SP_PROFILE:-}}" "$*" >> "{log}"\nexit 0',
+    )
+    proc = subprocess.run(
+        [str(SP_BIN), "run", "-c", str(cfg)], env=env, capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stderr
+    calls = log.read_text().splitlines()
+    assert len(calls) == 2
+    for line in calls:
+        assert "PROF=candide" in line
+        assert "/profiles/candide" in line
+
+
+def test_sp_drops_stale_slurm_tmpdir_outside_a_job(tmp_path):
+    """A submitting shell outside Slurm never hands a stale SLURM_TMPDIR to a job."""
+    env, cfg, _, log = _sp_env(tmp_path)
+    env.pop("SLURM_JOB_ID", None)
+    env["SLURM_TMPDIR"] = "/scratch/someone/stale_old_job"
+    _make_stub(
+        tmp_path / "bin" / "snakemake",
+        f'printf "STMP=%s\\n" "${{SLURM_TMPDIR:-}}" >> "{log}"\nexit 0',
+    )
+    proc = subprocess.run(
+        [str(SP_BIN), "run", "-c", str(cfg)], env=env, capture_output=True, text=True
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert log.read_text().splitlines() == ["STMP=", "STMP="]
+
+
 def test_sp_runs_where_the_user_is_over_the_soft_process_limit(tmp_path):
     """sp raises the limit before it forks, so other jobs' threads on the node
     do not stop it."""
