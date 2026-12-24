@@ -209,32 +209,21 @@ def test_the_gpu_servers_addresses_enter_the_container(tmp_path, resolve_dag):
 
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
-    to the merged catalogue's list, with per-image detection too."""
-    campaign = Campaign(tmp_path / "rz", "data", "psfex")
-    campaign.config["hsc_z_dir"] = "/hsc/z"
-    campaign.write_config()
-    with resolve_dag(campaign) as dag:
-        for job in dag.jobs_for("tile_ngmix"):
-            assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
-        (merge,) = dag.jobs_for("final_cat_merge")
-        # The z columns follow final_cat.param in the composed list, however
-        # the composition is spelled (cat a b, or cat a; cat b).
-        assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
-                         merge.shellcmd)
-
-
-def test_the_jax_engine_reaches_ngmix_and_fits_one_band(tmp_path, resolve_dag):
-    campaign = Campaign(tmp_path / "jax", "data", "psfex")
-    campaign.config["ngmix_backend"] = "jax"
-    campaign.write_config()
-    with resolve_dag(campaign) as dag:
-        for job in dag.jobs_for("tile_ngmix"):
-            assert "export SP_NGMIX_BACKEND='jax'" in job.params.pre
-    campaign.config["hsc_z_dir"] = "/hsc/z"
-    campaign.write_config()
-    with pytest.raises(Exception, match="fits two bands"):
-        with resolve_dag(campaign):
-            pass
+    to the merged catalogue's list, with per-image detection too, on both
+    numba and jax."""
+    for backend in ("numba", "jax"):
+        campaign = Campaign(tmp_path / f"rz-{backend}", "data", "psfex")
+        campaign.config.update(hsc_z_dir="/hsc/z", ngmix_backend=backend)
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            for job in dag.jobs_for("tile_ngmix"):
+                assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
+                assert f"export SP_NGMIX_BACKEND='{backend}'" in job.params.pre
+            (merge,) = dag.jobs_for("final_cat_merge")
+            # The z columns follow final_cat.param in the composed list, however
+            # the composition is spelled (cat a b, or cat a; cat b).
+            assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
+                             merge.shellcmd)
 
 
 def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):

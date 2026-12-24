@@ -13,6 +13,7 @@ before Snakemake and stops them before publishing.
 """
 
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -48,8 +49,10 @@ def _launch(cfg, logs, name, module):
                "python", "-m", module, sock,
                str(logs / f"{name}-server-{job}-{i}.json")]
         with open(logs / f"{name}-server-{job}-{i}.log", "w") as log:
-            procs.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
-                                          start_new_session=True))
+            proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+            proc._sp_sock = sock
+            procs.append(proc)
         socks.append(sock)
     # Feeders start as soon as Snakemake does and give up on a socket that is
     # missing for two minutes; a server reading its image from slow shared
@@ -87,3 +90,6 @@ def stop(procs):
         p.terminate()
     for p in procs:
         p.wait()
+        sock = getattr(p, "_sp_sock", None)
+        if sock:
+            shutil.rmtree(sock + ".shm", ignore_errors=True)

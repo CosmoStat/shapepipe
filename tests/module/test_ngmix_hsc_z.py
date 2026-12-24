@@ -121,35 +121,77 @@ def test_catalogue_z_columns_only_with_hsc_z():
     assert set(sp_ngmix.HSC_Z_COLUMNS) <= set(on["noshear"])
 
 
-def test_failed_joint_fit_is_the_r_only_fit():
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_failed_joint_fit_is_the_r_only_fit(backend):
+    if backend == "jax":
+        pytest.importorskip("jax")
     stamp, z = _stamp_and_z()
     z["offset"] = None  # the wcs centroid needs it: the z observation raises
     stamp.z = z
-    backend = sp_ngmix.make_backend("numba", **{k: v for k, v in FIT.items() if k != "backend"})
+    be = sp_ngmix.make_backend(backend, **{k: v for k, v in FIT.items() if k != "backend"})
     prior, rng = sp_ngmix.object_prior(stamp)
     job = sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)
-    res, psf, orig = backend.fit([job])[0]
+    res, psf, orig = be.fit([job])[0]
     assert isinstance(stamp.z_failure, ValueError)
     assert stamp.z is None and stamp.z_psf is None
 
     r_stamp, _ = _stamp_and_z()
     prior, rng = sp_ngmix.object_prior(r_stamp)
-    res_r, psf_r, orig_r = sp_ngmix.do_ngmix_metacal(
-        r_stamp, prior, rng, object_number=1, **FIT
-    )
+    res_r, psf_r, orig_r = be.fit([sp_ngmix.ObjectJob(1, -1, r_stamp, prior, rng)])[0]
     for t in sp_ngmix.METACAL_TYPES:
-        assert np.array_equal(res[t]["pars"], res_r[t]["pars"])
+        if backend == "numba":
+            assert np.array_equal(res[t]["pars"], res_r[t]["pars"])
+        else:
+            # Float32 FusionFilter segment_sum atomics on CUDA shift pars by ~1e-8
+            np.testing.assert_allclose(res[t]["pars"], res_r[t]["pars"], rtol=1e-4, atol=1e-6)
     for a, b in ((psf, psf_r), (orig, orig_r)):
         for key in a:
-            np.testing.assert_array_equal(a[key], b[key])
+            if backend == "numba":
+                np.testing.assert_array_equal(a[key], b[key])
+            else:
+                np.testing.assert_allclose(a[key], b[key], rtol=1e-12, atol=1e-14)
 
 
-@pytest.mark.parametrize("backend", ["jax", "stock"])
-def test_hsc_z_needs_numba(backend):
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_failed_z_psf_falls_back_to_r_only(backend):
+    """A zero z PSF stamp fails adaptive moments and refits the object on r."""
+    if backend == "jax":
+        pytest.importorskip("jax")
+    from ngmix.gexceptions import BootPSFFailure
+
+    stamp, z = _stamp_and_z()
+    z["psf"] = np.zeros_like(z["psf"])
+    stamp.z = z
+    be = sp_ngmix.make_backend(backend, **{k: v for k, v in FIT.items() if k != "backend"})
+    prior, rng = sp_ngmix.object_prior(stamp)
+    res, psf, orig = be.fit([sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)])[0]
+    assert isinstance(stamp.z_failure, BootPSFFailure)
+    assert stamp.z is None and stamp.z_psf is None
+
+    r_stamp, _ = _stamp_and_z()
+    prior, rng = sp_ngmix.object_prior(r_stamp)
+    res_r, psf_r, orig_r = be.fit([sp_ngmix.ObjectJob(1, -1, r_stamp, prior, rng)])[0]
+    for t in sp_ngmix.METACAL_TYPES:
+        if backend == "numba":
+            assert np.array_equal(res[t]["pars"], res_r[t]["pars"])
+        else:
+            # Float32 FusionFilter segment_sum atomics on CUDA shift pars by ~1e-8
+            np.testing.assert_allclose(res[t]["pars"], res_r[t]["pars"], rtol=1e-4, atol=1e-6)
+    for a, b in ((psf, psf_r), (orig, orig_r)):
+        for key in a:
+            if backend == "numba":
+                np.testing.assert_array_equal(a[key], b[key])
+            else:
+                np.testing.assert_allclose(a[key], b[key], rtol=1e-12, atol=1e-14)
+
+
+def test_hsc_z_refuses_stock():
     with pytest.raises(ValueError, match="HSC z band needs"):
         sp_ngmix.Ngmix(
             ["x"] * 6, ".", "-1-1", 30.0, "x", None,
-            metacal_noise="fusion", backend=backend, hsc_z_path="z.fits",
+            metacal_noise="fusion", backend="stock", hsc_z_path="z.fits",
         )
 
 
@@ -163,9 +205,13 @@ class _Log:
     warning = error = info
 
 
-def test_process_writes_the_z_columns(tmp_path, monkeypatch):
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_process_writes_the_z_columns(tmp_path, monkeypatch, backend):
     """Object 1 is fitted jointly; object 2's joint fit raises, so it is
     refitted on r and carries hsc_z 0 and NaN z columns."""
+    if backend == "jax":
+        pytest.importorskip("jax")
     from types import SimpleNamespace
 
     from astropy.io import fits
@@ -212,7 +258,7 @@ def test_process_writes_the_z_columns(tmp_path, monkeypatch):
     inst._dilate_neighbour = 1
     inst._metacal_psf = "fitgauss"
     inst._metacal_noise = "fusion"
-    inst._backend = "numba"
+    inst._backend = backend
     inst._weight_source = "exposure_weight"
     inst._defect_weighting = sp_ngmix.DEFECT_WEIGHTING
     inst._defect_fill = sp_ngmix.DEFECT_FILL
@@ -295,19 +341,19 @@ def _scene(objects, seed=5, z_phase=(0.3, -0.4)):
     return stamp, z
 
 
-def _rows(stamp):
+def _rows(stamp, backend="numba"):
     """Each image's detected rows, through the backend: the stamp is searched
     as a patch is, and fits every row found on it."""
-    backend = sp_ngmix.make_backend(
-        "numba", per_image=True, metacal_noise="fusion",
+    be = sp_ngmix.make_backend(
+        backend, per_image=True, metacal_noise="fusion",
         weight_source="exposure_weight",
         defect_weighting=sp_ngmix.DEFECT_WEIGHTING, defect_fill=sp_ngmix.DEFECT_FILL,
     )
-    rows = backend.detect([stamp], [lambda uv: np.ones(len(uv), bool)])[0]
+    rows = be.detect([stamp], [lambda uv: np.ones(len(uv), bool)])[0]
     for row in rows:
         sp_ngmix.place(row, *row["sky"])
     prior, rng = sp_ngmix.object_prior(stamp)
-    out = backend.fit([sp_ngmix.ObjectJob(1, 0, stamp, prior, rng, rows)])[0]
+    out = be.fit([sp_ngmix.ObjectJob(1, 0, stamp, prior, rng, rows)])[0]
     assert isinstance(out, sp_ngmix.PerImageResult), out
     return {
         t: [r[t] for r in out.rows if r[t].get("detected")]
@@ -322,19 +368,26 @@ RED_PAIR = [
 ]
 
 
-def test_z_changes_no_decision_and_joins_every_row():
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_z_changes_no_decision_and_joins_every_row(backend):
+    if backend == "jax":
+        pytest.importorskip("jax")
     stamp, z = _scene(RED_PAIR)
-    r_rows = _rows(stamp)
+    r_rows = _rows(stamp, backend)
     stamp, z = _scene(RED_PAIR)
     stamp.z = z
-    rz_rows = _rows(stamp)
+    rz_rows = _rows(stamp, backend)
     assert stamp.z_failure is None and stamp.z_psf["orig"]["n_epoch"] == 1
     for t in sp_ngmix.METACAL_TYPES:
         assert len(rz_rows[t]) == len(r_rows[t]) == 2
         for a, b in zip(rz_rows[t], r_rows[t]):
             for key in b:
                 if key.startswith("det"):
-                    np.testing.assert_array_equal(a[key], b[key])
+                    if backend == "numba":
+                        np.testing.assert_array_equal(a[key], b[key])
+                    else:
+                        np.testing.assert_allclose(a[key], b[key], rtol=1e-6, atol=1e-7)
             assert a["hsc_z"] == 1 and b["hsc_z"] == 0
             assert a["s2n"] > a["s2n_r"]
             assert a["s2n_r"] == pytest.approx(b["s2n"], rel=0.05)
@@ -365,9 +418,13 @@ def test_z_fluxes_shapes_and_centres_are_the_galaxies():
     assert len(colour) == 2
 
 
-def test_a_z_defect_hides_only_the_rows_under_it():
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_a_z_defect_hides_only_the_rows_under_it(backend):
+    if backend == "jax":
+        pytest.importorskip("jax")
     stamp, z = _scene(RED_PAIR)
-    r_rows = _rows(stamp)
+    r_rows = _rows(stamp, backend)
     stamp, z = _scene(RED_PAIR)
     epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
     row, col = epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])
@@ -375,28 +432,40 @@ def test_a_z_defect_hides_only_the_rows_under_it():
     z["flag"][row - 1 : row + 2, col - 1 : col + 2] = 1
     z["weight"][row - 1 : row + 2, col - 1 : col + 2] = 0
     stamp.z = z
-    for t, rows in _rows(stamp).items():
+    for t, rows in _rows(stamp, backend).items():
         for a, b in zip(rows, r_rows[t]):
             hidden = a["det_u"] < 0
             assert a["hsc_z"] == int(not hidden), (t, a["det_u"])
             if hidden:
-                np.testing.assert_array_equal(a["pars"], b["pars"])
+                if backend == "numba":
+                    np.testing.assert_array_equal(a["pars"], b["pars"])
+                else:
+                    # Float32 metacal bucket/atomic rounding shifts pars by ~1e-7
+                    np.testing.assert_allclose(a["pars"], b["pars"], rtol=1e-4, atol=1e-6)
 
 
-def test_a_rejected_visit_takes_z_from_the_rows_on_it():
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_a_rejected_visit_takes_z_from_the_rows_on_it(backend):
     """The CoaddPsf counts a visit the coadd left out, so the row there is the r-only one."""
+    if backend == "jax":
+        pytest.importorskip("jax")
     stamp, z = _scene(RED_PAIR)
-    r_rows = _rows(stamp)
+    r_rows = _rows(stamp, backend)
     stamp, z = _scene(RED_PAIR)
     epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
     row, col = np.round(epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])).astype(int)
     z["psf_wrong"][row, col] = True
     stamp.z = z
-    for t, rows in _rows(stamp).items():
+    for t, rows in _rows(stamp, backend).items():
         for a, b in zip(rows, r_rows[t]):
             assert a["hsc_z"] == int(a["det_u"] > 0), (t, a["det_u"])
             if a["det_u"] < 0:
-                np.testing.assert_array_equal(a["pars"], b["pars"])
+                if backend == "numba":
+                    np.testing.assert_array_equal(a["pars"], b["pars"])
+                else:
+                    # Float32 metacal bucket/atomic rounding shifts pars by ~1e-7
+                    np.testing.assert_allclose(a["pars"], b["pars"], rtol=1e-4, atol=1e-6)
 
 
 def test_a_rejected_visit_at_the_centre_leaves_the_whole_object_in_r():

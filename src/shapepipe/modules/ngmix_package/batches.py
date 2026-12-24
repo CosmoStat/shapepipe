@@ -14,9 +14,39 @@ padding objects repeat the first object with zero weight (:func:`pack`).
 import numpy as np
 
 TYPES = ("noshear", "1p", "1m", "2p", "2m")
-EPOCH_BUCKETS = (1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96, 128)
+EPOCH_BUCKETS = (2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 # Flag written for a type whose fit did not converge (ngmix's MAXITER).
 FIT_FAILED = 32
+# Flat weight noise for PSF observations (weight = 1 / PSF_NOISE**2).
+# @sc [decision:shape_measurement.psf_likelihood_noise]
+PSF_NOISE = 1e-5
+# galsim.InterpolatedImage(x_interpolant='lanczos15') maxk, in pixel units.
+LANCZOS15_KRANGE_PIX = 12.683997213225977
+# Adaptive-moment PSF target parameters (fitgauss).
+PSF_DILATION_MAX = 1.1
+ADMOM_MAXITER = 100
+ADMOM_ETOL = 1e-5
+ADMOM_TTOL = 1e-5
+# A fit's parameters are valid while |g| < G_MAX and every epoch's convolved
+# covariance is positive definite (det and trace above DET_MIN).
+G_MAX = 0.998
+DET_MIN = 1.0e-12
+# Cold-start and retry rules of both fast engines: round, centred, T = INIT_T,
+# PSF-template flux clipped to [FLUX_INIT_MIN, FLUX_INIT_MAX], retried once
+# from T = RETRY_T when the first fit fails.
+INIT_T = 0.25
+RETRY_T = 1.0
+FLUX_INIT_MIN = 1.0
+FLUX_INIT_MAX = 1.0e8
+# Galaxy fit priors shared by get_prior and both fast engines.
+# @sc [decision:shape_measurement.fit_priors]
+PRIOR_PARS = {
+    "g_sigma": 0.4,
+    "T_min": -1.0,
+    "T_max": 1.0e3,
+    "F_min": -100.0,
+    "F_max": 1.0e9,
+}
 # Levenberg-Marquardt stopping rule of both fast engines (jax_backend,
 # numba_metacal). The fits run to a tight tolerance, so that the response does
 # not carry where each fit happened to stop; a fit still moving after max_iter
@@ -25,6 +55,32 @@ FIT_FAILED = 32
 # @sc [decision:shape_measurement.lm_max_iterations]
 LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
            "accept_tol": 1.0e-5}
+# Levenberg-Marquardt damping, regularization and exhaustion rules shared by
+# both fast engines.
+LM_STEP_PARS = {
+    "init_lam": 1.0e-3,
+    "lam_down": 0.3,
+    "lam_up": 5.0,
+    "lam_min": 1.0e-10,
+    "lam_max": 1.0e10,
+    "lam_exhausted": 1.0e9,
+    "grad_tol": 1.0e-2,
+    "diag_floor": 1.0e-6,
+    "diag_reg": 1.0e-12,
+    "cov_reg": 1.0e-15,
+}
+# Per-epoch PSF arrays returned by the JAX engine for shared epoch averaging.
+PSF_EPOCH_KEYS = (
+    "psf_orig_g",
+    "psf_orig_g_err",
+    "psf_orig_T",
+    "psf_orig_T_err",
+    "psf_orig_flags",
+    "psf_orig_w",
+    "psf_reconv_T",
+    "psf_reconv_w",
+    "psf_ok",
+)
 # Shear applied to the four sheared metacalibrated images.
 SHEAR_STEP = 0.01
 # Floor of the PSF's transform P in metacalibration's division by it, in units
@@ -33,6 +89,124 @@ SHEAR_STEP = 0.01
 # sheared image, and the FusionFilter cannot make the five images equally
 # noisy. This floor changes the shear response of a 0.2-arcsec galaxy by 3e-5.
 DECONV_FLOOR = 1.0e-3
+
+
+def good_fft_size(n):
+    """GalSim's good FFT size: the smallest 2^a or 3 * 2^a >= n."""
+    best = 1
+    while best < n:
+        best *= 2
+    v = 3
+    while v < n:
+        v *= 2
+    return min(best, v)
+
+
+def default_pad_and_npix(dim):
+    """(k-table size, output FFT size) for a ``dim`` stamp.
+
+    GalSim's, up to 64 pixels. A patch's output FFT is 1.5 times the patch:
+    in its cell the images are those of GalSim's size to 2e-3 of the pixel
+    noise.
+    """
+    npad = good_fft_size(4 * dim)
+    npix = max(128, good_fft_size(3 * dim // 2)) if dim > 64 else 128
+    return npad, npix
+
+
+def start_pars(flux, T=INIT_T):
+    """Fit start: centred, round, size ``T``, the given flux of each band."""
+    return np.append([0.0, 0.0, 0.0, 0.0, T], flux)
+
+
+def prior_bounds(prior):
+    """Extract ``(cen_sigma, g_sigma, T_min, T_max, F_min, F_max)`` from an
+    ngmix ``PriorSimpleSep``."""
+    return (
+        prior.cen_prior.sigma1,
+        prior.g_prior.sigma,
+        prior.T_prior.minval,
+        prior.T_prior.maxval,
+        prior.F_priors[0].minval,
+        prior.F_priors[0].maxval,
+    )
+
+
+def assemble_fit_result(pars, cov, s2n, flags, nfev, s2n_band=None):
+    """Assemble an ngmix-style fit result dict from solver outputs.
+
+    Shared by both fast engines so catalogue keys and failure handling match.
+    """
+    nfev = int(nfev)
+    if flags != 0:
+        return {"flags": FIT_FAILED, "nfev": nfev}
+    pars = np.asarray(pars, dtype=np.float64)
+    cov = np.asarray(cov, dtype=np.float64)
+    err = np.sqrt(np.diag(cov))
+    res = {
+        "flags": 0,
+        "nfev": nfev,
+        "pars": pars,
+        "pars_cov": cov,
+        "g": pars[2:4].copy(),
+        "g_cov": cov[2:4, 2:4].copy(),
+        "g_err": err[2:4].copy(),
+        "T": float(pars[4]),
+        "T_err": float(err[4]),
+        "flux": float(pars[5]),
+        "flux_err": float(err[5]),
+        "s2n": float(s2n),
+    }
+    if len(pars) > 6:
+        res["flux"] = pars[5:].copy()
+        res["flux_err"] = err[5:].copy()
+        if s2n_band is not None:
+            res["s2n_band"] = np.asarray(s2n_band, dtype=np.float64)
+    return res
+
+
+def tag_band_result(res, joint):
+    """Record whether a fit was joint with HSC z and expose ``s2n_r``."""
+    res["hsc_z"] = int(joint)
+    if "s2n_band" in res:
+        res["s2n_r"] = float(res.pop("s2n_band")[0])
+    return res
+
+
+def psf_epoch_fits(out, n_e):
+    """Convert per-epoch PSF arrays from the JAX engine into
+    ``(reconv_fits, orig_fits)`` lists for :func:`ngmix.split_z_psf`."""
+    from ngmix.gexceptions import BootPSFFailure
+
+    if not np.all(out["psf_ok"][:n_e]):
+        raise BootPSFFailure("adaptive moments failed on the PSF stamp")
+    reconv_fits = [
+        (
+            {
+                "flags": 0,
+                "g": np.zeros(2),
+                "g_err": np.zeros(2),
+                "T": float(out["psf_reconv_T"][e]),
+                "T_err": 0.0,
+            },
+            float(out["psf_reconv_w"][e]),
+        )
+        for e in range(n_e)
+    ]
+    orig_fits = [
+        (
+            {
+                "flags": int(out["psf_orig_flags"][e]),
+                "g": np.asarray(out["psf_orig_g"][e], dtype=float),
+                "g_err": np.asarray(out["psf_orig_g_err"][e], dtype=float),
+                "T": float(out["psf_orig_T"][e]),
+                "T_err": float(out["psf_orig_T_err"][e]),
+            },
+            float(out["psf_orig_w"][e]),
+        )
+        for e in range(n_e)
+    ]
+    return reconv_fits, orig_fits
 
 
 def shear_matrices(step=SHEAR_STEP):
@@ -45,17 +219,22 @@ def shear_matrices(step=SHEAR_STEP):
     return mats
 
 
-def obs_arrays(gal_obs_list):
+def obs_arrays(gal_obs_list, joint=False):
     """One object's observations as arrays.
 
     Returns a dict of ``image``, ``weight``, ``noise``, ``psf`` (E, N, N),
-    ``jac`` (E, 2, 2) as ``[[dudcol, dudrow], [dvdcol, dvdrow]]``, and the
+    ``jac`` (E, 2, 2) as ``[[dudcol, dudrow], [dvdcol, dvdrow]]``, the
     Jacobian origins as offsets from the stamp centre, ``offset`` (galaxy)
-    and ``psf_offset`` (E, 2), each ``[row, col]``.
+    and ``psf_offset`` (E, 2), each ``[row, col]``, and ``band`` (E,) int32
+    (0 for r epochs, 1 for the trailing z epoch when ``joint`` is true).
     """
     def cen_offset(jacobian, shape):
         row, col = jacobian.get_cen()
         return (row - (shape[0] - 1) / 2, col - (shape[1] - 1) / 2)
+
+    band = np.zeros(len(gal_obs_list), dtype=np.int32)
+    if joint:
+        band[-1] = 1
 
     return {
         "image": np.stack([o.image for o in gal_obs_list]),
@@ -74,15 +253,23 @@ def obs_arrays(gal_obs_list):
             cen_offset(o.psf.jacobian, o.psf.image.shape)
             for o in gal_obs_list
         ]),
+        "band": band,
     }
 
 
-def buckets(objects):
-    """{(epoch bucket, stamp size): [indices into objects]}."""
+def buckets(objects, by_bands=False):
+    """``{(epoch bucket, stamp size, n_bands): [indices into objects]}``
+    when ``by_bands`` is true, else ``{(epoch bucket, stamp size): [indices]}``."""
     out = {}
     for i, o in enumerate(objects):
         n_e = next(b for b in EPOCH_BUCKETS if b >= len(o["image"]))
-        out.setdefault((n_e, o["image"].shape[-1]), []).append(i)
+        n = o["image"].shape[-1]
+        if by_bands:
+            n_bands = int(o["band"].max()) + 1 if "band" in o else 1
+            key = (n_e, n, n_bands)
+        else:
+            key = (n_e, n)
+        out.setdefault(key, []).append(i)
     return out
 
 
@@ -92,24 +279,31 @@ def lanes(batch_size, n):
     return max(1, min(batch_size, batch_size * 51**2 // n**2))
 
 
-def row_arrays(image, weight, jac, offset, psf_irr):
+def row_arrays(image, weight, jac, offset, psf_irr, joint=False):
     """One row of per-image detection as arrays, for the ``fit_rows`` program.
 
     ``image`` and ``weight`` (E, N, N) are one metacalibrated image of an
     object and its weight with the row's neighbour mask at zero; ``jac``
     (E, 2, 2) as :func:`obs_arrays`; ``offset`` (E, 2) the row's centre on
     each epoch's stamp, ``[row, col]`` from the stamp centre; ``psf_irr``
-    (E,) the reconvolution PSF's sigma squared [arcsec^2].
+    (E,) the reconvolution PSF's sigma squared [arcsec^2]; ``band`` (E,)
+    int32 with the trailing epoch as band 1 when ``joint`` is true.
     """
+    band = np.zeros(len(image), dtype=np.int32)
+    if joint:
+        band[-1] = 1
     return {"image": image, "weight": weight, "jac": jac, "offset": offset,
-            "psf_irr": psf_irr}
+            "psf_irr": psf_irr, "band": band}
 
 
 def pack(objs, n_e, batch):
     """Stack objects into ``{key: (batch, n_e, ...)}`` arrays, keys in the
     order of the first object's."""
     first = objs[0]
-    arrays = {k: np.zeros((batch, n_e) + first[k].shape[1:]) for k in first}
+    arrays = {
+        k: np.zeros((batch, n_e) + first[k].shape[1:], dtype=first[k].dtype)
+        for k in first
+    }
     for b in range(batch):
         o = objs[b] if b < len(objs) else first
         e = len(o["image"])
@@ -122,74 +316,57 @@ def pack(objs, n_e, batch):
     return arrays
 
 
-def unpack(out, j):
-    """Object ``j`` of an engine result, as the stock fit's dicts."""
-    resdict = {name: fit_one(out, j, t) for t, name in enumerate(TYPES)}
-    return dict(psf_dicts(out, j), resdict=resdict)
-
-
-def psf_dicts(out, j):
-    """``reconv`` and ``orig``: object ``j``'s PSF dicts as the stock path's."""
-    reconv = {
-        "g_psf": np.zeros(2),
-        "g_psf_err": np.zeros(2),
-        "T_psf": out["T_psf_reconv"][j],
-        "T_psf_err": 0.0,
-        "n_epoch": int(out["n_epoch"][j]),
+def unpack(out, j, joint=None):
+    """Object ``j`` of a ``pipeline`` program output: ``resdict`` and per-epoch
+    PSF arrays."""
+    resdict = {
+        name: fit_one(out, j, t, joint=joint) for t, name in enumerate(TYPES)
     }
-    orig = {
-        "g_psf": out["g_psf_orig"][j],
-        "g_psf_err": out["g_err_psf_orig"][j],
-        "T_psf": out["T_psf_orig"][j],
-        "T_psf_err": out["T_err_psf_orig"][j],
-        "n_epoch": int(out["n_psf_orig"][j]),
-    }
-    return {"reconv": reconv, "orig": orig}
+    psf = {k: out[k][j] for k in PSF_EPOCH_KEYS if k in out}
+    return {"resdict": resdict, "psf": psf}
 
 
-def fit_one(out, j, t=None):
+def fit_one(out, j, t=None, joint=None):
     """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output.
 
     A fit that did not converge has ``flags`` and ``nfev`` and no values, as
     ``numba_metacal.fit_gauss`` returns it.
     """
     ix = (j,) if t is None else (j, t)
-    nfev = int(out["niter"][ix])
-    if out["flags"][ix]:
-        return {"flags": FIT_FAILED, "nfev": nfev}
-    pars = out["pars"][ix]
-    cov = out["pars_cov"][ix]
-    return {
-        "flags": 0,
-        "pars": pars,
-        "pars_cov": cov,
-        "g": pars[2:4],
-        "g_cov": cov[2:4, 2:4],
-        "T": pars[4],
-        "T_err": np.sqrt(cov[4, 4]),
-        "flux": pars[5],
-        "flux_err": np.sqrt(cov[5, 5]),
-        "s2n": out["s2n"][ix],
-        "nfev": nfev,
-    }
+    s2n_band = out["s2n_band"][ix] if "s2n_band" in out else None
+    res = assemble_fit_result(
+        out["pars"][ix],
+        out["pars_cov"][ix],
+        out["s2n"][ix],
+        out["flags"][ix],
+        out["niter"][ix],
+        s2n_band=s2n_band,
+    )
+    if joint is not None:
+        tag_band_result(res, joint)
+    return res
 
 
-def split(out, j, program="pipeline"):
+def split(out, j, program="pipeline", joint=None):
     """Object ``j`` of a JAX program's output.
 
     ``pipeline``: :func:`unpack`. ``fit_rows``: :func:`fit_one`.
-    ``metacal``: ``{key: value of object j}``.
+    ``metacal`` / ``patches``: ``{key: value of object j}``.
     """
     if program == "pipeline":
-        return unpack(out, j)
+        return unpack(out, j, joint=joint)
     if program == "fit_rows":
-        return fit_one(out, j)
+        return fit_one(out, j, joint=joint)
     return {k: v[j] for k, v in out.items()}
 
 
 def fit_remote(client, objects, cen_sigmas, program="pipeline"):
     """:meth:`JaxEngine.run` through a :class:`.gpu_server.ServerClient`."""
-    groups = {(program,) + key: idx for key, idx in buckets(objects).items()}
+    by_bands = program in ("pipeline", "fit_rows")
+    groups = {}
+    for key, idx in buckets(objects, by_bands=by_bands).items():
+        full_key = (program, *key) if by_bands else (program, *key, 1)
+        groups[full_key] = idx
     # Stream one packed bucket at a time so feeder RSS holds only one bucket's arrays
     stream = (
         (
@@ -204,6 +381,7 @@ def fit_remote(client, objects, cen_sigmas, program="pipeline"):
     out = client.run(stream)
     results = [None] * len(objects)
     for key, idx in groups.items():
+        joint = (key[3] > 1) if by_bands else None
         for j, i in enumerate(idx):
-            results[i] = split(out[key], j, program)
+            results[i] = split(out[key], j, program, joint=joint)
     return results

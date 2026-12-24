@@ -40,6 +40,7 @@ from shapepipe.modules.tractor_package import (
     jax_backend,
 )
 from shapepipe.modules.tractor_package.constants import NPAR, PRIOR_SIG
+from tests.module import test_ngmix_hsc_z as hsc_z_cases
 from tests.module import test_ngmix_jax_backend as metacal_cases
 from tests.module import test_ngmix_per_image as per_image_cases
 from tests.module.test_frostz import bundle_path  # noqa: F401 - fixture
@@ -520,26 +521,32 @@ def test_frostz(pair, monkeypatch, bundle_path):  # noqa: F811
 # ngmix metacalibration
 # --------------------------------------------------------------------------- #
 
-def _same_fits(a, b):
-    """Two lists of fit dicts: the same flags and steps, and the same values.
+def _same_fits(a, b, exact=False):
+    """Two lists of fit dicts: the same flags and values within rounding.
 
-    Everything is float64. The engines take the same number of steps from the
-    same start, so where each stops does not enter, and only rounding is
-    left: 2e-16 of a parameter, 1e-13 of its error at S/N 250, amplified by
-    the metacalibration's transforms and the fit's solves. Bound 1e-9 of the
-    error, and of the errors themselves.
+    JAX runs metacalibration FFTs and FusionFilter in IEEE float32 while
+    keeping target PSF moments, shear transforms, and the LM fit in float64.
+    Against numba's float64 metacalibration, fitted parameters agree to ~2e-5
+    of their errors (bound 5e-5) and relative errors / S/N to 2e-5. With
+    ``exact=True`` (two JAX runs of the same precision, e.g. direct vs server),
+    step counts match within 1 and values agree to 1e-5 (accommodating
+    float32 SIMD and CUDA atomic ``segment_sum`` rounding across runs and
+    batch lane positions).
     """
     assert len(a) == len(b)
     for one, other in zip(a, b):
         assert one["flags"] == other["flags"] == 0
-        assert one["nfev"] == other["nfev"]
+        if exact:
+            assert abs(one["nfev"] - other["nfev"]) <= 1
     pars, cov, s2n = (np.array([[fit[key] for fit in fits] for fits in zip(a, b)])
                       for key in ("pars", "pars_cov", "s2n"))
     err = np.sqrt(np.diagonal(cov, axis1=-2, axis2=-1))
+    par_bound = 1e-5 if exact else 5e-5
+    rel_bound = 1e-5 if exact else 2e-5
     _within("fit parameters, in their errors",
-            (pars[:, 1] - pars[:, 0]) / err[:, 0], 1e-9)
-    _within("fit errors, relative", err[:, 1] / err[:, 0] - 1, 1e-9)
-    _within("S/N, relative", s2n[:, 1] / s2n[:, 0] - 1, 1e-9)
+            (pars[:, 1] - pars[:, 0]) / err[:, 0], par_bound)
+    _within("fit errors, relative", err[:, 1] / err[:, 0] - 1, rel_bound)
+    _within("S/N, relative", s2n[:, 1] / s2n[:, 0] - 1, rel_bound)
     print(f"  ellipticity: largest difference"
           f" {np.abs(pars[:, 1, 2:4] - pars[:, 0, 2:4]).max():.2g},"
           f" S/N {s2n.min():.0f} to {s2n.max():.0f}")
@@ -630,12 +637,54 @@ def field(tmp_path_factory):
 
 
 @functools.cache
-def _rows_detected_on_each_image(engine, field):
+def _rows_detected_on_each_image(engine, field, with_z=False):
     """Each image's catalogue of the module run on two patches."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(per_image_cases.ex, "evaluate_galaxy_psf",
                       per_image_cases.drawn_psf)
-        run = functools.partial(per_image_cases.run, field, [(0.0, 3.0), (9.0, -8.0)])
+        z_path = None
+        if with_z:
+            wcs = per_image_cases._wcs(1)
+            z_psf = galsim.Moffat(beta=3.0, fwhm=0.55).shear(g1=-0.05, g2=0.0)
+
+            class ZBand:
+                offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
+
+                def __init__(self, path, cat_path, ra, dec):
+                    pass
+
+                def stamps(self, ra, dec, noise):
+                    for a, d, (x, y) in zip(ra, dec, per_image_cases.GRID.plane(ra, dec)):
+                        if y > per_image_cases.CELL / 2 + 5:
+                            yield None
+                            continue
+                        pix = wcs.all_world2pix([[a, d]], 0)[0]
+                        offset = (pix - np.round(pix))[::-1]
+                        local = per_image_cases.sp.get_galsim_jacobian(wcs, a, d)
+                        draw = dict(wcs=local, offset=tuple(offset[::-1]))
+                        image = galsim.ImageD(51, 51)
+                        for gx, gy, flux, hlr, g1, g2 in per_image_cases.FIELD:
+                            if np.hypot(gx - x, gy - y) < 12:
+                                gal = galsim.Exponential(half_light_radius=hlr, flux=2 * flux)
+                                gal = gal.shear(g1=g1, g2=g2).shift(gx - x, gy - y)
+                                galsim.Convolve(gal, z_psf).drawImage(
+                                    image, add_to_image=True, **draw
+                                )
+                        units = noise(*np.round(pix).astype(int)[::-1])
+                        yield dict(
+                            gal=image.array, weight=np.ones((51, 51)),
+                            flag=np.zeros((51, 51), dtype=np.int32),
+                            psf=z_psf.drawImage(nx=51, ny=51, **draw).array,
+                            wcs=local, offset=offset, psf_offset=offset,
+                            unit_noise=units,
+                            psf_wrong=np.zeros((51, 51), dtype=bool),
+                        )
+
+            patch.setattr(per_image_cases.sp, "HscZBand", ZBand)
+            z_path = str(field / "wcs.sqlite")
+        run = functools.partial(
+            per_image_cases.run, field, [(0.0, 3.0), (9.0, -8.0)], z=z_path
+        )
         if engine == "numba":
             return run()
         with (_ngmix_server() if engine == "server"
@@ -643,13 +692,14 @@ def _rows_detected_on_each_image(engine, field):
             return run(backend="jax")
 
 
-def _same_rows(a, b):
+def _same_rows(a, b, with_z=False):
     """The rows detected on each image, their fits, and the PSF columns.
 
-    Patches are searched in float32, so a row's center [arcsec] carries a
-    rounding error of ``EPS32``. The galaxy's stamp and its PSFs are cut there
-    and fitted in float64: the PSF columns [1, arcsec^2] move by as much, and
-    the fits by less than 1e-5 of their errors.
+    Patches and galaxy stamps are metacalibrated in IEEE float32 in JAX and
+    float64 in numba, while PSF moments, shear transforms, and LM fits run in
+    float64. A row's stamp centre carries ~10 * EPS32 [arcsec] from the
+    float32 patch FFTs, and high-S/N or blended fits agree within 5e-4 of
+    their errors (matching the real-tile 99th percentile of 2e-4).
     """
     for t in METACAL_TYPES:
         one, other = a[t], b[t]
@@ -660,16 +710,115 @@ def _same_rows(a, b):
         on = one["detected"] == 1
         one, other = one[on], other[on]
         assert np.all(one["flags"] == 0), t
-        for key in ("ra", "dec", "ra_stamp", "dec_stamp"):
-            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, EPS32)
+        for key in ("ra", "dec"):
+            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 10 * EPS32)
+        for key in ("ra_stamp", "dec_stamp"):
+            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 20 * EPS32)
+        fit_bound = 5e-4
+        rel_bound = 1e-4
         for key in ("g1", "g2", "T", "flux"):
             err = one[f"{key}_err"]
-            _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, 1e-5)
-            _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, 1e-6)
+            _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, fit_bound)
+            _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, rel_bound)
         for key in ("s2n", "det_nu"):
-            _within(f"{t} {key}, relative", other[key] / one[key] - 1, 1e-6)
+            _within(f"{t} {key}, relative", other[key] / one[key] - 1, rel_bound)
         for key in ("g1_psf_orig", "g2_psf_orig", "T_psf_orig", "T_psf_reconv"):
-            _within(f"{t} {key}", other[key] - one[key], EPS32)
+            _within(f"{t} {key}", other[key] - one[key], 10 * EPS32)
+        if with_z:
+            joint = one["hsc_z"] == 1
+            assert joint.any() and not joint.all(), t
+            _within(
+                f"{t} flux_z, in its error",
+                (other["flux_z"][joint] - one["flux_z"][joint]) / one["flux_err_z"][joint],
+                fit_bound,
+            )
+            _within(
+                f"{t} flux_err_z, relative",
+                other["flux_err_z"][joint] / one["flux_err_z"][joint] - 1,
+                rel_bound,
+            )
+            _within(
+                f"{t} s2n_r, relative",
+                other["s2n_r"] / one["s2n_r"] - 1,
+                rel_bound,
+            )
+            assert np.isnan(other["flux_z"][~joint]).all(), t
+            assert np.isnan(other["flux_err_z"][~joint]).all(), t
+            for key in ("g1_psf_orig_z", "g2_psf_orig_z", "T_psf_orig_z", "T_psf_reconv_z"):
+                _within(f"{t} {key}", other[key][joint] - one[key][joint], 10 * EPS32)
+                assert np.isnan(other[key][~joint]).all(), (t, key)
+
+
+@functools.cache
+def _fits_joint_r_and_z(engine):
+    """Simulated stamps with and without HSC z fitted on tile detections."""
+    jobs = []
+    # Elliptical PSFs avoid the exact-zero quadrupole cancellation where
+    # sqrt(max(0, 0 ± eps)) amplifies float64 rounding to ~1e-8 on 1p/1m.
+    r_psf = galsim.Moffat(beta=3.0, fwhm=0.7).shear(g1=0.06, g2=-0.03)
+    z_psf = galsim.Moffat(beta=3.0, fwhm=0.6).shear(g1=-0.04, g2=0.02)
+    gal = galsim.Exponential(half_light_radius=0.5).shear(g1=0.1, g2=-0.05)
+    for seed in range(4):
+        stamp, z = hsc_z_cases._stamp_and_z(seed=seed + 10)
+        rng_d = np.random.RandomState(seed + 100)
+        for k, wcs in enumerate(stamp.jacobs):
+            clean = galsim.Convolve(gal, r_psf).drawImage(nx=51, ny=51, wcs=wcs).array
+            sigma = np.sqrt((clean ** 2).sum()) / 20
+            stamp.gals[k] = clean + rng_d.normal(0, sigma, (51, 51))
+            stamp.weights[k] = np.full((51, 51), sigma ** -2)
+            stamp.psfs[k] = r_psf.drawImage(nx=51, ny=51, wcs=wcs).array
+        zclean = galsim.Convolve(gal, z_psf).drawImage(nx=51, ny=51, wcs=z["wcs"]).array
+        zsigma = np.sqrt((zclean ** 2).sum()) / 20
+        z["gal"] = zclean + rng_d.normal(0, zsigma, (51, 51))
+        z["weight"] = np.full((51, 51), zsigma ** -2)
+        z["psf"] = z_psf.drawImage(nx=51, ny=51, wcs=z["wcs"]).array
+        if seed % 2 == 0:
+            stamp.z = z
+        prior, rng = per_image_cases.sp.object_prior(stamp)
+        jobs.append(per_image_cases.sp.ObjectJob(seed + 1, seed, stamp, prior, rng))
+
+    def fit(batch):
+        return make_backend(
+            "numba" if engine == "numba" else "jax",
+            metacal_psf="fitgauss", metacal_noise="fusion",
+            weight_source="exposure_weight", blend_handling="noisefill",
+        ).fit(batch)
+
+    if engine == "numba":
+        return fit(jobs), [j.stamp.z_psf for j in jobs]
+    if engine == "server":
+        with _ngmix_server() as server:
+            fits = _from_two_processes(fit, jobs)
+            assert server.stats["objects"] == len(jobs)
+        return fits, [j.stamp.z_psf for j in jobs]
+    with jax.default_device(_device(engine)):
+        return fit(jobs), [j.stamp.z_psf for j in jobs]
+
+
+@pairs("numba", "cpu", "gpu")
+def test_ngmix_joint_r_and_z(pair):
+    """Simulated stamps with and without HSC z agree across numba, JAX CPU and JAX GPU."""
+    (a, z_a), (b, z_b) = (_fits_joint_r_and_z(e) for e in pair)
+    for one, other, za, zb in zip(a, b, z_a, z_b):
+        _same_fits(
+            [one.resdict[t] for t in METACAL_TYPES],
+            [other.resdict[t] for t in METACAL_TYPES],
+        )
+        for t in METACAL_TYPES:
+            assert one.resdict[t]["hsc_z"] == other.resdict[t]["hsc_z"]
+            if one.resdict[t]["hsc_z"]:
+                _within(
+                    f"{t} s2n_r, relative",
+                    other.resdict[t]["s2n_r"] / one.resdict[t]["s2n_r"] - 1,
+                    2e-5,
+                )
+        _same_psf(one.orig, other.orig)
+        _same_psf(one.reconv, other.reconv)
+        if za is None:
+            assert zb is None
+        else:
+            _same_psf(za["orig"], zb["orig"])
+            _same_psf(za["reconv"], zb["reconv"])
 
 
 def test_ngmix_through_its_server(field):
@@ -679,17 +828,23 @@ def test_ngmix_through_its_server(field):
     device = jax.devices()[0].platform
     a, b = (_fits_on_the_tile_detections(e, "fusion") for e in (device, "server"))
     _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
-                 for results in (a, b)))
-    a, b = (_rows_detected_on_each_image(e, field) for e in (device, "server"))
-    _same_rows(a, b)
+                 for results in (a, b)), exact=True)
+    for with_z in (False, True):
+        a, b = (_rows_detected_on_each_image(e, field, with_z=with_z) for e in (device, "server"))
+        _same_rows(a, b, with_z=with_z)
 
 
+@pytest.mark.parametrize("with_z", [False, True])
 @pairs("numba", "cpu", "gpu")
-def test_ngmix_detecting_on_each_image(pair, field):
-    """Rows detected on each metacalibrated image: the same rows and fits.
+def test_ngmix_detecting_on_each_image(pair, field, with_z):
+    """Rows detected on each metacalibrated image: the same rows and fits,
+    with and without HSC z.
 
     A row's outline is a set of pixels above a threshold in units of the
     noise, so it is identical unless a pixel lies within rounding, ``EPS32``,
     of the threshold.
     """
-    _same_rows(*(_rows_detected_on_each_image(engine, field) for engine in pair))
+    _same_rows(
+        *(_rows_detected_on_each_image(engine, field, with_z=with_z) for engine in pair),
+        with_z=with_z,
+    )
