@@ -89,12 +89,7 @@ def _exp_psf_env():
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
         if OWN_STAR_COLOUR_CAT:
             env["SP_OWN_STAR_COLOUR_CAT"] = OWN_STAR_COLOUR_CAT
-        if PSF_STAR_SELECTION != "star_selection":
-            env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
-            env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
-        if STAR_TEST_RATIO != 20:
-            env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-            env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     if NGMIX_WEIGHT_SOURCE == "exposure_weight":

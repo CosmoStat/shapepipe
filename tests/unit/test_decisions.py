@@ -637,9 +637,9 @@ def test_repository_decisions_have_sites_and_all_values_match():
             "TILE_DETECTION_RUNNER.THRESHOLD",
         ),
         (
-            "workflow/config/cfis/star_selection.setools",
-            "IMAFLAGS_ISO == 0\nMASK_EXT == 0\n\n[MASK:fwhm_mag_cut]",
-            "IMAFLAGS_ISO == 0\n\n[MASK:fwhm_mag_cut]",
+            "workflow/config/cfis/star_selection_gaia_single.setools",
+            "IMAFLAGS_ISO == 0\nMASK_EXT == 0\n\n\n[MASK:gaia_binary_veto]",
+            "IMAFLAGS_ISO == 0\n\n\n[MASK:gaia_binary_veto]",
             "masking.psf_star_mask_veto",
             "MASK_EXT",
         ),

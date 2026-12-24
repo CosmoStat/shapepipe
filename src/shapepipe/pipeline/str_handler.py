@@ -132,17 +132,10 @@ def stellar_locus(values, bandwidth=LOCUS_BANDWIDTH, floor=LOCUS_WIDTH_FLOOR):
 
 
 # Stellar locus in windowed size T = X2WIN_IMAGE + Y2WIN_IMAGE (see
-# :func:`locus_nsigma`). The constants are medians over 140 r-band MegaCam
-# exposures (seeing 0.5-1.1 arcsec), fitted per exposure to the windowed size
-# of Gaia-confirmed single stars; 5-95% ranges: LOCUS_T_WIDTH 0.014-0.028,
-# LOCUS_T_NOISE 2.1-3.5, LOCUS_T_SLOPE -0.016 to -0.008.
-# Intrinsic relative width of the locus in size.
-# @sc [decision:star_selection_psf.star_selection_box]
-LOCUS_T_WIDTH = 0.022
-# Measurement noise: relative size scatter is LOCUS_T_NOISE / SNR.
-# @sc [decision:star_selection_psf.star_selection_box]
-LOCUS_T_NOISE = 2.8
-# Relative change of stellar size per magnitude, about LOCUS_T_MAG_PIVOT.
+# :func:`size_locus`).
+# Relative change of stellar size per magnitude, about LOCUS_T_MAG_PIVOT: the
+# median over 140 r-band MegaCam exposures (seeing 0.5-1.1 arcsec) of fits to
+# Gaia-confirmed single stars, 5-95% range -0.016 to -0.008.
 # @sc [decision:star_selection_psf.star_selection_box]
 LOCUS_T_SLOPE = -0.012
 # @sc [decision:star_selection_psf.star_selection_box]
@@ -189,51 +182,6 @@ def size_locus(size, mag, veto=None):
         return np.nan
     fwhm = FWHM_PER_SIGMA * np.sqrt(size[bright] / trend[bright] / 2.0)
     return 2.0 * (stellar_locus(fwhm)[0] / FWHM_PER_SIGMA) ** 2
-
-
-def locus_nsigma(size, mag, snr, veto=None):
-    """Distance of each object from the stellar locus, in sigma.
-
-    The locus is a line in size against magnitude, through
-    :func:`size_locus` of the objects without ``veto`` at
-    ``LOCUS_T_MAG_PIVOT``, with the relative slope
-    ``LOCUS_T_SLOPE``. An object's distance is its relative size offset
-    from that line in units of
-    ``sqrt(LOCUS_T_WIDTH**2 + (LOCUS_T_NOISE / snr)**2)``, the locus's own
-    width and the object's measurement noise, so the selection widens with
-    magnitude as the measurement does. Every object gets a distance, vetoed
-    or not. In SETools:
-    ``locus_nsigma(X2WIN_IMAGE+Y2WIN_IMAGE,MAG_AUTO,SNR_WIN,FLAGS+IMAFLAGS_ISO) < 4``,
-    so the locus is placed on the unflagged objects the selection keeps. The
-    constants were measured for that size.
-
-    Parameters
-    ----------
-    size, mag, snr : numpy.ndarray
-        Windowed size, magnitude and signal-to-noise of every object.
-    veto : numpy.ndarray, optional
-        Nonzero for objects that may not place the locus; see
-        :func:`size_locus`.
-
-    Returns
-    -------
-    numpy.ndarray
-        Distance from the locus in sigma; ``inf`` for objects with no
-        positive size and on CCDs where the locus is undefined.
-
-    """
-    size = np.asarray(size, dtype=float)
-    mag = np.asarray(mag, dtype=float)
-    snr = np.asarray(snr, dtype=float)
-    out = np.full(len(size), np.inf)
-    centre = size_locus(size, mag, veto)
-    usable = (size > 0) & np.isfinite(centre)
-    trend = 1.0 + LOCUS_T_SLOPE * (mag[usable] - LOCUS_T_MAG_PIVOT)
-    sigma = np.sqrt(
-        LOCUS_T_WIDTH ** 2 + (LOCUS_T_NOISE / np.maximum(snr[usable], 1.0)) ** 2
-    )
-    out[usable] = np.abs(size[usable] / centre - trend) / sigma
-    return out
 
 
 _GAIA_BINARY_CACHE = {}
@@ -752,7 +700,6 @@ class StrInterpreter(object):
         self._stat_func["median"] = np.median
         self._stat_func["mode"] = self._mode
         self._stat_func["locus_width"] = self._locus_width
-        self._stat_func["locus_nsigma"] = locus_nsigma
         self._stat_func["size_locus"] = size_locus
         self._stat_func["hsm_t_rel"] = hsm_t_rel
         self._stat_func["gaia_binary"] = gaia_binary

@@ -59,15 +59,10 @@ def colours(tmp_path):
     return str(path)
 
 
-STARS = {"SP_STAR_SELECTION": "star_selection_gaia_single",
-         "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10"}
-
-
 def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
     """Stars take Gaia's colours and galaxies photo-z's."""
     exports, jobs, log = plan(**photometry, gaia_colour_cat=colours)
     psf = exports["exp_psf"]
-    assert STARS.items() <= psf.items()
     assert psf["SP_PSFEX_REG_PRIOR"] == "stack5"
     assert psf["SP_GAIA_COLOUR_CAT"] == colours
     assert "config_exp_jax_psf.ini" in jobs["exp_psf"].shellcmd
@@ -103,7 +98,6 @@ def test_without_galaxy_colours_the_psf_has_no_colour_term(
         **({"bpz_dir": "/bpz"} if mode == "image_sims" else {}),
         **({"psfex_reg_prior": prior} if prior else {}))
     psf = exports["exp_psf"]
-    assert STARS.items() <= psf.items()
     assert psf["SP_PSFEX_REG_PRIOR"] == fitted
     for rule in ("exp_psf", "tile_vignets", "tile_make_cat"):
         assert not {"SP_GAIA_COLOUR_CAT", "SP_OWN_STAR_COLOUR_CAT", "SP_BPZ_DIR",
@@ -148,13 +142,12 @@ def test_named_star_colours_without_photoz_warn_on_data(
 def test_a_fitted_psf_makes_the_detection_filters(plan, mode):
     exports, _, _ = plan(mode)
     assert exports["tile_detect"]["SP_PSF"] == "psfex"
-    assert exports["tile_detect"]["SP_STAR_TRAIN_RATIO"] == "90"
 
 
 def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
-    """Nothing is fitted, so nothing reads the star selection either."""
+    """Nothing is fitted, so nothing reads Gaia's binaries either."""
     exports, jobs, log = plan("image_sims", "fake")
-    assert not STARS.keys() & exports["exp_psf"].keys()
+    assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
     assert "SP_PSFEX_REG_PRIOR" not in exports["exp_psf"]
     assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
     assert exports["tile_detect"]["SP_PSF"] == "fake"
@@ -166,7 +159,6 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
     PSF stars and stars take the mean star's colour, each with a warning."""
     exports, _, log = plan(
         gaia_binary_cat="none", gaia_colour_cat="none", **photometry)
-    assert STARS.items() <= exports["exp_psf"].items()
     assert exports["exp_psf"]["SP_GAIA_BINARY_CAT"] == "none"
     assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
     assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
@@ -247,12 +239,6 @@ def test_frostz_brings_the_colour_columns_beside_a_photoz_table(
 def test_a_missing_photoz_table_stops_at_parse(plan, colours, photoz_table, key, value):
     with pytest.raises(WorkflowError, match=f"{key}='{value}' is not"):
         plan(gaia_colour_cat=colours, **{**photoz_table, key: value})
-
-
-def test_a_simulation_that_selects_stars_without_gaia_names_no_file(plan):
-    exports, _, _ = plan("image_sims", drop=("gaia_binary_cat", "gaia_star_cat"),
-                         psf_star_selection="star_selection")
-    assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
 
 
 def test_image_sims_with_a_fitted_psf_say_which_images_it_suits(plan):

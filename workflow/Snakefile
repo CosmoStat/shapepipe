@@ -119,68 +119,26 @@ if _missing := stage_cadc.missing_inputs(config):
     raise WorkflowError("\n".join(["This run's inputs are not all on disk.", *_missing]))
 
 
-# PSF star selection, config/<input>/<psf_star_selection>.setools exported as
-# SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
-# `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
-# bright-star locus and vetoes the Gaia binaries of `gaia_binary_cat`;
-# `star_selection_hsm_gaia_90` is the same with a 90/10 split;
-# `star_selection_hsm_gaia_all` fits every selected star with no reserve;
-# `star_selection_hsm_gaia_dr4` takes adaptive-moment size within 12% of the
-# bright-star locus (18 < r < 22.5), excludes calibrated Gaia DR4 Cut A
-# binaries from the PSF fit and flags them (GAIA_BINARY = 1) in the validation
-# star catalogue (90/10 split); `star_selection_locus_gaia_dr4` applies the
-# same DR4 veto and flagging to the windowed-size 4-sigma stellar locus;
-# `star_selection_gaia_single` fits only the stars Gaia DR4 shows to be single and
-# flags the others (GAIA_BINARY = 1 or 2; 90/10 split).
-# @sc [decision:star_selection_psf.star_selection_box]
-PSF_STAR_SELECTIONS = (
-    "star_selection_gaia_single",
-    "star_selection",
-    "star_selection_hsm_gaia",
-    "star_selection_hsm_gaia_90",
-    "star_selection_hsm_gaia_all",
-    "star_selection_hsm_gaia_dr4",
-    "star_selection_locus_gaia_dr4",
-)
-PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
-if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
-    raise WorkflowError(
-        f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
-        f"{list(PSF_STAR_SELECTIONS)}.")
-# Percentage of the stars held out of the PSF fit, RATIO in the .setools file.
-STAR_TEST_RATIO = (
-    0 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_all"
-    else 10 if PSF_STAR_SELECTION in (
-        "star_selection_gaia_single",
-        "star_selection_hsm_gaia_90",
-        "star_selection_hsm_gaia_dr4",
-        "star_selection_locus_gaia_dr4",
-    )
-    else 20
-)
-STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
-
-
 def note(message, level="info"):
     """Log what the run does with its settings."""
     getattr(logger, level)(message)
 
 
-def refuse_missing_gaia_cats(selection, psf_model, cats, where):
-    """Refuse a run that fits its PSF to stars selected with Gaia when one of
-    ``cats``, the files it reads by config key, is unset or missing on disk."""
-    if selection == "star_selection" or psf_model != "psfex":
+def refuse_missing_gaia_cats(psf_model, cats, where):
+    """Refuse a run that fits its PSF, to the stars star_selection_gaia_single.setools
+    selects with Gaia, when one of ``cats``, the files it reads by config key, is unset
+    or missing on disk."""
+    if psf_model != "psfex":
         return
     missing = [f"{key} (got {path!r})" for key, path in cats.items()
                if not path or not Path(path).is_file()]
     if missing:
         raise WorkflowError(
-            f"psf_star_selection={selection} selects the PSF stars with Gaia, so "
-            f"{' and '.join(missing)} must name a catalogue on disk for {where}: "
+            f"The PSF stars are selected with Gaia, so {' and '.join(missing)} must "
+            f"name a catalogue on disk for {where}: "
             "workflow/scripts/build_gaia_dr4_unions.py builds that of the sky, and "
             "README.md, \"Image simulations\", says what a simulation writes. "
-            "Write gaia_binary_cat: none to keep binaries on data, or "
-            "psf_star_selection: star_selection to need none.")
+            "Write gaia_binary_cat: none to keep binaries on data.")
 
 
 GAIA_BINARY_CAT = config.get("gaia_binary_cat") or ""
@@ -190,18 +148,16 @@ if INPUT_TYPE == "image_sims":
     # Simulated stars are in no archive: the simulation names them for the tile's
     # star masks too.
     _gaia_cats["gaia_star_cat"] = GAIA_STAR_CAT
-elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
+elif GAIA_BINARY_CAT == "none":
     _gaia_cats = {}
     note("gaia_binary_cat: none — PSF stars are selected without rejecting "
          "Gaia's binaries.", "warning")
-if (INPUT_TYPE == "data" and PSF_STAR_SELECTION == "star_selection_gaia_single"
-        and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5"))):
-    note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so "
-         "psf_star_selection: star_selection_gaia_single fits every star it does "
-         "not call a binary; gaia_dr4_unions.h5 tells which stars are certainly "
-         "single.", "warning")
+if INPUT_TYPE == "data" and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5")):
+    note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so the PSF is "
+         "fitted to every star it does not call a binary; gaia_dr4_unions.h5 tells "
+         "which stars are certainly single.", "warning")
 refuse_missing_gaia_cats(
-    PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
+    PSF_MODEL, _gaia_cats,
     f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
 
@@ -264,10 +220,6 @@ if _no_colour_term and PSF_MODEL == "psfex":
 if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
     note("the fitted PSF assumes a smooth focal-plane PSF and MegaCam's "
          "180-degree top-CCD rotation, which SKiLLS images do not have.")
-if STAR_TEST_RATIO == 0 and PSF_GALAXIES_HELD_OUT:
-    raise WorkflowError(
-        "psf_galaxies_held_out: true has no meaning when "
-        "psf_star_selection=star_selection_hsm_gaia_all holds no stars out.")
 # Whether the PSF model has a colour term, so that exp_psf reads its stars'
 # colours and tile_vignets evaluates it at each galaxy's own. A model without one
 # refuses colours, so it is given none.

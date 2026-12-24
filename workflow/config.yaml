@@ -231,33 +231,18 @@ ngmix_backend: numba
 # tile's detection filters keep the fit to every star.
 psf_galaxies_held_out:
 
-# PSF star selection (config/<input>/<psf_star_selection>.setools), read where
-# psf_model is psfex:
-# - star_selection_gaia_single, the default: adaptive-moment size within 12% of the
-#   bright-star locus, 18 < r < 22.5; the PSF is fitted only to those that Gaia DR4
-#   shows to be single stars (they move, nothing lies within 4 arcsec, no binary, no
-#   galaxy candidate). The others stay in the star catalogue, with GAIA_BINARY = 1
-#   (a binary) or 2 (not certainly single); the 10% held out as a test have 0.
-# - star_selection_hsm_gaia_90: adaptive-moment size within 12% of the bright-star
-#   locus and no Gaia binary within 1 arcsec; 10% of the stars are held out.
-# - star_selection_hsm_gaia: the same stars, 20% held out.
-# - star_selection_hsm_gaia_all: the same stars, none held out; validation covers
-#   every fitted star through the leave-one-out shift saved in STAR_FIT.
-# - star_selection_hsm_gaia_dr4: adaptive-moment size within 12% of the
-#   bright-star locus, 18 < r < 22.5; Gaia DR4 binaries (Cut A of
-#   build_gaia_dr4_unions.py) are kept out of the PSF fit and stay in the
-#   validation star catalogue with GAIA_BINARY = 1; 10% held out.
-# - star_selection_locus_gaia_dr4: the same DR4 veto and flag on the
-#   windowed-size 4-sigma stellar locus; 10% held out.
-# - star_selection: windowed size within 4 sigma of the stellar locus, 20% held
-#   out; it is there to reproduce older runs.
+# The PSF stars, where psf_model is psfex: adaptive-moment size within 12% of the
+# bright-star locus, 18 < r < 22.5 (config/<input>/star_selection_gaia_single.setools).
+# The PSF is fitted only to those that Gaia DR4 shows to be single stars (they move,
+# nothing lies within 4 arcsec, no binary, no galaxy candidate). The others stay in the
+# star catalogue, with GAIA_BINARY = 1 (a binary) or 2 (not certainly single); the 10%
+# held out as a test have 0.
 # gaia_binary_cat names the binaries (.h5, or .npz or FITS with ra, dec in
 # degrees; one with no rows vetoes nothing). Unset, data read gaia_dr4_unions.h5 in
 # inputs.aux, Gaia DR4's stars over the whole survey (build_gaia_dr4_unions.py); write
 # gaia_binary_cat: none to keep binaries. Simulations must name a file (README.md,
 # "Image simulations").
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
-psf_star_selection: star_selection_gaia_single
 gaia_binary_cat:
 
 # PSF model of each exposure, where psf_model is psfex. One fit to the pixels of all

@@ -162,7 +162,7 @@ decisions:
       1 deg of M33 and every radius where the model is biased. It costs 0.5% of PSF stars
       survey-wide (CosmoStat/shapepipe#993). Halo bits 0 and 1 stay out because a star inside
       another star's halo is not thereby a bad PSF sample. The veto acts on the sample and on
-      locus placement: MASK_EXT is part of locus_nsigma's veto argument, so masked objects do
+      locus placement: MASK_EXT is part of hsm_t_rel's veto argument, so masked objects do
       not place the locus (star_selection_psf.star_selection_box). The workflow sets
       SP_STAR_MASK to the manual map under inputs.masks, or to none for a simulation run
       without masks, whose sky has no such objects: MASK_EXT is then 0. Values: MASK:star_selection.IMAFLAGS_ISO

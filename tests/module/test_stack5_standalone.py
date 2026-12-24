@@ -107,8 +107,6 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     monkeypatch.setenv("SP_RUN", "/tmp/sp_run")
     monkeypatch.setenv("SP_CONFIG", str(cfg_path.parent))
     monkeypatch.setenv("SP_STAR_MASK", "none")
-    monkeypatch.setenv("SP_STAR_TRAIN_RATIO", "90")
-    monkeypatch.setenv("SP_STAR_TEST_RATIO", "10")
     monkeypatch.setenv("SP_BPZ_DIR", "/tmp/bpz")
     parser = SetUpParser(str(cfg_path))
     cfg = parser.config

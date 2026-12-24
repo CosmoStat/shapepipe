@@ -86,8 +86,6 @@ def detect_env():
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
     if INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
-    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
-        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if GAIA_STAR_CAT:
         env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     if GAIA_BINARY_CAT:
@@ -176,8 +174,6 @@ def _exposure_reader_env(tile):
     env = {}
     if PSF_GALAXIES_HELD_OUT:
         env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
-    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
-        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if BPZ_DIR:
         env["SP_BPZ_DIR"] = BPZ_DIR
     if BPZ_TABLE:
