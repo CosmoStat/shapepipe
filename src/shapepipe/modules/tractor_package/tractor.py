@@ -21,6 +21,8 @@ from typing import Any, Iterable
 import numpy as np
 from astropy.io import fits
 
+from shapepipe.utilities import threads
+
 from . import calibration, scenes, tile
 from .constants import (
     BAND_ZP,
@@ -38,7 +40,7 @@ from .constants import (
 LOGGER = logging.getLogger(__name__)
 
 
-def _select_backend(backend: str):
+def _select_backend(backend: str, cpu_threads: int | None = None):
     """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax'}``.
 
     Returns ``(engine_module, label, jax_device)``.
@@ -51,8 +53,11 @@ def _select_backend(backend: str):
     from . import jax_backend
 
     if mode == "cpu":
+        threads.start_jax_on_cpu(cpu_threads)
         devices = jax_backend.jax.devices("cpu")
     else:
+        if not threads.jax_gpu_visible():
+            threads.start_jax_on_cpu(cpu_threads)
         devices = jax_backend.jax.devices()
         gpus = [d for d in devices if d.platform == "gpu"]
         if mode == "gpu" and not gpus:
@@ -162,13 +167,13 @@ def load_detection_catalogue(
 def _fit_in_worker(psf, arguments):
     """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
     os.environ["JAX_PLATFORMS"] = "cpu"
-    os.environ["XLA_FLAGS"] = (
-        "--xla_cpu_multi_thread_eigen=false "
-        "intra_op_parallelism_threads=1"
-    )
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    os.environ["MKL_NUM_THREADS"] = "1"
+    os.environ["NUMBA_NUM_THREADS"] = "1"
     from . import jax_backend
+
+    threads.start_jax_on_cpu(1)
 
     fft_n = jax_backend.fft_size(arguments["data"].shape[-1])
     return jax_backend.fit_scenes(
@@ -323,7 +328,9 @@ def fit_tile_arrays(
         blend_id=blend_id,
         re_pix=fr_clean,
     )
-    eng, eng_name, jax_dev = _select_backend(backend)
+    eng, eng_name, jax_dev = _select_backend(
+        backend, cpu_threads=1 if n_workers > 1 else None
+    )
     use_mp = (
         n_workers > 1
         and eng_name == "jax_cpu"
@@ -740,13 +747,17 @@ class TractorPhotometry:
             del ic, ivc
             return bn, infb
 
-        n_io_workers = min(4, n_avail)
-        if n_avail > 1:
+        n_io_workers = min(4, n_avail, threads.claimed())
+        if n_avail > 1 and n_io_workers > 1:
             with ThreadPoolExecutor(
                 max_workers=min(n_io_workers, n_avail - 1)
             ) as pool:
                 for bn, infb in pool.map(_load_into_slot, range(1, n_avail)):
                     band_info[bn] = infb
+        else:
+            for slot in range(1, n_avail):
+                bn, infb = _load_into_slot(slot)
+                band_info[bn] = infb
 
         x_pix, y_pix = grid["x"], grid["y"]
         del grid["clear"]
@@ -767,7 +778,7 @@ class TractorPhotometry:
             with ThreadPoolExecutor(max_workers=n_io_workers) as pool:
                 psfs = list(pool.map(_psf_slot, range(n_avail)))
         else:
-            psfs = [_psf_slot(0)]
+            psfs = [_psf_slot(slot) for slot in range(n_avail)]
 
         psf_stack = np.stack(psfs, axis=1)
         del psfs

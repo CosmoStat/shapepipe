@@ -1868,7 +1868,13 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     return "\n".join(lines)
 
 
-def sp_shell(stage, config_name, *, check_args="", post="",
+THREADS_ENV = (
+    "export SP_THREADS={threads} NUMBA_NUM_THREADS={threads}"
+    " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
+)
+
+
+def sp_shell(stage, config_name, *, pre="", check_args="", post="",
              config_dir="$SP_CONFIG", batch="{threads}"):
     """The rule's shell string: prologue, one shapepipe_run, one completeness check.
 
@@ -1878,14 +1884,18 @@ def sp_shell(stage, config_name, *, check_args="", post="",
 
     Format rule placeholders here, not inside params.pre (see unit_pre).
     -b {threads} matches ShapePipe's SMP batch size to the rule's CPU request;
-    a stage whose module starts its own processes passes batch="1".
+    a stage whose module starts its own processes passes batch="1", and
+    THREADS_ENV matches its modules' own pools (shapepipe.utilities.threads,
+    numba, BLAS).
 
     Capture ShapePipe's exit status so completeness still runs after failure.
     Pass it as --job-rc to combine process status with product counts; see
     scripts/completeness.py's docstring for the verdict contract.
     """
     return (
-        "{params.pre}\n"
+        THREADS_ENV
+        + pre
+        + "{params.pre}\n"
         "rc=0\n"
         f"shapepipe_run -c \"{config_dir}/{config_name}\" -b {batch} || rc=$?\n"
         f"python {SCRIPTS}/completeness.py check {stage} {{output.manifest}}"
@@ -1896,6 +1906,16 @@ def sp_shell(stage, config_name, *, check_args="", post="",
     )
 
 
+# Start order. Snakemake's MILP scheduler maximizes sum(priority) across
+# started jobs, so each rule's `priority` is its per-core density times its
+# `threads`: exposures use densities 1..12 (exp_split 1, exp_psf 16 for 2..8
+# threads, exp_weightmask 36 for 4 threads = 9/core, exp_persist/maps/clean 12),
+# and tiles use densities 20..80 (tile_ngmix 20, tile_vignets 240 for 8 threads,
+# tile_tractor/tile_frostz 40*threads, tile_detect and setup 60, tile_aperture
+# 70*threads, tile_merge_cats/tile_make_cat/clean_tile 80). A ready tile always
+# outranks exposures per core, multi-core tile stages outrank single-core ngmix
+# chunks so no tile's Tractor is starved into a late tail, and masking outranks
+# PSF fits across every thread override.
 include: "rules/prepare.smk"
 include: "rules/exposure.smk"
 include: "rules/tile.smk"

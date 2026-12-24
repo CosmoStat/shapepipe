@@ -653,9 +653,12 @@ def test_streaming_stamp_extraction_and_blend_priority():
     assert 20 in bk.nbr[0]
 
 
-def test_end_to_end_tractor_runner_and_parquet_contract(tmp_path: Path):
+def test_end_to_end_tractor_runner_and_parquet_contract(
+    tmp_path: Path, monkeypatch
+):
     """Run tractor_runner end-to-end on synthetic FITS tiles."""
     pytest.importorskip("pyarrow")
+    monkeypatch.setenv("SP_THREADS", "1")
     rng = np.random.default_rng(55)
     tile_dir = tmp_path / "tiles"
     tile_dir.mkdir()

@@ -350,6 +350,8 @@ class Campaign:
             lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(held))}")
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
+        if self.machine == "candide":
+            lines.append("unset SLURM_TMPDIR")
         # One set of ngmix GPU servers for all of the job's campaigns (a lone
         # campaign's `sp run --in-allocation` starts its own).
         server = (k > 1 and self.on_gpu(split)
@@ -376,7 +378,6 @@ def fetch_shared(c):
     can put there, before hours of downloads."""
     if lines := stage_cadc.missing_by_hand(c.cfg):
         sys.exit("sp stage: " + "\n  ".join(lines))
-    stage_cadc.refuse_other_bundle(c.cfg)
     shared = stage_cadc.shared_files(c.cfg)
     stage_cadc.check_shared(shared)
     stage_cadc.stage([], c.cfg["inputs"], shared=shared)

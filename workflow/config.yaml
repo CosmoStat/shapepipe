@@ -296,8 +296,9 @@ machines:
     # it to; n36 is not for ShapePipe jobs. No compute node reaches the internet,
     # so runs read what `sp stream` or `sp stage` fetched on the login node.
     # /n23data1 has the bandwidth and the room; /n17data does not. A five-band
-    # shard of 8 tiles peaks near 230 GB of /scratch and 125 GB of memory, so two
-    # fit on the 894 GB of n29 to n35, the fastest nodes.
+    # shard of 8 tiles peaks near 220 GB of /scratch, so two fit on the 894 GB of
+    # n29 to n35, the fastest nodes, where it takes an hour and a half; two and a
+    # half on the nodes of 48 cores.
     base_dir: /n23data1/$USER/unions-pipeline
     shards:
       tiles: 8
@@ -305,7 +306,7 @@ machines:
       cpus: 24
       mem_gb: 160
       min_free_gb: 300
-      walltime: "6:00:00"
+      walltime: "4:30:00"
       accounts: [cusers]
       sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE
       jobs: 16
@@ -736,8 +737,8 @@ tractor:
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
 # model with a colour term (psfex_reg_prior stack5, jax_nonaffine_chromatic or
 # stack5_shared_optics) is evaluated at each galaxy's moments; others ignore them.
-# frostz_photoz: true turns it on, with the trained weights a user puts in
-# inputs.aux (frostz_bundle.npz; README.md, "What a run reads"), and so does
+# frostz_photoz: true turns it on, with the versioned weights `sp stage` puts in
+# inputs.aux (frostz_bundle-v1-own.npz; README.md, "What a run reads"), and so does
 # naming other weights in frostz.bundle. It needs tractor.bands and
 # tractor.dust_map. Its columns (final_cat_frostz.param) go into the final
 # catalogue, and each tile's table to frostz_sed-<tile>.parquet.
@@ -765,7 +766,7 @@ tractor:
 #   band_dirs: [/path/to/tiles]       # u, g, i and z; r comes from the shape fit
 #   bands: u,g,r,i,z
 #   dust_map: /path/to/sfd_ebv.fits   # HEALPix E(B-V)
-#   bundle: /path/to/frostz_bundle.npz
+#   bundle: /path/to/frostz_bundle-v1-own.npz
 #   n_workers: 1                      # threads for the photo-z
 
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and

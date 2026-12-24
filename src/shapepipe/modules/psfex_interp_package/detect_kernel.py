@@ -43,6 +43,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import galsim
+from shapepipe.utilities import threads
 import numpy as np
 from astropy.io import fits
 from scipy import ndimage
@@ -341,6 +342,8 @@ def _hat(centres, n):
 
 
 def _has_jax_gpu():
+    if not threads.jax_gpu_visible():
+        return False
     try:
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
         import jax
@@ -415,6 +418,8 @@ def _detection_image_jax(
     import jax
     import jax.numpy as jnp
 
+    if platform == "cpu" or not threads.jax_gpu_visible():
+        threads.start_jax_on_cpu()
     dev = jax.devices(platform)[0]
     ny, nx = src.shape
     max_rh = max(r1 - r0 for r0, r1, _ in row_spans)
