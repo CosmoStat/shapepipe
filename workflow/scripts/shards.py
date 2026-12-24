@@ -35,6 +35,9 @@ a run config's own top-level `shards:` overrides key by key:
     accounts         used round-robin, one job each
     sbatch           extra sbatch flags
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
+    min_free_gb      free node-local disk a shard needs when it starts; on a
+                     node with less, the job requeues itself with that node
+                     excluded (where Slurm counts cores only, as on Candide)
     keep_work        also publish shard_NNN/work_keep.tar, everything
                      tile_ngmix and its successors read, to rerun them by hand;
                      a split shard keeps it after its finish job
@@ -262,6 +265,8 @@ def submit(c, a, log, todo, spec, split):
                "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
         if spec.get("mem_gb"):
             cmd.append(f"--mem={int(spec['mem_gb']) * n}G")
+        if spec.get("min_free_gb"):
+            cmd += ["--requeue", "--open-mode=append"]
         cmd += shlex.split(spec.get("sbatch") or "")
         script = c.root / "jobs" / f"{name}.sh"
         if a.dry_run:

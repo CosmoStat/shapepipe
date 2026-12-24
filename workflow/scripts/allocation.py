@@ -44,7 +44,9 @@ Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. SP_ALLOC_SHARE=k gives this run 1/k
 of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
-memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. A run config,
+memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. With
+`shards.min_free_gb`, a job that starts on a node with less free local disk
+than that per campaign requeues itself with the node excluded. A run config,
 or the machine's entry, may name a `tile_store_root` on another disk: the
 postage stamps of ten star-rich tiles do not fit in the RAM beside 26 exposures.
 
@@ -469,6 +471,32 @@ def _run_snakemake_pass(local, env, cmd, status):
     return rc
 
 
+def decline_full_node(need_gb):
+    """Requeue this job on another node if this one's local disk is too full.
+
+    For a cluster whose Slurm counts cores only (Candide), where jobs that
+    each fill much of a node's disk can land on one node and kill each other.
+    The node joins the job's excluded nodes, so the job restarts elsewhere.
+    Slurm changes that list for a pending job only, which this one is once
+    requeued: hence the order, with the TERM of the requeue ignored meanwhile.
+    """
+    free_gb = shutil.disk_usage(os.environ["SLURM_TMPDIR"]).free / 1e9
+    if free_gb >= need_gb:
+        return
+    job, node = os.environ["SLURM_JOB_ID"], os.environ["SLURMD_NODENAME"]
+    print(f"sp: {node} has {free_gb:.0f} GB free in {os.environ['SLURM_TMPDIR']}, under "
+          f"the {need_gb:.0f} GB of shards.min_free_gb: requeueing job {job} without it",
+          flush=True)
+    info = subprocess.check_output(["scontrol", "show", "job", job], text=True)
+    excluded = re.search(r"ExcNodeList=(\S+)", info).group(1)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    subprocess.run(["scontrol", "requeue", job], check=True)
+    subprocess.run(["scontrol", "update", f"JobId={job}", "ExcNodeList="
+                    + (node if excluded == "(null)" else f"{excluded},{node}")],
+                   check=True)
+    sys.exit(1)
+
+
 def main():
     run_cfg = Path(sys.argv[1]).resolve()
     extra = sys.argv[2:]
@@ -500,6 +528,8 @@ def main():
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
     share = int(os.environ.get("SP_ALLOC_SHARE", "1"))
+    if shards.get("min_free_gb"):
+        decline_full_node(float(shards["min_free_gb"]) * share)
     cores = len(os.sched_getaffinity(0)) // share
     mem_mb = int(allocation_mem_mb() / share * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024

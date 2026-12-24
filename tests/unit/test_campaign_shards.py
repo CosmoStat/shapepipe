@@ -11,6 +11,7 @@ import sys
 import tarfile
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -329,3 +330,33 @@ def test_a_pass_resets_only_its_own_stores_on_a_shared_root(tmp_path):
     assert allocation.own_stores(shared, local) == [own]
     allocation._reset_local_for_psf_pass(local, shared)
     assert not (own / psf).exists() and (other / psf).exists()
+
+
+def test_a_shard_with_a_disk_floor_may_requeue(tmp_path, monkeypatch, capsys):
+    """Only a campaign that sets shards.min_free_gb is submitted requeueable."""
+    for spec, asks in (({"tiles": 1}, False), ({"tiles": 1, "min_free_gb": 460}, True)):
+        c = _campaign(tmp_path, monkeypatch, shards=spec)
+        shards.cmd_submit(c, Namespace(shards="", dry_run=True))
+        assert ("--requeue --open-mode=append" in capsys.readouterr().out) is asks
+
+
+def test_a_job_on_a_full_node_requeues_without_it(monkeypatch):
+    """With too little free local disk the job requeues, then adds its node to
+    the nodes it excludes; with enough it calls nothing."""
+    calls = []
+    monkeypatch.setenv("SLURM_TMPDIR", "/scratch")
+    monkeypatch.setenv("SLURM_JOB_ID", "42")
+    monkeypatch.setenv("SLURMD_NODENAME", "n30")
+    monkeypatch.setattr(allocation.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=400e9))
+    monkeypatch.setattr(allocation.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(allocation.subprocess, "check_output",
+                        lambda cmd, **k: "   ReqNodeList=(null) ExcNodeList=n[17,36]\n")
+    monkeypatch.setattr(allocation.subprocess, "run", lambda cmd, **k: calls.append(cmd))
+
+    allocation.decline_full_node(300)
+    assert calls == []
+    with pytest.raises(SystemExit):
+        allocation.decline_full_node(460)
+    assert calls == [["scontrol", "requeue", "42"],
+                     ["scontrol", "update", "JobId=42", "ExcNodeList=n[17,36],n30"]]
