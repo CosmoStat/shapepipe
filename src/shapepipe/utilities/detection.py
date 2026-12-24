@@ -9,10 +9,14 @@ the brightest down. A pixel with no labelled neighbour starts an object;
 any other joins the object of its brightest neighbour. Where two groups of
 objects meet, the fainter one's peak stays an object of its own if it stands
 high enough above the meeting point, the saddle: by ``DEPTH`` sigma of the
-filtered noise. Otherwise it is absorbed. So one rule thresholds, groups and splits, it has no
-order or direction, and it takes one pass. An object whose peak would be below the
-threshold without the wings of brighter objects is noise lifted by them, and is
-dropped (:func:`wings`).
+filtered noise. Otherwise it is absorbed. So one rule thresholds, groups and
+splits, it has no order or direction, and it takes one pass.
+
+Light of brighter objects lifts noise above the threshold. So an object is
+dropped if its peak would be below threshold without the light it stands on
+(:func:`detect`): the wings of brighter objects (:func:`wings`) and, inside the
+footprint of a halo, a spike or a large galaxy, what surrounds it
+(:func:`_under`).
 
 Measurements follow SExtractor's definitions (Bertin & Arnouts 1996), so that
 ``MAG_AUTO``, ``FLUX_RADIUS``, ``XWIN_IMAGE`` and ``SNR_WIN`` keep their meaning.
@@ -21,7 +25,8 @@ Measurements follow SExtractor's definitions (Bertin & Arnouts 1996), so that
 import numpy as np
 from numba import njit, prange
 from scipy.interpolate import CubicSpline
-from scipy.ndimage import convolve, median_filter
+from scipy.ndimage import median_filter
+from scipy.signal import oaconvolve
 from scipy.spatial import cKDTree
 
 FWHM_TO_SIGMA = 1.0 / 2.3548200450309493
@@ -187,18 +192,19 @@ def smooth(image, var, kernel):
     """
     kernel = np.asarray(kernel, np.float32) / np.sum(kernel, dtype=np.float32)
     good = np.isfinite(var)
-    filt = convolve(np.where(good, image, 0).astype(np.float32), kernel, mode="constant")
-    noise = np.sqrt(
-        convolve(np.where(good, var, 0).astype(np.float32), kernel ** 2, mode="constant")
-    )
+
+    def blur(values, weights):
+        return oaconvolve(np.where(good, values, 0).astype(np.float32), weights, "same")
+
+    filt = blur(image, kernel)
+    noise = np.sqrt(np.maximum(blur(var, kernel ** 2), 0))
     if not good.all():
         # The filter's weight on pixels with data, 1 but near those without.
-        lost = convolve((~good).astype(np.float32), kernel, mode="constant")
-        near = lost > 0
-        some = lost[near] < 1 - 1e-3
-        share = np.where(some, 1 - lost[near], 1)
-        filt[near] = np.where(some, filt[near] / share, 0)
-        noise[near] = np.where(some, noise[near] / share, 0)
+        share = blur(1, kernel)
+        some = share > 1e-3
+        share[~some] = 1
+        filt = np.where(some, filt / share, 0)
+        noise = np.where(some, noise / share, 0)
     return filt, noise
 
 
@@ -284,9 +290,13 @@ def _flood(filt, noise, order, depth, minarea):
     rank = np.argsort(peaks)
     for new, k in enumerate(rank):
         number[keep[k] + 1] = new + 1
+    # The brightest object of the connected group each belongs to, itself if so.
+    host = np.empty(len(keep), np.int64)
+    for new, k in enumerate(rank):
+        host[new] = number[_find(obj, _find(group, keep[k])) + 1] - 1
     for p in order:
         labels.flat[p] = number[labels.flat[p]]
-    return labels, peaks[rank]
+    return labels, peaks[rank], host
 
 
 def segment(filt, noise, nsigma, depth=DEPTH, minarea=MIN_AREA):
@@ -307,14 +317,16 @@ def segment(filt, noise, nsigma, depth=DEPTH, minarea=MIN_AREA):
         1 to n, 0 for sky.
     peaks : numpy.ndarray
         ``(n, 2)`` pixel ``(row, col)`` of each object's peak.
+    host : numpy.ndarray
+        Index of the brightest object connected to each, its own if that is it.
     """
     noise = np.where(np.isfinite(noise) & (noise > 0), noise, 0).astype(np.float32)
     above = np.flatnonzero((filt > nsigma * noise) & (noise > 0))
     order = above[np.argsort(-filt.ravel()[above], kind="stable")]
-    labels, peaks = _flood(
+    labels, peaks, host = _flood(
         np.ascontiguousarray(filt), noise, order, depth, minarea
     )
-    return labels, np.column_stack(np.divmod(peaks, filt.shape[1]))
+    return labels, np.column_stack(np.divmod(peaks, filt.shape[1])), host
 
 
 # --------------------------------------------------------------------------- #
@@ -392,9 +404,39 @@ def wings(labels, peaks, height, threshold, beta=WING_BETA):
     return out
 
 
+# Annulus [pixels] whose median is the light an object stands on.
+RING = 7, 11
+
+
+@njit(cache=True)
+def _under(filt, labels, peaks, host):
+    """Light that each object connected to a brighter one stands on: the median
+    of the filtered image in a ring about its peak, or, if larger, the light
+    opposite that brighter one's centre, whose spikes and rings are alike on
+    both sides."""
+    ny, nx = filt.shape
+    out = np.zeros(len(peaks))
+    ring = np.empty((2 * RING[1] + 1) ** 2)
+    for k in range(len(peaks)):
+        if host[k] == k or host[k] < 0:
+            continue
+        y0, x0 = peaks[k]
+        n = 0
+        for y in range(max(y0 - RING[1], 0), min(y0 + RING[1] + 1, ny)):
+            for x in range(max(x0 - RING[1], 0), min(x0 + RING[1] + 1, nx)):
+                if RING[0] ** 2 <= (y - y0) ** 2 + (x - x0) ** 2 <= RING[1] ** 2:
+                    ring[n] = filt[y, x]
+                    n += 1
+        out[k] = np.median(ring[:n])
+        y, x = 2 * peaks[host[k]] - peaks[k]
+        if 0 <= y < ny and 0 <= x < nx and labels[y, x] > 0:
+            out[k] = max(out[k], filt[y, x])
+    return out
+
+
 def detect(filt, noise, nsigma, **rule):
-    """Objects of a filtered image: :func:`segment`, less the noise that the
-    :func:`wings` of brighter objects lift above the threshold.
+    """Objects of a filtered image: :func:`segment`, less those whose peak is
+    below threshold without the light of brighter objects that they stand on.
 
     Returns
     -------
@@ -403,10 +445,13 @@ def detect(filt, noise, nsigma, **rule):
     peaks : numpy.ndarray
         ``(n, 2)`` pixel ``(row, col)`` of each object's peak.
     """
-    labels, peaks = segment(filt, noise, nsigma, **rule)
+    labels, peaks, host = segment(filt, noise, nsigma, **rule)
     at = tuple(peaks.T)
     height, threshold = filt[at].astype(float), nsigma * noise[at].astype(float)
-    keep = height - wings(labels, peaks, height, threshold) > threshold
+    light = np.maximum(
+        wings(labels, peaks, height, threshold), _under(filt, labels, peaks, host)
+    )
+    keep = height - light > threshold
     number = np.zeros(len(peaks) + 1, labels.dtype)
     number[1:][keep] = np.arange(1, keep.sum() + 1)
     return number[labels], peaks[keep]

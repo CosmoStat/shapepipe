@@ -10,6 +10,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from numba import njit
 
+from shapepipe.modules.detection_package import choice
 from shapepipe.utilities import detection
 
 # VIGNET where a pixel has no data or belongs to another object.
@@ -66,7 +67,7 @@ def magnitudes(flux, error, zero_point):
 
 def detect_image(
     image, weight, header, kernel, *, nsigma, minarea, mesh, mesh_filter,
-    flags=None, stamp=0, zero_point=30.0,
+    chooser=None, chooser_nsigma=None, flags=None, stamp=0, zero_point=30.0,
 ):
     """Objects of an image.
 
@@ -84,6 +85,11 @@ def detect_image(
         Fewest pixels of a footprint.
     mesh, mesh_filter : int
         Sky mesh [pixels] and its median filter [meshes].
+    chooser : numpy.ndarray, optional
+        The image filtered by its PSF, which decides which objects are kept or
+        added (:func:`~shapepipe.modules.detection_package.choice.choose`).
+    chooser_nsigma : float
+        Its threshold, in sigma of its own noise.
     flags : numpy.ndarray, optional
         Flag image, OR'ed over each footprint as ``IMAFLAGS_ISO``.
     stamp : int
@@ -95,20 +101,36 @@ def detect_image(
     -------
     columns : dict
     labels, level, noise : numpy.ndarray
-        Footprints, sky level and noise per pixel.
+        Footprints (``NUMBER``, 0 for sky, -1 for one without a row), sky
+        level and noise per pixel.
     """
     image = image.astype(np.float32)
     level, noise, scale = detection.sky(image, weight, mesh, mesh_filter)
     image -= level
     good = (weight > 0) & np.isfinite(image)
-    var = np.where(good, scale / np.where(good, weight, 1), np.inf).astype(np.float32)
+    inverse = np.where(good, 1 / np.where(good, weight, 1), np.inf).astype(np.float32)
+    var = scale * inverse
     filt, filt_noise = detection.smooth(image, var, kernel)
-    labels, peaks = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
+    labels, _ = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
+    status = None
+    if chooser is not None:
+        level_c, _, scale_c = detection.sky(chooser, weight, mesh, mesh_filter)
+        chooser = chooser - level_c
+        found, _ = detection.detect(
+            chooser, np.sqrt(scale_c * inverse), chooser_nsigma, minarea=minarea
+        )
+        labels, status = choice.choose(labels, found > 0, chooser)
+    del filt_noise, inverse
+    # A new object's disc may hold no light above the sky: equal weights then.
+    light = np.maximum(filt, 1e-6 * np.median(noise))
     cat = detection.measure(
-        image, var, labels, filt,
+        image, var, labels, light,
         gain=float(header.get("GAIN", 0)),
-        saturation=float(header.get("SATURATE", np.inf)) - level[tuple(peaks.T)],
+        saturation=float(header.get("SATURATE", np.inf)) - np.median(level),
     )
+    n = len(cat["NUMBER"])
+    if status is not None:
+        cat["PSF_DET"] = status
     cat["MAG_AUTO"], cat["MAGERR_AUTO"] = magnitudes(
         cat["FLUX_AUTO"], cat["FLUXERR_AUTO"], zero_point
     )
@@ -124,7 +146,7 @@ def detect_image(
         abs(np.linalg.det(wcs.pixel_scale_matrix))
     )
     if flags is not None:
-        cat["IMAFLAGS_ISO"] = flags_under(labels, flags, len(peaks))
+        cat["IMAFLAGS_ISO"] = flags_under(labels, flags, n)
     if stamp:
         cat["VIGNET"] = stamps(
             image, var, labels, cat["X_IMAGE"], cat["Y_IMAGE"], stamp
