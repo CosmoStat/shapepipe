@@ -325,7 +325,7 @@ def test_weightmask_runner_invocation(tmp_path):
 
 
 def test_build_survey_badpix_mask_accepts_uint8_flag_image(tmp_path):
-    """Unsigned uint8 flag maps must not overflow on ~SURVEY_CR_FLAG (NumPy 2)."""
+    """Unsigned uint8 flag maps do not overflow on ~SURVEY_CR_FLAG."""
     flg = np.zeros((32, 32), dtype=np.uint8)
     flg[5:8, 5:8] = 8  # compact CR island (9 px <= 50) -> dropped
     flg[0, :] = 1  # static bad row -> preserved
