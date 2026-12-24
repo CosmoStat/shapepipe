@@ -156,8 +156,8 @@ class PsfexModels:
         Where the models are, as ``<pattern>-<exposure>-<ccd>.psf``.
     pattern : str
     options : dict
-        ``star_thresh``, ``chi2_thresh``, ``default_colour`` and ``held_out``
-        of :func:`.psfex_interp.evaluate_galaxy_psf`.
+        ``star_thresh``, ``chi2_thresh`` and ``held_out`` of
+        :func:`.psfex_interp.evaluate_galaxy_psf`.
     w_log : logging.Logger
     """
 

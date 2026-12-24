@@ -1,4 +1,4 @@
-## PSF star selection (workflow psf_star_selection = star_selection_gaia_single):
+## PSF star selection:
 ## adaptive-moment size within 12% of the bright-star locus (18 < r < 22.5). The PSF
 ## is fitted only to those that Gaia DR4 shows to be single stars (gaia_single in
 ## str_handler.py, backed by $SP_GAIA_BINARY_CAT). The others stay in the validation
@@ -47,7 +47,6 @@ NO_SAVE
 RATIO = 10
 MASK = star_selection
 TRAIN_VETO = gaia_binary_veto, not_certainly_single
-KEEP_VETOED = True
 VETO_COL = GAIA_BINARY
 
 # The following selection is only used for plotting

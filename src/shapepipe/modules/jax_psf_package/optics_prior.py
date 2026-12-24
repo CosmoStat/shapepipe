@@ -54,18 +54,6 @@ def fp_poly_design(
     return np.column_stack(cols)
 
 
-def eval_static_deg2(
-    prior: dict,
-    ccd: np.ndarray,
-    u_fp: np.ndarray,
-    v_fp: np.ndarray,
-) -> np.ndarray:
-    """Evaluate the static 40-CCD degree-2 optical surface ``(N, 3)`` for ``(g1, g2, ln T)``."""
-    d2 = R.ortho_design(u_fp, v_fp)
-    coef = prior["static_coef_deg2"]  # (40, 6, 3)
-    return np.einsum("ni,nij->nj", d2, coef[np.asarray(ccd, dtype=np.int32)])
-
-
 def build_optics_basis(
     prior: dict,
     ccd: np.ndarray,

@@ -591,7 +591,7 @@ def test_galaxies_get_the_psf_of_a_star_at_their_position(tmp_path):
     _write_dotpsf(dotpsf, basis, 1.0)
 
     ctx = (np.arange(3), np.column_stack(wcs.all_pix2world(*xwin.T, 1)), None,
-           False, 22, 2, None, False, False)
+           False, 22, 2, False, False)
     galaxies = _eval_ccd_task(("2086769", 22, str(dotpsf), np.arange(3), wcs), ctx)[4]
     stars = evaluate_psfex(str(dotpsf), xwin, star_thresh=22, chi2_thresh=2)
     npt.assert_allclose(galaxies, stars, rtol=1e-6, atol=1e-12)
@@ -631,24 +631,19 @@ def test_reserve_gate_count_scaling():
     assert not reserve_gate_passes(2, 0.050, 0.161, 0.04, 0.08, ref_n=12)
 
 
-def test_config_expanded_reserve_and_me_psf_pattern(monkeypatch):
-    """ME_DOT_PSF_PATTERN and RESERVE_REF_N expand ${VAR:-default} via getexpanded."""
+def test_config_expanded_reserve(monkeypatch):
+    """RESERVE_REF_N expands ${VAR:-default} via getexpanded."""
     from shapepipe.pipeline.config import CustomParser
 
     cfg = CustomParser()
     cfg.read_string(
         "[PSFEX_INTERP_RUNNER]\n"
-        "ME_DOT_PSF_PATTERN = star_split_ratio_${SP_STAR_TRAIN_RATIO:-80}\n"
         "RESERVE_REF_N = ${SP_PSF_RESERVE_REF_N:-0}\n"
     )
-    monkeypatch.delenv("SP_STAR_TRAIN_RATIO", raising=False)
     monkeypatch.delenv("SP_PSF_RESERVE_REF_N", raising=False)
-    assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_80"
     assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 0.0
 
-    monkeypatch.setenv("SP_STAR_TRAIN_RATIO", "90")
     monkeypatch.setenv("SP_PSF_RESERVE_REF_N", "12")
-    assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_90"
     assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 12.0
 
 

@@ -51,19 +51,7 @@ def test_no_second_campaign_source():
     assert not hits, "second campaign-name source:\n" + "\n".join(hits)
 
 
-def _machine_outputs():
+def test_the_default_products_are_named_by_run():
     config = yaml.safe_load((WORKFLOW / "config.yaml").read_text())
-    for machine, entry in (config.get("machines") or {}).items():
-        for input_type, defaults in entry.items():
-            if isinstance(defaults, dict) and "outputs" in defaults:
-                yield f"{machine}.{input_type}", defaults["outputs"]
-
-
-@pytest.mark.parametrize("where,outputs", list(_machine_outputs()))
-def test_machine_defaults_name_the_campaign_by_run(where, outputs):
-    """Where a machine default sets the persistent root, the campaign in it
-    is ``$run``."""
-    products = outputs.get("products_dir")
-    if products is None:
-        pytest.skip(f"{where} sets no products_dir")
+    products = config["outputs"]["products_dir"]
     assert products.rstrip("/").endswith("/$run"), products

@@ -116,7 +116,7 @@ def exposures(root, psfs=None):
         sp.ExposureWCSLog(str(root / "wcs.sqlite")), {k: [str(root)] for k in kinds},
         psfs or ex.PsfexModels(
             [str(root)], "model",
-            dict(star_thresh=0, chi2_thresh=9, default_colour=None), LOG,
+            dict(star_thresh=0, chi2_thresh=9), LOG,
         ), LOG,
     )
 

@@ -183,7 +183,7 @@ def print_stage_table(title, per_stage, n_units):
 def report(cfg, run_dir, index, limit=25):
     """Write run_report.json beside the index, and print its tables."""
     tile_stages, exp_stages = list(TILE_STAGES), list(EXP_STAGES)
-    if cfg["tractor_photometry"]:
+    if cfg["tractor"].get("bands"):
         tile_stages.insert(tile_stages.index("tile_detect") + 1, "tile_tractor")
     if cfg["exposure_masking"] == "weightmask":
         exp_stages.insert(exp_stages.index("exp_psf"), "exp_weightmask")

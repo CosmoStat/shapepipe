@@ -1,10 +1,9 @@
 """40-CCD FOCAL-PLANE GAUSSIAN PROCESS, FISHER SUFFICIENT STATISTICS, AND STAGE-2 SOLVER.
 
 Unified, bucket-padded, zero-recompilation GP and Schur-complement pixel-Fisher
-engine shared by both ``rung2_nonaffine`` (standalone zero-PSFEx) and
-``rung1_fisher`` (PSFEx base), plus ``pipeline`` production exports:
+engine of ``rung2_nonaffine`` and of ``pipeline``'s exports:
 - Focal-plane polynomial + per-CCD Legendre jumps + wind-anisotropic cross-CCD
-  atmospheric GP kernels (exponential, Matern-3/2, Matern-5/2),
+  atmospheric GP kernels (exponential, von Karman),
 - Module-level JIT-compiled Empirical Bayes hyperparameter & noise calibration
   (with precomputed fixed covariance blocks and optional CCD-stratified
   subsampling at fixed bucket size for zero per-exposure recompilation),
@@ -12,7 +11,7 @@ engine shared by both ``rung2_nonaffine`` (standalone zero-PSFEx) and
   solver (9x fewer flops and 3x lower memory than dense 3N x 3N Cholesky while
   matching coupled posterior means to < 1e-9),
 - Unified Stage-2 solver composing Fisher GP + IRLS + flux-linear Brighter-Fatter
-  (exact F -> 0 asymptote) + 12-parameter MegaCam WFC chromatic & DCR layer.
+  (exact F -> 0 asymptote), given each star's chromatic shift.
 """
 
 from functools import partial
@@ -26,11 +25,6 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
-from shapepipe.modules.jax_psf_package.chromatic import (
-    ChromaticConfig,
-    evaluate_chromatic_3,
-    fit_joint_bf_and_chromatic_3,
-)
 from shapepipe.modules.jax_psf_package.render import (
     STAR_BUCKETS,
     next_bucket,
@@ -40,7 +34,7 @@ from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 jax.config.update("jax_enable_x64", True)
 
-# Canonical star_field log-hyperparameters: [log_c, log_l, log_q, log_amp, log_theta, a1, a2]
+# Starting log-hyperparameters, fitted by maximum likelihood to 246 exposures: [log_c, log_l, log_q, log_amp, log_theta, a1, a2]
 STAR_FIELD_SHAPE_PARAMS = np.array(
     [np.log(0.0023), np.log(0.00093), np.log(0.0002), np.log(0.0095), np.log(30.0), 0.0, 0.0],
     dtype=np.float64,
@@ -96,6 +90,33 @@ def huber_slope(
         sig = 1.4826 * float(np.median(np.abs(res))) + 1e-8
         rw = np.minimum(1.0, huber_k * sig / np.maximum(np.abs(res), 1e-12))
     return slope
+
+
+def huber_slopes_with_offset(
+    x: np.ndarray,
+    residuals_3: np.ndarray,
+    weights_3: np.ndarray,
+    huber_k: float = 2.5,
+    n_iter: int = 5,
+) -> np.ndarray:
+    """Huber-robust slopes with ``x`` of each column of ``(g1, g2, ln T)``, beside a free
+    offset, both under a wide Gaussian prior around zero."""
+    slopes = np.zeros(3, dtype=np.float64)
+    prior = np.diag([1e-4, 1e-4])
+    for i, (y, w) in enumerate(zip(residuals_3.T, weights_3.T)):
+        ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(w) & (w > 0)
+        if ok.sum() < 10:
+            continue
+        X, y, w = np.column_stack([np.ones(ok.sum()), x[ok]]), y[ok], w[ok]
+        rw = np.ones_like(w)
+        for _ in range(n_iter):
+            Xw = X * (w * rw)[:, None]
+            beta = np.linalg.solve(X.T @ Xw + prior, Xw.T @ y)
+            res = y - X @ beta
+            sig = 1.4826 * float(np.median(np.abs(res))) + 1e-8
+            rw = np.minimum(1.0, huber_k * sig / np.maximum(np.abs(res), 1e-12))
+        slopes[i] = beta[1]
+    return slopes
 
 
 def build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, xa, ya) -> dict:
@@ -161,31 +182,7 @@ def _atm_kernel(s: jnp.ndarray, amp: jnp.ndarray, kernel: str) -> jnp.ndarray:
     if k == "vonkarman":
         u = jnp.maximum(s, 0.0)
         return a2 * jnp.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * jnp.exp(-0.5 * u)
-    if k == "matern32":
-        u = jnp.sqrt(3.0) * s
-        return a2 * (1.0 + u) * jnp.exp(-u)
-    if k == "matern52":
-        u = jnp.sqrt(5.0) * s
-        return a2 * (1.0 + u + u * u / 3.0) * jnp.exp(-u)
     raise ValueError(f"Unknown kernel {kernel!r}")
-
-
-def gp_covariance(
-    geom_a: dict,
-    geom_b: dict,
-    params: jnp.ndarray,
-    kernel: str = "exp",
-    include_poly: bool = True,
-) -> jnp.ndarray:
-    """Prior covariance matrix ``K(a, b)`` between two focal-plane point sets."""
-    c, l, q, amp = jnp.exp(params[0]), jnp.exp(params[1]), jnp.exp(params[2]), jnp.exp(params[3])
-    rms2 = jnp.array([c * c, l * l, l * l, q * q, q * q, q * q])
-    same = (geom_a["ccd"][:, None] == geom_b["ccd"][None, :]).astype(jnp.float64)
-    K = same * ((geom_a["modes"] * rms2[None, :]) @ geom_b["modes"].T)
-    if include_poly:
-        K = K + geom_a["poly"] @ geom_b["poly"].T
-    s = _aniso_distance(geom_a["xy"], geom_b["xy"], params[4], params[5], params[6])
-    return K + _atm_kernel(s, amp, kernel)
 
 
 def _gp_cov_padded(
@@ -213,65 +210,6 @@ def _jacobi_cholesky(C: jnp.ndarray, jitter: float = 1e-11):
     C_sc = 0.5 * (C_sc + C_sc.T) + jitter * jnp.eye(n, dtype=jnp.float64)
     L_sc = jnp.linalg.cholesky(C_sc)
     return L_sc, d
-
-
-def gp_marginal_nll(K: jnp.ndarray, y: jnp.ndarray, noise_var: jnp.ndarray) -> jnp.ndarray:
-    """Exact GP marginal negative log-likelihood for ``y`` ``(N, D)`` and diagonal ``noise_var``."""
-    C = K + jnp.diag(jnp.maximum(noise_var, 1e-12))
-    L_sc, d = _jacobi_cholesky(C)
-    alpha = jax.scipy.linalg.cho_solve((L_sc, True), y / d[:, None]) / d[:, None]
-    quad = 0.5 * jnp.sum(y * alpha)
-    logdet = y.shape[1] * (jnp.sum(jnp.log(jnp.diag(L_sc))) + jnp.sum(jnp.log(d)))
-    return quad + logdet
-
-
-def gp_predict_mean_only(
-    K_tr_tr: jnp.ndarray,
-    K_te_tr: jnp.ndarray,
-    y_tr: jnp.ndarray,
-    noise_var_tr: jnp.ndarray,
-) -> jnp.ndarray:
-    """Fast GP posterior mean at targets without computing O(N^3) LOO matrix inverse."""
-    C = K_tr_tr + jnp.diag(jnp.maximum(noise_var_tr, 1e-12))
-    L_sc, d = _jacobi_cholesky(C)
-    alpha = jax.scipy.linalg.cho_solve((L_sc, True), y_tr / d[:, None]) / d[:, None]
-    return K_te_tr @ alpha
-
-
-def gp_predict_and_loo(
-    K_tr_tr: jnp.ndarray,
-    K_te_tr: jnp.ndarray,
-    K_te_te_diag: jnp.ndarray,
-    y_tr: jnp.ndarray,
-    noise_var_tr: jnp.ndarray,
-) -> dict:
-    """GP posterior mean & variance at targets plus exact closed-form LOO on training stars."""
-    N = K_tr_tr.shape[0]
-    C = K_tr_tr + jnp.diag(jnp.maximum(noise_var_tr, 1e-12))
-    L_sc, d = _jacobi_cholesky(C)
-    alpha = jax.scipy.linalg.cho_solve((L_sc, True), y_tr / d[:, None]) / d[:, None]
-    pred_mean = K_te_tr @ alpha
-
-    V = jax.scipy.linalg.solve_triangular(L_sc, (K_te_tr / d[None, :]).T, lower=True)
-    pred_var = jnp.maximum(K_te_te_diag - jnp.sum(V * V, axis=0), 0.0)
-
-    L_sc_inv = jax.scipy.linalg.solve_triangular(L_sc, jnp.eye(N, dtype=jnp.float64), lower=True)
-    Z = L_sc_inv / d[None, :]
-    q_diag = jnp.sum(Z * Z, axis=0)
-    loo_resid = alpha / q_diag[:, None]
-    loo_var = 1.0 / q_diag
-    loo_psf_var = jnp.maximum(loo_var - noise_var_tr, 0.0)
-    nll = 0.5 * jnp.sum(y_tr * alpha) + y_tr.shape[1] * (
-        jnp.sum(jnp.log(jnp.diag(L_sc))) + jnp.sum(jnp.log(d))
-    )
-    return dict(
-        pred_mean=pred_mean,
-        pred_var=pred_var,
-        loo_resid=loo_resid,
-        loo_var=loo_var,
-        loo_psf_var=loo_psf_var,
-        nll=nll,
-    )
 
 
 def safe_batch_inv(F: np.ndarray, min_eig: float = 1e-4):
@@ -671,71 +609,6 @@ def solve_coupled_fisher_gp_padded(
     return pred_mean, pred_cov, loo_resid, loo_psf_cov, R_blocks
 
 
-def gp_predict_coupled_fisher(
-    K_modes: jnp.ndarray,
-    K_te_modes: jnp.ndarray,
-    K_te_diag_modes: jnp.ndarray,
-    F_tr: jnp.ndarray,
-    h_tr: jnp.ndarray,
-    floor_var: jnp.ndarray,
-    rob_w: jnp.ndarray,
-    c_noise: float = 1.0,
-    offset_tr: jnp.ndarray = None,
-    cov_idx: jnp.ndarray = None,
-) -> dict:
-    """Exact dense coupled multi-mode Fisher-information GP solve (arbitrary M modes)."""
-    M, N_tr, _ = K_modes.shape
-    eye_M = jnp.eye(M, dtype=jnp.float64)
-
-    c_vec = jnp.broadcast_to(jnp.asarray(c_noise, dtype=jnp.float64), (M,))
-    c_sqrt = jnp.sqrt(jnp.maximum(c_vec, 1e-6))
-    F_sym = 0.5 * (F_tr + jnp.swapaxes(F_tr, -1, -2))
-    w_f, V_f = jnp.linalg.eigh(F_sym)
-    F_inv_raw = jnp.einsum("nij,nj,nkj->nik", V_f, 1.0 / jnp.maximum(w_f, 1e-4), V_f)
-    theta_hat = jnp.einsum("nij,nj->ni", F_inv_raw, h_tr)
-    if offset_tr is not None:
-        theta_hat = theta_hat + offset_tr
-
-    F_inv = F_inv_raw * (c_sqrt[None, :, None] * c_sqrt[None, None, :])
-    R_blocks = (F_inv + jnp.diag(floor_var)[None, :, :]) / jnp.maximum(rob_w, 1e-4)[:, None, None]
-
-    C = jnp.zeros((N_tr, M, N_tr, M), dtype=jnp.float64)
-    idx_m = jnp.arange(M)
-    idx_n = jnp.arange(N_tr)
-    C = C.at[:, idx_m, :, idx_m].set(K_modes)
-    C = C.at[idx_n, :, idx_n, :].add(R_blocks)
-    L_sc, d_sc = _jacobi_cholesky(C.reshape(N_tr * M, N_tr * M))
-
-    alpha = (jax.scipy.linalg.cho_solve((L_sc, True), theta_hat.reshape(N_tr * M) / d_sc) / d_sc).reshape(N_tr, M)
-    pred_mean = jnp.einsum("mtn,nm->tm", K_te_modes, alpha)
-
-    K_sub = K_te_modes[:, cov_idx, :] if cov_idx is not None else K_te_modes
-    K_diag_sub = K_te_diag_modes[:, cov_idx] if cov_idx is not None else K_te_diag_modes
-    nt = K_sub.shape[1]
-    Kt = jnp.zeros((nt, M, N_tr, M), dtype=jnp.float64)
-    Kt = Kt.at[:, idx_m, :, idx_m].set(K_sub)
-    V = jax.scipy.linalg.solve_triangular(L_sc, (Kt.reshape(nt * M, N_tr * M) / d_sc[None, :]).T, lower=True)
-    V_blk = V.reshape(N_tr * M, nt, M)
-    pred_cov = jnp.einsum("mt,mn->tmn", K_diag_sub, eye_M) - jnp.einsum("ktm,ktn->tmn", V_blk, V_blk)
-
-    L_sc_inv = jax.scipy.linalg.solve_triangular(L_sc, jnp.eye(N_tr * M, dtype=jnp.float64), lower=True)
-    Z_blk = (L_sc_inv / d_sc[None, :]).reshape(N_tr * M, N_tr, M)
-    Q_diag = jnp.einsum("knm,knj->nmj", Z_blk, Z_blk)
-    w_q, V_q = jnp.linalg.eigh(0.5 * (Q_diag + jnp.swapaxes(Q_diag, -1, -2)))
-    Q_diag_inv = jnp.einsum("nij,nj,nkj->nik", V_q, 1.0 / jnp.maximum(w_q, 1e-12), V_q)
-    loo_resid = jnp.einsum("nij,nj->ni", Q_diag_inv, alpha)
-    loo_psf_cov = Q_diag_inv - R_blocks
-
-    return dict(
-        pred_mean=pred_mean,
-        pred_cov=pred_cov,
-        loo_resid=loo_resid,
-        loo_psf_cov=loo_psf_cov,
-        theta_hat=theta_hat,
-        R_blocks=R_blocks,
-    )
-
-
 # =============================================================================
 # Shared Per-Star Flux, Variance, Schur Fisher, and Unified Stage-2 GP Solver
 # =============================================================================
@@ -776,59 +649,6 @@ def flux_and_smooth_var_jax(
     r2 = ((vignets - f_hat[:, None, None] * s0) ** 2) / var
     chi2_core = jnp.sum(r2 * core, axis=(1, 2)) / jnp.maximum(jnp.sum(core, axis=(1, 2)), 1.0)
     return f_hat, var, chi2_core
-
-
-@partial(jax.jit, static_argnums=(7, 8, 9))
-def schur_fisher_and_score_jax(
-    vignets: jnp.ndarray,
-    masks: jnp.ndarray,
-    s0: jnp.ndarray,
-    f_hat: jnp.ndarray,
-    var: jnp.ndarray,
-    basis_stamps: jnp.ndarray,
-    offsets: jnp.ndarray,
-    marginalize_bg: bool = False,
-    aperture_radius: float = 10.0,
-    marginalize_centroid: bool = True,
-):
-    """Exact per-star Schur-complement Fisher ``F_s`` ``(N, M, M)`` and score ``h_s`` ``(N, M)``."""
-    N, H, W = vignets.shape
-    M = basis_stamps.shape[1]
-    yy, xx = jnp.mgrid[:H, :W]
-    ap = (jnp.hypot(xx - W // 2, yy - H // 2) <= aperture_radius).astype(jnp.float64)
-    w_pix = (masks.astype(jnp.float64) * ap[None, :, :]) * (f_hat[:, None, None] ** 2) / var
-    r = (vignets - f_hat[:, None, None] * s0) / jnp.maximum(f_hat[:, None, None], 1.0)
-
-    nuis_list = [s0]
-    if marginalize_centroid:
-        dS_ddx, dS_ddy, _, _, _ = stamp_lie_derivatives(s0, offsets)
-        nuis_list.extend([dS_ddx, dS_ddy])
-    if marginalize_bg:
-        nuis_list.append(jnp.ones_like(s0))
-    k_nuis = len(nuis_list)
-    U = jnp.stack(nuis_list, axis=-1).reshape(N, H * W, k_nuis)
-
-    J = jnp.transpose(basis_stamps, (0, 2, 3, 1)).reshape(N, H * W, M)
-    wf = w_pix.reshape(N, H * W)
-    rf = r.reshape(N, H * W)
-    Jw = J * wf[:, :, None]
-    Uw = U * wf[:, :, None]
-
-    F_JJ = jnp.einsum("npi,npj->nij", J, Jw)
-    F_JU = jnp.einsum("npi,npk->nik", J, Uw)
-    F_UU = jnp.einsum("npk,npl->nkl", U, Uw) + 1e-12 * jnp.eye(k_nuis)[None, :, :]
-    h_J = jnp.einsum("npi,np->ni", Jw, rf)
-    h_U = jnp.einsum("npk,np->nk", Uw, rf)
-
-    X = jnp.linalg.solve(F_UU, jnp.swapaxes(F_JU, -1, -2))
-    u = jnp.linalg.solve(F_UU, h_U[..., None])[..., 0]
-    F_schur = F_JJ - jnp.einsum("nik,nkj->nij", F_JU, X)
-    F_schur = 0.5 * (F_schur + jnp.swapaxes(F_schur, -1, -2))
-    h_schur = h_J - jnp.einsum("nik,nk->ni", F_JU, u)
-
-    core = (jnp.hypot(xx - W // 2, yy - H // 2) < 6.0).astype(jnp.float64)[None, :, :] * masks.astype(jnp.float64)
-    chi2_core = jnp.sum(((vignets - f_hat[:, None, None] * s0) ** 2 / var) * core, axis=(1, 2)) / jnp.maximum(jnp.sum(core, axis=(1, 2)), 1.0)
-    return F_schur, h_schur, chi2_core
 
 
 @partial(jax.jit, static_argnums=(7,))
@@ -884,9 +704,6 @@ def solve_stage2_fisher_gp(
     base_theta_tr: np.ndarray,
     chi2_tr: np.ndarray,
     mag_tr: np.ndarray,
-    xa_tr: np.ndarray,
-    ya_tr: np.ndarray,
-    ccd_tr: np.ndarray,
     cov_idx: np.ndarray,
     kernel: str = "aniso_exp",
     fit_gp_hyper: bool = True,
@@ -896,24 +713,22 @@ def solve_stage2_fisher_gp(
     size_floor: float = 0.0115,
     n_irls: int = 2,
     huber_z: float = 3.5,
-    anchor_mean_size: bool = False,
     use_brighter_fatter: bool = True,
-    chrom_cfg: Optional[ChromaticConfig] = None,
-    chrom_tr: Optional[dict] = None,
+    chrom_shift_tr: Optional[np.ndarray] = None,
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
     optics_ctx: Optional[dict] = None,
 ) -> dict:
-    """Unified Stage-2 Fisher GP solver (EB + IRLS + decoupled flux-linear BF + 12-param chromatic).
+    """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
-    Used identically by ``rung2_nonaffine``, ``rung1_fisher``, and ``pipeline`` (for both
-    star targets and CCD grid nodes).
+    ``chrom_shift_tr`` is the change of each star's PSF with its colour, None for a model
+    without a colour term. Used identically by ``rung2_nonaffine`` (at star targets) and ``pipeline`` (at CCD grid nodes).
     """
     n_tr = len(F3_tr)
     n_te = len(geom_te_raw["ccd"])
     k_base = kernel.replace("aniso_", "")
-    use_chrom = chrom_cfg is not None and chrom_cfg.mode != "none" and chrom_tr is not None
+    use_chrom = chrom_shift_tr is not None
 
     F3_inv_tr, _ = safe_batch_inv(F3_tr, min_eig=1e-4)
     F3_inv_diag = np.diagonal(F3_inv_tr, axis1=1, axis2=2)
@@ -925,27 +740,16 @@ def solve_stage2_fisher_gp(
     bf_fit_mask = (mag_tr > 18.3) & (mag_tr < 22.3)
 
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
-    chrom_fit = dict(
-        bf_slopes_3=np.zeros(3, dtype=np.float64),
-        chrom_delta_coef=np.zeros((3, 3 if (use_chrom and chrom_cfg.fit_fp_wedge) else 1), dtype=np.float64),
-        chrom_ccd_coef={},
-    )
 
-    if use_chrom:
+    if use_chrom and use_brighter_fatter:
         w3_init = np.column_stack([
             1.0 / (fv_g_tr + shape_floor**2),
             1.0 / (fv_g_tr + shape_floor**2),
             1.0 / (fv_t_tr + size_floor**2),
         ])
-        chrom_fit = fit_joint_bf_and_chromatic_3(
-            theta3_mle, w3_init, x_bf_tr, bf_fit_mask,
-            chrom_tr["b_ln"], chrom_tr["v_dcr_45"],
-            xa_tr, ya_tr, ccd_tr,
-            chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-            use_bf=use_brighter_fatter, chrom_cfg=chrom_cfg,
-            chrom_valid=chrom_tr["valid"],
+        bf_slopes_3 = huber_slopes_with_offset(
+            x_bf_tr, theta3_mle - chrom_shift_tr, np.where(bf_fit_mask[:, None], w3_init, 0.0)
         )
-        bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
     elif use_brighter_fatter:
         for m_i, (fv, fl0) in ((0, (fv_g_tr, shape_floor)), (1, (fv_g_tr, shape_floor)), (2, (fv_t_tr, size_floor))):
             w_m = np.where(bf_fit_mask, 1.0 / (fv + fl0**2), 0.0)
@@ -983,12 +787,7 @@ def solve_stage2_fisher_gp(
             if use_brighter_fatter:
                 y3_nobf = y3_nobf - x_bf_tr[:, None] * bf_slopes_3[None, :]
             if use_chrom:
-                c_init = evaluate_chromatic_3(
-                    chrom_tr["b_ln"], chrom_tr["v_dcr_45"], xa_tr, ya_tr, ccd_tr,
-                    chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-                    chrom_fit, chrom_cfg, chrom_valid=chrom_tr["valid"],
-                )
-                y3_nobf = y3_nobf - c_init
+                y3_nobf = y3_nobf - chrom_shift_tr
             if optics_ctx is not None:
                 geom_eb_sh = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][:2])
                 geom_eb_sz = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][2])
@@ -1022,18 +821,12 @@ def solve_stage2_fisher_gp(
         geom_tr_pad["poly"] = jnp.asarray(p_tr_buf)
         geom_te_pad["poly"] = jnp.asarray(p_te_buf)
 
-    size_anchor = 0.0
-    if anchor_mean_size:
-        w_t = 1.0 / (c_noise_t * fv_t_tr + floor_t**2)
-        size_anchor = float(np.average(theta3_mle[:, 2] - x_bf_tr * bf_slopes_3[2], weights=w_t))
-
     F_tr_pad = np.broadcast_to(np.eye(3, dtype=np.float64), (n_tr_pad, 3, 3)).copy()
     h_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
     off_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
     chi2_w_pad = np.ones(n_tr_pad, dtype=np.float64)
     F_tr_pad[:n_tr] = F3_tr
     off_tr_pad[:n_tr] = base_theta_tr - optics_ctx["static_tr"] if optics_ctx is not None else base_theta_tr
-    off_tr_pad[:n_tr, 2] -= size_anchor
     chi2_w_tr = np.minimum(1.0, 3.0 / np.maximum(chi2_tr, 1.0))
     chi2_w_pad[:n_tr] = chi2_w_tr
     rob_w_pad = chi2_w_pad.copy()
@@ -1064,12 +857,7 @@ def solve_stage2_fisher_gp(
         if use_brighter_fatter:
             total_shift_np = total_shift_np + x_bf_tr[:, None] * bf_slopes_3[None, :]
         if use_chrom:
-            c_sh = evaluate_chromatic_3(
-                chrom_tr["b_ln"], chrom_tr["v_dcr_45"], xa_tr, ya_tr, ccd_tr,
-                chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-                chrom_fit, chrom_cfg, chrom_valid=chrom_tr["valid"],
-            )
-            total_shift_np = total_shift_np + c_sh
+            total_shift_np = total_shift_np + chrom_shift_tr
         if use_brighter_fatter or use_chrom:
             h_adj_tr = h3_tr - np.einsum("nij,nj->ni", F3_tr, total_shift_np)
         else:
@@ -1096,21 +884,16 @@ def solve_stage2_fisher_gp(
             rob_w_tr = np.minimum(1.0, huber_z / np.sqrt(np.maximum(z2 / 3.0, 1e-12))) * chi2_w_tr
             rob_w_pad[:n_tr] = rob_w_tr
 
-            if use_chrom:
-                res_for_joint = loo_res + total_shift_np
+            if use_chrom and use_brighter_fatter:
                 w3_irls = np.column_stack([
                     rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
                     rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
                     rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2),
                 ])
-                chrom_fit = fit_joint_bf_and_chromatic_3(
-                    res_for_joint, w3_irls, x_bf_tr, bf_fit_mask,
-                    chrom_tr["b_ln"], chrom_tr["v_dcr_45"], xa_tr, ya_tr, ccd_tr,
-                    chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-                    use_bf=use_brighter_fatter, chrom_cfg=chrom_cfg,
-                    chrom_valid=chrom_tr["valid"],
+                bf_slopes_3 = huber_slopes_with_offset(
+                    x_bf_tr, loo_res + total_shift_np - chrom_shift_tr,
+                    np.where(bf_fit_mask[:, None], w3_irls, 0.0),
                 )
-                bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
             elif use_brighter_fatter:
                 res_for_bf = loo_res + x_bf_tr[:, None] * bf_slopes_3[None, :]
                 for m_i, (cn, fv, fl) in (
@@ -1145,7 +928,6 @@ def solve_stage2_fisher_gp(
         R_blocks=R_blk_tr,
         rob_w_tr=rob_w_tr,
         bf_slopes_3=bf_slopes_3,
-        chrom_fit=chrom_fit,
         eb_noise=dict(c_noise_g=c_noise_g, floor_g=floor_g, c_noise_t=c_noise_t, floor_t=floor_t),
         hyper=dict(
             shape=p_shape.tolist(),

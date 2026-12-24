@@ -1,11 +1,9 @@
 """One exposure, from its image to its PSF:
 
     exp_get_images -> exp_split -> exp_weightmask -> exp_psf -> exp_persist -> exp_maps
-                   -> exp_gaia_stars -----------------^
 
-exp_gaia_stars runs when the PSF fit needs Gaia's binaries or colours and no file in the
-run config holds them. Several tiles of the block read an exposure; clean_exposure
-deletes its images once they all have.
+Several tiles of the block read an exposure; clean_exposure deletes its images once they
+all have.
 """
 
 # XFS, a compute node's file system, reserves space past the end of a file that
@@ -74,59 +72,19 @@ if EXPOSURE_MASKING == "weightmask":
             sp_shell("exp_weightmask", "config_exp_Wm.ini", post=RELEASE_RESERVED)
 
 
-# detection -> mask_query -> setools -> star colours, per CCD, then one PSF fit to
+# detection -> mask_query -> setools, per CCD, then one PSF fit to
 # the pixels of all CCDs' stars -> psfex_interp at the held-out stars. For the
 # fake PSF, this stage only detects. Failure policy lives in
 # completeness.py's COMPLETENESS table.
-# The Gaia DR3 stars around the exposure, one query of ESA's archive (~3 s,
-# ~200 kB) or the file `sp stage` put in inputs.gaia: the binaries the PSF star
-# selection rejects, and the colours of the PSF stars.
-if FETCH_EXP_GAIA:
-
-    rule exp_gaia_stars:
-        input:
-            # Read for where the exposure points, which a new copy does not change.
-            ancient(rules.exp_get_images.output.manifest)
-        output:
-            stars = f"{EXP_DIR}/gaia_stars.npz"
-        params:
-            staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.exp}.npz",
-            image = lambda wc: (f"{exp_dir(wc.exp)}/output/run_sp_exp_Gie/"
-                                f"get_images_runner/output/image-{wc.exp}.fitsfz"),
-        threads: 1
-        retries: 3
-        resources:
-            mem_mb = 2000,
-        shell:
-            "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
-            f"python {SCRIPTS}/build_gaia_binaries.py --exposure '{{params.image}}'"
-            " --include-stars --output {output.stars}; fi"
-
-
-def _exp_psf_env(exp):
+def _exp_psf_env():
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
-    fetched_stars = f"{exp_dir(exp)}/gaia_stars.npz"
     if PSF_MODEL == "psfex":
         if PSF_GALAXIES_HELD_OUT:
             env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
         env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
-        # Read here for the stars' colours; gaia_colour_cat: none gives them none.
-        if BPZ_DIR and not _gaia_colour_none:
-            env["SP_BPZ_DIR"] = BPZ_DIR
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
-        elif FETCH_EXP_GAIA and run_config.lacks_star_colours(config):
-            env["SP_GAIA_COLOUR_CAT"] = fetched_stars
-        if OWN_STAR_COLOUR_CAT:
-            env["SP_OWN_STAR_COLOUR_CAT"] = OWN_STAR_COLOUR_CAT
-        if PSF_STAR_SELECTION != "star_selection":
-            env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
-            env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT or fetched_stars
-        if STAR_TEST_RATIO != 20:
-            env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-            env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
-    if PSF_BACKEND:
-        env["SP_PSF_BACKEND"] = PSF_BACKEND
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     if NGMIX_WEIGHT_SOURCE == "exposure_weight":
@@ -143,17 +101,16 @@ rule exp_psf:
     input:
         (rules.exp_weightmask.output.manifest
          if EXPOSURE_MASKING == "weightmask"
-         else rules.exp_split.output.manifest),
-        [rules.exp_gaia_stars.output.stars] if FETCH_EXP_GAIA else []
+         else rules.exp_split.output.manifest)
     output:
         manifest = f"{EXP_DIR}/manifests/exp_psf.json"
     log:
         f"{EXP_DIR}/logs/exp_psf.json"
     params:
-        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp))
+        pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env())
     priority: 16
     # Four threads feed the JAX server.
-    threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" and PSF_BACKEND != "cpu" else 2
+    threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" else 2
     retries: 2
     resources:
         mem_mb = lambda wc, attempt: (12000 if PSF_MODEL == "psfex" else 8000) * attempt,

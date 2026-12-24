@@ -84,26 +84,21 @@ def test_per_image_detection_on_simulations_with_the_true_psf(tmp_path, resolve_
 
 def test_a_gaia_file_that_is_not_there_stops_the_run(tmp_path, resolve_dag):
     c = _make_campaign(tmp_path / "bad", gaia_star_cat="/nonexistent/gaia.npz")
-    with pytest.raises(WorkflowError, match="does not exist on disk"):
+    with pytest.raises(WorkflowError, match="gaia_star_cat: /nonexistent/gaia.npz does not exist"):
         with resolve_dag(c):
             pass
 
 
-def test_tile_detect_masks_the_stars_fetched_for_its_tile(
-        tmp_path, resolve_dag):
-    """Each tile's stars are fetched before it is detected on, unless one file
-    holds them."""
-    c = _make_campaign(tmp_path / "campaign")
+def test_a_tile_reads_the_stars_of_the_whole_survey(tmp_path, resolve_dag):
+    """DR3's for its star masks, DR4's for the binaries, unless the run names others."""
+    c = _make_campaign(tmp_path / "campaign", gaia_binary_cat=None)
+    del c.config["gaia_binary_cat"]
+    c.write_config()
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_detect"):
-            stars = c.run_dir / "tiles" / job.wildcards.shard / job.wildcards.tile / "gaia_stars.npz"
-            assert job.input.gaia == str(stars)
-            assert f"export SP_GAIA_STAR_CAT='{stars}'" in job.params.pre
-        assert len(r.jobs_for("tile_gaia_stars")) == len(c.tiles)
-    gaia = tmp_path / "stars.npz"
-    gaia.write_bytes(b"")
-    with resolve_dag(_make_campaign(tmp_path / "one-file", gaia_star_cat=str(gaia))) as r:
-        assert "tile_gaia_stars" not in r.declared_rule_names
+            for key, name in (("STAR", "gaia_dr3_unions.h5"), ("BINARY", "gaia_dr4_unions.h5")):
+                assert (f"export SP_GAIA_{key}_CAT='{c.root}/inputs/aux/{name}'"
+                        in job.params.pre)
 
 
 def _phot_fixtures(root):
@@ -123,23 +118,21 @@ def _phot_fixtures(root):
     ("none", False),
     ("dust_only", False),
     ("tractor", True),
-    ("tractor_off", False),
     ("photoz", True),
     ("photoz_default_bundle", True),
 ])
 def test_photometry_and_photoz_follow_their_inputs(
         tmp_path, resolve_dag, case, measured):
-    """Naming tractor.bands and frostz.bundle (or frostz_photoz) turns those
-    stages on; without them the campaign measures shapes alone."""
+    """Naming tractor.bands turns those stages on; without it the campaign measures
+    shapes alone."""
     tractor, frostz = _phot_fixtures(tmp_path)
     extra = {
         "none": {},
-        "dust_only": {"tractor": {"dust_map": tractor["dust_map"]}},
+        "dust_only": {"tractor": {"bands": None, "dust_map": tractor["dust_map"]}},
         "tractor": {"tractor": tractor},
-        "tractor_off": {"tractor": tractor, "tractor_photometry": False},
         "photoz": {"tractor": tractor, "frostz": frostz, "gaia_colour_cat": "none"},
         "photoz_default_bundle": {
-            "tractor": {"bands": "u,r"}, "frostz_photoz": True,
+            "tractor": {"bands": "u,r"},
             "gaia_colour_cat": "none",
         },
     }[case]
@@ -150,13 +143,7 @@ def test_photometry_and_photoz_follow_their_inputs(
 
 
 @pytest.mark.parametrize("extra, missing", [
-    ({"tractor_photometry": True}, r"needs tractor\.bands"),
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
-    ({"frostz_photoz": True, "inputs": {"aux": ""}}, r"needs frostz\.bundle"),
-    ({"frostz_photoz": True}, r"frostz\.bundle needs photometry"),
-    ({"frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle-v1-own.npz"}},
-     r"frostz\.bundle needs photometry"),
-    ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
     ({"tractor": {"bands": "r,i", "dust_map": ""},
       "frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle-v1-own.npz"}},
      r"needs tractor\.dust_map"),
@@ -171,11 +158,11 @@ def test_photometry_without_an_input_names_the_missing_key(
 
 @pytest.mark.parametrize("tractor, dust", [
     ({}, "{root}/inputs/aux/sfd_ebv.fits"), ({"dust_map": ""}, ""),
-    ({"dust_map": None}, "")])
+    ({"dust_map": None}, "{root}/inputs/aux/sfd_ebv.fits")])
 def test_photometry_reads_what_sp_stage_fetched(
         tmp_path, resolve_dag, tractor, dust):
     """The bands and the dust map, unless the run config asks for no map."""
-    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor})
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor}, gaia_colour_cat="none")
     with resolve_dag(c) as r:
         tiles = f"{c.root}/inputs/{c.name}/tiles"
         for job in r.jobs_for("tile_tractor"):
@@ -215,7 +202,8 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
     the catalogue clean_tile waits for reads Tractor's table."""
     tractor, frostz_cfg = _phot_fixtures(tmp_path)
     c = _make_campaign(tmp_path / f"tractor-{frostz}", tractor=tractor,
-                       **({"frostz": frostz_cfg, "gaia_colour_cat": "none"} if frostz else {}))
+                       gaia_colour_cat="none",
+                       frostz=frostz_cfg if frostz else {"bundle": ""})
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
         for job in r.jobs_for("tile_tractor"):
@@ -260,10 +248,11 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
     "masks/mask_ugriz_nside131072_n8.hsp",
     "inputs/aux/sfd_ebv.fits",
     "inputs/aux/frostz_bundle-v1-own.npz",
+    "inputs/aux/gaia_dr4_unions.h5",
 ])
 def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, name):
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
-                       frostz_photoz=True, gaia_colour_cat="none")
+                       gaia_binary_cat=None, gaia_colour_cat="none")
     (c.root / name).unlink()
     with pytest.raises(WorkflowError, match=f"{name} is missing; `sp stage` fetches"):
         with resolve_dag(c):
@@ -273,7 +262,7 @@ def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, nam
 def test_default_photoz_weights_resolve_to_inputs_aux_and_custom_path_is_checked(
         tmp_path, resolve_dag):
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
-                       frostz_photoz=True, gaia_colour_cat="none")
+                       gaia_colour_cat="none")
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_tractor"):
             assert (f"export SP_FROSTZ_BUNDLE='{c.root}/inputs/aux/frostz_bundle-v1-own.npz'"

@@ -4,8 +4,6 @@ import argparse
 import math
 from pathlib import Path
 
-import numpy as np
-
 # @sc [decision:survey_publication.tile_universe]
 CAP_Y_MIN = 345
 
@@ -38,6 +36,8 @@ def primary_mask(tile, ra, dec):
     primary cell, including across RA 0/360, regardless of which tiles have
     been processed.
     """
+    import numpy as np  # only here: the Snakefile imports this file outside the image
+
     x, y = map(int, tile.split('.'))
     if x < 0 or y < 0 or not included(tile):
         raise ValueError(f'tile {tile} is outside the run-2 tile universe')

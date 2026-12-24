@@ -1313,13 +1313,7 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
             seen["process_calls"] = seen.get("process_calls", 0) + 1
             return {"n_psf_stars_sel": 30}
 
-    def _forbid_second_frostz(*args, **kwargs):
-        raise AssertionError("tractor_runner must not invoke FrostzPhotoz twice")
-
     monkeypatch.setattr(tr_mod, "TractorPhotometry", _FakeTractor)
-    import shapepipe.modules.frostz_package.frostz as fz_mod
-
-    monkeypatch.setattr(fz_mod, "FrostzPhotoz", _forbid_second_frostz)
 
     cfg = CustomParser()
     cfg["TRACTOR_RUNNER"] = {

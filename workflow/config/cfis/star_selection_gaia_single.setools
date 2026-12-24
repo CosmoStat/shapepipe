@@ -1,12 +1,21 @@
-## PSF star selection (workflow psf_star_selection = star_selection_gaia_single):
+## PSF star selection:
 ## adaptive-moment size within 12% of the bright-star locus (18 < r < 22.5). The PSF
 ## is fitted only to those that Gaia DR4 shows to be single stars (gaia_single in
 ## str_handler.py, backed by $SP_GAIA_BINARY_CAT). The others stay in the validation
 ## star catalogue with GAIA_BINARY = 1 (a Gaia binary) or 2 (not certainly a single
 ## star), apart from the 10% of the stars held out as a test, which have 0.
+##
+## Candidates are rejected on instrument flags (IMAFLAGS_ISO, corrupted pixels) and
+## on the UNIONS manual mask (MASK_EXT, written by mask_query from its MASK_PATHS),
+## which covers the fields where compact extended sources outnumber the stars of a
+## CCD (M33's HII regions and clusters). Only objects the selection can keep place
+## the locus: the last argument of hsm_t_rel. Between parentheses SETools reads no
+## operator but +.
 
+# @sc [decision:masking.psf_star_mask_veto]
 [MASK:flag]
 
+# @sc [decision:detection.saturation_level]
 FLAGS == 0
 
 IMAFLAGS_ISO == 0
@@ -14,11 +23,14 @@ MASK_EXT == 0
 NO_SAVE
 
 
+# @sc [decision:masking.psf_star_mask_veto,decision:star_selection_psf.star_selection_box]
 [MASK:star_selection]
 MAG_AUTO > 18.
 MAG_AUTO < 22.5
 hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12
+# @sc [decision:detection.saturation_level]
 FLAGS == 0
+# @sc [decision:masking.pixel_mask_source]
 IMAFLAGS_ISO == 0
 MASK_EXT == 0
 
@@ -43,11 +55,11 @@ NO_SAVE
 
 
 [RAND_SPLIT:star_split]
+# @sc [decision:star_selection_psf.psf_train_validation_split]
 RATIO = 10
 MAX_TRAIN = 200
 MASK = star_selection
 TRAIN_VETO = gaia_binary_veto, not_certainly_single
-KEEP_VETOED = True
 VETO_COL = GAIA_BINARY
 
 # The following selection is only used for plotting
@@ -84,6 +96,8 @@ TYPE = scatter
 FORMAT = png
 X = X_IMAGE{star_selection}
 Y = Y_IMAGE{star_selection}
+# @sc [decision:star_selection_psf.star_selection_box,label:diagnostic] stellar-diagnostic-matches-cut
+# FWHM_FIELD plot labels and summary statistics must describe the size cut actually applied.
 SCATTER = FWHM_WORLD{star_selection}*3600
 
 MARKER = .

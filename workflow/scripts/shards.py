@@ -21,9 +21,8 @@ as the root under which each shard publishes:
 `stage` fetches the images of all shards (stage_cadc.py), to keep them. `stream`
 runs the campaign without holding all images at once: see `Stream`.
 
-The shard shape and the Slurm accounts
-come from the machine entry's `shards:` block in workflow/config.yaml, which
-a run config's own top-level `shards:` overrides key by key:
+The shape of the jobs and the Slurm accounts are the `shards:` of workflow/config.yaml,
+of its entry for the machine and of the run config, each over the last, key by key:
 
     tiles            tiles per shard
     cpus             cores per shard
@@ -76,6 +75,7 @@ HERE = resolved(__file__).parent
 REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
+import container  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
@@ -140,14 +140,14 @@ class Campaign:
         self.held = inputs = self.cfg["inputs"]
         if self.streaming:
             self.raw["inputs"] = {**inputs,
-                                  "held": [d for d in (inputs["tiles"], inputs["exposures"])
+                                  "held": [d for d in (*(inputs.get("held") or ()),
+                                                       inputs["tiles"], inputs["exposures"])
                                            if Path(d).is_dir()],
                                   "tiles": str(self.images / "tiles"),
                                   "exposures": str(self.images / "exposures")}
             self.cfg = run_config.load(config_yaml, self.raw)
         self.machine = self.cfg["machine"]
-        machine = self.cfg.get("machines", {}).get(self.machine) or {}
-        self.spec = run_config.merge(machine.get("shards") or {}, self.cfg.get("shards") or {})
+        self.spec = self.cfg["shards"]
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
         self.left_out = []     # tiles the archive has in none of the band choices
@@ -157,8 +157,8 @@ class Campaign:
 
     def blocks(self, tiles):
         """[(tiles, bands)] of the shards: those recorded, then blocks of the other
-        tiles. The bands are None where the run config names one choice. `sp stream` leaves out a tile that the archive
-        lacks in every choice; `sp stage` stops at it."""
+        tiles. The bands are None where the run config names one choice. `sp stream`
+        leaves out a tile that the archive lacks in every choice; `sp stage` stops at it."""
         record, n = self.root / "SHARDS.json", int(self.spec["tiles"])
         blocks = []
         if record.exists():
@@ -168,8 +168,10 @@ class Campaign:
         placed = {t for block, _ in blocks for t in block}.union(self.left_out)
         new = [t for t in tiles if t not in placed]
         choices = run_config.band_choices(self.cfg)
-        if not new or (len(choices) == 1 and not self.streaming):
+        if (not new or self.cfg["input_type"] != "data"
+                or (len(choices) == 1 and not self.streaming)):
             return blocks + split(new, n)
+        stage_cadc.check_certificate(stage_cadc.CERT)
         bands = dict.fromkeys(new)
         for choice in choices:
             fetched = run_config.fetched_bands(run_config.with_bands(self.cfg, choice))
@@ -209,22 +211,6 @@ class Campaign:
         return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
                                  self.fetched_bands(shard))
 
-    def missing_gaia(self, shards):
-        """The tiles and exposures of shards with images on disk whose Gaia stars a
-        run reads in `inputs.gaia`, which lacks them."""
-        inputs = self.cfg["inputs"]
-        if not inputs.get("gaia"):
-            return []
-        fields = []
-        for s in shards:
-            cfg, tiles = self.shard_cfg(s), self.shards[s]
-            if run_config.fetches_gaia(cfg):
-                fields += tiles
-            # Image simulations are read where they are; `sp stage` names only survey files.
-            if cfg.get("input_type") != "image_sims" and run_config.fetches_exposure_gaia(cfg):
-                fields += stage_cadc.tile_exposures(tiles, inputs)
-        return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
-
     def job_name(self, shard):
         return f"sp-{self.run}-{shard.removeprefix('shard_')}"
 
@@ -254,7 +240,9 @@ class Campaign:
         cfg = {k: shard_cfg[k] for k in self.raw if k in shard_cfg}
         cfg.update(run=f"{self.run}_{shard}", machine=self.machine,
                    tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
-        cfg["outputs"] = {**(self.raw.get("outputs") or {}), "products_dir": str(d)}
+        if self.bands[shard]:
+            cfg["tractor"] = shard_cfg["tractor"]
+        cfg["outputs"] = {"products_dir": str(d)}
         (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
         return d / "run.yaml"
 
@@ -262,15 +250,15 @@ class Campaign:
         lines = ["#!/bin/bash", f"# {shard} of {self.run_cfg}, written by `sp stream`"]
         # The container follows the links to them.
         lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(self.cfg['inputs'].get('held') or ()))}")
-        if os.environ.get("SP_SNAKEMAKE_ENV"):
-            lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
         lines.append(f"exec {SP} run -c {self.root / shard / 'run.yaml'}")
         return "\n".join(lines) + "\n"
 
 
 def fetch_shared(c):
-    """Fetch the files all tiles read, and stop if one is missing that only the user
-    can put there, before hours of downloads."""
+    """Fetch the image and the files all tiles read, and stop if one is missing that only
+    the user can put there, before hours of downloads."""
+    if not c.cfg.get("container"):
+        container.pull()
     if lines := stage_cadc.missing_by_hand(c.cfg):
         sys.exit("sp stage: " + "\n  ".join(lines))
     shared = stage_cadc.shared_files(c.cfg)
@@ -286,9 +274,6 @@ def cmd_stage(c, a):
         stage_cadc.check_archive(blocks, inputs, stage_cadc.CERT)
     stage_cadc.stage(
         blocks, inputs, connections=a.connections,
-        gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(c.cfg),
-        exposure_gaia=(bool(inputs.get("gaia"))
-                       and any(run_config.fetches_exposure_gaia(c.shard_cfg(s)) for s in c.shards)),
         held=inputs.get("held") or (),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
@@ -312,6 +297,7 @@ def submit(c, shard):
     script.write_text(c.job_script(shard))
     # Not the allocation this may run in: its SLURM_TMPDIR is not the job's.
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
+    env.setdefault("CLUSTER", c.machine)  # Trillium's sbatch fails without it
     jobid = subprocess.check_output([*cmd, str(script)], text=True, env=env).strip().split(";")[0]
     log.append({"jobid": jobid, "shards": [shard], "account": account, "submitted_at": now()})
     write_json(c.root / "SUBMITTED.json", log)
@@ -335,7 +321,6 @@ class Stream:
     links, so nothing else is ever deleted.
     """
 
-    DEFAULTS = {"jobs": 16, "ahead": 8, "images_gb": 1200, "attempts": 2}
     FETCHES = 2
     # Room made for a shard before its size is known. The coadds of a tile in five
     # bands and its exposures take 7.4 GB at most, 4.2 where a block shares them.
@@ -343,10 +328,9 @@ class Stream:
 
     def __init__(self, c):
         self.c = c
-        spec = {**self.DEFAULTS, **c.spec}
         self.jobs, self.ahead, self.attempts = (
-            int(spec[k]) for k in ("jobs", "ahead", "attempts"))
-        self.images_gb = float(spec["images_gb"])
+            int(c.spec[k]) for k in ("jobs", "ahead", "attempts"))
+        self.images_gb = float(c.spec["images_gb"])
         self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
                          for path in stage_cadc.tile_files(
                              t, c.cfg["inputs"], c.fetched_bands(s))}
@@ -357,8 +341,7 @@ class Stream:
         self.failed = collections.Counter()
         self.find_done(c.shards)
         self.ready = {s for s in c.shards if s not in self.done
-                      and self.exposures(s) is not None and c.staged(s)
-                      and not c.missing_gaia([s])}
+                      and self.exposures(s) is not None and c.staged(s)}
 
     def exposures(self, shard):
         f = self.c.root / shard / "exposures.txt"
@@ -408,8 +391,9 @@ class Stream:
         """One pass. Whether there is nothing left to do."""
         c = self.c
         queued = c.queued()
-        ended = self.find_done(self.running)
+        ended = self.find_done(c.shards.keys() - self.done)
         self.running -= ended
+        self.ready -= ended
         for s in ended:
             print(f"[done] {s}", flush=True)
             for e in self.exposures(s) or ():  # now last used
@@ -507,7 +491,7 @@ class Stream:
 
 
 def cmd_stream(c, a):
-    if c.cfg.get("input_type", "data") != "data":
+    if c.cfg["input_type"] != "data":
         sys.exit("sp stream: runs real sky; `sp run` runs simulated images")
     for d in (c.images / "tiles", c.images / "exposures", c.root / "logs"):
         d.mkdir(parents=True, exist_ok=True)

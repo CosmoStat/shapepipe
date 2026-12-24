@@ -1,9 +1,7 @@
 """Per-star fit table (``STAR_FIT``) and exposure precision-matrix reconstruction.
 
-Every PSF model with a cross-CCD star-following layer (``joint_stars``,
-``jax_pixel``, ``stack5``, ``stack5_shared_optics``, and the other standalone
-JAX pixel PSF modes) writes a ``STAR_FIT`` binary table into each CCD's
-``.psf`` file alongside ``STAR_FIELD``. Each row records one star used in the
+The pixel PSF writes a ``STAR_FIT`` binary table into each CCD's ``.psf`` file
+alongside ``STAR_FIELD``. Each row records one star used in the
 galaxies' fit on that CCD:
 
 - pixel position ``(X, Y)`` on the CCD (``XWIN_IMAGE``, ``YWIN_IMAGE``),
@@ -23,13 +21,12 @@ precision from the ``STAR_FIT`` tables of one exposure alone, without JAX.
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
 from typing import Iterable, Mapping, Optional, Sequence
 
 import numpy as np
 from astropy.io import fits
-from scipy.linalg import cho_factor, cho_solve, solve_triangular
+from scipy.linalg import solve_triangular
 
 from shapepipe.modules.jax_psf_package.optics_prior import (
     DEFAULT_OPTICS_PRIOR_PATH,
@@ -200,28 +197,6 @@ def read_star_fit_header(header: fits.Header) -> dict:
     }
 
 
-def kernel_meta_to_hdf5_attrs(kernel_meta: Mapping) -> dict:
-    """Convert kernel metadata to HDF5 dataset attributes for ``psfex_stars/<exp>``."""
-    shared = bool(kernel_meta.get("shared_optics", False))
-    attrs = {
-        "sf_kernel": str(kernel_meta["kernel"]),
-        "sf_p_shape": np.asarray(kernel_meta["p_shape"], dtype=np.float64),
-        "sf_p_size": np.asarray(kernel_meta["p_size"], dtype=np.float64),
-        "sf_shared_optics": shared,
-        "sf_has_reserve": bool(kernel_meta.get("has_reserve", True)),
-        "sf_n_stars": int(kernel_meta.get("n_stars", 0)),
-        "sf_eps": float(kernel_meta.get("eps", 1.0)),
-    }
-    t_ref = float(kernel_meta.get("t_ref", np.nan))
-    if np.isfinite(t_ref) and t_ref > 0.0:
-        attrs["sf_t_ref"] = t_ref
-    if shared:
-        attrs["sf_k_dyn"] = int(kernel_meta.get("k_dyn", 16))
-        attrs["sf_poly_deg"] = int(kernel_meta.get("poly_deg", 4))
-        attrs["sf_optics_file"] = str(kernel_meta.get("optics_file") or _DEFAULT_OPTICS_NAME)
-    return attrs
-
-
 def kernel_meta_from_hdf5_attrs(attrs: Mapping) -> dict:
     """Recover kernel metadata from HDF5 dataset attributes of ``psfex_stars/<exp>``."""
     kernel = attrs["sf_kernel"]
@@ -331,12 +306,6 @@ def _atm_kernel_np(s: np.ndarray, amp: float, kernel: str) -> np.ndarray:
     if k == "vonkarman":
         u = np.maximum(s, 0.0)
         return a2 * np.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * np.exp(-0.5 * u)
-    if k == "matern32":
-        u = np.sqrt(3.0) * s
-        return a2 * (1.0 + u) * np.exp(-u)
-    if k == "matern52":
-        u = np.sqrt(5.0) * s
-        return a2 * (1.0 + u + u * u / 3.0) * np.exp(-u)
     raise ValueError(f"Unknown kernel {kernel!r}")
 
 
@@ -357,17 +326,14 @@ def _resolve_optics_prior_path(
     )
 
 
-def _invert_covariance(C: np.ndarray, *, jitter: float) -> np.ndarray:
-    """Exact inverse of symmetric positive-definite ``C`` via Jacobi-scaled Cholesky."""
+def _invert_covariance(C: np.ndarray) -> np.ndarray:
+    """Exact inverse of symmetric positive-definite ``C`` via Jacobi-scaled Cholesky,
+    as ``gp_kernel._jacobi_cholesky``."""
     n = C.shape[0]
     C_sym = 0.5 * (C + C.T)
-    if jitter == 0.0:
-        c_fac = cho_factor(C_sym, lower=True)
-        L_inv = solve_triangular(c_fac[0], np.eye(n, dtype=np.float64), lower=True)
-        return L_inv.T @ L_inv
     d = np.sqrt(np.maximum(np.diag(C_sym), 1e-18))
     C_sc = (C_sym / d[:, None]) / d[None, :]
-    C_sc = 0.5 * (C_sc + C_sc.T) + jitter * np.eye(n, dtype=np.float64)
+    C_sc = 0.5 * (C_sc + C_sc.T) + 1e-11 * np.eye(n, dtype=np.float64)
     L_sc = np.linalg.cholesky(C_sc)
     L_sc_inv = solve_triangular(L_sc, np.eye(n, dtype=np.float64), lower=True)
     Z = L_sc_inv / d[None, :]
@@ -386,9 +352,9 @@ def rebuild_exposure_precision(
 
     For each component ``c in (0: g1, 1: g2, 2: size)``,
     ``P[c] = (K_c + diag(N_c))^{-1}`` and ``u[c] = P[c] @ y_c``, using the
-    diagonal of each star's noise matrix. Works for ``joint_stars`` (``exp``),
-    ``stack5`` (``aniso_exp``), ``stack5_shared_optics`` (``aniso_vonkarman``
-    with shared 40-CCD optics prior), and all other Stage-2 GP kernels.
+    diagonal of each star's noise matrix. Works for ``stack5`` (``aniso_exp``),
+    ``stack5_shared_optics`` (``aniso_vonkarman`` with shared 40-CCD optics prior),
+    and all other Stage-2 GP kernels.
 
     MegaCam top-row CCDs are rotated 180 deg relative to bottom-row CCDs
     (``det(J) > 0`` on all 40 CCDs), so ``(g1, g2)`` in the focal-plane frame
@@ -471,22 +437,13 @@ def rebuild_exposure_precision(
     p_shape = np.asarray(kernel_meta["p_shape"], dtype=np.float64)
     p_size = np.asarray(kernel_meta["p_size"], dtype=np.float64)
     same = (ccd[:, None] == ccd[None, :]).astype(np.float64)
-    # Plain isotropic star_field ("exp") uses exact hypot distance and unjittered Cholesky;
-    # JAX Stage-2 kernels match gp_kernel._aniso_distance and _jacobi_cholesky(jitter=1e-11).
-    is_star_field_exp = (kernel == "exp") and not shared_optics
-    jitter = 0.0 if is_star_field_exp else 1e-11
 
     def _build_k(poly_c: np.ndarray, params: np.ndarray) -> np.ndarray:
         c, l, q, amp = np.exp(params[:4])
         rms2 = np.array([c * c, l * l, l * l, q * q, q * q, q * q], dtype=np.float64)
         K = poly_c @ poly_c.T + same * ((modes * rms2[None, :]) @ modes.T)
-        if is_star_field_exp:
-            dist = np.hypot(xy[:, 0:1] - xy[None, :, 0], xy[:, 1:2] - xy[None, :, 1])
-            K = K + (amp * amp) * np.exp(-dist * np.exp(-params[4]))
-        else:
-            s = _aniso_distance_np(xy, xy, float(params[4]), float(params[5]), float(params[6]))
-            K = K + _atm_kernel_np(s, float(amp), kernel)
-        return K
+        s = _aniso_distance_np(xy, xy, float(params[4]), float(params[5]), float(params[6]))
+        return K + _atm_kernel_np(s, float(amp), kernel)
 
     K0 = _build_k(poly3[0], p_shape)
     K1 = _build_k(poly3[1], p_shape) if shared_optics else K0
@@ -500,7 +457,7 @@ def rebuild_exposure_precision(
         y_vec = np.asarray(y_c, dtype=np.float64)
         n_vec = np.maximum(np.asarray(n_c, dtype=np.float64), 1e-12)
         C = K_c + np.diag(n_vec)
-        P_c = _invert_covariance(C, jitter=jitter)
+        P_c = _invert_covariance(C)
         P[comp] = P_c
         u[comp] = P_c @ y_vec
 

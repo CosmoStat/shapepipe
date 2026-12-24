@@ -19,12 +19,12 @@ BASE_RULES = {
     "final_cat_merge",
 }
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
-DATA_RULES = {"exp_weightmask", "tile_gaia_stars"}
+DATA_RULES = {"exp_weightmask"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
     """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
-    data defaults to weightmask and fetches the sky's Gaia stars."""
+    data defaults to weightmask."""
     expected = BASE_RULES.copy()
     if campaign.input_type == "data":
         expected |= DATA_RULES
@@ -182,7 +182,7 @@ def test_before_the_exposures_are_known_only_the_images_are_planned(
 STALE = {"SP_SEG_VIGNET": "True", "SP_BLEND_HANDLING": "uberseg",
          "SP_EXP_MASK_RUNNER": "weightmask_runner",
          "SP_NGMIX_WEIGHT_SOURCE": "exposure_weight",
-         "SP_GIVEN_PSF_DIR": "/psf", "SP_PSF_BACKEND": "cpu"}
+         "SP_GIVEN_PSF_DIR": "/psf"}
 
 
 @pytest.mark.parametrize("prefix", ["APPTAINERENV_", "SINGULARITYENV_"])

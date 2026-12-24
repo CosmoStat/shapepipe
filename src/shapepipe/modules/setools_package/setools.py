@@ -23,123 +23,6 @@ from shapepipe.pipeline.str_handler import StrInterpreter
 from shapepipe.utilities.file_system import mkdir
 
 
-SKY_SPLIT_CELL_ARCSEC = 10.0
-
-_SKY_COORD_PAIRS = (
-    ("XWIN_WORLD", "YWIN_WORLD"),
-    ("ALPHA_J2000", "DELTA_J2000"),
-    ("X_WORLD", "Y_WORLD"),
-)
-
-_BALANCED_2X2 = np.array(
-    [
-        [0, 0, 1, 1],
-        [0, 1, 0, 1],
-        [0, 1, 1, 0],
-        [1, 0, 0, 1],
-        [1, 0, 1, 0],
-        [1, 1, 0, 0],
-    ],
-    dtype=np.int8,
-)
-
-
-def _sky_half_split(ra, dec, cell_arcsec=SKY_SPLIT_CELL_ARCSEC):
-    """Split stars into two disjoint halves deterministically by sky position.
-
-    Assigns each star from its sky coordinate ``(ra, dec)`` alone (degrees),
-    with no dependence on exposure ID, CCD, catalogue order, or neighbouring
-    stars, so the same physical star on the sky lands in the same half across
-    every overlapping exposure.
-
-    The sky is tiled into equal-width declination rings of height
-    ``cell_arcsec`` grouped into ``2x2`` blocks with an even number of
-    ``cos(dec)``-scaled RA cells per block. Each ``2x2`` block is hashed with
-    SplitMix64 to one of the six balanced 2-of-4 patterns, giving exact local
-    50/50 area balance without periodic checkerboard correlation.
-    """
-    ra_arr = np.asarray(ra, dtype=np.float64)
-    dec_arr = np.asarray(dec, dtype=np.float64)
-    if len(ra_arr) == 0:
-        empty = np.empty(0, dtype=int)
-        return empty, empty
-
-    cell_deg = float(cell_arcsec) / 3600.0
-    n_dec = max(2, 2 * int(round(90.0 / cell_deg)))
-    dec_clip = np.clip(dec_arr, -90.0, 90.0)
-    iy = np.clip(np.floor((dec_clip + 90.0) / cell_deg).astype(np.int64), 0, n_dec - 1)
-    by = iy // 2
-
-    dec_block = np.clip((2 * by + 1.0) * cell_deg - 90.0, -89.999, 89.999)
-    n_ra = np.maximum(
-        2,
-        2 * np.rint(180.0 * np.cos(np.deg2rad(dec_block)) / cell_deg).astype(np.int64),
-    )
-    ra_wrap = np.mod(ra_arr, 360.0)
-    ix = np.floor(ra_wrap * (n_ra / 360.0)).astype(np.int64) % n_ra
-    bx = ix // 2
-    loc = (iy & 1) * 2 + (ix & 1)
-
-    with np.errstate(over="ignore"):
-        h = (bx.astype(np.uint64) * np.uint64(0x9E3779B97F4A7C15)) ^ (
-            by.astype(np.uint64) * np.uint64(0xBF58476D1CE4E5B9)
-        )
-        h ^= h >> np.uint64(30)
-        h *= np.uint64(0xBF58476D1CE4E5B9)
-        h ^= h >> np.uint64(27)
-        h *= np.uint64(0x94D049BB133111EB)
-        h ^= h >> np.uint64(31)
-
-    half_bit = _BALANCED_2X2[(h % np.uint64(6)).astype(np.int64), loc]
-    return np.flatnonzero(half_bit == 0), np.flatnonzero(half_bit == 1)
-
-
-def _stratified_half_split(x, y, seed):
-    """Split ``N`` 2D points into two disjoint, spatially-stratified halves.
-
-    Recursively bisects along the wider coordinate span with an even left
-    partition so every leaf has size 2 (plus at most one unpaired point when
-    ``N`` is odd). Each pair is assigned randomly to ``(A, B)`` or ``(B, A)``
-    with a deterministic ``RandomState(seed)``, giving ``|len(A) - len(B)| <= 1``,
-    exact 50/50 marginal symmetry per star, and balanced spatial coverage across
-    every region of the CCD.
-    """
-    n = len(x)
-    if n == 0:
-        empty = np.empty(0, dtype=int)
-        return empty, empty
-    rng = np.random.RandomState(seed)
-    idx_a, idx_b = [], []
-
-    def _split(indices):
-        m = len(indices)
-        if m == 1:
-            if rng.randint(2) == 0:
-                idx_a.append(int(indices[0]))
-            else:
-                idx_b.append(int(indices[0]))
-            return
-        if m == 2:
-            if rng.randint(2) == 0:
-                idx_a.append(int(indices[0]))
-                idx_b.append(int(indices[1]))
-            else:
-                idx_b.append(int(indices[0]))
-                idx_a.append(int(indices[1]))
-            return
-        coords = x[indices] if np.ptp(x[indices]) >= np.ptp(y[indices]) else y[indices]
-        order = np.argsort(coords, kind="mergesort")
-        ordered = indices[order]
-        # Keep the left child even so all leaves have size 2 except at most one
-        # singleton across the entire CCD when N is odd.
-        left_n = 2 if m == 3 else (m // 2) & ~1
-        _split(ordered[:left_n])
-        _split(ordered[left_n:])
-
-    _split(np.arange(n, dtype=int))
-    return np.sort(np.asarray(idx_a, dtype=int)), np.sort(np.asarray(idx_b, dtype=int))
-
-
 class SETools(object):
     """The SETools Class.
 
@@ -249,7 +132,6 @@ class SETools(object):
                 for ratio in self.rand_split[sample_type].keys():
                     if (
                         not empty_found
-                        and ratio != "ratio_0"
                         and len(self.rand_split[sample_type][ratio]) == 0
                     ):
                         empty_found = True
@@ -788,14 +670,13 @@ class SETools(object):
         a CCD gets the same PSF training and validation stars on every run;
         never draw from a global or unseeded generator here. The
         ``ratio_<RATIO>`` subset (20 % under RATIO = 20) is the validation
-        sample and its complement trains PSFEx (``star_split_ratio_80``);
+        sample and its complement trains the PSF (``star_split_ratio_80``);
         swapping them starves the model of stars below the acceptance gate.
 
         ``TRAIN_VETO`` names masks of stars that must not train the PSF.
         ``VETO_COL`` says which one a star is in first, counted from 1 (0: in
-        none). Vetoed stars leave the catalogues, except those drawn for
-        validation; ``KEEP_VETOED = True`` puts all of them in the validation
-        file, where ``VETO_COL`` tells them from the stars held out as a test.
+        none). They go to the validation file, where ``VETO_COL`` tells them
+        from the stars held out as a test.
 
         Raises
         ------
@@ -817,7 +698,6 @@ class SETools(object):
             self.rand_split[key] = {}
             veto_mask_name = None
             veto_col = "GAIA_BINARY"
-            keep_vetoed = False
             max_train = 0
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
@@ -849,8 +729,6 @@ class SETools(object):
                     for k in veto_mask_name:
                         if k not in self.mask:
                             raise ValueError(f"mask {k} does not exist")
-                elif s[0] == "KEEP_VETOED":
-                    keep_vetoed = s[1].strip().lower() == "true"
                 elif s[0] == "VETO_COL":
                     veto_col = s[1].strip()
 
@@ -860,78 +738,20 @@ class SETools(object):
             seed = int(
                 re.sub(r"\D", "", self._file_number_string) or 0
             ) % (2 ** 32)
-            split_half = os.environ.get("SP_STAR_SPLIT_HALF", "").strip().upper()
-            if split_half == "FULL":
-                split_half = ""
-            if split_half:
-                if split_half not in ("A", "B"):
-                    raise ValueError(
-                        f"Unsupported SP_STAR_SPLIT_HALF={split_half!r}; "
-                        "expected '', 'full', 'A', or 'B'"
-                    )
-                split_mode = os.environ.get("SP_STAR_SPLIT_MODE", "sky").strip().lower()
-                if split_mode == "sky":
-                    names = self._data.dtype.names
-                    sky_pair = next(
-                        (p for p in _SKY_COORD_PAIRS if p[0] in names and p[1] in names),
-                        None,
-                    )
-                    if sky_pair is None:
-                        raise ValueError(
-                            "SP_STAR_SPLIT_MODE=sky needs sky coordinates, one of "
-                            f"{_SKY_COORD_PAIRS}"
-                        )
-                    ra_sel = np.asarray(self._data[sky_pair[0]][mask], dtype=float)
-                    dec_sel = np.asarray(self._data[sky_pair[1]][mask], dtype=float)
-                    # Catalogues whose sky coordinates are placeholders (all
-                    # equal, or not finite) have no sky position to split by.
-                    placeholder = len(ra_sel) > 1 and (
-                        not (np.isfinite(ra_sel).all() and np.isfinite(dec_sel).all())
-                        or (np.ptp(ra_sel) == 0.0 and np.ptp(dec_sel) == 0.0)
-                    )
-                    split_mode = "exposure" if placeholder else "sky"
-                if split_mode == "sky":
-                    idx_a, idx_b = _sky_half_split(ra_sel, dec_sel)
-                elif split_mode == "exposure":
-                    x_sel = np.asarray(self._data["XWIN_IMAGE"][mask], dtype=float)
-                    y_sel = np.asarray(self._data["YWIN_IMAGE"][mask], dtype=float)
-                    idx_a, idx_b = _stratified_half_split(x_sel, y_sel, seed)
-                else:
-                    raise ValueError(
-                        f"Unsupported SP_STAR_SPLIT_MODE={split_mode!r}; "
-                        "expected 'sky' or 'exposure'"
-                    )
-                if split_half == "A":
-                    mask_left, mask_ratio = idx_a, idx_b
-                else:
-                    mask_left, mask_ratio = idx_b, idx_a
-                if veto_mask_name is not None:
-                    veto = self._veto_values(veto_mask_name, mask)
-                    self._rand_split_veto[key] = (veto_col, veto)
-                    if keep_vetoed:
-                        mask_ratio = np.append(mask_ratio, mask_left[veto[mask_left] > 0])
-                    mask_left = mask_left[veto[mask_left] == 0]
-                mask_dropped = np.array([], dtype=int)
-                if max_train > 0 and len(mask_left) > max_train:
-                    perm_cap = np.random.RandomState(seed).permutation(len(mask_left))
-                    mask_dropped = np.sort(mask_left[perm_cap[max_train:]])
-                    mask_left = np.sort(mask_left[perm_cap[:max_train]])
+            perm = np.random.RandomState(seed).permutation(cat_size)
+            mask_ratio = perm[:n_keep]
+            rest = perm[n_keep:]
+            if veto_mask_name is not None:
+                veto = self._veto_values(veto_mask_name, mask)
+                self._rand_split_veto[key] = (veto_col, veto)
+                mask_ratio = np.append(mask_ratio, rest[veto[rest] > 0])
+                rest = rest[veto[rest] == 0]
+            if max_train > 0 and len(rest) > max_train:
+                mask_left = np.sort(rest[:max_train])
+                mask_dropped = np.sort(rest[max_train:])
             else:
-                perm = np.random.RandomState(seed).permutation(cat_size)
-                mask_ratio = perm[:n_keep]
-                rest = perm[n_keep:]
-                if veto_mask_name is not None:
-                    veto = self._veto_values(veto_mask_name, mask)
-                    self._rand_split_veto[key] = (veto_col, veto)
-                    if keep_vetoed:
-                        mask_ratio = np.append(mask_ratio, rest[veto[rest] > 0])
-                    rest = rest[veto[rest] == 0]
-                if max_train > 0 and len(rest) > max_train:
-                    mask_left = np.sort(rest[:max_train])
-                    mask_dropped = np.sort(rest[max_train:])
-                else:
-                    mask_left = np.sort(rest)
-                    mask_dropped = np.array([], dtype=int)
+                mask_left = np.sort(rest)
+                mask_dropped = np.array([], dtype=int)
             self.rand_split[key]["mask"] = mask
             self.rand_split[key][f"ratio_{int(ratio * 100)}"] = mask_ratio
             self.rand_split[key][f"ratio_{100 - int(ratio * 100)}"] = mask_left
