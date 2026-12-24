@@ -165,7 +165,8 @@ def test_photometry_without_an_input_names_the_missing_key(
 def test_photometry_reads_what_sp_stage_fetched(
         tmp_path, resolve_dag, tractor, dust):
     """The bands and the dust map, unless the run config asks for no map."""
-    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor})
+    c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor},
+                       frostz={"bundle": None})
     with resolve_dag(c) as r:
         tiles = f"{c.root}/inputs/{c.name}/tiles"
         for job in r.jobs_for("tile_tractor"):
