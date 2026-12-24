@@ -341,15 +341,19 @@ def _healpix_query_pixels(nside, ra_ok, dec_ok):
 
 # A certain single star moves by more than this many times Gaia DR4's typical
 # proper-motion error at its magnitude, and has no other source this close.
-SINGLE_MIN_PM_SIGMA = 5.0
+SINGLE_MIN_PM_SIGMA = 6.7
 SINGLE_MIN_SEP_ARCSEC = 4.0
 NSS_GALAXY_CANDIDATE = 32
 
 
 def gaia_dr4_pm_error(g_mag):
-    """Typical Gaia DR4 proper-motion error [mas/yr] at magnitude G (ESA's performance model)."""
+    """Typical Gaia DR4 proper-motion error along RA [mas/yr] at magnitude G.
+
+    ESA's performance model: 0.58 per year times the DR4 parallax error, which is
+    0.749 times DR3's.
+    """
     z = 10.0 ** (0.4 * (np.maximum(g_mag, 13.0) - 15.0))
-    return 0.58e-3 * np.sqrt(40.0 + 800.0 * z + 30.0 * z**2)
+    return 0.58 * 0.749e-3 * np.sqrt(40.0 + 800.0 * z + 30.0 * z**2)
 
 
 def gaia_single(ra, dec):
