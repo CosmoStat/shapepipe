@@ -20,6 +20,12 @@ input_type: data
 # campaign's merged catalogues. Required, and set by the run config.
 # run: my_campaign
 
+# Which entry of `machines:` below applies. Unset, $SP_PROFILE.
+# machine: candide
+
+# Extra arguments of every `apptainer exec`, such as --nv or --bind.
+# apptainer_args: ""
+
 # Detect, deblend, centre and mask neighbours again on each metacalibrated image
 # (ngmix PER_IMAGE_DETECTION); the tile's detections then only say where to look.
 # The catalogue holds one row per object found in a tile row's cell (NGMIX_SLOT)
@@ -30,9 +36,8 @@ input_type: data
 # Detection, metacalibration and the fitting engine are the same for both, but for
 # the detection filter, which is made from the fitted PSF, or round where psf_model
 # is fake (config_tile_Sx.ini).
-# The shape fit's pixel weights are not: ngmix_weight_source follows
-# exposure_masking, so data weight by the exposure weight map (exposure_weight)
-# and image_sims by the background RMS (bkg_rms).
+# The shape fit's pixel weights are not: they follow exposure_masking, the
+# exposure weight map on data and the background RMS on image_sims.
 # - psf_model: `psfex` (data default), fitted to the exposures' stars; `fake`
 #   (image_sims default), read from psf_dict.
 input_types:
@@ -62,6 +67,8 @@ input_types:
 # - tile_list: text file with tile IDs
 # - retrieve: method to get input data, allowed are symlink, vos
 # - inputs.tiles, .exposures: path for input tile and exposure
+# - inputs.held (optional): directories with images that `sp stage` links into
+#   inputs.tiles and inputs.exposures instead of fetching them
 # - inputs.masks: the UNIONS sky-fixed masks, one boolean healsparse map per
 #   bit of the band-combined ugriz mask (nside 131072, True = masked), queried
 #   per object -- never rasterized. Data tiles consume them through
@@ -83,7 +90,8 @@ input_types:
 # - inputs.aux: directory of the other files all tiles read: the dust map, which
 #   `sp stage` fetches, and the photo-z weights, which the user puts there
 # - psf_dict: simulation PSF stamps (psf_model: fake)
-# - outputs.run_dir: (scratch) run directory, where tmp files will be stored
+# - outputs.run_dir: (scratch) run directory, where tmp files will be stored, and
+#   the images of `sp stream`
 # - outputs.products_dir: path to final products (default run_dir; one root
 #   needs clean: false and clean_tiles: false)
 # - outputs.index_db: path to bookkeeping index sqlite file
@@ -110,14 +118,6 @@ machines:
       walltime: "4:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
-    # A GPU node: 4 H100 80 GB, 48 cores, 1125 GB, 7.8 TB NVMe. 12 cores
-    # (11 ngmix feeders) per H100 hold its server 89% busy, 32 tiles per GPU-h.
-    gpu:
-      sbatch: --gpus-per-node=h100:1
-      walltime: "3:00:00"
-      cpus: 12
-      mem_gb: 250
-      accounts: [def-mjhudson_gpu, rrg-kyi_gpu, def-waerbeke_gpu]
     data: &alliance_data
       tile_list: $base_dir/runs/$run/tiles.txt
       retrieve: symlink
@@ -145,14 +145,6 @@ machines:
       mem_gb: 480
       walltime: "12:00:00"
       accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
-    # A GPU node: 8 H100 80 GB, 112 cores, 2 TB, 11 TB NVMe; def-sfabbro_gpu
-    # has no group share.
-    gpu:
-      sbatch: --gpus-per-node=h100:1
-      walltime: "3:00:00"
-      cpus: 14
-      mem_gb: 250
-      accounts: [def-mjhudson_gpu, def-waerbeke_gpu]
     data: *alliance_data
 
   narval:
@@ -167,21 +159,13 @@ machines:
       walltime: "20:00:00"
       accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
       sbatch: --nodes=1 --mem=0
-    # A GPU node: 4 A100 40 GB, 48 cores, 498 GB, 3.84 TB SSD (a batch of
-    # 512 needs ~17 GB of device memory).
-    gpu:
-      sbatch: --gpus-per-node=a100:1
-      walltime: "3:00:00"
-      cpus: 12
-      mem_gb: 124
-      accounts: [def-mjhudson_gpu, def-waerbeke_gpu, def-sfabbro_gpu]
     data: *alliance_data
 
   rorqual:
     # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
-    # have no internet. A stock 6-tile shard on 56 cores spends ~1 h before
-    # ngmix and ~3 h in it (48 chunks, 30 at a time at 14 GB each), peaking at
-    # ~260 GB RSS and ~160 GB of local disk, so ask for 8 h and reserve the disk.
+    # have no internet. A 6-tile shard on 56 cores spends ~1 h before
+    # ngmix and ~3 h in it, and peaks at ~160 GB of local disk, so ask for 8 h
+    # and reserve the disk.
     base_dir: /scratch/cdaley/shapepipe
     shards:
       tiles: 6
@@ -191,13 +175,6 @@ machines:
       walltime: "8:00:00"
       sbatch: --tmp=300G
       accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
-    # A GPU node: 4 H100 80 GB, 64 cores, 498 GB, 3.84 TB NVMe.
-    gpu:
-      sbatch: --gpus-per-node=h100:1
-      walltime: "3:00:00"
-      cpus: 16
-      mem_gb: 124
-      accounts: [def-sfabbro_gpu, def-waerbeke_gpu, def-mjhudson_gpu]
     data: *alliance_data
 
   trillium:
@@ -215,45 +192,31 @@ machines:
       walltime: "24:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
-    # The GPU subcluster (submit from trig-login01): 4 H100 80 GB, 96 cores,
-    # 750 GB per node. A job takes one GPU (a quarter node: 24 cores, 187.5 GB)
-    # or whole nodes; $SLURM_TMPDIR is a RAM disk. A 6-tile shard's prep tree
-    # (~225 GB) does not fit a quarter node, so Trillium runs jax campaigns
-    # split (shards.ngmix_job): prep on a CPU node (~11 min per 6-tile shard on
-    # 192 cores), then the finish from the shard's kept work (~67 GB) on one GPU.
-    gpu:
-      sbatch: --gpus-per-node=1
-      walltime: "3:00:00"
-      cpus: 24
-      mem_gb:
-      tmp_reserve_gb: 90
-      accounts: [def-waerbeke, def-mjhudson]
     data: *alliance_data
 
   candide:
     # pscomp nodes have 48-64 cores, 515 GB-1 TB and at least 0.9 TB of
     # node-local /scratch; comp nodes 24-48 cores and 128-386 GB. n17 serves
     # /n17data and has no /automnt/n17data, the path the login node resolves
-    # it to; n36 is not for ShapePipe jobs. Compute nodes without internet
-    # (n34, n35) reach neither the CADC vault nor the Gaia archive, so runs read
-    # what `sp stage` fetched on the login node. /n23data1 has the bandwidth and
-    # the room; /n17data does not.
+    # it to; n36 is not for ShapePipe jobs. No compute node reaches the internet,
+    # so runs read what `sp stream` or `sp stage` fetched on the login node.
+    # /n23data1 has the bandwidth and the room; /n17data does not. A five-band
+    # shard of 8 tiles peaks near 230 GB of /scratch and 125 GB of memory, so two
+    # fit on the 894 GB of n29 to n35, the fastest nodes.
     base_dir: /n23data1/$USER/unions-pipeline
     shards:
-      tiles: 2
+      tiles: 8
       per_job: 1
-      cpus: 48
-      mem_gb: 200
-      walltime: "12:00:00"
-      accounts: [cusers]
-      sbatch: --partition=comp,pscomp --exclude=n17,n36
-    # n03, whole: one RTX 8000 48 GB, 24 cores, 125 GB.
-    gpu:
-      sbatch: --partition=comp --gres=gpu:RTX8000:1
-      walltime: "12:00:00"
       cpus: 24
-      mem_gb: 110
+      mem_gb: 160
+      min_free_gb: 300
+      walltime: "6:00:00"
       accounts: [cusers]
+      sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE
+      jobs: 16
+      ahead: 8
+      images_gb: 1200
+      attempts: 2
     data:
       tile_list: $base_dir/runs/$run/tiles.txt
       retrieve: symlink
@@ -455,6 +418,7 @@ bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .
 # REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
 # NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
 # limit that pass only through z bias the shear. Unset: r only.
+# hsc_z_fit: true reads them in inputs.tiles, where z in tractor.bands puts them.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
 # One Gaia DR3 star file (.npz from build_gaia_binaries.py --include-stars, or
@@ -474,9 +438,7 @@ bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .
 # Tile store (vignets, WCS). Unset, `sp run --in-allocation` keeps it with the
 # work on the job's node-local disk, and a run of one Slurm job per rule in the
 # profile's /local/scratch bind (nibi node NVMe; candide a shared NFS directory,
-# see profiles/candide/config.yaml). Set, here or in a machine's entry, both use
-# it, except that a split shard (shards.ngmix_job) keeps its store with the work
-# it carries from one job to the next.
+# see profiles/candide/config.yaml). Set, here or in a machine's entry, both use it.
 # tile_store_root: /n23data1/$USER/unions-pipeline/tilestore
 
 # Tractor forced photometry of every detection (tractor_runner,
@@ -491,12 +453,15 @@ bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .
 # (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and `sp report` warns).
 # Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
-# to tractor_phot-<tile>.parquet. `tractor_photometry: false` turns it off.
+# to tractor_phot-<tile>.parquet. To turn it off with bands named:
+# tractor_photometry: false
 # Every key but n_workers, here and under frostz, is part of the campaign: a
 # change reruns the photometry and the shapes of every finished tile, which
 # reclaimed exposures make destructive, so it needs its own `run:`.
 tractor:
-#   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
+#   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z);
+#                      # z/z2 takes z2 for the tiles without z (stage, submit and
+#                      # stream, whose shards share their bands)
 #   band_dirs: [/path/to/multiband_tiles]
 #   dust_map: ""       # HEALPix E(B-V) map; unset, the SFD map `sp stage` puts
 #                      # in inputs.aux; "", as for simulations, fluxes keep
@@ -522,7 +487,8 @@ tractor:
 # each of its five metacalibrated images (aperture_photometry_runner,
 # config_tile_Ap.ini), to aperture_phot-<tile>.parquet beside it, row for row:
 # with them a redshift bin responds to shear as the sky's does. Naming the block
-# turns it on. It needs per_image_detection, reads the catalogue and the coadds
+# turns it on: `aperture_photometry: true` reads what Tractor and the photo-z read,
+# and a key below names something else. It needs per_image_detection, reads the catalogue and the coadds
 # alone, and can be added to a finished campaign; no shape is measured again.
 # aperture_photometry:
 #   band_dirs: [/path/to/tiles]       # u, g, i and z; r comes from the shape fit

@@ -36,31 +36,6 @@ def test_rule_set_matches_input_mode(campaign, dag):
     assert "merge_final_cats" not in dag.declared_rule_names
 
 
-def test_tile_detect_joins_the_catalogue_iff_unions(
-        campaign, tmp_path, resolve_dag):
-    """Under unions_catalogue tile_detect waits on the fetch and exports its
-    catalogue as SP_MATCH_CATALOGUE; by default it exports it empty."""
-    joined = Campaign(tmp_path / "joined", "data", "psfex")
-    joined.apply_example("catalogue_joined")
-    for each in (campaign, joined):
-        with resolve_dag(each) as dag:
-            assert bool(dag.jobs_for("tile_get_catalogue")) is (each is joined)
-            for job in dag.jobs_for("tile_detect"):
-                tile = job.wildcards.tile
-                inputs = {str(f) for f in job.input}
-                fetch = str(each.tile_manifest(tile, "tile_get_catalogue"))
-                if each is joined:
-                    gic = (each.run_dir / "tiles" / tile[:2] / tile / "output"
-                           / "run_sp_tile_Gic" / "get_images_runner" / "output")
-                    cat = gic / f"CFIS_cat-{tile.replace('.', '-')}.cat"
-                    assert fetch in inputs
-                    assert f"export SP_MATCH_CATALOGUE='{cat}'" in job.params.pre
-                else:
-                    assert fetch not in inputs
-                    assert ("export SP_MATCH_CATALOGUE=''"
-                            in job.params.pre.split("\n"))
-
-
 def test_clean_exposure_waits_on_persist_iff_psf(campaign, dag):
     """Reclamation waits for persistence and exactly its in-scope readers,
     which read the exposures until their final catalogue exists."""
@@ -262,27 +237,7 @@ def test_excluded_dateline_tile_is_refused_during_parse(tmp_path, resolve_dag):
             pass
 
 
-def test_mccd_is_refused_during_parse(tmp_path, resolve_dag):
-    """MCCD products are unreadable to persistence and the star merge."""
-    campaign = Campaign(tmp_path / "campaign", "data", "mccd")
-    with pytest.raises(WorkflowError, match=r"psf_model=mccd: PSF persistence"):
-        with resolve_dag(campaign):
-            pytest.fail("psf_model=mccd must be refused at parse time")
-
-
 # --- blend_handling ---------------------------------------------------------
-
-# First-attempt memory of the stages that hold SEG_VIGNET, under every
-# blend_handling: the base plus the seg stamps' share.
-SEG_MEM_MB = {"tile_detect": 2500 + 1500, "tile_ngmix": 5000 + 500}
-# The exports every blend_handling sets, and those uberseg adds.
-SEG_EXPORTS = {"tile_detect": {"SP_SEG_VIGNET": "True"}}
-BLEND_EXPORTS = {"tile_ngmix": {"SP_BLEND_HANDLING": "uberseg"}}
-# The option each stage's committed ini reads the export through, and the
-# value it must resolve to with and without it.
-BLEND_OPTIONS = {"tile_detect": ("SEG_VIGNET", "False", "True"),
-                 "tile_ngmix": ("BLEND_HANDLING", "noisefill", "uberseg")}
-
 
 def _jobs(dag, campaign):
     """Every job's prologue, shell and memory, keyed by rule and wildcards,
@@ -328,78 +283,6 @@ def _committed_value(shell, config_dir, option, env, monkeypatch):
     return parser.getexpanded(section, option)
 
 
-@pytest.mark.parametrize("detection", ["sextractor", "unions_catalogue"])
-def test_blend_handling_reaches_ngmix_only_under_uberseg(
-        tmp_path, resolve_dag, monkeypatch, detection):
-    """A campaign without the knob plans exactly the uberseg campaign. Both
-    handlings export SP_SEG_VIGNET to tile_detect, which turns its ini's
-    SEG_VIGNET on, and carry the seg stamps' memory in tile_detect and
-    tile_ngmix. Against explicit noisefill, uberseg only adds its export to
-    tile_ngmix's prologue, which turns BLEND_HANDLING to uberseg."""
-    surfaces = {}
-    for blend in (None, "noisefill", "uberseg"):
-        campaign = Campaign(tmp_path / str(blend), "data", "psfex")
-        campaign.config.update(tile_detection=detection, per_image_detection=False)
-        if blend is not None:
-            campaign.config["blend_handling"] = blend
-        campaign.write_config()
-        surfaces[blend] = _surface(campaign, resolve_dag)
-
-    assert surfaces["uberseg"] == surfaces[None]
-    rules, noisefill = surfaces["noisefill"]
-    uberseg_rules, uberseg = surfaces["uberseg"]
-    assert uberseg_rules == rules
-    assert uberseg.keys() == noisefill.keys()
-    config_dir = Path(__file__).parents[2] / "workflow" / "config" / "cfis"
-    for key, (pre, shell, mem) in uberseg.items():
-        rule = key[0]
-        nf_pre, nf_shell, nf_mem = noisefill[key]
-        exports = BLEND_EXPORTS.get(rule, {})
-        lines = {f"export {name}='{value}'" for name, value in exports.items()}
-
-        def without_exports(text):
-            if text is None:
-                return None
-            return "\n".join(line for line in text.split("\n")
-                             if line not in lines)
-
-        # The rendered shell carries the prologue, so it moves with it and
-        # nowhere else.
-        assert without_exports(shell) == nf_shell, key
-        if pre is None:
-            assert nf_pre is None and not exports, key
-            continue
-        assert lines <= set(pre.split("\n")), key
-        assert without_exports(pre) == nf_pre, key
-        if exports:
-            option, default, value = BLEND_OPTIONS[rule]
-            assert _committed_value(shell, config_dir, option, {},
-                                    monkeypatch) == default
-            assert _committed_value(shell, config_dir, option, exports,
-                                    monkeypatch) == value
-        assert mem == nf_mem, key
-        if rule in SEG_MEM_MB:
-            kernel = 1000 if (rule, detection) == ("tile_detect", "sextractor") else 0
-            assert mem == SEG_MEM_MB[rule] + kernel, key
-        seg_exports = SEG_EXPORTS.get(rule, {})
-        if seg_exports:
-            assert {f"export {name}='{value}'"
-                    for name, value in seg_exports.items()} <= set(
-                        nf_pre.split("\n")), key
-            option, default, value = BLEND_OPTIONS[rule]
-            assert _committed_value(shell, config_dir, option, seg_exports,
-                                    monkeypatch) == value
-
-
-def test_unknown_blend_handling_fails_during_parse(tmp_path, resolve_dag):
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config["blend_handling"] = "mof"
-    campaign.write_config()
-    with pytest.raises(WorkflowError, match=r"Invalid blend_handling='mof'"):
-        with resolve_dag(campaign):
-            pytest.fail("an unknown blend_handling must fail at parse time")
-
-
 STALE = {"SP_SEG_VIGNET": "True", "SP_BLEND_HANDLING": "uberseg",
          "SP_EXP_MASK_RUNNER": "weightmask_runner",
          "SP_NGMIX_WEIGHT_SOURCE": "exposure_weight",
@@ -414,8 +297,7 @@ def test_plain_variables_of_the_launch_shell_change_nothing(
     campaigns = {}
     for name in ("clean", "dirty"):
         campaigns[name] = Campaign(tmp_path / name, "data", "psfex")
-        campaigns[name].config.update(
-            blend_handling="noisefill", exposure_masking="survey")
+        campaigns[name].config["exposure_masking"] = "survey"
         campaigns[name].write_config()
     clean, dirty = campaigns["clean"], campaigns["dirty"]
     _, clean_jobs = _surface(clean, resolve_dag)
@@ -448,39 +330,16 @@ def test_the_gpu_servers_addresses_enter_the_container(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
     campaign.write_config()
     servers = {f"APPTAINERENV_{name}": "server.sock" for name in (
-        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER", "SP_NGMIX_SERVER")}
+        "SP_JAX_SERVER", "SP_JAX_PSF_SERVER")}
     with resolve_dag(campaign, launch_env=servers):
         assert {name: os.environ.get(name) for name in servers} == servers
 
 
-@pytest.mark.parametrize("backend, kernel, runs", [
-    (None, "gauss", False), (None, "azgauss", False), ("auto", "azgauss", False),
-    ("jax", "gauss", False), ("jax", "azgauss", True), ("stock", "gauss", True)])
-def test_a_metacal_kernel_the_engine_lacks_fails_during_parse(
-        tmp_path, resolve_dag, backend, kernel, runs):
-    """Before any exposure is processed, not in every tile_ngmix job."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.config.update(metacal_psf=kernel)
-    if backend:
-        campaign.config.update(ngmix_backend=backend,
-                               per_image_detection=backend != "stock")
-    campaign.write_config()
-    if runs:
-        with resolve_dag(campaign) as dag:
-            assert dag.jobs_for("tile_ngmix")
-    else:
-        with pytest.raises(WorkflowError, match=f"metacal_psf: {kernel} is not"):
-            with resolve_dag(campaign):
-                pass
-
-
 def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
-    to the merged catalogue's list, with per-image detection too; only the
-    numba engine takes it."""
+    to the merged catalogue's list, with per-image detection too."""
     campaign = Campaign(tmp_path / "rz", "data", "psfex")
-    campaign.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
-                           ngmix_backend="numba")
+    campaign.config["hsc_z_dir"] = "/hsc/z"
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         for job in dag.jobs_for("tile_ngmix"):
@@ -490,14 +349,6 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
         # the composition is spelled (cat a b, or cat a; cat b).
         assert re.search(r"final_cat\.param'.*final_cat_hsc_z\.param'",
                          merge.shellcmd)
-
-    jax = Campaign(tmp_path / "rz-jax", "data", "psfex")
-    jax.config.update(hsc_z_dir="/hsc/z", metacal_noise="fusion",
-                      ngmix_backend="jax")
-    jax.write_config()
-    with pytest.raises(WorkflowError, match=r"hsc_z_dir needs ngmix_backend"):
-        with resolve_dag(jax):
-            pytest.fail("a joint r + z fit on jax must fail at parse time")
 
 
 def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
@@ -512,7 +363,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "threads", "data", "psfex")
     campaign.config.update(
         tractor={"band_dirs": [str(bands)], "bands": "r,i", "dust_map": str(dust)},
-        frostz={"bundle": str(bundle), "fused_with_tractor": False},
+        frostz={"bundle": str(bundle)},
         aperture_photometry={
             "band_dirs": [str(bands)],
             "bands": "r,i",
@@ -524,7 +375,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         steps = [job for job in dag.jobs if "shapepipe_run" in (job.shellcmd or "")]
-        assert {"exp_psf", "tile_detect", "tile_tractor", "tile_frostz", "tile_aperture"} <= {
+        assert {"exp_psf", "tile_detect", "tile_tractor", "tile_aperture"} <= {
             job.rule.name for job in steps}
         for job in steps:
             assert job.shellcmd.startswith(

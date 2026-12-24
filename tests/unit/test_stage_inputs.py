@@ -1,10 +1,12 @@
 """`sp stage` (workflow/scripts/stage_cadc.py) against a local HTTP server that
 answers as the archive does: a checksum header, byte ranges, 404s and listings."""
 
+import asyncio
 import base64
 import hashlib
 import http.server
 import importlib.util
+import os
 import re
 import sys
 import threading
@@ -35,13 +37,18 @@ run_config = _load("run_config")
 def archive(monkeypatch):
     """The served files, {path: content}; `sent` holds other content to send in
     place of a file's, `asked` the paths of the downloads, and `cut` the bytes
-    after which it drops a connection; `listed` holds the directories listed."""
+    after which it drops a connection; `errors` holds statuses to answer with, and
+    past byte `gone_after` a file is not found; `listed` holds the directories listed."""
     files, sent, asked, listed = {}, {}, [], []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _reply(self, body):
             data = files.get(self.path)
-            if data is None:
+            if data is None or self.path in server.errors:
+                self.send_error(server.errors.get(self.path, 404))
+                return
+            start = int(self.headers.get("Range", "bytes=0-").split("=")[1].split("-")[0])
+            if server.gone_after and start > server.gone_after:
                 self.send_error(404)
                 return
             out, status = sent.get(self.path, data), 200
@@ -51,6 +58,8 @@ def archive(monkeypatch):
             self.send_response(status)
             md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
             self.send_header("digest", f"md5={md5}")
+            if status == 206:
+                self.send_header("Content-Range", f"bytes {a}-{int(a) + len(out) - 1}/{len(data)}")
             self.send_header("Content-Length", str(len(out)))
             self.end_headers()
             if body:
@@ -87,17 +96,25 @@ def archive(monkeypatch):
     monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
     monkeypatch.setattr(stage_cadc.time, "sleep", lambda s: None)
     monkeypatch.setattr(stage_cadc, "LISTINGS", f"{stage_cadc.VAULT}/nodes")
+    monkeypatch.setattr(stage_cadc, "PIECE", 5000)
+    monkeypatch.setattr(stage_cadc, "BLOCK", 1000)
+    monkeypatch.setattr(stage_cadc.asyncio, "sleep", _soon)
+    stage_cadc.archive_names.cache_clear()
     server.files, server.sent, server.asked, server.cut = files, sent, asked, None
-    server.listed = listed
+    server.listed, server.errors, server.gone_after = listed, {}, None
     yield server
     server.shutdown()
     server.server_close()
 
 
+async def _soon(seconds, _sleep=asyncio.sleep):
+    await _sleep(0)
+
+
 def _tile_header(*exposures):
     """The start of a tile image whose HISTORY names its exposures."""
     cards = [f"HISTORY   {e}p.fits" for e in exposures] + ["END"]
-    return "".join(c.ljust(80) for c in cards).ljust(2880).encode()
+    return "".join(c.ljust(80) for c in cards).ljust(20 * 2880).encode()
 
 
 def _serve_tile(archive, tile, bands, exposure="2113873"):
@@ -118,7 +135,7 @@ def test_every_band_is_staged_under_the_name_photometry_reads(
     tile = "{:03d}.{:03d}".format(*map(int, tile.split(".")))
     _serve_tile(archive, tile, BANDS)
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
-    stage_cadc.stage([tile], inputs, "cert", 4, include_catalogues=False, bands=BANDS)
+    stage_cadc.stage([([tile], BANDS)], inputs, include_catalogues=False)
     for band in BANDS:
         image, weight, kind = find_band_files(tile, band, [inputs["tiles"]])
         assert (weight is None) is (kind == "hsc") is (band in ("g", "z"))
@@ -131,7 +148,7 @@ def test_every_band_is_staged_under_the_name_photometry_reads(
     assert not stage_cadc.staged([tile], inputs, BANDS, include_catalogues=False)
     assert stage_cadc.staged([tile], inputs, ("r",), include_catalogues=False)
     archive.asked.clear()
-    stage_cadc.stage([tile], inputs, "cert", 4, include_catalogues=False, bands=BANDS)
+    stage_cadc.stage([([tile], BANDS)], inputs, include_catalogues=False)
     assert [Path(p).name for p in archive.asked] == [image.name]
 
 
@@ -163,8 +180,8 @@ def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
     archive.files["/wishes_1/coadd_gold/WISHES.255.288.z.fits"] = b"another tile"
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
     with pytest.raises(SystemExit, match=r"WISHES\.255\.289\.z\.fits\n.*fewer bands"):
-        stage_cadc.stage(["254.289", "255.289"], inputs, "cert", 4,
-                         include_catalogues=False, bands=bands)
+        stage_cadc.check_archive([(["254.289", "255.289"], bands)], inputs, "cert",
+                                 include_catalogues=False)
     assert not archive.asked
     # One listing per directory, not one request per file.
     assert archive.listed == ["/tiles_DR6", "/wishes_1/coadd_gold"]
@@ -173,23 +190,24 @@ def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
 def test_a_missing_certificate_is_named(tmp_path):
     """Before anything else, with the command that makes one."""
     with pytest.raises(SystemExit, match="none.pem is missing.*cadc-get-cert"):
-        stage_cadc.stage(["254.289"], {}, tmp_path / "none.pem", 1)
+        stage_cadc.stage([(["254.289"], ("r",))], {}, tmp_path / "none.pem")
 
 
-def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive):
+def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive, capsys):
     """The stage ends by naming it, and the next one fetches it alone."""
     for tile in ("254.289", "255.289"):
         _serve_tile(archive, tile, ("r",))
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
 
     def stage():
-        stage_cadc.stage(["254.289", "255.289"], inputs, "cert", 2, group=1,
+        stage_cadc.stage([(["254.289"], ("r",)), (["255.289"], ("r",))], inputs,
                          include_catalogues=False)
 
     weight = "/tiles_DR6/CFIS.254.289.r.weight.fits.fz"
-    archive.sent[weight] = b"?"
-    with pytest.raises(SystemExit, match="did not come: CFIS.254.289.r.weight.fits.fz"):
+    archive.sent[weight] = b"?" * len(archive.files[weight])
+    with pytest.raises(SystemExit, match=str(stage_cadc.REFUSED)):
         stage()
+    assert "did not come: CFIS.254.289.r.weight.fits.fz" in capsys.readouterr().err
     assert stage_cadc.staged(["255.289"], inputs, include_catalogues=False)
     archive.sent.clear()
     archive.asked.clear()
@@ -204,37 +222,94 @@ def test_an_empty_listing_is_no_answer(tmp_path, archive):
             {tmp_path / "f": f"{stage_cadc.VAULT}/tiles_DR6/f"}, "cert")
 
 
-@pytest.mark.parametrize("ranges", [1, 4])
+@pytest.mark.parametrize("size", [4000, 20000])
 def test_a_file_that_differs_from_the_archives_checksum_is_not_kept(
-        tmp_path, archive, ranges):
-    data = bytes(range(256)) * 40
+        tmp_path, archive, size):
+    data = bytes(i % 251 for i in range(size))
     archive.files["/f"], archive.sent["/f"] = data, data[:-1] + b"?"
-    url, dest = f"{stage_cadc.VAULT}/f", tmp_path / "in" / "f"
-    with pytest.raises(RuntimeError, match="failed to fetch"):
-        stage_cadc.fetch(url, dest, "cert", attempts=2, ranges=ranges, min_ranged=1000)
+    dest = tmp_path / "in" / "f"
+    files = {dest: f"{stage_cadc.VAULT}/f", tmp_path / "g": f"{stage_cadc.VAULT}/g"}
+    refused = stage_cadc.fetch(files, "cert")
+    assert "md5" in refused[dest] and "does not have it" in refused[tmp_path / "g"]
     assert not list(dest.parent.iterdir())
     archive.sent.clear()
-    stage_cadc.fetch(url, dest, "cert", ranges=ranges, min_ranged=1000)
+    assert not stage_cadc.fetch({dest: files[dest]}, "cert")
     assert dest.read_bytes() == data
 
 
-@pytest.mark.parametrize("ranges", [1, 4])
-def test_a_cut_connection_goes_on_where_it_stopped(tmp_path, archive, ranges):
-    data = bytes(range(256)) * 40
+def test_a_cut_connection_goes_on_where_it_stopped(tmp_path, archive):
+    data = bytes(i % 251 for i in range(20000))
     archive.files["/f"], archive.cut = data, 1000
     dest = tmp_path / "in" / "f"
-    stage_cadc.fetch(f"{stage_cadc.VAULT}/f", dest, "cert", attempts=1, ranges=ranges,
-                     min_ranged=5000)
+    stage_cadc.fetch({dest: f"{stage_cadc.VAULT}/f"}, "cert", connections=3)
     assert dest.read_bytes() == data
-    assert len(archive.asked) <= 12
+    assert len(archive.asked) == 20
     assert list(dest.parent.iterdir()) == [dest]
 
-    dest.unlink()
-    archive.cut = 0
-    with pytest.raises(RuntimeError, match="0 of .* bytes came"):
-        stage_cadc.fetch(f"{stage_cadc.VAULT}/f", dest, "cert", attempts=1, ranges=ranges,
-                         min_ranged=5000)
-    assert not list(dest.parent.iterdir())
+
+def test_an_archive_that_sends_nothing_ends_the_stage(tmp_path, archive, monkeypatch):
+    archive.files["/f"], archive.cut = b"data", 0
+    monkeypatch.setattr(stage_cadc, "SILENCE_S", 0)
+    wait = asyncio.wait
+    monkeypatch.setattr(stage_cadc.asyncio, "wait",
+                        lambda tasks, timeout, **kw: wait(tasks, timeout=0.1, **kw))
+    with pytest.raises(SystemExit, match="nothing came from the archive"):
+        stage_cadc.fetch({tmp_path / "f": f"{stage_cadc.VAULT}/f"}, "cert")
+    assert not list(tmp_path.iterdir())
+
+
+def test_a_file_the_archive_goes_on_failing_for_is_named(tmp_path, archive, monkeypatch):
+    archive.files.update({"/bad": b"data", "/good": b"data"})
+    archive.errors["/bad"] = 500
+    monkeypatch.setattr(stage_cadc, "SILENCE_S", 1)
+    wait = asyncio.wait
+    monkeypatch.setattr(stage_cadc.asyncio, "wait",
+                        lambda tasks, timeout, **kw: wait(tasks, timeout=0.1, **kw))
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("bad", "good")}
+    assert stage_cadc.fetch(files, "cert") == {tmp_path / "bad": "HTTP status 500"}
+    assert [p.name for p in tmp_path.iterdir()] == ["good"]
+
+
+def test_a_file_gone_after_its_first_piece_stops_no_other(tmp_path, archive):
+    """The other connections still write its pieces when one is refused."""
+    archive.files.update({"/gone": b"1" * 50000, "/good": b"data"})
+    archive.gone_after = 5000
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("gone", "good")}
+    assert list(stage_cadc.fetch(files, "cert", connections=4)) == [tmp_path / "gone"]
+    assert [p.name for p in tmp_path.iterdir()] == ["good"]
+
+
+def test_a_file_another_process_fetches_is_waited_for(tmp_path, archive, monkeypatch):
+    """Its lock says so. A part left by a dead one is taken over."""
+    archive.files["/f"] = b"data"
+    dest, files = tmp_path / "f", {tmp_path / "f": f"{stage_cadc.VAULT}/f"}
+    other = stage_cadc._Download(dest, "", None)
+    assert other.claim()
+
+    def it_dies(seconds):
+        assert not archive.asked
+        os.close(other.fd)
+
+    monkeypatch.setattr(stage_cadc.time, "sleep", it_dies)
+    stage_cadc.fetch(files, "cert")
+    assert dest.read_bytes() == b"data" and list(tmp_path.iterdir()) == [dest]
+
+
+def test_images_held_elsewhere_are_linked(tmp_path, archive):
+    """The header of a held coadd is read there, and only the rest is fetched."""
+    _serve_tile(archive, "254.289", ("r",))
+    held = tmp_path / "held"
+    held.mkdir()
+    for name in ("CFIS.254.289.r.fits", "2113873p.fits.fz"):
+        (held / name).write_bytes(_tile_header("2113873"))
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    stage_cadc.stage([(["254.289"], ("r",))], inputs, include_catalogues=False,
+                     held=[tmp_path / "none", held], exposure_list=tmp_path / "list")
+    assert (tmp_path / "tiles/CFIS.254.289.r.fits").readlink() == held / "CFIS.254.289.r.fits"
+    assert (tmp_path / "exposures/2113873p.fits.fz").is_symlink()
+    assert sorted(Path(p).name for p in archive.asked) == [
+        "2113873p.flag.fits.fz", "2113873p.weight.fits.fz", "CFIS.254.289.r.weight.fits.fz"]
+    assert (tmp_path / "list").read_text() == "2113873\n"
 
 
 def _data_config(tmp_path, **config):
@@ -257,13 +332,18 @@ def small_masks(archive, monkeypatch):
     return pins
 
 
+def _fetch_shared(cfg, files=None):
+    shared = stage_cadc.shared_files(cfg) if files is None else files
+    stage_cadc.check_shared(shared)
+    stage_cadc.stage([], cfg["inputs"], "cert", shared=shared)
+
+
 def test_a_data_run_gets_the_pinned_sky_masks(tmp_path, archive, small_masks):
     cfg = _data_config(tmp_path)
     missing = stage_cadc.missing_inputs(cfg)
     assert len(missing) == 2 and all("`sp stage` fetches it" in m for m in missing)
     for _ in range(2):
-        stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
-                         include_catalogues=False)
+        _fetch_shared(cfg)
     assert not stage_cadc.missing_inputs(cfg)
     assert len(archive.asked) == 2
     assert not stage_cadc.shared_files({**cfg, "input_type": "image_sims"})
@@ -279,14 +359,12 @@ def test_another_version_of_the_masks_is_neither_kept_nor_overwritten(
     old.parent.mkdir()
     old.write_bytes(august)
     with pytest.raises(SystemExit, match="not the version this run reads.*\n.*mask_n4"):
-        stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
-                         include_catalogues=False)
+        _fetch_shared(cfg)
     assert old.read_bytes() == august
     old.unlink()
     archive.files[f"/{stage_cadc.MASKS_DIR}/mask_n4.hsp"] = b"next year's mask"
-    with pytest.raises(SystemExit, match="did not come: mask_n4.hsp"):
-        stage_cadc.stage([], cfg["inputs"], "cert", 2, stage_cadc.shared_files(cfg),
-                         include_catalogues=False)
+    with pytest.raises(SystemExit, match=str(stage_cadc.REFUSED)):
+        _fetch_shared(cfg)
     assert not old.exists()
 
 
@@ -299,19 +377,21 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
     url = f"{stage_cadc.VAULT}/public/sfd"
     monkeypatch.setattr(stage_cadc, "DUST_MAP",
                         (url, len(data), hashlib.md5(data).hexdigest()))
-    monkeypatch.setattr(stage_cadc, "VAULT", "https://vault")
-    monkeypatch.setattr(stage_cadc, "_head", lambda url, cert: (200, 6, None))
-    certs = []
-    curl = stage_cadc._curl
-    monkeypatch.setattr(stage_cadc, "_curl", lambda url, out, cert, *a: (
-        certs.append(cert), curl(url, out, cert, *a))[1])
+    monkeypatch.setattr(stage_cadc, "VAULT", "http://vault")
+    contexts = []
+    ask = stage_cadc._open
+    monkeypatch.setattr(stage_cadc, "_open", lambda url, context, *a: (
+        contexts.append(context), ask(url, context, *a))[1])
+    loaded = []
+    monkeypatch.setattr(stage_cadc.ssl.SSLContext, "load_cert_chain",
+                        lambda self, cert: loaded.append(self))
     cfg = _data_config(tmp_path, tractor={"bands": "u,r"})
     dust = [f for f in stage_cadc.shared_files(cfg) if f.dest.name == "sfd_ebv.fits"]
     assert f"{dust[0].dest} is missing; `sp stage` fetches it." in (
         stage_cadc.missing_inputs(cfg))
-    stage_cadc.stage([], cfg["inputs"], "cert", 2, dust, include_catalogues=False)
+    _fetch_shared(cfg, dust)
     assert Path(cfg["tractor"]["dust_map"]).read_bytes() == data
-    assert certs == [None]
+    assert contexts and not set(contexts) & set(loaded)
 
     for config in ({}, {"tractor": {"bands": "r", "dust_map": ""}},
                    {"tractor": {"bands": "r", "dust_map": "/my/map.fits"}}):
@@ -331,14 +411,14 @@ def test_the_stage_stops_without_the_photoz_weights_it_cannot_fetch(
                          ("tiles", "exposures", "masks", "aux", "gaia")}}
     (tmp_path / "tiles.txt").touch()
     staged = []
-    monkeypatch.setattr(stage_cadc, "stage", lambda *a, **k: staged.append(a))
-    monkeypatch.setattr(stage_cadc, "FROSTZ_BUNDLE_MD5", hashlib.md5(b"v1").hexdigest())
+    shards = _load("shards")
+    monkeypatch.setattr(shards.stage_cadc, "stage", lambda *a, **k: staged.append(a))
+    monkeypatch.setattr(shards.stage_cadc, "FROSTZ_BUNDLE_MD5", hashlib.md5(b"v1").hexdigest())
 
     def stage(**extra):
         run.write_text(yaml.safe_dump({**config, **extra}))
-        monkeypatch.setattr(sys, "argv", [
-            "sp stage", str(SCRIPTS.parent / "config.yaml"), str(run)])
-        stage_cadc.main()
+        monkeypatch.setattr(sys, "argv", ["shards.py", "stage", str(run)])
+        shards.main()
 
     bundle = tmp_path / "aux" / "frostz_bundle.npz"
     with pytest.raises(SystemExit, match=f"{bundle} is missing: the photo-z weights"):
@@ -351,7 +431,7 @@ def test_the_stage_stops_without_the_photoz_weights_it_cannot_fetch(
     stage(frostz={"bundle": str(bundle.rename(tmp_path / "mine.npz"))})
     bundle.write_bytes(b"v1")
     stage()
-    assert len(staged) == 2
+    assert len(staged) == 4  # the shared files, then the images
 
 
 def test_the_masks_staged_are_those_the_catalogue_reads():

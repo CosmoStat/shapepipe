@@ -1,31 +1,13 @@
 #!/usr/bin/env python3
-"""The GPU servers of an allocation: ngmix's, for ``ngmix_backend: jax``, and
-JAX's, for the pixel PSF fit and Tractor.
+"""The GPU servers of an allocation, for the PSF fit and Tractor.
 
-ngmix: one server per GPU the allocation holds (CUDA_VISIBLE_DEVICES), each a
-long-lived process that compiles the batched metacal programs once and fits
-every ngmix process's objects in fixed batches across chunks and tiles
-(src/shapepipe/modules/ngmix_package/gpu_server.py). The tile_ngmix jobs stay
-CPU feeders: SP_NGMIX_SERVER names every server's socket, colon-separated,
-and each feeder takes the next one in turn. JAX: one server per GPU does the
-PSF fits and the Tractor (with fused photo-z) tiles of a campaign in one CUDA
-context (src/shapepipe/modules/jax_psf_package/gpu_server.py), named by
-SP_JAX_SERVER. Sockets live in /dev/shm, which every container shares. Each
-server's statistics, its log, and every GPU's utilisation every 5 s go to the
-given logs directory:
-
-    gpu-server-<job>-<i>.json|.log, jax-psf-server-<job>-<i>.json|.log,
-    gpu-util-<job>.csv
-
-`sp run --in-allocation` starts them before Snakemake and stops them before
-publishing. A job of several campaigns side by side (`sp submit`) starts the
-ngmix servers once for all of its campaigns:
-
-    eval "$(sp serve -c run.yaml LOGS)"   # exports SP_NGMIX_SERVER, sets $gpu_servers
-    trap 'kill -TERM $gpu_servers' EXIT
-
-The run config's ``ngmix_gpu_batch`` (default 512, the measured optimum on an
-H100) sets the batch size.
+One JAX server per GPU the allocation holds (CUDA_VISIBLE_DEVICES) does the PSF
+fits and the Tractor (with photo-z) tiles of a campaign in one CUDA context
+(src/shapepipe/modules/jax_psf_package/gpu_server.py). SP_JAX_SERVER names every
+server's socket, colon-separated. Sockets live in /dev/shm, which every container
+shares. Each server's statistics and log go to the given logs directory, as
+jax-psf-server-<job>-<i>.json and .log. `sp run --in-allocation` starts them
+before Snakemake and stops them before publishing.
 """
 
 import os
@@ -37,7 +19,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import container  # noqa: E402
-import run_config  # noqa: E402
 
 REPO = Path(__file__).resolve().parents[2]
 
@@ -47,7 +28,7 @@ def gpus():
     return [g for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g]
 
 
-def _launch(cfg, logs, name, module, extra=()):
+def _launch(cfg, logs, name, module):
     """Start ``module`` once per GPU and return when all of them listen.
 
     The sockets are this process's own: campaigns side by side in one job each
@@ -74,7 +55,7 @@ def _launch(cfg, logs, name, module, extra=()):
         sock = f"/dev/shm/sp-{name}-{job}-{os.getpid()}-{i}.sock"
         cmd = ["apptainer", "exec", "--env", f"CUDA_VISIBLE_DEVICES={gpu}", *args, image,
                "python", "-m", module, sock,
-               str(logs / f"{name}-server-{job}-{i}.json"), *extra]
+               str(logs / f"{name}-server-{job}-{i}.json")]
         with open(logs / f"{name}-server-{job}-{i}.log", "w") as log:
             procs.append(subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                                           start_new_session=True))
@@ -95,22 +76,7 @@ def _launch(cfg, logs, name, module, extra=()):
 
 
 def start(cfg, logs):
-    """Start one ngmix server per GPU and a utilisation monitor.
-
-    Returns (processes, SP_NGMIX_SERVER value)."""
-    procs, socks = _launch(
-        cfg, logs, "gpu", "shapepipe.modules.ngmix_package.gpu_server",
-        ["--batch-size", str(cfg.get("ngmix_gpu_batch") or 512)])
-    job = os.environ.get("SLURM_JOB_ID", "local")
-    with open(Path(logs) / f"gpu-util-{job}.csv", "w") as out:
-        procs.append(subprocess.Popen(
-            ["nvidia-smi", "--query-gpu=timestamp,index,utilization.gpu,memory.used",
-             "--format=csv,noheader", "-l", "5"], stdout=out, start_new_session=True))
-    return procs, socks
-
-
-def start_psf(cfg, logs):
-    """Start one JAX server per GPU for the pixel PSF fit and Tractor.
+    """Start one JAX server per GPU for the PSF fit and Tractor.
 
     Returns (processes, SP_JAX_SERVER value)."""
     return _launch(cfg, logs, "jax-psf",
@@ -123,15 +89,3 @@ def stop(procs):
         p.terminate()
     for p in procs:
         p.wait()
-
-
-def main():
-    run_cfg, logs = sys.argv[1], sys.argv[2]
-    cfg = run_config.load(REPO / "workflow" / "config.yaml", run_cfg)
-    procs, socks = start(cfg, logs)
-    print(f"export SP_NGMIX_SERVER={socks} APPTAINERENV_SP_NGMIX_SERVER={socks}; "
-          f"gpu_servers='{' '.join(str(p.pid) for p in procs)}'")
-
-
-if __name__ == "__main__":
-    main()

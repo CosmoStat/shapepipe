@@ -15,6 +15,7 @@ prints the resolved value, or an empty line if unset. RUN_CONFIG may be "".
 """
 
 import getpass
+import itertools
 import os
 import re
 import sys
@@ -109,7 +110,9 @@ def apply_defaults(config):
     follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
     in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
     sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set;
-    `frostz_photoz: true` alone reads the weights in `inputs.aux`, and a star
+    `frostz_photoz: true` alone reads the weights in `inputs.aux`,
+    `hsc_z_fit: true` the z coadds in `inputs.tiles`, `aperture_photometry: true`
+    what Tractor and the photo-z read, and a star
     selection with Gaia DR4's binaries the catalogue there.
     """
     input_type = config.get("input_type", "data")
@@ -153,6 +156,15 @@ def apply_defaults(config):
         frostz = config["frostz"] = config.get("frostz") or {}
         if get(config, "inputs.aux"):
             frostz.setdefault("bundle", f"{get(config, 'inputs.aux')}/{FROSTZ_BUNDLE}")
+    if config.get("hsc_z_fit"):
+        config.setdefault("hsc_z_dir", get(config, "inputs.tiles"))
+    if config.get("aperture_photometry"):
+        aperture = config["aperture_photometry"]
+        aperture = config["aperture_photometry"] = {} if aperture is True else aperture
+        for key, source in (("band_dirs", "tractor.band_dirs"), ("bands", "tractor.bands"),
+                            ("dust_map", "tractor.dust_map"), ("bundle", "frostz.bundle")):
+            if get(config, source):
+                aperture.setdefault(key, get(config, source))
     if (input_type == "data" and get(config, "inputs.aux")
             and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
             and not config.get("gaia_binary_cat")):
@@ -189,6 +201,24 @@ def unresolved(config):
     dollar = [k for key in config if key not in TABLES
               for k in _dollar_keys(config[key], key)]
     return missing + [k for k in dollar if k not in missing]
+
+
+def band_choices(config):
+    """The band lists in which `sp stage`, `sp submit` and `sp stream` may measure a
+    tile, the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
+    archive has no z."""
+    bands = get(config, "tractor.bands") or ""
+    bands = bands.split(",") if isinstance(bands, str) else bands
+    return [",".join(choice) for choice in itertools.product(
+        *([b.strip() for b in band.split("/")] for band in bands))]
+
+
+def with_bands(config, bands):
+    """The config of tiles measured in `bands`, one of its band_choices."""
+    listed = get(config, "tractor.bands")
+    return {**config, **{key: {**config[key], "bands": bands}
+                         for key in ("tractor", "aperture_photometry")
+                         if get(config, f"{key}.bands") == listed and listed}}
 
 
 def photometry_bands(config):
@@ -271,12 +301,26 @@ def fetches_exposure_gaia(config):
             and (lacks_gaia_binaries(config) or lacks_star_colours(config)))
 
 
+def unknown_keys(defaults_text, run_text):
+    """The top-level keys of a run config that config.yaml does not name, set or
+    commented out, and that no value of the run config uses as $key."""
+    known = set(re.findall(r"^\W*(\w+):", defaults_text, re.M))
+    used = {name for match in _VAR_RE.findall(run_text) for name in match}
+    return [k for k in yaml.safe_load(run_text) or {} if k not in known | used]
+
+
 def load(config_yaml, run_config=None):
     with open(config_yaml) as f:
-        config = yaml.safe_load(f) or {}
+        text = f.read()
+    config = yaml.safe_load(text) or {}
     if run_config:
         with open(run_config) as f:
-            config = merge(config, yaml.safe_load(f) or {})
+            run_text = f.read()
+        if unknown := unknown_keys(text, run_text):
+            sys.exit(f"sp: {run_config} sets {', '.join(unknown)}, which "
+                     "workflow/config.yaml does not have. A setting that is gone has "
+                     "one value now, in the rule or ini file that uses it.")
+        config = merge(config, yaml.safe_load(run_text) or {})
     return apply_defaults(config)
 
 

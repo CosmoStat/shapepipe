@@ -661,18 +661,16 @@ def _metacal_single_epoch_impl(
 
     # --- FusionFilter (mode in {"fusion", "fusion_full"}) ---
     R90 = jnp.array([[0.0, -1.0], [1.0, 0.0]], dtype=jnp.float64)
-    # Sky-frame rotated noise pass:
-    #   PSF argument:   S_t @ R90
-    #   Noise argument: R90^T @ S_t @ R90
+    # Sky-frame rotated PSF transfer with co-sheared white noise:
+    #   PSF argument:   S_t @ R90 (cancels the sky noise's shear anisotropy)
+    #   Noise argument: S_t       (moves with the galaxy on patches and stamps)
     mats_pN = jax.vmap(lambda S: S @ R90)(shear_mats)
-    mats_iN = jax.vmap(lambda S: R90.T @ S @ R90)(shear_mats)
 
     kx_pN, ky_pN = jax.vmap(coords_for_mat)(mats_pN)
-    kx_iN, ky_iN = jax.vmap(coords_for_mat)(mats_iN)
     arg2_N = kx_pN * kx_pN + ky_pN * ky_pN
 
     # Fractional centering phase factor for rotated pass (non-trivial for even N where frac=-0.5)
-    phN = jnp.exp(1j * (((kx_iN + ky_iN) - (kx_pN + ky_pN)) * frac))
+    phN = jnp.exp(1j * (((kx_A + ky_A) - (kx_pN + ky_pN)) * frac))
 
     def psf_fac_N(kx_t, ky_t, a2_t, ph_t):
         den = _quintic_gather_2d_padded(t_psf_pad, kx_t, ky_t, npad)
@@ -699,7 +697,7 @@ def _metacal_single_epoch_impl(
     kcut_noi2 = kcut_noi * kcut_noi
 
     gN = jax.vmap(lambda kx_t, ky_t: _quintic_gather_2d_padded(t_noi_pad, kx_t, ky_t, npad))(
-        kx_iN.astype(rdtype), ky_iN.astype(rdtype)
+        kx_Ar, ky_Ar
     )
     facN = (fN64 * hfilt_half).astype(cdtype)
     khs_tot = khs_gal + gN * facN * (arg2_N <= kcut_noi2)
