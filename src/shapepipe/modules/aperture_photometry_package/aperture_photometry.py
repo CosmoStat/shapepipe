@@ -230,7 +230,7 @@ class AperturePhotometry:
         image, ivar, _ = tile.calibrate_band(image, ivar, good, inplace=True)
         del good
         stars = is_star(cat)
-        psf, x, y = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(
+        psf, x, y, _ = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(
             header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
         ))
         wings = tile.psf_wing_correction(image, ivar, x, y)

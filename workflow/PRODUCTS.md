@@ -23,7 +23,7 @@ meanings are fixed:**
 |---|---|
 | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER |
 | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction unless `tractor.dust_map` is empty; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
-| `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction |
+| `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction: pixel noise, and the scatter that the tile's PSF leaves in its own stars' fluxes |
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
 | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
 
