@@ -80,6 +80,7 @@ from shapepipe.modules.jax_psf_package.render import (
     stamp_lie_derivatives,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.modules.psfex_reg_package import star_fit
 
 jax.config.update("jax_enable_x64", True)
 
@@ -895,6 +896,20 @@ def fit_rung2_nonaffine_exposure(
         db_eff = np.where(chrom_ctx["valid"], db_all, 0.0)
         pred_native_fp = pred_native_fp + db_eff[:, None, None] * c_nat_fp
 
+    # What star_fit.rebuild_exposure_precision takes: the fitted stars and the kernel
+    r_diag = np.diagonal(s2["R_blocks"], axis1=1, axis2=2)
+    star_table = dict(
+        CCD_NB=exp.ccd[tr_idx], X=exp.pos_ccd[tr_idx, 0], Y=exp.pos_ccd[tr_idx, 1],
+        **{f"Y_{k}": v for k, v in zip(("G1", "G2", "T"), s2["y_tr"].T)},
+        **{f"N_{k}": v for k, v in zip(("G1", "G2", "T"), r_diag.T)},
+    )
+    star_meta = star_fit.make_kernel_meta(
+        kernel=cfg.kernel, p_shape=s2["hyper"]["p_shape"], p_size=s2["hyper"]["p_size"],
+        has_reserve=bool(np.any(exp.reserve)), n_stars=len(tr_idx),
+        shared_optics=cfg.use_shared_optics, k_dyn=cfg.optics_k_dyn,
+        poly_deg=cfg.optics_poly_deg, optics_file=str(cfg.optics_prior_path or ""),
+    )
+
     t_tot = time.time() - t0
     diag = dict(s1["stage1_diag"], t_tot=round(t_tot, 3), r_ap=round(r_ap, 2))
     return dict(
@@ -904,6 +919,7 @@ def fit_rung2_nonaffine_exposure(
         P0_mod=P0_np,
         ccd_deriv3_40=np.asarray(ccd_deriv3_40),
         pred_theta_cov=s2["pred_cov"],
+        star_fit=(star_table, star_meta),
         loo_resid=s2["loo_resid"],
         loo_psf_cov=s2["loo_psf_cov"],
         train_idx=tr_idx,

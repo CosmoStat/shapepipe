@@ -104,10 +104,9 @@ def doubles(ra, dec):
 
 def offset_sky(ra0, dec0, u, v):
     """``(ra, dec)`` [deg] at GalSim offsets ``(u, v)`` [arcsec] from a position."""
-    return (
-        (ra0 - np.asarray(u) / 3600.0 / np.cos(np.radians(dec0))) % 360.0,
-        dec0 + np.asarray(v) / 3600.0,
-    )
+    ra = (ra0 - np.asarray(u) / 3600.0 / np.cos(np.radians(dec0))) % 360.0
+    # the remainder of a tiny negative number rounds to 360
+    return ra % 360.0, dec0 + np.asarray(v) / 3600.0
 
 
 def sky_offset(ra0, dec0, ra, dec):

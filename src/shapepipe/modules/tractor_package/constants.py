@@ -63,6 +63,9 @@ G_MAX: float = 0.9
 # ellipticity prior matches legacypipe (0.25 per component).
 PRIOR_SIG: tuple[float, ...] = (1.0, 1.0, 1.5, 1.5, 0.25, 0.25)
 
+# Largest FRACMASKED_<band> (share of the profile without data) of a measured band.
+MAX_FRACMASKED: float = 0.5
+
 # Per-object TRACTOR_FLAGS bitmask.
 FLAG_NOT_FITTED: int = 1
 FLAG_NEIGHBOURS_DROPPED: int = 2

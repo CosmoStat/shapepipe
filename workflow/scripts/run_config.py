@@ -36,6 +36,21 @@ BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
 SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
 # ngmix_backend values that name an engine by its hardware.
 NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
+# psfex_reg_prior: the PSFs that PSFEx fits and psfex_reg_runner adjusts, and
+# those fitted to the pixels without PSFEx, each with the same model without its
+# colour term. tests/module/test_psfex_reg.py holds both to psfex_reg.py.
+PSFEX_PRIORS = ("zero", "focal_plane", "fp_global", "static", "joint",
+                "joint_stars", "jax_pixel")
+PIXEL_PSF_PRIORS = {
+    "rung2_nonaffine": "rung2_nonaffine",
+    "stack5": "rung2_nonaffine",
+    "jax_nonaffine": "jax_nonaffine",
+    "jax_nonaffine_chromatic": "jax_nonaffine",
+    "jax_nonaffine_shared_optics": "jax_nonaffine_shared_optics",
+    "stack5_shared_optics": "jax_nonaffine_shared_optics",
+}
+COLOUR_PSF_PRIORS = tuple(
+    p for p, plain in PIXEL_PSF_PRIORS.items() if p != plain)
 
 
 def merge(base, over):
@@ -95,7 +110,8 @@ def apply_defaults(config):
     detection columns follow `tile_detection: sextractor`, per-image detection
     follows them where metacal alone measures shapes, Tractor photometry
     follows `tractor.band_dirs`, and photo-z `frostz.bundle`. `ngmix_backend`
-    takes its engine's name (gpu is jax, cpu is numba).
+    takes its engine's name (gpu is jax, cpu is numba). A tile's own detections
+    follow a PSF fitted to its exposures (detection_defaults).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -137,7 +153,27 @@ def apply_defaults(config):
         "per_image_detection",
         config["native_detection_cols"]
         and (config.get("shape_estimator") or "metacal") == "metacal")
+    detection_defaults(config)
     return config
+
+
+def detection_defaults(config):
+    """Fill the unset detection keys, in place, each from the one before it, so
+    that a run config can change or switch off one of them alone.
+
+    Two kinds of run keep SExtractor's round filter: one with the simulations'
+    known PSF, since the kernel is made from fitted PSF models, and one joined to
+    the UNIONS catalogue, whose detections were made through that filter.
+    """
+    if (config.get("tile_detection") == "sextractor"
+            and config.get("psf_model") == "psfex"):
+        config.setdefault("detect_kernel", "coadd_psf_map")
+    if config.get("detect_kernel") == "coadd_psf_map":
+        config.setdefault("detect_thresh", 4.0)
+        config.setdefault("detect_segmentation", "round")
+        if (config["detect_segmentation"] == "round"
+                and config.get("tile_detection") == "sextractor"):
+            config.setdefault("counter_psf_filter", True)
 
 
 def get(config, dotted):
@@ -185,6 +221,43 @@ def catalogue_source(config):
             "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
             "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
     return source, "vos" if source.startswith("vos:") else "symlink"
+
+
+def fitted_psf_prior(config):
+    """The `psfex_reg_prior` the exposures are fitted with, and why it is not
+    the one the config names ("" when it is).
+
+    A colour term corrects each star's PSF to one colour and each galaxy's from
+    it. Where galaxies have no colours, correcting the stars alone would leave
+    the galaxies' PSF at a colour that is not theirs, so the same model is
+    fitted without the term.
+    """
+    prior = config.get("psfex_reg_prior") or "zero"
+    if prior not in COLOUR_PSF_PRIORS:
+        return prior, ""
+    if config.get("input_type", "data") == "image_sims":
+        why = "simulated stars and galaxies share one colour"
+    elif config.get("bpz_dir") and config.get("bpz_table"):
+        return prior, ""
+    elif not config.get("frostz_photoz"):
+        why = "galaxies have no colours without photo-z (frostz.bundle)"
+    else:
+        raw_bands = get(config, "tractor.bands")
+        if raw_bands is not None and raw_bands != "":
+            bands = (
+                [str(b).strip() for b in raw_bands if str(b).strip()]
+                if isinstance(raw_bands, (list, tuple))
+                else [b.strip() for b in str(raw_bands).split(",") if b.strip()]
+            )
+            min_bands = int(get(config, "frostz.min_bands") or 2)
+            if len(bands) < min_bands:
+                why = (
+                    f"frostz needs at least {min_bands} bands for galaxy colours "
+                    f"(tractor.bands has {len(bands)}: {','.join(bands)})"
+                )
+                return PIXEL_PSF_PRIORS[prior], why
+        return prior, ""
+    return PIXEL_PSF_PRIORS[prior], why
 
 
 def fetches_gaia(config):

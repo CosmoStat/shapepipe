@@ -232,3 +232,53 @@ def test_a_list_of_paths_expands_and_reports_unknown_variables():
         "/b", tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]}))
     assert cfg["tractor"]["band_dirs"] == ["/b/ugiz", "$nope/z2"]
     assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
+
+
+FITTED = {"tile_detection": "sextractor", "psf_model": "psfex"}
+ALL_FOUR = {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
+            "detect_segmentation": "round", "counter_psf_filter": True}
+
+
+@pytest.mark.parametrize("over, detection", [
+    (FITTED, ALL_FOUR),
+    ({**FITTED, "psf_model": "fake"}, {}),
+    ({**FITTED, "tile_detection": "unions_catalogue"}, {}),
+    ({**FITTED, "detect_kernel": None}, {"detect_kernel": None}),
+    ({**FITTED, "detect_segmentation": "map"},
+     {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
+      "detect_segmentation": "map"}),
+    ({**FITTED, "counter_psf_filter": False}, {**ALL_FOUR, "counter_psf_filter": False}),
+])
+def test_each_detection_key_follows_the_one_before_it(over, detection):
+    cfg = run_config.apply_defaults(_machine_config("/b", **over))
+    assert {k: cfg[k] for k in ALL_FOUR if k in cfg} == detection
+
+
+COLOURS = {"frostz": {"bundle": "/b.npz"}}
+
+
+@pytest.mark.parametrize("over, fitted", [
+    ({"psfex_reg_prior": "stack5"}, "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", **COLOURS}, "stack5"),
+    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b", "bpz_table": "/t.npz"}, "stack5"),
+    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b"}, "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS},
+     "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
+    ({"psfex_reg_prior": "fp_global", **COLOURS}, "fp_global"),
+    ({}, "zero"),
+])
+def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
+    config = _machine_config("/b", **over)
+    config["machines"]["m"]["image_sims"] = config["machines"]["m"]["data"]
+    prior, why = run_config.fitted_psf_prior(run_config.apply_defaults(config))
+    assert prior == fitted
+    assert bool(why) == (prior != over.get("psfex_reg_prior", "zero"))
+
+
+def test_candide_default_masks_use_dr6_2026_09_29(tmp_path, monkeypatch):
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    run_cfg = tmp_path / "run.yaml"
+    run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
+    cfg = run_config.load(CONFIG_YAML, run_cfg)
+    assert cfg["inputs"]["masks"].endswith("/unions-wl/masks/dr6-2026-09-29")

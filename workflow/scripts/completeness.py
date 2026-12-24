@@ -66,6 +66,7 @@ import re
 import sys
 from pathlib import Path
 
+import run_config
 from epoch_cuts import gather_manifests, read_chunk_logs
 
 # How the tile's galaxy sample is defined: SExtractor on the tile image alone,
@@ -139,6 +140,7 @@ COMPLETENESS = {
     # The fetched UNIONS catalogue.
     "tile_get_catalogue": {"get_images_runner":     dict(expect=1)},
     "tile_detect":        {"sextractor_runner":     dict(expect=2)},
+    # Tractor's table, and frostz's where the rule gives it photo-z to fit too.
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
     "tile_frostz":        {"frostz_runner":         dict(expect=1)},
     "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
@@ -227,6 +229,12 @@ def check_counts(stage, run_dir):
                     if tok.strip() and tok.strip().upper() != "NONE"
                 )
                 expect = 40 * (1 + n_ci)
+        elif stage == "tile_tractor":
+            expect = 2 if os.environ.get("SP_FROSTZ_BUNDLE") else 1
+        elif stage == "exp_psf" and runner == "psfex_runner":
+            # A PSF fitted without PSFEx leaves a model per CCD and no psfex_cat.
+            if os.environ.get("SP_PSFEX_REG_PRIOR") in run_config.PIXEL_PSF_PRIORS:
+                expect = 40
         elif stage == "tile_vignets" and runner == "vignetmaker_runner":
             if os.environ.get("SP_VIGNET_SKIP_BKG_RMS", "").strip().lower() in (
                 "1",
@@ -278,7 +286,7 @@ STAGE_DIR = {
 # whitelist in this design — the count policy is the policy).
 _ERROR_RE = re.compile(
     r"traceback|exception|\berror\b|\bfailed\b|no such file|not found|"
-    r"killed|out of memory|oom|segmentation fault|bad chi2",
+    r"killed|out of memory|oom|segmentation fault|bad chi2|not enough stars",
     re.IGNORECASE)
 _TS_RE = re.compile(r"^\d{2}/\d{2}/\d{4} \d{2}:\d{2}:\d{2}\s*")
 _NOISE_RE = re.compile(r"A total of 0 errors were recorded")
@@ -379,6 +387,20 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
                 "warn": warn, "status": status,
                 "reasons": scrape_reasons(stage_dir, runner),
             })
+    # A tile without a PSF star keeps its shapes and has no photometry.
+    if ok and stage == "tile_tractor":
+        from shapepipe.modules.tractor_package.calibration import (
+            read_tractor_parquet,
+        )
+        (table,) = stage_dir.glob("tractor_runner/output/tractor_phot-*.parquet")
+        if not read_tractor_parquet(table)[1]["n_psf_stars_sel"]:
+            short = True
+            manifest["failures"].append({
+                "runner": "psf_stars", "found": 0, "expect": 1,
+                "warn": True, "status": "warn",
+                "reasons": ["no star for Tractor's PSF: no object of the tile "
+                            "has photometry"],
+            })
     # Capture the join before detection scratch is reclaimed, and carry it
     # into the existing published make-cat manifest beside final_cat.
     if ok and stage == "tile_detect":
@@ -400,6 +422,20 @@ def build_manifest(stage, run_dir, unit, stage_subdir=None):
         without = run_dir / "exp_forest" / "exposures_without_psf.json"
         if without.exists():
             manifest["exposures_without_psf"] = json.loads(without.read_text())
+
+        # Rows whose PSF is at the PSF model's reference colour, for want of
+        # a colour of their own.
+        if os.environ.get("SP_CHROMATIC_PSF") == "True":
+            import h5py
+            (cat,) = stage_dir.glob("make_cat_runner/output/final_cat*.hdf5")
+            with h5py.File(cat, "r") as f:
+                own = f["PSF_COLOUR_OWN"][()]
+            n_without = int((own == 0).sum())
+            manifest["psf_colour"] = {
+                "rows": len(own),
+                "without_own_colour": n_without,
+                "fraction_without_own_colour": round(n_without / max(len(own), 1), 4),
+            }
 
     # Capture ngmix's diagnostics while its temp() directory still exists.
     # Make-cat consumes only structured records, never the retained log copies.

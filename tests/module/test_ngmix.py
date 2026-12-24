@@ -1199,7 +1199,7 @@ def test_rescale_epoch_fluxes_scales_background_rms_like_image_counts():
     npt.assert_allclose(bkg_rms_scaled, 6.0)
 
 
-def test_spatially_varying_rms_survives_rescale_to_observation(monkeypatch):
+def test_spatially_varying_rms_survives_rescale_to_observation():
     """A spatially-varying RMS map reaches the Observation as exact per-pixel
     inverse variance through the full rescale -> prepare -> Observation chain.
 
@@ -1215,10 +1215,6 @@ def test_spatially_varying_rms_survives_rescale_to_observation(monkeypatch):
     )
     from shapepipe.testing.simulate import make_data
 
-    # Zero weight beside missing light has its own test.
-    monkeypatch.setattr(
-        "shapepipe.modules.ngmix_package.ngmix.MISSING_LIGHT_REACH", 0
-    )
     img_size = 51
     yy, xx = np.mgrid[:img_size, :img_size]
     rms = 1e-3 * (1.0 + 1.5 * xx / (img_size - 1) + 0.5 * yy / (img_size - 1))

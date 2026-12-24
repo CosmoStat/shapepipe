@@ -185,7 +185,7 @@ def test_ngmix_detecting_on_each_image():
         with jax.default_device(jax.devices(platform)[0]):
             return make_backend("jax", per_image=True, **ENGINE)._fit_per_image(
                 [pid.Candidate() for _ in obs], [obs_arrays(o) for o in obs],
-                [pid.flagged_pixels(o) for o in obs],
+                [pid.defect_masks(o) for o in obs],
                 [per_image_cases.PRIOR.cen_prior.sigma1] * len(obs))
 
     for cpu, gpu in zip(*_on_both(stage)):

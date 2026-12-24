@@ -138,34 +138,26 @@ def test_mask_guard_runs_on_the_parsed_run():
     assert _called("refuse_missing_masks(")
 
 
-# --- Gaia binary catalogue: required when the selection vetoes binaries -----
+# --- Gaia catalogues: a named one, and a simulation's, must be on disk --------
 
 HSM_GAIA = "star_selection_hsm_gaia"
 
 
-def test_gaia_binary_cat_refused_when_unset():
-    with pytest.raises(WorkflowError, match="gaia_binary_cat must name"):
-        _lift("refuse_missing_gaia_binary_cat")(HSM_GAIA, "psfex", "", "here")
+def test_missing_gaia_catalogues_are_all_named(tmp_path):
+    here = tmp_path / "stars.npz"
+    here.touch()
+    guard = _lift("refuse_missing_gaia_cats")
+    guard(HSM_GAIA, "psfex", {"gaia_binary_cat": str(here)}, "here")
+    with pytest.raises(WorkflowError) as exc:
+        guard(HSM_GAIA, "psfex", {"gaia_binary_cat": "", "gaia_star_cat": "/no/such"}, "here")
+    assert "gaia_binary_cat (got '') and gaia_star_cat (got '/no/such')" in str(exc.value)
 
 
-def test_gaia_binary_cat_refused_when_missing(tmp_path):
-    with pytest.raises(WorkflowError, match="gaia_binary_cat must name"):
-        _lift("refuse_missing_gaia_binary_cat")(
-            HSM_GAIA, "psfex", str(tmp_path / "missing.npz"), "here"
-        )
+def test_locus_selection_and_known_psf_need_no_gaia_catalogue():
+    guard = _lift("refuse_missing_gaia_cats")
+    guard("star_selection", "psfex", {"gaia_binary_cat": ""}, "here")
+    guard(HSM_GAIA, "fake", {"gaia_binary_cat": ""}, "here")
 
 
-def test_gaia_binary_cat_accepted_when_present(tmp_path):
-    cat = tmp_path / "gaia_binaries.npz"
-    cat.write_bytes(b"placeholder")
-    _lift("refuse_missing_gaia_binary_cat")(HSM_GAIA, "psfex", str(cat), "here")
-
-
-def test_locus_selection_and_fake_psf_need_no_gaia_binary_cat():
-    guard = _lift("refuse_missing_gaia_binary_cat")
-    guard("star_selection", "psfex", "", "here")
-    guard(HSM_GAIA, "fake", "", "here")
-
-
-def test_gaia_binary_guard_runs_on_the_parsed_run():
-    assert _called("refuse_missing_gaia_binary_cat(")
+def test_gaia_guard_runs_on_the_parsed_run():
+    assert _called("refuse_missing_gaia_cats(")

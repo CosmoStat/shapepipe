@@ -26,6 +26,8 @@ from ngmix.gexceptions import GMixRangeError
 from ngmix.gmix import gmix_nb as _gmix_nb
 from ngmix.observation import Observation, ObsList
 from scipy.ndimage import binary_dilation, distance_transform_edt
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.ngmix_package.defect_interpolation import (
@@ -34,13 +36,18 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
     interpolate_defects,
 )
 from shapepipe.modules.ngmix_package.exposures import (
+    DOUBLE,
     N_PATCHES,
     PATCH_SIZE,
     PatchGrid,
     offset_sky,
     sky_offset,
 )
-from shapepipe.modules.ngmix_package.per_image_detection import place
+from shapepipe.modules.ngmix_package.per_image_detection import (
+    INTERPOLATED,
+    MISSING,
+    place,
+)
 from shapepipe.pipeline import file_io
 from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
 
@@ -96,13 +103,6 @@ COSMIC_RAY = 4
 # included, that is interpolated: a compact patch has kept pixels all around
 # it, unlike a bleed of the same width.
 MAX_COSMIC_RAY_RUN = 7
-
-# How far [pixels] from missing light the fit reads no pixel.
-# @sc [decision:shape_measurement.defect_weighting] missing-light-reach
-# Metacalibration deconvolves the PSF and reconvolves with a round one, which
-# carries a hole into the pixels beside it: at 0.7 arcsec seeing the shear bias
-# is gone beyond 5 pixels, at 1 arcsec beyond 7.
-MISSING_LIGHT_REACH = 6
 
 # Where ngmix reads per-pixel inverse-variance weights from, selectable with
 # the WEIGHT_SOURCE option (see :func:`prepare_ngmix_weights`):
@@ -997,6 +997,8 @@ class Postage_stamp():
         interpolated : numpy.ndarray of bool
             Its interpolated defect pixels (:func:`interpolated_defects`).
         """
+        if not defect.any():
+            return
         distance = centre_distance(defect.shape)
         noisefill = defect & ~interpolated
         if interpolated.any():
@@ -2318,12 +2320,12 @@ class Ngmix(object):
     def _patch_jobs(self, tile_cat, backend, tally):
         """An :class:`ObjectJob` for each stamp that per-image detection fits.
 
-        Searches this chunk's patches of the tile's grid and cuts a stamp of
-        its own for each half-arcsecond cell of the unsheared sky that holds
-        a row's centre. A job takes the ``NUMBER`` of the nearest tile object,
-        whose photometry stands beside its shapes in the final catalogue and
-        whose colour its PSF takes; nothing else of the tile's detection
-        enters.
+        Searches this chunk's patches of the tile's grid, groups detections
+        within :data:`.exposures.DOUBLE` across all five images into one stamp
+        per galaxy, and cuts a stamp at each group's mean position. A job takes
+        the ``NUMBER`` of the nearest tile object, whose photometry stands
+        beside its shapes in the final catalogue and whose colour its PSF
+        takes; nothing else of the tile's detection enters.
 
         @sc [decision:detection.per_image_detection]
         """
@@ -2347,7 +2349,7 @@ class Ngmix(object):
                 )
 
             found = backend.detect([stamps[k] for k in seen], [owner(k) for k in seen])
-            cells = {}
+            items = []
             for k, rows in zip(seen, found):
                 for name, err in stamps[k].epoch_failures:
                     self._w_log.warning(
@@ -2364,12 +2366,14 @@ class Ngmix(object):
                     tally["no_epoch"] += 1
                     continue
                 for row in rows:
-                    sky = offset_sky(ra[k], dec[k], *row["sky"])
-                    cell = tuple(np.rint(2 * grid.plane(*sky)[0]).astype(int))
-                    cells.setdefault(cell, []).append((row, sky))
-            if not cells:
+                    items.append((row, offset_sky(ra[k], dec[k], *row["sky"])))
+            if not items:
                 continue
-            xy = np.array(list(cells)) / 2.0
+            pts = grid.plane(
+                [sky[0] for _, sky in items], [sky[1] for _, sky in items]
+            )
+            groups = _group_detections(pts, DOUBLE)
+            xy = np.array([pts[g].mean(axis=0) for g in groups])
             ra_s, dec_s = grid.sky(xy)
             _, nearest = objects.query(xy)
             sed = self._sed and {k: v[nearest] for k, v in self._sed.items()}
@@ -2378,8 +2382,8 @@ class Ngmix(object):
                 ra_s, dec_s,
                 noise=lambda r, c: self._exposures.noise_at("z", r, c, STAMP_SIZE),
             )
-            for rows, stamp, z, i_tile, ra0, dec0 in zip(
-                cells.values(), fitted, z_stamps, nearest, ra_s, dec_s
+            for idx_group, stamp, z, i_tile, ra0, dec0 in zip(
+                groups, fitted, z_stamps, nearest, ra_s, dec_s
             ):
                 if not stamp.gals:
                     tally["no_epoch"] += 1
@@ -2394,12 +2398,39 @@ class Ngmix(object):
                     ))
                 # No tile footprint says which defects touch the galaxy.
                 stamp.imaflags_iso = stamp.n_epoch_interp_iso = -1
+                rows = [items[i] for i in idx_group]
                 for row, sky in rows:
                     place(row, *sky_offset(ra0, dec0, *sky))
                 yield ObjectJob(
                     tile_cat.obj_id[i_tile], i_tile, stamp, *object_prior(stamp),
                     [row for row, _ in rows],
                 )
+
+
+def _group_detections(pts, radius, max_offset=1.0):
+    """Group tangent-plane positions ``pts`` [arcsec] into one stamp per galaxy.
+
+    Detections linked by steps shorter than ``radius`` form a group, whichever
+    of the five images they come from. A group that reaches farther than
+    ``max_offset`` from its mean is split into half-arcsecond cells.
+
+    Returns
+    -------
+    list of numpy.ndarray
+        The indices of each group's positions.
+    """
+    pairs = cKDTree(pts).query_pairs(radius, output_type="ndarray")
+    links = coo_array((np.ones(len(pairs)), pairs.T), shape=(len(pts), len(pts)))
+    n_group, label = connected_components(links, directed=False)
+    groups = []
+    for k in range(n_group):
+        group = np.nonzero(label == k)[0]
+        if np.hypot(*(pts[group] - pts[group].mean(axis=0)).T).max() <= max_offset:
+            groups.append(group)
+            continue
+        _, cell = np.unique(np.rint(2 * pts[group]), axis=0, return_inverse=True)
+        groups += [group[cell.ravel() == c] for c in range(cell.max() + 1)]
+    return groups
 
 
 def prepare_postage_stamps(
@@ -2996,9 +3027,10 @@ def grown_cosmic_rays(flag):
     The epoch cuts and the defect diagnostics read the flags as delivered.
     """
     flag = np.asarray(flag).astype(np.int64)
-    ray = binary_dilation(
-        (flag & COSMIC_RAY) != 0, structure=np.ones((3, 3), dtype=bool)
-    )
+    ray_src = (flag & COSMIC_RAY) != 0
+    if not ray_src.any():
+        return flag
+    ray = binary_dilation(ray_src, structure=np.ones((3, 3), dtype=bool))
     return flag | ray * COSMIC_RAY
 
 
@@ -3049,13 +3081,16 @@ def interpolated_defects(defect, neighbour, blend_handling,
             f"Unknown DEFECT_FILL '{defect_fill}'; expected one of"
             + f" {DEFECT_FILLS}"
         )
-    if defect_fill == "noise":
-        return np.zeros_like(np.asarray(defect, dtype=bool))
+    defect = np.asarray(defect, dtype=bool)
+    if defect_fill == "noise" or not defect.any():
+        return np.zeros_like(defect)
     removed = neighbour if blend_handling == "noisefill" else None
     short = interpolable_defects(defect, removed)
     if flag is None:
         return short
     ray = (np.asarray(flag).astype(np.int64) & COSMIC_RAY) != 0
+    if not (ray & defect).any():
+        return short
     return short | (
         ray & interpolable_defects(defect, removed, MAX_COSMIC_RAY_RUN)
     )
@@ -3189,13 +3224,6 @@ def prepare_ngmix_weights(
     image and the noise image alike; the other defects take noise at the
     background RMS. Metacal shears the whole image whatever the weights, so
     no raw defect value may reach it.
-
-    @sc [decision:shape_measurement.defect_weighting] missing-light-spreads
-    Off the CCD, in a noise-filled defect and beyond the stamp's border the
-    galaxy's light is missing, and metacal carries the lack into the pixels
-    beside it. Pixels within ``MISSING_LIGHT_REACH`` of missing light keep
-    what they hold and get weight 0. A stamp with no pixel farther off keeps
-    its weights, from which per-image detection reads its noise.
 
     @sc [decision:shape_measurement.blend_handling] noisefill-fills-footprints
     Under ``"noisefill"`` the ``neighbour`` pixels (registered foreign nonzero
@@ -3416,13 +3444,6 @@ def prepare_ngmix_weights(
         )[restore]
         weight_map[zero] = 0.0
 
-    missing = np.pad(defect & ~interpolated, 1, constant_values=True)
-    reached = (
-        distance_transform_edt(~missing)[1:-1, 1:-1] <= MISSING_LIGHT_REACH
-    )
-    if weight_map[~reached].any():
-        weight_map[reached] = 0.0
-
     return gal_filled, weight_map, noise_img
 
 
@@ -3543,12 +3564,15 @@ def make_ngmix_observation(
             noise_rot_k = -1
 
     flag = grown_cosmic_rays(flag)
-    # The coadd that per-image detection runs on leaves the marked pixels out.
+    # Per-image detection reads here where an epoch shows the sky.
     bmask = None
     if blend_handling == "none":
-        bmask = defect_mask(
-            weight, flag, bkg_rms, weight_source=weight_source
-        ).astype(np.int32)
+        defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+        interpolated = interpolated_defects(
+            defect, neighbour, blend_handling, defect_fill, flag
+        )
+        bmask = np.where(interpolated, INTERPOLATED, MISSING * defect)
+        bmask = bmask.astype(np.int32)
 
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
@@ -4132,7 +4156,7 @@ class JaxBackend(StockBackend):
         ):
             n_e = len(gal_obs)
             coadder = pid.coadder_from_arrays(
-                o["jac"], o["offset"], o["weight"], pid.flagged_pixels(gal_obs),
+                o["jac"], o["offset"], o["weight"], pid.defect_masks(gal_obs),
                 m["nvf"][:n_e], m["tables"][:n_e], m["sigma"][:n_e],
             )
             out[k] = named_epochs(

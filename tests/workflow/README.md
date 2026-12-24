@@ -44,7 +44,7 @@ The API context remains open while tests inspect jobs and closes before the fixt
 
 ## Campaign-boundary pin
 
-`params_pin.json` pins the default campaign (data, psfex), `params_pin_catalogue_joined.json` the campaign of `workflow/examples/catalogue_joined.yaml`, and `params_pin_noisefill.json` that one with `blend_handling: noisefill`.
+`params_pin.json` pins the default campaign (data, psfex), `params_pin_psfex_and_round_filter.json` the campaign of `workflow/examples/psfex_and_round_filter.yaml`, `params_pin_catalogue_joined.json` the campaign of `workflow/examples/catalogue_joined.yaml`, and `params_pin_noisefill.json` that one with `blend_handling: noisefill`.
 An unchanged pin says that the planned commands are unchanged. It does not say that a finished campaign can be resumed: an edited workflow script reruns finished units through its hash in `params`, which the pin leaves out (see "Deploy at a campaign boundary" in `workflow/README.md`).
 Each pins SHA-256 digests of:
 
@@ -84,6 +84,6 @@ Apply mutations only to a disposable checkout, run the named test without `--upd
 | `test_module_logs_outlive_their_run_dirs` | Drop `post=` from tile_vignets or tile_ngmix; point the copy at `$SP_LOCAL` or `$SP_RUN/output`; move it after `exit $rc`. |
 | `test_missing_run_fails_during_parse` | Remove `run` from `run_config.REQUIRED`; literal paths must still receive the required-key diagnostic, not a later `KeyError`. |
 | `test_unit_pre_changes_at_campaign_boundary` | Append a line to `unit_pre`; change one rule's `params.pre`; change one shell; change a rendered thread count; make `LOCAL_TAG` empty for data. |
-| `test_catalogue_joined_plans_change_at_campaign_boundary` | Export `SP_NGMIX_BACKEND` for stock; export anything under noisefill; change one rule's `params.pre` or shell. |
+| `test_example_plans_change_at_campaign_boundary` | Export `SP_NGMIX_BACKEND` for stock; export anything under noisefill; change one rule's `params.pre` or shell. |
 | `test_params_pin_ignores_fixture_root` | Remove fixture-root or run-dir-hash normalization. |
 | `test_params_is_a_rerun_trigger_under_both_profiles` | Remove `params` from candide or nibi's `rerun-triggers`. |
