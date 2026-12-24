@@ -20,64 +20,20 @@ input_type: data
 # campaign's merged catalogues. Required, and set by the run config.
 # run: my_campaign
 
-# The galaxy sample. Both values run SExtractor on the tile: `sextractor`
-# keeps its own detections and NUMBER; `unions_catalogue` (data only) joins
-# them to the UNIONS per-tile catalogue at inputs.catalogues and takes its
-# NUMBER, which needs the DR6 tile image.
-# @sc [decision:detection.tile_detection]
-tile_detection: sextractor
-
-# With tile_detection: sextractor the run is self-contained: two switches
-# follow it unless a run config sets them, and so do the detection keys below
-# ("Tile detection").
-# - native_detection_cols (unset: true under sextractor, false under
-#   unions_catalogue): add OBJECT_ID (10^12 + TILE_ID * 10^6 + NUMBER),
+# Two switches are on unless a run config sets them, and so are the detection keys
+# below ("Tile detection").
+# - native_detection_cols: add OBJECT_ID (10^12 + TILE_ID * 10^6 + NUMBER),
 #   PSF_DET, BLEND_ID, N_BLEND, MASK_NATIVE (bits 1 Gaia star halo, 2 Gaia star
 #   body, 4 pixel defect/saturation, 8 no r data) and STAR_FLAG (clean tile
 #   stellar locus, Tractor's PSF stars) to the catalogue
 #   (final_cat_native.param).
-# - per_image_detection (unset: follows native_detection_cols, where
-#   shape_estimator is metacal): detect,
+# - per_image_detection (unset: follows native_detection_cols): detect,
 #   deblend, centre and mask neighbours again on each metacalibrated image
 #   (ngmix PER_IMAGE_DETECTION); the tile's detections then only say where to
 #   look. The catalogue holds one row per object found in a tile row's cell
 #   (NGMIX_SLOT) and each image's own detections (final_cat_per_image.param).
-#   Needs ngmix_backend numba, jax or auto and metacal_noise fusion; makes no
-#   single-epoch refits.
 # native_detection_cols: false
 # per_image_detection: false
-
-# Engine of metacal and the Gaussian fits: numba (CPU) and jax (GPU) are one
-# estimator and compute the same numbers; auto takes jax in a job with GPUs
-# and numba in one without; gpu and cpu are other names for jax and numba;
-# stock runs ngmix and esheldon/metacal, one object at a time. `sp submit`
-# asks for a GPU under jax. See README.md, "ngmix backends".
-# @sc [decision:shape_measurement.metacal_engine]
-ngmix_backend: numba
-
-# How ngmix treats a stamp's neighbours (its BLEND_HANDLING). tile_detect
-# writes the coadd segmentation stamps into the sexcat as SEG_VIGNET under
-# both, and the neighbours are the other objects' footprints in them:
-# `uberseg` zeroes their weight; `noisefill`, ngmix's own default, zero-weights
-# and noise-fills the -1e30 VIGNET markers on them. Chosen per campaign:
-# flipping it on an existing run dir reruns tile_ngmix and everything after it
-# for every finished tile, and reclaimed exposures make that destructive -- a
-# comparison needs its own `run:`.
-blend_handling: uberseg
-
-# Shape estimator selection: `metacal` (default, ngmix metacalibration),
-# `genshear` (optional Stein-calibrated genshear_runner), or `both`. The last
-# two measure the tile's own detections (per_image_detection false).
-shape_estimator: metacal
-genshear_estimator: moments
-genshear_stamp_size: 75
-genshear_iv_snr_knee: 18.0
-# Lower edge of genshear's smooth S/N window, in genshear moments S/N
-# (exp(GS_LNSNR)), which runs ~1.65x below ngmix FLUX/FLUX_ERR.
-genshear_snr_lo: 10.0
-genshear_centroid_source: wcs
-genshear_external_centroids: null
-genshear_size_cuts: "0.4,0.707"
 
 # Default settings per input_type, can be overridden by a user-defined run config file.
 # Detection, metacalibration and the fitting engine are the same for both, but for
@@ -85,8 +41,8 @@ genshear_size_cuts: "0.4,0.707"
 # The shape fit's pixel weights are not: ngmix_weight_source follows
 # exposure_masking, so data weight by the exposure weight map (exposure_weight)
 # and image_sims by the background RMS (bkg_rms).
-# - psf_model: `psfex` (data default), `fake` (image_sims default, read from
-#   psf_dict). The Snakefile refuses `mccd`; see refuse_unpersistable_psf.
+# - psf_model: `psfex` (data default), fitted to the exposures' stars; `fake`
+#   (image_sims default), read from psf_dict.
 input_types:
   data:
     # @sc [decision:star_selection_psf.psf_modelling_software]
@@ -126,9 +82,6 @@ input_types:
 #   g−i) and REMOVE (PSF-star purity verdict), one row per object, read by
 #   star_colour_runner to drop impure PSF training stars and give each star
 #   GI_COLOR. Unset, the star splits pass through unchanged.
-# - inputs.catalogues: UNIONS per-tile catalogues, a local directory
-#   (symlinked in) or a vos: URL; read only under tile_detection:
-#   unions_catalogue
 # - inputs.gaia (optional): directory `sp stage` and `sp submit` fill with the
 #   Gaia stars around each tile, gaia-<tile>.npz, and, where the PSF fit needs
 #   them, each exposure, gaia-<exposure>.npz; one without its file queries the
@@ -145,9 +98,9 @@ input_types:
 # - container: image fallback; see workflow/scripts/container.py for resolution
 #
 # Every cluster has one data layout under base_dir, filled by `sp stage` (tiles,
-# exposures, masks and, for a catalogue-joined run, catalogues from the CADC
+# exposures and masks from the CADC
 # vault, the Gaia stars from ESA, the dust map from Zenodo):
-# inputs/{tiles,exposures,catalogues,gaia,aux}/ and masks/. A campaign
+# inputs/{tiles,exposures,gaia,aux}/ and masks/. A campaign
 # is runs/<run>/: its tile list (tiles.txt, unless the run config names
 # another `tile_list:`) and its products.
 
@@ -179,7 +132,6 @@ machines:
       inputs:
         tiles: $base_dir/inputs/tiles
         exposures: $base_dir/inputs/exposures
-        catalogues: $base_dir/inputs/catalogues
         gaia: $base_dir/inputs/gaia
         aux: $base_dir/inputs/aux
         masks: $base_dir/masks
@@ -316,7 +268,6 @@ machines:
       inputs:
         tiles: $base_dir/inputs/tiles
         exposures: $base_dir/inputs/exposures
-        catalogues: $base_dir/inputs/catalogues
         gaia: $base_dir/inputs/gaia
         aux: $base_dir/inputs/aux
         masks: $base_dir/masks
@@ -368,12 +319,6 @@ machines:
 #                       the PSF model itself. Keeping it means the PSF can be
 #                       re-interpolated at ANY position later without rebuilding the
 #                       exposure chain — the single most capability-adding entry here.
-#   psfex_cat       psfex_cat-*.cat             0.8 MB
-#                       PSFEx's own output catalogue (FITS_LDAC), left out where the PSF
-#                       is fitted without PSFEx: the per-star FLAGS_PSF
-#                       and CHI2_PSF, i.e. WHICH stars outlier rejection clipped. Not
-#                       recoverable from anything else — the .psf header keeps only the
-#                       LOADED/ACCEPTED counts.
 #   psf_validation  validation_psf-*.fits       2.0 MB
 #                       the psfex_interp validation catalogue, one per CCD: the input to
 #                       the rho/tau statistics, and to the star_cat_merge rule that stacks
@@ -403,9 +348,7 @@ machines:
 #
 # THE DEFAULT is psf_model (2.8 MB per exposure on top of psf_validation's 2.0),
 # the model that lets the PSF be re-interpolated at any position later without
-# rebuilding the exposure chain from VOS, and, where PSFEx fits the PSF, psfex_cat
-# (0.8 MB), which says which stars each fit used: star_cat_merge writes their positions and S/N to
-# full_starcat's psfex_stars group. The star_* products are for selection
+# rebuilding the exposure chain from VOS. The star_* products are for selection
 # studies and cost an order of magnitude more.
 #
 # THIS LIST IS EXPOSURE-SIDE ONLY. Tile-side retention is not configurable: the
@@ -418,7 +361,6 @@ machines:
 # otherwise cleanup deletes persistent products. The Snakefile enforces this.
 persist_exp:
   - psf_model
-  - psfex_cat
 
 # Per-exposure store reclamation once every tile reading it has its vignets.
 clean: true
@@ -444,33 +386,8 @@ max_mem_mb: 750000
 # ngmix chunks per tile.
 ngmix_chunks: 8
 
-# How ngmix weights interpolated defects: des_y6, fourfold_zero, hole or full
-# (astra decision shape_measurement.defect_weighting). Unset: fourfold_zero.
-# defect_weighting: des_y6
-
-# What ngmix puts in defect pixels before metacal: interpolate (short bounded
-# runs interpolated, the rest noise-filled) or noise (every defect
-# noise-filled; defect_weighting then has nothing to act on). D0 rejects
-# either fill on the object's ISO footprint. Astra decision
-# shape_measurement.defect_fill. Unset:
-# interpolate.
-# defect_fill: noise
-
-# PSFEx configuration file under workflow/config/<chain>/ (exp_psf).
-# Unset: default_0p7.psfex (PSF_SAMPLING 0.7, PSF_SIZE 73,73).
-# Set default.psfex with psfex_reg_prior: fp_global for Run-1 reproduction (PSF_SAMPLING 1.0, PSF_SIZE 51,51).
-# psfex_config: default.psfex
-
-# PSFEx stamp phase rendering (exp_psf validation and tile_vignets galaxy path).
-# Unset (true for psf_model: psfex): renders each PSF stamp at the star VIGNET
-# or galaxy-epoch sub-pixel phase (with ngmix Jacobian registration).
-# Set false for centred Run-1 reproduction.
-# stamp_phase: false
-
 # Measure galaxies with the PSF fitted without the reserve stars, in the zero-flux
-# limit as otherwise. It matters for psfex_reg_prior joint_stars, jax_pixel and the
-# pixel PSF fitted without PSFEx (rung2_nonaffine, stack5, jax_nonaffine*), whose
-# galaxies otherwise get the fit to every star; the others fit no reserve star.
+# limit as otherwise; without it they get the fit to every star.
 # tau_2 (galaxy shapes against reserve-star residuals) sees errors of the PSF model
 # only with this set. The star catalogue's HSM_*_PSF_GAL columns follow it; the
 # detection kernels (detect_kernel, counter_psf_filter) keep the fit to every star.
@@ -483,15 +400,9 @@ ngmix_chunks: 8
 # `survey` (delivered survey weight/flag images; default for image_sims).
 # Set `weightmask` for simulated exposures drawn with a sky level, whose photon
 # noise it needs for the weights.
-# Under `weightmask`, tile_ngmix defaults to `ngmix_weight_source: exposure_weight`
-# (feeding weightmask inverse-variance weights directly into ngmix); under
-# `survey`, ngmix defaults to `bkg_rms` (SExtractor 1/BACKGROUND_RMS^2).
+# Under `weightmask`, ngmix weights pixels by its inverse-variance maps; under
+# `survey`, by SExtractor's 1/BACKGROUND_RMS^2.
 # exposure_masking: survey
-# ngmix_weight_source: exposure_weight
-# weightmask_config: /path/to/weightmask_overrides.yml
-# weightmask_streaks: false
-# weightmask_preserve_survey_mask: true
-# weightmask_flat_dir: /path/to/flats
 
 # PSF star selection (config/<input>/<psf_star_selection>.setools), read where
 # psf_model is psfex:
@@ -500,9 +411,7 @@ ngmix_chunks: 8
 #   held out of the PSF fit.
 # - star_selection_hsm_gaia: the same stars, 20% held out.
 # - star_selection_hsm_gaia_all: the same stars, none held out; validation covers
-#   every fitted star through the leave-one-out shift saved in STAR_FIT, so it
-#   needs a psfex_reg_prior that writes one: joint_stars, jax_pixel or a
-#   PSF fitted without PSFEx.
+#   every fitted star through the leave-one-out shift saved in STAR_FIT.
 # - star_selection_hsm_gaia_dr4: adaptive-moment size within 12% of the
 #   bright-star locus, 18 < r < 22.5; Gaia DR4 binaries (Cut A of
 #   build_gaia_dr4_unions.py) are kept out of the PSF fit and stay in the
@@ -523,40 +432,20 @@ ngmix_chunks: 8
 psf_star_selection: star_selection_hsm_gaia_90
 # gaia_binary_cat: /path/to/gaia_dr4_unions.h5
 
-# PSF model of each exposure, where psf_model is psfex. Two kinds:
-#
-# Fitted to the pixels of all 40 CCDs' stars together, without PSFEx, by JAX on a
-# GPU or the CPU (psf_backend). Assumes a smooth focal-plane PSF with MegaCam's
-# 180-degree top-CCD rotation; SKiLLS images with stars need psfex_reg_prior: fp_global:
+# PSF model of each exposure, where psf_model is psfex. One fit to the pixels of all
+# 40 CCDs' stars together, without PSFEx, by JAX on a GPU or the CPU (psf_backend).
+# Assumes a smooth focal-plane PSF with MegaCam's 180-degree top-CCD rotation:
 # - stack5, the default: pixel PSF plus a colour term, the response of the
 #   telescope and the atmosphere to an object's colour. Stars take their colours
 #   from gaia_colour_cat, galaxies from photo-z (frostz) or bpz_dir. Without
 #   galaxy colours (no photometry, or simulated images) the term is left out,
 #   which is rung2_nonaffine, and the log says so.
 # - rung2_nonaffine: the same pixel PSF without a colour term.
-#   (jax_nonaffine_chromatic and jax_nonaffine are other names for these two.)
 # - stack5_shared_optics, and jax_nonaffine_shared_optics without a colour term:
-#   the same with a prior on the optics learned from UNIONS exposures
-#   (psfex_reg_static_template names another), a stiffer first stage (degree 4
-#   across the focal plane) and a Von Karman atmosphere.
-#
-# Fitted by PSFEx on each CCD, then adjusted:
-# - fp_global: each CCD's linear and quadratic modes are shrunk toward one
-#   polynomial across the focal plane, with the degree and the penalties below, in
-#   effective training stars. It is there to reproduce older runs; with both
-#   penalties 0 it is PSFEx alone, as in Run 1.
-# - joint: all modes of all CCDs estimated together from the stars' S/N and fitted
-#   variances. joint_stars adds a correction that follows the PSF between the
-#   stars, reserve stars included (release v2.1.0-rc.2); jax_pixel makes that
-#   correction from pixels.
-# - zero, focal_plane, static: shrunk toward zero, toward the neighbouring CCDs,
-#   toward the template psfex_reg_static_template.
+#   the same with a prior on the optics learned from UNIONS exposures, a stiffer
+#   first stage (degree 4 across the focal plane) and a Von Karman atmosphere.
 # @sc [decision:star_selection_psf.psf_regularisation]
 psfex_reg_prior: stack5
-# Read by the PSFs shrunk with a penalty: fp_global, focal_plane, zero, static.
-psfex_reg_fp_degree: 6            # focal-plane polynomial degree
-psfex_reg_lambda: 120             # quadratic penalty (0 = off)
-psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 # Colours of the PSF stars, for a PSF model with a colour term: Gaia's BP-RP,
 # fetched around each exposure of real sky (rule exp_gaia_stars) unless a file
 # (.npz, Parquet, FITS or CSV with ra, dec, bp_rp) or directory of them is named.
@@ -564,49 +453,6 @@ psfex_reg_lambda_lin: 40          # linear penalty (0 = unregularized linear)
 # gaia_colour_cat: /path/to/gaia_colours.npz
 bpz_dir: ""                       # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
 bpz_table: ""                     # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
-
-# PSF stars split into two halves (psf_star_split: A or B; star_split_passes
-# runs both). psf_star_split_mode assigns each star to a half by its sky
-# position, so a star keeps its half in every exposure (sky), or draws the
-# halves independently per CCD-exposure (exposure). psf_star_field_eps scales
-# the star noise the joint_stars star field assumes (1 = as fitted).
-psf_star_split_mode: sky
-psf_star_field_eps: 1
-# Static per-CCD map of the mean star-minus-PSF ellipticity, added to the
-# star-field grid of the joint_stars and pixel PSF models after their
-# interpolation (empty = off). config/cfis/psf/static_ccd_map_deg4.npz is a
-# degree-4 Legendre surface per CCD learnt on the v2.1.0-rc.2 reserve stars of
-# 77 units, without the exposures of fp-p170; on fp-p170 it takes the 10.6
-# arcmin star ring down by 17e-5 and lowers rho_2 and A_poly.
-psf_static_ccd_map: ""
-
-# The reserve-star gate's thresholds hold for a CCD with at least this many
-# reserve stars and widen as 1/sqrt(n) below it, to a factor 2 at most. 12 goes
-# with holding out 10% of the stars; 0, fixed thresholds, is there to reproduce
-# older runs, which held out 20%.
-psf_reserve_ref_n: 12
-
-# Metacalibration's noise correction and reconvolution kernel
-# (ngmix METACAL_NOISE, METACAL_PSF). `fusion` is esheldon/metacal's
-# FusionFilter, which adds only the noise the shear anisotropy needs; ngmix's
-# own default is `fixnoise`.
-# @sc [decision:shape_measurement.metacal_scheme]
-metacal_noise: fusion
-metacal_psf: fitgauss
-
-# Objects sharing ngmix's 3-arcsec position-seed box get their own random
-# streams (their rank in the box enters the seed); false gives them the box's
-# one stream, hence identical metacal noise.
-ngmix_seed_box_rank: true
-
-# ngmix's single-epoch metacal refits beside the multi-epoch fit, one FITS
-# table per chunk under <products_dir>/single_epoch/ (ngmix_1ep-<tile>_<first
-# object>.fits). They leave the catalogue unchanged.
-# `single_epoch_metacal_noise` (one of metacal_noise's values) adds a second
-# set made with that noise correction, under single_epoch/<its name>/.
-# Per-image detection makes neither.
-single_epoch: true
-single_epoch_metacal_noise: ""
 
 # Joint CFIS r + WISHES HSC z fit (ngmix HSC_Z_DIR): the directory of WISHES
 # HSC z coadds, WISHES.<x>.<yyy>.z.fits. Set, ngmix fits each object the tile's z
@@ -616,14 +462,13 @@ single_epoch_metacal_noise: ""
 # its own image's r detection. A row keeps to r where the coadd's mask plane
 # REJECTED says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the S/N of both bands,
 # NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's detection
-# limit that pass only through z bias the shear. Needs ngmix_backend numba. Unset: r only.
+# limit that pass only through z bias the shear. Unset: r only.
 # hsc_z_dir: /path/to/wishes_hsc_z
 
-# Tile detection (tile_detect). The defaults below apply where tile_detection is
-# sextractor and psf_model psfex, each following the one before it, so that a run
-# config can change or switch off one alone (run_config.detection_defaults). Runs
-# with the simulations' known PSF, and runs joined to the UNIONS catalogue, detect
-# through SExtractor's round 3-pixel filter at default_tile.sex's DETECT_THRESH.
+# Tile detection (tile_detect). The defaults below apply where psf_model is psfex,
+# each following the one before it, so that a run config can change or switch off
+# one alone (run_config.detection_defaults). Runs with the simulations' known PSF
+# detect through SExtractor's round 3-pixel filter at default_tile.sex's DETECT_THRESH.
 # They are not set here: a key set in this file would reach those runs too.
 #
 # detect_kernel, default coadd_psf_map: which objects exist is decided on the
@@ -632,8 +477,7 @@ single_epoch_metacal_noise: ""
 #   excesses that deconvolve anti-aligned with the PSF (faint-end PSF leakage); a
 #   kernel with the PSF's shape does not. coadd_psf is one tile-mean PSF as a
 #   SExtractor filter, gauss3_psf_e a 3-pixel Gaussian with that PSF's shape.
-#   null, the round filter alone, is there to reproduce older runs. Under
-#   unions_catalogue it needs detect_segmentation: round.
+#   null is the round filter alone.
 # detect_thresh, default 4.0 with coadd_psf_map: SExtractor's DETECT_THRESH on
 #   that image, in sigmas of the filtered image, not of the raw tile. The other
 #   kernels need their own.
@@ -665,19 +509,9 @@ single_epoch_metacal_noise: ""
 # the whole sky the tile covers (config_tile_Ng_per_image.ini). A row carries
 # the photometry of the nearest tile object, however far; NGMIX_SLOT numbers
 # the rows that share one, and final_cat_per_image.param lists each image's own
-# detections. Unset, it follows native_detection_cols. Needs psf_model psfex or
-# fake, ngmix_backend numba, jax or auto and metacal_noise fusion; makes no
-# single-epoch refits.
+# detections. Unset, it follows native_detection_cols.
 # per_image_detection: true
 #
-# MegaPipe catalogue join tolerances (tile_detection: unions_catalogue only;
-# defaults 1.0 px and 0.98 match config_tile_Sx.ini byte-identically when
-# unset). With counter_psf_filter + detect_segmentation: round, pairing against
-# MegaPipe needs a wider radius (e.g. 3.0 px) and relaxed min fraction (e.g.
-# 0.95) to avoid PSF-dependent 1-px cut bias on newly unmerged close pairs.
-# unions_match_radius: 1.0
-# unions_match_min_fraction: 0.98
-
 # Tile store (vignets, WCS). Unset, `sp run --in-allocation` keeps it with the
 # work on the job's node-local disk, and a run of one Slurm job per rule in the
 # profile's /local/scratch bind (nibi node NVMe; candide a shared NFS directory,
@@ -692,10 +526,8 @@ single_epoch_metacal_noise: ""
 # `sp stage` fetches the other bands' tiles into inputs.tiles. band_dirs names
 # the directories that hold them instead, and `sp stage` then leaves them to
 # you. A tile without an image or a weight in one of the bands fails,
-# naming the files looked for, so that no tile is measured otherwise unnoticed.
-# For fewer bands, list fewer; for a band that comes without weights, list it in
-# weightless_bands too, and its noise is estimated from the sky (g and z hold
-# their own variance). The tile's final catalogue records the bands
+# naming the files looked for, so that no tile is measured otherwise unnoticed
+# (g and z hold their own variance). The tile's final catalogue records the bands
 # (PHOTOMETRY_BANDS) and the stars its PSFs were made from
 # (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and `sp report` warns).
 # Its columns
@@ -707,18 +539,10 @@ single_epoch_metacal_noise: ""
 tractor:
 #   bands: u,g,r,i,z   # of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z)
 #   band_dirs: [/path/to/multiband_tiles]
-#   weightless_bands: ""
 #   dust_map: ""       # HEALPix E(B-V) map; unset, the SFD map `sp stage` puts
 #                      # in inputs.aux; "", as for simulations, fluxes keep
 #                      # the Galactic extinction (EXTINCTION_b = 0)
-#   dust_scale: 1.0
 #   backend: auto        # auto | gpu | cpu | jax
-#   sky: false
-  sky_refit_sigma: 5.0   # objects whose fitted sky is off by more than this many
-                         # sigma in a band are refitted with a free sky; "", off, is
-                         # there to reproduce older runs
-#   n_cell: 5            # PSF cells per tile side
-#   min_psf_stars: 12    # stars for a cell to have its own PSF
   n_workers: 8           # processes fitting one tile, photo-z's threads included
 
 # frostz photo-z and r-band spectral moments, from Tractor's photometry. A PSF
@@ -729,18 +553,11 @@ tractor:
 # naming other weights in frostz.bundle. It needs tractor.bands and
 # tractor.dust_map. Its columns (final_cat_frostz.param) go into the final
 # catalogue, and each tile's table to frostz_sed-<tile>.parquet.
-# With fused_with_tractor (default) it runs in memory inside tile_tractor;
-# false runs it as its own rule, tile_frostz. Without Tractor in the run,
-# frostz.tractor_dir names a flat directory of tractor_phot-<xxx>-<yyy>.parquet.
+# It runs in memory inside tile_tractor.
 # frostz_photoz: true
 # frostz:
 #   bundle: /path/to/other_weights.npz
 #   backend: auto        # auto | gpu | cpu | jax | numba | numpy
-#   n_workers: 8
-#   fused_with_tractor: true
-#   tractor_dir: /path/to/tractor_tables     # only without Tractor in the run
-#   flux_mode: shape_weighted   # shape_weighted | tractor | gaap
-#   min_bands: 2
 
 # Fluxes in every band and a photo-z for each row of the finished catalogue on
 # each of its five metacalibrated images (aperture_photometry_runner,

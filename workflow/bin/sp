@@ -442,12 +442,9 @@ case "$cmd" in
   report)
     # Use the same snapshot script as the campaign's automatic report hooks.
     shift
-    SP_TILE_DETECTION="$(cfg tile_detection)" \
     SP_EXPOSURE_MASKING="$(cfg exposure_masking)" \
-    SP_SHAPE_ESTIMATOR="$(cfg shape_estimator)" \
     SP_TRACTOR_PHOTOMETRY="$(cfg tractor_photometry)" \
     SP_FROSTZ_PHOTOZ="$(cfg frostz_photoz)" \
-    SP_FROSTZ_FUSED="$(cfg frostz.fused_with_tractor)" \
     python "$(code_root)/workflow/scripts/run_report.py" \
       --run-dir "$RUN_DIR" --index "$INDEX_DB" \
       --status manual "$@"

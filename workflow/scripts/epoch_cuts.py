@@ -114,15 +114,9 @@ def aggregate_chunks(chunks, n_chunks):
 def gather_manifests(tile_dir, n_chunks):
     """Gather successful chunk records after the merge DAG edge."""
     mdir = Path(tile_dir) / "manifests"
-    stage_name = (
-        "tile_genshear"
-        if not (mdir / "tile_ngmix_1.json").exists()
-        and (mdir / "tile_genshear_1.json").exists()
-        else "tile_ngmix"
-    )
     chunks = {}
     for k in range(1, n_chunks + 1):
-        path = mdir / f"{stage_name}_{k}.json"
+        path = mdir / f"tile_ngmix_{k}.json"
         manifest = json.loads(path.read_text())
         if (
             manifest.get("stage") != stage_name
