@@ -89,7 +89,6 @@ def _dispatch_request(req: dict) -> dict:
             dust_map_path=req.get("dust_map_path"),
             dust_scale=float(req.get("dust_scale", 1.0)),
             backend=req["backend"],
-            n_iter=int(req.get("n_iter", 12)),
             sky=bool(req.get("sky", False)),
             sky_refit_sigma=req.get("sky_refit_sigma"),
             ncell=int(req.get("ncell", 5)),

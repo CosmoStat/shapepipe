@@ -37,7 +37,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
 )
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.modules.tractor_package import (
-    cpu_backend,
     fit_tile_arrays,
     jax_backend,
 )
@@ -254,7 +253,7 @@ def _tractor_scenes(seed, n_scenes=4, brighter=1):
     size, n_bands, n_src = 32, 3, 2
     psfs = np.stack(
         [_gaussian_psf(21, s, 0.04, -0.02) for s in (1.7, 2.1, 2.7)])[None]
-    psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(size))
+    psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(size))
     active = np.ones((n_scenes, n_src), bool)
     active[0, 1] = False
     x0 = (np.array([15.5, 21.2])
@@ -281,9 +280,6 @@ def _fit_scenes(engine, psfs, scenes, **kwargs):
     """``fit_scenes`` and the aperture fluxes, PSF spectra included, on ``engine``."""
     size = scenes["data"].shape[-1]
     sig_w = np.full(len(scenes["data"]), 4.0, np.float32)
-    if engine == "numpy":
-        psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(size))
-        return cpu_backend.fit_scenes(psf_k=psf_k, sig_w=sig_w, **scenes, **kwargs)
     with jax.default_device(_device(engine)):
         psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(size))
         return jax_backend.fit_scenes(
@@ -295,24 +291,24 @@ def _objective(psfs, scenes, i, theta, sky):
     parameters, from one evaluator with float64 sums."""
     size = scenes["data"].shape[-1]
     n_bands = scenes["data"].shape[1]
-    fft_n = cpu_backend.fft_size(size)
+    fft_n = jax_backend.fft_size(size)
     active = scenes["active"][i]
-    value, hessian, _ = cpu_backend._eval_lm(
+    value, hessian, _ = jax_backend._eval_lm(
         theta.astype(float), scenes["theta0"][i].astype(float),
         scenes["x0"][i], scenes["y0"][i], scenes["point"][i], active, active,
-        cpu_backend.precompute_psf_k(psfs, fft_n)[0],
+        jax_backend.precompute_psf_k(psfs, fft_n)[0],
         scenes["data"][i].reshape(n_bands, -1).astype(float),
         scenes["ivar"][i].reshape(n_bands, -1).astype(float),
-        np.ones(n_bands), *cpu_backend.kgrid(fft_n),
-        cpu_backend.hankel_table()["s_hat"], size, fft_n, sky)
+        np.ones(n_bands), *jax_backend.kgrid(fft_n),
+        jax.numpy.asarray(jax_backend.hankel_table()["s_hat"]), size, fft_n, sky)
     return value, hessian
 
 
 @pytest.mark.parametrize("brighter", [1, 100])
 @pytest.mark.parametrize("sky", [False, True])
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_at_the_same_parameters(pair, sky, brighter):
-    """Fluxes, errors and chi2 of given galaxy shapes: those NumPy fits.
+    """Fluxes, errors and chi2 of given galaxy shapes.
 
     The stamps, templates and sums are float32 and the linear solves float64.
     A source's template, a transform of an interpolated table, is good to 20
@@ -332,7 +328,7 @@ def test_tractor_at_the_same_parameters(pair, sky, brighter):
     """
     for seed in range(4):
         psfs, scenes = _tractor_scenes(seed, brighter=brighter)
-        theta = _fit_scenes("numpy", psfs, scenes, n_iter=12, sky=sky)["theta"]
+        theta = _fit_scenes("cpu", psfs, scenes, sky=sky)["theta"]
         a, b = (_fit_scenes(e, psfs, {**scenes, "theta0": theta}, n_iter=0,
                             sky=sky) for e in pair)
         np.testing.assert_array_equal(a["theta"], b["theta"])
@@ -362,59 +358,46 @@ def test_tractor_at_the_same_parameters(pair, sky, brighter):
 
 
 @pytest.mark.parametrize("sky", [False, True])
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_fits_reach_the_same_minimum(pair, sky):
     """Fits from one start, scored where each stops.
 
-    A step is taken when it lowers the objective, a float32 number near 3000
-    whose last digit is 2.4e-4. So a fit stops moving when a step would gain
-    less than some of those digits, and one engine may take a step that
-    another refuses. Each stops within 20 digits, 0.005, of the minimum. In
-    units of the parameters' covariance the objective is the squared distance
-    from the minimum, so two fits stop within ``2 sqrt(0.005) = 0.14`` of each
-    other, all the parameters taken together.
-
-    A source that ends at Sersic index 0.5 sits on a step of the profile
-    table, where the objective has a slope on both sides: there the distance
-    is compared and the objective is not.
+    A fit takes one more step once a full step would gain less than 0.1 in the
+    objective, which leaves it within 0.005 of the minimum: twenty of the last
+    digits of a float32 number near 3000. In units of the parameters' covariance
+    the objective is the squared distance from the minimum, so two fits stop
+    within ``2 sqrt(0.005) = 0.14`` of each other, all the parameters taken
+    together.
     """
-    most, n_smooth = np.sqrt(20 * np.spacing(np.float32(3000))) * 2, 0
+    most = np.sqrt(20 * np.spacing(np.float32(3000))) * 2
     for seed in range(4):
         psfs, scenes = _tractor_scenes(seed)
-        a, b = (_fit_scenes(e, psfs, scenes, n_iter=12, sky=sky) for e in pair)
-        for i, active in enumerate(scenes["active"]):
+        a, b = (_fit_scenes(e, psfs, scenes, sky=sky) for e in pair)
+        for i in range(len(scenes["active"])):
             at_a, hessian = _objective(psfs, scenes, i, a["theta"][i], sky)
             at_b, _ = _objective(psfs, scenes, i, b["theta"][i], sky)
             step = (b["theta"][i] - a["theta"][i]).ravel().astype(float)
             _within("parameters, in their errors",
                     np.sqrt(step @ hessian @ step), most)
-            if min(fit["theta"][i, active, 3].min() for fit in (a, b)) > 0.55:
-                _within("objective", at_b - at_a, (most / 2) ** 2)
-                n_smooth += 1
+            _within("objective", at_b - at_a, (most / 2) ** 2)
         _within("flux, in its error",
                 (b["flux"] - a["flux"]) / a["flux_var_tot"] ** 0.5, most)
         # The prior's width is the most an ellipticity's error can be.
         _within("ellipticity", b["theta"][:, 0, 4:] - a["theta"][:, 0, 4:],
                 most * PRIOR_SIG[4])
-    assert n_smooth >= 8
 
 
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_fits_beside_a_bright_star(pair):
     """Galaxies next to a source of S/N 3e4: most fits agree, a few do not.
 
-    chi2 is then dominated by how well the star is modeled, and twelve steps
-    do not always bring such a fit to its minimum. Where it stops depends on
-    the rounding: NumPy and JAX on one CPU stop more than 0.14 of the flux's
-    error apart in about 4% of these scenes, by up to 1.5 times the error,
-    and a CPU and a GPU in 4 to 10%. On a real tile 2% of all scenes do
-    between a CPU and a GPU, and 1% on one device when the positions move by
-    4e-7 arcsec. The median here is near 0.03 of the error.
+    chi2 is then dominated by how well the star is modeled, and its last float32
+    digits hide the last steps of the galaxies.
     """
     shift = []
     for seed in range(30):
         psfs, scenes = _tractor_scenes(seed, brighter=1000)
-        a, b = (_fit_scenes(e, psfs, scenes, n_iter=12) for e in pair)
+        a, b = (_fit_scenes(e, psfs, scenes) for e in pair)
         shift.extend(np.abs(
             (b["flux"] - a["flux"]) / a["flux_var_tot"] ** 0.5).max(1))
     print(f"flux, in its error: median {np.median(shift):.2g}, largest"
@@ -423,7 +406,7 @@ def test_tractor_fits_beside_a_bright_star(pair):
     assert np.mean(np.array(shift) > 0.14) < 0.2
 
 
-@pairs("numpy", "cpu", "gpu")
+@pairs("cpu", "gpu")
 def test_tractor_on_a_tile(pair, monkeypatch):
     """The tile's stamps, scenes and PSF spectra, before any step of the fit.
 
@@ -442,23 +425,21 @@ def test_tractor_on_a_tile(pair, monkeypatch):
         img[:, iy:iy + 21, ix:ix + 21] += flux * psfs
 
     def stage(name):
-        engine = cpu_backend if name == "numpy" else jax_backend
-        transform, spectra = engine.precompute_psf_k, []
+        transform, spectra = jax_backend.precompute_psf_k, []
 
         def precompute_psf_k(*args):
             spectra.append(transform(*args))
             return spectra[-1]
 
         with monkeypatch.context() as patch:
-            patch.setattr(engine, "precompute_psf_k", precompute_psf_k)
+            patch.setattr(jax_backend, "precompute_psf_k", precompute_psf_k)
             raw, _, label = fit_tile_arrays(
                 img, np.ones_like(img), psfs[None], np.zeros(4, dtype=np.int64),
                 x, y, np.full(4, 21.5), np.full(4, 2.5), fr_star=1.8,
                 noise_corr=np.ones(n_bands, dtype=np.float32), backend=name,
                 n_iter=0)
-        if name != "numpy":
-            assert label == f"jax_{name}"
-            assert all(s.devices() == {_device(name)} for s in spectra)
+        assert label == f"jax_{name}"
+        assert all(s.devices() == {_device(name)} for s in spectra)
         return raw, [np.asarray(s) for s in spectra]
 
     (a, spectra_a), (b, spectra_b) = (stage(name) for name in pair)
