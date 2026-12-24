@@ -15,28 +15,23 @@ from tests.workflow.harness import REPO, Campaign
         ({"detect_kernel": None, "detect_thresh": 4.1},
          "detect_thresh is set without detect_kernel"),
         (
-            {"tile_detection": "sextractor", "detect_kernel": "bad", "detect_thresh": 1.0},
+            {"detect_kernel": "bad", "detect_thresh": 1.0},
             "Invalid detect_kernel",
         ),
         (
-            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf"},
+            {"detect_kernel": "coadd_psf"},
             "detect_kernel needs detect_thresh",
         ),
         (
-            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map", "detect_thresh": 0},
+            {"detect_kernel": "coadd_psf_map", "detect_thresh": 0},
             "detect_kernel needs detect_thresh",
         ),
         (
-            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map", "detect_thresh": True},
+            {"detect_kernel": "coadd_psf_map", "detect_thresh": True},
             "detect_kernel needs detect_thresh",
         ),
         (
-            {"tile_detection": "unions_catalogue", "detect_kernel": "coadd_psf_map",
-             "detect_segmentation": "map"},
-            "detect_segmentation: round",
-        ),
-        (
-            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf", "detect_thresh": 1.0,
+            {"detect_kernel": "coadd_psf", "detect_thresh": 1.0,
              "detect_segmentation": "round"},
             "needs detect_kernel: coadd_psf_map",
         ),
@@ -57,7 +52,7 @@ def test_detect_kernel_invalid_configs_fail_at_parse(tmp_path, resolve_dag, over
 def test_detect_kernel_refuses_non_psfex(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "fake", "image_sims", "fake")
     campaign.config.update(
-        {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1}
+        {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.1}
     )
     campaign.write_config()
     with pytest.raises(WorkflowError, match="psf_model psfex only"):
@@ -87,7 +82,7 @@ def test_detect_kernel_coadd_psf_map_wires_tile_detect(tmp_path, resolve_dag):
 
     mapped = Campaign(tmp_path / "mapped", "data", "psfex")
     mapped.config.update(
-        {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1,
+        {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.1,
          "detect_segmentation": "map"}
     )
     mapped.write_config()
@@ -113,7 +108,7 @@ def test_detect_kernel_coadd_psf_map_wires_tile_detect(tmp_path, resolve_dag):
 def test_detect_kernel_coadd_psf_keeps_mem_and_wires_conv(tmp_path, resolve_dag):
     campaign = Campaign(tmp_path / "coadd_psf", "data", "psfex")
     campaign.config.update(
-        {"tile_detection": "sextractor", "detect_kernel": "coadd_psf", "detect_thresh": 0.68}
+        {"detect_kernel": "coadd_psf", "detect_thresh": 0.68}
     )
     campaign.write_config()
     with resolve_dag(campaign) as dag:
@@ -139,7 +134,7 @@ def test_detect_kernel_sed_rewrites_match_committed_configs(
     """Execute the sed/diff verification block emitted by tile_detect against committed configs."""
     campaign = Campaign(tmp_path / kind, "data", "psfex")
     campaign.config.update(
-        {"tile_detection": "sextractor", "detect_kernel": kind, "detect_thresh": thresh}
+        {"detect_kernel": kind, "detect_thresh": thresh}
     )
     if segmentation:
         campaign.config.update(detect_segmentation=segmentation, counter_psf_filter=False)

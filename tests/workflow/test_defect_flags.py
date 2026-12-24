@@ -11,10 +11,9 @@ from tests.workflow.test_dag import _committed_value
 
 
 @pytest.mark.parametrize("input_type", ["data", "image_sims"])
-@pytest.mark.parametrize("blend", [None, "noisefill", "uberseg"])
 def test_committed_detection_supplies_defect_flag_footprint(
-        tmp_path, resolve_dag, monkeypatch, input_type, blend):
-    """Every handling enables SEG_VIGNET and Tile_cat consumes that column.
+        tmp_path, resolve_dag, monkeypatch, input_type):
+    """Detection enables SEG_VIGNET and Tile_cat consumes that column.
 
     This guards the shipped path, rather than assigning tile.seg by hand:
     removing the workflow export, disabling the committed ini option, or
@@ -28,8 +27,6 @@ def test_committed_detection_supplies_defect_flag_footprint(
     from tests.module.test_ngmix_uberseg import _write_tile_cat
 
     campaign = Campaign(tmp_path / "campaign", input_type, "psfex")
-    if blend is not None:
-        campaign.config["blend_handling"] = blend
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         job = next(job for job in dag.jobs if job.rule.name == "tile_detect")

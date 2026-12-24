@@ -1,4 +1,4 @@
-"""Workflow DAG tests for counter_psf_filter and catalogue join tolerances."""
+"""Workflow DAG tests for counter_psf_filter."""
 
 import configparser
 import subprocess
@@ -40,8 +40,6 @@ def test_counter_psf_filter_follows_the_detection_kernel(tmp_path, resolve_dag):
     assert snap0 == snap1
     assert "counter_psf_filter" not in snap0[0]
     assert "counter_psf_filter" not in snap0[1]
-    assert "SP_MATCH_RADIUS" not in snap0[1]
-    assert "SP_MATCH_MIN_FRACTION" not in snap0[1]
 
 
 @pytest.mark.parametrize(
@@ -69,27 +67,14 @@ def test_counter_psf_filter_on_wires_psf_inputs_shell_and_script_hash(
         assert j_on.params.script_hash != hash_off
 
 
-def test_counter_psf_filter_rejects_non_psfex(tmp_path, resolve_dag):
+def test_counter_psf_filter_needs_a_fitted_psf(tmp_path, resolve_dag):
     c = _make_campaign(
-        tmp_path / "mccd",
-        mode="data",
-        psf="mccd",
-        tile_detection="sextractor",
+        tmp_path / "fake",
+        mode="image_sims",
+        psf="fake",
         counter_psf_filter=True,
     )
     with pytest.raises(WorkflowError, match="psf_model psfex"):
-        with resolve_dag(c):
-            pass
-
-
-def test_counter_psf_filter_standalone_rejects_unions_catalogue(tmp_path, resolve_dag):
-    c = _make_campaign(
-        tmp_path / "bad_join",
-        mode="data",
-        tile_detection="unions_catalogue",
-        counter_psf_filter=True,
-    )
-    with pytest.raises(WorkflowError, match="detect_segmentation: round"):
         with resolve_dag(c):
             pass
 
@@ -98,9 +83,8 @@ def test_counter_psf_filter_standalone_rejects_unions_catalogue(tmp_path, resolv
 def test_emitted_sed_rewrite_matches_committed_sx_ini(cfg_sub, tmp_path, resolve_dag):
     """Execute the actual sed/diff guard emitted by tile_detect against committed inis."""
     mode = "data" if cfg_sub == "cfis" else "image_sims"
-    extra = {"tile_detection": "sextractor"} if mode == "data" else {}
     c = _make_campaign(
-        tmp_path / cfg_sub, mode=mode, detect_kernel=None, counter_psf_filter=True, **extra
+        tmp_path / cfg_sub, mode=mode, detect_kernel=None, counter_psf_filter=True
     )
     with resolve_dag(c) as r:
         pre = r.jobs_for("tile_detect")[0].params.pre
@@ -134,7 +118,6 @@ def test_combined_emitted_sed_rewrite_matches_committed_sx_ini(
 ):
     """Execute the combined counter_psf_filter + coadd_psf_map + round sed/diff guard."""
     mode = "data" if cfg_sub == "cfis" else "image_sims"
-    extra = {"tile_detection": "sextractor"} if mode == "data" else {}
     c = _make_campaign(
         tmp_path / f"comb_{cfg_sub}",
         mode=mode,
@@ -142,7 +125,6 @@ def test_combined_emitted_sed_rewrite_matches_committed_sx_ini(
         detect_thresh=4.0,
         detect_segmentation="round",
         counter_psf_filter=True,
-        **extra,
     )
     with resolve_dag(c) as r:
         pre = r.jobs_for("tile_detect")[0].params.pre
@@ -175,56 +157,10 @@ def test_combined_emitted_sed_rewrite_matches_committed_sx_ini(
     assert sx["PSF_DETECTION_DOT_SEX"] == str(kd_dir / "default_tile.sex")
 
 
-def test_decoupled_counter_filter_combines_under_unions_catalogue_with_join_knobs(
-    tmp_path, resolve_dag
-):
-    c = _make_campaign(
-        tmp_path / "decoupled_join",
-        mode="data",
-        tile_detection="unions_catalogue",
-        detect_kernel="coadd_psf_map",
-        detect_thresh=4.0,
-        detect_segmentation="round",
-        counter_psf_filter=True,
-        unions_match_radius=3.0,
-        unions_match_min_fraction=0.95,
-    )
-    with resolve_dag(c) as r:
-        j = r.jobs_for("tile_detect")[0]
-        assert {"forest", "psf", "fe", "cat"}.issubset(set(j.input.keys()))
-        assert "detect_kernel/config_tile_Sx.ini" in j.shellcmd
-        assert "detect_kernel.py" in j.params.pre
-        assert "--counter-conv" in j.params.pre
-        assert "counter_psf_filter/counter.conv" in j.params.pre
-        assert "PSF_DETECTION_DOT_SEX" in j.params.pre
-        assert "SP_MATCH_RADIUS" in j.params.pre and "3.0" in j.params.pre
-        assert "SP_MATCH_MIN_FRACTION" in j.params.pre and "0.95" in j.params.pre
-
-
-@pytest.mark.parametrize(
-    "overrides,match",
-    [
-        ({"unions_match_radius": 0}, "unions_match_radius must be a positive"),
-        ({"unions_match_radius": True}, "unions_match_radius must be a positive"),
-        ({"unions_match_min_fraction": 1.5}, "unions_match_min_fraction must be in"),
-        (
-            {"tile_detection": "sextractor", "unions_match_radius": 3.0},
-            "require tile_detection: unions_catalogue",
-        ),
-    ],
-)
-def test_unions_match_knobs_reject_invalid_configs(overrides, match, tmp_path, resolve_dag):
-    c = _make_campaign(tmp_path / "bad_match", mode="data", **overrides)
-    with pytest.raises(WorkflowError, match=match):
-        with resolve_dag(c):
-            pass
-
-
 def test_counter_psf_filter_rejects_non_decoupled_detect_kernel(tmp_path, resolve_dag):
     c = _make_campaign(
         tmp_path / "bad_combo",
         mode="data",
-        tile_detection="sextractor",
         detect_kernel="coadd_psf_map",
         detect_thresh=4.0,
         detect_segmentation="map",

@@ -68,6 +68,14 @@ BAND_FILES = {
     "z": ("wishes_1/coadd_gold/WISHES.{x}.{y:03d}.z.fits",),
     "z2": (_PANSTARRS + ".z.fits", _PANSTARRS + ".z.weight.fits"),
 }
+CERT = Path.home() / ".ssl" / "cadcproxy.pem"
+CONNECTIONS = 200
+PIECE = 32 << 20  # bytes asked of one connection
+BLOCK = 1 << 18   # bytes written at once: whole pages, since a shared disk first
+                  # reads, and waits for, a page that is written in part
+STALL_S = 60      # a connection that takes longer for a block is replaced
+SILENCE_S = 600   # the archive is taken to be down after so long without a byte
+REFUSED = 2       # exit status when the archive does not have a file as it should be
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
 # The UNIONS sky masks of 29 Sep 2026, one HealSparse map per bit: size and md5.

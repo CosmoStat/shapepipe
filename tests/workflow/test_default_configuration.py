@@ -60,8 +60,7 @@ def colours(tmp_path):
 
 
 STARS = {"SP_STAR_SELECTION": "star_selection_hsm_gaia_90",
-         "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10",
-         "SP_PSF_RESERVE_REF_N": "12"}
+         "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10"}
 
 
 def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
@@ -172,26 +171,6 @@ def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
     assert "round filter" in log and "colour" not in log
 
 
-def test_the_joined_catalogue_is_detected_through_its_own_filter(plan):
-    _, jobs, _ = plan(tile_detection="unions_catalogue", ngmix_backend="stock")
-    assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
-
-
-def test_the_joined_catalogue_with_psf_matched_detection_keeps_round_outlines(plan):
-    """Asking for coadd_psf_map + round segmentation under unions_catalogue does
-    not turn counter_psf_filter on behind the user's back."""
-    _, jobs, _ = plan(
-        tile_detection="unions_catalogue",
-        ngmix_backend="stock",
-        detect_kernel="coadd_psf_map",
-        detect_thresh=4.0,
-        detect_segmentation="round",
-    )
-    pre = jobs["tile_detect"].pre
-    assert "--kind coadd_psf_map" in pre
-    assert "--counter-conv" not in pre
-
-
 ROUND_RUN = "/default_tile.sex\" >> "       # PSF_DETECTION_DOT_SEX, appended for round
 
 
@@ -235,7 +214,7 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
     ("data", (), True, {"gaia_colour_cat": "/no/such.npz"}, "gaia_colour_cat"),
     ("data", (), True, {"own_star_colour_cat": "/no/such.parquet"},
      "own_star_colour_cat"),
-    ("data", (), False, {"psfex_reg_prior": "stack-5"}, "Invalid psfex_reg_prior"),
+    ("data", (), False, {"psfex_reg_prior": "fp_global"}, "Invalid psfex_reg_prior"),
 ])
 def test_a_file_the_psf_needs_and_nothing_makes_stops_the_run(
         plan, photometry, mode, drop, use_phot, config, named):
@@ -264,11 +243,10 @@ def test_a_machine_supplies_the_binaries_a_run_does_not_name(
     ("tractor.band_dirs", lambda p: {"tractor": {**p["tractor"], "band_dirs": ["/no/such/bands"]}}),
     ("tractor.dust_map", lambda p: {"tractor": {**p["tractor"], "dust_map": "/no/such/dust.fits"}}),
     ("frostz.bundle", lambda p: {"frostz": {"bundle": "/no/such/frostz.npz"}}),
-    ("frostz.tractor_dir", lambda p: {"tractor": {}, "frostz": {**p["frostz"], "tractor_dir": "/no/such/tr"}}),
 ])
 def test_missing_photometry_or_photoz_paths_stop_at_parse(
         plan, photometry, colours, bad_key, patch):
-    """A wrong path for band_dirs, dust_map, frostz.bundle or tractor_dir stops
+    """A wrong path for band_dirs, dust_map or frostz.bundle stops
     before any exposure runs."""
     cfg = {**photometry, **patch(photometry), "gaia_colour_cat": colours}
     with pytest.raises(WorkflowError, match=bad_key.replace(".", r"\.")):
@@ -317,29 +295,6 @@ def test_a_simulation_that_selects_stars_without_gaia_names_no_file(plan):
     exports, _, _ = plan("image_sims", drop=("gaia_binary_cat", "gaia_star_cat"),
                          psf_star_selection="star_selection")
     assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
-
-
-def test_only_psfex_leaves_a_catalogue_of_its_stars_to_keep(plan):
-    _, pixel, _ = plan()
-    _, psfex, _ = plan(psfex_reg_prior="fp_global")
-    assert "psfex_cat" not in pixel["exp_persist"].shellcmd
-    assert "--pattern 'psfex_cat'" in psfex["exp_persist"].shellcmd
-
-
-@pytest.mark.parametrize("override, key", [
-    ({"psfex_config": "default.psfex"}, "psfex_config"),
-    ({"psfex_reg_lambda": 0}, "psfex_reg_lambda"),
-    ({"psfex_reg_lambda_lin": 0}, "psfex_reg_lambda_lin"),
-    ({"psfex_reg_fp_degree": 3}, "psfex_reg_fp_degree"),
-])
-def test_psfex_keys_without_psfex_prior_stop_and_name_fp_global(
-        plan, override, key):
-    """Setting PSFEx-only keys under the default pixel PSF stops and points to
-    psfex_reg_prior: fp_global, while setting fp_global lets them through."""
-    with pytest.raises(WorkflowError, match=f"{key}.*psfex_reg_prior: fp_global"):
-        plan(**override)
-    exports, _, _ = plan(psfex_reg_prior="fp_global", **override)
-    assert exports["exp_psf"].get("SP_PSFEX_REG_PRIOR") in (None, "fp_global")
 
 
 def test_image_sims_with_fitted_pixel_psf_logs_skills_fp_global_note(plan):
