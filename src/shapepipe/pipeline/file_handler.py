@@ -1224,10 +1224,10 @@ class FileHandler(object):
         """Get Module Input Files.
 
         Retrieve the module input files names from the input directory. With
-        ``ALLOW_NO_INPUT = True`` in the module's config section, a module none
-        of whose patterns matches a file has nothing to process: a parallel
-        module starts no job and a serial one is called with an empty list.
-        Otherwise that is an error.
+        ``ALLOW_NO_INPUT = True`` in the module's config section, a module whose
+        input directories hold no file at all has nothing to process: a
+        parallel module starts no job and a serial one is called with an empty
+        list. Files that match none of its patterns are an error.
 
         Parameters
         ----------
@@ -1244,9 +1244,7 @@ class FileHandler(object):
         if self._config.getboolean(
             run_name.upper(), "ALLOW_NO_INPUT", fallback=False
         ) and not any(
-            shared.find_files(path, pattern, ext)
-            for path in dir_list
-            for pattern, ext in zip(pattern_list, ext_list)
+            files for path in dir_list for _, _, files in os.walk(path)
         ):
             self.log.info(
                 f"{run_name} has nothing to process: {', '.join(pattern_list)} "
