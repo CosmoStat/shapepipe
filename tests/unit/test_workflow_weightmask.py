@@ -107,13 +107,13 @@ def test_file_handler_resolves_weight_and_flag_from_weightmask_first(
     assert resolved["flag"] == str(wm_dir)
 
 
-def test_tile_vignets_config_switches_mask_runner(monkeypatch):
+def test_tile_ngmix_config_switches_mask_runner(monkeypatch):
     """ME_IMAGE_EXP_RUNNERS pairs flag and weight with SP_EXP_MASK_RUNNER."""
     monkeypatch.delenv("SP_EXP_MASK_RUNNER", raising=False)
 
     parser = CustomParser()
-    parser.read(CONFIG_DIR / "config_tile_PiViVi_psfex.ini")
-    assert parser.getlist("VIGNETMAKER_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
+    parser.read(CONFIG_DIR / "config_tile_Ng.ini")
+    assert parser.getlist("NGMIX_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
         "split_exp_runner",
         "split_exp_runner",
         "split_exp_runner",
@@ -122,7 +122,7 @@ def test_tile_vignets_config_switches_mask_runner(monkeypatch):
     ]
 
     monkeypatch.setenv("SP_EXP_MASK_RUNNER", "weightmask_runner")
-    assert parser.getlist("VIGNETMAKER_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
+    assert parser.getlist("NGMIX_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
         "weightmask_runner",
         "split_exp_runner",
         "weightmask_runner",

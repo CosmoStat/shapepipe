@@ -276,15 +276,14 @@ decisions:
     rationale: >-
       Under exposure_masking=weightmask (the committed data default), tile_ngmix exports
       SP_NGMIX_WEIGHT_SOURCE=exposure_weight so ngmix reads calibrated per-pixel inverse-variance
-      weights directly from weight_vignet (already flux-rescaled as weight / Fscale^2 by
+      weights directly from the exposures' weight maps (flux-rescaled as weight / Fscale^2 by
       rescale_epoch_fluxes), with matching per-pixel fixnoise sigma 1/sqrt(weight) (median over
-      clean pixels on filled defects) and without opening BKG_RMS_VIGNET_PATH. Under
+      clean pixels on filled defects). Under
       exposure_masking=survey (Run-1 baseline and image_sims default), WEIGHT_SOURCE takes the
-      module default bkg_rms: with BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from
-      the background-RMS map (all or nothing; a missing file raises), and the noise
-      realisations use the same per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch
-      is background-subtracted with the background vignet (BKG_SUB, on unless set
-      False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH = $SP_RUN/output/run_sp_tile_PiViVi/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
+      module default bkg_rms: each pixel's weight is 1/rms^2 from the exposure's
+      background-RMS map, and the noise realisations use the same per-pixel RMS. Each epoch
+      is background-subtracted with the exposure's background map (BKG_SUB, on unless set
+      False). Values:
       NGMIX_RUNNER.BKG_SUB = absent; ngmix.py::WEIGHT_SOURCE = "bkg_rms".
     options:
       exposure_weight:
@@ -363,7 +362,7 @@ decisions:
       by blend_handling rather than counted as defects. Own CLEAN-merged fragments and sky
       are not defects solely by their segmentation labels; blend handling can still mask
       nearby sky. Values:
-      VIGNETMAKER_RUNNER.MASKING = False; ngmix.py::DEFECT_FILL = "interpolate".
+      ngmix.py::DEFECT_FILL = "interpolate".
     options:
       interpolate:
         label: Interpolate short bounded runs; noise-fill the rest

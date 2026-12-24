@@ -204,6 +204,7 @@ STAMP_COLUMNS = ('ra_stamp', 'dec_stamp')
 # Per-image detection: side [pixels] of the stamps its rows are fitted on, how
 # far [pixels] a patch's centre may lie off a CCD that still sees the patch's
 # cell, and the patches searched together.
+# @sc [decision:postage_stamp_size]
 STAMP_SIZE = 51
 PATCH_MARGIN = 78
 PATCH_BATCH = 24

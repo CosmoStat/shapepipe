@@ -295,13 +295,13 @@ def test_module_sections_check_catches_a_missing_repeated_section():
 
     parser = configparser.ConfigParser()
     parser.read(config_path)
-    parser.set("EXECUTION", "MODULE", "vignetmaker_runner, vignetmaker_runner")
-    parser.add_section("VIGNETMAKER_RUNNER_RUN_2")
-    for key, value in parser.items("VIGNETMAKER_RUNNER", raw=True):
-        parser.set("VIGNETMAKER_RUNNER_RUN_2", key, value)
+    parser.set("EXECUTION", "MODULE", "psfex_interp_runner, psfex_interp_runner")
+    parser.add_section("PSFEX_INTERP_RUNNER_RUN_2")
+    for key, value in parser.items("PSFEX_INTERP_RUNNER", raw=True):
+        parser.set("PSFEX_INTERP_RUNNER_RUN_2", key, value)
 
     problems = _missing_required_keys(parser)
 
     assert problems == [
-        "vignetmaker_runner: missing section [VIGNETMAKER_RUNNER_RUN_1]"
+        "psfex_interp_runner: missing section [PSFEX_INTERP_RUNNER_RUN_1]"
     ]

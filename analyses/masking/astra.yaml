@@ -106,7 +106,7 @@ decisions:
       are dropped and replaced by weightmask's L.A.Cosmic (objlim=5, dynamic_objlim=False),
       and streak masking stays off by default. Exposure detection reads this flag and weight image
       (producing IMAFLAGS_ISO, which PSF star selection requires to be zero), and the
-      multi-epoch vignet run cuts flag and weight stamps from the same stage; ngmix gives
+      stamps that ngmix cuts from the exposures take flag and weight from the same stage; ngmix gives
       flagged or zero-weight pixels weight 0 and drops epochs more than 10% flagged
       (shape_measurement.defect_fill, shape_measurement.epoch_masked_fraction_cut).
       Setting exposure_masking: survey (also the default for image_sims) skips
@@ -117,7 +117,7 @@ decisions:
       footprints, and UberSeg partitions the registered labels (shape_measurement.blend_handling).
       Sky-fixed masks never touch pixels: a star halo
       changes no stamp. Values: DETECTION_RUNNER.FILE_PATTERN = image, weight, flag;
-      VIGNETMAKER_RUNNER.ME_IMAGE_PATTERN = flag, image, weight, background, background_rms.
+      config_tile_Ng.ini#NGMIX_RUNNER.ME_IMAGE_PATTERN = flag, image, weight, background, background_rms.
     options:
       weightmask:
         label: Per-CCD weightmask (histogram saturation, bleed trails, L.A.Cosmic CRs, rescaled inverse-variance weights)

@@ -77,14 +77,13 @@ decisions:
   object_position_columns:
     label: Windowed centroids (XWIN/YWIN) define every position
     rationale: >-
-      PSF interpolation sites, tile and multi-epoch stamp centres, epoch membership and the
-      catalogue position all use tile detection's windowed centroid, in data and
-      image simulations alike: in pixels for tile stamps and exposure-side PSF validation,
-      in world coordinates for tile-side PSF interpolation and multi-epoch stamps. Windowed,
+      Tile-side PSF interpolation, epoch membership and the tile catalogue's position use
+      tile detection's windowed centroid, in data and image simulations alike: in pixels for
+      tile stamps and exposure-side PSF validation, in world coordinates for tile-side PSF
+      interpolation. Windowed,
       isophotal and model centroids differ systematically for blends and asymmetric galaxies,
       and the centroid feeds the position seed and the centroid prior. Values: config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
-      = XWIN_WORLD,YWIN_WORLD; VIGNETMAKER_RUNNER.POSITION_PARAMS = XWIN_WORLD,YWIN_WORLD;
-      VIGNETMAKER_RUNNER.COORD = SPHE; config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
+      = XWIN_WORLD,YWIN_WORLD; config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_IMAGE,YWIN_IMAGE.
     options:
       xwin_windowed:
