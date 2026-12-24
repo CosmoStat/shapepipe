@@ -443,6 +443,32 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
     )
 
 
+def test_the_light_of_faint_galaxies_is_not_taken_for_sky():
+    """Beside catalogued objects the sky is right to 1% of the noise."""
+    rng = np.random.default_rng(12)
+    side, n_obj, sky = 600, 250, 7.0
+    img = rng.normal(sky, 1.0, (side, side)).astype(np.float32)
+    x, y = rng.uniform(25.0, side - 25.0, (2, n_obj))
+    yy, xx = np.mgrid[-20:21, -20:21]
+    galaxy = np.exp(-np.hypot(xx, yy) / 4.0)
+    for i, j in zip(np.rint(x).astype(int), np.rint(y).astype(int)):
+        img[j - 20 : j + 21, i - 20 : i + 21] += galaxy
+    clear = tile.clear_of_objects(
+        img.shape, x, y, np.full(n_obj, 23.5), np.full(n_obj, 5.0)
+    )
+    # Every object is left out whole, and most of the sky is kept.
+    assert not clear[np.rint(y).astype(int), np.rint(x).astype(int)].any()
+    assert clear.mean() > 0.2
+    good, ivar = np.ones(img.shape, bool), np.ones_like(img)
+    left = {}
+    for name, where in (("all", None), ("clear", clear)):
+        out, _, info = tile.calibrate_band(img, ivar, good, clear=where)
+        left[name] = out[clear].mean()
+        assert info["sky_sigma"] == pytest.approx(1.0, abs=0.03)
+    assert abs(left["clear"]) < 0.01
+    assert left["all"] < -0.03
+
+
 @pytest.mark.parametrize("backend, n_workers", [("cpu", 1), ("cpu", 2)])
 @pytest.mark.parametrize("sky, sky_refit_sigma", [(False, 5.0), (True, None)])
 def test_a_fitted_sky_leaves_the_gaap_fluxes(
