@@ -47,8 +47,8 @@ def _stage_dir(tmp_path, runner, n):
 
 def test_stage_counts(tmp_path):
     ok, details = completeness.check_counts(
-        "tile_detect", _stage_dir(tmp_path, "sextractor_runner", 2))
-    assert ok and details == [("sextractor_runner", 2, 2, False)]
+        "tile_detect", _stage_dir(tmp_path, "tile_detection_runner", 2))
+    assert ok and details == [("tile_detection_runner", 2, 2, False)]
 
 
 def test_per_image_detection_makes_no_vignettes(tmp_path, monkeypatch):

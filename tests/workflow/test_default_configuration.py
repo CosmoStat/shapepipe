@@ -142,9 +142,10 @@ def test_named_star_colours_without_photoz_warn_on_data(
 
 
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
-def test_a_fitted_psf_makes_the_detection_kernel(plan, mode):
-    _, jobs, _ = plan(mode)
-    assert "--kind coadd_psf_map" in jobs["tile_detect"].pre
+def test_a_fitted_psf_makes_the_detection_filters(plan, mode):
+    exports, _, _ = plan(mode)
+    assert exports["tile_detect"]["SP_PSF"] == "psfex"
+    assert exports["tile_detect"]["SP_STAR_TRAIN_RATIO"] == "90"
 
 
 def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
@@ -153,26 +154,8 @@ def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
     assert not STARS.keys() & exports["exp_psf"].keys()
     assert "SP_PSFEX_REG_PRIOR" not in exports["exp_psf"]
     assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
-    assert "round filter" in log and "colour" not in log
-
-
-ROUND_RUN = "/default_tile.sex\" >> "       # PSF_DETECTION_DOT_SEX, appended for round
-
-
-@pytest.mark.parametrize("override, there, gone", [
-    ({"detect_kernel": None}, [], ["detect_kernel.py", "counter_psf_filter"]),
-    ({"detect_segmentation": "map"}, ["coadd_psf_map", "DETECTION_IMAGE = True"],
-     ["--counter-conv", ROUND_RUN]),
-    ({"counter_psf_filter": False}, ["coadd_psf_map", ROUND_RUN], ["--counter-conv"]),
-    ({"detect_thresh": 4.5}, ["DETECT_THRESH    4.5", "--counter-conv"], []),
-    ({"detect_kernel": "coadd_psf", "detect_thresh": 0.68},
-     ["--kind coadd_psf ", "DETECT_THRESH    0.68"], ["--counter-conv", ROUND_RUN]),
-])
-def test_each_detection_key_changes_alone(plan, override, there, gone):
-    _, jobs, _ = plan(**override)
-    pre = jobs["tile_detect"].pre
-    assert all(text in pre for text in there)
-    assert not any(text in pre for text in gone)
+    assert exports["tile_detect"]["SP_PSF"] == "fake"
+    assert "colour" not in log
 
 
 def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
@@ -193,8 +176,6 @@ def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):
     ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False, {},
      "gaia_binary_cat .*and gaia_star_cat"),
     ("image_sims", ("gaia_star_cat",), False, {}, "so gaia_star_cat"),
-    ("image_sims", ("gaia_binary_cat", "gaia_star_cat"), False,
-     {"native_detection_cols": False}, r"so gaia_binary_cat \(got ''\) must"),
     ("data", (), False, {"gaia_binary_cat": "/no/such.npz"}, "gaia_binary_cat"),
     ("data", (), True, {"gaia_colour_cat": "/no/such.npz"}, "gaia_colour_cat"),
     ("data", (), True, {"own_star_colour_cat": "/no/such.parquet"},
