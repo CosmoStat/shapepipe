@@ -89,8 +89,6 @@ def default_pad_and_npix(dim):
 
 
 _SHEAR_MATS = shear_matrices()
-# The type of the opposite shear, in METACAL_TYPES order.
-SWAP = np.array([0, 2, 1, 4, 3])
 
 
 @njit(cache=True, inline="always", fastmath=True)
@@ -213,9 +211,10 @@ def _build_nb(
     FusionFilter's added noise, and the power ``|factor|^2`` of the noise in
     the galaxy image and in the added noise. With ``fixnoise`` the noise is
     sheared and reconvolved as the galaxy is, and the last three are unused.
-    Without it, the noise is only sheared: a quarter turn takes one sign of a
-    shear to the other, so the noise that type ``t`` adds is read at the
-    wavevectors where the galaxy of type ``SWAP[t]`` is.
+    Without it, the white noise is sheared by the same ``M_A[t]`` as the galaxy
+    so it moves with the galaxy everywhere on a patch or stamp, while ``fN``
+    applies the quarter-turned PSF operator ``M_N[t]`` so the added noise's
+    power spectrum cancels the anisotropy of the sky noise.
     """
     nhalf = npix // 2 + 1
     inv_dk = npad / (2.0 * math.pi)
@@ -236,7 +235,7 @@ def _build_nb(
             target[iy, ix] = psf_flux * math.exp(-0.5 * sig2 * ks2) * ramp[iy, ix]
             in_gmask[iy, ix] = ks2 <= gauss_cut2
 
-    # Output wavevector -> input wavevector, of the galaxy and of the added noise.
+    # Output wavevector -> input wavevector, of the galaxy/noise and of the quarter-turned PSF operator.
     M_A = np.empty((5, 2, 2), dtype=np.float64)
     M_N = np.empty((5, 2, 2), dtype=np.float64)
     R90 = np.array([[0.0, -1.0], [1.0, 0.0]])
@@ -246,7 +245,7 @@ def _build_nb(
 
     for t in range(5):
         a00, a01, a10, a11 = M_A[t, 0, 0], M_A[t, 0, 1], M_A[t, 1, 0], M_A[t, 1, 1]
-        MN = M_N[SWAP[t]]
+        MN = M_N[t]
         n00, n01, n10, n11 = MN[0, 0], MN[0, 1], MN[1, 0], MN[1, 1]
         for iy in range(npix):
             ky = k1_y[iy]
@@ -282,7 +281,7 @@ def _build_nb(
 
     for t in range(5):
         n00, n01, n10, n11 = M_N[t, 0, 0], M_N[t, 0, 1], M_N[t, 1, 0], M_N[t, 1, 1]
-        MA = M_A[SWAP[t]]
+        MA = M_A[t]
         for iy in range(npix):
             ky = k1_y[iy]
             for ix in range(nhalf):
@@ -313,7 +312,7 @@ def _build_nb(
 def _add_noise_nb(khs_gal, khs_noi, fN, hfilt_h):
     """Add each type's filtered noise to its galaxy, in place."""
     for t in range(5):
-        noi, gal, f, h = khs_noi[SWAP[t]], khs_gal[t], fN[t], hfilt_h[t]
+        noi, gal, f, h = khs_noi[t], khs_gal[t], fN[t], hfilt_h[t]
         for iy in range(gal.shape[0]):
             for ix in range(gal.shape[1]):
                 if h[iy, ix] != 0.0:
