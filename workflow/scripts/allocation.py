@@ -443,6 +443,7 @@ def main():
     args = container.apptainer_args(cfg, code / "src") + [a for d in binds for a in ("--bind", d)]
     snakemake = ["snakemake", "--snakefile", str(code / "workflow" / "Snakefile"),
                  "--directory", str(local / "state"), "--cores", str(cores),
+                 "--profile", "none",   # not the user's own, SNAKEMAKE_PROFILE
                  "--resources", f"mem_mb={mem_mb}", "--retries", "2", "--keep-going",
                  "--rerun-triggers", "mtime", "--show-failed-logs", "--printshellcmds",
                  "--software-deployment-method", "apptainer",
