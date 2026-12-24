@@ -483,10 +483,33 @@ ngmix_chunks: 8
 # weightmask_flat_dir: /path/to/flats
 
 # PSF star selection (config/<input>/<psf_star_selection>.setools), read where
-# psf_model is psfex (star_selection_hsm_gaia_90 is the default).
+# psf_model is psfex:
+# - star_selection_hsm_gaia_90, the default: adaptive-moment size within 12% of
+#   the bright-star locus and no Gaia binary within 1 arcsec; 10% of the stars are
+#   held out of the PSF fit.
+# - star_selection_hsm_gaia: the same stars, 20% held out.
+# - star_selection_hsm_gaia_all: the same stars, none held out; validation covers
+#   every fitted star through the leave-one-out shift saved in STAR_FIT, so it
+#   needs a psfex_reg_prior that writes one: joint_stars, jax_pixel or a
+#   PSF fitted without PSFEx.
+# - star_selection_hsm_gaia_dr4: adaptive-moment size within 12% of the
+#   bright-star locus, 18 < r < 22.5; Gaia DR4 binaries (Cut A of
+#   build_gaia_dr4_unions.py) are kept out of the PSF fit and stay in the
+#   validation star catalogue with GAIA_BINARY = 1; 10% held out.
+# - star_selection_locus_gaia_dr4: the same DR4 veto and flag on the
+#   windowed-size 4-sigma stellar locus; 10% held out.
+# - star_selection: windowed size within 4 sigma of the stellar locus, 20% held
+#   out; it is there to reproduce older runs.
+# All but the last read gaia_binary_cat: one .h5 file of the whole of UNIONS from
+# Gaia DR4 (workflow/scripts/build_gaia_dr4_unions.py), or an .npz or FITS table of
+# ra, dec in degrees, which workflow/scripts/build_gaia_binaries.py makes from Gaia
+# DR3 for any patch on a login node. candide's entry above names the DR4 file for
+# data. Where neither it nor the run config names one, the run stops; write
+# gaia_binary_cat: none on data to keep binaries (a simulation always names a file;
+# README.md, "Image simulations").
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
 psf_star_selection: star_selection_hsm_gaia_90
-# gaia_binary_cat: /path/to/gaia_binaries.npz
+# gaia_binary_cat: /path/to/gaia_dr4_unions.h5
 
 # PSF model of each exposure, where psf_model is psfex. Two kinds:
 #
