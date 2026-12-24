@@ -1,5 +1,5 @@
 version = 1
-revision = 5
+revision = 3
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
@@ -4355,7 +4355,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.1" },
     { name = "twine", marker = "extra == 'release'" },
     { name = "vos", specifier = ">=3.6" },
-    { name = "weightmask", specifier = ">=0.3.0" },
+    { name = "weightmask", git = "https://github.com/astroai/weightmask?rev=50c80acdce38de6260a7ba3f46365cb4f9317e3d" },
 ]
 provides-extras = ["doc", "jupyter", "lint", "plot", "release", "test", "fitsio", "cuda", "dev"]
 
@@ -4637,7 +4637,7 @@ name = "terminado"
 version = "0.19.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess" },
+    { name = "ptyprocess", marker = "os_name != 'nt'" },
     { name = "tornado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/80/1f/d0c49992ee34a211110ff0e1b3fbfbea52dac0a43774bf54690375fdf102/terminado-0.19.0.tar.gz", hash = "sha256:735bfd8122589505f79e3a4f4145b980bbcc2217fe8355afb07f157507e549a4", size = 46854, upload-time = "2026-12-09T19:03:55.263Z" }
@@ -4929,8 +4929,8 @@ wheels = [
 
 [[package]]
 name = "weightmask"
-version = "0.3.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.4.0"
+source = { git = "https://github.com/astroai/weightmask?rev=50c80acdce38de6260a7ba3f46365cb4f9317e3d#50c80acdce38de6260a7ba3f46365cb4f9317e3d" }
 dependencies = [
     { name = "astropy" },
     { name = "astroscrappy" },
@@ -4940,10 +4940,6 @@ dependencies = [
     { name = "scikit-image" },
     { name = "scipy" },
     { name = "sep" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2b/ca/65758f1772f56d770f7dac935f1c35cea99caed383d397f42603c0f957eb/weightmask-0.3.0.tar.gz", hash = "sha256:4d13786a8c2e55feda0b6db8171b4f15a398bff39a7afcc5233048a345daa8ff", size = 120464, upload-time = "2026-10-15T19:17:16.587Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/e6/34/413838de65d3ebbeb7e3a7b2dd04e3e8a82b8c9819fa85adfabfceeb4a5b/weightmask-0.3.0-py3-none-any.whl", hash = "sha256:4212aa8bdb85d858d9aba0210500f02cbc9b9b838c3faad331a39e3e2f436790", size = 107599, upload-time = "2026-10-15T19:17:14.928Z" },
 ]
 
 [[package]]
