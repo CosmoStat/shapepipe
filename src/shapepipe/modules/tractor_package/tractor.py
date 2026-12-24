@@ -14,6 +14,7 @@ import multiprocessing
 import os
 import time
 from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from itertools import repeat
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -189,7 +190,7 @@ def fit_tile_arrays(
     targets: np.ndarray | None = None,
     blend_id: np.ndarray | None = None,
     backend: str = "auto",
-    n_iter: int = 100,
+    n_iter: int | None = None,
     sky: bool = False,
     sky_refit_sigma: float | None = None,
     n_workers: int = 1,
@@ -226,8 +227,8 @@ def fit_tile_arrays(
     backend : {'auto', 'gpu', 'cpu', 'jax'}, optional
         Compute backend, default ``'auto'``.
     n_iter : int, optional
-        Most Levenberg-Marquardt steps of one scene, default ``100``; a scene
-        stops when it has converged.
+        Most Levenberg-Marquardt steps of one scene, default
+        ``jax_backend.MAX_STEPS``; a scene stops when it has converged.
     sky : bool, optional
         Fit a free constant stamp sky jointly during LM, default ``False``.
     sky_refit_sigma : float or None, optional
@@ -332,6 +333,7 @@ def fit_tile_arrays(
 
     psf_k_cache: dict[int, Any] = {}
     timing: list[dict[str, Any]] = []
+    fitted: dict[int, np.ndarray] = {}
     pool = (
         ProcessPoolExecutor(
             max_workers=n_workers,
@@ -349,12 +351,16 @@ def fit_tile_arrays(
                 )
         return psf_k_cache[stamp_s]
 
-    def _fit(bucket: scenes.SceneBucket, loc, sky, store):
-        """Fit rows ``loc`` of a bucket and ``store`` each part of the result."""
-        spread = pool is not None and len(loc) >= n_workers
+    def _fit(b, loc, sky, store):
+        """Fit rows ``loc`` of bucket ``b`` and ``store`` each part of the result.
+
+        A second fit starts from the shapes the first one found.
+        """
+        bucket = buckets[b]
         chunk = eng.chunk_for(bucket.S, bucket.K, n_bands, budget=budget)
-        if spread:
-            parts = np.array_split(loc, n_workers)
+        if pool is not None:
+            # Several parts a worker, since some scenes take far more steps.
+            parts = np.array_split(loc, min(len(loc), 4 * n_workers))
         else:
             step = max(chunk * 4, 256)
             parts = np.split(loc, range(step, len(loc), step))
@@ -378,16 +384,17 @@ def fit_tile_arrays(
                 point=np.zeros_like(bucket.active[part]),
                 active=bucket.active[part],
                 free=bucket.free[part],
-                n_iter=n_iter,
+                start=fitted[b][part] if b in fitted else None,
+                n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
                 chunk=chunk,
                 sky=sky,
                 sig_w=sig_w.astype(np.float32),
                 sig_floor=sw_sig_floor,
             )
 
-        if spread:
+        if pool is not None:
             results = pool.map(
-                _fit_in_worker, [psf] * n_workers, map(_arguments, parts)
+                _fit_in_worker, repeat(psf), map(_arguments, parts)
             )
         else:
             psf_k = _get_psfk(bucket.S)
@@ -395,8 +402,11 @@ def fit_tile_arrays(
                 eng.fit_scenes(psf_k=psf_k, device=jax_dev, **_arguments(part))
                 for part in parts
             )
+        theta = []
         for part, res in zip(parts, results):
             store(bucket.idx[part], res, bucket, bucket.dropped[part])
+            theta.append(res["theta"])
+        fitted[b] = np.concatenate(theta)
 
     def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         out["flux"][idx] = res["flux"]
@@ -461,9 +471,9 @@ def fit_tile_arrays(
         _store(idx, res, bucket, dropped_sub)
 
     try:
-        for bucket in buckets:
+        for b, bucket in enumerate(buckets):
             t_start = time.perf_counter()
-            _fit(bucket, np.arange(len(bucket.idx)), sky, _store)
+            _fit(b, np.arange(len(bucket.idx)), sky, _store)
             timing.append(
                 {
                     "S": bucket.S,
@@ -474,11 +484,11 @@ def fit_tile_arrays(
             )
         # Optional second pass with sky=True only for SKYSIG-flagged targets.
         if (not sky) and (sky_refit_sigma is not None):
-            for bucket in buckets:
+            for b, bucket in enumerate(buckets):
                 level = np.abs(out["skysig"][bucket.idx])
                 loc = np.flatnonzero(np.any(level > sky_refit_sigma, axis=1))
                 if len(loc) > 0:
-                    _fit(bucket, loc, True, _store_refit)
+                    _fit(b, loc, True, _store_refit)
     finally:
         if pool is not None:
             pool.shutdown(wait=True)

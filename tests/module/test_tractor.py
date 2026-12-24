@@ -1304,3 +1304,56 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
     assert seen["init"]["sky"] is False
     assert seen["init"]["frostz_flux_mode"] == "tractor"
     assert seen["init"]["frostz_min_bands"] == 3
+
+
+def test_the_sersic_table_matches_galsim():
+    """The profiles agree between the table's rows as well as on them, and the
+    derivative at the smallest index is that inside the allowed range."""
+    galsim = pytest.importorskip("galsim")
+    k = np.logspace(-2, 1.5, 40)
+    kx, ky = jnp.asarray(k, jnp.float32), jnp.zeros(len(k), jnp.float32)
+    table = jnp.asarray(hankel.hankel_table()["s_hat"], jnp.float32)
+
+    def drawn(n):
+        return jax_backend._sersic_amp_and_grad(
+            kx, ky, jnp.float32(0.0), jnp.float32(n), 0.0, 0.0, False, table)
+
+    params = galsim.GSParams(kvalue_accuracy=1e-6)
+    for n in (0.5, 0.51, 0.5375, 0.6, 0.7125, 1.0, 1.7625, 4.0, 5.9):
+        profile = galsim.Sersic(n=n, half_light_radius=1.0, gsparams=params)
+        expected = [profile.kValue(ki, 0.0).real for ki in k]
+        np.testing.assert_allclose(drawn(n)[0], expected, atol=3e-4)
+    step = (drawn(0.51)[0] - drawn(0.5)[0]) / 0.01
+    np.testing.assert_allclose(drawn(0.5)[2], step, atol=1e-3)
+
+
+def test_fits_agree_with_the_original_tractor():
+    """Real blends and single galaxies of a simulated tile (r = 22.5 to 25), as
+    Dustin Lang's Tractor fits them to the same pixels with the same priors.
+
+    ``scripts/python/tractor_reference.py`` wrote its answers. The original's
+    profiles stop at a few half-light radii, so its total fluxes are lower for
+    large Sersic indices, and so are their errors; that cancels in the colours.
+    """
+    path = Path(__file__).parents[1] / "fixtures" / "tractor_reference.npz"
+    ref = dict(np.load(path))
+    n = len(ref["data"])
+    fit = jax_backend.fit_scenes(
+        ref["data"], ref["ivar"],
+        jax_backend.precompute_psf_k(ref["psf"][None], jax_backend.fft_size(32)),
+        np.zeros(n, np.int32), ref["x0"], ref["y0"], ref["theta0"],
+        np.zeros_like(ref["active"]), ref["active"])
+    assert fit["converged"].all()
+    error = np.sqrt(ref["flux_var"])
+
+    def log_colours(flux):
+        return np.log(np.abs(flux / flux[:, 2:3]))
+
+    relative = np.hypot(error / ref["flux"], (error / ref["flux"])[:, 2:3])
+    difference = np.abs(log_colours(fit["flux"]) - log_colours(ref["flux"]))
+    assert np.all(difference < 0.1 * np.abs(relative))
+    r_ratio = fit["flux"][:, 2] / ref["flux"][:, 2]
+    assert np.all((r_ratio > 0.97) & (r_ratio < 1.1))
+    e_ratio = np.sqrt(fit["flux_var_tot"]) / error
+    assert np.all((e_ratio > 0.95) & (e_ratio < 1.5))
+    assert np.median(e_ratio) < 1.1

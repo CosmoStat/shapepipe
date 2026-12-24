@@ -79,13 +79,15 @@ _THETA_HI = np.array(
 
 # A fit has converged once a full step promises to lower chi2 by less than
 # CHI2_TOL (that step is still taken), or once its steps are damped by more than
-# LAMBDA_STOP: rounding then hides any gain. Scenes are fitted in rounds, the
+# LAMBDA_STOP: rounding then hides any gain. Batches are fitted in rounds, the
 # first of FIRST_ROUND steps and each next twice as long, and a round takes only
-# the scenes that have not converged.
+# the scenes that have not converged. A scene stops after MAX_STEPS in any case:
+# those near bright stars, which the model does not describe, creep on for long.
 CHI2_TOL = 0.1
 LAMBDA_START = 1e-2
 LAMBDA_STOP = 1e6
 FIRST_ROUND = 8
+MAX_STEPS = 40
 
 _COMPILED_FIT: dict[tuple, object] = {}
 _COMPILED_GAAP: dict[tuple, object] = {}
@@ -845,13 +847,13 @@ def chunk_for(
     """Return canonical GPU/CPU batch size for a ``(S, K, B)`` bucket.
 
     Uses powers of two bounded in ``[8, 1024]`` so persistent XLA cache hits
-    are maximised across tiles. A CPU fits a scene as fast in a batch of 8 as in
-    a larger one, and a small batch waits less for its slowest scene.
+    are maximised across tiles. A CPU gains nothing from a batch, in which every
+    scene waits for the slowest: it takes one scene at a time.
 
     """
     if budget is None:
         if jax.default_backend() != "gpu":
-            return 8
+            return 1
         budget = float(os.environ.get("SP_TRACTOR_BUDGET", 1.6e10))
     fft_n = fft_size(stamp_s)
     # Peak per-scene buffer holds K * (NPAR + 1) * B complex half-spectra plus
@@ -873,18 +875,20 @@ def fit_scenes(
     active: np.ndarray,
     free: np.ndarray | None = None,
     morph_bands: np.ndarray | None = None,
-    n_iter: int = 100,
+    n_iter: int = MAX_STEPS,
     chunk: int | None = None,
     keep_images: bool = False,
     sky: bool = False,
     sig_w: np.ndarray | None = None,
     device=None,
     sig_floor: float = 0.0,
+    start: np.ndarray | None = None,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes on GPU or CPU in compiled fixed batches.
 
-    Each scene is fitted until it converges, in at most ``n_iter`` steps
-    (``converged`` and ``n_steps`` say how it went).
+    Each scene is fitted until it converges, in at most ``n_iter`` steps from
+    ``start`` (by default ``theta0``, the centre of the priors); ``converged``
+    and ``n_steps`` say how it went.
 
     When ``sig_w`` is provided, ideal pixel-PSF GAaP photometry is fused into
     the same device pass (avoiding a second host-to-device copy of stamps),
@@ -918,8 +922,9 @@ def fit_scenes(
 
     # Reuse an already-compiled full-chunk executable instead of compiling a
     # smaller chunk variant (e.g. during sky=True refits of flagged subsets).
-    if _cache_key(chunk) not in _COMPILED_FIT and n_scenes <= max(chunk // 8, 8):
-        chunk = max(chunk // 8, 8)
+    small = min(chunk, max(chunk // 8, 8))
+    if _cache_key(chunk) not in _COMPILED_FIT and n_scenes <= small:
+        chunk = small
     key = _cache_key(chunk)
     if key not in _COMPILED_FIT:
         kx, ky = (jax.device_put(k, dev) for k in kgrid(fft_n))
@@ -979,9 +984,11 @@ def fit_scenes(
         outs.append(_to_host(*inflight))
         return {k: np.concatenate([o[k] for o in outs]) for k in outs[0]}
 
-    limit = min(FIRST_ROUND, n_iter)
+    limit = n_iter if chunk == 1 else min(FIRST_ROUND, n_iter)
     lam0 = np.full(n_scenes, LAMBDA_START, dtype=np.float32)
-    out = _round(np.arange(n_scenes), theta0, lam0, limit)
+    out = _round(
+        np.arange(n_scenes), theta0 if start is None else start, lam0, limit
+    )
     done = limit
     while done < n_iter and not out["converged"].all():
         rows = np.flatnonzero(~out["converged"])

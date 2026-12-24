@@ -300,7 +300,7 @@ def _objective(psfs, scenes, i, theta, sky):
         scenes["data"][i].reshape(n_bands, -1).astype(float),
         scenes["ivar"][i].reshape(n_bands, -1).astype(float),
         np.ones(n_bands), *jax_backend.kgrid(fft_n),
-        jax_backend.hankel_table()["s_hat"], size, fft_n, sky)
+        jax.numpy.asarray(jax_backend.hankel_table()["s_hat"]), size, fft_n, sky)
     return value, hessian
 
 
@@ -328,7 +328,7 @@ def test_tractor_at_the_same_parameters(pair, sky, brighter):
     """
     for seed in range(4):
         psfs, scenes = _tractor_scenes(seed, brighter=brighter)
-        theta = _fit_scenes("cpu", psfs, scenes, n_iter=12, sky=sky)["theta"]
+        theta = _fit_scenes("cpu", psfs, scenes, sky=sky)["theta"]
         a, b = (_fit_scenes(e, psfs, {**scenes, "theta0": theta}, n_iter=0,
                             sky=sky) for e in pair)
         np.testing.assert_array_equal(a["theta"], b["theta"])
@@ -362,55 +362,42 @@ def test_tractor_at_the_same_parameters(pair, sky, brighter):
 def test_tractor_fits_reach_the_same_minimum(pair, sky):
     """Fits from one start, scored where each stops.
 
-    A step is taken when it lowers the objective, a float32 number near 3000
-    whose last digit is 2.4e-4. So a fit stops moving when a step would gain
-    less than some of those digits, and one engine may take a step that
-    another refuses. Each stops within 20 digits, 0.005, of the minimum. In
-    units of the parameters' covariance the objective is the squared distance
-    from the minimum, so two fits stop within ``2 sqrt(0.005) = 0.14`` of each
-    other, all the parameters taken together.
-
-    A source that ends at Sersic index 0.5 sits on a step of the profile
-    table, where the objective has a slope on both sides: there the distance
-    is compared and the objective is not.
+    A fit takes one more step once a full step would gain less than 0.1 in the
+    objective, which leaves it within 0.005 of the minimum: twenty of the last
+    digits of a float32 number near 3000. In units of the parameters' covariance
+    the objective is the squared distance from the minimum, so two fits stop
+    within ``2 sqrt(0.005) = 0.14`` of each other, all the parameters taken
+    together.
     """
-    most, n_smooth = np.sqrt(20 * np.spacing(np.float32(3000))) * 2, 0
+    most = np.sqrt(20 * np.spacing(np.float32(3000))) * 2
     for seed in range(4):
         psfs, scenes = _tractor_scenes(seed)
-        a, b = (_fit_scenes(e, psfs, scenes, n_iter=12, sky=sky) for e in pair)
-        for i, active in enumerate(scenes["active"]):
+        a, b = (_fit_scenes(e, psfs, scenes, sky=sky) for e in pair)
+        for i in range(len(scenes["active"])):
             at_a, hessian = _objective(psfs, scenes, i, a["theta"][i], sky)
             at_b, _ = _objective(psfs, scenes, i, b["theta"][i], sky)
             step = (b["theta"][i] - a["theta"][i]).ravel().astype(float)
             _within("parameters, in their errors",
                     np.sqrt(step @ hessian @ step), most)
-            if min(fit["theta"][i, active, 3].min() for fit in (a, b)) > 0.55:
-                _within("objective", at_b - at_a, (most / 2) ** 2)
-                n_smooth += 1
+            _within("objective", at_b - at_a, (most / 2) ** 2)
         _within("flux, in its error",
                 (b["flux"] - a["flux"]) / a["flux_var_tot"] ** 0.5, most)
         # The prior's width is the most an ellipticity's error can be.
         _within("ellipticity", b["theta"][:, 0, 4:] - a["theta"][:, 0, 4:],
                 most * PRIOR_SIG[4])
-    assert n_smooth >= 8
 
 
 @pairs("cpu", "gpu")
 def test_tractor_fits_beside_a_bright_star(pair):
     """Galaxies next to a source of S/N 3e4: most fits agree, a few do not.
 
-    chi2 is then dominated by how well the star is modeled, and twelve steps
-    do not always bring such a fit to its minimum. Where it stops depends on
-    the rounding: NumPy and JAX on one CPU stop more than 0.14 of the flux's
-    error apart in about 4% of these scenes, by up to 1.5 times the error,
-    and a CPU and a GPU in 4 to 10%. On a real tile 2% of all scenes do
-    between a CPU and a GPU, and 1% on one device when the positions move by
-    4e-7 arcsec. The median here is near 0.03 of the error.
+    chi2 is then dominated by how well the star is modeled, and its last float32
+    digits hide the last steps of the galaxies.
     """
     shift = []
     for seed in range(30):
         psfs, scenes = _tractor_scenes(seed, brighter=1000)
-        a, b = (_fit_scenes(e, psfs, scenes, n_iter=12) for e in pair)
+        a, b = (_fit_scenes(e, psfs, scenes) for e in pair)
         shift.extend(np.abs(
             (b["flux"] - a["flux"]) / a["flux_var_tot"] ** 0.5).max(1))
     print(f"flux, in its error: median {np.median(shift):.2g}, largest"
