@@ -112,7 +112,7 @@ if EXPOSURE_MASKING == "weightmask":
             script_hash = SCRIPT_HASH,
             wm_config_hash = (path_hash(WEIGHTMASK_CONFIG)
                               if WEIGHTMASK_CONFIG else "")
-        priority: 20
+        priority: 36
         # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
         # with four.
         threads: 4

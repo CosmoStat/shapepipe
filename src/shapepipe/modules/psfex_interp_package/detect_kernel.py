@@ -43,6 +43,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 
 import galsim
+from shapepipe.utilities import threads
 import numpy as np
 from astropy.io import fits
 from scipy import ndimage
@@ -416,9 +417,8 @@ def _detection_image_jax(
     """Exact per-cell float32 FFT cross-correlation on a JAX device."""
     import jax
     import jax.numpy as jnp
-    from shapepipe.utilities import threads
 
-    if platform == "cpu" or jax.config.jax_platforms == "cpu":
+    if platform == "cpu" or not threads.jax_gpu_visible():
         threads.start_jax_on_cpu()
     dev = jax.devices(platform)[0]
     ny, nx = src.shape

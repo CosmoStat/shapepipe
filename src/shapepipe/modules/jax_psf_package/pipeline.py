@@ -19,12 +19,14 @@ import time
 from pathlib import Path
 from typing import Dict, Optional, Sequence
 
+from shapepipe.utilities import threads
+
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 _SP_PSF_BACKEND_ENV = os.environ.get("SP_PSF_BACKEND", "").strip().lower()
 if (
     _SP_PSF_BACKEND_ENV == "cpu"
     or os.environ.get("SP_NGMIX_SERVER")
-    or (not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidia0"))
+    or not threads.jax_gpu_visible()
 ):
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
 

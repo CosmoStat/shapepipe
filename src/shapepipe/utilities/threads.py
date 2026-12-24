@@ -6,6 +6,7 @@ How many cores a pipeline step may keep busy, and JAX held to that many threads.
 
 import ctypes
 import functools
+import glob
 import os
 import random
 
@@ -23,7 +24,7 @@ def jax_gpu_visible():
     """Whether a GPU may be visible to JAX, without starting XLA's client.
 
     Checks ``JAX_PLATFORMS``, ``CUDA_VISIBLE_DEVICES`` (required in Slurm GPU
-    jobs), ``/dev/nvidia0``, and ``libcuda.so.1`` (absent in ``apptainer
+    jobs), ``/dev/nvidia[0-9]*``, and ``libcuda.so.1`` (absent in ``apptainer
     --cleanenv`` without ``--nv`` even on GPU-equipped nodes).
     """
     platforms = (os.environ.get("JAX_PLATFORMS") or "").strip().lower()
@@ -31,11 +32,12 @@ def jax_gpu_visible():
         return any(p.strip() in ("gpu", "cuda") for p in platforms.split(","))
     cuda = os.environ.get("CUDA_VISIBLE_DEVICES")
     if cuda is not None:
-        if not cuda.strip() or cuda.strip().lower() == "nodevfiles":
+        val = cuda.strip().lower()
+        if not val or val == "nodevfiles" or val.startswith("-"):
             return False
     elif os.environ.get("SLURM_JOB_ID"):
         return False
-    if not os.path.exists("/dev/nvidia0"):
+    if not glob.glob("/dev/nvidia[0-9]*"):
         return False
     try:
         ctypes.CDLL("libcuda.so.1")

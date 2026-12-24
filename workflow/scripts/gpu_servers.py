@@ -62,6 +62,7 @@ def _launch(cfg, logs, name, module, extra=()):
     path = ":".join(p for p in (str(REPO / "src"), cfg.get("pythonpath")) if p)
     args += ["--nv", "--env", f"PYTHONPATH={path}",
              "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false",
+             "--env", "SP_NGMIX_SERVER=",
              *shlex.split(cfg.get("apptainer_args") or "")]
     logs = Path(logs)
     logs.mkdir(parents=True, exist_ok=True)
