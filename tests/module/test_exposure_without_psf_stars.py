@@ -49,6 +49,23 @@ def _run_exp_psf(run, config, env):
         capture_output=True, text=True)
 
 
+@pytest.mark.parametrize("config, prior", [
+    ("config_exp_jax_psf.ini", "stack5"), ("config_exp_psfex.ini", "fp_global")])
+def test_a_star_split_under_another_ratio_stops_the_stage(tmp_path, config, prior):
+    """Splits on disk that the next module does not ask for are lost stars, not
+    an exposure without any."""
+    split = tmp_path / "output/run_sp_exp_SxSePsf/setools_runner/output/rand_split"
+    split.mkdir(parents=True)
+    for ratio in (90, 10):
+        _detections(split / f"star_split_ratio_{ratio}-{DECLINED}-3.fits", 3, 30)
+    run = _run_exp_psf(tmp_path, config, {
+        "SP_PSFEX_REG_PRIOR": prior, "SP_STAR_TRAIN_RATIO": "80", "SP_STAR_TEST_RATIO": "20",
+        "SP_EXP_PSF_MODULES": "star_colour_runner, psfex_reg_runner, psfex_interp_runner"})
+    assert run.returncode == 1
+    assert 'No files found matching "star_split_ratio_80"' in run.stdout + run.stderr
+    assert not (tmp_path / "output/run_sp_exp_SxSePsf/psfex_reg_runner").exists()
+
+
 @pytest.mark.parametrize("config, prior, selection", [
     ("config_exp_jax_psf.ini", "stack5", "star_selection_hsm_gaia_90"),
     ("config_exp_jax_psf.ini", "stack5", "star_selection_hsm_gaia_dr4"),
