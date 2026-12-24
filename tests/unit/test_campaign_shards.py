@@ -121,13 +121,14 @@ def test_job_scripts_name_disks_by_their_link(monkeypatch):
 
 
 @pytest.mark.parametrize("inputs", [
-    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "/sims/$run/images/SP_exp"}])
+    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "$sky/$run/images/SP_exp"}])
 def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
     """Simulation inputs named by `$run`, in the machine's entry or the run
-    config, are the branch's in every shard."""
+    config, are the branch's in every shard, and a shorthand of the run config
+    (`sky`) is written out."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", run="1z2z_grid_1",
                   input_type="image_sims", shards={"tiles": 1}, inputs=inputs,
-                  tractor={"band_dirs": ["/sims/$run/images/bands"]})
+                  sky="/sims", tractor={"band_dirs": ["$sky/$run/images/bands"]})
     assert "/1z2z_grid_1/images/SP_tiles" in c.cfg["inputs"]["tiles"]
     for shard in c.shards:
         cfg = shards.run_config.load(

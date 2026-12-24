@@ -256,7 +256,7 @@ def fitted_psf_prior(config):
     if prior not in COLOUR_PSF_PRIORS:
         return prior, ""
     if (config.get("input_type", "data") == "image_sims"
-            and config.get("gaia_colour_cat", "none") == "none"):
+            and (config.get("gaia_colour_cat") or "none") == "none"):
         why = "the simulated stars have no colours (gaia_colour_cat)"
     elif config.get("bpz_dir") and config.get("bpz_table"):
         return prior, ""
@@ -305,33 +305,63 @@ def fetches_exposure_gaia(config):
             and (lacks_gaia_binaries(config) or lacks_star_colours(config)))
 
 
-def unknown_keys(defaults_text, run_text):
-    """The keys of a run config, those inside its mappings included, that config.yaml
-    mentions nowhere and that no value of the run config uses as $key."""
-    known = set(re.findall(r"\w+", defaults_text))
-    used = {name for match in _VAR_RE.findall(run_text) for name in match}
+def listed(defaults):
+    """The keys a run config may set, as one tree: config.yaml's own and those its
+    tables hold."""
+    kinds = defaults["input_types"]
+    tree = {}
+    for entry in kinds.values():
+        tree = merge(tree, entry)
+    for machine in defaults["machines"].values():
+        tree = merge(tree, {"shards": machine.get("shards") or {}})
+        for kind in kinds:
+            tree = merge(tree, machine.get(kind) or {})
+    tree = merge(tree, defaults)
+    tree["machines"] = {name: {**machine, **dict.fromkeys(kinds, tree)}
+                        for name, machine in defaults["machines"].items()}
+    return tree
 
-    def keys(mapping):
-        for key, value in mapping.items():
-            yield key
-            if isinstance(value, dict):
-                yield from keys(value)
-    return [k for k in keys(yaml.safe_load(run_text) or {}) if k not in known | used]
+
+def unknown_keys(tree, run, prefix=""):
+    """The dotted keys of a run config that `tree` lacks."""
+    unknown = []
+    for key, value in run.items():
+        if key not in tree:
+            unknown.append(prefix + key)
+        elif isinstance(value, dict) and isinstance(tree[key], dict):
+            unknown += unknown_keys(tree[key], value, f"{prefix}{key}.")
+    return unknown
 
 
-def load(config_yaml, run_config=None):
-    with open(config_yaml) as f:
-        text = f.read()
-    config = yaml.safe_load(text) or {}
-    if run_config:
-        with open(run_config) as f:
-            run_text = f.read()
-        if unknown := unknown_keys(text, run_text):
-            sys.exit(f"sp: {run_config} sets {', '.join(unknown)}, which "
-                     "workflow/config.yaml does not have. A setting that is gone has "
-                     "one value now, in the rule or ini file that uses it.")
-        config = merge(config, yaml.safe_load(run_text) or {})
-    return apply_defaults(config)
+def with_values(mapping):
+    """`mapping` without the keys that have none."""
+    out = {k: with_values(v) if isinstance(v, dict) else v for k, v in mapping.items()}
+    return {k: v for k, v in out.items() if v is not None and v != {}}
+
+
+def read(path):
+    with open(path) as f:
+        return yaml.safe_load(f) or {}
+
+
+def load(config_yaml, run=None):
+    """The resolved config of a run: a run config's path, its mapping, or nothing.
+
+    The run config's own shorthands (top-level names it uses as $name) are written
+    out where they are used, and gone from the result."""
+    defaults = read(config_yaml)
+    if not isinstance(run, dict):
+        run = read(run) if run else {}
+    used = {name for match in _VAR_RE.findall(str(run)) for name in match}
+    tree = listed(defaults)
+    unknown = unknown_keys(tree, run)
+    if refused := [k for k in unknown if k not in used]:
+        sys.exit(f"sp: the run config sets {', '.join(refused)}, which "
+                 "workflow/config.yaml does not have. A setting that is gone has "
+                 "one value now, in the rule or ini file that uses it.")
+    tables = {k: defaults.pop(k) for k in TABLES}
+    config = apply_defaults(merge({**with_values(defaults), **tables}, run))
+    return {k: v for k, v in config.items() if k not in unknown}
 
 
 if __name__ == "__main__":

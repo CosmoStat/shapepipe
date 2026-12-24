@@ -27,16 +27,10 @@ from epoch_cuts import (
 
 def resolve_config(config_path):
     """Resolve frozen base defaults plus the run's overlay."""
-    import yaml
-    from run_config import apply_defaults, merge
+    from run_config import load
 
     base = config_path.parent / "workflow" / "config.yaml"
-    config = apply_defaults(
-        merge(
-            yaml.safe_load(base.read_text()),
-            yaml.safe_load(config_path.read_text()),
-        )
-    )
+    config = load(base, config_path)
     return (
         Path(config["outputs"]["run_dir"]),
         Path(config["outputs"]["products_dir"]),

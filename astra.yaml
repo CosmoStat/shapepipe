@@ -106,6 +106,40 @@ outputs:
       command: >-
         shapepipe_run -c workflow/config/cfis/config_tile_Git.ini --tiles {inputs.tile_list}
         --out {output}
+  dr6_exposures:
+    label: DR6 exposures, weights and flag images
+    type: data
+    format: fits
+    description: >-
+      Source: vos:cfis/pitcairn/<expid>p.fits.fz, vos:cfis/weights/<expid>p.weight.fits.fz,
+      vos:cfis/flags/<expid>p.flag.fits.fz. The Elixir-processed 40-CCD MegaCam exposures
+      behind each tile, with their weight maps and instrument flag images: medians 339 MB,
+      15 MB and 16 MB per exposure, 16,872 exposures and about 6.3 TB in run 1. The PSF is
+      modelled on them and ngmix fits their postage stamps; the flag image is the only mask
+      that reaches pixels (masking.pixel_mask_source). Read by exp_get_images (config_exp_Gie.ini),
+      exp_split (config_exp_Sp.ini), exp_psf, exp_maps and tile_vignets. Fir fetched them
+      from CADC; Nibi symlinked /project/def-mjhudson/unions-wl/exposures.
+    inputs:
+    - dr6_tile_stacks
+    recipe:
+      command: shapepipe_run -c workflow/config/cfis/config_exp_Gie.ini --out {output}
+  healsparse_masks:
+    label: DR6 sky-fixed mask ladder (dr6-2026-09-29)
+    type: data
+    format: hsp
+    description: >-
+      Source: vos:cfis/weak_lensing/ShapePipe/masks/ (ladder dr6-2026-09-29; Fir copy /project/def-waerbeke/cdaley/fir-assets/masks/dr6-2026-09-29/).
+      Eleven boolean healsparse maps (nside 131072, True = masked), one per bit of the UNIONS
+      mask: 1 and 2 star halos, 4 star bodies, 8 manual, 1024 MaxiMask without its
+      patches of up to 16 map pixels (scripts/python/drop_small_mask_patches.py), and 16, 32, 64, 128,
+      256, 2048 for no u, g, r, i, Subaru z or Pan-STARRS z data. Made by the mask group (Mike
+      Hudson) and declared final on 29 Sep 2026. make_cat queries them at each object's XWIN_WORLD/YWIN_WORLD
+      into MASK_<bit>_<name> columns (config_tile_Mc.ini MASK_EXT_PATHS); nothing in ShapePipe
+      cuts on them (masking.sky_mask_application). Every Fir batch records the same SHA-256s
+      (ASSETS.json); a re-query of these maps on 14 tiles from every commit and both sites
+      matches the catalogue's mask columns exactly.
+    recipe:
+      command: vcp vos:cfis/weak_lensing/ShapePipe/masks/ {output}
   container_image:
     label: ShapePipe runtime image
     type: data

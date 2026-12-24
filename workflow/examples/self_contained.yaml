@@ -6,8 +6,7 @@
 #     sp submit -c self_contained.yaml
 #
 # `sp stage` fetches every input into the directories of the machine's entry in
-# workflow/config.yaml, except the photo-z weights (README.md, "What goes
-# in"). `run` and `tile_list` are all that a run of shapes in r needs.
+# workflow/config.yaml. `run` and `tile_list` are all that a run of shapes in r needs.
 run: two-tiles
 tile_list: /n23data1/cdaley/unions-pipeline/two-tiles/tiles.txt
 machine: candide

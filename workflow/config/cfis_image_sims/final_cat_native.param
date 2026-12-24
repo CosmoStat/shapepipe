@@ -1,8 +1,1 @@
-# Columns tile_detect makes from the tile and Gaia, appended to final_cat.param.
-
-OBJECT_ID
-PSF_DET
-BLEND_ID
-N_BLEND
-MASK_NATIVE
-STAR_FLAG
+../cfis/final_cat_native.param

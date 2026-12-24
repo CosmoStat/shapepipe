@@ -421,7 +421,7 @@ decisions:
       and 152 (0.023%) of the rest, mostly sharp-seeing corner CCDs whose size residual
       alone exceeds 0.08. Clean CCDs reach 0.023 in |dg| and 0.055 in |dT/T| at the 99.9th
       percentile; galaxy-trained ones span 0.053-0.16 and 0.086-0.35 (5th-95th percentiles).
-      A CCD with fewer than psf_reserve_ref_n (12) reserve stars has both thresholds
+      A CCD with fewer than 12 reserve stars (RESERVE_REF_N) has both thresholds
       widened as 1/sqrt(n), to a factor 2 at most, since 10% are held out. The size criterion
       adds 9 of the 10 galaxy-trained CCDs whose |dg| median stays below 0.04. On the develop-era
       testbed (psf_sampling_0p7, 2,406 CCDs) it rejects all 37 galaxy-trained CCDs and 3

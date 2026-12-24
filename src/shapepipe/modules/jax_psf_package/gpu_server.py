@@ -91,8 +91,6 @@ def _dispatch_request(req: dict) -> dict:
             backend=req["backend"],
             sky=bool(req.get("sky", False)),
             sky_refit_sigma=req.get("sky_refit_sigma"),
-            ncell=int(req.get("ncell", 5)),
-            min_psf_stars=int(req.get("min_psf_stars", 12)),
             n_workers=int(req.get("n_workers", 1)),
             frostz_bundle_path=req.get("frostz_bundle_path"),
             frostz_output_path=req.get("frostz_output_path"),

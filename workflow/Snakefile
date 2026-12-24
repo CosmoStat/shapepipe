@@ -29,7 +29,6 @@ Stage logs (`<unit dir>/logs/<stage>.json`) retain failure evidence separately
 from success manifests; see scripts/completeness.py for the verdict contract.
 """
 
-import ast
 import fnmatch
 import functools
 import hashlib
@@ -51,9 +50,11 @@ import run_config                                      # noqa: E402
 
 _RUN_CONFIG = os.environ.get("SP_RUN_CONFIG") or str(
     Path(workflow.snakefile).parent / "config.yaml")
-configfile: str(Path(workflow.snakefile).parent / "config.yaml")
-if os.environ.get("SP_RUN_CONFIG"):
-    workflow.configfile(os.environ["SP_RUN_CONFIG"])
+# `config` holds what the command line sets with --config, which wins.
+config.update(run_config.load(
+    Path(workflow.snakefile).parent / "config.yaml",
+    run_config.merge(run_config.read(os.environ["SP_RUN_CONFIG"])
+                     if os.environ.get("SP_RUN_CONFIG") else {}, config)))
 
 # input_type picks where the pixels come from (and config/cfis vs
 # config/cfis_image_sims); everything after ingestion is the same chain.
@@ -75,7 +76,6 @@ if config.get("machine") is not None and config["machine"] != SP_PROFILE:
         f"SP_PROFILE={SP_PROFILE!r}. Set SP_PROFILE={MACHINE}, or fix "
         f"`machine:`.")
 
-run_config.apply_defaults(config)
 _unresolved = run_config.unresolved(config)
 if _unresolved:
     raise WorkflowError(

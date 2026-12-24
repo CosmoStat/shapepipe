@@ -407,6 +407,8 @@ def test_photoz_gets_the_pinned_weights(
     url = f"{stage_cadc.VAULT}/public/frostz"
     monkeypatch.setattr(stage_cadc, "FROSTZ_BUNDLE",
                         (url, len(data), hashlib.md5(data).hexdigest()))
+    monkeypatch.setattr(stage_cadc, "VAULT", "http://vault")
+
     cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": ""},
                        frostz_photoz=True)
     weights = [f for f in stage_cadc.shared_files(cfg)
@@ -420,7 +422,7 @@ def test_photoz_gets_the_pinned_weights(
     # A different file at the default path stops the stage without overwriting it.
     Path(cfg["frostz"]["bundle"]).write_bytes(b"stale-weights")
     with pytest.raises(SystemExit, match="not the version this run reads"):
-        _fetch_shared(cfg, weights)
+        stage_cadc.check_shared(weights)
     assert Path(cfg["frostz"]["bundle"]).read_bytes() == b"stale-weights"
 
     # Custom bundle path: not fetched, and reported missing if absent.

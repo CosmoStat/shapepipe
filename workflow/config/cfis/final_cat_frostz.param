@@ -1,6 +1,6 @@
 # frostz's photo-z (run config frostz.bundle), appended to final_cat.param when
 # the stage runs. One value per tile detection; NaN where fewer than
-# frostz.min_bands bands are usable.
+# two bands are usable.
 
 # Posterior median, a random draw, half the 16-84% width, and the probability
 # within 0.06 (1 + z) of the mode

@@ -738,8 +738,6 @@ def test_end_to_end_tractor_runner_and_parquet_contract(
         "BAND_DIRS": str(tile_dir),
         "BANDS": "r,i",
         "BACKEND": "cpu",
-        "N_CELL": "2",
-        "MIN_PSF_STARS": "5",
     }
 
     # A band the tile lacks stops it before anything is measured.
@@ -1110,9 +1108,7 @@ def test_psf_wing_correction_recovers_moffat_wings():
 
     xs_a = np.array(xs, dtype=np.float64)
     ys_a = np.array(ys, dtype=np.float64)
-    psf, _, _ = tile.build_empirical_psf(
-        img, ivar, xs_a, ys_a, ncell=1, min_stars=5
-    )
+    psf, _, _ = tile.nearest_star_psfs(img, ivar, xs_a, ys_a)
     wing = tile.psf_wing_correction(img, ivar, xs_a, ys_a)
     assert 1.01 < wing < 1.10
     # Fitted star flux * wing_corr matches analytic infinite-aperture flux.

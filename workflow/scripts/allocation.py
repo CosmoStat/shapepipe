@@ -406,8 +406,8 @@ def main():
     if not (os.environ.get("SLURM_JOB_ID") and os.environ.get("SLURM_TMPDIR")):
         sys.exit("sp: --in-allocation runs every job on this machine; call it inside a "
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
-    raw = yaml.safe_load(run_cfg.read_text()) or {}
-    cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
+    raw = run_config.read(run_cfg)
+    cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
     machine = cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
     os.environ.setdefault("SP_PROFILE", machine)
     entry = cfg.get("machines", {}).get(machine) or {}
@@ -433,6 +433,7 @@ def main():
     dest.mkdir(parents=True, exist_ok=True)
 
     # The campaign as launched, with every path it writes moved onto the node.
+    raw = {k: cfg[k] for k in raw if k in cfg}
     raw["outputs"] = {**(raw.get("outputs") or {}),
                       "run_dir": str(local / "work"),
                       "products_dir": str(local / "products"),
