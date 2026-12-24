@@ -32,8 +32,8 @@ from shapepipe.modules.ngmix_package.ngmix import (
     write_empty_tile_output,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import load_tile_sed
+from shapepipe.modules.tractor_package.tile import band_filenames
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
-from shapepipe.utilities.hsc import wishes_z_names
 
 
 def open_exposures(
@@ -277,7 +277,7 @@ def ngmix_runner(
         dilate_neighbour = 1
 
     # HSC_Z_DIR (optional, environment-expanded): directory of WISHES HSC z
-    # coadds, WISHES.<tile>.z.fits. Set, the tile is fitted jointly in
+    # coadds (WISHES.<tile>.z.fits). Set, the tile is fitted jointly in
     # CFIS r and HSC z wherever z covers an object, and its catalogue, empty
     # or not, carries the z columns; absent or empty, r only.
     hsc_z_path = None
@@ -286,7 +286,7 @@ def ngmix_runner(
         if hsc_z_dir:
             paths = [
                 os.path.join(hsc_z_dir, name)
-                for name in wishes_z_names(*file_number_string.strip("-").split("-"))
+                for name in band_filenames(file_number_string, "z")
             ]
             hsc_z_path = next(filter(os.path.exists, paths), paths[0])
             w_log.info(f"HSC z coadd = {hsc_z_path}")

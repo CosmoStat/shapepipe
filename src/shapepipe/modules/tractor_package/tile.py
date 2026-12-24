@@ -688,18 +688,16 @@ def psf_fwhm_pix(psf: np.ndarray) -> float:
     return float(2.0 * (rbins[j - 1] + 0.25 + frac))
 
 
-def build_empirical_psf(
+def star_stamps(
     img: np.ndarray,
     ivar: np.ndarray,
     x_star: np.ndarray,
     y_star: np.ndarray,
-    ncell: int = 5,
-    min_stars: int = 12,
     psf_size: int = NPSF,
     r_norm: float = 12.0,
     r_sky: tuple[float, float] = (32.0, 40.0),
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Stack an empirical pixel PSF per tile cell at r-band star positions.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Cut out stars, centred and of unit flux.
 
     Stars are shifted so their r-band catalogue coordinates land on the stamp
     centre ``(psf_size - 1) / 2``. Each star's local sky pedestal is estimated
@@ -715,10 +713,6 @@ def build_empirical_psf(
         Calibrated 2D image and inverse-variance map.
     x_star, y_star : numpy.ndarray
         0-indexed r-band pixel positions of selected PSF stars.
-    ncell : int, optional
-        Grid divisions per tile axis (``ncell**2`` cells), default ``5``.
-    min_stars : int, optional
-        Minimum stars required to build a cell-specific PSF, default ``12``.
     psf_size : int, optional
         Odd PSF stamp side in pixels, default ``41``.
     r_norm : float, optional
@@ -730,8 +724,8 @@ def build_empirical_psf(
     Returns
     -------
     tuple of numpy.ndarray
-        ``(psf, n_stars_per_cell, fwhm_arcsec)`` with ``psf`` shaped
-        ``(ncell**2, psf_size, psf_size)`` float32.
+        ``(stamps, x, y, snr)`` of the stars that have every pixel and a
+        positive flux; ``snr`` is that of the flux within ``r_norm``.
 
     """
     height, width = img.shape
@@ -799,39 +793,80 @@ def build_empirical_psf(
 
     flux = (stamps * (rr_crop < r_norm)).sum(axis=(1, 2))
     clean = good_v.all(axis=(1, 2)) & (flux > 0.0)
+    snr = flux[clean] * np.sqrt(
+        ivar[iy[clean], ix[clean]] / (rr_crop < r_norm).sum()
+    )
     stamps = stamps[clean] / flux[clean, None, None]
-    xs, ys = xs[clean], ys[clean]
+    return stamps, xs[clean], ys[clean], snr
 
+
+def stack_stars(stamps: np.ndarray) -> np.ndarray:
+    """Clipped mean of :func:`star_stamps`, of unit sum within the stamp."""
+    size = stamps.shape[-1]
+    rr = np.hypot(*(np.indices((size, size)) - size // 2))
+    med = np.median(stamps, axis=0)
+    sd = 1.4826 * np.median(np.abs(stamps - med), axis=0) + 1e-12
+    wt = np.abs(stamps - med) < 3.0 * sd
+    out = (stamps * wt).sum(axis=0) / np.maximum(wt.sum(axis=0), 1)
+    out = np.where(rr < size // 2 + 0.5, out, 0.0)
+    return out / np.sum(out)
+
+
+def typical_stars(stamps: np.ndarray) -> np.ndarray:
+    """Which stamps do not stand out from the median of all."""
+    dev = np.abs(stamps - np.median(stamps, axis=0)).sum(axis=(1, 2))
+    dev_med = np.median(dev)
+    dev_mad = 1.4826 * np.median(np.abs(dev - dev_med))
+    return dev < dev_med + 3.0 * max(dev_mad, 1e-6)
+
+
+def build_empirical_psf(
+    img: np.ndarray,
+    ivar: np.ndarray,
+    x_star: np.ndarray,
+    y_star: np.ndarray,
+    ncell: int = 5,
+    min_stars: int = 12,
+    psf_size: int = NPSF,
+    r_norm: float = 12.0,
+    r_sky: tuple[float, float] = (32.0, 40.0),
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Stack an empirical pixel PSF per tile cell at r-band star positions.
+
+    Parameters
+    ----------
+    img, ivar, x_star, y_star, psf_size, r_norm, r_sky
+        As for :func:`star_stamps`.
+    ncell : int, optional
+        Grid divisions per tile axis (``ncell**2`` cells), default ``5``.
+    min_stars : int, optional
+        Minimum stars required to build a cell-specific PSF, default ``12``.
+
+    Returns
+    -------
+    tuple of numpy.ndarray
+        ``(psf, n_stars_per_cell, fwhm_arcsec)`` with ``psf`` shaped
+        ``(ncell**2, psf_size, psf_size)`` float32.
+
+    """
+    stamps, xs, ys, _ = star_stamps(
+        img, ivar, x_star, y_star, psf_size, r_norm, r_sky
+    )
     if len(stamps) == 0:
         raise ValueError("No clean stars available to construct empirical PSF")
 
-    med_star = np.median(stamps, axis=0)
-    dev = np.abs(stamps - med_star).sum(axis=(1, 2))
-    dev_med = np.median(dev)
-    dev_mad = 1.4826 * np.median(np.abs(dev - dev_med))
-    keep = dev < dev_med + 3.0 * max(dev_mad, 1e-6)
+    keep = typical_stars(stamps)
     if np.sum(keep) >= 5:
         stamps, xs, ys = stamps[keep], xs[keep], ys[keep]
+    cid = cell_index(xs, ys, img.shape, ncell)
 
-    cx = np.clip((xs / width * ncell).astype(int), 0, ncell - 1)
-    cy = np.clip((ys / height * ncell).astype(int), 0, ncell - 1)
-    cid = cy * ncell + cx
-
-    def _stack(stack_arr: np.ndarray) -> np.ndarray:
-        med = np.median(stack_arr, axis=0)
-        sd = 1.4826 * np.median(np.abs(stack_arr - med), axis=0) + 1e-12
-        wt = np.abs(stack_arr - med) < 3.0 * sd
-        out = (stack_arr * wt).sum(axis=0) / np.maximum(wt.sum(axis=0), 1)
-        out = np.where(rr_crop < psf_size // 2 + 0.5, out, 0.0)
-        return out / np.sum(out)
-
-    all_psf = _stack(stamps)
+    all_psf = stack_stars(stamps)
     n_cells = ncell * ncell
     psf = np.zeros((n_cells, psf_size, psf_size), dtype=np.float32)
     n_per_cell = np.bincount(cid, minlength=n_cells)
     for c_idx in range(n_cells):
         psf[c_idx] = (
-            _stack(stamps[cid == c_idx])
+            stack_stars(stamps[cid == c_idx])
             if n_per_cell[c_idx] >= min_stars
             else all_psf
         )

@@ -743,6 +743,19 @@ tractor:
 #   flux_mode: shape_weighted   # shape_weighted | tractor | gaap
 #   min_bands: 2
 
+# Fluxes in every band and a photo-z for each row of the finished catalogue on
+# each of its five metacalibrated images (aperture_photometry_runner,
+# config_tile_Ap.ini), to aperture_phot-<tile>.parquet beside it, row for row:
+# with them a redshift bin responds to shear as the sky's does. Naming the block
+# turns it on. It needs per_image_detection, reads the catalogue and the coadds
+# alone, and can be added to a finished campaign; no shape is measured again.
+# aperture_photometry:
+#   band_dirs: [/path/to/tiles]       # u, g, i and z; r comes from the shape fit
+#   bands: u,g,r,i,z
+#   dust_map: /path/to/sfd_ebv.fits   # HEALPix E(B-V)
+#   bundle: /path/to/frostz_bundle.npz
+#   n_workers: 1                      # threads for the photo-z
+
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
 # FLUX_SW_{g,r,i} or r_i/g_r/g_i) for a PSF with a colour term, its fit and its
 # validation; takes precedence over gaia_colour_cat (with Gaia fallback).

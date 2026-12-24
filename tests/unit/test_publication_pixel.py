@@ -8,6 +8,7 @@ from pathlib import Path
 import h5py
 import healsparse as hsp
 import numpy as np
+import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 from hats.pixel_math import compute_spatial_index
@@ -84,6 +85,25 @@ def test_a_row_of_per_image_detection_is_placed_at_its_own_position(patch):
         assert np.all(own >> 48 == pixel)
     builder.write_catalogue_metadata(root / 'own', path, 'tiles', 'test')
     assert 'hats_col_ra=RA\n' in (root / 'own/properties').read_text()
+
+
+def test_photometry_of_each_image_is_published_with_its_row(patch):
+    root, products, mask, listing, pixels, expected = patch
+    for path in products.glob('tiles/*/*/final_cat-*.hdf5'):
+        with h5py.File(path, 'a') as f:
+            f['OBJECT_ID'], f['NGMIX_SLOT'] = f['TILE_UNIQUE_ID'][()], [0, 1]
+            table = pa.table({'OBJECT_ID': f['OBJECT_ID'][()], 'NGMIX_SLOT': [0, 1],
+                              'Z_PHOT_1P': f['VALUE'][()] + 0.5})
+        pq.write_table(table, path.with_name(
+            path.name.replace('final_cat', 'aperture_phot')).with_suffix('.parquet'))
+    seen = []
+    for pixel in pixels:
+        path = builder.build_pixel(pixel, 'tiles', listing, products, root,
+                                   root / 'own', 'abc123', mask)
+        tab = pq.ParquetFile(path).read()
+        assert np.array_equal(tab['Z_PHOT_1P'], np.add(tab['VALUE'], 0.5))
+        seen += tab['VALUE'].to_pylist()
+    assert sorted(seen) == sorted(v for v, *_ in expected)
 
 
 def test_primary_column_in_overlap_and_abandonment(tmp_path):

@@ -24,6 +24,7 @@ from scipy.spatial import cKDTree
 from shapepipe.utilities.final_cat import read_final_cat
 
 import merge_star_cat
+from merge_final_cat import with_apertures
 from publication_sources import check_exposure_pixels, finished_sources
 from tile_universe import primary_mask
 
@@ -276,7 +277,13 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
             # A column list may name either key; the published one is read.
             wanted = columns and list(dict.fromkeys(
                 key if c in ('OBJECT_ID', 'TILE_UNIQUE_ID') else c for c in columns))
-            table = publish_object_id(_array_table(read_final_cat(path, wanted)), key)
+            rows = read_final_cat(path, wanted)
+            apertures = path.with_name(f'aperture_phot-{unit}.parquet')
+            if apertures.exists():
+                rows = with_apertures(rows, apertures, [
+                    n for n in pq.read_schema(apertures).names
+                    if n not in rows.dtype.names])
+            table = publish_object_id(_array_table(rows), key)
         else:
             table = _star_rows(products, unit)
         ra, dec = position_columns(kind, table.schema.names)
