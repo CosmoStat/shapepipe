@@ -43,7 +43,7 @@ def _pickup(rng, controller):
 
 def _counts(chips):
     """Turn into whole counts up to saturation, as delivered."""
-    return np.clip(np.rint(chips), None, 32767).astype(np.int16)
+    return np.clip(np.rint(chips), None, 32760).astype(np.int16)
 
 
 def _split(tmp_path, chips):
@@ -62,18 +62,23 @@ def test_pickup_goes_and_stars_stay(tmp_path, hit):
     """The streaks go, stars on them keep their light, the rest is untouched.
 
     With the pattern of 40 halves the error left is a sixth of the sky noise.
+    Saturated and dead pixels are recognized downstream by their value.
     """
     rng = np.random.default_rng(3)
     truth, pickup = _sky_and_stars(rng), _pickup(rng, CONTROLLERS[hit])
-    split = _split(tmp_path, _counts(truth + pickup))
+    delivered, truth = _counts(truth + pickup), _counts(truth)
+    delivered[2, 290:310] = truth[2, 290:310] = 0
+    delivered[truth == 32760] = 32760
+    split = _split(tmp_path, delivered)
 
-    truth = _counts(truth)
     left = split.astype(float) - truth
     on_streak = pickup != 0
     assert np.std(pickup[on_streak]) > 14
-    assert np.std(left[on_streak & (truth < 32767)]) < 5
-    assert split[on_streak & (truth == 32767)].min() > 32600
-    assert abs(np.mean(left[on_streak & (truth < 32767)])) < 0.5
+    assert np.std(left[on_streak]) < 5
+    assert abs(np.mean(left[on_streak])) < 0.5
+    no_signal = on_streak & ((truth == 0) | (truth == 32760))
+    assert no_signal.sum() > 10
+    npt.assert_array_equal(split[no_signal], truth[no_signal])
     npt.assert_array_equal(
         split[list(CONTROLLERS[1 - hit])], truth[list(CONTROLLERS[1 - hit])]
     )

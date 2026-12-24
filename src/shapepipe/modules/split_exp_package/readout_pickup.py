@@ -49,8 +49,9 @@ NEIGHBORS = np.array([-4, -3, -2, -1, 1, 2, 3, 4])
 # hold no sky, and those whose neighbors reach into them.
 MARGIN = 40
 
-# Range of an exposure's pixels.
-COUNTS = np.iinfo(np.int16)
+# What an exposure holds, in whole counts, where a pixel is saturated or dead.
+SATURATED = 32760
+DEAD = 0
 
 
 def subtract_pickup(chips):
@@ -124,10 +125,11 @@ def _clean_controller(chips):
             (templates * good[idx]).T, pixels[idx], rcond=None
         )[0]
         pickup = amplitudes @ templates * noise[owner[idx]]
-        # Exposures hold whole counts, and saturated pixels the largest.
-        image[row, col] = np.clip(
-            np.rint(image[row, col] - pickup), COUNTS.min, COUNTS.max
-        )
+        # weightmask knows saturated and dead pixels by their value.
+        before = image[row, col]
+        after = np.minimum(np.rint(before - pickup), SATURATED)
+        untouched = (before == SATURATED) | (before == DEAD)
+        image[row, col] = np.where(untouched, before, after)
     return peak
 
 
