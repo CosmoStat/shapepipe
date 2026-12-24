@@ -43,6 +43,11 @@ LOGGER = logging.getLogger(__name__)
 # Most scenes whose stamps are cut at once without worker processes.
 MAX_PART = 4096
 
+# The second look at what the fit leaves: how significant a further source has to
+# be, and how many pixels from the source beside it.
+FURTHER_SIGMA = 5.0
+FURTHER_DISTANCE = 2.5
+
 
 def _select_backend(backend: str, cpu_threads: int | None = None):
     """Resolve ``backend`` in ``{'auto', 'gpu', 'cpu', 'jax'}``.
@@ -195,6 +200,31 @@ def _fit_in_worker(arguments):
     )
 
 
+def _further_sources(further, flux, ferr):
+    """Which of the peaks left beside each source to fit as sources themselves.
+
+    ``further`` is what :func:`jax_backend.fit_scenes` returns, with positions on
+    the tile, one row per source; ``flux`` and ``ferr`` are those sources' own.
+    Returns the rows, and how many magnitudes fainter than its row's source each
+    peak is, in the band where it stands out most. Of two peaks within 2 pixels,
+    found from two sides, the more significant one counts.
+    """
+    n_bands = flux.shape[1]
+    sigma, distance = further[:, 2], further[:, 3]
+    rows = np.flatnonzero((sigma > FURTHER_SIGMA) & (distance >= FURTHER_DISTANCE))
+    rows = rows[np.argsort(-sigma[rows])]
+    if len(rows) > 1:
+        twins = cKDTree(further[rows, :2]).query_pairs(2.0, output_type="ndarray")
+        rows = np.delete(rows, np.unique(twins.max(axis=1, initial=0))) if len(twins) else rows
+    peak, error = further[rows, 4:4 + n_bands], further[rows, 4 + n_bands:]
+    band = np.argmax(peak / error, axis=1)[:, None]
+    ratio = np.take_along_axis(peak, band, 1) / np.maximum(
+        np.take_along_axis(flux[rows], band, 1),
+        np.take_along_axis(ferr[rows], band, 1),
+    )
+    return rows, -2.5 * np.log10(np.clip(ratio[:, 0], 1e-4, 1.0))
+
+
 def fit_tile_arrays(
     img: np.ndarray,
     ivar: np.ndarray,
@@ -215,6 +245,7 @@ def fit_tile_arrays(
     n_workers: int = 1,
     budget: float | None = None,
     sig_floor: float | None = None,
+    look_again: bool = False,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
@@ -260,11 +291,16 @@ def fit_tile_arrays(
         (ignored on GPU), default ``1``.
     budget : float or None, optional
         Memory budget in bytes per batch for :func:`jax_backend.chunk_for`.
+    look_again : bool, optional
+        Look for further sources in what the fits leave, and fit again, with
+        them, every source that has one on its stamp, default ``False``.
 
     Returns
     -------
     tuple
-        ``(raw_fit_dict, backend_label)``.
+        ``(raw_fit_dict, backend_label)``. The arrays have a row per catalogue
+        object, then one per further source; ``beside`` gives the row that each
+        of those was found beside, -1 for the catalogue's.
 
     """
     n_bands, height, width = img.shape
@@ -326,22 +362,17 @@ def fit_tile_arrays(
         "sersic_n": np.full(n_cat, np.nan, dtype=np.float32),
         "g1": np.full(n_cat, np.nan, dtype=np.float32),
         "g2": np.full(n_cat, np.nan, dtype=np.float32),
+        "dx": np.full(n_cat, np.nan, dtype=np.float32),
+        "dy": np.full(n_cat, np.nan, dtype=np.float32),
         "dchi2_psf": np.full(n_cat, np.nan, dtype=np.float32),
+        "further": np.full((n_cat, 4 + 2 * n_bands), np.nan, dtype=np.float32),
+        "beside": np.full(n_cat, -1, dtype=np.int64),
         "flags": np.full(n_cat, FLAG_NOT_FITTED, dtype=np.int32),
         "stamp_s": np.zeros(n_cat, dtype=np.int32),
         "k_cap": np.zeros(n_cat, dtype=np.int32),
         "n_steps": np.zeros(n_cat, dtype=np.int32),
     }
 
-    buckets = scenes.plan_scenes(
-        x,
-        y,
-        rm_clean,
-        s_sizes,
-        targets=tgt,
-        blend_id=blend_id,
-        re_pix=fr_clean,
-    )
     eng, eng_name, jax_dev = _select_backend(
         backend, cpu_threads=1 if n_workers > 1 else None
     )
@@ -351,9 +382,6 @@ def fit_tile_arrays(
     )
     if use_mp:
         eng_name = f"jax_cpu_mp{n_workers}"
-
-    theta0 = [scenes.start_params(bucket.nbr, re0) for bucket in buckets]
-    fitted = [theta.copy() for theta in theta0]
 
     @functools.cache
     def psf_k(stamp_s):
@@ -452,6 +480,10 @@ def fit_tile_arrays(
         out["sersic_n"][idx] = th_t[:, 3]
         out["g1"][idx] = th_t[:, 4]
         out["g2"][idx] = th_t[:, 5]
+        out["dx"][idx] = th_t[:, 0]
+        out["dy"][idx] = th_t[:, 1]
+        out["further"][idx] = res["further"]
+        out["further"][idx, :2] += bucket.corner[np.searchsorted(bucket.idx, idx)]
         out["dchi2_psf"][idx] = np.sum(
             res["psf_chi2"] - res["chi2b"], axis=1
         )
@@ -494,20 +526,50 @@ def fit_tile_arrays(
                 initargs=(psf,),
             ))
             feeders = stack.enter_context(ThreadPoolExecutor(n_workers + 1))
-        _fit([np.arange(len(bucket.idx)) for bucket in buckets], sky, _store)
-        # Optional second pass with sky=True only for SKYSIG-flagged targets.
-        if (not sky) and (sky_refit_sigma is not None):
-            _fit(
-                [
-                    np.flatnonzero(np.any(
-                        np.abs(out["skysig"][bucket.idx]) > sky_refit_sigma,
-                        axis=1,
-                    ))
-                    for bucket in buckets
-                ],
-                True,
-                _store_refit,
+        for second in (False, True) if look_again else (False,):
+            if second:
+                rows, fainter = _further_sources(
+                    out["further"], out["flux"], out["ferr"]
+                )
+                if not len(rows):
+                    break
+                place = out["further"][rows, :2]
+                near, _ = cKDTree(place).query(np.c_[x, y][tgt], p=np.inf)
+                tgt = np.r_[
+                    tgt[near < out["stamp_s"][tgt] / 2],
+                    len(x) + np.arange(len(rows)),
+                ]
+                x, y = np.r_[x, place[:, 0]], np.r_[y, place[:, 1]]
+                cells = np.r_[cells, cells[rows]]
+                rm_clean = np.r_[rm_clean, rm_clean[rows] + fainter]
+                fr_clean = np.r_[fr_clean, np.full(len(rows), 1.1 * fr_star)]
+                re0 = np.sqrt(np.maximum(fr_clean**2 - fr_star**2, 0.4**2))
+                s_sizes = scenes.stamp_size(rm_clean, fr_clean)
+                if blend_id is not None:
+                    blend_id = np.r_[blend_id, blend_id[rows]]
+                for key, column in out.items():
+                    out[key] = np.concatenate([column, column[rows]])
+                out["beside"][-len(rows):] = rows
+            buckets = scenes.plan_scenes(
+                x, y, rm_clean, s_sizes, targets=tgt, blend_id=blend_id,
+                re_pix=fr_clean,
             )
+            theta0 = [scenes.start_params(bucket.nbr, re0) for bucket in buckets]
+            fitted = [theta.copy() for theta in theta0]
+            _fit([np.arange(len(bucket.idx)) for bucket in buckets], sky, _store)
+            # Again, with a sky, the sources whose sky is not zero.
+            if (not sky) and (sky_refit_sigma is not None):
+                _fit(
+                    [
+                        np.flatnonzero(np.any(
+                            np.abs(out["skysig"][bucket.idx]) > sky_refit_sigma,
+                            axis=1,
+                        ))
+                        for bucket in buckets
+                    ],
+                    True,
+                    _store_refit,
+                )
 
     corr2 = np.asarray(noise_corr, dtype=np.float32) ** 2
     out["rchisq"] *= corr2[None, :]

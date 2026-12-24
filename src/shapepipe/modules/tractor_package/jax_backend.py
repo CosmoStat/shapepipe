@@ -589,6 +589,63 @@ def _shape_weighted_one(
     )
 
 
+# A point source is looked for in what a fit leaves, up to LOOK_REACH pixels
+# from the target, among the pixels nearer to the target than to any other source.
+# PSF_ERROR is the share of the fitted light that the PSF model may have wrong.
+LOOK_REACH = 12.0
+PSF_ERROR = 0.02
+
+
+def _look_again(state, scene, psf_k, fft_n):
+    """The likeliest further source near the target, in a scene's residuals.
+
+    At each pixel, the matched filter of each band gives the flux that a point
+    source there would take from the residuals, and its significance; the bands
+    add up as the root of the summed squares of the positive ones. Returns, for
+    the highest peak: x and y on the stamp, the significance, the distance to
+    the target, and then each band's flux and its error.
+    """
+    n_bands, stamp_s = scene.data.shape[:2]
+    shape = n_bands, stamp_s, stamp_s
+    resid = state.resid.reshape(shape)
+    model = jnp.einsum("bk,kbp->bp", state.flux[:, :-1], state.templates)
+    s2 = (fft_n, fft_n)
+
+    def through(image, kernel_k):
+        k = jnp.fft.rfft2(image, s=s2) * jnp.conj(kernel_k)
+        return jnp.fft.irfft2(k, s=s2)[:, :stamp_s, :stamp_s]
+
+    psf2_k = jnp.fft.rfft2(jnp.fft.irfft2(psf_k, s=s2) ** 2)
+    num = through(resid * scene.ivar, psf_k)
+    den = jnp.maximum(through(scene.ivar, psf2_k), 0.0)
+    light = through(model.reshape(shape) * scene.ivar, psf_k)
+    seen = den > 0.2 * den.max(axis=(-2, -1), keepdims=True)
+    noise = jnp.sqrt(jnp.maximum(den + (PSF_ERROR * light) ** 2, 1e-30))
+    nu = jnp.where(seen, num / noise, 0.0)
+    total = jnp.sqrt((jnp.maximum(nu, 0.0) ** 2).sum(axis=0))
+
+    yy, xx = jnp.mgrid[:stamp_s, :stamp_s]
+    x, y = scene.x0 + state.theta[:, 0], scene.y0 + state.theta[:, 1]
+    d2 = jnp.where(
+        scene.active[:, None, None],
+        (xx - x[:, None, None]) ** 2 + (yy - y[:, None, None]) ** 2,
+        jnp.inf,
+    )
+    # Off the stamp's rim, where a peak may be the wing of a source outside.
+    inner = (jnp.minimum(xx, yy) >= 4) & (jnp.maximum(xx, yy) < stamp_s - 4)
+    ours = inner & (d2[0] <= d2.min(axis=0)) & (d2[0] < LOOK_REACH**2)
+    top = jax.lax.reduce_window(
+        total, -jnp.inf, jax.lax.max, (3, 3), (1, 1), "SAME"
+    )
+    at = jnp.argmax(jnp.where(ours & (total == top), total, -jnp.inf))
+    j, i = at // stamp_s, at % stamp_s
+    den = jnp.maximum(den[:, j, i], 1e-30)
+    return jnp.concatenate([
+        jnp.array([i, j, total[j, i], jnp.sqrt(d2[0, j, i])]),
+        num[:, j, i] / den, noise[:, j, i] / den,
+    ]).astype(jnp.float32)
+
+
 def _finish(state, scene, psf_k, tables, sky, sig_floor):
     """What the catalogue takes from a fit: the target's fluxes and errors."""
     kx, ky, tbl, stamp_s, fft_n = _grid(tables)
@@ -658,6 +715,7 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor):
         converged=state.converged,
         n_steps=state.n_steps,
         bound_hit=_bound_hit_target(state.theta[0]),
+        further=_look_again(state, scene, psf_k, fft_n),
         flux=flux,
         flux_ivar=single(1.0 / var_fixed),
         flux_var_tot=single(var_fixed + var_shape),
