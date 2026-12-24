@@ -89,21 +89,16 @@ def test_a_gaia_file_that_is_not_there_stops_the_run(tmp_path, resolve_dag):
             pass
 
 
-def test_tile_detect_masks_the_stars_fetched_for_its_tile(
-        tmp_path, resolve_dag):
-    """Each tile's stars are fetched before it is detected on, unless one file
-    holds them."""
-    c = _make_campaign(tmp_path / "campaign")
+def test_a_tile_reads_the_stars_of_the_whole_survey(tmp_path, resolve_dag):
+    """DR3's for its star masks, DR4's for the binaries, unless the run names others."""
+    c = _make_campaign(tmp_path / "campaign", gaia_binary_cat=None)
+    del c.config["gaia_binary_cat"]
+    c.write_config()
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_detect"):
-            stars = c.run_dir / "tiles" / job.wildcards.shard / job.wildcards.tile / "gaia_stars.npz"
-            assert job.input.gaia == str(stars)
-            assert f"export SP_GAIA_STAR_CAT='{stars}'" in job.params.pre
-        assert len(r.jobs_for("tile_gaia_stars")) == len(c.tiles)
-    gaia = tmp_path / "stars.npz"
-    gaia.write_bytes(b"")
-    with resolve_dag(_make_campaign(tmp_path / "one-file", gaia_star_cat=str(gaia))) as r:
-        assert "tile_gaia_stars" not in r.declared_rule_names
+            for key, name in (("STAR", "gaia_dr3_unions.h5"), ("BINARY", "gaia_dr4_unions.h5")):
+                assert (f"export SP_GAIA_{key}_CAT='{c.root}/inputs/aux/{name}'"
+                        in job.params.pre)
 
 
 def _phot_fixtures(root):

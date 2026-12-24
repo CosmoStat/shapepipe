@@ -208,19 +208,6 @@ class Campaign:
         return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
                                  self.fetched_bands(shard))
 
-    def missing_gaia(self, shards):
-        """The tiles and exposures of shards with images on disk whose Gaia stars a
-        run reads in `inputs.gaia`, which lacks them."""
-        inputs = self.cfg["inputs"]
-        if not inputs.get("gaia"):
-            return []
-        tiles = [t for s in shards for t in self.shards[s]]
-        fields = tiles if run_config.fetches_gaia(self.cfg) else []
-        # Image simulations are read where they are; `sp stage` names only survey files.
-        if self.cfg["input_type"] == "data" and run_config.fetches_exposure_gaia(self.cfg):
-            fields = fields + stage_cadc.tile_exposures(tiles, inputs)
-        return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
-
     def job_name(self, shard):
         return f"sp-{self.run}-{shard.removeprefix('shard_')}"
 
@@ -284,9 +271,6 @@ def cmd_stage(c, a):
         stage_cadc.check_archive(blocks, inputs, stage_cadc.CERT)
     stage_cadc.stage(
         blocks, inputs, connections=a.connections,
-        gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(c.cfg),
-        exposure_gaia=(bool(inputs.get("gaia"))
-                       and run_config.fetches_exposure_gaia(c.cfg)),
         held=inputs.get("held") or (),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
@@ -353,8 +337,7 @@ class Stream:
         self.failed = collections.Counter()
         self.find_done(c.shards)
         self.ready = {s for s in c.shards if s not in self.done
-                      and self.exposures(s) is not None and c.staged(s)
-                      and not c.missing_gaia([s])}
+                      and self.exposures(s) is not None and c.staged(s)}
 
     def exposures(self, shard):
         f = self.c.root / shard / "exposures.txt"

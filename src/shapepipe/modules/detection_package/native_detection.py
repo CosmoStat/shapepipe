@@ -17,12 +17,15 @@ Gaia alone (:func:`native_columns`):
   star-body or star-halo bits)
 """
 
+import os
+
 import numpy as np
-from astropy.io import fits
 from scipy.signal import find_peaks
 from scipy.spatial import cKDTree
 
+from shapepipe.pipeline.str_handler import gaia_binary
 from shapepipe.utilities import cfis
+from shapepipe.utilities.gaia import stars_near
 
 # MASK_NATIVE bit definitions (Stage 2 interface contract).
 MASK_STAR_HALO = 1
@@ -93,101 +96,16 @@ def _chord(arcsec):
     return 2.0 * np.sin(0.5 * rad)
 
 
-def load_gaia_catalogue(path):
-    """Load Gaia DR3 bright stars (and optional binaries) from npz or FITS.
+def load_gaia_stars(path, ra, dec):
+    """Positions and G magnitudes of Gaia's stars around the objects at ``ra``, ``dec``.
 
-    Supports ``.npz`` written by ``workflow/scripts/build_gaia_binaries.py
-    --include-stars`` (``star_ra``, ``star_dec``, ``phot_g_mean_mag``, plus
-    binary ``ra``, ``dec``), standalone Gaia ``.npz`` (``ra``, ``dec``,
-    ``phot_g_mean_mag`` or ``gmag``), and FITS tables with ``RA``/``DEC`` and
-    ``PHOT_G_MEAN_MAG``/``G``.
+    ``path`` is the survey-wide table (``.h5``) or, for a simulation, an ``.npz``
+    file of ``ra``, ``dec`` and ``phot_g_mean_mag``.
     """
-    path = str(path)
-    out = {
-        "star_ra": np.zeros(0, dtype=np.float64),
-        "star_dec": np.zeros(0, dtype=np.float64),
-        "star_g": np.zeros(0, dtype=np.float64),
-        "bin_ra": np.zeros(0, dtype=np.float64),
-        "bin_dec": np.zeros(0, dtype=np.float64),
-    }
-    if path.endswith(".npz"):
-        with np.load(path, allow_pickle=False) as z:
-            files = set(z.files)
-            if {"star_ra", "star_dec"}.issubset(files):
-                out["star_ra"] = np.asarray(z["star_ra"], dtype=np.float64)
-                out["star_dec"] = np.asarray(z["star_dec"], dtype=np.float64)
-                gkey = next(
-                    (
-                        k
-                        for k in ("phot_g_mean_mag", "star_gmag", "gmag", "g")
-                        if k in files
-                    ),
-                    None,
-                )
-                if gkey is None:
-                    raise ValueError(f"Gaia npz {path} lacks magnitude column")
-                out["star_g"] = np.asarray(z[gkey], dtype=np.float64)
-                if {"ra", "dec"}.issubset(files):
-                    out["bin_ra"] = np.asarray(z["ra"], dtype=np.float64)
-                    out["bin_dec"] = np.asarray(z["dec"], dtype=np.float64)
-            elif {"ra", "dec"}.issubset(files):
-                gkey = next(
-                    (
-                        k
-                        for k in ("phot_g_mean_mag", "gmag", "g")
-                        if k in files
-                    ),
-                    None,
-                )
-                if gkey is not None:
-                    out["star_ra"] = np.asarray(z["ra"], dtype=np.float64)
-                    out["star_dec"] = np.asarray(z["dec"], dtype=np.float64)
-                    out["star_g"] = np.asarray(z[gkey], dtype=np.float64)
-                    if "is_binary" in files:
-                        bm = np.asarray(z["is_binary"], dtype=bool)
-                        out["bin_ra"] = out["star_ra"][bm]
-                        out["bin_dec"] = out["star_dec"][bm]
-                else:
-                    # Binary-only catalogue (ra, dec without magnitudes)
-                    out["bin_ra"] = np.asarray(z["ra"], dtype=np.float64)
-                    out["bin_dec"] = np.asarray(z["dec"], dtype=np.float64)
-            else:
-                raise ValueError(
-                    f"Gaia npz {path} must contain star_ra/star_dec or ra/dec"
-                )
-        return out
-
-    with fits.open(path, memmap=False) as hdul:
-        hdu = next(
-            (
-                h
-                for h in hdul
-                if h.data is not None and getattr(h.data, "names", None)
-            ),
-            None,
-        )
-        if hdu is None:
-            raise ValueError(f"No table HDU found in Gaia catalogue {path}")
-        names = {n.lower(): n for n in hdu.data.names}
-        ra_col = names.get("ra") or names.get("star_ra")
-        dec_col = names.get("dec") or names.get("star_dec")
-        g_col = (
-            names.get("phot_g_mean_mag")
-            or names.get("gmag")
-            or names.get("g")
-        )
-        if not (ra_col and dec_col and g_col):
-            raise ValueError(
-                f"Gaia FITS {path} needs RA, DEC, and PHOT_G_MEAN_MAG/G"
-            )
-        out["star_ra"] = np.asarray(hdu.data[ra_col], dtype=np.float64)
-        out["star_dec"] = np.asarray(hdu.data[dec_col], dtype=np.float64)
-        out["star_g"] = np.asarray(hdu.data[g_col], dtype=np.float64)
-        if "is_binary" in names:
-            bm = np.asarray(hdu.data[names["is_binary"]], dtype=bool)
-            out["bin_ra"] = out["star_ra"][bm]
-            out["bin_dec"] = out["star_dec"][bm]
-    return out
+    if path.endswith(".h5"):
+        return stars_near(path, ra, dec, ["ra", "dec", "phot_g_mean_mag"])
+    with np.load(path) as z:
+        return [z[c].astype(float) for c in ("ra", "dec", "phot_g_mean_mag")]
 
 
 def compute_blend_groups(seg, numbers):
@@ -454,22 +372,17 @@ def select_tile_stars(
     flags,
     mask_native,
     *,
-    ra=None,
-    dec=None,
-    bin_ra=None,
-    bin_dec=None,
+    binary=None,
     r_min=18.0,
     r_max=22.0,
     half_width=0.12,
-    binary_veto_arcsec=1.0,
 ):
     """Select clean unsaturated point sources on the tile's stellar locus.
 
     Excludes SExtractor-flagged objects and ``MASK_PIXEL_DEFECT`` /
     ``MASK_NO_R_DATA`` but explicitly does **not** veto on ``MASK_STAR_BODY``
     or ``MASK_STAR_HALO`` (bright PSF stars sit inside their own star-body
-    mask). When Gaia DR3 binary coordinates are supplied, vetoes objects within
-    ``binary_veto_arcsec``.
+    mask), nor objects that ``binary`` marks as Gaia's binaries.
 
     Returns
     -------
@@ -521,42 +434,8 @@ def select_tile_stars(
         mode = float(centres[int(np.argmax(smooth))])
 
     star_flag = base & (np.abs(fr - mode) < half_width)
-
-    if (
-        star_flag.any()
-        and ra is not None
-        and dec is not None
-        and bin_ra is not None
-        and bin_dec is not None
-        and len(bin_ra) > 0
-    ):
-        cand_idx = np.flatnonzero(star_flag)
-        cand_xyz = _unit_xyz(
-            np.asarray(ra)[cand_idx], np.asarray(dec)[cand_idx]
-        )
-        b_xyz = _unit_xyz(bin_ra, bin_dec)
-        veto_r = float(_chord(binary_veto_arcsec))
-        # Build the tree on the small per-tile candidate set (~400 stars) and
-        # prefilter binaries to the tile bounding sphere so survey-wide Gaia
-        # catalogues stay fast.
-        centre = cand_xyz.mean(axis=0)
-        cnorm = np.linalg.norm(centre)
-        if cnorm > 0:
-            centre /= cnorm
-            tile_r = float(
-                np.max(np.linalg.norm(cand_xyz - centre, axis=1))
-            )
-            near = np.linalg.norm(b_xyz - centre, axis=1) <= (
-                tile_r + veto_r + 1e-4
-            )
-            b_xyz = b_xyz[near]
-        if len(b_xyz):
-            c_tree = cKDTree(cand_xyz)
-            hits = c_tree.query_ball_point(b_xyz, veto_r)
-            for h in hits:
-                if h:
-                    star_flag[cand_idx[h]] = False
-
+    if binary is not None:
+        star_flag &= binary == 0
     return star_flag, mode
 
 
@@ -581,7 +460,7 @@ def native_columns(
     tile_id : int
         The tile's number, in ``OBJECT_ID``
     gaia_path : str, optional
-        Gaia stars, for the bright-star bits and the binaries' veto
+        Gaia stars, for the bright-star bits
 
     Returns
     -------
@@ -594,20 +473,17 @@ def native_columns(
         columns["XWIN_IMAGE"] - 1, columns["YWIN_IMAGE"] - 1, columns["FLAGS"],
         labels, numbers, weight, image=image, saturate=saturate,
     )
-    gaia = {}
-    if gaia_path:
-        gaia = load_gaia_catalogue(gaia_path)
-        if len(gaia["star_ra"]) == 0 and w_log is not None:
+    if gaia_path and len(ra):
+        star_ra, star_dec, star_g = load_gaia_stars(gaia_path, ra, dec)
+        if len(star_ra) == 0 and w_log is not None:
             w_log.warning(
                 f"{gaia_path} holds no star with a magnitude: MASK_NATIVE marks"
                 " no bright star"
             )
-        mask |= compute_gaia_star_masks(
-            ra, dec, gaia["star_ra"], gaia["star_dec"], gaia["star_g"]
-        )
+        mask |= compute_gaia_star_masks(ra, dec, star_ra, star_dec, star_g)
     stars, locus = select_tile_stars(
         columns["MAG_AUTO"], columns["FLUX_RADIUS"], columns["FLAGS"], mask,
-        ra=ra, dec=dec, bin_ra=gaia.get("bin_ra"), bin_dec=gaia.get("bin_dec"),
+        binary=gaia_binary(ra, dec) if "SP_GAIA_BINARY_CAT" in os.environ else None,
     )
     if w_log is not None:
         w_log.info(

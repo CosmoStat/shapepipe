@@ -432,13 +432,14 @@ def test_photoz_gets_the_pinned_weights(
         stage_cadc.missing_inputs(custom)[-1])
 
 
-def test_the_stars_of_gaia_dr4_are_pinned_in_the_vault(tmp_path, small_masks):
-    """For whatever star selection rejects binaries, unless the run names its own."""
-    names = [f.dest.name for f in stage_cadc.shared_files(_data_config(tmp_path))]
-    assert run_config.GAIA_DR4 not in names
+def test_gaias_stars_are_pinned_in_the_vault():
+    """Each table once, though DR3's gives both the masks' stars and the colours."""
     cfg = run_config.load(SCRIPTS.parent / "config.yaml", {"run": "r", "machine": "fir"})
-    assert [f.url for f in stage_cadc.shared_files(cfg) if str(f.dest) == cfg["gaia_binary_cat"]
-            ] == [stage_cadc.GAIA_DR4[0]]
+    assert cfg["gaia_star_cat"] == cfg["gaia_colour_cat"]
+    for key, pin in (("gaia_star_cat", stage_cadc.GAIA_DR3),
+                     ("gaia_binary_cat", stage_cadc.GAIA_DR4)):
+        assert [f.url for f in stage_cadc.shared_files(cfg) if str(f.dest) == cfg[key]
+                ] == [pin[0]]
 
 
 def test_the_masks_staged_are_those_the_catalogue_reads():

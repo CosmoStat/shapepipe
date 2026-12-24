@@ -20,9 +20,10 @@ REQUIRED = ("run", "machine", "tile_list", "inputs.tiles", "inputs.exposures",
 # outside the container.
 BANDS = ("u", "g", "r", "i", "z", "z2")
 # Files of `inputs.aux`, which `sp stage` fetches: the dust map, the photo-z weights and
-# the stars of Gaia DR4 over the whole survey.
+# the stars of Gaia over the whole survey, DR3's magnitudes and colours, DR4's binaries.
 DUST_MAP = "sfd_ebv.fits"
 FROSTZ_BUNDLE = "frostz_bundle-v1-own.npz"
+GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
 # its colour term. tests/module/test_psfex_reg.py holds them to psfex_reg.py.
@@ -88,7 +89,7 @@ def expand(config):
 def derive(config):
     """Fill, in place, the paths that follow from other keys. With photometry the bands'
     coadds are in `inputs.tiles`, where the joint fit finds Subaru's z too, on data; the
-    files all tiles read are in `inputs.aux`."""
+    files all tiles read are in `inputs.aux`, which simulations do not have."""
     inputs = config.setdefault("inputs", {})
     aux, data = inputs.get("aux"), config["input_type"] == "data"
     tractor = config.setdefault("tractor", {})
@@ -102,8 +103,11 @@ def derive(config):
             config.setdefault("hsc_z_dir", inputs.get("tiles"))
     if not config["hsc_z_fit"]:
         config.pop("hsc_z_dir", None)
-    if aux and config["psf_star_selection"] != "star_selection":
-        config["gaia_binary_cat"] = config.get("gaia_binary_cat") or f"{aux}/{GAIA_DR4}"
+    if aux:
+        config.setdefault("gaia_star_cat", f"{aux}/{GAIA_DR3}")
+        config.setdefault("gaia_binary_cat", f"{aux}/{GAIA_DR4}")
+        if lacks_star_colours(config):
+            config["gaia_colour_cat"] = f"{aux}/{GAIA_DR3}"
     return config
 
 
@@ -209,13 +213,6 @@ def fitted_psf_prior(config):
     return PIXEL_PSF_PRIORS[prior], why
 
 
-def fetches_gaia(config):
-    """Whether the run gets each tile's Gaia stars itself: its catalogue
-    masks them, on real sky, and no `gaia_star_cat` holds them already."""
-    return (config.get("input_type", "data") == "data"
-            and not config.get("gaia_star_cat"))
-
-
 def lacks_star_colours(config):
     """Whether the fitted PSF model has a colour term and no file named in the
     run config holds the stars' colours."""
@@ -224,13 +221,6 @@ def lacks_star_colours(config):
             and not any(config.get(k) for k in
                         ("gaia_colour_cat", "own_star_colour_cat", "bpz_dir"))
             and not get(config, "inputs.star_colours"))
-
-
-def fetches_exposure_gaia(config):
-    """Whether the run gets the Gaia stars around each exposure itself: on real
-    sky, where the PSF fit needs their colours."""
-    return (config["input_type"] == "data" and config["psf_model"] == "psfex"
-            and lacks_star_colours(config))
 
 
 def listed(defaults):

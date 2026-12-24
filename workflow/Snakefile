@@ -123,8 +123,7 @@ if _missing := stage_cadc.missing_inputs(config):
 # PSF star selection, config/<input>/<psf_star_selection>.setools exported as
 # SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
 # `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
-# bright-star locus and vetoes Gaia DR3 binaries, from `gaia_binary_cat` or
-# fetched around each exposure (rule exp_gaia_stars);
+# bright-star locus and vetoes the Gaia binaries of `gaia_binary_cat`;
 # `star_selection_hsm_gaia_90` is the same with a 90/10 split;
 # `star_selection_hsm_gaia_all` fits every selected star with no reserve;
 # `star_selection_hsm_gaia_dr4` takes adaptive-moment size within 12% of the
@@ -175,8 +174,7 @@ def refuse_missing_gaia_cats(selection, psf_model, cats, where):
         raise WorkflowError(
             f"psf_star_selection={selection} selects the PSF stars with Gaia, so "
             f"{' and '.join(missing)} must name a catalogue on disk for {where}: "
-            "workflow/scripts/build_gaia_dr4_unions.py or "
-            "workflow/scripts/build_gaia_binaries.py builds one of the sky, and "
+            "workflow/scripts/build_gaia_dr4_unions.py builds that of the sky, and "
             "README.md, \"Image simulations\", says what a simulation writes. "
             "Write gaia_binary_cat: none to keep binaries on data, or "
             "psf_star_selection: star_selection to need none.")
@@ -184,7 +182,6 @@ def refuse_missing_gaia_cats(selection, psf_model, cats, where):
 
 GAIA_BINARY_CAT = config.get("gaia_binary_cat") or ""
 GAIA_STAR_CAT = str(config.get("gaia_star_cat") or "")
-FETCH_EXP_GAIA = run_config.fetches_exposure_gaia(config)
 _gaia_cats = {"gaia_binary_cat": GAIA_BINARY_CAT}
 if INPUT_TYPE == "image_sims":
     # Simulated stars are in no archive: the simulation names them for the tile's
@@ -301,10 +298,7 @@ for _key, _path in (("gaia_colour_cat", GAIA_COLOUR_CAT),
 
 if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
     raise WorkflowError(
-        f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk; build one "
-        "with workflow/scripts/build_gaia_binaries.py --include-stars.")
-# Unset, a data run fetches each tile's stars (rule tile_gaia_stars).
-FETCH_GAIA = run_config.fetches_gaia(config)
+        f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk.")
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
@@ -433,16 +427,6 @@ if TRACTOR_PHOTOMETRY:
         if not Path(_bd).is_dir():
             raise WorkflowError(
                 f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
-if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
-                          or OWN_STAR_COLOUR_CAT or BPZ_DIR
-                          or INPUTS.get("star_colours")
-                          or FETCH_EXP_GAIA):
-    raise WorkflowError(
-        f"psfex_reg_prior={PSFEX_REG_PRIOR!r} fits a colour term, so "
-        "gaia_colour_cat must name a Gaia star-colour table on disk (or set "
-        "own_star_colour_cat, bpz_dir, or inputs.star_colours). Write "
-        "gaia_colour_cat: none to give every PSF star the mean UNIONS star's "
-        "colour.")
 if not TRACTOR_PHOTOMETRY:
     logger.info("tractor.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")

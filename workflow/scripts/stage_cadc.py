@@ -7,12 +7,9 @@ every tile it is given, image and weight in r and in each band measured, into
 `inputs.exposures`. The HISTORY cards of the r coadd's header name the exposures; the
 archive sends that header without the image.
 
-A run that masks Gaia's stars itself (run_config.fetches_gaia) also gets the stars around
-each tile, and one that colours its PSF stars with Gaia (run_config.fetches_exposure_gaia)
-those around each exposure, from ESA's archive into `inputs.gaia`, for compute nodes that
-cannot reach it. The files all tiles read (`shared_files`) come first, each checked against
-the md5 held here: the UNIONS sky masks into `inputs.masks`, and into `inputs.aux` the stars
-of Gaia DR4 from the vault, the dust map from Zenodo and the photo-z weights from a GitHub
+The files all tiles read (`shared_files`) come first, each checked against the md5 held
+here: the UNIONS sky masks into `inputs.masks`, and into `inputs.aux` Gaia's stars over the
+whole survey from the vault, the dust map from Zenodo and the photo-z weights from a GitHub
 release.
 
 One thread holds all connections (200 unless told otherwise), each of which
@@ -49,7 +46,6 @@ from typing import NamedTuple
 from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import build_gaia_binaries  # noqa: E402
 import run_config  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
@@ -95,8 +91,10 @@ MASKS = {f"mask_ugriz_nside131072_{name}.hsp": pin for name, pin in {
     "patches-over-16px_n1024": (345741120, "3e4773527272f011e8526ebd0d035cec"),
     "n2048": (36665280, "aae7ffd2cc63782fcf1c1f10a6c24d4a"),
 }.items()}
-# The stars of Gaia DR4 over the whole survey, their binaries marked, of 23 Dec 2026
-# (build_gaia_dr4_unions.py): address, size and md5.
+# Gaia's stars over the whole survey, DR3's with their colours (build_gaia_dr3_unions.py)
+# and DR4's with their binaries marked (build_gaia_dr4_unions.py): address, size and md5.
+GAIA_DR3 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR3}",
+            0, "PIN")
 GAIA_DR4 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR4}",
             1670051631, "76701ac3c1167ab8b10f14501bdb8e12")
 # E(B-V) of Schlegel, Finkbeiner & Davis (1998) as a HEALPix map (NSIDE 2048),
@@ -133,12 +131,14 @@ def shared_files(cfg):
     files = [SharedFile(masks / name, f"{VAULT}/{MASKS_DIR}/{name}", size, md5)
              for name, (size, md5) in MASKS.items()]
     for path, name, pin in (
+            (cfg.get("gaia_star_cat"), run_config.GAIA_DR3, GAIA_DR3),
+            (cfg.get("gaia_colour_cat"), run_config.GAIA_DR3, GAIA_DR3),
             (cfg.get("gaia_binary_cat"), run_config.GAIA_DR4, GAIA_DR4),
             (_dust_map(cfg), run_config.DUST_MAP, DUST_MAP),
             (run_config.photoz_bundle(cfg), run_config.FROSTZ_BUNDLE, FROSTZ_BUNDLE)):
         if path == str(aux / name):
             files.append(SharedFile(aux / name, *pin))
-    return files
+    return list(dict.fromkeys(files))
 
 
 def _dust_map(cfg):
@@ -148,7 +148,9 @@ def _dust_map(cfg):
 
 def missing_by_hand(cfg):
     """One line for each file the run config names that is not on disk."""
-    named = {"gaia_binary_cat": cfg.get("gaia_binary_cat"),
+    named = {"gaia_star_cat": cfg.get("gaia_star_cat"),
+             "gaia_binary_cat": cfg.get("gaia_binary_cat"),
+             "gaia_colour_cat": cfg.get("gaia_colour_cat"),
              "tractor.dust_map": _dust_map(cfg),
              "frostz.bundle": run_config.photoz_bundle(cfg)}
     fetched = {str(f.dest) for f in shared_files(cfg)}
@@ -181,42 +183,6 @@ def tile_files(tile, inputs, bands=("r",)):
 
 def exp_paths(exp, inputs):
     return [Path(inputs["exposures"]) / f"{exp}p{suf}" for suf, _ in EXP_FILES]
-
-
-def gaia_path(field, inputs):
-    """The staged Gaia stars around a tile (XXX.YYY) or an exposure (7 digits),
-    which rules tile_gaia_stars and exp_gaia_stars copy."""
-    return Path(inputs["gaia"]) / f"gaia-{field}.npz"
-
-
-def fetch_gaia(field, inputs):
-    """Fetch the stars around a tile, or an exposure that is on disk, to
-    inputs.gaia atomically; an existing file is kept."""
-    dest = gaia_path(field, inputs)
-    if dest.is_file():
-        return 0
-    if "." in field:
-        center = build_gaia_binaries.tile_center_radec(field)
-        pad_deg = build_gaia_binaries.TILE_PAD_DEG
-    else:
-        center = build_gaia_binaries.pointing(exp_paths(field, inputs)[0])
-        pad_deg = build_gaia_binaries.EXPOSURE_PAD_DEG
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(f".part.{dest.name}.{os.getpid()}")
-    build_gaia_binaries.build_catalogue([center], part, pad_deg=pad_deg, include_stars=True)
-    os.replace(part, dest)
-    return dest.stat().st_size
-
-
-def fetch_gaia_stars(fields, inputs, streams=8):
-    """Fetch the Gaia stars of the tiles and exposures that have no file in
-    inputs.gaia."""
-    missing = [f for f in fields if not gaia_path(f, inputs).is_file()]
-    if missing:
-        print(f"[gaia] fetching the stars around {len(missing)} tile(s) and exposure(s) "
-              f"into {inputs['gaia']}", flush=True)
-    with concurrent.futures.ThreadPoolExecutor(streams) as ex:
-        list(ex.map(lambda f: fetch_gaia(f, inputs), missing))
 
 
 def header_exposures(f, name):
@@ -597,8 +563,7 @@ def check_archive(blocks, inputs, cert):
 
 
 def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
-          gaia=False, exposure_gaia=False, held=(),
-          exposure_list=None):
+          held=(), exposure_list=None):
     """Fetch the images of blocks of tiles, [(tiles, bands), ...], in their order.
 
     A file that one of the directories `held` has is linked instead. The exposures
@@ -637,10 +602,6 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
               + ", ".join(sorted(p.name for p in refused))
               + ". Run it again: it fetches only what is missing.", file=sys.stderr)
         sys.exit(REFUSED)
-    if gaia:
-        fetch_gaia_stars(tiles, inputs)
-    if exposure_gaia:
-        fetch_gaia_stars(sorted({e for es in exposures.values() for e in es}), inputs)
     if tiles:
         print(f"[stage] complete: {len(tiles)} tiles, "
               f"{len({e for es in exposures.values() for e in es})} exposures")

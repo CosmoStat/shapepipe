@@ -78,7 +78,7 @@ class Campaign:
         aux = self.root / "inputs" / "aux"
         aux.mkdir(parents=True)
         for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.FROSTZ_BUNDLE,
-                     stage_cadc.run_config.GAIA_DR4):
+                     stage_cadc.run_config.GAIA_DR3, stage_cadc.run_config.GAIA_DR4):
             (aux / name).touch()
         (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"
@@ -94,7 +94,6 @@ class Campaign:
             "inputs": {
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",
-                "gaia": "",
             },
             "outputs": {
                 "run_dir": "$base_dir/scratch/$run",
@@ -105,7 +104,7 @@ class Campaign:
             "psf_dict": str(self.root / "psf_dict.pickle")
             if self.psf_model == "fake" else "",
             "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
-            # Data runs fetch each tile's stars; a simulation names its own.
+            # Data read those of the survey; a simulation names its own.
             **({"gaia_star_cat": str(gaia_cat)}
                if (self.input_type, self.psf_model) == ("image_sims", "psfex") else {}),
             "clean": True,

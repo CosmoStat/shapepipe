@@ -65,9 +65,10 @@ def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag)
         ngmix = dag.jobs_for("tile_ngmix")[0].params.pre
         psf = dag.jobs_for("exp_psf")[0].params.pre
         merge = dag.jobs_for("final_cat_merge")[0].shellcmd
-    assert {"tile_tractor", "tile_aperture", "exp_gaia_stars"} <= rules
+    assert {"tile_tractor", "tile_aperture"} <= rules
     assert f"export SP_HSC_Z_DIR='{tiles}'" in ngmix
     assert "export SP_PSFEX_REG_PRIOR='stack5'" in psf
+    assert f"export SP_GAIA_COLOUR_CAT='{campaign.root}/inputs/aux/gaia_dr3_unions.h5'" in psf
     for name in ("hsc_z", "native", "per_image", "colour", "tractor", "frostz"):
         assert f"final_cat_{name}.param" in merge
     assert "--aperture-param" in merge

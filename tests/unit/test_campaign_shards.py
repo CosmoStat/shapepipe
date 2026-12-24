@@ -219,61 +219,6 @@ def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     assert not (dest / "COMPLETE.json").exists()
 
 
-@pytest.fixture
-def gaia_service(monkeypatch):
-    """Stand in for the Gaia archive: the (fields, padding) asked for; `down`
-    holds the names of files it fails to give."""
-    asked, down = [], set()
-
-    def patch(builder):
-        def build(centers, path, pad_deg, include_stars):
-            assert include_stars
-            if any(name in str(path) for name in down):
-                raise RuntimeError("Gaia DR3 TAP query failed")
-            asked.append((centers, pad_deg))
-            Path(path).write_text(repr(centers))
-        monkeypatch.setattr(builder, "build_catalogue", build)
-        monkeypatch.setattr(builder, "pointing", lambda p: (Path(p).name, "pointing"))
-        return Namespace(asked=asked, down=down)
-    return patch
-
-
-def test_stage_fetches_the_gaia_stars_of_tiles_and_exposures(
-        tmp_path, monkeypatch, gaia_service):
-    """They land beside the other inputs, a second pass fetches only what is
-    missing, and a failing Gaia archive leaves the images staged."""
-    stage_cadc = _load("stage_cadc")
-    gaia = gaia_service(stage_cadc.build_gaia_binaries)
-
-    def fake_fetch(files, *args):
-        for dest in files:
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(b"x")
-
-    monkeypatch.setattr(stage_cadc, "fetch", fake_fetch)
-    monkeypatch.setattr(stage_cadc, "exposures_of",
-                        lambda tiles, *a: {t: ["2040000"] for t in tiles})
-    monkeypatch.setattr(stage_cadc, "check_certificate", lambda cert: None)
-    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "gaia")}
-
-    def stage():
-        stage_cadc.stage([(["202.273", "203.273"], ("r",))], inputs,
-                         gaia=True, exposure_gaia=True)
-
-    gaia.down.add("gaia-2040000")
-    with pytest.raises(RuntimeError, match="query failed"):
-        stage()
-    assert (tmp_path / "exposures/2040000p.weight.fits.fz").is_file()
-    assert sorted(p.name for p in (tmp_path / "gaia").iterdir()) == [
-        "gaia-202.273.npz", "gaia-203.273.npz"]
-    gaia.down.clear()
-    gaia.asked.clear()
-    for _ in range(2):
-        stage()
-    assert gaia.asked == [([("2040000p.fits.fz", "pointing")], 0.4)]
-    assert stage_cadc.gaia_path("2040000", inputs).is_file()
-
-
 def test_a_job_on_a_full_node_requeues_without_it(monkeypatch):
     """With too little free local disk the job requeues, then adds its node to
     the nodes it excludes; with enough it calls nothing."""
@@ -308,7 +253,6 @@ def stream(tmp_path, monkeypatch):
     monkeypatch.setattr(stage, "absent_from_archive", lambda files, cert: [])
     monkeypatch.setattr(stage, "exposure_ids", lambda p: [exposure[p.name[5:12]]])
     monkeypatch.setattr(shards.Campaign, "queued", lambda self: dict(queue))
-    monkeypatch.setattr(shards.Campaign, "missing_gaia", lambda self, group: [])
     (tmp_path / "tiles.txt").write_text("\n".join(tiles))
     run = tmp_path / "run.yaml"
     run.write_text(yaml.safe_dump({
@@ -401,9 +345,7 @@ def test_stream_goes_on_after_a_kill(stream, monkeypatch):
     assert stream.submitted == ["shard_000", "shard_001"]
     s.step()
     assert "shard_002" in stream.start().ready
-    monkeypatch.setattr(shards.Campaign, "missing_gaia", lambda self, group: group)
     s = stream.start()
-    assert not s.ready
     # Nor are its images deleted for the room it needs itself.
     s.images_gb = 13
     assert s.make_room("shard_002")

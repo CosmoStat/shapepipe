@@ -434,8 +434,7 @@ def gaia_binary(ra, dec):
     if not cat_path:
         raise ValueError(
             "SP_GAIA_BINARY_CAT is not set; Gaia binary veto requires a "
-            "catalogue built with workflow/scripts/build_gaia_dr4_unions.py "
-            "or workflow/scripts/build_gaia_binaries.py."
+            "catalogue built with workflow/scripts/build_gaia_dr4_unions.py."
         )
     if cat_path == "none":
         return np.zeros(len(ra), dtype=np.int8)

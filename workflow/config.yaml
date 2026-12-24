@@ -31,11 +31,7 @@ machine:
 # - masks: the UNIONS sky masks, one boolean HealSparse map per bit (nside 131072, True =
 #   masked), looked up at each object's position and never drawn on pixels.
 #   config_tile_Mc.ini has the table of bits; PSF stars avoid the manual mask, bit 8.
-# - gaia: the Gaia stars around each tile and exposure, gaia-<id>.npz. The files do not say
-#   how they were selected: after a change of build_gaia_binaries.py's limits, use another
-#   directory.
-# - aux: the other files all tiles read: the dust map, the photo-z weights and the table of
-#   Gaia DR4's stars.
+# - aux: the other files all tiles read: Gaia's stars, the dust map and the photo-z weights.
 # - star_colours: FITS table of RA, DEC, GI (dereddened g-i) and REMOVE (whether a star is
 #   unfit for the PSF), one row per object, read by star_colour_runner. Unset, no star is
 #   dropped for it.
@@ -44,7 +40,6 @@ inputs:
   exposures:
   held:
   masks:
-  gaia:
   aux:
   star_colours:
 
@@ -98,7 +93,6 @@ input_types:
     inputs:
       tiles: $base_dir/inputs/tiles
       exposures: $base_dir/inputs/exposures
-      gaia: $base_dir/inputs/gaia
       aux: $base_dir/inputs/aux
       masks: $base_dir/masks
     # Photometry in five bands: z is Subaru's, or Pan-STARRS's (z2) where a tile lacks it.
@@ -276,10 +270,10 @@ gaia_binary_cat:
 #   first stage (degree 4 across the focal plane) and a Von Karman atmosphere.
 # @sc [decision:star_selection_psf.psf_regularisation]
 psfex_reg_prior: stack5
-# Colours of the PSF stars, for a PSF model with a colour term: Gaia's BP-RP,
-# fetched around each exposure of real sky (rule exp_gaia_stars) unless a file
-# (.npz, Parquet, FITS or CSV with ra, dec, bp_rp) or directory of them is named.
-# Write gaia_colour_cat: none to give every PSF star the mean UNIONS star's colour.
+# Colours of the PSF stars, for a PSF model with a colour term: Gaia DR3's BP-RP, from
+# gaia_dr3_unions.h5 in inputs.aux on data, or a file (.npz, Parquet, FITS or CSV with ra,
+# dec, bp_rp) or directory of them. Write gaia_colour_cat: none to give every PSF star the
+# mean UNIONS star's colour.
 gaia_colour_cat:
 bpz_dir:                          # PhotoPipe DR6 extract dir for chromatic PSF (empty = off)
 bpz_table:                        # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .npz table
@@ -296,11 +290,9 @@ bpz_table:                        # Calibrated BPZ (Z_B, T_B) -> (b_ln, V_dcr) .
 hsc_z_fit: true
 hsc_z_dir:
 
-# One Gaia DR3 star file (.npz from build_gaia_binaries.py --include-stars, or
-# FITS with RA, DEC, PHOT_G_MEAN_MAG) for MASK_NATIVE bits 1/2 and STAR_FLAG's
-# binary veto. Unset, a data run fetches each tile's stars from ESA's Gaia
-# archive (rule tile_gaia_stars), and image simulations, which have none of
-# them, mask no stars.
+# The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
+# gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its
+# own (.npz with ra, dec, phot_g_mean_mag), or masks none.
 gaia_star_cat:
 
 # Tractor's photometry of every detection (tractor_runner, config_tile_Tr.ini), which

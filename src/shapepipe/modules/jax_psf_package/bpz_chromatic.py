@@ -24,6 +24,7 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.utilities.gaia import stars_near
 
 ARCMIN_PER_PIX: float = 0.187 / 60.0
 LAM_REF_NM: float = 644.20
@@ -218,19 +219,21 @@ def gaia_star_spectral_moments(
     return b_ln, v_dcr, valid
 
 
-def _read_gaia_table(path: Path) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Read ``(ra, dec, bp_rp)`` arrays from a Gaia DR3 `.npz`, `.parquet`, `.fits`, or CSV file.
-
-    The stars' positions are ``star_ra``, ``star_dec`` where a file has them, as
-    those of ``build_gaia_binaries.py --include-stars`` do: their ``ra``, ``dec``
-    are the binaries'.
+def _read_gaia_table(
+    path: Path, ra: np.ndarray, dec: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Read ``(ra, dec, bp_rp)`` arrays from a Gaia DR3 file: the stars near ``ra``,
+    ``dec`` from the survey-wide table (`.h5`), all of an `.npz`, `.parquet`, `.fits`
+    or CSV file.
     """
     suf = "".join(path.suffixes).lower()
+    if suf.endswith(".h5"):
+        return stars_near(path, ra, dec, ["ra", "dec", "bp_rp"])
 
     def _extract(cols_map):
         keys = {k.lower(): k for k in cols_map}
-        ra = keys.get("star_ra") or keys.get("ra") or keys["alpha_j2000"]
-        dec = keys.get("star_dec") or keys.get("dec") or keys["delta_j2000"]
+        ra = keys.get("ra") or keys["alpha_j2000"]
+        dec = keys.get("dec") or keys["delta_j2000"]
         ra = np.asarray(cols_map[ra], dtype=np.float64)
         dec = np.asarray(cols_map[dec], dtype=np.float64)
         if "bp_rp" in keys:
@@ -327,7 +330,7 @@ def load_exposure_gaia_colours(
     )
     g_xyz_parts, g_col_parts = [], []
     for fpath in files:
-        gra, gdec, gbprp = _read_gaia_table(fpath)
+        gra, gdec, gbprp = _read_gaia_table(fpath, ra_q[ok_q], dec_q[ok_q])
         sel = np.isfinite(gra) & np.isfinite(gdec) & np.isfinite(gbprp) & (gdec >= dec_lo) & (gdec <= dec_hi)
         if not np.any(sel):
             continue

@@ -4,8 +4,8 @@
                                                          -> tile_vignets -> tile_ngmix x N
                        -> tile_merge_cats -> tile_make_cat -> tile_aperture
 
-tile_gaia_stars runs on real data, tile_tractor with tractor.bands, tile_aperture with
-photo-z and aperture_photometry (config.yaml).
+tile_tractor runs with tractor.bands, tile_aperture with photo-z and aperture_photometry
+(config.yaml).
 
 A tile waits for the manifests of its exposures. ShapePipe finds their files through the
 "forest", a directory of links per tile (build_forest.py), which is $SP_EXP.
@@ -13,8 +13,6 @@ A tile waits for the manifests of its exposures. ShapePipe finds their files thr
 ShapePipe makes no masks for tiles. Sky-fixed masks reach the tile as catalogue columns:
 tile_make_cat queries the configured HealSparse maps at every object's (RA, Dec).
 """
-
-from build_gaia_binaries import TILE_PAD_DEG
 
 # The rows of the tile's catalogue, or the patches of its sky, that each ngmix chunk
 # measures: tile_vignets writes them once, so that the chunks share one partition.
@@ -73,39 +71,16 @@ rule tile_merge_headers:
     shell:
         sp_shell("tile_merge_headers", "config_tile_Mh_exp.ini")
 
-# The Gaia DR3 stars around the tile, for MASK_NATIVE's star halo and body bits
-# and STAR_FLAG's binary veto: one query of ESA's archive (~20 s, ~100 kB), or
-# the file `sp stage` put in inputs.gaia. No ShapePipe stage: no manifest.
-if FETCH_GAIA:
-
-    rule tile_gaia_stars:
-        output:
-            stars = f"{TILE_DIR}/gaia_stars.npz"
-        params:
-            staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.tile}.npz",
-        priority: 60
-        threads: 1
-        retries: 3
-        resources:
-            mem_mb = 2000,
-        shell:
-            "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
-            f"python {SCRIPTS}/build_gaia_binaries.py --tile-list <(echo {{wildcards.tile}})"
-            f" --pad-deg {TILE_PAD_DEG} --include-stars --output {{output.stars}}; fi"
-
-
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest,
                  "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json"}
-if FETCH_GAIA:
-    DETECT_INPUTS["gaia"] = rules.tile_gaia_stars.output.stars
 # The filters are made from the exposures' fitted PSFs.
 if PSF_MODEL == "psfex":
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
 
 
-def detect_env(tile):
+def detect_env():
     """tile_detect's exports: which PSF models to read, the Gaia stars and, for
     image simulations (their trimmed CCDs), the epoch-membership CCD bounds."""
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
@@ -113,8 +88,10 @@ def detect_env(tile):
         env["SP_CCD_SIZE"] = config["ccd_size"]
     if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
         env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-    if GAIA_STAR_CAT or FETCH_GAIA:
-        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT or f"{tile_dir(tile)}/gaia_stars.npz"
+    if GAIA_STAR_CAT:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
+    if GAIA_BINARY_CAT:
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     return env
 
 
@@ -127,7 +104,7 @@ rule tile_detect:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
         pre = lambda wc: unit_pre(
-            "tile_detect", wc.tile, env=detect_env(wc.tile),
+            "tile_detect", wc.tile, env=detect_env(),
             forest=forest_dir(wc.tile) if PSF_MODEL == "psfex" else None),
     priority: 240
     threads: 4

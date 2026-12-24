@@ -66,7 +66,7 @@ stops before any job and names it.
 | r coadds and weights; the exposures named in their headers, with weights and flags | CADC |
 | coadds of the other bands: u, g and z (Subaru), i and z2 (Pan-STARRS) | CADC |
 | UNIONS sky masks, 11 HealSparse maps | CADC |
-| Gaia DR3 stars around each tile and exposure: star masks, star colours | ESA |
+| Gaia DR3 stars of the whole survey: star masks, star colours (`scripts/build_gaia_dr3_unions.py`) | CADC |
 | dust map, SFD E(B−V) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175) |
 | Gaia DR4 stars of the whole survey, binaries marked (`scripts/build_gaia_dr4_unions.py`) | CADC |
 | photo-z weights, trained on this pipeline's own photometry (`python -m shapepipe.modules.frostz_package.train`) | [GitHub release](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) |

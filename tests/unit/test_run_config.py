@@ -97,8 +97,8 @@ def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
 
 def test_a_key_without_a_value_is_unset():
     config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi"})
-    assert "gaia_star_cat" not in config and "container" not in config
-    assert set(config["inputs"]) == {"tiles", "exposures", "gaia", "aux", "masks"}
+    assert "psf_dict" not in config and "container" not in config
+    assert set(config["inputs"]) == {"tiles", "exposures", "aux", "masks"}
 
 
 def test_every_key_the_workflow_reads_is_one_a_run_may_set():
@@ -221,12 +221,13 @@ def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
     assert bool(why) == (prior != cfg["psfex_reg_prior"])
 
 
-@pytest.mark.parametrize("over, lacks", [
-    (R_ALONE, False),
-    ({"tractor": {"bands": "g,r"}}, True),
-    ({"gaia_colour_cat": "none", "tractor": {"bands": "g,r"}}, False),
-    ({"gaia_colour_cat": "/c.npz", "tractor": {"bands": "g,r"}}, False),
-    ({"tractor": {"bands": "r"}}, False),
+@pytest.mark.parametrize("over, name", [
+    (R_ALONE, None),
+    ({"tractor": {"bands": "g,r"}}, "gaia_dr3_unions.h5"),
+    ({"gaia_colour_cat": "none", "tractor": {"bands": "g,r"}}, "none"),
+    ({"gaia_colour_cat": "/c.npz", "tractor": {"bands": "g,r"}}, "c.npz"),
+    ({"tractor": {"bands": "r"}}, None),
 ])
-def test_star_colours_are_fetched_only_when_fitted_psf_is_chromatic(over, lacks):
-    assert run_config.lacks_star_colours(load(**over)) is lacks
+def test_stars_have_gaias_colours_where_the_psf_has_a_colour_term(over, name):
+    colours = load(**over).get("gaia_colour_cat")
+    assert (colours and Path(colours).name) == name
