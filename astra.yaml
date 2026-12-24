@@ -106,23 +106,6 @@ outputs:
       command: >-
         shapepipe_run -c workflow/config/cfis/config_tile_Git.ini --tiles {inputs.tile_list}
         --out {output}
-  unions_tile_catalogues:
-    label: UNIONS DR6 tile catalogues
-    type: data
-    format: cat
-    description: >-
-      Source: vos:cfis/tiles_DR6/CFIS.<xxx.yyy>.r.cat. MegaPipe's SExtractor catalogue of
-      each DR6 tile (median 7.3 MB; about 0.17 TB for run 1). tile_detect joins ShapePipe's
-      own detections to it by mutual nearest neighbour within 1 px and takes its NUMBER, so
-      TILE_UNIQUE_ID and the PhotoPipe join (TILE_ID, NUMBER) = (tile, SeqNr) come from it,
-      and detections with no partner are dropped (detection.tile_detection). Read by tile_get_catalogue
-      (config_tile_Gic.ini) into MATCH_CATALOGUE (config_tile_Sx.ini).
-    inputs:
-    - tile_list
-    recipe:
-      command: >-
-        shapepipe_run -c workflow/config/cfis/config_tile_Gic.ini --tiles {inputs.tile_list}
-        --out {output}
   dr6_exposures:
     label: DR6 exposures, weights and flag images
     type: data

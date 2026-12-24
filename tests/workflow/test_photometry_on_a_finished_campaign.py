@@ -36,17 +36,12 @@ def _needed(dag):
             for job in dag.workflow.dag.needrun_jobs()}
 
 
-@pytest.mark.parametrize("mode", ["tractor", "fused", "standalone_frostz"])
+@pytest.mark.parametrize("mode", ["tractor", "frostz"])
 def test_the_catalogue_is_remade_with_its_stamps(finished, resolve_dag, mode):
     tractor, frostz = _phot_paths(finished.root)
     extra = {
         "tractor": {"tractor": tractor},
-        "fused": {"tractor": tractor, "frostz": frostz, "gaia_colour_cat": "none"},
-        "standalone_frostz": {
-            "tractor": tractor,
-            "frostz": {**frostz, "fused_with_tractor": False},
-            "gaia_colour_cat": "none",
-        },
+        "frostz": {"tractor": tractor, "frostz": frostz, "gaia_colour_cat": "none"},
     }[mode]
     finished.config.update(extra)
     finished.write_config()

@@ -227,6 +227,14 @@ def test_missing_run_fails_during_parse(campaign, resolve_dag):
             pytest.fail("a campaign without run: must fail at parse time")
 
 
+def test_a_key_that_is_gone_fails_during_parse(campaign, resolve_dag):
+    campaign.config["frostz"] = {"fused_with_tractor": False}
+    campaign.write_config()
+    with pytest.raises(SystemExit, match="frostz.fused_with_tractor"):
+        with resolve_dag(campaign):
+            pass
+
+
 def test_excluded_dateline_tile_is_refused_during_parse(tmp_path, resolve_dag):
     """A data batch cannot plan a tile excluded from the catalogue."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")

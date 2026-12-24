@@ -3,8 +3,7 @@ label: Object detection
 description: >-
   Object detection on r-band tiles (the galaxy sample) and on single-exposure CCDs (PSF-star
   candidates), both by ShapePipe's own SExtractor runs. The tile run follows the MegaPipe
-  parameters of Gwyn's UNIONS tile catalogue, to which its detections can be joined
-  (tile_detection); exposures keep ShapePipe's stock values.
+  parameters of Gwyn's UNIONS tile catalogue; exposures keep ShapePipe's stock values.
 analyses:
   root:
     path: ../..
@@ -15,7 +14,6 @@ outputs:
     description: Per-tile SExtractor LDAC catalogue with per-epoch CCD membership.
     inputs:
     - root.dr6_tile_stacks
-    - root.unions_tile_catalogues
     decisions:
     - tile_detection
     - native_detection_columns

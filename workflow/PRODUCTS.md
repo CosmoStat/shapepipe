@@ -1,6 +1,8 @@
 # What a run writes
 
-Everything is under the run config's `outputs.products_dir`, in each shard's `products/`.
+Everything is under the run config's `outputs.products_dir`, in each shard's `products/`. Beside
+it are `COMPLETE.json`, `STATUS.json` and, for every exposure, the headers of its PSF fit and
+its verdict (`psf_headers.json`, `psf_gate.json`).
 
 | file | what it holds |
 |---|---|
@@ -8,8 +10,8 @@ Everything is under the run config's `outputs.products_dir`, in each shard's `pr
 | `full_starcat_<run>.hdf5` | the PSF at its validation stars, one dataset per exposure in `exposures/`; the fitted stars in `psfex_stars/` |
 | `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>.hsp` | maps of the exposures |
 | `tiles/<prefix>/<tile>/` | each tile's own catalogue, `tractor_phot`, `frostz_sed` and `aperture_phot` tables, and `tile_make_cat.json` |
-| `exp/<prefix>/<exposure>/psf/<exposure>.tar` | the PSF models and validation catalogues of its CCDs; `scripts/persist_exp.py --list-products` names what else `persist_exp:` can keep |
-| `run_report.json` | what succeeded and what failed |
+| `exp/<prefix>/<exposure>/psf/<exposure>.tar` | with `shards.publish_exp: true`, the PSF models and validation catalogues of its CCDs; `scripts/persist_exp.py --list-products` names what else `persist_exp:` can keep |
+| `index/run_report.json` | what succeeded and what failed |
 
 ## Galaxies
 
@@ -23,7 +25,7 @@ meanings are fixed:**
 | `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction unless `tractor.dust_map` is empty; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
 | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction |
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
-| `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than `frostz.min_bands` bands |
+| `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
 
 Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
 the bands measured, and `PHOTOMETRY_PSF_STARS`, the stars Tractor's PSFs were

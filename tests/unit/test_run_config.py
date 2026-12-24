@@ -94,8 +94,24 @@ def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path, monkeypatch):
     config = _resolve(tmp_path, monkeypatch, {
         "disk": "/big", "outputs": {"run_dir": "$disk/run"}})
     assert config["outputs"]["run_dir"] == "/big/run"
-    with pytest.raises(SystemExit, match="exposure, psf_modle"):
+    assert "disk" not in config
+    with pytest.raises(SystemExit, match="sets psf_modle, inputs.exposure, which"):
         _resolve(tmp_path, monkeypatch, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
+
+
+@pytest.mark.parametrize("key, value", [
+    ("inputs", {"catalogues": "/path"}), ("tractor", {"sky": True}),
+    ("frostz", {"n_workers": 4}), ("machines", {"nibi": {"gpu": {}}})])
+def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
+    with pytest.raises(SystemExit, match=f"sets {key}\\."):
+        run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi", key: value})
+
+
+def test_a_key_without_a_value_is_unset():
+    config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi"})
+    assert "frostz" not in config and "gaia_star_cat" not in config
+    assert config["tractor"] == {"n_workers": 8}
+    assert set(config["inputs"]) == {"tiles", "exposures", "gaia", "aux", "masks"}
 
 
 def test_every_key_the_workflow_reads_is_one_a_run_may_set():
@@ -106,7 +122,7 @@ def test_every_key_the_workflow_reads_is_one_a_run_may_set():
         r"""\b(?:config|cfg)(?:\.get\(|\[)\s*["'](\w+)["']""", f.read_text())}
     assert "psf_model" in read
     assert run_config.unknown_keys(
-        CONFIG_YAML.read_text(), yaml.safe_dump(dict.fromkeys(read))) == []
+        run_config.listed(run_config.read(CONFIG_YAML)), dict.fromkeys(read)) == []
 
 
 def test_input_type_table_values_expand(tmp_path, monkeypatch):
@@ -125,14 +141,14 @@ def test_committed_top_level_sets_no_table_key():
     """config.yaml's top level sits beneath both tables only because it sets
     none of their keys: one that did would shadow them, since the tables fill
     only what is unset."""
-    config = yaml.safe_load(CONFIG_YAML.read_text())
+    config = run_config.read(CONFIG_YAML)
     table_keys = set()
     for entry in config["input_types"].values():
         table_keys |= set(entry)
     for machine in config["machines"].values():
         for input_type in config["input_types"]:
             table_keys |= set(machine.get(input_type) or {})
-    assert not table_keys & set(config)
+    assert not table_keys & set(run_config.with_values(config))
 
 
 # Every other REQUIRED key, as literal paths with no `$run` in them.

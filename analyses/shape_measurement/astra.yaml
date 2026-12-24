@@ -297,8 +297,7 @@ decisions:
       rms_vignet_weights:
         label: Per-pixel background-RMS weights
         description: >-
-          Selected under exposure_masking=survey (Run-1 baseline and image_sims default) or
-          ngmix_weight_source=bkg_rms.
+          Selected under exposure_masking=survey (Run-1 baseline and image_sims default).
       scalar_sigma_mad:
         label: Scalar sigma_mad per epoch
         excluded: Mis-reports errors wherever the RMS map varies.
@@ -340,7 +339,7 @@ decisions:
       and this decision sets the image value it holds. That value matters because metacal
       deconvolves, shears and reconvolves the whole stamp, which spreads a zero-weight pixel's
       content into its weighted neighbours within about a PSF width; DES fills defects for
-      the same reason. DEFECT_FILL (interpolated_defects; the workflow's `defect_fill`) selects
+      the same reason. DEFECT_FILL (interpolated_defects) selects
       interpolate or noise, under every BLEND_HANDLING. The exposure flags cover the core of
       a cosmic ray and miss its edge, so a cosmic ray (weightmask bit 4) is grown by one pixel
       before the fill (grown_cosmic_rays), wherever detection is decided, and interpolated in
@@ -494,8 +493,8 @@ decisions:
     rationale: >-
       ngmix fits a Gaussian to a profile that is not one, so a zero-weight hole on one side
       of the object pulls the fit (a spin-2 term), while interpolated light at full weight
-      is a smooth guess the fit trusts as data. DEFECT_WEIGHTING (prepare_ngmix_weights, defect_weighting_masks;
-      the workflow's `defect_weighting`) chooses between them for the interpolated defects
+      is a smooth guess the fit trusts as data. DEFECT_WEIGHTING (prepare_ngmix_weights, defect_weighting_masks)
+      chooses between them for the interpolated defects
       only: noise-filled pixels and noisefill neighbours have no light to weight and keep
       weight 0, and the uberseg neighbour side keeps weight 0 under every option. Under defect_fill
       noise no pixel is interpolated and the option has nothing to act on. Under every option

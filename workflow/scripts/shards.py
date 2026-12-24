@@ -152,9 +152,9 @@ class Campaign:
 
     def __init__(self, run_cfg, streaming=False):
         self.run_cfg = resolved(run_cfg)
-        self.raw = yaml.safe_load(self.run_cfg.read_text()) or {}
+        self.raw = run_config.read(self.run_cfg)
         config_yaml = REPO / "workflow" / "config.yaml"
-        self.cfg = run_config.load(config_yaml, str(self.run_cfg))
+        self.cfg = run_config.load(config_yaml, self.raw)
         self.images = Path(self.cfg["outputs"]["run_dir"]) / "images"
         self.streaming = self.images.is_dir() if streaming is None else streaming
         self.held = inputs = self.cfg["inputs"]
@@ -164,8 +164,7 @@ class Campaign:
                                            if Path(d).is_dir()],
                                   "tiles": str(self.images / "tiles"),
                                   "exposures": str(self.images / "exposures")}
-            self.cfg = run_config.apply_defaults(run_config.merge(
-                yaml.safe_load(config_yaml.read_text()), self.raw))
+            self.cfg = run_config.load(config_yaml, self.raw)
         self.machine = self.cfg.get("machine") or os.environ.get("SP_PROFILE", "nibi")
         machine = self.cfg.get("machines", {}).get(self.machine) or {}
         self.spec = run_config.merge(machine.get("shards") or {}, self.cfg.get("shards") or {})
@@ -279,7 +278,7 @@ class Campaign:
                 "left_out": self.left_out})
         (d / "tiles.txt").write_text("".join(t + "\n" for t in self.shards[shard]))
         shard_cfg = self.shard_cfg(shard)
-        cfg = {k: shard_cfg[k] for k in self.raw}
+        cfg = {k: shard_cfg[k] for k in self.raw if k in shard_cfg}
         cfg.update(run=f"{self.run}_{shard}", machine=self.machine,
                    tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
         cfg["outputs"] = {**(self.raw.get("outputs") or {}), "products_dir": str(d)}

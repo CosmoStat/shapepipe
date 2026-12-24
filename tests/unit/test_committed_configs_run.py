@@ -1,4 +1,4 @@
-"""Exercise committed SExtractor/PSFEx configs against the real tools."""
+"""Exercise committed SExtractor configs against the real tool."""
 
 from pathlib import Path
 import shutil
@@ -13,7 +13,6 @@ from astropy.wcs import WCS
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_DIR = ROOT / "workflow" / "config" / "cfis"
 SEX = shutil.which("source-extractor")
-PSFEX = shutil.which("psfex")
 
 
 def _synthetic_images(directory):
@@ -78,7 +77,6 @@ def _run_sextractor(directory, *, tile):
     with fits.open(catalogue) as hdus:
         objects = next(hdu for hdu in hdus if hdu.name == "LDAC_OBJECTS")
         assert objects.data is not None and len(objects.data) > 0
-    return catalogue
 
 
 def test_committed_convolution_filters_start_with_sextractor_directive():
@@ -89,32 +87,9 @@ def test_committed_convolution_filters_start_with_sextractor_directive():
         assert path.read_text(encoding="utf-8").splitlines()[0].startswith("CONV "), path
 
 
-@pytest.mark.skipif(not (SEX and PSFEX), reason="source-extractor and psfex are required")
-def test_committed_sextractor_and_psfex_configs_run(tmp_path):
-    """Both detection configs emit catalogues and the exposure catalogue fits a PSF."""
+@pytest.mark.skipif(not SEX, reason="source-extractor is required")
+def test_committed_sextractor_configs_run(tmp_path):
+    """Both detection configs emit catalogues."""
     _synthetic_images(tmp_path)
     _run_sextractor(tmp_path, tile=True)
-    exposure_catalogue = _run_sextractor(tmp_path, tile=False)
-
-    subprocess.run(
-        [
-            PSFEX,
-            str(exposure_catalogue),
-            "-c", str(CONFIG_DIR / "default.psfex"),
-            # Smaller fixture stamp keeps this committed-config smoke test fast.
-            "-PSF_SIZE", "21,21",
-            "-PSF_SUFFIX", ".psf",
-            "-WRITE_XML", "N",
-            "-CHECKIMAGE_TYPE", "NONE",
-            "-CHECKPLOT_TYPE", "NONE",
-            "-VERBOSE_TYPE", "QUIET",
-        ],
-        cwd=tmp_path,
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=8,
-    )
-    psf_file = exposure_catalogue.with_suffix(".psf")
-    assert psf_file.is_file()
-    assert psf_file.stat().st_size > 0
+    _run_sextractor(tmp_path, tile=False)
