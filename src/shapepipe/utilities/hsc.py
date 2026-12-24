@@ -39,6 +39,17 @@ _BEGIN_RE = re.compile(r"Begin\s+([A-Za-z0-9_]+)")
 _END_RE = re.compile(r"End\s+([A-Za-z0-9_]+)")
 
 
+# Distance [pixels] within which a pixel of the z coadd that lost a visit costs a
+# galaxy its z band: the CoaddPsf is wrong there, by 6% in size on average.
+PSF_WRONG_REACH = 1.5
+
+
+def psf_wrong_at(psf_wrong, row, col):
+    """Whether a pixel within ``PSF_WRONG_REACH`` of a stamp position has the wrong PSF."""
+    r, c = np.nonzero(psf_wrong)
+    return bool((np.hypot(r - row, c - col) <= PSF_WRONG_REACH).any())
+
+
 @dataclass(frozen=True)
 class AstrometricOffset:
     """Per-tile tangent-plane astrometric offset (HSC minus reference).
@@ -976,7 +987,7 @@ class HscCoaddPsf:
         return stamps, valid
 
 
-def _slice_stamps(image, positions_rc, rad):
+def slice_stamps(image, positions_rc, rad):
     """Extract ``(2*rad+1)`` stamps with zero padding at image edges.
 
     Uses the same ``round`` centring convention as
@@ -1221,9 +1232,9 @@ class HscCoadd:
         pos_rc = np.column_stack((y_pix[idx], x_pix[idx]))
         weight, flag = self.weight_and_flag(bad_mask_planes=bad_mask_planes)
 
-        im_v, ip_rc, off_rc = _slice_stamps(self.image, pos_rc, rad)
-        wt_v, _, _ = _slice_stamps(weight, pos_rc, rad)
-        fl_v, _, _ = _slice_stamps(flag, pos_rc, rad)
+        im_v, ip_rc, off_rc = slice_stamps(self.image, pos_rc, rad)
+        wt_v, _, _ = slice_stamps(weight, pos_rc, rad)
+        fl_v, _, _ = slice_stamps(flag, pos_rc, rad)
 
         # Clean any non-finite pixels inside zero-padded science stamps
         bad_pix = ~np.isfinite(im_v) | (wt_v <= 0)

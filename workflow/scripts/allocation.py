@@ -44,7 +44,9 @@ Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. SP_ALLOC_SHARE=k gives this run 1/k
 of both, for k campaigns side by side in one job (`sp submit` on whole-node
 clusters). The machine entry's `shards.tmp_reserve_gb` is held back from the
-memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. A run config,
+memory budget per campaign where `$SLURM_TMPDIR` is a RAM disk. With
+`shards.min_free_gb`, a job that starts on a node with less free local disk
+than that per campaign requeues itself with the node excluded. A run config,
 or the machine's entry, may name a `tile_store_root` on another disk: the
 postage stamps of ten star-rich tiles do not fit in the RAM beside 26 exposures.
 
@@ -70,6 +72,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import socket
@@ -91,23 +94,49 @@ import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 
 NGMIX_MEM_MB = {"jax": 4000, "numba": 2000}
-STANDALONE_PSF_MODES = (
-    "rung2_nonaffine",
-    "stack5",
-    "jax_nonaffine",
-    "jax_nonaffine_chromatic",
-    "jax_nonaffine_shared_optics",
-    "stack5_shared_optics",
-)
+
+
+def uses_pixel_psf(cfg):
+    """Whether any pass of the campaign fits a pixel PSF without PSFEx."""
+    return ((cfg.get("psf_model") or "psfex") == "psfex"
+            and any((spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
+                    in run_config.PIXEL_PSF_PRIORS
+                    for spec in cfg.get("star_split_passes") or [{}]))
 
 
 def psf_uses_server(cfg):
     """Whether a pass of the campaign fits the pixel PSF on a GPU if there is
     one: psfex_reg_runner sends each exposure to the JAX server."""
-    return cfg.get("psf_backend") != "cpu" and any(
-        (spec.get("psfex_reg_prior") or cfg.get("psfex_reg_prior"))
-        in STANDALONE_PSF_MODES
-        for spec in cfg.get("star_split_passes") or [{}])
+    return cfg.get("psf_backend") != "cpu" and uses_pixel_psf(cfg)
+
+
+def check_jax(cfg, sandbox, env):
+    """Verify that JAX imports inside ``sandbox`` (with any configured
+    ``pythonpath``), exiting with the pull command if it does not."""
+    profile = container.profile_apptainer_args(cfg.get("machine"))
+    args = [t for i, t in enumerate(profile)
+            if not t.startswith("PYTHONPATH=")
+            and not (t == "--env" and profile[i + 1:i + 2]
+                     and profile[i + 1].startswith("PYTHONPATH="))]
+    extra_path = cfg.get("pythonpath") or ""
+    if extra_path:
+        args += ["--env", f"PYTHONPATH={extra_path}"]
+    args += ["--env", "JAX_PLATFORMS=cpu",
+             *shlex.split(cfg.get("apptainer_args") or "")]
+    res = subprocess.run(
+        ["apptainer", "exec", *args, sandbox, "python", "-c", "import jax"],
+        env=env, capture_output=True, text=True,
+    )
+    if res.returncode != 0:
+        detail = (res.stderr or res.stdout).strip().splitlines()
+        tail = f"\n  {detail[-1]}" if detail else ""
+        sys.exit(
+            f"sp: the pixel PSF fit needs JAX, but `import jax` failed in "
+            f"{sandbox} (image: {cfg.get('container') or 'cached'}):{tail}\n"
+            "  Pull an image with JAX (`sp container pull --tag "
+            "docker://ghcr.io/cosmostat/shapepipe:edge`), set `pythonpath:` "
+            "to a JAX directory, or use `psfex_reg_prior: fp_global`."
+        )
 
 
 def tractor_uses_server(cfg):
@@ -120,15 +149,17 @@ def tractor_uses_server(cfg):
 def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
     """Build Snakemake thread and resource packing flags for one allocation."""
     psf_backend = str(pass_cfg.get("psf_backend") or "auto").strip().lower()
-    standalone_psf_gpu = (
-        has_jax_gpu
-        and psf_backend != "cpu"
-        and (pass_cfg.get("psf_model") or "psfex") == "psfex"
-        and pass_cfg.get("psfex_reg_prior") in STANDALONE_PSF_MODES
+    pixel_psf = (
+        (pass_cfg.get("psf_model") or "psfex") == "psfex"
+        and pass_cfg.get("psfex_reg_prior") in run_config.PIXEL_PSF_PRIORS
     )
+    standalone_psf_gpu = has_jax_gpu and psf_backend != "cpu" and pixel_psf
     # Keep exp_psf at 2 threads when PSF fits run on CPU; widen to 4 when the
     # persistent GPU server runs the PSF fit.
     exp_psf_threads = min(4, cores) if standalone_psf_gpu else 2
+    # The pixel PSF solves all stars of an exposure together; budget 12 GB per
+    # attempt for it and keep 8 GB for per-CCD PSFEx fits.
+    exp_psf_mem_mb = 12000 if pixel_psf else 8000
     set_threads = [
         "exp_split=4",
         f"exp_psf={exp_psf_threads}",
@@ -142,7 +173,7 @@ def packing_args(pass_cfg, cores, has_jax_gpu, tr_wants_gpu=False):
         "--set-threads",
         *set_threads,
         "--set-resources",
-        "exp_psf:mem_mb=8000*attempt",
+        f"exp_psf:mem_mb={exp_psf_mem_mb}*attempt",
         f"tile_ngmix:mem_mb={NGMIX_MEM_MB.get(pass_cfg.get('ngmix_backend'), 14000)}*attempt",
     ]
 # Snakemake's packing budget, as a fraction of the allocation's memory.
@@ -440,6 +471,32 @@ def _run_snakemake_pass(local, env, cmd, status):
     return rc
 
 
+def decline_full_node(need_gb):
+    """Requeue this job on another node if this one's local disk is too full.
+
+    For a cluster whose Slurm counts cores only (Candide), where jobs that
+    each fill much of a node's disk can land on one node and kill each other.
+    The node joins the job's excluded nodes, so the job restarts elsewhere.
+    Slurm changes that list for a pending job only, which this one is once
+    requeued: hence the order, with the TERM of the requeue ignored meanwhile.
+    """
+    free_gb = shutil.disk_usage(os.environ["SLURM_TMPDIR"]).free / 1e9
+    if free_gb >= need_gb:
+        return
+    job, node = os.environ["SLURM_JOB_ID"], os.environ["SLURMD_NODENAME"]
+    print(f"sp: {node} has {free_gb:.0f} GB free in {os.environ['SLURM_TMPDIR']}, under "
+          f"the {need_gb:.0f} GB of shards.min_free_gb: requeueing job {job} without it",
+          flush=True)
+    info = subprocess.check_output(["scontrol", "show", "job", job], text=True)
+    excluded = re.search(r"ExcNodeList=(\S+)", info).group(1)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    subprocess.run(["scontrol", "requeue", job], check=True)
+    subprocess.run(["scontrol", "update", f"JobId={job}", "ExcNodeList="
+                    + (node if excluded == "(null)" else f"{excluded},{node}")],
+                   check=True)
+    sys.exit(1)
+
+
 def main():
     run_cfg = Path(sys.argv[1]).resolve()
     extra = sys.argv[2:]
@@ -471,6 +528,8 @@ def main():
     tiles = stage_cadc.tile_ids(cfg["tile_list"])
 
     share = int(os.environ.get("SP_ALLOC_SHARE", "1"))
+    if shards.get("min_free_gb"):
+        decline_full_node(float(shards["min_free_gb"]) * share)
     cores = len(os.sched_getaffinity(0)) // share
     mem_mb = int(allocation_mem_mb() / share * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024
@@ -527,6 +586,8 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
+    if split != "finish" and uses_pixel_psf(cfg):
+        check_jax(cfg, env["SP_SANDBOX"], env)
 
     passes = raw.pop("star_split_passes", None)
     needs_jax_gpu = (

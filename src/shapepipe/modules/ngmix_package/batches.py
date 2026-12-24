@@ -27,6 +27,12 @@ LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
            "accept_tol": 1.0e-5}
 # Shear applied to the four sheared metacalibrated images.
 SHEAR_STEP = 0.01
+# Floor of the PSF's transform P in metacalibration's division by it, in units
+# of the PSF's flux: 1 / P becomes conj(P) / (|P|^2 + floor^2). Where P passes
+# near zero the division multiplies the noise, by a different factor on each
+# sheared image, and the FusionFilter cannot make the five images equally
+# noisy. This floor changes the shear response of a 0.2-arcsec galaxy by 3e-5.
+DECONV_FLOOR = 1.0e-3
 
 
 def shear_matrices(step=SHEAR_STEP):

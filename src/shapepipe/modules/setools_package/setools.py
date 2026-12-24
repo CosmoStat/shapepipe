@@ -249,6 +249,7 @@ class SETools(object):
                 for ratio in self.rand_split[sample_type].keys():
                     if (
                         not empty_found
+                        and ratio != "ratio_0"
                         and len(self.rand_split[sample_type][ratio]) == 0
                     ):
                         empty_found = True
@@ -560,6 +561,9 @@ class SETools(object):
             raise ValueError("file_number path not provided")
 
         mask = rand_split.pop("mask")
+        veto_meta = getattr(self, "_rand_split_veto", {}).get(
+            os.path.basename(output_path).removesuffix("_")
+        )
         data = self._data[mask]
 
         for idx in rand_split.keys():
@@ -568,11 +572,48 @@ class SETools(object):
                 open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite,
                 SEx_catalogue=(self._cat_filepath is not None),
             )
-            rand_split_file.save_as_fits(
-                data=data[rand_split[idx]],
-                ext_name=ext_name,
-                sex_cat_path=self._cat_filepath,
-            )
+            sub = data[rand_split[idx]]
+            if veto_meta is not None:
+                from astropy.io import fits
+
+                veto_col, veto_values = veto_meta
+                veto_arr = veto_values[rand_split[idx]].astype(np.int16)
+                if hasattr(sub, "columns") and sub.columns is not None:
+                    cols = [
+                        fits.Column(
+                            name=c.name,
+                            format=c.format,
+                            unit=c.unit,
+                            dim=c.dim,
+                            array=np.asarray(sub[c.name]),
+                        )
+                        for c in sub.columns
+                        if c.name != veto_col
+                    ]
+                    cols.append(
+                        fits.Column(name=veto_col, format="1I", array=veto_arr)
+                    )
+                    out_data = fits.BinTableHDU.from_columns(cols).data
+                else:
+                    out_dtype = [
+                        d for d in sub.dtype.descr if d[0] != veto_col
+                    ] + [(veto_col, "i2")]
+                    out_data = np.empty(len(sub), dtype=out_dtype)
+                    for name in sub.dtype.names:
+                        if name != veto_col:
+                            out_data[name] = sub[name]
+                    out_data[veto_col] = veto_arr
+                rand_split_file.save_as_fits(
+                    data=out_data,
+                    ext_name=ext_name,
+                    sex_cat_path=self._cat_filepath,
+                )
+            else:
+                rand_split_file.save_as_fits(
+                    data=sub,
+                    ext_name=ext_name,
+                    sex_cat_path=self._cat_filepath,
+                )
 
     def save_stat(self, stat, output_path):
         """Save Statistics.
@@ -757,9 +798,13 @@ class SETools(object):
             return None
 
         self.rand_split = {}
+        self._rand_split_veto = {}
         mask = np.ones(self._cat_size, dtype=bool)
         for key in self._rand_split.keys():
             self.rand_split[key] = {}
+            veto_mask_name = None
+            veto_col = "GAIA_BINARY"
+            max_train = 0
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
                 if len(s) != 2:
@@ -773,6 +818,11 @@ class SETools(object):
                         raise ValueError("RATIO is not a number")
                     if ratio >= 1:
                         ratio /= 100.0
+                elif s[0] == "MAX_TRAIN":
+                    try:
+                        max_train = int(s[1])
+                    except Exception:
+                        raise ValueError("MAX_TRAIN is not an integer")
                 elif s[0] == "MASK":
                     ss = re.split(",", s[1])
                     for k in ss:
@@ -780,6 +830,12 @@ class SETools(object):
                             mask &= self.mask[k]
                         except Exception:
                             raise ValueError(f"mask {k} does not exist")
+                elif s[0] == "TRAIN_VETO":
+                    veto_mask_name = s[1].strip()
+                    if veto_mask_name not in self.mask:
+                        raise ValueError(f"mask {veto_mask_name} does not exist")
+                elif s[0] == "VETO_COL":
+                    veto_col = s[1].strip()
 
             cat_size = len(np.where(mask)[0])
             n_keep = int(np.ceil(cat_size * ratio))
@@ -832,13 +888,34 @@ class SETools(object):
                     mask_left, mask_ratio = idx_a, idx_b
                 else:
                     mask_left, mask_ratio = idx_b, idx_a
+                if veto_mask_name is not None:
+                    veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
+                    mask_left = mask_left[~veto_sel[mask_left]]
+                    self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
+                mask_dropped = np.array([], dtype=int)
+                if max_train > 0 and len(mask_left) > max_train:
+                    perm_cap = np.random.RandomState(seed).permutation(len(mask_left))
+                    mask_dropped = np.sort(mask_left[perm_cap[max_train:]])
+                    mask_left = np.sort(mask_left[perm_cap[:max_train]])
             else:
                 perm = np.random.RandomState(seed).permutation(cat_size)
                 mask_ratio = perm[:n_keep]
-                mask_left = np.sort(perm[n_keep:])
+                rest = perm[n_keep:]
+                if veto_mask_name is not None:
+                    veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
+                    rest = rest[~veto_sel[rest]]
+                    self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
+                if max_train > 0 and len(rest) > max_train:
+                    mask_left = np.sort(rest[:max_train])
+                    mask_dropped = np.sort(rest[max_train:])
+                else:
+                    mask_left = np.sort(rest)
+                    mask_dropped = np.array([], dtype=int)
             self.rand_split[key]["mask"] = mask
             self.rand_split[key][f"ratio_{int(ratio * 100)}"] = mask_ratio
             self.rand_split[key][f"ratio_{100 - int(ratio * 100)}"] = mask_left
+            if len(mask_dropped) > 0:
+                self.rand_split[key]["dropped"] = mask_dropped
 
     def _make_stat(self):
         """Make Statistics.

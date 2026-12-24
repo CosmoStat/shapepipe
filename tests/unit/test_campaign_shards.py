@@ -11,6 +11,7 @@ import sys
 import tarfile
 from argparse import Namespace
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -59,6 +60,20 @@ def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
     assert Path(cfg["tile_list"]).read_text() == "203.273\n"
     script = c.job_script(["shard_000", "shard_001"])
     assert script.count("run --in-allocation") == 2 and "SP_ALLOC_SHARE=2" in script
+
+
+def test_a_job_runs_on_the_campaigns_machine(tmp_path, monkeypatch):
+    """The job script names the machine of the run config, whatever the
+    submitting shell's SP_PROFILE."""
+    c = _campaign(tmp_path, monkeypatch, machine="candide", shards={"tiles": 1})
+    monkeypatch.delenv("SP_PROFILE")
+    assert "export SP_PROFILE=candide " in c.job_script(["shard_000"])
+
+
+def test_job_scripts_name_disks_by_their_link(monkeypatch):
+    """Candide resolves /<disk> to /automnt/<disk>, which other nodes may lack."""
+    monkeypatch.setattr(Path, "resolve", lambda self: Path("/automnt") / self.relative_to("/"))
+    assert shards.resolved("/n17data/run.yaml") == Path("/n17data/run.yaml")
 
 
 @pytest.mark.parametrize("inputs", [
@@ -152,6 +167,7 @@ BANDS = {"tractor_photometry": True, "tractor": {"band_dirs": ["/bands"]}}
     ({"psfex_reg_prior": "joint_stars"}, False),
     ({"psfex_reg_prior": "stack5"}, True),
     ({"psfex_reg_prior": "stack5", "psf_backend": "cpu"}, False),
+    ({"psfex_reg_prior": "stack5", "psf_model": "fake"}, False),
     ({"star_split_passes": [{"name": "A"},
                             {"name": "B", "psfex_reg_prior": "stack5"}]}, True),
     (BANDS, True),
@@ -314,3 +330,33 @@ def test_a_pass_resets_only_its_own_stores_on_a_shared_root(tmp_path):
     assert allocation.own_stores(shared, local) == [own]
     allocation._reset_local_for_psf_pass(local, shared)
     assert not (own / psf).exists() and (other / psf).exists()
+
+
+def test_a_shard_with_a_disk_floor_may_requeue(tmp_path, monkeypatch, capsys):
+    """Only a campaign that sets shards.min_free_gb is submitted requeueable."""
+    for spec, asks in (({"tiles": 1}, False), ({"tiles": 1, "min_free_gb": 460}, True)):
+        c = _campaign(tmp_path, monkeypatch, shards=spec)
+        shards.cmd_submit(c, Namespace(shards="", dry_run=True))
+        assert ("--requeue --open-mode=append" in capsys.readouterr().out) is asks
+
+
+def test_a_job_on_a_full_node_requeues_without_it(monkeypatch):
+    """With too little free local disk the job requeues, then adds its node to
+    the nodes it excludes; with enough it calls nothing."""
+    calls = []
+    monkeypatch.setenv("SLURM_TMPDIR", "/scratch")
+    monkeypatch.setenv("SLURM_JOB_ID", "42")
+    monkeypatch.setenv("SLURMD_NODENAME", "n30")
+    monkeypatch.setattr(allocation.shutil, "disk_usage",
+                        lambda path: SimpleNamespace(free=400e9))
+    monkeypatch.setattr(allocation.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(allocation.subprocess, "check_output",
+                        lambda cmd, **k: "   ReqNodeList=(null) ExcNodeList=n[17,36]\n")
+    monkeypatch.setattr(allocation.subprocess, "run", lambda cmd, **k: calls.append(cmd))
+
+    allocation.decline_full_node(300)
+    assert calls == []
+    with pytest.raises(SystemExit):
+        allocation.decline_full_node(460)
+    assert calls == [["scontrol", "requeue", "42"],
+                     ["scontrol", "update", "JobId=42", "ExcNodeList=n[17,36],n30"]]

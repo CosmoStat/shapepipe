@@ -28,6 +28,11 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 ARCMIN = 0.187 / 60.0  # arcmin per MegaCam pixel
+DEFAULT_MAX_STARS_PER_CCD = 200
+
+
+class EmptyExposureError(RuntimeError):
+    """Raised when an exposure's star catalogues hold no rows."""
 
 
 @dataclass
@@ -65,6 +70,7 @@ class ExposureData:
     b_ln: Optional[np.ndarray] = None
     v_dcr_45: Optional[np.ndarray] = None
     chrom_valid: Optional[np.ndarray] = None
+    external_reserve_ccds: frozenset[int] = field(default_factory=frozenset)
 
     @property
     def n_stars(self) -> int:
@@ -205,12 +211,17 @@ def read_star_fits(source: str | Path | bytes, *, compute_wcs_jac: bool = True) 
         g_i = np.asarray(d["GI_COLOR"], dtype=np.float64) if "GI_COLOR" in names else None
         r_i = np.asarray(d["RI_COLOR"], dtype=np.float64) if "RI_COLOR" in names else None
         g_r = np.asarray(d["GR_COLOR"], dtype=np.float64) if "GR_COLOR" in names else None
+        gaia_binary = (
+            np.asarray(d["GAIA_BINARY"], dtype=np.int16)
+            if "GAIA_BINARY" in names
+            else np.zeros(n, dtype=np.int16)
+        )
         jacs = _local_jacobians(imhead_cards, pos) if compute_wcs_jac else np.zeros((n, 2, 2), dtype=np.float64)
         obs_geom = exposure_geometry_from_header(hdr)
     return dict(
         vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
         ra=ra, dec=dec, jacs=jacs, gain=gain, datasec=datasec, obs_geom=obs_geom,
-        g_i=g_i, r_i=r_i, g_r=g_r,
+        g_i=g_i, r_i=r_i, g_r=g_r, gaia_binary=gaia_binary,
     )
 
 
@@ -299,6 +310,8 @@ def _append_ccd_rows(
             acc = dists < 0.5
         else:
             acc = np.ones(k, dtype=bool)
+        if block.get("gaia_binary") is not None:
+            acc = acc & (block["gaia_binary"] == 0)
 
         rows.append(
             dict(
@@ -331,6 +344,24 @@ def _append_ccd_rows(
         )
 
 
+def _subsample_star_dict(d: Optional[dict], max_n: int, seed: int) -> Optional[dict]:
+    """Deterministically draw at most ``max_n`` stars uniformly across magnitudes."""
+    if d is None:
+        return None
+    n = len(d["pos"])
+    if max_n <= 0:
+        return None
+    if n <= max_n:
+        return d
+    idx = np.sort(
+        np.random.RandomState(seed % (2**32)).choice(n, size=max_n, replace=False)
+    )
+    return {
+        k: (v[idx] if isinstance(v, np.ndarray) and len(v) == n else v)
+        for k, v in d.items()
+    }
+
+
 def _assemble_exposure(
     eid: int,
     train_sources: Dict[int, str | Path | bytes],
@@ -340,6 +371,7 @@ def _assemble_exposure(
     require_psf: bool = True,
     train_only: bool = False,
     compute_wcs_jac: bool = True,
+    max_stars_per_ccd: Optional[int] = None,
 ) -> ExposureData:
     ccds = sorted(train_sources.keys())
     if require_psf and psf_bytes_by_ccd is not None:
@@ -347,6 +379,7 @@ def _assemble_exposure(
 
     ccd_info: Dict[int, dict] = {}
     obs_geom: Dict[str, float] = {}
+    external_reserve_ccds = set()
     rows = []
     for c in ccds:
         info = None
@@ -362,6 +395,12 @@ def _assemble_exposure(
             if (train_only or not reserve_sources or c not in reserve_sources)
             else read_star_fits(reserve_sources[c], compute_wcs_jac=compute_wcs_jac)
         )
+        if te is not None and len(te["pos"]) > 0:
+            external_reserve_ccds.add(c)
+        if max_stars_per_ccd is not None and max_stars_per_ccd > 0:
+            tr = _subsample_star_dict(tr, max_stars_per_ccd, eid * 100 + c)
+            rem = max(0, max_stars_per_ccd - len(tr["pos"]))
+            te = _subsample_star_dict(te, rem, eid * 100 + c + 1000)
         if not obs_geom and tr.get("obs_geom"):
             obs_geom = tr["obs_geom"]
         if info is not None:
@@ -375,10 +414,18 @@ def _assemble_exposure(
         _append_ccd_rows(rows, c, tr, te, acc_xy)
 
     if not rows:
-        raise RuntimeError(f"No valid CCDs/stars loaded for exposure {eid}")
+        raise EmptyExposureError(f"No valid CCDs/stars loaded for exposure {eid}")
 
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    return _finalize_exposure_colours(ExposureData(eid=eid, ccd_info=ccd_info, obs_geom=obs_geom, **merged))
+    return _finalize_exposure_colours(
+        ExposureData(
+            eid=eid,
+            ccd_info=ccd_info,
+            obs_geom=obs_geom,
+            external_reserve_ccds=frozenset(external_reserve_ccds),
+            **merged,
+        )
+    )
 
 
 def load_exposure_from_tar(
@@ -397,7 +444,7 @@ def load_exposure_from_tar(
             if not member.isfile():
                 continue
             bn = Path(member.name).name
-            if bn.startswith("star_split_ratio_90-") and bn.endswith(".fits"):
+            if bn.startswith(("star_split_ratio_90-", "star_split_ratio_100-")) and bn.endswith(".fits"):
                 tr_b[_ccd_id(bn)] = tf.extractfile(member).read()
             elif (not train_only) and bn.startswith("star_split_ratio_10-") and bn.endswith(".fits"):
                 te_b[_ccd_id(bn)] = tf.extractfile(member).read()
@@ -420,6 +467,7 @@ def load_exposure_from_files(
     *,
     train_only: bool = False,
     compute_wcs_jac: bool = False,
+    max_stars_per_ccd: Optional[int] = DEFAULT_MAX_STARS_PER_CCD,
 ) -> ExposureData:
     """Load an exposure from ShapePipe's per-CCD file paths."""
     eid = _exp_id(Path(train_paths[0]).name) if train_paths else 0
@@ -442,13 +490,25 @@ def load_exposure_from_files(
     return _assemble_exposure(
         eid, tr_map, te_map, psf_b, cat_b,
         require_psf=require_psf, train_only=train_only, compute_wcs_jac=compute_wcs_jac,
+        max_stars_per_ccd=max_stars_per_ccd,
     )
+
+
+def load_exposure(source: str | Path) -> ExposureData:
+    """Load an exposure's stars from a tar or a directory of ``star_split_ratio_*`` catalogues."""
+    source = Path(source)
+    if not source.is_dir():
+        return load_exposure_from_tar(source, require_psf=False, compute_wcs_jac=False)
+    fitted = [p for r in (90, 100) for p in sorted(source.glob(f"star_split_ratio_{r}-*.fits"))]
+    reserve = sorted(source.glob("star_split_ratio_10-*.fits"))
+    return load_exposure_from_files(fitted, reserve)
 
 
 def load_exposure_from_ccds(
     ccds: Dict[int, dict],
     *,
     train_only: bool = False,
+    max_stars_per_ccd: Optional[int] = DEFAULT_MAX_STARS_PER_CCD,
 ) -> ExposureData:
     """Assemble sky-aligned ExposureData from ``psfex_reg``'s per-CCD dict.
 
@@ -457,6 +517,7 @@ def load_exposure_from_ccds(
     """
     ccd_info = {}
     obs_geom = {}
+    external_reserve_ccds = set()
     rows = []
     for c in sorted(ccds):
         item = ccds[c]
@@ -479,6 +540,12 @@ def load_exposure_from_ccds(
                 else None
             )
         )
+        if te is not None and len(te["pos"]) > 0:
+            external_reserve_ccds.add(c)
+        if max_stars_per_ccd is not None and max_stars_per_ccd > 0:
+            tr = _subsample_star_dict(tr, max_stars_per_ccd, c)
+            rem = max(0, max_stars_per_ccd - len(tr["pos"]))
+            te = _subsample_star_dict(te, rem, c + 1000)
         if not obs_geom and tr.get("obs_geom"):
             obs_geom = tr["obs_geom"]
         acc_xy = (
@@ -491,7 +558,15 @@ def load_exposure_from_ccds(
     if not rows:
         raise RuntimeError("No valid stars found across exposure CCDs")
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    return _finalize_exposure_colours(ExposureData(eid=0, ccd_info=ccd_info, obs_geom=obs_geom, **merged))
+    return _finalize_exposure_colours(
+        ExposureData(
+            eid=0,
+            ccd_info=ccd_info,
+            obs_geom=obs_geom,
+            external_reserve_ccds=frozenset(external_reserve_ccds),
+            **merged,
+        )
+    )
 
 
 def _finalize_exposure_colours(exp: ExposureData) -> ExposureData:

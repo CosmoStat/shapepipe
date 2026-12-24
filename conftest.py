@@ -67,6 +67,14 @@ def on_candide():
 
 
 def pytest_configure(config):
+    # Isolate tests from any host user's ~/.config/matplotlib/matplotlibrc
+    # (e.g. text.usetex=True on a cluster login home where the container has no TeX).
+    try:
+        import matplotlib
+
+        matplotlib.rcdefaults()
+    except ImportError:
+        pass
     config.addinivalue_line(
         "markers",
         "slow: heavy compute (minutes); excluded from the fast inner loop.",

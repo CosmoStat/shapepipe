@@ -17,9 +17,10 @@ def _make_campaign(path, mode="data", psf="psfex", **extra):
     return c
 
 
-def test_counter_psf_filter_off_leaves_tile_detect_unchanged(tmp_path, resolve_dag):
-    c0 = _make_campaign(tmp_path / "off")
-    c1 = _make_campaign(tmp_path / "false", counter_psf_filter=False)
+def test_counter_psf_filter_follows_the_detection_kernel(tmp_path, resolve_dag):
+    """Without a kernel it is off, as setting it false makes it."""
+    c0 = _make_campaign(tmp_path / "off", detect_kernel=None)
+    c1 = _make_campaign(tmp_path / "false", detect_kernel=None, counter_psf_filter=False)
     with resolve_dag(c0) as r0:
         j0 = r0.jobs_for("tile_detect")[0]
         snap0 = (
@@ -46,8 +47,8 @@ def test_counter_psf_filter_off_leaves_tile_detect_unchanged(tmp_path, resolve_d
 @pytest.mark.parametrize(
     "mode,extra",
     [
-        ("data", {"tile_detection": "sextractor"}),
-        ("image_sims", {}),
+        ("data", {"detect_kernel": None}),
+        ("image_sims", {"detect_kernel": None}),
     ],
 )
 def test_counter_psf_filter_on_wires_psf_inputs_shell_and_script_hash(
@@ -99,7 +100,7 @@ def test_emitted_sed_rewrite_matches_committed_sx_ini(cfg_sub, tmp_path, resolve
     mode = "data" if cfg_sub == "cfis" else "image_sims"
     extra = {"tile_detection": "sextractor"} if mode == "data" else {}
     c = _make_campaign(
-        tmp_path / cfg_sub, mode=mode, counter_psf_filter=True, **extra
+        tmp_path / cfg_sub, mode=mode, detect_kernel=None, counter_psf_filter=True, **extra
     )
     with resolve_dag(c) as r:
         pre = r.jobs_for("tile_detect")[0].params.pre

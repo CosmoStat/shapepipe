@@ -17,6 +17,7 @@ import numpy as np
 from sqlitedict import decode as _sqlite_decode
 
 from shapepipe.modules.ngmix_package.ngmix import (
+    HSC_Z_COLUMNS,
     PER_IMAGE_COLUMNS,
     get_mcal_flags,
     get_mcal_types_fail,
@@ -175,9 +176,12 @@ def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
     match gives a valid colour, so the chromatic PSF correction used the
     object's own colour; 0 where it has none (no PhotoPipe tile, no match
     within 0.5", or too few filters), so its PSF is the model's
-    reference-colour PSF (the mean colour of the PSF stars). The match is
-    the one ``PSFExInterpolator`` makes at the same ``XWIN_WORLD``,
-    ``YWIN_WORLD`` positions with the same table.
+    reference-colour PSF. The match is the one ``PSFExInterpolator`` makes at
+    the same ``XWIN_WORLD``, ``YWIN_WORLD`` positions with the same table.
+
+    ``B_LN`` and ``V_DCR`` are the r-band spectral moments the object's PSF was
+    evaluated at: its own, or the reference colour of its PSF models, averaged
+    over epochs (:meth:`SaveCatalogue._save_psf_data`); NaN without either.
     """
     from shapepipe.modules.jax_psf_package.bpz_chromatic import (
         BPZChromaticTable,
@@ -192,6 +196,10 @@ def save_psf_colour(final_cat, bpz_dir, bpz_table, tile_token, w_log):
         BPZChromaticTable(bpz_table),
     )
     final_cat["PSF_COLOUR_OWN"] = bpz["valid"].astype("int8")
+    for name, key in (("B_LN", "b_ln"), ("V_DCR", "v_dcr_45")):
+        final_cat[name] = np.where(
+            bpz["valid"], bpz[key], final_cat.get(name, np.nan)
+        )
     w_log.info(
         f"PSF colour: own {bpz['n_valid']}/{len(bpz['valid'])}, "
         f"PhotoPipe tile found={bpz['tile_found']}"
@@ -722,27 +730,26 @@ class SaveCatalogue:
                     self._add2dict(f"NGMIX_{col.upper()}_{key}", values)
 
         # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
-        # r + z run: object-level NGMIX_HSC_Z and z PSF columns from the
-        # noshear table, NGMIX_FLUX[_ERR]_Z_<TYPE> per metacal type. Objects
+        # r + z run: NGMIX_HSC_Z, NGMIX_SNR_R and NGMIX_FLUX[_ERR]_Z per
+        # metacal type, and the object's z PSF from the noshear table. Rows
         # ngmix never fit get HSC_Z 0 and NaN elsewhere.
         if "hsc_z" in ngmix_cat_file.get_data().dtype.names:
-            row = {i: k for k, i in enumerate(ngmix_id)}
-            match = np.array([row.get(i, -1) for i in self._obj_id])
-            found = match >= 0
             for key in self._key_ends:
                 data = ngmix_cat_file.get_data(key)
-                cols = ["flux_z", "flux_err_z"]
+                cols = {
+                    f"HSC_Z_{key}": "hsc_z", f"SNR_R_{key}": "s2n_r",
+                    f"FLUX_Z_{key}": "flux_z",
+                    f"FLUX_ERR_Z_{key}": "flux_err_z",
+                }
                 if key == "NOSHEAR":
-                    cols += [
-                        "hsc_z", "g1_psf_orig_z", "g2_psf_orig_z",
-                        "T_psf_orig_z", "g1_psf_reconv_z",
-                        "g2_psf_reconv_z", "T_psf_reconv_z",
-                    ]
-                for col in cols:
+                    cols.update({
+                        c.upper(): c for c in HSC_Z_COLUMNS
+                        if c.endswith(("orig_z", "reconv_z"))
+                    })
+                for out, col in cols.items():
                     values = np.full(n_obj, 0 if col == "hsc_z" else np.nan)
-                    values[found] = data[col][match[found]]
-                    suffix = f"_{key}" if col.startswith("flux") else ""
-                    self._add2dict(f"NGMIX_{col.upper()}{suffix}", values)
+                    values[found] = data[col][src_idx]
+                    self._add2dict(f"NGMIX_{out}", values)
 
         ngmix_cat_file.close()
 
@@ -766,6 +773,10 @@ class SaveCatalogue:
         the object, and 0 for an object the PSF catalogue marks
         ``"empty"``. An epoch whose PSF shape fit failed
         (``HSM_FLAG_PSF != 0``) still counts: its PSF exists.
+
+        Where the epochs carry the reference colour of their PSF model
+        (``COLOUR_REF``), its mean over the object's epochs is written as
+        ``B_LN`` and ``V_DCR``.
 
         @sc [label:schema] psf-epoch-slot-columns
         The per-epoch families are ``psf_shape_cols`` plus ``EXP_ID``/``CCD``,
@@ -830,6 +841,7 @@ class SaveCatalogue:
         for idx, id_tmp in enumerate(self._obj_id.tolist()):
             key_to_idx.setdefault(str(id_tmp), []).append(idx)
         seen = np.zeros(n_obj, dtype=bool)
+        colour_ref = np.full((n_obj, 2), np.nan)
         conn = sqlite3.connect(
             f"file:{galaxy_psf_path}?immutable=1", uri=True
         )
@@ -847,6 +859,9 @@ class SaveCatalogue:
                 n_ep = len(obj_epochs)
                 for idx in idxs:
                     n_epoch[idx] = n_ep
+                refs = [e["COLOUR_REF"] for e in obj_epochs.values() if "COLOUR_REF" in e]
+                if refs:
+                    colour_ref[idxs] = np.mean(refs, axis=0)
                 if not epoch_slots:
                     continue
                 if n_ep > n_slots:
@@ -882,6 +897,8 @@ class SaveCatalogue:
             )
 
         self._output_dict = {"N_EPOCH": n_epoch, **self._output_dict}
+        if np.isfinite(colour_ref).any():
+            self._output_dict["B_LN"], self._output_dict["V_DCR"] = colour_ref.T
 
     def _save_genshear_data(self, genshear_cat_path):
         """Save GENSHEAR Data into the final tile catalogue, matched by NUMBER."""

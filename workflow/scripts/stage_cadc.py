@@ -49,7 +49,8 @@ TILE_FILES = TILE_IMAGE_FILES + TILE_CATALOGUE_FILES
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
 MASKS_DIR = "weak_lensing/ShapePipe/masks"
-MASK_NAMES = [f"mask_ugriz_nside131072_n{2 ** k}.hsp" for k in (*range(9), 10, 11)]
+MASK_NAMES = [f"mask_ugriz_nside131072_n{2 ** k}.hsp" for k in (*range(9), 11)]
+MASK_NAMES.append("mask_ugriz_nside131072_patches-over-16px_n1024.hsp")
 
 
 def tile_ids(tile_list):

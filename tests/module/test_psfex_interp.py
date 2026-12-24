@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import galsim
 from astropy.io import fits
+from astropy.wcs import WCS
 import numpy as np
 import numpy.testing as npt
 import pytest
@@ -14,6 +15,8 @@ from shapepipe.pipeline import file_io
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     BAD_RESERVE,
     PSFExInterpolator,
+    _eval_ccd_task,
+    evaluate_psfex,
     native_psf_stamps,
     reserve_gate_passes,
     sextractor_vignet_offsets,
@@ -628,6 +631,30 @@ def test_reserve_gate_verdict_reaches_multi_epoch(tmp_path):
     assert n_broken > 5
 
 
+def test_galaxies_get_the_psf_of_a_star_at_their_position(tmp_path):
+    """The PSF of a galaxy at a star's sky position is the one validation
+    evaluates at the star's XWIN_IMAGE, for a model that changes by a tenth of
+    its light from one pixel to the next."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crval, wcs.wcs.crpix = [200.0, 50.0], [1000.0, 2000.0]
+    wcs.wcs.cdelt = [-5e-5, 5e-5]
+    xwin = np.array([[1.0, 1.0], [1000.25, 2000.5], [2048.0, 4612.0]])
+    basis = np.zeros((6, 51, 51))
+    basis[0] = _model_grid(1.0, 51)
+    basis[1], basis[3] = 200.0 * basis[0], 400.0 * basis[0]
+    dotpsf = tmp_path / "model.psf"
+    _write_dotpsf(dotpsf, basis, 1.0)
+
+    ctx = (np.arange(3), np.column_stack(wcs.all_pix2world(*xwin.T, 1)), None,
+           False, 22, 2, None, False, False)
+    galaxies = _eval_ccd_task(("2086769", 22, str(dotpsf), np.arange(3), wcs), ctx)[4]
+    stars = evaluate_psfex(str(dotpsf), xwin, star_thresh=22, chi2_thresh=2)
+    npt.assert_allclose(galaxies, stars, rtol=1e-6, atol=1e-12)
+    one_off = evaluate_psfex(str(dotpsf), xwin - 1, star_thresh=22, chi2_thresh=2)
+    assert np.abs(one_off - stars).max() > 0.1 * np.abs(basis[0]).max()
+
+
 @pytest.mark.decision("star_selection_psf.psf_reserve_gate")
 def test_reserve_gate_count_scaling():
     """Count-aware gate widens as sqrt(ref_n / max(n, 3)) below ref_n only.
@@ -679,3 +706,37 @@ def test_config_expanded_reserve_and_me_psf_pattern(monkeypatch):
     monkeypatch.setenv("SP_PSF_RESERVE_REF_N", "12")
     assert cfg.getexpanded("PSFEX_INTERP_RUNNER", "ME_DOT_PSF_PATTERN") == "star_split_ratio_90"
     assert float(cfg.getexpanded("PSFEX_INTERP_RUNNER", "RESERVE_REF_N")) == 12.0
+
+
+def test_judge_reserve_excludes_gaia_binaries(tmp_path):
+    """Vetoed Gaia binaries kept in the reserve catalogue do not trip the reserve gate."""
+    dotpsf = tmp_path / "model.psf"
+    _write_dotpsf(dotpsf, np.zeros((6, 11, 11)), 1.0)
+    cat_path = tmp_path / "stars.fits"
+    _write_galaxy_catalogue(cat_path, X_IMAGE=[1.5], Y_IMAGE=[3.5])
+    interp = PSFExInterpolator(
+        dotpsf_path=str(dotpsf),
+        galcat_path=str(cat_path),
+        output_path=str(tmp_path),
+        img_number="-2086537-0",
+        w_log=SimpleNamespace(info=lambda message: None),
+        reserve_gate={"max_dg": 0.04, "max_dT": 0.08},
+    )
+    # 3 clean reserve stars matching PSF + 4 severely elongated Gaia binaries
+    n_clean, n_bin = 3, 4
+    psf = np.zeros((n_clean + n_bin, 7), dtype=float)
+    psf[:, 2] = 2.0  # sigma
+    star = psf.copy()
+    star[n_clean:, 0] = 0.25  # huge |dg| on vetoed binaries
+    star[n_clean:, 2] = 2.6   # huge |dT/T| on vetoed binaries
+    interp.psf_shapes = psf
+    interp.star_shapes = star
+
+    gaia_binary = np.array([0] * n_clean + [1] * n_bin, dtype=np.int16)
+    # Without excluding binaries, the median would be dominated by the 4 binaries and fail
+    assert not interp._judge_reserve(None)
+    # Excluding GAIA_BINARY == 1 passes on the 3 clean stars
+    assert interp._judge_reserve(gaia_binary)
+    header = fits.getheader(dotpsf, 1)
+    assert header["RSV_N"] == n_clean
+    assert header["RSV_OK"] is True
