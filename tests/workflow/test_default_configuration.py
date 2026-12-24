@@ -106,7 +106,8 @@ def test_without_galaxy_colours_the_psf_has_no_colour_term(
     corrected to a colour the galaxies do not have would shift the galaxies' PSF."""
     extra = photometry if use_phot else {}
     exports, jobs, log = plan(
-        mode, gaia_colour_cat=colours, **extra, bpz_dir="/bpz",
+        mode, gaia_colour_cat=colours, **extra,
+        **({"bpz_dir": "/bpz"} if mode == "image_sims" else {}),
         **({"psfex_reg_prior": prior} if prior else {}))
     psf = exports["exp_psf"]
     assert STARS.items() <= psf.items()
@@ -258,6 +259,34 @@ def test_missing_photometry_or_photoz_paths_stop_at_parse(
     cfg = {**photometry, **patch(photometry), "gaia_colour_cat": colours}
     with pytest.raises(WorkflowError, match=bad_key.replace(".", r"\.")):
         plan(**cfg)
+
+
+@pytest.fixture
+def photoz_table(tmp_path):
+    """The galaxies' colours from a photo-z extract, on the r band alone."""
+    extract = tmp_path / "extract"
+    extract.mkdir()
+    table = tmp_path / "bpz.npz"
+    table.touch()
+    return {"bpz_dir": str(extract), "bpz_table": str(table)}
+
+
+def test_the_r_band_with_a_photoz_table_fits_the_colour_term(plan, colours, photoz_table):
+    exports, jobs, _ = plan(gaia_colour_cat=colours, **photoz_table)
+    assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
+    assert exports["exp_psf"]["SP_GAIA_COLOUR_CAT"] == colours
+    for rule in ("tile_vignets", "tile_make_cat"):
+        assert exports[rule]["SP_BPZ_DIR"] == photoz_table["bpz_dir"]
+        assert exports[rule]["SP_BPZ_TABLE"] == photoz_table["bpz_table"]
+    assert exports["tile_make_cat"]["SP_CHROMATIC_PSF"] == "True"
+    assert "final_cat_colour.param" in jobs["final_cat_merge"].shellcmd
+
+
+@pytest.mark.parametrize("key", ["bpz_dir", "bpz_table"])
+@pytest.mark.parametrize("value", ["/no/such", ""])
+def test_a_missing_photoz_table_stops_at_parse(plan, colours, photoz_table, key, value):
+    with pytest.raises(WorkflowError, match=f"{key}='{value}' is not"):
+        plan(gaia_colour_cat=colours, **{**photoz_table, key: value})
 
 
 def test_a_simulation_that_selects_stars_without_gaia_names_no_file(plan):

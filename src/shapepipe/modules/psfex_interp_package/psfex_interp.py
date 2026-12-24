@@ -1925,6 +1925,12 @@ class PSFExInterpolator(object):
                 f"matched={tile_sed['n_matched']}/{len(all_id)}, "
                 f"valid={tile_sed['n_valid']}/{len(all_id)}"
             )
+            if not tile_sed["tile_found"]:
+                self._w_log.warning(
+                    f"Tile {self._img_number} has no photo-z in {self._bpz_dir}: "
+                    f"all {len(all_id)} objects take the PSF at the PSF model's "
+                    "reference colour"
+                )
 
         from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 

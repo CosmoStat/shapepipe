@@ -596,6 +596,8 @@ def _read_photopipe_row_group(
 ):
     """Read a single tile row group from ``photopipe-dr6-extract``."""
     base = Path(bpz_dir)
+    if not base.is_dir():
+        raise NotADirectoryError(f"bpz_dir={str(bpz_dir)!r} is not a directory.")
     jpath = base / f"ra={ra_pfx}.json"
     ppath = base / f"ra={ra_pfx}.parquet"
     if not (jpath.is_file() and ppath.is_file()):
@@ -610,6 +612,26 @@ def _read_photopipe_row_group(
     return pf.read_row_group(int(tinfo["row_group"]), columns=columns)
 
 
+def _tile_has_photoz(bpz_dir: str | os.PathLike, ra_pfx: str, tile_id: str) -> bool:
+    """Whether ``bpz_dir`` holds photo-z for a tile.
+
+    The manifest ``ra=NNN.json`` lists every tile of the release: ``ok``, or
+    ``missing`` where the release has no photo-z. Anything else is an incomplete
+    or damaged extract and raises.
+    """
+    jpath = Path(bpz_dir) / f"ra={ra_pfx}.json"
+    if not jpath.is_file():
+        raise FileNotFoundError(f"No photo-z file {str(jpath)!r} for tile {tile_id}.")
+    tinfo = json.loads(jpath.read_text())["tiles"].get(tile_id)
+    status = tinfo["status"] if tinfo else "not listed"
+    if status not in ("ok", "missing"):
+        raise ValueError(f"Tile {tile_id} is {status} in the photo-z manifest {str(jpath)!r}.")
+    ppath = jpath.with_suffix(".parquet")
+    if status == "ok" and not ppath.is_file():
+        raise FileNotFoundError(f"No photo-z file {str(ppath)!r} for tile {tile_id}.")
+    return status == "ok"
+
+
 def load_tile_bpz(
     bpz_dir: str | os.PathLike,
     tile_token: str,
@@ -621,7 +643,9 @@ def load_tile_bpz(
     min_filt: int = 2,
 ) -> dict:
     """Match a tile's galaxy positions to PhotoPipe DR6 BPZ and return
-    per-object ``(b_ln, v_dcr_45, valid)`` arrays.
+    per-object ``(b_ln, v_dcr_45, valid)`` arrays. No object of a tile the
+    release has no photo-z for is ``valid``; a tile the extract should hold and
+    does not raises (:func:`_tile_has_photoz`).
     """
     n = len(ra_deg)
     empty = dict(
@@ -635,6 +659,8 @@ def load_tile_bpz(
     if n == 0 or not bpz_dir:
         return empty
     tile_id, ra_pfx = parse_tile_id(tile_token)
+    if not _tile_has_photoz(bpz_dir, ra_pfx, tile_id):
+        return empty
     tbl = _read_photopipe_row_group(
         bpz_dir,
         ra_pfx,
