@@ -186,6 +186,8 @@ class Campaign:
                  "ulimit -Su hard"]
         if os.environ.get("SP_SNAKEMAKE_ENV"):
             lines.append(f"export SP_SNAKEMAKE_ENV={shlex.quote(os.environ['SP_SNAKEMAKE_ENV'])}")
+        if self.machine == "candide":
+            lines.append("unset SLURM_TMPDIR")
         # One set of ngmix GPU servers for all of the job's campaigns (a lone
         # campaign's `sp run --in-allocation` starts its own).
         server = (k > 1 and self.on_gpu(split)
@@ -279,7 +281,10 @@ def submit(c, a, log, todo, spec, split):
         for s in group:
             c.write_shard(s)
         script.write_text(c.job_script(group, split))
-        jobid = subprocess.check_output(cmd + [str(script)], text=True).strip().split(";")[0]
+        env = {k: v for k, v in os.environ.items() if k != "SLURM_TMPDIR"}
+        jobid = subprocess.check_output(
+            cmd + [str(script)], text=True, env=env
+        ).strip().split(";")[0]
         log.append({"jobid": jobid, "shards": group, "account": account,
                     "split": split or None, "submitted_at": now()})
         write_json(c.root / "SUBMITTED.json", log)

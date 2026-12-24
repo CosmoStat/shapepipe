@@ -65,7 +65,7 @@ def test_default_detection_reads_the_psf_and_no_catalogue(tmp_path, resolve_dag)
         assert "DETECT_THRESH    4.0" in j.params.pre
         assert "PSF_DETECTION_DOT_SEX" in j.params.pre
         assert "--counter-strength 0.6" in j.params.pre
-        assert j.resources["mem_mb"] == 13000
+        assert j.resources["mem_mb"] == 5000
         m = r.jobs_for("final_cat_merge")[0]
         assert "final_cat_native.param" in m.shellcmd
         # Detection repeated on each metacalibrated image comes with it.

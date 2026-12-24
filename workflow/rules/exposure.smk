@@ -68,9 +68,11 @@ rule exp_split:
     params:
         pre = lambda wc: unit_pre("exp_split", wc.exp),
         script_hash = SCRIPT_HASH
-    threads: 8
+    priority: 1
+    # One exposure is one input set, split by one process: 12 CPU-s, 1.4 GB.
+    threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 8000 * attempt,
+        mem_mb = lambda wc, attempt: 2000 * attempt,
         runtime = 120
     shell:
         sp_shell("exp_split", "config_exp_Sp.ini")
@@ -107,10 +109,13 @@ if EXPOSURE_MASKING == "weightmask":
             script_hash = SCRIPT_HASH,
             wm_config_hash = (path_hash(WEIGHTMASK_CONFIG)
                               if WEIGHTMASK_CONFIG else "")
-        threads: 8
+        priority: 3
+        # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
+        # with four.
+        threads: 4
         retries: 2
         resources:
-            mem_mb = lambda wc, attempt: 16000 * attempt,
+            mem_mb = lambda wc, attempt: 6000 * attempt,
             runtime = 60
         shell:
             sp_shell("exp_weightmask", "config_exp_Wm.ini")
@@ -252,6 +257,7 @@ rule exp_psf:
     params:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env(wc.exp)),
         script_hash = SCRIPT_HASH
+    priority: 2
     threads: 2 if PSF_MODEL == "mccd" else 8
     retries: 2
     benchmark:
@@ -284,6 +290,7 @@ rule exp_persist:
         exp_dir     = lambda wc: exp_dir(wc.exp),
         dest        = lambda wc: f"{prod_exp_dir(wc.exp)}/psf",
         script_hash = PERSIST_HASH
+    priority: 4
     threads: 1
     retries: 2
     resources:
@@ -325,6 +332,7 @@ rule exp_maps:
         script_hash = EXP_MAPS_HASH
     wildcard_constraints:
         exp = exp_maps_live_pattern()
+    priority: 4
     threads: 1
     retries: 2
     resources:
@@ -367,6 +375,7 @@ rule clean_exposure:
     params:
         consumers   = lambda wc: ",".join(clean_consumers(wc.exp)),
         script_hash = CLEAN_HASH
+    priority: 4
     threads: 1
     resources:
         mem_mb = 2000,

@@ -33,6 +33,7 @@ from astropy.wcs import WCS
 
 from shapepipe.modules.psfex_interp_package import detect_kernel as dk
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
+from shapepipe.utilities import threads
 
 logger = logging.getLogger(__name__)
 
@@ -153,7 +154,7 @@ def main(argv=None):
         wt = np.asarray(fits.getdata(a.weight), dtype=np.float32)
         img[wt <= 0] = 0.0
         del wt
-        n_workers = a.workers if a.workers > 0 else min(4, os.cpu_count() or 1)
+        n_workers = a.workers if a.workers > 0 else min(4, threads.claimed())
         det = dk.detection_image(
             img,
             None,
