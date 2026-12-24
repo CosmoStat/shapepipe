@@ -211,6 +211,11 @@ class Campaign:
         return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
                                  self.fetched_bands(shard))
 
+    def status(self, shard):
+        """What the shard's job published last, written whole before COMPLETE.json."""
+        f = self.root / shard / "STATUS.json"
+        return json.loads(f.read_text()) if f.exists() else {}
+
     def job_name(self, shard):
         return f"sp-{self.run}-{shard.removeprefix('shard_')}"
 
@@ -249,7 +254,7 @@ class Campaign:
     def job_script(self, shard):
         lines = ["#!/bin/bash", f"# {shard} of {self.run_cfg}, written by `sp stream`"]
         # The container follows the links to them.
-        lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(self.cfg['inputs'].get('held') or ()))}")
+        lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(stage_cadc.held_dirs(self.cfg['inputs'])))}")
         lines.append(f"exec {SP} run -c {self.root / shard / 'run.yaml'}")
         return "\n".join(lines) + "\n"
 
@@ -274,7 +279,7 @@ def cmd_stage(c, a):
         stage_cadc.check_archive(blocks, inputs, stage_cadc.CERT)
     stage_cadc.stage(
         blocks, inputs, connections=a.connections,
-        held=inputs.get("held") or (),
+        held=stage_cadc.held_dirs(inputs),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
 
@@ -317,8 +322,8 @@ class Stream:
 
     What is on disk, what is in the queue and which shards have COMPLETE.json are the
     state, so the same command goes on after a stop. The images are in a directory of
-    the run's own, where those that `inputs.tiles` or `inputs.exposures` hold are
-    links, so nothing else is ever deleted.
+    the run's own, where those that `inputs.tiles`, `inputs.exposures` or
+    `inputs.compressed` hold are links, so nothing else is ever deleted.
     """
 
     FETCHES = 2
@@ -395,7 +400,10 @@ class Stream:
         self.running -= ended
         self.ready -= ended
         for s in ended:
-            print(f"[done] {s}", flush=True)
+            lost = c.status(s).get("compressed") is False
+            print(f"[done] {s}" + (f", but not all its images were compressed: "
+                                   f"{c.root / s / 'logs' / 'compress.log'}" if lost else ""),
+                  flush=True)
             for e in self.exposures(s) or ():  # now last used
                 for p in stage_cadc.exp_paths(e, c.cfg["inputs"]):
                     os.utime(p, follow_symlinks=False)
@@ -551,7 +559,7 @@ def cmd_status(c, a):
     per_shard, counts = {}, {}
     for s, tiles in c.shards.items():
         d, j = c.root / s, last.get(s)
-        st = json.loads((d / "STATUS.json").read_text()) if (d / "STATUS.json").exists() else {}
+        st = c.status(s)
         job_state = acct.get(j["jobid"], {}).get("state") if j else None
         if (d / "COMPLETE.json").exists():
             state = "complete"

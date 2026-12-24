@@ -33,6 +33,12 @@ survey, 68 TB, takes 1.2 TB at a time.
   command given again tries it again. A shard starts clean and nothing resumes inside it.
 - **It deletes only what it fetched.** Images that `inputs.tiles` or `inputs.exposures`
   already hold are linked, and only the link goes.
+- `inputs.compressed` names a directory where each job leaves compressed copies of its
+  images, 24 TB for the whole survey, which any later run that names it reads instead of
+  fetching. Coadds are stored in steps of 1/16 of their noise: on two tiles the median
+  galaxy's shape moved by 0.014 of its error, its photo-z by 0.008, its fluxes by 0.02 to
+  0.03, and 2% had a flux move by more than its error, where Tractor's fit settled on
+  another model.
 - Logs are in `<products_dir>/logs`.
 
 `sp stage -c my_run.yaml` fetches every image into `inputs.tiles` and `inputs.exposures`

@@ -14,6 +14,7 @@ run config's `outputs.products_dir`:
       psf_gate.json       the multi-epoch PSF gate's thresholds (from the tile
                           config that ran) and every CCD it declines, with why
       logs/sp.log         the run's own log
+      logs/compress.log   with `inputs.compressed`, of the images compressed
       STATUS.json         exit code, seconds, cores, memory, node, job, the peak of
                           its node-local disk (GB, tile stores elsewhere left out),
                           the code snapshot and the image
@@ -82,6 +83,34 @@ def uses_jax_server(cfg):
     """Whether a stage sends its work to the JAX server where the job has a GPU: the PSF
     fit, and Tractor with the photo-z."""
     return fits_psf(cfg) or bool(cfg["tractor"].get("bands"))
+
+
+def compress_images(cfg, tiles, env, log):
+    """Start writing compressed copies of the tiles' images to `inputs.compressed`,
+    on cores the campaign leaves idle. None if there is nothing to copy.
+
+    An image that is a link is elsewhere on disk, and not copied. Losing a copy costs
+    a later run a download, less than the campaign costs, so it does not fail the
+    campaign: STATUS.json says whether all came (`compressed`).
+    """
+    inputs = cfg["inputs"]
+    folder = inputs.get("compressed")
+    if not folder:
+        return None
+    images = [p for t in tiles for p in stage_cadc.tile_files(
+        t, inputs, run_config.fetched_bands(cfg))]
+    images += [p for e in stage_cadc.tile_exposures(tiles, inputs)
+               for p in stage_cadc.exp_paths(e, inputs)]
+    images = [str(p) for p in images if not p.is_symlink()]
+    if not images:
+        return None
+    binds = ",".join(map(str, (HERE, folder, inputs["tiles"], inputs["exposures"])))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w") as out:
+        return subprocess.Popen(
+            ["nice", "-n", "19", "apptainer", "exec", *container.apptainer_args(cfg), "--bind", binds,
+             cfg["container"], "python", str(HERE / "compress_images.py"), folder, *images],
+            env=env, stdout=out, stderr=subprocess.STDOUT)
 
 
 def choose_bands(cfg, tiles):
@@ -375,6 +404,8 @@ def main():
         p = dest / name
         shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
     dest.mkdir(parents=True, exist_ok=True)
+    if folder := cfg["inputs"].get("compressed"):
+        Path(folder).mkdir(parents=True, exist_ok=True)  # containers bind it
 
     # The run config, with every path it writes moved onto the node.
     work, index = local / "work", local / "products" / "index" / "run_index.sqlite"
@@ -398,6 +429,7 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
+    compressing = compress_images(cfg, tiles, env, dest / "logs" / "compress.log")
 
     servers = []
     if gpu_servers.gpus() and uses_jax_server(cfg):
@@ -433,6 +465,12 @@ def main():
         rc = run_snakemake(local, env, [*snakemake, "all", *extra], status)
         with open(local / "sp.log", "a") as log, contextlib.redirect_stdout(log):
             run_report.report(cfg, work, index)
+    if compressing:  # the images may be deleted once the shard is complete
+        # Near the walltime the catalogues matter more.
+        signal.signal(signal.SIGTERM, lambda *_: compressing.terminate())
+        if rc:
+            compressing.terminate()
+        status["compressed"] = compressing.wait() == 0
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     status.update(exit_code=rc, seconds=round(time.time() - start))
     gpu_servers.stop(servers)

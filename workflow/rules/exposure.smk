@@ -39,7 +39,7 @@ rule exp_split:
     params:
         pre = lambda wc: unit_pre("exp_split", wc.exp)
     priority: 1
-    # One exposure is one input set, split by one process: 12 CPU-s, 1.4 GB.
+    # One exposure is one input set, split by one process: 16 CPU-s, 1.4 GB.
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 2000 * attempt,

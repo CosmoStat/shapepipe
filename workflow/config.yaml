@@ -28,6 +28,8 @@ machine:
 # - tiles, exposures: the images. `sp stage` fills them; `sp stream` only links what they
 #   already hold, and keeps what it fetches in run_dir.
 # - held: more directories whose images are linked instead of fetched.
+# - compressed: a directory where each job leaves compressed copies of the images fetched
+#   for it, a third of their size, and whose images are linked instead of fetched.
 # - masks: the UNIONS sky masks, one boolean HealSparse map per bit (nside 131072, True =
 #   masked), looked up at each object's position and never drawn on pixels.
 #   config_tile_Mc.ini has the table of bits; PSF stars avoid the manual mask, bit 8.
@@ -36,6 +38,7 @@ inputs:
   tiles:
   exposures:
   held:
+  compressed:
   masks:
   aux:
 

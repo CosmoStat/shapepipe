@@ -1390,3 +1390,15 @@ def test_fits_agree_with_the_original_tractor():
     e_ratio = np.sqrt(fit["flux_var_tot"]) / error
     assert np.all((e_ratio > 0.95) & (e_ratio < 1.5))
     assert np.median(e_ratio) < 1.1
+
+
+def test_a_bright_source_outside_the_stamp_joins_the_fit():
+    """A faint target's stamp holds the light of a bright source beyond its edge."""
+    from shapepipe.modules.tractor_package import scenes
+
+    x, y = np.array([100.0, 125.0, 75.0]), np.array([100.0, 100.0, 100.0])
+    mag, size = np.array([24.5, 20.0, 24.5]), np.array([2.2, 2.2, 2.2])
+    (bucket,) = scenes.plan_scenes(
+        x, y, mag, np.full(3, 32), targets=np.array([0]), re_pix=size
+    )
+    assert set(bucket.nbr[0][bucket.active[0]]) == {0, 1}
