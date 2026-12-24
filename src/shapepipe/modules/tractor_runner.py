@@ -15,8 +15,6 @@ Config ([TRACTOR_RUNNER]):
     BACKEND             ``auto`` (default), ``gpu``, ``cpu``, or ``jax``
     SKY                 fit constant stamp sky jointly during LM (default False)
     SKY_REFIT_SIGMA     optional |SKYSIG| threshold for a sky=True refit
-    N_CELL              PSF spatial cell grid per axis (default 5)
-    MIN_PSF_STARS       minimum stars per cell PSF (default 12)
     N_WORKERS           single-threaded CPU workers for JAX CPU (default 1)
     FROSTZ_BUNDLE_PATH  optional frostz bundle .npz for fused Stage 3->4 output
     FROSTZ_OUTPUT_DIR   optional directory for fused frostz_sed Parquet
@@ -76,8 +74,6 @@ def tractor_runner(
     sky = _opt("SKY", "False").strip().lower() in ("true", "1", "yes")
     sky_refit_raw = _opt("SKY_REFIT_SIGMA", "")
     sky_refit_sigma = float(sky_refit_raw) if sky_refit_raw else None
-    ncell = int(_opt("N_CELL", "5"))
-    min_psf_stars = int(_opt("MIN_PSF_STARS", "12"))
     n_workers = int(_opt("N_WORKERS", "1"))
     frostz_bundle = _opt("FROSTZ_BUNDLE_PATH", "") or None
     frostz_out_dir = _opt("FROSTZ_OUTPUT_DIR", "") or None
@@ -116,8 +112,6 @@ def tractor_runner(
             "backend": backend,
             "sky": sky,
             "sky_refit_sigma": sky_refit_sigma,
-            "ncell": ncell,
-            "min_psf_stars": min_psf_stars,
             "n_workers": n_workers,
             "frostz_bundle_path": str(frostz_bundle) if frostz_bundle else None,
             "frostz_output_path": str(frostz_out) if frostz_out else None,
@@ -140,8 +134,6 @@ def tractor_runner(
             backend=backend,
             sky=sky,
             sky_refit_sigma=sky_refit_sigma,
-            ncell=ncell,
-            min_psf_stars=min_psf_stars,
             n_workers=n_workers,
             frostz_bundle_path=frostz_bundle,
             frostz_output_path=frostz_out,

@@ -326,19 +326,16 @@ def test_photometry_reads_what_sp_stage_fetched(
 
 
 def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
-    """n_cell and min_psf_stars are exported with the other Tractor options."""
+    """The bands and the weightless ones are exported to the module."""
     tractor, _, _ = _phot_fixtures(tmp_path)
     c = _make_campaign(tmp_path / "campaign",
-                       tractor={**tractor, "n_cell": 7, "min_psf_stars": 9,
-                                "weightless_bands": "i"})
+                       tractor={**tractor, "weightless_bands": "i"})
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_tractor"):
             lines = job.params.pre.split("\n")
             assert f"export SP_TRACTOR_BAND_DIRS='{tractor['band_dirs'][0]}'" in lines
             assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in lines
             assert "export SP_TRACTOR_WEIGHTLESS_BANDS='i'" in lines
-            assert "export SP_TRACTOR_N_CELL='7'" in lines
-            assert "export SP_TRACTOR_MIN_PSF_STARS='9'" in lines
 
 
 @pytest.mark.parametrize("prior, chromatic", [
