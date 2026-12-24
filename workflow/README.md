@@ -330,8 +330,10 @@ because neighboring shards share them.
   `inputs.compressed`. Each job leaves compressed copies of its images there (24 TB for
   the whole survey), and any run that names the same directory reads those it has instead
   of fetching them. The coadds' pixels are stored in steps of 1/16 of the noise, which
-  adds 2% of the noise, so the catalogues of the two runs differ slightly:
-  TBD.
+  adds 2% of the noise, so the catalogues of the two runs differ slightly. Measured on
+  two tiles, the median galaxy's shape moves by 0.014 of its error, its photo-z by 0.007
+  and its fluxes by 0.02 to 0.03; 2% of galaxies have a flux that moves by more than its
+  error, because Tractor's fit settles on another model.
 - **Logs** are in `<products_dir>/logs`: `fetch-shard_NNN.log` and `slurm-<job>.out`.
 
 **Login nodes take short commands only**: `sp submit`, `sp status`, a look at
