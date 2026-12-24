@@ -287,9 +287,11 @@ def load_exposure_from_files(
     reserve_paths: Sequence[str | Path],
 ) -> ExposureData:
     """Load an exposure from ShapePipe's per-CCD file paths."""
-    eid = _exp_id(Path(train_paths[0]).name) if train_paths else 0
+    exposures = {_exp_id(Path(p).name) for p in train_paths} or {0}
+    if len(exposures) > 1:
+        raise ValueError(f"One exposure at a time, got the stars of {sorted(exposures)}")
     return _assemble_exposure(
-        eid,
+        exposures.pop(),
         {_ccd_id(Path(p).name): Path(p) for p in train_paths},
         {_ccd_id(Path(p).name): Path(p) for p in reserve_paths},
         max_stars_per_ccd=DEFAULT_MAX_STARS_PER_CCD,

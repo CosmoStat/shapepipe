@@ -262,8 +262,8 @@ def test_gaia_star_spectral_moments_and_faint_fallback():
     assert np.all(ok_nomag) and np.all(np.isfinite(b_nomag))
 
 
-def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
-    """Read Gaia BP-RP from .npz and .parquet and match within radius."""
+def test_load_exposure_gaia_colours_matches_npz(tmp_path):
+    """Read Gaia BP-RP from .npz and match within radius."""
     from shapepipe.modules.jax_psf_package.colour_term import (
         load_exposure_gaia_colours,
     )
@@ -285,26 +285,6 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     )
     np.testing.assert_allclose(got[:2], [1.0, 1.7], atol=1e-6)
     assert np.isnan(got[2])
-
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    pq_path = tmp_path / "gaia.parquet"
-    pq.write_table(
-        pa.table(
-            {
-                "ra": ra,
-                "dec": dec,
-                "phot_bp_mean_mag": bp,
-                "phot_rp_mean_mag": rp,
-            }
-        ),
-        pq_path,
-    )
-    got_pq = load_exposure_gaia_colours(
-        pq_path, q_ra, q_dec, match_radius_arcsec=1.0
-    )
-    np.testing.assert_allclose(got_pq[:2], [1.0, 1.7], atol=1e-6)
-    assert np.isnan(got_pq[2])
 
     # A catalogue covering a different part of the sky raises and names the file.
     with pytest.raises(ValueError, match=r"gaia\.npz.*no rows inside the exposure footprint"):

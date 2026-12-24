@@ -306,12 +306,6 @@ def _atm_kernel_np(s: np.ndarray, amp: float, kernel: str) -> np.ndarray:
     if k == "vonkarman":
         u = np.maximum(s, 0.0)
         return a2 * np.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * np.exp(-0.5 * u)
-    if k == "matern32":
-        u = np.sqrt(3.0) * s
-        return a2 * (1.0 + u) * np.exp(-u)
-    if k == "matern52":
-        u = np.sqrt(5.0) * s
-        return a2 * (1.0 + u + u * u / 3.0) * np.exp(-u)
     raise ValueError(f"Unknown kernel {kernel!r}")
 
 

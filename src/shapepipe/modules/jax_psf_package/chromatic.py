@@ -2,10 +2,9 @@
 
 Models chromatic PSF variations across the 40-CCD MegaCam focal plane using
 in-band spectral moments through CFHT MegaCam r.MP9602 and Maunakea
-atmospheric refraction:
+atmospheric refraction: a physical atmospheric + MegaCam WFC optics + Maunakea DCR
+model in spectral-moment space ``(b_ln, V_DCR)``:
 
-1. Physical atmospheric + MegaCam WFC optics + Maunakea DCR model in
-   spectral-moment space ``(b_ln, V_DCR)``:
    - Seeing & 7-year-stable fixed-quadrature WFC optics size scaling:
        ``d(ln T)_see+opt = (p_see + dT_opt(x, y) / T_psf) * d(b_ln)``
    - Parallactic differential chromatic refraction (DCR):
@@ -16,10 +15,6 @@ atmospheric refraction:
    where ``b_ln = -<ln(lam / lam_0)>_r`` and ``V_DCR = Var_r[R(lam; z=45 deg)]``
    come from Gaia's colours for stars (``colour_term``) and from ``frostz``'s
    templates for galaxies.
-2. Optional per-exposure Empirical-Bayes shrinkage around the physical prior,
-   jointly decoupled from flux-linear Brighter-Fatter inside IRLS.
-3. Optional regularized 2D pixel-space chromatic derivative ``dP/d(b_ln)``
-   solved via matrix-free CG and orthogonalized against the 6 affine base modes.
 """
 
 from __future__ import annotations
@@ -33,9 +28,7 @@ import numpy as np
 
 from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
-    orthogonalize_against_base6,
     render_lanczos_batch,
-    solve_weighted_pixel_image_cg,
 )
 from shapepipe.modules.jax_psf_package.colour_term import (
     LAM_REF_NM,
@@ -132,29 +125,10 @@ MEGACAM_CALIBRATED_PHYS = PhysicalChromaticParams(
 class ChromaticConfig:
     """Configuration for chromatic modelling inside JAX pixel PSF."""
 
-    # "none" | "phys_prior" | "phys_eb" | "phys_pixel" | "linear_eb"
-    mode: str = "none"
+    mode: str = "none"  # "none" | "phys_prior"
     phys: PhysicalChromaticParams = field(default_factory=lambda: MEGACAM_CALIBRATED_PHYS)
-
-    fit_size_slope: bool = True
-    fit_ellip_slopes: bool = True
-    fit_fp_wedge: bool = False
-    fit_ccd_slopes: bool = False
-    fit_dcr_scale: bool = False
-    fit_pixel_mode: bool = False
-
-    prior_sigma_p_see: float = 0.25
-    prior_sigma_g_slope: float = 0.025
-    prior_sigma_fp_wedge: float = 0.15
-    prior_sigma_ccd_g: float = 0.010
-    prior_sigma_ccd_t: float = 0.15
-    pixel_lap_reg: float = 5e-3
-    pixel_outer_reg: float = 1e-1
-    pixel_cg_maxiter: int = 25
-
     ref_b_ln: float = 0.0
     ref_v_dcr_45: float = V_DCR_REF_ARCSEC2
-    feature_mode: str = "bln_dcr"
 
 
 def maunakea_refraction_arcsec(
@@ -383,7 +357,9 @@ def resolve_exposure_chromatic(
     *,
     lanczos_a: int = 3,
 ) -> dict:
-    """Resolve per-star spectral moments, observing geometry, and exposure-mean ``T_psf`` [arcsec^2]."""
+    """Which stars have a colour (``valid``), the shift ``(N, 3) = (dg1, dg2, dlnT)`` of the
+    PSF with it (zero for the others), the observing geometry and the exposure-mean
+    ``T_psf`` [arcsec^2]."""
     N = exp.n_stars
     if exp.b_ln is not None and exp.v_dcr_45 is not None:
         b_ln = np.asarray(exp.b_ln, dtype=np.float64)
@@ -410,16 +386,17 @@ def resolve_exposure_chromatic(
         int(lanczos_a),
     )
     _, _, T_px = jax_adaptive_moments(mean_nat)
-    T_psf = float(T_px[0]) * (0.187**2)
-    return dict(
-        b_ln=b_ln,
-        v_dcr_45=v_dcr,
-        valid=valid,
+    at = dict(
         tan2_z=float(geom.get("tan2_z", 0.0)),
         dcr_u1=float(geom.get("dcr_u1", 0.0)),
         dcr_u2=float(geom.get("dcr_u2", 0.0)),
-        T_psf=max(T_psf, 0.03),
     )
+    T_psf = max(float(T_px[0]) * (0.187**2), 0.03)
+    shift = predict_physical_chromatic_moments(
+        b_ln, v_dcr, **at, T_psf_arcsec2=T_psf, xa_arcmin=exp.xa, ya_arcmin=exp.ya,
+        params=chrom_cfg.phys, b_ln_ref=chrom_cfg.ref_b_ln, v_dcr_ref=chrom_cfg.ref_v_dcr_45,
+    )
+    return dict(valid=valid, shift=np.where(valid[:, None], shift, 0.0), T_psf=T_psf, **at)
 
 
 def predict_physical_chromatic_moments(
@@ -452,270 +429,3 @@ def predict_physical_chromatic_moments(
     dg1 = dcr_e_amp * float(dcr_u1) + (M1_opt_fp / T_safe) * db
     dg2 = dcr_e_amp * float(dcr_u2) + (M2_opt_fp / T_safe) * db
     return np.column_stack([dg1, dg2, dlnT])
-
-
-def _weighted_ridge_huber(
-    X: np.ndarray,
-    y: np.ndarray,
-    w0: np.ndarray,
-    prior_mean: np.ndarray,
-    prior_prec: np.ndarray,
-    huber_k: float = 2.5,
-    n_iter: int = 5,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Huber-robust weighted MAP linear regression."""
-    p = X.shape[1]
-    ok = np.all(np.isfinite(X), axis=1) & np.isfinite(y) & np.isfinite(w0) & (w0 > 0)
-    if ok.sum() < max(10, p + 2):
-        return prior_mean.copy(), np.linalg.inv(np.diag(np.maximum(prior_prec, 1e-12)))
-
-    Xo, yo, wo = X[ok], y[ok], w0[ok]
-    P = np.diag(np.asarray(prior_prec, dtype=np.float64))
-    Pmu = P @ prior_mean
-    rw = np.ones_like(wo)
-    beta = prior_mean.copy()
-    A = P.copy()
-    for _ in range(n_iter):
-        wt = wo * rw
-        Xw = Xo * wt[:, None]
-        A = Xo.T @ Xw + P
-        beta = np.linalg.solve(A, Xw.T @ yo + Pmu)
-        res = yo - Xo @ beta
-        sig = 1.4826 * float(np.median(np.abs(res))) + 1e-8
-        rw = np.minimum(1.0, huber_k * sig / np.maximum(np.abs(res), 1e-12))
-    return beta, np.linalg.inv(A)
-
-
-def build_chromatic_design(
-    b_ln: np.ndarray,
-    xa_arcmin: np.ndarray,
-    ya_arcmin: np.ndarray,
-    *,
-    b_ln_ref: float = 0.0,
-    fit_fp_wedge: bool = False,
-) -> np.ndarray:
-    """Build chromatic residual design matrix ``X_c`` on top of physical prior."""
-    db = np.asarray(b_ln, dtype=np.float64) - float(b_ln_ref)
-    if not fit_fp_wedge:
-        return db[:, None]
-    x_deg = np.asarray(xa_arcmin, dtype=np.float64) / 60.0
-    y_deg = np.asarray(ya_arcmin, dtype=np.float64) / 60.0
-    return np.column_stack([db, db * x_deg, db * y_deg])
-
-
-def fit_joint_bf_and_chromatic_3(
-    residuals_3: np.ndarray,
-    weights_3: np.ndarray,
-    x_bf: np.ndarray,
-    bf_mask: np.ndarray,
-    b_ln: np.ndarray,
-    v_dcr_45: np.ndarray,
-    xa_arcmin: np.ndarray,
-    ya_arcmin: np.ndarray,
-    ccd: np.ndarray,
-    tan2_z: float,
-    dcr_u1: float,
-    dcr_u2: float,
-    T_psf_arcsec2: float,
-    *,
-    use_bf: bool,
-    chrom_cfg: ChromaticConfig,
-    chrom_valid: np.ndarray,
-) -> dict:
-    """Jointly estimate Brighter-Fatter and Empirical-Bayes chromatic slopes for ``(g1, g2, ln T)``."""
-    N = len(residuals_3)
-    phys_tr = predict_physical_chromatic_moments(
-        b_ln, v_dcr_45, tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
-        xa_arcmin=xa_arcmin, ya_arcmin=ya_arcmin,
-        params=chrom_cfg.phys,
-        b_ln_ref=chrom_cfg.ref_b_ln,
-        v_dcr_ref=chrom_cfg.ref_v_dcr_45,
-    )
-    phys_tr = np.where(chrom_valid[:, None], phys_tr, 0.0)
-
-    X_c_raw = build_chromatic_design(
-        b_ln, xa_arcmin, ya_arcmin,
-        b_ln_ref=chrom_cfg.ref_b_ln,
-        fit_fp_wedge=chrom_cfg.fit_fp_wedge,
-    )
-    X_c = np.where(chrom_valid[:, None], X_c_raw, 0.0)
-    n_c = X_c.shape[1]
-
-    bf_slopes = np.zeros(3, dtype=np.float64)
-    chrom_delta_coef = np.zeros((3, n_c), dtype=np.float64)
-    chrom_ccd_coef = {}
-    fit_chrom_mode = chrom_cfg.mode in ("phys_eb", "phys_pixel", "linear_eb")
-
-    for m_i in range(3):
-        y_m = residuals_3[:, m_i] - (0.0 if chrom_cfg.mode == "linear_eb" else phys_tr[:, m_i])
-        w_m = np.where(np.isfinite(weights_3[:, m_i]) & (weights_3[:, m_i] > 0), weights_3[:, m_i], 0.0)
-        do_chrom_m = fit_chrom_mode and (
-            (m_i < 2 and chrom_cfg.fit_ellip_slopes) or (m_i == 2 and chrom_cfg.fit_size_slope)
-        )
-
-        cols = [np.ones(N, dtype=np.float64)]
-        mu = [0.0]
-        prec = [1e-4]
-
-        idx_bf = -1
-        if use_bf:
-            idx_bf = len(cols)
-            cols.append(x_bf)
-            mu.append(0.0)
-            prec.append(1e-4)
-
-        idx_c0 = -1
-        if do_chrom_m:
-            idx_c0 = len(cols)
-            for j in range(n_c):
-                cols.append(X_c[:, j])
-                mu.append(0.0)
-                if j == 0:
-                    sig = chrom_cfg.prior_sigma_g_slope if m_i < 2 else chrom_cfg.prior_sigma_p_see
-                    if chrom_cfg.mode == "linear_eb" and m_i == 2:
-                        sig = max(sig, 2.0)
-                else:
-                    sig = chrom_cfg.prior_sigma_fp_wedge
-                prec.append(1.0 / max(sig * sig, 1e-12))
-
-        X_mat = np.column_stack(cols)
-        # Exclude stars outside bf_mask from the joint regression when fitting BF
-        # rather than zeroing x_bf on retained rows (which attenuates the BF slope).
-        row_ok = bf_mask if use_bf else chrom_valid
-        w_fit = np.where(row_ok, w_m, 0.0)
-        beta, _ = _weighted_ridge_huber(
-            X_mat, y_m, w_fit, np.asarray(mu, dtype=np.float64), np.asarray(prec, dtype=np.float64)
-        )
-        if idx_bf >= 0:
-            bf_slopes[m_i] = float(beta[idx_bf])
-        if idx_c0 >= 0:
-            chrom_delta_coef[m_i] = beta[idx_c0 : idx_c0 + n_c]
-
-    if fit_chrom_mode and chrom_cfg.fit_ccd_slopes:
-        db = X_c[:, 0]
-        for c in np.unique(ccd):
-            c_int = int(c)
-            sel = (ccd == c_int) & chrom_valid
-            if sel.sum() < 8:
-                continue
-            ccd_vec = np.zeros(3, dtype=np.float64)
-            for m_i in range(3):
-                do_m = (m_i < 2 and chrom_cfg.fit_ellip_slopes) or (m_i == 2 and chrom_cfg.fit_size_slope)
-                if not do_m:
-                    continue
-                pred_m = (
-                    (0.0 if chrom_cfg.mode == "linear_eb" else phys_tr[sel, m_i])
-                    + (x_bf[sel] * bf_slopes[m_i] if use_bf else 0.0)
-                    + X_c[sel] @ chrom_delta_coef[m_i]
-                )
-                r_m = residuals_3[sel, m_i] - pred_m
-                w_m = weights_3[sel, m_i]
-                sig_c = chrom_cfg.prior_sigma_ccd_g if m_i < 2 else chrom_cfg.prior_sigma_ccd_t
-                num = float(np.sum(w_m * db[sel] * r_m))
-                den = float(np.sum(w_m * db[sel] * db[sel])) + 1.0 / (sig_c * sig_c)
-                ccd_vec[m_i] = num / max(den, 1e-12)
-            chrom_ccd_coef[c_int] = ccd_vec
-
-    return dict(
-        bf_slopes_3=bf_slopes,
-        chrom_delta_coef=chrom_delta_coef,
-        chrom_ccd_coef=chrom_ccd_coef,
-    )
-
-
-def evaluate_chromatic_3(
-    b_ln: np.ndarray,
-    v_dcr_45: np.ndarray,
-    xa_arcmin: np.ndarray,
-    ya_arcmin: np.ndarray,
-    ccd: np.ndarray,
-    tan2_z: float,
-    dcr_u1: float,
-    dcr_u2: float,
-    T_psf_arcsec2: float,
-    chrom_fit: dict,
-    chrom_cfg: ChromaticConfig,
-    chrom_valid: Optional[np.ndarray] = None,
-) -> np.ndarray:
-    """Evaluate total chromatic moment shift ``(N, 3) = (dg1, dg2, dlnT)`` at any target set."""
-    N = len(b_ln)
-    if chrom_cfg.mode == "none":
-        return np.zeros((N, 3), dtype=np.float64)
-
-    valid = np.isfinite(b_ln) & np.isfinite(v_dcr_45)
-    if chrom_valid is not None:
-        valid = valid & np.asarray(chrom_valid, dtype=bool)
-
-    if chrom_cfg.mode == "linear_eb":
-        out = np.zeros((N, 3), dtype=np.float64)
-    else:
-        out = predict_physical_chromatic_moments(
-            b_ln, v_dcr_45, tan2_z, dcr_u1, dcr_u2, T_psf_arcsec2,
-            xa_arcmin=xa_arcmin, ya_arcmin=ya_arcmin,
-            params=chrom_cfg.phys,
-            b_ln_ref=chrom_cfg.ref_b_ln,
-            v_dcr_ref=chrom_cfg.ref_v_dcr_45,
-        )
-
-    if chrom_cfg.mode in ("phys_eb", "phys_pixel", "linear_eb"):
-        X_c = build_chromatic_design(
-            b_ln, xa_arcmin, ya_arcmin,
-            b_ln_ref=chrom_cfg.ref_b_ln,
-            fit_fp_wedge=chrom_cfg.fit_fp_wedge,
-        )
-        out = out + X_c @ chrom_fit["chrom_delta_coef"].T
-        for c_int, c_vec in chrom_fit.get("chrom_ccd_coef", {}).items():
-            sel = ccd == c_int
-            if np.any(sel):
-                out[sel] += X_c[sel, 0:1] * c_vec[None, :]
-
-    return np.where(valid[:, None], out, 0.0)
-
-
-def fit_chromatic_pixel_mode_cg(
-    vignets_tr: np.ndarray,
-    masks_tr: np.ndarray,
-    s_cur_tr: np.ndarray,
-    f_hat_tr: np.ndarray,
-    var_tr: np.ndarray,
-    offsets_tr: np.ndarray,
-    db_tr: np.ndarray,
-    valid_tr: np.ndarray,
-    mean_model: np.ndarray,
-    sampling: float,
-    chrom_cfg: ChromaticConfig,
-    *,
-    lanczos_a: int = 3,
-) -> np.ndarray:
-    """Solve for a regularized 2D oversampled pixel-space chromatic derivative ``dP/d(b_ln)``
-    via matrix-free CG, strictly orthogonalized against the 6 affine/centroid/flux base modes.
-    """
-    n_mod = mean_model.shape[-1]
-    n_nat = vignets_tr.shape[-1]
-    use = valid_tr & np.isfinite(db_tr) & (f_hat_tr > 100.0)
-    if use.sum() < 40 or float(np.std(db_tr[use])) < 1e-4:
-        return np.zeros((n_mod, n_mod), dtype=np.float64)
-
-    yy, xx = np.mgrid[:n_nat, :n_nat]
-    ap = np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 16.0
-
-    res_u = vignets_tr[use] - f_hat_tr[use, None, None] * s_cur_tr[use]
-    r2_u = np.mean((res_u * res_u) / np.maximum(var_tr[use], 1e-12), axis=(1, 2))
-    idx = np.flatnonzero(use)[r2_u < np.percentile(r2_u, 92)]
-
-    dP_dc = np.asarray(
-        solve_weighted_pixel_image_cg(
-            jnp.asarray(vignets_tr[idx] - f_hat_tr[idx, None, None] * s_cur_tr[idx], dtype=jnp.float64),
-            jnp.asarray((masks_tr[idx] & ap[None, :, :]).astype(np.float64) / var_tr[idx], dtype=jnp.float64),
-            jnp.asarray(f_hat_tr[idx] * db_tr[idx], dtype=jnp.float64),
-            jnp.asarray(offsets_tr[idx], dtype=jnp.float64),
-            lap_reg=float(chrom_cfg.pixel_lap_reg),
-            outer_reg=float(chrom_cfg.pixel_outer_reg),
-            n_mod=n_mod,
-            sampling=float(sampling),
-            a=int(lanczos_a),
-            maxiter=int(chrom_cfg.pixel_cg_maxiter),
-        ),
-        dtype=np.float64,
-    )
-    return orthogonalize_against_base6(dP_dc, mean_model)

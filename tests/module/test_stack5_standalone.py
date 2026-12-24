@@ -690,7 +690,8 @@ def test_the_exposure_log_names_the_star_colour_source(tmp_path, key, source, wi
         "PRIOR_MODE": "stack5", "OUTPUT_PSF_DIR": str(tmp_path / "psf"), "BACKEND": "cpu",
         **({key: str(table)} if key else {})}})
     log = _Log()
-    psfex_reg_runner([str(p) for p in paths], {"output": str(tmp_path)}, "", config,
+    pairs = np.array([str(p) for p in paths], dtype=object).reshape(2, 2)
+    psfex_reg_runner(pairs, {"output": str(tmp_path)}, "", config,
                      "PSFEX_REG_RUNNER", log)
     (line,) = [m for m in log.lines if m.startswith("PSF stars' colours from")]
     assert source.format(path=table) in line
@@ -723,3 +724,11 @@ def test_a_ccd_past_the_edge_of_the_gaia_colours_keeps_its_validation(tmp_path):
     ).process_validation(psfex_cat_path=None)
     assert any("no rows inside the CCD footprint" in m for m in log.lines)
     assert len(fits.getdata(tmp_path / "validation_psf-2236653-5.fits", 2)) == 8
+
+
+def test_the_stars_of_two_exposures_are_refused():
+    from shapepipe.modules.jax_psf_package.data import load_exposure_from_files
+
+    with pytest.raises(ValueError, match="3141866, 3141867"):
+        load_exposure_from_files(
+            ["star_split_ratio_90-3141866-0.fits", "star_split_ratio_90-3141867-1.fits"], [])

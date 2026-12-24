@@ -249,9 +249,8 @@ gaia_binary_cat:
 # @sc [decision:star_selection_psf.psf_regularisation]
 psfex_reg_prior: stack5
 # Colours of the PSF stars, for a PSF model with a colour term: Gaia DR3's BP-RP, from
-# gaia_dr3_unions.h5 in inputs.aux on data, or a file (.npz, Parquet, FITS or CSV with ra,
-# dec, bp_rp) or directory of them. The table that turns it into a mean wavelength is
-# calibrated on DR3, not DR4. Write gaia_colour_cat: none to give every PSF star the mean
+# gaia_dr3_unions.h5 in inputs.aux on data, or a simulation's .npz with ra, dec, bp_rp.
+# The table that turns it into a mean wavelength is calibrated on DR3, not DR4. Write gaia_colour_cat: none to give every PSF star the mean
 # UNIONS star's colour.
 gaia_colour_cat:
 
