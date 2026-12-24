@@ -287,11 +287,7 @@ def _fit_scenes(engine, psfs, scenes, **kwargs):
     sig_w = np.full(len(scenes["data"]), 4.0, np.float32)
     if engine == "numpy":
         psf_k = cpu_backend.precompute_psf_k(psfs, cpu_backend.fft_size(size))
-        out = cpu_backend.fit_scenes(psf_k=psf_k, **scenes, **kwargs)
-        out["gaap"], out["gaap_err"] = cpu_backend.gaap_photometry(
-            scenes["data"], scenes["ivar"], psf_k, scenes["psf_index"],
-            scenes["x0"][:, 0], scenes["y0"][:, 0], sig_w)
-        return out
+        return cpu_backend.fit_scenes(psf_k=psf_k, sig_w=sig_w, **scenes, **kwargs)
     with jax.default_device(_device(engine)):
         psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(size))
         return jax_backend.fit_scenes(
