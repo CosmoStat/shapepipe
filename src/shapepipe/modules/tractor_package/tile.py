@@ -865,8 +865,9 @@ def nearest_star_psfs(
     ivar: np.ndarray,
     x_star: np.ndarray,
     y_star: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """PSF of each cell of a coadd, and the positions of the stars used.
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+    """PSF of each cell of a coadd, the positions of the stars used, and how
+    well the PSF gives their fluxes.
 
     A coadd's PSF changes where one of its exposures ends. Each of
     ``PSF_CELLS`` x ``PSF_CELLS`` cells (:func:`cell_index`) has the stack of
@@ -881,24 +882,33 @@ def nearest_star_psfs(
     Returns
     -------
     tuple of numpy.ndarray
-        ``(psf, x, y)`` with ``psf`` shaped ``(PSF_CELLS**2, NPSF, NPSF)``.
+        ``(psf, x, y, scatter)`` with ``psf`` shaped
+        ``(PSF_CELLS**2, NPSF, NPSF)``; ``scatter`` is the relative scatter,
+        beyond the noise, of the flux that each star's cell PSF fits to it over
+        the flux in the aperture of :func:`star_stamps`.
 
     """
     stamps, x, y, snr = star_stamps(img, ivar, x_star, y_star)
     if len(stamps) == 0:
         raise ValueError("No clean stars available to construct empirical PSF")
     bright = snr >= min(PSF_SNR, *np.sort(snr)[-PSF_STARS:])
-    stamps, x, y = stamps[bright], x[bright], y[bright]
+    stamps, x, y, snr = stamps[bright], x[bright], y[bright], snr[bright]
     row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
     middles = np.column_stack([col, row]) * img.shape[::-1] / PSF_CELLS
     _, near = cKDTree(np.column_stack([x, y])).query(
         middles, np.arange(1, min(PSF_STARS, len(x)) + 1)
     )
-    psf = [
+    psf = np.array([
         stack_stars(own[typical_stars(own)])
         for own in (stamps[stars] for stars in near)
-    ]
-    return np.array(psf, dtype=np.float32), x, y
+    ], dtype=np.float32)
+
+    use = snr >= min(100.0, *np.sort(snr)[-PSF_STARS:])
+    own = psf[cell_index(x[use], y[use], img.shape)]
+    ratio = (stamps[use] * own).sum(axis=(1, 2)) / (own**2).sum(axis=(1, 2))
+    spread = 1.4826 * np.median(np.abs(ratio / np.median(ratio) - 1.0))
+    noise = np.median(1.0 / snr[use])
+    return psf, x, y, float(np.sqrt(max(spread**2 - noise**2, 0.0)))
 
 
 def psf_wing_correction(
