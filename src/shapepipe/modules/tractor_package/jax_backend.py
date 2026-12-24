@@ -41,7 +41,7 @@ if os.environ.get("SP_JAX_CACHE_DIR"):
         "jax_compilation_cache_dir",
         os.environ["SP_JAX_CACHE_DIR"],
     )
-    jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
 
 from .constants import (  # noqa: E402
     DX_MAX_PIX,

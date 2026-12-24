@@ -12,9 +12,14 @@ from __future__ import annotations
 import logging
 import multiprocessing
 import os
+import tempfile
 import time
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
-from itertools import repeat
+from concurrent.futures import (
+    FIRST_COMPLETED,
+    ProcessPoolExecutor,
+    ThreadPoolExecutor,
+    wait,
+)
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -159,21 +164,35 @@ def load_detection_catalogue(
     return out
 
 
-def _fit_in_worker(psf, arguments):
-    """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
+_WORKER_PSF: np.ndarray | None = None
+_WORKER_PSF_K: dict[int, Any] = {}
+
+
+def _init_worker(psf: np.ndarray, cache_dir: str | None) -> None:
+    """Configure a single-threaded JAX-CPU worker and cache tile PSFs."""
+    global _WORKER_PSF, _WORKER_PSF_K
     os.environ["JAX_PLATFORMS"] = "cpu"
-    os.environ["XLA_FLAGS"] = (
-        "--xla_cpu_multi_thread_eigen=false "
-        "intra_op_parallelism_threads=1"
-    )
+    os.environ["XLA_FLAGS"] = "--xla_cpu_multi_thread_eigen=false"
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
+    if cache_dir:
+        os.environ.setdefault("SP_JAX_CACHE_DIR", cache_dir)
+    _WORKER_PSF = psf
+    _WORKER_PSF_K = {}
+
+
+def _fit_in_worker(arguments):
+    """Single-threaded JAX-CPU worker fitting one slice of a bucket."""
     from . import jax_backend
 
+    t0 = time.perf_counter()
     fft_n = jax_backend.fft_size(arguments["data"].shape[-1])
-    return jax_backend.fit_scenes(
-        psf_k=jax_backend.precompute_psf_k(psf, fft_n), **arguments
-    )
+    psf_k = _WORKER_PSF_K.get(fft_n)
+    if psf_k is None:
+        psf_k = jax_backend.precompute_psf_k(_WORKER_PSF, fft_n)
+        _WORKER_PSF_K[fft_n] = psf_k
+    res = jax_backend.fit_scenes(psf_k=psf_k, **arguments)
+    return res, time.perf_counter() - t0
 
 
 def fit_tile_arrays(
@@ -312,6 +331,8 @@ def fit_tile_arrays(
         "stamp_s": np.zeros(n_cat, dtype=np.int32),
         "k_cap": np.zeros(n_cat, dtype=np.int32),
         "n_steps": np.zeros(n_cat, dtype=np.int32),
+        "chi2": np.full(n_cat, np.nan, dtype=np.float64),
+        "sky_refit": np.zeros(n_cat, dtype=bool),
     }
 
     buckets = scenes.plan_scenes(
@@ -334,14 +355,27 @@ def fit_tile_arrays(
     psf_k_cache: dict[int, Any] = {}
     timing: list[dict[str, Any]] = []
     fitted: dict[int, np.ndarray] = {}
-    pool = (
-        ProcessPoolExecutor(
+    tmp_cache = None
+    if use_mp:
+        cache_dir = os.environ.get("SP_JAX_CACHE_DIR", "").strip()
+        if not cache_dir:
+            tmp_root = (
+                os.environ.get("SLURM_TMPDIR")
+                or os.environ.get("TMPDIR")
+                or None
+            )
+            tmp_cache = tempfile.TemporaryDirectory(
+                prefix="sp_jax_cache_", dir=tmp_root
+            )
+            cache_dir = tmp_cache.name
+        pool = ProcessPoolExecutor(
             max_workers=n_workers,
             mp_context=multiprocessing.get_context("spawn"),
+            initializer=_init_worker,
+            initargs=(psf, cache_dir),
         )
-        if use_mp
-        else None
-    )
+    else:
+        pool = None
 
     def _get_psfk(stamp_s: int):
         if stamp_s not in psf_k_cache:
@@ -351,65 +385,113 @@ def fit_tile_arrays(
                 )
         return psf_k_cache[stamp_s]
 
-    def _fit(b, loc, sky, store):
-        """Fit rows ``loc`` of bucket ``b`` and ``store`` each part of the result.
+    def _arguments(b, part, sky_flag, chunk, use_fitted: bool = False):
+        bucket = buckets[b]
+        idx = bucket.idx[part]
+        data, iv = scenes.extract_chunk_stamps(
+            img, ivar, bucket.corner[part], bucket.S
+        )
+        sig_w = np.minimum(
+            np.sqrt((fr_clean[idx] / 1.1774) ** 2 + (0.7 / PIX_SCALE) ** 2),
+            bucket.S / 6.0,
+        )
+        return dict(
+            data=data,
+            ivar=iv,
+            psf_index=cells[idx],
+            x0=bucket.x0[part],
+            y0=bucket.y0[part],
+            theta0=scenes.start_params(bucket.nbr[part], re0),
+            point=np.zeros_like(bucket.active[part]),
+            active=bucket.active[part],
+            free=bucket.free[part],
+            start=fitted[b][part] if (use_fitted and b in fitted) else None,
+            n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
+            chunk=chunk,
+            sky=sky_flag,
+            sig_w=sig_w.astype(np.float32),
+            sig_floor=sw_sig_floor,
+        )
 
-        A second fit starts from the shapes the first one found.
-        """
+    def _mp_task_size(stamp_s: int, k_cap: int, n_loc: int) -> int:
+        if stamp_s >= 96 and k_cap >= 8:
+            cap = 4
+        elif stamp_s >= 96 or (stamp_s >= 64 and k_cap >= 4):
+            cap = 12
+        elif stamp_s >= 48 and k_cap >= 4:
+            cap = 32
+        else:
+            cap = 256
+        return max(1, min(cap, (n_loc + 4 * n_workers - 1) // (4 * n_workers)))
+
+    def _run_pool(bucket_locs, sky_flag, store, use_fitted: bool = False):
+        """Run all (bucket, loc) slices across the pool heaviest-first."""
+        order = sorted(
+            bucket_locs,
+            key=lambda bl: (buckets[bl[0]].S, buckets[bl[0]].K),
+            reverse=True,
+        )
+        work = []
+        for b, loc in order:
+            bucket = buckets[b]
+            tsize = _mp_task_size(bucket.S, bucket.K, len(loc))
+            for start_i in range(0, len(loc), tsize):
+                work.append((b, loc[start_i : start_i + tsize]))
+
+        bucket_cpu: dict[int, float] = {b: 0.0 for b, _ in bucket_locs}
+        in_flight: dict[Any, tuple[int, np.ndarray]] = {}
+        max_flight = 2 * n_workers
+        w_iter = iter(work)
+
+        def _fill():
+            while len(in_flight) < max_flight:
+                item = next(w_iter, None)
+                if item is None:
+                    break
+                b_i, part_i = item
+                args = _arguments(b_i, part_i, sky_flag, 1, use_fitted=use_fitted)
+                fut = pool.submit(_fit_in_worker, args)
+                in_flight[fut] = (b_i, part_i)
+
+        _fill()
+        while in_flight:
+            done, _ = wait(in_flight, return_when=FIRST_COMPLETED)
+            for fut in done:
+                b_i, part_i = in_flight.pop(fut)
+                res, dt = fut.result()
+                bucket = buckets[b_i]
+                store(bucket.idx[part_i], res, bucket, bucket.dropped[part_i])
+                if not use_fitted:
+                    if b_i not in fitted:
+                        fitted[b_i] = np.empty(
+                            (len(bucket.idx), bucket.K, res["theta"].shape[-1]),
+                            dtype=res["theta"].dtype,
+                        )
+                    fitted[b_i][part_i] = res["theta"]
+                bucket_cpu[b_i] += dt
+            _fill()
+        return bucket_cpu
+
+    def _fit_serial(b, loc, sky_flag, store, use_fitted: bool = False):
         bucket = buckets[b]
         chunk = eng.chunk_for(
             bucket.S, bucket.K, n_bands, budget=budget,
             platform=jax_dev.platform,
         )
-        if pool is not None:
-            # Several parts a worker, since some scenes take far more steps.
-            parts = np.array_split(loc, min(len(loc), 4 * n_workers))
-        else:
-            step = max(chunk * 4, 256)
-            parts = np.split(loc, range(step, len(loc), step))
-
-        def _arguments(part):
-            idx = bucket.idx[part]
-            data, iv = scenes.extract_chunk_stamps(
-                img, ivar, bucket.corner[part], bucket.S
-            )
-            sig_w = np.minimum(
-                np.sqrt((fr_clean[idx] / 1.1774) ** 2 + (0.7 / PIX_SCALE) ** 2),
-                bucket.S / 6.0,
-            )
-            return dict(
-                data=data,
-                ivar=iv,
-                psf_index=cells[idx],
-                x0=bucket.x0[part],
-                y0=bucket.y0[part],
-                theta0=scenes.start_params(bucket.nbr[part], re0),
-                point=np.zeros_like(bucket.active[part]),
-                active=bucket.active[part],
-                free=bucket.free[part],
-                start=fitted[b][part] if b in fitted else None,
-                n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
-                chunk=chunk,
-                sky=sky,
-                sig_w=sig_w.astype(np.float32),
-                sig_floor=sw_sig_floor,
-            )
-
-        if pool is not None:
-            results = pool.map(
-                _fit_in_worker, repeat(psf), map(_arguments, parts)
-            )
-        else:
-            psf_k = _get_psfk(bucket.S)
-            results = (
-                eng.fit_scenes(psf_k=psf_k, device=jax_dev, **_arguments(part))
-                for part in parts
-            )
+        step = max(chunk * 4, 256)
+        parts = np.split(loc, range(step, len(loc), step))
+        psf_k = _get_psfk(bucket.S)
         theta = []
-        for part, res in zip(parts, results):
+        for part in parts:
+            res = eng.fit_scenes(
+                psf_k=psf_k,
+                device=jax_dev,
+                **_arguments(b, part, sky_flag, chunk, use_fitted=use_fitted),
+            )
             store(bucket.idx[part], res, bucket, bucket.dropped[part])
             theta.append(res["theta"])
-        fitted[b] = np.concatenate(theta)
+        if not use_fitted:
+            fitted[b] = np.concatenate(theta)
 
     def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         out["flux"][idx] = res["flux"]
@@ -447,6 +529,7 @@ def fit_tile_arrays(
         out["stamp_s"][idx] = bucket.S
         out["k_cap"][idx] = bucket.K
         out["n_steps"][idx] = res["n_steps"]
+        out["chi2"][idx] = res["chi2"]
 
         flg = np.zeros(len(idx), dtype=np.int32)
         flg |= np.where(dropped_sub, FLAG_NEIGHBOURS_DROPPED, 0)
@@ -471,30 +554,64 @@ def fit_tile_arrays(
         res["gaap"] = np.where(
             oversubtracted[:, None], out["gaap"][idx], res["gaap"]
         )
+        out["sky_refit"][idx] = True
         _store(idx, res, bucket, dropped_sub)
 
     try:
-        for b, bucket in enumerate(buckets):
-            t_start = time.perf_counter()
-            _fit(b, np.arange(len(bucket.idx)), sky, _store)
-            timing.append(
-                {
-                    "S": bucket.S,
-                    "K": bucket.K,
-                    "N": len(bucket.idx),
-                    "sec": time.perf_counter() - t_start,
-                }
-            )
-        # Optional second pass with sky=True only for SKYSIG-flagged targets.
-        if (not sky) and (sky_refit_sigma is not None):
+        if pool is not None:
+            first_locs = [
+                (b, np.arange(len(bucket.idx)))
+                for b, bucket in enumerate(buckets)
+            ]
+            b_cpu = _run_pool(first_locs, sky, _store)
             for b, bucket in enumerate(buckets):
-                level = np.abs(out["skysig"][bucket.idx])
-                loc = np.flatnonzero(np.any(level > sky_refit_sigma, axis=1))
-                if len(loc) > 0:
-                    _fit(b, loc, True, _store_refit)
+                timing.append(
+                    {
+                        "S": bucket.S,
+                        "K": bucket.K,
+                        "N": len(bucket.idx),
+                        "sec": b_cpu[b] / n_workers,
+                    }
+                )
+            if (not sky) and (sky_refit_sigma is not None):
+                refit_locs = []
+                for b, bucket in enumerate(buckets):
+                    level = np.abs(out["skysig"][bucket.idx])
+                    loc = np.flatnonzero(
+                        np.any(level > sky_refit_sigma, axis=1)
+                    )
+                    if len(loc) > 0:
+                        refit_locs.append((b, loc))
+                if refit_locs:
+                    _run_pool(refit_locs, True, _store_refit, use_fitted=True)
+        else:
+            for b, bucket in enumerate(buckets):
+                t_start = time.perf_counter()
+                _fit_serial(b, np.arange(len(bucket.idx)), sky, _store)
+                timing.append(
+                    {
+                        "S": bucket.S,
+                        "K": bucket.K,
+                        "N": len(bucket.idx),
+                        "sec": time.perf_counter() - t_start,
+                    }
+                )
+            # Optional second pass with sky=True only for SKYSIG-flagged targets.
+            if (not sky) and (sky_refit_sigma is not None):
+                for b, bucket in enumerate(buckets):
+                    level = np.abs(out["skysig"][bucket.idx])
+                    loc = np.flatnonzero(
+                        np.any(level > sky_refit_sigma, axis=1)
+                    )
+                    if len(loc) > 0:
+                        _fit_serial(
+                            b, loc, True, _store_refit, use_fitted=True
+                        )
     finally:
         if pool is not None:
             pool.shutdown(wait=True)
+        if tmp_cache is not None:
+            tmp_cache.cleanup()
 
     corr2 = np.asarray(noise_corr, dtype=np.float32) ** 2
     out["rchisq"] *= corr2[None, :]
