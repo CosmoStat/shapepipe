@@ -201,11 +201,6 @@ STAR_TEST_RATIO = (
     else 20
 )
 STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
-if STAR_TEST_RATIO != 20 and PSF_MODEL == "mccd":
-    raise WorkflowError(
-        f"psf_star_selection={PSF_STAR_SELECTION!r} splits the stars "
-        f"{STAR_TRAIN_RATIO}/{STAR_TEST_RATIO}, and "
-        "config_exp_mccd.ini reads the 80/20 split.")
 
 
 def note(message, level="info"):
@@ -225,6 +220,7 @@ def refuse_missing_gaia_cats(selection, psf_model, cats, where):
         raise WorkflowError(
             f"psf_star_selection={selection} selects the PSF stars with Gaia, so "
             f"{' and '.join(missing)} must name a catalogue on disk for {where}: "
+            "workflow/scripts/build_gaia_dr4_unions.py or "
             "workflow/scripts/build_gaia_binaries.py builds one of the sky, and "
             "README.md, \"Image simulations\", says what a simulation writes. "
             "Write gaia_binary_cat: none to keep binaries on data, or "
