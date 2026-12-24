@@ -185,7 +185,7 @@ def _vignet_valid_mask(
 
 
 def read_star_fits(source: str | Path | bytes, *, compute_wcs_jac: bool = True) -> Optional[dict]:
-    """Read one CCD's star FITS_LDAC catalogue from a path or raw bytes."""
+    """Read one CCD's star FITS_LDAC catalogue from a path or raw bytes, without the stars flagged in ``GAIA_BINARY``."""
     from shapepipe.modules.jax_psf_package.chromatic import exposure_geometry_from_header
 
     opener = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
@@ -195,10 +195,12 @@ def read_star_fits(source: str | Path | bytes, *, compute_wcs_jac: bool = True) 
         gain = float(hdr.get("GAIN", 1.585))
         datasec = _parse_datasec(hdr)
         d = hdul["LDAC_OBJECTS"].data
+        names = set(d.names)
+        if "GAIA_BINARY" in names:
+            d = d[d["GAIA_BINARY"] == 0]
         if len(d) == 0:
             return None
         n = len(d)
-        names = set(d.names)
         vig = np.array(d["VIGNET"], dtype=np.float32)
         pos = np.column_stack([d["XWIN_IMAGE"], d["YWIN_IMAGE"]]).astype(np.float64)
         bary = np.column_stack([d["X_IMAGE"], d["Y_IMAGE"]]).astype(np.float64)
@@ -211,17 +213,12 @@ def read_star_fits(source: str | Path | bytes, *, compute_wcs_jac: bool = True) 
         g_i = np.asarray(d["GI_COLOR"], dtype=np.float64) if "GI_COLOR" in names else None
         r_i = np.asarray(d["RI_COLOR"], dtype=np.float64) if "RI_COLOR" in names else None
         g_r = np.asarray(d["GR_COLOR"], dtype=np.float64) if "GR_COLOR" in names else None
-        gaia_binary = (
-            np.asarray(d["GAIA_BINARY"], dtype=np.int16)
-            if "GAIA_BINARY" in names
-            else np.zeros(n, dtype=np.int16)
-        )
         jacs = _local_jacobians(imhead_cards, pos) if compute_wcs_jac else np.zeros((n, 2, 2), dtype=np.float64)
         obs_geom = exposure_geometry_from_header(hdr)
     return dict(
         vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag, flux=flux,
         ra=ra, dec=dec, jacs=jacs, gain=gain, datasec=datasec, obs_geom=obs_geom,
-        g_i=g_i, r_i=r_i, g_r=g_r, gaia_binary=gaia_binary,
+        g_i=g_i, r_i=r_i, g_r=g_r,
     )
 
 
@@ -310,8 +307,6 @@ def _append_ccd_rows(
             acc = dists < 0.5
         else:
             acc = np.ones(k, dtype=bool)
-        if block.get("gaia_binary") is not None:
-            acc = acc & (block["gaia_binary"] == 0)
 
         rows.append(
             dict(

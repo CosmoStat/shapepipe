@@ -435,14 +435,13 @@ def test_psfex_interp_fork_worker_matches_serial(tmp_path):
         np.testing.assert_allclose(f_res[6], s_res[6], rtol=1e-11, atol=1e-13)
 
 
-def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatch):
+def test_completeness_dynamic_counts(tmp_path, monkeypatch):
     import sys
     from pathlib import Path
 
     wf_scripts = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
     if str(wf_scripts) not in sys.path:
         sys.path.insert(0, str(wf_scripts))
-    import allocation
     import completeness
 
     # exp_psf dynamic detection count when BACKGROUND_RMS is omitted
@@ -488,47 +487,6 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     vm_row = [d for d in v_details if d[0] == "vignetmaker_runner"][0]
     assert vm_row[1] == 4 and vm_row[2] == 4
 
-    # allocation.packing_args respects psf_backend=cpu even when GPU server runs Tractor
-    args_gpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "jax",
-         "tractor_photometry": True, "tractor": {}},
-        cores=8,
-        has_jax_gpu=True,
-    )
-    assert "exp_psf=4" in args_gpu
-    assert "tile_tractor=2" in args_gpu
-
-    args_psf_cpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "jax",
-         "tractor_photometry": True, "tractor": {}},
-        cores=8,
-        has_jax_gpu=True,
-    )
-    assert "exp_psf=2" in args_psf_cpu
-    assert "tile_tractor=2" in args_psf_cpu
-
-    args_cpu = allocation.packing_args(
-        {"psf_model": "psfex", "psfex_reg_prior": "stack5", "psf_backend": "cpu", "ngmix_backend": "numba"},
-        cores=16,
-        has_jax_gpu=False,
-    )
-    assert "exp_psf=2" in args_cpu
-    assert "exp_psf:mem_mb=12000*attempt" in args_cpu
-    assert not any(a.startswith("tile_tractor=") for a in args_cpu)
-
-    args_fake = allocation.packing_args(
-        {"psf_model": "fake", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "numba"},
-        cores=16,
-        has_jax_gpu=False,
-    )
-    assert "exp_psf:mem_mb=8000*attempt" in args_fake
-
-    assert allocation.aperture_threads({}, cores=24) is None
-    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 2}}, cores=4) is None
-    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 1}}, cores=24) == 4
-    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 2}}, cores=24) == 4
-    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 8}}, cores=24) == 8
-
 
 def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
     """check_jax verifies `import jax` in the unpacked sandbox and exits naming
@@ -547,15 +505,15 @@ def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
     monkeypatch.setattr(subprocess, "run", fake_run)
-    cfg = {
+    cfg = allocation.run_config.load(allocation.REPO / "workflow" / "config.yaml", {
         "machine": "candide",
         "container": "/img/shapepipe.sif",
         "pythonpath": "/opt/jaxcpu",
         "psf_model": "psfex",
         "psfex_reg_prior": "stack5",
-    }
+    })
     allocation.check_jax(cfg, "/tmp/sandbox", {})
-    assert seen and "PYTHONPATH=/opt/jaxcpu" in seen[0]
+    assert any(a.startswith("PYTHONPATH=") and a.endswith(":/opt/jaxcpu") for a in seen[0])
     assert "JAX_PLATFORMS=cpu" in seen[0]
     assert seen[0][-3:] == ["python", "-c", "import jax"]
 

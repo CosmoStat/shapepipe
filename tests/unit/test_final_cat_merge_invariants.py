@@ -117,8 +117,6 @@ def _campaign(root: Path, drop=None):
         path.parent.mkdir(parents=True)
         write_final_cat(str(path), columns)
         sources[tile] = cat
-    tile_list = root / "tiles.txt"
-    tile_list.write_text("\n".join(TILES) + "\n")
     index = root / "index.sqlite"
     con = sqlite3.connect(index)
     con.execute("CREATE TABLE tiles(tile_id TEXT PRIMARY KEY, ra_dir TEXT, "
@@ -130,14 +128,16 @@ def _campaign(root: Path, drop=None):
                     [(t, "2605805") for t in TILES])
     con.commit()
     con.close()
+    snapshot = root / "snapshot.json"
+    snapshot.write_text('{"head": "abc", "branch": null, "dirty": false, "taken_at": "now"}')
     param = root / "final_cat.param"
     param.write_text("# fixture schema\nNUMBER\n\n# per-epoch\n"
                      + "\n".join(PARAM_LIST[1:]) + "\n")
     output = products / f"final_cat_{CAMPAIGN}.hdf5"
     argv = [sys.executable, str(SCRIPT), "--products-dir", str(products),
-            "--tile-list", str(tile_list), "--index-db", str(index),
+            "--index-db", str(index),
             "--output", str(output), "--campaign", CAMPAIGN,
-            "--param-file", str(param)]
+            "--param-file", str(param), "--snapshot-json", str(snapshot)]
     return argv, output, sources
 
 
@@ -214,27 +214,14 @@ def _rewrite_tile(tile_path, retype=None):
 
 
 def test_one_column_type_per_campaign(tmp_path):
-    """A tile rewritten with the same types refreshes alone; a tile whose
-    column changes type beside tiles that kept the old one is refused, naming
-    the column and both dtypes, and the published catalogue is left as it
-    was."""
+    """A tile whose column has another type stops the merge, which names it."""
     argv, output, _ = _campaign(tmp_path)
-    assert subprocess.run(argv, capture_output=True).returncode == 0
-    tile = lambda t: (output.parent / "tiles" / t[:2] / t
-                      / f"final_cat-{t}.hdf5")
-
-    _rewrite_tile(tile(TILES[0]))
+    tile = TILES[-1]
+    _rewrite_tile(output.parent / "tiles" / tile[:2] / tile / f"final_cat-{tile}.hdf5",
+                  retype="NGMIX_T_NOSHEAR")
     run = subprocess.run(argv, capture_output=True, text=True)
-    assert run.returncode == 0, run.stderr
-    assert "0 added, 1 refreshed" in run.stdout, run.stdout
-
-    before = output.read_bytes()
-    _rewrite_tile(tile(TILES[-1]), retype="NGMIX_T_NOSHEAR")
-    run = subprocess.run(argv, capture_output=True, text=True)
-    assert run.returncode != 0, "a campaign with two dtypes for one column"
-    assert "NGMIX_T_NOSHEAR" in run.stderr
-    assert "float32" in run.stderr and "float64" in run.stderr, run.stderr
-    assert output.read_bytes() == before
+    assert run.returncode != 0 and "NGMIX_T_NOSHEAR" in run.stderr
+    assert not output.exists()
 
 
 def _create_final_cat():

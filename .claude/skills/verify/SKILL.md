@@ -16,7 +16,7 @@ the fixture confirms the pipeline still produces what you meant.
 
 ## One command
 
-Run inside a SLURM allocation (never on a login node):
+Run inside a SLURM allocation (never on a login node), whose cores and memory it uses:
 
 ```bash
 uv run workflow/scripts/verify.py --stage <stage> --baseline <baseline-dir> --out <out-dir>
@@ -31,7 +31,7 @@ star/galaxy metrics to stdout.
 
 Pick the earliest stage that exercises your change:
 
-| Stage | Rules run through `workflow/bin/sp` | Covers | Measured wall time (16 cores) |
+| Stage | Rules run through `sp run` | Covers | Measured wall time (16 cores) |
 |---|---|---|---|
 | `prepare` | `tile_get_images` → `tile_uncompress` → `tile_find_exposures` | Tile ingestion, exposure discovery | ~20 s |
 | `detect` | `prepare` + `psf` → `tile_detect` | Detection on the tile, `SEG_VIGNET` | ~1–5 min |
@@ -65,15 +65,14 @@ Pixels are never committed to the repository.
   `verify.py` picks these up automatically when present; override with
   `--inputs`, `--masks`, `--container`, `--baseline` (or `SP_VERIFY_INPUTS`,
   `SP_VERIFY_MASKS`, `SP_CONTAINER`, `SP_VERIFY_BASELINE`). Create a fresh
-  baseline with `--no-baseline --keep-work`: the tile's detection catalogue that
-  `detect` and `vignets` compare lives in the work directory, which is deleted
-  without `--keep-work`.
+  baseline with `--no-baseline`.
 - **Elsewhere:** stage tile `592.232` and its three exposures (`2514827p`,
   `2780860p`, `2780862p`) from CADC/VOSpace into `<root>/{tiles,exposures}`
   (tile image + weight, and each exposure's
   `.fits.fz`, `.flag.fits.fz`, `.weight.fits.fz`), then point `--inputs <root>`
   at it and run once on an unmodified `develop` checkout with
-  `--no-baseline --keep-work` to create your `--baseline` directory.
+  `--no-baseline` to create your `--baseline` directory. `--machine` names the entry of
+  `workflow/config.yaml` to use (default `fir`).
 
 ## What to look at before committing
 

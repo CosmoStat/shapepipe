@@ -676,11 +676,12 @@ def test_judge_reserve_excludes_gaia_binaries(tmp_path):
     interp.psf_shapes = psf
     interp.star_shapes = star
 
-    gaia_binary = np.array([0] * n_clean + [1] * n_bin, dtype=np.int16)
     # Without excluding binaries, the median would be dominated by the 4 binaries and fail
     assert not interp._judge_reserve(None)
     # Excluding GAIA_BINARY == 1 passes on the 3 clean stars
-    assert interp._judge_reserve(gaia_binary)
-    header = fits.getheader(dotpsf, 1)
-    assert header["RSV_N"] == n_clean
-    assert header["RSV_OK"] is True
+    # and so do 3 stars left out as not certainly single (2)
+    for gaia_binary in ([0] * n_clean + [1] * n_bin, [2] * n_clean + [1] * n_bin):
+        assert interp._judge_reserve(np.array(gaia_binary, dtype=np.int16))
+        header = fits.getheader(dotpsf, 1)
+        assert header["RSV_N"] == n_clean
+        assert header["RSV_OK"] is True

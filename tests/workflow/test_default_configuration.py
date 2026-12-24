@@ -59,7 +59,7 @@ def colours(tmp_path):
     return str(path)
 
 
-STARS = {"SP_STAR_SELECTION": "star_selection_hsm_gaia_90",
+STARS = {"SP_STAR_SELECTION": "star_selection_gaia_single",
          "SP_STAR_TRAIN_RATIO": "90", "SP_STAR_TEST_RATIO": "10"}
 
 

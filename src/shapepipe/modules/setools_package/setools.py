@@ -770,6 +770,13 @@ class SETools(object):
                 else:
                     raise ValueError(f"Not a valid format : {idx}")
 
+    def _veto_values(self, names, selected):
+        """Number of the first mask in ``names`` that holds each selected object, else 0."""
+        return np.select(
+            [np.asarray(self.mask[k][selected], dtype=bool) for k in names],
+            range(1, len(names) + 1),
+        ).astype(np.int16)
+
     def _make_rand_split(self):
         """Make Random Split.
 
@@ -783,6 +790,12 @@ class SETools(object):
         ``ratio_<RATIO>`` subset (20 % under RATIO = 20) is the validation
         sample and its complement trains PSFEx (``star_split_ratio_80``);
         swapping them starves the model of stars below the acceptance gate.
+
+        ``TRAIN_VETO`` names masks of stars that must not train the PSF.
+        ``VETO_COL`` says which one a star is in first, counted from 1 (0: in
+        none). Vetoed stars leave the catalogues, except those drawn for
+        validation; ``KEEP_VETOED = True`` puts all of them in the validation
+        file, where ``VETO_COL`` tells them from the stars held out as a test.
 
         Raises
         ------
@@ -804,6 +817,7 @@ class SETools(object):
             self.rand_split[key] = {}
             veto_mask_name = None
             veto_col = "GAIA_BINARY"
+            keep_vetoed = False
             max_train = 0
             for idx in self._rand_split[key]:
                 s = re.split("=", idx)
@@ -831,9 +845,12 @@ class SETools(object):
                         except Exception:
                             raise ValueError(f"mask {k} does not exist")
                 elif s[0] == "TRAIN_VETO":
-                    veto_mask_name = s[1].strip()
-                    if veto_mask_name not in self.mask:
-                        raise ValueError(f"mask {veto_mask_name} does not exist")
+                    veto_mask_name = [k.strip() for k in s[1].split(",")]
+                    for k in veto_mask_name:
+                        if k not in self.mask:
+                            raise ValueError(f"mask {k} does not exist")
+                elif s[0] == "KEEP_VETOED":
+                    keep_vetoed = s[1].strip().lower() == "true"
                 elif s[0] == "VETO_COL":
                     veto_col = s[1].strip()
 
@@ -889,9 +906,11 @@ class SETools(object):
                 else:
                     mask_left, mask_ratio = idx_b, idx_a
                 if veto_mask_name is not None:
-                    veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
-                    mask_left = mask_left[~veto_sel[mask_left]]
-                    self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
+                    veto = self._veto_values(veto_mask_name, mask)
+                    self._rand_split_veto[key] = (veto_col, veto)
+                    if keep_vetoed:
+                        mask_ratio = np.append(mask_ratio, mask_left[veto[mask_left] > 0])
+                    mask_left = mask_left[veto[mask_left] == 0]
                 mask_dropped = np.array([], dtype=int)
                 if max_train > 0 and len(mask_left) > max_train:
                     perm_cap = np.random.RandomState(seed).permutation(len(mask_left))
@@ -902,9 +921,11 @@ class SETools(object):
                 mask_ratio = perm[:n_keep]
                 rest = perm[n_keep:]
                 if veto_mask_name is not None:
-                    veto_sel = np.asarray(self.mask[veto_mask_name][mask], dtype=bool)
-                    rest = rest[~veto_sel[rest]]
-                    self._rand_split_veto[key] = (veto_col, veto_sel.astype(np.int16))
+                    veto = self._veto_values(veto_mask_name, mask)
+                    self._rand_split_veto[key] = (veto_col, veto)
+                    if keep_vetoed:
+                        mask_ratio = np.append(mask_ratio, rest[veto[rest] > 0])
+                    rest = rest[veto[rest] == 0]
                 if max_train > 0 and len(rest) > max_train:
                     mask_left = np.sort(rest[:max_train])
                     mask_dropped = np.sort(rest[max_train:])

@@ -40,9 +40,10 @@ survey, 68 TB, takes 1.2 TB at a time.
   already hold are linked, and only the link goes.
 - Logs are in `<products_dir>/logs`.
 
-For a few tiles whose images should stay, `sp stage` fetches every input and `sp submit`
-runs the shards that are complete. `sp run --in-allocation` is one shard, and what both
-submit. `workflow/examples/` has two complete run configs, of real tiles and of a simulation.
+`sp stage -c my_run.yaml` fetches every image into `inputs.tiles` and `inputs.exposures`
+first, for tiles whose images should stay. `sp run -c my_run.yaml` runs a tile list as one
+shard inside the Slurm job it is called from, which is what `sp stream` submits.
+`workflow/examples/` has two complete run configs, of real tiles and of a simulation.
 
 **Once per machine:** Snakemake on a disk all nodes see, the image, and a CADC certificate
 of a member of the collaboration.
@@ -50,7 +51,7 @@ of a member of the collaboration.
 ```bash
 export SP_SNAKEMAKE_ENV=/shared/disk/snakemake-env
 uv venv $SP_SNAKEMAKE_ENV --python 3.12
-VIRTUAL_ENV=$SP_SNAKEMAKE_ENV uv pip install 'snakemake>=9,<10' 'snakemake-executor-plugin-slurm>=2.7,<3'
+VIRTUAL_ENV=$SP_SNAKEMAKE_ENV uv pip install 'snakemake>=9,<10'
 workflow/bin/sp container pull           # `sp container --help` for other images and a writable one
 cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy.pem
 ```
@@ -71,7 +72,7 @@ with its checksum. A run that lacks a file stops before any job and names it.
 | UNIONS sky masks, 11 HealSparse maps | CADC |
 | Gaia DR3 stars around each tile and exposure: star masks, binaries, star colours | ESA |
 | dust map, SFD E(B−V) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175) |
-| Gaia DR4 binaries of the whole survey, `gaia_dr4_unions.h5` | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, into `inputs.aux`; only for the DR4 star selections and Candide's default |
+| Gaia DR4 stars of the whole survey, `gaia_dr4_unions.h5`: which are certainly single, and which binaries | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, into `inputs.aux` |
 | photo-z weights, trained on this pipeline's own photometry (`python -m shapepipe.modules.frostz_package.train`) | [GitHub release](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) |
 
 ## What comes out
@@ -90,7 +91,7 @@ then `compare` the two summaries.
 | step | rule | what it does |
 |---|---|---|
 | masks and weights | `exp_split`, `exp_weightmask` | splits an exposure by CCD, masks saturation, bleed trails and cosmic rays, makes inverse-variance weights |
-| PSF | `exp_psf` | selects stars and fits the PSF to their pixels, all 40 CCDs together, with a term for each star's colour |
+| PSF | `exp_psf` | selects stars, takes the sky left around each off its stamp, and fits the PSF to the pixels of those Gaia DR4 shows to be single, all 40 CCDs together, with a term for each star's colour |
 | detection | `exp_psf`, `tile_detect` | finds, splits and measures the stars of each CCD and the objects of the coadd, which is filtered with its own PSF, with ShapePipe's own code (`utilities/detection.py`) |
 | photometry, photo-z | `tile_tractor` | fits every object in every band with Tractor, then frostz's redshift and spectrum |
 | PSF at the galaxies | `tile_vignets` | the PSF of each exposure at each galaxy's position and colour |
@@ -105,13 +106,13 @@ remain, and a run config that sets any other stops.
 
 | key | why it is a choice |
 |---|---|
-| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `shards`, `container`, `apptainer_args`, `pythonpath`, `tile_store_root` | what to run, and where |
+| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `shards`, `container`, `apptainer_args`, `pythonpath` | what to run, and where |
 | `tractor.bands`, `frostz_photoz`, `frostz.bundle` | the bands of a tile; photo-z weights are being retrained |
 | `hsc_z_fit`, `aperture_photometry` | their effect on the shear bias is being measured |
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise and stars |
 | `psf_star_selection`, `psfex_reg_prior` | PSF stars and the PSF's focal-plane prior are being compared |
-| `clean`, `clean_tiles`, `clean_ignore_tiles`, `persist_exp`, `retrieve` | what a run deletes and keeps |
-| `ngmix_chunks`, `max_mem_mb`, `tractor.n_workers`, `ccd_size` | the size of a job; the CCDs of a simulation |
+| `clean`, `persist_exp` | what a run deletes and keeps |
+| `ngmix_chunks`, `tractor.n_workers`, `ccd_size` | the size of a job; the CCDs of a simulation |
 | `own_star_colour_cat`, `inputs.star_colours`, `bpz_dir`, `bpz_table` | other sources of colours; they go when the PSF star comparison ends |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
 | `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
@@ -120,7 +121,7 @@ remain, and a run config that sets any other stops.
 `config.yaml` describes each beside its default. Without photometry galaxies have no colour,
 so the PSF is then fitted without its colour term, and the log says so.
 
-**On a GPU.** `sp run --in-allocation` starts a JAX server on each GPU of its job, and the
+**On a GPU.** `sp run` starts a JAX server on each GPU of its job, and the
 rules send it their exposures and tiles. The run config asks for the GPU (`shards.sbatch`),
 names an account that may use GPUs (`shards.accounts`)
 where the cluster has them apart, adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
@@ -144,7 +145,7 @@ measured there is that of the catalogue. What differs from data:
 | key | what it holds | arrays |
 |---|---|---|
 | `gaia_star_cat` | the stars, for the tile's star masks | `ra`, `dec` [deg], `phot_g_mean_mag` |
-| `gaia_binary_cat` | the stars to keep out of the PSF fit | `ra`, `dec` [deg]; empty arrays reject none |
+| `gaia_binary_cat` | the stars to keep out of the PSF fit. All others count as single, so with empty arrays the fit takes stars down to r = 22.5, where on data Gaia is sure of few beyond r = 21.3; list the faint ones in that proportion to fit the stars the data are fitted to | `ra`, `dec` [deg]; empty arrays reject none |
 | `gaia_colour_cat` | the stars' colours, if they have any: the PSF then keeps its colour term, given photo-z | `ra`, `dec` [deg], `bp_rp` |
 
 `config/cfis_image_sims/` holds files of its own only where the images are named differently;
@@ -183,7 +184,7 @@ Check out its commit; that checkout's own README and examples say how to run it.
 - **Masks of the sky never touch pixels.** Star halos, manual masks and coverage are looked up
   per object into `MASK_*` columns, and nothing is cut on them here, except that PSF stars
   avoid the manual mask.
-- **Exposures and tiles are deleted when nothing needs them** (`clean`, `clean_tiles`), after
+- **Exposures and tiles are deleted when nothing needs them** (`clean`), after
   their products are in `products_dir`.
-- `sp report` lists what failed and why, at any time. `CONTRACTS` holds the rules that
-  `workflow/` must keep.
+- `logs/sp.log` ends with what failed and why, and `products/index/run_report.json` has all
+  of it. `CONTRACTS` holds the rules that `workflow/` must keep.
