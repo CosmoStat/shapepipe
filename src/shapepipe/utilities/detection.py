@@ -9,8 +9,8 @@ the brightest down. A pixel with no labelled neighbour starts an object;
 any other joins the object of its brightest neighbour. Where two groups of
 objects meet, the fainter one's peak stays an object of its own if it stands
 high enough above the meeting point, the saddle: by ``DEPTH`` sigma of the
-filtered noise. Otherwise it is absorbed. So one rule thresholds, groups and splits, it has no order or
-direction, and it takes one pass. An object whose peak would be below the
+filtered noise. Otherwise it is absorbed. So one rule thresholds, groups and splits, it has no
+order or direction, and it takes one pass. An object whose peak would be below the
 threshold without the wings of brighter objects is noise lifted by them, and is
 dropped (:func:`wings`).
 
@@ -81,29 +81,29 @@ def _mode(values):
 
 @njit(cache=True, parallel=True)
 def _meshes(image, weight, size):
-    """Level, noise and mean variance of each mesh; NaN where fewer than half
+    """Level, noise and median weight of each mesh; NaN where fewer than half
     the pixels have weight."""
     ny, nx = image.shape
     my, mx = (ny - 1) // size + 1, (nx - 1) // size + 1
     level = np.full((my, mx), np.nan)
     noise = np.full((my, mx), np.nan)
-    var = np.full((my, mx), np.nan)
+    typical = np.full((my, mx), np.nan)
     for k in prange(my * mx):
         j, i = k // mx, k % mx
         a = image[j * size:(j + 1) * size, i * size:(i + 1) * size]
         w = weight[j * size:(j + 1) * size, i * size:(i + 1) * size]
-        good = np.empty(a.size)
-        n, total = 0, 0.0
+        good, weights = np.empty(a.size), np.empty(a.size)
+        n = 0
         for r in range(a.shape[0]):
             for c in range(a.shape[1]):
                 if w[r, c] > 0 and np.isfinite(a[r, c]):
                     good[n] = a[r, c]
-                    total += 1.0 / w[r, c]
+                    weights[n] = w[r, c]
                     n += 1
         if 2 * n >= a.size and n > 1:
             level[j, i], noise[j, i] = _mode(good[:n])
-            var[j, i] = total / n
-    return level, noise, var
+            typical[j, i] = np.median(weights[:n])
+    return level, noise, typical
 
 
 def _smooth_map(mesh, size, shape, width):
@@ -150,8 +150,8 @@ def sky(image, weight, size, width=3):
     scale : float
         ``scale / weight`` is the noise variance: the weight's missing factor.
     """
-    level, noise, var = _meshes(image, weight, size)
-    ratio = noise ** 2 / var
+    level, noise, typical = _meshes(image, weight, size)
+    ratio = noise ** 2 * typical
     ratio = ratio[np.isfinite(ratio) & (ratio > 0)]
     return (
         _smooth_map(level, size, image.shape, width),
@@ -280,35 +280,36 @@ def segment(filt, noise, nsigma, depth=DEPTH, minarea=MIN_AREA):
 # --------------------------------------------------------------------------- #
 
 @njit(cache=True)
-def _moments(labels, n):
-    """Area, centre ``(row, col)`` and second moments of each footprint."""
+def _moments(labels, weight, n):
+    """Of each footprint: the sum of ``weight``, and the centre ``(row, col)``
+    and second moments ``(yy, xx, xy)`` it gives."""
     out = np.zeros((n, 6))
+    first = np.full((n, 2), -1.0)
     ny, nx = labels.shape
-    first = np.zeros((n, 2))
     for y in range(ny):
         for x in range(nx):
             k = labels[y, x] - 1
             if k < 0:
                 continue
             m = out[k]
-            if m[0] == 0:
+            if first[k, 0] < 0:
                 first[k] = (y, x)
             dy, dx = y - first[k, 0], x - first[k, 1]
-            m[0] += 1
-            m[1] += dy
-            m[2] += dx
-            m[3] += dy * dy
-            m[4] += dx * dx
-            m[5] += dx * dy
+            w = weight[y, x]
+            m[0] += w
+            m[1] += w * dy
+            m[2] += w * dx
+            m[3] += w * dy * dy
+            m[4] += w * dx * dx
+            m[5] += w * dx * dy
     for k in range(n):
         m = out[k]
-        if m[0] > 0:
-            m[1:] /= m[0]
-            # A pixel is a square, of variance 1/12.
-            m[3] += 1 / 12 - m[1] ** 2
-            m[4] += 1 / 12 - m[2] ** 2
-            m[5] -= m[1] * m[2]
-            m[1:3] += first[k]
+        m[1:] /= m[0]
+        # A pixel is a square, of variance 1/12.
+        m[3] += 1 / 12 - m[1] ** 2
+        m[4] += 1 / 12 - m[2] ** 2
+        m[5] -= m[1] * m[2]
+        m[1:3] += first[k]
     return out
 
 
@@ -329,7 +330,8 @@ def wings(labels, peaks, height, threshold, beta=WING_BETA):
     out = np.zeros(len(peaks))
     if len(peaks) == 0:
         return out
-    area, cy, cx, yy, xx, xy = _moments(labels, len(peaks)).T
+    ones = np.broadcast_to(np.float32(1), labels.shape)
+    area, cy, cx, yy, xx, xy = _moments(labels, ones, len(peaks)).T
     det = np.maximum(yy * xx - xy ** 2, 1e-3)
     slope = np.maximum(height / threshold, 1.0) ** (1 / beta) - 1
     # Out to where the wing is a hundredth of the threshold.
@@ -366,3 +368,335 @@ def detect(filt, noise, nsigma, **rule):
     number = np.zeros(len(peaks) + 1, labels.dtype)
     number[1:][keep] = np.arange(1, keep.sum() + 1)
     return number[labels], peaks[keep]
+
+
+# --------------------------------------------------------------------------- #
+# Measurements
+# --------------------------------------------------------------------------- #
+
+# SExtractor's apertures, in units of the footprint's elliptical radius: how far
+# the Kron radius and the growth curve are measured, and the Kron aperture as a
+# multiple of the Kron radius, with its smallest value.
+REACH = 6.0
+KRON_FACTOR, KRON_MIN = 2.5, 3.5
+GROWTH_STEPS, GROWTH_FINE = 64, 5
+
+# SExtractor's FLAGS.
+CROWDED, MERGED, SATURATED, TRUNCATED, APERTURE = 1, 2, 4, 8, 16
+
+
+@njit(cache=True)
+def _light(image, var, labels, own, y, x, cy, cx):
+    """Light and noise variance of a pixel, and whether they are its own. A
+    pixel of another object or without data takes those of the pixel opposite
+    the centre ``(cy, cx)``, or nothing if that one is no better."""
+    ny, nx = image.shape
+    lab = labels[y, x]
+    if (lab == 0 or lab == own) and var[y, x] < np.inf:
+        return image[y, x], var[y, x], True
+    y, x = int(np.floor(2 * cy - y + 0.5)), int(np.floor(2 * cx - x + 0.5))
+    if 0 <= y < ny and 0 <= x < nx:
+        lab = labels[y, x]
+        if (lab == 0 or lab == own) and var[y, x] < np.inf:
+            return image[y, x], var[y, x], False
+    return 0.0, 0.0, False
+
+
+@njit(cache=True)
+def _box(cy, cx, ry, rx, shape):
+    """Rows and columns within ``(ry, rx)`` of a centre, and whether the
+    image's edge cuts them."""
+    y0, y1 = int(np.floor(cy - ry + 0.5)), int(np.floor(cy + ry + 0.5)) + 1
+    x0, x1 = int(np.floor(cx - rx + 0.5)), int(np.floor(cx + rx + 0.5)) + 1
+    cut = y0 < 0 or x0 < 0 or y1 > shape[0] or x1 > shape[1]
+    return max(y0, 0), min(y1, shape[0]), max(x0, 0), min(x1, shape[1]), cut
+
+
+@njit(cache=True)
+def _kron(image, var, labels, own, cy, cx, cyy, cxx, cxy, gain):
+    """Kron flux, its variance, and the ``FLAGS`` it raises."""
+    # Half-sizes of the ellipse of unit radius.
+    ry = 1 / np.sqrt(cyy - cxy * cxy / (4 * cxx))
+    rx = 1 / np.sqrt(cxx - cxy * cxy / (4 * cyy))
+    flags = 0
+    y0, y1, x0, x1, cut = _box(cy, cx, REACH * ry, REACH * rx, image.shape)
+    if cut:
+        flags |= APERTURE
+    first = total = 0.0
+    lost = area = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            dy, dx = y - cy, x - cx
+            r2 = cyy * dy * dy + cxx * dx * dx + cxy * dx * dy
+            if r2 > REACH ** 2:
+                continue
+            area += 1
+            lab = labels[y, x]
+            if (lab == 0 or lab == own) and var[y, x] < np.inf:
+                first += np.sqrt(r2) * image[y, x]
+                total += image[y, x]
+            else:
+                lost += 1
+    if 10 * lost > area:
+        flags |= CROWDED
+    radius = KRON_MIN
+    if first > 0 and total > 0:
+        radius = max(KRON_FACTOR * first / total, KRON_MIN)
+    y0, y1, x0, x1, cut = _box(cy, cx, radius * ry, radius * rx, image.shape)
+    if cut:
+        flags |= APERTURE
+    flux = noise = 0.0
+    lost = area = 0
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            dy, dx = y - cy, x - cx
+            if cyy * dy * dy + cxx * dx * dx + cxy * dx * dy > radius ** 2:
+                continue
+            value, v, good = _light(image, var, labels, own, y, x, cy, cx)
+            area += 1
+            lost += not good
+            flux += value
+            noise += v
+            if gain > 0 and value > 0:
+                noise += value / gain
+    if 10 * lost > area:
+        flags |= CROWDED
+    return flux, noise, flags
+
+
+@njit(cache=True)
+def _half_light(image, var, labels, own, cy, cx, flux, limit):
+    """Radius of the circle that holds half of ``flux``, out to ``limit``."""
+    step = limit / GROWTH_STEPS
+    growth = np.zeros(GROWTH_STEPS)
+    y0, y1, x0, x1, _ = _box(cy, cx, limit + 1, limit + 1, image.shape)
+    for y in range(y0, y1):
+        for x in range(x0, x1):
+            dy, dx = y - cy, x - cx
+            if np.hypot(dy, dx) > limit + 0.75:
+                continue
+            value, _, _ = _light(image, var, labels, own, y, x, cy, cx)
+            value /= GROWTH_FINE ** 2
+            for i in range(GROWTH_FINE):
+                fy = dy + (i + 0.5) / GROWTH_FINE - 0.5
+                for j in range(GROWTH_FINE):
+                    fx = dx + (j + 0.5) / GROWTH_FINE - 0.5
+                    ring = int(np.sqrt(fy * fy + fx * fx) / step)
+                    if ring < GROWTH_STEPS:
+                        growth[ring] += value
+    inside = 0.0
+    for i in range(GROWTH_STEPS):
+        if inside + growth[i] >= 0.5 * flux:
+            part = (0.5 * flux - inside) / growth[i] if growth[i] != 0 else 0.0
+            return step * (i + part)
+        inside += growth[i]
+    return limit
+
+
+@njit(cache=True)
+def _windowed(image, var, labels, own, cy, cx, sigma, gain):
+    """Centre, second moments, flux and its error under a Gaussian window of
+    width ``sigma`` that is moved to the light's centre."""
+    reach = 4 * sigma
+    y, x = cy, cx
+    cut = False
+    for _ in range(16):
+        y0, y1, x0, x1, off = _box(y, x, reach, reach, image.shape)
+        cut |= off
+        flux = noise = sy = sx = yy = xx = xy = 0.0
+        for i in range(y0, y1):
+            for j in range(x0, x1):
+                dy, dx = i - y, j - x
+                r2 = dy * dy + dx * dx
+                if r2 > reach * reach:
+                    continue
+                w = np.exp(-0.5 * r2 / sigma ** 2)
+                value, v, _ = _light(image, var, labels, own, i, j, y, x)
+                if gain > 0 and value > 0:
+                    v += value / gain
+                noise += w * w * v
+                value *= w
+                flux += value
+                sy += value * dy
+                sx += value * dx
+                yy += value * dy * dy
+                xx += value * dx * dx
+                xy += value * dx * dy
+        if flux <= 0:
+            break
+        sy, sx = sy / flux, sx / flux
+        # Twice the offset: the window pulls a Gaussian of its size half back.
+        y, x = y + 2 * sy, x + 2 * sx
+        if sy * sy + sx * sx < 1e-8:
+            break
+    if flux > 0:
+        yy, xx, xy = yy / flux - sy * sy, xx / flux - sx * sx, xy / flux - sx * sy
+    return y, x, yy, xx, xy, flux, np.sqrt(noise), cut
+
+
+@njit(cache=True)
+def _fwhm(image, labels, own, box, cy, cx, bottom, top, widest):
+    """FWHM of the Gaussian fitted to the footprint's pixels between two levels."""
+    s = sx = sxx = sy = sxy = 0.0
+    for y in range(box[0], box[1] + 1):
+        for x in range(box[2], box[3] + 1):
+            value = image[y, x]
+            if labels[y, x] != own or value <= bottom or value >= top:
+                continue
+            w, r2, log = value * value, (y - cy) ** 2 + (x - cx) ** 2, np.log(value)
+            s += w
+            sx += w * r2
+            sxx += w * r2 * r2
+            sy += w * log
+            sxy += w * r2 * log
+    det = s * sxx - sx * sx
+    if det == 0:
+        return 0.0
+    slope = max(-(s * sxy - sx * sy) / det, 1 / (13 * widest))
+    fwhm = 2 * np.sqrt(np.log(2) / slope)
+    return fwhm - 1 / (4 * fwhm)
+
+
+@njit(cache=True)
+def _boxes(labels, n):
+    """First and last row and column of each footprint, and whether it
+    touches another's."""
+    ny, nx = labels.shape
+    box = np.empty((n, 4), np.int64)
+    box[:, 0], box[:, 1], box[:, 2], box[:, 3] = ny, -1, nx, -1
+    touches = np.zeros(n, np.bool_)
+    for y in range(ny):
+        for x in range(nx):
+            k = labels[y, x] - 1
+            if k < 0:
+                continue
+            b = box[k]
+            b[0], b[1] = min(b[0], y), max(b[1], y)
+            b[2], b[3] = min(b[2], x), max(b[3], x)
+            for dy, dx in ((0, 1), (1, -1), (1, 0), (1, 1)):
+                yy, xx = y + dy, x + dx
+                if yy < ny and 0 <= xx < nx:
+                    other = labels[yy, xx] - 1
+                    if other >= 0 and other != k:
+                        touches[k] = touches[other] = True
+    return box, touches
+
+
+@njit(cache=True, parallel=True)
+def _measure(image, var, labels, moments, box, touches, gain, saturation):
+    n = len(moments)
+    out = np.zeros((n, 11))
+    flags = np.zeros((n, 2), np.int32)
+    ny, nx = image.shape
+    for k in prange(n):
+        own = k + 1
+        _, cy, cx, yy, xx, xy = moments[k]
+        det = yy * xx - xy * xy
+        cyy, cxx, cxy = xx / det, yy / det, -2 * xy / det
+        half = np.sqrt(0.25 * (xx - yy) ** 2 + xy * xy)
+        a2, b2 = 0.5 * (xx + yy) + half, 0.5 * (xx + yy) - half
+        b = box[k]
+        peak = -np.inf
+        for y in range(b[0], b[1] + 1):
+            for x in range(b[2], b[3] + 1):
+                if labels[y, x] == own:
+                    peak = max(peak, image[y, x])
+        flag = MERGED if touches[k] else 0
+        if peak >= saturation[k]:
+            flag |= SATURATED
+        if b[0] == 0 or b[2] == 0 or b[1] == ny - 1 or b[3] == nx - 1:
+            flag |= TRUNCATED
+        flux, noise, more = _kron(
+            image, var, labels, own, cy, cx, cyy, cxx, cxy, gain
+        )
+        flag |= more
+        radius = _half_light(
+            image, var, labels, own, cy, cx, flux, REACH * np.sqrt(a2)
+        )
+        w = _windowed(
+            image, var, labels, own, cy, cx, max(radius, 0.5) * 2 / 2.35, gain
+        )
+        if w[7]:
+            flag |= APERTURE
+        # Unusable windowed values: the footprint's stand in for them.
+        dy, dx = w[0] - cy, w[1] - cx
+        bad = 0
+        if dy * dy > 1 and dx * dx > 1 and (
+            cyy * dy * dy + cxx * dx * dx + cxy * dx * dy > 1
+        ):
+            bad |= 8
+        if w[5] <= 0:
+            bad |= 4
+        if w[2] < 0 or w[3] < 0:
+            bad |= 2
+        if w[2] * w[3] < w[4] ** 2:
+            bad |= 1
+        out[k, :5] = (cy, cx, yy, xx, xy) if bad else w[:5]
+        out[k, 5] = w[5]
+        out[k, 6] = w[6]
+        out[k, 7] = flux
+        out[k, 8] = np.sqrt(noise)
+        out[k, 9] = radius
+        out[k, 10] = _fwhm(
+            image, labels, own, b, cy, cx, peak / 5, saturation[k],
+            np.sqrt(a2 * b2),
+        )
+        flags[k] = flag, bad
+    return out, flags
+
+
+def measure(image, var, labels, filt, *, gain=0.0, saturation=np.inf):
+    """Positions, fluxes and sizes of the objects of a segmented image.
+
+    Light under another object's footprint, or where there are no data, is
+    taken to be that opposite the object's centre.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        The image, sky subtracted.
+    var : numpy.ndarray
+        Its noise variance; infinite where there are no data.
+    labels : numpy.ndarray
+        Footprints, 1 to n, from :func:`detect`.
+    filt : numpy.ndarray
+        The filtered image, whose light in the footprint gives the first
+        centre and the apertures' ellipse.
+    gain : float
+        Electrons per unit of ``image``; 0 leaves out the objects' own noise.
+    saturation : float or numpy.ndarray
+        Level at which a pixel is saturated, above the sky; one per object or
+        one for all.
+
+    Returns
+    -------
+    dict
+        SExtractor's columns, positions counted from 1.
+    """
+    n = int(labels.max())
+    moments = _moments(labels, filt, n)
+    box, touches = _boxes(labels, n)
+    out, flags = _measure(
+        image, var, labels, moments, box, touches, float(gain),
+        np.broadcast_to(np.asarray(saturation, float), n).copy(),
+    )
+    y, x, yy, xx, xy, win, win_err, auto, auto_err, radius, fwhm = out.T
+    return {
+        "NUMBER": np.arange(1, n + 1, dtype=np.int32),
+        "X_IMAGE": moments[:, 2] + 1,
+        "Y_IMAGE": moments[:, 1] + 1,
+        "XWIN_IMAGE": x + 1,
+        "YWIN_IMAGE": y + 1,
+        "X2WIN_IMAGE": xx,
+        "Y2WIN_IMAGE": yy,
+        "XYWIN_IMAGE": xy,
+        "FLUX_WIN": win,
+        "FLUXERR_WIN": win_err,
+        "SNR_WIN": win / win_err,
+        "FLUX_AUTO": auto,
+        "FLUXERR_AUTO": auto_err,
+        "FLUX_RADIUS": radius,
+        "FWHM_IMAGE": fwhm,
+        "FLAGS": flags[:, 0],
+        "FLAGS_WIN": flags[:, 1],
+    }
