@@ -148,7 +148,8 @@ measured there is that of the catalogue. What differs from data:
 | `gaia_colour_cat` | the stars' colours, if they have any: the PSF then keeps its colour term, given photo-z | `ra`, `dec` [deg], `bp_rp` |
 
 `config/cfis_image_sims/` holds files of its own only where the images are named differently,
-and a star selection without data's limit of 200 fitted stars per CCD (`MAX_TRAIN`);
+and a star selection without `MAX_TRAIN`: on data a CCD's stars beyond 200 join the held-out
+ones, in simulations the fit draws 200 of them and leaves the rest;
 everything else links to `config/cfis/`.
 
 ## Add a variant

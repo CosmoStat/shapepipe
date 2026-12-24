@@ -13,9 +13,6 @@ from shapepipe.modules.jax_psf_package.chromatic import (
     REF_BLN_MEAN_PSF_STAR,
     REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
-    ChromaticConfig,
-    PhysicalChromaticParams,
-    fit_joint_bf_and_chromatic_3,
     maunakea_refraction_arcsec,
     observing_geometry,
     predict_physical_chromatic_moments,
@@ -117,63 +114,25 @@ def test_observing_geometry_zenith_and_parallactic_parity():
     assert abs(gp["dcr_u1"] ** 2 + gp["dcr_u2"] ** 2 - 1.0) < 1e-12
 
 
-def test_joint_bf_chromatic_decoupling_and_eb_shrinkage():
+def test_brighter_fatter_slope_beside_the_colour_shift():
+    """Colour correlates with magnitude: with the colour's shift taken off, the slope with
+    flux comes out as drawn, outliers and an offset notwithstanding."""
+    from shapepipe.modules.jax_psf_package.gp_kernel import huber_slopes_with_offset
+
     rng = np.random.default_rng(12345)
-    N = 1200
-    mag = rng.uniform(18.5, 22.0, size=N)
-    x_bf = mag - 20.0
-    gi = 1.4 + 0.55 * x_bf + rng.normal(0.0, 0.45, size=N)
-    moms = spectral_moments_from_powerlaw_gi(gi)
-    b_ln = moms["b_ln"]
-    v_dcr = moms["v_dcr_45"]
-    xa = rng.uniform(-30.0, 30.0, size=N)
-    ya = rng.uniform(-30.0, 30.0, size=N)
-    ccd = rng.integers(0, 40, size=N)
-
+    n = 1200
+    x_bf = rng.uniform(-1.5, 2.0, size=n)
+    moms = spectral_moments_from_powerlaw_gi(1.4 + 0.55 * x_bf + rng.normal(0.0, 0.45, size=n))
     geom = observing_geometry(ha_deg=25.0, dec_deg=52.0)
-    T_psf = 0.16
-    true_phys = PhysicalChromaticParams(p_see=0.625, dT_opt_arcsec2=0.02274, c_dcr_size=1.13, c_dcr_ellip=1.16)
-    true_bf = np.array([1.1e-4, 0.0, -1.5e-3])
-    true_opt_delta = np.array([-0.035, -0.018, +0.20])
-
-    y_clean = (
-        predict_physical_chromatic_moments(
-            b_ln, v_dcr, geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf, params=true_phys
-        )
-        + x_bf[:, None] * true_bf[None, :]
-        + b_ln[:, None] * true_opt_delta[None, :]
-    )
-    sig = np.array([0.0025, 0.0025, 0.008])
-    y_obs = y_clean + rng.normal(0.0, sig[None, :], size=(N, 3))
-    y_obs[:24] += rng.normal(0.0, 0.15, size=(24, 3))
-
-    w = np.broadcast_to(1.0 / (sig**2), (N, 3)).copy()
-    cfg = ChromaticConfig(mode="phys_eb", phys=true_phys, fit_size_slope=True, fit_ellip_slopes=True, prior_sigma_g_slope=0.10)
-    fit = fit_joint_bf_and_chromatic_3(
-        y_obs, w, x_bf, np.ones(N, dtype=bool),
-        b_ln, v_dcr, xa, ya, ccd,
-        geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
-        use_bf=True, chrom_cfg=cfg, chrom_valid=np.ones(N, dtype=bool),
-    )
-
-    assert abs(fit["bf_slopes_3"][2] - true_bf[2]) < 9.0e-4
-    assert abs(fit["bf_slopes_3"][0] - true_bf[0]) < 2.0e-4
-    assert abs(fit["chrom_delta_coef"][0, 0] - true_opt_delta[0]) < 0.012
-    assert abs(fit["chrom_delta_coef"][1, 0] - true_opt_delta[1]) < 0.012
-    assert abs(fit["chrom_delta_coef"][2, 0] - true_opt_delta[2]) < 0.08
-
-    N_sp = 40
-    y_null = rng.normal(0.0, sig[None, :] * 3.0, size=(N_sp, 3))
-    w_sp = np.broadcast_to(1.0 / ((sig * 3.0) ** 2), (N_sp, 3)).copy()
-    fit_null = fit_joint_bf_and_chromatic_3(
-        y_null, w_sp, x_bf[:N_sp], np.ones(N_sp, dtype=bool),
-        b_ln[:N_sp], v_dcr[:N_sp], xa[:N_sp], ya[:N_sp], ccd[:N_sp],
-        0.0, 0.0, 0.0, T_psf,
-        use_bf=False, chrom_cfg=ChromaticConfig(mode="phys_eb", phys=PhysicalChromaticParams(0, 0, 0, 0), prior_sigma_g_slope=0.015),
-        chrom_valid=np.ones(N_sp, dtype=bool),
-    )
-    assert abs(fit_null["chrom_delta_coef"][0, 0]) < 0.015
-    assert abs(fit_null["chrom_delta_coef"][1, 0]) < 0.015
+    shift = predict_physical_chromatic_moments(
+        moms["b_ln"], moms["v_dcr_45"], geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], 0.16,
+        params=MEGACAM_CALIBRATED_PHYS)
+    slopes = np.array([1.1e-4, 0.0, -1.5e-3])
+    sigma = np.array([0.0025, 0.0025, 0.008])
+    y = 0.01 + shift + x_bf[:, None] * slopes + rng.normal(0.0, sigma, size=(n, 3))
+    y[:24] += rng.normal(0.0, 0.15, size=(24, 3))
+    got = huber_slopes_with_offset(x_bf, y - shift, np.broadcast_to(sigma**-2, (n, 3)))
+    np.testing.assert_array_less(np.abs(got - slopes), [2e-4, 2e-4, 9e-4])
 
 
 def test_chromatic_header_guardrails_and_single_mean_star_source():

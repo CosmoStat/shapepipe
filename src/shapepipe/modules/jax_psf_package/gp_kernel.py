@@ -3,7 +3,7 @@
 Unified, bucket-padded, zero-recompilation GP and Schur-complement pixel-Fisher
 engine of ``rung2_nonaffine`` and of ``pipeline``'s exports:
 - Focal-plane polynomial + per-CCD Legendre jumps + wind-anisotropic cross-CCD
-  atmospheric GP kernels (exponential, Matern-3/2, Matern-5/2),
+  atmospheric GP kernels (exponential, von Karman),
 - Module-level JIT-compiled Empirical Bayes hyperparameter & noise calibration
   (with precomputed fixed covariance blocks and optional CCD-stratified
   subsampling at fixed bucket size for zero per-exposure recompilation),
@@ -11,7 +11,7 @@ engine of ``rung2_nonaffine`` and of ``pipeline``'s exports:
   solver (9x fewer flops and 3x lower memory than dense 3N x 3N Cholesky while
   matching coupled posterior means to < 1e-9),
 - Unified Stage-2 solver composing Fisher GP + IRLS + flux-linear Brighter-Fatter
-  (exact F -> 0 asymptote) + 12-parameter MegaCam WFC chromatic & DCR layer.
+  (exact F -> 0 asymptote), given each star's chromatic shift.
 """
 
 from functools import partial
@@ -25,11 +25,6 @@ import jax.numpy as jnp
 import numpy as np
 from scipy.optimize import minimize
 
-from shapepipe.modules.jax_psf_package.chromatic import (
-    ChromaticConfig,
-    evaluate_chromatic_3,
-    fit_joint_bf_and_chromatic_3,
-)
 from shapepipe.modules.jax_psf_package.render import (
     STAR_BUCKETS,
     next_bucket,
@@ -97,6 +92,33 @@ def huber_slope(
     return slope
 
 
+def huber_slopes_with_offset(
+    x: np.ndarray,
+    residuals_3: np.ndarray,
+    weights_3: np.ndarray,
+    huber_k: float = 2.5,
+    n_iter: int = 5,
+) -> np.ndarray:
+    """Huber-robust slopes with ``x`` of each column of ``(g1, g2, ln T)``, beside a free
+    offset, both under a wide Gaussian prior around zero."""
+    slopes = np.zeros(3, dtype=np.float64)
+    prior = np.diag([1e-4, 1e-4])
+    for i, (y, w) in enumerate(zip(residuals_3.T, weights_3.T)):
+        ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(w) & (w > 0)
+        if ok.sum() < 10:
+            continue
+        X, y, w = np.column_stack([np.ones(ok.sum()), x[ok]]), y[ok], w[ok]
+        rw = np.ones_like(w)
+        for _ in range(n_iter):
+            Xw = X * (w * rw)[:, None]
+            beta = np.linalg.solve(X.T @ Xw + prior, Xw.T @ y)
+            res = y - X @ beta
+            sig = 1.4826 * float(np.median(np.abs(res))) + 1e-8
+            rw = np.minimum(1.0, huber_k * sig / np.maximum(np.abs(res), 1e-12))
+        slopes[i] = beta[1]
+    return slopes
+
+
 def build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, xa, ya) -> dict:
     """Precompute numpy design arrays for focal-plane GP covariance construction."""
     return dict(
@@ -160,12 +182,6 @@ def _atm_kernel(s: jnp.ndarray, amp: jnp.ndarray, kernel: str) -> jnp.ndarray:
     if k == "vonkarman":
         u = jnp.maximum(s, 0.0)
         return a2 * jnp.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * jnp.exp(-0.5 * u)
-    if k == "matern32":
-        u = jnp.sqrt(3.0) * s
-        return a2 * (1.0 + u) * jnp.exp(-u)
-    if k == "matern52":
-        u = jnp.sqrt(5.0) * s
-        return a2 * (1.0 + u + u * u / 3.0) * jnp.exp(-u)
     raise ValueError(f"Unknown kernel {kernel!r}")
 
 
@@ -688,9 +704,6 @@ def solve_stage2_fisher_gp(
     base_theta_tr: np.ndarray,
     chi2_tr: np.ndarray,
     mag_tr: np.ndarray,
-    xa_tr: np.ndarray,
-    ya_tr: np.ndarray,
-    ccd_tr: np.ndarray,
     cov_idx: np.ndarray,
     kernel: str = "aniso_exp",
     fit_gp_hyper: bool = True,
@@ -701,21 +714,21 @@ def solve_stage2_fisher_gp(
     n_irls: int = 2,
     huber_z: float = 3.5,
     use_brighter_fatter: bool = True,
-    chrom_cfg: Optional[ChromaticConfig] = None,
-    chrom_tr: Optional[dict] = None,
+    chrom_shift_tr: Optional[np.ndarray] = None,
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
     optics_ctx: Optional[dict] = None,
 ) -> dict:
-    """Unified Stage-2 Fisher GP solver (EB + IRLS + decoupled flux-linear BF + 12-param chromatic).
+    """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
-    Used identically by ``rung2_nonaffine`` (at star targets) and ``pipeline`` (at CCD grid nodes).
+    ``chrom_shift_tr`` is the change of each star's PSF with its colour, None for a model
+    without a colour term. Used identically by ``rung2_nonaffine`` (at star targets) and ``pipeline`` (at CCD grid nodes).
     """
     n_tr = len(F3_tr)
     n_te = len(geom_te_raw["ccd"])
     k_base = kernel.replace("aniso_", "")
-    use_chrom = chrom_cfg is not None and chrom_cfg.mode != "none" and chrom_tr is not None
+    use_chrom = chrom_shift_tr is not None
 
     F3_inv_tr, _ = safe_batch_inv(F3_tr, min_eig=1e-4)
     F3_inv_diag = np.diagonal(F3_inv_tr, axis1=1, axis2=2)
@@ -727,27 +740,16 @@ def solve_stage2_fisher_gp(
     bf_fit_mask = (mag_tr > 18.3) & (mag_tr < 22.3)
 
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
-    chrom_fit = dict(
-        bf_slopes_3=np.zeros(3, dtype=np.float64),
-        chrom_delta_coef=np.zeros((3, 3 if (use_chrom and chrom_cfg.fit_fp_wedge) else 1), dtype=np.float64),
-        chrom_ccd_coef={},
-    )
 
-    if use_chrom:
+    if use_chrom and use_brighter_fatter:
         w3_init = np.column_stack([
             1.0 / (fv_g_tr + shape_floor**2),
             1.0 / (fv_g_tr + shape_floor**2),
             1.0 / (fv_t_tr + size_floor**2),
         ])
-        chrom_fit = fit_joint_bf_and_chromatic_3(
-            theta3_mle, w3_init, x_bf_tr, bf_fit_mask,
-            chrom_tr["b_ln"], chrom_tr["v_dcr_45"],
-            xa_tr, ya_tr, ccd_tr,
-            chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-            use_bf=use_brighter_fatter, chrom_cfg=chrom_cfg,
-            chrom_valid=chrom_tr["valid"],
+        bf_slopes_3 = huber_slopes_with_offset(
+            x_bf_tr, theta3_mle - chrom_shift_tr, np.where(bf_fit_mask[:, None], w3_init, 0.0)
         )
-        bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
     elif use_brighter_fatter:
         for m_i, (fv, fl0) in ((0, (fv_g_tr, shape_floor)), (1, (fv_g_tr, shape_floor)), (2, (fv_t_tr, size_floor))):
             w_m = np.where(bf_fit_mask, 1.0 / (fv + fl0**2), 0.0)
@@ -785,12 +787,7 @@ def solve_stage2_fisher_gp(
             if use_brighter_fatter:
                 y3_nobf = y3_nobf - x_bf_tr[:, None] * bf_slopes_3[None, :]
             if use_chrom:
-                c_init = evaluate_chromatic_3(
-                    chrom_tr["b_ln"], chrom_tr["v_dcr_45"], xa_tr, ya_tr, ccd_tr,
-                    chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-                    chrom_fit, chrom_cfg, chrom_valid=chrom_tr["valid"],
-                )
-                y3_nobf = y3_nobf - c_init
+                y3_nobf = y3_nobf - chrom_shift_tr
             if optics_ctx is not None:
                 geom_eb_sh = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][:2])
                 geom_eb_sz = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][2])
@@ -860,12 +857,7 @@ def solve_stage2_fisher_gp(
         if use_brighter_fatter:
             total_shift_np = total_shift_np + x_bf_tr[:, None] * bf_slopes_3[None, :]
         if use_chrom:
-            c_sh = evaluate_chromatic_3(
-                chrom_tr["b_ln"], chrom_tr["v_dcr_45"], xa_tr, ya_tr, ccd_tr,
-                chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-                chrom_fit, chrom_cfg, chrom_valid=chrom_tr["valid"],
-            )
-            total_shift_np = total_shift_np + c_sh
+            total_shift_np = total_shift_np + chrom_shift_tr
         if use_brighter_fatter or use_chrom:
             h_adj_tr = h3_tr - np.einsum("nij,nj->ni", F3_tr, total_shift_np)
         else:
@@ -892,21 +884,16 @@ def solve_stage2_fisher_gp(
             rob_w_tr = np.minimum(1.0, huber_z / np.sqrt(np.maximum(z2 / 3.0, 1e-12))) * chi2_w_tr
             rob_w_pad[:n_tr] = rob_w_tr
 
-            if use_chrom:
-                res_for_joint = loo_res + total_shift_np
+            if use_chrom and use_brighter_fatter:
                 w3_irls = np.column_stack([
                     rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
                     rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
                     rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2),
                 ])
-                chrom_fit = fit_joint_bf_and_chromatic_3(
-                    res_for_joint, w3_irls, x_bf_tr, bf_fit_mask,
-                    chrom_tr["b_ln"], chrom_tr["v_dcr_45"], xa_tr, ya_tr, ccd_tr,
-                    chrom_tr["tan2_z"], chrom_tr["dcr_u1"], chrom_tr["dcr_u2"], chrom_tr["T_psf"],
-                    use_bf=use_brighter_fatter, chrom_cfg=chrom_cfg,
-                    chrom_valid=chrom_tr["valid"],
+                bf_slopes_3 = huber_slopes_with_offset(
+                    x_bf_tr, loo_res + total_shift_np - chrom_shift_tr,
+                    np.where(bf_fit_mask[:, None], w3_irls, 0.0),
                 )
-                bf_slopes_3 = chrom_fit["bf_slopes_3"].copy()
             elif use_brighter_fatter:
                 res_for_bf = loo_res + x_bf_tr[:, None] * bf_slopes_3[None, :]
                 for m_i, (cn, fv, fl) in (
@@ -941,7 +928,6 @@ def solve_stage2_fisher_gp(
         R_blocks=R_blk_tr,
         rob_w_tr=rob_w_tr,
         bf_slopes_3=bf_slopes_3,
-        chrom_fit=chrom_fit,
         eb_noise=dict(c_noise_g=c_noise_g, floor_g=floor_g, c_noise_t=c_noise_t, floor_t=floor_t),
         hyper=dict(
             shape=p_shape.tolist(),

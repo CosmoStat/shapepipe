@@ -320,32 +320,6 @@ def solve_weighted_pixel_image_cg_with_mats(
     return P_sol
 
 
-def solve_weighted_pixel_image_cg(
-    residuals: jnp.ndarray,
-    weights: jnp.ndarray,
-    scales: jnp.ndarray,
-    offsets: jnp.ndarray,
-    lap_reg: float,
-    outer_reg: float,
-    n_mod: int,
-    sampling: float,
-    a: int,
-    maxiter: int,
-    valid: Optional[jnp.ndarray] = None,
-) -> jnp.ndarray:
-    """Solve ``min_P 0.5 sum_s valid_s ||w_s^{1/2}(res_s - scales_s R_s P)||^2 + reg(P)``
-    on an oversampled ``(n_mod, n_mod)`` grid via matrix-free Conjugate Gradient.
-    """
-    n_nat = residuals.shape[-1]
-    kx, ky = precompute_lanczos_1d(offsets, n_mod, n_nat, float(sampling), int(a))
-    if valid is None:
-        valid = jnp.ones((residuals.shape[0],), dtype=jnp.float64)
-    return solve_weighted_pixel_image_cg_with_mats(
-        residuals, weights, scales, kx, ky, valid,
-        float(lap_reg), float(outer_reg), float(sampling), int(maxiter),
-    )
-
-
 def orthogonalize_against_base6(
     stamps_mod: np.ndarray,
     mean_model: np.ndarray,

@@ -237,12 +237,12 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
         jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
-        jnp.asarray(p_sh), jnp.asarray(p_sz), "matern52", True,
+        jnp.asarray(p_sh), jnp.asarray(p_sz), "exp", True,
         jnp.asarray(F_tr), jnp.asarray(h_tr), jnp.zeros((n_tr, 3)),
         jnp.asarray(floor_3), jnp.asarray(rob_w), jnp.asarray(c_noise),
         jnp.asarray(cov_idx), compute_cov=True, compute_loo=True,
     )
-    K_sh, K_sz = (_covariance(g_tr, p, "matern52") for p in (p_sh, p_sz))
+    K_sh, K_sz = (_covariance(g_tr, p, "exp") for p in (p_sh, p_sz))
     _, _, loo_resid, loo_cov = _dense_fisher_gp(np.stack([K_sh, K_sh, K_sz]), F_tr, h_tr, floor_3, rob_w)
     # Exact to all orders on the correlated masked/edge star!
     np.testing.assert_allclose(np.asarray(loo_r)[0], loo_resid[0], rtol=1e-3, atol=1e-5)
@@ -256,7 +256,7 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
         jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
-        jnp.asarray(p_sh), jnp.asarray(p_sz), "matern52", True,
+        jnp.asarray(p_sh), jnp.asarray(p_sz), "exp", True,
         jnp.asarray(F_all), jnp.asarray(h_all), jnp.zeros((n_tr, 3)),
         jnp.asarray(floor_3), jnp.asarray(rob_w), jnp.asarray(c_noise),
         jnp.asarray(cov_idx), compute_cov=True, compute_loo=True,
@@ -266,3 +266,16 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
     assert np.all(np.isfinite(loo_c2_np))
     eigs = np.linalg.eigvalsh(0.5 * (loo_c2_np + np.swapaxes(loo_c2_np, -1, -2)))
     assert float(np.min(eigs)) >= -1e-12
+
+
+def test_jacobi_cholesky_with_one_very_noisy_star():
+    """Noise variances from 1e-6 to 1e4 on one diagonal, as an edge star brings."""
+    from shapepipe.modules.jax_psf_package.gp_kernel import _jacobi_cholesky
+
+    rng = np.random.default_rng(99)
+    xy = rng.normal(size=(20, 2))
+    noise = np.full(20, 1e-6)
+    noise[0] = 1e4
+    C = 0.01**2 * np.exp(-np.hypot(*(xy[:, None] - xy[None]).T) / 2.0) + np.diag(noise)
+    L, d = map(np.asarray, _jacobi_cholesky(jnp.asarray(C)))
+    np.testing.assert_allclose((L @ L.T) * np.outer(d, d), C, rtol=1e-6, atol=1e-12)

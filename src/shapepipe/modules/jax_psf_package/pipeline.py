@@ -29,7 +29,6 @@ from shapepipe.modules.jax_psf_package.chromatic import (
     REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
     ChromaticConfig,
-    evaluate_chromatic_3,
     resolve_exposure_chromatic,
 )
 from shapepipe.modules.jax_psf_package.colour_term import (
@@ -186,7 +185,6 @@ def _build_ccd_meta(
     )
     if use_chrom and chrom_ctx is not None:
         ref_b_ln, ref_v_dcr = _chrom_reference_for_stars(chrom_ctx, chrom_cfg, use_chrom)
-        c_coef = s2["chrom_fit"]["chrom_delta_coef"]
         n_chrom_valid = int(np.sum(chrom_ctx["valid"]))
         meta.update(
             chrom_mode=str(chrom_cfg.mode),
@@ -197,9 +195,6 @@ def _build_ccd_meta(
             dcr_u1=float(chrom_ctx["dcr_u1"]),
             dcr_u2=float(chrom_ctx["dcr_u2"]),
             T_psf=float(chrom_ctx["T_psf"]),
-            chrom_dg1=float(c_coef[0, 0]),
-            chrom_dg2=float(c_coef[1, 0]),
-            chrom_dT=float(c_coef[2, 0]),
             ref_b_ln=float(ref_b_ln),
             ref_v_dcr=float(ref_v_dcr),
         )
@@ -325,7 +320,9 @@ def jax_nonaffine_star_fields(
         if use_chrom
         else None
     )
-    apply_star_chrom = bool(use_chrom and chrom_ctx is not None and int(np.sum(chrom_ctx["valid"])) >= 20)
+    # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).
+    if use_chrom:
+        chrom_shift = chrom_ctx["shift"] * (np.sum(chrom_ctx["valid"]) >= 20)
 
     ccd_deriv3_fp_j = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
     ccd_deriv3_fp = np.asarray(ccd_deriv3_fp_j)
@@ -359,23 +356,7 @@ def jax_nonaffine_star_fields(
         if len(tr_idx) < 20:
             continue
         fitted = True
-        chrom_tr = (
-            dict(
-                b_ln=chrom_ctx["b_ln"][tr_idx],
-                v_dcr_45=chrom_ctx["v_dcr_45"][tr_idx],
-                valid=(
-                    chrom_ctx["valid"][tr_idx]
-                    if apply_star_chrom
-                    else np.zeros(len(tr_idx), dtype=bool)
-                ),
-                tan2_z=chrom_ctx["tan2_z"],
-                dcr_u1=chrom_ctx["dcr_u1"],
-                dcr_u2=chrom_ctx["dcr_u2"],
-                T_psf=chrom_ctx["T_psf"],
-            )
-            if use_chrom
-            else None
-        )
+        chrom_shift_tr = chrom_shift[tr_idx] if use_chrom else None
         optics_ctx = (
             prepare_stage2_optics_context(
                 optics_prior,
@@ -397,9 +378,6 @@ def jax_nonaffine_star_fields(
             base_theta_tr=base_theta_stars[tr_idx],
             chi2_tr=chi2_np[tr_idx],
             mag_tr=exp.mag[tr_idx],
-            xa_tr=exp.xa[tr_idx],
-            ya_tr=exp.ya[tr_idx],
-            ccd_tr=exp.ccd[tr_idx],
             cov_idx=cov_idx_sample,
             kernel=cfg.kernel,
             fit_gp_hyper=cfg.fit_gp_hyper,
@@ -410,8 +388,7 @@ def jax_nonaffine_star_fields(
             n_irls=cfg.n_irls,
             huber_z=cfg.huber_z,
             use_brighter_fatter=cfg.use_brighter_fatter,
-            chrom_cfg=cfg.chromatic,
-            chrom_tr=chrom_tr,
+            chrom_shift_tr=chrom_shift_tr,
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
@@ -487,13 +464,8 @@ def jax_nonaffine_star_fields(
                     continue
                 vals_3 = on_ccd_grid(grids[c][slot_ref, :3], exp.pos_ccd[tr_idx[sel_c]])
                 d3_star_tr[sel_c] = vals_3 + (x_bf_all[tr_idx[sel_c]] - x_ref_slot)[:, None] * bf3[None, :]
-            if apply_star_chrom:
-                d3_star_tr = d3_star_tr + evaluate_chromatic_3(
-                    chrom_ctx["b_ln"][tr_idx], chrom_ctx["v_dcr_45"][tr_idx],
-                    exp.xa[tr_idx], exp.ya[tr_idx], exp.ccd[tr_idx],
-                    chrom_ctx["tan2_z"], chrom_ctx["dcr_u1"], chrom_ctx["dcr_u2"], chrom_ctx["T_psf"],
-                    s2["chrom_fit"], cfg.chromatic, chrom_valid=chrom_ctx["valid"][tr_idx],
-                )
+            if use_chrom:
+                d3_star_tr = d3_star_tr + chrom_shift_tr
             d3_star_pad = np.zeros((N_pad, 3), dtype=np.float64)
             d3_star_pad[tr_idx] = d3_star_tr
             pred_star_pad = render_stage2_with_mats(
@@ -590,9 +562,6 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
         hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
         hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
         hdr["JPSF_TPS"] = (round(m["T_psf"], 6), "Exposure median HSM T_psf [arcsec^2]")
-        hdr["JPSF_CDT"] = (round(m["chrom_dT"], 5), "EB delta p_see per b_ln")
-        hdr["JPSF_CG1"] = (round(m["chrom_dg1"], 5), "EB delta dg1 per b_ln")
-        hdr["JPSF_CG2"] = (round(m["chrom_dg2"], 5), "EB delta dg2 per b_ln")
         hdr["JPSF_RBL"] = (round(m.get("ref_b_ln", 0.0), 6), "Reference b_ln (644.20 nm scale) of stored PSF")
         hdr["JPSF_RVD"] = (round(m.get("ref_v_dcr", V_DCR_REF_ARCSEC2), 7), "Reference V_DCR [arcsec^2] of stored PSF")
 

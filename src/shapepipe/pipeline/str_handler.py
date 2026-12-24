@@ -325,7 +325,7 @@ def _on_sky(ra, dec):
 
 
 def _unit_vectors(ra, dec):
-    r, d = np.deg2rad(ra), np.deg2rad(dec)
+    r, d = np.deg2rad(np.asarray(ra, dtype=np.float64)), np.deg2rad(np.asarray(dec, dtype=np.float64))
     c = np.cos(d)
     return np.column_stack([c * np.cos(r), c * np.sin(r), np.sin(d)])
 

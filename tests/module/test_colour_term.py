@@ -81,9 +81,6 @@ def _write_synthetic_psf_fits(path: Path, ccd: int, *, sampling: float = 0.7, la
     hdr["JPSF_TPS"] = 0.16
     hdr["JPSF_RBL"] = MEAN_STAR_BLN_644
     hdr["JPSF_RVD"] = MEAN_STAR_VDCR
-    hdr["JPSF_CDT"] = 0.0
-    hdr["JPSF_CG1"] = 0.0
-    hdr["JPSF_CG2"] = 0.0
 
     sf_grid = np.zeros((2, 3, 12, 6), dtype=np.float32)
     sf_stamps = np.stack([dg1, dg2, dlnT], axis=0).astype(np.float32)
@@ -110,16 +107,13 @@ def test_header_chromatic_matches_physical_formula_and_zero_fallback():
 
     hdr = fits.Header(
         {
-            "JPSF_CM": "phys_eb",
+            "JPSF_CM": "phys_prior",
             "JPSF_TZ2": 0.42,
             "JPSF_DU1": -0.71,
             "JPSF_DU2": 0.70,
             "JPSF_TPS": 0.15,
             "JPSF_RBL": MEAN_STAR_BLN_644,
             "JPSF_RVD": MEAN_STAR_VDCR,
-            "JPSF_CG1": 0.012,
-            "JPSF_CG2": -0.008,
-            "JPSF_CDT": 0.05,
         }
     )
     d3 = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
@@ -315,9 +309,6 @@ def test_header_p_see_and_star_colour_table_provenance():
             dcr_u1=-0.5,
             dcr_u2=0.866,
             T_psf=0.18,
-            chrom_dg1=0.0,
-            chrom_dg2=0.0,
-            chrom_dT=0.0,
             ref_b_ln=0.0,
             ref_v_dcr=MEAN_STAR_VDCR,
         ),
@@ -399,9 +390,6 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
             dcr_u1=-0.5,
             dcr_u2=0.866,
             T_psf=0.18,
-            chrom_dg1=0.0,
-            chrom_dg2=0.0,
-            chrom_dT=0.0,
             ref_b_ln=0.0,
             ref_v_dcr=MEAN_STAR_VDCR,
         ),
@@ -423,7 +411,6 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
     s2 = dict(
         bf_slopes_3=np.zeros(3),
         eb_noise=dict(c_noise_g=1.0, floor_g=0.002),
-        chrom_fit=dict(chrom_delta_coef=np.zeros((3, 1))),
     )
     sig_c = np.full((10, 3), 0.003)
     base_ctx = dict(

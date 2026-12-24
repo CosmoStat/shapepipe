@@ -196,66 +196,13 @@ def gaia_star_spectral_moments(
 def _read_gaia_table(
     path: Path, ra: np.ndarray, dec: np.ndarray
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Read ``(ra, dec, bp_rp)`` arrays from a Gaia DR3 file: the stars near ``ra``,
-    ``dec`` from the survey-wide table (`.h5`), all of an `.npz`, `.parquet`, `.fits`
-    or CSV file.
-    """
-    suf = "".join(path.suffixes).lower()
-    if suf.endswith(".h5"):
-        return stars_near(path, ra, dec, ["ra", "dec", "bp_rp"])
-
-    def _extract(cols_map):
-        keys = {k.lower(): k for k in cols_map}
-        ra = keys.get("ra") or keys["alpha_j2000"]
-        dec = keys.get("dec") or keys["delta_j2000"]
-        ra = np.asarray(cols_map[ra], dtype=np.float64)
-        dec = np.asarray(cols_map[dec], dtype=np.float64)
-        if "bp_rp" in keys:
-            bprp = np.asarray(cols_map[keys["bp_rp"]], dtype=np.float64)
-        elif "bprp" in keys:
-            bprp = np.asarray(cols_map[keys["bprp"]], dtype=np.float64)
-        else:
-            bp = np.asarray(cols_map[keys["phot_bp_mean_mag"]], dtype=np.float64)
-            rp = np.asarray(cols_map[keys["phot_rp_mean_mag"]], dtype=np.float64)
-            bprp = bp - rp
-        return ra, dec, bprp
-
-    if suf.endswith(".npz"):
-        with np.load(path, allow_pickle=False) as z:
-            return _extract({k: z[k] for k in z.files})
-    if suf.endswith(".parquet"):
-        import pyarrow.parquet as pq
-
-        pf = pq.ParquetFile(path)
-        names = {n.lower(): n for n in pf.schema.names}
-        want = [names.get("ra") or names["alpha_j2000"], names.get("dec") or names["delta_j2000"]]
-        if "bp_rp" in names:
-            want.append(names["bp_rp"])
-        elif "bprp" in names:
-            want.append(names["bprp"])
-        else:
-            want.extend([names["phot_bp_mean_mag"], names["phot_rp_mean_mag"]])
-        tbl = pq.read_table(path, columns=want)
-        return _extract({c: tbl[c].to_numpy(zero_copy_only=False) for c in want})
-    if suf.endswith(".fits") or suf.endswith(".fit"):
-        from astropy.io import fits
-
-        with fits.open(path, memmap=True) as hdul:
-            data = hdul[1].data
-            return _extract({c: data[c] for c in data.names})
-    import pandas as pd
-
-    hdr = pd.read_csv(path, nrows=0)
-    names = {n.lower(): n for n in hdr.columns}
-    want = [names.get("ra") or names["alpha_j2000"], names.get("dec") or names["delta_j2000"]]
-    if "bp_rp" in names:
-        want.append(names["bp_rp"])
-    elif "bprp" in names:
-        want.append(names["bprp"])
-    else:
-        want.extend([names["phot_bp_mean_mag"], names["phot_rp_mean_mag"]])
-    df = pd.read_csv(path, usecols=want)
-    return _extract({c: df[c].to_numpy() for c in want})
+    """``(ra, dec, bp_rp)`` from a Gaia file: the stars near ``ra``, ``dec`` from the
+    survey-wide table (``.h5``), or all of a simulation's (``.npz``)."""
+    names = ["ra", "dec", "bp_rp"]
+    if path.suffix == ".h5":
+        return stars_near(path, ra, dec, names)
+    with np.load(path) as z:
+        return tuple(np.asarray(z[name], dtype=np.float64) for name in names)
 
 
 def load_exposure_gaia_colours(
@@ -294,27 +241,13 @@ def load_exposure_gaia_colours(
     max_cos = float((q_xyz @ center).min())
     cos_cut = math.cos(min(math.acos(max(-1.0, min(1.0, max_cos))) + math.radians(pad), math.pi))
 
-    files = (
-        sorted(
-            p for p in base.iterdir()
-            if p.is_file() and (p.suffix in (".npz", ".parquet", ".fits", ".csv") or p.name.endswith(".csv.gz"))
-        )
-        if base.is_dir()
-        else [base]
-    )
-    g_xyz_parts, g_col_parts = [], []
-    for fpath in files:
-        gra, gdec, gbprp = _read_gaia_table(fpath, ra_q[ok_q], dec_q[ok_q])
-        sel = np.isfinite(gra) & np.isfinite(gdec) & np.isfinite(gbprp) & (gdec >= dec_lo) & (gdec <= dec_hi)
-        if not np.any(sel):
-            continue
-        xyz = _unit_xyz(gra[sel], gdec[sel])
-        in_cap = (xyz @ center) >= cos_cut
-        if np.any(in_cap):
-            g_xyz_parts.append(xyz[in_cap])
-            g_col_parts.append(gbprp[sel][in_cap])
+    gra, gdec, gbprp = _read_gaia_table(base, ra_q[ok_q], dec_q[ok_q])
+    sel = np.isfinite(gra) & np.isfinite(gdec) & np.isfinite(gbprp) & (gdec >= dec_lo) & (gdec <= dec_hi)
+    g_xyz, g_col = _unit_xyz(gra[sel], gdec[sel]), gbprp[sel]
+    in_cap = (g_xyz @ center) >= cos_cut
+    g_xyz, g_col = g_xyz[in_cap], g_col[in_cap]
 
-    if not g_xyz_parts:
+    if not len(g_xyz):
         msg = (
             f"Gaia colour catalogue {str(gaia_cat)!r} has no rows inside the "
             f"{'CCD' if w_log else 'exposure'} footprint "
@@ -325,8 +258,6 @@ def load_exposure_gaia_colours(
         w_log.warning(msg)
         return out
 
-    g_xyz = np.concatenate(g_xyz_parts, axis=0)
-    g_col = np.concatenate(g_col_parts, axis=0)
     tree = cKDTree(g_xyz)
     rad = 2.0 * math.sin(math.radians(float(match_radius_arcsec) / 3600.0) / 2.0)
     dist, idx = tree.query(q_xyz, distance_upper_bound=rad)
@@ -403,11 +334,6 @@ def evaluate_chromatic_3_from_header(
     M2_opt = params.M2_opt_arcsec2 + params.M2_opt_x_arcsec2 * x_deg + params.M2_opt_y_arcsec2 * y_deg
     dg1 = dcr_e * dcr_u1 + (M1_opt / T_safe) * db
     dg2 = dcr_e * dcr_u2 + (M2_opt / T_safe) * db
-
-    if mode in ("phys_eb", "phys_pixel"):
-        dg1 = dg1 + float(hdr.get("JPSF_CG1", 0.0)) * db
-        dg2 = dg2 + float(hdr.get("JPSF_CG2", 0.0)) * db
-        dlnT = dlnT + float(hdr.get("JPSF_CDT", 0.0)) * db
 
     out = np.column_stack([dg1, dg2, dlnT])
     return np.where(valid[:, None], out, 0.0)
