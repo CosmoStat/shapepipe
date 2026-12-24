@@ -52,6 +52,8 @@ def main(argv=None):
     p.add_argument("--size", type=int, default=15)
     p.add_argument("--grid", type=int, default=16)
     p.add_argument("--default-colour", type=float, default=1.1)
+    p.add_argument("--star-thresh", type=float, default=dk.DEFAULT_STAR_THRESH,
+                   help="fewest stars a CCD's PSF model may rest on")
     p.add_argument("--weight", help="tile weight (coadd_psf_map)")
     p.add_argument("--det-out", help="detection image to write (coadd_psf_map)")
     p.add_argument("--backend", default="auto", choices=dk.DETECT_BACKENDS)
@@ -79,6 +81,7 @@ def main(argv=None):
         n_grid=a.grid,
         size=max(25, a.size + 10),
         default_colour=a.default_colour,
+        star_thresh=a.star_thresh,
     )
     psf_grid_s = time.perf_counter() - t_grid
     ker, summ = dk.make_kernel(grid, a.kind, a.size)

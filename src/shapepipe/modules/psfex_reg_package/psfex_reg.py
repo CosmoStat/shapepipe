@@ -615,7 +615,7 @@ def regularize_exposure_psfs(
                 backend=norm_backend,
                 optics_prior_path=static_template_path,
             )
-        if static_ccd_map_path:
+        if static_ccd_map_path and summary.get("n_regularized", 0) > 0:
             written = psf_by_ccd or {
                 _ccd_id_from_path(p): os.path.join(
                     resolved_out_dir, f"{Path(p).stem}.psf"

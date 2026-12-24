@@ -54,7 +54,8 @@ import run_config  # noqa: E402
 SCHEMA_VERSION = 2
 
 # Default per-unit CPU resource claims (measured on Candide EPYC 9335 and
-# Alliance Fir/Nibi).  tile_ngmix memory adapts to ngmix_backend via allocation.py.
+# Alliance Fir/Nibi).  tile_ngmix memory adapts to ngmix_backend via allocation.py,
+# and exp_prep takes PIXEL_PSF_MEM_GB where the run fits a pixel PSF.
 UNIT_SPECS: dict[str, tuple[int, float]] = {
     "exp_prep": (4, 6.0),
     "tile_detect": (2, 8.0),
@@ -63,6 +64,9 @@ UNIT_SPECS: dict[str, tuple[int, float]] = {
     "tile_ngmix": (1, 1.5),
     "tile_finalize": (4, 8.0),
 }
+
+# The pixel PSF solves all stars of an exposure together and peaks near 11 GB.
+PIXEL_PSF_MEM_GB = 12.0
 
 UNIT_PRIORITY: dict[str, int] = {
     "tile_finalize": 0,
@@ -904,6 +908,7 @@ def plan_ready_tasks(
     tile_owners: dict[str, str] | None = None,
     ngmix_backend: str = "numba",
     ngmix_mem_gb: float | None = None,
+    pixel_psf: bool = False,
     soft_exp_cap: int = DEFAULT_SOFT_EXP_CAP,
     max_active_tiles: int = DEFAULT_MAX_ACTIVE_TILES,
     tractor_cpus: int = 8,
@@ -961,6 +966,8 @@ def plan_ready_tasks(
         elif kind == "tile_ngmix":
             c = 1
             m = default_ng_mem
+        elif kind == "exp_prep" and pixel_psf:
+            c, m = max(1, min(c, int(worker_cpus))), PIXEL_PSF_MEM_GB
         else:
             c = max(1, min(c, int(worker_cpus)))
         return c, m
@@ -1521,6 +1528,7 @@ class PullWorker:
         self.exposure_masking = str(self.cfg.get("exposure_masking") or "survey")
         self.psf_model = str(self.cfg.get("psf_model") or "psfex")
         self.persists_psf = self.psf_model == "psfex"
+        self.pixel_psf = _alloc.uses_pixel_psf(self.cfg)
         self.tractor_cpus = int((self.cfg.get("tractor") or {}).get("n_workers") or 8)
         self.shape_estimator = str(self.cfg.get("shape_estimator") or "metacal").lower()
         self.ngmix_backend = str(self.cfg.get("ngmix_backend") or "stock").lower()
@@ -1650,6 +1658,8 @@ class PullWorker:
         img_str, _kind = _container.resolve_image(self.cfg.get("container"))
         sandbox = unpack_image_sandbox(img_str, self.local_root / "image", self.local_root / "tmp")
         os.environ["SP_SANDBOX"] = str(sandbox)
+        if self.pixel_psf:
+            _alloc.check_jax(self.cfg, str(sandbox), dict(os.environ))
 
         shared_nb = self.shared_run_dir / ".numba-cache"
         local_nb = self.local_work / ".numba-cache"
@@ -2648,6 +2658,7 @@ class PullWorker:
                         tile_owners=tile_owners,
                         ngmix_backend=self.ngmix_backend,
                         ngmix_mem_gb=self.ngmix_mem_gb,
+                        pixel_psf=self.pixel_psf,
                         soft_exp_cap=self.soft_exp_cap,
                         max_active_tiles=self.max_active_tiles,
                         tractor_cpus=self.tractor_cpus,

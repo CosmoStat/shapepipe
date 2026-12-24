@@ -515,4 +515,62 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
         tr_wants_gpu=False,
     )
     assert "exp_psf=2" in args_cpu
+    assert "exp_psf:mem_mb=12000*attempt" in args_cpu
     assert not any(a.startswith("tile_tractor=") for a in args_cpu)
+
+    args_psfex = allocation.packing_args(
+        {"psf_model": "psfex", "psfex_reg_prior": "fp_global", "psf_backend": "auto", "ngmix_backend": "numba"},
+        cores=16,
+        has_jax_gpu=False,
+        tr_wants_gpu=False,
+    )
+    assert "exp_psf:mem_mb=8000*attempt" in args_psfex
+
+    args_fake = allocation.packing_args(
+        {"psf_model": "fake", "psfex_reg_prior": "stack5", "psf_backend": "auto", "ngmix_backend": "numba"},
+        cores=16,
+        has_jax_gpu=False,
+        tr_wants_gpu=False,
+    )
+    assert "exp_psf:mem_mb=8000*attempt" in args_fake
+
+
+def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
+    """check_jax verifies `import jax` in the unpacked sandbox and exits naming
+    JAX and the image tag to pull when it fails."""
+    import subprocess
+    from types import SimpleNamespace
+    from workflow.scripts import allocation
+
+    assert allocation.uses_pixel_psf({"psf_model": "psfex", "psfex_reg_prior": "stack5"})
+    assert not allocation.uses_pixel_psf({"psf_model": "psfex", "psfex_reg_prior": "fp_global"})
+    assert not allocation.uses_pixel_psf({"psf_model": "fake", "psfex_reg_prior": "stack5"})
+
+    seen = []
+
+    def fake_run(cmd, **_kw):
+        seen.append(cmd)
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    cfg = {
+        "machine": "candide",
+        "container": "/img/shapepipe.sif",
+        "pythonpath": "/opt/jaxcpu",
+        "psf_model": "psfex",
+        "psfex_reg_prior": "stack5",
+    }
+    allocation.check_jax(cfg, "/tmp/sandbox", {})
+    assert seen and "PYTHONPATH=/opt/jaxcpu" in seen[0]
+    assert "JAX_PLATFORMS=cpu" in seen[0]
+    assert seen[0][-3:] == ["python", "-c", "import jax"]
+
+    monkeypatch.setattr(
+        subprocess,
+        "run",
+        lambda *_a, **_kw: SimpleNamespace(
+            returncode=1, stdout="", stderr="ModuleNotFoundError: No module named 'jax'\n"
+        ),
+    )
+    with pytest.raises(SystemExit, match="JAX.*docker://ghcr\\.io/cosmostat/shapepipe:edge"):
+        allocation.check_jax(cfg, "/tmp/sandbox", {})

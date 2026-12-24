@@ -27,6 +27,12 @@ LM_PARS = {"ftol": 1.0e-9, "xtol": 1.0e-9, "max_iter": 100,
            "accept_tol": 1.0e-5}
 # Shear applied to the four sheared metacalibrated images.
 SHEAR_STEP = 0.01
+# Floor of the PSF's transform P in metacalibration's division by it, in units
+# of the PSF's flux: 1 / P becomes conj(P) / (|P|^2 + floor^2). Where P passes
+# near zero the division multiplies the noise, by a different factor on each
+# sheared image, and the FusionFilter cannot make the five images equally
+# noisy. This floor changes the shear response of a 0.2-arcsec galaxy by 3e-5.
+DECONV_FLOOR = 1.0e-3
 
 
 def shear_matrices(step=SHEAR_STEP):
@@ -136,12 +142,19 @@ def psf_dicts(out, j):
 
 
 def fit_one(out, j, t=None):
-    """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output."""
+    """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output.
+
+    A fit that did not converge has ``flags`` and ``nfev`` and no values, as
+    ``numba_metacal.fit_gauss`` returns it.
+    """
     ix = (j,) if t is None else (j, t)
+    nfev = int(out["niter"][ix])
+    if out["flags"][ix]:
+        return {"flags": FIT_FAILED, "nfev": nfev}
     pars = out["pars"][ix]
     cov = out["pars_cov"][ix]
     return {
-        "flags": int(out["flags"][ix]) * FIT_FAILED,
+        "flags": 0,
         "pars": pars,
         "pars_cov": cov,
         "g": pars[2:4],
@@ -151,7 +164,7 @@ def fit_one(out, j, t=None):
         "flux": pars[5],
         "flux_err": np.sqrt(cov[5, 5]),
         "s2n": out["s2n"][ix],
-        "nfev": int(out["niter"][ix]),
+        "nfev": nfev,
     }
 
 

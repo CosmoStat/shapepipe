@@ -143,6 +143,22 @@ def test_threads_and_batches_do_not_change_the_result(bundle_path, galaxies):
         np.testing.assert_array_equal(one[name], four[name])
 
 
+def test_each_bundle_is_fitted_with_its_own_templates(
+    bundle_path, galaxies, tmp_path
+):
+    """Two bundles of one shape in one process: JAX gives each its own."""
+    with np.load(bundle_path) as data:
+        mirrored = dict(data)
+    mirrored["b_ln"] = -mirrored["b_ln"]
+    np.savez(tmp_path / "mirrored.npz", **mirrored)
+    first, second = (
+        _fit(path, galaxies, backend="jax")["B_LN"]
+        for path in (bundle_path, tmp_path / "mirrored.npz")
+    )
+    assert np.abs(first).max() > 1e-3
+    np.testing.assert_allclose(second, -first, rtol=1e-5)
+
+
 def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
     """Rows keep the order of the input, unfitted objects included."""
     pa = pytest.importorskip("pyarrow")
@@ -266,6 +282,12 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     )
     np.testing.assert_allclose(got_pq[:2], [1.0, 1.7], atol=1e-6)
     assert np.isnan(got_pq[2])
+
+    # A catalogue covering a different part of the sky raises and names the file.
+    with pytest.raises(ValueError, match=r"gaia\.npz.*no rows inside the exposure footprint"):
+        load_exposure_gaia_colours(
+            npz_path, np.array([250.0, 250.1]), np.array([10.0, 10.1])
+        )
 
 
 def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(

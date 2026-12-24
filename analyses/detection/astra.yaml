@@ -130,7 +130,12 @@ decisions:
   detection_threshold_policy:
     label: Detection significance, minimum area, matched filter
     rationale: >-
-      Tile SExtractor uses the MegaPipe tile-catalogue threshold, minimum area and filter,
+      The committed tile detection of a run that fits its PSF decides which objects exist on the
+      tile filtered with its own coadd PSF, at 4.0 sigma of that image, and outlines them through
+      a round filter stretched against the PSF (option psf_matched_tiles;
+      run_config.detection_defaults). Runs joined to the UNIONS catalogue, and simulations with
+      their known PSF, detect with the MegaPipe values alone, which also set everything else
+      about the outlining run. Tile SExtractor uses the MegaPipe tile-catalogue threshold, minimum area and filter,
       so that its galaxy sample reproduces the UNIONS catalogue, whose NUMBER it can adopt
       (tile_detection). Run on the DR6 image of tile 186.307, it reproduces the DR6
       catalogue to 99.89% completeness and 100% purity with identical segmentation pixels;
@@ -167,7 +172,8 @@ decisions:
           and does not match the MegaPipe tile catalogue.
       psf_matched_tiles:
         label: >-
-          Tile filter carrying the PSF's anisotropy (run key detect_kernel:
+          Tile filter carrying the PSF's anisotropy (run key detect_kernel,
+          coadd_psf_map unless set; or
           the tile-mean coadd PSF from the exposures' PSFEx models, or a
           3 px Gaussian with its shape) at detect_thresh (under
           tile_detection sextractor, or unions_catalogue with
@@ -181,7 +187,10 @@ decisions:
           image only decides which objects are detected; footprints,
           deblending and flags stay those of the round filter, because on
           the PSF-filtered image close pairs along the PSF axis merge.
-          Opt-in, not yet validated on a full campaign.
+          With counter_psf_filter, on by default with it, those footprints
+          come from the counter-stretched filter below. On simulated tiles
+          with a coadd's correlated noise, 4.0 sigma matches the round
+          filter's completeness.
       counter_psf_filter:
         label: >-
           Tile-mean counter-stretched 15x15 Gaussian filter (run key
@@ -191,7 +200,10 @@ decisions:
           L2 noise norm). Rounds pair-merging anisotropy on close galaxy
           pairs; combines with detect_kernel: coadd_psf_map and
           detect_segmentation: round so PSF-matched detection gates whole
-          footprints of the counter-stretched segmentation. Opt-in.
+          footprints of the counter-stretched segmentation. On 16 real
+          tiles the excess of pairs merged along the PSF axis goes from
+          +0.309 +- 0.081 with the round filter to -0.003 +- 0.088 at the
+          default strength, 0.6.
   deblending_policy:
     label: Deblending contrast
     rationale: >-

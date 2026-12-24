@@ -12,13 +12,14 @@ from tests.workflow.harness import REPO, Campaign
 @pytest.mark.parametrize(
     "overrides, match",
     [
-        ({"detect_thresh": 4.1}, "detect_thresh is set without detect_kernel"),
+        ({"detect_kernel": None, "detect_thresh": 4.1},
+         "detect_thresh is set without detect_kernel"),
         (
             {"tile_detection": "sextractor", "detect_kernel": "bad", "detect_thresh": 1.0},
             "Invalid detect_kernel",
         ),
         (
-            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map"},
+            {"tile_detection": "sextractor", "detect_kernel": "coadd_psf"},
             "detect_kernel needs detect_thresh",
         ),
         (
@@ -30,7 +31,8 @@ from tests.workflow.harness import REPO, Campaign
             "detect_kernel needs detect_thresh",
         ),
         (
-            {"tile_detection": "unions_catalogue", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1},
+            {"tile_detection": "unions_catalogue", "detect_kernel": "coadd_psf_map",
+             "detect_segmentation": "map"},
             "detect_segmentation: round",
         ),
         (
@@ -38,7 +40,8 @@ from tests.workflow.harness import REPO, Campaign
              "detect_segmentation": "round"},
             "needs detect_kernel: coadd_psf_map",
         ),
-        ({"detect_segmentation": "round"}, "needs detect_kernel: coadd_psf_map"),
+        ({"detect_kernel": None, "detect_segmentation": "round"},
+         "needs detect_kernel: coadd_psf_map"),
         ({"detect_segmentation": "compact"}, "Invalid detect_segmentation"),
     ],
 )
@@ -77,14 +80,15 @@ def _detect_summary(dag):
 
 def test_detect_kernel_coadd_psf_map_wires_tile_detect(tmp_path, resolve_dag):
     base = Campaign(tmp_path / "base", "data", "psfex")
-    base.config["tile_detection"] = "sextractor"
+    base.config["detect_kernel"] = None
     base.write_config()
     with resolve_dag(base) as base_dag:
         base_det = _detect_summary(base_dag)
 
     mapped = Campaign(tmp_path / "mapped", "data", "psfex")
     mapped.config.update(
-        {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1}
+        {"tile_detection": "sextractor", "detect_kernel": "coadd_psf_map", "detect_thresh": 4.1,
+         "detect_segmentation": "map"}
     )
     mapped.write_config()
     with resolve_dag(mapped) as map_dag:
@@ -126,7 +130,7 @@ def test_detect_kernel_coadd_psf_keeps_mem_and_wires_conv(tmp_path, resolve_dag)
 
 @pytest.mark.parametrize(
     "kind, thresh, segmentation",
-    [("coadd_psf", 0.68, None), ("coadd_psf_map", 4.1, None),
+    [("coadd_psf", 0.68, None),
      ("coadd_psf_map", 4.1, "map"), ("coadd_psf_map", 4.1, "round")],
 )
 def test_detect_kernel_sed_rewrites_match_committed_configs(
@@ -138,7 +142,7 @@ def test_detect_kernel_sed_rewrites_match_committed_configs(
         {"tile_detection": "sextractor", "detect_kernel": kind, "detect_thresh": thresh}
     )
     if segmentation:
-        campaign.config["detect_segmentation"] = segmentation
+        campaign.config.update(detect_segmentation=segmentation, counter_psf_filter=False)
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         job = next(j for j in dag.jobs if j.rule.name == "tile_detect")

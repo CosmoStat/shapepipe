@@ -86,6 +86,8 @@ class Campaign:
             "tile_list": "$base_dir/tiles.txt",
             "retrieve": "symlink",
             "container": str(self.image),
+            # The committed entry for candide names a file on its disks.
+            "gaia_binary_cat": "",
             "inputs": {
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",
@@ -109,6 +111,7 @@ class Campaign:
         aux.mkdir(parents=True)
         for name in ("sfd_ebv.fits", "frostz_bundle.npz"):
             (aux / name).touch()
+        (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
         self.config = {
@@ -119,6 +122,9 @@ class Campaign:
             "psf_dict": str(self.root / "psf_dict.pickle")
             if self.psf_model == "fake" else "",
             "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
+            # Data runs fetch each tile's stars; a simulation names its own.
+            **({"gaia_star_cat": str(gaia_cat)}
+               if (self.input_type, self.psf_model) == ("image_sims", "psfex") else {}),
             "clean": True,
             "clean_tiles": True,
             "clean_ignore_tiles": [self.ignored],

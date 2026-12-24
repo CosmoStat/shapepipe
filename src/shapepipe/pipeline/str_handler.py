@@ -340,7 +340,12 @@ def _healpix_query_pixels(nside, ra_ok, dec_ok):
 
 
 def _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok):
-    """Query a HEALPix-indexed Gaia DR4 HDF5 catalogue for Cut A binaries within 1 arcsec."""
+    """Query a HEALPix-indexed Gaia DR4 HDF5 catalogue for Cut A binaries within 1 arcsec.
+
+    ``footprint_pix6`` lists the pixels the catalogue was built for, with or
+    without a source in them. Positions none of whose pixels, nor their
+    neighbours (~0.9 deg), are among them lie off the catalogue, which raises.
+    """
     import h5py
     from scipy.spatial import cKDTree
 
@@ -348,15 +353,22 @@ def _gaia_binary_hdf5(cat_path, cache_key, ra, dec, ok):
     if meta is None:
         with h5py.File(cat_path, "r") as h:
             offsets = np.asarray(h["hpx6_offsets"][:], dtype=np.int64)
+            covered = set(h["footprint_pix6"][:].tolist())
             nside = int(h.attrs["healpix_nside"])
             ref_epoch = float(h.attrs.get("ref_epoch", 2017.5))
-        meta = ("h5", offsets, nside, ref_epoch)
+        meta = (offsets, covered, nside, ref_epoch)
         _GAIA_BINARY_CACHE[cache_key] = meta
 
-    _, offsets, nside, ref_epoch = meta
+    offsets, covered, nside, ref_epoch = meta
     ra_ok = ra[ok]
     dec_ok = dec[ok]
     qpix = _healpix_query_pixels(nside, ra_ok, dec_ok)
+    if covered.isdisjoint(qpix):
+        raise ValueError(
+            f"SP_GAIA_BINARY_CAT={cat_path!r} does not cover the queried positions "
+            f"(RA [{ra_ok.min():.3f}, {ra_ok.max():.3f}], "
+            f"Dec [{dec_ok.min():.3f}, {dec_ok.max():.3f}] deg)."
+        )
 
     gra_l, gdec_l, pmra_l, pmdec_l = [], [], [], []
     with h5py.File(cat_path, "r") as h:
@@ -414,8 +426,8 @@ def gaia_binary(ra, dec):
 
     Supports compact whole-footprint HEALPix-indexed Gaia DR4 HDF5 files
     (``.h5``/``.hdf5``, built with ``workflow/scripts/build_gaia_dr4_unions.py``)
-    as well as per-patch ``.npz`` and FITS binary catalogues.
-    Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
+    as well as per-patch ``.npz`` and FITS binary catalogues. ``none`` in place
+    of a catalogue marks no object. Raises ``ValueError`` if ``SP_GAIA_BINARY_CAT`` is unset and
     ``FileNotFoundError`` if the configured catalogue file does not exist.
     """
     cat_path = os.environ.get("SP_GAIA_BINARY_CAT", "").strip()
@@ -425,6 +437,8 @@ def gaia_binary(ra, dec):
             "catalogue built with workflow/scripts/build_gaia_dr4_unions.py "
             "or workflow/scripts/build_gaia_binaries.py."
         )
+    if cat_path == "none":
+        return np.zeros(len(ra), dtype=np.int8)
     if not os.path.isfile(cat_path):
         raise FileNotFoundError(
             f"SP_GAIA_BINARY_CAT={cat_path!r} does not exist."
@@ -480,7 +494,18 @@ def gaia_binary(ra, dec):
     xyz = np.column_stack([c * np.cos(r_rad), c * np.sin(r_rad), np.sin(d_rad)])
     rad_1as = np.deg2rad(1.0 / 3600.0)
     dist, _ = tree.query(xyz, distance_upper_bound=rad_1as)
-    out[ok] = (dist < rad_1as).astype(np.int8)
+    matched = dist < rad_1as
+    if not np.any(matched):
+        rad_1deg = 2.0 * np.sin(np.deg2rad(1.0) / 2.0)
+        d_cov, _ = tree.query(xyz, distance_upper_bound=rad_1deg)
+        if not np.any(np.isfinite(d_cov)):
+            raise ValueError(
+                f"SP_GAIA_BINARY_CAT={cat_path!r} has no entry within 1 deg of "
+                f"the queried positions (RA [{ra[ok].min():.3f}, "
+                f"{ra[ok].max():.3f}], Dec [{dec[ok].min():.3f}, "
+                f"{dec[ok].max():.3f}] deg)."
+            )
+    out[ok] = matched.astype(np.int8)
     return out
 
 

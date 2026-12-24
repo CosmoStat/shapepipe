@@ -253,3 +253,66 @@ def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(
 def test_an_unknown_band_is_refused():
     with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
         run_config.photometry_bands({"tractor": {"bands": "r,y"}})
+
+
+FITTED = {"tile_detection": "sextractor", "psf_model": "psfex"}
+ALL_FOUR = {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
+            "detect_segmentation": "round", "counter_psf_filter": True}
+
+
+@pytest.mark.parametrize("over, detection", [
+    (FITTED, ALL_FOUR),
+    ({**FITTED, "psf_model": "fake"}, {}),
+    ({**FITTED, "tile_detection": "unions_catalogue"}, {}),
+    ({**FITTED, "detect_kernel": None}, {"detect_kernel": None}),
+    ({**FITTED, "detect_segmentation": "map"},
+     {"detect_kernel": "coadd_psf_map", "detect_thresh": 4.0,
+      "detect_segmentation": "map"}),
+    ({**FITTED, "counter_psf_filter": False}, {**ALL_FOUR, "counter_psf_filter": False}),
+])
+def test_each_detection_key_follows_the_one_before_it(over, detection):
+    cfg = run_config.apply_defaults(_machine_config("/b", **over))
+    assert {k: cfg[k] for k in ALL_FOUR if k in cfg} == detection
+
+
+COLOURS = {"frostz": {"bundle": "/b.npz"}}
+
+
+@pytest.mark.parametrize("over, fitted", [
+    ({"psfex_reg_prior": "stack5"}, "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", **COLOURS}, "stack5"),
+    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b", "bpz_table": "/t.npz"}, "stack5"),
+    ({"psfex_reg_prior": "stack5", "bpz_dir": "/b"}, "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5", "input_type": "image_sims", **COLOURS},
+     "rung2_nonaffine"),
+    ({"psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
+    ({"psfex_reg_prior": "fp_global", **COLOURS}, "fp_global"),
+    ({}, "zero"),
+])
+def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
+    config = _machine_config("/b", **over)
+    config["machines"]["m"]["image_sims"] = config["machines"]["m"]["data"]
+    prior, why = run_config.fitted_psf_prior(run_config.apply_defaults(config))
+    assert prior == fitted
+    assert bool(why) == (prior != over.get("psfex_reg_prior", "zero"))
+
+
+@pytest.mark.parametrize("over, lacks", [
+    ({"psfex_reg_prior": "stack5"}, False),
+    ({"psfex_reg_prior": "stack5", **COLOURS}, True),
+    ({"psfex_reg_prior": "stack5", **COLOURS, "gaia_colour_cat": "none"}, False),
+    ({"psfex_reg_prior": "stack5", **COLOURS, "gaia_colour_cat": "/c.npz"}, False),
+    ({"psfex_reg_prior": "stack5", **COLOURS, "tractor": {"bands": "r"}}, False),
+])
+def test_star_colours_are_fetched_only_when_fitted_psf_is_chromatic(over, lacks):
+    cfg = run_config.apply_defaults(_machine_config("/b", **over))
+    assert run_config.lacks_star_colours(cfg) is lacks
+
+
+def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeypatch):
+    monkeypatch.setenv("SP_PROFILE", "candide")
+    run_cfg = tmp_path / "run.yaml"
+    run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
+    cfg = run_config.load(CONFIG_YAML, run_cfg)
+    assert cfg["inputs"]["masks"].endswith("/unions-pipeline/masks")
+    assert cfg["gaia_binary_cat"] == "/n23data1/cdaley/unions-pipeline/aux/gaia_dr4_unions.h5"

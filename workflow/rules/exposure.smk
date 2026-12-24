@@ -124,14 +124,8 @@ if EXPOSURE_MASKING == "weightmask":
 # ~2500 stars uses one thread (8.3 GB), with only 1.75x speedup on 8 BLAS threads.
 # The per-CCD stages run 2 wide without reserving 8 cores for the serial fit.
 # MCCD campaigns are refused by Snakefile::refuse_unpersistable_psf.
-STANDALONE_JAX_PSF = PSF_MODEL == "psfex" and PSFEX_REG_PRIOR in (
-    "rung2_nonaffine",
-    "stack5",
-    "jax_nonaffine",
-    "jax_nonaffine_chromatic",
-    "jax_nonaffine_shared_optics",
-    "stack5_shared_optics",
-)
+STANDALONE_JAX_PSF = (PSF_MODEL == "psfex"
+                      and PSFEX_REG_PRIOR in run_config.PIXEL_PSF_PRIORS)
 
 
 # The Gaia DR3 stars around the exposure, one query of ESA's archive (~3 s,
@@ -178,12 +172,7 @@ def _exp_psf_env(exp):
             "joint",
             "joint_stars",
             "jax_pixel",
-            "rung2_nonaffine",
-            "stack5",
-            "jax_nonaffine",
-            "jax_nonaffine_chromatic",
-            "jax_nonaffine_shared_optics",
-            "stack5_shared_optics",
+            *run_config.PIXEL_PSF_PRIORS,
         )
         if _joint_prior or PSFEX_REG_LAMBDA not in ("0", "0.0") or PSFEX_REG_LAMBDA_LIN not in ("0", "0.0"):
             if PSFEX_REG_LAMBDA not in ("0", "0.0"):
@@ -198,7 +187,8 @@ def _exp_psf_env(exp):
                 env["SP_PSFEX_REG_STATIC_TEMPLATE"] = PSFEX_REG_STATIC_TEMPLATE
             if PSF_STATIC_CCD_MAP:
                 env["SP_PSF_STATIC_CCD_MAP"] = PSF_STATIC_CCD_MAP
-        if BPZ_DIR:
+        # Read here for the stars' colours; gaia_colour_cat: none gives them none.
+        if BPZ_DIR and not _gaia_colour_none:
             env["SP_BPZ_DIR"] = BPZ_DIR
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
@@ -206,14 +196,14 @@ def _exp_psf_env(exp):
             env["SP_GAIA_COLOUR_CAT"] = fetched_stars
         if OWN_STAR_COLOUR_CAT:
             env["SP_OWN_STAR_COLOUR_CAT"] = OWN_STAR_COLOUR_CAT
-    if PSF_STAR_SELECTION != "star_selection":
-        env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
-        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT or fetched_stars
-    if STAR_TEST_RATIO != 20:
-        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-        env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
-    if float(PSF_RESERVE_REF_N) > 0:
-        env["SP_PSF_RESERVE_REF_N"] = PSF_RESERVE_REF_N
+        if PSF_STAR_SELECTION != "star_selection":
+            env["SP_STAR_SELECTION"] = PSF_STAR_SELECTION
+            env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT or fetched_stars
+        if STAR_TEST_RATIO != 20:
+            env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
+            env["SP_STAR_TEST_RATIO"] = str(STAR_TEST_RATIO)
+        if float(PSF_RESERVE_REF_N) > 0:
+            env["SP_PSF_RESERVE_REF_N"] = PSF_RESERVE_REF_N
     if PSF_STAR_SPLIT:
         env["SP_STAR_SPLIT_HALF"] = PSF_STAR_SPLIT
         env["SP_STAR_SPLIT_MODE"] = PSF_STAR_SPLIT_MODE

@@ -1,12 +1,16 @@
 """Unit and property tests for pure-NumPy PhotoPipe BPZ chromatic PSF hooks."""
 
+import json
 import logging
 import math
 from pathlib import Path
 
+import h5py
 import numpy as np
 import pytest
 from astropy.io import fits
+from astropy.wcs import WCS
+from sqlitedict import SqliteDict
 
 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     LAM_REF_NM,
@@ -14,18 +18,25 @@ from shapepipe.modules.jax_psf_package.bpz_chromatic import (
     MEAN_STAR_VDCR,
     MEGACAM_CALIBRATED,
     BPZChromaticTable,
+    _read_photopipe_row_group,
     candidate_tiles_for_sky_box,
     evaluate_chromatic_3_from_header,
     focal_plane_arcmin,
+    load_exposure_star_colours,
     load_tile_bpz,
     parse_tile_id,
     star_spectral_moments,
 )
+from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     PSFExInterpolator,
     native_psf_stamps,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.pipeline.config import CustomParser
+from tests.module.test_make_cat import _write_ngmix_cat
+
+CONFIG = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
 
 
 def _write_synthetic_bpz_npz(path: Path, lam0: float = 640.0):
@@ -249,19 +260,205 @@ def test_tile_parsing_and_ra_wrap():
     assert "000.227" in tids
     assert len(tiles) < 30
 
-    # Missing bpz_dir returns clean empty fallback
-    t_path = Path("/scratch/cdaley/stack5-validation/bpz_sed_table_calibrated.npz")
-    if t_path.is_file():
-        tbl = BPZChromaticTable(t_path)
-        res = load_tile_bpz("/nonexistent/bpz/dir", "-144-300", np.array([144.0]), np.array([60.0]), tbl)
-        assert not res["tile_found"]
-        assert not np.any(res["valid"])
-
     # Pickles star spectral moments sanity: bluer star has larger b_ln
     b, v, ok = star_spectral_moments(r_i=np.array([0.05, 1.0]), g_r=np.array([0.3, 1.4]))
     assert np.all(ok)
     assert b[0] > b[1]
     assert v[0] > v[1]
+
+
+def _write_extract(directory, tile, ra, dec, status="ok"):
+    """A photo-z extract of one RA strip: ``tile`` with one row per position."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+
+    directory.mkdir(exist_ok=True)
+    n = len(ra)
+    pq.write_table(
+        pa.table({"ALPHA_J2000": ra, "DELTA_J2000": dec, "Z_B": np.full(n, 0.6),
+                  "T_B": np.full(n, 2.5), "NBPZ_FILT": np.full(n, 5)}),
+        directory / f"ra={tile[:3]}.parquet")
+    entry = {"status": status, "row_group": 0 if status == "ok" else None}
+    (directory / f"ra={tile[:3]}.json").write_text(json.dumps({"tiles": {tile: entry}}))
+    return directory
+
+
+def _write_manifest(directory, **tiles):
+    """An extract of the strip ra=144 without a Parquet file."""
+    directory.mkdir()
+    (directory / "ra=144.json").write_text(json.dumps(
+        {"tiles": {name.replace("_", "."): entry for name, entry in tiles.items()}}))
+    return directory
+
+
+TILE_RA, TILE_DEC = np.array([144.0, 144.1]), np.array([60.0, 60.0])
+
+
+@pytest.fixture
+def load(tmp_path):
+    path = tmp_path / "bpz.npz"
+    _write_synthetic_bpz_npz(path)
+    table = BPZChromaticTable(path)
+    return lambda directory, tile="-144-300": load_tile_bpz(
+        directory, tile, TILE_RA, TILE_DEC, table)
+
+
+def test_a_listed_tile_gives_its_photoz(tmp_path, load):
+    got = load(_write_extract(tmp_path / "x", "144.300", TILE_RA[:1], TILE_DEC[:1]))
+    assert got["tile_found"] and got["valid"].tolist() == [True, False]
+
+
+@pytest.mark.parametrize("entry", [
+    {"status": "missing", "rows": 0, "row_group": None},
+    {"status": "ok", "rows": 0, "row_group": None},
+])
+def test_a_tile_the_release_has_no_photoz_for_falls_back(tmp_path, load, entry):
+    """Listed without a catalogue or without a row, whether or not its strip has
+    a Parquet file; the reader of star colours passes over it too."""
+    bare = _write_manifest(tmp_path / "bare", **{"144_300": entry})
+    beside = _write_extract(tmp_path / "beside", "144.301", TILE_RA, TILE_DEC)
+    manifest = json.loads((beside / "ra=144.json").read_text())
+    manifest["tiles"]["144.300"] = entry
+    (beside / "ra=144.json").write_text(json.dumps(manifest))
+    for extract in (bare, beside):
+        got = load(extract)
+        assert not got["tile_found"] and not got["valid"].any()
+        assert _read_photopipe_row_group(extract, "144", "144.300", ["Z_B"]) is None
+
+
+@pytest.mark.parametrize("tile", ["-144-301", "-145-300"])
+def test_an_unlisted_tile_falls_back_in_a_complete_extract_only(tmp_path, load, tile):
+    """PhotoPipe never processed it, or the extract stops short of it."""
+    extract = _write_extract(tmp_path / "x", "144.300", TILE_RA, TILE_DEC)
+    name = tile[1:].replace("-", ".")
+    with pytest.raises(ValueError, match=rf"{name} is not in .*/x', .*COMPLETE.*partial"):
+        load(extract, tile)
+    (extract / "COMPLETE").touch()
+    got = load(extract, tile)
+    assert not got["tile_found"] and not got["valid"].any()
+
+
+def test_a_damaged_extract_raises_even_when_complete(tmp_path, load):
+    for status in ("unreadable", "queued"):
+        extract = _write_manifest(
+            tmp_path / status, **{"144_300": {"status": status, "row_group": None}})
+        (extract / "COMPLETE").touch()
+        with pytest.raises(ValueError, match=rf"144\.300 is {status} .*ra=144\.json"):
+            load(extract)
+    extract = _write_manifest(tmp_path / "x", **{"144_300": {"status": "ok", "row_group": 0}})
+    (extract / "COMPLETE").touch()
+    with pytest.raises(FileNotFoundError, match=r"x/ra=144\.parquet.*144\.300"):
+        load(extract)
+
+
+def test_a_path_that_is_no_extract_raises(tmp_path, load):
+    """For the galaxies and for the PSF stars, which read the tiles around them."""
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    (empty / "COMPLETE").touch()
+    for path, error in ((tmp_path / "nowhere", NotADirectoryError), (empty, FileNotFoundError)):
+        with pytest.raises(error, match=path.name):
+            load(path)
+        with pytest.raises(error, match=path.name):
+            load_exposure_star_colours(path, TILE_RA, TILE_DEC)
+
+
+class _Log:
+    def __init__(self):
+        self.lines = []
+
+    def info(self, msg, *args):
+        self.lines.append(msg)
+
+    warning = info
+
+
+def _tile_psf(tmp_path, bpz_dir, table):
+    """The multi-epoch PSF of three objects on two exposures of tile 144.300,
+    the second without a PSF model; returns the interpolator's log."""
+    good, declined = "2236653", "2236654"
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [1024.0, 2306.0]
+    wcs.wcs.cdelt = [-5.19e-5, 5.19e-5]
+    wcs.wcs.crval = [144.0, 60.0]
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    dirs = [tmp_path / e / "psfex_runner" / "output" for e in (good, declined)]
+    for d in dirs:
+        d.mkdir(parents=True, exist_ok=True)
+    _write_synthetic_psf_fits(dirs[0] / f"star_split_ratio_90-{good}-22.psf", 22)
+    headers = tmp_path / "log_exp_headers.sqlite"
+    with SqliteDict(str(headers)) as db:
+        for e in (good, declined):
+            db[e] = [{"WCS": wcs}] * 40
+        db.commit()
+    ra, dec = wcs.all_pix2world([500.0, 1000.0, 1500.0], [1200.0, 2300.0, 3400.0], 0)
+    number = np.arange(1, 4)
+    epochs = [
+        fits.BinTableHDU(np.array(
+            [(i, e, 22) for i in number],
+            dtype=[("NUMBER", "i4"), ("EXP_NAME", "U7"), ("CCD_N", "i4")],
+        ), name=f"EPOCH_{k}")
+        for k, e in enumerate((good, declined))
+    ]
+    objects = np.array(
+        list(zip(number, np.full(3, 2), ra, dec)),
+        dtype=[("NUMBER", "i8"), ("N_EPOCH", "i4"), ("XWIN_WORLD", "f8"), ("YWIN_WORLD", "f8")])
+    cat = tmp_path / "sexcat-144-300.fits"
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(name="LDAC_IMHEAD"),
+                  fits.BinTableHDU(objects, name="LDAC_OBJECTS"), *epochs]).writeto(
+                      cat, overwrite=True)
+    log = _Log()
+    PSFExInterpolator(
+        None, str(cat), str(tmp_path), "-144-300", log,
+        pos_params=["XWIN_WORLD", "YWIN_WORLD"], get_shapes=True, star_thresh=22,
+        chi2_thresh=2, bpz_dir=str(bpz_dir), bpz_table=str(table),
+    ).process_me([str(d) for d in dirs], "star_split_ratio_90", str(headers))
+    return cat, tmp_path / "galaxy_psf-144-300.sqlite", ra, dec, log
+
+
+@pytest.mark.parametrize("status", ["ok", "missing"])
+def test_a_tile_without_photoz_says_so_in_its_log(tmp_path, status):
+    table = tmp_path / "bpz.npz"
+    _write_synthetic_bpz_npz(table)
+    extract = _write_extract(
+        tmp_path / "extract", "144.300", np.array([144.0]), np.array([60.0]), status)
+    _, store, _, _, log = _tile_psf(tmp_path, extract, table)
+    said = [m for m in log.lines if "has no photo-z in" in m]
+    assert len(said) == (status == "missing")
+    with SqliteDict(str(store)) as db:
+        assert [list(db[k]) for k in ("1", "2", "3")] == [["2236653-22"]] * 3
+
+
+def test_the_catalogue_keeps_the_colour_each_psf_was_evaluated_at(tmp_path):
+    """B_LN and V_DCR are the object's own from the photo-z table, and the
+    reference colour of its PSF model where it has none."""
+    table = tmp_path / "bpz.npz"
+    _write_synthetic_bpz_npz(table)
+    probe = tmp_path / "probe"
+    probe.mkdir()
+    _, _, ra, dec, _ = _tile_psf(
+        probe, _write_extract(probe / "e", "144.300", np.zeros(1), np.zeros(1)), table)
+    extract = _write_extract(tmp_path / "extract", "144.300", ra[:2], dec[:2])
+    cat, store, _, _, log = _tile_psf(tmp_path, extract, table)
+    ngmix = tmp_path / "ngmix-144-300.fits"
+    _write_ngmix_cat(ngmix, [1, 2, 3])
+    config = CustomParser()
+    config.read_dict({"MAKE_CAT_RUNNER": {
+        "SHAPE_MEASUREMENT_TYPE": "ngmix", "SAVE_PSF_DATA": "True", "N_EPOCH_SLOTS": "3",
+        "CHROMATIC_PSF": "True", "BPZ_DIR": str(extract), "BPZ_TABLE": str(table)}})
+    make_cat_runner([str(cat), str(store), str(ngmix)], {"output": str(tmp_path)},
+                    "-144-300", config, "MAKE_CAT_RUNNER", log)
+    b_own, v_own, _ = BPZChromaticTable(table).evaluate(np.array([0.6]), np.array([2.5]))
+    with h5py.File(tmp_path / "final_cat-144-300.hdf5") as final:
+        assert final["PSF_COLOUR_OWN"][()].tolist() == [1, 1, 0]
+        # The synthetic model's header puts its reference at the mean star.
+        np.testing.assert_allclose(final["B_LN"][()], [*b_own, *b_own, MEAN_STAR_BLN_644])
+        np.testing.assert_allclose(final["V_DCR"][()], [*v_own, *v_own, MEAN_STAR_VDCR])
+        assert abs(b_own[0] - MEAN_STAR_BLN_644) > 1e-4
+        listed = [line for p in ("final_cat_colour", "final_cat_photoz_table")
+                  for line in (CONFIG / f"{p}.param").read_text().split()
+                  if line in final]
+        assert set(listed) >= {"PSF_COLOUR_OWN", "B_LN", "V_DCR"}
 
 
 def test_chromatic_guardrails_reject_silent_noop(tmp_path):

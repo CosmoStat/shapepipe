@@ -8,7 +8,8 @@ from tests.workflow.harness import Campaign
 from tests.workflow.test_resume import seed_outputs
 
 VETO = {"psf_star_selection": "star_selection_hsm_gaia_90", "gaia_binary_cat": ""}
-COLOUR = {"psfex_reg_prior": "stack5"}
+COLOUR = {"psfex_reg_prior": "stack5", "tractor": {"bands": "u,r"},
+          "frostz_photoz": True}
 
 
 def _campaign(path, mode="data", psf="psfex", **config):
@@ -38,7 +39,8 @@ def test_the_psf_fit_reads_the_stars_fetched_around_its_exposure(
             exp = job.wildcards.exp
             stars = str(campaign.run_dir / "exp" / exp[:2] / exp / "gaia_stars.npz")
             assert stars in map(str, job.input)
-            assert _exports(job) == dict.fromkeys(names, stars)
+            fetched = {k: v for k, v in _exports(job).items() if v == stars}
+            assert fetched == dict.fromkeys(names, stars)
         for job in dag.jobs_for("exp_gaia_stars"):
             assert f"image-{job.wildcards.exp}.fitsfz" in job.shellcmd
         for job in dag.jobs_for("tile_vignets"):
@@ -54,7 +56,9 @@ def test_files_the_run_config_names_are_read_instead(tmp_path, resolve_dag):
             exports = _exports(job)
             assert exports["SP_GAIA_BINARY_CAT"] == str(mine)
             assert exports["SP_GAIA_COLOUR_CAT"].endswith("/gaia_stars.npz")
-    for k, colours in enumerate(({"gaia_colour_cat": str(mine)}, {"bpz_dir": "/bpz"},
+    bpz = tmp_path / "bpz"
+    bpz.mkdir()
+    for k, colours in enumerate(({"gaia_colour_cat": str(mine)}, {"bpz_dir": str(bpz)},
                                  {"own_star_colour_cat": str(mine)})):
         with resolve_dag(_campaign(tmp_path / f"all{k}", **config, **colours)) as dag:
             assert "exp_gaia_stars" not in dag.declared_rule_names
@@ -80,7 +84,7 @@ def test_a_dr4_selection_reads_the_file_of_the_whole_survey(tmp_path, resolve_da
     ("data", "psfex"), ("image_sims", "psfex"), ("image_sims", "fake")])
 def test_a_fit_without_gaia_and_a_simulation_fetch_none(
         tmp_path, resolve_dag, mode, psf):
-    config = COLOUR if mode == "image_sims" else {}
+    config = {"psfex_reg_prior": "stack5"} if mode == "image_sims" else {}
     with resolve_dag(_campaign(tmp_path / "campaign", mode, psf, **config)) as dag:
         assert "exp_gaia_stars" not in dag.declared_rule_names
 

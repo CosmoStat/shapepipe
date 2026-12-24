@@ -9,6 +9,8 @@ from tests.workflow.harness import Campaign
 from tests.workflow.params import params_pin
 
 PIN = Path(__file__).with_name("params_pin.json")
+# The plan of examples/psfex_and_round_filter.yaml, which reproduces older runs.
+PSFEX_PIN = Path(__file__).with_name("params_pin_psfex_and_round_filter.json")
 # The plan of examples/catalogue_joined.yaml, the whole-survey run's. The pins
 # cover commands, not script hashes: see README.md, "Campaign-boundary pin".
 CATALOGUE_JOINED_PIN = Path(__file__).with_name(
@@ -31,15 +33,16 @@ def test_unit_pre_changes_at_campaign_boundary(psfex_dag, pytestconfig):
     assert actual == json.loads(PIN.read_text()), BOUNDARY_MESSAGE
 
 
-@pytest.mark.parametrize("pin, extra", [
-    (CATALOGUE_JOINED_PIN, {}),
-    (NOISEFILL_PIN, {"blend_handling": "noisefill"}),
-], ids=["catalogue_joined", "noisefill"])
-def test_catalogue_joined_plans_change_at_campaign_boundary(
-        tmp_path, resolve_dag, pytestconfig, pin, extra):
-    """The same pin for campaigns of the catalogue-joined example."""
+@pytest.mark.parametrize("pin, example, extra", [
+    (PSFEX_PIN, "psfex_and_round_filter", {}),
+    (CATALOGUE_JOINED_PIN, "catalogue_joined", {}),
+    (NOISEFILL_PIN, "catalogue_joined", {"blend_handling": "noisefill"}),
+], ids=["psfex_and_round_filter", "catalogue_joined", "noisefill"])
+def test_example_plans_change_at_campaign_boundary(
+        tmp_path, resolve_dag, pytestconfig, pin, example, extra):
+    """The same pin for campaigns of the examples that reproduce older runs."""
     campaign = Campaign(tmp_path / "campaign", "data", "psfex")
-    campaign.apply_example("catalogue_joined", **extra)
+    campaign.apply_example(example, **extra)
     with resolve_dag(campaign) as dag:
         actual = params_pin(dag)
     if pytestconfig.getoption("--update-params-pin"):
