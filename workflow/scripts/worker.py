@@ -1905,7 +1905,7 @@ class PullWorker:
             ignored.add("run_sp_exp_Gie")
         if p.name == "run_sp_exp_SxSePsf":
             ignored.update(n for n in names if n in _EXP_PSF_CACHE_SKIP_DIRS)
-        if p.name == "output" and p.parent.name == "sextractor_runner":
+        if p.name == "output" and p.parent.name == "detection_runner":
             ignored.update(n for n in names if not n.startswith("background"))
         if (
             self.exposure_masking == "weightmask"

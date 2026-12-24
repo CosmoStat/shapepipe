@@ -21,7 +21,7 @@ Measurements follow SExtractor's definitions (Bertin & Arnouts 1996), so that
 import numpy as np
 from numba import njit, prange
 from scipy.interpolate import CubicSpline
-from scipy.ndimage import median_filter
+from scipy.ndimage import convolve, median_filter
 from scipy.spatial import cKDTree
 
 FWHM_TO_SIGMA = 1.0 / 2.3548200450309493
@@ -158,6 +158,48 @@ def sky(image, weight, size, width=3):
         _smooth_map(noise, size, image.shape, width),
         float(np.median(ratio)) if ratio.size else 1.0,
     )
+
+
+# --------------------------------------------------------------------------- #
+# Filter
+# --------------------------------------------------------------------------- #
+
+def smooth(image, var, kernel):
+    """Filter an image for detection.
+
+    A pixel without data takes no part; the filter's weight goes to the
+    others, so a footprint runs over the bad pixels at its edge or inside it.
+
+    Parameters
+    ----------
+    image : numpy.ndarray
+        The image, sky subtracted.
+    var : numpy.ndarray
+        Its noise variance; infinite where there are no data.
+    kernel : numpy.ndarray
+        The filter, of odd sides.
+
+    Returns
+    -------
+    filt, noise : numpy.ndarray
+        Filtered image and its noise, float32; both 0 where the filter finds
+        no data.
+    """
+    kernel = np.asarray(kernel, np.float32) / np.sum(kernel, dtype=np.float32)
+    good = np.isfinite(var)
+    filt = convolve(np.where(good, image, 0).astype(np.float32), kernel, mode="constant")
+    noise = np.sqrt(
+        convolve(np.where(good, var, 0).astype(np.float32), kernel ** 2, mode="constant")
+    )
+    if not good.all():
+        # The filter's weight on pixels with data, 1 but near those without.
+        lost = convolve((~good).astype(np.float32), kernel, mode="constant")
+        near = lost > 0
+        some = lost[near] < 1 - 1e-3
+        share = np.where(some, 1 - lost[near], 1)
+        filt[near] = np.where(some, filt[near] / share, 0)
+        noise[near] = np.where(some, noise[near] / share, 0)
+    return filt, noise
 
 
 # --------------------------------------------------------------------------- #
@@ -692,7 +734,7 @@ def measure(image, var, labels, filt, *, gain=0.0, saturation=np.inf):
         "XYWIN_IMAGE": xy,
         "FLUX_WIN": win,
         "FLUXERR_WIN": win_err,
-        "SNR_WIN": win / win_err,
+        "SNR_WIN": win / np.where(win_err > 0, win_err, np.inf),
         "FLUX_AUTO": auto,
         "FLUXERR_AUTO": auto_err,
         "FLUX_RADIUS": radius,

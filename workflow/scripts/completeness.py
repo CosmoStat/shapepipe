@@ -90,12 +90,12 @@ COMPLETENESS = {
     "exp_get_images": {"get_images_runner": dict(expect=3)},
     "exp_split":      {"split_exp_runner":  dict(expect=121)},
     "exp_weightmask": {"weightmask_runner": dict(expect=80)},
-    # SExtractor writes sexcat plus each configured checkimage per CCD (default
-    # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_SX_CHECKIMAGE
+    # detection writes sexcat plus each configured sky map per CCD (default
+    # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_MAPS
     # selects BACKGROUND only). mask_query writes one sexcat_ext per CCD.
     "exp_psf": {
         "psfex": {
-            "sextractor_runner":   dict(expect=120),
+            "detection_runner":  dict(expect=120),
             "mask_query_runner":   dict(expect=40),
             # A CCD whose star split leaves either sample empty writes neither
             # file and has no model downstream; the exposure keeps its other CCDs.
@@ -112,7 +112,7 @@ COMPLETENESS = {
         # tiles interpolate) and its validation catalogue; merge_starcat and
         # mccd_plots add per-exposure diagnostics. Every runner here is :warn.
         "mccd": {
-            "sextractor_runner":          dict(expect=120, warn=True),
+            "detection_runner":         dict(expect=120, warn=True),
             "mask_query_runner":          dict(expect=40, warn=True),
             "setools_runner":             dict(expect=80, warn=True,
                                                 subpath="rand_split"),
@@ -127,11 +127,11 @@ COMPLETENESS = {
             "mccd_plots_runner":          dict(expect=16, warn=True),
         },
         # Image simulations with the true PSF (psf_model: fake): no PSF fit on
-        # the exposures, only the SExtractor pass whose background/background_rms
-        # checkimages the tile vignets read (config_exp_fake.ini in
+        # the exposures, only the detection, whose background/background_rms
+        # maps the tile vignets read (config_exp_fake.ini in
         # config/cfis_image_sims). Same 40 CCDs x (sexcat, background, rms).
         "fake": {
-            "sextractor_runner":   dict(expect=120),
+            "detection_runner":  dict(expect=120),
         },
     },
 
@@ -220,8 +220,8 @@ def check_counts(stage, run_dir):
         n = count_products(run_dir, runner, spec)
         warn = spec.get("warn", False)
         expect = spec["expect"]
-        if stage == "exp_psf" and runner == "sextractor_runner":
-            ci_env = os.environ.get("SP_EXP_SX_CHECKIMAGE", "").strip()
+        if stage == "exp_psf" and runner == "detection_runner":
+            ci_env = os.environ.get("SP_EXP_MAPS", "").strip()
             if ci_env:
                 n_ci = sum(
                     1

@@ -230,7 +230,7 @@ def _exp_psf_env(exp):
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     if NGMIX_WEIGHT_SOURCE == "exposure_weight" and SHAPE_ESTIMATOR == "metacal":
-        env["SP_EXP_SX_CHECKIMAGE"] = "BACKGROUND"
+        env["SP_EXP_MAPS"] = "BACKGROUND"
     return env or None
 
 

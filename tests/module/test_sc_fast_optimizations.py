@@ -460,11 +460,11 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     pr_out.mkdir(parents=True)
     (pr_out / "reg.json").write_bytes(b"{}")
 
-    monkeypatch.delenv("SP_EXP_SX_CHECKIMAGE", raising=False)
+    monkeypatch.delenv("SP_EXP_MAPS", raising=False)
     ok_default, _ = completeness.check_counts("exp_psf", exp_dir)
     assert not ok_default
 
-    monkeypatch.setenv("SP_EXP_SX_CHECKIMAGE", "BACKGROUND")
+    monkeypatch.setenv("SP_EXP_MAPS", "BACKGROUND")
     ok_bg_only, details = completeness.check_counts("exp_psf", exp_dir)
     assert ok_bg_only
     sx_row = [d for d in details if d[0] == "sextractor_runner"][0]
