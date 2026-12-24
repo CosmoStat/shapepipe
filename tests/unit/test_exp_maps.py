@@ -252,6 +252,28 @@ def test_fragment_clips_flag_counts(maps, tmp_path, monkeypatch):
     assert fragment[pixel] & maps.COVER_MASK == 7
 
 
+def test_a_ccd_across_two_base_pixels_takes_little_memory(maps, tmp_path,
+                                                          monkeypatch):
+    """Its pixel numbers lie 1e11 apart, on both sides of the border between
+    base pixels 1 and 6."""
+    import tracemalloc
+
+    import healsparse as hsp
+
+    crval = (170.0, np.rad2deg(np.arcsin(2 / 3 * (1 - 10 / 45))))
+    tracemalloc.start()
+    fragment, _ = _run(maps, tmp_path, monkeypatch, ccds=[10], crvals=[crval],
+                       valid=[10])
+    pixels = fragment.valid_pixels
+    total = hsp.HealSparseMap.make_empty(maps.NSIDE_COVERAGE, maps.NSIDE, np.uint8)
+    _load("merge_exposure_maps").add(total, pixels, np.ones(pixels.size, np.uint8))
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert set(pixels // maps.NSIDE ** 2) == {1, 6}
+    assert np.array_equal(total.valid_pixels, pixels)
+    assert peak < 1e9
+
+
 def test_straighten_drops_nearly_collinear_hull_vertices():
     """A hull vertex turning by ~1e-6 rad (CCD corners along one side) is
     dropped, so ``query_polygon`` never sees a degenerate corner; real
