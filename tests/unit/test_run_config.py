@@ -207,8 +207,6 @@ SIMS = {"input_type": "image_sims", "tractor": {"bands": "g,r"}, "frostz": {"bun
 @pytest.mark.parametrize("over, fitted", [
     (R_ALONE, "rung2_nonaffine"),
     ({"tractor": {"bands": "g,r"}}, "stack5"),
-    ({**R_ALONE, "bpz_dir": "/b", "bpz_table": "/t.npz"}, "stack5"),
-    ({**R_ALONE, "bpz_dir": "/b"}, "rung2_nonaffine"),
     (SIMS, "rung2_nonaffine"),
     ({**SIMS, "gaia_colour_cat": "/c.npz"}, "stack5"),
     ({**R_ALONE, "psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),

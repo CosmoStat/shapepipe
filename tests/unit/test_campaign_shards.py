@@ -197,7 +197,7 @@ def _psf_tar(path, exp, ccd, header):
 
 def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     local, dest = tmp_path / "local", tmp_path / "dest"
-    header = {"POLDEG1": 2, "ACCEPTED": 41, "CHI2": 1.25, "REG_MODE": "fp_global",
+    header = {"POLDEG1": 2, "ACCEPTED": 41, "CHI2": 1.25, "PSFREG_P": "stack5",
               "RSV_OK": True, "OTHER": 3}
     _psf_tar(local / "products/exp/21/2104569/psf/2104569.tar", "2104569", "12", header)
     cat = local / "products/tiles/20/202.273/final_cat-202-273.hdf5"

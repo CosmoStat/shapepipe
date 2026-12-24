@@ -54,9 +54,6 @@ class ExposureData:
     ra: np.ndarray             # (N,) float64, XWIN_WORLD
     dec: np.ndarray            # (N,) float64, YWIN_WORLD
     obs_geom: Dict[str, float] = field(default_factory=dict)
-    r_i: Optional[np.ndarray] = None
-    g_r: Optional[np.ndarray] = None
-    g_i: Optional[np.ndarray] = None
     b_ln: Optional[np.ndarray] = None
     v_dcr_45: Optional[np.ndarray] = None
     chrom_valid: Optional[np.ndarray] = None
@@ -153,14 +150,10 @@ def read_star_fits(source: str | Path | bytes) -> Optional[dict]:
         mag = np.asarray(d["MAG_AUTO"], dtype=np.float64) if "MAG_AUTO" in names else np.full(n, 20.0)
         ra = np.asarray(d["XWIN_WORLD"], dtype=np.float64) if "XWIN_WORLD" in names else np.zeros(n)
         dec = np.asarray(d["YWIN_WORLD"], dtype=np.float64) if "YWIN_WORLD" in names else np.zeros(n)
-        g_i = np.asarray(d["GI_COLOR"], dtype=np.float64) if "GI_COLOR" in names else None
-        r_i = np.asarray(d["RI_COLOR"], dtype=np.float64) if "RI_COLOR" in names else None
-        g_r = np.asarray(d["GR_COLOR"], dtype=np.float64) if "GR_COLOR" in names else None
         obs_geom = exposure_geometry_from_header(hdr)
     return dict(
         vig=vig, pos=pos, bary=bary, off=off, snr=snr, mag=mag,
         ra=ra, dec=dec, gain=gain, datasec=datasec, obs_geom=obs_geom,
-        g_i=g_i, r_i=r_i, g_r=g_r,
     )
 
 
@@ -219,9 +212,6 @@ def _append_ccd_rows(
                 mag=block["mag"],
                 ra=block["ra"],
                 dec=block["dec"],
-                g_i=block["g_i"] if block.get("g_i") is not None else np.full(k, np.nan, dtype=np.float64),
-                r_i=block["r_i"] if block.get("r_i") is not None else np.full(k, np.nan, dtype=np.float64),
-                g_r=block["g_r"] if block.get("g_r") is not None else np.full(k, np.nan, dtype=np.float64),
             )
         )
 
@@ -272,13 +262,11 @@ def _assemble_exposure(
         raise EmptyExposureError(f"No valid CCDs/stars loaded for exposure {eid}")
 
     merged = {k: np.concatenate([r[k] for r in rows], axis=0) for k in rows[0]}
-    return _finalize_exposure_colours(
-        ExposureData(
-            eid=eid,
-            obs_geom=obs_geom,
-            external_reserve_ccds=frozenset(external_reserve_ccds),
-            **merged,
-        )
+    return ExposureData(
+        eid=eid,
+        obs_geom=obs_geom,
+        external_reserve_ccds=frozenset(external_reserve_ccds),
+        **merged,
     )
 
 
@@ -315,27 +303,3 @@ def load_exposure(source: str | Path) -> ExposureData:
         return load_exposure_from_tar(source)
     fitted, reserve = (sorted(source.glob(f"star_split_ratio_{r}-*.fits")) for r in (90, 10))
     return load_exposure_from_files(fitted, reserve)
-
-
-def _finalize_exposure_colours(exp: ExposureData) -> ExposureData:
-    """Populate ``(b_ln, v_dcr_45, chrom_valid)`` if any catalogue colour columns were present."""
-    from shapepipe.modules.jax_psf_package.chromatic import (
-        V_DCR_REF_ARCSEC2,
-        spectral_moments_for_stars,
-    )
-
-    has_any = any(
-        arr is not None and np.any(np.isfinite(arr))
-        for arr in (exp.r_i, exp.g_r, exp.g_i)
-    )
-    if has_any:
-        moms = spectral_moments_for_stars(r_i=exp.r_i, g_r=exp.g_r, g_i=exp.g_i)
-        valid = np.asarray(moms["valid"], dtype=bool)
-        if np.any(valid):
-            exp.b_ln = np.where(valid, moms["b_ln"], 0.0)
-            exp.v_dcr_45 = np.where(valid, moms["v_dcr_45"], V_DCR_REF_ARCSEC2)
-            exp.chrom_valid = valid
-            return exp
-    exp.r_i = exp.g_r = exp.g_i = None
-    exp.b_ln = exp.v_dcr_45 = exp.chrom_valid = None
-    return exp

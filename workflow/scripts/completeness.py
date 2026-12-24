@@ -85,7 +85,6 @@ COMPLETENESS = {
             # A CCD whose star split leaves either sample empty writes neither
             # file and has no model downstream; the exposure keeps its other CCDs.
             "setools_runner":      dict(expect=80, warn=True, subpath="rand_split"),
-            "star_colour_runner":   dict(expect=80, warn=True),
             # psfex_reg_runner writes one model per CCD where PSFEx would.
             "psfex_runner":         dict(expect=40, warn=True),
             "psfex_reg_runner":     dict(expect=1),

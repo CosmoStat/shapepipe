@@ -21,7 +21,6 @@ outputs:
     - psf_regularisation
     - psf_chromaticity
     - psf_brighter_fatter
-    - psf_colour_purification
     - psf_star_background
     - psf_rendering
     - psf_acceptance_thresholds
@@ -171,7 +170,7 @@ decisions:
       jax_pixel_nonaffine), without PSFEx. Image simulations read the true PSF (fake) unless
       they ask for the fit. PSFEx and MCCD (Liaudat+2021), which fits one hybrid local+global
       model per exposure, stay as ShapePipe modules; the workflow runs neither. Values:
-      config_exp_jax_psf.ini#EXECUTION.MODULE = detection_runner,mask_query_runner,setools_runner,star_colour_runner,psfex_reg_runner,psfex_interp_runner.
+      config_exp_jax_psf.ini#EXECUTION.MODULE = detection_runner,mask_query_runner,setools_runner,psfex_reg_runner,psfex_interp_runner.
     options:
       psfex:
         label: PSFEx, independent per-CCD models
@@ -214,20 +213,14 @@ decisions:
     rationale: >-
       The committed PSF, stack5, estimates all 40 CCDs' models together from the stars' pixels
       (pixel_fisher_gp), under a focal-plane prior and a Gaussian process for the atmosphere;
-      psf_modelling_software has its scores. The other options regularise PSFEx's models, and
-      v2.1.0-rc.2 used joint_stars. A degree-2 model per CCD is fitted to a few tens of training stars, so its linear and
-      quadratic spatial modes are noisy where stars are few or clustered (bright-star mask
-      holes, CCD corners), and that noise is PSF leakage. fp_global re-expresses each CCD's basis in orthonormal Legendre modes,
-      fits a degree-6 polynomial across the focal plane to all of the exposure's CCDs
-      (weighted by accepted stars and chi2), and solves (G + Lambda) L = G L_raw +
-      Lambda L_prior with G the training stars' Gram matrix, so the penalties are in effective
-      training stars: 40 on the linear modes, 120 on the quadratic ones, none on the piston.
-      A well-sampled CCD keeps its own fit; a sparse one borrows from its neighbours. On 72
-      out-of-sample DR6 tiles matched to HSC z (17.6 deg2, Dec 2026), fp_global at degree 6 with
-      lambda_lin 20 took the single-epoch quadratic intra-CCD residual from +0.050 to +0.003
-      +/- 0.009, cut rho_1 at 2 arcmin by 83% against v2.0.0 and raised the COSEBIs B-mode
-      PTE from 0.012 to 0.30; lambda_lin 40 cut the linear residual by a further 2.6 sigma on
-      1.49M matched epochs at no cost in star ellipticity scatter. Values: config.yaml#psfex_reg_prior
+      psf_modelling_software has its scores. A degree-2 model per CCD, as PSFEx's, is fitted to a
+      few tens of training stars, so its linear and quadratic spatial modes are noisy where stars are
+      few or clustered (bright-star mask holes, CCD corners), and that noise is PSF leakage: on 72
+      out-of-sample DR6 tiles matched to HSC z (17.6 deg2, Dec 2026), shrinking PSFEx's modes toward a
+      degree-6 fit across the focal plane (fp_global_deg6) took the quadratic intra-CCD residual from
+      +0.050 to +0.003 +/- 0.009, cut rho_1 at 2 arcmin by 83% against v2.0.0 and raised the COSEBIs
+      B-mode PTE from 0.012 to 0.30. The options but pixel_fisher_gp and none regularise PSFEx's models
+      and are in the releases that used them. Values: config.yaml#psfex_reg_prior
       = stack5.
     options:
       none:
@@ -259,7 +252,7 @@ decisions:
     label: Colour dependence of the PSF model
     rationale: >-
       The committed PSF, stack5, has the colour term of option wfc_tensor_dcr_bpz: stars take
-      Gaia's colours (gaia_colour_cat) and galaxies those of frostz's photo-z or of BPZ. Where
+      Gaia's colours (gaia_colour_cat) and galaxies those of frostz's photo-z. Where
       galaxies have no colours (r alone, or simulated stars without gaia_colour_cat) the fit leaves the term out
       (rung2_nonaffine; run_config.fitted_psf_prior), since correcting the stars alone would leave the galaxies' PSF at a
       colour that is not theirs: 0.41% too small in size on exposure 2086769. A star's
@@ -302,7 +295,7 @@ decisions:
           dT/d(r-i) -98.4% (-1.66% -> +0.03 +/- 0.02%), dg1/d(r-i) -91.1% (+5.38 -> +0.48 +/-
           0.87 x 10^-4/mag), parallactic DCR A_+ -94.1% (+1.13 -> +0.07 +/- 0.07), var_T
           -43.8 sigma, and var_e -6.4 sigma. For galaxies, PhotoPipe BPZ (Z_B, T_B) ->
-          (b_ln, V_DCR) via apply_chromatic_psf_shift closes the 4000 A break across all 4
+          (b_ln, V_DCR) closes the 4000 A break across all 4
           tomographic bins to 0.00 x 10^-3 (where linear g-i fails in Bin 3 at +3.00 x 10^-3)
           and cuts extreme blue-red Narcissus #16 galaxy size swing by 91.5% (+1.07% -> +0.09%).
   psf_brighter_fatter:
@@ -334,30 +327,6 @@ decisions:
           Overshoots the electrostatic F -> 0 asymptote by 2.76x at mag = 23, inducing
           Delta c_1 = -5.7 +/- 0.2e-4 and Delta alpha = +0.0025 +/- 0.0007 on 2.88M real
           fp-p113 galaxies.
-  psf_colour_purification:
-    label: External g−i and purity verdict for PSF stars; galaxies at g−i = 1.1
-    rationale: >-
-      Each PSF star is matched within MATCH_RADIUS to an external per-object catalogue
-      (SP_STAR_COLOURS: dereddened PhotoPipe GAaP g−i and a purity verdict from a Gaia-seeded
-      stellar locus with unWISE W1). Training stars the verdict rejects (off the locus in
-      i−W1, Gaia-extended, or g−i outside [0, 3.5]) are dropped, as DES Y6 drops non-stellar
-      Gaia matches; the 20% reserve is kept whole so its residuals compare with an achromatic
-      run. Stars without g−i get their CCD's median. Galaxies are evaluated at DEFAULT_COLOUR,
-      DES Y6's median galaxy colour, which its image simulations show costs Δm = (0.04 ±
-      2.0)×10⁻³ against per-galaxy colours (Yamamoto et al. 2025). With the achromatic model,
-      GI_COLOR is carried but unused, and DEFAULT_COLOUR matters only for a colour-dependent
-      model. On 80 exposures purification moves the reserve residual at g−i = 1.1 from −0.13%
-      to −0.05% (0.08–0.10% in every seeing quartile). Values: config_exp_jax_psf.ini#STAR_COLOUR_RUNNER.MATCH_RADIUS
-      = 0.5; config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.DEFAULT_COLOUR = 1.1; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.DEFAULT_COLOUR
-      = 1.1.
-    options:
-      disabled:
-        label: No external colour match or purity cut (run 1)
-      purify_and_colour:
-        label: Drop rejected training stars, colour every star, galaxies at 1.1
-      per_galaxy_colour:
-        label: Evaluate each galaxy at its own g−i
-        description: Needs PhotoPipe colours in the tile chain; DES found no measurable gain.
   psf_star_background:
     label: Sky left under each PSF star
     rationale: >-

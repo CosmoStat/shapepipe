@@ -219,7 +219,7 @@ def test_load_sed_checks_the_objects(tmp_path):
 
 def test_gaia_star_spectral_moments_and_faint_fallback():
     """Gaia (BP-RP, r) maps smoothly to DESI-calibrated b_ln, including past r=21.5."""
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+    from shapepipe.modules.jax_psf_package.colour_term import (
         FAINT_STAR_MAG_BLN,
         FAINT_STAR_MAG_KNOTS,
         gaia_star_spectral_moments,
@@ -264,7 +264,7 @@ def test_gaia_star_spectral_moments_and_faint_fallback():
 
 def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     """Read Gaia BP-RP from .npz and .parquet and match within radius."""
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+    from shapepipe.modules.jax_psf_package.colour_term import (
         load_exposure_gaia_colours,
     )
 
@@ -402,41 +402,6 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     with pytest.raises(ValueError, match="does not hold the objects"):
         save_tile_table({"NUMBER": np.array([1, 3, 2])}, str(phot_path),
                         "-144-300", log)
-
-
-def test_load_exposure_own_star_colours(tmp_path):
-    """Read own multi-band star fluxes and map to (r-i, g-r, g-i)."""
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-        load_exposure_own_star_colours,
-    )
-
-    ra = np.array([210.0, 210.1])
-    dec = np.array([50.0, 50.1])
-    f_r = np.array([10 ** ((23.9 - 20.0) / 2.5), 10 ** ((23.9 - 19.0) / 2.5)])
-    f_i = np.array([10 ** ((23.9 - 19.0) / 2.5), 10 ** ((23.9 - 18.5) / 2.5)])
-    f_g = np.array([10 ** ((23.9 - 21.5) / 2.5), 10 ** ((23.9 - 20.0) / 2.5)])
-    pq_path = tmp_path / "own_stars.parquet"
-    pq.write_table(
-        pa.table(
-            {
-                "RA": ra,
-                "DEC": dec,
-                "FLUX_SW_g": f_g,
-                "FLUX_SW_r": f_r,
-                "FLUX_SW_i": f_i,
-            }
-        ),
-        pq_path,
-    )
-    q_ra = np.array([210.0, 210.1, 210.5])
-    q_dec = np.array([50.0, 50.1, 50.5])
-    got = load_exposure_own_star_colours(pq_path, q_ra, q_dec)
-    np.testing.assert_allclose(got["r_i"][:2], [1.0, 0.5], atol=1e-5)
-    np.testing.assert_allclose(got["g_r"][:2], [1.5, 1.0], atol=1e-5)
-    np.testing.assert_allclose(got["g_i"][:2], [2.5, 1.5], atol=1e-5)
-    assert np.isnan(got["r_i"][2])
 
 
 def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path):

@@ -37,7 +37,6 @@ def _write_psf(
     n_acc=40,
     chi2=1.0,
     rsv_ok=None,
-    chromatic=False,
     star_field=None,
 ):
     ny, nx = basis.shape[-2:]
@@ -51,8 +50,8 @@ def _write_psf(
     )
     hdu = fits.BinTableHDU.from_columns([col], name="PSF_DATA")
     hdr = hdu.header
-    hdr["POLNAXIS"] = 3 if chromatic else polnaxis
-    if polnaxis >= 2 or chromatic:
+    hdr["POLNAXIS"] = polnaxis
+    if polnaxis >= 2:
         hdr["POLNAME1"] = "XWIN_IMAGE"
         hdr["POLZERO1"] = 1000.0
         hdr["POLSCAL1"] = 1000.0
@@ -61,15 +60,6 @@ def _write_psf(
         hdr["POLSCAL2"] = 1000.0
         hdr["POLGRP1"] = 1
         hdr["POLGRP2"] = 1
-    if chromatic:
-        hdr["POLNAME3"] = "GI_COLOR"
-        hdr["POLZERO3"] = 1.0
-        hdr["POLSCAL3"] = 1.0
-        hdr["POLNGRP"] = 2
-        hdr["POLGRP3"] = 2
-        hdr["POLDEG1"] = poldeg
-        hdr["POLDEG2"] = 1
-    elif polnaxis >= 2:
         hdr["POLNGRP"] = 1
         hdr["POLDEG1"] = poldeg
     hdr["PSF_SAMP"] = sampling
@@ -139,7 +129,7 @@ def test_evaluate_psfex_gates_and_star_field(tmp_path):
     assert pf.moments(st_sf[0])[0] == pytest.approx(-0.05, abs=2e-3)
 
 
-def test_evaluate_psfex_constant_oversampled_and_chromatic(tmp_path):
+def test_evaluate_psfex_constant_and_oversampled(tmp_path):
     # Constant model (POLNAXIS=0)
     s0 = _gauss_stamp(25, sigma=1.8, g1=0.06)
     p0 = tmp_path / "const.psf"
@@ -164,37 +154,6 @@ def test_evaluate_psfex_constant_oversampled_and_chromatic(tmp_path):
     assert g1 == pytest.approx(-0.04, abs=2e-3)
     assert g2 == pytest.approx(0.05, abs=2e-3)
     assert sig == pytest.approx(1.8, abs=0.05)
-
-    # Chromatic model (POLNAXIS=3, groups=(1,1,2), degrees=(1,1) -> 6 terms)
-    bc = np.zeros((6, 25, 25))
-    bc[0] = _gauss_stamp(25, sigma=1.8, g1=0.02)
-    bc[3] = _gauss_stamp(25, sigma=1.8, g1=0.08) - bc[0]
-    pc = tmp_path / "chrom.psf"
-    _write_psf(pc, bc, poldeg=1, chromatic=True)
-    out_c1 = evaluate_psfex(
-        str(pc),
-        np.array([[1000.0, 1000.0]]),
-        star_thresh=22,
-        chi2_thresh=2.0,
-        default_colour=1.0,
-    )
-    out_c2 = evaluate_psfex(
-        str(pc),
-        np.array([[1000.0, 1000.0]]),
-        star_thresh=22,
-        chi2_thresh=2.0,
-        default_colour=2.0,
-    )
-    assert pf.moments(out_c1[0])[0] == pytest.approx(0.02, abs=2e-3)
-    assert pf.moments(out_c2[0])[0] == pytest.approx(0.08, abs=2e-3)
-    with pytest.raises(ValueError, match="DEFAULT_COLOUR"):
-        evaluate_psfex(
-            str(pc),
-            np.array([[1000.0, 1000.0]]),
-            star_thresh=22,
-            chi2_thresh=2.0,
-            default_colour=None,
-        )
 
 
 def test_to_tile_grid_handles_wcs_rotation_and_flip():

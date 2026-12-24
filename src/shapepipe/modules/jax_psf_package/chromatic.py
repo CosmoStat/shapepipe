@@ -14,23 +14,18 @@ atmospheric refraction:
    - Fixed-on-sky WFC optical chromatic ellipticity tensor:
        ``(dg1, dg2)_opt = (M1_opt(x, y), M2_opt(x, y)) / T_psf * d(b_ln)``
    where ``b_ln = -<ln(lam / lam_0)>_r`` and ``V_DCR = Var_r[R(lam; z=45 deg)]``
-   come from the 28-star Pickles locus for stars or PhotoPipe BPZ ``(Z_B, T_B)``
-   lookup table (``bpz_sed_table_calibrated.npz``) for galaxies.
+   come from Gaia's colours for stars (``colour_term``) and from ``frostz``'s
+   templates for galaxies.
 2. Optional per-exposure Empirical-Bayes shrinkage around the physical prior,
    jointly decoupled from flux-linear Brighter-Fatter inside IRLS.
 3. Optional regularized 2D pixel-space chromatic derivative ``dP/d(b_ln)``
    solved via matrix-free CG and orthogonalized against the 6 affine base modes.
-4. Direct downstream helpers (``spectral_moments_from_bpz``,
-   ``evaluate_chromatic_from_header``, ``apply_chromatic_psf_shift``) for
-   ``psfex_interp`` / ``tile_vignets`` / ``ngmix``.
 """
 
 from __future__ import annotations
 
-import dataclasses
 from dataclasses import dataclass, field
 import math
-from pathlib import Path
 from typing import Optional
 
 import jax.numpy as jnp
@@ -42,20 +37,12 @@ from shapepipe.modules.jax_psf_package.render import (
     render_lanczos_batch,
     solve_weighted_pixel_image_cg,
 )
-from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+from shapepipe.modules.jax_psf_package.colour_term import (
     LAM_REF_NM,
     MEAN_STAR_BLN_644 as REF_BLN_MEAN_PSF_STAR,
     MEAN_STAR_VDCR as REF_VDCR_MEAN_PSF_STAR,
-    PICKLES_BLN,
-    PICKLES_GR,
-    PICKLES_RI,
-    PICKLES_VDCR,
     V_DCR_REF_ARCSEC2,
-    _PICKLES_GI,
-    _PICKLES_S,
-    star_spectral_moments,
 )
-from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 ARCMIN: float = 0.187 / 60.0
 
@@ -64,8 +51,6 @@ MAUNAKEA_LAT_DEG: float = 19.825252
 MAUNAKEA_PRESSURE_KPA: float = 61.5
 MAUNAKEA_TEMP_K: float = 275.0
 MAUNAKEA_H2O_KPA: float = 0.2
-
-BPZ_TABLE_LAM0_NM: float = 640.0  # bpz_sed_table_calibrated.npz zero-point (sed_moments.py)
 
 # SVO / CFHT MegaCam r.MP9602 throughput (wavelength [nm], transmission)
 MEGACAM_R_LAM_NM = np.array(
@@ -104,112 +89,7 @@ MEGACAM_R_TRANS = np.array(
 )
 
 PIVOT_G_NM: float = 475.0
-PIVOT_R_NM: float = 640.0
 PIVOT_I_NM: float = 770.0
-
-
-def spectral_moments_for_stars(
-    r_i: Optional[np.ndarray] = None,
-    g_r: Optional[np.ndarray] = None,
-    g_i: Optional[np.ndarray] = None,
-) -> dict[str, np.ndarray]:
-    """Map stellar ``(g-r, r-i)`` photometry onto exact Pickles MegaCam r.MP9602
-    in-band spectral moments ``(lam_eff_nm, b_ln, v_dcr_45, valid)``.
-    """
-    c_ri = None if r_i is None else np.asarray(r_i, dtype=np.float64)
-    c_gr = None if g_r is None else np.asarray(g_r, dtype=np.float64)
-    c_gi = None if g_i is None else np.asarray(g_i, dtype=np.float64)
-    if c_ri is None and c_gr is None and c_gi is None:
-        raise ValueError("At least one of r_i, g_r, g_i must be provided")
-
-    ref_arr = c_ri if c_ri is not None else (c_gr if c_gr is not None else c_gi)
-    shape = ref_arr.shape
-    N = ref_arr.size
-    ri_f = None if c_ri is None else np.ravel(c_ri)
-    gr_f = None if c_gr is None else np.ravel(c_gr)
-    gi_f = None if c_gi is None else np.ravel(c_gi)
-
-    b_raw, v_raw, valid = star_spectral_moments(r_i=ri_f, g_r=gr_f, g_i=gi_f)
-    b_ln = np.where(valid, b_raw, 0.0)
-    v_dcr = np.where(valid, v_raw, V_DCR_REF_ARCSEC2)
-    lam_eff = LAM_REF_NM * np.exp(-b_ln)
-    return dict(
-        lam_eff_nm=lam_eff.reshape(shape),
-        b_ln=b_ln.reshape(shape),
-        v_dcr_45=v_dcr.reshape(shape),
-        valid=valid.reshape(shape),
-    )
-
-
-_BPZ_TABLE_CACHE: dict[str, dict] = {}
-
-
-def _load_bpz_table(table_path: str | Path) -> dict:
-    key = str(Path(table_path).resolve())
-    if key not in _BPZ_TABLE_CACHE:
-        with np.load(key) as z:
-            _BPZ_TABLE_CACHE[key] = dict(
-                z_grid=np.asarray(z["z_grid"], dtype=np.float64),
-                tb_grid=np.asarray(z["tb_grid"], dtype=np.float64),
-                b_ln=np.asarray(z["b_ln"], dtype=np.float64),
-                v_dcr=np.asarray(z["V_dcr"], dtype=np.float64),
-                lam_eff=np.asarray(z["lam_eff"], dtype=np.float64),
-            )
-    return _BPZ_TABLE_CACHE[key]
-
-
-def spectral_moments_from_bpz(
-    z_b: np.ndarray,
-    t_b: np.ndarray,
-    table_path: str | Path,
-    *,
-    lam_ref_nm: float = LAM_REF_NM,
-    table_lam0_nm: float = BPZ_TABLE_LAM0_NM,
-) -> dict[str, np.ndarray]:
-    """Bilinear lookup of MegaCam r.MP9602 spectral moments ``(b_ln, v_dcr_45, lam_eff_nm)``
-    from PhotoPipe BPZ ``(Z_B, T_B)`` using ``bpz_sed_table_calibrated.npz``.
-
-    Converts the table's ``b_ln = -<ln(lam / 640 nm)>`` onto the ``lam_ref_nm``
-    (default ``644.20 nm``) scale used throughout ``chromatic.py`` via the exact
-    additive shift ``+ln(lam_ref_nm / table_lam0_nm)`` (``+0.006541``). ``V_DCR``
-    is a central variance and is invariant to the reference wavelength.
-    """
-    tbl = _load_bpz_table(table_path)
-    zb_in = np.asarray(z_b, dtype=np.float64)
-    tb_in = np.asarray(t_b, dtype=np.float64)
-    shape = np.broadcast_shapes(zb_in.shape, tb_in.shape)
-    zb = np.ravel(np.broadcast_to(zb_in, shape))
-    tb = np.ravel(np.broadcast_to(tb_in, shape))
-
-    valid = np.isfinite(zb) & np.isfinite(tb) & (zb >= 0.0) & (tb > 0.0)
-    zg = tbl["z_grid"]
-    tg = tbl["tb_grid"]
-    zb_c = np.clip(np.where(valid, zb, zg[0]), zg[0], zg[-1])
-    tb_c = np.clip(np.where(valid, tb, tg[0]), tg[0], tg[-1])
-
-    iz = np.clip(np.searchsorted(zg, zb_c, side="right") - 1, 0, len(zg) - 2)
-    it = np.clip(np.searchsorted(tg, tb_c, side="right") - 1, 0, len(tg) - 2)
-    wz = (zb_c - zg[iz]) / np.maximum(zg[iz + 1] - zg[iz], 1e-12)
-    wt = (tb_c - tg[it]) / np.maximum(tg[it + 1] - tg[it], 1e-12)
-
-    def _interp2(arr: np.ndarray) -> np.ndarray:
-        return (
-            (1.0 - wz) * (1.0 - wt) * arr[iz, it]
-            + (1.0 - wz) * wt * arr[iz, it + 1]
-            + wz * (1.0 - wt) * arr[iz + 1, it]
-            + wz * wt * arr[iz + 1, it + 1]
-        )
-
-    b_shift = math.log(float(lam_ref_nm) / float(table_lam0_nm))
-    b_ln = np.where(valid, _interp2(tbl["b_ln"]) + b_shift, 0.0)
-    v_dcr = np.where(valid, _interp2(tbl["v_dcr"]), V_DCR_REF_ARCSEC2)
-    lam_eff = np.where(valid, _interp2(tbl["lam_eff"]), lam_ref_nm)
-    return dict(
-        b_ln=b_ln.reshape(shape),
-        v_dcr_45=v_dcr.reshape(shape),
-        lam_eff_nm=lam_eff.reshape(shape),
-        valid=valid.reshape(shape),
-    )
 
 
 @dataclass(frozen=True)
@@ -384,89 +264,6 @@ def spectral_moments_from_powerlaw_gi(gi: np.ndarray | float) -> dict[str, np.nd
     return spectral_moments_from_beta(beta)
 
 
-def spectral_moments_from_colours(
-    r_i: Optional[np.ndarray] = None,
-    g_r: Optional[np.ndarray] = None,
-    g_i: Optional[np.ndarray] = None,
-) -> dict[str, np.ndarray]:
-    """Estimate in-band MegaCam r spectral moments from 2-colour ``(g-r, r-i)`` photometry."""
-    c_gr = None if g_r is None else np.asarray(g_r, dtype=np.float64)
-    c_ri = None if r_i is None else np.asarray(r_i, dtype=np.float64)
-    c_gi = None if g_i is None else np.asarray(g_i, dtype=np.float64)
-    if c_gr is None and c_ri is None and c_gi is None:
-        raise ValueError("At least one of r_i, g_r, g_i must be provided")
-
-    if c_gr is None and c_gi is not None and c_ri is not None:
-        c_gr = c_gi - c_ri
-    if c_ri is None and c_gi is not None and c_gr is not None:
-        c_ri = c_gi - c_gr
-
-    if c_gr is None and c_ri is not None:
-        return spectral_moments_from_beta(-2.0 + c_ri / (2.5 * math.log10(PIVOT_I_NM / PIVOT_R_NM)))
-    if c_ri is None and c_gr is not None:
-        return spectral_moments_from_beta(-2.0 + c_gr / (2.5 * math.log10(PIVOT_R_NM / PIVOT_G_NM)))
-    if c_gr is None and c_ri is None:
-        return spectral_moments_from_powerlaw_gi(c_gi)
-
-    n = c_ri.shape
-    c_ri_f = np.ravel(c_ri)
-    c_gr_f = np.ravel(c_gr)
-    N = len(c_ri_f)
-
-    d_gr = 2.5 * math.log10(PIVOT_R_NM / PIVOT_G_NM)
-    d_ri = 2.5 * math.log10(PIVOT_I_NM / PIVOT_R_NM)
-    beta_gr = np.where(np.isfinite(c_gr_f), -2.0 + np.clip(c_gr_f, -1.0, 3.0) / d_gr, np.nan)
-    beta_ri = np.where(np.isfinite(c_ri_f), -2.0 + np.clip(c_ri_f, -1.0, 3.5) / d_ri, np.nan)
-    beta_gr = np.where(np.isfinite(beta_gr), beta_gr, beta_ri)
-    beta_ri = np.where(np.isfinite(beta_ri), beta_ri, beta_gr)
-    both_missing = ~np.isfinite(beta_gr)
-    beta_gr = np.where(both_missing, -0.5, beta_gr)
-    beta_ri = np.where(both_missing, -0.5, beta_ri)
-
-    lam = MEGACAM_R_LAM_NM
-    tr = MEGACAM_R_TRANS
-    r45 = maunakea_refraction_arcsec(lam, zenith_deg=45.0)
-    dr = r45 - float(maunakea_refraction_arcsec(LAM_REF_NM, zenith_deg=45.0))
-    ln_ratio = np.log(lam / LAM_REF_NM)
-    ln_piv = np.log(lam / PIVOT_R_NM)
-    blue_mask = lam <= PIVOT_R_NM
-
-    dl = np.empty_like(lam)
-    dl[0] = 0.5 * (lam[1] - lam[0])
-    dl[-1] = 0.5 * (lam[-1] - lam[-2])
-    dl[1:-1] = 0.5 * (lam[2:] - lam[:-2])
-    base_w = lam * tr * dl
-
-    lam_eff = np.empty(N, dtype=np.float64)
-    b_ln = np.empty(N, dtype=np.float64)
-    dcr_m = np.empty(N, dtype=np.float64)
-    v_dcr = np.empty(N, dtype=np.float64)
-
-    for s in range(0, N, 8192):
-        e = min(N, s + 8192)
-        expo = np.where(blue_mask[None, :], beta_gr[s:e, None] * ln_piv[None, :], beta_ri[s:e, None] * ln_piv[None, :])
-        w = np.exp(np.clip(expo, -40.0, 40.0)) * base_w[None, :]
-        w /= np.maximum(np.sum(w, axis=1, keepdims=True), 1e-30)
-        lam_eff[s:e] = w @ lam
-        b_ln[s:e] = -(w @ ln_ratio)
-        dm = w @ dr
-        dcr_m[s:e] = dm
-        v_dcr[s:e] = np.sum(w * (dr[None, :] - dm[:, None]) ** 2, axis=1)
-
-    if np.any(both_missing):
-        lam_eff[both_missing] = LAM_REF_NM
-        b_ln[both_missing] = 0.0
-        dcr_m[both_missing] = 0.0
-        v_dcr[both_missing] = V_DCR_REF_ARCSEC2
-
-    return dict(
-        lam_eff_nm=lam_eff.reshape(n),
-        b_ln=b_ln.reshape(n),
-        dcr_mean_45=dcr_m.reshape(n),
-        v_dcr_45=v_dcr.reshape(n),
-    )
-
-
 def parse_sexagesimal(val: str | float, is_hours: bool = False) -> float:
     """Parse FITS sexagesimal string or float into degrees."""
     if isinstance(val, (int, float, np.floating)):
@@ -596,16 +393,6 @@ def resolve_exposure_chromatic(
             if exp.chrom_valid is not None
             else (np.isfinite(b_ln) & np.isfinite(v_dcr))
         )
-    elif exp.r_i is not None or exp.g_r is not None or exp.g_i is not None:
-        moms = spectral_moments_for_stars(r_i=exp.r_i, g_r=exp.g_r, g_i=exp.g_i)
-        b_ln = moms["b_ln"]
-        v_dcr = moms["v_dcr_45"]
-        valid = np.zeros(N, dtype=bool)
-        for arr in (exp.r_i, exp.g_r, exp.g_i):
-            if arr is not None:
-                valid |= np.isfinite(arr)
-        if exp.chrom_valid is not None:
-            valid &= np.asarray(exp.chrom_valid, dtype=bool)
     else:
         b_ln = np.full(N, chrom_cfg.ref_b_ln, dtype=np.float64)
         v_dcr = np.full(N, chrom_cfg.ref_v_dcr_45, dtype=np.float64)
@@ -883,93 +670,6 @@ def evaluate_chromatic_3(
                 out[sel] += X_c[sel, 0:1] * c_vec[None, :]
 
     return np.where(valid[:, None], out, 0.0)
-
-
-def evaluate_chromatic_from_header(
-    hdr,
-    b_ln: np.ndarray,
-    v_dcr_45: np.ndarray,
-    ccd: int | np.ndarray,
-    pos_ccd: np.ndarray,
-    *,
-    chrom_valid: Optional[np.ndarray] = None,
-    params: PhysicalChromaticParams = MEGACAM_CALIBRATED_PHYS,
-) -> np.ndarray:
-    """Evaluate chromatic moment shifts ``(N, 3) = (dg1, dg2, dlnT)`` from ``.psf`` FITS headers.
-
-    Reads ``JPSF_CM``, ``JPSF_TZ2``, ``JPSF_DU1``, ``JPSF_DU2``, ``JPSF_TPS``,
-    ``JPSF_CDT``, ``JPSF_CG1``, ``JPSF_CG2`` from HDU 1's header, converts native
-    CCD pixel positions ``pos_ccd`` ``(N, 2)`` into sky-aligned focal-plane
-    ``(xa_arcmin, ya_arcmin)`` (handling MegaCam top-CCD 180-deg orientation),
-    and returns ``(N, 3)`` ready to contract with ``STAR_FIELD_STAMPS``.
-    Returns all zeros when ``JPSF_CM`` is missing or ``'none'``.
-    """
-    b_ln_arr = np.asarray(b_ln, dtype=np.float64)
-    v_dcr_arr = np.asarray(v_dcr_45, dtype=np.float64)
-    N = len(b_ln_arr)
-    mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
-    if mode in ("", "none") or N == 0:
-        return np.zeros((N, 3), dtype=np.float64)
-
-    if "JPSF_RBL" not in hdr or "JPSF_RVD" not in hdr:
-        raise ValueError(
-            f"Chromatic PSF header sets JPSF_CM={mode!r} without required "
-            "reference cards JPSF_RBL and JPSF_RVD"
-        )
-
-    pos = np.asarray(pos_ccd, dtype=np.float64)
-    u_loc, v_loc = R.ccd_coordinates(pos)
-    if np.ndim(ccd) == 0:
-        c_int = int(ccd)
-        sign = -1.0 if R.is_top_ccd(c_int) else 1.0
-        cx, cy = R.ccd_center_fp(c_int)
-        xa = (cx + sign * u_loc * R.LX) * ARCMIN
-        ya = (cy + sign * v_loc * R.LY) * ARCMIN
-        ccd_arr = np.full(N, c_int, dtype=np.int32)
-    else:
-        ccd_arr = np.asarray(ccd, dtype=np.int32)
-        top = np.array([R.is_top_ccd(int(c)) for c in ccd_arr], dtype=bool)
-        sign = np.where(top, -1.0, 1.0)
-        centers = np.array([R.ccd_center_fp(int(c)) for c in ccd_arr], dtype=np.float64)
-        xa = (centers[:, 0] + sign * u_loc * R.LX) * ARCMIN
-        ya = (centers[:, 1] + sign * v_loc * R.LY) * ARCMIN
-
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import ABSENT_HEADER_P_SEE
-
-    eff_p_see = float(hdr["JPSF_PSE"]) if "JPSF_PSE" in hdr else ABSENT_HEADER_P_SEE
-    eff_params = dataclasses.replace(params, p_see=eff_p_see)
-    cfg = ChromaticConfig(
-        mode=mode,
-        phys=eff_params,
-        fit_fp_wedge=False,
-        ref_b_ln=float(hdr["JPSF_RBL"]),
-        ref_v_dcr_45=float(hdr["JPSF_RVD"]),
-    )
-    chrom_fit = dict(
-        chrom_delta_coef=np.array(
-            [
-                [float(hdr.get("JPSF_CG1", 0.0))],
-                [float(hdr.get("JPSF_CG2", 0.0))],
-                [float(hdr.get("JPSF_CDT", 0.0))],
-            ],
-            dtype=np.float64,
-        ),
-        chrom_ccd_coef={},
-    )
-    return evaluate_chromatic_3(
-        b_ln_arr,
-        v_dcr_arr,
-        xa,
-        ya,
-        ccd_arr,
-        float(hdr.get("JPSF_TZ2", 0.0)),
-        float(hdr.get("JPSF_DU1", 0.0)),
-        float(hdr.get("JPSF_DU2", 0.0)),
-        float(hdr.get("JPSF_TPS", 0.18)),
-        chrom_fit,
-        cfg,
-        chrom_valid=chrom_valid,
-    )
 
 
 def fit_chromatic_pixel_mode_cg(

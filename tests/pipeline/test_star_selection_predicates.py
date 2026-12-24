@@ -10,7 +10,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from shapepipe.modules.jax_psf_package.bpz_chromatic import load_exposure_gaia_colours
+from shapepipe.modules.jax_psf_package.colour_term import load_exposure_gaia_colours
 from shapepipe.pipeline.str_handler import StrInterpreter, gaia_binary, gaia_single, hsm_t_rel
 from shapepipe.utilities.gaia import stars_near
 

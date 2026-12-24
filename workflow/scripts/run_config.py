@@ -112,7 +112,8 @@ def derive(config):
     if aux:
         fill(config, "gaia_star_cat", f"{aux}/{GAIA_DR3}")
         fill(config, "gaia_binary_cat", f"{aux}/{GAIA_DR4}")
-        if lacks_star_colours(config):
+        if (fitted_psf_prior(config)[0] in COLOUR_PSF_PRIORS
+                and not config.get("gaia_colour_cat")):
             config["gaia_colour_cat"] = f"{aux}/{GAIA_DR3}"
     return config
 
@@ -205,8 +206,6 @@ def fitted_psf_prior(config):
     if (config.get("input_type", "data") == "image_sims"
             and (config.get("gaia_colour_cat") or "none") == "none"):
         why = "the simulated stars have no colours (gaia_colour_cat)"
-    elif config.get("bpz_dir") and config.get("bpz_table"):
-        return prior, ""
     elif not photoz_bundle(config):
         why = "galaxies have no colours without photo-z (tractor.bands, frostz.bundle)"
     else:
@@ -217,16 +216,6 @@ def fitted_psf_prior(config):
                 f"(tractor.bands has {len(bands)}: {','.join(bands)})")
         return prior, ""
     return PIXEL_PSF_PRIORS[prior], why
-
-
-def lacks_star_colours(config):
-    """Whether the fitted PSF model has a colour term and no file named in the
-    run config holds the stars' colours."""
-    prior, _ = fitted_psf_prior(config)
-    return (prior in COLOUR_PSF_PRIORS
-            and not any(config.get(k) for k in
-                        ("gaia_colour_cat", "own_star_colour_cat", "bpz_dir"))
-            and not get(config, "inputs.star_colours"))
 
 
 def listed(defaults):

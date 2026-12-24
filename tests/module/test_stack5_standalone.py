@@ -16,7 +16,7 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+from shapepipe.modules.jax_psf_package.colour_term import (
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
 )
@@ -110,7 +110,7 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     monkeypatch.setenv("SP_RUN", "/tmp/sp_run")
     monkeypatch.setenv("SP_CONFIG", str(cfg_path.parent))
     monkeypatch.setenv("SP_STAR_MASK", "none")
-    monkeypatch.setenv("SP_BPZ_DIR", "/tmp/bpz")
+    monkeypatch.setenv("SP_GAIA_COLOUR_CAT", "/gaia.h5")
     parser = SetUpParser(str(cfg_path))
     cfg = parser.config
     cfg.read(str(cfg_path))
@@ -120,7 +120,7 @@ def test_config_exp_jax_psf_parses_cleanly(monkeypatch):
     assert "psfex_interp_runner" in mods
     assert cfg.getlist("PSFEX_REG_RUNNER", "FILE_EXT") == [".fits", ".fits"]
     assert cfg.getlist("PSFEX_INTERP_RUNNER", "FILE_EXT") == [".psf", ".fits"]
-    assert cfg.getexpanded("PSFEX_REG_RUNNER", "BPZ_DIR") == "/tmp/bpz"
+    assert cfg.getexpanded("PSFEX_REG_RUNNER", "GAIA_COLOUR_CAT") == "/gaia.h5"
 
 
 def _write_model(path, star_field, g1=0.03, **cards):
@@ -235,7 +235,7 @@ def test_star_catalogue_records_the_psf_the_tiles_measure_with(
     ids = np.arange(len(table))
     stamps, shapes = psfex_interp._eval_ccd_task(
         ("1234567", 5, str(tmp_path / "model" / "model-1234567-5.psf"), ids, wcs),
-        (ids, sky, None, True, 20, 2, None, True, held_out),
+        (ids, sky, None, True, 20, 2, True, held_out),
     )[4:6]
     assert len(stamps) == 6
     galaxy = psfex_interp._hsm_columns(shapes, "PSF")
@@ -287,7 +287,7 @@ def test_the_psf_server_gets_the_backend_the_run_asked_for(
     monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
     monkeypatch.setattr(gpu_server, "submit_to_server",
                         lambda _sock, req: sent.append(req) or {"status": "ok"})
-    fit_psf(["star_split_ratio_90-2236653-5.fits"], [], str(tmp_path), "stack5", backend)
+    fit_psf(["star_split_ratio_90-2236653-5.fits"], [], str(tmp_path), "stack5", "", backend)
     assert [req["backend"] for req in sent] == [backend]
 
 
@@ -438,6 +438,7 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
                 "reserve_paths": reserve_paths,
                 "out_psf_dir": str(srv_out),
                 "prior_mode": "stack5",
+                "gaia_cat": "",
                 "backend": "auto",
             },
         )
@@ -445,7 +446,8 @@ def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
         # A server without a GPU refuses a stage that asks for one.
         with pytest.raises(RuntimeError, match="no GPU device"):
             submit_to_server(sock, {"train_paths": train_paths, "reserve_paths": [],
-                                    "prior_mode": "stack5", "out_psf_dir": str(srv_out), "backend": "gpu"})
+                                    "prior_mode": "stack5", "gaia_cat": "",
+                                    "out_psf_dir": str(srv_out), "backend": "gpu"})
         assert (srv_out / "star_split_ratio_90-2236653-5.psf").is_file()
     finally:
         proc.terminate()
@@ -473,7 +475,6 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
         "detection_runner/output",
         "mask_query_runner/output",
         "setools_runner/output/rand_split",
-        "star_colour_runner/output",
         "psfex_runner/output",
         "psfex_reg_runner/output",
         "psfex_interp_runner/output",
@@ -488,8 +489,8 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
     rng = np.random.default_rng(19)
     train_paths, reserve_paths = [], []
     for ccd in (5, 22):
-        tr = stage_dir / "star_colour_runner/output" / f"star_split_ratio_90-{exp_id}-{ccd}.fits"
-        te = stage_dir / "star_colour_runner/output" / f"star_split_ratio_10-{exp_id}-{ccd}.fits"
+        tr = stage_dir / "setools_runner/output/rand_split" / f"star_split_ratio_90-{exp_id}-{ccd}.fits"
+        te = stage_dir / "setools_runner/output/rand_split" / f"star_split_ratio_10-{exp_id}-{ccd}.fits"
         _write_synthetic_star_ldac(tr, ccd, rng, n_stars=9)
         _write_synthetic_star_ldac(te, ccd, rng, n_stars=2)
         train_paths.append(str(tr))

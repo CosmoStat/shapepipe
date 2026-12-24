@@ -110,7 +110,6 @@ remain, and a run config that sets any other stops.
 | `psf_model`, `exposure_masking`, `ccd_size`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise, CCDs and stars |
 | `psfex_reg_prior` | the PSF's focal-plane prior is being compared |
 | `clean`, `persist_exp` | what a run deletes and keeps |
-| `own_star_colour_cat`, `inputs.star_colours`, `bpz_dir`, `bpz_table` | other sources of colours; they go when the PSF star comparison ends |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
 | `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
 | `ngmix_backend` | shapes on the CPU or a GPU |

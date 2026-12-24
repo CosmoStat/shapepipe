@@ -61,9 +61,7 @@ PRODUCTS = {
         "lost the rejects."),
     "star_train": (
         "rand_split/star_split_ratio_90-*.fits", 19_900_000,
-        "setools' training sample (90%). The PSF is fitted to it less the stars the "
-        "star_colour verdict rejects (star_colour_runner rewrites it under the "
-        "same name, so the pattern names setools' copy). Rows duplicate "
+        "setools' training sample (90%), to which the PSF is fitted. Rows duplicate "
         "star_selection."),
     "star_test": (
         "rand_split/star_split_ratio_10-*.fits", 7_100_000,

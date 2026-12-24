@@ -174,11 +174,7 @@ def _exposure_reader_env(tile):
     env = {}
     if PSF_GALAXIES_HELD_OUT:
         env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
-    if BPZ_DIR:
-        env["SP_BPZ_DIR"] = BPZ_DIR
-    if BPZ_TABLE:
-        env["SP_BPZ_TABLE"] = BPZ_TABLE
-    if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
+    if CHROMATIC_PSF:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
@@ -310,9 +306,7 @@ rule tile_make_cat:
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
-                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
-                 **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
-                    if BPZ_DIR and BPZ_TABLE else {})},
+                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {})},
         ),
     priority: 80
     threads: 1

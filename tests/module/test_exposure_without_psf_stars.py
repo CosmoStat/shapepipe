@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "workflow" / "scripts"
 CONFIG = REPO / "workflow" / "config" / "cfis"
 DECLINED, GOOD, TILE = "2236653", "2236654", "254.289"
-AFTER_SELECTION = "star_colour_runner, psfex_reg_runner, psfex_interp_runner"
+AFTER_SELECTION = "psfex_reg_runner, psfex_interp_runner"
 AFTER_DETECTION = f"mask_query_runner, setools_runner, {AFTER_SELECTION}"
 
 

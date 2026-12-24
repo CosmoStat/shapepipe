@@ -204,19 +204,10 @@ if PSFEX_REG_PRIOR not in run_config.PIXEL_PSF_PRIORS:
 if _no_colour_term and PSF_MODEL == "psfex":
     note(f"psfex_reg_prior: {config['psfex_reg_prior']} is fitted without its "
          f"colour term, as {PSFEX_REG_PRIOR}: {_no_colour_term}.")
-    if INPUT_TYPE == "data":
-        _ignored_colours = [
-            f"{k}={config.get(k)!r}"
-            for k in ("gaia_colour_cat", "own_star_colour_cat")
-            if config.get(k) and str(config.get(k)) != "none"
-        ]
-        if _ignored_colours:
-            note(
-                f"{', '.join(_ignored_colours)} is ignored because the PSF "
-                f"colour term was dropped; star residuals carry no colour "
-                f"correction.",
-                "warning",
-            )
+    if INPUT_TYPE == "data" and (config.get("gaia_colour_cat") or "none") != "none":
+        note(f"gaia_colour_cat={config['gaia_colour_cat']!r} is ignored because the PSF "
+             "colour term was dropped; star residuals carry no colour correction.",
+             "warning")
 if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
     note("the fitted PSF assumes a smooth focal-plane PSF and MegaCam's "
          "180-degree top-CCD rotation, which SKiLLS images do not have.")
@@ -227,35 +218,13 @@ CHROMATIC_PSF = (PSF_MODEL == "psfex"
                  and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
 
 
-def psf_colours(key):
-    """The run config's ``key``, where the PSF model has a colour term."""
-    return str(config.get(key) or "") if CHROMATIC_PSF else ""
-
-
-# The galaxies' colours from photo-z tables: bpz_dir and bpz_table go together,
-# unless frostz makes the photo-z and bpz_dir gives the stars' colours alone.
-if (INPUT_TYPE == "data" and PSF_MODEL == "psfex"
-        and config.get("psfex_reg_prior") in run_config.COLOUR_PSF_PRIORS
-        and (config.get("bpz_dir") or config.get("bpz_table"))):
-    for _key, _there, _kind in (("bpz_dir", Path.is_dir, "a directory"),
-                                ("bpz_table", Path.is_file, "a file")):
-        _path = str(config.get(_key) or "")
-        if (_path or not run_config.photoz_bundle(config)) and not (
-                _path and _there(Path(_path))):
-            raise WorkflowError(f"{_key}={_path!r} is not {_kind} on disk.")
-BPZ_DIR = psf_colours("bpz_dir")
-BPZ_TABLE = psf_colours("bpz_table")
-GAIA_COLOUR_CAT = psf_colours("gaia_colour_cat")
-OWN_STAR_COLOUR_CAT = psf_colours("own_star_colour_cat")
-_gaia_colour_none = CHROMATIC_PSF and GAIA_COLOUR_CAT == "none"
-if _gaia_colour_none:
+GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat") or "") if CHROMATIC_PSF else ""
+if GAIA_COLOUR_CAT == "none":
     GAIA_COLOUR_CAT = ""
     note("gaia_colour_cat: none — every PSF star is taken to have the mean "
          "UNIONS star's colour.", "warning")
-for _key, _path in (("gaia_colour_cat", GAIA_COLOUR_CAT),
-                    ("own_star_colour_cat", OWN_STAR_COLOUR_CAT)):
-    if _path and not Path(_path).exists():
-        raise WorkflowError(f"{_key}={_path!r} does not exist on disk.")
+if GAIA_COLOUR_CAT and not Path(GAIA_COLOUR_CAT).exists():
+    raise WorkflowError(f"gaia_colour_cat={GAIA_COLOUR_CAT!r} does not exist on disk.")
 
 if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
     raise WorkflowError(
@@ -398,8 +367,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("hsc_z", HSC_Z_DIR),
         ("native", True),
         ("per_image", PER_IMAGE_DETECTION),
-        ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
-        ("photoz_table", BPZ_DIR and BPZ_TABLE and not FROSTZ_PHOTOZ),
+        ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
     ) if on]
@@ -527,8 +495,6 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     if MASK_USERS:
         lines.append(f"export SP_INPUT_MASKS='{INPUTS['masks']}'")
     lines.append(f"export SP_STAR_MASK='{star_mask(INPUTS.get('masks'))}'")
-    if INPUTS.get("star_colours"):
-        lines.append(f"export SP_STAR_COLOURS='{INPUTS['star_colours']}'")
     if forest:
         lines.append(f"export SP_EXP='{forest}'")
     for k, v in (env or {}).items():

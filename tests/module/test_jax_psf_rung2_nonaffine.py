@@ -10,7 +10,7 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package.bpz_chromatic import gaia_star_spectral_moments
+from shapepipe.modules.jax_psf_package.colour_term import gaia_star_spectral_moments
 from shapepipe.modules.jax_psf_package.chromatic import (
     MEGACAM_CALIBRATED_PHYS,
     REF_BLN_MEAN_PSF_STAR,

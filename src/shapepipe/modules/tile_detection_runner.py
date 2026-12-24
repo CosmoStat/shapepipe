@@ -61,7 +61,6 @@ def tile_detection_runner(
             ccds,
             star_thresh=option("STAR_THRESH", int),
             chi2_thresh=option("CHI2_THRESH", float),
-            default_colour=option("DEFAULT_COLOUR", float),
         )
         w_log.info(
             "Tile's mean PSF: g1 {:+.4f}, g2 {:+.4f}, sigma {:.3f} pixels".format(

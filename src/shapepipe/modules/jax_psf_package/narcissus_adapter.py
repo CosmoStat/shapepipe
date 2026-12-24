@@ -91,7 +91,7 @@ def _narcissus_exp_to_exposure_data(
     reserve = np.zeros(n_tr + n_tgt, dtype=bool)
     reserve[n_tr:] = True
 
-    g_i = b_ln = v_dcr_45 = chrom_valid = None
+    b_ln = v_dcr_45 = chrom_valid = None
     tr_gi = getattr(sim_exp, "g_i", None)
     if tr_gi is not None or target_gi is not None:
         g_i = np.concatenate([
@@ -125,7 +125,6 @@ def _narcissus_exp_to_exposure_data(
         ra=np.zeros(n_tr + n_tgt),
         dec=np.zeros(n_tr + n_tgt),
         obs_geom=dict(getattr(sim_exp, "obs_geom", {}) or {}),
-        g_i=g_i,
         b_ln=b_ln,
         v_dcr_45=v_dcr_45,
         chrom_valid=chrom_valid,

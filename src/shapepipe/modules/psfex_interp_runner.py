@@ -41,23 +41,6 @@ def psfex_interp_runner(
     galaxies_held_out = config.getexpandedboolean(
         module_config_sec, "GALAXIES_HELD_OUT", fallback=False
     )
-    # Colour at which a colour-dependent PSF model is evaluated for objects
-    # without their own (galaxies); needed only for such a model
-    default_colour = (
-        config.getfloat(module_config_sec, "DEFAULT_COLOUR")
-        if config.has_option(module_config_sec, "DEFAULT_COLOUR")
-        else None
-    )
-    bpz_dir = (
-        config.getexpanded(module_config_sec, "BPZ_DIR").strip()
-        if config.has_option(module_config_sec, "BPZ_DIR")
-        else ""
-    ) or None
-    bpz_table = (
-        config.getexpanded(module_config_sec, "BPZ_TABLE").strip()
-        if config.has_option(module_config_sec, "BPZ_TABLE")
-        else ""
-    ) or None
     frostz_sed = (
         config.getexpanded(module_config_sec, "FROSTZ_SED").strip()
         if config.has_option(module_config_sec, "FROSTZ_SED")
@@ -66,11 +49,6 @@ def psfex_interp_runner(
     gaia_cat = (
         config.getexpanded(module_config_sec, "GAIA_COLOUR_CAT").strip()
         if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
-        else ""
-    ) or None
-    own_star_cat = (
-        config.getexpanded(module_config_sec, "OWN_STAR_COLOUR_CAT").strip()
-        if config.has_option(module_config_sec, "OWN_STAR_COLOUR_CAT")
         else ""
     ) or None
 
@@ -92,7 +70,6 @@ def psfex_interp_runner(
             star_thresh,
             chi2_thresh,
             stamp_phase,
-            default_colour,
             galaxies_held_out=galaxies_held_out,
         )
 
@@ -146,9 +123,6 @@ def psfex_interp_runner(
             star_thresh,
             chi2_thresh,
             stamp_phase,
-            default_colour,
-            bpz_dir=bpz_dir,
-            bpz_table=bpz_table,
             frostz_sed=frostz_sed,
             galaxies_held_out=galaxies_held_out,
         )
@@ -195,12 +169,8 @@ def psfex_interp_runner(
             star_thresh,
             chi2_thresh,
             stamp_phase,
-            default_colour,
             reserve_gate,
-            bpz_dir=bpz_dir,
-            bpz_table=bpz_table,
             gaia_cat=gaia_cat,
-            own_star_cat=own_star_cat,
             galaxies_held_out=galaxies_held_out,
         )
 

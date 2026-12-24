@@ -68,9 +68,7 @@ def _dispatch_request(req: dict) -> dict:
             reserve_paths=req["reserve_paths"],
             out_psf_dir=req["out_psf_dir"],
             prior_mode=req["prior_mode"],
-            bpz_dir=req.get("bpz_dir", ""),
-            gaia_cat=req.get("gaia_cat", ""),
-            own_star_cat=req.get("own_star_cat", ""),
+            gaia_cat=req["gaia_cat"],
             backend=req["backend"],
         )
     if op == "tractor":

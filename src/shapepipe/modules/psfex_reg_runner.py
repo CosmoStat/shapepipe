@@ -56,13 +56,14 @@ def use_given_models(given_dir, star_path, output_psf_dir):
     return len(models)
 
 
-def fit_psf(train_paths, reserve_paths, output_psf_dir, prior_mode, backend, **colours):
+def fit_psf(train_paths, reserve_paths, output_psf_dir, prior_mode, gaia_cat, backend):
     """Fit an exposure's PSF, on the job's JAX server where it has one
     (``SP_JAX_SERVER``), and return the fit's summary."""
     server = os.environ.get("SP_JAX_SERVER", "")
     request = dict(
         train_paths=train_paths, reserve_paths=reserve_paths,
-        out_psf_dir=output_psf_dir, prior_mode=prior_mode, backend=backend, **colours,
+        out_psf_dir=output_psf_dir, prior_mode=prior_mode, gaia_cat=gaia_cat,
+        backend=backend,
     )
     if server and backend != "cpu":
         from shapepipe.modules.jax_psf_package import gpu_server
@@ -77,7 +78,7 @@ def fit_psf(train_paths, reserve_paths, output_psf_dir, prior_mode, backend, **c
 
 @module_runner(
     version="1.0",
-    input_module="star_colour_runner",
+    input_module="setools_runner",
     file_pattern=["star_split_ratio_90", "star_split_ratio_10"],
     file_ext=[".fits", ".fits"],
     depends=["numpy", "scipy", "astropy", "galsim"],
@@ -127,10 +128,7 @@ def psfex_reg_runner(
     else:
         summary = fit_psf(
             train_paths, reserve_paths, output_psf_dir, prior_mode,
-            option("BACKEND", "auto"),
-            bpz_dir=option("BPZ_DIR"),
-            gaia_cat=option("GAIA_COLOUR_CAT"),
-            own_star_cat=option("OWN_STAR_COLOUR_CAT"),
+            option("GAIA_COLOUR_CAT"), option("BACKEND", "auto"),
         )
         w_log.info(f"psfex_reg_runner summary: {summary}")
         if "star_colour_source" in summary:

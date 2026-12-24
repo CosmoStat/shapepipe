@@ -66,8 +66,6 @@ PSF_EXP_DIR, PSF_PATTERN : str
     Where the exposures' PSF models are, and how their files are named
 STAR_THRESH, CHI2_THRESH : int, float
     A CCD's model is used with at least so many stars, and at most this chi^2
-DEFAULT_COLOUR : float
-    Colour at which a PSF with a colour term is evaluated
 PSF_FILTERED_THRESHOLD : float
     Threshold on the PSF-filtered coadd, in sigma of its noise
 GAIA_STAR_CAT : str

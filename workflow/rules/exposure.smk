@@ -72,7 +72,7 @@ if EXPOSURE_MASKING == "weightmask":
             sp_shell("exp_weightmask", "config_exp_Wm.ini", post=RELEASE_RESERVED)
 
 
-# detection -> mask_query -> setools -> star colours, per CCD, then one PSF fit to
+# detection -> mask_query -> setools, per CCD, then one PSF fit to
 # the pixels of all CCDs' stars -> psfex_interp at the held-out stars. For the
 # fake PSF, this stage only detects. Failure policy lives in
 # completeness.py's COMPLETENESS table.
@@ -82,13 +82,8 @@ def _exp_psf_env():
         if PSF_GALAXIES_HELD_OUT:
             env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
         env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
-        # Read here for the stars' colours; gaia_colour_cat: none gives them none.
-        if BPZ_DIR and not _gaia_colour_none:
-            env["SP_BPZ_DIR"] = BPZ_DIR
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
-        if OWN_STAR_COLOUR_CAT:
-            env["SP_OWN_STAR_COLOUR_CAT"] = OWN_STAR_COLOUR_CAT
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"

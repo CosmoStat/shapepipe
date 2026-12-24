@@ -32,6 +32,11 @@ from shapepipe.modules.jax_psf_package.chromatic import (
     evaluate_chromatic_3,
     resolve_exposure_chromatic,
 )
+from shapepipe.modules.jax_psf_package.colour_term import (
+    GAIA_STAR_COLOUR_TABLE,
+    gaia_star_spectral_moments,
+    load_exposure_gaia_colours,
+)
 from shapepipe.modules.jax_psf_package.data import (
     EmptyExposureError,
     ExposureData,
@@ -710,14 +715,11 @@ def fit_and_write_nonaffine_exposure(
     *,
     cfg: Rung2NonAffineConfig,
     prior_mode: str,
-    bpz_dir: str = "",
     gaia_cat: str = "",
-    own_star_cat: str = "",
     backend: str = "auto",
 ) -> Dict[int, dict]:
     """Load an exposure's star catalogues, fit its PSF and write the ``.psf`` files."""
     _, dev = resolve_jax_device(backend)
-    eff_cm = cfg.chromatic.mode
     try:
         exp = load_exposure_from_files(train_paths, reserve_paths)
     except EmptyExposureError:
@@ -727,84 +729,12 @@ def fit_and_write_nonaffine_exposure(
         entries: Dict[int, dict] = {}
     else:
         star_colour_table = ""
-        if eff_cm != "none":
-            if own_star_cat:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    GAIA_STAR_COLOUR_TABLE,
-                    OWN_STAR_COLOUR_TABLE,
-                    gaia_star_spectral_moments,
-                    load_exposure_gaia_colours,
-                    load_exposure_own_star_colours,
-                    star_spectral_moments,
-                )
-
-                scols = load_exposure_own_star_colours(own_star_cat, exp.ra, exp.dec)
-                for col in ("r_i", "g_r", "g_i"):
-                    prev = getattr(exp, col)
-                    new_arr = scols[col]
-                    setattr(
-                        exp,
-                        col,
-                        np.where(np.isfinite(new_arr), new_arr, prev)
-                        if prev is not None
-                        else new_arr,
-                    )
-                b_ln, v_dcr, valid = star_spectral_moments(
-                    r_i=scols["r_i"], g_r=scols["g_r"], g_i=scols["g_i"]
-                )
-                used_gaia_fill = False
-                if gaia_cat and not np.all(valid):
-                    bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
-                    gb, gv, gok = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
-                    fill = (~valid) & gok
-                    used_gaia_fill = bool(np.any(fill))
-                    b_ln = np.where(fill, gb, b_ln)
-                    v_dcr = np.where(fill, gv, v_dcr)
-                    valid = valid | fill
-                if np.any(valid):
-                    exp.b_ln = b_ln
-                    exp.v_dcr_45 = v_dcr
-                    exp.chrom_valid = valid
-                    star_colour_table = (
-                        f"{OWN_STAR_COLOUR_TABLE}+{GAIA_STAR_COLOUR_TABLE}"
-                        if used_gaia_fill
-                        else OWN_STAR_COLOUR_TABLE
-                    )
-            elif gaia_cat:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    GAIA_STAR_COLOUR_TABLE,
-                    gaia_star_spectral_moments,
-                    load_exposure_gaia_colours,
-                )
-
-                bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
-                b_ln, v_dcr, valid = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
-                if np.any(valid):
-                    exp.b_ln = b_ln
-                    exp.v_dcr_45 = v_dcr
-                    exp.chrom_valid = valid
-                    star_colour_table = GAIA_STAR_COLOUR_TABLE
-            elif bpz_dir:
-                from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-                    load_exposure_star_colours,
-                )
-
-                scols = load_exposure_star_colours(bpz_dir, exp.ra, exp.dec)
-                for col in ("r_i", "g_r", "g_i"):
-                    prev = getattr(exp, col)
-                    new_arr = scols[col]
-                    setattr(
-                        exp,
-                        col,
-                        np.where(np.isfinite(new_arr), new_arr, prev) if prev is not None else new_arr,
-                    )
-                from shapepipe.modules.jax_psf_package.data import (
-                    _finalize_exposure_colours,
-                )
-
-                _finalize_exposure_colours(exp)
-                if exp.chrom_valid is not None and np.any(exp.chrom_valid):
-                    star_colour_table = "photopipe_desi"
+        if cfg.chromatic.mode != "none" and gaia_cat:
+            bp_rp = load_exposure_gaia_colours(gaia_cat, exp.ra, exp.dec)
+            b_ln, v_dcr, valid = gaia_star_spectral_moments(bp_rp, mag_r=exp.mag)
+            if np.any(valid):
+                exp.b_ln, exp.v_dcr_45, exp.chrom_valid = b_ln, v_dcr, valid
+                star_colour_table = GAIA_STAR_COLOUR_TABLE
 
         with jax.default_device(dev):
             entries = jax_nonaffine_star_fields(exp, cfg, star_colour_table)
@@ -816,29 +746,13 @@ def fit_and_write_nonaffine_exposure(
     return entries
 
 
-def _star_colour_source(own_star_cat, gaia_cat, bpz_dir, n_chrom_valid) -> str:
-    """Where :func:`fit_and_write_nonaffine_exposure` took the stars' colours."""
-    if own_star_cat:
-        return f"own_star_colour_cat {own_star_cat}" + (
-            f", then gaia_colour_cat {gaia_cat}" if gaia_cat else "")
-    if gaia_cat:
-        return f"gaia_colour_cat {gaia_cat}"
-    if bpz_dir:
-        return f"bpz_dir {bpz_dir}"
-    if n_chrom_valid:
-        return "the star catalogues' own columns"
-    return "none: every star has the mean UNIONS star's colour"
-
-
 def run_standalone_rung2_exposure(
     train_paths: Sequence[str | Path],
     reserve_paths: Sequence[str | Path],
     out_psf_dir: str | Path,
     *,
     prior_mode: str,
-    bpz_dir: str = "",
     gaia_cat: str = "",
-    own_star_cat: str = "",
     backend: str = "auto",
 ) -> dict:
     """Fit the PSF ``prior_mode`` (``PRIORS``) of an exposure, write its ``.psf`` files
@@ -856,9 +770,7 @@ def run_standalone_rung2_exposure(
         reserve_paths=reserve_paths,
         out_psf_paths_by_ccd=out_psf_paths_by_ccd,
         cfg=config(chromatic_mode),
-        bpz_dir=bpz_dir,
         gaia_cat=gaia_cat,
-        own_star_cat=own_star_cat,
         prior_mode=prior_mode,
         backend=resolved_backend,
     )
@@ -881,8 +793,9 @@ def run_standalone_rung2_exposure(
         "star_colour_source": (
             "none: the model has no colour term"
             if chromatic_mode == "none"
-            else _star_colour_source(
-                own_star_cat, gaia_cat, bpz_dir, n_chrom_valid)
+            else f"gaia_colour_cat {gaia_cat}"
+            if gaia_cat
+            else "none: every star has the mean UNIONS star's colour"
         ),
         "n_regularized": len(written),
         "n_skipped": len(out_psf_paths_by_ccd) - len(written),
