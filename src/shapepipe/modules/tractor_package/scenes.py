@@ -13,11 +13,70 @@ from the unpadded ``(B, H, W)`` arrays with bounds-safe zero-filling.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
+import threading
 
 import numpy as np
 from scipy.spatial import cKDTree
 
 from .constants import K_BUCKETS, NPAR
+
+_EXTRACT_KERNEL = None
+_EXTRACT_LOCK = threading.Lock()
+
+
+def _get_extract_kernel():
+    """Compile (once, thread-safely) the nogil Numba stamp extractor."""
+    global _EXTRACT_KERNEL
+    if _EXTRACT_KERNEL is not None:
+        return _EXTRACT_KERNEL
+    with _EXTRACT_LOCK:
+        if _EXTRACT_KERNEL is not None:
+            return _EXTRACT_KERNEL
+        from numba import njit
+
+        use_cache = bool(
+            os.environ.get("NUMBA_CACHE_DIR")
+            or os.access(os.path.dirname(os.path.abspath(__file__)), os.W_OK)
+        )
+
+        @njit(nogil=True, cache=use_cache)
+        def _extract_stamps_numba(img, ivar, corner, stamp_s):
+            n_bands, height, width = img.shape
+            n_scenes = corner.shape[0]
+            data = np.zeros(
+                (n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32
+            )
+            iv_out = np.zeros(
+                (n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32
+            )
+            for i in range(n_scenes):
+                xl = corner[i, 0]
+                yl = corner[i, 1]
+                sx0 = xl if xl > 0 else 0
+                sx1 = xl + stamp_s if xl + stamp_s < width else width
+                sy0 = yl if yl > 0 else 0
+                sy1 = yl + stamp_s if yl + stamp_s < height else height
+                if sx0 >= sx1 or sy0 >= sy1:
+                    continue
+                dx0 = sx0 - xl
+                dy0 = sy0 - yl
+                nx = sx1 - sx0
+                ny = sy1 - sy0
+                for b in range(n_bands):
+                    for yy in range(ny):
+                        sy = sy0 + yy
+                        dy = dy0 + yy
+                        for xx in range(nx):
+                            data[i, b, dy, dx0 + xx] = img[b, sy, sx0 + xx]
+                            iv_out[i, b, dy, dx0 + xx] = ivar[b, sy, sx0 + xx]
+            return data, iv_out
+
+        # Pre-compile under lock so concurrent callers do not race Numba.
+        _dummy = np.zeros((1, 2, 2), dtype=np.float32)
+        _extract_stamps_numba(_dummy, _dummy, np.zeros((1, 2), dtype=np.int64), 2)
+        _EXTRACT_KERNEL = _extract_stamps_numba
+        return _EXTRACT_KERNEL
 
 
 @dataclass(frozen=True)
@@ -308,49 +367,13 @@ def extract_chunk_stamps(
         float32.
 
     """
-    n_bands, height, width = img.shape
-    n_scenes = len(corner)
-    data = np.zeros((n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32)
-    iv_out = np.zeros((n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32)
-
-    x_lo = corner[:, 0]
-    y_lo = corner[:, 1]
-    interior = (
-        (x_lo >= 0)
-        & (x_lo + stamp_s <= width)
-        & (y_lo >= 0)
-        & (y_lo + stamp_s <= height)
+    kernel = _get_extract_kernel()
+    return kernel(
+        np.ascontiguousarray(img, dtype=np.float32),
+        np.ascontiguousarray(ivar, dtype=np.float32),
+        np.ascontiguousarray(corner, dtype=np.int64),
+        int(stamp_s),
     )
-
-    if interior.all():
-        # Fast vectorized gather when every stamp lies inside tile bounds.
-        offs = np.arange(stamp_s, dtype=np.int64)
-        iy = (y_lo[:, None] + offs[None, :])[:, None, :, None]
-        ix = (x_lo[:, None] + offs[None, :])[:, None, None, :]
-        bb = np.arange(n_bands, dtype=np.int64)[None, :, None, None]
-        return img[bb, iy, ix].astype(np.float32, copy=False), ivar[
-            bb, iy, ix
-        ].astype(np.float32, copy=False)
-
-    if interior.any():
-        in_idx = np.flatnonzero(interior)
-        offs = np.arange(stamp_s, dtype=np.int64)
-        iy = (y_lo[in_idx, None] + offs[None, :])[:, None, :, None]
-        ix = (x_lo[in_idx, None] + offs[None, :])[:, None, None, :]
-        bb = np.arange(n_bands, dtype=np.int64)[None, :, None, None]
-        data[in_idx] = img[bb, iy, ix]
-        iv_out[in_idx] = ivar[bb, iy, ix]
-
-    for i in np.flatnonzero(~interior):
-        xl, yl = int(x_lo[i]), int(y_lo[i])
-        sx0, sx1 = max(xl, 0), min(xl + stamp_s, width)
-        sy0, sy1 = max(yl, 0), min(yl + stamp_s, height)
-        if sx0 < sx1 and sy0 < sy1:
-            dx0, dy0 = sx0 - xl, sy0 - yl
-            dx1, dy1 = dx0 + (sx1 - sx0), dy0 + (sy1 - sy0)
-            data[i, :, dy0:dy1, dx0:dx1] = img[:, sy0:sy1, sx0:sx1]
-            iv_out[i, :, dy0:dy1, dx0:dx1] = ivar[:, sy0:sy1, sx0:sx1]
-    return data, iv_out
 
 
 def start_params(

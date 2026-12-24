@@ -489,6 +489,149 @@ def _fill_nan(arr: np.ndarray) -> np.ndarray:
     return out
 
 
+_CLEAR_NUMBA = None
+_SUB_BKG_BLOCK_NUMBA = None
+_TILE_KERNEL_LOCK = threading.Lock()
+
+
+def _get_tile_kernels():
+    """Compile (once, thread-safely) nogil Numba kernels for sky masking & subtraction."""
+    global _CLEAR_NUMBA, _SUB_BKG_BLOCK_NUMBA
+    if _CLEAR_NUMBA is not None and _SUB_BKG_BLOCK_NUMBA is not None:
+        return _CLEAR_NUMBA, _SUB_BKG_BLOCK_NUMBA
+    with _TILE_KERNEL_LOCK:
+        if _CLEAR_NUMBA is not None and _SUB_BKG_BLOCK_NUMBA is not None:
+            return _CLEAR_NUMBA, _SUB_BKG_BLOCK_NUMBA
+        from numba import njit
+
+        use_cache = bool(
+            os.environ.get("NUMBA_CACHE_DIR")
+            or os.access(os.path.dirname(os.path.abspath(__file__)), os.W_OK)
+        )
+
+        @njit(nogil=True, cache=use_cache)
+        def _clear_disks_kernel(height, width, xs, ys, rs):
+            clear = np.ones((height, width), dtype=np.bool_)
+            for k in range(xs.shape[0]):
+                x0 = xs[k]
+                y0 = ys[k]
+                r = rs[k]
+                r2 = r * r
+                r_lo = int(y0 - r)
+                if r_lo < 0:
+                    r_lo = 0
+                r_hi = int(y0 + r) + 2
+                if r_hi > height:
+                    r_hi = height
+                c_lo = int(x0 - r)
+                if c_lo < 0:
+                    c_lo = 0
+                c_hi = int(x0 + r) + 2
+                if c_hi > width:
+                    c_hi = width
+                for row in range(r_lo, r_hi):
+                    dy2 = (row - y0) * (row - y0)
+                    for col in range(c_lo, c_hi):
+                        dx = col - x0
+                        if dx * dx + dy2 <= r2:
+                            clear[row, col] = False
+            return clear
+
+        @njit(nogil=True, cache=use_cache)
+        def _sub_bkg_and_gblk_kernel(img_in, img_out, good, sky, bkg, nblock):
+            oh, ow = img_in.shape
+            gh, gw = bkg.shape
+            bh = oh // nblock
+            bw = ow // nblock
+            gblk = np.ones((bh, bw), dtype=np.bool_)
+
+            y0 = np.empty(oh, dtype=np.int32)
+            y1 = np.empty(oh, dtype=np.int32)
+            fy = np.empty(oh, dtype=np.float64)
+            sy_step = (gh - 1) / (oh - 1) if oh > 1 else 0.0
+            for y in range(oh):
+                gy = (
+                    np.float32(gh - 1)
+                    if (oh > 1 and y == oh - 1)
+                    else np.float32(y * sy_step)
+                )
+                yi = int(gy)
+                if yi >= gh - 1:
+                    yi = gh - 1
+                    y1i = gh - 1
+                else:
+                    y1i = yi + 1
+                y0[y] = yi
+                y1[y] = y1i
+                fy[y] = np.float64(gy) - np.float64(yi)
+
+            x0 = np.empty(ow, dtype=np.int32)
+            x1 = np.empty(ow, dtype=np.int32)
+            fx = np.empty(ow, dtype=np.float64)
+            sx_step = (gw - 1) / (ow - 1) if ow > 1 else 0.0
+            for x in range(ow):
+                gx = (
+                    np.float32(gw - 1)
+                    if (ow > 1 and x == ow - 1)
+                    else np.float32(x * sx_step)
+                )
+                xi = int(gx)
+                if xi >= gw - 1:
+                    xi = gw - 1
+                    x1i = gw - 1
+                else:
+                    x1i = xi + 1
+                x0[x] = xi
+                x1[x] = x1i
+                fx[x] = np.float64(gx) - np.float64(xi)
+
+            hh = bh * nblock
+            ww = bw * nblock
+            row_bkg = np.empty(gw, dtype=np.float64)
+            for y in range(oh):
+                yi0 = y0[y]
+                yi1 = y1[y]
+                fyi = fy[y]
+                omfy = 1.0 - fyi
+                for gx_i in range(gw):
+                    row_bkg[gx_i] = (
+                        np.float64(bkg[yi0, gx_i]) * omfy
+                        + np.float64(bkg[yi1, gx_i]) * fyi
+                    )
+                in_bh = y < hh
+                by = y // nblock
+                for x in range(ow):
+                    if good[y, x]:
+                        xi0 = x0[x]
+                        xi1 = x1[x]
+                        fxi = fx[x]
+                        bg = np.float32(
+                            row_bkg[xi0] * (1.0 - fxi) + row_bkg[xi1] * fxi
+                        )
+                        v = np.float32(img_in[y, x]) - bg
+                    else:
+                        v = np.float32(0.0)
+                    img_out[y, x] = v
+                    if in_bh and x < ww and not sky[y, x]:
+                        gblk[by, x // nblock] = False
+            return gblk
+
+        _clear_disks_kernel(
+            4, 4,
+            np.zeros(1, dtype=np.float64),
+            np.zeros(1, dtype=np.float64),
+            np.ones(1, dtype=np.float64),
+        )
+        _d32 = np.zeros((5, 5), dtype=np.float32)
+        _db = np.ones((5, 5), dtype=np.bool_)
+        _sub_bkg_and_gblk_kernel(
+            _d32, _d32.copy(), _db, _db, np.zeros((2, 2), dtype=np.float32), 5
+        )
+        _CLEAR_NUMBA = _clear_disks_kernel
+        _SUB_BKG_BLOCK_NUMBA = _sub_bkg_and_gblk_kernel
+        return _CLEAR_NUMBA, _SUB_BKG_BLOCK_NUMBA
+
+
 def clear_of_objects(
     shape: tuple[int, int],
     x: np.ndarray,
@@ -502,18 +645,27 @@ def clear_of_objects(
     more for each magnitude brighter than 22, and at most 80 pixels.
     """
     height, width = shape
-    size = np.nan_to_num(5.0 * flux_radius, nan=10.0)
-    size += 5.0 * np.nan_to_num(np.clip(22.0 - mag, 0.0, None))
+    x_arr = np.asarray(x, dtype=np.float64)
+    y_arr = np.asarray(y, dtype=np.float64)
+    size = np.nan_to_num(5.0 * np.asarray(flux_radius, dtype=np.float64), nan=10.0)
+    size += 5.0 * np.nan_to_num(
+        np.clip(22.0 - np.asarray(mag, dtype=np.float64), 0.0, None)
+    )
     size = np.clip(size, 5.0, 80.0)
-    clear = np.ones(shape, dtype=bool)
-    near = (x > -80.0) & (x < width + 80.0) & (y > -80.0) & (y < height + 80.0)
-    for x0, y0, r in zip(x[near], y[near], size[near]):
-        rows = slice(max(int(y0 - r), 0), max(int(y0 + r) + 2, 0))
-        cols = slice(max(int(x0 - r), 0), max(int(x0 + r) + 2, 0))
-        box = clear[rows, cols]
-        yy, xx = np.ogrid[: box.shape[0], : box.shape[1]]
-        box &= (xx + cols.start - x0) ** 2 + (yy + rows.start - y0) ** 2 > r**2
-    return clear
+    near = (
+        (x_arr > -80.0)
+        & (x_arr < width + 80.0)
+        & (y_arr > -80.0)
+        & (y_arr < height + 80.0)
+    )
+    clear_kernel, _ = _get_tile_kernels()
+    return clear_kernel(
+        int(height),
+        int(width),
+        np.ascontiguousarray(x_arr[near], dtype=np.float64),
+        np.ascontiguousarray(y_arr[near], dtype=np.float64),
+        np.ascontiguousarray(size[near], dtype=np.float64),
+    )
 
 
 def calibrate_band(
@@ -556,29 +708,36 @@ def calibrate_band(
     """
     sky = good if clear is None else good & clear
     med, sig = mesh_stats(img, sky, cell=cell)
-    bkg = median_filter(_fill_nan(med), size=3)
-    bkg_full = _upsample_bilinear(bkg, img.shape)
-    if inplace and img.dtype == np.float32:
-        img -= bkg_full
-        img[~good] = 0.0
-        img_sub = img
-    else:
-        img_sub = np.where(good, img - bkg_full, 0.0).astype(np.float32)
-    del bkg_full
+    bkg = np.ascontiguousarray(
+        median_filter(_fill_nan(med), size=3), dtype=np.float32
+    )
     info: dict[str, float | str] = {
         "bkg_med": float(np.nanmedian(med)),
         "sky_sigma": float(np.nanmedian(sig)),
     }
 
     nblock = 5
+    _, sub_block_kernel = _get_tile_kernels()
+    img_in = np.ascontiguousarray(img, dtype=np.float32)
+    img_sub = (
+        img
+        if (inplace and img.dtype == np.float32 and img.flags.c_contiguous)
+        else np.empty(img.shape, dtype=np.float32)
+    )
+    gblk = sub_block_kernel(
+        img_in,
+        img_sub,
+        np.ascontiguousarray(good, dtype=np.bool_),
+        np.ascontiguousarray(sky, dtype=np.bool_),
+        bkg,
+        nblock,
+    )
     hh = (img_sub.shape[0] // nblock) * nblock
     ww = (img_sub.shape[1] // nblock) * nblock
-    blk = img_sub[:hh, :ww].reshape(hh // nblock, nblock, ww // nblock, nblock)
-    blk = blk.sum(axis=(1, 3))
-    gblk = (
-        sky[:hh, :ww]
+    blk = (
+        img_sub[:hh, :ww]
         .reshape(hh // nblock, nblock, ww // nblock, nblock)
-        .all(axis=(1, 3))
+        .sum(axis=(1, 3))
     )
     _, sb = mesh_stats(blk, gblk, cell=max(cell // nblock, 8))
     ratio = sb / (nblock * sig[: sb.shape[0], : sb.shape[1]])
