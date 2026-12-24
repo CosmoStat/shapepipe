@@ -18,6 +18,7 @@ EPOCH_BUCKETS = (2, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 # Flag written for a type whose fit did not converge (ngmix's MAXITER).
 FIT_FAILED = 32
 # Flat weight noise for PSF observations (weight = 1 / PSF_NOISE**2).
+# @sc [decision:shape_measurement.psf_likelihood_noise]
 PSF_NOISE = 1e-5
 # galsim.InterpolatedImage(x_interpolant='lanczos15') maxk, in pixel units.
 LANCZOS15_KRANGE_PIX = 12.683997213225977
@@ -38,6 +39,7 @@ RETRY_T = 1.0
 FLUX_INIT_MIN = 1.0
 FLUX_INIT_MAX = 1.0e8
 # Galaxy fit priors shared by get_prior and both fast engines.
+# @sc [decision:shape_measurement.fit_priors]
 PRIOR_PARS = {
     "g_sigma": 0.4,
     "T_min": -1.0,

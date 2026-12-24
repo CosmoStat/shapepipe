@@ -209,13 +209,7 @@ PATCH_MARGIN = 78
 PATCH_BATCH = 48
 
 # Noise budget for the PSF observation's flat weight map (psf_wt =
-# 1/PSF_NOISE**2). Mirrors the esheldon/aguinot pattern (sigma ~ 1e-5/1e-6);
-# 1e-5 is the value Axel Guinot's #749 reproduction used. The fit is driven
-# by the *relative* weighting of the likelihood vs the prior, so the exact
-# value is non-critical once it is finite (validated on the digital twin: the
-# recovered PSF shape/size are flat across 1e-4..1e-6). See
-# make_ngmix_observation.
-# @sc [decision:shape_measurement.psf_likelihood_noise]
+# 1/PSF_NOISE**2), defined in batches.py.
 from shapepipe.modules.ngmix_package.batches import PRIOR_PARS, PSF_NOISE
 
 
