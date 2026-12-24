@@ -35,9 +35,11 @@ from shapepipe.utilities import threads
 
 # How far a peak must stand above its saddle to be an object, in sigma of the
 # filtered noise.
+# @sc [decision:detection.deblending_policy]
 DEPTH = 2.0
 
 # Slope of the wings that brighter objects are given beyond their footprints.
+# @sc [decision:detection.spurious_detection_cleaning]
 WING_BETA = 2.0
 
 # Fewest pixels of a footprint.
@@ -140,6 +142,9 @@ def _smooth_map(mesh, size, shape, width):
 def sky(image, weight, size, width=3):
     """The sky of an image.
 
+    @sc [decision:detection.background_model]
+    @sc [decision:detection.weight_map_usage]
+
     Parameters
     ----------
     image, weight : numpy.ndarray
@@ -180,6 +185,8 @@ def smooth(image, var, kernel):
 
     A pixel without data takes no part; the filter's weight goes to the
     others, so a footprint runs over the bad pixels at its edge or inside it.
+
+    @sc [decision:detection.zero_weight_interpolation]
 
     Parameters
     ----------
@@ -425,6 +432,7 @@ def wings(labels, peaks, height, threshold, beta=WING_BETA):
 
 
 # Annulus [pixels] whose median is the light an object stands on.
+# @sc [decision:detection.spurious_detection_cleaning]
 RING = 7, 11
 
 
@@ -508,8 +516,12 @@ def detect(filt, noise, nsigma, **rule):
 # SExtractor's apertures, in units of the footprint's elliptical radius: how far
 # the Kron radius and the growth curve are measured, and the Kron aperture as a
 # multiple of the Kron radius, with its smallest value.
+# @sc [decision:detection.photometry_parameters]
 REACH = 6.0
-KRON_FACTOR, KRON_MIN = 2.5, 3.5
+# @sc [decision:detection.photometry_parameters]
+KRON_FACTOR = 2.5
+# @sc [decision:detection.photometry_parameters]
+KRON_MIN = 3.5
 GROWTH_STEPS, GROWTH_FINE = 64, 5
 
 # SExtractor's FLAGS.
@@ -520,7 +532,10 @@ CROWDED, MERGED, SATURATED, TRUNCATED, APERTURE = 1, 2, 4, 8, 16
 def _light(image, level, var, labels, own, y, x, cy, cx):
     """Light above ``level`` and noise variance of a pixel, and whether they are
     its own. A pixel of another object or without data takes those of the pixel opposite
-    the centre ``(cy, cx)``, or nothing if that one is no better."""
+    the centre ``(cy, cx)``, or nothing if that one is no better.
+
+    @sc [decision:detection.blend_photometry_mask_type]
+    """
     ny, nx = image.shape
     lab = labels[y, x]
     if (lab == 0 or lab == own) and var[y, x] < np.inf:

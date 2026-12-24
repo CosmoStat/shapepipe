@@ -385,6 +385,8 @@ def counter_kernel(psf, strength=0.6, size=15, max_iter=12, tol=1e-4):
 def tile_filters(image, weight, wcs, ccds, **gates):
     """The filter of a tile's outlines, and its PSF-filtered image.
 
+    @sc [decision:detection.detection_kernel]
+
     Parameters
     ----------
     image, weight : numpy.ndarray

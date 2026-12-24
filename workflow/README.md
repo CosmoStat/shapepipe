@@ -58,7 +58,7 @@ the UNIONS catalogue and stock ngmix, the whole-survey run's configuration),
 | inputs | `tile_get_images`, `tile_uncompress`, `tile_find_exposures`, `exp_get_images`, `tile_gaia_stars`, `exp_gaia_stars` | fetch or link the coadds, the exposures in each one's header, and the Gaia stars around each tile and, where the PSF fit needs them, each exposure | CPU |
 | masking | `exp_split`, `exp_weightmask` | split each exposure by CCD; from its pixels, mask saturation, bleed trails and cosmic rays and make inverse-variance weights (`exposure_masking: survey` takes the delivered weights and flags) | CPU |
 | PSF | `exp_psf` | select stars and fit the PSF to their pixels over all CCDs together, with a colour term; or PSFEx on each CCD, smoothed over the focal plane (`psfex_reg_prior`) | pixel fit either; PSFEx CPU |
-| detection | `tile_detect` | SExtractor on the coadd, objects chosen on the coadd filtered with its own PSF, with object IDs, blend groups and star masks | CPU |
+| detection | `tile_detect` | find, split and measure the coadd's objects, chosen on the coadd filtered with its own PSF, with object IDs, blend groups and star masks | CPU |
 | photometry | `tile_tractor` | Tractor fits of every detection in each of `tractor.bands`, when it is set; a tile without an image and weight in one of the bands is an error | either |
 | photo-z | in `tile_tractor`, or `tile_frostz` | frostz redshifts and spectral moments, under `frostz_photoz: true` or `frostz.bundle` | either |
 | stamps | `tile_vignets` | each galaxy's epochs, with the PSF at its position, and in its own colour where the PSF model has one | CPU |
@@ -127,15 +127,19 @@ reproduces older runs is in the last column.
 | `psfex_reg_prior: stack5` | fits the PSF to the stars' pixels, all CCDs together, without PSFEx, and corrects it for each star's and each galaxy's colour | on held-out stars of 716 exposures, PSF size errors average 0.13%, against 0.37% for the PSFEx models of v2.1.0-rc.2, with less scatter in ellipticity (13σ) and size (30σ); the colour term takes the trend of size error with r−i from −1.66% to +0.03 ± 0.02% per magnitude | `fp_global` |
 | `psf_star_selection: star_selection_hsm_gaia_90` | PSF stars have adaptive-moment sizes within 12% of the stellar locus and are no Gaia binaries; 10% are held out | on 26 exposures the size window lowers the variance of the ellipticity residuals by 14.7 ± 2.0%; the ~1% of stars that are binaries scatter ~15 times more than the others | `star_selection` |
 | `psf_reserve_ref_n: 12` | the test that rejects a CCD's PSF on its held-out stars loosens below 12 of them | goes with holding out 10%; no measurement of its own found | `0` |
-| `detect_kernel: coadd_psf_map` | an object exists if it is found on the coadd filtered with its own PSF | a round filter picks noise peaks aligned against the PSF, which leaks the PSF into faint shapes | `null` |
-| `detect_thresh: 4.0` | the threshold on that image, in sigmas of its noise | on simulated tiles it finds as many galaxies as the round filter | not used |
-| `detect_segmentation: round` | outlines and neighbours come from an ordinary SExtractor run | outlines drawn on the PSF-filtered image merge close pairs along the PSF | not used |
-| `counter_psf_filter: true`, strength 0.6 | that ordinary run filters with a Gaussian stretched against the PSF | on 16 real tiles the excess of pairs merged along the PSF goes from +0.309 ± 0.081 to −0.003 ± 0.088 | `false` |
 | `per_image_detection: true` | detects, centres and masks again on each metacalibrated image | in simulated close pairs the shear bias goes from −0.11 to −0.002 ± 0.007 | |
 | `ngmix_backend: numba` | compiled metacalibration and fits on the CPU | the numbers of the GPU engine, to rounding | |
 | `tractor.sky_refit_sigma: 5.0` | refits, with a free sky, objects whose sky is off by more than 5σ | of 1,250 artefacts on bad i-band sky in two real tiles, 18 instead of 59 got a confident false redshift | `""` |
 | `tractor.n_workers: 8` | processes fitting one tile | speed only | |
 | `frostz.fused_with_tractor: true` | photo-z in memory, in the photometry's own job | speed only | |
+
+Detection has no settings in the run config: `config_exp_jax_psf.ini` and
+`config_tile_Sx.ini` hold its thresholds and sky meshes. A tile's object exists if it
+is found on the coadd filtered with its own PSF, because a round filter picks noise
+peaks aligned against the PSF, which leaks the PSF into faint shapes. Its outline
+comes from the coadd filtered with a Gaussian stretched against the PSF: on 16 real
+tiles the excess of pairs merged along the PSF goes from +0.309 ± 0.081 with a round
+filter to −0.003 ± 0.088.
 
 The PSF galaxies receive is fitted to the held-out stars too, so a correlation of
 galaxy shapes with those stars' residuals (τ₂) needs `psf_galaxies_held_out: true`.
@@ -374,7 +378,6 @@ Measured on candide (n03, RTX 8000; n36, L40S; CPU engines on n35 and n36, EPYC 
 | stage | key | CPU / GPU engine | tests | same inputs, real tile | faster on candide |
 |---|---|---|---|---|---|
 | pixel PSF fit | `psf_backend` | JAX / JAX | `test_pixel_psf_fit`: 1e-11 of the stamp's peak | three real exposures: 3e-8 of the peak, 5e-6 of the ellipticity's error; on one CPU, changing the last digit of the pixels moves one of them by 5e-9 | GPU: 11 exposures in 286 s on the RTX 8000, 1,355 s one after another on 2 cores |
-| detection map (`detect_kernel: coadd_psf_map`) | `detect_backend` | SciPy / JAX | `test_detection_image`: 0.003 of the map's noise | real image, simulated PSFs: 0.008 of the noise, beside a star of 2e4; 99.9% of pixels within 0.0005 | CPU: 1.8 s on one core, 3 to 4 s on the L40S with JAX's start, so `auto` is the CPU |
 | Tractor | `tractor.backend` | JAX, or NumPy / JAX | `test_tractor_*`: same shapes, flux 2e-4, and 2e-3 next to a source at S/N 3000 | same shapes: flux 4e-6 (median), at most 0.003 below S/N 70 outside close blends; GAaP at most 2e-4 there. Fitted shapes: see below | GPU: two tiles with photo-z in 547 s on the RTX 8000, 808 s on 8 cores |
 | frostz | `frostz.backend` | numba / JAX | `test_frostz`: Z_PHOT 0.0005, B_LN 2e-6 absolute | Z_PHOT 1e-7 absolute (median), within 0.01 for all but 48 of 37,237 galaxies | GPU: 37,000 galaxies in 4 s on the L40S, 48 s with numba on 2 cores |
 | ngmix | `ngmix_backend` | numba / JAX | `test_ngmix_*`, the GPU server's path included: 2e-12, and 4e-6 with per-image detection, which searches in float32; same detections, steps and flags | stamps around the tile's objects: 9e-12 over 6,277 rows, same detections, steps and flags | **CPU** on the RTX 8000: 81,000 objects took 8,556 s, against 6,999 s summed over one-core jobs, so it does less than one core. The L40S does the work of about four cores |
@@ -574,7 +577,7 @@ campaign that changes them changes them too. The defaults that differ are:
 - the PSF, the exposure masks and the CCD bounds (`config.yaml`'s
   `input_types:`);
 - the detection filter, under the simulation's known PSF: the kernel of the data's
-  detection is made from fitted PSFs, so these runs detect through SExtractor's
+  detection is made from fitted PSFs, so these runs detect through a
   round filter. A shear bias measured that way is not that of the data's detection;
 - the PSF's colour term, which no simulation has: its stars and galaxies share one
   colour;
@@ -588,7 +591,7 @@ real-data chain reaches the simulations with no second edit. Keep the diff of
 each overlay file to its `cfis/` original confined to input naming.
 
 `psf_model: fake` is the simulations' true PSF: the exposure stage runs only
-SExtractor (for the background maps the vignets read), and `tile_vignets` runs
+detection (for the background maps the vignets read), and `tile_vignets` runs
 `fake_interp_runner`, which writes the `galaxy_psf` product from `psf_dict`.
 With no PSF model there is nothing to persist per exposure, so `exp_persist`,
 `exp_maps` and the two merges after them do not run and `clean_exposure` does
@@ -849,7 +852,7 @@ profiles/<machine>/config.yaml  per cluster (fir, nibi, narval, rorqual, trilliu
   config symlink; `$SP_CONFIG` points straight at the committed directory.
 - **Pixels are masked on the exposures; the sky is masked by lookup.**
   `exp_weightmask` finds saturation, bleed trails and cosmic rays in each CCD
-  and writes the flag image SExtractor reads as `IMAFLAGS_ISO`, with the
+  and writes the flag image detection reads as `IMAFLAGS_ISO`, with the
   inverse-variance weights ngmix uses; it keeps the delivered image's static bad
   pixels. Everything fixed on the sky — star
   halos, manual masks, per-band coverage, MaxiMask — is supplied as

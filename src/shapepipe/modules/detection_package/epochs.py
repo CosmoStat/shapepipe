@@ -19,7 +19,7 @@ def ccd_candidate_mask(
 
     Flag catalogue positions that lie near a CCD's sky footprint.
 
-    @sc [decision:detection.epoch_membership_ccd_bounds,label:invariant] candidate-mask-is-superset
+    @sc [decision:detection.epoch_membership_ccd_bounds,label:invariant] tile-candidate-mask-is-superset
     The mask only prefilters the strict CCD_SIZE test in
     :func:`epochs`; it must keep every position that test could
     accept. Tightening it (margin, radius) silently drops epochs and lowers
@@ -86,14 +86,14 @@ def ccd_candidate_mask(
 def epochs(numbers, ra, dec, header, f_wcs_path, ccd_size, w_log=None):
     """Exposures and CCDs that cover each object of a tile.
 
-    @sc [decision:detection.epoch_membership_ccd_bounds,label:convention] epoch-bounds-strict-per-ccd
+    @sc [decision:detection.epoch_membership_ccd_bounds,label:convention] tile-epoch-bounds-strict-per-ccd
     An object is on a CCD when its inverse-projected pixel lies strictly inside
     CCD_SIZE (33, 2080, 1, 4612 committed), and each such CCD adds one to
     N_EPOCH. A WCS inversion that fails drops that one CCD's epoch for the
     objects near it, never the tile. CCD_N is the 0-based index that split_exp
     gives the CCD file and its header entry.
 
-    @sc [decision:preparation.epoch_provenance_from_tile_history,label:invariant] duplicate-history-cards-count-once
+    @sc [decision:preparation.epoch_provenance_from_tile_history,label:invariant] tile-history-cards-count-once
     Repeated HISTORY cards for one exposure yield one EPOCH HDU and count once
     in N_EPOCH, as find_exposures' deduplicated list does.
 

@@ -77,6 +77,9 @@ def detect_image(
 ):
     """Objects of an image.
 
+    @sc [decision:detection.tile_detection]
+    @sc [decision:detection.saturation_level]
+
     Parameters
     ----------
     image, weight : numpy.ndarray

@@ -34,7 +34,10 @@ def tile_detection_runner(
     module_config_sec,
     w_log,
 ):
-    """Define The Tile Detection Runner."""
+    """Define The Tile Detection Runner.
+
+    @sc [decision:detection.detection_source_mode]
+    """
     def option(name, kind=str):
         return kind(config.getexpanded(module_config_sec, name).strip())
 

@@ -18,7 +18,7 @@ TILE_ID
 # Survey-wide object ID, tile_id * 10**6 + NUMBER (make_cat).
 TILE_UNIQUE_ID
 
-# SExtractor number
+# Number in the tile's detection catalogue
 NUMBER
 
 # flags
@@ -132,7 +132,7 @@ FLUX_AUTO
 FLUXERR_AUTO
 FLUX_RADIUS
 
-# SNR from SExtractor
+# SNR under a Gaussian window, from detection
 SNR_WIN
 
 FWHM_IMAGE
