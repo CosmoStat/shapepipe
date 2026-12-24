@@ -25,16 +25,8 @@
 #                      shortly before its job and delete them afterwards, on a node
 #                      with internet, until every shard is done; rerun to go on
 #                      after a stop (workflow/scripts/shards.py).
-#   sp work -c FILE [ARGS...]
-#                      run a generic CPU/GPU pull worker inside any Slurm
-#                      allocation, pulling ready units from one shared queue
-#                      (workflow/scripts/worker.py).
 #   sp status [-c FILE] [-v]
 #                      per-shard state and cost (workflow/scripts/shards.py).
-#   sp serve -c FILE LOGS
-#                      inside an allocation, start one ngmix GPU server per GPU
-#                      and print the shell line that exports SP_NGMIX_SERVER
-#                      (workflow/scripts/gpu_servers.py).
 #   sp stage [-c FILE] [--connections N]
 #                      fetch the campaign's inputs (README.md, "What a run
 #                      reads") for `retrieve: symlink`; login node, resumable
@@ -167,7 +159,7 @@ use_tmpdir() {
   export TMPDIR="$1" APPTAINER_TMPDIR="$1" APPTAINERENV_TMPDIR="$1"
 }
 if [ "$PROFILE" = candide ] && [ -n "${SLURM_JOB_ID:-}" ] && [ -z "${SP_ALLOCATION_ROOT:-}" ] &&
-   { [ "$IN_ALLOCATION" = 1 ] || [ "${1:-}" = serve ] || [ "${1:-}" = work ]; }; then
+   [ "$IN_ALLOCATION" = 1 ]; then
   export SLURM_TMPDIR="${SLURM_TMPDIR:-/scratch/$USER/$SLURM_JOB_ID}"
   use_tmpdir "$SLURM_TMPDIR"
 fi
@@ -185,14 +177,6 @@ case "${1:-}" in
     [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: $1 needs -c FILE" >&2; exit 2; }
     verb="$1"; shift
     exec python "$SCRIPTS/shards.py" "$verb" "$SP_RUN_CONFIG" "$@" ;;
-  work)
-    [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: work needs -c FILE" >&2; exit 2; }
-    shift
-    exec python "$SCRIPTS/worker.py" -c "$SP_RUN_CONFIG" "$@" ;;
-  serve)
-    [ -n "${SP_RUN_CONFIG:-}" ] || { echo "sp: serve needs -c FILE" >&2; exit 2; }
-    shift
-    exec python "$SCRIPTS/gpu_servers.py" "$SP_RUN_CONFIG" "$@" ;;
 esac
 [ "$IN_ALLOCATION" = 0 ] || { echo "sp: --in-allocation applies to \`sp run\` only" >&2; exit 2; }
 

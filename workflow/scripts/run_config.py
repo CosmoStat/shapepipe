@@ -322,12 +322,26 @@ def fetches_exposure_gaia(config):
             and (lacks_gaia_binaries(config) or lacks_star_colours(config)))
 
 
+def unknown_keys(defaults_text, run_text):
+    """The top-level keys of a run config that config.yaml does not name, set or
+    commented out, and that no value of the run config uses as $key."""
+    known = set(re.findall(r"^\W*(\w+):", defaults_text, re.M))
+    used = {name for match in _VAR_RE.findall(run_text) for name in match}
+    return [k for k in yaml.safe_load(run_text) or {} if k not in known | used]
+
+
 def load(config_yaml, run_config=None):
     with open(config_yaml) as f:
-        config = yaml.safe_load(f) or {}
+        text = f.read()
+    config = yaml.safe_load(text) or {}
     if run_config:
         with open(run_config) as f:
-            config = merge(config, yaml.safe_load(f) or {})
+            run_text = f.read()
+        if unknown := unknown_keys(text, run_text):
+            sys.exit(f"sp: {run_config} sets {', '.join(unknown)}, which "
+                     "workflow/config.yaml does not have. A setting that is gone has "
+                     "one value now, in the rule or ini file that uses it.")
+        config = merge(config, yaml.safe_load(run_text) or {})
     return apply_defaults(config)
 
 

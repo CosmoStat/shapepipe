@@ -3,9 +3,7 @@
 
 `sp stage` and `sp stream` (shards.py) call `stage` on a node with internet. It
 fetches every tile it is given (image and weight in r and in each of the bands
-measured into `inputs.tiles`, and under `tile_detection: unions_catalogue` the
-UNIONS catalogue and segmentation map into `inputs.catalogues`) and the exposures
-the tile was stacked from (image, weight, flag) into `inputs.exposures`. The
+measured into `inputs.tiles`) and the exposures the tile was stacked from (image, weight, flag) into `inputs.exposures`. The
 HISTORY cards of the r coadd's header name them, which come from the archive
 without the image. Files come shard by shard, so that the first shards can run
 while the rest stage. A run that masks Gaia stars itself (run_config.fetches_gaia)
@@ -70,16 +68,6 @@ BAND_FILES = {
     "z": ("wishes_1/coadd_gold/WISHES.{x}.{y:03d}.z.fits",),
     "z2": (_PANSTARRS + ".z.fits", _PANSTARRS + ".z.weight.fits"),
 }
-CATALOGUE_FILES = ("tiles_DR6/CFIS.{x:03d}.{y:03d}.r.cat",
-                   "tiles_DR6/CFIS.{x:03d}.{y:03d}.r.seg.fits.fz")
-CERT = Path.home() / ".ssl" / "cadcproxy.pem"
-CONNECTIONS = 200
-PIECE = 32 << 20  # bytes asked of one connection
-BLOCK = 1 << 18   # bytes written at once: whole pages, since a shared disk first
-                  # reads, and waits for, a page that is written in part
-STALL_S = 60      # a connection that takes longer for a block is replaced
-SILENCE_S = 600   # the archive is taken to be down after so long without a byte
-REFUSED = 2       # exit status when the archive does not have a file as it should be
 EXP_FILES = [(".fits.fz", "pitcairn"), (".weight.fits.fz", "weights"),
              (".flag.fits.fz", "flags")]
 # The UNIONS sky masks of 29 Sep 2026, one HealSparse map per bit: size and md5.
@@ -189,16 +177,12 @@ def tile_ids(tile_list):
     return [line for line in lines if line]
 
 
-def tile_files(tile, inputs, bands=("r",), include_catalogues=True):
+def tile_files(tile, inputs, bands=("r",)):
     """{path on disk: URL} of a tile's files, the r image first."""
     x, y = map(int, tile.split("."))
-    wanted = [(path, "tiles") for band in dict.fromkeys(("r", *bands))
-              for path in BAND_FILES[band]]
-    if include_catalogues:
-        wanted += [(path, "catalogues") for path in CATALOGUE_FILES]
-    paths = [(path.format(x=x, y=y), root) for path, root in wanted]
-    return {Path(inputs[root]) / Path(path).name: f"{VAULT}/{path}"
-            for path, root in paths}
+    paths = [path.format(x=x, y=y) for band in dict.fromkeys(("r", *bands))
+             for path in BAND_FILES[band]]
+    return {Path(inputs["tiles"]) / Path(path).name: f"{VAULT}/{path}" for path in paths}
 
 
 def exp_paths(exp, inputs):
@@ -265,7 +249,7 @@ def exposure_ids(tile_fits):
 
 def r_image(tile, inputs):
     """{path on disk: URL} of a tile's r image alone."""
-    return dict([next(iter(tile_files(tile, inputs, include_catalogues=False).items()))])
+    return dict([next(iter(tile_files(tile, inputs).items()))])
 
 
 def tile_exposures(tiles, inputs):
@@ -274,11 +258,11 @@ def tile_exposures(tiles, inputs):
                    for e in exposure_ids(image)})
 
 
-def staged(tiles, inputs, bands=("r",), include_catalogues=True):
+def staged(tiles, inputs, bands=("r",)):
     """True when every survey file of the tiles and of their exposures is on disk."""
     exps = set()
     for t in tiles:
-        paths = list(tile_files(t, inputs, bands, include_catalogues))
+        paths = list(tile_files(t, inputs, bands))
         if not all(p.is_file() for p in paths):
             return False
         exps.update(exposure_ids(paths[0]))
@@ -606,11 +590,11 @@ def check_shared(shared):
                  + "\nMove them away, or name another directory, and run it again.")
 
 
-def check_archive(blocks, inputs, cert, include_catalogues=True):
+def check_archive(blocks, inputs, cert):
     """Stop, before anything is fetched, if the archive lacks a file of a tile."""
     absent = absent_from_archive(
         {dest: url for tiles, bands in blocks for t in tiles
-         for dest, url in tile_files(t, inputs, bands, include_catalogues).items()}, cert)
+         for dest, url in tile_files(t, inputs, bands).items()}, cert)
     if absent:
         sys.exit("sp stage: the archive does not have\n  "
                  + "\n  ".join(p.name for p in absent)
@@ -619,7 +603,7 @@ def check_archive(blocks, inputs, cert, include_catalogues=True):
 
 
 def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
-          include_catalogues=True, gaia=False, exposure_gaia=False, held=(),
+          gaia=False, exposure_gaia=False, held=(),
           exposure_list=None):
     """Fetch the images of blocks of tiles, [(tiles, bands), ...], in their order.
 
@@ -648,7 +632,7 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
     files = {f.dest: f.url for f in shared}
     for block, bands in blocks:
         for t in block:
-            files.update(tile_files(t, inputs, bands, include_catalogues))
+            files.update(tile_files(t, inputs, bands))
         for e in sorted({e for t in block for e in exposures[t]}):
             files.update((path, f"{VAULT}/{folder}/{path.name}") for path, (_, folder)
                          in zip(exp_paths(e, inputs), EXP_FILES))
