@@ -6,7 +6,6 @@ Module runner for ``vignetmaker``.
 
 """
 
-import os
 
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.vignetmaker_package import vignetmaker as vm
