@@ -717,8 +717,7 @@ tractor:
 #                      # in inputs.aux; "", as for simulations, fluxes keep
 #                      # the Galactic extinction (EXTINCTION_b = 0)
 #   dust_scale: 1.0
-#   backend: auto        # auto | gpu | cpu | jax | numpy
-#   n_iter: 12
+#   backend: auto        # auto | gpu | cpu | jax
 #   sky: false
   sky_refit_sigma: 5.0   # objects whose fitted sky is off by more than this many
                          # sigma in a band are refitted with a free sky; "", off, is
