@@ -2,10 +2,10 @@
 
 These checks need snakemake, which is a host tool and not in the image. Run them
 in the development container with snakemake installed on top (a writable sandbox,
-or a throwaway container), at the host pin range from `workflow/README.md`:
+or a throwaway container), in the version that `workflow/bin/sp` installs:
 
 ```bash
-uv pip install 'snakemake>=9,<10'
+uv pip install $(sed -n 's/^SNAKEMAKE=//p' workflow/bin/sp)
 python -m pytest tests/workflow -o addopts='' -q -p no:cacheprovider
 ```
 
@@ -47,7 +47,7 @@ Apply mutations only to a disposable checkout, run the named test, and require a
 
 | Check | Mutation probes |
 |---|---|
-| `test_rule_set_matches_input_mode` | Invert `PERSISTS_PSF`; omit `star_cat_targets()`; rename `final_cat_merge` to `merge_final_cats`. |
+| `test_rule_set_matches_input_mode` | Invert `PERSISTS_PSF`; rename `final_cat_merge` to `merge_final_cats`. |
 | `test_clean_exposure_waits_on_persist_iff_psf` | Drop the persist edge; make it unconditional under fake PSFs; drop a tile that reads the exposure. |
 | `test_final_cat_merge_reads_every_tile` | Drop one tile. |
 | `test_products_use_products_dir_and_run_name` | Rename either merged catalogue or the persist manifest; route products to scratch; derive `CAMPAIGN` from the products directory's basename. |

@@ -9,8 +9,6 @@ This module contains a wrapper class to prepare the PSFEx command line.
 import os
 import re
 
-from astropy.io import fits
-
 
 class PSFExCaller:
     """The PSFEx Caller.
@@ -140,34 +138,3 @@ class PSFExCaller:
             stderr2 = stdout
 
         return stdout, stderr2
-
-
-def add_star_photometry(outcat_path, star_path):
-    """Add Star Photometry.
-
-    Append the input stars' ``SNR_WIN`` and ``MAG_AUTO`` to PSFEx's output
-    catalogue, whose ``SOURCE_NUMBER`` is the star's 1-based row in the input.
-
-    Parameters
-    ----------
-    outcat_path : str
-        PSFEx output catalogue (FITS_LDAC), rewritten in place
-    star_path : str
-        The star catalogue PSFEx was run on
-
-    """
-    with (
-        fits.open(outcat_path, memmap=False) as cat,
-        fits.open(star_path, memmap=False) as star_cat,
-    ):
-        rows = cat["LDAC_OBJECTS"]
-        stars = star_cat["LDAC_OBJECTS"].data[rows.data["SOURCE_NUMBER"] - 1]
-        new = [
-            fits.Column(name, "1E", array=stars[name])
-            for name in ("SNR_WIN", "MAG_AUTO")
-            if name in stars.names
-        ]
-        cat["LDAC_OBJECTS"] = fits.BinTableHDU.from_columns(
-            rows.columns + fits.ColDefs(new), name="LDAC_OBJECTS"
-        )
-        cat.writeto(outcat_path, overwrite=True)

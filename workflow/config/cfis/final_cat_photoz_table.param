@@ -1,7 +1,0 @@
-# Written by make_cat where the galaxies' colours come from bpz_dir and bpz_table,
-# not frostz, whose own list (final_cat_frostz.param) has the same two columns.
-# The r-band spectral moments the object's PSF was evaluated at: its own, or
-# where PSF_COLOUR_OWN is 0 the reference colour of its PSF models. NaN for an
-# object without a colour of its own or a PSF.
-B_LN
-V_DCR

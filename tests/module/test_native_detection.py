@@ -174,12 +174,9 @@ def test_pixel_masks_and_star_locus():
     mn = np.zeros(n_stars + n_gals, dtype=np.int32)
     mn[:30] = nd.MASK_STAR_BODY | nd.MASK_STAR_HALO
     mn[30:35] = nd.MASK_PIXEL_DEFECT
-    ra = np.linspace(150.0, 150.2, n_stars + n_gals)
-    dec = np.full(n_stars + n_gals, 50.0)
+    binary = np.arange(n_stars + n_gals) == 0
     sf, mode = nd.select_tile_stars(
-        mag, fr, flg, mn, *rng.uniform(0, 1e4, (2, len(mag))),
-        ra=ra, dec=dec, bin_ra=ra[:1], bin_dec=dec[:1]
-    )
+        mag, fr, flg, mn, *rng.uniform(0, 1e4, (2, len(mag))), binary=binary)
     assert abs(mode - 2.10) < 0.05
     assert not sf[0]
     assert sf[1:30].sum() >= 25
@@ -205,7 +202,7 @@ def test_stars_are_found_on_both_sides_of_a_jump_in_seeing():
     assert chosen[~star].sum() < 0.15 * chosen.sum()
 
 
-def test_native_columns_through_the_catalogue(tmp_path):
+def test_native_columns_through_the_catalogue(tmp_path, monkeypatch):
     """The columns' values, as make_cat reads them from the file; and a tile
     without objects."""
     labels = np.zeros((64, 64), dtype=np.int32)
@@ -215,14 +212,10 @@ def test_native_columns_through_the_catalogue(tmp_path):
     weight = np.ones((64, 64), dtype=np.float32)
     image = np.zeros((64, 64), dtype=np.float32)
     gaia_path = tmp_path / "gaia.npz"
-    np.savez(
-        gaia_path,
-        ra=np.array([210.0]),
-        dec=np.array([54.0]),
-        star_ra=np.array([210.1]),
-        star_dec=np.array([54.1]),
-        phot_g_mean_mag=np.array([9.5]),
-    )
+    np.savez(gaia_path, ra=[210.1], dec=[54.1], phot_g_mean_mag=[9.5])
+    binaries = tmp_path / "binaries.npz"
+    np.savez(binaries, ra=[210.0], dec=[54.0])
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(binaries))
     # 7 objects: 5 clean stars, a Gaia binary and a galaxy, so that STAR_FLAG
     # holds both values.
     columns = {
@@ -276,13 +269,13 @@ def test_evaluate_psfex_supports_stack5_lanczos_and_reference_colour(tmp_path):
         .array.astype(np.float32)
     )
     psf_img = psf_img / (psf_img.sum() * samp * samp)
-    basis = np.zeros((3, n_mod, n_mod), dtype=np.float32)
+    basis = np.zeros((6, n_mod, n_mod), dtype=np.float32)
     basis[0] = psf_img
 
     col = fits.Column(
         name="PSF_MASK",
         format=f"{basis.size}E",
-        dim=f"({n_mod},{n_mod},3)",
+        dim=f"({n_mod},{n_mod},6)",
         array=basis[None],
     )
     hdu = fits.BinTableHDU.from_columns([col], name="PSF_DATA")

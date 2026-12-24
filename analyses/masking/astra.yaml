@@ -104,7 +104,7 @@ decisions:
       are never flagged). Delivered survey static bad pixels are preserved via
       PRESERVE_SURVEY_MASK while compact (<=50 px) delivered value-8 cosmic-ray islands
       are dropped and replaced by weightmask's L.A.Cosmic (objlim=5, dynamic_objlim=False),
-      and streak masking stays off by default. Exposure detection reads this flag and weight image
+      and satellite-trail masking is enabled by default. Exposure detection reads this flag and weight image
       (producing IMAFLAGS_ISO, which PSF star selection requires to be zero), and the
       multi-epoch vignet run cuts flag and weight stamps from the same stage; ngmix gives
       flagged or zero-weight pixels weight 0 and drops epochs more than 10% flagged
@@ -120,14 +120,14 @@ decisions:
       VIGNETMAKER_RUNNER.ME_IMAGE_PATTERN = flag, image, weight, background, background_rms.
     options:
       weightmask:
-        label: Per-CCD weightmask (histogram saturation, bleed trails, L.A.Cosmic CRs, rescaled inverse-variance weights)
+        label: Per-CCD weightmask (histogram saturation, bleed trails, L.A.Cosmic CRs, satellite trails, rescaled inverse-variance weights)
         description: >-
           Default for real data via exposure_masking: weightmask (config_exp_Wm.ini,
           weightmask_runner). Runs astroai/weightmask per CCD after exp_split,
           preserving delivered survey static bad pixels while dropping compact (<=50 px)
           value-8 CR islands in favour of weightmask's L.A.Cosmic (objlim=5,
-          dynamic_objlim=False), stripping DETECTED, and keeping streak masking off
-          by default. Resolves unflagged clipped saturated cores and bleed trails (#943)
+          dynamic_objlim=False), masking satellite trails by default, and stripping
+          DETECTED. Resolves unflagged clipped saturated cores and bleed trails (#943)
           and sharp-seeing faint-star CR starvation (#1030), feeding both exp_psf and
           tile_vignets.
       instrument_flags_only:
@@ -162,7 +162,7 @@ decisions:
       1 deg of M33 and every radius where the model is biased. It costs 0.5% of PSF stars
       survey-wide (CosmoStat/shapepipe#993). Halo bits 0 and 1 stay out because a star inside
       another star's halo is not thereby a bad PSF sample. The veto acts on the sample and on
-      locus placement: MASK_EXT is part of locus_nsigma's veto argument, so masked objects do
+      locus placement: MASK_EXT is part of hsm_t_rel's veto argument, so masked objects do
       not place the locus (star_selection_psf.star_selection_box). The workflow sets
       SP_STAR_MASK to the manual map under inputs.masks, or to none for a simulation run
       without masks, whose sky has no such objects: MASK_EXT is then 0. Values: MASK:star_selection.IMAFLAGS_ISO

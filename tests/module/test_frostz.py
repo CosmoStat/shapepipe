@@ -9,8 +9,9 @@ import pytest
 from shapepipe.modules.frostz_package.frostz import (
     BANDS,
     FrostzBundle,
-    FrostzPhotoz,
+    load_bundle,
     load_frostz_sed,
+    prior_magnitude,
 )
 
 N_TEMPLATE = 12
@@ -161,7 +162,6 @@ def test_each_bundle_is_fitted_with_its_own_templates(
 
 def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
     """Rows keep the order of the input, unfitted objects included."""
-    pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
     n = len(galaxies["z"])
     cols = {"OBJECT_ID": 10**12 + np.arange(n)[::-1]}
@@ -174,11 +174,8 @@ def test_process_writes_one_row_per_object(bundle_path, galaxies, tmp_path):
     cols["OK_r"][3] = False
     for band in BANDS:
         cols[f"OK_{band}"][7] = False
-    pq.write_table(pa.table(cols), tmp_path / "tractor_phot-000-000.parquet")
     out = tmp_path / "frostz_sed-000-000.parquet"
-    FrostzPhotoz(
-        tmp_path / "tractor_phot-000-000.parquet", bundle_path, out
-    ).process()
+    load_bundle(bundle_path).fit_catalogue(cols, output_path=out)
     table = pq.read_table(out).to_pydict()
     assert table["OBJECT_ID"] == cols["OBJECT_ID"].tolist()
     assert np.isnan(table["Z_PHOT"][7]) and not table["CHROM_VALID"][7]
@@ -194,7 +191,7 @@ def test_prior_magnitude_is_gaap_r_then_i():
     cat["OK_r"][1] = False
     for band in "rig":
         cat[f"OK_{band}"][2] = False
-    mag = FrostzPhotoz.prior_magnitude(cat)
+    mag = prior_magnitude(cat)
     np.testing.assert_allclose(
         mag, [23.9 - 2.5, 23.9 - 2.5 * np.log10(20), np.nan]
     )
@@ -222,7 +219,7 @@ def test_load_sed_checks_the_objects(tmp_path):
 
 def test_gaia_star_spectral_moments_and_faint_fallback():
     """Gaia (BP-RP, r) maps smoothly to DESI-calibrated b_ln, including past r=21.5."""
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+    from shapepipe.modules.jax_psf_package.colour_term import (
         FAINT_STAR_MAG_BLN,
         FAINT_STAR_MAG_KNOTS,
         gaia_star_spectral_moments,
@@ -265,9 +262,9 @@ def test_gaia_star_spectral_moments_and_faint_fallback():
     assert np.all(ok_nomag) and np.all(np.isfinite(b_nomag))
 
 
-def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
-    """Read Gaia BP-RP from .npz and .parquet and match within radius."""
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+def test_load_exposure_gaia_colours_matches_npz(tmp_path):
+    """Read Gaia BP-RP from .npz and match within radius."""
+    from shapepipe.modules.jax_psf_package.colour_term import (
         load_exposure_gaia_colours,
     )
 
@@ -289,26 +286,6 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
     np.testing.assert_allclose(got[:2], [1.0, 1.7], atol=1e-6)
     assert np.isnan(got[2])
 
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    pq_path = tmp_path / "gaia.parquet"
-    pq.write_table(
-        pa.table(
-            {
-                "ra": ra,
-                "dec": dec,
-                "phot_bp_mean_mag": bp,
-                "phot_rp_mean_mag": rp,
-            }
-        ),
-        pq_path,
-    )
-    got_pq = load_exposure_gaia_colours(
-        pq_path, q_ra, q_dec, match_radius_arcsec=1.0
-    )
-    np.testing.assert_allclose(got_pq[:2], [1.0, 1.7], atol=1e-6)
-    assert np.isnan(got_pq[2])
-
     # A catalogue covering a different part of the sky raises and names the file.
     with pytest.raises(ValueError, match=r"gaia\.npz.*no rows inside the exposure footprint"):
         load_exposure_gaia_colours(
@@ -319,18 +296,15 @@ def test_load_exposure_gaia_colours_matches_npz_and_parquet(tmp_path):
 def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     bundle_path, tmp_path
 ):
-    """FrostzPhotoz reads FLUX_SW in shape_weighted mode, handles 2-band
+    """frostz reads FLUX_SW in shape_weighted mode, handles 2-band
     partial tiles, marks r-only rows CHROM_VALID=False, and make_cat carries
     its columns and Tractor's into the final catalogue, row for row."""
     pa = pytest.importorskip("pyarrow")
     pq = pytest.importorskip("pyarrow.parquet")
-    from shapepipe.modules.frostz_package.frostz import BANDS, FrostzPhotoz
     from shapepipe.modules.make_cat_package.make_cat import (
         save_tile_table,
         write_final_cat,
     )
-
-    bundle = bundle_path
 
     # 3 objects: (0) 5-band with distinct SW vs Tractor colour, (1) 2-band r+i,
     # (2) r-only (single band -> CHROM_VALID=False, PSF_COLOUR_OWN=0).
@@ -374,13 +348,9 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     )
 
     sw_out = tmp_path / "frostz_sw.parquet"
-    tr_out = tmp_path / "frostz_tr.parquet"
-    res_sw = FrostzPhotoz(
-        phot_path, bundle, sw_out, flux_mode="shape_weighted"
-    ).process()
-    res_tr = FrostzPhotoz(
-        phot_path, bundle, tr_out, flux_mode="tractor"
-    ).process()
+    fit = load_bundle(bundle_path).fit_catalogue
+    res_sw = fit(cols, output_path=sw_out, flux_mode="shape_weighted")
+    res_tr = fit(cols, flux_mode="tractor")
 
     np.testing.assert_array_equal(res_sw["CHROM_VALID"], [True, True, False])
     np.testing.assert_array_equal(res_sw["NBAND"], [5, 2, 1])
@@ -414,49 +384,14 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
                         "-144-300", log)
 
 
-def test_load_exposure_own_star_colours(tmp_path):
-    """Read own multi-band star fluxes and map to (r-i, g-r, g-i)."""
-    pa = pytest.importorskip("pyarrow")
-    pq = pytest.importorskip("pyarrow.parquet")
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-        load_exposure_own_star_colours,
-    )
-
-    ra = np.array([210.0, 210.1])
-    dec = np.array([50.0, 50.1])
-    f_r = np.array([10 ** ((23.9 - 20.0) / 2.5), 10 ** ((23.9 - 19.0) / 2.5)])
-    f_i = np.array([10 ** ((23.9 - 19.0) / 2.5), 10 ** ((23.9 - 18.5) / 2.5)])
-    f_g = np.array([10 ** ((23.9 - 21.5) / 2.5), 10 ** ((23.9 - 20.0) / 2.5)])
-    pq_path = tmp_path / "own_stars.parquet"
-    pq.write_table(
-        pa.table(
-            {
-                "RA": ra,
-                "DEC": dec,
-                "FLUX_SW_g": f_g,
-                "FLUX_SW_r": f_r,
-                "FLUX_SW_i": f_i,
-            }
-        ),
-        pq_path,
-    )
-    q_ra = np.array([210.0, 210.1, 210.5])
-    q_dec = np.array([50.0, 50.1, 50.5])
-    got = load_exposure_own_star_colours(pq_path, q_ra, q_dec)
-    np.testing.assert_allclose(got["r_i"][:2], [1.0, 0.5], atol=1e-5)
-    np.testing.assert_allclose(got["g_r"][:2], [1.5, 1.0], atol=1e-5)
-    np.testing.assert_allclose(got["g_i"][:2], [2.5, 1.5], atol=1e-5)
-    assert np.isnan(got["r_i"][2])
-
-
 def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path):
     """FrostzTrainer fits zero points, template corrections and priors from
     photometry and spectra, and writes a bundle FrostzBundle loads and scores."""
-    from shapepipe.modules.frostz_package.bundle import (
+    from shapepipe.modules.frostz_package.train import (
         N_GROUPS,
+        FrostzTrainer,
         r_band_moments,
     )
-    from shapepipe.modules.frostz_package.train import FrostzTrainer
 
     wave_um = np.geomspace(0.0912, 2.0, 240)
     lam_band = np.array([0.368, 0.482, 0.640, 0.754, 0.891, 0.868])

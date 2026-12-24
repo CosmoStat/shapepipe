@@ -454,7 +454,6 @@ def collect_tile_ids_image_sims(patch_path):
     """
     id_pattern = re.compile(r"^\d+\.\d+$")
     # Use the first existing tiles root: direct, product/, then products/.
-    # See workflow/scripts/clean_tile.py for persistent catalogue ownership.
     result = []
     for sub in ("tiles", os.path.join("product", "tiles"),
                 os.path.join("products", "tiles")):

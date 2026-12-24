@@ -27,7 +27,7 @@ def compressed(hdu):
     """The HDUs that take the place of one: itself, unless it holds real pixels."""
     if not (hdu.is_image and hdu.header["NAXIS"] == 2 and hdu.header["BITPIX"] < 0):
         return [hdu]
-    # The dither depends on the pixels alone: the same image gives the same file.
+    # The dither depends on the pixels alone: the same image gives the same copy.
     image = fits.CompImageHDU(
         hdu.data, hdu.header, compression_type="RICE_1", quantize_level=NOISE_STEPS,
         quantize_method=SUBTRACTIVE_DITHER_2, dither_seed=DITHER_SEED_CHECKSUM)

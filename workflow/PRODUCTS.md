@@ -66,25 +66,20 @@ cuts.
 
 ## Stars
 
-Each row of `exposures/<exp>` is a validation star: every fitted star when
-no reserve is held out (`psf_star_selection: star_selection_hsm_gaia_all`),
-or each held-out reserve star when a split is used (every other selection).
-Under the default `star_selection_gaia_single`, stars kept out of the fit because they are not
-certainly single are rows too: `GAIA_BINARY` is 0 for the stars held out as a test, 1 for a
+Each row of `exposures/<exp>` is a validation star: one of the 10% held out of the PSF fit,
+or one kept out of it because it is not certainly single: `GAIA_BINARY` is 0 for the stars held out as a test, 1 for a
 binary and 2 for a star Gaia DR4 does not show to be single. Statistics of the PSF take 0.
 `HSM_*_STAR` are the star's moments; `HSM_*_PSF` are those of the PSF model without this star
-(without the held-out reserve when a reserve is used, or with the saved
-leave-one-out shift from `STAR_FIT` added before rendering when every star is
-fitted); `HSM_*_PSF_GAL` those of the PSF model galaxies receive, at the
+(the fit without the held-out reserve); `HSM_*_PSF_GAL` those of the PSF model galaxies receive, at the
 magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is the
-pull of the star (or reserve) alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
+pull of the reserve alone; `HSM_*_PSF_GAL_ZEROFLUX` those of the
 galaxies' model in the zero-flux limit of the brighter-fatter effect, as
 galaxies receive it. All are at the star's position and colour. **Do not
-correlate one-star-out `HSM_*_PSF` residuals directly across star pairs as if
+correlate the fitted stars' leave-one-out residuals across star pairs as if
 stars were independent:** each star pulls the model at its neighbours, giving
 `rho_1` the wrong sign; compute pair-out residuals from `STAR_FIT` via
 `shapepipe.modules.psfex_reg_package.star_fit.rebuild_exposure_precision`.
-Galaxies receive the fit to every selected star, any reserve included. Under `psf_galaxies_held_out: true` galaxies receive the fit
+Galaxies receive the fit to every selected star, the reserve included. Under `psf_galaxies_held_out: true` galaxies receive the fit
 without the held-out stars, so `PSF_GAL` equals `PSF`. With `SP_TRUE_PSF_DIR`
 both `PSF_GAL` sets are the simulation's input model, and with
 `SP_GIVEN_PSF_DIR` all sets are the given model's; one that depends on flux and was written without the

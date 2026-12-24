@@ -27,7 +27,7 @@ def _completeness():
 def _exposure(tmp_path, n_ccd, reg=1):
     """An exp_psf run dir whose per-CCD runners produced n_ccd CCDs."""
     counts = {"detection_runner": (120, ""), "mask_query_runner": (40, ""),
-              "setools_runner": (2 * n_ccd, "rand_split"), "star_colour_runner": (2 * n_ccd, ""),
+              "setools_runner": (2 * n_ccd, "rand_split"),
               "psfex_runner": (2 * n_ccd, ""), "psfex_reg_runner": (reg, ""),
               "psfex_interp_runner": (n_ccd, "")}
     for runner, (n, sub) in counts.items():
@@ -43,7 +43,7 @@ def test_ccd_without_psf_stars_warns(tmp_path, monkeypatch):
     ok, details = _completeness().check_counts("exp_psf", _exposure(tmp_path, 38))
     assert ok
     short = {r for r, n, expect, warn in details if n < expect}
-    assert short == {"setools_runner", "star_colour_runner", "psfex_interp_runner"}
+    assert short == {"setools_runner", "psfex_interp_runner"}
 
 
 def test_exposure_without_regularised_psf_fails(tmp_path, monkeypatch):

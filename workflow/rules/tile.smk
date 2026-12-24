@@ -4,8 +4,8 @@
                                                          -> tile_vignets -> tile_ngmix x N
                        -> tile_merge_cats -> tile_make_cat -> tile_aperture
 
-tile_gaia_stars runs on real data, tile_tractor when tractor.bands is named, tile_aperture
-with aperture_photometry (config.yaml).
+tile_tractor runs with tractor.bands, tile_aperture with photo-z and aperture_photometry
+(config.yaml).
 
 A tile waits for the manifests of its exposures. ShapePipe finds their files through the
 "forest", a directory of links per tile (build_forest.py), which is $SP_EXP.
@@ -13,8 +13,6 @@ A tile waits for the manifests of its exposures. ShapePipe finds their files thr
 ShapePipe makes no masks for tiles. Sky-fixed masks reach the tile as catalogue columns:
 tile_make_cat queries the configured HealSparse maps at every object's (RA, Dec).
 """
-
-from build_gaia_binaries import TILE_PAD_DEG
 
 # The rows of the tile's catalogue, or the patches of its sky, that each ngmix chunk
 # measures: tile_vignets writes them once, so that the chunks share one partition.
@@ -73,48 +71,25 @@ rule tile_merge_headers:
     shell:
         sp_shell("tile_merge_headers", "config_tile_Mh_exp.ini")
 
-# The Gaia DR3 stars around the tile, for MASK_NATIVE's star halo and body bits
-# and STAR_FLAG's binary veto: one query of ESA's archive (~20 s, ~100 kB), or
-# the file `sp stage` put in inputs.gaia. No ShapePipe stage: no manifest.
-if FETCH_GAIA:
-
-    rule tile_gaia_stars:
-        output:
-            stars = f"{TILE_DIR}/gaia_stars.npz"
-        params:
-            staged = lambda wc: f"{INPUTS.get('gaia') or ''}/gaia-{wc.tile}.npz",
-        priority: 60
-        threads: 1
-        retries: 3
-        resources:
-            mem_mb = 2000,
-        shell:
-            "if [ -f '{params.staged}' ]; then cp '{params.staged}' {output.stars}; else "
-            f"python {SCRIPTS}/build_gaia_binaries.py --tile-list <(echo {{wildcards.tile}})"
-            f" --pad-deg {TILE_PAD_DEG} --include-stars --output {{output.stars}}; fi"
-
-
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest,
                  "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json"}
-if FETCH_GAIA:
-    DETECT_INPUTS["gaia"] = rules.tile_gaia_stars.output.stars
 # The filters are made from the exposures' fitted PSFs.
 if PSF_MODEL == "psfex":
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
 
 
-def detect_env(tile):
+def detect_env():
     """tile_detect's exports: which PSF models to read, the Gaia stars and, for
     image simulations (their trimmed CCDs), the epoch-membership CCD bounds."""
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
     if INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
-    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
-        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-    if GAIA_STAR_CAT or FETCH_GAIA:
-        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT or f"{tile_dir(tile)}/gaia_stars.npz"
+    if GAIA_STAR_CAT:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
+    if GAIA_BINARY_CAT:
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     return env
 
 
@@ -127,7 +102,7 @@ rule tile_detect:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
         pre = lambda wc: unit_pre(
-            "tile_detect", wc.tile, env=detect_env(wc.tile),
+            "tile_detect", wc.tile, env=detect_env(),
             forest=forest_dir(wc.tile) if PSF_MODEL == "psfex" else None),
     priority: 240
     threads: 4
@@ -142,23 +117,18 @@ if TRACTOR_PHOTOMETRY:
 
     def tractor_env():
         """Environment exports for config_tile_Tr.ini."""
-        def commas(value):
-            return value if isinstance(value, str) else ",".join(value)
-
         env = {
-            "SP_TRACTOR_BAND_DIRS": commas(TRACTOR_CFG["band_dirs"]),
-            "SP_TRACTOR_BANDS": commas(TRACTOR_CFG["bands"]),
+            "SP_TRACTOR_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
+            "SP_TRACTOR_BANDS": ",".join(TRACTOR_BANDS),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map") or ""),
-            "SP_TRACTOR_BACKEND": str(TRACTOR_CFG.get("backend", "auto")),
         }
         if FROSTZ_PHOTOZ:
-            env["SP_FROSTZ_BUNDLE"] = str(FROSTZ_CFG["bundle"])
-            env["SP_FROSTZ_BACKEND"] = str(FROSTZ_CFG.get("backend", "auto"))
+            env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
         return env
 
-    # On a GPU the JAX server fits the tile, and two threads load its bands.
-    TRACTOR_THREADS = (2 if JAX_SERVER and TRACTOR_CFG.get("backend", "auto") != "cpu"
-                       else int(TRACTOR_CFG["n_workers"]))
+    # Processes fitting the tile, photo-z's threads included. On a GPU the JAX server
+    # fits it, and two threads load its bands.
+    TRACTOR_THREADS = 2 if JAX_SERVER else 8
 
     rule tile_tractor:
         input:
@@ -204,13 +174,7 @@ def _exposure_reader_env(tile):
     env = {}
     if PSF_GALAXIES_HELD_OUT:
         env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
-    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
-        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
-    if BPZ_DIR:
-        env["SP_BPZ_DIR"] = BPZ_DIR
-    if BPZ_TABLE:
-        env["SP_BPZ_TABLE"] = BPZ_TABLE
-    if FROSTZ_PHOTOZ and CHROMATIC_PSF and tile is not None:
+    if CHROMATIC_PSF:
         env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
@@ -342,9 +306,7 @@ rule tile_make_cat:
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
-                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
-                 **({"SP_BPZ_DIR": BPZ_DIR, "SP_BPZ_TABLE": BPZ_TABLE}
-                    if BPZ_DIR and BPZ_TABLE else {})},
+                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {})},
         ),
     priority: 80
     threads: 1
@@ -362,17 +324,14 @@ rule tile_make_cat:
 
 # --- photometry of each image -------------------------------------------------
 # Fluxes and photo-z of every row of the catalogue on its own five images.
-if APERTURE_CFG:
+if APERTURE_PHOTOMETRY:
 
     def aperture_env():
-        def commas(value):
-            return value if isinstance(value, str) else ",".join(value)
-
         return {
-            "SP_APERTURE_BAND_DIRS": commas(APERTURE_CFG["band_dirs"]),
-            "SP_APERTURE_BANDS": commas(APERTURE_CFG["bands"]),
-            "SP_APERTURE_DUST_MAP": str(APERTURE_CFG["dust_map"]),
-            "SP_APERTURE_BUNDLE": str(APERTURE_CFG["bundle"]),
+            "SP_APERTURE_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
+            "SP_APERTURE_BANDS": ",".join(TRACTOR_BANDS),
+            "SP_APERTURE_DUST_MAP": TRACTOR_CFG["dust_map"],
+            "SP_APERTURE_BUNDLE": FROSTZ_BUNDLE,
         }
 
     rule tile_aperture:
@@ -406,7 +365,7 @@ rule clean_tile:
     input:
         lambda wc: final_cat(wc.tile),
         rules.tile_make_cat.output.stats,
-        lambda wc: [aperture_phot(wc.tile)] if APERTURE_CFG else []
+        lambda wc: [aperture_phot(wc.tile)] if APERTURE_PHOTOMETRY else []
     output:
         touch(f"{TILE_DIR}/cleaned")
     params:
@@ -435,5 +394,5 @@ rule final_cat_merge:
         # final_cat.param followed by the optional stages' lists.
         f" --param-file <(cat '{CONFIG_DIR}/final_cat.param'"
         + "".join(f" '{path}'" for path in FINAL_CAT_EXTRA_PARAMS) + ")"
-        + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_CFG else "") +
+        + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_PHOTOMETRY else "") +
         f" --snapshot-json '{SNAPSHOT_JSON}'"

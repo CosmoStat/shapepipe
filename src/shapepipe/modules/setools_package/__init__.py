@@ -102,6 +102,11 @@ and the ratios; in this case two files ``star_split_ratio_20-<num>.fits`` and
 ``star_split_ratio_80-<num>.fits`` are created, where ``<num>`` is the pipeline
 number of the (single-exposure single-HDU) image that is processed.
 
+``MAX_TRAIN`` limits the larger subsample to so many objects, drawn at random.
+``TRAIN_VETO`` lists masks whose objects go to the smaller one, where the column
+named by ``VETO_COL`` holds the number of the first mask an object is in, and 0 for
+the others.
+
 Entries in the ``MASK`` and ``STATS`` sections, lines can contain basic
 relational operations, and functions.
 

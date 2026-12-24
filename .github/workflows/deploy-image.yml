@@ -8,7 +8,8 @@ name: Docker image — build, test, publish
 #   pull_request → build + test, no publish (covers fork PRs, which have no
 #                  registry token)
 #   push (any branch) → build + test + publish, tagged with the branch name
-#                  (e.g. :develop)
+#                  (e.g. :develop) and with the checksum of the Dockerfile
+#                  and uv.lock (:env-<12 digits>), which the workflow pulls
 #   push (a v* tag) → build + test + publish, tagged with the tag name
 #                  (e.g. :v2.1.0-edge.1): the image of a catalogue version
 #
@@ -50,11 +51,21 @@ jobs:
         with:
           driver-opts: network=host
 
+      # The name by which a checkout finds its image (workflow/scripts/container.py).
+      - name: Tag of the environment
+        id: environment
+        run: echo "tag=env-$(cat Dockerfile uv.lock | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+
       - name: Tags
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          tags: |
+            type=ref,event=branch
+            type=ref,event=tag
+            type=ref,event=pr
+            type=raw,value=${{ steps.environment.outputs.tag }}
 
       # ----------------------------------------------------------------
       # Build + test (every event)
@@ -145,7 +156,7 @@ jobs:
         run: |
           IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
           docker run --rm -e SHAPEPIPE_ON_CANDIDE=0 "$IMAGE" bash -c \
-            "uv pip install 'snakemake>=9,<10' && pytest -rX --no-cov tests/workflow"
+            "uv pip install \$(sed -n 's/^SNAKEMAKE=//p' workflow/bin/sp) && pytest -rX --no-cov tests/workflow"
 
       # ----------------------------------------------------------------
       # Publish (push events only — never on pull_request, incl. forks).

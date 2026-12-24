@@ -1,31 +1,24 @@
-"""Unit and property tests for pure-NumPy PhotoPipe BPZ chromatic PSF hooks."""
+"""Unit and property tests for the colour term of the pixel PSF, without JAX."""
 
-import json
 import logging
 import math
 from pathlib import Path
 
 import h5py
 import numpy as np
+import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 from sqlitedict import SqliteDict
 
-from shapepipe.modules.jax_psf_package.bpz_chromatic import (
-    LAM_REF_NM,
+from shapepipe.modules.jax_psf_package.colour_term import (
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
     MEGACAM_CALIBRATED,
-    BPZChromaticTable,
-    _read_photopipe_row_group,
-    candidate_tiles_for_sky_box,
     evaluate_chromatic_3_from_header,
     focal_plane_arcmin,
-    load_exposure_star_colours,
-    load_tile_bpz,
-    parse_tile_id,
-    star_spectral_moments,
 )
 from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
@@ -35,31 +28,6 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.pipeline.config import CustomParser
 from tests.module.test_make_cat import _write_ngmix_cat
-
-CONFIG = Path(__file__).resolve().parents[2] / "workflow" / "config" / "cfis"
-
-
-def _write_synthetic_bpz_npz(path: Path, lam0: float = 640.0):
-    z_grid = np.linspace(0.0, 3.5, 36)
-    tb_grid = np.linspace(1.0, 6.0, 11)
-    zz, tt = np.meshgrid(z_grid, tb_grid, indexing="ij")
-    # Smooth realistic lam_eff [nm] in MegaCam r.MP9602
-    lam_eff = 640.0 + 4.0 * np.sin(zz) - 1.5 * (tt - 3.0)
-    var_ln = np.full_like(lam_eff, 0.0044)
-    # b_ln(lam0) = -<ln(lam/lam0)> = -ln(lam_eff/lam0) + 0.5*var_ln
-    b_ln = -np.log(lam_eff / lam0) + 0.5 * var_ln
-    v_dcr = 0.0048 + 0.0002 * (tt - 3.5) / 2.5
-    np.savez(
-        path,
-        z_grid=z_grid,
-        tb_grid=tb_grid,
-        lam_eff=lam_eff,
-        b_ln=b_ln,
-        var_ln=var_ln,
-        V_dcr=v_dcr,
-    )
-    return z_grid, tb_grid, lam_eff, b_ln, var_ln, v_dcr
-
 
 def _write_synthetic_psf_fits(path: Path, ccd: int, *, sampling: float = 0.7, lanczos_a: int = 7, chrom_mode: str = "phys_prior"):
     n_mod = 73
@@ -113,9 +81,6 @@ def _write_synthetic_psf_fits(path: Path, ccd: int, *, sampling: float = 0.7, la
     hdr["JPSF_TPS"] = 0.16
     hdr["JPSF_RBL"] = MEAN_STAR_BLN_644
     hdr["JPSF_RVD"] = MEAN_STAR_VDCR
-    hdr["JPSF_CDT"] = 0.0
-    hdr["JPSF_CG1"] = 0.0
-    hdr["JPSF_CG2"] = 0.0
 
     sf_grid = np.zeros((2, 3, 12, 6), dtype=np.float32)
     sf_stamps = np.stack([dg1, dg2, dlnT], axis=0).astype(np.float32)
@@ -131,37 +96,6 @@ def _write_synthetic_psf_fits(path: Path, ccd: int, *, sampling: float = 0.7, la
     return hdr
 
 
-def test_bpz_table_reference_alignment_and_validity(tmp_path):
-    p640 = tmp_path / "bpz_640.npz"
-    p644 = tmp_path / "bpz_644.npz"
-    _write_synthetic_bpz_npz(p640, lam0=640.0)
-    _write_synthetic_bpz_npz(p644, lam0=LAM_REF_NM)
-
-    t640 = BPZChromaticTable(p640)
-    t644 = BPZChromaticTable(p644)
-    np.testing.assert_allclose(t640.b_ln, t644.b_ln, atol=1e-12)
-
-    rng = np.random.default_rng(42)
-    zb = rng.uniform(0.0, 3.5, size=200)
-    tb = rng.uniform(1.0, 6.0, size=200)
-    nf = rng.integers(0, 6, size=200)
-    b1, v1, ok1 = t640.evaluate(zb, tb, nf, min_filt=2)
-    b2, v2, ok2 = t644.evaluate(zb, tb, nf, min_filt=2)
-    np.testing.assert_array_equal(ok1, nf >= 2)
-    np.testing.assert_array_equal(ok1, ok2)
-    np.testing.assert_allclose(b1, b2, atol=1e-12)
-    np.testing.assert_allclose(v1, v2, atol=1e-12)
-
-    # Out-of-bounds and NaN inputs fall back cleanly to valid=False and reference SED
-    zb_bad = np.array([-0.1, 3.8, 0.5, np.nan, 1.0])
-    tb_bad = np.array([2.0, 2.0, 0.5, 2.0, 2.0])
-    nf_bad = np.array([4, 4, 4, 4, 1])
-    b_bad, v_bad, ok_bad = t640.evaluate(zb_bad, tb_bad, nf_bad, min_filt=2)
-    assert not np.any(ok_bad)
-    np.testing.assert_allclose(b_bad, MEAN_STAR_BLN_644)
-    np.testing.assert_allclose(v_bad, MEAN_STAR_VDCR)
-
-
 def test_header_chromatic_matches_physical_formula_and_zero_fallback():
     rng = np.random.default_rng(123)
     n = 64
@@ -173,16 +107,13 @@ def test_header_chromatic_matches_physical_formula_and_zero_fallback():
 
     hdr = fits.Header(
         {
-            "JPSF_CM": "phys_eb",
+            "JPSF_CM": "phys_prior",
             "JPSF_TZ2": 0.42,
             "JPSF_DU1": -0.71,
             "JPSF_DU2": 0.70,
             "JPSF_TPS": 0.15,
             "JPSF_RBL": MEAN_STAR_BLN_644,
             "JPSF_RVD": MEAN_STAR_VDCR,
-            "JPSF_CG1": 0.012,
-            "JPSF_CG2": -0.008,
-            "JPSF_CDT": 0.05,
         }
     )
     d3 = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
@@ -215,7 +146,7 @@ def test_interpsfex_applies_chromatic_shift_on_top_and_bottom_ccds(tmp_path, ccd
         str(galcat_path),
         str(tmp_path),
         "-144-300",
-        logging.getLogger("test_bpz_chrom"),
+        logging.getLogger("test_colour_term"),
     )
 
     pos = np.array([[500.0, 1200.0], [1500.0, 3400.0], [1024.0, 2306.0]])
@@ -249,133 +180,12 @@ def test_interpsfex_applies_chromatic_shift_on_top_and_bottom_ccds(tmp_path, ccd
         np.testing.assert_allclose(dlnT_meas, expected[i, 2], atol=1e-3, rtol=0.05)
 
 
-def test_tile_parsing_and_ra_wrap():
-    assert parse_tile_id("-144-300") == ("144.300", "144")
-    assert parse_tile_id("000.227") == ("000.227", "000")
-    assert parse_tile_id("12-234") == ("012.234", "012")
-
-    # RA wrapping across 359.8 -> 0.2 at Dec ~ 23.5 deg
-    tiles = candidate_tiles_for_sky_box(np.array([359.8, 0.2]), np.array([23.4, 23.6]))
-    tids = {t for _, t in tiles}
-    assert "000.227" in tids
-    assert len(tiles) < 30
-
-    # Pickles star spectral moments sanity: bluer star has larger b_ln
-    b, v, ok = star_spectral_moments(r_i=np.array([0.05, 1.0]), g_r=np.array([0.3, 1.4]))
-    assert np.all(ok)
-    assert b[0] > b[1]
-    assert v[0] > v[1]
-
-
-def _write_extract(directory, tile, ra, dec, status="ok"):
-    """A photo-z extract of one RA strip: ``tile`` with one row per position."""
-    import pyarrow as pa
-    import pyarrow.parquet as pq
-
-    directory.mkdir(exist_ok=True)
-    n = len(ra)
-    pq.write_table(
-        pa.table({"ALPHA_J2000": ra, "DELTA_J2000": dec, "Z_B": np.full(n, 0.6),
-                  "T_B": np.full(n, 2.5), "NBPZ_FILT": np.full(n, 5)}),
-        directory / f"ra={tile[:3]}.parquet")
-    entry = {"status": status, "row_group": 0 if status == "ok" else None}
-    (directory / f"ra={tile[:3]}.json").write_text(json.dumps({"tiles": {tile: entry}}))
-    return directory
-
-
-def _write_manifest(directory, **tiles):
-    """An extract of the strip ra=144 without a Parquet file."""
-    directory.mkdir()
-    (directory / "ra=144.json").write_text(json.dumps(
-        {"tiles": {name.replace("_", "."): entry for name, entry in tiles.items()}}))
-    return directory
-
-
 TILE_RA, TILE_DEC = np.array([144.0, 144.1]), np.array([60.0, 60.0])
 
 
-@pytest.fixture
-def load(tmp_path):
-    path = tmp_path / "bpz.npz"
-    _write_synthetic_bpz_npz(path)
-    table = BPZChromaticTable(path)
-    return lambda directory, tile="-144-300": load_tile_bpz(
-        directory, tile, TILE_RA, TILE_DEC, table)
-
-
-def test_a_listed_tile_gives_its_photoz(tmp_path, load):
-    got = load(_write_extract(tmp_path / "x", "144.300", TILE_RA[:1], TILE_DEC[:1]))
-    assert got["tile_found"] and got["valid"].tolist() == [True, False]
-
-
-@pytest.mark.parametrize("entry", [
-    {"status": "missing", "rows": 0, "row_group": None},
-    {"status": "ok", "rows": 0, "row_group": None},
-])
-def test_a_tile_the_release_has_no_photoz_for_falls_back(tmp_path, load, entry):
-    """Listed without a catalogue or without a row, whether or not its strip has
-    a Parquet file; the reader of star colours passes over it too."""
-    bare = _write_manifest(tmp_path / "bare", **{"144_300": entry})
-    beside = _write_extract(tmp_path / "beside", "144.301", TILE_RA, TILE_DEC)
-    manifest = json.loads((beside / "ra=144.json").read_text())
-    manifest["tiles"]["144.300"] = entry
-    (beside / "ra=144.json").write_text(json.dumps(manifest))
-    for extract in (bare, beside):
-        got = load(extract)
-        assert not got["tile_found"] and not got["valid"].any()
-        assert _read_photopipe_row_group(extract, "144", "144.300", ["Z_B"]) is None
-
-
-@pytest.mark.parametrize("tile", ["-144-301", "-145-300"])
-def test_an_unlisted_tile_falls_back_in_a_complete_extract_only(tmp_path, load, tile):
-    """PhotoPipe never processed it, or the extract stops short of it."""
-    extract = _write_extract(tmp_path / "x", "144.300", TILE_RA, TILE_DEC)
-    name = tile[1:].replace("-", ".")
-    with pytest.raises(ValueError, match=rf"{name} is not in .*/x', .*COMPLETE.*partial"):
-        load(extract, tile)
-    (extract / "COMPLETE").touch()
-    got = load(extract, tile)
-    assert not got["tile_found"] and not got["valid"].any()
-
-
-def test_a_damaged_extract_raises_even_when_complete(tmp_path, load):
-    for status in ("unreadable", "queued"):
-        extract = _write_manifest(
-            tmp_path / status, **{"144_300": {"status": status, "row_group": None}})
-        (extract / "COMPLETE").touch()
-        with pytest.raises(ValueError, match=rf"144\.300 is {status} .*ra=144\.json"):
-            load(extract)
-    extract = _write_manifest(tmp_path / "x", **{"144_300": {"status": "ok", "row_group": 0}})
-    (extract / "COMPLETE").touch()
-    with pytest.raises(FileNotFoundError, match=r"x/ra=144\.parquet.*144\.300"):
-        load(extract)
-
-
-def test_a_path_that_is_no_extract_raises(tmp_path, load):
-    """For the galaxies and for the PSF stars, which read the tiles around them."""
-    empty = tmp_path / "empty"
-    empty.mkdir()
-    (empty / "COMPLETE").touch()
-    for path, error in ((tmp_path / "nowhere", NotADirectoryError), (empty, FileNotFoundError)):
-        with pytest.raises(error, match=path.name):
-            load(path)
-        with pytest.raises(error, match=path.name):
-            load_exposure_star_colours(path, TILE_RA, TILE_DEC)
-
-
-class _Log:
-    def __init__(self):
-        self.lines = []
-
-    def info(self, msg, *args):
-        self.lines.append(msg)
-
-    warning = info
-
-
-def _tile_psf(tmp_path, bpz_dir, table):
+def _tile_psf(tmp_path, frostz_sed):
     """The multi-epoch PSF of three objects on two exposures of tile 144.300,
-    the second without a PSF model; returns the interpolator's log."""
+    the second without a PSF model; returns the tile's catalogue and its PSFs."""
     good, declined = "2236653", "2236654"
     wcs = WCS(naxis=2)
     wcs.wcs.crpix = [1024.0, 2306.0]
@@ -407,58 +217,40 @@ def _tile_psf(tmp_path, bpz_dir, table):
     fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(name="LDAC_IMHEAD"),
                   fits.BinTableHDU(objects, name="LDAC_OBJECTS"), *epochs]).writeto(
                       cat, overwrite=True)
-    log = _Log()
     PSFExInterpolator(
-        None, str(cat), str(tmp_path), "-144-300", log,
+        None, str(cat), str(tmp_path), "-144-300", logging.getLogger("test_colour_term"),
         pos_params=["XWIN_WORLD", "YWIN_WORLD"], get_shapes=True, star_thresh=22,
-        chi2_thresh=2, bpz_dir=str(bpz_dir), bpz_table=str(table),
+        chi2_thresh=2, frostz_sed=str(frostz_sed),
     ).process_me([str(d) for d in dirs], "star_split_ratio_90", str(headers))
-    return cat, tmp_path / "galaxy_psf-144-300.sqlite", ra, dec, log
+    return cat, tmp_path / "galaxy_psf-144-300.sqlite"
 
 
-@pytest.mark.parametrize("status", ["ok", "missing"])
-def test_a_tile_without_photoz_says_so_in_its_log(tmp_path, status):
-    table = tmp_path / "bpz.npz"
-    _write_synthetic_bpz_npz(table)
-    extract = _write_extract(
-        tmp_path / "extract", "144.300", np.array([144.0]), np.array([60.0]), status)
-    _, store, _, _, log = _tile_psf(tmp_path, extract, table)
-    said = [m for m in log.lines if "has no photo-z in" in m]
-    assert len(said) == (status == "missing")
+def test_the_catalogue_says_which_psfs_were_evaluated_at_the_objects_colour(tmp_path):
+    """An object without a colour takes the PSF at the model's reference colour, which
+    an object of that colour takes too."""
+    sed = tmp_path / "frostz_sed-144-300.parquet"
+    pq.write_table(pa.table({
+        "OBJECT_ID": [1_144_300_000_001 + i for i in range(3)],
+        "B_LN": [MEAN_STAR_BLN_644 + 0.02, MEAN_STAR_BLN_644, np.nan],
+        "V_DCR": [MEAN_STAR_VDCR, MEAN_STAR_VDCR, np.nan],
+        "CHROM_VALID": [True, True, False]}), sed)
+    cat, store = _tile_psf(tmp_path, sed)
     with SqliteDict(str(store)) as db:
         assert [list(db[k]) for k in ("1", "2", "3")] == [["2236653-22"]] * 3
-
-
-def test_the_catalogue_keeps_the_colour_each_psf_was_evaluated_at(tmp_path):
-    """B_LN and V_DCR are the object's own from the photo-z table, and the
-    reference colour of its PSF model where it has none."""
-    table = tmp_path / "bpz.npz"
-    _write_synthetic_bpz_npz(table)
-    probe = tmp_path / "probe"
-    probe.mkdir()
-    _, _, ra, dec, _ = _tile_psf(
-        probe, _write_extract(probe / "e", "144.300", np.zeros(1), np.zeros(1)), table)
-    extract = _write_extract(tmp_path / "extract", "144.300", ra[:2], dec[:2])
-    cat, store, _, _, log = _tile_psf(tmp_path, extract, table)
+        size = [db[k]["2236653-22"]["SHAPES"]["HSM_T_PSF"] for k in ("1", "2", "3")]
+    assert size[0] > 1.01 * size[1] and size[2] == pytest.approx(size[1], rel=1e-3)
     ngmix = tmp_path / "ngmix-144-300.fits"
     _write_ngmix_cat(ngmix, [1, 2, 3])
     config = CustomParser()
     config.read_dict({"MAKE_CAT_RUNNER": {
         "SHAPE_MEASUREMENT_TYPE": "ngmix", "SAVE_PSF_DATA": "True", "N_EPOCH_SLOTS": "3",
-        "CHROMATIC_PSF": "True", "BPZ_DIR": str(extract), "BPZ_TABLE": str(table)}})
+        "CHROMATIC_PSF": "True", "FROSTZ_SED": str(sed)}})
     make_cat_runner([str(cat), str(store), str(ngmix)], {"output": str(tmp_path)},
-                    "-144-300", config, "MAKE_CAT_RUNNER", log)
-    b_own, v_own, _ = BPZChromaticTable(table).evaluate(np.array([0.6]), np.array([2.5]))
+                    "-144-300", config, "MAKE_CAT_RUNNER", logging.getLogger("test_colour_term"))
     with h5py.File(tmp_path / "final_cat-144-300.hdf5") as final:
         assert final["PSF_COLOUR_OWN"][()].tolist() == [1, 1, 0]
-        # The synthetic model's header puts its reference at the mean star.
-        np.testing.assert_allclose(final["B_LN"][()], [*b_own, *b_own, MEAN_STAR_BLN_644])
-        np.testing.assert_allclose(final["V_DCR"][()], [*v_own, *v_own, MEAN_STAR_VDCR])
-        assert abs(b_own[0] - MEAN_STAR_BLN_644) > 1e-4
-        listed = [line for p in ("final_cat_colour", "final_cat_photoz_table")
-                  for line in (CONFIG / f"{p}.param").read_text().split()
-                  if line in final]
-        assert set(listed) >= {"PSF_COLOUR_OWN", "B_LN", "V_DCR"}
+        np.testing.assert_allclose(
+            final["B_LN"][()], [MEAN_STAR_BLN_644 + 0.02, MEAN_STAR_BLN_644, np.nan])
 
 
 def test_chromatic_guardrails_reject_silent_noop(tmp_path):
@@ -489,23 +281,11 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
             chrom_sed=(np.array([0.0]), np.array([0.0048]), np.array([True])),
         )
 
-    # 3. Disabled no-op prior_mode='jax_pixel_chromatic' must raise ValueError
-    with pytest.raises(ValueError, match="jax_pixel_chromatic"):
-        R.regularize_exposure_psfs(
-            psf_paths=[],
-            cat_paths=[],
-            lambda_quad=0.0,
-            prior_mode="jax_pixel_chromatic",
-        )
-
 
 def test_header_p_see_and_star_colour_table_provenance():
-    """Header JPSF_PSE controls size scaling in both header evaluators, and
+    """Header JPSF_PSE controls size scaling, and
     JPSF_SCT / JPSF_PSE are written and harvested by the pipeline."""
-    from shapepipe.modules.jax_psf_package.chromatic import (
-        MEGACAM_CALIBRATED_PHYS,
-        evaluate_chromatic_from_header,
-    )
+    from shapepipe.modules.jax_psf_package.chromatic import MEGACAM_CALIBRATED_PHYS
     from shapepipe.modules.jax_psf_package.pipeline import _write_jpsf_headers
 
     assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
@@ -529,9 +309,6 @@ def test_header_p_see_and_star_colour_table_provenance():
             dcr_u1=-0.5,
             dcr_u2=0.866,
             T_psf=0.18,
-            chrom_dg1=0.0,
-            chrom_dg2=0.0,
-            chrom_dT=0.0,
             ref_b_ln=0.0,
             ref_v_dcr=MEAN_STAR_VDCR,
         ),
@@ -553,27 +330,19 @@ def test_header_p_see_and_star_colour_table_provenance():
     d_old = evaluate_chromatic_3_from_header(hdr_old, b_ln, v_dcr, valid, xa, ya)
     np.testing.assert_allclose(d_old[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
 
-    d_new_ch = evaluate_chromatic_from_header(hdr, b_ln, v_dcr, 10, pos, chrom_valid=valid)
-    d_old_ch = evaluate_chromatic_from_header(hdr_old, b_ln, v_dcr, 10, pos, chrom_valid=valid)
-    np.testing.assert_allclose(d_new_ch, d_new, atol=1e-12)
-    np.testing.assert_allclose(d_old_ch, d_old, atol=1e-12)
-
 
 def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
     """2D Gaia (BP-RP, r) table is smooth across magnitudes including r > 21.5,
     shifts faint red stars redward relative to bright stars, and supplies
     0.25-mag knots for unmatched stars beyond r = 21.0."""
-    from shapepipe.modules.jax_psf_package.bpz_chromatic import (
+    from shapepipe.modules.jax_psf_package.colour_term import (
         FAINT_STAR_MAG_KNOTS,
         GAIA_MAG_KNOTS,
         GAIA_STAR_COLOUR_TABLE,
-        OWN_STAR_COLOUR_TABLE,
         gaia_star_spectral_moments,
-        star_spectral_moments,
     )
 
     assert GAIA_STAR_COLOUR_TABLE == "gaia2d_desi"
-    assert OWN_STAR_COLOUR_TABLE == "own_desi"
     assert GAIA_MAG_KNOTS[-1] > 22.0
     assert FAINT_STAR_MAG_KNOTS[-1] > 22.2
 
@@ -592,22 +361,12 @@ def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
     assert np.all(ok_unm)
     assert b_unm[0] > b_unm[3] > b_unm[-1]
 
-    b_own, _, ok_own = star_spectral_moments(
-        r_i=np.array([0.0, 0.5, 1.2]),
-        g_r=np.array([0.4, 1.0, 1.4]),
-    )
-    assert np.all(ok_own)
-    assert b_own[0] > b_own[1] > b_own[2]
-
 
 def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
-    """Headers lacking JPSF_PSE evaluate with 0.9504 in both evaluators, and
+    """Headers lacking JPSF_PSE evaluate with 0.9504, and
     _build_ccd_meta reports JPSF_SCT='none' when fewer than 20 stars have
     valid colour and 'attached' when catalogue-attached colours are used."""
-    from shapepipe.modules.jax_psf_package.chromatic import (
-        ChromaticConfig,
-        evaluate_chromatic_from_header,
-    )
+    from shapepipe.modules.jax_psf_package.chromatic import ChromaticConfig
     from shapepipe.modules.jax_psf_package.pipeline import (
         _build_ccd_meta,
         _write_jpsf_headers,
@@ -631,9 +390,6 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
             dcr_u1=-0.5,
             dcr_u2=0.866,
             T_psf=0.18,
-            chrom_dg1=0.0,
-            chrom_dg2=0.0,
-            chrom_dT=0.0,
             ref_b_ln=0.0,
             ref_v_dcr=MEAN_STAR_VDCR,
         ),
@@ -652,13 +408,9 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
     d_abs = evaluate_chromatic_3_from_header(hdr_no_pse, b_ln, v_dcr, valid, xa, ya)
     np.testing.assert_allclose(d_abs[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
 
-    d_abs_ch = evaluate_chromatic_from_header(hdr_no_pse, b_ln, v_dcr, 10, pos, chrom_valid=valid)
-    np.testing.assert_allclose(d_abs_ch, d_abs, atol=1e-12)
-
     s2 = dict(
         bf_slopes_3=np.zeros(3),
         eb_noise=dict(c_noise_g=1.0, floor_g=0.002),
-        chrom_fit=dict(chrom_delta_coef=np.zeros((3, 1))),
     )
     sig_c = np.full((10, 3), 0.003)
     base_ctx = dict(
@@ -674,7 +426,7 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
     # Fewer than 20 valid stars -> always "none", even if a table name was passed
     ctx_low = {**base_ctx, "valid": np.array([True] * 10 + [False] * 15)}
     m_low = _build_ccd_meta(
-        s2, sig_c, model_name="nonaffine", lanczos_a=7, norm_half="",
+        s2, sig_c, model_name="nonaffine", lanczos_a=7,
         n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_low,
         star_colour_table="gaia2d_desi",
     )
@@ -683,7 +435,7 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
     # >= 20 valid stars with empty table name -> "attached"
     ctx_hi = {**base_ctx, "valid": np.ones(25, dtype=bool)}
     m_att = _build_ccd_meta(
-        s2, sig_c, model_name="nonaffine", lanczos_a=7, norm_half="",
+        s2, sig_c, model_name="nonaffine", lanczos_a=7,
         n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
         star_colour_table="",
     )
@@ -691,7 +443,7 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
 
     # >= 20 valid stars with explicit table name -> that name
     m_gaia = _build_ccd_meta(
-        s2, sig_c, model_name="nonaffine", lanczos_a=7, norm_half="",
+        s2, sig_c, model_name="nonaffine", lanczos_a=7,
         n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
         star_colour_table="gaia2d_desi",
     )

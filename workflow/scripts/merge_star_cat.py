@@ -9,12 +9,9 @@ statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
 until then it opens the flat ``full_starcat-0000000.fits``.
 
 Each row of ``exposures/<exp>`` is a validation star with the HSM moments of
-the star (``HSM_*_STAR``), of the PSF model without that star (``HSM_*_PSF``:
-without the held-out reserve when a reserve is used, or with the saved
-leave-one-out shift added before rendering when every star is fitted — do not
-correlate one-star-out residuals as if stars were independent, which gives
-``rho_1`` the wrong sign), of the PSF model galaxies receive at the same
-reference magnitude (``HSM_*_PSF_GAL``) and of that model in the zero-flux
+the star (``HSM_*_STAR``), of the PSF model fitted without the held-out reserve
+(``HSM_*_PSF``), of the PSF model galaxies receive at the same reference
+magnitude (``HSM_*_PSF_GAL``) and of that model in the zero-flux
 limit galaxies receive it in (``HSM_*_PSF_GAL_ZEROFLUX``).
 
 ``psfex_stars/<exp>`` holds every star used in the exposure's PSF fit: pixel

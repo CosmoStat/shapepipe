@@ -35,7 +35,7 @@ config.update(run_config.load(
 # input_type picks where the pixels come from (and config/cfis vs
 # config/cfis_image_sims); everything after ingestion is the same chain.
 INPUT_TYPES = {"data", "image_sims"}
-INPUT_TYPE = config.get("input_type", "data")
+INPUT_TYPE = config["input_type"]
 if INPUT_TYPE not in INPUT_TYPES:
     raise WorkflowError(
         f"Invalid input_type={INPUT_TYPE!r}; expected one of "
@@ -44,26 +44,17 @@ if INPUT_TYPE not in INPUT_TYPES:
 _unresolved = run_config.unresolved(config)
 if _unresolved:
     raise WorkflowError(
-        f"Unset, {run_config.PLACEHOLDER!r}, or holding an unexpanded "
-        f"$variable for machine={config.get('machine')!r}, "
+        f"Unset or holding an unexpanded $variable for machine={config.get('machine')!r}, "
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
         "your run config.")
 
-# The image every job runs in: this user's sandbox, else their cached SIF,
-# else the run config's `container:`. Checked at parse time, since an empty
-# container directive passes a dry run and only fails on a node.
-import container as _container                          # noqa: E402
-
 try:
-    _image, _kind = _container.resolve_image(config.get("container"))
-except _container.ContainerError as _exc:
-    raise WorkflowError(str(_exc))
-if _kind == "none":
-    raise WorkflowError(
-        "No container image resolved: no sandbox, no cached SIF, and no "
-        "`container:` in the run config. Run `sp container pull`, or set it.")
+    TRACTOR_BANDS = run_config.photometry_bands(config)
+except ValueError as err:
+    raise WorkflowError(str(err)) from None
 
-container: _image
+# The image, which allocation.py has unpacked on the node.
+container: config["container"]
 
 # `fake` is the image-simulation true PSF: no exposure PSF fit; the tile's
 # galaxy_psf comes from `psf_dict` via fake_interp_runner (read by the
@@ -128,95 +119,45 @@ if _missing := stage_cadc.missing_inputs(config):
     raise WorkflowError("\n".join(["This run's inputs are not all on disk.", *_missing]))
 
 
-# PSF star selection, config/<input>/<psf_star_selection>.setools exported as
-# SP_STAR_SELECTION: `star_selection` takes the windowed-size stellar locus;
-# `star_selection_hsm_gaia` takes adaptive-moment size within 12% of the
-# bright-star locus and vetoes Gaia DR3 binaries, from `gaia_binary_cat` or
-# fetched around each exposure (rule exp_gaia_stars);
-# `star_selection_hsm_gaia_90` is the same with a 90/10 split;
-# `star_selection_hsm_gaia_all` fits every selected star with no reserve;
-# `star_selection_hsm_gaia_dr4` takes adaptive-moment size within 12% of the
-# bright-star locus (18 < r < 22.5), excludes calibrated Gaia DR4 Cut A
-# binaries from the PSF fit and flags them (GAIA_BINARY = 1) in the validation
-# star catalogue (90/10 split); `star_selection_locus_gaia_dr4` applies the
-# same DR4 veto and flagging to the windowed-size 4-sigma stellar locus;
-# `star_selection_gaia_single` fits only the stars Gaia DR4 shows to be single and
-# flags the others (GAIA_BINARY = 1 or 2; 90/10 split).
-# @sc [decision:star_selection_psf.star_selection_box]
-PSF_STAR_SELECTIONS = (
-    "star_selection_gaia_single",
-    "star_selection",
-    "star_selection_hsm_gaia",
-    "star_selection_hsm_gaia_90",
-    "star_selection_hsm_gaia_all",
-    "star_selection_hsm_gaia_dr4",
-    "star_selection_locus_gaia_dr4",
-)
-PSF_STAR_SELECTION = config.get("psf_star_selection") or "star_selection"
-if PSF_STAR_SELECTION not in PSF_STAR_SELECTIONS:
-    raise WorkflowError(
-        f"Invalid psf_star_selection={PSF_STAR_SELECTION!r}; expected one of "
-        f"{list(PSF_STAR_SELECTIONS)}.")
-# Percentage of the stars held out of the PSF fit, RATIO in the .setools file.
-STAR_TEST_RATIO = (
-    0 if PSF_STAR_SELECTION == "star_selection_hsm_gaia_all"
-    else 10 if PSF_STAR_SELECTION in (
-        "star_selection_gaia_single",
-        "star_selection_hsm_gaia_90",
-        "star_selection_hsm_gaia_dr4",
-        "star_selection_locus_gaia_dr4",
-    )
-    else 20
-)
-STAR_TRAIN_RATIO = 100 - STAR_TEST_RATIO
-
-
 def note(message, level="info"):
     """Log what the run does with its settings."""
     getattr(logger, level)(message)
 
 
-def refuse_missing_gaia_cats(selection, psf_model, cats, where):
-    """Refuse a run that fits its PSF to stars selected with Gaia when one of
-    ``cats``, the files it reads by config key, is unset or missing on disk."""
-    if selection == "star_selection" or psf_model != "psfex":
+def refuse_missing_gaia_cats(psf_model, cats, where):
+    """Refuse a run that fits its PSF, to the stars star_selection_gaia_single.setools
+    selects with Gaia, when one of ``cats``, the files it reads by config key, is unset
+    or missing on disk."""
+    if psf_model != "psfex":
         return
     missing = [f"{key} (got {path!r})" for key, path in cats.items()
                if not path or not Path(path).is_file()]
     if missing:
         raise WorkflowError(
-            f"psf_star_selection={selection} selects the PSF stars with Gaia, so "
-            f"{' and '.join(missing)} must name a catalogue on disk for {where}: "
-            "workflow/scripts/build_gaia_dr4_unions.py or "
-            "workflow/scripts/build_gaia_binaries.py builds one of the sky, and "
+            f"The PSF stars are selected with Gaia, so {' and '.join(missing)} must "
+            f"name a catalogue on disk for {where}: "
+            "workflow/scripts/build_gaia_dr4_unions.py builds that of the sky, and "
             "README.md, \"Image simulations\", says what a simulation writes. "
-            "Write gaia_binary_cat: none to keep binaries on data, or "
-            "psf_star_selection: star_selection to need none.")
+            "Write gaia_binary_cat: none to keep binaries on data.")
 
 
-GAIA_BINARY_CAT = str(config.get("gaia_binary_cat") or "")
+GAIA_BINARY_CAT = config.get("gaia_binary_cat") or ""
 GAIA_STAR_CAT = str(config.get("gaia_star_cat") or "")
-FETCH_EXP_GAIA = run_config.fetches_exposure_gaia(config)
 _gaia_cats = {"gaia_binary_cat": GAIA_BINARY_CAT}
 if INPUT_TYPE == "image_sims":
     # Simulated stars are in no archive: the simulation names them for the tile's
     # star masks too.
     _gaia_cats["gaia_star_cat"] = GAIA_STAR_CAT
-elif GAIA_BINARY_CAT == "none" and PSF_STAR_SELECTION != "star_selection":
+elif GAIA_BINARY_CAT == "none":
     _gaia_cats = {}
     note("gaia_binary_cat: none — PSF stars are selected without rejecting "
          "Gaia's binaries.", "warning")
-elif FETCH_EXP_GAIA and run_config.lacks_gaia_binaries(config):
-    # exp_gaia_stars fetches the DR3 binaries around each exposure on data.
-    _gaia_cats = {}
-if (INPUT_TYPE == "data" and PSF_STAR_SELECTION == "star_selection_gaia_single"
-        and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5"))):
-    note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so "
-         "psf_star_selection: star_selection_gaia_single fits every star it does "
-         "not call a binary; gaia_dr4_unions.h5 tells which stars are certainly "
-         "single.", "warning")
+if INPUT_TYPE == "data" and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5")):
+    note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so the PSF is "
+         "fitted to every star it does not call a binary; gaia_dr4_unions.h5 tells "
+         "which stars are certainly single.", "warning")
 refuse_missing_gaia_cats(
-    PSF_STAR_SELECTION, PSF_MODEL, _gaia_cats,
+    PSF_MODEL, _gaia_cats,
     f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
 
 
@@ -245,7 +186,7 @@ from tile_universe import read_tiles, validate_tiles   # noqa: E402
 # Galaxies measured with the PSF fitted without the reserve stars. Needed
 # wherever galaxy shapes are correlated with the reserve stars' residuals: a star
 # that pulls the galaxies' PSF cancels its own signal there.
-PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out", False)
+PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out") or False
 if not isinstance(PSF_GALAXIES_HELD_OUT, bool):
     raise WorkflowError(
         f"psf_galaxies_held_out must be true or false, got {PSF_GALAXIES_HELD_OUT!r}.")
@@ -263,26 +204,13 @@ if PSFEX_REG_PRIOR not in run_config.PIXEL_PSF_PRIORS:
 if _no_colour_term and PSF_MODEL == "psfex":
     note(f"psfex_reg_prior: {config['psfex_reg_prior']} is fitted without its "
          f"colour term, as {PSFEX_REG_PRIOR}: {_no_colour_term}.")
-    if INPUT_TYPE == "data":
-        _ignored_colours = [
-            f"{k}={config.get(k)!r}"
-            for k in ("gaia_colour_cat", "own_star_colour_cat")
-            if config.get(k) and str(config.get(k)) != "none"
-        ]
-        if _ignored_colours:
-            note(
-                f"{', '.join(_ignored_colours)} is ignored because the PSF "
-                f"colour term was dropped; star residuals carry no colour "
-                f"correction.",
-                "warning",
-            )
+    if INPUT_TYPE == "data" and (config.get("gaia_colour_cat") or "none") != "none":
+        note(f"gaia_colour_cat={config['gaia_colour_cat']!r} is ignored because the PSF "
+             "colour term was dropped; star residuals carry no colour correction.",
+             "warning")
 if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
     note("the fitted PSF assumes a smooth focal-plane PSF and MegaCam's "
          "180-degree top-CCD rotation, which SKiLLS images do not have.")
-if STAR_TEST_RATIO == 0 and PSF_GALAXIES_HELD_OUT:
-    raise WorkflowError(
-        "psf_galaxies_held_out: true has no meaning when "
-        "psf_star_selection=star_selection_hsm_gaia_all holds no stars out.")
 # Whether the PSF model has a colour term, so that exp_psf reads its stars'
 # colours and tile_vignets evaluates it at each galaxy's own. A model without one
 # refuses colours, so it is given none.
@@ -290,47 +218,17 @@ CHROMATIC_PSF = (PSF_MODEL == "psfex"
                  and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
 
 
-def psf_colours(key):
-    """The run config's ``key``, where the PSF model has a colour term."""
-    return str(config.get(key) or "") if CHROMATIC_PSF else ""
-
-
-# The galaxies' colours from photo-z tables: bpz_dir and bpz_table go together,
-# unless frostz makes the photo-z and bpz_dir gives the stars' colours alone.
-if (INPUT_TYPE == "data" and PSF_MODEL == "psfex"
-        and config.get("psfex_reg_prior") in run_config.COLOUR_PSF_PRIORS
-        and (config.get("bpz_dir") or config.get("bpz_table"))):
-    for _key, _there, _kind in (("bpz_dir", Path.is_dir, "a directory"),
-                                ("bpz_table", Path.is_file, "a file")):
-        _path = str(config.get(_key) or "")
-        if (_path or not config.get("frostz_photoz")) and not (
-                _path and _there(Path(_path))):
-            raise WorkflowError(f"{_key}={_path!r} is not {_kind} on disk.")
-BPZ_DIR = psf_colours("bpz_dir")
-BPZ_TABLE = psf_colours("bpz_table")
-GAIA_COLOUR_CAT = psf_colours("gaia_colour_cat")
-OWN_STAR_COLOUR_CAT = psf_colours("own_star_colour_cat")
-_gaia_colour_none = CHROMATIC_PSF and GAIA_COLOUR_CAT == "none"
-if _gaia_colour_none:
+GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat") or "") if CHROMATIC_PSF else ""
+if GAIA_COLOUR_CAT == "none":
     GAIA_COLOUR_CAT = ""
     note("gaia_colour_cat: none — every PSF star is taken to have the mean "
          "UNIONS star's colour.", "warning")
-for _key, _path in (("gaia_colour_cat", GAIA_COLOUR_CAT),
-                    ("own_star_colour_cat", OWN_STAR_COLOUR_CAT)):
-    if _path and not Path(_path).exists():
-        raise WorkflowError(f"{_key}={_path!r} does not exist on disk.")
+if GAIA_COLOUR_CAT and not Path(GAIA_COLOUR_CAT).exists():
+    raise WorkflowError(f"gaia_colour_cat={GAIA_COLOUR_CAT!r} does not exist on disk.")
 
-PSF_BACKEND = str(config.get("psf_backend") or "").strip().lower()
-if PSF_BACKEND and PSF_BACKEND not in ("auto", "gpu", "cpu"):
-    raise WorkflowError(
-        f"Invalid psf_backend={PSF_BACKEND!r}; expected auto, gpu, or cpu."
-    )
 if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
     raise WorkflowError(
-        f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk; build one "
-        "with workflow/scripts/build_gaia_binaries.py --include-stars.")
-# Unset, a data run fetches each tile's stars (rule tile_gaia_stars).
-FETCH_GAIA = run_config.fetches_gaia(config)
+        f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk.")
 
 # Per-exposure weight map and defect mask source: `weightmask` (default for
 # real data; astroai/weightmask per-CCD masking and inverse-variance weights)
@@ -366,7 +264,7 @@ if INPUT_TYPE == "data":
     validate_tiles(TILES)
 
 # ngmix fits a tile in chunks, one job each.
-NGMIX_CHUNKS = int(config["ngmix_chunks"])
+NGMIX_CHUNKS = 16
 
 # Detection, deblending, centres and neighbour masks decided on each
 # metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
@@ -445,74 +343,23 @@ def unit_num(unit):
     NUMBER_LIST via set_config_number_list."""
     return "-" + unit.replace(".", "-")
 
-# Photometry is on when tractor.bands is named, and photo-z with frostz_photoz:
-# true or a named frostz.bundle (run_config.apply_defaults).
-TRACTOR_PHOTOMETRY = config["tractor_photometry"]
-TRACTOR_CFG = config.get("tractor") or {}
-FROSTZ_PHOTOZ = config["frostz_photoz"]
-FROSTZ_CFG = config.get("frostz") or {}
-try:
-    TRACTOR_BANDS = run_config.photometry_bands(config)
-    FETCHED_BANDS = run_config.fetched_bands(config)
-except ValueError as err:
-    raise WorkflowError(str(err)) from None
-if TRACTOR_PHOTOMETRY and not TRACTOR_BANDS:
-    raise WorkflowError(
-        "Photometry needs tractor.bands, the bands to measure, which every "
-        "tile must have (e.g. u,g,r,i,z).")
-if FROSTZ_PHOTOZ:
-    if not FROSTZ_CFG.get("bundle"):
-        raise WorkflowError(
-            "frostz_photoz: true needs frostz.bundle, the trained weights, or "
-            "inputs.aux, the directory that holds them.")
-    if not TRACTOR_PHOTOMETRY:
-        raise WorkflowError(
-            "frostz.bundle needs photometry: name tractor.bands.")
-    if not TRACTOR_CFG.get("dust_map"):
-        raise WorkflowError(
-            "frostz.bundle needs tractor.dust_map: photo-z are fitted to "
-            "dereddened fluxes.")
+# What a run computes from the coadds of its bands (run_config.py).
+TRACTOR_CFG = config["tractor"]
+TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
+FROSTZ_BUNDLE = run_config.photoz_bundle(config)
+FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
+APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
+if FROSTZ_PHOTOZ and not TRACTOR_CFG.get("dust_map"):
+    raise WorkflowError("frostz.bundle needs tractor.dust_map: photo-z are fitted to "
+                        "dereddened fluxes.")
 if TRACTOR_PHOTOMETRY:
-    _band_dirs = TRACTOR_CFG["band_dirs"]
-    if isinstance(_band_dirs, (str, Path)):
-        _band_dirs = [_band_dirs]
-    for _bd in _band_dirs:
+    for _bd in TRACTOR_CFG["band_dirs"]:
         if not Path(_bd).is_dir():
             raise WorkflowError(
                 f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
-    if TRACTOR_CFG.get("dust_map") and not Path(TRACTOR_CFG["dust_map"]).is_file():
-        raise WorkflowError(
-            f"tractor.dust_map={TRACTOR_CFG['dust_map']!r} does not exist on disk.")
-if FROSTZ_PHOTOZ:
-    if not Path(FROSTZ_CFG["bundle"]).is_file():
-        raise WorkflowError(
-            f"frostz.bundle={FROSTZ_CFG['bundle']!r} does not exist on disk.")
-if CHROMATIC_PSF and not (_gaia_colour_none or GAIA_COLOUR_CAT
-                          or OWN_STAR_COLOUR_CAT or BPZ_DIR
-                          or INPUTS.get("star_colours")
-                          or (FETCH_EXP_GAIA
-                              and run_config.lacks_star_colours(config))):
-    raise WorkflowError(
-        f"psfex_reg_prior={PSFEX_REG_PRIOR!r} fits a colour term, so "
-        "gaia_colour_cat must name a Gaia star-colour table on disk (or set "
-        "own_star_colour_cat, bpz_dir, or inputs.star_colours). Write "
-        "gaia_colour_cat: none to give every PSF star the mean UNIONS star's "
-        "colour.")
 if not TRACTOR_PHOTOMETRY:
     logger.info("tractor.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
-
-# Photometry of every row on its own five images, from finished catalogues.
-APERTURE_CFG = config.get("aperture_photometry") or {}
-if APERTURE_CFG:
-    for _key in ("band_dirs", "bands", "dust_map", "bundle"):
-        if not APERTURE_CFG.get(_key):
-            raise WorkflowError(
-                f"aperture_photometry needs aperture_photometry.{_key}.")
-    if not PER_IMAGE_DETECTION:
-        raise WorkflowError(
-            "aperture_photometry needs per_image_detection: true, whose "
-            "catalogues hold each image's own positions.")
 
 # The column lists that optional stages append to final_cat.param, in order.
 FINAL_CAT_EXTRA_PARAMS = [
@@ -520,8 +367,7 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("hsc_z", HSC_Z_DIR),
         ("native", True),
         ("per_image", PER_IMAGE_DETECTION),
-        ("colour", (FROSTZ_PHOTOZ and CHROMATIC_PSF) or (BPZ_DIR and BPZ_TABLE)),
-        ("photoz_table", BPZ_DIR and BPZ_TABLE and not FROSTZ_PHOTOZ),
+        ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
     ) if on]
@@ -566,7 +412,7 @@ def aperture_phot(tile):
 
 
 def aperture_targets():
-    return [aperture_phot(t) for t in TILES] if APERTURE_CFG else []
+    return [aperture_phot(t) for t in TILES] if APERTURE_PHOTOMETRY else []
 
 
 def exposure_read(tile):
@@ -649,8 +495,6 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
     if MASK_USERS:
         lines.append(f"export SP_INPUT_MASKS='{INPUTS['masks']}'")
     lines.append(f"export SP_STAR_MASK='{star_mask(INPUTS.get('masks'))}'")
-    if INPUTS.get("star_colours"):
-        lines.append(f"export SP_STAR_COLOURS='{INPUTS['star_colours']}'")
     if forest:
         lines.append(f"export SP_EXP='{forest}'")
     for k, v in (env or {}).items():

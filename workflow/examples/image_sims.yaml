@@ -2,8 +2,7 @@
 # data are, with the simulation's known PSF.
 input_type: image_sims
 
-# The simulation branch; $run expands to it in the paths of the machine's
-# image_sims entry.
+# The simulation branch; $run stands for it in the paths below.
 run: 1z2z_grid_1
 tile_list: /path/to/tiles.txt
 
@@ -15,6 +14,4 @@ psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pick
 # On images with stars and a PSF that varies smoothly over the focal plane, the
 # pipeline can fit it instead (psf_model: psfex). SKiLLS images have one PSF per CCD.
 
-outputs:
-  run_dir: /path/to/$run/run
-  products_dir: /path/to/$run/product
+machine: candide
