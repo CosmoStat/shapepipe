@@ -1581,21 +1581,22 @@ def _fit_scenes_batched(
 
     def _batches(idx_np: np.ndarray, fixed_bs: int | None = None):
         n = len(idx_np)
-        bs0 = fixed_bs if fixed_bs is not None else (
-            small_b if n <= small_b else chunk
-        )
         out = []
-        for s in range(0, n, bs0):
-            sub = idx_np[s : s + bs0]
+        s = 0
+        while s < n:
+            rem = n - s
+            if fixed_bs is not None:
+                bs = fixed_bs
+            elif m_cap == small_b or rem <= chunk // 2:
+                bs = small_b
+            else:
+                bs = chunk
+            sub = idx_np[s : s + bs]
             m = len(sub)
-            bs = (
-                fixed_bs
-                if fixed_bs is not None
-                else (small_b if m <= small_b else bs0)
-            )
             pad = np.full(bs, m_cap, dtype=np.int32)
             pad[:m] = sub
             out.append((bs, jax.device_put(pad, dev), sub))
+            s += m
         return out
 
     all_outs = []
