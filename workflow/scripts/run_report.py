@@ -34,9 +34,8 @@ def keep_worst(records: dict, stage: str, m: dict) -> None:
     """Collapse a stage's records to the one with the worst status.
 
     @sc [label:operations] report-worst-stage-status
-    Use the same severity reduction for on-disk and tombstone records so a
-    warning or failure in any ngmix chunk survives reclamation. Chunks share
-    ``stage: "tile_ngmix"`` even though their filenames differ.
+    A warning or failure in any ngmix chunk is the tile's: chunks share
+    ``stage: "tile_ngmix"`` though their filenames differ.
 
     Product counts come from the retained record only, not the sum of chunks;
     ngmix attrition therefore describes one chunk, not a whole tile. Equal

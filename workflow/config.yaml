@@ -249,47 +249,11 @@ machines:
       container: /n17data/cdaley/containers/shapepipe_im_sims-runtime.sif
       pythonpath: *candide_jax
 
-# Optional per-exposure retention, in addition to mandatory psf_validation.
-# Entries name products in workflow/scripts/persist_exp.py's PRODUCTS table;
-# that file owns product meanings, sizes, glob syntax and additive retention.
-# Print the catalogue with:
-#
-#     workflow/bin/sp container exec python workflow/scripts/persist_exp.py --list-products
-#
-#   product         glob                        size/exposure
-#   --------------  --------------------------  -------------
-#   star_selection  star_selection-*.fits       24.5 MB
-#                       setools' PRE-SPLIT selection. The only file that answers which
-#                       stars the selection cuts rejected and why; the split samples have
-#                       already lost the rejects.
-#   star_train      star_split_ratio_[89]0-*.fits  19.9 MB
-#                       the TRAINING sample (90% or 80%), the stars the PSF is fitted to.
-#                       Rows duplicate star_selection.
-#   star_test       star_split_ratio_[12]0-*.fits  7.1 MB
-#                       the VALIDATION sample (10% or 20%) — the positions psf_validation's
-#                       rows correspond to. Rows duplicate star_selection.
-#   star_stats      star_stat-*.txt             unmeasured
-#                       setools' per-CCD STAT block: star counts, FWHM mode and cuts.
-#                       The selection's summary without its catalogue.
-#   psf_model       *.psf                       2.8 MB
-#                       the PSF model itself. Keeping it means the PSF can be
-#                       re-interpolated at ANY position later without rebuilding the
-#                       exposure chain — the single most capability-adding entry here.
-#   psf_validation  validation_psf-*.fits       2.0 MB
-#                       the psfex_interp validation catalogue, one per CCD: the input to
-#                       the rho/tau statistics, and to the star_cat_merge rule that stacks
-#                       them into the campaign's full_starcat.
-#
-# A RAW GLOB IS STILL ACCEPTED, as an escape hatch for a file the catalogue does
-# not name yet: anything carrying a glob metacharacter or a dot is taken as a
-# glob rather than a name (`*.psf` is a glob, `psf_model` is the name for it).
-# An unknown NAME is a parse-time error listing the valid ones.
-#
-# Matches are packed, flat, into ONE uncompressed tar per exposure:
-# <products_dir>/exp/<shard>/<exp>/psf/<exp>.tar, with a manifest listing the
-# members (and the product each came from) beside it. One tar rather than loose
-# copies because inodes, not bytes, bind on /project. FITS members read straight
-# from the tar: fits.open(io.BytesIO(tarfile.open(t).extractfile(m).read())).
+# What `shards.publish_exp: true` keeps of each exposure besides the PSF at its validation
+# stars, by the names of PRODUCTS in workflow/scripts/persist_exp.py, which describes
+# each: star_selection, star_train, star_test, star_stats, psf_model. A pattern such as
+# '*.psf' names any other file of the PSF stage. All go into one tar per exposure,
+# <products_dir>/exp/<prefix>/<exposure>/psf/<exposure>.tar.
 persist_exp:
   - psf_model
 
@@ -402,14 +366,11 @@ gaia_star_cat:
 # naming the files looked for, so that no tile is measured otherwise unnoticed
 # (g and z hold their own variance). The tile's final catalogue records the bands
 # (PHOTOMETRY_BANDS) and the stars its PSFs were made from
-# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and `sp report` warns).
+# (PHOTOMETRY_PSF_STARS; with 0 the tile has no photometry, and the run's report warns).
 # Its columns
 # (final_cat_tractor.param) go into the final catalogue, and each tile's table
 # to tractor_phot-<tile>.parquet. tractor_photometry: false turns it off with bands
 # named.
-# Every key but n_workers, here and under frostz, is part of the campaign: a
-# change reruns the photometry and the shapes of every finished tile, which
-# reclaimed exposures make destructive, so it needs its own `run:`.
 tractor_photometry:
 tractor:
   bands:                 # such as u,g,r,i,z: of u, g (HSC), r, i, z (HSC), z2 (Pan-STARRS z);
@@ -441,14 +402,12 @@ frostz:
 # config_tile_Ap.ini), to aperture_phot-<tile>.parquet beside it, row for row:
 # with them a redshift bin responds to shear as the sky's does. Naming the block
 # turns it on: `aperture_photometry: true` reads what Tractor and the photo-z read,
-# and a key below names something else. It needs per_image_detection, reads the catalogue and the coadds
-# alone, and can be added to a finished campaign; no shape is measured again.
+# and a key below names something else. It needs per_image_detection.
 aperture_photometry:
   band_dirs:             # u, g, i and z; r comes from the shape fit
   bands:
   dust_map:
   bundle:
-  n_workers:             # threads for the photo-z; 1 unless set
 
 # Optional own multi-band star-colour table (Parquet/NPZ with RA, DEC and
 # FLUX_SW_{g,r,i} or r_i/g_r/g_i) for a PSF with a colour term, its fit and its
@@ -457,6 +416,6 @@ own_star_colour_cat:
 
 # Where the pixel PSF fit (psfex_reg_prior rung2_nonaffine, stack5, ...) runs:
 # auto, the default, takes a GPU when the job has one, through the JAX server
-# `sp run --in-allocation` starts, and the CPU otherwise; gpu fails without
+# `sp run` starts, and the CPU otherwise; gpu fails without
 # one; cpu never uses one.
 psf_backend:

@@ -203,8 +203,8 @@ def unresolved(config):
 
 
 def band_choices(config):
-    """The band lists in which `sp stage`, `sp submit` and `sp stream` may measure a
-    tile, the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
+    """The band lists in which `sp stage` and `sp stream` may measure a tile,
+    the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
     archive has no z."""
     bands = get(config, "tractor.bands") or ""
     bands = bands.split(",") if isinstance(bands, str) else bands

@@ -41,6 +41,7 @@ a run config's own top-level `shards:` overrides key by key:
     images_gb        stream: disk for images
     attempts         stream: failures after which a shard is set aside
     publish_exp      also publish the products of each exposure (exp/)
+
 `status` reads each shard's published STATUS.json and the queue, and the
 cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,
 peak RSS), and writes `<products_dir>/status.json`.

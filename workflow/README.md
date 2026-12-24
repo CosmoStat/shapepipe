@@ -40,9 +40,10 @@ survey, 68 TB, takes 1.2 TB at a time.
   already hold are linked, and only the link goes.
 - Logs are in `<products_dir>/logs`.
 
-For a few tiles whose images should stay, `sp stage` fetches every input and `sp submit`
-runs the shards that are complete. `sp run --in-allocation` is one shard, and what both
-submit. `workflow/examples/` has two complete run configs, of real tiles and of a simulation.
+`sp stage -c my_run.yaml` fetches every image into `inputs.tiles` and `inputs.exposures`
+first, for tiles whose images should stay. `sp run -c my_run.yaml` runs a tile list as one
+shard inside the Slurm job it is called from, which is what `sp stream` submits.
+`workflow/examples/` has two complete run configs, of real tiles and of a simulation.
 
 **Once per machine:** Snakemake on a disk all nodes see, the image, and a CADC certificate
 of a member of the collaboration.
@@ -50,7 +51,7 @@ of a member of the collaboration.
 ```bash
 export SP_SNAKEMAKE_ENV=/shared/disk/snakemake-env
 uv venv $SP_SNAKEMAKE_ENV --python 3.12
-VIRTUAL_ENV=$SP_SNAKEMAKE_ENV uv pip install 'snakemake>=9,<10' 'snakemake-executor-plugin-slurm>=2.7,<3'
+VIRTUAL_ENV=$SP_SNAKEMAKE_ENV uv pip install 'snakemake>=9,<10'
 workflow/bin/sp container pull           # `sp container --help` for other images and a writable one
 cadc-get-cert -u <CADC user>             # ~/.ssl/cadcproxy.pem
 ```
@@ -120,7 +121,7 @@ remain, and a run config that sets any other stops.
 `config.yaml` describes each beside its default. Without photometry galaxies have no colour,
 so the PSF is then fitted without its colour term, and the log says so.
 
-**On a GPU.** `sp run --in-allocation` starts a JAX server on each GPU of its job, and the
+**On a GPU.** `sp run` starts a JAX server on each GPU of its job, and the
 rules send it their exposures and tiles. The run config asks for the GPU (`shards.sbatch`),
 names an account that may use GPUs (`shards.accounts`)
 where the cluster has them apart, adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
@@ -185,5 +186,5 @@ Check out its commit; that checkout's own README and examples say how to run it.
   avoid the manual mask.
 - **Exposures and tiles are deleted when nothing needs them** (`clean`), after
   their products are in `products_dir`.
-- `sp report` lists what failed and why, at any time. `CONTRACTS` holds the rules that
-  `workflow/` must keep.
+- `logs/sp.log` ends with what failed and why, and `products/index/run_report.json` has all
+  of it. `CONTRACTS` holds the rules that `workflow/` must keep.
