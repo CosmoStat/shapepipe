@@ -563,8 +563,8 @@ def cmd_status(c, a):
         job_state = acct.get(j["jobid"], {}).get("state") if j else None
         if (d / "COMPLETE.json").exists():
             state = "complete"
-        elif job_state in ("PENDING", "RUNNING", "REQUEUED"):
-            state = job_state.lower()
+        elif j and job_state in (None, "PENDING", "RUNNING", "REQUEUED"):
+            state = (job_state or "submitted").lower()  # sacct lists a new job after seconds
         elif j:
             state = (f"failed ({job_state}, exit {st.get('exit_code', '?')}, "
                      f"{st.get('n_final_tiles', 0)}/{len(tiles)} tiles)")
