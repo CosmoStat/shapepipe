@@ -25,13 +25,11 @@ Measurements follow SExtractor's definitions (Bertin & Arnouts 1996), so that
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 from scipy.interpolate import CubicSpline
 from scipy.ndimage import median_filter
 from scipy.signal import oaconvolve
 from scipy.spatial import cKDTree
-
-from shapepipe.utilities import threads
 
 # How far a peak must stand above its saddle to be an object, in sigma of the
 # filtered noise.
@@ -184,7 +182,10 @@ def smooth(image, var, kernel):
     """Filter an image for detection.
 
     A pixel without data takes no part; the filter's weight goes to the
-    others, so a footprint runs over the bad pixels at its edge or inside it.
+    others. So a footprint runs over the bad pixels at its edge or inside it,
+    and a bad column does not split it. Where more than half of the filter's
+    weight is on pixels without data, a bad pixel is as significant as the
+    light around it but fainter, so no peak lies inside a masked area.
 
     @sc [decision:detection.zero_weight_interpolation]
 
@@ -218,18 +219,17 @@ def smooth(image, var, kernel):
             values = np.where(good, values, 0).astype(np.float32)
             return oaconvolve(values, weights, "same")[own]
 
-        light = blur(image[rows], kernel)
-        sigma = np.sqrt(np.maximum(blur(var[rows], kernel ** 2), 0))
-        if not good.all():
-            # The filter's weight on pixels with data, 1 but near those without.
-            share = blur(1, kernel)
-            some = share > 1e-3
-            share[~some] = 1
-            light = np.where(some, light / share, 0)
-            sigma = np.where(some, sigma / share, 0)
-        filt[top:top + STRIP], noise[top:top + STRIP] = light, sigma
+        # The filter's weight on pixels with data: 1 but near those without
+        # and at the image's edge.
+        share = blur(1, kernel)
+        some = share > 1e-3
+        share = np.maximum(share, np.where(good[own], 1e-3, 0.5))
+        light = blur(image[rows], kernel) / share
+        sigma = np.sqrt(np.maximum(blur(var[rows], kernel ** 2), 0)) / share
+        filt[top:top + STRIP] = np.where(some, light, 0)
+        noise[top:top + STRIP] = np.where(some, sigma, 0)
 
-    with ThreadPoolExecutor(threads.claimed()) as pool:
+    with ThreadPoolExecutor(get_num_threads()) as pool:
         list(pool.map(fill, range(0, len(image), STRIP)))
     return filt, noise
 
@@ -630,6 +630,8 @@ def _half_light(image, level, var, labels, own, cy, cx, flux, limit):
                     ring = int(np.sqrt(fy * fy + fx * fx) / step)
                     if ring < GROWTH_STEPS:
                         growth[ring] += value
+    if flux <= 0:
+        return 0.0
     inside = 0.0
     for i in range(GROWTH_STEPS):
         if inside + growth[i] >= 0.5 * flux:
@@ -696,7 +698,7 @@ def _fwhm(image, level, var, labels, own, box, cy, cx, bottom, top, widest):
             sy += w * log
             sxy += w * r2 * log
     det = s * sxx - sx * sx
-    if det == 0:
+    if det <= 0:
         return 0.0
     slope = max(-(s * sxy - sx * sy) / det, 1 / (13 * widest))
     fwhm = 2 * np.sqrt(np.log(2) / slope)
@@ -748,7 +750,7 @@ def _measure(image, var, labels, levels, moments, box, touches, gain, saturation
                 if labels[y, x] == own and var[y, x] < np.inf:
                     peak = max(peak, image[y, x])
         flag = MERGED if touches[k] else 0
-        if peak >= saturation[k]:
+        if peak >= saturation:
             flag |= SATURATED
         if b[0] == 0 or b[2] == 0 or b[1] == ny - 1 or b[3] == nx - 1:
             flag |= TRUNCATED
@@ -767,7 +769,7 @@ def _measure(image, var, labels, levels, moments, box, touches, gain, saturation
         # Unusable windowed values: the footprint's stand in for them.
         dy, dx = w[0] - cy, w[1] - cx
         bad = 0
-        if dy * dy > 1 and dx * dx > 1 and (
+        if dy * dy + dx * dx > 1 and (
             cyy * dy * dy + cxx * dx * dx + cxy * dx * dy > 1
         ):
             bad |= 8
@@ -784,8 +786,8 @@ def _measure(image, var, labels, levels, moments, box, touches, gain, saturation
         out[k, 8] = np.sqrt(noise)
         out[k, 9] = radius
         out[k, 10] = _fwhm(
-            image, level, var, labels, own, b, cy, cx, (peak - level) / 5,
-            saturation[k] - level, np.sqrt(a2 * b2),
+            image, level, var, labels, own, b, cy, cx, max(peak - level, 0) / 5,
+            saturation - level, np.sqrt(a2 * b2),
         )
         flags[k] = flag, bad
     return out, flags
@@ -812,21 +814,20 @@ def measure(image, var, labels, level, filt, *, gain=0.0, saturation=np.inf):
         centre and the apertures' ellipse.
     gain : float
         Electrons per unit of ``image``; 0 leaves out the objects' own noise.
-    saturation : float or numpy.ndarray
-        Level at which a pixel is saturated, above the sky; one per object or
-        one for all.
+    saturation : float
+        Level at which a pixel is saturated, above the sky.
 
     Returns
     -------
     dict
         SExtractor's columns, positions counted from 1.
     """
-    n = int(labels.max())
+    n = len(level)
     moments = _moments(labels, filt, n)
     box, touches = _boxes(labels, n)
     out, flags = _measure(
         image, var, labels, level, moments, box, touches, float(gain),
-        np.broadcast_to(np.asarray(saturation, float), n).copy(),
+        float(saturation),
     )
     y, x, yy, xx, xy, win, win_err, auto, auto_err, radius, fwhm = out.T
     return {

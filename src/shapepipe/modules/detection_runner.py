@@ -4,6 +4,7 @@ Module runner for ``detection``.
 
 """
 
+import numba
 import numpy as np
 from astropy.io import fits
 
@@ -30,6 +31,8 @@ def detection_runner(
     def option(name, kind=str):
         return kind(config.getexpanded(module_config_sec, name))
 
+    # The pipeline runs a CCD on each of its cores.
+    numba.set_num_threads(1)
     image, header = fits.getdata(input_file_list[0], header=True)
     weight, flags = (fits.getdata(path) for path in input_file_list[1:])
     columns, _, level, noise = detection.detect_image(

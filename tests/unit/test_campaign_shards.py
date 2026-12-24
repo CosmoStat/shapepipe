@@ -172,8 +172,7 @@ BANDS = {"tractor_photometry": True, "tractor": {"bands": "u,r"}}
     ({**BANDS, "tractor": {"bands": "u,r", "backend": "cpu"}}, False),
 ])
 def test_a_jax_server_starts_only_for_the_stages_that_call_it(config, starts):
-    """Detection runs on the CPU unless told otherwise, and never through the
-    server; the pixel PSF fit and Tractor go to it."""
+    """The pixel PSF fit and Tractor go to the server."""
     cfg = {"tractor_photometry": False, "psf_model": "fake", **config}
     assert (allocation.psf_uses_server(cfg)
             or allocation.tractor_uses_server(cfg)) is starts

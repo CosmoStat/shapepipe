@@ -25,7 +25,7 @@ def test_assign_islands_rules():
     det[6, 21:27] = True
     det[21, 35:38] = True
     det[35, 50:53] = True  # new
-    status, islands, new = ch.assign_islands(seg, det)
+    status, islands, new, _ = ch.assign_islands(seg, det)
     assert status == {1: ch.DET_OWN, 2: ch.DET_SHARED, 3: ch.DET_SHARED,
                       5: ch.DET_NEAR}
     assert list(new) == [islands[35, 51]]
@@ -39,7 +39,7 @@ def test_assign_islands_separation_is_isotropic():
             seg[20, 20] = 1
             det = np.zeros(seg.shape, bool)
             det[20 + dy, 20 + dx] = True
-            status, _, new = ch.assign_islands(seg, det)
+            status, _, new, _ = ch.assign_islands(seg, det)
             assert (len(new) == 1) == is_new
             assert status == ({} if is_new else {1: ch.DET_NEAR})
 
@@ -51,7 +51,7 @@ def test_label_in_own_and_shared_island_is_shared():
     det = np.zeros(seg.shape, bool)
     det[5, 3] = True
     det[5, 13:21] = True
-    status, _, _ = ch.assign_islands(seg, det)
+    status, *_ = ch.assign_islands(seg, det)
     assert status == {1: ch.DET_SHARED, 2: ch.DET_SHARED}
 
 
@@ -68,13 +68,22 @@ def test_island_peaks_subpixel():
 def test_discs_are_round_and_spare_footprints():
     seg = np.zeros((30, 30), np.int32)
     seg[:, 17:] = 9
-    ch.draw_discs(seg, np.array([[15.0, 15.0]]), [10])
+    ch.draw_discs(seg, np.array([[15.0, 15.0]]), 10)
     assert (seg[:, 17:] == 9).all()
     assert seg[15, 15] == 10 and seg[15, 13] == 10 and seg[17, 15] == 10
     alone = np.zeros((30, 30), np.int32)
-    ch.draw_discs(alone, np.array([[15.0, 15.0]]), [1])
+    ch.draw_discs(alone, np.array([[15.0, 15.0]]), 1)
     np.testing.assert_array_equal(alone[1:, 1:], alone[1:, 1:].T)
     assert alone.sum() == 21
+
+
+def test_discs_that_overlap_have_no_order():
+    peaks = np.array([[15.2, 12.1], [14.1, 14.2], [17.3, 13.9]])
+    down, up = np.zeros((2, 30, 30), np.int32)
+    ch.draw_discs(down, peaks, 1)
+    ch.draw_discs(up, peaks[::-1], 1)
+    np.testing.assert_array_equal(np.where(up > 0, 4 - up, 0), down)
+    assert [down[int(y + 0.5), int(x + 0.5)] for x, y in peaks] == [1, 2, 3]
 
 
 def _scene():

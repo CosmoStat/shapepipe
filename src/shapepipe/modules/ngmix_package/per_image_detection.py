@@ -34,7 +34,7 @@ and one metacalibrated image:
    Metacalibration shears an epoch's defects and edges with its light, so
    each image has its own map of where an epoch is left out.
 2. :func:`decide` applies ShapePipe's two-filter rules
-   (``sextractor_package.decouple_detection``) with round filters:
+   (``detection_package.choice``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
    existence from the existence filter at ``NSIG_EXIST``.
    A detection whose epochs disagree about its flux is an asteroid, a piece of
@@ -97,7 +97,7 @@ NSIG_EXIST = 4.0
 MIN_AREA = 3
 MIN_SEP_PX = 2
 
-# Two-filter rules of ``decouple_detection``.
+# Two-filter rules of ``detection_package.choice``.
 ISLAND_SEP = 5.0
 DISC_RADIUS = 2.5
 

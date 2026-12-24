@@ -34,6 +34,7 @@ from scipy import ndimage
 from scipy.fft import irfft2, next_fast_len, rfft2
 from scipy.signal import fftconvolve
 
+from shapepipe.modules.detection_package.epochs import ccd_candidate_mask
 from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_psfex
 from shapepipe.utilities import threads
 
@@ -177,16 +178,20 @@ def coadd_psf_grid(
     nexp = {}
     n_ccd_models = 0
     for c in ccds:
-        cx, cy = c["wcs"].all_world2pix(ra, dec, 0)
         cny, cnx = c["shape"]
+        # Far from the CCD its WCS has no inverse.
+        near = np.flatnonzero(ccd_candidate_mask(c["wcs"], ra, dec, [0, cnx, 0, cny]))
+        if len(near) == 0:
+            continue
+        cx, cy = c["wcs"].all_world2pix(ra[near], dec[near], 0, quiet=True)
         inside = (cx > 0) & (cx < cnx - 1) & (cy > 0) & (cy < cny - 1)
         if not inside.any():
             continue
-        idx = np.where(inside)[0]
+        idx, cx, cy = near[inside], cx[inside], cy[inside]
         # evaluate_psfex takes 1-indexed CCD positions (as SExtractor XWIN_IMAGE)
         stamps = evaluate_psfex(
             c["psf_path"],
-            np.column_stack([cx[idx] + 1.0, cy[idx] + 1.0]),
+            np.column_stack([cx + 1.0, cy + 1.0]),
             star_thresh=star_thresh,
             chi2_thresh=chi2_thresh,
             default_colour=default_colour,
@@ -195,7 +200,7 @@ def coadd_psf_grid(
         if not isinstance(stamps, np.ndarray):
             continue
         n_ccd_models += 1
-        jc_all = jacobians_batch(c["wcs"], cx[idx], cy[idx])
+        jc_all = jacobians_batch(c["wcs"], cx, cy)
         for k, i in enumerate(idx):
             acc[i] += to_tile_grid(stamps[k], jc_all[k], jt_all[i], size)
             nexp.setdefault(i, set()).add(c["exp"])
@@ -308,7 +313,7 @@ def psf_filtered(img, weight, grid, size=15):
     )
     wx = _hat(xs, nx).astype(np.float32)
     wy = _hat(ys, ny).astype(np.float32)
-    src = np.where(weight > 0, img, 0).astype(np.float32)
+    src = np.where((weight > 0) & np.isfinite(img), img, 0).astype(np.float32)
 
     # The kernels' transforms, one per shape of cell.
     ker_fft = {}
