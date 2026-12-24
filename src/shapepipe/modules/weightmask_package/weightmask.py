@@ -82,14 +82,11 @@ def parse_ccd_index(file_number_string: str) -> int:
 
 
 # ShapePipe's departures from weightmask's packaged defaults, each kept unless
-# the YAML sets it. Streak masking is off: it doubles the run time and flags
-# bright-star diffraction spikes on CFIS. L.A.Cosmic's object limit is
-# astroscrappy's 5, without the boost by masked fraction: the packaged 15
-# lets compact cosmic rays through into the PSF-star sample, and 5 still
-# leaves the cores of faint Gaia stars unmasked in 0.42 arcsec seeing.
+# the YAML sets it. Keeping dynamic_objlim off prevents L.A.Cosmic from raising
+# objlim with masked fraction on bright or crowded exposures, so compact cosmic
+# rays stay masked while faint star cores remain clean in sharp seeing.
 SHAPEPIPE_DEFAULTS = {
-    "streak_masking": {"enable": False},
-    "cosmic_ray": {"objlim": 5.0, "dynamic_objlim": False},
+    "cosmic_ray": {"dynamic_objlim": False},
 }
 
 
@@ -130,7 +127,9 @@ def load_weightmask_config(
     for section, defaults in SHAPEPIPE_DEFAULTS.items():
         overrides[section] = defaults | dict(overrides.get(section) or {})
     if streak_masking is not None:
-        overrides["streak_masking"]["enable"] = bool(streak_masking)
+        overrides.setdefault("streak_masking", {})["enable"] = bool(
+            streak_masking
+        )
 
     return resolve_config(overrides)
 
@@ -299,7 +298,8 @@ class WeightMaskProcessor:
     config_path : str, optional
         Optional YAML file with ``weightmask`` config overrides.
     streak_masking : bool, optional
-        Override ``streak_masking.enable``. Default is ``False``.
+        Override ``streak_masking.enable``. Default is ``None`` (uses
+        ``weightmask``'s packaged default, enabled).
     preserve_survey_mask : bool, optional
         If ``True`` (default), pass delivered survey defects
         ``(flag != 0) | (weight <= 0)``, less compact cosmic-ray islands (see
@@ -324,7 +324,7 @@ class WeightMaskProcessor:
         weight_path=None,
         flag_path=None,
         config_path=None,
-        streak_masking=False,
+        streak_masking=None,
         preserve_survey_mask=True,
         flat_dir=None,
         output_suffix=("weight", "flag"),
