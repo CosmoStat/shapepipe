@@ -2,10 +2,10 @@
 
 These checks need snakemake, which is a host tool and not in the image. Run them
 in the development container with snakemake installed on top (a writable sandbox,
-or a throwaway container), at the host pin range from `workflow/README.md`:
+or a throwaway container), in the version that `workflow/bin/sp` installs:
 
 ```bash
-uv pip install 'snakemake>=9,<10'
+uv pip install $(sed -n 's/^SNAKEMAKE=//p' workflow/bin/sp)
 python -m pytest tests/workflow -o addopts='' -q -p no:cacheprovider
 ```
 

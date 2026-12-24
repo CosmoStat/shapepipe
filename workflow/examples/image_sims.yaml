@@ -15,6 +15,4 @@ psf_dict: /home/hervas/fhervas/workdir_skills/input/psf_files/Full_psf_dict.pick
 # On images with stars and a PSF that varies smoothly over the focal plane, the
 # pipeline can fit it instead (psf_model: psfex). SKiLLS images have one PSF per CCD.
 
-outputs:
-  run_dir: /path/to/$run/run
-  products_dir: /path/to/$run/product
+machine: candide

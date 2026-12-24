@@ -329,8 +329,7 @@ once every tile made of an exposure has read it, its files are deleted.
 `ngmix`. At the same time, shapes of artificially sheared galaxies are obtained
 for metacalibration.
 
-Shape measurement is split into parallel chunks: `ngmix_chunks:` in
-`workflow/config.yaml` sets how many, and each chunk is its own rule instance
+Shape measurement is split into 16 parallel chunks. Each is its own rule instance,
 writing its own `run_sp_tile_ngmix_Ng<X>u` output directory.
 
 
