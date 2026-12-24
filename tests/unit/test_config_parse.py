@@ -233,7 +233,7 @@ def test_workflow_config_module_sections_have_required_keys(config_path):
 def test_module_sections_check_catches_a_missing_singleton_section():
     """A module called once must have its configuration section checked."""
     config_path = next(
-        p for p in WORKFLOW_CONFIG_FILES if p.name == "config_tile_PiViVi_mccd.ini"
+        p for p in WORKFLOW_CONFIG_FILES if p.name == "config_tile_PiViVi_psfex.ini"
     )
 
     parser = configparser.ConfigParser()

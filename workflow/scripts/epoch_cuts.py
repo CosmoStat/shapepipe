@@ -119,7 +119,7 @@ def gather_manifests(tile_dir, n_chunks):
         path = mdir / f"tile_ngmix_{k}.json"
         manifest = json.loads(path.read_text())
         if (
-            manifest.get("stage") != stage_name
+            manifest.get("stage") != "tile_ngmix"
             or manifest.get("unit") != Path(tile_dir).name
             or manifest.get("status") != "complete"
         ):

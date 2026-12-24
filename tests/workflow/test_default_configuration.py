@@ -75,19 +75,10 @@ def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
     assert "colour" not in log
 
 
-def test_photometry_refits_a_bad_sky_with_eight_processes(plan, photometry, colours):
+def test_photometry_runs_eight_processes(plan, photometry, colours):
     _, jobs, _ = plan(**photometry, gaia_colour_cat=colours)
     tractor = jobs["tile_tractor"]
-    assert "export SP_TRACTOR_SKY_REFIT_SIGMA='5.0'" in tractor.pre
     assert "export SP_TRACTOR_N_WORKERS=8\n" in tractor.shellcmd
-
-
-@pytest.mark.parametrize("off", ["", None])
-def test_the_sky_refit_switches_off(plan, photometry, colours, off):
-    exports, _, _ = plan(
-        **{**photometry, "tractor": {**photometry["tractor"], "sky_refit_sigma": off}},
-        gaia_colour_cat=colours)
-    assert exports["tile_tractor"]["SP_TRACTOR_SKY_REFIT_SIGMA"] == ""
 
 
 @pytest.mark.parametrize("prior, fitted", [
@@ -119,24 +110,18 @@ def test_without_galaxy_colours_the_psf_has_no_colour_term(
     assert f"as {fitted}: " in log and why in log
 
 
-@pytest.mark.parametrize("bands, min_bands", [("r", None), ("g,r", 3)])
-def test_too_few_photometry_bands_drop_the_psf_colour_term(
-        plan, photometry, colours, bands, min_bands):
-    """With frostz on but fewer bands than frostz.min_bands, no galaxy gets a
-    colour, so the PSF drops its colour term instead of correcting stars alone."""
-    frostz = dict(photometry["frostz"])
-    if min_bands is not None:
-        frostz["min_bands"] = min_bands
+def test_one_photometry_band_drops_the_psf_colour_term(plan, photometry, colours):
+    """With photo-z on but r alone measured, no galaxy gets a colour, so the PSF drops its colour term instead of correcting stars alone."""
     exports, jobs, log = plan(
-        tractor={**photometry["tractor"], "bands": bands},
-        frostz=frostz,
+        tractor={**photometry["tractor"], "bands": "r"},
+        frostz=photometry["frostz"],
         gaia_colour_cat=colours,
     )
     assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "rung2_nonaffine"
     assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
     assert "SP_FROSTZ_SED" not in exports["tile_vignets"]
     assert "final_cat_colour.param" not in jobs["final_cat_merge"].shellcmd
-    assert "frostz needs at least" in log
+    assert "photo-z needs at least 2 bands" in log
 
 
 @pytest.mark.parametrize("key", ["gaia_colour_cat", "own_star_colour_cat"])
@@ -297,12 +282,10 @@ def test_a_simulation_that_selects_stars_without_gaia_names_no_file(plan):
     assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
 
 
-def test_image_sims_with_fitted_pixel_psf_logs_skills_fp_global_note(plan):
-    """A simulation fitting the pixel PSF logs that SKiLLS images need fp_global."""
+def test_image_sims_with_a_fitted_psf_say_which_images_it_suits(plan):
+    """SKiLLS images have one PSF per CCD, which the focal-plane model cannot follow."""
     _, _, log = plan("image_sims", "psfex")
-    assert "SKiLLS" in log and "psfex_reg_prior: fp_global" in log
-    _, _, log_fp = plan("image_sims", "psfex", psfex_reg_prior="fp_global")
-    assert "SKiLLS" not in log_fp
+    assert "SKiLLS" in log
 
 
 def test_none_wins_over_bpz_dir_for_the_stars_only(plan, colours, photoz_table):

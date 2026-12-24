@@ -135,20 +135,20 @@ def test_every_band_is_staged_under_the_name_photometry_reads(
     tile = "{:03d}.{:03d}".format(*map(int, tile.split(".")))
     _serve_tile(archive, tile, BANDS)
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
-    stage_cadc.stage([([tile], BANDS)], inputs, include_catalogues=False)
+    stage_cadc.stage([([tile], BANDS)], inputs)
     for band in BANDS:
         image, weight, kind = find_band_files(tile, band, [inputs["tiles"]])
         assert (weight is None) is (kind == "hsc") is (band in ("g", "z"))
         assert image.read_bytes()
     assert (tmp_path / "exposures/2113873p.flag.fits.fz").is_file()
-    assert stage_cadc.staged([tile], inputs, BANDS, include_catalogues=False)
+    assert stage_cadc.staged([tile], inputs, BANDS)
 
     (image, _, _) = find_band_files(tile, "z", [inputs["tiles"]])
     image.unlink()
-    assert not stage_cadc.staged([tile], inputs, BANDS, include_catalogues=False)
-    assert stage_cadc.staged([tile], inputs, ("r",), include_catalogues=False)
+    assert not stage_cadc.staged([tile], inputs, BANDS)
+    assert stage_cadc.staged([tile], inputs, ("r",))
     archive.asked.clear()
-    stage_cadc.stage([([tile], BANDS)], inputs, include_catalogues=False)
+    stage_cadc.stage([([tile], BANDS)], inputs)
     assert [Path(p).name for p in archive.asked] == [image.name]
 
 
@@ -180,8 +180,7 @@ def test_a_band_the_archive_lacks_stops_the_stage_before_any_download(
     archive.files["/wishes_1/coadd_gold/WISHES.255.288.z.fits"] = b"another tile"
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
     with pytest.raises(SystemExit, match=r"WISHES\.255\.289\.z\.fits\n.*fewer bands"):
-        stage_cadc.check_archive([(["254.289", "255.289"], bands)], inputs, "cert",
-                                 include_catalogues=False)
+        stage_cadc.check_archive([(["254.289", "255.289"], bands)], inputs, "cert")
     assert not archive.asked
     # One listing per directory, not one request per file.
     assert archive.listed == ["/tiles_DR6", "/wishes_1/coadd_gold"]
@@ -200,15 +199,14 @@ def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive, capsys):
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
 
     def stage():
-        stage_cadc.stage([(["254.289"], ("r",)), (["255.289"], ("r",))], inputs,
-                         include_catalogues=False)
+        stage_cadc.stage([(["254.289"], ("r",)), (["255.289"], ("r",))], inputs)
 
     weight = "/tiles_DR6/CFIS.254.289.r.weight.fits.fz"
     archive.sent[weight] = b"?" * len(archive.files[weight])
     with pytest.raises(SystemExit, match=str(stage_cadc.REFUSED)):
         stage()
     assert "did not come: CFIS.254.289.r.weight.fits.fz" in capsys.readouterr().err
-    assert stage_cadc.staged(["255.289"], inputs, include_catalogues=False)
+    assert stage_cadc.staged(["255.289"], inputs)
     archive.sent.clear()
     archive.asked.clear()
     stage()
@@ -303,7 +301,7 @@ def test_images_held_elsewhere_are_linked(tmp_path, archive):
     for name in ("CFIS.254.289.r.fits", "2113873p.fits.fz"):
         (held / name).write_bytes(_tile_header("2113873"))
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
-    stage_cadc.stage([(["254.289"], ("r",))], inputs, include_catalogues=False,
+    stage_cadc.stage([(["254.289"], ("r",))], inputs,
                      held=[tmp_path / "none", held], exposure_list=tmp_path / "list")
     assert (tmp_path / "tiles/CFIS.254.289.r.fits").readlink() == held / "CFIS.254.289.r.fits"
     assert (tmp_path / "exposures/2113873p.fits.fz").is_symlink()

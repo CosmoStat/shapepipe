@@ -54,6 +54,7 @@ a run config's own top-level `shards:` overrides key by key:
                      before a job is free for them
     images_gb        stream: disk for images
     attempts         stream: failures after which a shard is set aside
+    publish_exp      also publish the products of each exposure (exp/)
 `status` reads each shard's published STATUS.json and the queue, and the
 cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,
 peak RSS), and writes `<products_dir>/status.json`.
@@ -88,7 +89,6 @@ HERE = resolved(__file__).parent
 REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
-import container  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 

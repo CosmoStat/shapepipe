@@ -205,7 +205,7 @@ def test_photometry_and_photoz_follow_their_inputs(
     ({"tractor": {"bands": "r,y"}}, r"tractor\.bands: unknown y"),
     ({"tractor": {"bands": "u,r"}, "retrieve": "vos"}, r"`sp stage`"),
     ({"frostz_photoz": True, "inputs": {"aux": ""}}, r"needs frostz\.bundle"),
-    ({"frostz_photoz": True}, r"needs photometry: tractor\.bands"),
+    ({"frostz_photoz": True}, r"frostz\.bundle needs photometry"),
     ({"frostz": {"bundle": "$base_dir/inputs/aux/frostz_bundle.npz"}},
      r"frostz\.bundle needs photometry"),
     ({"tractor": {"band_dirs": ["/bands"]}}, r"needs tractor\.bands"),
@@ -234,20 +234,6 @@ def test_photometry_reads_what_sp_stage_fetched(
             lines = job.params.pre.split("\n")
             assert f"export SP_TRACTOR_BAND_DIRS='{tiles}'" in lines
             assert f"export SP_TRACTOR_DUST_MAP='{dust.format(root=c.root)}'" in lines
-
-
-def test_tractor_options_reach_the_module(tmp_path, resolve_dag):
-    """n_cell and min_psf_stars are exported with the other Tractor options."""
-    tractor, _ = _phot_fixtures(tmp_path)
-    c = _make_campaign(tmp_path / "campaign",
-                       tractor={**tractor, "n_cell": 7, "min_psf_stars": 9})
-    with resolve_dag(c) as r:
-        for job in r.jobs_for("tile_tractor"):
-            lines = job.params.pre.split("\n")
-            assert f"export SP_TRACTOR_BAND_DIRS='{tractor['band_dirs'][0]}'" in lines
-            assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in lines
-            assert "export SP_TRACTOR_N_CELL='7'" in lines
-            assert "export SP_TRACTOR_MIN_PSF_STARS='9'" in lines
 
 
 @pytest.mark.parametrize("prior, chromatic", [

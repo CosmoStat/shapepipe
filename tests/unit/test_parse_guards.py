@@ -34,26 +34,6 @@ def _called(call):
     return re.search(rf"^{re.escape(call)}", SNAKEFILE.read_text(), re.M)
 
 
-# --- MCCD: persistence and the star-catalogue merge read PSFEx products only --
-
-def test_mccd_is_refused_naming_the_psfex_only_readers():
-    guard = _lift("refuse_unpersistable_psf")
-    with pytest.raises(WorkflowError) as exc:
-        guard("mccd")
-    msg = str(exc.value)
-    assert "persist_exp.py" in msg and "merge_star_cat.py" in msg
-    assert "PSFEx" in msg
-
-
-@pytest.mark.parametrize("model", ["psfex", "fake"])
-def test_psfex_and_fake_pass(model):
-    _lift("refuse_unpersistable_psf")(model)
-
-
-def test_psf_guard_runs_on_the_parsed_model():
-    assert _called("refuse_unpersistable_psf(PSF_MODEL)")
-
-
 # --- one root: the cleaners would reclaim the products ------------------------
 
 @pytest.mark.parametrize("clean,clean_tiles",
@@ -95,9 +75,7 @@ def test_root_guard_runs_on_the_raw_flags():
 
 @pytest.mark.parametrize(
     "input_type, psf_model, n_users",
-    [("data", "psfex", 2), ("data", "mccd", 2),
-     ("image_sims", "psfex", 0), ("image_sims", "mccd", 0),
-     ("image_sims", "fake", 0)],
+    [("data", "psfex", 2), ("image_sims", "psfex", 0), ("image_sims", "fake", 0)],
 )
 def test_mask_users(input_type, psf_model, n_users):
     assert len(_lift("mask_users")(input_type, psf_model)) == n_users
@@ -107,7 +85,7 @@ def test_data_without_masks_are_refused():
     users = _lift("mask_users")("data", "psfex")
     with pytest.raises(WorkflowError) as exc:
         _lift("refuse_missing_masks")(users, None, "here")
-    assert "config_exp_psfex.ini" in str(exc.value)
+    assert "config_exp_jax_psf.ini" in str(exc.value)
 
 
 @pytest.mark.parametrize("psf_model", ["fake", "psfex"])
@@ -126,7 +104,7 @@ def test_sims_share_the_masked_star_selection():
     column: mask_query writes zeros when the workflow exports `none`."""
     sims = REPO_ROOT / "workflow/config/cfis_image_sims"
     data = REPO_ROOT / "workflow/config/cfis"
-    for name in ("star_selection.setools", "config_exp_psfex.ini", "config_exp_mccd.ini"):
+    for name in ("star_selection.setools", "config_exp_jax_psf.ini"):
         assert (sims / name).resolve() == (data / name).resolve(), name
         if name.endswith(".ini"):
             assert "MASK_PATHS = $SP_STAR_MASK" in (data / name).read_text()

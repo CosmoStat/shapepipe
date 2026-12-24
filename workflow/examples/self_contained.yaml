@@ -19,8 +19,3 @@ tractor:
 
 # Photo-z from that photometry, whose colours the PSF model also uses.
 frostz_photoz: true
-
-# On GPUs (README.md, "ngmix backends"):
-# ngmix_backend: jax
-# apptainer_args: --nv
-# pythonpath: /path/to/jaxsite
