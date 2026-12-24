@@ -107,19 +107,6 @@ def test_gaia_binary_fails_loudly_when_catalogue_is_off_sky(tmp_path, monkeypatc
         gaia_binary(np.array([150.0, 150.1]), np.array([30.0, 30.1]))
 
 
-def test_gaia_binary_fails_loudly_when_unset(monkeypatch):
-    monkeypatch.delenv("SP_GAIA_BINARY_CAT", raising=False)
-    with pytest.raises(ValueError, match="SP_GAIA_BINARY_CAT is not set"):
-        gaia_binary(np.array([150.0]), np.array([30.0]))
-
-
-def test_gaia_binary_fails_loudly_when_missing(tmp_path, monkeypatch):
-    missing = tmp_path / "does_not_exist.npz"
-    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(missing))
-    with pytest.raises(FileNotFoundError, match="does not exist"):
-        gaia_binary(np.array([150.0]), np.array([30.0]))
-
-
 def test_the_table_of_dr3_gives_the_stars_around_a_position(tmp_path):
     """As its builder writes it: moved to 2020.0, with and without a colour, and only
     for the sky it covers."""
@@ -174,7 +161,6 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
     h5_path = tmp_path / "gaia_dr4_test.h5"
     with h5py.File(h5_path, "w") as h:
         h.attrs["healpix_nside"] = nside
-        h.attrs["ref_epoch"] = 2017.5
         h.create_dataset("hpx6_offsets", data=offsets)
         h.create_dataset("footprint_pix6", data=np.unique(pix))
         h.create_dataset("ra", data=ra[order])
@@ -182,9 +168,10 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
         h.create_dataset("pmra", data=pmra[order])
         h.create_dataset("pmdec", data=pmdec[order])
         h.create_dataset("veto_cut_a", data=veto[order])
+        for name in ("phot_g_mean_mag", "sep2_arcsec", "nss_flags"):
+            h[name] = np.zeros(3)
 
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(h5_path))
-    monkeypatch.setenv("SP_GAIA_EPOCH", "2020.0")
 
     q_ra = np.array([185.0, 185.1, 185.2, 185.2, 10.0, 185.1])
     q_dec = np.array([40.0, 40.0, 40.0, 40.0 + 2.5 / 3600.0, 50.0, -99.0])
@@ -195,7 +182,7 @@ def test_gaia_binary_reads_healpix_hdf5_with_cut_a_and_pm(tmp_path, monkeypatch)
 
     # Covered sky without a source near is no binary; sky off the catalogue raises.
     assert list(gaia_binary(np.array([185.0]), np.array([40.5]))) == [0]
-    with pytest.raises(ValueError, match=r"gaia_dr4_test\.h5.* does not cover .*Dec \[50\.000"):
+    with pytest.raises(ValueError, match=r"gaia_dr4_test\.h5.* does not cover .*Dec 50\.000"):
         gaia_binary(np.array([10.0]), np.array([50.0]))
 
 

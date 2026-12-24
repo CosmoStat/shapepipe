@@ -591,7 +591,7 @@ def test_galaxies_get_the_psf_of_a_star_at_their_position(tmp_path):
     _write_dotpsf(dotpsf, basis, 1.0)
 
     ctx = (np.arange(3), np.column_stack(wcs.all_pix2world(*xwin.T, 1)), None,
-           False, 22, 2, None, False, False)
+           False, 22, 2, False, False)
     galaxies = _eval_ccd_task(("2086769", 22, str(dotpsf), np.arange(3), wcs), ctx)[4]
     stars = evaluate_psfex(str(dotpsf), xwin, star_thresh=22, chi2_thresh=2)
     npt.assert_allclose(galaxies, stars, rtol=1e-6, atol=1e-12)

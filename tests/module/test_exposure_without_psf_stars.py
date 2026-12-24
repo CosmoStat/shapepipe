@@ -64,7 +64,7 @@ def test_a_star_split_under_another_ratio_stops_the_stage(tmp_path):
     run = _run_exp_psf(tmp_path, AFTER_SELECTION)
     assert run.returncode == 1
     assert 'No files found matching "star_split_ratio_90"' in run.stdout + run.stderr
-    assert not (tmp_path / "output/run_sp_exp_SxSePsf/psfex_reg_runner").exists()
+    assert not (tmp_path / "output/run_sp_exp_SxSePsf/psfex_runner").exists()
 
 
 @pytest.mark.parametrize("most_stars", [2, 5])

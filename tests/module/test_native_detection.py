@@ -250,13 +250,13 @@ def test_evaluate_psfex_supports_stack5_lanczos_and_reference_colour(tmp_path):
         .array.astype(np.float32)
     )
     psf_img = psf_img / (psf_img.sum() * samp * samp)
-    basis = np.zeros((3, n_mod, n_mod), dtype=np.float32)
+    basis = np.zeros((6, n_mod, n_mod), dtype=np.float32)
     basis[0] = psf_img
 
     col = fits.Column(
         name="PSF_MASK",
         format=f"{basis.size}E",
-        dim=f"({n_mod},{n_mod},3)",
+        dim=f"({n_mod},{n_mod},6)",
         array=basis[None],
     )
     hdu = fits.BinTableHDU.from_columns([col], name="PSF_DATA")

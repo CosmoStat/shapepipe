@@ -1599,11 +1599,8 @@ class PSFExInterpolator(object):
         test_validation_writer_emits_star_keys checks the emitter.
 
         @sc [label:schema] psfex-validation-hsm-columns
-        Writes ``_hsm_columns`` for ``PSF`` (the model without this star:
-        without the held-out reserve when a reserve is used, or with the saved
-        leave-one-out shift applied when every star is fitted — do not correlate
-        one-star-out ``HSM_*_PSF`` residuals directly as if stars were
-        independent), ``PSF_GAL`` (the model galaxies receive, at the same
+        Writes ``_hsm_columns`` for ``PSF`` (the model fitted without the
+        held-out reserve), ``PSF_GAL`` (the model galaxies receive, at the same
         reference magnitude), ``PSF_GAL_ZEROFLUX`` (that model in the zero-flux
         limit galaxies receive it in) and ``STAR``, the exact ``HSM_*`` set
         ``MergeStarCatPSFEX.process`` reads; add or rename on both sides

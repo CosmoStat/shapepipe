@@ -3,8 +3,8 @@
 
 Each runner must meet its nominal ``expect`` count unless marked ``warn``;
 counts above nominal also pass. The per-CCD PSF chain after mask_query
-(setools' star split, star colours, PSFEx, PSF interpolation) warns: a CCD
-with too few PSF stars for setools' 80/20 split gets no PSF model, and the
+(setools' star split, the PSF fit, PSF interpolation) warns: a CCD
+with too few PSF stars for setools' split gets no PSF model, and the
 tile's PSF interpolation drops that epoch per object, so the exposure's other
 CCDs still count. ``split_exp`` is structurally all-or-nothing because it
 raises on an HDU-count mismatch.

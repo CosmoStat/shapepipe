@@ -26,7 +26,7 @@ def stars_near(path, ra, dec, columns):
     Returns
     -------
     list of numpy.ndarray
-        One array per column
+        One array per column, of the table's type
 
     Raises
     ------
@@ -46,5 +46,5 @@ def stars_near(path, ra, dec, columns):
         first = table["hpx6_offsets"][:]
         return [
             np.concatenate([table[c][first[p]:first[p + 1]] for p in pixels])
-            .astype(float) for c in columns
+            for c in columns
         ]

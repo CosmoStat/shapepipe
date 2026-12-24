@@ -96,6 +96,9 @@ def _chord(arcsec):
     return 2.0 * np.sin(0.5 * rad)
 
 
+GAIA_COLUMNS = ("ra", "dec", "phot_g_mean_mag")
+
+
 def load_gaia_stars(path, ra, dec):
     """Positions and G magnitudes of Gaia's stars around the objects at ``ra``, ``dec``.
 
@@ -103,9 +106,11 @@ def load_gaia_stars(path, ra, dec):
     file of ``ra``, ``dec`` and ``phot_g_mean_mag``.
     """
     if path.endswith(".h5"):
-        return stars_near(path, ra, dec, ["ra", "dec", "phot_g_mean_mag"])
-    with np.load(path) as z:
-        return [z[c].astype(float) for c in ("ra", "dec", "phot_g_mean_mag")]
+        columns = stars_near(path, ra, dec, GAIA_COLUMNS)
+    else:
+        with np.load(path) as z:
+            columns = [z[c] for c in GAIA_COLUMNS]
+    return [c.astype(float) for c in columns]
 
 
 def compute_blend_groups(seg, numbers):
