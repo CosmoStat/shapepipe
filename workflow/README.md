@@ -121,6 +121,15 @@ the nearest thing and its log says so:
   without its colour term (`rung2_nonaffine`, the same model otherwise). Correcting
   the stars alone would make galaxies' PSFs 0.4% too small, on the exposure where
   it was measured.
+- **r alone, with a released photo-z table** (`bpz_dir` and `bpz_table`, both or
+  neither): each galaxy takes its colour from that table by position, so the colour
+  term stays on. The catalogue carries the coefficients each galaxy's PSF used
+  (`B_LN`, `V_DCR`) and whether they were its own (`PSF_COLOUR_OWN`); a galaxy the
+  table does not hold gets the PSF model's reference colour, and `tile_make_cat.json`
+  records the share of such rows under `psf_colour`. A tile the table does not list
+  falls back as a whole only when `bpz_dir` holds the file `COMPLETE`, which the
+  table's builder writes last; without it the table is taken to be partial and the
+  job stops.
 - **Simulated images**: see [Image simulations](#image-simulations).
 - **Joined to the UNIONS catalogue** (`tile_detection: unions_catalogue`): the
   detection keys stay off, since that catalogue was made with the round filter. The
