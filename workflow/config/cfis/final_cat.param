@@ -19,10 +19,9 @@ TILE_UNIQUE_ID
 
 # flags
 FLAGS
-# The tile-side SExtractor runs with FLAG_IMAGE = False and DOT_PARAM_FILE =
-# default_noimaflags.param (config_tile_Sx.ini), so tile catalogues have no
-# IMAFLAGS_ISO column. Instrument flags enter on the exposure side, where
-# exp_split delivers the flag image and SExtractor reads it.
+# Tiles have no flag image, so their catalogues have no IMAFLAGS_ISO column.
+# Instrument flags enter on the exposure side, where exp_split delivers the flag
+# image and detection reads it.
 #
 # make_cat writes one MASK_<flag value>_<name> column per sky-fixed UNIONS
 # healsparse map named by MASK_EXT_PATHS in config_tile_Mc.ini — which carries
@@ -258,18 +257,16 @@ NGMIX_SNR_2P
 NGMIX_SNR_NOSHEAR
 
 # magnitudes
-# SExtractor detection columns, from the tile SExtractor run (tile_detect).
+# From detection on the tile (tile_detect).
 MAG_AUTO
 MAGERR_AUTO
 MAG_WIN
 MAGERR_WIN
 FLUX_AUTO
 FLUXERR_AUTO
-FLUX_APER
-FLUXERR_APER
 FLUX_RADIUS
 
-# SNR from SExtractor
+# SNR under a Gaussian window, from detection
 SNR_WIN
 
 FWHM_IMAGE

@@ -103,28 +103,21 @@ def test_general_registration_matches_the_oracle(crpix, angle, sip):
     labels, off = _oracle(seg, tile, epoch, centre, shape)
     npt.assert_array_equal(got["SEG_VIGNET"], labels)
     npt.assert_array_equal(got["OFF_TILE"], off)
-    # Neighbours are every other nonzero label, the join's -1 included.
+    # Neighbours are every other nonzero label, -1 included.
     npt.assert_array_equal(got["NEIGHBOUR"],
                            (labels != 0) & (labels != TARGET))
     assert not (got["NEIGHBOUR"] & got["OFF_TILE"]).any()
 
 
-def test_vignetmaker_stores_categories_with_joined_numbers(tmp_path):
-    """The image store carries the maps under the joined NUMBER, relabelled
-    from the check image's labels through SEG_LABEL, on the same grid as the
-    image stamp."""
+def test_vignetmaker_stores_categories(tmp_path):
+    """The image store carries the maps on the same grid as the image stamp."""
     seg, tile, epoch = _segmentation(), _wcs(), _wcs((40.37, 42.61), 1.7)
-    # Check-image labels before the join: the target is 7, the neighbour 8,
-    # and 9 a detection the join dropped (no catalogue row, so -1).
-    raw = np.select([seg == TARGET, seg == 205, seg == -1], [7, 8, 9], 0)
-    raw = raw.astype(np.int32)
     sky = epoch.pixel_to_world(40.27, 42.34)
     fits.HDUList([
         fits.PrimaryHDU(),
         fits.BinTableHDU(),
         fits.BinTableHDU.from_columns([
             fits.Column(name="NUMBER", format="J", array=[TARGET, 205]),
-            fits.Column(name="SEG_LABEL", format="J", array=[7, 8]),
             fits.Column(name="N_EPOCH", format="J", array=[1, 1]),
             fits.Column(name="XWIN_WORLD", format="D", array=[sky.ra.deg] * 2),
             fits.Column(name="YWIN_WORLD", format="D", array=[sky.dec.deg] * 2),
@@ -135,7 +128,7 @@ def test_vignetmaker_stores_categories_with_joined_numbers(tmp_path):
         ], name="EPOCH_0"),
     ]).writeto(tmp_path / "cat.fits")
     seg_path = tmp_path / "segmentation.fits"
-    fits.writeto(seg_path, raw, tile.to_header())
+    fits.writeto(seg_path, seg, tile.to_header())
     fits.writeto(tmp_path / "image-2254827-27.fits",
                  np.random.default_rng(4).normal(size=(89, 91)))
     headers = str(tmp_path / "headers.sqlite")

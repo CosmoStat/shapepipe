@@ -212,7 +212,7 @@ manual masks for large galaxies, per-band coverage, MaxiMask defects — are
 supplied as [healsparse](https://healsparse.readthedocs.io) maps and are
 consumed by *querying them at object positions*, never by rasterizing them onto
 pixels. Two modules do the querying, from the same shared lookup
-(`shapepipe.utilities.mask_query`): `mask_query` runs between `sextractor` and
+(`shapepipe.utilities.mask_query`): `mask_query` runs between detection and
 `setools` on the single-exposure single-CCD catalogues and writes one integer
 `MASK_EXT` column (0 = clean), recording the manual mask (bit 8) against every
 detection; `make_cat` writes one
@@ -245,22 +245,22 @@ catalogue to download.
 The one mask that still reaches pixels is the **instrument flag image**
 (`<exp>p.flag.fits.fz`) delivered with each exposure, which records bad columns
 and saturation. `split_exp` splits it per CCD beside the image and weight,
-`sextractor` reads it as `IMAFLAGS_ISO`, and `ngmix` zero-weights flagged
+detection reads it as `IMAFLAGS_ISO`, and `ngmix` zero-weights flagged
 pixels in its postage stamps. Tiles have no such image, so tile detection runs
 with `FLAG_IMAGE = False`.
 
 ## Detect objects on tiles and process stars on single exposures
 
-`tile_detect` detects objects on the tile with the `sextractor` runner.
+`tile_detect` detects objects on the tile with `tile_detection_runner`.
 
 `exp_psf` runs the single-exposure single-CCD chain:
-- Objects are detected with `sextractor`.
+- Objects are detected with `detection_runner`.
 - Star candidates are selected via `setools`.
 - The PSF model is created with `psfex`.
 - The PSF model is interpolated to star positions for validation, via a call to
   `psfex_interp`.
 
-The output directory is `run_sp_exp_SxSePsfPi`, holding the output of SExtractor
+The output directory is `run_sp_exp_SxSePsfPi`, holding the output of detection
 on the exposures (`Sx`), `setools` (`Se`), the PSF model (`Psf`) and the
 validation interpolation (`Pi`).
 

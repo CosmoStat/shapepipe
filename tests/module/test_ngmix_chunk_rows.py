@@ -71,7 +71,7 @@ def test_unbounded_and_empty_chunks():
 
 
 def _write_sexcat(run_dir, number, epoch_numbers, ccd_n):
-    out = run_dir / "output/run_sp_tile_Sx/sextractor_runner/output"
+    out = run_dir / "output/run_sp_tile_Sx/tile_detection_runner/output"
     out.mkdir(parents=True)
     hdus = [
         fits.PrimaryHDU(),

@@ -14,7 +14,7 @@ A ShapePipe stage's run directory is named once, by ``RUN_NAME`` in the stage's
 Nothing enforces that agreement at run time, and each way of breaking it fails
 LATE and in a different voice. The smk-g7 campaign lost every exposure to
 exactly this: renaming ``run_sp_exp_SxSePsfPi`` to ``run_sp_exp_SxSePsf`` (so
-that the psfex and mccd chains share one downstream path) updated the config
+that every PSF model shares one downstream path) updated the config
 line that existed at the time and left the other four behind. The first ran as
 ``ERROR: Invalid INPUT_DIR``; the retry ran as ``ERROR: Directory ... already
 exists``, because the ``rm -rf`` had been clearing a directory that no longer
@@ -38,10 +38,10 @@ CONFIG_DIR = REPO_ROOT / "workflow" / "config" / "cfis"
 # The `$SP_RUN/output/<run>/<module>/output` shape that a chained INPUT_DIR has.
 CHAINED = re.compile(r"\$SP_RUN/output/(run_sp_[A-Za-z0-9_]+)/")
 
-# The exposure PSF stage is the one place two configs must agree with EACH
-# OTHER: `psf:` in config.yaml picks between them, and everything downstream
-# reads one path precisely because neither name mentions the model.
-PSF_CONFIGS = ["config_exp_psfex.ini", "config_exp_mccd.ini"]
+# The exposure PSF stage's two configs, for a fitted PSF and a simulation's own, must
+# agree with each other: everything downstream reads one path.
+PSF_CONFIGS = [CONFIG_DIR / "config_exp_jax_psf.ini",
+               REPO_ROOT / "workflow/config/cfis_image_sims/config_exp_fake.ini"]
 
 
 def _load(name, *, required=True):
@@ -105,8 +105,8 @@ def test_chained_input_dirs_name_this_config_s_own_run(config_path):
 
 
 def test_both_psf_configs_write_the_same_run_dir():
-    """psfex and mccd share a run-dir name so downstream never branches."""
-    names = {name: _run_name(CONFIG_DIR / name) for name in PSF_CONFIGS}
+    """They share a run-dir name so downstream never branches."""
+    names = {path.name: _run_name(path) for path in PSF_CONFIGS}
     assert len(set(names.values())) == 1, (
         f"the exposure PSF configs disagree on RUN_NAME: {names}. "
         "Downstream (completeness, persist_exp, clean_exposure) reads one path "
@@ -121,7 +121,7 @@ def test_stage_dir_and_persist_agree_with_the_configs():
     is the 'Directory already exists' failure on the FIRST retry, after a
     first attempt that looked like something else entirely.
     """
-    expected = _run_name(CONFIG_DIR / "config_exp_psfex.ini")
+    expected = _run_name(CONFIG_DIR / "config_exp_jax_psf.ini")
 
     completeness = _load("completeness")
     level, subdir = completeness.STAGE_DIR["exp_psf"]

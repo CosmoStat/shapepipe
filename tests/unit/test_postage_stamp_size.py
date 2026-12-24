@@ -1,7 +1,6 @@
 """Configuration invariant for tile and multi-epoch vignette sizes."""
 
 import configparser
-import re
 from pathlib import Path
 
 import pytest
@@ -25,27 +24,12 @@ def _multi_epoch_stamp_size(path):
     return sections[0], parser.getint(sections[0], "STAMP_SIZE")
 
 
-def _param_vignet_size(path):
-    matches = []
-    for line in path.read_text(encoding="utf-8").splitlines():
-        setting = line.split("#", 1)[0].strip()
-        match = re.match(r"^VIGNET\s*\(\s*(\d+)\s*,\s*(\d+)\s*\)", setting)
-        if match:
-            width, height = map(int, match.groups())
-            assert width == height, f"{path.name}: VIGNET must be square"
-            matches.append(width)
-
-    assert len(matches) == 1, f"{path.name}: expected one VIGNET setting"
-    return matches[0]
-
-
 @pytest.mark.decision("postage_stamp_size")
 def test_tile_and_epoch_vignet_sizes_match():
     """The tile markers align pixel-for-pixel with each multi-epoch stamp."""
-    param_file = CFIS_CONFIG / "default_noimaflags.param"
-    sizes = {
-        f"{param_file.name}#VIGNET": _param_vignet_size(param_file),
-    }
+    detection = configparser.ConfigParser(interpolation=None)
+    detection.read(CFIS_CONFIG / "config_tile_Sx.ini")
+    sizes = {"config_tile_Sx.ini": detection.getint("TILE_DETECTION_RUNNER", "STAMP_SIZE")}
 
     vignet_configs = {
         path.resolve()

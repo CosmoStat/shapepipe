@@ -133,13 +133,13 @@ decisions:
     label: Metacalibration protocol
     rationale: >-
       [HARDCODED] the five metacal types and step, and ignore_failed_psf (an epoch whose PSF
-      fit fails is dropped). Two knobs, the workflow's `metacal_noise` and `metacal_psf`:
+      fit fails is dropped). Two keys of the ngmix configuration:
       METACAL_NOISE, the noise correction, is FusionFilter in the committed config (ngmix's
       own default is fixnoise with the noise image, which is sheared, turned a quarter turn
       and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
       fitgauss and moves the response directly. Image simulations run the same scheme, so m
       calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
-      Values: config.yaml#metacal_noise = fusion; config.yaml#metacal_psf = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
+      Values: config_tile_Ng_template.ini#NGMIX_RUNNER.METACAL_NOISE = fusion; config_tile_Ng_template.ini#NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
       = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
       = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
       = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
@@ -176,8 +176,7 @@ decisions:
       catalogue under one image-sim calibration; on a whole production shard (1.45M objects),
       CPU Numba against GPU JAX differ by more than 1e-8 in a metacal shape for 190 objects, 2 of
       them inside the release cuts.
-      The workflow's `ngmix_backend` exports it as SP_NGMIX_BACKEND, and `auto` takes jax in a job
-      with GPUs and numba otherwise. The workflow runs numba, in data and image simulations alike:
+      The workflow runs numba, in data and image simulations alike:
       per-image detection (detection.per_image_detection) needs numba or jax, and numba needs no
       GPU. Values: config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
     options:
@@ -199,7 +198,7 @@ decisions:
           image-sim shear calibration, apart from stock's. On 3 real parity tiles per-object g agrees with stock to 0.04 sigma
           (16-84%), stock's own LM-tolerance noise.
       auto_jax_numba:
-        label: Allocation-aware JAX GPU / Numba CPU parity engine (ngmix_backend = auto)
+        label: JAX on GPU allocations, Numba on CPU ones (v2.1.0-rc.2)
         description: >-
           Selects batched JAX on GPU allocations and Numba on CPU allocations (#1057).
           Verified equivalent across 1.45M production objects on fp-p124 shard_002 (median
@@ -282,9 +281,9 @@ decisions:
       clean pixels on filled defects) and without opening BKG_RMS_VIGNET_PATH. Under
       exposure_masking=survey (Run-1 baseline and image_sims default), WEIGHT_SOURCE takes the
       module default bkg_rms: with BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from
-      the SExtractor background-RMS map (all or nothing; a missing file raises), and the noise
+      the background-RMS map (all or nothing; a missing file raises), and the noise
       realisations use the same per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch
-      is background-subtracted with the SExtractor background vignet (BKG_SUB, on unless set
+      is background-subtracted with the background vignet (BKG_SUB, on unless set
       False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH = $NGMIX_VIGNET_DIR/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
       NGMIX_RUNNER.BKG_SUB = absent; ngmix.py::WEIGHT_SOURCE = "bkg_rms".
     options:
@@ -298,8 +297,7 @@ decisions:
       rms_vignet_weights:
         label: Per-pixel background-RMS weights
         description: >-
-          Selected under exposure_masking=survey (Run-1 baseline and image_sims default) or
-          ngmix_weight_source=bkg_rms.
+          Selected under exposure_masking=survey (Run-1 baseline and image_sims default).
       scalar_sigma_mad:
         label: Scalar sigma_mad per epoch
         excluded: Mis-reports errors wherever the RMS map varies.
@@ -341,7 +339,7 @@ decisions:
       and this decision sets the image value it holds. That value matters because metacal
       deconvolves, shears and reconvolves the whole stamp, which spreads a zero-weight pixel's
       content into its weighted neighbours within about a PSF width; DES fills defects for
-      the same reason. DEFECT_FILL (interpolated_defects; the workflow's `defect_fill`) selects
+      the same reason. DEFECT_FILL (interpolated_defects) selects
       interpolate or noise, under every BLEND_HANDLING. The exposure flags cover the core of
       a cosmic ray and miss its edge, so a cosmic ray (weightmask bit 4) is grown by one pixel
       before the fill (grown_cosmic_rays), wherever detection is decided, and interpolated in
@@ -495,8 +493,8 @@ decisions:
     rationale: >-
       ngmix fits a Gaussian to a profile that is not one, so a zero-weight hole on one side
       of the object pulls the fit (a spin-2 term), while interpolated light at full weight
-      is a smooth guess the fit trusts as data. DEFECT_WEIGHTING (prepare_ngmix_weights, defect_weighting_masks;
-      the workflow's `defect_weighting`) chooses between them for the interpolated defects
+      is a smooth guess the fit trusts as data. DEFECT_WEIGHTING (prepare_ngmix_weights, defect_weighting_masks)
+      chooses between them for the interpolated defects
       only: noise-filled pixels and noisefill neighbours have no light to weight and keep
       weight 0, and the uberseg neighbour side keeps weight 0 under every option. Under defect_fill
       noise no pixel is interpolated and the option has nothing to act on. Under every option

@@ -30,12 +30,8 @@ TABLES = ("input_types", "machines")
 # never mention `$run` must still set it.
 REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
             "outputs.run_dir", "outputs.index_db")
-# ngmix's BLEND_HANDLING values, which `blend_handling` takes. A copy, because
-# the Snakefile validates it outside the container; tests/unit holds it equal
-# to ngmix_package.ngmix.BLEND_HANDLINGS.
-BLEND_HANDLINGS = ("noisefill", "uberseg", "uberseg_noisefill")
-SHAPE_ESTIMATORS = ("metacal", "genshear", "both")
-# tractor_package.constants.BANDS, copied for the same reason.
+# tractor_package.constants.BANDS, copied because the Snakefile reads this file
+# outside the container.
 BANDS = ("u", "g", "r", "i", "z", "z2")
 # Files of `inputs.aux`: the dust map and photo-z weights `sp stage` fetches,
 # and the Gaia DR4 catalogue of the whole survey a user builds once.
@@ -45,18 +41,11 @@ GAIA_DR4 = "gaia_dr4_unions.h5"
 # The psf_star_selection values whose veto is defined on Gaia DR4.
 GAIA_DR4_SELECTIONS = ("star_selection_gaia_single", "star_selection_hsm_gaia_dr4",
                        "star_selection_locus_gaia_dr4")
-# ngmix_backend values that name an engine by its hardware.
-NGMIX_BACKEND_ALIASES = {"gpu": "jax", "cpu": "numba"}
-# psfex_reg_prior: the PSFs that PSFEx fits and psfex_reg_runner adjusts, and
-# those fitted to the pixels without PSFEx, each with the same model without its
-# colour term. tests/module/test_psfex_reg.py holds both to psfex_reg.py.
-PSFEX_PRIORS = ("zero", "focal_plane", "fp_global", "static", "joint",
-                "joint_stars", "jax_pixel")
+# psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
+# its colour term. tests/module/test_psfex_reg.py holds them to psfex_reg.py.
 PIXEL_PSF_PRIORS = {
     "rung2_nonaffine": "rung2_nonaffine",
     "stack5": "rung2_nonaffine",
-    "jax_nonaffine": "jax_nonaffine",
-    "jax_nonaffine_chromatic": "jax_nonaffine",
     "jax_nonaffine_shared_optics": "jax_nonaffine_shared_optics",
     "stack5_shared_optics": "jax_nonaffine_shared_optics",
 }
@@ -118,8 +107,7 @@ def apply_defaults(config):
     and any top-level scalar is a variable too (`$run` is the top-level `run:`).
 
     Last, the switches that follow another key are filled where unset: native
-    detection columns follow `tile_detection: sextractor`, per-image detection
-    follows them where metacal alone measures shapes, Tractor photometry
+    detection columns are on, per-image detection follows them, Tractor photometry
     follows `tractor.bands`, and photo-z `frostz.bundle`. The bands' tiles are
     in `inputs.tiles` unless `tractor.band_dirs` names directories, and real
     sky's dust map is the one in `inputs.aux` unless `tractor.dust_map` is set;
@@ -127,8 +115,6 @@ def apply_defaults(config):
     `hsc_z_fit: true` the z coadds in `inputs.tiles`, `aperture_photometry: true`
     what Tractor and the photo-z read, and a star
     selection with Gaia DR4's binaries the catalogue there.
-    `ngmix_backend` takes its engine's name (gpu is jax, cpu is numba). A tile's
-    own detections follow a PSF fitted to its exposures (detection_defaults).
     """
     input_type = config.get("input_type", "data")
     machine = config.get("machine") or os.environ.get("SP_PROFILE", "nibi")
@@ -157,12 +143,7 @@ def apply_defaults(config):
     for key in config:
         if key not in TABLES:
             config[key] = _expand(config[key], variables)
-    backend = config.get("ngmix_backend")
-    if backend in NGMIX_BACKEND_ALIASES:
-        config["ngmix_backend"] = NGMIX_BACKEND_ALIASES[backend]
     for key, value in (
-            ("native_detection_cols",
-             config.get("tile_detection") == "sextractor"),
             ("tractor_photometry", bool(get(config, "tractor.bands")
                                         or get(config, "tractor.band_dirs"))),
             ("frostz_photoz", bool(get(config, "frostz.bundle")))):
@@ -189,31 +170,8 @@ def apply_defaults(config):
             and config.get("psf_star_selection") in GAIA_DR4_SELECTIONS
             and not config.get("gaia_binary_cat")):
         config["gaia_binary_cat"] = f"{get(config, 'inputs.aux')}/{GAIA_DR4}"
-    config.setdefault(
-        "per_image_detection",
-        config["native_detection_cols"]
-        and (config.get("shape_estimator") or "metacal") == "metacal")
-    detection_defaults(config)
+    config.setdefault("per_image_detection", True)
     return config
-
-
-def detection_defaults(config):
-    """Fill the unset detection keys, in place, each from the one before it, so
-    that a run config can change or switch off one of them alone.
-
-    Two kinds of run keep SExtractor's round filter: one with the simulations'
-    known PSF, since the kernel is made from fitted PSF models, and one joined to
-    the UNIONS catalogue, whose detections were made through that filter.
-    """
-    if (config.get("tile_detection") == "sextractor"
-            and config.get("psf_model") == "psfex"):
-        config.setdefault("detect_kernel", "coadd_psf_map")
-    if config.get("detect_kernel") == "coadd_psf_map":
-        config.setdefault("detect_thresh", 4.0)
-        config.setdefault("detect_segmentation", "round")
-        if (config["detect_segmentation"] == "round"
-                and config.get("tile_detection") == "sextractor"):
-            config.setdefault("counter_psf_filter", True)
 
 
 def get(config, dotted):
@@ -244,23 +202,6 @@ def unresolved(config):
     dollar = [k for key in config if key not in TABLES
               for k in _dollar_keys(config[key], key)]
     return missing + [k for k in dollar if k not in missing]
-
-
-def catalogue_source(config):
-    """`inputs.catalogues` and the retrieve mode its prefix implies.
-
-    The source is a local directory (symlinked in) or a vos: URL (downloaded).
-    Returns ("", "symlink") when unset or the placeholder; raises ValueError
-    if `tile_detection: unions_catalogue` then has nothing to fetch.
-    """
-    source = get(config, "inputs.catalogues") or ""
-    if source == PLACEHOLDER:
-        source = ""
-    if config.get("tile_detection") == "unions_catalogue" and not source:
-        raise ValueError(
-            "tile_detection=unions_catalogue needs `inputs.catalogues:` (a local "
-            "directory or vos: URL holding the per-tile CFIS.<tile>.r.cat files).")
-    return source, "vos" if source.startswith("vos:") else "symlink"
 
 
 def band_choices(config):
@@ -307,52 +248,36 @@ def fitted_psf_prior(config):
     A colour term corrects each star's PSF to one colour and each galaxy's from
     it. Where galaxies have no colours, correcting the stars alone would leave
     the galaxies' PSF at a colour that is not theirs, so the same model is
-    fitted without the term.
+    fitted without the term. A simulation says that its stars have colours by
+    naming them (`gaia_colour_cat`).
+
+    @sc [decision:star_selection_psf.psf_chromaticity]
     """
-    prior = config.get("psfex_reg_prior") or "zero"
+    prior = config["psfex_reg_prior"]
     if prior not in COLOUR_PSF_PRIORS:
         return prior, ""
-    if config.get("input_type", "data") == "image_sims":
-        why = "simulated stars and galaxies share one colour"
+    if (config.get("input_type", "data") == "image_sims"
+            and (config.get("gaia_colour_cat") or "none") == "none"):
+        why = "the simulated stars have no colours (gaia_colour_cat)"
     elif config.get("bpz_dir") and config.get("bpz_table"):
         return prior, ""
     elif not config.get("frostz_photoz"):
         why = "galaxies have no colours without photo-z (frostz.bundle)"
     else:
-        raw_bands = get(config, "tractor.bands")
-        if raw_bands is not None and raw_bands != "":
-            bands = (
-                [str(b).strip() for b in raw_bands if str(b).strip()]
-                if isinstance(raw_bands, (list, tuple))
-                else [b.strip() for b in str(raw_bands).split(",") if b.strip()]
-            )
-            min_bands = int(get(config, "frostz.min_bands") or 2)
-            if len(bands) < min_bands:
-                why = (
-                    f"frostz needs at least {min_bands} bands for galaxy colours "
-                    f"(tractor.bands has {len(bands)}: {','.join(bands)})"
-                )
-                return PIXEL_PSF_PRIORS[prior], why
+        bands = photometry_bands(config)
+        if len(bands) < 2:
+            return PIXEL_PSF_PRIORS[prior], (
+                "photo-z needs at least 2 bands for galaxy colours "
+                f"(tractor.bands has {len(bands)}: {','.join(bands)})")
         return prior, ""
     return PIXEL_PSF_PRIORS[prior], why
-
-
-def psf_star_thresh(config):
-    """Fewest fitted stars with which a CCD keeps its PSF: `psf_star_thresh`, or
-    10 for a PSF fitted to the pixels of all CCDs together; "" leaves the 22 of
-    the configuration files, for PSFEx, or means that no PSF is fitted."""
-    if (config.get("psf_model") or "psfex") != "psfex":
-        return ""
-    pixel = config.get("psfex_reg_prior") in PIXEL_PSF_PRIORS
-    return str(config.get("psf_star_thresh") or (10 if pixel else ""))
 
 
 def fetches_gaia(config):
     """Whether the run gets each tile's Gaia stars itself: its catalogue
     masks them, on real sky, and no `gaia_star_cat` holds them already."""
-    return bool(config["native_detection_cols"]
-                and config.get("input_type", "data") == "data"
-                and not config.get("gaia_star_cat"))
+    return (config.get("input_type", "data") == "data"
+            and not config.get("gaia_star_cat"))
 
 
 def lacks_gaia_binaries(config):
@@ -375,20 +300,69 @@ def lacks_star_colours(config):
 
 def fetches_exposure_gaia(config):
     """Whether the run gets the Gaia stars around each exposure itself: on real
-    sky, where a PSF fit (any of `star_split_passes`) lacks them."""
-    fits = [{**config, **p} for p in config.get("star_split_passes") or [{}]]
+    sky, where the PSF fit lacks them."""
     return (config.get("input_type", "data") == "data"
             and (config.get("psf_model") or "psfex") == "psfex"
-            and any(lacks_gaia_binaries(c) or lacks_star_colours(c) for c in fits))
+            and (lacks_gaia_binaries(config) or lacks_star_colours(config)))
 
 
-def load(config_yaml, run_config=None):
-    with open(config_yaml) as f:
-        config = yaml.safe_load(f) or {}
-    if run_config:
-        with open(run_config) as f:
-            config = merge(config, yaml.safe_load(f) or {})
-    return apply_defaults(config)
+def listed(defaults):
+    """The keys a run config may set, as one tree: config.yaml's own and those its
+    tables hold."""
+    kinds = defaults["input_types"]
+    tree = {}
+    for entry in kinds.values():
+        tree = merge(tree, entry)
+    for machine in defaults["machines"].values():
+        tree = merge(tree, {"shards": machine.get("shards") or {}})
+        for kind in kinds:
+            tree = merge(tree, machine.get(kind) or {})
+    tree = merge(tree, defaults)
+    tree["machines"] = {name: {**machine, **dict.fromkeys(kinds, tree)}
+                        for name, machine in defaults["machines"].items()}
+    return tree
+
+
+def unknown_keys(tree, run, prefix=""):
+    """The dotted keys of a run config that `tree` lacks."""
+    unknown = []
+    for key, value in run.items():
+        if key not in tree:
+            unknown.append(prefix + key)
+        elif isinstance(value, dict) and isinstance(tree[key], dict):
+            unknown += unknown_keys(tree[key], value, f"{prefix}{key}.")
+    return unknown
+
+
+def with_values(mapping):
+    """`mapping` without the keys that have none."""
+    out = {k: with_values(v) if isinstance(v, dict) else v for k, v in mapping.items()}
+    return {k: v for k, v in out.items() if v is not None and v != {}}
+
+
+def read(path):
+    with open(path) as f:
+        return yaml.safe_load(f) or {}
+
+
+def load(config_yaml, run=None):
+    """The resolved config of a run: a run config's path, its mapping, or nothing.
+
+    The run config's own shorthands (top-level names it uses as $name) are written
+    out where they are used, and gone from the result."""
+    defaults = read(config_yaml)
+    if not isinstance(run, dict):
+        run = read(run) if run else {}
+    used = {name for match in _VAR_RE.findall(str(run)) for name in match}
+    tree = listed(defaults)
+    unknown = unknown_keys(tree, run)
+    if refused := [k for k in unknown if k not in used]:
+        sys.exit(f"sp: the run config sets {', '.join(refused)}, which "
+                 "workflow/config.yaml does not have. A setting that is gone has "
+                 "one value now, in the rule or ini file that uses it.")
+    tables = {k: defaults.pop(k) for k in TABLES}
+    config = apply_defaults(merge({**with_values(defaults), **tables}, run))
+    return {k: v for k, v in config.items() if k not in unknown}
 
 
 if __name__ == "__main__":

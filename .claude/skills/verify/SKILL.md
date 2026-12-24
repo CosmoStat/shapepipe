@@ -34,8 +34,8 @@ Pick the earliest stage that exercises your change:
 | Stage | Rules run through `workflow/bin/sp` | Covers | Measured wall time (16 cores) |
 |---|---|---|---|
 | `prepare` | `tile_get_images` → `tile_uncompress` → `tile_find_exposures` | Tile ingestion, exposure discovery | ~20 s |
-| `detect` | `prepare` + `tile_get_catalogue` → `tile_detect` | SExtractor detection, external catalogue join, `SEG_VIGNET` | ~1–5 min |
-| `psf` | `prepare` + `exp_get_images` → `exp_split` → `exp_psf` → `exp_persist` → `star_cat_merge` | Star selection, masks, PSFEx fit, PSF validation, star catalogue | ~2.7 min (0.7 core-h) |
+| `detect` | `prepare` + `psf` → `tile_detect` | Detection on the tile, `SEG_VIGNET` | ~1–5 min |
+| `psf` | `prepare` + `exp_get_images` → `exp_split` → `exp_psf` → `exp_persist` → `star_cat_merge` | Star selection, masks, PSF fit, PSF validation, star catalogue | ~2.7 min (0.7 core-h) |
 | `vignets` | `psf` + `detect` + `tile_exp_forest` → `tile_merge_headers` → `tile_vignets` | PSF interpolation at galaxy positions, multi-epoch postage stamps | ~4–5 min |
 | `all` | Full `sp run` through `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `final_cat_merge` + `exp_maps` | Everything, including ngmix metacalibration and final catalogue | ~14–20 min (3.7–5.3 core-h) |
 
@@ -65,12 +65,12 @@ Pixels are never committed to the repository.
   `verify.py` picks these up automatically when present; override with
   `--inputs`, `--masks`, `--container`, `--baseline` (or `SP_VERIFY_INPUTS`,
   `SP_VERIFY_MASKS`, `SP_CONTAINER`, `SP_VERIFY_BASELINE`). Create a fresh
-  baseline with `--no-baseline --keep-work`: the tile SExtractor catalogue that
+  baseline with `--no-baseline --keep-work`: the tile's detection catalogue that
   `detect` and `vignets` compare lives in the work directory, which is deleted
   without `--keep-work`.
 - **Elsewhere:** stage tile `592.232` and its three exposures (`2514827p`,
-  `2780860p`, `2780862p`) from CADC/VOSpace into `<root>/{tiles,exposures,catalogues}`
-  (tile image + weight, external `.cat` + `.seg.fits.fz`, and each exposure's
+  `2780860p`, `2780862p`) from CADC/VOSpace into `<root>/{tiles,exposures}`
+  (tile image + weight, and each exposure's
   `.fits.fz`, `.flag.fits.fz`, `.weight.fits.fz`), then point `--inputs <root>`
   at it and run once on an unmodified `develop` checkout with
   `--no-baseline --keep-work` to create your `--baseline` directory.
