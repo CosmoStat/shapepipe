@@ -703,3 +703,29 @@ def test_the_exposure_log_names_the_star_colour_source(tmp_path, key, source, wi
     assert ("(0 stars with a colour)" in line) is not with_colour
     summary = json.loads((tmp_path / "psfex_reg_summary.json").read_text())
     assert summary["star_colour_source"] == source.format(path=table)
+
+
+def test_a_ccd_past_the_edge_of_the_gaia_colours_keeps_its_validation(tmp_path):
+    """The fit reads the colours of the whole exposure and refuses a table that
+    misses it; one CCD of it off the table validates without star colours."""
+    from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
+
+    rng = np.random.default_rng(7)
+    train, reserve = (tmp_path / f"star_split_ratio_{r}-2236653-5.fits" for r in (90, 10))
+    _write_synthetic_star_ldac(train, 5, rng, n_stars=40)
+    _write_synthetic_star_ldac(reserve, 5, rng, n_stars=8)
+    elsewhere = tmp_path / "gaia_colours.npz"
+    np.savez(elsewhere, ra=np.array([250.0]), dec=np.array([10.0]), bp_rp=np.array([1.2]))
+    fit = dict(train_paths=[str(train)], reserve_paths=[str(reserve)],
+               out_psf_dir=str(tmp_path / "psf"), prior_mode="stack5", backend="cpu")
+    with pytest.raises(ValueError, match="no rows inside the exposure footprint"):
+        run_standalone_rung2_exposure(**fit, gaia_cat=str(elsewhere))
+    run_standalone_rung2_exposure(**fit)
+    log = _Log()
+    PSFExInterpolator(
+        str(tmp_path / "psf" / f"{train.stem}.psf"), str(reserve), str(tmp_path),
+        "-2236653-5", log, pos_params=["XWIN_IMAGE", "YWIN_IMAGE"], star_thresh=12,
+        chi2_thresh=5, gaia_cat=str(elsewhere),
+    ).process_validation(psfex_cat_path=None)
+    assert any("no rows inside the CCD footprint" in m for m in log.lines)
+    assert len(fits.getdata(tmp_path / "validation_psf-2236653-5.fits", 2)) == 8

@@ -280,8 +280,14 @@ def load_exposure_gaia_colours(
     dec_deg: np.ndarray,
     *,
     match_radius_arcsec: float = 1.0,
+    w_log=None,
 ) -> np.ndarray:
-    """Match an exposure's stars to Gaia DR3 ``BP - RP`` within ``match_radius_arcsec``."""
+    """Match stars to Gaia DR3 ``BP - RP`` within ``match_radius_arcsec``.
+
+    A catalogue without a row around the stars raises. For the stars of one CCD,
+    which may lie past the edge of a catalogue that covers its exposure, pass
+    ``w_log``: they are left without a colour, with a warning there.
+    """
     n = len(ra_deg)
     out = np.full(n, np.nan, dtype=np.float64)
     if n == 0 or not gaia_cat:
@@ -325,10 +331,15 @@ def load_exposure_gaia_colours(
             g_col_parts.append(gbprp[sel][in_cap])
 
     if not g_xyz_parts:
-        raise ValueError(
+        msg = (
             f"Gaia colour catalogue {str(gaia_cat)!r} has no rows inside the "
-            f"exposure footprint (dec [{dec_lo:.3f}, {dec_hi:.3f}] deg)."
+            f"{'CCD' if w_log else 'exposure'} footprint "
+            f"(dec [{dec_lo:.3f}, {dec_hi:.3f}] deg)."
         )
+        if w_log is None:
+            raise ValueError(msg)
+        w_log.warning(msg)
+        return out
 
     g_xyz = np.concatenate(g_xyz_parts, axis=0)
     g_col = np.concatenate(g_col_parts, axis=0)

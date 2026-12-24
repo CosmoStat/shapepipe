@@ -1446,7 +1446,7 @@ class PSFExInterpolator(object):
                 )
                 if self._gaia_cat and not np.all(valid):
                     bp_rp = load_exposure_gaia_colours(
-                        self._gaia_cat, ra_s, dec_s
+                        self._gaia_cat, ra_s, dec_s, w_log=self._w_log
                     )
                     gb, gv, gok = gaia_star_spectral_moments(
                         bp_rp, mag_r=mag_s
@@ -1475,7 +1475,9 @@ class PSFExInterpolator(object):
                     else None
                 )
                 cat_tmp.close()
-                bp_rp = load_exposure_gaia_colours(self._gaia_cat, ra_s, dec_s)
+                bp_rp = load_exposure_gaia_colours(
+                    self._gaia_cat, ra_s, dec_s, w_log=self._w_log
+                )
                 chrom_sed = gaia_star_spectral_moments(bp_rp, mag_r=mag_s)
             elif self._bpz_dir:
                 from shapepipe.modules.jax_psf_package.bpz_chromatic import (
