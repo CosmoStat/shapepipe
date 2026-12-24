@@ -255,7 +255,6 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
             "bands": "r,i",
             "dust_map": str(dust),
             "bundle": str(bundle),
-            "n_workers": 2,
         },
     )
     campaign.write_config()
