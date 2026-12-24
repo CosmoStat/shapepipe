@@ -22,12 +22,12 @@
     "tile_make_cat": "ac181740f40e8cf7d211bd02a41badefa454a5fc40684a390621e51ce0bc1ac5",
     "tile_merge_cats": "cfb8f0e2cb80c12fde732c1b18224c86807d964eaff64a2b42707bf67f1eb1f2",
     "tile_merge_headers": "0c48db8e2bb04e3999b8958b798bfbd22725c0d1ee70d1463043ece57fd713d6",
-    "tile_ngmix": "0ab1e86857b4638972f200653b23a8c3d102de6529f8240721403a36e7b2a0fa",
+    "tile_ngmix": "845d972346ceceeb29795ece76592af9b0d229519c36697c253bf270675a3f89",
     "tile_uncompress": "1e4a519fbfa22fdb8ca8ba0d23bb68ea65db5a696cb4830304b097900427f792",
     "tile_vignets": "3918d86162623daa84156c856bafb884c50293a205423eed3932582b60d5e3e6"
   },
   "schema": 1,
-  "sha256": "365e87678f9df3ed056fcfb006b08ffd19e793bb133220a289bcbde783d9998f",
+  "sha256": "dc0623ab31aa8dbe79e1175f7f7fa5177e7110f5ee0012935e306fdf882d0c02",
   "unit_pre": {
     "exp_get_images": "4e67c01572d44534a52ab108943fdac16b6011b2e4e33aab189f332d3ed02067",
     "exp_psf": "a4fa65c115fc684ce5c5e5f6dcf3c7f5df77b0b182d8caa30a6da0ded1f7cf69",
