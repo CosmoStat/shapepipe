@@ -41,7 +41,7 @@ BASE = {
                 "tile_list": "$base_dir/$run/tiles.txt",
                 "inputs": {"tiles": "$base_dir/tiles",
                            "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "/scratch/$run",
+                "outputs": {"run_dir": "/scratch/$run", "products_dir": "/out/$run",
                             "index_db": "/idx/$run.sqlite"},
             },
             "image_sims": {"psf_model": "fake",
@@ -52,7 +52,7 @@ BASE = {
 
 
 def _resolve(tmp_path, monkeypatch, over, base=BASE):
-    monkeypatch.setenv("SP_PROFILE", "m")
+    monkeypatch.setenv("SP_MACHINE", "m")
     base_path = tmp_path / "config.yaml"
     base_path.write_text(yaml.safe_dump(base))
     run_path = tmp_path / "run.yaml"
@@ -94,8 +94,24 @@ def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path, monkeypatch):
     config = _resolve(tmp_path, monkeypatch, {
         "disk": "/big", "outputs": {"run_dir": "$disk/run"}})
     assert config["outputs"]["run_dir"] == "/big/run"
-    with pytest.raises(SystemExit, match="exposure, psf_modle"):
+    assert "disk" not in config
+    with pytest.raises(SystemExit, match="sets psf_modle, inputs.exposure, which"):
         _resolve(tmp_path, monkeypatch, {"psf_modle": "fake", "inputs": {"exposure": "/e"}})
+
+
+@pytest.mark.parametrize("key, value", [
+    ("inputs", {"catalogues": "/path"}), ("tractor", {"sky": True}),
+    ("frostz", {"n_workers": 4}), ("machines", {"nibi": {"gpu": {}}})])
+def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
+    with pytest.raises(SystemExit, match=f"sets {key}\\."):
+        run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi", key: value})
+
+
+def test_a_key_without_a_value_is_unset():
+    config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi"})
+    assert "frostz" not in config and "gaia_star_cat" not in config
+    assert config["tractor"] == {"n_workers": 8}
+    assert set(config["inputs"]) == {"tiles", "exposures", "gaia", "aux", "masks"}
 
 
 def test_every_key_the_workflow_reads_is_one_a_run_may_set():
@@ -106,7 +122,7 @@ def test_every_key_the_workflow_reads_is_one_a_run_may_set():
         r"""\b(?:config|cfg)(?:\.get\(|\[)\s*["'](\w+)["']""", f.read_text())}
     assert "psf_model" in read
     assert run_config.unknown_keys(
-        CONFIG_YAML.read_text(), yaml.safe_dump(dict.fromkeys(read))) == []
+        run_config.listed(run_config.read(CONFIG_YAML)), dict.fromkeys(read)) == []
 
 
 def test_input_type_table_values_expand(tmp_path, monkeypatch):
@@ -125,21 +141,23 @@ def test_committed_top_level_sets_no_table_key():
     """config.yaml's top level sits beneath both tables only because it sets
     none of their keys: one that did would shadow them, since the tables fill
     only what is unset."""
-    config = yaml.safe_load(CONFIG_YAML.read_text())
+    config = run_config.read(CONFIG_YAML)
     table_keys = set()
     for entry in config["input_types"].values():
         table_keys |= set(entry)
     for machine in config["machines"].values():
         for input_type in config["input_types"]:
             table_keys |= set(machine.get(input_type) or {})
-    assert not table_keys & set(config)
+    assert not table_keys & set(run_config.with_values(config))
 
 
 # Every other REQUIRED key, as literal paths with no `$run` in them.
 LITERAL = {
     "tile_list": "/data/tiles.txt",
     "inputs": {"tiles": "/data/tiles", "exposures": "/data/exp"},
-    "outputs": {"run_dir": "/scratch/run", "index_db": "/data/index.sqlite"},
+    "outputs": {"run_dir": "/scratch/run", "products_dir": "/data/out",
+                "index_db": "/data/index.sqlite"},
+    "machine": "nibi",
 }
 
 
@@ -156,7 +174,7 @@ def test_literal_paths_with_run_resolve():
 
 
 def test_shipped_config_leaves_run_to_the_run_config(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_PROFILE", "nibi")
+    monkeypatch.setenv("SP_MACHINE", "nibi")
     assert "run" not in (yaml.safe_load(CONFIG_YAML.read_text()) or {})
 
     no_run = tmp_path / "no_run.yaml"
@@ -177,7 +195,7 @@ def _machine_config(base_dir, **over):
                 "tile_list": "$base_dir/tiles.txt",
                 "inputs": {"tiles": "$base_dir/tiles",
                            "exposures": "$base_dir/exp"},
-                "outputs": {"run_dir": "$base_dir/run",
+                "outputs": {"run_dir": "$base_dir/run", "products_dir": "$base_dir/out",
                             "index_db": "$base_dir/index.sqlite"}}}},
             **over}
 
@@ -200,7 +218,7 @@ def test_run_config_shorthands_nest_and_run_is_written_back():
 
 def test_candide_writes_under_whoever_runs(monkeypatch):
     """The candide entry's output paths are the invoking user's."""
-    monkeypatch.setenv("SP_PROFILE", "candide")
+    monkeypatch.setenv("SP_MACHINE", "candide")
     for name in ("LOGNAME", "USER"):
         monkeypatch.setenv(name, "someone")
     for input_type in ("data", "image_sims"):
@@ -304,7 +322,7 @@ def test_star_colours_are_fetched_only_when_fitted_psf_is_chromatic(over, lacks)
 
 
 def test_candide_defaults_use_base_dir_layout_and_dr4_binaries(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_PROFILE", "candide")
+    monkeypatch.setenv("SP_MACHINE", "candide")
     run_cfg = tmp_path / "run.yaml"
     run_cfg.write_text(yaml.safe_dump({"run": "mask-check"}))
     cfg = run_config.load(CONFIG_YAML, run_cfg)

@@ -81,13 +81,10 @@ def test_products_use_products_dir_and_run_name(campaign, dag):
         expected["exp_persist"] = {
             campaign.persist_manifest(exp) for exp in campaign.exposures
         }
-    output_names = {
-        "tile_make_cat": "final_cat", "final_cat_merge": "merged",
-        "star_cat_merge": "star_cat", "exp_persist": "manifest",
-    }
+    output_names = {"tile_make_cat": "final_cat", "exp_persist": "manifest"}
     for rule, paths in expected.items():
         actual = {
-            Path(getattr(job.output, output_names[rule]))
+            Path(getattr(job.output, output_names[rule]) if rule in output_names else job.output[0])
             for job in dag.jobs_for(rule)
         }
         assert actual == paths, (rule, actual, paths)
@@ -130,6 +127,14 @@ def test_missing_run_fails_during_parse(campaign, resolve_dag):
     )):
         with resolve_dag(campaign):
             pytest.fail("a campaign without run: must fail at parse time")
+
+
+def test_a_key_that_is_gone_fails_during_parse(campaign, resolve_dag):
+    campaign.config["frostz"] = {"fused_with_tractor": False}
+    campaign.write_config()
+    with pytest.raises(SystemExit, match="frostz.fused_with_tractor"):
+        with resolve_dag(campaign):
+            pass
 
 
 def test_excluded_dateline_tile_is_refused_during_parse(tmp_path, resolve_dag):

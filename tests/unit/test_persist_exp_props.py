@@ -165,12 +165,11 @@ def test_an_exposure_with_every_ccd_rejected_is_packed(store):
     assert store.pack([]) == 0
 
 
-@pytest.mark.parametrize("found, status", [(None, None), (3, "warn"), (0, "failed")])
+@pytest.mark.parametrize("found, status", [(3, "warn"), (0, "failed")])
 def test_lost_validation_catalogues_are_refused(store, found, status):
-    """Without a verdict that rejects every CCD, missing catalogues are a loss."""
+    """Unless every CCD was rejected, missing catalogues are a loss."""
     _seed(store, ("psf_model",))
-    if status:
-        _psf_verdict(store.exp_dir, found, status)
+    _psf_verdict(store.exp_dir, found, status)
     assert store.pack(["psf_model"]) != 0
     assert not store.manifest.exists()
 

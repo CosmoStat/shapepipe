@@ -27,8 +27,10 @@ from snakemake.logging import logger
 sys.path.insert(0, str(Path(workflow.snakefile).parent / "scripts"))
 import run_config                                      # noqa: E402
 
-configfile: str(Path(workflow.snakefile).parent / "config.yaml")
-workflow.configfile(os.environ["SP_RUN_CONFIG"])
+# `config` holds what the command line sets with --config, which wins.
+config.update(run_config.load(
+    Path(workflow.snakefile).parent / "config.yaml",
+    run_config.merge(run_config.read(os.environ["SP_RUN_CONFIG"]), config)))
 
 # input_type picks where the pixels come from (and config/cfis vs
 # config/cfis_image_sims); everything after ingestion is the same chain.
@@ -39,7 +41,6 @@ if INPUT_TYPE not in INPUT_TYPES:
         f"Invalid input_type={INPUT_TYPE!r}; expected one of "
         f"{sorted(INPUT_TYPES)}.")
 
-run_config.apply_defaults(config)
 _unresolved = run_config.unresolved(config)
 if _unresolved:
     raise WorkflowError(

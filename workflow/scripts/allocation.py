@@ -364,8 +364,8 @@ def main():
     if not (os.environ.get("SLURM_JOB_ID") and os.environ.get("SLURM_TMPDIR")):
         sys.exit("sp: `sp run` runs everything on this machine; call it inside a "
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
-    raw = yaml.safe_load(run_cfg.read_text()) or {}
-    cfg = run_config.load(REPO / "workflow" / "config.yaml", str(run_cfg))
+    raw = run_config.read(run_cfg)
+    cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
     machine = cfg["machine"]
     entry = cfg.get("machines", {}).get(machine) or {}
     shards = run_config.merge(entry.get("shards") or {}, cfg.get("shards") or {})
@@ -391,6 +391,7 @@ def main():
 
     # The run config, with every path it writes moved onto the node.
     work, index = local / "work", local / "products" / "index" / "run_index.sqlite"
+    raw = {k: cfg[k] for k in raw if k in cfg}
     raw["outputs"] = {"run_dir": str(work), "products_dir": str(local / "products"),
                       "index_db": str(index)}
     code = copy_code(local)

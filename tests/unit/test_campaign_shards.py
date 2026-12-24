@@ -53,21 +53,13 @@ def test_blocks_are_two_rows_high_and_share_their_bands():
 
 
 def test_a_campaign_keeps_its_blocks(tmp_path, monkeypatch):
-    """Those of its first submission, whatever the tile list becomes; one that was
-    cut by rows, before blocks were recorded, stays so in its own size."""
+    """Those of its first submission, whatever the tile list becomes."""
     c = _campaign(tmp_path, monkeypatch, shards={"tiles": 1})
     assert list(c.shards.values()) == [["202.273"], ["203.273"]]
     c.write_shard("shard_000")
     (tmp_path / "tiles.txt").write_text("202.272\n202.273\n203.273\n")
     assert list(shards.Campaign(c.run_cfg).shards.values()) == [
         ["202.273"], ["203.273"], ["202.272"]]
-
-    (c.root / "SHARDS.json").unlink()
-    (c.root / "shard_000" / "tiles.txt").write_text("202.272\n202.273\n")
-    c = shards.Campaign(c.run_cfg)
-    assert list(c.shards.values()) == [["202.272", "202.273"], ["203.273"]]
-    c.write_shard("shard_001")
-    assert not (c.root / "SHARDS.json").exists()
 
 
 def test_shard_config_narrows_the_campaign(tmp_path, monkeypatch):
@@ -111,13 +103,14 @@ def test_job_scripts_name_disks_by_their_link(monkeypatch):
 
 
 @pytest.mark.parametrize("inputs", [
-    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "/sims/$run/images/SP_exp"}])
+    {}, {"tiles": "/sims/$run/images/SP_tiles", "exposures": "$sky/$run/images/SP_exp"}])
 def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
     """Simulation inputs named by `$run`, in the machine's entry or the run
-    config, are the branch's in every shard."""
+    config, are the branch's in every shard, and a shorthand of the run config
+    (`sky`) is written out."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", run="1z2z_grid_1",
                   input_type="image_sims", shards={"tiles": 1}, inputs=inputs,
-                  tractor={"band_dirs": ["/sims/$run/images/bands"]})
+                  sky="/sims", tractor={"band_dirs": ["$sky/$run/images/bands"]})
     assert "/1z2z_grid_1/images/SP_tiles" in c.cfg["inputs"]["tiles"]
     for shard in c.shards:
         cfg = shards.run_config.load(
@@ -150,15 +143,17 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
     stub.write_text('#!/bin/bash\n'
                     'for a in "$@"; do [[ $a == *.sock ]] && : > "$a"; done\n')
     stub.chmod(0o755)
-    code = ("import sys; sys.path.insert(0, sys.argv[1]); import gpu_servers;"
-            "print(gpu_servers.start({'machine': 'fir'}, sys.argv[2])[1])")
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import gpu_servers, run_config;"
+            "cfg = run_config.load(sys.argv[3], {'machine': 'fir'});"
+            "print(gpu_servers.start(cfg, sys.argv[2])[1])")
     env = dict(os.environ, PATH=f"{stub.parent}:{os.environ['PATH']}",
                SLURM_JOB_ID="77", CUDA_VISIBLE_DEVICES="0,1",
                SP_SANDBOX=str(tmp_path))
     socks = []
     for shard in ("a", "b"):
         out = subprocess.run(
-            [sys.executable, "-c", code, str(SCRIPTS), str(tmp_path / shard)],
+            [sys.executable, "-c", code, str(SCRIPTS), str(tmp_path / shard),
+             str(REPO_ROOT / "workflow" / "config.yaml")],
             env=env, capture_output=True, text=True, check=True).stdout
         socks += out.strip().split(":")
     for s in socks:
@@ -171,8 +166,6 @@ BANDS = {"tractor_photometry": True, "tractor": {"bands": "u,r"}}
 
 @pytest.mark.parametrize("config, starts", [
     ({}, False),
-    ({"detect_kernel": "coadd_psf_map"}, False),
-    ({"detect_kernel": "coadd_psf_map", "detect_backend": "auto"}, False),
     ({"psf_model": "psfex"}, True),
     ({"psf_model": "psfex", "psf_backend": "cpu"}, False),
     (BANDS, True),

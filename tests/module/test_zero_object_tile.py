@@ -48,8 +48,8 @@ def test_zero_object_tile_modules_and_publication(
     mdir = run / "manifests"
     mdir.mkdir(parents=True, exist_ok=True)
 
-    def manifest(stage, subdir=None, suffix=""):
-        record, ok = complete.build_manifest(stage, run, tile, subdir)
+    def manifest(stage, suffix=""):
+        record, ok = complete.build_manifest(stage, run, tile)
         assert ok, record["failures"]
         (mdir / f"{stage}{suffix}.json").write_text(json.dumps(record))
         return record
@@ -112,8 +112,8 @@ def test_zero_object_tile_modules_and_publication(
 
     # Run both chunks, merge their five empty shear HDUs, assemble HDF5.
     for k in range(1, n_chunks + 1):
-        subdir = f"run_sp_tile_ngmix_Ng{k}u"
-        ngout = output(subdir, "ngmix_runner")
+        monkeypatch.setenv("SP_NGMIX_CHUNK", str(k))
+        ngout = output(f"run_sp_tile_ngmix_Ng{k}u", "ngmix_runner")
         log.messages.clear()
         config = _runner_config()
         config.set("NGMIX_RUNNER", "BLEND_HANDLING", "uberseg")
@@ -127,7 +127,7 @@ def test_zero_object_tile_modules_and_publication(
         logs = ngout.parent / "logs"
         logs.mkdir()
         (logs / f"process{number}.log").write_text("\n".join(log.messages))
-        manifest("tile_ngmix", subdir, f"_{k}")
+        manifest("tile_ngmix", f"_{k}")
         with fits.open(ngout / f"ngmix{number}.fits") as hdus:
             assert len(hdus) == 6
             assert all(len(h.data) == 0 for h in hdus[1:])

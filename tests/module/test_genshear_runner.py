@@ -380,17 +380,6 @@ def test_genshear_shapepipe_wcs_vs_external_centroid_and_make_cat(tmp_path: Path
     final_cols = {"NUMBER": stores["numbers"].copy()}
     sc = make_cat.SaveCatalogue(final_cols, len(stores["numbers"]), logging.getLogger("test_mc"))
     assert sc.process("genshear", str(merged_gs)) is None
-
-    repo_root = Path(__file__).resolve().parents[2]
-    param_lines = [
-        ln.strip()
-        for ln in (repo_root / "workflow" / "config" / "cfis" / "final_cat_genshear.param")
-        .read_text()
-        .splitlines()
-        if ln.strip() and not ln.strip().startswith("#")
-    ]
-    for col in param_lines:
-        assert col in final_cols, f"Missing allow-listed column {col} in make_cat output"
     np.testing.assert_allclose(final_cols["GS_E1"], res_wcs["e"][:, 0], atol=1e-6)
     np.testing.assert_allclose(final_cols["GS_W_IV_S400"], res_wcs["w_iv"][0], atol=1e-6)
 

@@ -330,7 +330,7 @@ def test_maps_match_sum_and_provenance(tmp_path, monkeypatch):
     monkeypatch.setattr(merge.build_index, 'campaign_exposures', lambda *args: ['123', '124'])
     merged = {name: tmp_path / f'{name}.hsp' for name in ('npoint', 'ntaken', 'nexp', 'nflagged')}
     monkeypatch.setattr(sys, 'argv', ['merge_exposure_maps.py', '--products-dir', str(products),
-                                     '--tile-list', 'unused', '--index-db', 'unused',
+                                     '--index-db', 'unused',
                                      *sum(([f'--{name}', str(path)] for name, path in merged.items()), [])])
     merge.main()
     for i, p in enumerate([pixel1, pixel2]):

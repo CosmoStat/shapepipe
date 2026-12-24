@@ -78,9 +78,9 @@ with its checksum. A run that lacks a file stops before any job and names it.
 
 Each shard ends in `<products_dir>/shard_NNN/products/`: `final_cat_<run>_shard_NNN.hdf5`
 (shapes, photometry, photo-z), `full_starcat_<run>_shard_NNN.hdf5` (the PSF at the stars held
-out of its fit), the PSF models, and maps of the exposures. `COMPLETE.json` is there when
-every tile has its catalogue, and `STATUS.json` records the commit, the image, the node and
-the time.
+out of its fit), and maps of the exposures; `shards.publish_exp: true` keeps the PSF models too.
+Beside `products/`, `COMPLETE.json` is there when every tile has its catalogue, and
+`STATUS.json` records the commit, the image, the node and the time.
 
 `scripts/compare_runs.py` says whether two runs of the same tiles agree: `summarize` each,
 then `compare` the two summaries.
@@ -105,11 +105,14 @@ remain, and a run config that sets any other stops.
 
 | key | why it is a choice |
 |---|---|
-| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `shards`, `container`, `apptainer_args`, `pythonpath`, `tile_store_root` | what to run, and where |
+| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `shards`, `container`, `apptainer_args`, `pythonpath` | what to run, and where |
 | `tractor.bands`, `frostz_photoz`, `frostz.bundle` | the bands of a tile; photo-z weights are being retrained |
 | `hsc_z_fit`, `aperture_photometry` | their effect on the shear bias is being measured |
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | what a simulation knows of its own PSF, noise and stars |
 | `psf_star_selection`, `psfex_reg_prior` | PSF stars and the PSF's focal-plane prior are being compared |
+| `clean`, `persist_exp`, `retrieve` | what a run deletes and keeps |
+| `ngmix_chunks`, `tractor.n_workers`, `ccd_size` | the size of a job; the CCDs of a simulation |
+| `own_star_colour_cat`, `inputs.star_colours`, `bpz_dir`, `bpz_table` | other sources of colours; they go when the PSF star comparison ends |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
 | `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
 | `ngmix_backend`, `psf_backend`, `tractor.backend`, `frostz.backend` | a CPU or a GPU; the answers agree to rounding (`tests/module/test_jax_cpu_gpu_parity.py`) |
@@ -119,7 +122,8 @@ so the PSF is then fitted without its colour term, and the log says so.
 
 **On a GPU.** `sp run --in-allocation` starts a JAX server on each GPU of its job, and the
 rules send it their exposures and tiles. The run config asks for the GPU (`shards.sbatch`),
-adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
+names an account that may use GPUs (`shards.accounts`)
+where the cluster has them apart, adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
 `jax-cuda12-plugin[with-cuda]` in the version of the image's JAX. `ngmix_backend: jax` fits
 shapes there too, in r alone.
 
@@ -179,7 +183,7 @@ Check out its commit; that checkout's own README and examples say how to run it.
 - **Masks of the sky never touch pixels.** Star halos, manual masks and coverage are looked up
   per object into `MASK_*` columns, and nothing is cut on them here, except that PSF stars
   avoid the manual mask.
-- **Exposures and tiles are deleted when nothing needs them** (`clean`, `clean_tiles`), after
+- **Exposures and tiles are deleted when nothing needs them** (`clean`), after
   their products are in `products_dir`.
 - `sp report` lists what failed and why, at any time. `CONTRACTS` holds the rules that
   `workflow/` must keep.
