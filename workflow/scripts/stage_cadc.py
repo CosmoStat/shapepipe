@@ -324,6 +324,10 @@ class Refused(Exception):
     """The archive answered, and does not have the file as it should be."""
 
 
+class HTTPError(OSError):
+    """The archive answered with an error that may pass."""
+
+
 async def _open(url, context, start, end):
     """Ask for bytes start to end - 1 of a URL, through its redirects.
 
@@ -353,7 +357,7 @@ async def _open(url, context, start, end):
             if status == 404:
                 raise Refused("the archive does not have it")
             if status not in (301, 302, 303, 307, 308):
-                raise OSError(f"HTTP status {status}")
+                raise HTTPError(f"HTTP status {status}")
             url = urljoin(url, fields["location"])
         except BaseException:
             writer.close()
@@ -369,7 +373,7 @@ class _Download:
     def __init__(self, dest, url, md5):
         self.dest, self.url, self.md5 = dest, url, md5
         self.part = dest.with_name(f".part.{dest.name}")
-        self.fd, self.differed = None, False
+        self.fd, self.differed, self.answer = None, False, None
         self.restart()
 
     def restart(self):
@@ -405,11 +409,20 @@ class _Download:
             pos += len(block)
         return h.hexdigest()
 
-    def close(self, keep):
-        if keep:
-            os.replace(self.part, self.dest)
-        else:
-            self.part.unlink(missing_ok=True)
+    def finish(self):
+        """Whether the file has its md5. Then it is written out and gets its name."""
+        if self.md5sum() != self.md5:
+            return False
+        os.fsync(self.fd)
+        os.replace(self.part, self.dest)
+        self.close()
+        return True
+
+    def drop(self):
+        self.part.unlink(missing_ok=True)
+        self.close()
+
+    def close(self):
         os.close(self.fd)
         self.fd = None
 
@@ -418,8 +431,10 @@ async def _fetch_round(files, cert, connections, md5s, refused):
     """Fetch those of {path: URL} that no other process is fetching. Returns how
     many files came, and adds {path: reason} of those the archive refuses."""
     loop = asyncio.get_running_loop()
-    # Host names and md5 sums, off the thread that reads the connections.
-    loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(1))
+    # Host names, and files that are whole, off the thread that reads the connections:
+    # a busy shared disk takes minutes to write one out.
+    loop.set_default_executor(concurrent.futures.ThreadPoolExecutor(2))
+    finishing = concurrent.futures.ThreadPoolExecutor(4)
     public = ssl.create_default_context()
     vault = ssl.create_default_context()
     if urlsplit(VAULT).scheme == "https":
@@ -435,13 +450,14 @@ async def _fetch_round(files, cert, connections, md5s, refused):
     async def fetch_piece(n, k):
         nonlocal heard, came, nbytes
         d = downloads[n]
-        if d.fd is None and (d.dest in refused or d.dest.is_file() or not d.claim()):
+        if d.dest in refused or (d.fd is None and (d.dest.is_file() or not d.claim())):
             return
         reader, writer, link, size, md5 = await _open(
             d.link, vault if d.url.startswith(VAULT) else public, d.at[k], d.end(k))
+        d.link, d.answer = link, None
         try:
             if d.size is None:
-                d.link, d.size, d.md5 = link, size, d.md5 or md5
+                d.size, d.md5 = size, d.md5 or md5
                 if not d.md5:
                     raise Refused("the archive states no checksum")
                 os.ftruncate(d.fd, size)
@@ -461,9 +477,9 @@ async def _fetch_round(files, cert, connections, md5s, refused):
         d.left -= 1
         if d.left:
             return
-        if await loop.run_in_executor(None, d.md5sum) == d.md5:
-            d.close(keep=True)
+        if await loop.run_in_executor(finishing, d.finish):
             came += 1
+            heard = time.time()
         elif d.differed:
             raise Refused(f"its md5 is not {d.md5}")
         else:
@@ -480,13 +496,13 @@ async def _fetch_round(files, cert, connections, md5s, refused):
             except Refused as e:
                 refused[d.dest] = str(e)
                 print(f"[refused] {d.dest.name}: {e}", flush=True)
-                d.close(keep=False)
             except (OSError, EOFError, asyncio.TimeoutError) as e:
                 # The next connection goes on where this one stopped, through the
                 # redirects again: the address they gave may have expired.
                 if d.dest not in refused:
                     print(f"[retry] {d.dest.name}: {str(e) or type(e).__name__}", flush=True)
                     d.link = d.url
+                    d.answer = str(e) if isinstance(e, HTTPError) else None
                     await asyncio.sleep(3)
                     queue.put_nowait((n, k))
             finally:
@@ -505,15 +521,21 @@ async def _fetch_round(files, cert, connections, md5s, refused):
                 print(f"[fetch] {came} of {len(files)} files, {nbytes / 1e9:.1f} GB in "
                       f"{dt:.0f} s, {nbytes / dt / 1e6:.0f} MB/s", flush=True)
             if time.time() - heard > SILENCE_S:
+                # Files it goes on answering for with an error stop no other shard.
+                if failing := {d.dest: d.answer for d in downloads
+                               if d.answer and d.dest not in refused}:
+                    refused.update(failing)
+                    break
                 sys.exit(f"sp: nothing came from the archive for {SILENCE_S} s. Run it "
                          "again: it fetches only what is missing.")
     finally:
         for task in (finished, *workers):
             task.cancel()
         await asyncio.gather(finished, *workers, return_exceptions=True)
+        finishing.shutdown()
         for d in downloads:
             if d.fd is not None:
-                d.close(keep=False)
+                d.drop()
     return came
 
 
@@ -619,8 +641,10 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
     link(p for t in tiles for p in r_image(t, inputs))
     exposures = exposures_of(tiles, inputs, cert)
     if exposure_list:
-        exposure_list.write_text("".join(
+        part = exposure_list.with_name(f".part.{exposure_list.name}")
+        part.write_text("".join(
             f"{e}\n" for e in sorted({e for es in exposures.values() for e in es})))
+        part.replace(exposure_list)
     files = {f.dest: f.url for f in shared}
     for block, bands in blocks:
         for t in block:

@@ -417,6 +417,7 @@ def stream(tmp_path, monkeypatch):
     monkeypatch.setattr(stage, "absent_from_archive", lambda files, cert: [])
     monkeypatch.setattr(stage, "exposure_ids", lambda p: [exposure[p.name[5:12]]])
     monkeypatch.setattr(shards.Campaign, "queued", lambda self: dict(queue))
+    monkeypatch.setattr(shards.Campaign, "missing_gaia", lambda self, group: [])
     (tmp_path / "tiles.txt").write_text("\n".join(tiles))
     run = tmp_path / "run.yaml"
     run.write_text(yaml.safe_dump({
@@ -492,9 +493,9 @@ def test_stream_deletes_what_is_done_and_keeps_shared_exposures(stream):
     assert len(stream.fetched) == len(set(stream.fetched))
 
 
-def test_stream_goes_on_after_a_kill(stream):
+def test_stream_goes_on_after_a_kill(stream, monkeypatch):
     """Neither a job in the queue, nor a finished shard, nor an image on disk is
-    repeated."""
+    repeated. A shard waits for its Gaia stars."""
     s = stream.start()
     for _ in range(3):
         s.step()
@@ -506,6 +507,15 @@ def test_stream_goes_on_after_a_kill(stream):
     s = stream.start()
     s.step()
     assert stream.submitted == ["shard_000", "shard_001"]
+    s.step()
+    assert "shard_002" in stream.start().ready
+    monkeypatch.setattr(shards.Campaign, "missing_gaia", lambda self, group: group)
+    s = stream.start()
+    assert not s.ready
+    # Nor are its images deleted for the room it needs itself.
+    s.images_gb = 13
+    assert s.make_room("shard_002")
+    assert "CFIS.204.180.r.fits" in _on_disk(stream.images)
     assert stream.fetched[:len(fetched)] == fetched
     assert len(stream.fetched) == len(set(stream.fetched))
 

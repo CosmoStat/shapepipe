@@ -37,13 +37,18 @@ run_config = _load("run_config")
 def archive(monkeypatch):
     """The served files, {path: content}; `sent` holds other content to send in
     place of a file's, `asked` the paths of the downloads, and `cut` the bytes
-    after which it drops a connection; `listed` holds the directories listed."""
+    after which it drops a connection; `errors` holds statuses to answer with, and
+    past byte `gone_after` a file is not found; `listed` holds the directories listed."""
     files, sent, asked, listed = {}, {}, [], []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _reply(self, body):
             data = files.get(self.path)
-            if data is None:
+            if data is None or self.path in server.errors:
+                self.send_error(server.errors.get(self.path, 404))
+                return
+            start = int(self.headers.get("Range", "bytes=0-").split("=")[1].split("-")[0])
+            if server.gone_after and start > server.gone_after:
                 self.send_error(404)
                 return
             out, status = sent.get(self.path, data), 200
@@ -96,7 +101,7 @@ def archive(monkeypatch):
     monkeypatch.setattr(stage_cadc.asyncio, "sleep", _soon)
     stage_cadc.archive_names.cache_clear()
     server.files, server.sent, server.asked, server.cut = files, sent, asked, None
-    server.listed = listed
+    server.listed, server.errors, server.gone_after = listed, {}, None
     yield server
     server.shutdown()
     server.server_close()
@@ -251,6 +256,27 @@ def test_an_archive_that_sends_nothing_ends_the_stage(tmp_path, archive, monkeyp
     with pytest.raises(SystemExit, match="nothing came from the archive"):
         stage_cadc.fetch({tmp_path / "f": f"{stage_cadc.VAULT}/f"}, "cert")
     assert not list(tmp_path.iterdir())
+
+
+def test_a_file_the_archive_goes_on_failing_for_is_named(tmp_path, archive, monkeypatch):
+    archive.files.update({"/bad": b"data", "/good": b"data"})
+    archive.errors["/bad"] = 500
+    monkeypatch.setattr(stage_cadc, "SILENCE_S", 1)
+    wait = asyncio.wait
+    monkeypatch.setattr(stage_cadc.asyncio, "wait",
+                        lambda tasks, timeout, **kw: wait(tasks, timeout=0.1, **kw))
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("bad", "good")}
+    assert stage_cadc.fetch(files, "cert") == {tmp_path / "bad": "HTTP status 500"}
+    assert [p.name for p in tmp_path.iterdir()] == ["good"]
+
+
+def test_a_file_gone_after_its_first_piece_stops_no_other(tmp_path, archive):
+    """The other connections still write its pieces when one is refused."""
+    archive.files.update({"/gone": b"1" * 50000, "/good": b"data"})
+    archive.gone_after = 5000
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("gone", "good")}
+    assert list(stage_cadc.fetch(files, "cert", connections=4)) == [tmp_path / "gone"]
+    assert [p.name for p in tmp_path.iterdir()] == ["good"]
 
 
 def test_a_file_another_process_fetches_is_waited_for(tmp_path, archive, monkeypatch):

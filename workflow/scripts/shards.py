@@ -167,17 +167,18 @@ def split_by_rows(tiles, n):
 class Campaign:
     """A campaign's shards. With `streaming` it reads the image directory of its own
     that `sp stream` fills, `<outputs.run_dir>/images`, in place of `inputs.tiles` and
-    `inputs.exposures`; what those hold is linked there (`inputs.held`)."""
+    `inputs.exposures`; what those hold is linked there (`inputs.held`). None asks
+    whether there is such a directory."""
 
     def __init__(self, run_cfg, streaming=False):
         self.run_cfg = resolved(run_cfg)
         self.raw = yaml.safe_load(self.run_cfg.read_text()) or {}
         config_yaml = REPO / "workflow" / "config.yaml"
         self.cfg = run_config.load(config_yaml, str(self.run_cfg))
-        self.streaming = streaming
         self.images = Path(self.cfg["outputs"]["run_dir"]) / "images"
+        self.streaming = self.images.is_dir() if streaming is None else streaming
         self.held = inputs = self.cfg["inputs"]
-        if streaming:
+        if self.streaming:
             self.raw["inputs"] = {**inputs,
                                   "held": [d for d in (inputs["tiles"], inputs["exposures"])
                                            if Path(d).is_dir()],
@@ -261,6 +262,21 @@ class Campaign:
     def staged(self, shard):
         return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
                                  self.fetched_bands(shard), self.catalogues)
+
+    def missing_gaia(self, shards):
+        """The tiles and exposures of shards with images on disk whose Gaia stars a
+        run reads in `inputs.gaia`, which lacks them."""
+        inputs = self.cfg["inputs"]
+        if not inputs.get("gaia"):
+            return []
+        tiles = [t for s in shards for t in self.shards[s]]
+        fields = tiles if run_config.fetches_gaia(self.cfg) else []
+        # Image simulations are read where they are; `sp stage` names only survey files.
+        if (self.cfg.get("retrieve") == "symlink"
+                and self.cfg.get("input_type") != "image_sims"
+                and run_config.fetches_exposure_gaia(self.cfg)):
+            fields = fields + stage_cadc.tile_exposures(tiles, inputs)
+        return [f for f in fields if not stage_cadc.gaia_path(f, inputs).is_file()]
 
     def gpu_spec(self, over):
         """A GPU job's shape: the machine's ``gpu`` entry (one GPU, its cores
@@ -407,13 +423,10 @@ def cmd_submit(c, a):
         todo.append(s)
     if todo and not a.dry_run and (missing := stage_cadc.missing_inputs(c.cfg)):
         sys.exit("sp submit: nothing submitted.\n  " + "\n  ".join(missing))
-    if c.cfg["inputs"].get("gaia") and not a.dry_run:
-        tiles = [t for s in todo if not (c.spec.get("ngmix_job") and c.kept(s))
-                 for t in c.shards[s]]
-        fields = tiles if run_config.fetches_gaia(c.cfg) else []
-        if symlink and run_config.fetches_exposure_gaia(c.cfg):
-            fields = fields + stage_cadc.tile_exposures(tiles, c.cfg["inputs"])
-        stage_cadc.fetch_gaia_stars(fields, c.cfg["inputs"])
+    if not a.dry_run:
+        stage_cadc.fetch_gaia_stars(
+            c.missing_gaia([s for s in todo if not (c.spec.get("ngmix_job") and c.kept(s))]),
+            c.cfg["inputs"])
     submit_shards(c, a, todo)
 
 
@@ -506,7 +519,8 @@ class Stream:
         self.failed = collections.Counter()
         self.find_done(c.shards)
         self.ready = {s for s in c.shards if s not in self.done
-                      and self.exposures(s) is not None and c.staged(s)}
+                      and self.exposures(s) is not None and c.staged(s)
+                      and not c.missing_gaia([s])}
 
     def exposures(self, shard):
         f = self.c.root / shard / "exposures.txt"
@@ -531,14 +545,18 @@ class Stream:
         files = self.c.images_on_disk()
         coming = {*self.fetching, *([shard] if shard else [])}
         active = self.running | self.ready | coming
-        lists = {s: self.exposures(s) for s in active}
-        needed = {p.name for es in lists.values() for e in es or ()
-                  for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])}
-        used = sum(st.st_size for st in files.values())
+        lists = {s: {p.name for e in self.exposures(s) or ()
+                     for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])} for s in active}
+        needed = set().union(*lists.values())
+        # What has come of the shards on their way is in the room kept for them.
+        theirs = set().union(*(lists[s] for s in coming))
+        used = sum(st.st_size for path, st in files.items()
+                   if (name := path.name.removeprefix(".part.")) not in theirs
+                   and self.shard_of.get(name) not in coming)
         limit = 1e9 * (self.images_gb - self.GB_PER_TILE * sum(
             len(self.c.shards[s]) for s in coming))
         # A fetch that has not said yet which exposures it needs may need any.
-        known = all(lists[s] is not None for s in self.fetching)
+        known = all(self.exposures(s) is not None for s in self.fetching)
         for path in sorted(files, key=lambda p: files[p].st_mtime):
             name = path.name.removeprefix(".part.")
             of = self.shard_of.get(name)
@@ -553,12 +571,12 @@ class Stream:
         c = self.c
         queued = c.queued()
         ended = self.find_done(self.running)
+        self.running -= ended
         for s in ended:
             print(f"[done] {s}", flush=True)
             for e in self.exposures(s) or ():  # now last used
                 for p in stage_cadc.exp_paths(e, c.cfg["inputs"]):
                     os.utime(p, follow_symlinks=False)
-        self.running -= ended
         self.late &= self.running
         for s in self.running - queued.keys():
             # The shared disk shows new files late: believe it one pass later.
@@ -567,7 +585,9 @@ class Stream:
                 continue
             self.running.remove(s)
             self.late.remove(s)
-            last = next(j for j in reversed(c.submitted()) if s in j["shards"])
+            # A stop between a submission and its record leaves none.
+            last = next((j for j in reversed(c.submitted()) if s in j["shards"]),
+                        {"jobid": "?", "split": None})
             if not (last["split"] == "prep" and c.kept(s)):
                 self.fail(s, f"job {last['jobid']} ended without its catalogues")
             self.ready.add(s)
@@ -586,7 +606,7 @@ class Stream:
                 print(f"[retry] the fetch of {s} stopped: see {self.log(s)}", flush=True)
         self.ready -= self.set_aside() | self.running
 
-        for s in sorted(self.ready, key=list(c.shards).index):
+        for s in [s for s in c.shards if s in self.ready]:
             if len(self.running) >= self.jobs:
                 break
             submit_shards(c, argparse.Namespace(dry_run=False), [s])
@@ -773,9 +793,7 @@ def main():
     p.add_argument("--one-shard", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
-    c = Campaign(a.run_config, streaming=a.verb == "stream")
-    if a.verb == "status" and c.images.is_dir():
-        c = Campaign(a.run_config, streaming=True)
+    c = Campaign(a.run_config, {"stream": True, "status": None}.get(a.verb, False))
     {"stage": cmd_stage, "submit": cmd_submit, "stream": cmd_stream,
      "status": cmd_status}[a.verb](c, a)
 
