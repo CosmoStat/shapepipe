@@ -26,7 +26,7 @@ FROSTZ_BUNDLE = "frostz_bundle-v1-own.npz"
 GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
-# its colour term. tests/module/test_psfex_reg.py holds them to psfex_reg.py.
+# its colour term. tests/module/test_psfex_reg.py holds them to jax_psf_package/pipeline.py.
 PIXEL_PSF_PRIORS = {
     "rung2_nonaffine": "rung2_nonaffine",
     "stack5": "rung2_nonaffine",

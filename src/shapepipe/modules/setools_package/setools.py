@@ -670,7 +670,7 @@ class SETools(object):
         a CCD gets the same PSF training and validation stars on every run;
         never draw from a global or unseeded generator here. The
         ``ratio_<RATIO>`` subset (20 % under RATIO = 20) is the validation
-        sample and its complement trains PSFEx (``star_split_ratio_80``);
+        sample and its complement trains the PSF (``star_split_ratio_80``);
         swapping them starves the model of stars below the acceptance gate.
 
         ``TRAIN_VETO`` names masks of stars that must not train the PSF.

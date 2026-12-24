@@ -147,7 +147,8 @@ measured there is that of the catalogue. What differs from data:
 | `gaia_binary_cat` | the stars to keep out of the PSF fit. All others count as single, so with empty arrays the fit takes stars down to r = 22.5, where on data Gaia is sure of few beyond r = 21.3; list the faint ones in that proportion to fit the stars the data are fitted to | `ra`, `dec` [deg]; empty arrays reject none |
 | `gaia_colour_cat` | the stars' colours, if they have any: the PSF then keeps its colour term, given photo-z | `ra`, `dec` [deg], `bp_rp` |
 
-`config/cfis_image_sims/` holds files of its own only where the images are named differently;
+`config/cfis_image_sims/` holds files of its own only where the images are named differently,
+and a star selection without data's limit of 200 fitted stars per CCD (`MAX_TRAIN`);
 everything else links to `config/cfis/`.
 
 ## Add a variant

@@ -212,9 +212,7 @@ def jax_nonaffine_star_fields(
     """Fit standalone zero-PSFEx non-affine 40-CCD PSF + Stage-2 GP grids for all 40 CCDs.
 
     Returns a dict keyed by CCD id ``0..39``, each holding:
-      - ``L_glob``: ``(6, n_mod, n_mod)`` sky-aligned Legendre basis,
-      - ``L_loc``: ``(6, n_mod, n_mod)`` CCD-local Legendre basis,
-      - ``B_loc``: ``(6, n_mod, n_mod)`` PSFEx degree-2 monomial basis,
+      - ``B_loc``: ``(6, n_mod, n_mod)`` PSFEx degree-2 monomial basis, CCD-local,
       - ``grid``: ``(4, M, 19, 9)`` ``STAR_FIELD`` (slot 0: full + F->0 BF; slot 1: train-only at the BF reference magnitude; slot 2: full at that magnitude; slot 3: train-only + F->0 BF),
       - ``stamps``: ``(3, n_mod, n_mod)`` CCD-local ``STAR_FIELD_STAMPS``,
       - ``sampling``, ``lanczos_a``, ``n_train``, ``chi2``, ``meta``, ``seconds``.
@@ -531,8 +529,7 @@ def jax_nonaffine_star_fields(
     fwhm_pix_ref = float(2.3548200450309493 * np.sqrt(max(T_ref / 2.0, 0.25)))
     out = {}
     for c in node_ccds:
-        L_glob_c = L_glob_np[c]
-        L_loc_c = R.local_to_global(L_glob_c, c)
+        L_loc_c = R.local_to_global(L_glob_np[c], c)
         B_loc_c = np.tensordot(M_inv, L_loc_c, axes=(1, 0))
         stamps_fp = (
             np.concatenate([ccd_deriv3_fp[c], bf_2d_ortho[None]], axis=0)
@@ -546,8 +543,6 @@ def jax_nonaffine_star_fields(
         chi2_c = float(np.median(star_chi2_eff[ok_c])) if np.any(ok_c) else 1.0
         out[c] = dict(
             ccd=c,
-            L_glob=L_glob_c,
-            L_loc=L_loc_c,
             B_loc=B_loc_c,
             grid=grids[c],
             stamps=stamps_loc,
@@ -561,7 +556,6 @@ def jax_nonaffine_star_fields(
             lanczos_a=int(a),
             fwhm_pix=fwhm_pix_ref,
             n_train=n_c_tr,
-            n_acc=n_c_tr,
             chi2=chi2_c,
             meta=meta_by_ccd.get(c, {}),
             seconds=elapsed,
