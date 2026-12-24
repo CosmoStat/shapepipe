@@ -39,7 +39,12 @@ SIGMA = 0.65
 # on missing pixels.
 MAX_MISSING = 0.5
 
-PSF_CELLS = 5
+# A coadd's PSF changes where one of its exposures ends. Each of 10 x 10 cells
+# has the PSF of the PSF_STARS stars nearest to its middle whose light in the
+# band is above PSF_SNR.
+PSF_CELLS = 10
+PSF_STARS = 20
+PSF_SNR = 30
 
 # A coadd's zero is read on a grid of places this far apart [pixels], where no
 # row of the catalogue lies within EMPTY [arcsec].
@@ -75,6 +80,43 @@ def fitted_flux(cat, name):
         err = np.abs(flux) / cat[f"NGMIX_SNR_{name}"]
     fitted = (cat[f"NGMIX_FLAGS_{name}"] == 0) & (err > 0)
     return np.where(fitted, flux, np.nan), np.where(fitted, err**2, np.nan)
+
+
+def is_star(cat):
+    """Which rows are stars: sources the shape fit gives no size.
+
+    The fit has the PSF of every exposure, so this holds under any seeing,
+    where the size on the coadd changes from one part of a tile to the next.
+    """
+    return (
+        (cat["NGMIX_SLOT"] == 0)
+        & (cat["FLAGS"] == 0)
+        & (cat["MAG_AUTO"] > 18)  # not saturated
+        & (cat["NGMIX_FLAGS_NOSHEAR"] == 0)
+        & (cat["NGMIX_SNR_NOSHEAR"] > 60)
+        & (np.abs(cat["NGMIX_T_NOSHEAR"]) < 0.015)
+    )
+
+
+def nearest_star_psfs(image, ivar, x, y):
+    """PSF of each cell of a coadd, and the positions of the stars used.
+
+    ``image, ivar`` are as for :func:`.apertures.aperture_fluxes`; ``x, y``
+    are the pixel positions of the tile's stars.
+    """
+    stamps, x, y, snr = tile.star_stamps(image, ivar, x, y)
+    bright = snr > PSF_SNR
+    stamps, x, y = stamps[bright], x[bright], y[bright]
+    row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
+    middles = np.column_stack([col, row]) * image.shape[::-1] / PSF_CELLS
+    _, near = cKDTree(np.column_stack([x, y])).query(
+        middles, np.arange(1, min(PSF_STARS, len(x)) + 1)
+    )
+    psf = [
+        tile.stack_stars(own[tile.typical_stars(own)])
+        for own in (stamps[stars] for stars in near)
+    ]
+    return np.array(psf), x, y
 
 
 def sky_level(image, ivar, x, y, psf_k):
@@ -150,7 +192,7 @@ class AperturePhotometry:
             names = [f"NGMIX_{k}_{t.upper()}" for k in keys for t in TYPES]
             names += [
                 "OBJECT_ID", "NGMIX_SLOT", "XWIN_WORLD", "YWIN_WORLD",
-                "MAG_AUTO", "FLUX_RADIUS", "FLAGS", "STAR_FLAG",
+                "MAG_AUTO", "FLAGS",
             ]
             cat = {name: f[name][()] for name in names}
         ebv = tile.lookup_ebv(
@@ -193,18 +235,11 @@ class AperturePhotometry:
             self.tile_id, band, self.band_dirs
         )
         image, ivar, _ = tile.calibrate_band(image, ivar, good, inplace=True)
-        first = cat["NGMIX_SLOT"] == 0
-        x, y = tile.pixel_xy(
-            header, cat["XWIN_WORLD"][first], cat["YWIN_WORLD"][first]
-        )
-        stars, _ = tile.select_stars(
-            *(cat[k][first] for k in ("MAG_AUTO", "FLUX_RADIUS", "FLAGS")),
-            star_flag=cat["STAR_FLAG"][first],
-        )
-        psf, _, _ = tile.build_empirical_psf(
-            image, ivar, x[stars], y[stars], ncell=PSF_CELLS
-        )
-        wings = tile.psf_wing_correction(image, ivar, x[stars], y[stars])
+        stars = is_star(cat)
+        psf, x, y = nearest_star_psfs(image, ivar, *tile.pixel_xy(
+            header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
+        ))
+        wings = tile.psf_wing_correction(image, ivar, x, y)
         psf_k = apertures.psf_transforms(psf)
         found = cat["NGMIX_DETECTED_NOSHEAR"] == 1
         sky = sky_level(image, ivar, *tile.pixel_xy(
@@ -215,7 +250,7 @@ class AperturePhotometry:
         # GalSim's u grows to the west as x does, v to the north as y does.
         for name, shear in zip(TYPES, shear_matrices()):
             name = name.upper()
-            flux, var = np.full((2, len(first)), np.nan)
+            flux, var = np.full((2, len(stars)), np.nan)
             rows = np.flatnonzero(cat[f"NGMIX_DETECTED_{name}"] == 1)
             x, y = tile.pixel_xy(
                 header,

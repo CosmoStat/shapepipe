@@ -7,9 +7,11 @@ import pytest
 from shapepipe.modules.aperture_photometry_package import apertures
 from shapepipe.modules.aperture_photometry_package.aperture_photometry import (
     PSF_CELLS,
+    nearest_star_psfs,
     sky_level,
 )
 from shapepipe.modules.ngmix_package.batches import shear_matrices
+from shapepipe.modules.tractor_package.tile import cell_index
 
 PIXEL = 0.1857
 SIGMA = 0.65 / PIXEL
@@ -135,3 +137,33 @@ def test_zero_is_read_between_the_galaxies():
     sky = sky_level(image, np.full_like(image, 0.05**-2), x, y, psf_k)
     expected = 2 * np.pi * SIGMA**2 * level
     assert abs(sky / expected - 1) < 0.1
+
+
+def test_stars_keep_their_flux_where_the_seeing_changes():
+    """Half a coadd has another PSF, and faint stars are left out of it."""
+    rng = np.random.default_rng(5)
+    side, noise = 2000, 0.05
+    x, y = rng.uniform(60, side - 60, (2, 400))
+    true = np.where(np.arange(400) < 300, 400.0, 5.0)
+    width = np.where(x < side / 2, 1.6, 2.1)
+    image = noise * rng.standard_normal((side, side))
+    for a, b, f, s in zip(x, y, true, width):
+        i, j = int(a) - 40, int(b) - 40
+        yy, xx = np.mgrid[j:j + 81, i:i + 81]
+        image[j:j + 81, i:i + 81] += f / (2 * np.pi * s**2) * np.exp(
+            -0.5 * ((xx - a) ** 2 + (yy - b) ** 2) / s**2
+        )
+    ivar = np.full_like(image, noise**-2)
+    psf, used, _ = nearest_star_psfs(image, ivar, x, y)
+    assert len(used) < 320  # a few faint ones lie beside a bright one
+    psf_k = apertures.psf_transforms(psf)
+    flux, _, _ = apertures.aperture_fluxes(
+        image, ivar, x, y, cell_index(x, y, image.shape, PSF_CELLS), psf_k,
+        apertures.weight_transforms(psf_k, SIGMA**2 * np.eye(2)),
+    )
+    far = (true > 5) & (np.abs(x - side / 2) > 300)
+    apart = np.hypot(x[:, None] - x, y[:, None] - y) + 1e9 * np.eye(400)
+    alone = far & (apart.min(axis=1) > 48)
+    ratio = flux[alone] / true[alone]
+    assert alone.sum() > 40
+    assert np.std(ratio) < 0.02 and abs(np.mean(ratio) - 1) < 0.01
