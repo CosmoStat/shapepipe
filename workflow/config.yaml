@@ -116,6 +116,9 @@ input_types:
 # - inputs.tiles, .exposures: path for input tile and exposure
 # - inputs.held (optional): directories with images that `sp stage` links into
 #   inputs.tiles and inputs.exposures instead of fetching them
+# - inputs.compressed (optional): directory where each job leaves compressed copies
+#   of the images fetched for it, a third of their size, and from which `sp stage`
+#   and `sp stream` link those it has instead of fetching them
 # - inputs.masks: the UNIONS sky-fixed masks, one boolean healsparse map per
 #   bit of the band-combined ugriz mask (nside 131072, True = masked), queried
 #   per object -- never rasterized. Data tiles consume them through

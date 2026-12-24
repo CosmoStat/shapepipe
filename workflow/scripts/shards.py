@@ -345,7 +345,7 @@ class Campaign:
                  f" SP_ALLOC_SHARE={k} SP_SPLIT={split}",
                  # As bin/sp does, before the forks that start several shards.
                  "ulimit -Su hard"]
-        if held := self.cfg["inputs"].get("held"):
+        if held := stage_cadc.held_dirs(self.cfg["inputs"]):
             # The container follows the links to them.
             lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(held))}")
         if os.environ.get("SP_SNAKEMAKE_ENV"):
@@ -400,7 +400,7 @@ def cmd_stage(c, a):
         gaia=bool(inputs.get("gaia")) and run_config.fetches_gaia(c.cfg),
         exposure_gaia=(bool(inputs.get("gaia"))
                        and run_config.fetches_exposure_gaia(c.cfg)),
-        held=inputs.get("held") or (),
+        held=stage_cadc.held_dirs(inputs),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
 
@@ -440,6 +440,8 @@ def submit_shards(c, a, shards):
     first = [s for s in shards if s not in finish]
     (c.root / "logs").mkdir(parents=True, exist_ok=True)
     (c.root / "jobs").mkdir(parents=True, exist_ok=True)
+    if folder := c.cfg["inputs"].get("compressed"):
+        Path(folder).mkdir(parents=True, exist_ok=True)  # which the jobs bind
     if first:
         submit(c, a, log, first, c.spec, "prep" if ngmix_job else "")
     if finish:
@@ -494,8 +496,8 @@ class Stream:
 
     What is on disk, what is in the queue and which shards have COMPLETE.json are the
     state, so the same command goes on after a stop. The images are in a directory of
-    the run's own, where those that `inputs.tiles` or `inputs.exposures` hold are
-    links, so nothing else is ever deleted.
+    the run's own, where those that `inputs.tiles`, `inputs.exposures` or
+    `inputs.compressed` hold are links, so nothing else is ever deleted.
     """
 
     DEFAULTS = {"jobs": 16, "ahead": 8, "images_gb": 1200, "attempts": 2}
@@ -749,6 +751,8 @@ def cmd_status(c, a):
         counts[state.split()[0]] = counts.get(state.split()[0], 0) + 1
         per_shard[s] = {"tiles": tiles, "state": state, "jobid": j and j["jobid"],
                         "seconds": st.get("seconds"), "head": st.get("head")}
+        if st.get("compressed") is False:
+            print(f"  {s}: not all its images were compressed: {d / 'logs' / 'compress.log'}")
     # Cost: every job that ran, split evenly over its shards.
     jobs = [{**j, **acct[j["jobid"]],
              "core_h": acct[j["jobid"]]["elapsed_s"] * acct[j["jobid"]]["cpus"] / 3600,

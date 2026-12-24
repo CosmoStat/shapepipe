@@ -562,6 +562,23 @@ def test_a_stream_reads_its_own_images_and_binds_those_it_links(tmp_path, stream
     assert f"export APPTAINER_BIND={tmp_path}/held/tiles\n" in c.job_script(["shard_002"])
 
 
+def test_a_job_compresses_what_was_fetched_and_not_what_is_linked(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(allocation.subprocess, "Popen", lambda cmd, **k: calls.append(cmd))
+    monkeypatch.setattr(allocation.stage_cadc, "exposure_ids", lambda p: ["2113873"])
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "compressed")}
+    cfg = {"machine": "candide", "inputs": inputs}
+    image, weight = allocation.stage_cadc.tile_files("254.289", inputs, ("r",), False)
+    image.parent.mkdir()
+    image.symlink_to(tmp_path / "compressed" / image.name)
+    allocation.compress_images(cfg, ["254.289"], "box", {}, tmp_path / "logs" / "log")
+    (cmd,) = calls
+    exposures = [str(p) for p in allocation.stage_cadc.exp_paths("2113873", inputs)]
+    assert cmd[-5:] == [inputs["compressed"], str(weight), *exposures]
+    del inputs["compressed"]
+    assert allocation.compress_images(cfg, ["254.289"], "box", {}, tmp_path / "log") is None
+
+
 def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
         tmp_path, monkeypatch):
     """A block's config names its bands, and a tile with none of them is left out."""

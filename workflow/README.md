@@ -326,6 +326,12 @@ because neighboring shards share them.
 - **A shard that fails `shards.attempts` times is set aside**, and named at the end. Running
   the command again tries it again. A tile that the archive lacks in one of the bands is
   named at the start and left out.
+- **To download the images once for several runs**, name a directory in
+  `inputs.compressed`. Each job leaves compressed copies of its images there (24 TB for
+  the whole survey), and any run that names the same directory reads those it has instead
+  of fetching them. The coadds' pixels are stored in steps of 1/16 of the noise, which
+  adds 2% of the noise, so the catalogues of the two runs differ slightly:
+  TBD.
 - **Logs** are in `<products_dir>/logs`: `fetch-shard_NNN.log` and `slurm-<job>.out`.
 
 **Login nodes take short commands only**: `sp submit`, `sp status`, a look at
@@ -812,6 +818,7 @@ workflow/
     clean_tile.py        ONE finished tile's store -> tombstone (the clean_tile rule)
     allocation.py        `sp run --in-allocation`: one campaign on node-local disk, published once
     shards.py            `sp stage` / `submit` / `stream` / `status`: a campaign as shards, one Slurm job each
+    compress_images.py   the compressed copies of `inputs.compressed`, written by each job
     stage_cadc.py        what `sp stage` and `sp stream` fetch, and how: tiles in every band, exposures, catalogues and masks from the CADC vault, stars from Gaia, the dust map from Zenodo
     build_gaia_binaries.py  the Gaia stars and binaries around tiles or an exposure (rules tile_gaia_stars, exp_gaia_stars)
     compare_runs.py      summarize a run's products; compare two summaries

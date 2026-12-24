@@ -246,10 +246,15 @@ def fetch_gaia_stars(fields, inputs, streams=8):
         list(ex.map(lambda f: fetch_gaia(f, inputs), missing))
 
 
+def held_dirs(inputs):
+    """The directories whose images are linked instead of fetched."""
+    return [*(inputs.get("held") or ()), *filter(None, [inputs.get("compressed")])]
+
+
 def header_exposures(f, name):
     """Exposure ids (7 digits) from the HISTORY cards of the CFIS tile header that
-    the open file `f` starts with."""
-    ids = set()
+    the open file `f` starts with, after an empty one if the image is compressed."""
+    ids, empty = set(), False
     while True:
         block = f.read(2880)
         if len(block) != 2880:
@@ -258,8 +263,12 @@ def header_exposures(f, name):
             card = block[i:i + 80].decode("ascii", errors="ignore")
             if card.startswith("HISTORY"):
                 ids.update(re.findall(r"\b(\d{7})p\b", card[8:]))
+            elif card.startswith("NAXIS   ="):
+                empty = int(card[10:30]) == 0
             elif card.startswith("END "):
-                return sorted(ids)
+                if not empty:
+                    return sorted(ids)
+                break
 
 
 def exposure_ids(tile_fits):

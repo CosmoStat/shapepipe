@@ -15,6 +15,7 @@ run config's `outputs.products_dir`:
       psf_gate.json       the multi-epoch PSF gate's thresholds (from the tile
                           config that ran) and every CCD it declines, with why
       logs/sp.log         the run's own log
+      logs/compress.log   with `inputs.compressed`, of the images compressed
       STATUS.json         exit code, seconds, cores, memory, node, job, the peak of
                           its node-local disk (GB, tile stores elsewhere left out),
                           the code snapshot, the image and the ngmix engine
@@ -116,9 +117,9 @@ def psf_uses_server(cfg):
     return cfg.get("psf_backend") != "cpu" and uses_pixel_psf(cfg)
 
 
-def check_jax(cfg, sandbox, env):
-    """Verify that JAX imports inside ``sandbox`` (with any configured
-    ``pythonpath``), exiting with the pull command if it does not."""
+def container_args(cfg):
+    """The profile's and the run's arguments of `apptainer exec`, with any configured
+    ``pythonpath``."""
     profile = container.profile_apptainer_args(cfg.get("machine"))
     args = [t for i, t in enumerate(profile)
             if not t.startswith("PYTHONPATH=")
@@ -127,10 +128,39 @@ def check_jax(cfg, sandbox, env):
     extra_path = cfg.get("pythonpath") or ""
     if extra_path:
         args += ["--env", f"PYTHONPATH={extra_path}"]
-    args += ["--env", "JAX_PLATFORMS=cpu",
-             *shlex.split(cfg.get("apptainer_args") or "")]
+    return args + shlex.split(cfg.get("apptainer_args") or "")
+
+
+def compress_images(cfg, tiles, sandbox, env, log):
+    """Start writing compressed copies of the tiles' images to `inputs.compressed`,
+    on cores the campaign leaves idle. None without that key.
+
+    An image that is a link is elsewhere on disk, and not copied.
+    """
+    inputs = cfg["inputs"]
+    folder = inputs.get("compressed")
+    if not folder:
+        return None
+    images = [p for t in tiles for p in stage_cadc.tile_files(
+        t, inputs, run_config.fetched_bands(cfg), False)]
+    images += [p for e in stage_cadc.tile_exposures(tiles, inputs)
+               for p in stage_cadc.exp_paths(e, inputs)]
+    binds = ",".join(map(str, (HERE, folder, inputs["tiles"], inputs["exposures"])))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "w") as out:
+        return subprocess.Popen(
+            ["nice", "-n", "19", "apptainer", "exec", *container_args(cfg), "--bind", binds,
+             sandbox, "python", str(HERE / "compress_images.py"), folder,
+             *(str(p) for p in images if not p.is_symlink())],
+            env=env, stdout=out, stderr=subprocess.STDOUT)
+
+
+def check_jax(cfg, sandbox, env):
+    """Verify that JAX imports inside ``sandbox``, exiting with the pull command if
+    it does not."""
     res = subprocess.run(
-        ["apptainer", "exec", *args, sandbox, "python", "-c", "import jax"],
+        ["apptainer", "exec", *container_args(cfg), "--env", "JAX_PLATFORMS=cpu", sandbox,
+         "python", "-c", "import jax"],
         env=env, capture_output=True, text=True,
     )
     if res.returncode != 0:
@@ -470,8 +500,9 @@ def disk_gb(root):
     return round(used / 1e9, 1)
 
 
-def _run_snakemake_pass(local, env, cmd, status):
-    """Run one Snakemake invocation inside ``local`` with signal forwarding."""
+def _run_snakemake_pass(local, env, cmd, status, compressing=None):
+    """Run one Snakemake invocation inside ``local`` with signal forwarding, then wait
+    for the images being compressed: they may be deleted once the campaign is complete."""
     start = time.time()
     with open(local / "sp.log", "w") as log:
         proc = subprocess.Popen(cmd, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -498,6 +529,10 @@ def _run_snakemake_pass(local, env, cmd, status):
     if status["partial"]:
         rc = 143
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    if compressing:
+        if status["partial"]:
+            compressing.terminate()
+        status["compressed"] = compressing.wait() == 0
     snapshot = local / "state" / "code" / "snapshot.json"
     code = json.loads(snapshot.read_text()) if snapshot.exists() else {}
     status.update(exit_code=rc, seconds=round(time.time() - start),
@@ -625,6 +660,8 @@ def main():
     os.environ["SP_SANDBOX"] = env["SP_SANDBOX"]
     if split != "finish" and uses_pixel_psf(cfg):
         check_jax(cfg, env["SP_SANDBOX"], env)
+    compressing = None if split == "finish" else compress_images(
+        cfg, tiles, env["SP_SANDBOX"], env, dest / "logs" / "compress.log")
 
     passes = raw.pop("star_split_passes", None)
     needs_jax_gpu = (
@@ -704,7 +741,7 @@ def main():
             print(f"sp: pass {pname} ({idx + 1}/{len(passes)}, reuse_prep={pass_raw['psf_reuse_prep']}) "
                   f"in allocation {pstatus['job']} on {pstatus['node']}: {cores} cores, "
                   f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
-            rc = _run_snakemake_pass(local, env, cmd, pstatus)
+            rc = _run_snakemake_pass(local, env, cmd, pstatus, compressing)
             complete = publish(local, pdest, pstatus,
                                star_thresh=pass_raw.get("psf_star_thresh"),
                                with_exp=bool(shards.get("publish_exp")))
@@ -746,7 +783,7 @@ def main():
            *extra]
     print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
           f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
-    rc = _run_snakemake_pass(local, env, cmd, status)
+    rc = _run_snakemake_pass(local, env, cmd, status, compressing)
     gpu_servers.stop(servers)
     gpu_servers.stop(psf_servers)
     complete = publish(local, dest, status, star_thresh=cfg.get("psf_star_thresh"),
