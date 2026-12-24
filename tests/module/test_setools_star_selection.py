@@ -270,8 +270,8 @@ def test_only_certain_singles_are_fitted_and_every_other_star_is_kept(
 
     from shapepipe.pipeline import str_handler
 
-    catalogue, _ = _catalogue(np.full(60, 0.75), np.random.default_rng(5))
-    kind = np.arange(60) % 3
+    catalogue, _ = _catalogue(np.full(200, 0.75), np.random.default_rng(5))
+    kind = np.arange(200) % 3
     monkeypatch.setattr(
         str_handler, "gaia_single", lambda ra, dec: (kind == 0).astype(np.int8)
     )
@@ -289,9 +289,9 @@ def test_only_certain_singles_are_fitted_and_every_other_star_is_kept(
     fitted, tested = (
         fits.getdata(tmp_path / f"rand_split/star_split_ratio_{r}.fits") for r in (90, 10)
     )
-    assert len(fitted) + len(tested) == 60
+    assert len(fitted) + len(tested) == 200
     assert np.all(fitted["GAIA_BINARY"] == 0)
-    assert 0 < np.sum(tested["GAIA_BINARY"] == 0) <= 6
+    assert 0 < np.sum(tested["GAIA_BINARY"] == 0) <= 20
     for part in (fitted, tested):
         np.testing.assert_array_equal(
             part["GAIA_BINARY"], [flag_at[x] for x in part["XWIN_WORLD"]]
