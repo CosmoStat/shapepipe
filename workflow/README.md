@@ -60,7 +60,7 @@ nodes have no internet, so what fetches runs on a login or data-transfer node.
 
 ## What goes in
 
-`sp stream` and `sp stage` fetch everything but the two files marked "by hand", once for all
+`sp stream` and `sp stage` fetch everything but the file marked "by hand", once for all
 campaigns, into the directories of the machine's entry in `config.yaml`, and compare each
 with its checksum. A run that lacks a file stops before any job and names it.
 
@@ -72,7 +72,7 @@ with its checksum. A run that lacks a file stops before any job and names it.
 | Gaia DR3 stars around each tile and exposure: star masks, binaries, star colours | ESA |
 | dust map, SFD E(B−V) | [Zenodo 8207175](https://doi.org/10.5281/zenodo.8207175) |
 | Gaia DR4 binaries of the whole survey, `gaia_dr4_unions.h5` | **by hand**, once: `scripts/build_gaia_dr4_unions.py`, into `inputs.aux`; only for the DR4 star selections and Candide's default |
-| photo-z weights, `frostz_bundle.npz` | **by hand**: ask Calum Murray or Cail Daley, into `inputs.aux` |
+| photo-z weights, trained on this pipeline's own photometry (`python -m shapepipe.modules.frostz_package.train`) | [GitHub release](https://github.com/CosmoStat/shapepipe/releases/tag/frostz-weights-v1) |
 
 ## What comes out
 

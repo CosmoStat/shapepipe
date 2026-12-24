@@ -33,10 +33,10 @@ REQUIRED = ("run", "tile_list", "inputs.tiles", "inputs.exposures",
 # tractor_package.constants.BANDS, copied because the Snakefile reads this file
 # outside the container.
 BANDS = ("u", "g", "r", "i", "z", "z2")
-# Files of `inputs.aux`: the dust map `sp stage` fetches, and those a user puts
-# there, the photo-z weights and the Gaia DR4 catalogue of the whole survey.
+# Files of `inputs.aux`: the dust map and photo-z weights `sp stage` fetches,
+# and the Gaia DR4 catalogue of the whole survey a user builds once.
 DUST_MAP = "sfd_ebv.fits"
-FROSTZ_BUNDLE = "frostz_bundle.npz"
+FROSTZ_BUNDLE = "frostz_bundle-v1-own.npz"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # The psf_star_selection values whose veto is defined on Gaia DR4.
 GAIA_DR4_SELECTIONS = ("star_selection_hsm_gaia_dr4", "star_selection_locus_gaia_dr4")
