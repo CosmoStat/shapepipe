@@ -14,6 +14,7 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 
+from shapepipe.modules.split_exp_package.readout_pickup import subtract_pickup
 from shapepipe.pipeline import file_io
 
 
@@ -83,6 +84,11 @@ class SplitExposures(object):
         interpolation positions and the ngmix Jacobian all use it; a refit or
         header edit here shifts them.
 
+        @sc [decision:preparation.readout_pickup,label:convention] pickup-subtracted-before-split
+        The images written here are the delivered ones less the readout
+        electronics' pickup; everything downstream reads them. Weights and
+        flags are as delivered.
+
         Parameters
         ----------
         exp_path : str
@@ -102,6 +108,14 @@ class SplitExposures(object):
             raise ValueError(
                 f"Image {exp_path} has {len(hdu_list)} + 1 HDUs,"
                 + f" expected were {self._n_hdu} + 1"
+            )
+
+        # Only a whole MegaCam exposure shows the pattern its chips share.
+        if save_header and self._n_hdu == 40:
+            peaks = subtract_pickup([hdu.data for hdu in hdu_list[1:]])
+            print(
+                f"{exp_path}: readout pickup peaks at"
+                + f" {peaks[0]:.1f} and {peaks[1]:.1f} sigma"
             )
 
         for idx in range(1, self._n_hdu + 1):

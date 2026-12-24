@@ -1,0 +1,85 @@
+"""UNIT TESTS FOR THE READOUT PICKUP SUBTRACTION OF SPLIT_EXP.
+
+Forty made-up chips with sky noise and stars, some with a pulse that every half
+chip of one controller shows at the same pixel, go through SplitExposures.
+
+"""
+
+import numpy as np
+import numpy.testing as npt
+import pytest
+from astropy.io import fits
+
+from shapepipe.modules.split_exp_package.readout_pickup import CONTROLLERS
+from shapepipe.modules.split_exp_package.split_exp import SplitExposures
+
+ROWS, HALF = 600, 150
+STREAK = np.s_[200:400, 90]
+
+
+def _sky_and_stars(rng):
+    """Make forty chips of sky at 300 +- 15, some with a saturated star."""
+    chips = rng.normal(300, 15, (40, ROWS, 2 * HALF))
+    y, x = np.indices(chips[0].shape)
+    for idx in range(0, 40, 5):
+        star = np.exp(-((y - 300) ** 2 + (x - STREAK[1]) ** 2) / 8)
+        chips[idx] += 60000 * star
+    return chips
+
+
+def _pickup(rng, controller):
+    """Make a chirp in one column, with each half's own amplitude and delay."""
+    pickup = np.zeros((40, ROWS, 2 * HALF))
+    row = np.arange(200)
+    for idx in controller:
+        for step in (1, -1):
+            delay = rng.normal(0, 4)
+            wave = np.cos(2 * np.pi * (row - 100 - delay) / 70)
+            wave *= np.exp(-(((row - 100) / 50) ** 2))
+            half = pickup[idx][:, ::step]
+            half[STREAK] = rng.uniform(20, 50) * wave
+    return pickup
+
+
+def _counts(chips):
+    """Turn into whole counts up to saturation, as delivered."""
+    return np.clip(np.rint(chips), None, 32767).astype(np.int16)
+
+
+def _split(tmp_path, chips):
+    """Return the chips as SplitExposures writes them."""
+    path = tmp_path / "exposure.fits"
+    hdus = [fits.ImageHDU(data=chip) for chip in chips]
+    fits.HDUList([fits.PrimaryHDU(), *hdus]).writeto(path)
+    SplitExposures([path], tmp_path, "-1", ["image"], 40).process()
+    return np.array(
+        [fits.getdata(tmp_path / f"image-1-{idx}.fits") for idx in range(40)]
+    )
+
+
+@pytest.mark.parametrize("hit", [0, 1])
+def test_pickup_goes_and_stars_stay(tmp_path, hit):
+    """The streaks go, stars on them keep their light, the rest is untouched.
+
+    With the pattern of 40 halves the error left is a sixth of the sky noise.
+    """
+    rng = np.random.default_rng(3)
+    truth, pickup = _sky_and_stars(rng), _pickup(rng, CONTROLLERS[hit])
+    split = _split(tmp_path, _counts(truth + pickup))
+
+    truth = _counts(truth)
+    left = split.astype(float) - truth
+    on_streak = pickup != 0
+    assert np.std(pickup[on_streak]) > 14
+    assert np.std(left[on_streak & (truth < 32767)]) < 5
+    assert split[on_streak & (truth == 32767)].min() > 32600
+    assert abs(np.mean(left[on_streak & (truth < 32767)])) < 0.5
+    npt.assert_array_equal(
+        split[list(CONTROLLERS[1 - hit])], truth[list(CONTROLLERS[1 - hit])]
+    )
+
+
+def test_without_pickup_bit_for_bit(tmp_path):
+    """Chips that share nothing are written as they were delivered."""
+    chips = _counts(_sky_and_stars(np.random.default_rng(4)))
+    npt.assert_array_equal(_split(tmp_path, chips), chips)

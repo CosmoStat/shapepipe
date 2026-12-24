@@ -199,7 +199,10 @@ invocations over one Snakefile (see [the workflow page](workflow.md)).
 
 `exp_split` splits each single-exposure image, weight and flag into
 single-exposure single-CCD files (one FITS file per CCD) with `split_exp`, and
-writes that exposure's WCS information to `headers-<exposure_number>.npy`.
+writes that exposure's WCS information to `headers-<exposure_number>.npy`. On the
+way it subtracts the streaks, one column wide, that MegaCam's readout electronics
+leave in most exposures since January 2021; an exposure without them is split as
+it was delivered.
 
 `tile_merge_headers` then merges the headers of the exposures overlapping one
 tile into a single `sqlite` file, so the tile-side modules can look up the WCS of

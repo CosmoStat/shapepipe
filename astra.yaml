@@ -344,6 +344,7 @@ universes:
       detection.epoch_membership_ccd_bounds: trimmed_bounds_33_2080
       preparation.astrometric_solution_source: delivered_headers
       preparation.ccd_split_extent: all_40_hdus
+      preparation.readout_pickup: subtracted
       preparation.epoch_provenance_from_tile_history: history_parse
       preparation.object_position_columns: xwin_windowed
       preparation.stamp_positioning_and_padding: round_and_zero_pad

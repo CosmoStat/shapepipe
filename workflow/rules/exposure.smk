@@ -78,7 +78,7 @@ rule exp_split:
     # MILP scheduler maximizes sum(priority) across started jobs. Exposure
     # densities stay below tile densities (20+) so ready tiles always go first.
     priority: 1
-    # One exposure is one input set, split by one process: 12 CPU-s, 1.4 GB.
+    # One exposure is one input set, split by one process: 16 CPU-s, 1.4 GB.
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 2000 * attempt,
