@@ -195,6 +195,17 @@ def psfex_reg_runner(
             f"PSF; given models need one of {sorted(JAX_NONAFFINE_MODES)}"
         )
 
+    # With ALLOW_NO_INPUT, an exposure none of whose CCDs has stars to fit: it
+    # gets no PSF model, in the output directory the tiles look for models in.
+    if not all_paths:
+        if output_psf_dir:
+            os.makedirs(output_psf_dir, exist_ok=True)
+        with open(os.path.join(run_dirs["output"], "psfex_reg_summary.json"), "w") as out:
+            json.dump({"status": "no_valid_ccds", "prior_mode": prior_mode,
+                       "n_regularized": 0}, out)
+        w_log.info("Not enough stars: no CCD of the exposure has a star catalogue")
+        return None, None
+
     if prior_mode in JAX_NONAFFINE_MODES:
         if not star_paths[0]:
             raise RuntimeError(

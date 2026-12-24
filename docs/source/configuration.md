@@ -206,6 +206,9 @@ All ShapePipe modules accept the following options
   dependencies defined in the module runner.
 - `EXECUTES` : (`str` or `list`, *optional*) Override the default system
   executables defined in the module runner.
+- `ALLOW_NO_INPUT` : (`bool`, *optional*) Whether a module none of whose file
+  patterns matches a file processes nothing, instead of stopping the run.
+  Default value is `False`.
 
 ### Module-Specific Options
 
