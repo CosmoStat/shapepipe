@@ -5,8 +5,8 @@
                                                       -> tile_merge_cats -> tile_make_cat
     tile_gaia_stars ----> tile_detect -> tile_tractor -> tile_make_cat
 
-tile_gaia_stars runs with native detection columns on real data, tile_tractor when
-tractor.bands is named (config.yaml).
+tile_gaia_stars runs on real data, tile_tractor when tractor.bands is named
+(config.yaml).
 
 Exposure manifests, looked up through the index, provide the tile-to-exposure
 DAG edges. The per-tile exposure "forest" is a symlink view for ShapePipe's
@@ -34,21 +34,15 @@ See prepare.smk's docstring for Snakemake's group resource composition:
 tile_detect stays out: the shape chain does not need it co-scheduled, and
 folding it in would add its runtime to a sum that has no room.
 
-tile_detect runs SExtractor on the tile image (sextractor_runner,
-config_tile_Sx.ini) for data and image simulations alike, so both get the same
-detection, windowed positions, VIGNET neighbour marking and columns.
+tile_detect finds and measures the tile's objects (tile_detection_runner,
+config_tile_Sx.ini), for data and image simulations alike.
 
 ngmix masks a stamp's neighbours with UberSeg, from the neighbour labels that
 vignetmaker samples from the full tile segmentation onto each exposure stamp's own
-pixels. tile_detect keeps SExtractor's label (SEG_LABEL) so vignetmaker can relabel
-the check image to the catalogue's NUMBER.
+pixels.
 
-There is no `tile_mask` rule, and there will not be one (PR #847). ShapePipe
-generates no masks: tiles have no instrument flag image of their own, so
-tile_detect runs SExtractor with FLAG_IMAGE = False against
-default_noimaflags.param (config_tile_Sx.ini — what used to be the "sx_nomask"
-variant, now the only one). Sky-fixed masks reach the tile as CATALOGUE columns
-instead: ``tile_make_cat``'s make_cat queries the configured healsparse maps at
+ShapePipe makes no masks for tiles. Sky-fixed masks reach the tile as CATALOGUE
+columns: ``tile_make_cat``'s make_cat queries the configured healsparse maps at
 every object's (RA, Dec) and writes one ``MASK_<band>`` column per band, which
 is what downstream selections cut on.
 """
@@ -331,175 +325,30 @@ if FETCH_GAIA:
             f" --pad-deg {TILE_PAD_DEG} --include-stars --output {{output.stars}}; fi"
 
 
-# tile_detect's inputs: the exposures' PSF models too when counter_psf_filter builds a per-tile .conv.
 DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
-                 "mh": rules.tile_merge_headers.output.manifest}
+                 "mh": rules.tile_merge_headers.output.manifest,
+                 "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json"}
 if FETCH_GAIA:
     DETECT_INPUTS["gaia"] = rules.tile_gaia_stars.output.stars
-if COUNTER_PSF_FILTER:
+# The filters are made from the exposures' fitted PSFs.
+if PSF_MODEL == "psfex":
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
-    DETECT_INPUTS["fe"] = f"{TILE_DIR}/manifests/tile_find_exposures.json"
-
-
-def counter_psf_filter_pre(tile, *, write_ini=True):
-    """Build the tile's counter-stretched .conv (and a node-local Sx ini when standalone)."""
-    n = unit_num(tile)
-    out = "$SP_RUN/output"
-    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
-           if STAR_TEST_RATIO != 20 else "")
-    cmd = f"""_cf="$SP_RUN/counter_psf_filter"
-rm -rf "$_cf"; mkdir -p "$_cf"
-python {SCRIPTS}/counter_psf_filter.py \\
-  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
-  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
-  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_cf/counter.conv" --summary "$SP_RUN/logs/counter_psf_filter.json" --strength {COUNTER_PSF_STRENGTH}{pat}
-"""
-    if not write_ini:
-        return cmd
-    return cmd + r"""
-sed 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_cf"'/counter.conv|' \
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_cf/config_tile_Sx.ini"
-[ "$(grep -c "^DOT_CONV_FILE = $_cf/counter.conv$" "$_cf/config_tile_Sx.ini")" = 1 ] \
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_cf/config_tile_Sx.ini" | grep -c '^[<>]')" = 2 ] || {
-  echo "tile_detect: counter_psf_filter could not rewrite DOT_CONV_FILE" >&2; exit 1; }"""
 
 
 def detect_env(tile):
-    """tile_detect's prologue exports: the Gaia stars and, for image simulations
-    (their trimmed CCDs), the epoch-membership CCD bounds."""
-    env = {}
+    """tile_detect's exports: which PSF models to read, the Gaia stars and, for
+    image simulations (their trimmed CCDs), the epoch-membership CCD bounds."""
+    env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
     if INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = config["ccd_size"]
-    if NATIVE_DETECTION_COLS:
-        env["SP_NATIVE_DETECTION_COLS"] = "True"
+    if PSF_MODEL == "psfex" and STAR_TEST_RATIO != 20:
+        env["SP_STAR_TRAIN_RATIO"] = str(STAR_TRAIN_RATIO)
     if GAIA_STAR_CAT or FETCH_GAIA:
         env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT or f"{tile_dir(tile)}/gaia_stars.npz"
     return env
 
 
-# tile_detect's extra memory for SEG_VIGNET: add_seg_vignet reads the 400 MB
-# SEGMENTATION check image and adds an int32 SEG_VIGNET column the size of
-# VIGNET, which the join then holds twice. MEASURED on DR6 tile 202.301
-# (36,022 detections; sextractor_runner as tile_detect runs it, without the
-# post-processing): peak RSS 1.53 GiB without SEG_VIGNET, 2.93 GiB with it.
-# Scaled to the 1.84 GiB worst tile below, it needs ~3.5 GiB, the 4000 MB
-# that tile_detect asks for with it.
-DETECT_SEG_MEM_MB = 1500
-
-
-# `detect_kernel` (Snakefile DETECT_KERNEL): tile_detect first writes the
-# tile's detection kernel from its exposures' PSFEx models (through the
-# forest, $SP_EXP; regularized in place when psfex_reg_* is active) and WCSs
-# (the merged headers), then runs SExtractor through node-local copies of
-# config_tile_Sx.ini (DOT_CONV_FILE, DOT_SEX_FILE) and default_tile.sex
-# (DETECT_THRESH = detect_thresh). Each copy fails the job unless exactly its
-# lines changed. The kernel's summary, with the coadd PSF's shape across the
-# tile, goes to logs/detect_kernel.json. `detect_kernel: null` leaves all of it
-# out of the rule's inputs, params and shell.
-def detect_kernel_pre(tile):
-    n = unit_num(tile)
-    out = "$SP_RUN/output"
-    pat = (f" --pattern star_split_ratio_{STAR_TRAIN_RATIO}"
-           if STAR_TEST_RATIO != 20 else "")
-    b_arg = f" --backend {DETECT_BACKEND}" if DETECT_BACKEND else ""
-    cf_args = (
-        f' --counter-conv "$SP_RUN/counter_psf_filter/counter.conv"'
-        f' --counter-summary "$SP_RUN/logs/counter_psf_filter.json"'
-        f' --counter-strength {COUNTER_PSF_STRENGTH}'
-        if COUNTER_PSF_FILTER
-        else ""
-    )
-    cf_mkdir = (
-        'rm -rf "$SP_RUN/counter_psf_filter"; mkdir -p "$SP_RUN/counter_psf_filter"\n'
-        if COUNTER_PSF_FILTER
-        else ""
-    )
-    common = f"""{cf_mkdir}_kd="$SP_RUN/detect_kernel"
-rm -rf "$_kd"; mkdir -p "$_kd"
-python {SCRIPTS}/detect_kernel.py --kind {DETECT_KERNEL} \\
-  --image "{out}/run_sp_tile_Git/get_images_runner/output/CFIS_image{n}.fits" \\
-  --headers "{out}/run_sp_tile_Mh_exp/merge_headers_runner/output/log_exp_headers{n}.sqlite" \\
-  --exp-numbers "{out}/run_sp_tile_Fe/find_exposures_runner/output/exp_numbers{n}.txt" \\
-  --exp-dir "$SP_EXP" --conv "$_kd/detect.conv" --summary "$SP_RUN/logs/detect_kernel.json\"{pat}{b_arg}{cf_args}"""
-    if DETECT_KERNEL != "coadd_psf_map":
-        return common + f"""
-sed 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
-sed -e 's|^DOT_CONV_FILE = \\$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$_kd"'/detect.conv|' \\
-    -e 's|^DOT_SEX_FILE = \\$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \\
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 2 ] \\
-  && [ "$(grep -c "^DOT_CONV_FILE = $_kd/detect.conv$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(grep -c "^DOT_SEX_FILE = $_kd/default_tile.sex$" "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = 4 ] || {{
-  echo "tile_detect: detect_kernel could not set the kernel and threshold" >&2; exit 1; }}"""
-    # coadd_psf_map: the detection image goes node-local (detect_map_dir,
-    # removed after the run); SExtractor reads it as a fourth input in
-    # dual-image mode with FILTER N, the tile weight weighting both images.
-    dd = detect_map_dir(tile)
-    git = "$SP_RUN/output/run_sp_tile_Git/get_images_runner/output"
-    uz = "$SP_RUN/output/run_sp_tile_Uz/uncompress_fits_runner/output"
-    mh = "$SP_RUN/output/run_sp_tile_Mh_exp/merge_headers_runner/output"
-    # detect_segmentation: round keeps the round run (DETECTION_IMAGE False,
-    # default_tile.sex) for everything but the choice of objects, which the
-    # appended PSF_DETECTION_DOT_SEX hands to the PSF-filtered image.
-    conv_check = ""
-    if DETECT_SEGMENTATION == "round":
-        if COUNTER_PSF_FILTER:
-            ini_edits = r"""    -e 's|^DOT_CONV_FILE = \$SP_CONFIG/gauss_3.0_7x7.conv$|DOT_CONV_FILE = '"$SP_RUN"'/counter_psf_filter/counter.conv|' \
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
-"""
-            ini_check, n_diff = "^DETECTION_IMAGE = False$", 10
-            conv_check = "\n  && [ \"$(grep -c '^DOT_CONV_FILE = '\"$SP_RUN\"'/counter_psf_filter/counter.conv$' \"$_kd/config_tile_Sx.ini\")\" = 1 ] \\"
-        else:
-            ini_edits = r"""    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-printf '\nPSF_DETECTION_DOT_SEX = %s\n' "$_kd/default_tile.sex" >> "$_kd/config_tile_Sx.ini"
-"""
-            ini_check, n_diff = "^DETECTION_IMAGE = False$", 8
-    else:
-        ini_edits = r"""    -e 's|^DETECTION_IMAGE = False$|DETECTION_IMAGE = True|' \
-    -e 's|^DOT_SEX_FILE = \$SP_CONFIG/default_tile.sex$|DOT_SEX_FILE = '"$_kd"'/default_tile.sex|' \
-    "$SP_CONFIG/config_tile_Sx.ini" > "$_kd/config_tile_Sx.ini"
-"""
-        ini_check, n_diff = "^DETECTION_IMAGE = True$", 10
-    return f"""rm -rf "{dd}"; mkdir -p "{dd}"
-""" + common + f""" \\
-  --weight "{uz}/CFIS_weight{n}.fits" --det-out "{dd}/CFIS_detect{n}.fits"
-sed -e 's|^DETECT_THRESH .*$|DETECT_THRESH    {DETECT_THRESH}|' -e 's|^FILTER           Y .*$|FILTER           N|' \\
-    "$SP_CONFIG/default_tile.sex" > "$_kd/default_tile.sex"
-sed -e 's|^INPUT_DIR = {git}, {uz}, {mh}$|INPUT_DIR = {git}, {uz}, {dd}, {mh}|' \\
-    -e 's|^FILE_PATTERN = CFIS_image, CFIS_weight, log_exp_headers$|FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers|' \\
-    -e 's|^FILE_EXT = .fits, .fits, .sqlite$|FILE_EXT = .fits, .fits, .fits, .sqlite|' \\
-{ini_edits}[ "$(grep -c '^DETECT_THRESH    {DETECT_THRESH}$' "$_kd/default_tile.sex")" = 1 ] \\
-  && [ "$(grep -c '^FILTER           N$' "$_kd/default_tile.sex")" = 1 ] \\
-  && [ "$(diff "$SP_CONFIG/default_tile.sex" "$_kd/default_tile.sex" | grep -c '^[<>]')" = 4 ] \\
-  && [ "$(grep -c '{ini_check}' "$_kd/config_tile_Sx.ini")" = 1 ] \\
-  && [ "$(grep -c '^FILE_PATTERN = CFIS_image, CFIS_weight, CFIS_detect, log_exp_headers$' "$_kd/config_tile_Sx.ini")" = 1 ] \\{conv_check}
-  && [ "$(diff "$SP_CONFIG/config_tile_Sx.ini" "$_kd/config_tile_Sx.ini" | grep -c '^[<>]')" = {n_diff} ] || {{
-  echo "tile_detect: detect_kernel coadd_psf_map could not set up dual-image detection" >&2; exit 1; }}"""
-
-
-def detect_map_dir(tile):
-    """Node-local home of a tile's coadd_psf_map detection image."""
-    return f"/local/scratch/sp-detect-{LOCAL_TAG}{tile}"
-
-
-# coadd_psf_map's detection image: the tile as float64 twice and the float32
-# result, ~2.4 GB for a 10000 x 10000 tile, held before SExtractor starts.
-# detect_segmentation: round then holds, after it, two label images, the
-# PSF-filtered tile and a copy of the catalogue. All told the step peaks at
-# 3.9 GB for a tile of 48,500 detections.
-DETECT_MAP_MEM_MB = 1000 if DETECT_KERNEL == "coadd_psf_map" else 0
-
-if DETECT_KERNEL:
-    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
-    DETECT_INPUTS["psf"] = tile_exp_psf
-
-
-# SExtractor object detection on the tile.
 rule tile_detect:
     input:
         **DETECT_INPUTS
@@ -508,57 +357,18 @@ rule tile_detect:
     log:
         f"{TILE_DIR}/logs/tile_detect.json"
     params:
-        pre = (lambda wc: unit_pre(
-                   "tile_detect", wc.tile,
-                   env=detect_env(wc.tile),
-                   forest=forest_dir(wc.tile),
-                   pre_run=(
-                       ([counter_psf_filter_pre(wc.tile, write_ini=True)]
-                        if (COUNTER_PSF_FILTER and not DETECT_KERNEL) else [])
-                       + ([detect_kernel_pre(wc.tile)] if DETECT_KERNEL else [])
-                   ),
-               ))
-              if (DETECT_KERNEL or COUNTER_PSF_FILTER) else
-              (lambda wc: unit_pre("tile_detect", wc.tile,
-                                   env=detect_env(wc.tile))),
-        script_hash = DETECT_SCRIPT_HASH
-    # One core: the container's SExtractor is built without threads
-    # (NTHREADS 4 warns and runs in the same 36 s), default_tile.sex sets
-    # NTHREADS 1, the join and the post-processing are serial Python, and
-    # `-b {threads}` only sets the SMP batch over input sets, of which a tile
-    # is one.
-    #
-    # MEASURED on eight DR6 tiles chosen to span conditions (high latitude,
-    # b = 18 deg, the A2199 cluster, Alioth's halo, two survey-edge tiles at
-    # 96% zero weight; 1-10 exposures), the step as shapepipe_run runs it on
-    # candide: wall time 23-160 s (SExtractor + join <= 93 s, post-processing
-    # <= 97 s), peak RSS 1.84 GiB, set by the join holding the ~430 MB
-    # catalogue twice. Image simulations run the same step on tiles of the same
-    # size (10000 x 10000 px); SExtractor alone on one takes 34 s and 0.74 GiB.
-    # 4000 MB is 2.1x the worst tile, and an OOM retries at 8000. The runtime
-    # is ~7x the slowest tile, for /scratch I/O on nibi (a 400 MB image and
-    # weight in, the catalogue and check images out). The SEG_VIGNET cut, the
-    # join and the post-processing each rewrite the whole catalogue, so
-    # config_tile_Sx.ini's WORK_DIR keeps them on node-local disk: MEASURED on
-    # DR6 191.307 under uberseg (31,736 rows, 8 epochs), the step took 44 min
-    # in the loaded smk-g13-us allocation with the rewrites on /scratch, 112 s
-    # on idle /scratch, and 36 s through WORK_DIR. nibi bills
-    # max(cores, mem_GB/4), so the job bills 1 core-equivalent; plus
-    # DETECT_SEG_MEM_MB above.
+        pre = lambda wc: unit_pre(
+            "tile_detect", wc.tile, env=detect_env(wc.tile),
+            forest=forest_dir(wc.tile) if PSF_MODEL == "psfex" else None),
+        script_hash = SCRIPT_HASH
     priority: 8
-    threads: 1
+    threads: 4
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: (2500 + DETECT_SEG_MEM_MB + DETECT_MAP_MEM_MB) * attempt,
+        mem_mb = lambda wc, attempt: 6000 * attempt,
         runtime = lambda wc, attempt: 20 * attempt
     shell:
-        sp_shell("tile_detect", "config_tile_Sx.ini",
-                 config_dir=(
-                     "$SP_RUN/detect_kernel" if DETECT_KERNEL
-                     else ("$SP_RUN/counter_psf_filter" if COUNTER_PSF_FILTER else "$SP_CONFIG")
-                 ),
-                 post=('rm -rf "/local/scratch/sp-detect-' + LOCAL_TAG + '{wildcards.tile}"\n'
-                       if DETECT_KERNEL == "coadd_psf_map" else ""))
+        sp_shell("tile_detect", "config_tile_Sx.ini")
 
 
 if TRACTOR_PHOTOMETRY:

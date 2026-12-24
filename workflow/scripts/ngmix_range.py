@@ -173,7 +173,7 @@ def object_epochs(run_dir: Path):
     from astropy.io import fits
 
     cats = sorted((run_dir / "output" / "run_sp_tile_Sx").glob(
-        "sextractor_runner/output/sexcat*.fits"))
+        "tile_detection_runner/output/sexcat*.fits"))
     if not cats:
         raise SystemExit(f"[ngmix_range] FATAL: no sexcat under {run_dir}")
     with fits.open(cats[0], memmap=True) as hdul:

@@ -12,7 +12,7 @@ run log. There is no `prepare_exposures` aggregation target: these chains hang
 off the compute DAG (`all` <- final_cat <- tile chain <- exposure manifests).
 
 There is no mask-generation rule. ``exp_split`` splits the delivered instrument
-flag image per CCD alongside image and weight; SExtractor reads it directly.
+flag image per CCD alongside image and weight; the detection reads it directly.
 Sky-fixed masks are queried within the PSF and tile config chains, not fetched
 or rasterized by a separate rule. See ``config/cfis/star_selection.setools``
 for star-selection mask cuts and ``config/cfis/config_tile_Mc.ini`` for the
@@ -105,9 +105,9 @@ if EXPOSURE_MASKING == "weightmask":
             sp_shell("exp_weightmask", "config_exp_Wm.ini")
 
 
-# SExtractor -> mask_query -> setools -> star colours, per CCD, then one PSF fit to
+# detection -> mask_query -> setools -> star colours, per CCD, then one PSF fit to
 # the pixels of all CCDs' stars -> psfex_interp at the held-out stars. For the
-# fake PSF, this stage runs SExtractor only. Failure policy lives in
+# fake PSF, this stage only detects. Failure policy lives in
 # completeness.py's COMPLETENESS table.
 # The Gaia DR3 stars around the exposure, one query of ESA's archive (~3 s,
 # ~200 kB) or the file `sp stage` put in inputs.gaia: the binaries the PSF star
@@ -140,7 +140,7 @@ if FETCH_EXP_GAIA:
 
 
 def _exp_psf_env(exp):
-    env = {}
+    env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
     fetched_stars = f"{exp_dir(exp)}/gaia_stars.npz"
     if PSF_MODEL == "psfex":
         if PSF_GALAXIES_HELD_OUT:
@@ -167,7 +167,7 @@ def _exp_psf_env(exp):
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     if NGMIX_WEIGHT_SOURCE == "exposure_weight":
         env["SP_EXP_MAPS"] = "BACKGROUND"
-    return env or None
+    return env
 
 
 _EXP_PSF_CONFIG = (

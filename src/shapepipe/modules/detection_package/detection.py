@@ -73,7 +73,7 @@ def magnitudes(flux, error, zero_point):
 
 def detect_image(
     image, weight, header, kernel, *, nsigma, minarea, mesh, mesh_filter,
-    chooser=None, chooser_nsigma=None, flags=None, stamp=0, zero_point=30.0,
+    filtered=None, filtered_nsigma=None, flags=None, stamp=0, zero_point=30.0,
 ):
     """Objects of an image.
 
@@ -91,10 +91,10 @@ def detect_image(
         Fewest pixels of a footprint.
     mesh, mesh_filter : int
         Sky mesh [pixels] and its median filter [meshes].
-    chooser : numpy.ndarray, optional
+    filtered : numpy.ndarray, optional
         The image filtered by its PSF, which decides which objects are kept or
         added (:func:`~shapepipe.modules.detection_package.choice.choose`).
-    chooser_nsigma : float
+    filtered_nsigma : float
         Its threshold, in sigma of its own noise.
     flags : numpy.ndarray, optional
         Flag image, OR'ed over each footprint as ``IMAFLAGS_ISO``.
@@ -119,14 +119,14 @@ def detect_image(
     filt, filt_noise = detection.smooth(image, var, kernel)
     labels, _, under = detection.detect(filt, filt_noise, nsigma, minarea=minarea)
     status = None
-    if chooser is not None:
-        chooser = chooser.astype(np.float32)
-        level_c, _, scale_c = detection.sky(chooser, weight, mesh, mesh_filter)
-        chooser = chooser - level_c
+    if filtered is not None:
+        filtered = filtered.astype(np.float32)
+        level_f, _, scale_f = detection.sky(filtered, weight, mesh, mesh_filter)
+        filtered = filtered - level_f
         found, _, _ = detection.detect(
-            chooser, np.sqrt(scale_c * inverse), chooser_nsigma, minarea=minarea
+            filtered, np.sqrt(scale_f * inverse), filtered_nsigma, minarea=minarea
         )
-        labels, under, status = choice.choose(labels, under, found > 0, chooser)
+        labels, under, status = choice.choose(labels, under, found > 0, filtered)
     del filt_noise, inverse
     # A new object's disc may hold no light above the sky: equal weights then.
     light = np.maximum(filt, 1e-6 * np.median(noise))
