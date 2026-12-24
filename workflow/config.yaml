@@ -211,7 +211,7 @@ machines:
     # it to; n36 is not for ShapePipe jobs. No compute node reaches the internet,
     # so runs read what `sp stream` or `sp stage` fetched on the login node.
     # /n23data1 has the bandwidth and the room; /n17data does not. A five-band
-    # shard of 8 tiles peaks near 220 GB of /scratch, so two fit on the 894 GB of
+    # shard of 8 tiles peaks near 240 GB of /scratch, so two fit on the 894 GB of
     # n29 to n35, the fastest nodes, where it takes an hour and a half; two and a
     # half on the nodes of 48 cores.
     base_dir: /n23data1/$USER/unions-pipeline

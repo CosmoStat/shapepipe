@@ -524,6 +524,12 @@ def test_completeness_dynamic_counts_and_allocation_packing(tmp_path, monkeypatc
     )
     assert "exp_psf:mem_mb=8000*attempt" in args_fake
 
+    assert allocation.aperture_threads({}, cores=24) is None
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 2}}, cores=4) is None
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 1}}, cores=24) == 4
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 2}}, cores=24) == 4
+    assert allocation.aperture_threads({"aperture_photometry": {"n_workers": 8}}, cores=24) == 8
+
 
 def test_allocation_check_jax_fails_loudly_when_missing(monkeypatch):
     """check_jax verifies `import jax` in the unpacked sandbox and exits naming
