@@ -47,6 +47,7 @@ from urllib.parse import urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_config  # noqa: E402
+import tile_universe  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
 LISTINGS = "https://cadc-west-01.canfar.net/vault/nodes/cfis"  # of its directories
@@ -174,8 +175,17 @@ def missing_inputs(cfg):
             for f in shared_files(cfg) if not f.dest.is_file()] + missing_by_hand(cfg)
 
 
+def _band_files(tile, band, tiles_dir):
+    """{path on disk: URL} of a single band of `tile`."""
+    x, y = map(int, tile.split("."))
+    return {Path(tiles_dir) / Path(p := path.format(x=x, y=y)).name: f"{VAULT}/{p}"
+            for path in BAND_FILES[band]}
+
+
 def tile_files(tile, inputs, bands=("r",)):
     """{path on disk: URL} of a tile's files, the r image first."""
+    if isinstance(bands, str):
+        bands = run_config.parse_bands(bands)
     x, y = map(int, tile.split("."))
     paths = [path.format(x=x, y=y) for band in dict.fromkeys(("r", *bands))
              for path in BAND_FILES[band]]
@@ -229,10 +239,14 @@ def tile_exposures(tiles, inputs):
 
 
 def staged(tiles, inputs, bands=("r",)):
-    """True when every survey file of the tiles and of their exposures is on disk."""
+    """True when every survey file of the tiles and of their exposures is on disk.
+
+    `tiles` may be `{tile: bands}` or a sequence of tile IDs sharing `bands`.
+    """
+    items = tiles.items() if isinstance(tiles, dict) else ((t, bands) for t in tiles)
     exps = set()
-    for t in tiles:
-        paths = list(tile_files(t, inputs, bands))
+    for t, tb in items:
+        paths = list(tile_files(t, inputs, tb))
         if not all(p.is_file() for p in paths):
             return False
         exps.update(exposure_ids(paths[0]))
@@ -572,8 +586,89 @@ def check_shared(shared):
                  + "\nMove them away, or name another directory, and run it again.")
 
 
+def bands_of(tiles, cfg, cert=CERT):
+    """{tile: its bands} from the archive's listings and held directories.
+
+    Each tile gets every band named by `cfg["tractor"]["bands"]` (or its
+    explicit entry in `cfg["tile_list"]`, when present) whose files all exist
+    on disk or in the archive, in canonical `BANDS` order. When `tractor.bands`
+    is unset, each tile with `r` maps to `""`. Tiles lacking `r` are omitted.
+    """
+    tiles = list(tiles)
+    if not tiles:
+        return {}
+    tile_list = cfg.get("tile_list")
+    explicit = (tile_universe.read_tile_bands(tile_list)
+                if tile_list and Path(tile_list).is_file() else {})
+    if cfg.get("input_type", "data") != "data":
+        default = ",".join(run_config.photometry_bands(cfg))
+        return {
+            t: (",".join(run_config.parse_bands(explicit[t]))
+                if explicit.get(t) else default)
+            for t in tiles
+        }
+    inputs = cfg["inputs"]
+    tiles_dir = inputs["tiles"]
+    held = [tiles_dir, *held_dirs(inputs)]
+    cfg_candidates = run_config.candidate_bands(cfg)
+    band_dirs = (cfg.get("tractor") or {}).get("band_dirs") or [tiles_dir]
+    fetch_other = (band_dirs == [tiles_dir])
+
+    wanted = {}
+    for t in tiles:
+        if not cfg_candidates:
+            wanted[t] = []
+        elif explicit.get(t):
+            eb = set(run_config.parse_bands(explicit[t])) & set(cfg_candidates)
+            wanted[t] = [b for b in run_config.BANDS if b in eb]
+        else:
+            wanted[t] = list(cfg_candidates)
+
+    def on_disk(name, dirs):
+        return any((Path(d) / name).is_file() for d in dirs)
+
+    away = {}
+    per_tile_band = {}
+    local_ok = {}
+    for t in tiles:
+        for b in dict.fromkeys(("r", *wanted[t])):
+            files = _band_files(t, b, tiles_dir)
+            if b != "r" and not fetch_other:
+                local_ok[(t, b)] = all(on_disk(p.name, band_dirs) for p in files)
+                continue
+            per_tile_band[(t, b)] = set(files)
+            for dest, url in files.items():
+                if not on_disk(dest.name, held):
+                    away[dest] = url
+
+    absent = set()
+    if away:
+        check_certificate(cert)
+        absent = set(absent_from_archive(away, cert))
+
+    def has_band(t, b):
+        if (t, b) in local_ok:
+            return local_ok[(t, b)]
+        return not (absent & per_tile_band[(t, b)])
+
+    out = {}
+    for t in tiles:
+        if not has_band(t, "r"):
+            continue
+        out[t] = ",".join(b for b in wanted[t] if has_band(t, b))
+    return out
+
+
+def _as_blocks(blocks):
+    """Normalize `{tile: bands}` or `[(tiles, bands), ...]` to blocks."""
+    if isinstance(blocks, dict):
+        return [([t], b) for t, b in blocks.items()]
+    return list(blocks)
+
+
 def check_archive(blocks, inputs, cert):
     """Stop, before anything is fetched, if the archive lacks a file of a tile."""
+    blocks = _as_blocks(blocks)
     absent = absent_from_archive(
         {dest: url for tiles, bands in blocks for t in tiles
          for dest, url in tile_files(t, inputs, bands).items()}, cert)
@@ -586,12 +681,13 @@ def check_archive(blocks, inputs, cert):
 
 def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
           held=(), exposure_list=None):
-    """Fetch the images of blocks of tiles, [(tiles, bands), ...], in their order.
+    """Fetch the images of tiles (`{tile: bands}` or `[(tiles, bands), ...]`) in order.
 
     A file that one of the directories `held` has is linked instead. The exposures
     are written to `exposure_list` before anything is fetched. A file that does not
     come stops no other; those are named at the end.
     """
+    blocks = _as_blocks(blocks)
     check_certificate(cert)
 
     def link(dests):

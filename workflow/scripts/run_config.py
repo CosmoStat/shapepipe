@@ -179,22 +179,49 @@ def with_bands(config, bands):
     return {**config, "tractor": {**config["tractor"], "bands": bands}}
 
 
-def photometry_bands(config):
-    """The bands `tractor.bands` lists, a comma-separated string or a list."""
-    bands = get(config, "tractor.bands") or ""
-    bands = [b.strip() for b in bands.split(",")] if isinstance(bands, str) else list(bands)
-    unknown = [b for b in bands if b and b not in BANDS]
+def parse_bands(spec):
+    """Parse and validate a comma-separated band string or sequence against BANDS."""
+    if not spec:
+        return []
+    raw = ([b.strip() for b in spec.split(",")] if isinstance(spec, str)
+           else [str(b).strip() for b in spec])
+    bands = [b for b in raw if b]
+    unknown = [b for b in bands if b not in BANDS]
     if unknown:
         raise ValueError(f"tractor.bands: unknown {', '.join(unknown)}; "
                          f"expected some of {', '.join(BANDS)}.")
-    return [b for b in bands if b]
+    return list(dict.fromkeys(bands))
 
 
-def fetched_bands(config):
+def candidate_bands(config):
+    """All unique bands named in `tractor.bands` (expanding `a/b` choices), in BANDS order."""
+    raw = get(config, "tractor.bands") or ""
+    parts = raw.split(",") if isinstance(raw, str) else list(raw)
+    seen = set()
+    for part in parts:
+        for name in str(part).split("/"):
+            b = name.strip()
+            if not b:
+                continue
+            if b not in BANDS:
+                raise ValueError(f"tractor.bands: unknown {b}; "
+                                 f"expected some of {', '.join(BANDS)}.")
+            seen.add(b)
+    return [b for b in BANDS if b in seen]
+
+
+def photometry_bands(config):
+    """The bands `tractor.bands` lists, a comma-separated string or a list."""
+    return parse_bands(get(config, "tractor.bands"))
+
+
+def fetched_bands(config, bands=None):
     """The bands whose tiles `sp stage` puts in `inputs.tiles`: r and, unless
     `tractor.band_dirs` says the others are elsewhere, those measured."""
     here = get(config, "tractor.band_dirs") == [get(config, "inputs.tiles")]
-    return photometry_bands(config) if here else ["r"]
+    if not here:
+        return ["r"]
+    return parse_bands(bands) if bands is not None else photometry_bands(config)
 
 
 def fitted_psf_prior(config):

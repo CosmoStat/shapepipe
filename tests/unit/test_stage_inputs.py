@@ -534,3 +534,85 @@ def test_missing_r_tile_in_exposures_of_exits_refused(tmp_path, archive):
     with pytest.raises(SystemExit) as exc:
         stage_cadc.stage([(["254.289"], ("r",))], inputs)
     assert exc.value.code == stage_cadc.REFUSED
+
+
+def test_bands_of_discovers_partial_and_full_bands_with_one_listing_per_folder(
+        tmp_path, archive):
+    """Every tile with r gets the exact bands the archive holds whole; tiles lacking
+    r are omitted; each vault folder is listed once."""
+    _serve_tile(archive, "254.289", ("u", "g", "r", "i", "z", "z2"))
+    _serve_tile(archive, "255.289", ("u", "g", "r", "i", "z"))
+    _serve_tile(archive, "256.289", ("u", "r"))
+    _serve_tile(archive, "257.289", ("r",))
+    _serve_tile(archive, "258.289", ("u", "r"))
+    del archive.files["/tiles_DR6/CFIS.258.289.u.weight.fits.fz"]  # partial u dropped
+    _serve_tile(archive, "259.289", ("u", "r"))
+    del archive.files["/tiles_DR6/CFIS.259.289.r.weight.fits.fz"]  # missing r omits tile
+
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    cfg = {"inputs": inputs, "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]}}
+    tiles = ["254.289", "255.289", "256.289", "257.289", "258.289", "259.289"]
+    assert stage_cadc.bands_of(tiles, cfg, "cert") == {
+        "254.289": "u,g,r,i,z,z2",
+        "255.289": "u,g,r,i,z",
+        "256.289": "u,r",
+        "257.289": "r",
+        "258.289": "r",
+    }
+    assert not archive.asked
+    assert sorted(archive.listed) == [
+        "/panstarrs/DR4gold/resamp",
+        "/tiles_DR6",
+        "/whigs/stack_images_CFIS_scheme",
+        "/wishes_1/coadd_gold",
+    ]
+
+
+def test_bands_of_respects_explicit_tile_list_held_dirs_and_r_only(tmp_path, archive):
+    _serve_tile(archive, "254.289", ("u", "g", "r", "i", "z"))
+    _serve_tile(archive, "255.289", ("u", "r"))
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    tile_list = tmp_path / "tiles.txt"
+    tile_list.write_text("254.289 u,r\n255.289\n")
+    cfg = {
+        "tile_list": str(tile_list),
+        "inputs": inputs,
+        "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
+    }
+    assert stage_cadc.bands_of(["254.289", "255.289"], cfg, "cert") == {
+        "254.289": "u,r",
+        "255.289": "u,r",
+    }
+
+    # Photometry off (tractor.bands: None) maps every tile with r to "".
+    cfg_r = {"tile_list": str(tile_list), "inputs": inputs, "tractor": {"bands": None}}
+    assert stage_cadc.bands_of(["254.289", "255.289"], cfg_r, "cert") == {
+        "254.289": "",
+        "255.289": "",
+    }
+
+    # Files already in held/compressed need no archive listing or certificate.
+    held = tmp_path / "compressed"
+    held.mkdir()
+    for p in stage_cadc.tile_files("254.289", {"tiles": str(held)}, ("u", "r")):
+        p.write_bytes(b"on-disk")
+    archive.listed.clear()
+    cfg_held = {
+        "tile_list": str(tile_list),
+        "inputs": {**inputs, "compressed": str(held)},
+        "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
+    }
+    assert stage_cadc.bands_of(["254.289"], cfg_held, tmp_path / "no.pem") == {"254.289": "u,r"}
+    assert not archive.listed
+
+
+def test_stage_staged_and_check_archive_accept_tile_band_dicts(tmp_path, archive):
+    _serve_tile(archive, "254.289", ("u", "r"))
+    _serve_tile(archive, "255.289", ("r",))
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    plan = {"254.289": "u,r", "255.289": "r"}
+    stage_cadc.check_archive(plan, inputs, "cert")
+    stage_cadc.stage(plan, inputs)
+    assert stage_cadc.staged(plan, inputs)
+    assert (tmp_path / "tiles/CFIS.254.289.u.fits").is_file()
+    assert not (tmp_path / "tiles/CFIS.255.289.u.fits").exists()

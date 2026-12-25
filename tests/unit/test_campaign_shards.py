@@ -182,6 +182,34 @@ def test_a_run_measures_the_first_bands_its_tiles_all_have(tmp_path):
         allocation.choose_bands(cfg, ["204.273"])
 
 
+def test_choose_bands_and_compress_images_handle_per_tile_bands(tmp_path, monkeypatch):
+    """Mixed-band tile dicts keep per-tile bands without collapsing tractor.bands."""
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "compressed")}
+    cfg = {
+        "container": "box",
+        "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
+        "inputs": inputs,
+    }
+    mixed = {"202.273": "u,r", "203.273": "r"}
+    assert allocation.choose_bands(cfg, mixed) is cfg
+    with pytest.raises(ValueError, match="unknown y"):
+        allocation.choose_bands(cfg, {"202.273": "u,y"})
+
+    calls = []
+    monkeypatch.setattr(allocation.subprocess, "Popen", lambda cmd, **k: calls.append(cmd))
+    monkeypatch.setattr(allocation.stage_cadc, "exposure_ids", lambda p: ["2113873"])
+    (tmp_path / "tiles").mkdir()
+    for t, b in mixed.items():
+        for p in allocation.stage_cadc.tile_files(t, inputs, b):
+            p.touch()
+    allocation.compress_images(cfg, mixed, {}, tmp_path / "logs" / "compress.log")
+    (cmd,) = calls
+    compressed_names = {Path(a).name for a in cmd[cmd.index(inputs["compressed"]) + 1:]}
+    assert "CFIS.202.273.u.fits" in compressed_names
+    assert "CFIS.203.273.u.fits" not in compressed_names
+    assert "CFIS.203.273.r.fits" in compressed_names
+
+
 def _psf_tar(path, exp, ccd, header):
     """A persisted PSF tar holding one PSFEx-like .psf (primary + table HDU)."""
     hdu = fits.BinTableHDU.from_columns([fits.Column("PSF_MASK", "D", array=np.zeros(1))])

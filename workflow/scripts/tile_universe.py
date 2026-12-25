@@ -59,10 +59,39 @@ def primary_mask(tile, ra, dec):
     return in_dec & in_ra
 
 
+def read_tile_bands(path):
+    """Read ``{tile: bands_or_None}`` from a tile list, preserving first order.
+
+    Each non-empty line (after stripping ``#`` comments) is either ``<tile>``
+    (value ``None``, meaning the run config's ``tractor.bands``) or
+    ``<tile> <bands>`` (e.g. ``186.307 u,g,r,i,z``). Duplicate lines for the
+    same tile must agree on bands.
+    """
+    out = {}
+    for raw in Path(path).read_text().splitlines():
+        words = raw.split('#', 1)[0].split()
+        if not words:
+            continue
+        if len(words) > 2:
+            raise ValueError(
+                f"{path}: expected '<tile>' or '<tile> <bands>', got {raw.strip()!r}"
+            )
+        tile = words[0]
+        bands = words[1] if len(words) == 2 else None
+        if tile in out:
+            if out[tile] != bands:
+                raise ValueError(
+                    f"{path}: tile {tile} listed with conflicting bands "
+                    f"{out[tile]!r} and {bands!r}"
+                )
+            continue
+        out[tile] = bands
+    return out
+
+
 def read_tiles(path):
-    """Read tile IDs, ignoring blank and comment lines."""
-    return list(dict.fromkeys(line.strip() for line in Path(path).read_text().splitlines()
-                              if line.strip() and not line.lstrip().startswith('#')))
+    """Read unique tile IDs, ignoring blank lines, `#` comments, and per-tile bands."""
+    return list(read_tile_bands(path))
 
 
 def validate_tiles(tiles):

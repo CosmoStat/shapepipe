@@ -27,7 +27,7 @@ import build_index                                     # noqa: E402
 from completeness import STAGE_DIR                     # noqa: E402
 import run_config                                      # noqa: E402
 import stage_cadc                                      # noqa: E402
-from tile_universe import read_tiles, validate_tiles   # noqa: E402
+from tile_universe import read_tile_bands, validate_tiles   # noqa: E402
 
 
 # --- 1. Configuration and parse-time validation -----------------------------
@@ -202,13 +202,37 @@ if GAIA_COLOUR_CAT == "none":
     note("gaia_colour_cat: none — every PSF star is taken to have the mean "
          "UNIONS star's colour.", "warning")
 
-try:
-    TRACTOR_BANDS = run_config.photometry_bands(config)
-except ValueError as err:
-    raise WorkflowError(str(err)) from None
+RAW_TILE_BANDS = read_tile_bands(config["tile_list"])
+TILES = list(RAW_TILE_BANDS)
+if INPUT_TYPE == "data":
+    validate_tiles(TILES)
 
 TRACTOR_CFG = config["tractor"]
 TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
+try:
+    run_config.candidate_bands(config)
+except ValueError as err:
+    raise WorkflowError(str(err)) from None
+
+TILE_BANDS = {}
+if TRACTOR_PHOTOMETRY:
+    _default_bands = None
+    if any(b is None for b in RAW_TILE_BANDS.values()) or not RAW_TILE_BANDS:
+        try:
+            _default_bands = run_config.photometry_bands(config)
+        except ValueError as err:
+            raise WorkflowError(str(err)) from None
+    for _tile, _spec in RAW_TILE_BANDS.items():
+        try:
+            TILE_BANDS[_tile] = (
+                run_config.parse_bands(_spec) if _spec is not None
+                else _default_bands
+            )
+        except ValueError as err:
+            raise WorkflowError(f"tile {_tile}: {err}") from None
+else:
+    TILE_BANDS = {t: [] for t in TILES}
+
 FROSTZ_BUNDLE = run_config.photoz_bundle(config)
 FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
 APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
@@ -234,10 +258,6 @@ if NGMIX_BACKEND not in ("numba", "jax"):
 # @sc [decision:shape_measurement.galaxy_pixel_weights]
 NGMIX_WEIGHT_SOURCE = ("exposure_weight" if EXPOSURE_MASKING == "weightmask"
                        else "bkg_rms")
-
-TILES = read_tiles(config["tile_list"])
-if INPUT_TYPE == "data":
-    validate_tiles(TILES)
 
 
 # --- 2. Paths, exposure graph, and stage shell ------------------------------

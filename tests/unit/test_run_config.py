@@ -198,6 +198,22 @@ def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(tractor, fetch
 def test_an_unknown_band_is_refused():
     with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
         run_config.photometry_bands({"tractor": {"bands": "r,y"}})
+    with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
+        run_config.parse_bands("r,y")
+    with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
+        run_config.candidate_bands({"tractor": {"bands": "u,r,y/z"}})
+
+
+def test_parse_bands_candidate_bands_and_per_tile_fetched_bands():
+    assert run_config.parse_bands("u, r, u, g") == ["u", "r", "g"]
+    assert run_config.parse_bands(None) == []
+    assert run_config.candidate_bands(load()) == ["u", "g", "r", "i", "z", "z2"]
+    assert run_config.candidate_bands(load(tractor={"bands": "u,r"})) == ["u", "r"]
+    assert run_config.candidate_bands(load(tractor={"bands": None})) == []
+    assert run_config.fetched_bands(load(), "u,r") == ["u", "r"]
+    assert run_config.fetched_bands(
+        load(tractor={"bands": "u,g,r,i,z/z2", "band_dirs": ["/elsewhere"]}), "u,r"
+    ) == ["r"]
 
 
 R_ALONE = {"tractor": {"bands": None}}

@@ -118,11 +118,11 @@ rule tile_detect:
 
 if TRACTOR_PHOTOMETRY:
 
-    def photometry_env():
+    def photometry_env(tile):
         """Environment exports shared by config_tile_Tr.ini and config_tile_Ap.ini."""
         env = {
             "SP_TRACTOR_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
-            "SP_TRACTOR_BANDS": ",".join(TRACTOR_BANDS),
+            "SP_TRACTOR_BANDS": ",".join(TILE_BANDS[tile]),
             "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map") or ""),
         }
         if FROSTZ_PHOTOZ:
@@ -145,7 +145,7 @@ if TRACTOR_PHOTOMETRY:
             f"{TILE_DIR}/logs/tile_tractor.json"
         params:
             pre = lambda wc: unit_pre(
-                "tile_tractor", wc.tile, env=photometry_env()
+                "tile_tractor", wc.tile, env=photometry_env(wc.tile)
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_PHOTOZ else "",
@@ -212,6 +212,27 @@ rule tile_vignets:
     shell:
         sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini")
 
+def tile_has_z(tile):
+    """Whether `tile` reads an HSC z coadd when HSC_Z_DIR is set."""
+    if not HSC_Z_DIR:
+        return False
+    bands = TILE_BANDS.get(tile)
+    return not bands or "z" in bands
+
+
+def tile_hsc_z_dir(tile):
+    """SP_HSC_Z_DIR for `tile`.
+
+    When HSC_Z_DIR is set at campaign level, every tile gets a non-empty path
+    so ngmix writes the uniform 26-column HSC z schema for final_cat_merge.
+    Tiles without 'z' in TILE_BANDS point to a non-existent per-tile path so
+    ngmix fits r alone without opening a cached z coadd from a shared directory.
+    """
+    if not HSC_Z_DIR:
+        return ""
+    return HSC_Z_DIR if tile_has_z(tile) else f"{tile_dir(tile)}/no_hsc_z"
+
+
 # Detection and shapes on each metacalibrated image, in chunks of the tile's sky, from the
 # exposures themselves. Each chunk writes a directory of its own, and merge_sep_cats finds
 # chunks 2 to N from the path of the first.
@@ -230,7 +251,7 @@ rule tile_ngmix:
             env={**_exposure_reader_env(wc.tile),
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
-                 "SP_HSC_Z_DIR": HSC_Z_DIR,
+                 "SP_HSC_Z_DIR": tile_hsc_z_dir(wc.tile),
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
@@ -241,7 +262,8 @@ rule tile_ngmix:
     resources:
         # Peaks: numba 1.3 GB, 2.3 GB with z, whose coadd each chunk reads.
         mem_mb = lambda wc, attempt: attempt * (
-            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND] + (1000 if HSC_Z_DIR else 0))
+            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND]
+            + (1000 if tile_has_z(wc.tile) else 0))
     shell:
         sp_shell("tile_ngmix", "config_tile_Ng.ini")
 
@@ -333,7 +355,7 @@ if APERTURE_PHOTOMETRY:
             table = f"{PROD_TILE_DIR}/aperture_phot-{{tile}}.parquet",
         params:
             pre = lambda wc: unit_pre(
-                "tile_aperture", wc.tile, env=photometry_env()
+                "tile_aperture", wc.tile, env=photometry_env(wc.tile)
             ),
         priority: 280
         threads: 4

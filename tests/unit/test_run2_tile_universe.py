@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'workflow/scripts'))
-from tile_universe import included, primary_mask, read_tiles, validate_tiles
+from tile_universe import included, primary_mask, read_tile_bands, read_tiles, validate_tiles
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/run2'
 # Sixteen centre-wrap tiles that #969's whole-footprint skip list retained.
@@ -112,3 +112,30 @@ def test_primary_rejects_excluded_tile():
     for bad in ('579.253', '000.345'):
         with pytest.raises(ValueError, match=bad):
             primary_mask(bad, np.array([0.0]), np.array([30.0]))
+
+
+def test_read_tile_bands_parses_bare_and_annotated_lines(tmp_path):
+    path = tmp_path / 'tiles.txt'
+    path.write_text(
+        '# header\n'
+        '186.307 u,g,r,i,z  # five bands\n'
+        '187.307 u,r\n'
+        '188.307\n'
+        '186.307 u,g,r,i,z\n'
+    )
+    assert read_tile_bands(path) == {
+        '186.307': 'u,g,r,i,z',
+        '187.307': 'u,r',
+        '188.307': None,
+    }
+    assert read_tiles(path) == ['186.307', '187.307', '188.307']
+
+    conflict = tmp_path / 'conflict.txt'
+    conflict.write_text('186.307 u,r\n186.307 r\n')
+    with pytest.raises(ValueError, match='conflicting bands'):
+        read_tile_bands(conflict)
+
+    extra = tmp_path / 'extra.txt'
+    extra.write_text('186.307 u,r extra\n')
+    with pytest.raises(ValueError, match="expected '<tile>' or '<tile> <bands>'"):
+        read_tile_bands(extra)

@@ -93,16 +93,25 @@ def compress_images(cfg, tiles, env, log):
     """Start writing compressed copies of the tiles' images to `inputs.compressed`,
     on cores the campaign leaves idle. None if there is nothing to copy.
 
-    An image that is a link is elsewhere on disk, and not copied. Losing a copy costs
-    a later run a download, less than the campaign costs, so it does not fail the
+    `tiles` may be `{tile: bands_or_None}` or a sequence of tile IDs. An image
+    that is a link is elsewhere on disk, and not copied. Losing a copy costs a
+    later run a download, less than the campaign costs, so it does not fail the
     campaign: STATUS.json says whether all came (`compressed`).
     """
     inputs = cfg["inputs"]
     folder = inputs.get("compressed")
     if not folder:
         return None
-    images = [p for t in tiles for p in stage_cadc.tile_files(
-        t, inputs, run_config.fetched_bands(cfg))]
+    phot_on = bool(cfg["tractor"].get("bands"))
+    items = (tiles.items() if isinstance(tiles, dict)
+             else ((t, None) for t in tiles))
+    images = [
+        p for t, tb in items for p in stage_cadc.tile_files(
+            t, inputs,
+            run_config.fetched_bands(cfg, tb) if (phot_on and tb is not None)
+            else run_config.fetched_bands(cfg),
+        )
+    ]
     images += [p for e in stage_cadc.tile_exposures(tiles, inputs)
                for p in stage_cadc.exp_paths(e, inputs)]
     images = [str(p) for p in images if not p.is_symlink()]
@@ -118,8 +127,22 @@ def compress_images(cfg, tiles, env, log):
 
 
 def choose_bands(cfg, tiles):
-    """The config in the first of its band choices whose images all tiles have on disk.
-    `sp stream` and `sp stage` give a shard one choice already."""
+    """Resolve `tractor.bands` choices (`z/z2`) for tiles without per-tile bands.
+
+    When `tiles` is `{tile: bands_or_None}` and every tile names its own bands
+    in `tiles.txt`, each tile's bands are validated and `cfg` is returned as is
+    so mixed-band blocks keep every tile's bands. Bare tiles fall back to the
+    first choice in `band_choices(cfg)` whose images they all have on disk.
+    """
+    if isinstance(tiles, dict):
+        if cfg["tractor"].get("bands"):
+            for tile, spec in tiles.items():
+                if spec is not None:
+                    run_config.parse_bands(spec)
+        bare = [t for t, spec in tiles.items() if spec is None]
+        if not bare:
+            return cfg
+        tiles = bare
     choices = run_config.band_choices(cfg)
     if len(choices) == 1:
         return cfg
@@ -400,8 +423,9 @@ def main():
     machine = cfg["machine"]
     shards = cfg["shards"]
     dest = Path(cfg["outputs"]["products_dir"])
-    tiles = tile_universe.read_tiles(cfg["tile_list"])
-    cfg = choose_bands(cfg, tiles)
+    tile_bands = tile_universe.read_tile_bands(cfg["tile_list"])
+    tiles = list(tile_bands)
+    cfg = choose_bands(cfg, tile_bands)
     image = container.image(cfg)
 
     os.makedirs(os.environ["SLURM_TMPDIR"], exist_ok=True)
@@ -445,7 +469,7 @@ def main():
                        env=env, check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
-    compressing = compress_images(cfg, tiles, env, dest / "logs" / "compress.log")
+    compressing = compress_images(cfg, tile_bands, env, dest / "logs" / "compress.log")
 
     servers = []
     if gpu_servers.gpus() and uses_jax_server(cfg):

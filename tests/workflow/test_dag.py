@@ -302,3 +302,40 @@ def test_tile_make_cat_reads_exposure_maps_iff_psf_is_fitted(campaign, dag):
         else:
             assert not any("maps-" in str(p) for p in job.input)
             assert "SP_EXP_MAP_PATHS" not in job.params.pre
+
+
+def test_mixed_band_tile_list_sets_per_tile_photometry_and_hsc_z(tmp_path, resolve_dag):
+    """One shard mixes tiles with different bands via `<tile> <bands>` in tiles.txt
+    while run.yaml leaves tractor.bands at config.yaml's `u,g,r,i,z/z2` default."""
+    campaign = Campaign(tmp_path / "mixed", "data", "fitted")
+    del campaign.config["tractor"], campaign.config["gaia_binary_cat"]
+    campaign.apply_example("self_contained")
+    campaign.tile_list.write_text("123.220 u,g,r,i,z\n124.220 u,r\n")
+    campaign.write_config()
+
+    tiles_dir = campaign.root / "inputs" / campaign.name / "tiles"
+    with resolve_dag(campaign) as dag:
+        tractor = {j.wildcards.tile: j.params.pre for j in dag.jobs_for("tile_tractor")}
+        aperture = {j.wildcards.tile: j.params.pre for j in dag.jobs_for("tile_aperture")}
+        assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in tractor["123.220"]
+        assert "export SP_TRACTOR_BANDS='u,r'" in tractor["124.220"]
+        assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in aperture["123.220"]
+        assert "export SP_TRACTOR_BANDS='u,r'" in aperture["124.220"]
+
+        ngmix = {j.wildcards.tile: j for j in dag.jobs_for("tile_ngmix")
+                 if j.wildcards.chunk == "1"}
+        assert f"export SP_HSC_Z_DIR='{tiles_dir}'" in ngmix["123.220"].params.pre
+        assert ngmix["123.220"].resources.mem_mb == 2600
+        assert "/no_hsc_z'" in ngmix["124.220"].params.pre
+        assert ngmix["124.220"].resources.mem_mb == 1600
+
+        (merge,) = dag.jobs_for("final_cat_merge")
+        for name in ("hsc_z", "per_image", "colour", "tractor", "frostz"):
+            assert f"final_cat_{name}.param" in merge.shellcmd
+        assert "--aperture-param" in merge.shellcmd
+
+    # Unknown band on a tile line is refused at parse time.
+    campaign.tile_list.write_text("123.220 u,y\n124.220 u,r\n")
+    with pytest.raises(WorkflowError, match="tile 123.220:.*unknown y"):
+        with resolve_dag(campaign):
+            pytest.fail("unknown per-tile band must fail at parse time")
