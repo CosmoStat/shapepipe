@@ -98,7 +98,7 @@ def detect_image(
         The image filtered by its PSF, which decides which objects are kept or
         added (:func:`~shapepipe.modules.detection_package.choice.choose`).
     filtered_nsigma : float
-        Its threshold, in sigma of its own noise.
+        Its threshold, in sigma of its own noise there.
     flags : numpy.ndarray, optional
         Flag image, OR'ed over each footprint as ``IMAFLAGS_ISO``.
     stamp : int, optional
@@ -124,11 +124,13 @@ def detect_image(
     status = None
     if filtered is not None:
         filtered = filtered.astype(np.float32)
-        level_f, _, scale_f = detection.sky(filtered, weight, mesh, mesh_filter)
+        level_f, noise_f, _ = detection.sky(filtered, weight, mesh, mesh_filter)
         filtered = filtered - level_f
-        found, _, _ = detection.detect(
-            filtered, np.sqrt(np.float32(scale_f / scale) * var), filtered_nsigma, minarea=minarea
-        )
+        # The filter follows the PSF, so the noise it leaves changes over the
+        # tile: measured in each mesh, with the weight's steps inside it.
+        with np.errstate(divide="ignore", invalid="ignore"):  # no data
+            noise_f = noise_f / noise * np.sqrt(var)
+        found, _, _ = detection.detect(filtered, noise_f, filtered_nsigma, minarea=minarea)
         labels, under, status = choice.choose(labels, under, found > 0, filtered)
     del filt_noise
     # A new object's disc may hold no light above the sky: equal weights then.

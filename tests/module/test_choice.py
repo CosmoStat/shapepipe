@@ -164,3 +164,29 @@ def test_round_outlines_with_the_psf_filtered_choice():
     assert 15 <= (seg == cat["NUMBER"][k[0]]).sum() <= 25
     # Every row has a footprint, and an object without a row has no number.
     assert set(np.unique(seg)) - {ch.NO_ROW, 0} == set(cat["NUMBER"])
+
+
+def test_the_threshold_follows_the_noise_that_each_psf_leaves():
+    """White noise under a PSF that is sharp on one half of the tile and broad on
+    the other: noise passes the threshold as rarely on both."""
+    n = 1536
+    image = np.random.default_rng(5).normal(size=(n, n))
+
+    def through(fwhm):
+        ker = galsim.Gaussian(fwhm=fwhm).drawImage(nx=15, ny=15, scale=1).array
+        return fftconvolve(image, ker / ker.sum(), mode="same")
+
+    filtered = through(2.4)
+    filtered[:, n // 2:] = through(4.8)[:, n // 2:]
+    header = fits.Header(dict(
+        CTYPE1="RA---TAN", CTYPE2="DEC--TAN", CRVAL1=180.0, CRVAL2=40.0,
+        CRPIX1=300.0, CRPIX2=300.0, CD1_1=-5.2e-5, CD2_2=5.2e-5, CD1_2=0.0,
+        CD2_1=0.0, GAIN=1e6, SATURATE=1e9,
+    ))
+    cat = detect_image(
+        image, np.ones(image.shape), header, np.ones((1, 1)), nsigma=8, minarea=3,
+        mesh=256, mesh_filter=3, filtered=filtered, filtered_nsigma=3.0,
+    )[0]
+    sharp = (cat["X_IMAGE"] < n / 2).sum()
+    broad = len(cat["X_IMAGE"]) - sharp
+    assert 0.5 < (sharp + 1) / (broad + 1) < 2
