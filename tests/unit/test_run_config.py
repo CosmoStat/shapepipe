@@ -156,7 +156,7 @@ def test_three_lines_are_a_whole_run():
     assert cfg["tractor"] == {
         "bands": "u,g,r,i,z/z2", "band_dirs": [f"{ROOT}/inputs/tiles"],
         "dust_map": f"{ROOT}/inputs/aux/sfd_ebv.fits"}
-    assert run_config.band_choices(cfg) == ["u,g,r,i,z", "u,g,r,i,z2"]
+    assert run_config.band_choices(cfg) == ["u,g,r,i,z,z2", "u,g,r,i,z", "u,g,r,i,z2"]
     assert run_config.photoz_bundle(cfg) == f"{ROOT}/inputs/aux/{run_config.FROSTZ_BUNDLE}"
     assert run_config.aperture_photometry(cfg)
     assert cfg["hsc_z_dir"] == f"{ROOT}/inputs/tiles"

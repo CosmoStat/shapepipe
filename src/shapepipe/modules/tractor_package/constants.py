@@ -58,6 +58,16 @@ N_MIN: float = 0.5
 N_MAX: float = 6.0
 G_MAX: float = 0.9
 
+# Smooth cosine radial taper [r_e] applied to the Sersic profile so total flux
+# stays finite and comparable to truncated model fits (SDSS cModel, Tractor).
+SERSIC_TRUNC_LO: float = 4.0
+SERSIC_TRUNC_HI: float = 8.0
+
+# Fractional surface-brightness error floor added to pixel variance during
+# tile fitting (via the 8-neighbour ring average above the stamp border median)
+# so high-S/N bright cores do not outweigh the outer light of real galaxies.
+MODEL_ERR_FRAC: float = 0.08
+
 # Isotropic Gaussian prior widths on (dx, dy, log r_e, n, g1, g2).
 # Position prior is isotropic (1.0 px in both x and y) for rotational symmetry;
 # ellipticity prior matches legacypipe (0.25 per component).
