@@ -770,7 +770,7 @@ def _fits_joint_r_and_z(engine):
         z["weight"] = np.full((51, 51), zsigma ** -2)
         z["psf"] = z_psf.drawImage(nx=51, ny=51, wcs=z["wcs"]).array
         if seed % 2 == 0:
-            stamp.z = z
+            stamp.z = [z]
         prior, rng = per_image_cases.sp.object_prior(stamp)
         jobs.append(per_image_cases.sp.ObjectJob(seed + 1, seed, stamp, prior, rng))
 
