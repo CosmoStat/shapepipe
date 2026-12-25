@@ -2205,7 +2205,10 @@ class Ngmix(object):
         self.log_mean_ellipticity()
 
     def _open_hsc_z(self, ra, dec):
-        """The tile's :class:`HscZBand` around these positions, ``None`` without one."""
+        """The tile's :class:`HscZBand` around these positions, ``None`` without one
+        or where it covers too few galaxies to be aligned."""
+        from shapepipe.utilities.hsc import TooFewMatches
+
         if self._hsc_z_path is None:
             return None
         if not os.path.exists(self._hsc_z_path):
@@ -2214,7 +2217,14 @@ class Ngmix(object):
                 + " every object fitted on its epochs alone"
             )
             return None
-        hsc_z = HscZBand(self._hsc_z_path, self._tile_cat_path, ra, dec)
+        try:
+            hsc_z = HscZBand(self._hsc_z_path, self._tile_cat_path, ra, dec)
+        except TooFewMatches as err:
+            self._w_log.info(
+                f"HSC z band: {self._hsc_z_path} can't be aligned: {err}"
+                + " Every object fitted on its epochs alone"
+            )
+            return None
         self._w_log.info(
             f"HSC z band: {self._hsc_z_path}, galaxy-calibrated"
             + f" offset ({hsc_z.offset.dra_arcsec * 1e3:+.1f},"

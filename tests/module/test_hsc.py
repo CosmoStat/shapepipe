@@ -711,6 +711,37 @@ def test_astrometric_offset_recovery_and_ra_wrap():
         )
 
 
+def test_a_coadd_over_part_of_a_tile_is_aligned_by_the_galaxies_there(tmp_path):
+    """The coadd covers the top of the tile, whose galaxies come last in the
+    catalogue, after 2,000 without data."""
+    shape = (256, 256)
+    yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]]
+    x, y = (a.ravel() + 0.3 for a in np.meshgrid(np.arange(20, 240, 20), [200, 225]))
+    img = np.random.default_rng(1).normal(0.0, 0.2, shape)
+    for a, b in zip(x, y):
+        img += 50.0 * np.exp(-0.5 * ((xx - a) ** 2 + (yy - b) ** 2) / 9.0)
+    mask = np.zeros(shape, dtype=np.int32)
+    mask[:180] = 1 << 8  # MP_NO_DATA
+    path = tmp_path / "hsc_tile.fits"
+    _write_synthetic_hsc_coadd(
+        path, [{"detector": 0, "weight": 10.0, "rot_deg": 0.0, "ccd_scale": 0.168,
+                "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
+                "basis": _gaussian_stamp_grid(81, 2.2)[None], "degree": 0}],
+        shape=shape, image=img.astype(np.float32), mask=mask,
+    )
+    coadd = hsc.HscCoadd(path)
+    below = np.random.default_rng(2).uniform([20, 20], [236, 160], (2000, 2)).T
+    ra, dec = coadd.wcs.all_pix2world(*np.hstack([below, [x, y]]), 0)
+    ra, dec = hsc.apply_astrometric_offset(ra, dec, (0.02, 0.07), sign=-1.0)
+    offset = hsc.galaxy_astrometric_offset(coadd, ra, dec)
+    assert offset.n_matched > 15
+    np.testing.assert_allclose(
+        (offset.dra_arcsec, offset.ddec_arcsec), (0.02, 0.07), atol=2e-3
+    )
+    with pytest.raises(hsc.TooFewMatches):
+        hsc.galaxy_astrometric_offset(coadd, ra[:2000], dec[:2000])
+
+
 @pytest.mark.xfail(
     reason="export_ngmix_sqlite writes no SEG_VIGNET/NEIGHBOUR, which ngmix"
     " needs on every epoch (PR #1039); the joint r + z fit does not use it",
