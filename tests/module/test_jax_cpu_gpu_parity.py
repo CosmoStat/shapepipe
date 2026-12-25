@@ -240,7 +240,7 @@ def _objective(psfs, scenes, i, theta, sky):
            for k, v in one.items()}, free=one["active"], sig_w=0.0)
     given = (scene, jax_backend.precompute_psf_k(psfs, fft_n)[0],
              (*jax_backend.kgrid(fft_n),
-              jax.numpy.asarray(jax_backend.hankel_table()["s_hat"])), sky)
+              jax.numpy.asarray(jax_backend.hankel_table()["spline"])), sky)
     state = jax_backend._start_state(
         jax.numpy.asarray(theta, float), len(scene.data), size)
     state = jax_backend._slopes(jax_backend._trial(state, *given), *given)

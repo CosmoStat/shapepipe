@@ -1,9 +1,10 @@
 """FOURIER-HANKEL SERSIC TABLE.
 
 Tabulates the Hankel transform ``S_hat_n(q)`` of a unit-flux Sersic profile of
-unit half-light radius over ``0.5 <= n <= 6.2`` and ``1e-4 <= q <= 1e3``. The
-transform of a galaxy is ``S_hat_n(r_e |A k|)``, read from the table by
-bilinear interpolation. By default the radial profile tapers smoothly by a
+unit half-light radius over ``0.4 <= n <= 6.2`` and ``1e-4 <= q <= 1e3``. The
+transform of a galaxy is ``S_hat_n(r_e |A k|)``, read from the table by a
+quadratic spline: with straight lines between the knots, chi2 has a kink
+wherever a fit crosses one, and the fit stops there. By default the radial profile tapers smoothly by a
 half-cosine between 4 and 8 half-light radii; with ``trunc=None`` it matches
 GalSim's untruncated Sersic to ``1e-4``.
 
@@ -15,15 +16,16 @@ from functools import lru_cache
 
 import numpy as np
 from scipy.fft import fht
+from scipy.ndimage import spline_filter
 from scipy.special import gamma, gammaincinv
 
 from .constants import SERSIC_TRUNC_HI, SERSIC_TRUNC_LO
 
-# The table starts at the smallest index a fit may take (N_MIN), so that the
-# derivative there is the one inside the allowed range.
-HN_MIN: float = 0.5
+# Four knots below the smallest index a fit may take (N_MIN): the spline is flat
+# at the table's edge, which spoils its slope on the next three knots.
+HN_MIN: float = 0.4
 HN_MAX: float = 6.2
-HN_KNOTS: int = 229  # dn = 0.025
+HN_KNOTS: int = 233  # dn = 0.025
 LOGQ_MIN: float = -4.0
 LOGQ_MAX: float = 3.0
 Q_KNOTS: int = 1024
@@ -44,7 +46,8 @@ def hankel_table(
     Returns
     -------
     dict
-        Mapping with ``n_grid``, ``logq_grid``, and ``s_hat`` float64 arrays.
+        Mapping with ``n_grid``, ``logq_grid``, ``s_hat``, and ``spline``, the
+        coefficients of the quadratic spline through ``s_hat``, all float64.
 
     """
     n_grid = np.linspace(HN_MIN, HN_MAX, HN_KNOTS)
@@ -71,4 +74,5 @@ def hankel_table(
         "n_grid": n_grid,
         "logq_grid": logq_grid,
         "s_hat": s_hat,
+        "spline": spline_filter(s_hat, order=2, mode="mirror"),
     }

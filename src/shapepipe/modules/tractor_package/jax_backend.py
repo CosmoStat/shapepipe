@@ -4,7 +4,7 @@ Forward-model multi-band Sersic photometry and exact pixel-PSF GAaP baseline
 in JAX.
 
 Key optimizations over the initial prototype:
-- Analytic k-space derivatives of the bilinear Fourier-Hankel Sersic table
+- Analytic k-space derivatives of the splined Fourier-Hankel Sersic table
   (eliminates ``jax.jacfwd`` graph overhead and redundant primal FFTs).
 - Zero-``fftshift`` stamp indexing (sources placed directly on ``[0:S, 0:S]``
   of the periodic ``2S x 2S`` FFT grid with identical wrap-around margin).
@@ -253,8 +253,20 @@ def precompute_psf_k(
     return jnp.fft.rfft2(img_bin, axes=(-2, -1))
 
 
+def _spline_at(position, n_knots):
+    """Where a quadratic spline is read: the middle one of its three knots, and
+    the weights of the three and their derivatives in ``position``."""
+    middle = jnp.clip(jnp.round(position), 1, n_knots - 2)
+    t = position - middle
+    weights = (0.5 * (0.5 - t) ** 2, 0.75 - t * t, 0.5 * (0.5 + t) ** 2)
+    return middle.astype(jnp.int32), weights, (t - 0.5, -2.0 * t, t + 0.5)
+
+
 def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
-    """Fourier amplitude and analytic derivatives in ``(logre, n, g1, g2)``."""
+    """Fourier amplitude and analytic derivatives in ``(logre, n, g1, g2)``.
+
+    ``tbl`` holds the coefficients ``spline`` of :func:`.hankel.hankel_table`.
+    """
     re = jnp.exp(logre)
     g_sq = g1 * g1 + g2 * g2
     denom = jnp.maximum(1.0 - g_sq, 1e-3)
@@ -272,35 +284,27 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     q = re * jnp.sqrt(u_safe)
     logq = jnp.log10(jnp.maximum(q, _Q_MIN))
 
-    pn_raw = (n - HN_MIN) / _DN
-    pn = jnp.clip(pn_raw, 0.0, HN_KNOTS - 1.0001)
-    i0 = jnp.floor(pn).astype(jnp.int32)
-    fn = pn - i0.astype(jnp.float32)
+    # The index is one number a source: its spline is summed once, over whole
+    # rows, and each pixel reads the profile and its slope in n along q alone.
+    i, w_n, dw_n = _spline_at((n - HN_MIN) / _DN, HN_KNOTS)
+    rows = jax.lax.dynamic_slice_in_dim(tbl, i - 1, 3)
+    profile = jnp.stack(w_n) @ rows
+    profile_dn = jnp.stack(dw_n) @ rows / _DN
+    j, w_q, dw_q = _spline_at((logq - LOGQ_MIN) / _DQ, Q_KNOTS)
+    knots = [profile[j + k] for k in (-1, 0, 1)]
 
-    pq_raw = (logq - LOGQ_MIN) / _DQ
-    pq = jnp.clip(pq_raw, 0.0, Q_KNOTS - 1.0001)
-    j0 = jnp.floor(pq).astype(jnp.int32)
-    fq = pq - j0.astype(jnp.float32)
+    def read(weights, at):
+        return sum(w * v for w, v in zip(weights, at))
 
-    v00 = tbl[i0, j0]
-    v01 = tbl[i0, j0 + 1]
-    v10 = tbl[i0 + 1, j0]
-    v11 = tbl[i0 + 1, j0 + 1]
-
-    val = (1.0 - fn) * ((1.0 - fq) * v00 + fq * v01) + fn * (
-        (1.0 - fq) * v10 + fq * v11
+    near, far = q < _Q_MIN, logq > LOGQ_MAX
+    amp = jnp.where(
+        point | near, 1.0, jnp.where(far, 0.0, read(w_q, knots))
     )
-    in_q = (q >= _Q_MIN) & (logq <= LOGQ_MAX)
-    in_n = (pn_raw >= 0.0) & (pn_raw <= HN_KNOTS - 1.0001)
-    amp_sersic = jnp.where(
-        q < _Q_MIN, 1.0, jnp.where(logq > LOGQ_MAX, 0.0, val)
+    flat = point | near | far
+    damp_dn = jnp.where(
+        flat, 0.0, read(w_q, [profile_dn[j + k] for k in (-1, 0, 1)])
     )
-    amp = jnp.where(point, 1.0, amp_sersic)
-
-    damp_dn_raw = ((1.0 - fq) * (v10 - v00) + fq * (v11 - v01)) / _DN
-    damp_dq_raw = ((1.0 - fn) * (v01 - v00) + fn * (v11 - v10)) / _DQ
-    damp_dn = jnp.where((~point) & in_q & in_n, damp_dn_raw, 0.0)
-    damp_dlogq = jnp.where((~point) & in_q, damp_dq_raw, 0.0)
+    damp_dlogq = jnp.where(flat, 0.0, read(dw_q, knots) / _DQ)
 
     in_g = (1.0 - g_sq) > 1e-3
     dmxx_dg1 = jnp.where(in_g, (2.0 * (1.0 + g1) + 2.0 * g1 * mxx) * inv, 0.0)
@@ -1123,7 +1127,7 @@ def fit_scenes(
     )
     tables = (
         *kgrid(fft_size(stamp_s)),
-        on_device(hankel_table()["s_hat"], np.float32),
+        on_device(hankel_table()["spline"], np.float32),
     )
     shared = (
         jax.device_put(psf_k, dev),

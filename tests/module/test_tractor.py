@@ -70,7 +70,7 @@ def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
     """Render a noise-free multi-band scene using the Hankel Sersic engine."""
     fft_n = jax_backend.fft_size(stamp_s)
     kx, ky = jax_backend.kgrid(fft_n)
-    tbl = jnp.asarray(hankel.hankel_table()["s_hat"], jnp.float32)
+    tbl = jnp.asarray(hankel.hankel_table()["spline"], jnp.float32)
     t_img, _ = _templates(thetas, x0, y0, psf_k, kx, ky, tbl, stamp_s, fft_n)
     return np.einsum(
         "kb,kbyx->byx",
@@ -109,7 +109,7 @@ def test_analytic_kspace_derivatives_match_jax_jacfwd():
     fft_n = jax_backend.fft_size(stamp_s)
     kx, ky = jax_backend.kgrid(fft_n)
     tbl = jnp.asarray(
-        hankel.hankel_table()["s_hat"], dtype=jnp.float32
+        hankel.hankel_table()["spline"], dtype=jnp.float32
     )
     psfs = np.stack(
         [_gaussian_psf(21, s, 0.05, -0.03) for s in (1.7, 2.2, 3.0)]
@@ -150,7 +150,7 @@ def test_schur_shape_covariance_matches_full_block_inverse():
     stamp_s, n_bands, n_src = 32, 4, 2
     fft_n = jax_backend.fft_size(stamp_s)
     kx, ky = jax_backend.kgrid(fft_n)
-    tbl = jnp.asarray(hankel.hankel_table()["s_hat"], jnp.float32)
+    tbl = jnp.asarray(hankel.hankel_table()["spline"], jnp.float32)
 
     psfs = np.stack([_gaussian_psf(21, s) for s in (1.6, 1.9, 2.2, 2.8)])
     psf_k = jax_backend.precompute_psf_k(psfs, fft_n)
@@ -1559,12 +1559,12 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
 
 def test_the_sersic_table_matches_galsim():
     """The untruncated profiles agree with GalSim between the table's rows as
-    well as on them, and the derivative at the smallest index matches inside
-    the allowed range."""
+    well as on them, and at the smallest index the slope is the one of the
+    transform itself, which the table's edge does not reach."""
     galsim = pytest.importorskip("galsim")
     k = np.logspace(-2, 1.5, 40)
     kx, ky = jnp.asarray(k, jnp.float32), jnp.zeros(len(k), jnp.float32)
-    table = jnp.asarray(hankel.hankel_table(trunc=None)["s_hat"], jnp.float32)
+    table = jnp.asarray(hankel.hankel_table(trunc=None)["spline"], jnp.float32)
 
     def drawn(n, tbl=table):
         return jax_backend._sersic_amp_and_grad(
@@ -1576,11 +1576,40 @@ def test_the_sersic_table_matches_galsim():
         expected = [profile.kValue(ki, 0.0).real for ki in k]
         np.testing.assert_allclose(drawn(n)[0], expected, atol=3e-4)
     step = (drawn(0.51)[0] - drawn(0.5)[0]) / 0.01
-    np.testing.assert_allclose(drawn(0.5)[2], step, atol=1e-3)
+    slope = (drawn(0.5)[2] + drawn(0.51)[2]) / 2
+    np.testing.assert_allclose(slope, step, atol=1e-3)
 
-    trunc_tbl = jnp.asarray(hankel.hankel_table()["s_hat"], jnp.float32)
+    trunc_tbl = jnp.asarray(hankel.hankel_table()["spline"], jnp.float32)
     step_t = (drawn(0.51, trunc_tbl)[0] - drawn(0.5, trunc_tbl)[0]) / 0.01
-    np.testing.assert_allclose(drawn(0.5, trunc_tbl)[2], step_t, atol=1e-3)
+    slope_t = (drawn(0.5, trunc_tbl)[2] + drawn(0.51, trunc_tbl)[2]) / 2
+    np.testing.assert_allclose(slope_t, step_t, atol=1e-3)
+
+    q = 10.0 ** hankel.hankel_table(trunc=None)["logq_grid"]
+    at_half = jax_backend._sersic_amp_and_grad(
+        jnp.asarray(q), jnp.zeros(len(q)), 0.0, 0.5, 0.0, 0.0, False,
+        jnp.asarray(hankel.hankel_table(trunc=None)["spline"]))[2]
+    near = [np.array([galsim.Sersic(n=n, half_light_radius=1.0, gsparams=params)
+                      .kValue(ki, 0.0).real for ki in k]) for n in (0.5, 0.504)]
+    np.testing.assert_allclose(
+        np.interp(np.log10(k), np.log10(q), at_half),
+        (near[1] - near[0]) / 0.004, atol=6e-3)
+
+
+def test_the_sersic_slopes_have_no_jump_at_a_knot():
+    """A slope that jumps there gives chi2 a kink, on which a fit stops."""
+    k = np.logspace(-1.5, 1, 200)
+    table = jnp.asarray(hankel.hankel_table()["spline"])
+
+    def slopes(log_re, n):
+        return np.stack(jax_backend._sersic_amp_and_grad(
+            jnp.asarray(k), jnp.zeros(len(k)), log_re, n, 0.2, 0.1, False, table
+        )[1:])
+
+    for at, step in ((1.5, 1e-7), (1.5125, 1e-7)):  # a knot, and between two
+        np.testing.assert_allclose(
+            slopes(0.0, at - step), slopes(0.0, at + step), atol=1e-5
+        )
+    np.testing.assert_allclose(slopes(-1e-7, 1.5), slopes(1e-7, 1.5), atol=1e-5)
 
 
 def test_fits_agree_with_the_original_tractor():
@@ -2059,7 +2088,7 @@ def test_nonpositive_flux_covariance_marks_variance_nan():
     psf_k = jax_backend.precompute_psf_k(psfs, fft_n)
     tables = (
         *jax_backend.kgrid(fft_n),
-        jnp.asarray(jax_backend.hankel_table()["s_hat"], dtype=jnp.float32),
+        jnp.asarray(jax_backend.hankel_table()["spline"], dtype=jnp.float32),
     )
     theta0 = jnp.zeros((1, 6), dtype=jnp.float32)
     scene = jax_backend.Scene(
