@@ -264,6 +264,7 @@ validation interpolation (`Pi`).
 computed from, and what `persist_exp:` in `workflow/config.yaml` names besides, before
 `clean_exposure` deletes the rest.
 
+`setools` can draw the selection (`[PLOT:...]` sections in its configuration); the workflow's runs don't.
 The following plots show an example of a single CCD, in the center of the focal plane.
 
 | Size-magnitude plot | Star magnitude histogram | Stars in CCD (mag) | Stars in CCD (size) |
