@@ -207,11 +207,11 @@ any of them.
 manual masks for large galaxies, per-band coverage, MaxiMask defects — are
 supplied as [healsparse](https://healsparse.readthedocs.io) maps and are
 consumed by *querying them at object positions*, never by rasterizing them onto
-pixels. Two modules do the querying, from the same shared lookup
+pixels. Three modules do the querying, from the same shared lookup
 (`shapepipe.utilities.mask_query`): `mask_query` runs between detection and
 `setools` on the single-exposure single-CCD catalogues and writes one integer
 `MASK_EXT` column (0 = clean), recording the manual mask (bit 8) against every
-detection; `make_cat` writes one
+detection; `tile_photometry` asks it which objects Tractor leaves out; `make_cat` writes one
 `MASK_<band>` column per band onto the final tile catalogue, carrying the map
 value verbatim so downstream selections choose their own cuts. Map paths and
 bit selections live in the config files (`MASK_PATHS` / `MASK_BITS` and
@@ -224,7 +224,8 @@ these are the only masks that reject anything inside the pipeline. The
 sits, not that its pixels are broken, so what to do about one is an analysis
 decision and is made downstream.
 
-**One queried mask cuts inside the pipeline: the manual mask, on PSF stars.**
+**One queried mask cuts inside the pipeline: the manual mask, on PSF stars and on Tractor.**
+`tile_photometry` fits no object inside it, so those rows of the catalogue have no photometry.
 `star_selection_gaia_single.setools` rejects candidates with `IMAFLAGS_ISO != 0` or
 `MASK_EXT != 0`. Outlier rejection handles crowded star fields on its own, but
 where compact extended sources outnumber stars on a CCD (the HII regions and

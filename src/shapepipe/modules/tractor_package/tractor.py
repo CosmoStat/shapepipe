@@ -130,7 +130,7 @@ def load_detection_catalogue(
 
     Reads ``XWIN_WORLD``, ``YWIN_WORLD``, ``MAG_AUTO``, ``FLUX_RADIUS``,
     ``FLAGS``, and optional ``OBJECT_ID``, ``NUMBER``, ``BLEND_ID``,
-    ``STAR_FLAG``, ``SNR_WIN``, and ``EXTINCTION_b``. When ``OBJECT_ID`` is
+    ``STAR_FLAG``, ``GAIA_STAR``, ``SNR_WIN``, and ``EXTINCTION_b``. When ``OBJECT_ID`` is
     absent, generates native ``10**12 + TILE_ID * 10**6 + NUMBER`` per Rule 2
     of the self-contained ShapePipe contract.
 
@@ -973,13 +973,15 @@ class TractorPhotometry:
         psf_stack = np.stack(psfs, axis=1)
         del psfs
 
-        # A star whose core the r coadd has lost is known by its wings alone.
-        saturated = {
-            bn: tile.mask_saturated(ib, ivb, bn, x_pix, y_pix)
-            for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack)
-            if bn in tile.SATURATED
-        }
-        point = cat.get("GAIA_STAR", np.zeros(n_cat, bool)) & saturated.get("r", False)
+        # A star whose core the r coadd has lost is known by its wings alone. Where
+        # more than MAX_FRACMASKED of its light is masked, some G < 16 in r, that
+        # band has no flux.
+        point = np.zeros(n_cat, dtype=bool)
+        for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
+            if bn in tile.SATURATED:
+                lost = tile.mask_saturated(ib, ivb, bn, x_pix, y_pix)
+                if bn == "r":
+                    point = lost & cat.get("GAIA_STAR", False)
         load_sec = time.perf_counter() - t_all
 
         if self.dust_map_path is not None:

@@ -114,7 +114,8 @@ def refuse_missing_masks(users, masks, where):
 
 
 def star_mask(masks):
-    """The map PSF-star selection vetoes on ($SP_STAR_MASK), or 'none'."""
+    """The manual mask, inside which no star makes a PSF ($SP_STAR_MASK) and no object
+    is fitted by Tractor ($SP_UNFITTED_MAP), or 'none'."""
     return f"{masks}/mask_ugriz_nside131072_n8.hsp" if masks else "none"
 
 

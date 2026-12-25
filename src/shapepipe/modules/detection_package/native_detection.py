@@ -15,7 +15,8 @@ Gaia alone (:func:`native_columns`):
 * ``STAR_FLAG`` (bool): clean unsaturated point sources on the local
   ``FLUX_RADIUS`` stellar locus (for Tractor PSF stacking; does not veto on
   star-body or star-halo bits)
-* ``GAIA_STAR`` (bool): Gaia DR4 has a source here that is not a galaxy candidate
+* ``GAIA_STAR`` (bool): Gaia DR4 has a source here that is not a galaxy candidate,
+  or a simulation's list a star
 """
 
 import os

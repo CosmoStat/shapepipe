@@ -48,7 +48,8 @@ LONE_AREA: int = 40
 # Counts above which a pixel no longer follows the light (:func:`mask_saturated`).
 # The cores of bright stars level off at 7,400 to 11,300 in the r coadds of 30
 # tiles, well below their headers' SATURATE; Pan-STARRS fills saturated pixels
-# with some 4e5 in i and 3e5 in z. Subaru's mask planes have a bit for them.
+# with some 4e5 in i and 3e5 in z. Subaru's mask planes have a bit for them, and u
+# saturates only for stars brighter than G = 12.5.
 # @sc [decision:detection.saturation_level]
 SATURATED: dict[str, float] = {"r": 5500.0, "i": 1e5, "z2": 1.5e5}
 
