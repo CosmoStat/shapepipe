@@ -1256,8 +1256,8 @@ class ExposureWCSLog(dict):
         self._db = ImmutableSqliteDict(path)
 
     def names(self):
-        """Every exposure in the log."""
-        return list(self._db.keys())
+        """Every exposure in the log, in sorted order."""
+        return sorted(self._db.keys())
 
     def __missing__(self, exp_name):
         self[exp_name] = self._db[exp_name]

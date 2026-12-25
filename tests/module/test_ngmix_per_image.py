@@ -513,3 +513,24 @@ def test_a_neighbour_mask_follows_its_row():
     masks, origins = pid.row_on_stamp(row, [stamp, stamp], ["a", "b"], (51, 51))
     assert np.array_equal(masks[0], mask[15:66, 15:66]) and masks[1].all()
     assert np.allclose(origins, 25)
+
+
+def test_exposure_wcs_log_names_are_sorted(tmp_path):
+    """Logs written in different exposure completion orders return the same
+    sorted exposure names."""
+    from sqlitedict import SqliteDict
+
+    a, b = str(tmp_path / "a.sqlite"), str(tmp_path / "b.sqlite")
+    with SqliteDict(a, autocommit=True) as db:
+        for k in ("2000003", "2000001", "2000002"):
+            db[k] = {}
+    with SqliteDict(b, autocommit=True) as db:
+        for k in ("2000002", "2000003", "2000001"):
+            db[k] = {}
+    log_a, log_b = sp.ExposureWCSLog(a), sp.ExposureWCSLog(b)
+    try:
+        assert log_a.names() == ["2000001", "2000002", "2000003"]
+        assert log_a.names() == log_b.names()
+    finally:
+        log_a.close()
+        log_b.close()
