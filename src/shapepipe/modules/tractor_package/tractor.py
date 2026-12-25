@@ -71,6 +71,53 @@ def _select_backend(backend: str, cpu_threads: int | None = None):
     return jax_backend, f"jax_{devices[0].platform}", devices[0]
 
 
+def catalogue_from_dict(
+    raw: dict[str, np.ndarray],
+    tile_id: str | float | tuple[int, int],
+) -> dict[str, np.ndarray]:
+    """Normalize raw detection-catalogue arrays to Tractor's standard schema."""
+    n_obj = len(raw["XWIN_WORLD"])
+    xxx, yyy = tile.parse_tile_id(tile_id)
+    tid_int = xxx * 1000 + yyy
+    if "OBJECT_ID" in raw:
+        object_id = np.asarray(raw["OBJECT_ID"], dtype=np.int64)
+    elif "NUMBER" in raw:
+        object_id = (
+            OBJECT_ID_OFFSET
+            + tid_int * 10**6
+            + np.asarray(raw["NUMBER"], dtype=np.int64)
+        )
+    else:
+        object_id = (
+            OBJECT_ID_OFFSET
+            + tid_int * 10**6
+            + np.arange(1, n_obj + 1, dtype=np.int64)
+        )
+
+    out: dict[str, np.ndarray] = {
+        "OBJECT_ID": object_id,
+        "XWIN_WORLD": np.asarray(raw["XWIN_WORLD"], dtype=np.float64),
+        "YWIN_WORLD": np.asarray(raw["YWIN_WORLD"], dtype=np.float64),
+        "MAG_AUTO": np.asarray(raw["MAG_AUTO"], dtype=np.float64),
+        "FLUX_RADIUS": np.asarray(raw["FLUX_RADIUS"], dtype=np.float64),
+        "FLAGS": np.asarray(
+            raw.get("FLAGS", np.zeros(n_obj, dtype=np.int32)),
+            dtype=np.int32,
+        ),
+    }
+    if "BLEND_ID" in raw:
+        out["BLEND_ID"] = np.asarray(raw["BLEND_ID"], dtype=np.int64)
+    if "STAR_FLAG" in raw:
+        out["STAR_FLAG"] = np.asarray(raw["STAR_FLAG"], dtype=bool)
+    if "SNR_WIN" in raw:
+        out["SNR_WIN"] = np.asarray(raw["SNR_WIN"], dtype=np.float64)
+    for b in BANDS:
+        ekey = f"EXTINCTION_{b}"
+        if ekey in raw:
+            out[ekey] = np.asarray(raw[ekey], dtype=np.float32)
+    return out
+
+
 def load_detection_catalogue(
     det_cat_path: str | Path,
     tile_id: str | float | tuple[int, int],
@@ -79,9 +126,9 @@ def load_detection_catalogue(
 
     Reads ``XWIN_WORLD``, ``YWIN_WORLD``, ``MAG_AUTO``, ``FLUX_RADIUS``,
     ``FLAGS``, and optional ``OBJECT_ID``, ``NUMBER``, ``BLEND_ID``,
-    ``STAR_FLAG``, and ``EXTINCTION_b``. When ``OBJECT_ID`` is absent,
-    generates native ``10**12 + TILE_ID * 10**6 + NUMBER`` per Rule 2 of the
-    self-contained ShapePipe contract.
+    ``STAR_FLAG``, ``SNR_WIN``, and ``EXTINCTION_b``. When ``OBJECT_ID`` is
+    absent, generates native ``10**12 + TILE_ID * 10**6 + NUMBER`` per Rule 2
+    of the self-contained ShapePipe contract.
 
     Parameters
     ----------
@@ -127,44 +174,7 @@ def load_detection_catalogue(
                     continue
                 raw[name] = np.asarray(hdu.data[name])
 
-    n_obj = len(raw["XWIN_WORLD"])
-    xxx, yyy = tile.parse_tile_id(tile_id)
-    tid_int = xxx * 1000 + yyy
-    if "OBJECT_ID" in raw:
-        object_id = np.asarray(raw["OBJECT_ID"], dtype=np.int64)
-    elif "NUMBER" in raw:
-        object_id = (
-            OBJECT_ID_OFFSET
-            + tid_int * 10**6
-            + np.asarray(raw["NUMBER"], dtype=np.int64)
-        )
-    else:
-        object_id = (
-            OBJECT_ID_OFFSET
-            + tid_int * 10**6
-            + np.arange(1, n_obj + 1, dtype=np.int64)
-        )
-
-    out: dict[str, np.ndarray] = {
-        "OBJECT_ID": object_id,
-        "XWIN_WORLD": np.asarray(raw["XWIN_WORLD"], dtype=np.float64),
-        "YWIN_WORLD": np.asarray(raw["YWIN_WORLD"], dtype=np.float64),
-        "MAG_AUTO": np.asarray(raw["MAG_AUTO"], dtype=np.float64),
-        "FLUX_RADIUS": np.asarray(raw["FLUX_RADIUS"], dtype=np.float64),
-        "FLAGS": np.asarray(
-            raw.get("FLAGS", np.zeros(n_obj, dtype=np.int32)),
-            dtype=np.int32,
-        ),
-    }
-    if "BLEND_ID" in raw:
-        out["BLEND_ID"] = np.asarray(raw["BLEND_ID"], dtype=np.int64)
-    if "STAR_FLAG" in raw:
-        out["STAR_FLAG"] = np.asarray(raw["STAR_FLAG"], dtype=bool)
-    for b in BANDS:
-        ekey = f"EXTINCTION_{b}"
-        if ekey in raw:
-            out[ekey] = np.asarray(raw[ekey], dtype=np.float32)
-    return out
+    return catalogue_from_dict(raw, tile_id)
 
 
 def _start_worker(psf):
@@ -581,6 +591,54 @@ def fit_tile_arrays(
     return out, eng_name
 
 
+def _find_hsc_z_path(
+    tile_id: str | float | tuple[int, int],
+    hsc_z_dir: str | Path | None,
+) -> Path | None:
+    if not hsc_z_dir:
+        return None
+    zdir = Path(hsc_z_dir)
+    for name in tile.band_filenames(tile_id, "z"):
+        cand = zdir / name
+        if cand.exists():
+            return cand
+    return None
+
+
+def prepare_hsc_z(
+    cat: dict[str, np.ndarray],
+    tile_id: str | float | tuple[int, int],
+    hsc_z_dir: str | Path | None,
+    prepared_dir: str | Path | None,
+):
+    """Open Subaru z once, align it to the tile's bright resolved galaxies, and
+    write ``prepared_dir/hsc_z.{pkl,npy}`` for downstream shape-fit chunks."""
+    z_path = _find_hsc_z_path(tile_id, hsc_z_dir)
+    if z_path is None:
+        return None
+    from shapepipe.utilities import hsc as hsc_util
+
+    coadd = hsc_util.HscCoadd(z_path)
+    snr = cat.get("SNR_WIN")
+    bright = (cat["FLAGS"] == 0) & (snr > 50) if snr is not None else np.zeros(0, bool)
+    offset, align_error = None, None
+    try:
+        if not np.any(bright):
+            raise hsc_util.TooFewMatches("No bright reference objects for HSC z alignment.")
+        radius = cat["FLUX_RADIUS"]
+        counts, edges = np.histogram(radius[bright], bins=np.arange(0.5, 6.0, 0.05))
+        locus = edges[np.argmax(counts)] + 0.025
+        ref = bright & (radius > 1.3 * locus)
+        offset = hsc_util.galaxy_astrometric_offset(
+            coadd, cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
+        )
+    except hsc_util.TooFewMatches as exc:
+        align_error = str(exc)
+    if prepared_dir:
+        coadd.save_prepared(prepared_dir, offset=offset, align_error=align_error)
+    return coadd
+
+
 class TractorPhotometry:
     """Multi-band forward-model Tractor photometry stage for one UNIONS tile.
 
@@ -639,6 +697,10 @@ class TractorPhotometry:
         frostz_flux_mode: str = "shape_weighted",
         frostz_min_bands: int = 2,
         sp_run: str | Path | None = None,
+        cat: dict[str, np.ndarray] | None = None,
+        preloaded: dict[str, tuple[np.ndarray, np.ndarray | None, fits.Header]] | None = None,
+        hsc_z_dir: str | Path | None = None,
+        prepared_dir: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -656,6 +718,10 @@ class TractorPhotometry:
                 else None
             )
         )
+        self.cat = cat
+        self.preloaded = dict(preloaded) if preloaded else {}
+        self.hsc_z_dir = None if not hsc_z_dir else Path(hsc_z_dir)
+        self.prepared_dir = None if not prepared_dir else Path(prepared_dir)
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -695,29 +761,61 @@ class TractorPhotometry:
 
         """
         t_all = time.perf_counter()
-        cat = load_detection_catalogue(self.det_cat_path, self.tile_id)
+        cat = (
+            self.cat
+            if self.cat is not None
+            else load_detection_catalogue(self.det_cat_path, self.tile_id)
+        )
         ra = cat["XWIN_WORLD"]
         dec = cat["YWIN_WORLD"]
         n_cat = len(ra)
 
-        # Every band is located before any is read (a missing one raises), and
-        # one contiguous (B, H, W) stack allocated after the first is loaded.
+        # Every non-preloaded band is located before any is read (a missing one
+        # raises), and one contiguous (B, H, W) stack allocated after the first.
+        hsc_z_path = _find_hsc_z_path(self.tile_id, self.hsc_z_dir)
+        z_phot_path = None
         for b in self.bands:
-            tile.find_band_files(
+            if b in self.preloaded:
+                continue
+            img_p, _, _ = tile.find_band_files(
                 self.tile_id, b, self.band_dirs, sp_run=self.sp_run,
                 weightless=self.weightless_bands,
             )
+            if b == "z":
+                z_phot_path = img_p
+        same_z = (
+            hsc_z_path is not None
+            and z_phot_path is not None
+            and hsc_z_path.resolve() == z_phot_path.resolve()
+        )
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
         grid: dict[str, np.ndarray] = {}
 
         def _load_and_prep(band_name: str):
-            loaded = tile.load_band_image(
-                self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run,
-                weightless=self.weightless_bands,
-            )
-            img_b, iv_b, hdr_b, good_b = loaded
+            if band_name in self.preloaded:
+                raw_im, raw_iv, hdr_b = self.preloaded[band_name]
+                img_b, iv_b, good_b = tile.prepare_band_arrays(raw_im, raw_iv)
+            elif band_name == "z" and same_z:
+                from shapepipe.utilities.hsc import HscCoadd
+
+                pkl = self.prepared_dir / "hsc_z.pkl" if self.prepared_dir else None
+                coadd = (
+                    HscCoadd.load_prepared(pkl)
+                    if pkl is not None and pkl.exists()
+                    else prepare_hsc_z(cat, self.tile_id, self.hsc_z_dir, self.prepared_dir)
+                )
+                hdr_b = coadd.wcs_header.copy()
+                img_b, iv_b, good_b = tile.hsc_phot_from_raw(
+                    coadd.image, coadd.mask, coadd.variance, coadd.mask_bits
+                )
+                del coadd
+            else:
+                img_b, iv_b, hdr_b, good_b = tile.load_band_image(
+                    self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run,
+                    weightless=self.weightless_bands,
+                )
             if not grid:  # the first band sets the grid of all
                 x, y = tile.pixel_xy(hdr_b, ra, dec)
                 grid.update(x=x, y=y, clear=tile.clear_of_objects(
@@ -802,6 +900,14 @@ class TractorPhotometry:
             for slot in range(1, n_avail):
                 bn, infb = _load_into_slot(slot)
                 band_info[bn] = infb
+
+        if (
+            hsc_z_path is not None
+            and not same_z
+            and self.prepared_dir is not None
+            and not (self.prepared_dir / "hsc_z.pkl").exists()
+        ):
+            prepare_hsc_z(cat, self.tile_id, self.hsc_z_dir, self.prepared_dir)
 
         if "r" in bands_loaded:
             r = bands_loaded.index("r")

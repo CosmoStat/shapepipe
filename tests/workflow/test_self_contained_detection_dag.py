@@ -23,7 +23,7 @@ def test_default_detection_reads_the_psf(tmp_path, resolve_dag):
     gaia.write_bytes(b"placeholder")
     c = _make_campaign(tmp_path / "selfdet", gaia_star_cat=str(gaia))
     with resolve_dag(c) as r:
-        j = r.jobs_for("tile_detect")[0]
+        j = r.jobs_for("tile_photometry")[0]
         assert {"forest", "psf", "fe"}.issubset(set(j.input.keys()))
         assert f"SP_GAIA_STAR_CAT='{gaia}'" in j.params.pre
         m = r.jobs_for("final_cat_merge")[0]
@@ -72,7 +72,7 @@ def test_a_tile_reads_the_stars_of_the_whole_survey(tmp_path, resolve_dag):
     del c.config["gaia_binary_cat"]
     c.write_config()
     with resolve_dag(c) as r:
-        for job in r.jobs_for("tile_detect"):
+        for job in r.jobs_for("tile_photometry"):
             for key, name in (("STAR", "gaia_dr3_unions.h5"), ("BINARY", "gaia_dr4_unions.h5")):
                 assert (f"export SP_GAIA_{key}_CAT='{c.root}/inputs/aux/{name}'"
                         in job.params.pre)
@@ -115,7 +115,8 @@ def test_photometry_and_photoz_follow_their_inputs(
     }[case]
     c = _make_campaign(tmp_path / "campaign", **extra)
     with resolve_dag(c) as r:
-        assert ("tile_tractor" in r.rule_names) is measured
+        for job in r.jobs_for("tile_photometry"):
+            assert ("SP_TRACTOR_BANDS" in job.params.pre) is measured
         assert r.jobs_for("tile_make_cat")
 
 
@@ -142,7 +143,7 @@ def test_photometry_reads_what_sp_stage_fetched(
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r", **tractor}, gaia_colour_cat="none")
     with resolve_dag(c) as r:
         tiles = f"{c.root}/inputs/{c.name}/tiles"
-        for job in r.jobs_for("tile_tractor"):
+        for job in r.jobs_for("tile_photometry"):
             lines = job.params.pre.split("\n")
             assert f"export SP_TRACTOR_BAND_DIRS='{tiles}'" in lines
             assert f"export SP_TRACTOR_DUST_MAP='{dust.format(root=c.root)}'" in lines
@@ -159,11 +160,11 @@ def test_photoz_colours_go_to_a_psf_that_has_a_colour_term(
                        tractor=tractor, frostz=frostz, gaia_colour_cat="none")
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_vignets"):
-            table = str(c.tile_manifest(job.wildcards.tile, "tile_tractor"))
+            table = str(c.tile_manifest(job.wildcards.tile, "tile_photometry"))
             assert ("SP_FROSTZ_SED" in job.params.pre) is chromatic
             assert table in map(str, job.input)
         for job in r.jobs_for("tile_make_cat"):
-            table = str(c.tile_manifest(job.wildcards.tile, "tile_tractor"))
+            table = str(c.tile_manifest(job.wildcards.tile, "tile_photometry"))
             assert "export SP_FROSTZ_SED=" in job.params.pre
             assert table in map(str, job.input)
             assert ("SP_CHROMATIC_PSF" in job.params.pre) is chromatic
@@ -183,16 +184,16 @@ def test_tractor_products_outlive_tile_cleanup(tmp_path, resolve_dag, frostz):
                        frostz=frostz_cfg if frostz else {"bundle": ""})
     with resolve_dag(c) as r:
         targets = {str(f) for f in r.jobs_for("all")[0].input}
-        for job in r.jobs_for("tile_tractor"):
+        for job in r.jobs_for("tile_photometry"):
             tile = job.wildcards.tile
             phot = {str(f) for f in job.output if str(f).endswith(".parquet")}
             assert phot and phot <= targets
-            assert str(c.tile_manifest(tile, "tile_tractor")) not in targets
+            assert str(c.tile_manifest(tile, "tile_photometry")) not in targets
             cat = next(j for j in r.jobs_for("tile_make_cat")
                        if j.wildcards.tile == tile)
             clean = next(j for j in r.jobs_for("clean_tile")
                          if j.wildcards.tile == tile)
-            assert (str(c.tile_manifest(tile, "tile_tractor"))
+            assert (str(c.tile_manifest(tile, "tile_photometry"))
                     in {str(f) for f in cat.input})
             assert {str(f) for f in cat.output} & {str(f) for f in clean.input}
             exports = cat.params.pre
@@ -214,7 +215,7 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
         config_dir = r.namespace["CONFIG_DIR"]
         inis = {name for job in r.jobs if job.shellcmd
                 for name in re.findall(r'-c "\$SP_CONFIG/([^"]+)"', job.shellcmd)}
-        assert "config_tile_Tr.ini" in inis
+        assert "config_tile_Ph.ini" in inis
         for name in inis:
             assert (config_dir / name).is_file(), name
         for path in r.namespace["FINAL_CAT_EXTRA_PARAMS"]:
@@ -241,7 +242,7 @@ def test_default_photoz_weights_resolve_to_inputs_aux_and_custom_path_is_checked
     c = _make_campaign(tmp_path / "campaign", tractor={"bands": "u,r"},
                        gaia_colour_cat="none")
     with resolve_dag(c) as r:
-        for job in r.jobs_for("tile_tractor"):
+        for job in r.jobs_for("tile_photometry"):
             assert (f"export SP_FROSTZ_BUNDLE='{c.root}/inputs/aux/frostz_bundle-v2-own.npz'"
                     in job.params.pre)
     c2 = _make_campaign(tmp_path / "custom", tractor={"bands": "u,r"},

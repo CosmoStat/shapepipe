@@ -27,8 +27,11 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     campaign = Campaign(tmp_path / "campaign", input_type, psf_model)
     if example:
         campaign.apply_example(example)
-    rules, ngmix, merge = _plan(campaign, resolve_dag)
-    assert "tile_tractor" not in rules
+    with resolve_dag(campaign) as dag:
+        ph_pre = dag.jobs_for("tile_photometry")[0].params.pre
+        ngmix = dag.jobs_for("tile_ngmix")[0].shellcmd
+        merge = dag.jobs_for("final_cat_merge")[0].shellcmd
+    assert "SP_TRACTOR_BANDS" not in ph_pre
     assert "config_tile_Ng.ini" in ngmix
     assert "final_cat_per_image.param" in merge
 
@@ -61,10 +64,13 @@ def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag)
     with resolve_dag(campaign) as dag:
         rules = dag.rule_names
         tiles = campaign.root / "inputs" / campaign.name / "tiles"
+        ph = dag.jobs_for("tile_photometry")[0].params.pre
         ngmix = dag.jobs_for("tile_ngmix")[0].params.pre
         psf = dag.jobs_for("exp_psf")[0].params.pre
         merge = dag.jobs_for("final_cat_merge")[0].shellcmd
-    assert {"tile_tractor", "tile_aperture"} <= rules
+    assert {"tile_photometry", "tile_aperture"} <= rules
+    assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in ph
+    assert f"export SP_HSC_Z_DIR='{tiles}'" in ph
     assert f"export SP_HSC_Z_DIR='{tiles}'" in ngmix
     assert "export SP_PSFEX_REG_PRIOR='stack5'" in psf
     assert f"export SP_GAIA_COLOUR_CAT='{campaign.root}/inputs/aux/gaia_dr3_unions.h5'" in psf

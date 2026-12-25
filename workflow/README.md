@@ -96,8 +96,7 @@ then `compare` the two summaries.
 |---|---|---|
 | masks and weights | `exp_split`, `exp_weightmask` | splits an exposure by CCD, masks saturation, bleed trails, cosmic rays and satellite trails, makes inverse-variance weights |
 | PSF | `exp_psf` | selects stars, takes the sky left around each off its stamp, and fits the PSF to the pixels of those Gaia DR4 shows to be single, all 40 CCDs together, with a term for each star's colour |
-| detection | `exp_psf`, `tile_detect` | finds, splits and measures the stars of each CCD and the objects of the coadd, which is filtered with its own PSF, with ShapePipe's own code (`utilities/detection.py`) |
-| photometry, photo-z | `tile_tractor` | fits every object in every band with Tractor, then frostz's redshift and spectrum |
+| detection, photometry, photo-z | `tile_photometry` | detects objects on the r coadd, prepares shared tile planes, fits every object in every band with Tractor, and computes frostz photo-z and spectral moments |
 | PSF at the galaxies | `tile_vignets` | the PSF of each exposure at each galaxy's position and colour |
 | shapes | `tile_ngmix` | metacalibration; detects again on each of the five images, and fits |
 | photometry on each image | `tile_aperture` | fluxes and photo-z of every row on its own five images |

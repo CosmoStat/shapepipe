@@ -72,8 +72,8 @@ def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
 
 def test_photometry_runs_eight_processes(plan, photometry, colours):
     _, jobs, _ = plan(**photometry, gaia_colour_cat=colours)
-    tractor = jobs["tile_tractor"]
-    assert "export SP_TRACTOR_N_WORKERS=8\n" in tractor.shellcmd
+    phot = jobs["tile_photometry"]
+    assert "export SP_TRACTOR_N_WORKERS=8\n" in phot.shellcmd
 
 
 @pytest.mark.parametrize("prior, fitted", [
@@ -142,7 +142,7 @@ def test_named_star_colours_ignored_warn_when_colour_term_dropped(
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
 def test_a_fitted_psf_makes_the_detection_filters(plan, mode):
     exports, _, _ = plan(mode)
-    assert exports["tile_detect"]["SP_PSF"] == "psfex"
+    assert exports["tile_photometry"]["SP_PSF"] == "psfex"
 
 
 def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
@@ -150,8 +150,8 @@ def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
     exports, jobs, log = plan("image_sims", "fake")
     assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
     assert "SP_PSFEX_REG_PRIOR" not in exports["exp_psf"]
-    assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
-    assert exports["tile_detect"]["SP_PSF"] == "fake"
+    assert '-c "$SP_CONFIG/config_tile_Ph.ini"' in jobs["tile_photometry"].shellcmd
+    assert exports["tile_photometry"]["SP_PSF"] == "fake"
     assert "colour" not in log
 
 

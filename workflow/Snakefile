@@ -366,15 +366,15 @@ APERTURE_PARAM = CONFIG_DIR / "final_cat_aperture.param"
 def tractor_phot(tile):
     """The tile's photometry in the work."""
     return (
-        f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+        f"{tile_dir(tile)}/output/run_sp_tile_Ph/tile_photometry_runner/output/"
         f"tractor_phot-{tile.replace('.', '-')}.parquet"
     )
 
 
 def frostz_sed(tile):
-    """The tile's photo-z and spectral moments in the work, written by tile_tractor."""
+    """The tile's photo-z and spectral moments in the work, written by tile_photometry."""
     return (
-        f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+        f"{tile_dir(tile)}/output/run_sp_tile_Ph/tile_photometry_runner/output/"
         f"frostz_sed-{tile.replace('.', '-')}.parquet"
     )
 
@@ -388,7 +388,7 @@ def tractor_targets():
 
 
 def frostz_targets():
-    """Each tile's published frostz table, from tile_tractor."""
+    """Each tile's published frostz table, from tile_photometry."""
     if not FROSTZ_PHOTOZ:
         return []
     return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
@@ -527,8 +527,8 @@ def sp_shell(stage, config_name, *, pre="", post="", batch="{threads}"):
 # `threads`: exposures use densities 1..12 (exp_split 1, exp_psf 16 for 2..8
 # threads, exp_weightmask 36 for 4 threads = 9/core, exp_persist/maps/clean 12),
 # and tiles use densities 20..80 (tile_ngmix 20, tile_vignets 240 for 8 threads,
-# tile_tractor 40*threads, tile_detect 240 for 4 threads, setup 60, tile_aperture
-# 70*threads, tile_merge_cats/tile_make_cat/clean_tile 80). A ready tile always
+# tile_photometry 60*threads, setup 60, tile_aperture 70*threads,
+# tile_merge_cats/tile_make_cat/clean_tile 80). A ready tile always
 # outranks exposures per core, multi-core tile stages outrank single-core ngmix
 # chunks so no tile's Tractor is starved into a late tail, and masking outranks
 # PSF fits across every thread override.

@@ -14,7 +14,7 @@ from tests.workflow.harness import Campaign
 BASE_RULES = {
     "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
     "exp_get_images", "exp_split", "exp_psf", "clean_exposure",
-    "tile_exp_forest", "tile_merge_headers", "tile_detect", "tile_vignets",
+    "tile_exp_forest", "tile_merge_headers", "tile_photometry", "tile_vignets",
     "tile_ngmix", "tile_merge_cats", "tile_make_cat", "clean_tile",
     "final_cat_merge",
 }
@@ -36,7 +36,7 @@ def test_rule_set_matches_input_mode(campaign, dag):
 def test_a_simulated_tile_keeps_its_r_image_for_the_photometry(campaign, dag):
     """Tractor and the apertures find a simulated tile's r image and weight only
     where tile_get_images put them; data's are in inputs.tiles too."""
-    for job in dag.jobs_for("tile_detect"):
+    for job in dag.jobs_for("tile_photometry"):
         assert ("run_sp_tile_Git" in job.shellcmd) is (campaign.input_type == "data")
 
 
@@ -256,7 +256,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         steps = [job for job in dag.jobs if "shapepipe_run" in (job.shellcmd or "")]
-        assert {"exp_psf", "tile_detect", "tile_tractor", "tile_aperture"} <= {
+        assert {"exp_psf", "tile_photometry", "tile_aperture"} <= {
             job.rule.name for job in steps}
         for job in steps:
             assert job.shellcmd.startswith(
@@ -264,7 +264,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
                 " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
             )
         density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
-        assert density["tile_aperture"] > density["tile_tractor"] > density["tile_vignets"] > density["tile_ngmix"]
+        assert density["tile_aperture"] > density["tile_photometry"] > density["tile_vignets"] > density["tile_ngmix"]
 
 
 def test_a_tile_that_can_finish_goes_before_new_exposures(dag):

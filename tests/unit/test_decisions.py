@@ -623,11 +623,11 @@ def test_repository_decisions_have_sites_and_all_values_match():
             "FILE_PATTERN",
         ),
         (
-            "workflow/config/cfis/config_tile_Sx.ini",
+            "workflow/config/cfis/config_tile_Ph.ini",
             "\nTHRESHOLD = 1.0",
             "\nTHRESHOLD = 1.5",
             "detection.detection_threshold_policy",
-            "TILE_DETECTION_RUNNER.THRESHOLD",
+            "TILE_PHOTOMETRY_RUNNER.THRESHOLD",
         ),
         (
             "workflow/config/cfis/star_selection_gaia_single.setools",

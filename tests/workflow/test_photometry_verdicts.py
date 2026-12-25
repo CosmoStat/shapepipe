@@ -1,4 +1,4 @@
-"""What tile_tractor records of its tiles, and what the run
+"""What tile_photometry records of its tiles, and what the run
 report says of them: the rules' own shells run on a stand-in shapepipe_run."""
 
 import json
@@ -28,7 +28,7 @@ def _run(job, tmp_path, products):
     store = tmp_path / "module"
     stub = tmp_path / "bin" / "shapepipe_run"
     stub.parent.mkdir(exist_ok=True)
-    stage = "run_sp_tile_Tr/tractor_runner"
+    stage = "run_sp_tile_Ph/tile_photometry_runner"
     stub.write_text(
         "#!/bin/bash\n"
         f'out="$SP_RUN/output/{stage}/output"; mkdir -p "$out"\n'
@@ -52,11 +52,11 @@ def _report(campaign):
 
 
 @pytest.mark.parametrize("photoz, n_stars, written, status", [
-    (True, 40, ("phot", "sed"), "complete"),
-    (True, 0, ("phot", "sed"), "warn"),
-    (True, 40, ("phot",), "failed"),
+    (True, 40, ("sexcat", "phot", "sed"), "complete"),
+    (True, 0, ("sexcat", "phot", "sed"), "warn"),
+    (True, 40, ("sexcat", "phot"), "failed"),
     (True, 40, (), "failed"),
-    (False, 40, ("phot",), "complete"),
+    (False, 40, ("sexcat", "phot"), "complete"),
 ])
 def test_photometry_reports_its_verdict(
         tmp_path, resolve_dag, photoz, n_stars, written, status):
@@ -67,14 +67,16 @@ def test_photometry_reports_its_verdict(
     campaign.config.update(
         tractor=tractor, gaia_colour_cat="none", frostz=frostz if photoz else {"bundle": ""})
     campaign.write_config()
-    files = {"phot": "tractor_phot-124-220.parquet",
+    files = {"sexcat": "sexcat-124-220.fits",
+             "phot": "tractor_phot-124-220.parquet",
              "sed": "frostz_sed-124-220.parquet"}
     (tmp_path / "module").mkdir()
+    (tmp_path / "module" / files["sexcat"]).write_text("sexcat")
     _photometry_table(tmp_path / "module" / files["phot"], n_stars)
     (tmp_path / "module" / files["sed"]).write_text("photo-z")
 
     with resolve_dag(campaign) as dag:
-        job, = [j for j in dag.jobs_for("tile_tractor") if j.wildcards.tile == TILE]
+        job, = [j for j in dag.jobs_for("tile_photometry") if j.wildcards.tile == TILE]
         res = _run(job, tmp_path, [files[name] for name in written])
         report = _report(campaign)
         published = {p for p in map(str, job.output)
@@ -84,9 +86,9 @@ def test_photometry_reports_its_verdict(
     assert (res.returncode == 0) is (status != "failed"), res.stderr
     assert published == (declared if status != "failed" else set())
     stages = report["tile_stages"]
-    assert stages["tile_tractor"][status] == [TILE]
+    assert stages["tile_photometry"][status] == [TILE]
     row = next(r for r in report["tiles"] if r["unit"] == TILE)
     assert row["n_bad_stages"] == len(stages) - (status == "complete")
     if not n_stars:
-        manifest = json.loads(campaign.tile_manifest(TILE, "tile_tractor").read_text())
+        manifest = json.loads(campaign.tile_manifest(TILE, "tile_photometry").read_text())
         assert "no object of the tile has photometry" in str(manifest["failures"])

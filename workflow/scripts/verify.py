@@ -40,11 +40,11 @@ DEFAULT_TILES = ["592.232"]
 STAGES = {
     "prepare": ["tile_find_exposures"],
     "psf": ["star_cat_merge"],
-    "detect": ["tile_detect"],
+    "detect": ["tile_photometry"],
     "vignets": ["star_cat_merge", "tile_vignets"],
     "all": [],
 }
-SEXCAT = "tiles/{0:.2}/{0}/output/run_sp_tile_Sx/tile_detection_runner/output/sexcat-{1}.fits"
+SEXCAT = "tiles/{0:.2}/{0}/output/run_sp_tile_Ph/tile_photometry_runner/output/sexcat-{1}.fits"
 
 def git_info(repo: Path) -> dict:
     def run(*args: str) -> str:
