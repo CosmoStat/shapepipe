@@ -1129,6 +1129,121 @@ def test_psf_wing_correction_recovers_moffat_wings():
     assert abs((f_fit * wing) / 1000.0 - 1.0) < 0.02
 
 
+def _add_gaussian_star(img, sx, sy, fwhm, flux=5000.0):
+    sig = fwhm / 2.354820045
+    h = int(np.ceil(5.0 * sig)) + 2
+    y0, y1 = max(0, int(sy) - h), min(img.shape[0], int(sy) + h + 1)
+    x0, x1 = max(0, int(sx) - h), min(img.shape[1], int(sx) + h + 1)
+    yy, xx = np.mgrid[y0:y1, x0:x1]
+    g = np.exp(-0.5 * ((xx - sx) ** 2 + (yy - sy) ** 2) / (sig * sig))
+    img[y0:y1, x0:x1] += (flux * g / (2.0 * np.pi * sig * sig)).astype(np.float32)
+
+
+def test_nearest_star_psfs_stays_on_local_side_of_seeing_edge():
+    """Eight sharp stars inside a corner region are not outvoted by 25
+    blurry stars across an exposure edge (PSF_STARS = 12)."""
+    size = 1000
+    img = np.zeros((size, size), dtype=np.float32)
+    ivar = np.ones((size, size), dtype=np.float32)
+    xs, ys = [], []
+    # 8 sharp stars (FWHM 2.5 px) in the bottom-left corner [0..160, 0..160]
+    for sx, sy in [
+        (45, 45), (85, 45), (125, 45), (45, 85),
+        (85, 85), (125, 85), (45, 125), (85, 125),
+    ]:
+        _add_gaussian_star(img, float(sx), float(sy), fwhm=2.5)
+        xs.append(float(sx))
+        ys.append(float(sy))
+    # 25 blurry stars (FWHM 4.5 px) across the edge in x >= 260
+    for sx in np.linspace(260.0, 920.0, 5):
+        for sy in np.linspace(60.0, 920.0, 5):
+            _add_gaussian_star(img, float(sx), float(sy), fwhm=4.5)
+            xs.append(float(sx))
+            ys.append(float(sy))
+    psf, _, _, _ = tile.nearest_star_psfs(
+        img, ivar, np.array(xs), np.array(ys)
+    )
+    assert abs(tile.psf_fwhm_pix(psf[0]) - 2.5) < 0.3
+    assert abs(tile.psf_fwhm_pix(psf[-1]) - 4.5) < 0.3
+
+
+def test_star_stamps_drops_cr_clipped_cores_and_resists_crowding():
+    """Sky-weight coadds drop CR-clipped star cores (ivar drop at center) and
+    ignore bright neighbor stars in the 32-40 px sky ring, while Poisson-weight
+    coadds keep all stars."""
+    size = 900
+    img = np.zeros((size, size), dtype=np.float32)
+    ivar = np.ones((size, size), dtype=np.float32)
+    rng = np.random.default_rng(42)
+
+    # 24 unclipped sharp stars (FWHM 3.0 px) with crowded neighbors in their
+    # 32-40 px sky annulus (simulating a globular cluster halo like M13).
+    xs, ys = [], []
+    grid = [(sx, sy) for sx in np.linspace(90, 810, 6) for sy in np.linspace(90, 810, 4)]
+    for sx, sy in grid:
+        _add_gaussian_star(img, sx, sy, fwhm=3.0, flux=5000.0)
+        for ang in np.linspace(0, 2 * np.pi, 10, endpoint=False):
+            _add_gaussian_star(
+                img, sx + 36.0 * np.cos(ang), sy + 36.0 * np.sin(ang),
+                fwhm=3.5, flux=400.0,
+            )
+        xs.append(sx)
+        ys.append(sy)
+
+    # 36 CR-clipped blurry stars (FWHM 4.8 px) whose central weight dropped 50%.
+    for sx in np.linspace(135, 765, 6):
+        for sy in np.linspace(135, 765, 6):
+            _add_gaussian_star(img, sx, sy, fwhm=4.8, flux=5000.0)
+            ix, iy = int(round(sx)), int(round(sy))
+            ivar[iy - 1 : iy + 2, ix - 1 : ix + 2] = 0.5
+            xs.append(sx)
+            ys.append(sy)
+
+    xs_a, ys_a = np.array(xs), np.array(ys)
+    img += rng.normal(0.0, 0.2, img.shape).astype(np.float32)
+
+    psf, _, _, _ = tile.nearest_star_psfs(img, ivar, xs_a, ys_a)
+    assert abs(tile.psf_fwhm_pix(psf[0]) - 3.0) < 0.3
+    yy, xx = np.mgrid[-20:21, -20:21]
+    rr = np.hypot(xx, yy)
+    assert np.median(psf[0][(rr > 15) & (rr <= 20)]) > -2e-5
+    ix0, iy0 = int(round(grid[0][0])), int(round(grid[0][1]))
+    sub = img[iy0 - 20 : iy0 + 21, ix0 - 20 : ix0 + 21]
+    f_fit = float(np.sum(sub * psf[0]) / np.sum(psf[0] ** 2))
+    assert abs(f_fit / 5000.0 - 1.0) < 0.03
+
+    _, _, _, _, clipped = tile.star_stamps(
+        img, ivar, xs_a, ys_a, return_clipped=True
+    )
+    assert (~clipped).sum() == len(grid)
+    assert clipped.sum() == len(xs) - len(grid)
+
+    # Poisson-variance map with mixed bright and faint stars: bright stars have
+    # low core ivar while faint stars have ~flat ivar; none should be flagged.
+    img_p = img.copy()
+    faint_x, faint_y = [], []
+    for sx in np.linspace(120, 780, 4):
+        for sy in np.linspace(120, 780, 4):
+            _add_gaussian_star(img_p, sx, sy, fwhm=3.0, flux=15.0)
+            faint_x.append(sx)
+            faint_y.append(sy)
+    ivar_poisson = (1.0 / (1.0 + 0.05 * np.maximum(img_p, 0.0))).astype(np.float32)
+    _, _, _, _, clipped_p = tile.star_stamps(
+        img_p,
+        ivar_poisson,
+        np.concatenate([xs_a[: len(grid)], faint_x]),
+        np.concatenate([ys_a[: len(grid)], faint_y]),
+        return_clipped=True,
+    )
+    assert not clipped_p.any()
+
+    # Empty / NaN star inputs return empty arrays cleanly.
+    st_e, _, _, _, cl_e = tile.star_stamps(
+        img, ivar, np.array([np.nan, 5.0]), np.array([50.0, 5.0]), return_clipped=True
+    )
+    assert len(st_e) == 0 and len(cl_e) == 0
+
+
 def test_shape_weighted_asymmetric_shifted_psf_invariance():
     """Shifted asymmetric PSFs recover exact point-source flux and zero colour bias."""
     stamp_s = 48

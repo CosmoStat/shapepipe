@@ -202,6 +202,40 @@ def test_stars_are_found_on_both_sides_of_a_jump_in_seeing():
     assert chosen[~star].sum() < 0.15 * chosen.sum()
 
 
+def test_stars_are_found_across_large_seeing_jump():
+    """Seeing jumps by >50% across an exposure edge (both sharp-to-blurry and
+    blurry-to-sharp corner) still recover the local stellar locus."""
+    rng = np.random.default_rng(11)
+    n = 1800
+    x, y = rng.uniform(0, 1e4, (2, n))
+    star = np.arange(n) < 600
+    none = np.zeros(n, np.int32)
+    mag = rng.uniform(18.2, 20.4, n)
+
+    # Sharp half (1.35 px) vs blurry half (2.20 px, ratio 1.63).
+    fr_a = np.where(
+        star,
+        np.where(y < 5000, 1.35, 2.20) + rng.normal(0, 0.03, n),
+        rng.uniform(2.6, 6.0, n),
+    )
+    chosen_a, _ = nd.select_tile_stars(mag, fr_a, none, none, x, y)
+    for side in (y < 4500, y > 5500):
+        assert chosen_a[star & side].mean() > 0.9
+    assert chosen_a[~star].sum() < 0.05 * chosen_a.sum()
+
+    # Blurry majority (2.30 px) with a sharp quadrant (1.70 px, ratio 0.74).
+    corner = (x < 5000) & (y > 5000)
+    fr_b = np.where(
+        star,
+        np.where(corner, 1.70, 2.30) + rng.normal(0, 0.03, n),
+        rng.uniform(2.6, 6.0, n),
+    )
+    chosen_b, _ = nd.select_tile_stars(mag, fr_b, none, none, x, y)
+    assert chosen_b[star & (x < 4500) & (y > 5500)].mean() > 0.85
+    assert chosen_b[star & (y < 4500)].mean() > 0.9
+    assert chosen_b[~star].sum() < 0.05 * chosen_b.sum()
+
+
 def test_native_columns_through_the_catalogue(tmp_path, monkeypatch):
     """The columns' values, as make_cat reads them from the file; and a tile
     without objects."""
