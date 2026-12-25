@@ -312,22 +312,18 @@ decisions:
       psf_noise_1em5:
         label: PSF_NOISE 1e-5
   defect_flagging:
-    label: Adaptive exposure defects on tile objects
+    label: Defect columns of tile objects
     rationale: >-
-      [HARDCODED] We retain every instrument bit by OR'ing exposure flag pixels on the object's
-      tile footprint (seg == obj_id), sampled on each exposure grid, across epochs kept after
-      the fraction and footprint cuts. NGMIX_IMAFLAGS_ISO invents no bit for unflagged
-      zero-weight or off-tile pixels. NGMIX_N_EPOCH_INTERP_ISO counts kept epochs with an
-      interpolated defect on that footprint, including those unflagged pixels. Missing, empty,
-      or stamp-edge-touching footprints give -1 in both columns because completeness is
-      unknown. Never-fit rows retain the existing count convention of 0. The Napoli
-      collaboration decision requests adaptive exposure flags propagated to tile objects.
-      Stamp-wide diagnostics count a distant defect equally for small and large objects. The
-      coadd footprint avoids exposure detection matching; labels are projected through both
-      WCSs before any epoch cut. These columns impose no cut and do not alter the fits.
+      [HARDCODED] NGMIX_N_EPOCH_INTERP counts the epochs with an interpolated defect pixel
+      anywhere in the stamp, and NGMIX_MIN_DIST_INTERP and NGMIX_MIN_DIST_NOISEFILL give the
+      distance of the nearest interpolated and noise-filled one from its centre. They count a
+      distant defect equally for small and large objects. Counting only defects on the object's
+      own footprint needs the footprint on every exposure's pixel grid, and the search on the
+      five metacalibrated images has no such footprint. These columns impose no cut and do not
+      alter the fits.
     options:
       footprint_or_and_interp_epochs:
-        label: Footprint IMAFLAGS_ISO OR plus interpolated-epoch count
+        label: OR of instrument flags and interpolated-epoch count on the object's own footprint
       stamp_wide_only:
         label: Stamp-wide interpolated count and minimum distances only
   defect_fill:

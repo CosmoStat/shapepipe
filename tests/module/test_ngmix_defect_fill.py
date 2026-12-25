@@ -119,8 +119,6 @@ def test_defect_diagnostics_summarise_epochs():
         stamp.record_defects(defect, interpolated_defects(defect, flag))
     assert stamp.defect_diagnostics() == {
         "n_epoch_interp": 2,
-        "imaflags_iso": 0,
-        "n_epoch_interp_iso": 0,
         "min_dist_interp": 7.0,
         "min_dist_noisefill": 13.0,
     }

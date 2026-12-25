@@ -151,7 +151,8 @@ def hsc_columns(band):
 
     Per metacal type whether the fit had the band, and the band's S/N and
     flux; and the band's PSF shape and size, original and reconvolved, in the
-    names that contain ``psf``. ``s2n_r``, the S/N of the r epochs alone, joins
+    names that contain ``psf``. All but the first are NaN where the fit did not
+    have the band. ``s2n_r``, the S/N of the r epochs alone, joins
     them once (``s2n`` is that of all fitted bands).
     """
     return [f"{key}_{band}" for key in ("hsc", "s2n", "flux", "flux_err")] + [
@@ -253,10 +254,7 @@ def empty_metacal_output(hsc_bands=()):
         "n_epoch_model",
         "n_epoch_failed",
         "mcal_types_fail",
-        "neighbour_flag",
         "n_epoch_interp",
-        "imaflags_iso",
-        "n_epoch_interp_iso",
         "min_dist_interp",
         "min_dist_noisefill",
         "nfev_fit",
@@ -426,8 +424,6 @@ class Postage_stamp:
         self.epoch_failures = []
         self.unit_noise = []
         self.n_epoch_interp = 0
-        self.imaflags_iso = 0
-        self.n_epoch_interp_iso = 0
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
@@ -470,8 +466,6 @@ class Postage_stamp:
         """Return defect diagnostic columns, with -1 for an absent distance."""
         return {
             "n_epoch_interp": self.n_epoch_interp,
-            "imaflags_iso": self.imaflags_iso,
-            "n_epoch_interp_iso": self.n_epoch_interp_iso,
             "min_dist_interp": (
                 float(self.min_dist_interp)
                 if np.isfinite(self.min_dist_interp) else -1.0
@@ -661,11 +655,7 @@ class Ngmix:
                 out["n_epoch_model"].append(row["n_epoch_model"])
                 out["n_epoch_failed"].append(row["n_epoch_failed"])
                 out["mcal_types_fail"].append(mcal_types_fail)
-                out["neighbour_flag"].append(row["neighbour_flag"])
-                for key in (
-                    "n_epoch_interp", "min_dist_interp", "min_dist_noisefill",
-                    "imaflags_iso", "n_epoch_interp_iso",
-                ):
+                for key in ("n_epoch_interp", "min_dist_interp", "min_dist_noisefill"):
                     out[key].append(row[key])
                 out["nfev_fit"].append(fit.get("nfev", -1))
                 for psf_key in (
@@ -706,11 +696,11 @@ class Ngmix:
                 if self._hsc_paths:
                     out["s2n_r"].append(fit.get("s2n_r", fit.get("s2n", np.nan)))
                 for band in self._hsc_paths:
-                    for col in hsc_columns(band):
-                        out[col].append(
-                            row[col] if "psf" in col
-                            else fit.get(col, 0 if col == f"hsc_{band}" else np.nan)
-                        )
+                    joint = fit.get(f"hsc_{band}", 0)
+                    out[f"hsc_{band}"].append(joint)
+                    for col in hsc_columns(band)[1:]:
+                        source = row if "psf" in col else fit
+                        out[col].append(source.get(col, np.nan) if joint else np.nan)
 
         return output_dict
 
@@ -825,7 +815,6 @@ class Ngmix:
                     n_flagged += 1
                 for res in rows:
                     res["obj_id"] = obj_id
-                    res["neighbour_flag"] = -1
                     res["n_epoch_model"] = psf_res["n_epoch"]
                     res["n_epoch_failed"] = len(stamp.epoch_failures)
                     res.update(stamp.defect_diagnostics())
@@ -1014,8 +1003,6 @@ class Ngmix:
                     stamp.record_defects(
                         defect, interpolated_defects(defect, planes[1])
                     )
-                # No tile footprint says which defects touch the galaxy.
-                stamp.imaflags_iso = stamp.n_epoch_interp_iso = -1
                 rows = [items[i] for i in idx_group]
                 for row, sky in rows:
                     place(row, *sky_offset(ra0, dec0, *sky))
