@@ -114,7 +114,6 @@ from .hankel import (  # noqa: E402
 _INV_LN10 = np.float32(1.0 / np.log(10.0))
 _DN = np.float32((HN_MAX - HN_MIN) / (HN_KNOTS - 1))
 _DQ = np.float32((LOGQ_MAX - LOGQ_MIN) / (Q_KNOTS - 1))
-_Q_MIN = np.float32(10.0**LOGQ_MIN)
 _PRIOR_SIG = np.asarray(PRIOR_SIG, dtype=np.float32)
 _THETA_LO = np.array(
     [-DX_MAX_PIX, -DX_MAX_PIX, np.log(RE_MIN_PIX), N_MIN, -G_MAX, -G_MAX],
@@ -267,7 +266,6 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
 
     ``tbl`` holds the coefficients ``spline`` of :func:`.hankel.hankel_table`.
     """
-    re = jnp.exp(logre)
     g_sq = g1 * g1 + g2 * g2
     denom = jnp.maximum(1.0 - g_sq, 1e-3)
     inv = 1.0 / denom
@@ -281,8 +279,8 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     u_raw = mxx * kx2 + mxy * two_kx_ky + myy * ky2
     u_pos = jnp.maximum(u_raw, 0.0)
     u_safe = u_pos + 1e-30
-    q = re * jnp.sqrt(u_safe)
-    logq = jnp.log10(jnp.maximum(q, _Q_MIN))
+    # Not log10(exp(logre) * ...), whose rounding the whole image would share.
+    logq = logre * _INV_LN10 + np.float32(0.5) * jnp.log10(u_safe)
 
     # The index is one number a source: its spline is summed once, over whole
     # rows, and each pixel reads the profile and its slope in n along q alone.
@@ -296,7 +294,7 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     def read(weights, at):
         return sum(w * v for w, v in zip(weights, at))
 
-    near, far = q < _Q_MIN, logq > LOGQ_MAX
+    near, far = logq < LOGQ_MIN, logq > LOGQ_MAX
     amp = jnp.where(
         point | near, 1.0, jnp.where(far, 0.0, read(w_q, knots))
     )
