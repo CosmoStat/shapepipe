@@ -941,6 +941,7 @@ def star_stamps(
     r_norm: float = 12.0,
     r_sky: tuple[float, float] = (32.0, 40.0),
     return_clipped: bool = False,
+    return_indices: bool = False,
 ) -> tuple[np.ndarray, ...]:
     """Cut out stars, centred and of unit flux.
 
@@ -991,6 +992,7 @@ def star_stamps(
     xs_in = np.asarray(x_star, dtype=np.float64)
     ys_in = np.asarray(y_star, dtype=np.float64)
     finite = np.isfinite(xs_in) & np.isfinite(ys_in)
+    idx_in = np.flatnonzero(finite)
     xs_in, ys_in = xs_in[finite], ys_in[finite]
     ix = np.round(xs_in).astype(int)
     iy = np.round(ys_in).astype(int)
@@ -1000,14 +1002,18 @@ def star_stamps(
         & (iy > cut_half)
         & (iy < height - cut_half - 1)
     )
+    idx_ok = idx_in[ok]
     ix, iy = ix[ok], iy[ok]
     xs, ys = xs_in[ok], ys_in[ok]
     if len(ix) == 0:
         empty = np.empty((0, psf_size, psf_size), dtype=np.float64)
         e1 = np.empty(0, dtype=np.float64)
+        out_empty: list[np.ndarray] = [empty, e1, e1, e1]
         if return_clipped:
-            return empty, e1, e1, e1, np.empty(0, dtype=bool)
-        return empty, e1, e1, e1
+            out_empty.append(np.empty(0, dtype=bool))
+        if return_indices:
+            out_empty.append(np.empty(0, dtype=np.int64))
+        return tuple(out_empty)
 
     offsets = np.arange(-cut_half, cut_half + 1)
     big_stamps = img[
@@ -1086,9 +1092,12 @@ def star_stamps(
             cr_clipped = w_rat <= 0.85
 
     stamps = stamps[clean] / flux[clean, None, None]
+    out_res: list[np.ndarray] = [stamps, xs[clean], ys[clean], snr]
     if return_clipped:
-        return stamps, xs[clean], ys[clean], snr, cr_clipped
-    return stamps, xs[clean], ys[clean], snr
+        out_res.append(cr_clipped)
+    if return_indices:
+        out_res.append(idx_ok[clean])
+    return tuple(out_res)
 
 
 def stack_stars(stamps: np.ndarray) -> np.ndarray:
@@ -1191,6 +1200,50 @@ def nearest_star_psfs(
     spread = 1.4826 * np.median(np.abs(ratio / np.median(ratio) - 1.0))
     noise = np.median(1.0 / snr[use])
     return psf, x, y, float(np.sqrt(max(spread**2 - noise**2, 0.0)))
+
+
+def psf_star_scatter(
+    img: np.ndarray,
+    ivar: np.ndarray,
+    x_star: np.ndarray,
+    y_star: np.ndarray,
+    psf: np.ndarray,
+    star_psf_index: np.ndarray,
+) -> float:
+    """Excess relative PSF-flux scatter of bright unclipped stars against ``psf``.
+
+    Uses the same estimator as :func:`nearest_star_psfs`, indexed by each
+    star's own PSF stamp ``psf[star_psf_index]``. Returns ``0.0`` if no clean
+    stars lie on covered pixels.
+    """
+    stamps, _, _, snr, clipped, kept = star_stamps(
+        img, ivar, x_star, y_star, return_clipped=True, return_indices=True
+    )
+    if len(stamps) == 0:
+        return 0.0
+    use = snr >= min(100.0, *np.sort(snr)[-PSF_STARS:])
+    if (use & ~clipped).sum() >= PSF_STARS:
+        use = use & ~clipped
+    own = np.asarray(
+        psf[np.asarray(star_psf_index, dtype=np.int64)[kept[use]]],
+        dtype=np.float64,
+    )
+    # Match star_stamps' r_norm=12 aperture normalization so seeing variation
+    # in f(<12 px) across the tile does not masquerade as PSF error.
+    half = own.shape[-1] // 2
+    yy, xx = np.mgrid[-half : half + 1, -half : half + 1]
+    in_norm = np.hypot(xx, yy) < 12.0
+    own_norm = own[:, in_norm].sum(axis=1)
+    own = own / np.maximum(own_norm[:, None, None], 1e-30)
+    ratio = (stamps[use] * own).sum(axis=(1, 2)) / np.maximum(
+        (own**2).sum(axis=(1, 2)), 1e-30
+    )
+    med = float(np.median(ratio))
+    if not np.isfinite(med) or med <= 0.0:
+        return 0.0
+    spread = 1.4826 * np.median(np.abs(ratio / med - 1.0))
+    noise = np.median(1.0 / snr[use])
+    return float(np.sqrt(max(spread**2 - noise**2, 0.0)))
 
 
 def psf_wing_correction(

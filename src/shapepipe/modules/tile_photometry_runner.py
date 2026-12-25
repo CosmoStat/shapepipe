@@ -20,10 +20,11 @@ from shapepipe.modules.detection_package.native_detection import native_columns
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.ngmix_package.batches import HSC_BANDS
 from shapepipe.modules.tractor_package import TractorPhotometry
-from shapepipe.modules.tractor_package.tile import SATURATED, tile_name_dash
+from shapepipe.modules.tractor_package.tile import SATURATED, pixel_xy, tile_name_dash
 from shapepipe.modules.tractor_package.tractor import (
     catalogue_from_dict,
     prepare_hsc,
+    save_r_psf,
 )
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
 from shapepipe.utilities import cfis
@@ -64,6 +65,7 @@ def tile_photometry_runner(
     weight = fits.getdata(weight_path).astype(np.float32)
 
     kernel = detection.read_kernel(option("KERNEL_FILE"))
+    ccds = None
     if option("PSF_MODEL") == "fitted":
         with open(exp_numbers) as f:
             exposures = f.read().split()
@@ -127,6 +129,29 @@ def tile_photometry_runner(
 
     weightless = [b.strip() for b in _opt("WEIGHTLESS_BANDS").split(",") if b.strip()]
     tile_dash = tile_name_dash(file_number_string)
+    r_psf = None
+    if ccds is not None and "r" in bands and len(cat["XWIN_WORLD"]):
+        ccd_size = [int(v) for v in option("CCD_SIZE").split(",")]
+        x_pix, y_pix = pixel_xy(header, cat["XWIN_WORLD"], cat["YWIN_WORLD"])
+        r_psf = psf_filter.coadd_r_psfs(
+            WCS(header, naxis=2),
+            image.shape,
+            None if "r" in weightless else weight,
+            ccds,
+            x_pix,
+            y_pix,
+            ccd_size=ccd_size,
+        )
+        if r_psf is not None:
+            w_log.info(
+                "r coadd PSF: %d CCDs, %d groups (%dx%d), wing scale %.5f, weight resid %.3f",
+                r_psf["n_used_ccds"],
+                r_psf["n_groups"],
+                r_psf["n_cell"],
+                r_psf["n_cell"],
+                float(np.median(r_psf["wing_scale"][r_psf["index"]])),
+                float(r_psf["solve_info"]["rel_resid"]),
+            )
     frostz_bundle = _opt("FROSTZ_BUNDLE_PATH") or None
     sky_refit_raw = _opt("SKY_REFIT_SIGMA")
     tr_kwargs = {
@@ -160,11 +185,19 @@ def tile_photometry_runner(
         from shapepipe.modules.jax_psf_package.gpu_server import (
             _choose_socket, submit_to_server,
         )
-        meta = submit_to_server(_choose_socket(jax_srv), {"op": "tractor", **tr_kwargs})
+        r_psf_path = None
+        if r_psf is not None:
+            r_psf_path = save_r_psf(out_dir / f"r_coadd_psf-{tile_dash}.npz", r_psf)
+            tr_kwargs["r_psf_path"] = str(r_psf_path)
+        try:
+            meta = submit_to_server(_choose_socket(jax_srv), {"op": "tractor", **tr_kwargs})
+        finally:
+            if r_psf_path is not None:
+                r_psf_path.unlink(missing_ok=True)
     else:
         preloaded = {"r": (image, None if "r" in weightless else weight, header)}
         meta = TractorPhotometry(
-            **tr_kwargs, cat=cat, preloaded=preloaded, w_log=w_log
+            **tr_kwargs, cat=cat, preloaded=preloaded, r_psf=r_psf, w_log=w_log
         ).process()
 
     if not meta["n_psf_stars_sel"]:
