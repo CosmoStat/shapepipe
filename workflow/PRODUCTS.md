@@ -10,7 +10,7 @@ its verdict (`psf_headers.json`, `psf_gate.json`).
 | `full_starcat_<run>.hdf5` | the PSF at its validation stars, one dataset per exposure in `exposures/`; the fitted stars in `psfex_stars/` |
 | `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>.hsp` | maps of the exposures |
 | `tiles/<prefix>/<tile>/` | each tile's own catalogue, `tractor_phot`, `frostz_sed` and `aperture_phot` tables, and `tile_make_cat.json` |
-| `exp/<prefix>/<exposure>/psf/<exposure>.tar` | with `shards.publish_exp: true`, the PSF models and validation catalogues of its CCDs; `PRODUCTS` in `scripts/persist_exp.py` lists what else `persist_exp:` can keep |
+| `exp/<prefix>/<exposure>/psf/<exposure>.tar` | with `shards.publish_exp: true`, the PSF models and validation catalogues of its CCDs (`scripts/persist_exp.py`) |
 | `index/run_report.json` | what succeeded and what failed |
 
 ## Galaxies

@@ -572,7 +572,6 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
             "--exp", exp_id,
             "--dest", str(products / "exp" / exp_id[:2] / exp_id / "psf"),
             "--manifest", str(persist_manifest),
-            "--pattern", "psf_model",
         ],
     )
     persist_exp.main()

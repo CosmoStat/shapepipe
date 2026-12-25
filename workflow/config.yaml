@@ -62,8 +62,7 @@ shards:
   jobs: 16
   ahead: 8
   images_gb: 1200
-  attempts: 2
-  # Also keep the products of each exposure, its PSF model among them (persist_exp).
+  # Also keep the products of each exposure, its PSF models and validation catalogues (persist_exp.py).
   publish_exp:
 
 # What differs between real and simulated images. Detection, metacalibration and the
@@ -77,9 +76,6 @@ shards:
 #   1/BACKGROUND_RMS^2. Simulated exposures drawn with a sky level take `weightmask`, which
 #   reads the noise from the sky.
 # - psf_dict: the simulation's PSF stamps, a pickled dictionary, for `fake`.
-# - ccd_size: the bounds within which an object is on a CCD (config_tile_Sx.ini CCD_SIZE,
-#   0-based, strict). Data keep the ini's, MegaCam's DATASEC. Simulated CCDs are 2048 x 4612
-#   without overscan, so a stamp centre rounds onto the image for 0 < x < 2047, 0 < y < 4611.
 psf_dict:
 input_types:
   data:
@@ -100,8 +96,6 @@ input_types:
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fake
     exposure_masking: survey
-    # @sc [decision:detection.epoch_membership_ccd_bounds]
-    ccd_size: 0,2047,0,4611
 
 # - base_dir: where the paths above are, on a disk all nodes see
 # - binds: the disks the image sees
@@ -120,46 +114,6 @@ machines:
       walltime: "3:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
-
-  nibi:
-    # 192-core nodes, ~750 GiB, 3 TB at $SLURM_TMPDIR; compute nodes have
-    # internet. /scratch is small, so runs are on /project.
-    base_dir: /project/6001537/$USER/unions-pipeline
-    binds: /project,/scratch,/local
-    shards:
-      tiles: 6
-      cpus: 56
-      mem_gb: 480
-      walltime: "12:00:00"
-      accounts: [def-sfabbro_cpu, def-mjhudson_cpu, def-waerbeke_cpu]
-
-  narval:
-    # 64-core nodes, 249 GB, ~800 GB at $SLURM_TMPDIR, 7-day cap. Memory sets
-    # the shard: one 6-tile shard takes a whole node.
-    base_dir: /scratch/$USER/shapepipe
-    binds: /project,/lustre06,/scratch,/localscratch
-    shards:
-      tiles: 6
-      cpus: 64
-      mem_gb:
-      walltime: "20:00:00"
-      accounts: [def-mjhudson_cpu, def-waerbeke_cpu, def-sfabbro_cpu]
-      sbatch: --nodes=1 --mem=0
-
-  rorqual:
-    # 192-core nodes, ~750 GiB, 375 GB SSD at $SLURM_TMPDIR; compute nodes
-    # have no internet. A 6-tile shard on 56 cores spends ~1 h before
-    # ngmix and ~3 h in it, and peaks at ~160 GB of local disk, so ask for 8 h
-    # and reserve the disk.
-    base_dir: /scratch/$USER/shapepipe
-    binds: /project,/scratch,/localscratch
-    shards:
-      tiles: 6
-      cpus: 56
-      mem_gb: 480
-      walltime: "8:00:00"
-      sbatch: --tmp=300G
-      accounts: [def-waerbeke_cpu, def-mjhudson_cpu, def-sfabbro_cpu]
 
   trillium:
     # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
@@ -198,14 +152,6 @@ machines:
       walltime: "4:30:00"
       accounts: [cusers]
       sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE
-
-# What `shards.publish_exp: true` keeps of each exposure besides the PSF at its validation
-# stars, by the names of PRODUCTS in workflow/scripts/persist_exp.py, which describes
-# each: star_selection, star_train, star_test, star_stats, psf_model. A pattern such as
-# '*.psf' names any other file of the PSF stage. All go into one tar per exposure,
-# <products_dir>/exp/<prefix>/<exposure>/psf/<exposure>.tar.
-persist_exp:
-  - psf_model
 
 # Delete an exposure's files once every tile has read them and a tile's once it has its
 # catalogue, which bounds the node's disk, and the rest at the end. With false `sp run` leaves
@@ -269,8 +215,7 @@ gaia_colour_cat:
 # S/N of both bands, NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's
 # detection limit that pass only through z bias the shear.
 # hsc_z_dir holds the coadds, WISHES.<x>.<yyy>.z.fits: inputs.tiles unless set, on data with
-# photometry; a simulation names it, or is fitted in r alone.
-hsc_z_fit: true
+# photometry; with "", or unset on a simulation, shapes are fitted in r alone.
 hsc_z_dir:
 
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from

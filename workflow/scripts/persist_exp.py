@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""Keep an exposure's PSF: one tar of the files named in `persist_exp`, and a manifest.
+"""Keep an exposure's PSF: one tar of its validation catalogues and PSF models,
+and a manifest.
 
-A product name stands for a pattern of file names (PRODUCTS below), looked for in the
-output of the PSF stage. The validation catalogues are always packed, since the run's
-star catalogue is made of them: without them this stops, unless the PSF stage itself
-says that it accepted none of the CCDs. Such an exposure's manifest gives the reasons in
-``no_usable_psf``.
+The validation catalogues are required, since the run's star catalogue is made of
+them: without them this stops, unless the PSF stage itself says that it accepted
+none of the CCDs. Such an exposure's manifest gives the reasons in ``no_usable_psf``.
 
-One tar per exposure, and not its 200 files, because the shared disks limit the number
-of files. It is not compressed, so members can be read in place; their names carry the
-exposure and the CCD. The manifest lists the members with their size and sha256, and what
-the image's header says of the night (``exposure_header``).
+One tar per exposure, and not its ~80 files, because shared disks limit file counts.
+It is not compressed, so members can be read in place; their names carry the exposure
+and the CCD. The manifest lists the members with their size and sha256, and what the
+image's header says of the night (``exposure_header``).
 """
 
 import argparse
@@ -21,9 +20,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-# The shared PSF run name from config_exp_psfex.ini and config_exp_mccd.ini.
-# This script persists only PSF-stage products; test_workflow_run_names.py
-# checks agreement with the configs.
+# The shared PSF run name from config_exp_jax_psf.ini.
 RUN_NAME = "run_sp_exp_SxSePsf"
 
 # Scratch-store locations for exposure FITS headers (MEF primary HDU and split CCDs).
@@ -49,59 +46,21 @@ HEADER_STR_KEYS = (
     ("RUNID", "RUNID"),
 )
 
-# --- what can be kept ----------------------------------------------------
-# name: (pattern, bytes per exposure of 40 CCDs, why)
-ALWAYS = "psf_validation"
-
-PRODUCTS = {
-    "star_selection": (
-        "star_selection-*.fits", 24_500_000,
-        "setools' PRE-SPLIT selection. The only file that answers which stars "
-        "the selection cuts rejected and why; the split samples have already "
-        "lost the rejects."),
-    "star_train": (
-        "rand_split/star_split_ratio_90-*.fits", 19_900_000,
-        "setools' training sample (90%), to which the PSF is fitted. Rows duplicate "
-        "star_selection."),
-    "star_test": (
-        "rand_split/star_split_ratio_10-*.fits", 7_100_000,
-        "the validation reserve sample (10%) — the positions psf_validation's rows "
-        "correspond to. Rows duplicate star_selection."),
-    "star_stats": (
-        "star_stat-*.txt", None,
-        "setools' per-CCD STAT block: star counts, FWHM mode and cuts. The "
-        "selection's summary without its catalogue."),
-    "psf_model": (
-        "*.psf", 2_800_000,
-        "the PSFEx model itself. Keeping it means the PSF can be "
-        "re-interpolated at ANY position later without rebuilding the exposure "
-        "chain — the single most capability-adding entry here."),
-    "psf_validation": (
-        "validation_psf-*.fits", 2_000_000,
-        "the psfex_interp validation catalogue, one per CCD: the input to the "
-        "rho/tau statistics, and to the star_cat_merge rule that stacks them "
-        "into the campaign's full_starcat."),
-}
+VALIDATION_PATTERN = "validation_psf-*.fits"
+PSF_PATTERN = "*.psf"
+PRODUCTS = (
+    ("psf_validation", VALIDATION_PATTERN),
+    ("psf_model", PSF_PATTERN),
+)
 
 
-def resolve(entry: str) -> str:
-    """The pattern an entry of `persist_exp` stands for: a product's, or the entry
-    itself where it is a pattern."""
-    if set(entry) & set("*?[]."):
-        return entry
-    if entry not in PRODUCTS:
-        raise KeyError(f"unknown persist_exp product {entry!r}; the products are "
-                       f"{', '.join(PRODUCTS)} (or write a pattern such as '*.psf')")
-    return PRODUCTS[entry][0]
-
-
-def collect(exp_dir: Path, entries: list) -> dict:
-    """``{path: entry}`` of the files to keep, each under the first entry it matches."""
+def collect(exp_dir: Path) -> dict:
+    """``{path: product}`` of the files to keep, each under its product name."""
     files = {}
-    for entry in entries:
-        for path in sorted((exp_dir / "output" / RUN_NAME).glob(
-                f"*/output/**/{resolve(entry)}")):
-            files.setdefault(path, entry)
+    root = exp_dir / "output" / RUN_NAME
+    for product, pattern in PRODUCTS:
+        for path in sorted(root.glob(f"*/output/**/{pattern}")):
+            files.setdefault(path, product)
     return files
 
 
@@ -217,17 +176,14 @@ def main() -> None:
     p.add_argument("--dest", required=True, type=Path,
                    help="the directory of <exp>.tar")
     p.add_argument("--manifest", required=True, type=Path)
-    p.add_argument("--pattern", action="append", default=[],
-                   help=f"what to keep besides {ALWAYS}, once for each")
     args = p.parse_args()
 
-    entries = list(dict.fromkeys([ALWAYS, *args.pattern]))
-    found = collect(args.exp_dir, entries)
+    found = collect(args.exp_dir)
     rejected = None
-    if ALWAYS not in found.values():
+    if "psf_validation" not in found.values():
         rejected = no_usable_psf(args.exp_dir)
         if rejected is None:
-            sys.exit(f"persist_exp: {args.exp}: no {resolve(ALWAYS)} under "
+            sys.exit(f"persist_exp: {args.exp}: no {VALIDATION_PATTERN} under "
                      f"{args.exp_dir}/output/{RUN_NAME}, and the PSF stage does not "
                      "say that it rejected every CCD")
 
@@ -243,7 +199,8 @@ def main() -> None:
                           "sha256": hashlib.sha256(data).hexdigest()})
     body = {
         "stage": "exp_persist", "level": "exp", "unit": args.exp,
-        "status": "complete", "tar": str(tar_path), "products": entries,
+        "status": "complete", "tar": str(tar_path),
+        "products": [product for product, _ in PRODUCTS],
         "files": files,
         "exposure_header": _read_header_metadata(args.exp_dir, args.exp),
     }

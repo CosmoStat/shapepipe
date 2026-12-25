@@ -105,8 +105,7 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
 
     products = tmp_path / "products" / "exp" / DECLINED[:2] / DECLINED
     persist = _script("persist_exp", "--exp-dir", exp, "--exp", DECLINED, "--dest",
-                      products / "psf", "--manifest", products / "manifests/exp_persist.json",
-                      "--pattern", "psf_model")
+                      products / "psf", "--manifest", products / "manifests/exp_persist.json")
     assert persist.returncode == 0, persist.stderr
     (reason, *_) = json.loads(
         (products / "manifests/exp_persist.json").read_text())["no_usable_psf"]

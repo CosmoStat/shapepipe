@@ -186,8 +186,7 @@ def test_star_fit_in_psf_merges_and_rebuilds_precision(tmp_path):
 
     dest = tmp_path / "exp" / EXP[:2] / EXP / "psf"
     _run("persist_exp", "--exp-dir", tmp_path / "scratch" / EXP, "--exp", EXP,
-         "--dest", dest, "--manifest", dest.parent / "manifests/exp_persist.json",
-         "--pattern", "psf_model")
+         "--dest", dest, "--manifest", dest.parent / "manifests/exp_persist.json")
     out = tmp_path / "stars.h5"
     _run("merge_star_cat", "--products-dir", tmp_path, "--index-db", db,
          "--output", out, "--snapshot-json", snapshot)

@@ -137,15 +137,13 @@ rule exp_psf:
 
 
 # --- what is kept ------------------------------------------------------------
-# The PSF at the validation stars, and what `persist_exp` names besides, in one tar per
-# exposure (persist_exp.py).
+# The PSF models and validation catalogues, in one tar per exposure (persist_exp.py).
 rule exp_persist:
     input:
         rules.exp_psf.output.manifest
     output:
         manifest = f"{PROD_EXP_DIR}/manifests/exp_persist.json"
     params:
-        patterns    = " ".join(f"--pattern '{p}'" for p in PERSIST_EXP),
         exp_dir     = lambda wc: exp_dir(wc.exp),
         dest        = lambda wc: f"{prod_exp_dir(wc.exp)}/psf"
     priority: 80
@@ -157,8 +155,7 @@ rule exp_persist:
         "set -euo pipefail\n"
         f"python {SCRIPTS}/persist_exp.py"
         " --exp-dir '{params.exp_dir}' --exp {wildcards.exp}"
-        " --dest '{params.dest}' --manifest {output.manifest}"
-        " {params.patterns}\n"
+        " --dest '{params.dest}' --manifest {output.manifest}\n"
         + (
             "rm -rf '{params.exp_dir}/output/run_sp_exp_SxSePsf/setools_runner/output'"
             " '{params.exp_dir}/output/run_sp_exp_SxSePsf/psfex_interp_runner/output'\n"

@@ -27,7 +27,7 @@ _spec.loader.exec_module(run_config)
 
 BASE = {
     "input_type": "data", "run": None, "tile_list": None, "machine": None,
-    "hsc_z_fit": True, "psf_model": "psfex", "psf_dict": None, "exposure_masking": "survey",
+    "psf_model": "psfex", "psf_dict": None, "exposure_masking": "survey",
     "inputs": {"tiles": None, "exposures": None},
     "outputs": {"run_dir": "/scratch/$run", "products_dir": "$base_dir/out/$run"},
     "input_types": {
@@ -91,11 +91,11 @@ def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path):
     ("frostz", {"n_workers": 4})])
 def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
     with pytest.raises(SystemExit, match=f"sets {key}\\."):
-        run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi", key: value})
+        run_config.load(CONFIG_YAML, {"run": "r", "machine": "candide", key: value})
 
 
 def test_a_key_without_a_value_is_unset():
-    config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "nibi"})
+    config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "candide"})
     assert "psf_dict" not in config and "container" not in config
     assert set(config["inputs"]) == {"tiles", "exposures", "aux", "masks"}
 
@@ -166,7 +166,7 @@ def test_three_lines_are_a_whole_run():
 @pytest.mark.parametrize("over, photoz, aperture, joint", [
     ({"tractor": {"bands": None}}, False, False, False),
     ({"frostz": {"bundle": ""}}, False, False, True),
-    ({"aperture_photometry": False, "hsc_z_fit": False}, True, False, False),
+    ({"aperture_photometry": False, "hsc_z_dir": ""}, True, False, False),
     ({"ngmix_backend": "jax"}, True, True, True),
     ({"input_type": "image_sims", "tractor": {"bands": "u,r"}}, False, False, False),
     ({"input_type": "image_sims", "tractor": {"bands": "u,r"}, "hsc_z_dir": "/z",

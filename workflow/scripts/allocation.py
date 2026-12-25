@@ -76,6 +76,7 @@ import build_index  # noqa: E402
 import run_config  # noqa: E402
 import run_report  # noqa: E402
 import stage_cadc  # noqa: E402
+import tile_universe  # noqa: E402
 
 def fits_psf(cfg):
     """Whether the run fits its PSF to stars, rather than reading a simulation's."""
@@ -389,7 +390,7 @@ def main():
     machine = cfg["machine"]
     shards = cfg["shards"]
     dest = Path(cfg["outputs"]["products_dir"])
-    tiles = stage_cadc.tile_ids(cfg["tile_list"])
+    tiles = tile_universe.read_tiles(cfg["tile_list"])
     cfg = choose_bands(cfg, tiles)
     image = container.image(cfg)
 

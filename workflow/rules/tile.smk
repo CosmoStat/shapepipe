@@ -74,7 +74,7 @@ def detect_env():
     image simulations (their trimmed CCDs), the epoch-membership CCD bounds."""
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
     if INPUT_TYPE == "image_sims":
-        env["SP_CCD_SIZE"] = config["ccd_size"]
+        env["SP_CCD_SIZE"] = run_config.IMAGE_SIMS_CCD_SIZE
     if GAIA_STAR_CAT:
         env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     if GAIA_BINARY_CAT:

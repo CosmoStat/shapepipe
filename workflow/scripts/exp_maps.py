@@ -31,7 +31,7 @@ FRAGMENT_DTYPE = np.dtype(np.uint16)
 COVER_MASK = 7
 FLAG_SHIFT = 3
 SPLIT_DIR = "output/run_sp_exp_Sp/split_exp_runner/output"
-PSF_PATTERN = persist_exp.resolve(persist_exp.ALWAYS)
+PSF_PATTERN = persist_exp.VALIDATION_PATTERN
 
 
 def valid_ccds(manifest: Path, exp: str) -> list:

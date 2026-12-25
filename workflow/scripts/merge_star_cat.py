@@ -56,13 +56,13 @@ import build_index
 import merged_hdf5
 import persist_exp
 
-MEMBER_PATTERN = persist_exp.resolve(persist_exp.ALWAYS)
+MEMBER_PATTERN = persist_exp.VALIDATION_PATTERN
 
 # Group holding the per-exposure datasets.
 GROUP = "exposures"
 
 # The stars each CCD's PSF was fitted to, in the STAR_FIT table of its model.
-PSF_PATTERN = persist_exp.resolve("psf_model")
+PSF_PATTERN = persist_exp.PSF_PATTERN
 FIT_GROUP = "psfex_stars"
 FIT_DTYPE = np.dtype([
     ("X", np.float64), ("Y", np.float64),

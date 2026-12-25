@@ -174,12 +174,6 @@ def missing_inputs(cfg):
             for f in shared_files(cfg) if not f.dest.is_file()] + missing_by_hand(cfg)
 
 
-def tile_ids(tile_list):
-    """Tile ids of a tile list: one per line, `#` comments ignored."""
-    lines = (line.split("#", 1)[0].strip() for line in Path(tile_list).read_text().splitlines())
-    return [line for line in lines if line]
-
-
 def tile_files(tile, inputs, bands=("r",)):
     """{path on disk: URL} of a tile's files, the r image first."""
     x, y = map(int, tile.split("."))

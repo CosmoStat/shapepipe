@@ -25,6 +25,11 @@ DUST_MAP = "sfd_ebv.fits"
 FROSTZ_BUNDLE = "frostz_bundle-v2-own.npz"
 GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
+# Bounds within which an object is on a simulated CCD (2048 x 4612 without
+# overscan, 0-based, strict; config_tile_Sx.ini holds MegaCam's DATASEC for
+# real data).
+# @sc [decision:detection.epoch_membership_ccd_bounds]
+IMAGE_SIMS_CCD_SIZE = "0,2047,0,4611"
 # psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
 # its colour term. tests/module/test_psfex_reg.py holds them to jax_psf_package/pipeline.py.
 PIXEL_PSF_PRIORS = {
@@ -107,7 +112,7 @@ def derive(config):
             fill(config.setdefault("frostz", {}), "bundle", f"{aux}/{FROSTZ_BUNDLE}")
         if data:
             fill(config, "hsc_z_dir", inputs.get("tiles"))
-    if not config["hsc_z_fit"]:
+    if not config.get("hsc_z_dir"):
         config.pop("hsc_z_dir", None)
     if aux:
         fill(config, "gaia_star_cat", f"{aux}/{GAIA_DR3}")

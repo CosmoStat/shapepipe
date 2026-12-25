@@ -408,16 +408,6 @@ def aperture_targets():
 PERSISTS_PSF = PSF_MODEL != "fake"
 PSF_EXPOSURES = sorted(EXP_NAME) if PERSISTS_PSF else []
 
-# What exp_persist keeps of an exposure besides the PSF at its validation stars.
-PERSIST_EXP = config.get("persist_exp") or []
-import persist_exp as _persist                          # noqa: E402
-
-for _entry in PERSIST_EXP:
-    try:
-        _persist.resolve(_entry)
-    except KeyError as _exc:
-        raise WorkflowError(f"config persist_exp: {_exc.args[0]}")
-
 
 def persisted(exp):
     return f"{prod_exp_dir(exp)}/manifests/exp_persist.json"

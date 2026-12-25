@@ -1,7 +1,6 @@
 """What an exposure's archive keeps (workflow/scripts/persist_exp.py), and what a tile
 does with an exposure that has no PSF (build_forest.py)."""
 
-import fnmatch
 import hashlib
 import importlib.util
 import json
@@ -12,8 +11,6 @@ import tempfile
 from pathlib import Path
 
 import pytest
-from hypothesis import HealthCheck, given, settings
-from hypothesis import strategies as st
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO_ROOT / "workflow" / "scripts"
@@ -33,12 +30,7 @@ def _load(name):
 
 
 persist = _load("persist_exp")
-ALWAYS = persist.ALWAYS
 
-# One concrete file name per catalogued product, in the module output dir the
-# real chain writes it to. The names are shaped like the campaign's (module
-# tag, exposure, CCD) so the catalogue's globs match them for the same reason
-# they match the real thing.
 LAYOUT = {
     "star_selection": ("setools", "mask", "star_selection-2079614-5.fits"),
     "star_train": ("setools", "rand_split",
@@ -81,16 +73,11 @@ class Store:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(payload)
 
-    def drop(self, product: str) -> None:
-        self.path_of(product).unlink(missing_ok=True)
-
-    def pack(self, keep: list) -> int:
+    def pack(self) -> int:
         """Run the script's ``main`` as the rule does. 0 on success."""
         argv = ["persist_exp.py", "--exp-dir", str(self.exp_dir),
                 "--exp", EXP, "--dest", str(self.dest),
                 "--manifest", str(self.manifest)]
-        for entry in keep:
-            argv += ["--pattern", entry]
         old = sys.argv
         sys.argv = argv
         try:
@@ -109,36 +96,29 @@ def store():
     s.close()
 
 
-def _seed(store, products=(ALWAYS,)):
+def _seed(store, products=("psf_validation", "psf_model")):
     for i, product in enumerate(products):
         store.write(product, bytes([i + 1]) * (16 + i))
 
 
-@settings(max_examples=80, deadline=None,
-          suppress_health_check=[HealthCheck.too_slow])
-@given(st.lists(st.sampled_from(
-    [ALWAYS, "*.fits", "validation_psf-*.fits", "psf_validation",
-     "star_*", "*.psf", "psf_model", "star_train"]),
-    min_size=1, max_size=5))
-def test_overlapping_patterns_never_fail(keep):
-    """A file that two patterns match is packed once, with its digest."""
-    s = Store()
-    try:
-        _seed(s, tuple(LAYOUT))
-        assert s.pack(keep) == 0, f"overlapping keep list failed: {keep}"
-        members = _members(s.tar)
-        wanted = [name for _, _, name in LAYOUT.values() if any(
-            fnmatch.fnmatch(name, persist.resolve(e).rsplit("/")[-1])
-            for e in [ALWAYS, *keep])]
-        assert members == sorted(wanted)
-        files = json.loads(s.manifest.read_text())["files"]
-        assert [f["name"] for f in files] == members
-        with tarfile.open(s.tar) as tar:
-            for f in files:
-                assert f["sha256"] == hashlib.sha256(
-                    tar.extractfile(f["name"]).read()).hexdigest()
-    finally:
-        s.close()
+def test_packs_only_psf_validation_and_models_with_digests(store):
+    """Validation catalogues and PSF models are packed once each with sha256;
+    other PSF-stage files stay behind."""
+    _seed(store, tuple(LAYOUT))
+    assert store.pack() == 0
+    members = _members(store.tar)
+    assert members == sorted([
+        LAYOUT["psf_model"][2],
+        LAYOUT["psf_validation"][2],
+    ])
+    manifest = json.loads(store.manifest.read_text())
+    assert manifest["products"] == ["psf_validation", "psf_model"]
+    files = manifest["files"]
+    assert [f["name"] for f in files] == members
+    with tarfile.open(store.tar) as tar:
+        for f in files:
+            assert f["sha256"] == hashlib.sha256(
+                tar.extractfile(f["name"]).read()).hexdigest()
 
 
 def _psf_verdict(exp_dir, found, status="warn"):
@@ -158,11 +138,10 @@ def test_an_exposure_with_every_ccd_rejected_is_packed(store):
     """The PSF models that failed are kept, and the manifest says why."""
     _seed(store, ("psf_model",))
     reasons = _psf_verdict(store.exp_dir, found=0)
-    assert store.pack(["psf_model"]) == 0
+    assert store.pack() == 0
     manifest = json.loads(store.manifest.read_text())
     assert manifest["no_usable_psf"] == reasons
     assert [f["product"] for f in manifest["files"]] == ["psf_model"]
-    assert store.pack([]) == 0
 
 
 @pytest.mark.parametrize("found, status", [(3, "warn"), (0, "failed")])
@@ -170,7 +149,7 @@ def test_lost_validation_catalogues_are_refused(store, found, status):
     """Unless every CCD was rejected, missing catalogues are a loss."""
     _seed(store, ("psf_model",))
     _psf_verdict(store.exp_dir, found, status)
-    assert store.pack(["psf_model"]) != 0
+    assert store.pack() != 0
     assert not store.manifest.exists()
 
 

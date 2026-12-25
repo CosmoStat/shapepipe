@@ -38,7 +38,6 @@ of its entry for the machine and of the run config, each over the last, key by k
     ahead            stream: shards whose images are on disk, or on their way,
                      before a job is free for them
     images_gb        stream: disk for images
-    attempts         stream: failures after which a shard is set aside
     publish_exp      also publish the products of each exposure (exp/)
 
 `status` reads each shard's published STATUS.json and the queue, and the
@@ -78,6 +77,7 @@ sys.path.insert(0, str(HERE))
 import container  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
+import tile_universe  # noqa: E402
 
 
 def now():
@@ -135,6 +135,10 @@ class Campaign:
         self.raw = run_config.read(self.run_cfg)
         config_yaml = REPO / "workflow" / "config.yaml"
         self.cfg = run_config.load(config_yaml, self.raw)
+        if bad := run_config.unresolved(self.cfg):
+            sys.exit(f"sp: unset or unexpanded for machine={self.cfg.get('machine')!r}: "
+                     f"{', '.join(bad)}. Set them in the run config, or pick a machine "
+                     "in workflow/config.yaml.")
         self.images = Path(self.cfg["outputs"]["run_dir"]) / "images"
         self.streaming = self.images.is_dir() if streaming is None else streaming
         self.held = inputs = self.cfg["inputs"]
@@ -151,7 +155,7 @@ class Campaign:
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
         self.left_out = []     # tiles the archive has in none of the band choices
-        blocks = self.blocks(stage_cadc.tile_ids(self.cfg["tile_list"]))
+        blocks = self.blocks(tile_universe.read_tiles(self.cfg["tile_list"]))
         self.shards = {f"shard_{i:03d}": tiles for i, (tiles, _) in enumerate(blocks)}
         self.bands = {f"shard_{i:03d}": bands for i, (_, bands) in enumerate(blocks)}
 
@@ -327,14 +331,15 @@ class Stream:
     """
 
     FETCHES = 2
+    ATTEMPTS = 2
     # Room made for a shard before its size is known. The coadds of a tile in five
     # bands and its exposures take 7.4 GB at most, 4.2 where a block shares them.
     GB_PER_TILE = 8
 
     def __init__(self, c):
         self.c = c
-        self.jobs, self.ahead, self.attempts = (
-            int(c.spec[k]) for k in ("jobs", "ahead", "attempts"))
+        self.jobs, self.ahead = (int(c.spec[k]) for k in ("jobs", "ahead"))
+        self.attempts = self.ATTEMPTS
         self.images_gb = float(c.spec["images_gb"])
         self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
                          for path in stage_cadc.tile_files(

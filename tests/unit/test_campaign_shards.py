@@ -436,3 +436,32 @@ def test_psf_gate_reads_the_tile_config():
     }, tile_ini)
     assert gate["thresholds"] == {"STAR_THRESH": 10.0, "CHI2_THRESH": 2.0}
     assert gate["declined"] == {"1000-1": "not_enough_stars", "1000-2": "bad_reserve"}
+
+
+@pytest.mark.parametrize("removed", [
+    {"persist_exp": ["psf_model"]},
+    {"hsc_z_fit": False},
+    {"ccd_size": "0,2047,0,4611"},
+    {"shards": {"attempts": 3}},
+])
+def test_stream_refuses_older_config_with_removed_keys(tmp_path, removed):
+    """A run config carrying a key dropped from config.yaml stops clearly."""
+    tiles = tmp_path / "tiles.txt"
+    tiles.write_text("202.273\n")
+    run = tmp_path / "old.yaml"
+    run.write_text(yaml.safe_dump({
+        "run": "old", "machine": "candide", "tile_list": str(tiles), **removed}))
+    with pytest.raises(SystemExit, match="workflow/config.yaml does not have"):
+        shards.Campaign(run, streaming=True)
+
+
+@pytest.mark.parametrize("machine", ["nibi", "narval", "rorqual"])
+def test_stream_refuses_removed_machine_without_base_dir(tmp_path, machine):
+    """A run config naming a removed machine without its own base_dir stops clearly."""
+    tiles = tmp_path / "tiles.txt"
+    tiles.write_text("202.273\n")
+    run = tmp_path / "old.yaml"
+    run.write_text(yaml.safe_dump({
+        "run": "old", "machine": machine, "tile_list": str(tiles)}))
+    with pytest.raises(SystemExit, match=f"machine='{machine}'"):
+        shards.Campaign(run, streaming=True)
