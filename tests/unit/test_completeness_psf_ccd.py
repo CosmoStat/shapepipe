@@ -9,6 +9,7 @@ from pathlib import Path
 
 import h5py
 import numpy as np
+import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
 
@@ -62,6 +63,7 @@ def test_make_cat_records_the_share_without_own_colour(tmp_path, monkeypatch):
     out.mkdir(parents=True)
     with h5py.File(out / "final_cat-254-289.hdf5", "w") as cat:
         cat["PSF_COLOUR_OWN"] = np.array([1, 0, 1, 1], dtype=np.int8)
+        cat["NGMIX_MCAL_FLAGS"] = np.zeros(4, dtype=np.int64)
     monkeypatch.delenv("SP_CHROMATIC_PSF", raising=False)
     manifest, ok = mod.build_manifest("tile_make_cat", tmp_path, "254.289")
     assert ok and "psf_colour" not in manifest
@@ -70,3 +72,19 @@ def test_make_cat_records_the_share_without_own_colour(tmp_path, monkeypatch):
     assert ok
     assert manifest["psf_colour"] == {
         "rows": 4, "without_own_colour": 1, "fraction_without_own_colour": 0.25}
+
+
+@pytest.mark.parametrize("flags, passes", [([4096, 4096], False), ([0, 4096], True), ([], True)])
+def test_a_tile_with_objects_and_no_shape_fails(tmp_path, monkeypatch, flags, passes):
+    """One good shape is enough, and a tile without objects has none to miss."""
+    mod = _completeness()
+    monkeypatch.setattr(mod, "gather_manifests", lambda *_: {})
+    monkeypatch.setenv("NGMIX_N_CHUNKS", "1")
+    monkeypatch.delenv("SP_CHROMATIC_PSF", raising=False)
+    out = tmp_path / "output/run_sp_tile_Mc/make_cat_runner/output"
+    out.mkdir(parents=True)
+    with h5py.File(out / "final_cat-254-289.hdf5", "w") as cat:
+        cat["NGMIX_MCAL_FLAGS"] = np.array(flags, dtype=np.int64)
+    manifest, ok = mod.build_manifest("tile_make_cat", tmp_path, "254.289")
+    assert ok == passes
+    assert manifest["status"] == ("complete" if passes else "failed")

@@ -890,7 +890,8 @@ class TractorPhotometry:
             & (y_pix < height - 5.0)
             & np.isfinite(cat["MAG_AUTO"])
         )
-        if psf_override is None and (not np.any(stars) or not keep):
+        no_psf = psf_override is None and (not np.any(stars) or not keep)
+        if no_psf:
             # No star gives the tile a PSF: its objects stay unfitted.
             inside[:] = False
         targets = np.flatnonzero(inside)
@@ -956,9 +957,10 @@ class TractorPhotometry:
         if zpcorr_override:
             zpcorr.update({k: float(v) for k, v in zpcorr_override.items()})
 
+        bands_measured = [] if no_psf else bands_loaded
         columns = calibration.build_photometry_columns(
             object_id=cat["OBJECT_ID"],
-            bands_present=bands_loaded,
+            bands_present=bands_measured,
             raw_fit=raw_fit,
             extinction=ext_dict,
             zpcorr=zpcorr,
@@ -966,13 +968,13 @@ class TractorPhotometry:
 
         metadata: dict[str, Any] = {
             "tile": tile.tile_name_dot(self.tile_id),
-            "bands_present": bands_loaded,
+            "bands_present": bands_measured,
             "band_zp": {b: BAND_ZP[b] for b in BANDS},
             "dust_source": dust_source,
             "backend": eng_name,
             "n_cat": int(n_cat),
             "n_fit": int(len(targets)),
-            "n_psf_stars_sel": int(np.sum(stars)),
+            "n_psf_stars_sel": 0 if no_psf else int(np.sum(stars)),
             "fr_star_pix": float(fr_star),
             "sky": self.sky,
             "sky_refit_sigma": self.sky_refit_sigma,

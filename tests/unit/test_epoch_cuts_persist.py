@@ -6,6 +6,7 @@ import json
 import sys
 from pathlib import Path
 
+import h5py
 import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
@@ -62,7 +63,9 @@ def test_a_missing_or_ambiguous_count_is_refused(text):
 
 def test_make_cat_sums_its_chunks(tmp_path, monkeypatch):
     root = tmp_path / TILE
-    write(root / "output/run_sp_tile_Mc/make_cat_runner/output/final_cat.hdf5", "")
+    cat = write(root / "output/run_sp_tile_Mc/make_cat_runner/output/final_cat.hdf5", "")
+    with h5py.File(cat, "w") as f:
+        f["NGMIX_MCAL_FLAGS"] = [0]
     for k in (1, 2):
         write(root / f"manifests/tile_ngmix_{k}.json", json.dumps({"epoch_cuts": COUNTS}))
     monkeypatch.setenv("NGMIX_N_CHUNKS", "2")

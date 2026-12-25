@@ -859,7 +859,7 @@ def test_a_tile_without_psf_stars_warns_and_says_so_in_its_metadata(
     attrs = save_tile_table(
         {"NUMBER": np.arange(1, 4)},
         str(tmp_path / "tractor_phot-123-456.parquet"), "-123-456", log)
-    assert attrs == {"PHOTOMETRY_BANDS": "r", "PHOTOMETRY_PSF_STARS": 0}
+    assert attrs == {"PHOTOMETRY_BANDS": "", "PHOTOMETRY_PSF_STARS": 0}
 
 
 @pytest.mark.parametrize("backend", ["auto", "gpu"])
@@ -2004,3 +2004,50 @@ def test_nonpositive_flux_covariance_marks_variance_nan():
     )
     assert np.isnan(float(res["flux_ivar"][0]))
     assert np.isnan(float(res["flux_var_tot"][0]))
+
+
+def test_all_bands_without_clean_psf_stars_zeroes_metadata(tmp_path: Path, monkeypatch):
+    """When every band raises NoCleanStars despite catalogue stars existing,
+    metadata records n_psf_stars_sel=0 and bands_present=[] instead of claiming
+    measured bands with zero fitted objects."""
+    pytest.importorskip("pyarrow")
+    monkeypatch.setenv("SP_THREADS", "1")
+    rng = np.random.default_rng(19)
+    tile_dir = tmp_path / "tiles"
+    tile_dir.mkdir()
+    size = 256
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [size / 2.0, size / 2.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-PIX_SCALE / 3600.0, 0.0], [0.0, PIX_SCALE / 3600.0]])
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    hdr = wcs.to_header()
+
+    # Stars sit inside masked zero-weight region -> stars.sum() > 0, but NoCleanStars in r.
+    xs = np.linspace(50.0, 200.0, 10)
+    ys = np.full(10, 128.0)
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+    img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    wt = np.ones_like(img)
+    wt[100:156, :] = 0.0
+    fits.PrimaryHDU(data=img, header=hdr).writeto(tile_dir / "CFIS.123.456.r.fits")
+    fits.PrimaryHDU(data=wt, header=hdr).writeto(tile_dir / "CFIS.123.456.r.weight.fits")
+
+    det_path = tmp_path / "det.npz"
+    np.savez(
+        det_path,
+        NUMBER=np.arange(1, 11, dtype=np.int64),
+        XWIN_WORLD=ra,
+        YWIN_WORLD=dec,
+        MAG_AUTO=np.full(10, 19.5),
+        FLUX_RADIUS=np.full(10, 2.0),
+        FLAGS=np.zeros(10, dtype=np.int32),
+        STAR_FLAG=np.ones(10, dtype=bool),
+    )
+    out = tmp_path / "tractor.parquet"
+    meta = TractorPhotometry(
+        det_path, "123.456", [tile_dir], out, bands=("r",), backend="cpu"
+    ).process()
+    assert meta["n_fit"] == 0
+    assert meta["n_psf_stars_sel"] == 0
+    assert meta["bands_present"] == []
