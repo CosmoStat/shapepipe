@@ -20,7 +20,7 @@ def test_it_reads_the_catalogue_and_its_columns_are_merged(tmp_path, resolve_dag
         assert len(jobs) == len(campaign.tiles)
         for job in jobs:
             assert list(job.input) == [str(campaign.final_cat(job.wildcards.tile))]
-            assert f"export SP_APERTURE_BAND_DIRS='{tmp_path}/bands,{tmp_path}/hsc'" in job.shellcmd
+            assert f"export SP_TRACTOR_BAND_DIRS='{tmp_path}/bands,{tmp_path}/hsc'" in job.shellcmd
         for job in dag.jobs_for("clean_tile"):
             assert any("aperture_phot-" in str(path) for path in job.input)
 

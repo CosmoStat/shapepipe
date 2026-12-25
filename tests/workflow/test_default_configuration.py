@@ -73,7 +73,7 @@ def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
 def test_photometry_runs_eight_processes(plan, photometry, colours):
     _, jobs, _ = plan(**photometry, gaia_colour_cat=colours)
     tractor = jobs["tile_tractor"]
-    assert "export SP_TRACTOR_N_WORKERS=8\n" in tractor.shellcmd
+    assert "export SP_THREADS=8 " in tractor.shellcmd
 
 
 @pytest.mark.parametrize("prior, fitted", [

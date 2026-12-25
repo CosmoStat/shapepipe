@@ -114,8 +114,8 @@ rule tile_detect:
 
 if TRACTOR_PHOTOMETRY:
 
-    def tractor_env():
-        """Environment exports for config_tile_Tr.ini."""
+    def photometry_env():
+        """Environment exports shared by config_tile_Tr.ini and config_tile_Ap.ini."""
         env = {
             "SP_TRACTOR_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
             "SP_TRACTOR_BANDS": ",".join(TRACTOR_BANDS),
@@ -141,7 +141,7 @@ if TRACTOR_PHOTOMETRY:
             f"{TILE_DIR}/logs/tile_tractor.json"
         params:
             pre = lambda wc: unit_pre(
-                "tile_tractor", wc.tile, env=tractor_env()
+                "tile_tractor", wc.tile, env=photometry_env()
             ),
             parquet = lambda wc: tractor_phot(wc.tile),
             frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_PHOTOZ else "",
@@ -151,8 +151,7 @@ if TRACTOR_PHOTOMETRY:
             # 12 to 13 GB with eight processes.
             mem_mb = lambda wc, attempt: 15000 * attempt,
         shell:
-            sp_shell("tile_tractor", "config_tile_Tr.ini",
-                     pre="export SP_TRACTOR_N_WORKERS={threads}\n", batch="1",
+            sp_shell("tile_tractor", "config_tile_Tr.ini", batch="1",
                      post="if [ $rc -eq 0 ]; then\n"
                           '  cp -f "{params.parquet}" "{output.phot}"\n'
                           + ('  cp -f "{params.frostz_pq}" "{output.sed}"\n'
@@ -318,14 +317,6 @@ rule tile_make_cat:
 # Fluxes and photo-z of every row of the catalogue on its own five images.
 if APERTURE_PHOTOMETRY:
 
-    def aperture_env():
-        return {
-            "SP_APERTURE_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
-            "SP_APERTURE_BANDS": ",".join(TRACTOR_BANDS),
-            "SP_APERTURE_DUST_MAP": TRACTOR_CFG["dust_map"],
-            "SP_APERTURE_BUNDLE": FROSTZ_BUNDLE,
-        }
-
     rule tile_aperture:
         input:
             cat = lambda wc: final_cat(wc.tile),
@@ -333,7 +324,7 @@ if APERTURE_PHOTOMETRY:
             table = f"{PROD_TILE_DIR}/aperture_phot-{{tile}}.parquet",
         params:
             pre = lambda wc: unit_pre(
-                "tile_aperture", wc.tile, env=aperture_env()
+                "tile_aperture", wc.tile, env=photometry_env()
             ),
         priority: 280
         threads: 4
@@ -343,7 +334,6 @@ if APERTURE_PHOTOMETRY:
             THREADS_ENV
             + "{params.pre}\n"
             "set -euo pipefail\n"
-            "export SP_APERTURE_N_WORKERS={threads}\n"
             'mkdir -p "$SP_RUN/aperture_input"\n'
             'ln -sfn "{input.cat}" "$SP_RUN/aperture_input/final_cat$SP_UNIT_NUM.hdf5"\n'
             'shapepipe_run -c "$SP_CONFIG/config_tile_Ap.ini" -b 1\n'
