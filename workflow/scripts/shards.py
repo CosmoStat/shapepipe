@@ -393,7 +393,7 @@ class Stream:
             of = self.shard_of.get(name)
             if of in self.done or (used > limit and of not in active
                                    and name not in needed and (of or known)):
-                path.unlink()
+                path.unlink(missing_ok=True)
                 used -= files[path].st_size
         return used <= limit
 
@@ -411,7 +411,8 @@ class Stream:
                   flush=True)
             for e in self.exposures(s) or ():  # now last used
                 for p in stage_cadc.exp_paths(e, c.cfg["inputs"]):
-                    os.utime(p, follow_symlinks=False)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.utime(p, follow_symlinks=False)
         self.late &= self.running
         for s in self.running - queued.keys():
             # The shared disk shows new files late: believe it one pass later.
@@ -449,13 +450,17 @@ class Stream:
 
         waiting = [s for s in c.shards if s not in
                    self.done | self.running | self.ready | self.set_aside() | set(self.fetching)]
-        room = self.make_room()
+        room, checked = True, False
         for s in waiting:
             if (len(self.fetching) >= self.FETCHES
-                    or len(self.ready) + len(self.fetching) >= self.ahead
-                    or not (room := self.make_room(s))):
+                    or len(self.ready) + len(self.fetching) >= self.ahead):
+                break
+            checked = True
+            if not (room := self.make_room(s)):
                 break
             self.fetch(s)
+        if not checked:
+            room = self.make_room()
         active = self.running or self.ready or self.fetching
         if waiting and not active and not room:
             sys.exit(f"sp stream: no shard fits in shards.images_gb: {self.images_gb:.0f}")
@@ -496,7 +501,7 @@ class Stream:
         aside = self.set_aside()
         for path in self.c.images_on_disk():
             if self.shard_of.get(path.name) not in aside:
-                path.unlink()
+                path.unlink(missing_ok=True)
         if aside:
             sys.exit(f"sp stream: set aside after {self.attempts} failures: "
                      f"{', '.join(sorted(aside))}. Their logs are in {self.c.root / 'logs'}. "

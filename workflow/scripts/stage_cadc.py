@@ -278,8 +278,15 @@ class Refused(Exception):
     """The archive answered, and does not have the file as it should be."""
 
 
+_TRANSIENT_HTTP = frozenset({401, 403, 429, 502, 503, 504})
+
+
 class HTTPError(OSError):
     """The archive answered with an error that may pass."""
+
+    def __init__(self, status):
+        self.status = status
+        super().__init__(f"HTTP status {status}")
 
 
 async def _open(url, context, start, end):
@@ -311,7 +318,7 @@ async def _open(url, context, start, end):
             if status == 404:
                 raise Refused("the archive does not have it")
             if status not in (301, 302, 303, 307, 308):
-                raise HTTPError(f"HTTP status {status}")
+                raise HTTPError(status)
             url = urljoin(url, fields["location"])
         except BaseException:
             writer.close()
@@ -406,29 +413,31 @@ async def _fetch_round(files, cert, connections, md5s, refused):
         d = downloads[n]
         if d.dest in refused or (d.fd is None and (d.dest.is_file() or not d.claim())):
             return
-        reader, writer, link, size, md5 = await _open(
-            d.link, vault if d.url.startswith(VAULT) else public, d.at[k], d.end(k))
-        d.link, d.answer = link, None
-        try:
-            if d.size is None:
-                d.size, d.md5 = size, d.md5 or md5
-                if not d.md5:
-                    raise Refused("the archive states no checksum")
-                os.ftruncate(d.fd, size)
-                d.left = max(1, -(-size // PIECE))
-                d.at = [i * PIECE for i in range(d.left)]
-                for i in range(1, d.left):
-                    queue.put_nowait((n, i))
-            while d.at[k] < d.end(k):
-                block = await asyncio.wait_for(reader.readexactly(
-                    min(BLOCK, d.end(k) - d.at[k])), STALL_S)
-                os.pwrite(d.fd, block, d.at[k])
-                d.at[k] += len(block)
-                nbytes += len(block)
-                heard = time.time()
-        finally:
-            writer.close()
-        d.left -= 1
+        if d.size is None or d.at[k] < d.end(k):
+            reader, writer, link, size, md5 = await _open(
+                d.link, vault if d.url.startswith(VAULT) else public, d.at[k], d.end(k))
+            d.link, d.answer = link, None
+            try:
+                if d.size is None:
+                    md5 = d.md5 or md5
+                    if not md5:
+                        raise Refused("the archive states no checksum")
+                    os.ftruncate(d.fd, size)
+                    d.size, d.md5 = size, md5
+                    d.left = max(1, -(-size // PIECE))
+                    d.at = [i * PIECE for i in range(d.left)]
+                    for i in range(1, d.left):
+                        queue.put_nowait((n, i))
+                while d.at[k] < d.end(k):
+                    block = await asyncio.wait_for(reader.readexactly(
+                        min(BLOCK, d.end(k) - d.at[k])), STALL_S)
+                    os.pwrite(d.fd, block, d.at[k])
+                    d.at[k] += len(block)
+                    nbytes += len(block)
+                    heard = time.time()
+            finally:
+                writer.close()
+            d.left -= 1
         if d.left:
             return
         if await loop.run_in_executor(finishing, d.finish):
@@ -456,7 +465,8 @@ async def _fetch_round(files, cert, connections, md5s, refused):
                 if d.dest not in refused:
                     print(f"[retry] {d.dest.name}: {str(e) or type(e).__name__}", flush=True)
                     d.link = d.url
-                    d.answer = str(e) if isinstance(e, HTTPError) else None
+                    d.answer = (str(e) if isinstance(e, HTTPError)
+                                and e.status not in _TRANSIENT_HTTP else None)
                     await asyncio.sleep(3)
                     queue.put_nowait((n, k))
             finally:
@@ -475,9 +485,11 @@ async def _fetch_round(files, cert, connections, md5s, refused):
                 print(f"[fetch] {came} of {len(files)} files, {nbytes / 1e9:.1f} GB in "
                       f"{dt:.0f} s, {nbytes / dt / 1e6:.0f} MB/s", flush=True)
             if time.time() - heard > SILENCE_S:
-                # Files it goes on answering for with an error stop no other shard.
-                if failing := {d.dest: d.answer for d in downloads
-                               if d.answer and d.dest not in refused}:
+                # Files it goes on answering for with an error stop no other shard,
+                # except archive-wide outages where nothing has come in this round.
+                pending = [d for d in downloads if d.dest not in refused]
+                failing = {d.dest: d.answer for d in pending if d.answer}
+                if failing and (came > 0 or len(failing) < len(pending)):
                     refused.update(failing)
                     break
                 sys.exit(f"sp: nothing came from the archive for {SILENCE_S} s. Run it "
@@ -592,7 +604,11 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
 
     tiles = [t for block, _ in blocks for t in block]
     link(p for t in tiles for p in r_image(t, inputs))
-    exposures = exposures_of(tiles, inputs, cert)
+    try:
+        exposures = exposures_of(tiles, inputs, cert)
+    except Refused as e:
+        print(f"sp stage: could not read exposures from the archive: {e}", file=sys.stderr)
+        sys.exit(REFUSED)
     if exposure_list:
         part = exposure_list.with_name(f".part.{exposure_list.name}")
         part.write_text("".join(

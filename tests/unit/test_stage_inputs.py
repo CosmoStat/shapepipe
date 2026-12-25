@@ -458,3 +458,79 @@ def test_gaias_stars_are_pinned_in_the_vault():
 def test_the_masks_staged_are_those_the_catalogue_reads():
     ini = (SCRIPTS.parent / "config/cfis/config_tile_Mc.ini").read_text()
     assert set(stage_cadc.MASKS) == set(re.findall(r"mask_ugriz_[\w-]+\.hsp", ini))
+
+
+@pytest.mark.parametrize("code", [401, 403, 429, 502, 503, 504])
+def test_archive_outage_or_expired_proxy_does_not_refuse_files(
+        tmp_path, archive, monkeypatch, code):
+    """Auth expiry and gateway/rate-limit errors exit transiently rather than
+    marking healthy files permanently refused."""
+    archive.files.update({"/a": b"data", "/b": b"data"})
+    archive.errors.update({"/a": code, "/b": code})
+    monkeypatch.setattr(stage_cadc, "SILENCE_S", 0.1)
+    wait = asyncio.wait
+    monkeypatch.setattr(stage_cadc.asyncio, "wait",
+                        lambda tasks, timeout, **kw: wait(tasks, timeout=0.05, **kw))
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("a", "b")}
+    with pytest.raises(SystemExit, match="nothing came from the archive"):
+        stage_cadc.fetch(files, "cert", connections=2)
+
+
+def test_whole_round_http_500_does_not_refuse_files(tmp_path, archive, monkeypatch):
+    """When every file in a round fails with HTTP 500 and nothing arrived, treat
+    the archive as down rather than refusing every file in the shard."""
+    archive.files.update({"/a": b"data", "/b": b"data"})
+    archive.errors.update({"/a": 500, "/b": 500})
+    monkeypatch.setattr(stage_cadc, "SILENCE_S", 0.1)
+    wait = asyncio.wait
+    monkeypatch.setattr(stage_cadc.asyncio, "wait",
+                        lambda tasks, timeout, **kw: wait(tasks, timeout=0.05, **kw))
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("a", "b")}
+    with pytest.raises(SystemExit, match="nothing came from the archive"):
+        stage_cadc.fetch(files, "cert", connections=2)
+
+
+def test_transient_io_errors_in_ftruncate_and_finish_recover(
+        tmp_path, archive, monkeypatch):
+    """Transient filesystem OSErrors in ftruncate or finish retry cleanly
+    instead of triggering HTTP 416 or an incomplete MD5 refusal."""
+    data = bytes(i % 251 for i in range(12000))
+    archive.files["/a"] = data
+    archive.files["/b"] = data
+    orig_ftruncate = stage_cadc.os.ftruncate
+    ft_calls = [0]
+
+    def flaky_ftruncate(fd, size):
+        ft_calls[0] += 1
+        if ft_calls[0] <= 2:
+            raise OSError(28, "No space left on device")
+        return orig_ftruncate(fd, size)
+
+    monkeypatch.setattr(stage_cadc.os, "ftruncate", flaky_ftruncate)
+    dest_a = tmp_path / "a"
+    assert stage_cadc.fetch({dest_a: f"{stage_cadc.VAULT}/a"}, "cert", connections=2) == {}
+    assert dest_a.read_bytes() == data
+    monkeypatch.setattr(stage_cadc.os, "ftruncate", orig_ftruncate)
+
+    orig_finish = stage_cadc._Download.finish
+    fin_calls = [0]
+
+    def flaky_finish(self):
+        fin_calls[0] += 1
+        if fin_calls[0] == 1:
+            raise OSError(5, "I/O error")
+        return orig_finish(self)
+
+    monkeypatch.setattr(stage_cadc._Download, "finish", flaky_finish)
+    dest_b = tmp_path / "b"
+    assert stage_cadc.fetch({dest_b: f"{stage_cadc.VAULT}/b"}, "cert", connections=2) == {}
+    assert dest_b.read_bytes() == data
+    assert fin_calls[0] == 2
+
+
+def test_missing_r_tile_in_exposures_of_exits_refused(tmp_path, archive):
+    """An HTTP 404 on an r-band header exits with REFUSED (2), not uncaught."""
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
+    with pytest.raises(SystemExit) as exc:
+        stage_cadc.stage([(["254.289"], ("r",))], inputs)
+    assert exc.value.code == stage_cadc.REFUSED

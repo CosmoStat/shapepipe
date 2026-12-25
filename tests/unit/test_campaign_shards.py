@@ -465,3 +465,44 @@ def test_stream_refuses_removed_machine_without_base_dir(tmp_path, machine):
         "run": "old", "machine": machine, "tile_list": str(tiles)}))
     with pytest.raises(SystemExit, match=f"machine='{machine}'"):
         shards.Campaign(run, streaming=True)
+
+
+def test_stream_survives_missing_exposure_on_done_and_keeps_stopped_fetch_files(
+        stream, tmp_path):
+    """Out-of-band completion with evicted exposures does not crash step(), and
+    a transiently stopped fetch's partial files are kept for its immediate retry."""
+    s = stream.start()
+    (s.c.root / "shard_000").mkdir(parents=True, exist_ok=True)
+    (s.c.root / "shard_000" / "exposures.txt").write_text("2000000\n")
+    (s.c.root / "shard_000" / "COMPLETE.json").write_text("{}\n")
+    s.step()
+    assert "shard_000" in s.done
+
+    # Transiently stopped fetch for shard_001 when disk is above images_gb - GB_PER_TILE
+    # (15 GB > 22 - 8 = 14 GB) so bare make_room() would unlink p_stop, while
+    # make_room("shard_001") keeps p_stop because used (5 GB) <= 22 - 16 = 6 GB.
+    s.ahead = 2
+    s.images_gb = 22
+    s.running = {"shard_002"}
+    s.ready = set()
+    s.done = {"shard_000"}
+    p_run = stream.images / "tiles" / "CFIS.204.180.r.fits"
+    p_stop = stream.images / "tiles" / "CFIS.202.180.r.fits"
+    p_run.touch(); os.truncate(p_run, int(5e9))
+    p_stop.touch(); os.truncate(p_stop, int(10e9))
+    s.fetching = {
+        "shard_001": SimpleNamespace(poll=lambda: 1, returncode=1),
+        "shard_003": SimpleNamespace(poll=lambda: None, returncode=None),
+    }
+    (s.c.root / "shard_003").mkdir(parents=True, exist_ok=True)
+    (s.c.root / "shard_003" / "exposures.txt").write_text("2000001\n")
+    stream.queue["shard_002"] = ("2", "RUNNING")
+    kept = {}
+
+    def record_fetch(shard):
+        kept[shard] = p_stop.exists()
+        s.fetching[shard] = SimpleNamespace(poll=lambda: None, returncode=None)
+
+    s.fetch = record_fetch
+    s.step()
+    assert kept == {"shard_001": True}
