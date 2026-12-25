@@ -49,7 +49,7 @@ from shapepipe.modules.jax_psf_package.optics_prior import (
     load_optics_prior,
     prepare_stage2_optics_context,
 )
-from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
+from shapepipe.modules.jax_psf_package.pixel_field import (
     Rung2NonAffineConfig,
     _basis_moments_chunked,
     fit_2d_bf_stamp_stage1,

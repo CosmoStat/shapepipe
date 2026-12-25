@@ -42,7 +42,7 @@ from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     next_bucket,
 )
-from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
+from shapepipe.modules.jax_psf_package.pixel_field import (
     fit_rung2_nonaffine_exposure,
 )
 from shapepipe.modules.psfex_reg_package import star_field, star_fit

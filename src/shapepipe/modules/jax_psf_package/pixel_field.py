@@ -1,4 +1,4 @@
-"""STANDALONE ZERO-PSFEX NON-AFFINE 40-CCD PIXEL PSF MODEL IN JAX.
+"""NON-AFFINE 40-CCD PIXEL PSF FIELD (STAGE 1 AND SHARED STAGE-2 SETUP).
 
 Eliminates PSFEx and GalSim HSM completely from PSF estimation while capturing
 arbitrary non-affine optical aberrations across all 40 MegaCam CCDs (critical

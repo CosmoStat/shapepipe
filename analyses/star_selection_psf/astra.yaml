@@ -338,7 +338,7 @@ decisions:
       then has the light of held-out stars within 3% out to 3.7 arcsec; with that part taken off as
       sky it lacks 13% at 3.0 to 3.4 arcsec and 23% at 3.4 to 3.7. On 107 exposures the area is
       0.17 +- 0.01% smaller than with the background map alone, and rho_1 is the same.
-      The radius is SKY_MIN_RADIUS in rung2_nonaffine.py.
+      The radius is SKY_MIN_RADIUS in pixel_field.py.
     options:
       per_star_outskirts:
         label: Clipped mean of the star's own stamp beyond 18 pixels, PSF subtracted, less the part that grows with flux

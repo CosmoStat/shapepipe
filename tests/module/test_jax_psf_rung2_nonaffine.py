@@ -29,7 +29,7 @@ from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     render_lanczos_batch,
 )
-from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
+from shapepipe.modules.jax_psf_package.pixel_field import (
     Rung2NonAffineConfig,
     _ellipticity_part_jax,
     fit_rung2_nonaffine_exposure,

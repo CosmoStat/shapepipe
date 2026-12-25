@@ -294,7 +294,7 @@ def solve_stage2_fisher_gp(
     """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
     ``chrom_shift_tr`` is the change of each star's PSF with its colour, None for a model
-    without a colour term. Used identically by ``rung2_nonaffine`` (at star targets) and ``pipeline`` (at CCD grid nodes).
+    without a colour term. Used identically by ``pixel_field`` (at star targets) and ``pipeline`` (at CCD grid nodes).
     """
     use_cpu = ck.use_cpu_backend(backend)
     eb_backend = "cpu" if use_cpu else "gpu"
