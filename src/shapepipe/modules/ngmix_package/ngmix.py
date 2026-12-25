@@ -519,7 +519,6 @@ class HscZBand:
             self.visits = HscVisits(self._coadd, visits_dir, ra, dec)
             return
         self.visits = None
-        self._coadd.crop(ra, dec, PATCH_SIZE // 2)
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
 
     def stamps(self, ra, dec, noise=None):
@@ -542,7 +541,6 @@ class HscZBand:
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
         )
         world = self._coadd.wcs.all_pix2world(b.pixel_pos, 0)
-        rejected = b.mask & self._coadd.bad_bitmask(("REJECTED",)) != 0
         detected = b.mask & self._coadd.bad_bitmask(("DETECTED",)) != 0
         for k in range(len(b.valid)):
             weight = b.weight[k]
@@ -563,7 +561,7 @@ class HscZBand:
                 offset=b.offsets[k],
                 psf_offset=b.offsets[k],
                 unit_noise=None if noise is None else noise("z", *b.int_pos[k]),
-                psf_wrong=rejected[k],
+                psf_wrong=b.psf_wrong[k],
             )]
 
 

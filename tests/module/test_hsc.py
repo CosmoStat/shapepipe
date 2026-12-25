@@ -158,6 +158,7 @@ def _write_synthetic_hsc_coadd(
     image=None,
     mask=None,
     variance=None,
+    extra_mask_bits=None,
 ):
     """Write a minimal valid LSST HSC coadd FITS file with CoaddPsf."""
     ny, nx = shape
@@ -211,6 +212,10 @@ def _write_synthetic_hsc_coadd(
     mask_hdr["HIERARCH MP_NO_DATA"] = 8
     mask_hdr["HIERARCH MP_SUSPECT"] = 7
     mask_hdr["HIERARCH MP_UNMASKEDNAN"] = 12
+    if extra_mask_bits:
+        for mname, mbit in extra_mask_bits.items():
+            key = f"MP_{mname}" if len(mname) <= 5 else f"HIERARCH MP_{mname}"
+            mask_hdr[key] = int(mbit)
     hdu2 = fits.ImageHDU(data=mask, header=mask_hdr, name="MASK")
     hdu3 = fits.ImageHDU(data=variance, name="VARIANCE")
 
@@ -640,13 +645,16 @@ def test_coadd_psf_degree2_spatial_variation_and_header_filter(tmp_path):
     psf = coadd.psf
     assert psf.band == "z"
 
-    # Cropped to the sky around some positions, the coadd gives the same stamps.
+    # Prepared coadd maps its planes read-only and gives bit-identical stamps.
     pos = np.array([[60.2, 300.7], [90.9, 340.1], [2.0, 330.0]])
     sky = coadd.wcs.all_pix2world(pos, 0).T
-    whole = coadd.extract_stamps(*sky)
-    coadd.crop(*sky, reach=40)
-    assert coadd.image.shape == (122, 132)
-    part = coadd.extract_stamps(*sky)
+    off = hsc.AstrometricOffset(0.02, -0.01, 0.003, 0.004, 0.02, 0.02, 42)
+    whole = coadd.extract_stamps(*sky, astrometric_offset=off)
+    coadd.save_prepared(tmp_path / "hsc_z.pkl", off)
+    loaded = hsc.HscCoadd.load_prepared(tmp_path / "hsc_z.pkl")
+    assert loaded.offset == off
+    assert isinstance(loaded.image, np.memmap) and not loaded.image.flags.writeable
+    part = loaded.extract_stamps(*sky, astrometric_offset=loaded.offset)
     for key in ("image", "weight", "flag", "mask", "psf", "int_pos", "offsets"):
         np.testing.assert_array_equal(getattr(whole, key), getattr(part, key))
 
@@ -946,3 +954,252 @@ def test_visit_stamps_are_the_ccds_pixels_in_the_coadds_flux(tmp_path):
     # u is west, v north, and the CCD is rotated by 30 degrees.
     jac = np.array([[z["wcs"].dudx, z["wcs"].dudy], [z["wcs"].dvdx, z["wcs"].dvdy]])
     np.testing.assert_allclose(jac @ jac.T, 0.168**2 * np.eye(2), rtol=1e-5, atol=1e-7)
+def _moffat_stamp_grid(size, fwhm_px, beta=2.5, pixstep=0.5):
+    """Unit-sum 2D Moffat PSF basis stamp sampled at ``pixstep`` native pixels."""
+    half = size // 2
+    coords = (np.arange(size) - half) * pixstep
+    gx, gy = np.meshgrid(coords, coords)
+    alpha = fwhm_px / (2.0 * np.sqrt(2.0 ** (1.0 / beta) - 1.0))
+    img = (1.0 + (gx * gx + gy * gy) / (alpha * alpha)) ** (-beta)
+    img /= img.sum()
+    return img
+
+
+def test_coadd_psf_ap12_normalization_and_bbox_margin(tmp_path):
+    """12-px aperture flux normalization up-weights broad visits matching PhotoCalib."""
+    # Sharp visit (FWHM=2.7 nat px = 0.45", f_ap12~0.995) + broad visit
+    # (FWHM=7.7 nat px = 1.30", f_ap12~0.92), equal nominal weights.
+    b_sharp = _moffat_stamp_grid(81, fwhm_px=2.7, beta=2.5, pixstep=0.5)
+    b_broad = _moffat_stamp_grid(81, fwhm_px=7.7, beta=2.5, pixstep=0.5)
+    yy, xx = np.mgrid[0:81, 0:81]
+    m12 = np.hypot(xx - 40, yy - 40) * 0.5 <= hsc.HSC_PHOTOCALIB_APERTURE_RADIUS
+    f12_s = float(b_sharp[m12].sum())
+    f12_b = float(b_broad[m12].sum())
+    assert f12_s > 0.99 and f12_b < 0.94
+
+    poly = [[100, 100], [1900, 100], [1900, 1900], [100, 1900]]
+    specs = [
+        {"detector": 10, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "polygon": poly, "basis": b_sharp[None]},
+        {"detector": 11, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "polygon": poly, "basis": b_broad[None]},
+    ]
+    fits_path = tmp_path / "ap12.fits"
+    _write_synthetic_hsc_coadd(fits_path, specs, shape=(128, 128), band="z")
+
+    psf_raw = hsc.HscCoaddPsf(fits_path, ap12_normalize=False)
+    psf_ap12 = hsc.HscCoaddPsf(fits_path, ap12_normalize=True)
+
+    # coadd_bbox carries the 12 px margin past projected vertices
+    e0 = psf_ap12.entries[0]
+    bra, bdec = e0.wcs.pixel_to_sky(e0.polygon[:, 0], e0.polygon[:, 1])
+    cx, cy = psf_ap12.wcs.all_world2pix(bra, bdec, 0)
+    assert e0.coadd_bbox[0] <= cx.min() - 11.9
+    assert e0.coadd_bbox[1] >= cx.max() + 11.9
+
+    st_raw, c_raw = psf_raw.evaluate(64.0, 64.0, stamp_size=43, return_contributors=True)
+    st_ap12, c_ap12 = psf_ap12.evaluate(64.0, 64.0, stamp_size=43, return_contributors=True)
+    # Effective weights are w / f_ap12
+    np.testing.assert_allclose(c_ap12[0][1] / c_raw[0][1], 1.0 / f12_s, rtol=1e-6)
+    np.testing.assert_allclose(c_ap12[1][1] / c_raw[1][1], 1.0 / f12_b, rtol=1e-6)
+    # entry_weight uses basis[0]'s f_ap12 (chip PSF-star centroid, constant across the chip),
+    # ignores runaway polynomial edge wings, and supports None/1D/2D poly inputs.
+    poly1 = np.array([1.0])
+    poly3 = np.ones((3, 1))
+    np.testing.assert_allclose(psf_ap12.entry_weight(psf_ap12.entries[0]), c_ap12[0][1], rtol=1e-15)
+    np.testing.assert_allclose(psf_ap12.entry_weight(psf_ap12.entries[0], poly1), 2.0 / f12_s, rtol=1e-6)
+    np.testing.assert_allclose(psf_ap12.entry_weight(psf_ap12.entries[1], poly3), np.full(3, c_ap12[1][1]), rtol=1e-15)
+    np.testing.assert_allclose(psf_raw.entry_weight(psf_raw.entries[1], poly3), np.full(3, 2.0), rtol=1e-15)
+    # Polynomial terms (u, v != 0) do not change entry_weight; negative outer wings (f12 > 1.2) pass through unclipped
+    wing_ring = (~m12).astype(np.float64)
+    wing_ring /= wing_ring.sum()
+    neg_wing_basis = (b_sharp - 0.25 * wing_ring)[None]  # f_ap12 = f12_s / 0.75 > 1.2
+    np.testing.assert_allclose(
+        hsc.ap12_fraction(neg_wing_basis, poly1, m12), f12_s / 0.75, rtol=1e-12
+    )
+    runaway_basis = np.stack([b_broad, 2.0 * wing_ring, np.zeros_like(b_broad)], axis=0)
+    runaway_entry = hsc._CcdPsfEntry(
+        ccd_id=53, weight=2.0, bbox=(0.0, 0.0, 2047.0, 4175.0), polygon=None,
+        wcs=e0.wcs, basis=runaway_basis, pixstep=0.5, degree=1,
+        ctx_offset=np.array([1024.0, 2088.0]), ctx_scale=np.array([1024.0, 2088.0]),
+        coadd_bbox=e0.coadd_bbox,
+        f_ap12=hsc.ap12_fraction(runaway_basis, np.array([1.0, 0.0, 0.0]), m12),
+    )
+    edge_poly = np.array([[1.0, 1.0, 0.0], [1.0, -0.5, 0.5]])
+    np.testing.assert_allclose(
+        psf_ap12.entry_weight(runaway_entry, edge_poly), np.full(2, 2.0 / f12_b), rtol=1e-12
+    )
+    # Up-weighting the broad visit makes the coadd PSF measurably larger
+    m_raw = galsim.hsm.FindAdaptiveMom(galsim.ImageD(st_raw))
+    m_ap12 = galsim.hsm.FindAdaptiveMom(galsim.ImageD(st_ap12))
+    assert m_ap12.moments_sigma > m_raw.moments_sigma * 1.005
+
+
+def test_hsc_coadd_repairs_dead_amp_and_marks_clipped_and_boundaries(tmp_path):
+    """Dead-amp visits are dropped from the PSF, CLIPPED stays wrong, and amp boundaries stay guarded."""
+    shape = (256, 256)
+    extra_bits = {"DETECTED": 5, "REJECTED": 10, "CLIPPED": 14, "SENSOR_EDGE": 15}
+    rej_bit = 1 << 10
+    clp_bit = 1 << 14
+
+    # Place coadd center at CCD (x=1024, y=2000) so CCD 33's dead half (amps 0 & 1,
+    # x_ccd < 1024) occupies the right half of the coadd (higher col -> lower RA -> lower x_ccd?
+    # Check exact mapping via AstSkyWcs so the test doesn't assume sign).
+    b_dead = _gaussian_stamp_grid(81, sigma_px=1.6, pixstep=0.5)[None]
+    b_live = _gaussian_stamp_grid(81, sigma_px=3.0, pixstep=0.5)[None]
+    poly = [[15, 15], [2032, 15], [2032, 4160], [15, 4160]]
+    specs = [
+        {"detector": 33, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1024.0, "cy": 2000.0, "polygon": poly, "basis": b_dead},
+        {"detector": 10, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1024.0, "cy": 2000.0, "polygon": poly, "basis": b_live},
+    ]
+    fits_path = tmp_path / "dead_amp.fits"
+    # First write with dummy mask/var to read exact WCS mapping, then populate true REJ & 1/V step.
+    _write_synthetic_hsc_coadd(fits_path, specs, shape=shape, band="z", extra_mask_bits=extra_bits)
+    c0 = hsc.HscCoadd(fits_path)
+    yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]]
+    ra_g, dec_g = c0.wcs.all_pix2world(xx.astype(float), yy.astype(float), 0)
+    xc33, _ = c0.psf.entries[0].wcs.sky_to_pixel(ra_g, dec_g)
+    in_dead = xc33 < 1024.0
+
+    # Dead half (CCD 33 amp 1, x_ccd < 1024) has REJECTED set and variance = 1/w_live (vs 1/(w_dead+w_live)).
+    mask = np.where(in_dead, rej_bit, 0).astype(np.int32)
+    var = np.where(in_dead, 1.0 / 2.0, 1.0 / 4.0).astype(np.float32)
+
+    # Plant one CLIPPED patch in clean region and one unexplained REJECTED patch (narrow bad col)
+    clean_cols = np.flatnonzero(~in_dead[128])
+    dead_cols = np.flatnonzero(in_dead[128])
+    c_clean = int(clean_cols[len(clean_cols) // 2])
+    c_dead = int(dead_cols[len(dead_cols) // 2])
+    c_clip = int(clean_cols[min(len(clean_cols) - 25, len(clean_cols) // 2 + 30)])
+    c_unrep = int(clean_cols[max(25, len(clean_cols) // 2 - 30)])
+    # Also place an object 12 px inside the dead side so its 51x51 stamp crosses into live pixels
+    c_near_edge = int(dead_cols[-12] if dead_cols[-1] < clean_cols[0] else dead_cols[12])
+    mask[126:131, c_clip - 2 : c_clip + 3] |= clp_bit
+    mask[120:136, c_unrep - 1 : c_unrep + 2] |= rej_bit
+
+    _write_synthetic_hsc_coadd(
+        fits_path, specs, shape=shape, band="z",
+        image=np.zeros(shape, dtype=np.float32), mask=mask, variance=var,
+        extra_mask_bits=extra_bits,
+    )
+
+    coadd = hsc.HscCoadd(fits_path)
+    # Verify save_prepared / load_prepared round-trip preserves the defect model
+    pkl_path = tmp_path / "hsc_z.pkl"
+    coadd.save_prepared(pkl_path, (0.0, 0.0))
+    loaded = hsc.HscCoadd.load_prepared(pkl_path)
+    assert 0 in loaded.defect_model.dead_amps and 1 in loaded.defect_model.dead_amps[0]
+
+    xs = np.array([c_clean, c_dead, c_clip, c_unrep, c_near_edge], dtype=float)
+    ys = np.full(len(xs), 128.0)
+    ra_o, dec_o = loaded.wcs.all_pix2world(xs, ys, 0)
+    b = loaded.extract_stamps(ra_o, dec_o, stamp_size=51, eval_psf=True)
+    assert np.all(b.valid)
+
+    # (0) Clean: combined PSF of both visits, psf_wrong=False at center
+    assert not hsc.psf_wrong_at(b.psf_wrong[0], 25.0, 25.0)
+    sig_clean = galsim.hsm.FindAdaptiveMom(galsim.ImageD(b.psf[0])).moments_sigma
+
+    # (1) Deep inside dead amp: Visit 0 (CCD 33) dropped -> recovers live Visit 1's broad sigma!
+    assert not hsc.psf_wrong_at(b.psf_wrong[1], 25.0, 25.0)
+    sig_dead = galsim.hsm.FindAdaptiveMom(galsim.ImageD(b.psf[1])).moments_sigma
+    expected_live_sig = 3.0 * (0.168 / 0.18577)
+    np.testing.assert_allclose(sig_dead, expected_live_sig, rtol=0.02)
+    assert sig_dead > sig_clean * 1.15
+
+    # (2) CLIPPED: stays psf_wrong=True at center
+    assert hsc.psf_wrong_at(b.psf_wrong[2], 25.0, 25.0)
+
+    # (3) Unexplained narrow REJECTED column in clean region: stays psf_wrong=True at center
+    assert hsc.psf_wrong_at(b.psf_wrong[3], 25.0, 25.0)
+
+    # (4) Near dead-amp boundary: center is repaired (False), live side of same 51x51 stamp is True!
+    assert not hsc.psf_wrong_at(b.psf_wrong[4], 25.0, 25.0)
+    # Pixel 18 px toward the live amp lies in live amp 2 where Visit 0 IS present -> psf_wrong=True!
+    step_sign = 1 if c_clean > c_near_edge else -1
+    assert bool(b.psf_wrong[4, 25, 25 + step_sign * 18])
+
+
+def test_hsc_coadd_leaves_sensor_edge_unknown_amp_and_var_mismatch_wrong(tmp_path):
+    """SENSOR_EDGE strips, unknown dead amps, and variance-mismatched dead amps stay psf_wrong."""
+    shape = (256, 256)
+    extra_bits = {"DETECTED": 5, "REJECTED": 10, "CLIPPED": 14, "SENSOR_EDGE": 15}
+    rej_bit = 1 << 10
+    se_bit = 1 << 15
+
+    b_sharp = _gaussian_stamp_grid(81, sigma_px=1.6, pixstep=0.5)[None]
+    b_broad = _gaussian_stamp_grid(81, sigma_px=3.0, pixstep=0.5)[None]
+    poly_full = [[15.0, 15.0], [2032.0, 15.0], [2032.0, 4160.0], [15.0, 4160.0]]
+    poly_edge = [[1000.0, 15.0], [2032.0, 15.0], [2032.0, 4160.0], [1000.0, 4160.0]]
+
+    # (1) Known dead CCD 33 with a sub-region where a second visit is also missing
+    #     (variance mismatch must veto repair), plus unknown CCD 20 covering the same dead half.
+    specs = [
+        {"detector": 20, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1024.0, "cy": 2000.0, "polygon": poly_full, "basis": b_sharp},
+        {"detector": 33, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1024.0, "cy": 2000.0, "polygon": poly_full, "basis": b_sharp},
+        {"detector": 21, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1024.0, "cy": 2000.0, "polygon": poly_full, "basis": b_broad},
+    ]
+    fits_path = tmp_path / "var_mismatch.fits"
+    _write_synthetic_hsc_coadd(fits_path, specs, shape=shape, band="z", extra_mask_bits=extra_bits)
+    c0 = hsc.HscCoadd(fits_path)
+    yy, xx = np.mgrid[0 : shape[0], 0 : shape[1]]
+    ra_g, dec_g = c0.wcs.all_pix2world(xx.astype(float), yy.astype(float), 0)
+    xc33, _ = c0.psf.entries[1].wcs.sky_to_pixel(ra_g, dec_g)
+    in_dead = xc33 < 1024.0
+    in_extra_drop = in_dead & (yy < 90)
+    mask = np.where(in_dead, rej_bit, 0).astype(np.int32)
+    w_eff = 6.0 - np.where(in_dead, 2.0, 0.0) - np.where(in_extra_drop, 2.0, 0.0)
+    var = (1.0 / w_eff).astype(np.float32)
+    _write_synthetic_hsc_coadd(
+        fits_path, specs, shape=shape, band="z",
+        image=np.zeros(shape, dtype=np.float32), mask=mask, variance=var,
+        extra_mask_bits=extra_bits,
+    )
+    coadd = hsc.HscCoadd(fits_path)
+    # Only known dead CCD 33 is flagged, never unknown CCD 20
+    assert set(coadd.defect_model.dead_amps.keys()) == {1}
+
+    dead_cols = np.flatnonzero(in_dead[180])
+    c_dead = float(dead_cols[len(dead_cols) // 2])
+    ra_v, dec_v = coadd.wcs.all_pix2world(np.array([c_dead, c_dead]), np.array([180.0, 45.0]), 0)
+    b = coadd.extract_stamps(ra_v, dec_v, stamp_size=41, eval_psf=True)
+    assert np.all(b.valid)
+    # Row 180: variance drop matches CCD 33's weight -> repaired
+    assert not hsc.psf_wrong_at(b.psf_wrong[0], 20.0, 20.0)
+    # Row 45: extra unmodeled visit missing -> variance gate vetoes repair -> psf_wrong=True
+    assert hsc.psf_wrong_at(b.psf_wrong[1], 20.0, 20.0)
+
+    # (2) Unknown dead CCD 20 alone (no known dead CCDs) stays unrepaired
+    fits_unk = tmp_path / "unknown_amp.fits"
+    _write_synthetic_hsc_coadd(
+        fits_unk, [specs[0], specs[2]], shape=shape, band="z",
+        image=np.zeros(shape, dtype=np.float32), mask=mask,
+        variance=np.where(in_dead, 1.0 / 2.0, 1.0 / 4.0).astype(np.float32),
+        extra_mask_bits=extra_bits,
+    )
+    c_unk = hsc.HscCoadd(fits_unk)
+    assert c_unk.defect_model.dead_amps == {}
+    b_unk = c_unk.extract_stamps(ra_v[:1], dec_v[:1], stamp_size=41, eval_psf=True)
+    assert b_unk.valid[0] and hsc.psf_wrong_at(b_unk.psf_wrong[0], 20.0, 20.0)
+
+    # (3) REJECTED+SENSOR_EDGE strip stays psf_wrong=True
+    specs_se = [
+        {"detector": 20, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1000.0, "cy": 2000.0, "polygon": poly_edge, "basis": b_sharp},
+        {"detector": 21, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168, "cx": 1000.0, "cy": 2000.0, "polygon": poly_full, "basis": b_broad},
+    ]
+    fits_se = tmp_path / "se_only.fits"
+    _write_synthetic_hsc_coadd(fits_se, specs_se, shape=shape, band="z", extra_mask_bits=extra_bits)
+    c_se0 = hsc.HscCoadd(fits_se)
+    ra_s, dec_s = c_se0.wcs.all_pix2world(xx.astype(float), yy.astype(float), 0)
+    xc_se, _ = c_se0.psf.entries[0].wcs.sky_to_pixel(ra_s, dec_s)
+    in_strip = (xc_se >= 1000.0) & (xc_se <= 1007.0)
+    _write_synthetic_hsc_coadd(
+        fits_se, specs_se, shape=shape, band="z",
+        image=np.zeros(shape, dtype=np.float32),
+        mask=np.where(in_strip, rej_bit | se_bit, 0).astype(np.int32),
+        variance=np.where((xc_se < 1000.0) | in_strip, 1.0 / 2.0, 1.0 / 4.0).astype(np.float32),
+        extra_mask_bits=extra_bits,
+    )
+    c_se = hsc.HscCoadd(fits_se)
+    assert c_se.defect_model.dead_amps == {}
+    ra_pt, dec_pt = c_se.psf.entries[0].wcs.pixel_to_sky(np.array([1001.5]), np.array([2000.0]))
+    b_se = c_se.extract_stamps(ra_pt, dec_pt, stamp_size=41, eval_psf=True)
+    assert b_se.valid[0] and hsc.psf_wrong_at(b_se.psf_wrong[0], 20.0, 20.0)
